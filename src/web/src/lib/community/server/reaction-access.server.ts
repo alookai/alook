@@ -26,7 +26,7 @@ export async function authorizeReaction(
   intent: "read-or-remove" | "add" = "read-or-remove",
 ): Promise<ReactionAccessResult> {
   const message = await queries.communityMessage.getMessage(db, messageId)
-  if (!message) return { ok: false, status: 404, error: "message not found" }
+  if (!message || message.deletedAt) return { ok: false, status: 404, error: "message not found" }
 
   // Preserve the existing surface-specific no-access contract before exposing
   // whether this message's channel supports emoji. In particular, a private

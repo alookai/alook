@@ -61,6 +61,16 @@ export const communityWsEventFixtures = {
     messageId: "message-1",
     approval,
   },
+  "community:message.delete": {
+    type: "community:message.delete",
+    channelId: "channel-1",
+    serverId: "server-1",
+    messageId: "message-1",
+    seq: 1,
+    deletedAt: "2026-01-01T00:00:00.000Z",
+    lastMessageAt: null,
+    wasPinned: false,
+  },
   "community:reaction.add": {
     type: "community:reaction.add",
     channelId: "channel-1",
@@ -309,6 +319,7 @@ export const communityWsEventFixtures = {
 export const requiredFixturePaths = {
   "community:message.create": ["channelId"],
   "community:message.updated": ["approval"],
+  "community:message.delete": ["messageId"],
   "community:reaction.add": ["emoji"],
   "community:reaction.remove": ["emoji"],
   "community:pin.add": ["messageId"],

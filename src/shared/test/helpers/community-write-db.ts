@@ -34,7 +34,7 @@ export function communityWriteDb() {
       id TEXT PRIMARY KEY, author_id TEXT NOT NULL REFERENCES user(id), content TEXT NOT NULL DEFAULT '',
       type TEXT NOT NULL DEFAULT 'default', mention_type TEXT, reply_to_id TEXT, embeds TEXT,
       created_at TEXT NOT NULL, channel_id TEXT NOT NULL REFERENCES community_channel(id),
-      seq INTEGER NOT NULL, friendship_id TEXT, client_nonce TEXT
+      seq INTEGER NOT NULL, friendship_id TEXT, client_nonce TEXT, deleted_at TEXT
     );
     CREATE UNIQUE INDEX uq_community_message_channel_seq ON community_message(channel_id, seq) WHERE seq > 0;
     CREATE UNIQUE INDEX uq_message_author_client_nonce ON community_message(author_id, client_nonce) WHERE client_nonce IS NOT NULL;

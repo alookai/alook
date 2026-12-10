@@ -1758,4 +1758,64 @@ describe("Message selected-text menu focus", () => {
     expect(checkbox).toHaveAttribute("aria-checked", "true")
   })
 
+  it("renders a muted non-interactive DeletedMessageRow preserving clickable thread pill when deletedAt is set", () => {
+    const onOpenThread = vi.fn()
+    const view = mount({
+      m: baseMsg({
+        id: "m_tomb",
+        content: "",
+        deletedAt: "2026-08-24T01:05:00.000Z",
+        thread: { id: "th_surviving", messageCount: 3, lastReplyAt: "2026-08-24T01:04:00.000Z" },
+      }),
+      onOpenThread,
+      onDelete: vi.fn(),
+      viewerUserId: "u1",
+    })
+    const tomb = view.getByTestId(tid.messageDeleted("m_tomb"))
+    expect(tomb).toHaveAttribute("data-msg-deleted", "true")
+    expect(tomb).toHaveTextContent("This message was deleted")
+    const threadPill = view.getByTestId(tid.threadIndicator("m_tomb"))
+    fireEvent.click(threadPill)
+    expect(onOpenThread).toHaveBeenCalledWith("th_surviving")
+  })
+
+  it("gates Delete Message menu item to author or public-channel moderator only", async () => {
+    const onDelete = vi.fn()
+    // Author sees Delete Message on confirmed message
+    const ownView = mount({
+      m: baseMsg({ id: "m_own", seq: 1, authorId: "u1", content: "my msg" }),
+      viewerUserId: "u1",
+      onDelete,
+    })
+    const ownMenu = await contextMenu(ownView)
+    const delItem = within(ownMenu).getByRole("menuitem", { name: "Delete Message" })
+    fireEvent.click(delItem)
+    expect(onDelete).toHaveBeenCalledOnce()
+    ownView.unmount()
+
+    // Non-author without canModerateDelete does NOT see Delete Message
+    const otherView = mount({
+      m: baseMsg({ id: "m_other", seq: 2, authorId: "u_photo", content: "other msg" }),
+      viewerUserId: "u1",
+      canModerateDelete: false,
+      onCopy: vi.fn(),
+      onDelete,
+    })
+    const otherMenu = await contextMenu(otherView)
+    expect(within(otherMenu).queryByRole("menuitem", { name: "Delete Message" })).toBeNull()
+    await closeMenu()
+    otherView.unmount()
+
+    // Public-channel moderator DOES see Delete Message on another user's message
+    const modView = mount({
+      m: baseMsg({ id: "m_mod", seq: 3, authorId: "u_photo", content: "other msg" }),
+      viewerUserId: "u1",
+      canModerateDelete: true,
+      onDelete,
+    })
+    const modMenu = await contextMenu(modView)
+    expect(within(modMenu).getByRole("menuitem", { name: "Delete Message" })).toBeVisible()
+    await closeMenu()
+  })
+
 })

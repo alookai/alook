@@ -4607,6 +4607,7 @@
       "source": "src/web/src/components/community/messages/message.tsx",
       "application": "Web",
       "candidates": [
+        "DeletedMessageRow",
         "HostedMessageRow",
         "InlineReactionAddControl",
         "Message",

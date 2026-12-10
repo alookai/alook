@@ -277,6 +277,7 @@ export async function listEligibleUnreadChannels(
         and(
           inArray(communityChannel.id, jsonTextSet(db, ids)),
           eq(communityChannel.archived, 0),
+          isNull(communityMessage.deletedAt),
           sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
           ne(communityMessage.authorId, userId),
           or(
@@ -379,6 +380,7 @@ export async function listUnreadForumOpeners(
           isNull(communityChannel.parentChannelId),
           eq(communityChannel.type, "forum"),
           eq(communityChannel.archived, 0),
+          isNull(communityMessage.deletedAt),
           sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
           or(
             and(
@@ -681,6 +683,7 @@ function homeUnreadMessageConditions(
   return [
     inArray(communityChannel.id, jsonTextSet(db, ids)),
     eq(communityMessage.channelId, communityChannel.id),
+    isNull(communityMessage.deletedAt),
     sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
     ne(communityMessage.authorId, userId),
     gt(
@@ -1001,6 +1004,7 @@ export async function listPendingQuestionMessages(
             jsonTextSet(db, allChannelIds),
           ),
           eq(communityMessage.type, DECISION_CARD_MESSAGE_TYPE),
+          isNull(communityMessage.deletedAt),
           ne(communityMessage.authorId, userId),
           eq(communityChannel.archived, 0),
           notAnsweredByViewer,
@@ -1034,6 +1038,7 @@ export async function listPendingQuestionMessages(
               isNull(communityQuestionTodo.dismissedAt),
               inArray(communityQuestionTodo.channelId, ids),
               eq(communityMessage.type, DECISION_CARD_MESSAGE_TYPE),
+          isNull(communityMessage.deletedAt),
               ne(communityMessage.authorId, userId),
               eq(communityChannel.archived, 0),
               notAnsweredByViewer,

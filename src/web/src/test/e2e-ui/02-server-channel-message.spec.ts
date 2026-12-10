@@ -1384,3 +1384,107 @@ test("MessageBlockActionBar sticky overlay stays inside block bounds at rest and
     }
   }
 })
+
+test("ordinary message deletion syncs realtime, preserves threaded tombstones, enforces private-channel admin boundary, and works on mobile", async ({ caseActors }) => {
+  test.setTimeout(120_000)
+  const actors = await caseActors(["alice", "bob"])
+  const serverId = await actors.seed.seedServer("alice", `Msg delete ${Date.now()}`)
+  const publicChannelId = await actors.seed.seedChannel("alice", serverId, "public-delete", "text")
+  const privateCatId = await actors.seed.seedCategory("alice", serverId, "Private Delete", { private: true })
+  const privateChannelId = await actors.seed.seedChannel("alice", serverId, "private-delete", "text", privateCatId)
+  await actors.seed.seedJoinServer("alice", "bob", serverId)
+  await actors.seed.seedChannelMember("alice", privateChannelId, actors.userId("bob"))
+
+  const ownMsgId = await actors.seed.seedMessage("alice", publicChannelId, "Alice ordinary message to delete")
+  await actors.seed.seedMessage("bob", publicChannelId, "Bob reply to deleted message", { replyToId: ownMsgId })
+  const threadedMsgId = await actors.seed.seedMessage("alice", publicChannelId, "Alice threaded parent to delete")
+  const threadId = await actors.seed.seedThread("alice", threadedMsgId, "Surviving side thread")
+  await actors.seed.seedMessage("bob", threadId, "Inside surviving side thread")
+  const bobPublicMsgId = await actors.seed.seedMessage("bob", publicChannelId, "Bob message moderated by admin")
+  const bobPrivateMsgId = await actors.seed.seedMessage("bob", privateChannelId, "Bob message in private channel")
+  const bobMobileMsgId = await actors.seed.seedMessage("bob", publicChannelId, "Bob message deleted on mobile")
+
+  const { page: alice } = await actors.asUser("alice", { viewport: { width: 1280, height: 900 }, hasTouch: false, reducedMotion: "reduce" })
+  const { page: bob } = await actors.asUser("bob", { viewport: { width: 1280, height: 900 }, hasTouch: false, reducedMotion: "reduce" })
+
+  await Promise.all([
+    alice.goto(`/c/channels/${serverId}/${publicChannelId}`),
+    bob.goto(`/c/channels/${serverId}/${publicChannelId}`),
+  ])
+
+  const ownRowAlice = alice.getByTestId(tid.message(ownMsgId))
+  const ownRowBob = bob.getByTestId(tid.message(ownMsgId))
+  await expect(ownRowAlice).toBeVisible()
+  await expect(ownRowBob).toBeVisible()
+
+  // 1. Author deletes own ordinary message -> disappears for both users & flips Bob's reply quote
+  await ownRowAlice.click({ button: "right" })
+  await alice.getByRole("menuitem", { name: "Delete Message", exact: true }).click()
+  const deleteDialog = alice.getByRole("alertdialog", { name: "Delete message?", exact: true })
+  await expect(deleteDialog).toBeVisible()
+  await deleteDialog.getByRole("button", { name: "Delete message", exact: true }).click()
+  await expect(deleteDialog).toHaveCount(0)
+
+  await expect(ownRowAlice).toHaveCount(0)
+  await expect(ownRowBob).toHaveCount(0)
+  await expect(alice.getByText("Original message was deleted")).toBeVisible()
+  await expect(bob.getByText("Original message was deleted")).toBeVisible()
+
+  // 2. Author deletes threaded parent -> stays as muted tombstone with working thread pill
+  const threadedRowAlice = alice.getByTestId(tid.message(threadedMsgId))
+  await threadedRowAlice.click({ button: "right" })
+  await alice.getByRole("menuitem", { name: "Delete Message", exact: true }).click()
+  const threadDelDialog = alice.getByRole("alertdialog", { name: "Delete message?", exact: true })
+  await expect(threadDelDialog).toBeVisible()
+  await threadDelDialog.getByRole("button", { name: "Delete message", exact: true }).click()
+  await expect(threadDelDialog).toHaveCount(0)
+
+  const tombAlice = alice.getByTestId(tid.messageDeleted(threadedMsgId))
+  const tombBob = bob.getByTestId(tid.messageDeleted(threadedMsgId))
+  await expect(tombAlice).toBeVisible()
+  await expect(tombBob).toBeVisible()
+  await expect(tombAlice).toContainText("This message was deleted")
+  await expect(alice.getByTestId(tid.threadIndicator(threadedMsgId))).toBeVisible()
+
+  // 3. Public-channel admin deletes another user's message
+  const bobPublicAlice = alice.getByTestId(tid.message(bobPublicMsgId))
+  await bobPublicAlice.click({ button: "right" })
+  await alice.getByRole("menuitem", { name: "Delete Message", exact: true }).click()
+  await alice.getByRole("alertdialog", { name: "Delete message?", exact: true }).getByRole("button", { name: "Delete message", exact: true }).click()
+  await expect(bobPublicAlice).toHaveCount(0)
+  await expect(bob.getByTestId(tid.message(bobPublicMsgId))).toHaveCount(0)
+
+  // Hard reload confirms zero IndexedDB zombie resurrection
+  await alice.reload()
+  await expect(alice.getByTestId(tid.messageDeleted(threadedMsgId))).toBeVisible()
+  await expect(alice.getByTestId(tid.message(ownMsgId))).toHaveCount(0)
+  await expect(alice.getByTestId(tid.message(bobPublicMsgId))).toHaveCount(0)
+  // Surviving side thread still opens and shows replies
+  await alice.getByTestId(tid.threadIndicator(threadedMsgId)).click()
+  await expect(alice.getByText("Inside surviving side thread")).toBeVisible()
+
+  // 4. Private-channel admin zero-bypass: Alice cannot delete Bob's message in private channel
+  await alice.goto(`/c/channels/${serverId}/${privateChannelId}`)
+  const bobPrivateAlice = alice.getByTestId(tid.message(bobPrivateMsgId))
+  await expect(bobPrivateAlice).toBeVisible()
+  await bobPrivateAlice.click({ button: "right" })
+  await expect(alice.getByRole("menu")).toBeVisible()
+  await expect(alice.getByRole("menuitem", { name: "Delete Message", exact: true })).toHaveCount(0)
+  await alice.keyboard.press("Escape")
+
+  // 5. Mobile 390x844 touch delete
+  const { page: bobMobile } = await actors.asUser("bob", { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" })
+  await installInputCapability(bobMobile, false)
+  await bobMobile.goto(`/c/channels/${serverId}/${publicChannelId}`)
+  const mobileRow = bobMobile.getByTestId(tid.message(bobMobileMsgId))
+  await expect(mobileRow).toBeVisible()
+  await mobileRow.getByText("Bob message deleted on mobile", { exact: true }).tap()
+  const mobileDel = bobMobile.getByRole("menuitem", { name: "Delete Message", exact: true })
+  await expect(mobileDel).toBeVisible()
+  await mobileDel.tap()
+  const mobileDialog = bobMobile.getByRole("alertdialog", { name: "Delete message?", exact: true })
+  await expect(mobileDialog).toBeVisible()
+  await mobileDialog.getByRole("button", { name: "Delete message", exact: true }).tap()
+  await expect(mobileDialog).toHaveCount(0)
+  await expect(mobileRow).toHaveCount(0)
+})

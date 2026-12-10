@@ -13,6 +13,7 @@ export * as communityBan from "./queries/community/ban";
 export * as communityMembersResolver from "./queries/community/members-resolver";
 export * as communityThread from "./queries/community/thread";
 export * as communityMessage from "./queries/community/message";
+export * as communityMessageDelete from "./queries/community/message-delete";
 export * as communityForumPostDelete from "./queries/community/forum-post-delete";
 export * as communityDeleteMedia from "./queries/community/delete-media";
 export * as communityFriendship from "./queries/community/friendship";

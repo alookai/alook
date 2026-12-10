@@ -44,7 +44,7 @@ describe("forum opener message pagination against real SQLite", () => {
       { row: (await messageQueries.getFirstMessageResourcesByChannelIds(db as never, ["c1"]))[0], extra: ["seq", "clientNonce"] },
       { row: (await messageQueries.listMessages(db as never, { channelId: "c1", limit: 6 })).find((row) => row.id === "m1"), extra: ["seq", "clientNonce", "friendshipId", "authorEmail"] },
     ]
-    const common = ["id", "authorId", "content", "type", "mentionType", "replyToId", "embeds", "createdAt", "channelId", "authorName", "authorImage", "authorAvatarVersion"]
+    const common = ["id", "authorId", "content", "type", "mentionType", "replyToId", "embeds", "createdAt", "deletedAt", "channelId", "authorName", "authorImage", "authorAvatarVersion"]
     for (const { row, extra } of reads) {
       if (!row) throw new Error("Expected native fixture message")
       expect(Object.keys(row).sort()).toEqual([...common, ...extra].sort())

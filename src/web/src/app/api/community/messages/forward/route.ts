@@ -75,7 +75,11 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
     uniqueMessageIds,
     { channelId: sourceResolved.value.target.channelId },
   )
-  if (sourceMessages.length === 0 || sourceMessages.length !== uniqueMessageIds.length) {
+  if (
+    sourceMessages.length === 0
+    || sourceMessages.length !== uniqueMessageIds.length
+    || sourceMessages.some((message) => Boolean(message.deletedAt))
+  ) {
     return writeError("one or more messages were not found", 404)
   }
 

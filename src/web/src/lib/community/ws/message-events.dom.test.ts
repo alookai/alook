@@ -1727,4 +1727,64 @@ describe("assigned question card realtime attention sync (Inbox closed)", () => 
       unsubscribe()
     }
   })
+
+  it("projects community:message.delete onto canonical message, dependent replyTo previews, channel count, and pins", async () => {
+    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_del" })
+    resetHookMemoization()
+    await mountHook()
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+
+    const parent = messageResourceFixture({
+      id: "m_del_parent",
+      channelId: "ch_del",
+      authorId: "u_alice",
+      authorName: "Alice",
+      authorAvatarVersion: 0,
+      seq: 1,
+      content: "to be deleted",
+      createdAt: "2026-08-24T01:00:00.000Z",
+    })
+    const reply = messageResourceFixture({
+      id: "m_del_reply",
+      channelId: "ch_del",
+      authorId: "u_bob",
+      authorName: "Bob",
+      authorAvatarVersion: 0,
+      seq: 2,
+      content: "replying to parent",
+      createdAt: "2026-08-24T01:01:00.000Z",
+      replyTo: { id: "m_del_parent", authorId: "u_alice", authorName: "Alice" },
+    })
+    seedCanonicalMessages("ch_del", [parent, reply])
+
+    const pinsKey = communityKeys.pins("ch_del")
+    capturedQueryClient.setQueryData(pinsKey, { pins: [{ messageId: "m_del_parent" }] })
+    const invalidateSpy = vi.spyOn(capturedQueryClient, "invalidateQueries")
+
+    const deleteEvent = currentCommunityEventFixture({
+      type: "community:message.delete",
+      channelId: "ch_del",
+      serverId: "s1",
+      messageId: "m_del_parent",
+      seq: 1,
+      deletedAt: "2026-08-24T01:02:00.000Z",
+      lastMessageAt: "2026-08-24T01:01:00.000Z",
+      wasPinned: true,
+    })
+    capturedOnMessage!(deleteEvent)
+
+    const updatedParent = registry.collections.messages.get("m_del_parent")
+    expect(updatedParent?.deletedAt).toBe("2026-08-24T01:02:00.000Z")
+    expect(updatedParent?.content).toBe("")
+    expect(updatedParent?.attachments).toEqual([])
+    expect(updatedParent?.reactions).toBeUndefined()
+
+    const updatedReply = registry.collections.messages.get("m_del_reply")
+    expect(updatedReply?.replyTo).toEqual({
+      id: "m_del_parent",
+      authorName: "Deleted user",
+      deleted: true,
+    })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: pinsKey })
+  })
 })

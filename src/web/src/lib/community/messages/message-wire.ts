@@ -62,19 +62,35 @@ export function presentCanonicalMessage(message: CommunityMessageResource, reply
 
   const { channelId: _channelId, replyToId, clientNonce, authorAvatar, attachments: _attachments, embeds: _embeds, thread, replyTo, ...fields } = message
   const presentedReply: Msg["replyTo"] = replyTo
-    ? {
-        ...replyTo,
-        text: !replyTo.deleted && resolvedReply ? messagePreview(resolvedReply) : "",
-        ...(!replyTo.deleted && !resolvedReply ? { loading: true } : {}),
-      }
+    ? replyTo.deleted
+      ? { ...replyTo, text: "" }
+      : resolvedReply?.deletedAt
+        ? {
+            id: replyTo.id,
+            authorName: "Deleted user",
+            deleted: true,
+            text: "",
+          }
+        : {
+            ...replyTo,
+            text: resolvedReply ? messagePreview(resolvedReply) : "",
+            ...(!resolvedReply ? { loading: true } : {}),
+          }
     : replyToId
       ? resolvedReply
-        ? {
-            id: resolvedReply.id,
-            authorId: resolvedReply.authorId,
-            authorName: resolvedReply.authorName ?? "",
-            text: messagePreview(resolvedReply),
-          }
+        ? resolvedReply.deletedAt
+          ? {
+              id: resolvedReply.id,
+              authorName: "Deleted user",
+              deleted: true,
+              text: "",
+            }
+          : {
+              id: resolvedReply.id,
+              authorId: resolvedReply.authorId,
+              authorName: resolvedReply.authorName ?? "",
+              text: messagePreview(resolvedReply),
+            }
         : {
             id: replyToId,
             authorName: "",

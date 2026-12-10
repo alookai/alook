@@ -415,7 +415,7 @@ async function resolveReplyRefs(
   const out = new Map<string, ReplyRef>();
   for (const targets of perScope) {
     for (const t of targets) {
-      if (t.seq <= 0) continue;
+      if (t.seq <= 0 || Boolean(t.deletedAt)) continue;
       out.set(t.id, {
         seq: formatSeq(t.seq),
         sender: `@${formatHandle(t.authorName, t.discriminator)}`,
@@ -716,12 +716,14 @@ const agentUnreadMessageWindow = or(
   and(
     isNotNull(communityReadState.id),
     eq(communityMessage.channelId, communityChannel.id),
+    isNull(communityMessage.deletedAt),
     sql`${communityMessage.seq} > COALESCE(${communityReadState.lastReadSeq}, 0)`,
     channelJoinBaselineGuard,
   ),
   and(
     isNull(communityReadState.id),
     eq(communityMessage.channelId, communityChannel.id),
+    isNull(communityMessage.deletedAt),
     sql`+${communityMessage.seq} > 0`,
     channelJoinBaselineGuard,
   ),
@@ -860,6 +862,7 @@ export async function hasDeliverableUnreadForAgentScope(
     .where(
       and(
         eq(communityMessage.channelId, channelId),
+        isNull(communityMessage.deletedAt),
         ne(communityMessage.authorId, botUserId),
         gt(communityMessage.seq, seen),
         channelJoinBaselineGuard,
@@ -1110,7 +1113,10 @@ export async function listMessagesBySeq(
   opts: { before?: Seq; after?: Seq; around?: Seq; limit?: number }
 ): Promise<{ items: RawAgentMessage[]; hasMore: boolean; latestSeq?: Seq }> {
   const limit = Math.min(opts.limit ?? 50, 200);
-  const scopeCond = eq(communityMessage.channelId, target.channelId);
+  const scopeCond = and(
+    eq(communityMessage.channelId, target.channelId),
+    isNull(communityMessage.deletedAt),
+  );
   const excludeSentinel = gt(communityMessage.seq, 0);
 
   let items: RawAgentMessage[];

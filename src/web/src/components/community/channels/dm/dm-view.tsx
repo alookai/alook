@@ -21,6 +21,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { toast } from "sonner"
+import { isAbortError } from "@/lib/errors"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { DmHeader, DmHeaderSkeleton } from "@/components/community/channels/dm/dm-header"
 import { DmLoadingFrame } from "@/components/community/channels/dm/dm-loading-frame"
@@ -66,6 +67,7 @@ import {
   useAddReactionApi,
   useCreateThread,
   useToggleReactionApi,
+  useDeleteMessage,
   useToggleMark,
   useUnblockUser,
 } from "@/hooks/community/mutations"
@@ -352,6 +354,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
   const toggleReaction = useToggleReactionApi()
   const addReaction = useAddReactionApi()
   const toggleMark = useToggleMark()
+  const { mutateAsync: deleteMessageAsync } = useDeleteMessage()
   const { mutateAsync: createThreadAsync } = useCreateThread()
 
   const goBack = useCallback(() => { uiHandlers.goBackMobile?.() }, [uiHandlers])
@@ -490,6 +493,17 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     },
     // A DM is a channel (type='dm'), so its id IS the mark route's channelId.
     onMark: (id: string) => toggleMark(dmId, id),
+    onDelete: async (id: string) => {
+      const assertActive = sendView.capture()
+      assertActive()
+      try {
+        await deleteMessageAsync({ channelId: dmId, messageId: id, assertActive })
+        toast("Message deleted")
+      } catch (error) {
+        if (!isAbortError(error)) toastApiError(error, "Failed to delete message", assertActive)
+        throw error
+      }
+    },
     onRetry: (id: string) => {
       if (!sendAllowedRef.current) return
       const m = messagesRef.current.find((x) => x.id === id)
@@ -511,7 +525,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     onPreviewAttachment: (attachment: FileAttachment) => {
       uiHandlers.previewAttachment?.(attachment)
     },
-  }), [toggleReaction, dmId, currentUser.id, addReaction, messagesRef, setReplyTo, insertComposerQuote, toggleMark, sendAllowedRef, retryDmMessage, sendView, communityRuntime.messageStream.actions, uiHandlers])
+  }), [toggleReaction, dmId, currentUser.id, addReaction, messagesRef, setReplyTo, insertComposerQuote, toggleMark, deleteMessageAsync, sendAllowedRef, retryDmMessage, sendView, communityRuntime.messageStream.actions, uiHandlers])
 
   const sendDmDecisionReply = useCallback(async (
     messageId: string,
@@ -746,6 +760,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
         onQuoteBlock: !inputActive || dmBlocked || !sendAllowed ? undefined : messageActions.onQuoteBlock,
         onSubmitDecisionCard: sendAllowed ? sendDmDecisionReply : undefined,
         onCopy: messageActions.onCopy,
+        onDelete: dmBlocked ? undefined : messageActions.onDelete,
         onMark: dmBlocked ? undefined : messageActions.onMark,
         onRetry: sendAllowed ? messageActions.onRetry : undefined,
         onDismiss: dmBlocked ? undefined : messageActions.onDismiss,

@@ -211,7 +211,7 @@ export async function createThreadForUser(
   const { messageId, actorUserId } = params
 
   const message = await queries.communityMessage.getMessage(db, messageId)
-  if (!message) return { ok: false, status: 404, error: "message not found" }
+  if (!message || message.deletedAt) return { ok: false, status: 404, error: "message not found" }
   if (!message.channelId) return { ok: false, status: 400, error: "message is not in a channel" }
 
   const auth = await requireChannelMember(db, message.channelId, actorUserId)

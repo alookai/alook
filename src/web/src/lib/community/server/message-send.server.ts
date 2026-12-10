@@ -393,7 +393,7 @@ export async function handleBotSend(
       () => queries.communityMessage.getMessageByChannelAndSeq(db, scopeTarget, body.replyToSeq!),
       { route: "community/messages:reply-lookup" },
     )
-    if (!replyTarget) {
+    if (!replyTarget || replyTarget.deletedAt) {
       return NextResponse.json({ error: `reply target #${body.replyToSeq} not found in ${body.channel}` }, { status: 400 })
     }
     replyToId = replyTarget.id

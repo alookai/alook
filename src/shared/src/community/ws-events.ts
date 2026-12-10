@@ -42,6 +42,18 @@ const communityMessageUpdatedSchema = z.strictObject({
   botTrigger: BotTriggerRequestPayloadSchema.optional(),
 }).refine((event) => event.approval !== undefined || event.botCreation !== undefined || event.serverSetup !== undefined || event.botTrigger !== undefined)
 
+const communityMessageDeleteSchema = z.strictObject({
+  type: z.literal("community:message.delete"),
+  channelId: string,
+  serverId: nullableString.optional(),
+  parentChannelId: string.optional(),
+  messageId: string,
+  seq: z.number().int().nonnegative(),
+  deletedAt: string,
+  lastMessageAt: nullableString,
+  wasPinned: z.boolean().optional(),
+})
+
 const communityReactionAddSchema = z.strictObject({
   type: z.literal("community:reaction.add"),
   channelId: string,
@@ -429,6 +441,7 @@ const commonCommunityEventSchemas = [
   communityBotPiiSchema,
   communityBotImStatusSchema,
   communityMessageUpdatedSchema,
+  communityMessageDeleteSchema,
   communityReactionAddSchema,
   communityReactionRemoveSchema,
   communityPinAddSchema,
@@ -487,6 +500,7 @@ export function communityWsEventSchemaForContract(contract: number = COMMUNITY_C
 export type CommunityWsEvent = z.infer<typeof CommunityWsEventSchema>
 export type CommunityMessageCreate = Extract<CommunityWsEvent, { type: "community:message.create" }>
 export type CommunityMessageUpdated = Extract<CommunityWsEvent, { type: "community:message.updated" }>
+export type CommunityMessageDelete = Extract<CommunityWsEvent, { type: "community:message.delete" }>
 export type CommunityReactionAdd = Extract<CommunityWsEvent, { type: "community:reaction.add" }>
 export type CommunityReactionRemove = Extract<CommunityWsEvent, { type: "community:reaction.remove" }>
 export type CommunityPinAdd = Extract<CommunityWsEvent, { type: "community:pin.add" }>
@@ -570,6 +584,7 @@ export type CommunityBotHostFrame = BotAddedFrame | BotUpdatedFrame | BotRemoved
 export const WS_EVENTS = {
   MESSAGE_CREATE: "community:message.create",
   MESSAGE_UPDATED: "community:message.updated",
+  MESSAGE_DELETE: "community:message.delete",
   REACTION_ADD: "community:reaction.add",
   REACTION_REMOVE: "community:reaction.remove",
   PIN_ADD: "community:pin.add",

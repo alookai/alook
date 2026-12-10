@@ -20,7 +20,7 @@ import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
 import { ApiError, isAbortError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
-import { captureCommunityLiveSnapshotToken, publishCommunityMessages, publishCommunityCreatedChannel } from "@/lib/community-db/sync"
+import { applySoftDeletedMessageToDb, captureCommunityLiveSnapshotToken, publishCommunityMessages, publishCommunityCreatedChannel } from "@/lib/community-db/sync"
 import { appendContiguousTailMessageToWindow } from "@/lib/community/messages/message-reconcile"
 import {
   projectPostedMessage,
@@ -804,5 +804,57 @@ export function useDeleteMention() {
     ...mutation,
     mutate: (input: DeleteMentionArgs, options?: Parameters<typeof mutation.mutate>[1]) => mutation.mutate({ input, original: origin.begin().token }, options),
     mutateAsync: (input: DeleteMentionArgs, options?: Parameters<typeof mutation.mutateAsync>[1]) => mutation.mutateAsync({ input, original: origin.begin().token }, options),
+  }
+}
+
+export type DeleteMessageArgs = {
+  channelId: string
+  messageId: string
+  wasPinned?: boolean
+  assertActive?: ActiveViewGuard
+}
+
+export function useDeleteMessage() {
+  const origin = useCommunityMutationOrigin()
+  type Original = ReturnType<typeof origin.begin>["token"]
+  const mutation = useMutation<
+    void,
+    Error,
+    { input: DeleteMessageArgs; original: Original }
+  >({
+    mutationFn: async ({ input, original }) => {
+      origin.assert(original)
+      input.assertActive?.()
+      await origin.request<void>(
+        original,
+        `/api/community/messages/${input.messageId}`,
+        { method: "DELETE" },
+      )
+    },
+    onSuccess: (_data, { input, original }) => {
+      try { origin.assert(original) } catch { return }
+      const registry = origin.registry
+      if (registry) {
+        const needsAttention = applySoftDeletedMessageToDb(registry, {
+          channelId: input.channelId,
+          messageId: input.messageId,
+          deletedAt: new Date().toISOString(),
+        })
+        if (input.wasPinned) {
+          void registry.queryClient.invalidateQueries({
+            queryKey: communityKeys.pins(input.channelId),
+            exact: true,
+          })
+        }
+        if (needsAttention) {
+          void reconcileAccountAttention(registry).catch(() => undefined)
+        }
+      }
+    },
+  })
+  return {
+    ...mutation,
+    mutate: (input: DeleteMessageArgs, options?: Parameters<typeof mutation.mutate>[1]) => mutation.mutate({ input, original: origin.begin().token }, options),
+    mutateAsync: (input: DeleteMessageArgs, options?: Parameters<typeof mutation.mutateAsync>[1]) => mutation.mutateAsync({ input, original: origin.begin().token }, options),
   }
 }

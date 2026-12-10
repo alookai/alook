@@ -116,6 +116,7 @@ export function useMessageListController({
   onScrollRoot,
   onScrollTargetConsumed,
   onUserTakeover,
+  onDelete,
 }: ResolvedMessageListProps, capsuleHeight = 0, virtualizerBridge?: VirtualizerScrollBridge) {
   const [jumpRevision, setJumpRevision] = useAtom(useCreateAtom(0))
   const [jumped, setJumped] = useAtom(useCreateAtom<string | null>(null))
@@ -664,7 +665,7 @@ export function useMessageListController({
 
   const retryOlder = useNeighborhoodPageTrigger({
     scrollRef,
-    count: items.length,
+    count: Math.max(items.length, messages.length),
     enabled: paginationEnabled && !olderPending && !initialLoadError && !!messageNeighborhood,
     hasMore: messageNeighborhood?.older,
     isFetching: olderFetching,
@@ -680,7 +681,7 @@ export function useMessageListController({
   })
   const retryNewer = useNeighborhoodPageTrigger({
     scrollRef,
-    count: items.length,
+    count: Math.max(items.length, messages.length),
     enabled: paginationEnabled && !newerPending && !initialLoadError && !!messageNeighborhood,
     hasMore: messageNeighborhood?.newer,
     isFetching: newerFetching,
@@ -773,6 +774,38 @@ export function useMessageListController({
     exitSelect()
   }, [exitSelect, setForwardOpen])
 
+  const [deletingMessageId, setDeletingMessageId] = useState<string | null>(null)
+  const [deletingPending, setDeletingPending] = useState(false)
+  const [deletingError, setDeletingError] = useState<string | null>(null)
+  const deletingMessage = useMemo(
+    () => (deletingMessageId ? messages.find((message) => message.id === deletingMessageId) ?? null : null),
+    [deletingMessageId, messages],
+  )
+  const requestDeleteMessage = useCallback((id: string) => {
+    setDeletingError(null)
+    setDeletingMessageId(id)
+  }, [])
+  const closeDeleteDialog = useCallback(() => {
+    if (deletingPending) return
+    setDeletingError(null)
+    setDeletingMessageId(null)
+  }, [deletingPending])
+  const confirmDeleteMessage = useCallback(() => {
+    if (!deletingMessageId || !onDelete || deletingPending) return
+    setDeletingPending(true)
+    setDeletingError(null)
+    void onDelete(deletingMessageId).then(
+      () => {
+        setDeletingPending(false)
+        setDeletingMessageId(null)
+      },
+      (error: unknown) => {
+        setDeletingPending(false)
+        setDeletingError(error instanceof Error ? error.message : "Failed to delete message")
+      },
+    )
+  }, [deletingMessageId, deletingPending, onDelete])
+
   return {
     scopeKey,
     items,
@@ -790,6 +823,12 @@ export function useMessageListController({
     copySelectedMessages,
     closeShare,
     closeForward,
+    deletingMessage,
+    deletingPending,
+    deletingError,
+    requestDeleteMessage,
+    closeDeleteDialog,
+    confirmDeleteMessage,
     onEnterSelectId,
     onToggleSelectId,
     togglePrivateEventGroup,

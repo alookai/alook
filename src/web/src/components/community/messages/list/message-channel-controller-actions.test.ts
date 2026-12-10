@@ -272,7 +272,7 @@ describe("createMessageActions", () => {
     expect(harness.onOpenThread).toHaveBeenCalledExactlyOnceWith("thread_1")
   })
 
-  it("reads latest context through one stable action object and has no delete action", () => {
+  it("reads latest context through one stable action object and exposes delete action", () => {
     const harness = setup()
     const latestReply = vi.fn()
     harness.messages.setState(() => [{
@@ -285,7 +285,7 @@ describe("createMessageActions", () => {
     harness.actionContext.setState((state) => ({ ...state, onOpenThread: latestReply }))
     harness.actions.onReply("m2")
     expect(harness.setReplyTo).toHaveBeenCalledWith({ id: "m2", authorName: "Latest", text: "new" })
-    expect("onDelete" in harness.actions).toBe(false)
+    expect(typeof harness.actions.onDelete).toBe("function")
   })
 
   it("selects the exact reply content for two messages by the same author", () => {

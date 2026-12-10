@@ -49,6 +49,7 @@ export function createMessageActions({
   pinMessageMutate,
   toggleMark,
   createThreadAsync,
+  deleteMessageAsync,
   messageScope,
   runAcceptedIntent,
 }: {
@@ -96,6 +97,12 @@ export function createMessageActions({
     name: string
     assertActive?: ActiveViewGuard
   }) => Promise<{ id: string }>
+  deleteMessageAsync: (input: {
+    channelId: string
+    messageId: string
+    wasPinned?: boolean
+    assertActive?: ActiveViewGuard
+  }) => Promise<void>
   messageScope: MessageStreamScope
   runAcceptedIntent: (nonce: string) => Promise<void>
 }): MessageActions {
@@ -194,6 +201,22 @@ export function createMessageActions({
         try { await navigator.clipboard.writeText(content); original(); toast("Copied to clipboard") }
         catch (error) { if (!isAbortError(error)) toastApiError(error, "Failed to copy message", original) }
       })()
+    },
+    onDelete: async (id) => {
+      const original = captureView(), context = actionContext.get()
+      original()
+      try {
+        await deleteMessageAsync({
+          channelId,
+          messageId: id,
+          wasPinned: context.pinnedIds.has(id),
+          assertActive: original,
+        })
+        if (current(original)) toast("Message deleted")
+      } catch (error) {
+        if (!isAbortError(error)) toastApiError(error, "Failed to delete message", original)
+        throw error
+      }
     },
     onRetry: (id) => {
       captureView()()

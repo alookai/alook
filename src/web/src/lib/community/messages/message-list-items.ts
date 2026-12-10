@@ -541,6 +541,18 @@ export function flattenMessageItems(
       eventIndex += 1
     }
 
+    if (m.deletedAt && !m.thread) {
+      continue
+    }
+
+    if (m.deletedAt && m.thread) {
+      flushMutedEventRun(items, mutedEventRun, expandedPrivateEventGroups)
+      flushBotErrorRun(m.id === newDividerBefore)
+      emitMessage(m, { forceUngrouped: true })
+      prevChat = null
+      continue
+    }
+
     if (m.type === "system") {
       flushBotErrorRun(m.id === newDividerBefore)
       const curDate = dateKey(m.createdAt)

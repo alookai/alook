@@ -14,6 +14,7 @@ import { resolveTargetForMember } from "@/lib/community/server/resolve-ref.serve
 import { isDmTarget } from "@/lib/community/server/message-handler.server"
 import {
   broadcastDeliveriesSafe,
+  fanOutToChannel,
   fanOutToServerMembers,
   fanOutToUsers,
 } from "@/lib/community/server/fanout.server"
@@ -60,88 +61,156 @@ export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx
 })
 
 /**
- * DELETE /api/community/messages/[id] — delete one canonical forum post.
+ * DELETE /api/community/messages/[id] — delete a forum post (hard delete) or
+ * soft-delete an ordinary message (tombstone + physical payload wipe).
  *
- * The path id is the opener MESSAGE, never the child channel. The server
- * resolves the unique child from the indexed parent-message relation, gates
- * the parent forum, then runs one D1 batch. Ordinary messages/DMs/replies and
- * text-channel thread openers deliberately remain unsupported in this first
- * version.
+ * Authorization for ordinary messages:
+ * - Message author (`message.authorId === actor.userId`) in any accessible surface
+ * - Owner of a bot author (`author.isBot && author.ownerUserId === actor.userId`)
+ * - Server Admin / Owner (`canManageServer`) in PUBLIC server channels and
+ *   their child threads (zero Admin bypass on private channels or private threads)
  */
 export const DELETE = withAuth(communityActorPolicy(), async (_req: NextRequest, ctx) => {
   if (ctx.actor.kind !== "human") return writeError("human session required", 401)
-  const openerId = ctx.params?.id
-  if (!openerId || openerId === REF_PLACEHOLDER_ID) return writeError("missing message id", 400)
+  const messageId = ctx.params?.id
+  if (!messageId || messageId === REF_PLACEHOLDER_ID) return writeError("missing message id", 400)
 
   const db = getPrimaryDb(ctx.env.DB)
-  const opener = await queries.communityMessage.getMessage(db, openerId)
-  if (!opener) return writeError("message not found", 404)
+  const message = await queries.communityMessage.getMessage(db, messageId)
+  if (!message) return writeError("message not found", 404)
 
   // Scope/visibility before ownership: a real but inaccessible message returns
   // the established per-surface 403/404 contract before we inspect its shape.
-  const access = await requireMessageSurfaceAccess(db, opener.channelId, ctx.actor.userId)
+  const access = await requireMessageSurfaceAccess(db, message.channelId, ctx.actor.userId)
   if (!access.ok) return writeError(access.error, access.status)
-  if (access.value.surface !== "channel" || access.value.channel.type !== "forum") {
-    return writeError("forum opener required", 409)
+
+  if (access.value.surface === "channel" && access.value.channel.type === "forum") {
+    const forum = access.value.channel
+    const child = await queries.communityChannel.getThreadChannelByParentMessage(
+      db,
+      forum.id,
+      messageId,
+    )
+    if (
+      !child ||
+      child.type !== "thread" ||
+      child.parentChannelId !== forum.id ||
+      child.parentMessageId !== messageId ||
+      !forum.serverId ||
+      child.serverId !== forum.serverId
+    ) {
+      return writeError("forum opener required", 409)
+    }
+
+    const membership = await requireServerMember(db, forum.serverId, ctx.actor.userId)
+    if (!membership.ok) return writeError(membership.error, membership.status)
+    if (message.authorId !== ctx.actor.userId && !canManageServer(membership.value?.role)) {
+      return writeError("forbidden", 403)
+    }
+
+    // Resolve the private audience before D1 cascades remove child/access rows.
+    const isPrivate = await queries.communityChannel.isChannelPrivate(db, forum.id)
+    const audience = isPrivate
+      ? await queries.communityChannel.getPrivateChannelAudienceUserIds(db, forum.id)
+      : null
+
+    const result = await queries.communityForumPostDelete.deleteForumPost(db, {
+      openerId: messageId,
+      openerSeq: message.seq,
+      forumChannelId: forum.id,
+      childChannelId: child.id,
+    })
+
+    if (result.deleted) {
+      await broadcastDeliveriesSafe(result.readStateRevisions.map((revision) => ({
+        userId: revision.userId,
+        event: {
+          type: WS_EVENTS.READ_STATE_ADVANCED,
+          revision: revision.revision,
+          inboxChanged: true,
+        },
+      })))
+      const event = {
+        type: WS_EVENTS.CHANNEL_DELETE,
+        serverId: forum.serverId,
+        channelId: child.id,
+        parentChannelId: forum.id,
+        parentMessageId: messageId,
+      } as const
+      if (audience) {
+        await fanOutToUsers(audience, event)
+      } else {
+        await fanOutToServerMembers(forum.serverId, event)
+      }
+    }
+
+    return new Response(null, { status: 204 })
   }
 
-  const forum = access.value.channel
-  const child = await queries.communityChannel.getThreadChannelByParentMessage(
-    db,
-    forum.id,
-    openerId,
-  )
-  if (
-    !child ||
-    child.type !== "thread" ||
-    child.parentChannelId !== forum.id ||
-    child.parentMessageId !== openerId ||
-    !forum.serverId ||
-    child.serverId !== forum.serverId
-  ) {
-    return writeError("forum opener required", 409)
+  if (message.type === "system") {
+    return writeError("system messages cannot be deleted", 409)
   }
 
-  const membership = await requireServerMember(db, forum.serverId, ctx.actor.userId)
-  if (!membership.ok) return writeError(membership.error, membership.status)
-  if (opener.authorId !== ctx.actor.userId && !canManageServer(membership.value?.role)) {
-    return writeError("forbidden", 403)
+  let allowed = message.authorId === ctx.actor.userId
+  if (!allowed) {
+    const author = await queries.user.getUserInternal(db, message.authorId)
+    if (author?.isBot && author.ownerUserId === ctx.actor.userId) {
+      allowed = true
+    }
+  }
+  if (!allowed && access.value.surface === "channel" && access.value.channel.serverId) {
+    const channel = access.value.channel
+    const privacyAnchorId = channel.type === "thread" && channel.parentChannelId
+      ? channel.parentChannelId
+      : channel.id
+    const [membership, isPrivate] = await Promise.all([
+      requireServerMember(db, channel.serverId, ctx.actor.userId),
+      queries.communityChannel.isChannelPrivate(db, privacyAnchorId),
+    ])
+    if (membership.ok && canManageServer(membership.value?.role) && !isPrivate) {
+      allowed = true
+    }
+  }
+  if (!allowed) return writeError("forbidden", 403)
+
+  if (message.deletedAt) {
+    return new Response(null, { status: 204 })
   }
 
-  // Resolve the private audience before D1 cascades remove child/access rows.
-  const isPrivate = await queries.communityChannel.isChannelPrivate(db, forum.id)
-  const audience = isPrivate
-    ? await queries.communityChannel.getPrivateChannelAudienceUserIds(db, forum.id)
-    : null
-
-  const result = await queries.communityForumPostDelete.deleteForumPost(db, {
-    openerId,
-    openerSeq: opener.seq,
-    forumChannelId: forum.id,
-    childChannelId: child.id,
+  const result = await queries.communityMessageDelete.softDeleteMessage(db, {
+    messageId: message.id,
+    channelId: message.channelId,
   })
 
   if (result.deleted) {
-    await broadcastDeliveriesSafe(result.readStateRevisions.map((revision) => ({
-      userId: revision.userId,
-      event: {
-        type: WS_EVENTS.READ_STATE_ADVANCED,
-        revision: revision.revision,
-        inboxChanged: true,
-      },
-    })))
-    const event = {
-      type: WS_EVENTS.CHANNEL_DELETE,
-      serverId: forum.serverId,
-      channelId: child.id,
-      parentChannelId: forum.id,
-      parentMessageId: openerId,
-    } as const
-    if (audience) {
-      await fanOutToUsers(audience, event)
-    } else {
-      await fanOutToServerMembers(forum.serverId, event)
+    if (result.orphanedR2Keys.length > 0 && ctx.env.COMMUNITY_MEDIA) {
+      await Promise.allSettled(
+        result.orphanedR2Keys.map((key) => ctx.env.COMMUNITY_MEDIA.delete(key)),
+      )
     }
+    if (result.readStateRevisions.length > 0) {
+      await broadcastDeliveriesSafe(result.readStateRevisions.map((revision) => ({
+        userId: revision.userId,
+        event: {
+          type: WS_EVENTS.READ_STATE_ADVANCED,
+          revision: revision.revision,
+          inboxChanged: true,
+        },
+      })))
+    }
+    const serverId = access.value.surface === "channel" ? access.value.channel.serverId : null
+    const parentChannelId = access.value.surface === "channel" ? access.value.channel.parentChannelId : null
+    await fanOutToChannel(message.channelId, {
+      type: WS_EVENTS.MESSAGE_DELETE,
+      channelId: message.channelId,
+      serverId,
+      ...(parentChannelId ? { parentChannelId } : {}),
+      messageId: message.id,
+      seq: message.seq,
+      deletedAt: result.deletedAt ?? new Date().toISOString(),
+      lastMessageAt: result.lastMessageAt,
+      wasPinned: result.wasPinned,
+    })
   }
 
   return new Response(null, { status: 204 })
@@ -221,7 +290,7 @@ async function handleBotResolve(
   }
 
   const row = await queries.communityMessage.getMessageByChannelAndSeq(db, scopeTarget, seq)
-  if (!row) return writeError(`no message with seq #${seq} in ${ref}`, 404)
+  if (!row || row.deletedAt) return writeError(`no message with seq #${seq} in ${ref}`, 404)
 
   const attachmentRows = await queries.communityAttachment.listByMessageIds(db, [row.id])
   const attachments = attachmentRows.map((a) => ({

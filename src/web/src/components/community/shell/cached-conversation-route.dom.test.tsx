@@ -43,7 +43,7 @@ vi.mock("@/hooks/community/mutations", () => ({
   useToggleReactionApi: () => vi.fn(), useAddReactionApi: () => vi.fn(),
   usePinMessage: () => ({mutate: vi.fn()}), useUnpinMessage: () => ({mutate: vi.fn()}),
   useToggleMark: () => vi.fn(),
-  useCreateThread: () => ({mutateAsync: vi.fn()}), useUploadFile: () => ({mutateAsync: vi.fn()}),
+  useCreateThread: () => ({mutateAsync: vi.fn()}), useDeleteMessage: () => ({mutateAsync: vi.fn()}), useUploadFile: () => ({mutateAsync: vi.fn()}),
 }))
 vi.mock("@/components/community/messages/composer/composer", () => ({ Composer: () => <div data-testid="qualified-composer" />, ComposerSkeleton: () => null }))
 vi.mock("@/components/community/messages/message-context-sheet", () => ({ MessageContextSheet: () => null }))

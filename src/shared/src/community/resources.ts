@@ -100,6 +100,7 @@ export const CommunityMessageResourceSchema = z.strictObject({
   seq: z.number().int().nonnegative(),
   authorId: id,
   createdAt: z.string(),
+  deletedAt: z.string().nullable().optional(),
   type: z.enum(["chat", "system", "question"]),
   content: z.string(),
   replyToId: nullableId,

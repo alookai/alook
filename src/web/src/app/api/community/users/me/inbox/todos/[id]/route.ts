@@ -11,7 +11,7 @@ export const DELETE = withAuth(humanAuthPolicy, async (_req, ctx) => {
 
   const db = getPrimaryDb(ctx.env.DB)
   const message = await queries.communityMessage.getMessage(db, messageId)
-  if (!message || message.type !== DECISION_CARD_MESSAGE_TYPE || message.authorId === ctx.userId) {
+  if (!message || message.deletedAt || message.type !== DECISION_CARD_MESSAGE_TYPE || message.authorId === ctx.userId) {
     return writeError("question message not found", 404)
   }
 

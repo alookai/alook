@@ -23,6 +23,8 @@ const mockGetChannelType = vi.fn()
 const mockGetChannel = vi.fn()
 const mockGetThreadChannelByParentMessage = vi.fn()
 const mockDeleteForumPost = vi.fn()
+const mockSoftDeleteMessage = vi.fn()
+const mockGetUserInternal = vi.fn()
 const mockGetMember = vi.fn()
 const mockIsChannelPrivate = vi.fn()
 const mockGetPrivateChannelAudienceUserIds = vi.fn()
@@ -35,6 +37,7 @@ const mockGetMessageByChannelAndSeq = vi.fn()
 const mockToAgentMessage = vi.fn()
 const mockResolveTargetForMember = vi.fn()
 const mockFanOutToServerMembers = vi.fn()
+const mockFanOutToChannel = vi.fn()
 const mockFanOutToUsers = vi.fn()
 const mockBroadcastToUserSafe = vi.fn()
 const mockBroadcastDeliveriesSafe = vi.fn()
@@ -53,12 +56,14 @@ vi.mock("@/lib/community/server/resolve-ref.server", () => ({
 }))
 vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToServerMembers: (...a: unknown[]) => mockFanOutToServerMembers(...a),
+  fanOutToChannel: (...a: unknown[]) => mockFanOutToChannel(...a),
   fanOutToUsers: (...a: unknown[]) => mockFanOutToUsers(...a),
   broadcastToUserSafe: (...a: unknown[]) => mockBroadcastToUserSafe(...a),
   broadcastDeliveriesSafe: (...a: unknown[]) => mockBroadcastDeliveriesSafe(...a),
 }))
 
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
   communityUserProfile: { getResourceProfiles: async (_db: unknown, ids: string[]) => ids.map(id => ({ id, name: "Alice", discriminator: "0042", avatar: null, avatarVersion: 0 })) },
   communityChannel: { getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a), getChannelType: (...a: unknown[]) => mockGetChannelType(...a), getChannel: (...a: unknown[]) => mockGetChannel(...a), getThreadChannelByParentMessage: (...a: unknown[]) => mockGetThreadChannelByParentMessage(...a), isChannelPrivate: (...a: unknown[]) => mockIsChannelPrivate(...a), getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a) },
   communityMessage: { getMessage: (...a: unknown[]) => mockGetMessage(...a), getMessagesByIdsInScope: (...a: unknown[]) => mockGetMessagesByIdsInScope(...a), getMessageByChannelAndSeq: (...a: unknown[]) => mockGetMessageByChannelAndSeq(...a) },
@@ -67,6 +72,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   communityReaction: { listReactionsByMessageIds: (...a: unknown[]) => mockListReactionsByMessageIds(...a) },
   communityMember: { getMember: (...a: unknown[]) => mockGetMember(...a) },
   communityForumPostDelete: { deleteForumPost: (...a: unknown[]) => mockDeleteForumPost(...a) },
+  communityMessageDelete: { softDeleteMessage: (...a: unknown[]) => mockSoftDeleteMessage(...a) },
   communityDm: { getDM: (...a: unknown[]) => mockGetDM(...a), getDMPeer: (...a: unknown[]) => mockGetDMPeer(...a) },
   communityFriendship: { isBlocked: (...a: unknown[]) => mockIsBlocked(...a) },
 }, { replace: true }))
@@ -372,6 +378,14 @@ describe("GET /api/community/messages/[id]", () => {
     expect(res.status).toBe(404)
   })
 
+  it("bot ref resolves to a soft-deleted message → 404", async () => {
+    mockResolveTargetForMember.mockResolvedValue({ kind: "channel", channelId: "c1" })
+    mockGetChannelForMember.mockResolvedValue({ id: "c1", serverId: "s1", type: "text" })
+    mockGetMessageByChannelAndSeq.mockResolvedValue({ id: "m42", channelId: "c1", deletedAt: "2026-07-03T01:00:00.000Z" })
+    const res = await GET(botReq("/s/general", "42"), ctxResolve)
+    expect(res.status).toBe(404)
+  })
+
   it("bot seq 0 → 404 (legacy pre-migration sentinel, never a real message)", async () => {
     const res = await GET(botReq("/s/general", "0"), ctxResolve)
     expect(res.status).toBe(404)
@@ -417,7 +431,17 @@ describe("DELETE /api/community/messages/[id]", () => {
       deleted: true,
       readStateRevisions: [],
     })
+    mockSoftDeleteMessage.mockResolvedValue({
+      deleted: true,
+      deletedAt: "2026-07-03T01:00:00.000Z",
+      lastMessageAt: "2026-07-03T00:00:00.000Z",
+      wasPinned: false,
+      orphanedR2Keys: [],
+      readStateRevisions: [],
+    })
+    mockGetUserInternal.mockResolvedValue({ id: "u2", isBot: false, ownerUserId: null })
     mockFanOutToServerMembers.mockResolvedValue(undefined)
+    mockFanOutToChannel.mockResolvedValue(undefined)
     mockBroadcastToUserSafe.mockResolvedValue(undefined)
   })
 
@@ -470,18 +494,123 @@ describe("DELETE /api/community/messages/[id]", () => {
   })
 
   it.each([
-    ["ordinary message", { id: "text_1", serverId: "server_1", type: "text" }],
-    ["reply/child message", { id: "child_1", serverId: "server_1", type: "thread" }],
-  ])("returns 409 for an accessible %s", async (_label, channel) => {
-    mockGetMessage.mockResolvedValue({ id: "opener_1", channelId: channel.id, authorId: "u1", seq: 3 })
+    ["ordinary text message", { id: "text_1", serverId: "server_1", type: "text" }],
+    ["thread reply message", { id: "child_1", serverId: "server_1", type: "thread" }],
+  ])("soft-deletes an author's accessible %s and fans out community:message.delete", async (_label, channel) => {
+    mockGetMessage.mockResolvedValue({ id: "msg_1", channelId: channel.id, authorId: "u1", seq: 3, type: "default", deletedAt: null })
     mockGetChannel.mockResolvedValue(channel)
     mockGetChannelForMember.mockResolvedValue(channel)
+    mockSoftDeleteMessage.mockResolvedValue({
+      deleted: true,
+      deletedAt: "2026-07-03T01:00:00.000Z",
+      lastMessageAt: "2026-07-03T00:00:00.000Z",
+      wasPinned: true,
+      orphanedR2Keys: ["channel/text_1/orphan.png"],
+      readStateRevisions: [{ userId: "u2", revision: 9 }],
+    })
 
-    const res = await DELETE(deleteReq(), { params: { id: "opener_1" } } as any)
+    const res = await DELETE(deleteReq(), { params: { id: "msg_1" } } as any)
 
-    expect(res.status).toBe(409)
-    expect(mockGetThreadChannelByParentMessage).not.toHaveBeenCalled()
+    expect(res.status).toBe(204)
     expect(mockDeleteForumPost).not.toHaveBeenCalled()
+    expect(mockSoftDeleteMessage).toHaveBeenCalledWith(primaryDb, {
+      messageId: "msg_1",
+      channelId: channel.id,
+    })
+    expect(cloudflareMocks.mediaDelete).toHaveBeenCalledWith("channel/text_1/orphan.png")
+    expect(mockBroadcastDeliveriesSafe).toHaveBeenCalledWith([
+      {
+        userId: "u2",
+        event: {
+          type: "community:read_state.advanced",
+          revision: 9,
+          inboxChanged: true,
+        },
+      },
+    ])
+    expect(mockFanOutToChannel).toHaveBeenCalledWith(channel.id, {
+      type: "community:message.delete",
+      channelId: channel.id,
+      serverId: "server_1",
+      messageId: "msg_1",
+      seq: 3,
+      deletedAt: "2026-07-03T01:00:00.000Z",
+      lastMessageAt: "2026-07-03T00:00:00.000Z",
+      wasPinned: true,
+    })
+  })
+
+  it("lets a bot owner delete a message authored by their own bot even in a DM or private channel", async () => {
+    mockGetMessage.mockResolvedValue({ id: "msg_bot", channelId: "priv_1", authorId: "bot_owned", seq: 4, type: "default", deletedAt: null })
+    mockGetChannel.mockResolvedValue({ id: "priv_1", serverId: "server_1", type: "text" })
+    mockGetChannelForMember.mockResolvedValue({ id: "priv_1", serverId: "server_1", type: "text" })
+    mockIsChannelPrivate.mockResolvedValue(true)
+    mockGetUserInternal.mockResolvedValue({ id: "bot_owned", isBot: true, ownerUserId: "u1" })
+
+    const res = await DELETE(deleteReq(), { params: { id: "msg_bot" } } as any)
+
+    expect(res.status).toBe(204)
+    expect(mockSoftDeleteMessage).toHaveBeenCalledWith(primaryDb, { messageId: "msg_bot", channelId: "priv_1" })
+  })
+
+  it("lets a server admin delete another user's message in a public channel or public thread", async () => {
+    mockGetMessage.mockResolvedValue({ id: "msg_other", channelId: "thread_pub", authorId: "u2", seq: 5, type: "default", deletedAt: null })
+    mockGetChannel.mockResolvedValue({ id: "thread_pub", serverId: "server_1", type: "thread", parentChannelId: "text_pub" })
+    mockGetChannelForMember.mockResolvedValue({ id: "thread_pub", serverId: "server_1", type: "thread", parentChannelId: "text_pub" })
+    mockIsChannelPrivate.mockResolvedValue(false)
+    mockGetMember.mockResolvedValue({ userId: "u1", serverId: "server_1", role: "admin" })
+
+    const res = await DELETE(deleteReq(), { params: { id: "msg_other" } } as any)
+
+    expect(res.status).toBe(204)
+    expect(mockIsChannelPrivate).toHaveBeenCalledWith(primaryDb, "text_pub")
+    expect(mockSoftDeleteMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ["private channel", { id: "priv_1", serverId: "server_1", type: "text" }, "priv_1"],
+    ["private thread", { id: "thread_priv", serverId: "server_1", type: "thread", parentChannelId: "priv_1" }, "priv_1"],
+  ])("forbids a server admin from deleting another user's message in a %s (zero admin bypass)", async (_label, channel, privacyAnchorId) => {
+    mockGetMessage.mockResolvedValue({ id: "msg_priv", channelId: channel.id, authorId: "u2", seq: 5, type: "default", deletedAt: null })
+    mockGetChannel.mockResolvedValue(channel)
+    mockGetChannelForMember.mockResolvedValue(channel)
+    mockIsChannelPrivate.mockResolvedValue(true)
+    mockGetMember.mockResolvedValue({ userId: "u1", serverId: "server_1", role: "owner" })
+
+    const res = await DELETE(deleteReq(), { params: { id: "msg_priv" } } as any)
+
+    expect(res.status).toBe(403)
+    expect(mockIsChannelPrivate).toHaveBeenCalledWith(primaryDb, privacyAnchorId)
+    expect(mockSoftDeleteMessage).not.toHaveBeenCalled()
+  })
+
+  it("lets a DM participant delete their own message and rejects deleting peer's message", async () => {
+    mockGetChannel.mockResolvedValue({ id: "dm_1", serverId: null, type: "dm" })
+    mockGetDM.mockResolvedValue({ id: "dm_1", lastMessageAt: null, createdAt: "2026-07-01T00:00:00.000Z" })
+    mockGetDMPeer.mockResolvedValue({ otherUserId: "u2" })
+    mockIsBlocked.mockResolvedValue(false)
+
+    mockGetMessage.mockResolvedValueOnce({ id: "msg_own", channelId: "dm_1", authorId: "u1", seq: 1, type: "default", deletedAt: null })
+    expect((await DELETE(deleteReq(), { params: { id: "msg_own" } } as any)).status).toBe(204)
+    expect(mockSoftDeleteMessage).toHaveBeenCalledTimes(1)
+
+    mockGetMessage.mockResolvedValueOnce({ id: "msg_peer", channelId: "dm_1", authorId: "u2", seq: 2, type: "default", deletedAt: null })
+    expect((await DELETE(deleteReq(), { params: { id: "msg_peer" } } as any)).status).toBe(403)
+    expect(mockSoftDeleteMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it("returns 409 for system messages and 204 idempotently for already soft-deleted messages", async () => {
+    mockGetChannel.mockResolvedValue({ id: "text_1", serverId: "server_1", type: "text" })
+    mockGetChannelForMember.mockResolvedValue({ id: "text_1", serverId: "server_1", type: "text" })
+
+    mockGetMessage.mockResolvedValueOnce({ id: "msg_sys", channelId: "text_1", authorId: "u1", seq: 2, type: "system", deletedAt: null })
+    expect((await DELETE(deleteReq(), { params: { id: "msg_sys" } } as any)).status).toBe(409)
+    expect(mockSoftDeleteMessage).not.toHaveBeenCalled()
+
+    mockGetMessage.mockResolvedValueOnce({ id: "msg_gone", channelId: "text_1", authorId: "u1", seq: 3, type: "default", deletedAt: "2026-07-03T01:00:00.000Z" })
+    expect((await DELETE(deleteReq(), { params: { id: "msg_gone" } } as any)).status).toBe(204)
+    expect(mockSoftDeleteMessage).not.toHaveBeenCalled()
+    expect(mockFanOutToChannel).not.toHaveBeenCalled()
   })
 
   it("rejects bot credentials before resolving the message", async () => {

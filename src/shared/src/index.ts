@@ -289,6 +289,7 @@ export type {
 export type {
   CommunityMessageCreate,
   CommunityMessageUpdated,
+  CommunityMessageDelete,
   CommunityReactionAdd,
   CommunityReactionRemove,
   CommunityPinAdd,

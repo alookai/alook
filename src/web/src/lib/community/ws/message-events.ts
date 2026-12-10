@@ -7,6 +7,7 @@ import {
   isAssignedDecisionCardForUser,
   type CommunityBotFollowUpdate,
   type CommunityMessageCreate,
+  type CommunityMessageDelete,
   type CommunityMessageUpdated,
   type CommunityPinAdd,
   type CommunityPinRemove,
@@ -208,5 +209,29 @@ export function handleMessageUpdated(
 
   if (event.approval && (event.approval.status !== "pending" || event.approval.waitingOn !== "you")) {
     invalidateFriends(context.projection)
+  }
+}
+
+export function handleMessageDelete(
+  event: CommunityMessageDelete,
+  context: CommunityWsHandlerContext,
+) {
+  if (event.wasPinned) {
+    invalidatePins(context.projection, event.channelId)
+  }
+  const registry = getCommunityDbRegistry(context.queryClient)
+  const needsAttentionReconcile = !registry || (
+    [...registry.collections.attentionScopes.values()].some(
+      (scope) => scope.channelId === event.channelId && ((scope.unreadCount ?? 0) > 0 || scope.attentionCount > 0),
+    )
+    || [...registry.collections.attentionItems.values()].some(
+      (item) => item.messageId === event.messageId,
+    )
+  )
+  if (needsAttentionReconcile) {
+    scheduleAccountAttentionReconcile(context.queryClient, {
+      channelId: event.channelId,
+      messageId: event.messageId,
+    })
   }
 }

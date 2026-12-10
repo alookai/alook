@@ -99,6 +99,7 @@ vi.mock("@/hooks/community/mutations", () => ({
   useUnpinMessage: () => { mocks.order.push("unpin"); return { mutate: mocks.unpinMutation } },
   useToggleMark: () => { mocks.order.push("mark"); return mocks.markMutation },
   useCreateThread: () => { mocks.order.push("thread"); return { mutateAsync: mocks.threadMutation } },
+  useDeleteMessage: () => ({ mutateAsync: mocks.uploadMutation }),
   useUploadFile: () => { mocks.order.push("upload"); return { mutateAsync: mocks.uploadMutation } },
 }))
 vi.mock("@/hooks/community/use-community-ws", () => ({

@@ -81,7 +81,7 @@ function ingestMessageResources(registry: CommunityDbRegistry, resources: readon
       const incomingById = new Map<string, CommunityMessageResource>()
       const nextRows = resources.map(resource => {
         const existing = registry.collections.messages.get(resource.id)
-        const mergedEmbeds = mergeDecisionCardEmbeds(existing?.embeds, resource.embeds)
+        const mergedEmbeds = resource.deletedAt ? undefined : mergeDecisionCardEmbeds(existing?.embeds, resource.embeds)
         const next: CommunityMessageResource = {
           ...resource,
           ...(mergedEmbeds !== undefined ? { embeds: mergedEmbeds } : {}),

@@ -35,6 +35,7 @@ export type MessageActions = {
   onMark: (id: string) => void
   onCreateThread: (id: string) => Promise<void>
   onCopy: (id: string, selectedText?: string) => void
+  onDelete: (id: string) => Promise<void>
   onRetry: (id: string) => void
   onDismiss: (id: string) => void
   onPreviewImage: (image: ImagePreview) => void
