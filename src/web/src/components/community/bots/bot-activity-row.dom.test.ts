@@ -243,7 +243,7 @@ describe("BotActivityRow — wake_trigger", () => {
     )
   })
 
-  it("renders IM trigger wakes for DM and group messages", () => {
+  it("renders IM trigger wakes for DM and group messages", async () => {
     const dmRenderer = render({
       id: "e-im-1",
       kind: "wake_trigger",
@@ -283,6 +283,35 @@ describe("BotActivityRow — wake_trigger", () => {
     expect(rowText(groupRenderer, "bot-activity-event-wake_trigger")).toBe(
       "Feishu / Lark · #release · Bob — Ship build 42?",
     )
+    groupRenderer.unmount()
+
+    const rawWechatId = "o9cq801234567890abcdef1234a1b2@im.wechat"
+    const opaqueRenderer = render({
+      id: "e-im-3",
+      kind: "wake_trigger",
+      payload: {
+        reason: "im",
+        triggerId: "im_3",
+        triggerName: "WeChat",
+        platform: "wechat",
+        senderLabel: rawWechatId,
+        summary: "Check the build log",
+      },
+      sessionId: null,
+      launchId: "im_3",
+      createdAt: "2026-11-28T05:02:00.000Z",
+    })
+    expect(rowText(opaqueRenderer, "bot-activity-event-wake_trigger")).toBe(
+      "WeChat · o9cq80…a1b2 — Check the build log",
+    )
+    const user = setupUser()
+    await user.hover(opaqueRenderer.getByRole("button"))
+    await waitFor(() =>
+      expect(opaqueRenderer.getByRole("tooltip").textContent).toBe(
+        `WeChat · ${rawWechatId} — Check the build log`,
+      ),
+    )
+    opaqueRenderer.unmount()
   })
 
   it("renders chat unread and mention wakes unchanged", () => {

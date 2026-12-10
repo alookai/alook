@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 import { MutedSystemEventFoldRow, MutedSystemEventRow } from "./muted-system-event"
-import { mutedSystemEventFromMessage, type PrivateEventItem } from "@/lib/community/private-events"
+import { mutedSystemEventFromMessage, privateEventFromAuditEvent, type PrivateEventItem } from "@/lib/community/private-events"
 
 beforeAll(() => {
   Object.defineProperty(window, "matchMedia", {
@@ -172,5 +172,32 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
     expect(rows[1]?.textContent).toContain("Nova")
     expect(rows[1]?.textContent).not.toContain("Nova Nova")
     expect(rows[1]?.textContent).toContain("left the group")
+  })
+
+  it("renders shortened opaque IM sender inline so message body stays visible while keeping full title on hover", () => {
+    const rawSender = "o9cq801234567890abcdef1234a1b2@im.wechat"
+    const mapped = privateEventFromAuditEvent({
+      id: "bae_im_row",
+      kind: "wake_trigger",
+      sessionId: null,
+      launchId: "del_im_row",
+      createdAt: "2026-12-10T16:28:00.000Z",
+      payload: {
+        reason: "im",
+        triggerId: "wh_wc",
+        triggerName: "WeChat",
+        platform: "wechat",
+        senderLabel: rawSender,
+        summary: "Sync release status at 10am",
+      },
+    })
+    expect(mapped).not.toBeNull()
+
+    const { container } = render(<MutedSystemEventRow event={mapped!} />)
+    const row = container.querySelector('[data-private-system-event="im"]')
+    const summaryEl = row?.querySelector(".truncate")
+    expect(summaryEl?.textContent).toBe("o9cq80…a1b2: Sync release status at 10am")
+    expect(summaryEl?.textContent).not.toContain("@im.wechat")
+    expect(summaryEl?.getAttribute("title")).toBe(`${rawSender}: Sync release status at 10am`)
   })
 })

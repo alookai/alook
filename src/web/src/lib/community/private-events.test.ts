@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { privateEventFromAuditEvent } from "./private-events"
+import { formatImSenderLabel, privateEventFromAuditEvent } from "./private-events"
 
 describe("privateEventFromAuditEvent", () => {
   it("maps schedule wake triggers into Schedule private events", () => {
@@ -118,6 +118,96 @@ describe("privateEventFromAuditEvent", () => {
       provider: "wechat",
       createdAt: "2026-11-30T06:03:00.000Z",
     })
+  })
+
+  it("shortens long opaque WeChat iLink, Feishu, Slack, and display-name sender labels while preserving full tooltip text", () => {
+    const ilinkId = "o9cq801234567890abcdef1234a1b2@im.wechat"
+    expect(privateEventFromAuditEvent({
+      id: "bae_im_ilink",
+      kind: "wake_trigger",
+      sessionId: null,
+      launchId: "del_im_ilink",
+      createdAt: "2026-11-30T06:03:10.000Z",
+      payload: {
+        reason: "im",
+        triggerId: "wh_wc",
+        triggerName: "WeChat",
+        platform: "wechat",
+        senderLabel: ilinkId,
+        summary: "Check production alert",
+      },
+    })).toEqual({
+      id: "bae_im_ilink",
+      eventKind: "im",
+      source: "WeChat",
+      summary: "o9cq80…a1b2: Check production alert",
+      summaryTitle: `${ilinkId}: Check production alert`,
+      provider: "wechat",
+      createdAt: "2026-11-30T06:03:10.000Z",
+    })
+
+    const feishuId = "ou_7d8a6e6df7621556ce0d21922b676706"
+    expect(privateEventFromAuditEvent({
+      id: "bae_im_feishu",
+      kind: "wake_trigger",
+      sessionId: null,
+      launchId: "del_im_feishu",
+      createdAt: "2026-11-30T06:03:20.000Z",
+      payload: {
+        reason: "im",
+        triggerId: "wh_fs",
+        triggerName: "Feishu",
+        platform: "feishu",
+        senderLabel: feishuId,
+        summary: "Release checklist ready",
+      },
+    })).toEqual({
+      id: "bae_im_feishu",
+      eventKind: "im",
+      source: "Feishu / Lark",
+      summary: "ou_7d8a…6706: Release checklist ready",
+      summaryTitle: `${feishuId}: Release checklist ready`,
+      provider: "feishu",
+      createdAt: "2026-11-30T06:03:20.000Z",
+    })
+
+    expect(privateEventFromAuditEvent({
+      id: "bae_im_sender_only",
+      kind: "wake_trigger",
+      sessionId: null,
+      launchId: "del_im_sender_only",
+      createdAt: "2026-11-30T06:03:30.000Z",
+      payload: {
+        reason: "im",
+        triggerId: "wh_wc",
+        triggerName: "WeChat",
+        platform: "wechat",
+        senderLabel: ilinkId,
+        summary: "",
+      },
+    })).toEqual({
+      id: "bae_im_sender_only",
+      eventKind: "im",
+      source: "WeChat",
+      summary: "o9cq80…a1b2",
+      summaryTitle: ilinkId,
+      provider: "wechat",
+      createdAt: "2026-11-30T06:03:30.000Z",
+    })
+  })
+
+  it("formats short, opaque, CJK, and emoji IM sender labels predictably", () => {
+    expect(formatImSenderLabel("Alice")).toBe("Alice")
+    expect(formatImSenderLabel("U07ABCD1234")).toBe("U07ABCD1234")
+    expect(formatImSenderLabel("wxbot@im.bot")).toBe("wxbot")
+    expect(formatImSenderLabel("o9cq801234567890abcdef1234@im.wechat")).toBe("o9cq80…1234")
+    expect(formatImSenderLabel("ou_7d8a6e6df7621556ce0d21922b676706")).toBe("ou_7d8a…6706")
+    expect(formatImSenderLabel("U07ABCDEF12345678")).toBe("U07ABCD…5678")
+    expect(formatImSenderLabel("@super_long_telegram_username")).toBe("@super_long_tel…")
+    expect(formatImSenderLabel("Alexandria Montgomery-Fitzgerald")).toBe("Alexandria Mont…")
+    expect(formatImSenderLabel("产品经理小王同学")).toBe("产品经理小王同学") // cjk-fixture
+    expect(formatImSenderLabel("产品经理小王同学很长昵称")).toBe("产品经理小王同…") // cjk-fixture
+    expect(formatImSenderLabel("Alice 🚀🌟🔥✨🎉🎊🎯")).toBe("Alice 🚀🌟🔥✨…")
   })
 
   it("ignores Alook chat wake triggers and non-wake audit events", () => {
