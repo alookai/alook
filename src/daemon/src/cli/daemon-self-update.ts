@@ -122,10 +122,65 @@ const defaultNpmLaunchFileProbe: NpmLaunchFileProbe = {
   },
 };
 
+function pathEnvironmentKey(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
+  if (platform !== "win32") return "PATH";
+  return Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH";
+}
+
 function pathEnvironment(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
-  if (platform !== "win32") return env.PATH;
-  const entry = Object.entries(env).find(([key]) => key.toLowerCase() === "path");
-  return entry?.[1];
+  return env[pathEnvironmentKey(env, platform)];
+}
+
+function normalizePathEntry(value: string, platform: NodeJS.Platform): string {
+  const pathApi = platform === "win32" ? path.win32 : path.posix;
+  const normalized = pathApi.normalize(value);
+  const root = pathApi.parse(normalized).root;
+  const trimmed = normalized === root ? normalized : normalized.replace(/[\\/]+$/, "");
+  return platform === "win32" ? trimmed.toLowerCase() : trimmed;
+}
+
+export function envWithNodeDirOnPath(
+  env: NodeJS.ProcessEnv = process.env,
+  nodePath: string = process.execPath,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  const pathApi = platform === "win32" ? path.win32 : path.posix;
+  if (!pathApi.isAbsolute(nodePath)) return { ...env };
+  const nodeDir = pathApi.dirname(nodePath);
+  if (!nodeDir) return { ...env };
+
+  const key = pathEnvironmentKey(env, platform);
+  const existing = env[key];
+  const entries = existing ? existing.split(pathApi.delimiter).filter((entry) => entry.length > 0) : [];
+  const target = normalizePathEntry(nodeDir, platform);
+  if (entries[0] && normalizePathEntry(entries[0], platform) === target) {
+    return { ...env };
+  }
+  const nextEntries = [nodeDir, ...entries.filter((entry) => normalizePathEntry(entry, platform) !== target)];
+  return {
+    ...env,
+    [key]: nextEntries.join(pathApi.delimiter),
+  };
+}
+
+function siblingNpmCandidates(nodePath: string, platform: NodeJS.Platform): string[] {
+  const pathApi = platform === "win32" ? path.win32 : path.posix;
+  if (!pathApi.isAbsolute(nodePath)) return [];
+  const nodeDir = pathApi.dirname(nodePath);
+  if (!nodeDir) return [];
+  if (platform === "win32") {
+    return [
+      pathApi.join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"),
+      pathApi.join(nodeDir, "npm.exe"),
+      pathApi.join(nodeDir, "npm.cmd"),
+      pathApi.join(nodeDir, "npm.bat"),
+      pathApi.join(nodeDir, "npm"),
+    ];
+  }
+  return [
+    pathApi.resolve(nodeDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
+    pathApi.join(nodeDir, "npm"),
+  ];
 }
 
 function launchFromNpmPath(args: {
@@ -174,6 +229,17 @@ export function resolveNpmLaunchCommand(options: {
     if (launch) return launch;
   }
 
+  for (const candidate of siblingNpmCandidates(nodePath, platform)) {
+    const launch = launchFromNpmPath({
+      npmPath: candidate,
+      platform,
+      nodePath,
+      probe,
+      requireExecutable: platform !== "win32",
+    });
+    if (launch) return launch;
+  }
+
   const pathApi = platform === "win32" ? path.win32 : path.posix;
   const names = platform === "win32" ? ["npm.exe", "npm.cmd", "npm.bat", "npm"] : ["npm"];
   const pathValue = pathEnvironment(env, platform);
@@ -190,7 +256,7 @@ export function resolveNpmLaunchCommand(options: {
       if (launch) return launch;
     }
   }
-  throw new Error("npm launch context unavailable and no safe npm executable was found on PATH; daemon remains online");
+  throw new Error("npm launch context unavailable and no safe npm executable was found on PATH or beside Node; daemon remains online");
 }
 
 function readTestPackageMap(baseDir: string, machineId: string): Record<string, string> | null {
@@ -277,6 +343,11 @@ export function createDaemonSelfUpdateHandler(
         ...current,
       };
       writePrivateJsonAtomic(intentPath(context.baseDir, context.machineId), intent);
+      const childEnv = envWithNodeDirOnPath(
+        deps.npmLaunchEnv ?? process.env,
+        deps.npmLaunchNodePath ?? process.execPath,
+        deps.npmLaunchPlatform ?? process.platform,
+      );
       const logFd = openUpdateLog(context.baseDir, context.machineId);
       try {
         const child = (deps.spawnProcess ?? spawn)(npmLaunch.file, [
@@ -289,6 +360,7 @@ export function createDaemonSelfUpdateHandler(
             requestId,
           }),
         ], {
+          env: childEnv,
           detached: true,
           shell: false,
           stdio: ["ignore", logFd, logFd],

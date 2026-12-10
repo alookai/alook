@@ -38,6 +38,7 @@ import { MAX_PROFILE_ABOUT_LENGTH } from "@alook/shared/constants/community";
 import { nowLocalISO } from "../util/local-time.js";
 import { formatAgentMessages } from "../util/agent-message.js";
 import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/system-prompt.js";
+import { checkSupportedNodeVersion } from "./node-version.js";
 
 /** The mandatory output envelope. Null/undefined fields are stripped on print. */
 interface Envelope {
@@ -1378,5 +1379,10 @@ try {
 }
 
 if (isMainModule) {
+  const versionCheck = checkSupportedNodeVersion();
+  if (!versionCheck.ok) {
+    process.stderr.write(`${versionCheck.message}\n`);
+    process.exit(1);
+  }
   void main().then((code) => { process.stdout.write("", () => process.exit(code)); });
 }

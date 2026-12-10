@@ -278,8 +278,8 @@ describe("PairMachineSheet desktop daemon integration", () => {
   it("keeps the command fallback and explains an unavailable Desktop runtime", async () => {
     mocks.invoke.mockResolvedValue({
       available: false,
-      reason: "npm was not found. Install npm with Node.js and try again.",
-      nodeVersion: "v16.0.0",
+      reason: "npm 8.5.1 is too old. npm 10.0.0 or newer is required (Node.js v22.12.0 detected); upgrade Node.js/npm or remove the older system npm from your default shell PATH and try again.",
+      nodeVersion: "v22.12.0",
     })
     const renderer = render(React.createElement(PairMachineSheet, {
       open: true,
@@ -290,8 +290,10 @@ describe("PairMachineSheet desktop daemon integration", () => {
     }))
 
     await waitFor(() => expect(renderer.queryAllByTestId(tid.machinePairDesktopConnect)).toHaveLength(0))
-    expect(renderer.getByTestId(tid.machinePairRuntimeHint).textContent)
-      .toContain("npm was not found")
+    const hint = renderer.getByTestId(tid.machinePairRuntimeHint).textContent ?? ""
+    expect(hint).toContain("npm 8.5.1 is too old")
+    expect(hint).toContain("npm 10.0.0 or newer is required")
+    expect(renderer.getByText(/Requires Node\.js 22\.12\+ & npm 10\+\./)).toBeInTheDocument()
     expect(await renderer.findByTestId(tid.machinePairCommand)).toBeInTheDocument()
     expect(renderer.getByTestId(tid.machinePairCopy)).toBeInTheDocument()
   })
