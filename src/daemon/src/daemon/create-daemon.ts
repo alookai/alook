@@ -277,8 +277,8 @@ export interface CreateDaemonOptions {
   /** Override the typing heartbeat interval (primarily for tests; default 5_000ms). */
   typingHeartbeatMs?: number;
   /**
-   * Max duration an unfollowed channel keeps typing when the agent is
-   * concurrently active/following another channel (default 30_000ms).
+   * Max duration an unfollowed channel keeps typing when the agent has
+   * concurrent active work in multiple channels during the same run (default 30_000ms).
    */
   concurrentUnfollowedTypingMaxMs?: number;
   /** Called when the server rejects our machine key (fatal — no reconnect). */
@@ -1040,23 +1040,20 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   }
   function activateFollowedTypingChannels(agentId: string): void {
     const scopes = followedTypingScopes(agentId);
-    if (scopes.length > 0) activateTypingChannels(agentId, scopes);
+    if (scopes.length > 0) activateTypingChannels(agentId, scopes, { passive: true });
   }
   function emitTypingHeartbeatTick(agentId: string): void {
     if (managerRef?.agentActivity(agentId) === "running") {
       for (const scope of followedTypingScopes(agentId)) {
-        typingTracker.add(agentId, scope.channelId, scope.channel);
+        typingTracker.add(agentId, scope.channelId, scope.channel, undefined, { passive: true });
       }
     }
     const entries = typingTracker.snapshotEntries(agentId);
     const nowMs = Date.now();
     const isConcurrent = typingTracker.isConcurrent(agentId);
-    const followedList = followWatchdogRef?.getFollowedChannels(agentId) ?? [];
     for (const { channelId, activatedAtMs } of entries) {
       const isFollowed = Boolean(followWatchdogRef?.findFollowedChannel(agentId, { channelId }));
-      const hasOtherChannel = isConcurrent
-        || (!isFollowed && followedList.some((entry) => entry.channelId && entry.channelId !== channelId));
-      if (!isFollowed && hasOtherChannel && nowMs - activatedAtMs >= concurrentUnfollowedTypingMaxMs) {
+      if (!isFollowed && isConcurrent && nowMs - activatedAtMs >= concurrentUnfollowedTypingMaxMs) {
         if (typingTracker.remove(agentId, channelId)) {
           channel.reportAgentTypingStop?.({ agentId, channelId });
         }
@@ -1081,12 +1078,16 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     timer.unref?.();
     typingHeartbeats.set(agentId, timer);
   }
-  function activateTypingChannels(agentId: string, channels: readonly TypingChannelScope[]): void {
+  function activateTypingChannels(
+    agentId: string,
+    channels: readonly TypingChannelScope[],
+    options?: { passive?: boolean },
+  ): void {
     if (stopping || channels.length === 0) return;
     const added: string[] = [];
     for (const scope of channels) {
       if (!scope.channelId) continue;
-      if (typingTracker.add(agentId, scope.channelId, scope.channel)) {
+      if (typingTracker.add(agentId, scope.channelId, scope.channel, undefined, options)) {
         added.push(scope.channelId);
       }
     }
@@ -1112,6 +1113,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         channel.reportAgentTypingStop?.({ agentId, channelId });
       }
     }
+    typingTracker.resetConcurrency(agentId);
   }
   function emitTypingStopsForActiveScopes(agentId: string): void {
     for (const channelId of typingTracker.snapshot(agentId)) {

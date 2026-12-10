@@ -91,4 +91,28 @@ describe("typingScopeTracker", () => {
     t.clear("bot_1");
     expect(t.isConcurrent("bot_1")).toBe(false);
   });
+
+  it("does not flip isConcurrent when passive pre-existing follow scopes are added alongside one active channel", () => {
+    const t = createTypingScopeTracker();
+    t.add("bot_1", "ch_followed_idle", "/Alook#5620/old", 1000, { passive: true });
+    t.add("bot_1", "ch_active", "/Alook#5620/new", 1100);
+    expect(t.isConcurrent("bot_1")).toBe(false);
+    expect(t.snapshot("bot_1").sort()).toEqual(["ch_active", "ch_followed_idle"]);
+
+    // Passive refresh must not reset an already-present active channel's timestamp.
+    expect(t.add("bot_1", "ch_active", undefined, 5000, { passive: true })).toBe(false);
+    expect(t.snapshotEntries("bot_1")).toContainEqual({ channelId: "ch_active", activatedAtMs: 1100 });
+
+    // Active work in a second channel (including the followed channel) flips concurrent.
+    t.add("bot_1", "ch_followed_idle", undefined, 2000);
+    expect(t.isConcurrent("bot_1")).toBe(true);
+
+    // resetConcurrency clears per-turn concurrency without dropping surviving followed scopes.
+    t.remove("bot_1", "ch_active");
+    t.resetConcurrency("bot_1");
+    expect(t.isConcurrent("bot_1")).toBe(false);
+    expect(t.snapshot("bot_1")).toEqual(["ch_followed_idle"]);
+    t.add("bot_1", "ch_next_single", undefined, 3000);
+    expect(t.isConcurrent("bot_1")).toBe(false);
+  });
 });
