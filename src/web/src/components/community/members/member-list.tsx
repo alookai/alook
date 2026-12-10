@@ -38,13 +38,14 @@ import {
   isPresenceOnline,
   isServerOwner,
   ROLES,
+  type ChannelPermission,
   type CommunityRole as Role,
 } from "@alook/shared"
 import { MemberIdentityRow } from "./member-identity-row"
 import { VirtualRows } from "../messages/list/virtual-cursor-list"
 
 type ManageConfirm = { kind: "leave" | "remove"; memberId: string }
-type ReadOnlyMemberTab = "can_post" | "read_only"
+type ReadOnlyMemberTab = "can_post" | "read_only" | "no_access"
 
 const SETTABLE_ROLES: Role[] = ["admin", "member"]
 
@@ -267,22 +268,72 @@ export function MemberList({
     onSearch(query)
   }, [query, onSearch, source.signal, source])
 
-  const { canPostMembers, readOnlyMembers } = useMemo(() => {
-    if (!readOnlyPosters) return { canPostMembers: members, readOnlyMembers: [] as Member[] }
+  const { canPostMembers, readOnlyMembers, noAccessMembers, showPermissionTabs, showNoAccessTab } = useMemo(() => {
+    if (!readOnlyPosters) {
+      return {
+        canPostMembers: members,
+        readOnlyMembers: [] as Member[],
+        noAccessMembers: [] as Member[],
+        showPermissionTabs: false,
+        showNoAccessTab: false,
+      }
+    }
+    const isUnified = readOnlyPosters.readOnlyUserIds !== undefined || readOnlyPosters.noAccessUserIds !== undefined
+    const isReadOnlyMode = readOnlyPosters.isReadOnlyChannel ?? !isUnified
     const canPost: Member[] = []
     const readOnly: Member[] = []
+    const noAccess: Member[] = []
     for (const member of members) {
-      if (canManageServer(member.role) || readOnlyPosters.allowedUserIds.has(member.userId)) {
+      if (isUnified) {
+        if (readOnlyPosters.noAccessUserIds?.has(member.userId)) {
+          noAccess.push(member)
+        } else if (readOnlyPosters.readOnlyUserIds?.has(member.userId)) {
+          readOnly.push(member)
+        } else if (
+          isReadOnlyMode
+          && !(member.kind !== "bot" && canManageServer(member.role))
+          && !readOnlyPosters.allowedUserIds.has(member.userId)
+        ) {
+          readOnly.push(member)
+        } else {
+          canPost.push(member)
+        }
+      } else if (canManageServer(member.role) || readOnlyPosters.allowedUserIds.has(member.userId)) {
         canPost.push(member)
       } else {
         readOnly.push(member)
       }
     }
-    return { canPostMembers: canPost, readOnlyMembers: readOnly }
+    const hasNoAccessTab = Boolean(
+      readOnlyPosters.canManage
+      && (readOnlyPosters.botDefaultPermission === "none" || noAccess.length > 0),
+    )
+    const hasTabs =
+      isReadOnlyMode
+      || readOnlyPosters.botDefaultPermission === "read"
+      || readOnly.length > 0
+      || hasNoAccessTab
+    return {
+      canPostMembers: canPost,
+      readOnlyMembers: readOnly,
+      noAccessMembers: noAccess,
+      showPermissionTabs: hasTabs,
+      showNoAccessTab: hasNoAccessTab,
+    }
   }, [members, readOnlyPosters])
-  const visibleMembers = readOnlyPosters
-    ? (readOnlyTab === "can_post" ? canPostMembers : readOnlyMembers)
-    : members
+
+  const effectiveTab: ReadOnlyMemberTab =
+    readOnlyTab === "no_access" && !showNoAccessTab ? "can_post" : readOnlyTab
+
+  const visibleMembers = showPermissionTabs
+    ? effectiveTab === "can_post"
+      ? canPostMembers
+      : effectiveTab === "read_only"
+        ? readOnlyMembers
+        : noAccessMembers
+    : readOnlyPosters
+      ? canPostMembers
+      : members
   const items = useMemo(() => flattenGroups(visibleMembers), [visibleMembers])
   const duplicateNames = useMemo(() => computeDuplicateNames(visibleMembers), [visibleMembers])
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -398,18 +449,21 @@ export function MemberList({
             )}
           </div>
         )}
-        {readOnlyPosters && (
+        {showPermissionTabs && (
           <div className="shrink-0 border-b border-border/60 px-4 py-2.5">
             <Tabs
-              value={readOnlyTab}
+              value={effectiveTab}
               onValueChange={(value) => setReadOnlyTab(value as ReadOnlyMemberTab)}
               className="gap-0"
             >
-              <TabsList aria-label="Channel posting access" className="grid w-full grid-cols-2">
+              <TabsList
+                aria-label="Channel posting access"
+                className={showNoAccessTab ? "grid w-full grid-cols-3" : "grid w-full grid-cols-2"}
+              >
                 <TabsTrigger
                   value="can_post"
                   data-testid={tid.memberListTabCanPost}
-                  className="justify-center gap-1.5 text-xs tabular-nums"
+                  className="justify-center gap-1 text-xs tabular-nums"
                 >
                   <span>Can post</span>
                   <span className="text-muted-foreground">{canPostMembers.length}</span>
@@ -417,20 +471,34 @@ export function MemberList({
                 <TabsTrigger
                   value="read_only"
                   data-testid={tid.memberListTabReadOnly}
-                  className="justify-center gap-1.5 text-xs tabular-nums"
+                  className="justify-center gap-1 text-xs tabular-nums"
                 >
                   <span>Read-only</span>
                   <span className="text-muted-foreground">{readOnlyMembers.length}</span>
                 </TabsTrigger>
+                {showNoAccessTab && (
+                  <TabsTrigger
+                    value="no_access"
+                    data-testid={tid.memberListTabNoAccess}
+                    className="justify-center gap-1 text-xs tabular-nums"
+                  >
+                    <span>No access</span>
+                    <span className="text-muted-foreground">{noAccessMembers.length}</span>
+                  </TabsTrigger>
+                )}
               </TabsList>
             </Tabs>
           </div>
         )}
         <ScrollArea className="min-h-0 flex-1" viewportClassName="scroll-fade-y scroll-fade-4" viewportRef={scrollRef}>
           <div className="px-4">
-            {readOnlyPosters && items.length === 0 ? (
+            {showPermissionTabs && items.length === 0 ? (
               <div className="py-8 text-center text-xs text-muted-foreground">
-                {readOnlyTab === "read_only" ? "Everyone here can post" : "No members can post"}
+                {effectiveTab === "no_access"
+                  ? "No hidden members or bots"
+                  : effectiveTab === "read_only"
+                    ? "Everyone here can post"
+                    : "No members can post"}
               </div>
             ) : null}
             <VirtualRows
@@ -536,25 +604,97 @@ function MemberRow({
   manageContext?: MemberManageContext
   readOnlyPosters?: ReadOnlyPostersConfig
 }) {
-  const canTogglePoster = Boolean(readOnlyPosters?.canManage && actionsEnabled && !canManageServer(mem.role))
+  const isHumanAdmin = mem.kind !== "bot" && canManageServer(mem.role)
+  const canManageMemberPermission = Boolean(readOnlyPosters?.canManage && actionsEnabled && !isHumanAdmin)
+  const isReadOnlyChannel = readOnlyPosters?.isReadOnlyChannel ?? (readOnlyPosters !== undefined && readOnlyPosters.onSetPermission === undefined)
   const isAllowedPoster = Boolean(readOnlyPosters?.allowedUserIds.has(mem.userId))
+  const effectivePermission: ChannelPermission = readOnlyPosters?.noAccessUserIds?.has(mem.userId)
+    ? "none"
+    : readOnlyPosters?.readOnlyUserIds?.has(mem.userId)
+      ? "read"
+      : isReadOnlyChannel && !isHumanAdmin && !isAllowedPoster
+        ? "read"
+        : "write"
+  const activeOverride = readOnlyPosters?.overridesByUserId?.get(mem.userId)
   const posterPending = Boolean(readOnlyPosters?.pendingUserIds?.has(mem.userId))
-  const posterToggleItem = canTogglePoster ? (
-    <ContextMenuItem
-      data-testid={tid.memberPosterToggleMenuItem(mem.userId)}
-      disabled={posterPending}
-      onClick={() => readOnlyPosters?.onTogglePoster?.(mem, !isAllowedPoster)}
-    >
-      {isAllowedPoster ? (
-        <>
-          <Lock className="size-4" /> Set to read-only
-        </>
-      ) : (
-        <>
-          <Pencil className="size-4" /> Allow posting
-        </>
+  const showQuickPosterToggle = Boolean(canManageMemberPermission && isReadOnlyChannel && readOnlyPosters?.onTogglePoster)
+  const showPermissionSubmenu = Boolean(canManageMemberPermission && readOnlyPosters?.onSetPermission)
+  const posterToggleItem = (showQuickPosterToggle || showPermissionSubmenu) ? (
+    <>
+      {showQuickPosterToggle && (
+        <ContextMenuItem
+          data-testid={tid.memberPosterToggleMenuItem(mem.userId)}
+          disabled={posterPending}
+          onClick={() => readOnlyPosters?.onTogglePoster?.(mem, effectivePermission !== "write")}
+        >
+          {effectivePermission === "write" ? (
+            <>
+              <Lock className="size-4" /> Set to read-only
+            </>
+          ) : (
+            <>
+              <Pencil className="size-4" /> Allow posting
+            </>
+          )}
+        </ContextMenuItem>
       )}
-    </ContextMenuItem>
+      {showPermissionSubmenu && (
+        <ContextMenuSub>
+          <ContextMenuSubTrigger
+            data-testid={tid.memberPermissionMenuTrigger(mem.userId)}
+            disabled={posterPending}
+          >
+            <Lock className="size-4" />
+            Channel permission
+          </ContextMenuSubTrigger>
+          <ContextMenuSubContent>
+            <ContextMenuRadioGroup
+              value={effectivePermission}
+              onValueChange={(value) => {
+                const next = value as ChannelPermission
+                if (next !== effectivePermission || activeOverride !== next) {
+                  readOnlyPosters?.onSetPermission?.(mem, next)
+                }
+              }}
+            >
+              <ContextMenuRadioItem
+                value="write"
+                data-testid={tid.memberPermissionOption(mem.userId, "write")}
+                closeOnClick
+              >
+                Can write
+              </ContextMenuRadioItem>
+              <ContextMenuRadioItem
+                value="read"
+                data-testid={tid.memberPermissionOption(mem.userId, "read")}
+                closeOnClick
+              >
+                Read-only
+              </ContextMenuRadioItem>
+              <ContextMenuRadioItem
+                value="none"
+                data-testid={tid.memberPermissionOption(mem.userId, "none")}
+                closeOnClick
+              >
+                No access
+              </ContextMenuRadioItem>
+            </ContextMenuRadioGroup>
+            {activeOverride !== undefined && readOnlyPosters?.onResetPermission && (
+              <>
+                <ContextMenuSeparator />
+                <ContextMenuItem
+                  data-testid={tid.memberPermissionReset(mem.userId)}
+                  disabled={posterPending}
+                  onClick={() => readOnlyPosters.onResetPermission?.(mem)}
+                >
+                  Reset to channel default
+                </ContextMenuItem>
+              </>
+            )}
+          </ContextMenuSubContent>
+        </ContextMenuSub>
+      )}
+    </>
   ) : null
   const button = (
     <button

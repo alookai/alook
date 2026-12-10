@@ -11,8 +11,9 @@ describe("resolveChannelByNameForMember — native SQLite scope", () => {
   beforeEach(() => {
     sqlite = new Sqlite(":memory:");
     sqlite.exec(`
-      CREATE TABLE user (id TEXT PRIMARY KEY);
+      CREATE TABLE user (id TEXT PRIMARY KEY, isBot INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE community_server (id TEXT PRIMARY KEY);
+      CREATE TABLE community_category (id TEXT PRIMARY KEY, private INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE community_server_member (
         id TEXT PRIMARY KEY, server_id TEXT NOT NULL, user_id TEXT NOT NULL,
         role TEXT NOT NULL DEFAULT 'member', joined_at TEXT NOT NULL,
@@ -26,10 +27,16 @@ describe("resolveChannelByNameForMember — native SQLite scope", () => {
         message_count INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0,
         parent_message_id TEXT, last_message_at TEXT,
         created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z',
-        posting_policy TEXT NOT NULL DEFAULT 'everyone'
+        posting_policy TEXT NOT NULL DEFAULT 'everyone',
+        bot_default_permission TEXT NOT NULL DEFAULT 'write'
+      );
+      CREATE TABLE community_channel_member (
+        id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, user_id TEXT NOT NULL,
+        relation TEXT NOT NULL DEFAULT 'access',
+        UNIQUE(channel_id, user_id, relation)
       );
       CREATE TABLE community_message (id TEXT PRIMARY KEY, channel_id TEXT NOT NULL);
-      INSERT INTO user VALUES ('u_1'), ('u_2'), ('u_peer'), ('u_none');
+      INSERT INTO user (id) VALUES ('u_1'), ('u_2'), ('u_peer'), ('u_none');
       INSERT INTO community_server VALUES ('srv_1'), ('srv_2');
       INSERT INTO community_server_member (id, server_id, user_id, joined_at) VALUES
         ('m_1a', 'srv_1', 'u_1', '2025-01-01T00:00:00.000Z'),
@@ -95,6 +102,7 @@ describe("resolveChannelByNameForMember — native SQLite scope", () => {
       lastMessageAt: null,
       createdAt: "2026-01-01T00:00:00.000Z",
       postingPolicy: "everyone",
+      botDefaultPermission: "write",
     }]);
   });
 });

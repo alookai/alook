@@ -53,6 +53,7 @@ export const CommunityChannelResourceSchema = z.strictObject({
   position: z.number(),
   archived: z.boolean(),
   postingPolicy: z.enum(["everyone", "admins_only"]).optional(),
+  botDefaultPermission: z.enum(["write", "read", "none"]).optional(),
   createdAt: z.string(),
   lastMessageAt: z.string().nullable(),
   messageCount: z.number().int().nonnegative(),

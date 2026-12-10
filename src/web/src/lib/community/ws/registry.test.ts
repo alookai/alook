@@ -53,6 +53,7 @@ vi.mock("./structure-tree-events", () => ({
 }))
 vi.mock("./membership-events", () => ({
   handleChannelMembershipChange: handlers.handleChannelMembershipChange,
+  handleChannelPermissionChange: handlers.handleChannelPermissionChange,
   handleChannelPosterChange: handlers.handleChannelPosterChange,
   handleChannelMemberEvent: handlers.handleChannelMemberEvent,
   handleMemberJoin: handlers.handleMemberJoin,
@@ -95,7 +96,7 @@ describe("community WebSocket registry", () => {
   it("has exactly one entry for each runtime event type", () => {
     const eventTypes = Object.values(WS_EVENTS).sort()
     const registryTypes = Object.keys(communityWsRegistry).sort()
-    expect(eventTypes).toHaveLength(53)
+    expect(eventTypes).toHaveLength(54)
     expect(eventTypes).not.toContain("community:channel.member_add")
     expect(eventTypes).not.toContain("community:channel.member_remove")
     expect(registryTypes).toEqual(eventTypes)
@@ -143,6 +144,7 @@ describe("community WebSocket registry", () => {
     ["community:server_rail.changed", "handleServerRailChanged"],
     ["community:member.join", "handleMemberJoin"],
     ["community:channel.poster.change", "handleChannelPosterChange"],
+    ["community:channel.permission.change", "handleChannelPermissionChange"],
     ["community:friend.accept", "handleFriendEvent"],
     ["community:presence.update", "handlePresenceUpdate"],
     ["community:status.update", "handleStatusUpdate"],

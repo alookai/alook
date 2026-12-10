@@ -33,7 +33,8 @@ describe("child channel message enrichment against real SQLite", () => {
         parent_message_id TEXT,
         last_message_at TEXT,
         created_at TEXT NOT NULL,
-        posting_policy TEXT NOT NULL DEFAULT 'everyone'
+        posting_policy TEXT NOT NULL DEFAULT 'everyone',
+        bot_default_permission TEXT NOT NULL DEFAULT 'write'
       );
       CREATE TABLE community_message (
         id TEXT PRIMARY KEY,

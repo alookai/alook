@@ -91,6 +91,8 @@ vi.mock("@alook/shared", async () => {
         createChannel: (...a: unknown[]) => mockCreateChannel(...a),
         getThreadChannelByParentMessage: (...a: unknown[]) => mockGetThreadChannelByParentMessage(...a),
         deleteChannel: (...a: unknown[]) => mockDeleteChannel(...a),
+        filterChannelVisibleUserIds: vi.fn(async (_db: unknown, _channelId: string, ids: string[]) => new Set(ids)),
+        filterChannelBulkWakeUserIds: vi.fn(async (_db: unknown, _channelId: string, ids: string[]) => ids),
       },
       communityMessage: {
         isMessageAttachmentConflict: actual.queries.communityMessage.isMessageAttachmentConflict,

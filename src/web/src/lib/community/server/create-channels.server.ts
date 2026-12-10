@@ -2,6 +2,7 @@ import {
   queries,
   evaluateChannelCapability,
   evaluateServerCapability,
+  isChannelBotDefaultPermission,
   isChannelPostingPolicy,
   isChannelType,
   normalizeServerPolicy,
@@ -13,6 +14,7 @@ import {
   PARTICIPANT_SOURCE,
   CommunityResourceWsEventSchema,
   communityChannelResourceFromStorage,
+  type ChannelBotDefaultPermission,
   type ChannelPostingPolicy,
   type ChannelType,
   type StoredChannelType,
@@ -49,6 +51,7 @@ export async function createServerChannelForUser(
     categoryId?: unknown
     topic?: unknown
     postingPolicy?: unknown
+    botDefaultPermission?: unknown
     memberIds?: unknown
   },
 ): Promise<CommunityOperationResult<ReturnType<typeof communityChannelResourceFromStorage>>> {
@@ -87,6 +90,13 @@ export async function createServerChannelForUser(
     }
     postingPolicy = params.postingPolicy
   }
+  let botDefaultPermission: ChannelBotDefaultPermission | undefined
+  if (params.botDefaultPermission !== undefined) {
+    if (!isChannelBotDefaultPermission(params.botDefaultPermission)) {
+      return { ok: false, status: 400, error: "botDefaultPermission must be 'write', 'read', or 'none'" }
+    }
+    botDefaultPermission = params.botDefaultPermission
+  }
   const categoryId = typeof params.categoryId === "string" ? params.categoryId : undefined
   let initialMemberIds: string[] = []
   if (params.memberIds !== undefined) {
@@ -117,13 +127,13 @@ export async function createServerChannelForUser(
   if (!canCreate) {
     return { ok: false, status: 403, error: "admin permission required" }
   }
-  if (postingPolicy === "admins_only") {
-    const canSetReadOnly = evaluateChannelCapability(
+  if (postingPolicy === "admins_only" || (botDefaultPermission !== undefined && botDefaultPermission !== "write")) {
+    const canSetPolicy = evaluateChannelCapability(
       { userId: actorUserId, role: member.role },
       "channel.manage_posting_policy",
       { isPrivate: isPrivateCategory, isCreator: true, isChannelMember: true },
     )
-    if (!canSetReadOnly) {
+    if (!canSetPolicy) {
       return { ok: false, status: 403, error: "admin permission required" }
     }
   }
@@ -161,6 +171,7 @@ export async function createServerChannelForUser(
       type,
       topic,
       ...(postingPolicy ? { postingPolicy } : {}),
+      ...(botDefaultPermission ? { botDefaultPermission } : {}),
       creatorId: actorUserId,
     }),
     onReject: () => ({ status: 409, error: "a channel with this name already exists" }),

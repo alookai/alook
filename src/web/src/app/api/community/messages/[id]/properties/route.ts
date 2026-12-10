@@ -302,6 +302,11 @@ async function mutate(req: NextRequest, ctx: Parameters<CommunityActorHandler>[1
   const target = await resolveTarget(db, gate.bot.userId, raw)
   if (!target.ok) return writeError(target.error, target.status)
 
+  if (typeof queries.communityChannel.canUserWriteChannel === "function") {
+    const canWrite = await queries.communityChannel.canUserWriteChannel(db, target.channelId, gate.bot.userId)
+    if (!canWrite) return writeError("This channel is read-only", 403)
+  }
+
   if (!hasExactMutationKeys(raw)) {
     return writeError("request must contain exactly channel, seq, and property", 400)
   }

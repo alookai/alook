@@ -3,22 +3,35 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // Mock the underlying channel/member primitives the resolver builds on, so we
 // test the resolver's split + source-tagging logic in isolation (no real DB).
 const mockIsChannelPrivate = vi.fn<() => Promise<boolean>>();
-const mockGetPrivateChannelAudienceUserIds = vi.fn<() => Promise<string[]>>();
+const mockGetChannelScopeDescriptor = vi.fn<() => Promise<{
+  id: string;
+  type: string;
+  serverId: string | null;
+  parentChannelId: string | null;
+  creatorId: string | null;
+  anchorId: string;
+  anchorCreatorId: string | null;
+  anchorBotDefaultPermission: string;
+  isPrivate: boolean;
+} | null>>();
+const mockListPrivateAnchorAudienceUserIds = vi.fn<() => Promise<string[]>>();
+const mockFilterChannelReadableUserIds = vi.fn<(db: unknown, channelId: string, ids: string[]) => Promise<string[]>>();
+const mockListReadableServerChannelMemberUserIds = vi.fn<() => Promise<string[]>>();
 const mockListChannelMemberUserIds = vi.fn<() => Promise<string[]>>();
-const mockListMemberUserIds = vi.fn<() => Promise<string[]>>();
 const mockGetChannelType = vi.fn<() => Promise<string | null>>();
 const mockListThreadParticipantUserIds = vi.fn<() => Promise<string[]>>();
 
 vi.mock("../../src/db/queries/community/channel", () => ({
   isChannelPrivate: (...a: unknown[]) => mockIsChannelPrivate(...(a as [])),
-  getPrivateChannelAudienceUserIds: (...a: unknown[]) =>
-    mockGetPrivateChannelAudienceUserIds(...(a as [])),
+  getChannelScopeDescriptor: (...a: unknown[]) => mockGetChannelScopeDescriptor(...(a as [])),
+  listPrivateAnchorAudienceUserIds: (...a: unknown[]) =>
+    mockListPrivateAnchorAudienceUserIds(...(a as [])),
+  filterChannelReadableUserIds: (db: unknown, channelId: string, ids: string[]) =>
+    mockFilterChannelReadableUserIds(db, channelId, ids),
+  listReadableServerChannelMemberUserIds: (...a: unknown[]) =>
+    mockListReadableServerChannelMemberUserIds(...(a as [])),
   listChannelMemberUserIds: (...a: unknown[]) => mockListChannelMemberUserIds(...(a as [])),
   getChannelType: (...a: unknown[]) => mockGetChannelType(...(a as [])),
-}));
-
-vi.mock("../../src/db/queries/community/member", () => ({
-  listMemberUserIds: (...a: unknown[]) => mockListMemberUserIds(...(a as [])),
 }));
 
 vi.mock("../../src/db/queries/community/thread", () => ({
@@ -74,7 +87,20 @@ beforeEach(() => {
   mockListThreadParticipantUserIds.mockResolvedValue([]);
   mockListChannelMemberUserIds.mockResolvedValue([]);
   mockIsChannelPrivate.mockResolvedValue(false);
-  mockListMemberUserIds.mockResolvedValue([]);
+  mockGetChannelScopeDescriptor.mockResolvedValue({
+    id: CHANNEL,
+    type: "text",
+    serverId: "srv-1",
+    parentChannelId: null,
+    creatorId: null,
+    anchorId: CHANNEL,
+    anchorCreatorId: null,
+    anchorBotDefaultPermission: "write",
+    isPrivate: false,
+  });
+  mockListPrivateAnchorAudienceUserIds.mockResolvedValue([]);
+  mockFilterChannelReadableUserIds.mockImplementation(async (_db, _channelId, ids) => ids);
+  mockListReadableServerChannelMemberUserIds.mockResolvedValue([]);
 });
 
 describe("resolveChannelNotificationRecipientUserIds", () => {
@@ -114,7 +140,7 @@ describe("resolveChannelNotificationRecipientUserIds", () => {
 
   it("server-or-roster routes only to the existing scope resolver", async () => {
     mockGetChannelType.mockResolvedValue("text");
-    mockListMemberUserIds.mockResolvedValue(["u1", "u2"]);
+    mockListReadableServerChannelMemberUserIds.mockResolvedValue(["u1", "u2"]);
     const phases: string[] = [];
     const db = makeDb({ select: [[{ serverId: "srv-1" }]] });
 
@@ -128,7 +154,7 @@ describe("resolveChannelNotificationRecipientUserIds", () => {
 
   it.each(["unknown", null])("%s channel type uses the historical scope fallback", async (type) => {
     mockGetChannelType.mockResolvedValue(type);
-    mockListMemberUserIds.mockResolvedValue(["fallback"]);
+    mockListReadableServerChannelMemberUserIds.mockResolvedValue(["fallback"]);
     const phases: string[] = [];
     const db = makeDb({ select: [[{ serverId: "srv-1" }]] });
 
@@ -151,44 +177,65 @@ describe("resolveChannelNotificationRecipientUserIds", () => {
 });
 
 describe("resolveScopeMemberUserIds", () => {
-  it("private channel → the private audience (explicit ∪ creator ∪ admins)", async () => {
-    mockIsChannelPrivate.mockResolvedValue(true);
-    mockGetPrivateChannelAudienceUserIds.mockResolvedValue(["u1", "u2", "admin1"]);
+  it("private channel → the private audience (explicit ∪ creator) filtered by readability", async () => {
+    mockGetChannelScopeDescriptor.mockResolvedValue({
+      id: CHANNEL,
+      type: "text",
+      serverId: "srv-1",
+      parentChannelId: null,
+      creatorId: "creator1",
+      anchorId: CHANNEL,
+      anchorCreatorId: "creator1",
+      anchorBotDefaultPermission: "write",
+      isPrivate: true,
+    });
+    mockListPrivateAnchorAudienceUserIds.mockResolvedValue(["u1", "u2", "admin1"]);
     const db = makeDb({ select: [[{ serverId: "srv-1" }]] });
 
-    const ids = await resolveScopeMemberUserIds(db, { scopeId: CHANNEL });
+    const ids = await resolveScopeMemberUserIds(db, CHANNEL);
 
     expect(ids).toEqual(["u1", "u2", "admin1"]);
-    expect(mockGetPrivateChannelAudienceUserIds).toHaveBeenCalledTimes(1);
-    expect(mockListMemberUserIds).not.toHaveBeenCalled();
+    expect(mockListPrivateAnchorAudienceUserIds).toHaveBeenCalledTimes(1);
+    expect(mockFilterChannelReadableUserIds).toHaveBeenCalledTimes(1);
+    expect(mockListReadableServerChannelMemberUserIds).not.toHaveBeenCalled();
   });
 
-  it("public / uncategorized channel → all server members (unfiltered)", async () => {
-    mockIsChannelPrivate.mockResolvedValue(false);
-    mockListMemberUserIds.mockResolvedValue(["u1", "u2", "u3"]);
+  it("public / uncategorized channel → all readable server members", async () => {
+    mockListReadableServerChannelMemberUserIds.mockResolvedValue(["u1", "u2", "u3"]);
     const db = makeDb({ select: [[{ serverId: "srv-1" }]] });
 
-    const ids = await resolveScopeMemberUserIds(db, { scopeId: CHANNEL });
+    const ids = await resolveScopeMemberUserIds(db, CHANNEL);
 
     expect(ids).toEqual(["u1", "u2", "u3"]);
-    expect(mockListMemberUserIds).toHaveBeenCalledTimes(1);
-    expect(mockGetPrivateChannelAudienceUserIds).not.toHaveBeenCalled();
+    expect(mockListReadableServerChannelMemberUserIds).toHaveBeenCalledTimes(1);
+    expect(mockListPrivateAnchorAudienceUserIds).not.toHaveBeenCalled();
   });
 
   it("forum resolves identically to channel (delegates to the same primitives)", async () => {
-    mockIsChannelPrivate.mockResolvedValue(true);
-    mockGetPrivateChannelAudienceUserIds.mockResolvedValue(["u1"]);
+    mockGetChannelScopeDescriptor.mockResolvedValue({
+      id: CHANNEL,
+      type: "forum",
+      serverId: "srv-1",
+      parentChannelId: null,
+      creatorId: "creator1",
+      anchorId: CHANNEL,
+      anchorCreatorId: "creator1",
+      anchorBotDefaultPermission: "write",
+      isPrivate: true,
+    });
+    mockListPrivateAnchorAudienceUserIds.mockResolvedValue(["u1"]);
     const db = makeDb({ select: [[{ serverId: "srv-1" }]] });
 
-    const ids = await resolveScopeMemberUserIds(db, { scopeId: CHANNEL });
+    const ids = await resolveScopeMemberUserIds(db, CHANNEL);
     expect(ids).toEqual(["u1"]);
   });
 
   it("unknown channel → empty (scope isolation — nothing leaks)", async () => {
-    const db = makeDb({ select: [[]] }); // channel lookup returns no rows
-    const ids = await resolveScopeMemberUserIds(db, { scopeId: "nope" });
+    mockGetChannelScopeDescriptor.mockResolvedValue(null);
+    const db = makeDb({ select: [[]] });
+    const ids = await resolveScopeMemberUserIds(db, "nope");
     expect(ids).toEqual([]);
-    expect(mockIsChannelPrivate).not.toHaveBeenCalled();
+    expect(mockListReadableServerChannelMemberUserIds).not.toHaveBeenCalled();
   });
 });
 

@@ -67,8 +67,8 @@ describe("Community browser event runtime contract", () => {
   const fixtures = Object.values(communityWsEventFixtures)
   const names = Object.values(WS_EVENTS).sort()
 
-  it("locks the exact 53-event inventory", () => {
-    expect(names).toHaveLength(53)
+  it("locks the exact 54-event inventory", () => {
+    expect(names).toHaveLength(54)
     expect(Object.keys(communityWsEventFixtures).sort()).toEqual(names)
     expect(Object.keys(requiredFixturePaths).sort()).toEqual(names)
   })

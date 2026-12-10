@@ -20,7 +20,8 @@ export function communityWriteDb() {
       parent_channel_id TEXT REFERENCES community_channel(id), creator_id TEXT,
       message_count INTEGER DEFAULT 0, archived INTEGER DEFAULT 0,
       parent_message_id TEXT REFERENCES community_message(id), last_message_at TEXT, created_at TEXT NOT NULL,
-      posting_policy TEXT NOT NULL DEFAULT 'everyone'
+      posting_policy TEXT NOT NULL DEFAULT 'everyone',
+      bot_default_permission TEXT NOT NULL DEFAULT 'write'
     );
     CREATE UNIQUE INDEX thread_anchor ON community_channel(parent_channel_id, parent_message_id) WHERE parent_message_id IS NOT NULL;
     CREATE TABLE community_channel_member (
@@ -77,7 +78,7 @@ export function communityWriteDb() {
       claimed_at TEXT
     );
     CREATE TABLE community_category (id TEXT PRIMARY KEY, private INTEGER NOT NULL DEFAULT 0);
-    CREATE TABLE community_server_member (id TEXT PRIMARY KEY, server_id TEXT NOT NULL, user_id TEXT NOT NULL, allow_bot_in_private_without_owner INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE community_server_member (id TEXT PRIMARY KEY, server_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'member', allow_bot_in_private_without_owner INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE community_friendship (id TEXT PRIMARY KEY, requester_id TEXT NOT NULL, addressee_id TEXT NOT NULL, status TEXT NOT NULL);
     CREATE TABLE activity (sent INTEGER NOT NULL);
     INSERT INTO activity VALUES (0);

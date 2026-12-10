@@ -354,16 +354,16 @@ describe("server permissions system contract matrix (real SQLite)", () => {
       (await createChannel(jsonReq("/api/community/channels", "POST", { type: "thread", messageId: "m_pub_1", name: "sub" }), {} as any)).status,
     ).toBe(403)
     expect((await requireMessageSurfaceAccess(fixture.db, "ch_pub", "u_member")).ok).toBe(true)
-    // Reactions remain open on read-only channels for both humans and bots (`channel.react` = true).
+    // Reactions remain open on read-only channels for humans, while read-only bots are blocked (403).
     expect(await authorizeReaction(fixture.db, "m_pub_1", "u_member", "add")).toMatchObject({
       ok: true,
       channelId: "ch_pub",
       isDm: false,
     })
-    expect(await authorizeReaction(fixture.db, "m_pub_1", "b_owned", "add")).toMatchObject({
-      ok: true,
-      channelId: "ch_pub",
-      isDm: false,
+    expect(await authorizeReaction(fixture.db, "m_pub_1", "b_owned", "add")).toEqual({
+      ok: false,
+      status: 403,
+      error: "This channel is read-only",
     })
     // Preserves unfriended DM 403 on reaction add.
     fixture.sqlite.exec(`

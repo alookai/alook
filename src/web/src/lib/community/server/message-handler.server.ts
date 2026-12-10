@@ -403,15 +403,25 @@ export async function createCommunityMessage(params: {
               )
           : Promise.resolve([]),
       ])
-      for (const member of matchedMembers) {
-        if (member.userId === authorId) continue
-        if (audienceIds && !audienceIds.has(member.userId)) continue
-        mentionTargets.add(member.userId)
-        explicitMentionTargets.add(member.userId)
+      const matchedCandidateIds = matchedMembers
+        .map((member) => member.userId)
+        .filter((uid) => uid !== authorId && (!audienceIds || audienceIds.has(uid)))
+      if (matchedCandidateIds.length > 0) {
+        const readableMentionIds = isGroupScoped
+          ? new Set(matchedCandidateIds)
+          : await withD1Retry(
+              () => queries.communityChannel.filterChannelVisibleUserIds(db, target.channelId, matchedCandidateIds),
+              { route: "message-handler:filter-explicit-mentions" },
+            )
+        for (const uid of matchedCandidateIds) {
+          if (!readableMentionIds.has(uid)) continue
+          mentionTargets.add(uid)
+          explicitMentionTargets.add(uid)
+        }
       }
       if (mentionType === "everyone") {
         const serverId = target.kind === "group_dm" ? null : target.serverId
-        const userIds = audienceIds
+        const rawEveryoneIds = audienceIds
           ? [...audienceIds]
           : !serverId
             ? []
@@ -419,16 +429,33 @@ export async function createCommunityMessage(params: {
                 () => queries.communityMember.listMemberUserIds(db, serverId),
                 { route: "message-handler:list-member-ids" },
               )
-        for (const uid of userIds) {
+        const filteredEveryoneIds = !isGroupScoped && rawEveryoneIds.length > 0 && typeof queries.communityChannel.filterChannelBulkWakeUserIds === "function"
+          ? await withD1Retry(
+              () => queries.communityChannel.filterChannelBulkWakeUserIds(db, target.channelId, rawEveryoneIds),
+              { route: "message-handler:filter-everyone-bulk-wake" },
+            )
+          : rawEveryoneIds
+        for (const uid of filteredEveryoneIds) {
           if (uid !== authorId) mentionTargets.add(uid)
         }
       }
 
-      // Reply targets outside the private audience are dropped (a former member
-      // whose message is being replied to shouldn't get a notification for a
-      // channel they can no longer see).
-      if (audienceIds) {
-        for (const id of [...replyTargets]) if (!audienceIds.has(id)) replyTargets.delete(id)
+      // Reply targets outside the readable/bulk-wake audience are dropped (a
+      // former member or a bot with `none` / `read` permission must not be
+      // woken by non-mention replies).
+      if (replyTargets.size > 0) {
+        const replyCandidateIds = [...replyTargets].filter((id) => !audienceIds || audienceIds.has(id))
+        const allowedReplyIds = !isGroupScoped && replyCandidateIds.length > 0 && typeof queries.communityChannel.filterChannelBulkWakeUserIds === "function"
+          ? new Set(
+              await withD1Retry(
+                () => queries.communityChannel.filterChannelBulkWakeUserIds(db, target.channelId, replyCandidateIds),
+                { route: "message-handler:filter-reply-targets" },
+              ),
+            )
+          : new Set(replyCandidateIds)
+        for (const id of [...replyTargets]) {
+          if (!allowedReplyIds.has(id)) replyTargets.delete(id)
+        }
       }
     }
   }

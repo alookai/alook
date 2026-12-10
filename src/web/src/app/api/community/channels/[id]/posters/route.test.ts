@@ -5,11 +5,12 @@ import { WS_EVENTS } from "@alook/shared"
 const mockResolveChannelAccessContext = vi.fn()
 const mockListChannelPosters = vi.fn()
 const mockAddChannelPoster = vi.fn()
-const mockRemoveChannelPoster = vi.fn()
+const mockClearChannelPermissionOverride = vi.fn()
 const mockIsChannelMember = vi.fn()
-const mockGetMember = vi.fn()
+const mockGetMembersByUserIds = vi.fn()
 const mockFanOutToServerMembers = vi.fn()
 const mockFanOutToChannel = vi.fn()
+const mockFanOutToUsers = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
@@ -18,17 +19,18 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
     resolveChannelAccessContext: (...a: unknown[]) => mockResolveChannelAccessContext(...a),
     listChannelPosters: (...a: unknown[]) => mockListChannelPosters(...a),
     addChannelPoster: (...a: unknown[]) => mockAddChannelPoster(...a),
-    removeChannelPoster: (...a: unknown[]) => mockRemoveChannelPoster(...a),
+    clearChannelPermissionOverride: (...a: unknown[]) => mockClearChannelPermissionOverride(...a),
     isChannelMember: (...a: unknown[]) => mockIsChannelMember(...a),
   },
   communityMember: {
-    getMember: (...a: unknown[]) => mockGetMember(...a),
+    getMembersByUserIds: (...a: unknown[]) => mockGetMembersByUserIds(...a),
   },
 }))
 
 vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToServerMembers: (...a: unknown[]) => mockFanOutToServerMembers(...a),
   fanOutToChannel: (...a: unknown[]) => mockFanOutToChannel(...a),
+  fanOutToUsers: (...a: unknown[]) => mockFanOutToUsers(...a),
 }))
 
 let currentUserId = "u_admin"
@@ -147,7 +149,7 @@ describe("GET/POST /api/community/channels/[id]/posters and DELETE /[userId]", (
 
   it("POST grants poster permission to a server member and broadcasts WS event", async () => {
     mockResolveChannelAccessContext.mockResolvedValue(makeChannelAccess({ role: "admin", isPrivate: false }))
-    mockGetMember.mockResolvedValue({ id: "m_bob", serverId: "srv_1", userId: "u_bob", role: "member" })
+    mockGetMembersByUserIds.mockResolvedValue([{ id: "m_bob", serverId: "srv_1", userId: "u_bob", role: "member", userIsBot: false }])
     mockAddChannelPoster.mockResolvedValue({ id: "cm_1" })
 
     const res = await POST(
@@ -175,7 +177,7 @@ describe("GET/POST /api/community/channels/[id]/posters and DELETE /[userId]", (
 
   it("POST rejects targets who are already admins/owners or lack private channel access", async () => {
     mockResolveChannelAccessContext.mockResolvedValue(makeChannelAccess({ role: "owner", isPrivate: true }))
-    mockGetMember.mockResolvedValueOnce({ id: "m_adm", serverId: "srv_1", userId: "u_adm", role: "admin" })
+    mockGetMembersByUserIds.mockResolvedValueOnce([{ id: "m_adm", serverId: "srv_1", userId: "u_adm", role: "admin", userIsBot: false }])
 
     const adminTargetRes = await POST(
       new NextRequest("http://localhost/api/community/channels/ch_anchor/posters", {
@@ -187,7 +189,7 @@ describe("GET/POST /api/community/channels/[id]/posters and DELETE /[userId]", (
     )
     expect(adminTargetRes.status).toBe(400)
 
-    mockGetMember.mockResolvedValueOnce({ id: "m_bob", serverId: "srv_1", userId: "u_bob", role: "member" })
+    mockGetMembersByUserIds.mockResolvedValueOnce([{ id: "m_bob", serverId: "srv_1", userId: "u_bob", role: "member", userIsBot: false }])
     mockIsChannelMember.mockResolvedValueOnce(false)
     const noPrivateAccessRes = await POST(
       new NextRequest("http://localhost/api/community/channels/ch_anchor/posters", {
@@ -203,7 +205,8 @@ describe("GET/POST /api/community/channels/[id]/posters and DELETE /[userId]", (
 
   it("DELETE revokes poster permission and fans out to channel for private channels", async () => {
     mockResolveChannelAccessContext.mockResolvedValue(makeChannelAccess({ role: "admin", isPrivate: true }))
-    mockRemoveChannelPoster.mockResolvedValue({ id: "cm_1", userId: "u_bob" })
+    mockGetMembersByUserIds.mockResolvedValue([{ id: "m_bob", serverId: "srv_1", userId: "u_bob", role: "member", userIsBot: false }])
+    mockClearChannelPermissionOverride.mockResolvedValue({ removed: true, previousPermission: "write", removedFollows: [] })
 
     const res = await DELETE(
       new NextRequest("http://localhost/api/community/channels/ch_anchor/posters/u_bob", {

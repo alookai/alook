@@ -16,7 +16,7 @@ import {
 import { communityKeys } from "@/lib/query-keys"
 import { isAbortError } from "@/lib/errors"
 import type { ChannelRow, CategoryRow } from "@/lib/community-db/schema"
-import { UNCATEGORIZED_CATEGORY_ID, CommunityChannelResourceSchema, CommunityCategoryResourceSchema, type CommunityCategoryResource, type CommunityChannelResource, type ChannelCategoryMove, type ChannelPostingPolicy, type ChannelType } from "@alook/shared"
+import { UNCATEGORIZED_CATEGORY_ID, CommunityChannelResourceSchema, CommunityCategoryResourceSchema, type CommunityCategoryResource, type CommunityChannelResource, type ChannelBotDefaultPermission, type ChannelCategoryMove, type ChannelPostingPolicy, type ChannelType } from "@alook/shared"
 
 // Prefix marks an optimistic row so every consumer can tell it from a real
 // `ch_…` id without a separate flag, and guarantees it never collides with one.
@@ -41,6 +41,7 @@ export type CreateChannelArgs = {
   name: string
   type: ChannelType
   postingPolicy?: ChannelPostingPolicy
+  botDefaultPermission?: ChannelBotDefaultPermission
 }
 export type CreateChannelResult = { channel: CommunityChannelResource }
 
@@ -97,6 +98,7 @@ export function useCreateChannel() {
         pending = { id, serverId: args.serverId, categoryId, name: args.name.trim(), type: args.type, topic: "", createdAt: new Date().toISOString(), messageCount: 0,
           parentChannelId: null, parentMessageId: null, creatorId: db.accountId,
           postingPolicy: args.postingPolicy ?? "everyone",
+          botDefaultPermission: args.botDefaultPermission ?? "write",
           position, archived: false, muted: false, tags: [], pending: true, lastMessageAt: null }
         db.collections.channels.insert(pending)
       }, async (proof, options) => {
@@ -108,6 +110,7 @@ export function useCreateChannel() {
             categoryId,
             name: args.name,
             ...(args.postingPolicy ? { postingPolicy: args.postingPolicy } : {}),
+            ...(args.botDefaultPermission ? { botDefaultPermission: args.botDefaultPermission } : {}),
           }),
           ...options,
         })
@@ -127,8 +130,14 @@ export type RenameChannelArgs = {
   channelId: string
   name?: string
   postingPolicy?: ChannelPostingPolicy
+  botDefaultPermission?: ChannelBotDefaultPermission
 }
-export type RenameChannelResult = { id: string; name: string; postingPolicy?: ChannelPostingPolicy }
+export type RenameChannelResult = {
+  id: string
+  name: string
+  postingPolicy?: ChannelPostingPolicy
+  botDefaultPermission?: ChannelBotDefaultPermission
+}
 
 export function useRenameChannel() {
   const origin = useCommunityMutationOrigin()
@@ -152,6 +161,7 @@ export function useRenameChannel() {
       const payload: Record<string, unknown> = {}
       if (args.name !== undefined) payload.name = args.name
       if (args.postingPolicy !== undefined) payload.postingPolicy = args.postingPolicy
+      if (args.botDefaultPermission !== undefined) payload.botDefaultPermission = args.botDefaultPermission
       const persist = async () => {
         try {
           const result = await apiFetch<RenameChannelResult>(`/api/community/channels/${args.channelId}`, {
@@ -169,10 +179,17 @@ export function useRenameChannel() {
                 ...row,
                 ...(result.name !== undefined ? { name: result.name } : {}),
                 ...(result.postingPolicy !== undefined ? { postingPolicy: result.postingPolicy } : {}),
+                ...(result.botDefaultPermission !== undefined ? { botDefaultPermission: result.botDefaultPermission } : {}),
               }),
               { token, signal: undefined },
             ),
           )
+          if (args.postingPolicy !== undefined || args.botDefaultPermission !== undefined) {
+            void queryClient.invalidateQueries({
+              queryKey: communityKeys.channelPermissions(args.channelId),
+              exact: true,
+            })
+          }
           return result
         } catch (error) {
           origin.assert(original)
@@ -185,6 +202,7 @@ export function useRenameChannel() {
       transaction.mutate(() => registry!.collections.channels.update(args.channelId, (row) => {
         if (args.name !== undefined) row.name = args.name.trim()
         if (args.postingPolicy !== undefined) row.postingPolicy = args.postingPolicy
+        if (args.botDefaultPermission !== undefined) row.botDefaultPermission = args.botDefaultPermission
       }))
       if (transaction.mutations.length === 0) return persist()
       try {

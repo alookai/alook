@@ -79,7 +79,6 @@ function seedDb() {
       default_notification_level TEXT NOT NULL DEFAULT 'all',
       theme TEXT
     );
-    ALTER TABLE community_server_member ADD COLUMN role TEXT NOT NULL DEFAULT 'member';
     ALTER TABLE community_server_member ADD COLUMN nickname TEXT;
     ALTER TABLE community_server_member ADD COLUMN joined_at TEXT NOT NULL DEFAULT '2026-11-20T00:00:00.000Z';
     CREATE TABLE community_reaction (

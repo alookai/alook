@@ -82,6 +82,8 @@ export const communityKeys = {
     [...communityKeys.all, "channel", channelId, "addable-members"] as const,
   channelPosters: (channelId: string) =>
     [...communityKeys.all, "channel", channelId, "posters"] as const,
+  channelPermissions: (channelId: string) =>
+    [...communityKeys.all, "channel", channelId, "permissions"] as const,
 
   // A thread's notify participant set.
   threadParticipants: (channelId: string) =>

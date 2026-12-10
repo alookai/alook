@@ -653,6 +653,10 @@ async function resolveAgentDeliverableChannelsByPolicy(
   if (anchorScope.anchorChannelIds.length === 0) return { allIds: [], mentionsIds: [] };
 
   const nonThreadLevelById = new Map<string, "all" | "mentions">();
+  const readOnlyAnchorIds = new Set<string>();
+  for (const ch of anchorScope.topLevelServerChannels) {
+    if (ch.permission === "read") readOnlyAnchorIds.add(ch.id);
+  }
   for (const ch of [...anchorScope.topLevelServerChannels, ...anchorScope.dmAndGroupChannels]) {
     if (opts?.resolvedChannels && ch.name !== undefined) {
       opts.resolvedChannels.set(ch.id, {
@@ -665,7 +669,8 @@ async function resolveAgentDeliverableChannelsByPolicy(
       });
     }
     if (reachIsParticipantSet(ch.type)) continue;
-    const level = resolveEffectiveNotificationLevel(settings, ch);
+    const rawLevel = resolveEffectiveNotificationLevel(settings, ch);
+    const level = readOnlyAnchorIds.has(ch.id) && rawLevel === "all" ? "mentions" : rawLevel;
     if (level === "all" || level === "mentions") {
       nonThreadLevelById.set(ch.id, level);
     }
@@ -699,7 +704,10 @@ async function resolveAgentDeliverableChannelsByPolicy(
       });
     }
     if (!reachIsParticipantSet(ch.type)) continue;
-    const level = resolveEffectiveNotificationLevel(settings, ch);
+    const rawLevel = resolveEffectiveNotificationLevel(settings, ch);
+    const level = ch.parentChannelId && readOnlyAnchorIds.has(ch.parentChannelId) && rawLevel === "all"
+      ? "mentions"
+      : rawLevel;
     if (level === "all") allIds.push(ch.id);
     else if (level === "mentions") mentionsIds.push(ch.id);
   }

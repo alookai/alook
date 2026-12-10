@@ -2,8 +2,12 @@ import { describe, expect, it } from "vitest"
 import {
   evaluateChannelCapability,
   evaluateServerCapability,
+  normalizeChannelBotDefaultPermission,
   normalizeChannelPostingPolicy,
   normalizeServerPolicy,
+  overrideRelationToPermission,
+  permissionToOverrideRelation,
+  resolveChannelPermission,
 } from "./community-capabilities"
 
 describe("community-capabilities", () => {
@@ -148,5 +152,63 @@ describe("community-capabilities", () => {
         targetIsCreator: false,
       }),
     ).toBe(false)
+  })
+
+  it("resolves unified 3-tier channel permissions across roles, bots, policies, and overrides", () => {
+    expect(normalizeChannelBotDefaultPermission("invalid")).toBe("write")
+    expect(normalizeChannelBotDefaultPermission("read")).toBe("read")
+    expect(normalizeChannelBotDefaultPermission("none")).toBe("none")
+    expect(permissionToOverrideRelation("write")).toBe("poster")
+    expect(permissionToOverrideRelation("read")).toBe("perm_read")
+    expect(permissionToOverrideRelation("none")).toBe("perm_none")
+    expect(overrideRelationToPermission("poster")).toBe("write")
+    expect(overrideRelationToPermission("perm_read")).toBe("read")
+    expect(overrideRelationToPermission("perm_none")).toBe("none")
+    expect(overrideRelationToPermission("access")).toBeNull()
+
+    const owner = { userId: "u-owner", role: "owner" as const, isBot: false }
+    const admin = { userId: "u-admin", role: "admin" as const, isBot: false }
+    const member = { userId: "u-member", role: "member" as const, isBot: false }
+    const bot = { userId: "b-1", role: "member" as const, isBot: true }
+    const adminRoleBot = { userId: "b-admin", role: "admin" as const, isBot: true }
+
+    // Human owners/admins always resolve to write regardless of policy or override.
+    expect(resolveChannelPermission({ postingPolicy: "admins_only", botDefaultPermission: "none" }, owner, "perm_none")).toBe("write")
+    expect(resolveChannelPermission({ postingPolicy: "admins_only", botDefaultPermission: "none" }, admin, "perm_read")).toBe("write")
+
+    // Bot defaults + admins_only cap.
+    expect(resolveChannelPermission({ postingPolicy: "everyone", botDefaultPermission: "write" }, bot)).toBe("write")
+    expect(resolveChannelPermission({ postingPolicy: "admins_only", botDefaultPermission: "write" }, bot)).toBe("read")
+    expect(resolveChannelPermission({ postingPolicy: "admins_only", botDefaultPermission: "write" }, adminRoleBot)).toBe("read")
+    expect(resolveChannelPermission({ postingPolicy: "everyone", botDefaultPermission: "read" }, bot)).toBe("read")
+    expect(resolveChannelPermission({ postingPolicy: "everyone", botDefaultPermission: "none" }, bot)).toBe("none")
+    expect(resolveChannelPermission({ postingPolicy: "admins_only", botDefaultPermission: "none" }, bot)).toBe("none")
+
+    // Explicit overrides take precedence over channel defaults for both humans and bots.
+    expect(resolveChannelPermission({ postingPolicy: "admins_only", botDefaultPermission: "none" }, bot, "poster")).toBe("write")
+    expect(resolveChannelPermission({ postingPolicy: "everyone", botDefaultPermission: "none" }, bot, "perm_read")).toBe("read")
+    expect(resolveChannelPermission({ postingPolicy: "everyone", botDefaultPermission: "write" }, bot, "perm_none")).toBe("none")
+    expect(resolveChannelPermission({ postingPolicy: "everyone", botDefaultPermission: "write" }, member, "perm_read")).toBe("read")
+    expect(resolveChannelPermission({ postingPolicy: "everyone", botDefaultPermission: "write" }, member, "perm_none")).toBe("none")
+    expect(resolveChannelPermission({ postingPolicy: "admins_only", botDefaultPermission: "write" }, member, "poster")).toBe("write")
+
+    // Capability enforcement: read blocks bot react/post while allowing human react; none blocks read/react/post.
+    const botReadCtx = { isPrivate: false, isCreator: false, isChannelMember: false, postingPolicy: "everyone", botDefaultPermission: "read" }
+    expect(evaluateChannelCapability(bot, "channel.read", botReadCtx)).toBe(true)
+    expect(evaluateChannelCapability(bot, "channel.react", botReadCtx)).toBe(false)
+    expect(evaluateChannelCapability(bot, "channel.post", botReadCtx)).toBe(false)
+    expect(evaluateChannelCapability(bot, "channel.reply_thread", botReadCtx)).toBe(false)
+
+    const botNoneCtx = { isPrivate: false, isCreator: false, isChannelMember: false, postingPolicy: "everyone", botDefaultPermission: "none" }
+    expect(evaluateChannelCapability(bot, "channel.read", botNoneCtx)).toBe(false)
+    expect(evaluateChannelCapability(bot, "channel.react", botNoneCtx)).toBe(false)
+    expect(evaluateChannelCapability(bot, "channel.post", botNoneCtx)).toBe(false)
+
+    expect(evaluateChannelCapability(bot, "channel.post", { ...botNoneCtx, permissionOverride: "poster" })).toBe(true)
+    expect(evaluateChannelCapability(bot, "channel.react", { ...botNoneCtx, permissionOverride: "poster" })).toBe(true)
+    expect(evaluateChannelCapability(member, "channel.read", { ...botReadCtx, permissionOverride: "perm_none" })).toBe(false)
+    expect(evaluateChannelCapability(member, "channel.react", { ...botReadCtx, permissionOverride: "perm_none" })).toBe(false)
+    expect(evaluateChannelCapability(member, "channel.react", { ...botReadCtx, permissionOverride: "perm_read" })).toBe(true)
+    expect(evaluateChannelCapability(member, "channel.post", { ...botReadCtx, permissionOverride: "perm_read" })).toBe(false)
   })
 })

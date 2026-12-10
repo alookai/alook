@@ -7,6 +7,7 @@ import { getCommunityRuntime } from "@/stores/community/runtime"
 
 import type {
   CommunityChannelMembershipChange,
+  CommunityChannelPermissionChange,
   CommunityChannelPosterChange,
   CommunityMemberJoin,
   CommunityMemberLeave,
@@ -120,6 +121,31 @@ export function handleChannelPosterChange(
     queryKey: communityKeys.channelPosters(event.channelId),
     exact: true,
   })
+  context.projection.invalidate("channel-permissions", {
+    queryKey: communityKeys.channelPermissions(event.channelId),
+    exact: true,
+  })
+}
+
+export function handleChannelPermissionChange(
+  event: CommunityChannelPermissionChange,
+  context: MembershipEventContext,
+) {
+  context.projection.invalidate("channel-permissions", {
+    queryKey: communityKeys.channelPermissions(event.channelId),
+    exact: true,
+  })
+  context.projection.invalidate("channel-posters", {
+    queryKey: communityKeys.channelPosters(event.channelId),
+    exact: true,
+  })
+  if (event.userId !== context.viewerUserIdRef.current) return
+  invalidateServersList(context.projection)
+  invalidateInbox(context.projection)
+  if (event.permission === "none") {
+    retireChannelAccess(event, context)
+  }
+  refreshChannelAccess(event, context)
 }
 
 function finishMemberEvent(

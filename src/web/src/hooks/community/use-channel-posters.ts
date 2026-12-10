@@ -4,6 +4,10 @@ import { useCallback, useMemo, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   evaluateChannelCapability,
+  permissionToOverrideRelation,
+  resolveChannelPermission,
+  type ChannelBotDefaultPermission,
+  type ChannelPermission,
   type ChannelPostingPolicy,
   type CommunityRole,
 } from "@alook/shared"
@@ -16,10 +20,19 @@ export type ReadOnlyPostersConfig = {
   canManage: boolean
   pendingUserIds?: ReadonlySet<string>
   onTogglePoster?: (member: Member, allow: boolean) => void
+  /** Unified 3-tier channel permission extensions (optional for legacy callers). */
+  isReadOnlyChannel?: boolean
+  botDefaultPermission?: ChannelBotDefaultPermission
+  readOnlyUserIds?: ReadonlySet<string>
+  noAccessUserIds?: ReadonlySet<string>
+  overridesByUserId?: ReadonlyMap<string, ChannelPermission>
+  onSetPermission?: (member: Member, permission: ChannelPermission) => void
+  onResetPermission?: (member: Member) => void
 }
 
-type ChannelPoster = {
+type ChannelPermissionOverrideItem = {
   userId: string
+  permission: ChannelPermission
   name: string
   discriminator: string
   avatar: string
@@ -30,37 +43,177 @@ type ChannelPoster = {
   addedAt: string | null
 }
 
-type ChannelPostersResponse = {
+type ChannelPermissionsResponse = {
   channelId: string
   postingPolicy: ChannelPostingPolicy
-  posters: ChannelPoster[]
+  botDefaultPermission: ChannelBotDefaultPermission
+  overrides: ChannelPermissionOverrideItem[]
+  readOnlyUserIds: string[]
+  noAccessUserIds: string[]
 }
 
-const EMPTY_POSTER_IDS: ReadonlySet<string> = new Set()
+const EMPTY_IDS: ReadonlySet<string> = new Set()
+const EMPTY_OVERRIDES: ReadonlyMap<string, ChannelPermission> = new Map()
 
-function useChannelPosters(channelId: string | null, enabled: boolean) {
-  const query = useQuery<ChannelPostersResponse>({
-    queryKey: communityKeys.channelPosters(channelId ?? "__none__"),
+function useChannelPermissionsQuery(channelId: string | null, enabled: boolean) {
+  const query = useQuery<ChannelPermissionsResponse>({
+    queryKey: communityKeys.channelPermissions(channelId ?? "__none__"),
     enabled: Boolean(channelId) && enabled,
     queryFn: ({ signal }) =>
-      apiFetch<ChannelPostersResponse>(`/api/community/channels/${channelId}/posters`, { signal }),
+      apiFetch<ChannelPermissionsResponse>(`/api/community/channels/${channelId}/permissions`, { signal }),
     staleTime: 30_000,
   })
 
-  const posters = query.data?.posters
-  const posterIds = useMemo<ReadonlySet<string>>(() => {
-    if (!posters || posters.length === 0) return EMPTY_POSTER_IDS
-    return new Set(posters.map((poster) => poster.userId))
-  }, [posters])
+  const data = query.data
+  const overrides = data?.overrides
+  const allowedUserIds = useMemo<ReadonlySet<string>>(() => {
+    if (!overrides || overrides.length === 0) return EMPTY_IDS
+    const set = new Set<string>()
+    for (const row of overrides) {
+      if (row.permission === "write") set.add(row.userId)
+    }
+    return set.size > 0 ? set : EMPTY_IDS
+  }, [overrides])
+
+  const overridesByUserId = useMemo<ReadonlyMap<string, ChannelPermission>>(() => {
+    if (!overrides || overrides.length === 0) return EMPTY_OVERRIDES
+    return new Map(overrides.map((row) => [row.userId, row.permission]))
+  }, [overrides])
+
+  const readOnlyUserIds = useMemo<ReadonlySet<string>>(() => {
+    const ids = data?.readOnlyUserIds
+    return ids && ids.length > 0 ? new Set(ids) : EMPTY_IDS
+  }, [data?.readOnlyUserIds])
+
+  const noAccessUserIds = useMemo<ReadonlySet<string>>(() => {
+    const ids = data?.noAccessUserIds
+    return ids && ids.length > 0 ? new Set(ids) : EMPTY_IDS
+  }, [data?.noAccessUserIds])
 
   return {
     ...query,
-    posters: posters ?? [],
-    posterIds,
+    overrides: overrides ?? [],
+    allowedUserIds,
+    overridesByUserId,
+    readOnlyUserIds,
+    noAccessUserIds,
   }
 }
 
-function useAddChannelPoster(channelId: string | null) {
+function applyOptimisticPermission(
+  previous: ChannelPermissionsResponse,
+  input: {
+    userId: string
+    permission: ChannelPermission | null
+    member?: {
+      name: string
+      discriminator: string
+      avatar: string
+      avatarVersion?: number
+      role: CommunityRole
+      kind?: "human" | "bot"
+    }
+  },
+): ChannelPermissionsResponse {
+  const nextOverrides = previous.overrides.filter((row) => row.userId !== input.userId)
+  if (input.permission !== null) {
+    const existing = previous.overrides.find((row) => row.userId === input.userId)
+    nextOverrides.push({
+      userId: input.userId,
+      permission: input.permission,
+      name: input.member?.name ?? existing?.name ?? input.userId,
+      discriminator: input.member?.discriminator ?? existing?.discriminator ?? "0000",
+      avatar: input.member?.avatar ?? existing?.avatar ?? "",
+      avatarVersion: input.member?.avatarVersion ?? existing?.avatarVersion ?? 0,
+      role: input.member?.role ?? existing?.role ?? "member",
+      kind: input.member?.kind ?? existing?.kind ?? "human",
+      addedBy: null,
+      addedAt: new Date().toISOString(),
+    })
+  }
+  const effectivePermission = resolveChannelPermission(
+    { postingPolicy: previous.postingPolicy, botDefaultPermission: previous.botDefaultPermission },
+    {
+      userId: input.userId,
+      role: input.member?.role ?? "member",
+      isBot: input.member?.kind === "bot",
+    },
+    input.permission ? permissionToOverrideRelation(input.permission) : null,
+  )
+  const nextReadOnly = previous.readOnlyUserIds.filter((id) => id !== input.userId)
+  const nextNoAccess = previous.noAccessUserIds.filter((id) => id !== input.userId)
+  if (effectivePermission === "read") nextReadOnly.push(input.userId)
+  else if (effectivePermission === "none") nextNoAccess.push(input.userId)
+
+  return {
+    ...previous,
+    overrides: nextOverrides,
+    readOnlyUserIds: nextReadOnly,
+    noAccessUserIds: nextNoAccess,
+  }
+}
+
+function useSetChannelPermission(channelId: string | null) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (input: {
+      userId: string
+      permission: ChannelPermission
+      member?: {
+        name: string
+        discriminator: string
+        avatar: string
+        avatarVersion?: number
+        role: CommunityRole
+        kind?: "human" | "bot"
+      }
+    }) => {
+      if (!channelId) throw new Error("missing channel id")
+      return apiFetch<{ ok: true; channelId: string; userId: string; permission: ChannelPermission }>(
+        `/api/community/channels/${channelId}/permissions/${encodeURIComponent(input.userId)}`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ permission: input.permission }),
+        },
+      )
+    },
+    onMutate: async (input) => {
+      if (!channelId) return { previous: undefined }
+      const key = communityKeys.channelPermissions(channelId)
+      await queryClient.cancelQueries({ queryKey: key, exact: true })
+      const previous = queryClient.getQueryData<ChannelPermissionsResponse>(key)
+      if (previous) {
+        queryClient.setQueryData<ChannelPermissionsResponse>(
+          key,
+          applyOptimisticPermission(previous, {
+            userId: input.userId,
+            permission: input.permission,
+            member: input.member,
+          }),
+        )
+      }
+      return { previous }
+    },
+    onError: (_err, _input, context) => {
+      if (channelId && context?.previous) {
+        queryClient.setQueryData(communityKeys.channelPermissions(channelId), context.previous)
+      }
+    },
+    onSettled: () => {
+      if (!channelId) return
+      void queryClient.invalidateQueries({
+        queryKey: communityKeys.channelPermissions(channelId),
+        exact: true,
+      })
+      void queryClient.invalidateQueries({
+        queryKey: communityKeys.channelPosters(channelId),
+        exact: true,
+      })
+    },
+  })
+}
+
+function useResetChannelPermission(channelId: string | null) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async (input: {
@@ -75,83 +228,39 @@ function useAddChannelPoster(channelId: string | null) {
       }
     }) => {
       if (!channelId) throw new Error("missing channel id")
-      return apiFetch<{ ok: true; channelId: string; userId: string }>(
-        `/api/community/channels/${channelId}/posters`,
-        {
-          method: "POST",
-          body: JSON.stringify({ userId: input.userId }),
-        },
+      return apiFetch<{ ok: true; channelId: string; userId: string; permission: null }>(
+        `/api/community/channels/${channelId}/permissions/${encodeURIComponent(input.userId)}`,
+        { method: "DELETE" },
       )
     },
     onMutate: async (input) => {
       if (!channelId) return { previous: undefined }
-      const key = communityKeys.channelPosters(channelId)
+      const key = communityKeys.channelPermissions(channelId)
       await queryClient.cancelQueries({ queryKey: key, exact: true })
-      const previous = queryClient.getQueryData<ChannelPostersResponse>(key)
-      if (previous && !previous.posters.some((poster) => poster.userId === input.userId)) {
-        const optimistic: ChannelPoster = {
-          userId: input.userId,
-          name: input.member?.name ?? input.userId,
-          discriminator: input.member?.discriminator ?? "0000",
-          avatar: input.member?.avatar ?? "",
-          avatarVersion: input.member?.avatarVersion ?? 0,
-          role: input.member?.role ?? "member",
-          kind: input.member?.kind ?? "human",
-          addedBy: null,
-          addedAt: new Date().toISOString(),
-        }
-        queryClient.setQueryData<ChannelPostersResponse>(key, {
-          ...previous,
-          posters: [...previous.posters, optimistic],
-        })
+      const previous = queryClient.getQueryData<ChannelPermissionsResponse>(key)
+      if (previous) {
+        queryClient.setQueryData<ChannelPermissionsResponse>(
+          key,
+          applyOptimisticPermission(previous, {
+            userId: input.userId,
+            permission: null,
+            member: input.member,
+          }),
+        )
       }
       return { previous }
     },
     onError: (_err, _input, context) => {
       if (channelId && context?.previous) {
-        queryClient.setQueryData(communityKeys.channelPosters(channelId), context.previous)
+        queryClient.setQueryData(communityKeys.channelPermissions(channelId), context.previous)
       }
     },
     onSettled: () => {
       if (!channelId) return
       void queryClient.invalidateQueries({
-        queryKey: communityKeys.channelPosters(channelId),
+        queryKey: communityKeys.channelPermissions(channelId),
         exact: true,
       })
-    },
-  })
-}
-
-function useRemoveChannelPoster(channelId: string | null) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (userId: string) => {
-      if (!channelId) throw new Error("missing channel id")
-      return apiFetch<{ ok: true; channelId: string; userId: string }>(
-        `/api/community/channels/${channelId}/posters/${encodeURIComponent(userId)}`,
-        { method: "DELETE" },
-      )
-    },
-    onMutate: async (userId) => {
-      if (!channelId) return { previous: undefined }
-      const key = communityKeys.channelPosters(channelId)
-      await queryClient.cancelQueries({ queryKey: key, exact: true })
-      const previous = queryClient.getQueryData<ChannelPostersResponse>(key)
-      if (previous) {
-        queryClient.setQueryData<ChannelPostersResponse>(key, {
-          ...previous,
-          posters: previous.posters.filter((poster) => poster.userId !== userId),
-        })
-      }
-      return { previous }
-    },
-    onError: (_err, _userId, context) => {
-      if (channelId && context?.previous) {
-        queryClient.setQueryData(communityKeys.channelPosters(channelId), context.previous)
-      }
-    },
-    onSettled: () => {
-      if (!channelId) return
       void queryClient.invalidateQueries({
         queryKey: communityKeys.channelPosters(channelId),
         exact: true,
@@ -163,6 +272,7 @@ function useRemoveChannelPoster(channelId: string | null) {
 export function useReadOnlyChannelPosters({
   anchorChannelId,
   postingPolicy,
+  botDefaultPermission = "write",
   isChildChannel,
   isPrivate,
   viewerUserId,
@@ -171,6 +281,7 @@ export function useReadOnlyChannelPosters({
 }: {
   anchorChannelId: string | null
   postingPolicy: ChannelPostingPolicy
+  botDefaultPermission?: ChannelBotDefaultPermission
   isChildChannel: boolean
   isPrivate: boolean
   viewerUserId: string
@@ -178,27 +289,28 @@ export function useReadOnlyChannelPosters({
   enabled: boolean
 }) {
   const isReadOnlyChannel = postingPolicy === "admins_only"
-  const channelPosters = useChannelPosters(anchorChannelId, isReadOnlyChannel && enabled)
-  const addChannelPosterMut = useAddChannelPoster(anchorChannelId)
-  const removeChannelPosterMut = useRemoveChannelPoster(anchorChannelId)
-  const [pendingPosterUserIds, setPendingPosterUserIds] = useState<ReadonlySet<string>>(() => new Set())
+  const permissionsQuery = useChannelPermissionsQuery(anchorChannelId, enabled)
+  const setPermissionMut = useSetChannelPermission(anchorChannelId)
+  const resetPermissionMut = useResetChannelPermission(anchorChannelId)
+  const [pendingUserIds, setPendingUserIds] = useState<ReadonlySet<string>>(() => new Set())
 
-  const isAllowedPoster = isReadOnlyChannel && channelPosters.posterIds.has(viewerUserId)
+  const viewerOverride = permissionsQuery.overridesByUserId.get(viewerUserId)
+  const viewerOverrideRelation = viewerOverride ? permissionToOverrideRelation(viewerOverride) : null
   const canPost = viewerRole === undefined
     ? true
     : evaluateChannelCapability(
-        { userId: viewerUserId, role: viewerRole },
+        { userId: viewerUserId, role: viewerRole, isBot: false },
         isChildChannel ? "channel.reply_thread" : "channel.post",
         {
           isPrivate,
           isCreator: false,
           isChannelMember: true,
           postingPolicy,
-          isAllowedPoster,
+          botDefaultPermission,
+          permissionOverride: viewerOverrideRelation,
         },
       )
-  const canManagePosters = isReadOnlyChannel
-    && viewerRole !== undefined
+  const canManagePermissions = viewerRole !== undefined
     && evaluateChannelCapability(
       { userId: viewerUserId, role: viewerRole },
       "channel.manage_posting_policy",
@@ -209,62 +321,109 @@ export function useReadOnlyChannelPosters({
         postingPolicy,
       },
     )
+  const canManagePosters = isReadOnlyChannel && canManagePermissions
 
-  const handleTogglePoster = useCallback((member: Member, allow: boolean) => {
-    setPendingPosterUserIds((current) => {
+  const markPending = useCallback((userId: string) => {
+    setPendingUserIds((current) => {
       const next = new Set(current)
-      next.add(member.userId)
+      next.add(userId)
       return next
     })
-    const clearPending = () => {
-      setPendingPosterUserIds((current) => {
-        if (!current.has(member.userId)) return current
-        const next = new Set(current)
-        next.delete(member.userId)
-        return next
-      })
-    }
+  }, [])
+  const clearPending = useCallback((userId: string) => {
+    setPendingUserIds((current) => {
+      if (!current.has(userId)) return current
+      const next = new Set(current)
+      next.delete(userId)
+      return next
+    })
+  }, [])
+
+  const memberPayload = (member: Member) => ({
+    name: member.name,
+    discriminator: member.discriminator,
+    avatar: member.avatar,
+    avatarVersion: member.avatarVersion,
+    role: member.role,
+    kind: member.kind,
+  })
+
+  const handleSetPermission = useCallback((member: Member, permission: ChannelPermission) => {
+    markPending(member.userId)
+    setPermissionMut.mutate(
+      { userId: member.userId, permission, member: memberPayload(member) },
+      {
+        onError: (error) => toastApiError(error, "Failed to update channel permission"),
+        onSettled: () => clearPending(member.userId),
+      },
+    )
+  }, [clearPending, markPending, setPermissionMut])
+
+  const handleResetPermission = useCallback((member: Member) => {
+    markPending(member.userId)
+    resetPermissionMut.mutate(
+      { userId: member.userId, member: memberPayload(member) },
+      {
+        onError: (error) => toastApiError(error, "Failed to reset channel permission"),
+        onSettled: () => clearPending(member.userId),
+      },
+    )
+  }, [clearPending, markPending, resetPermissionMut])
+
+  const handleTogglePoster = useCallback((member: Member, allow: boolean) => {
     if (allow) {
-      addChannelPosterMut.mutate(
-        {
-          userId: member.userId,
-          member: {
-            name: member.name,
-            discriminator: member.discriminator,
-            avatar: member.avatar,
-            avatarVersion: member.avatarVersion,
-            role: member.role,
-            kind: member.kind,
-          },
-        },
-        {
-          onError: (error) => toastApiError(error, "Failed to update posting permission"),
-          onSettled: clearPending,
-        },
-      )
+      handleSetPermission(member, "write")
+    } else if (isReadOnlyChannel) {
+      handleResetPermission(member)
     } else {
-      removeChannelPosterMut.mutate(member.userId, {
-        onError: (error) => toastApiError(error, "Failed to update posting permission"),
-        onSettled: clearPending,
-      })
+      handleSetPermission(member, "read")
     }
-  }, [addChannelPosterMut, removeChannelPosterMut])
+  }, [handleResetPermission, handleSetPermission, isReadOnlyChannel])
+
+  const hasPermissionLayer =
+    isReadOnlyChannel
+    || botDefaultPermission !== "write"
+    || permissionsQuery.readOnlyUserIds.size > 0
+    || permissionsQuery.noAccessUserIds.size > 0
+    || permissionsQuery.overridesByUserId.size > 0
+    || canManagePermissions
 
   const readOnlyPosters = useMemo<ReadOnlyPostersConfig | undefined>(() => {
-    if (!isReadOnlyChannel) return undefined
+    if (!hasPermissionLayer) return undefined
     return {
-      allowedUserIds: channelPosters.posterIds,
-      canManage: canManagePosters,
-      pendingUserIds: pendingPosterUserIds,
-      onTogglePoster: canManagePosters ? handleTogglePoster : undefined,
+      allowedUserIds: permissionsQuery.allowedUserIds,
+      canManage: canManagePermissions,
+      pendingUserIds,
+      onTogglePoster: canManagePermissions ? handleTogglePoster : undefined,
+      isReadOnlyChannel,
+      botDefaultPermission,
+      readOnlyUserIds: permissionsQuery.readOnlyUserIds,
+      noAccessUserIds: permissionsQuery.noAccessUserIds,
+      overridesByUserId: permissionsQuery.overridesByUserId,
+      onSetPermission: canManagePermissions ? handleSetPermission : undefined,
+      onResetPermission: canManagePermissions ? handleResetPermission : undefined,
     }
-  }, [canManagePosters, channelPosters.posterIds, handleTogglePoster, isReadOnlyChannel, pendingPosterUserIds])
+  }, [
+    botDefaultPermission,
+    canManagePermissions,
+    handleResetPermission,
+    handleSetPermission,
+    handleTogglePoster,
+    hasPermissionLayer,
+    isReadOnlyChannel,
+    pendingUserIds,
+    permissionsQuery.allowedUserIds,
+    permissionsQuery.noAccessUserIds,
+    permissionsQuery.overridesByUserId,
+    permissionsQuery.readOnlyUserIds,
+  ])
 
   return {
     isReadOnlyChannel,
     canPost,
     canManagePosters,
-    allowedPosterCount: channelPosters.posters.length,
+    allowedPosterCount: permissionsQuery.allowedUserIds.size,
+    noAccessUserIds: permissionsQuery.noAccessUserIds,
     readOnlyPosters,
   }
 }

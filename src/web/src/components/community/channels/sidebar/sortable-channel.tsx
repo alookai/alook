@@ -7,7 +7,9 @@ import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import { useCommunityPreviewNavigation } from "../../shell/community-preview-navigation"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
+import { BotOff } from "lucide-react"
 import { BellOff, Loader2, Lock, Pencil, Trash2, Users } from "@/components/icons/lucide";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { EntityIcon } from "../../entity-icon"
 import { ChannelDndBinding, useChannelDndRow } from "./channel-dnd"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, isKeyboardContextMenu } from "@/components/ui/context-menu"
@@ -155,6 +157,22 @@ export const SortableChannel = memo(function SortableChannel({
         aria-hidden="true"
         className="pointer-events-none size-3.5 shrink-0 opacity-65"
       />
+      ) : null}
+      {ch.botDefaultPermission === "none" ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span
+                data-testid={tid.channelRowBotNone(ch.id)}
+                aria-label="Bot permissions: No access"
+                className="inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground/75"
+              />
+            }
+          >
+            <BotOff className="size-3.5" />
+          </TooltipTrigger>
+          <TooltipContent>Bot permissions: No access</TooltipContent>
+        </Tooltip>
       ) : null}
       {isMuted ? (
       <BellOff className="pointer-events-none size-4 shrink-0 opacity-70" />

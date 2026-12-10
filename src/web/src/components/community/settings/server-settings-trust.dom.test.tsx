@@ -281,6 +281,7 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
       name: "announcements",
       type: "text",
       postingPolicy: "admins_only",
+      botDefaultPermission: "write",
     })
     view.unmount()
 
@@ -312,6 +313,7 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
       name: "release-updates",
       type: "text",
       postingPolicy: "admins_only",
+      botDefaultPermission: "write",
     })
     createView.unmount()
 

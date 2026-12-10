@@ -8,6 +8,7 @@ import {
   queries,
   canManageServer,
   evaluateChannelCapability,
+  isChannelBotDefaultPermission,
   isChannelPostingPolicy,
   isForum,
   isGroupDm,
@@ -15,8 +16,11 @@ import {
   isUniqueConstraintError,
   MAX_CHANNEL_NAME_LENGTH,
   MAX_CHANNEL_TOPIC_LENGTH,
+  normalizeChannelBotDefaultPermission,
   WS_EVENTS,
   slugify,
+  CommunityResourceWsEventSchema,
+  type ChannelBotDefaultPermission,
   type ChannelPostingPolicy,
 } from "@alook/shared"
 import { broadcastDeliveriesSafe, fanOutToChannel, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/server/fanout.server"
@@ -63,6 +67,7 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
     topic?: string
     categoryId?: string | null
     postingPolicy?: unknown
+    botDefaultPermission?: unknown
   }>(req)
   if (bodyErr) return bodyErr
 
@@ -71,6 +76,7 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
     topic?: string
     categoryId?: string | null
     postingPolicy?: ChannelPostingPolicy
+    botDefaultPermission?: ChannelBotDefaultPermission
   } = {}
   if (body.name !== undefined) {
     if (isGroup) {
@@ -138,14 +144,62 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
     if (!canManagePolicy) return writeError("admin permission required", 403)
     changes.postingPolicy = body.postingPolicy
   }
+  if (body.botDefaultPermission !== undefined) {
+    if (isGroup || isThread(channel.type) || !channel.serverId || channel.parentChannelId) {
+      return writeError("botDefaultPermission is only supported on top-level server channels", 400)
+    }
+    if (!isChannelBotDefaultPermission(body.botDefaultPermission)) {
+      return writeError("botDefaultPermission must be 'write', 'read', or 'none'", 400)
+    }
+    const canManagePolicy = evaluateChannelCapability(
+      { userId: ctx.userId, role: access.value.member.role },
+      "channel.manage_posting_policy",
+      {
+        isPrivate: access.value.isPrivate,
+        isCreator: access.value.isCreator,
+        isChannelMember: true,
+        postingPolicy: channel.postingPolicy,
+      },
+    )
+    if (!canManagePolicy) return writeError("admin permission required", 403)
+    changes.botDefaultPermission = body.botDefaultPermission
+  }
 
   if (Object.keys(changes).length === 0) {
     return writeError("no changes provided", 400)
   }
 
+  const previousBotDefault = normalizeChannelBotDefaultPermission(channel.botDefaultPermission)
+  const shouldTransitionBotDefault =
+    changes.botDefaultPermission !== undefined
+    && changes.botDefaultPermission !== previousBotDefault
+    && Boolean(channel.serverId)
+
   let updated
+  let preservedAdminBotIds: string[] = []
+  let removedFollows: Array<{ botId: string; channelId: string; serverId: string | null }> = []
   try {
-    updated = await queries.communityChannel.updateChannel(db, channelId, changes)
+    if (shouldTransitionBotDefault && changes.botDefaultPermission) {
+      const otherChanges = { ...changes }
+      delete otherChanges.botDefaultPermission
+      if (Object.keys(otherChanges).length > 0) {
+        await queries.communityChannel.updateChannel(db, channelId, otherChanges)
+      }
+      const transition = await queries.communityChannel.transitionChannelBotDefaultPermission(db, {
+        channelId,
+        serverId: channel.serverId!,
+        previousPermission: previousBotDefault,
+        nextPermission: changes.botDefaultPermission,
+        actorUserId: ctx.userId,
+        isPrivate: access.value.isPrivate,
+        creatorId: channel.creatorId,
+      })
+      updated = transition?.channel ?? null
+      preservedAdminBotIds = transition?.preservedAdminBotIds ?? []
+      removedFollows = transition?.removedFollows ?? []
+    } else {
+      updated = await queries.communityChannel.updateChannel(db, channelId, changes)
+    }
   } catch (err) {
     if (isUniqueConstraintError(err)) {
       return writeError("a channel with this name already exists", 409)
@@ -193,6 +247,32 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
       channelId,
       changes: broadcastChanges,
     })
+  }
+  if (preservedAdminBotIds.length > 0 && channel.serverId) {
+    for (const botId of preservedAdminBotIds) {
+      const permEvent = CommunityResourceWsEventSchema.parse({
+        type: WS_EVENTS.CHANNEL_PERMISSION_CHANGE,
+        serverId: channel.serverId,
+        channelId,
+        userId: botId,
+        permission: "write",
+      })
+      if (isPrivate) await fanOutToChannel(channelId, permEvent)
+      else await fanOutToServerMembers(channel.serverId, permEvent)
+    }
+  }
+  if (removedFollows.length > 0) {
+    const now = new Date().toISOString()
+    for (const follow of removedFollows) {
+      void fanOutToChannel(follow.channelId, {
+        type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+        channelId: follow.channelId,
+        serverId: follow.serverId,
+        botId: follow.botId,
+        state: "unfollowed",
+        updatedAt: now,
+      })
+    }
   }
 
   return writeJSON(updated)
