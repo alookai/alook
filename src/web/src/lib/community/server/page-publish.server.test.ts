@@ -29,7 +29,7 @@ it("registers an owned archive under ownerUserId and repeats registration withou
   expect(host.mock.calls[0]![0].headers.get("x-alook-subject")).toBe("owner")
 })
 it("percent-encodes non-ASCII and emoji titles in the x-alook-title import header", async () => {
-  const title = "项目进度看板 🚀"
+  const title = "项目进度看板 🚀" // cjk-fixture
   host.mockImplementationOnce(async (request: Request) => Response.json({
     artifactId: new URL(request.url).pathname.split("/").at(-1),
     type: "page",

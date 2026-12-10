@@ -255,7 +255,7 @@ describe("static HTML page host", () => {
     const env = makeEnv(bucket);
     const artifactId = "art_unicode12345";
     const zip = makeZip([{ name: "index.html", data: "<h1>Hi</h1>" }]);
-    const title = "项目进度看板 🚀";
+    const title = "项目进度看板 🚀"; // cjk-fixture
 
     const imported = await handleStaticPageHostRequest(
       new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
