@@ -33,6 +33,7 @@ import type { OpenProfile } from "../social/profile-types"
 import { useRunningOwnedBots } from "@/hooks/community/use-running-owned-bots"
 import { ProfileRunningBotsCard } from "@/components/community/social/profile-running-bots-card"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { usePreloadServerThemePacks } from "@/hooks/use-theme-pack-assets"
 import { useServerThemeScope } from "@/lib/theme/theme-scope"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { sortDmsByActivity } from "@/lib/community/channels/dm-order"
@@ -163,6 +164,11 @@ export function ShellFrameView({
       ? (communityDb?.collections.servers.get(activeServerId) as ({ theme?: string | null } | undefined))?.theme
       : undefined
   const serverThemeScope = useServerThemeScope(activeServerId, activeServerTheme)
+  const joinedServerThemes = useMemo(
+    () => rail.railProps.servers?.map((server) => server.theme),
+    [rail.railProps.servers],
+  )
+  usePreloadServerThemePacks(joinedServerThemes)
   const mainKind = checkpoint.main.kind
   const mainHref = checkpoint.main.kind === "keep" ? "" : checkpoint.main.href
   const mainDmId = checkpoint.main.kind === "dm-route" ? checkpoint.main.dmId : ""

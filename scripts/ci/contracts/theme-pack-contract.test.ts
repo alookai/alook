@@ -49,6 +49,7 @@ const REQUIRED_THEME_PACK_TOKENS = [
 interface ParsedCssRule {
   selector: string
   customProperties: Set<string>
+  properties: Set<string>
 }
 
 function stripCssComments(css: string): string {
@@ -130,15 +131,18 @@ function parseTopLevelCssRules(css: string): ParsedCssRule[] {
     }
 
     const customProperties = new Set<string>()
+    const properties = new Set<string>()
     for (const statement of body.split(";")) {
       const colonIdx = statement.indexOf(":")
       if (colonIdx === -1) continue
       const prop = statement.slice(0, colonIdx).trim()
+      if (!prop) continue
+      properties.add(prop)
       if (prop.startsWith("--")) {
         customProperties.add(prop.slice(2))
       }
     }
-    rules.push({ selector: header, customProperties })
+    rules.push({ selector: header, customProperties, properties })
   }
 
   return rules
@@ -268,5 +272,45 @@ describe("theme pack architecture contract", () => {
         ).toBe(false)
       }
     }
+  })
+
+  it("pairs descendant scoped-host selectors with self-matched .theme[...] selectors in technostalgia.module.css and keeps bare shell-active .theme free of background-color", () => {
+    const rules = parseTopLevelCssRules(readFileSync(PACK_CSS_PATHS.technostalgia!.path, "utf8"))
+    const scopedHostAttrs = [
+      "[data-community-rail]",
+      '[data-slot="community-app-surface"]',
+      '[data-slot="community-shell-root"]',
+    ] as const
+
+    const missingSelfMatch: string[] = []
+    const bareShellThemeBackgrounds: string[] = []
+
+    for (const rule of rules) {
+      const selectors = rule.selector.split(",").map((s) => s.replace(/\s+/g, " ").trim())
+
+      for (const attr of scopedHostAttrs) {
+        const escaped = attr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+        const descendantRe = new RegExp(`\\.theme(?:\\[[^\\]]*\\]|:not\\([^)]*\\))*\\s+${escaped}(?![\\w-])`)
+        const selfMatchRe = new RegExp(`\\.theme(?:\\[[^\\]]*\\]|:not\\([^)]*\\))*${escaped}(?![\\w-])`)
+        const hasDescendant = selectors.some((sel) => descendantRe.test(sel))
+        if (hasDescendant && !selectors.some((sel) => selfMatchRe.test(sel))) {
+          missingSelfMatch.push(`${attr} in: ${rule.selector}`)
+        }
+      }
+
+      const isBareShellActiveTheme = selectors.some(
+        (sel) =>
+          /^:global\(html(?:\.dark)?\[data-community-(?:shell|startup)-active\]\)\s+\.theme(?:\[[^\]]*\]|:not\([^)]*\))*$/.test(sel),
+      )
+      if (isBareShellActiveTheme && (rule.properties.has("background") || rule.properties.has("background-color"))) {
+        bareShellThemeBackgrounds.push(rule.selector)
+      }
+    }
+
+    expect(missingSelfMatch, "descendant scoped-host rules must also self-match .theme[...]").toEqual([])
+    expect(
+      bareShellThemeBackgrounds,
+      "bare html[data-community-shell-active] .theme must not paint background-color onto scoped overlays/hosts",
+    ).toEqual([])
   })
 })

@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import dynamic from "next/dynamic"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -30,6 +30,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { useLandingAnnotationDismiss } from "@/hooks/home/use-landing-annotation-dismiss"
 import { useDocumentAttribute } from "@/hooks/use-document-attribute"
 import { useBreakpoint } from "@/hooks/use-mobile"
+import { usePreloadServerThemePacks } from "@/hooks/use-theme-pack-assets"
 import type { Msg, SendAttachment } from "@/lib/community/models/message"
 import { applyMessageReaction } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
@@ -229,6 +230,11 @@ function InteractiveShell({
       </ConversationFooterSlotProvider>
     </main>
   </>
+  const demoServerThemes = useMemo(
+    () => (serverThemeMap ? Object.values(serverThemeMap) : undefined),
+    [serverThemeMap],
+  )
+  usePreloadServerThemePacks(demoServerThemes)
   const activeServerThemeRaw = !homePage ? serverThemeMap?.[serverId] : undefined
   const activeServerThemeScope = activeServerThemeRaw
     ? resolveServerThemeScope({
