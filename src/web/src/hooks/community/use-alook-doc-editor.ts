@@ -191,24 +191,36 @@ function detectSlashTrigger(editor: Editor, container: HTMLElement | null): Slas
 }
 
 export function useAlookDocEditor({
+  initialDoc,
   initialMarkdown,
   saving,
   articleRef,
-  onMarkdownChange,
+  onDirtyChange,
+  getMarkdownRef,
   onSave,
 }: {
-  initialMarkdown: string
+  initialDoc?: DocNode
+  initialMarkdown?: string
   saving: boolean
   articleRef: React.RefObject<HTMLDivElement | null>
-  onMarkdownChange: (markdown: string) => void
+  onDirtyChange: (dirty: boolean) => void
+  getMarkdownRef?: React.RefObject<(() => string) | null>
   onSave: () => void
 }) {
   const [slash, setSlash] = useState<SlashState | null>(null)
   const [slashIndex, setSlashIndex] = useState(0)
   const [linkDraftOpen, setLinkDraftOpen] = useState(false)
   const [linkDraftUrl, setLinkDraftUrl] = useState("")
+  const dirtyReportedRef = useRef(false)
 
-  const initialContent = useMemo(() => markdownToDocJson(initialMarkdown), [initialMarkdown])
+  const initialContent = useMemo<DocNode>(() => {
+    if (initialDoc) {
+      return initialDoc.content && initialDoc.content.length > 0
+        ? initialDoc
+        : { type: "doc", content: [{ type: "paragraph" }] }
+    }
+    return markdownToDocJson(initialMarkdown ?? "")
+  }, [initialDoc, initialMarkdown])
 
   const filteredSlash = useMemo(() => {
     if (!slash) return []
@@ -221,12 +233,14 @@ export function useAlookDocEditor({
 
   const stateRef = useRef<{
     onSave: () => void
+    onDirtyChange: (dirty: boolean) => void
     slash: SlashState | null
     filteredSlash: SlashCommandItem[]
     slashIndex: number
     editor: Editor | null
   }>({
     onSave,
+    onDirtyChange,
     slash: null,
     filteredSlash: [],
     slashIndex: 0,
@@ -244,7 +258,7 @@ export function useAlookDocEditor({
     immediatelyRender: false,
     extensions: [
       StarterKit.configure({
-        heading: { levels: [1, 2, 3, 4] },
+        heading: { levels: [1, 2, 3, 4, 5, 6] },
         link: {
           openOnClick: false,
           HTMLAttributes: { rel: "noopener noreferrer", target: "_blank" },
@@ -303,8 +317,10 @@ export function useAlookDocEditor({
       },
     },
     onUpdate: ({ editor: current }) => {
-      const md = docJsonToMarkdown(current.getJSON() as DocNode)
-      onMarkdownChange(md)
+      if (!dirtyReportedRef.current) {
+        dirtyReportedRef.current = true
+        stateRef.current.onDirtyChange(true)
+      }
       const nextSlash = detectSlashTrigger(current, articleRef.current)
       setSlash(nextSlash)
       setSlashIndex(0)
@@ -322,12 +338,24 @@ export function useAlookDocEditor({
   useEffect(() => {
     stateRef.current = {
       onSave,
+      onDirtyChange,
       slash,
       filteredSlash,
       slashIndex,
       editor,
     }
-  }, [editor, filteredSlash, onSave, slash, slashIndex])
+  }, [editor, filteredSlash, onDirtyChange, onSave, slash, slashIndex])
+
+  useEffect(() => {
+    if (!getMarkdownRef) return
+    getMarkdownRef.current = () => {
+      if (!editor) return initialMarkdown ?? docJsonToMarkdown(initialContent)
+      return docJsonToMarkdown(editor.getJSON() as DocNode)
+    }
+    return () => {
+      getMarkdownRef.current = null
+    }
+  }, [editor, getMarkdownRef, initialContent, initialMarkdown])
 
   useEffect(() => {
     if (!editor) return

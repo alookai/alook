@@ -157,7 +157,9 @@
 .prose h1,
 .prose h2,
 .prose h3,
-.prose h4 {
+.prose h4,
+.prose h5,
+.prose h6 {
   font-family: var(--font-sans);
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -171,6 +173,8 @@
 .prose h2 { font-size: 1.25rem; }
 .prose h3 { font-size: 1.0625rem; margin-top: 1.6rem; }
 .prose h4 { font-size: 1rem; margin-top: 1.4rem; }
+.prose h5 { font-size: 0.9375rem; margin-top: 1.25rem; }
+.prose h6 { font-size: 0.875rem; margin-top: 1.2rem; color: var(--muted-foreground); }
 
 .prose a {
   color: var(--primary);

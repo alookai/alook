@@ -92,15 +92,17 @@ export function OpenArtifactCard({
   const [coverStatus, setCoverStatus] = useState<{ url: string; state: "loaded" | "error" } | null>(null)
   const isLoaded = coverUrl !== null && coverStatus?.url === coverUrl && coverStatus.state === "loaded"
   const isError = coverUrl !== null && coverStatus?.url === coverUrl && coverStatus.state === "error"
-  const handleIntentPrefetch = onPrefetch
-    ? () => {
-        if (isDoc) {
-          void import("@/components/community/pages/alook-doc-sheet-body")
-        }
-        onPrefetch()
-      }
-    : undefined
-  const { schedule: schedulePrefetch, cancel: cancelPrefetch } = useDebouncedIntentCallback(handleIntentPrefetch, disabled)
+  const triggerImmediatePrefetch = () => {
+    if (disabled) return
+    if (isDoc) {
+      void import("@/components/community/pages/alook-doc-sheet-body")
+    }
+    onPrefetch?.()
+  }
+  const { schedule: schedulePrefetch, cancel: cancelPrefetch } = useDebouncedIntentCallback(
+    onPrefetch || isDoc ? triggerImmediatePrefetch : undefined,
+    disabled,
+  )
 
   return (
     <button
@@ -111,10 +113,15 @@ export function OpenArtifactCard({
       data-has-cover={isDoc ? "false" : (isError ? "false" : "true")}
       onPointerEnter={schedulePrefetch}
       onPointerLeave={cancelPrefetch}
+      onPointerDown={() => {
+        cancelPrefetch()
+        triggerImmediatePrefetch()
+      }}
       onFocus={schedulePrefetch}
       onBlur={cancelPrefetch}
       onClick={() => {
         cancelPrefetch()
+        triggerImmediatePrefetch()
         onOpen?.(sourceMessageId ? { ...page, sourceMessageId } : page)
       }}
       className={`${styles.card} focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none`}

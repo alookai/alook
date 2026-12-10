@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto"
+import { createHash } from "node:crypto"
 import {
   escapeHtmlText,
   extractDocHeadings,
@@ -398,13 +398,33 @@ function publicDocScript(): string {
 })();`.trim()
 }
 
+const EDITORIAL_CSS = editorialCss()
+const PUBLIC_DOC_SCRIPT = publicDocScript()
+
+function cspSha256(content: string): string {
+  return `'sha256-${createHash("sha256").update(content, "utf8").digest("base64")}'`
+}
+
+const EDITORIAL_CSS_HASH = cspSha256(EDITORIAL_CSS)
+const PUBLIC_DOC_SCRIPT_HASH = cspSha256(PUBLIC_DOC_SCRIPT)
+
+const PUBLIC_DOC_CSP = [
+  "default-src 'none'",
+  `script-src ${PUBLIC_DOC_SCRIPT_HASH}`,
+  `style-src ${EDITORIAL_CSS_HASH}`,
+  "font-src 'self'",
+  "img-src 'self' https: http: data:",
+  "form-action 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+].join("; ")
+
 export function renderPublicDocResponse(input: {
   title: string
   markdown: string
   updatedAt?: string
   etag?: string
 }): Response {
-  const nonce = randomBytes(18).toString("base64url")
   const doc = stripLeadingMatchingTitleHeading(markdownToDocJson(input.markdown), input.title)
   const headings = extractDocHeadings(doc)
   const showToc = headings.length >= 3
@@ -428,28 +448,17 @@ export function renderPublicDocResponse(input: {
 
   const badgeHtml = `<div id="alook-badge-anchor" class="badge-anchor"><span id="alook-badge" class="badge-shell" data-slot="badge" data-testid="${tid.publicPageBadge}" data-dismiss-visible="false" data-swiping="false"><a href="${ALOOK_HOME_URL}" target="_blank" rel="noopener noreferrer" draggable="false" data-testid="${tid.publicPageBadgeLink}" class="badge-link"><span class="badge-prefix">Made with</span><span class="badge-wordmark">Alook</span></a><button id="alook-badge-dismiss" type="button" data-testid="${tid.publicPageBadgeDismiss}" data-dismiss-visible="false" aria-label="Hide Made with Alook badge" class="badge-dismiss"><span aria-hidden="true" class="badge-icon-logo"><img src="/alook.svg" alt="" width="18" height="18"></span><span aria-hidden="true" class="badge-icon-x">&times;</span></button></span></div>`
 
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow"><title>${escapedTitle} · Alook</title><style nonce="${nonce}">${editorialCss()}</style></head><body><div class="doc-shell" data-has-toc="${showToc ? "true" : "false"}"><article class="doc-article" data-testid="${tid.publicDocArticle}"><header><h1 class="doc-title">${escapedTitle}</h1><p class="doc-meta">${escapeHtmlText(updatedLabel)}</p></header><div class="doc-prose">${bodyHtml}</div></article>${tocHtml}</div>${badgeHtml}<script nonce="${nonce}">${publicDocScript()}</script></body></html>`
-
-  const csp = [
-    "default-src 'none'",
-    `script-src 'nonce-${nonce}'`,
-    `style-src 'nonce-${nonce}'`,
-    "font-src 'self'",
-    "img-src 'self' https: http: data:",
-    "form-action 'none'",
-    "base-uri 'none'",
-    "frame-ancestors 'none'",
-  ].join("; ")
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow"><title>${escapedTitle} · Alook</title><style>${EDITORIAL_CSS}</style></head><body><div class="doc-shell" data-has-toc="${showToc ? "true" : "false"}"><article class="doc-article" data-testid="${tid.publicDocArticle}"><header><h1 class="doc-title">${escapedTitle}</h1><p class="doc-meta">${escapeHtmlText(updatedLabel)}</p></header><div class="doc-prose">${bodyHtml}</div></article>${tocHtml}</div>${badgeHtml}<script>${PUBLIC_DOC_SCRIPT}</script></body></html>`
 
   return new Response(html, {
     status: 200,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "public, max-age=0, s-maxage=300, must-revalidate",
+      "Cache-Control": "private, no-cache",
       "Referrer-Policy": "strict-origin",
       "X-Robots-Tag": "noindex, nofollow",
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": csp,
+      "Content-Security-Policy": PUBLIC_DOC_CSP,
       ...(input.etag ? { ETag: `"${input.etag}"` } : {}),
     },
   })

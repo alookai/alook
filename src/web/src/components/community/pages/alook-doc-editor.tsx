@@ -5,24 +5,29 @@ import { EditorContent } from "@tiptap/react"
 import { BubbleMenu } from "@tiptap/react/menus"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useAlookDocEditor } from "@/hooks/community/use-alook-doc-editor"
+import type { DocNode } from "@/lib/community/doc/doc-markdown"
 import { tid } from "@/lib/community/testids"
 import styles from "./alook-doc-editorial.module.css"
 
 export function AlookDocEditor({
   title,
+  initialDoc,
   initialMarkdown,
   fullscreen,
   saving,
   onTitleChange,
-  onMarkdownChange,
+  onDirtyChange,
+  getMarkdownRef,
   onSave,
 }: {
   title: string
-  initialMarkdown: string
+  initialDoc?: DocNode
+  initialMarkdown?: string
   fullscreen: boolean
   saving: boolean
   onTitleChange: (title: string) => void
-  onMarkdownChange: (markdown: string) => void
+  onDirtyChange: (dirty: boolean) => void
+  getMarkdownRef?: React.RefObject<(() => string) | null>
   onSave: () => void
 }) {
   const articleRef = useRef<HTMLDivElement>(null)
@@ -38,10 +43,12 @@ export function AlookDocEditor({
     executeSlashItem,
     applyLink,
   } = useAlookDocEditor({
+    initialDoc,
     initialMarkdown,
     saving,
     articleRef,
-    onMarkdownChange,
+    onDirtyChange,
+    getMarkdownRef,
     onSave,
   })
 

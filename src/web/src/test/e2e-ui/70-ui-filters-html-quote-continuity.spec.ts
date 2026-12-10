@@ -792,6 +792,8 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
 
     await expect(page.getByTestId(tid.docReader)).toContainText("Editorial Launch Spec v2", { timeout: 15_000 })
     await expect(page.getByTestId(tid.docReader)).toContainText("Human edited line in Tiptap.")
+    await expect(page.getByTestId(tid.docReader).locator("h1")).toHaveCount(1)
+    await expect(page.getByTestId(tid.docReader)).not.toContainText("Editorial Launch Spec\n")
 
     // Reload and verify persisted Markdown from R2
     await page.reload()
@@ -845,6 +847,7 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
       const publicRes = await publicPage.goto(shareUrl, { waitUntil: "domcontentloaded" })
       expect(publicRes?.status()).toBe(200)
       await expect(publicPage.getByTestId(tid.publicDocArticle)).toContainText("Human Wins After Conflict")
+      await expect(publicPage.getByTestId(tid.publicDocArticle).locator("h1")).toHaveCount(1)
       await expect(publicPage.locator("iframe")).toHaveCount(0)
 
       // Turn off sharing -> verify 404 unavailable

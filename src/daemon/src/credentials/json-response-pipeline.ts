@@ -210,17 +210,21 @@ export function createAnnotatePiiTransform(
   triggeredFilters: readonly { id: string; name: string }[],
 ): JsonResponseTransform {
   return (ctx) => {
-    if (triggeredFilters.length === 0 || ctx.body.state !== "sent") return;
-    const message = ctx.body.message;
-    const isCommunitySend = Boolean(
-      message
-      && typeof message === "object"
-      && !Array.isArray(message)
-      && typeof (message as { channel?: unknown }).channel === "string"
-      && typeof (message as { seq?: unknown }).seq === "string",
-    );
-    const isExternalSend = typeof ctx.body.externalRef === "string";
-    if (!isCommunitySend && !isExternalSend) return;
+    if (triggeredFilters.length === 0) return;
+    const isDocWrite = ctx.body.type === "docs" && typeof ctx.body.etag === "string";
+    if (!isDocWrite) {
+      if (ctx.body.state !== "sent") return;
+      const message = ctx.body.message;
+      const isCommunitySend = Boolean(
+        message
+        && typeof message === "object"
+        && !Array.isArray(message)
+        && typeof (message as { channel?: unknown }).channel === "string"
+        && typeof (message as { seq?: unknown }).seq === "string",
+      );
+      const isExternalSend = typeof ctx.body.externalRef === "string";
+      if (!isCommunitySend && !isExternalSend) return;
+    }
     ctx.body = { ...ctx.body, pii: { triggeredFilters: [...triggeredFilters] } };
     ctx.bodyModified = true;
   };

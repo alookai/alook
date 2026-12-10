@@ -906,3 +906,56 @@ describe("notification settings proxy client + route policy", () => {
     expect(resolveProxyCapability("PUT", "/api/community/users/me/notifications/channel/ch_raw_id")).toBeUndefined();
   });
 });
+
+describe("Alook Docs proxy client + route policy", () => {
+  it("routes pageDocRead and pageDocWrite to /api/community/pages/:id/doc with read/send capabilities", async () => {
+    const { resolveProxyCapability } = await import("../credentials/route-policy");
+    const calls: Array<{ url: string; method?: string; body?: string }> = [];
+    const fetchImpl: FetchLike = vi.fn(async (url, init) => {
+      calls.push({ url: String(url), method: init?.method, body: init?.body as string | undefined });
+      return jsonBody(JSON.stringify({
+        id: "page_doc_9",
+        type: "docs",
+        title: "Launch Spec",
+        markdown: "# Launch Spec\n\nBody",
+        etag: "etag_9",
+        updatedAt: "2026-12-10T12:00:00.000Z",
+        canEdit: true,
+        canManageShare: false,
+      }));
+    });
+    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+
+    const read = await api.pageDocRead!({ id: "page_doc_9" });
+    expect(read.etag).toBe("etag_9");
+
+    const written = await api.pageDocWrite!({
+      id: "page_doc_9",
+      markdown: "# Launch Spec\n\nUpdated",
+      title: "Launch Spec",
+      ifMatch: "etag_9",
+    });
+    expect(written.id).toBe("page_doc_9");
+
+    expect(calls).toEqual([
+      {
+        url: "http://proxy.test/api/community/pages/page_doc_9/doc",
+        method: "GET",
+        body: undefined,
+      },
+      {
+        url: "http://proxy.test/api/community/pages/page_doc_9/doc",
+        method: "PUT",
+        body: JSON.stringify({
+          markdown: "# Launch Spec\n\nUpdated",
+          ifMatch: "etag_9",
+          title: "Launch Spec",
+        }),
+      },
+    ]);
+
+    expect(resolveProxyCapability("GET", "/api/community/pages/page_doc_9/doc")).toBe("read");
+    expect(resolveProxyCapability("PUT", "/api/community/pages/page_doc_9/doc")).toBe("send");
+    expect(resolveProxyCapability("POST", "/api/community/pages/page_doc_9/doc")).toBeUndefined();
+  });
+});

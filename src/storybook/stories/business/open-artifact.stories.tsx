@@ -163,16 +163,15 @@ export const DocReader: Story = {
 
 function InteractiveDocEditorExample() {
   const [title, setTitle] = useState("Alook In-House Docs Spec")
-  const [markdown, setMarkdown] = useState(sampleDocMarkdown)
   return (
     <div className="h-170 bg-background">
       <AlookDocEditor
         title={title}
-        initialMarkdown={markdown}
+        initialMarkdown={sampleDocMarkdown}
         fullscreen={false}
         saving={false}
         onTitleChange={setTitle}
-        onMarkdownChange={setMarkdown}
+        onDirtyChange={fn()}
         onSave={fn()}
       />
     </div>

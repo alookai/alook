@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 import dynamic from "next/dynamic"
 import { useQuery } from "@tanstack/react-query"
 import { toast } from "sonner"
@@ -24,9 +24,12 @@ import {
   useApplicationOwner,
 } from "@/lib/application-owner"
 import {
+  docJsonToMarkdown,
   extractDocHeadings,
   markdownToDocJson,
+  stripLeadingMatchingTitleHeading,
   type DocHeading,
+  type DocNode,
 } from "@/lib/community/doc/doc-markdown"
 import {
   AlookDocConflictError,
@@ -88,9 +91,11 @@ export function AlookDocSheetSurface({
   const [editing, setEditing] = useState(false)
   const [editorSessionKey, setEditorSessionKey] = useState(0)
   const [draftTitle, setDraftTitle] = useState("")
-  const [draftMarkdown, setDraftMarkdown] = useState("")
+  const [editorInitialDoc, setEditorInitialDoc] = useState<DocNode | null>(null)
+  const [bodyDirty, setBodyDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [conflict, setConflict] = useState<AlookDocConflictSnapshot | null>(null)
+  const getMarkdownRef = useRef<(() => string) | null>(null)
 
   const docQuery = useQuery({
     queryKey: applicationKey(
@@ -125,46 +130,57 @@ export function AlookDocSheetSurface({
   const doc = savedDoc ?? docQuery.data ?? null
   const displayTitle = editing ? (draftTitle || doc?.title || page?.title || "Untitled doc") : (doc?.title ?? page?.title ?? "Doc")
 
-  const headings = useMemo(() => {
-    if (!doc) return []
-    return extractDocHeadings(markdownToDocJson(doc.markdown))
+  const parsedDoc = useMemo(() => {
+    if (!doc) return null
+    const stripped = stripLeadingMatchingTitleHeading(markdownToDocJson(doc.markdown), doc.title)
+    return {
+      doc: stripped,
+      headings: extractDocHeadings(stripped),
+    }
   }, [doc])
+
+  const headings = parsedDoc?.headings ?? []
 
   const isDirty = Boolean(
     editing
     && doc
-    && (draftTitle.trim() !== doc.title.trim() || draftMarkdown !== doc.markdown),
+    && (bodyDirty || draftTitle.trim() !== doc.title.trim()),
   )
 
   const handleEnterEdit = useCallback(() => {
-    if (!doc || !doc.canEdit) return
+    if (!doc || !doc.canEdit || !parsedDoc) return
     setDraftTitle(doc.title)
-    setDraftMarkdown(doc.markdown)
+    setEditorInitialDoc(parsedDoc.doc)
+    setBodyDirty(false)
     setConflict(null)
     setEditorSessionKey((k) => k + 1)
     setEditing(true)
-  }, [doc])
+  }, [doc, parsedDoc])
 
   const handleCancelEdit = useCallback(() => {
     setEditing(false)
+    setBodyDirty(false)
     setConflict(null)
   }, [])
 
   const performSave = useCallback(async (overrideEtag?: string) => {
     if (!doc || !page || saving) return
     const targetEtag = overrideEtag ?? doc.etag
+    const nextMarkdown = getMarkdownRef.current
+      ? getMarkdownRef.current()
+      : (editorInitialDoc ? docJsonToMarkdown(editorInitialDoc) : doc.markdown)
     setSaving(true)
     setConflict(null)
     try {
       const updated = await saveDocContent(page.id, {
-        markdown: draftMarkdown,
+        markdown: nextMarkdown,
         title: draftTitle.trim() || doc.title,
         ifMatch: targetEtag,
         sourceMessageId,
       })
       setSavedDoc(updated)
       setDraftTitle(updated.title)
-      setDraftMarkdown(updated.markdown)
+      setBodyDirty(false)
       setEditing(false)
       toast.success("Doc saved")
     } catch (error) {
@@ -177,7 +193,7 @@ export function AlookDocSheetSurface({
     } finally {
       setSaving(false)
     }
-  }, [doc, draftMarkdown, draftTitle, page, saving, sourceMessageId])
+  }, [doc, draftTitle, editorInitialDoc, page, saving, sourceMessageId])
 
   const handleReloadConflict = useCallback(() => {
     if (!doc || !conflict) return
@@ -189,9 +205,11 @@ export function AlookDocSheetSurface({
       updatedAt: conflict.updatedAt,
       ...(conflict.updatedBy ? { updatedBy: conflict.updatedBy } : {}),
     }
+    const stripped = stripLeadingMatchingTitleHeading(markdownToDocJson(reloaded.markdown), reloaded.title)
     setSavedDoc(reloaded)
     setDraftTitle(reloaded.title)
-    setDraftMarkdown(reloaded.markdown)
+    setEditorInitialDoc(stripped)
+    setBodyDirty(false)
     setConflict(null)
     setEditorSessionKey((k) => k + 1)
   }, [conflict, doc])
@@ -372,13 +390,14 @@ export function AlookDocSheetSurface({
           </div>
         )}
 
-        {doc && !editing && (
+        {doc && parsedDoc && !editing && (
           <AlookDocReader
             title={doc.title}
             markdown={doc.markdown}
+            parsedDoc={parsedDoc.doc}
             updatedAt={doc.updatedAt}
             fullscreen={fullscreen}
-            headings={headings}
+            headings={parsedDoc.headings}
           />
         )}
 
@@ -386,11 +405,12 @@ export function AlookDocSheetSurface({
           <LazyAlookDocEditor
             key={editorSessionKey}
             title={draftTitle}
-            initialMarkdown={draftMarkdown}
+            initialDoc={editorInitialDoc ?? parsedDoc?.doc}
             fullscreen={fullscreen}
             saving={saving}
             onTitleChange={setDraftTitle}
-            onMarkdownChange={setDraftMarkdown}
+            onDirtyChange={setBodyDirty}
+            getMarkdownRef={getMarkdownRef}
             onSave={() => { void performSave() }}
           />
         )}

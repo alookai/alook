@@ -58,6 +58,8 @@ export function isSafeDocUrl(raw: string | undefined | null, allowMailto = true)
   }
 }
 
+const DOC_HEADING_ID_PREFIX = "alook-doc-h-"
+
 export function slugifyDocHeading(text: string): string {
   const base = text
     .toLowerCase()
@@ -66,7 +68,7 @@ export function slugifyDocHeading(text: string): string {
     .replace(/\s+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "")
-  return base || "section"
+  return `${DOC_HEADING_ID_PREFIX}${base || "section"}`
 }
 
 function normalizeCalloutVariant(tag: string): DocCalloutVariant {
@@ -387,8 +389,15 @@ function serializeInline(nodes: readonly DocNode[] | undefined, inTableCell = fa
     const marks = node.marks ?? []
     const hasCode = marks.some((m) => m.type === "code")
     if (hasCode) {
-      const fence = text.includes("`") ? "``" : "`"
-      const padded = text.startsWith("`") || text.endsWith("`") ? ` ${text} ` : text
+      let maxRun = 0
+      for (const match of text.matchAll(/`+/g)) {
+        if (match[0].length > maxRun) maxRun = match[0].length
+      }
+      const fence = "`".repeat(maxRun + 1)
+      const needsPad = text.startsWith("`")
+        || text.endsWith("`")
+        || (text.startsWith(" ") && text.endsWith(" ") && text.trim().length > 0)
+      const padded = needsPad ? ` ${text} ` : text
       text = `${fence}${padded}${fence}`
     }
     for (const mark of marks) {
@@ -449,7 +458,11 @@ function serializeBlock(node: DocNode, indent = ""): string {
     case "codeBlock": {
       const lang = typeof node.attrs?.language === "string" ? node.attrs.language.trim() : ""
       const code = extractPlainText(node)
-      const fence = code.includes("```") ? "~~~~" : "```"
+      let maxBackticks = 0
+      for (const match of code.matchAll(/`{3,}/g)) {
+        if (match[0].length > maxBackticks) maxBackticks = match[0].length
+      }
+      const fence = "`".repeat(Math.max(3, maxBackticks + 1))
       return `${fence}${lang}\n${code}\n${fence}`
     }
     case "horizontalRule":

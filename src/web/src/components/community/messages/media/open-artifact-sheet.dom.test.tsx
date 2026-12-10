@@ -547,7 +547,7 @@ describe("OpenArtifactSheet", () => {
             id: sampleDoc.id,
             type: "docs",
             title: "Edited Title",
-            markdown: "# Launch Architecture\n\n> [!NOTE]\n> Fast direct R2 read.\n\n## One\n\n## Two\n\n## Three",
+            markdown: "> [!NOTE]\n> Fast direct R2 read.\n\n## One\n\n## Two\n\n## Three\n",
             etag: "etag_v3",
             updatedAt: "2026-12-10T12:02:00.000Z",
             canEdit: true,
@@ -580,6 +580,7 @@ describe("OpenArtifactSheet", () => {
 
       const reader = await waitFor(() => screen.getByTestId(tid.docReader))
       expect(reader.textContent).toContain("Fast direct R2 read.")
+      expect(reader.querySelectorAll("h1")).toHaveLength(1)
       expect(screen.queryByTestId(tid.openArtifactFrame)).toBeNull()
       expect(screen.queryByTestId(tid.docEditor)).toBeNull()
       expect(screen.getByTestId(tid.docTocTrigger)).not.toBeNull()
@@ -587,6 +588,8 @@ describe("OpenArtifactSheet", () => {
 
       fireEvent.click(screen.getByTestId(tid.docEditButton))
       const titleInput = await waitFor(() => screen.getByTestId(tid.docTitleInput) as HTMLInputElement)
+      // Leading matching H1 must be stripped when entering Edit so there is no double title
+      expect(screen.getByTestId(tid.docEditor).querySelectorAll("h1")).toHaveLength(0)
       fireEvent.change(titleInput, { target: { value: "Edited Title" } })
 
       fireEvent.click(screen.getByTestId(tid.docSaveButton))
@@ -595,9 +598,18 @@ describe("OpenArtifactSheet", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Overwrite with mine" }))
       await waitFor(() => {
-        expect(screen.getByTestId(tid.docReader).textContent).toContain("Edited Title")
+        const updatedReader = screen.getByTestId(tid.docReader)
+        expect(updatedReader.textContent).toContain("Edited Title")
+        expect(updatedReader.querySelectorAll("h1")).toHaveLength(1)
+        expect(updatedReader.textContent).not.toContain("Launch Architecture")
       })
       expect(fetchMock).toHaveBeenCalledTimes(2)
+      const secondPutBody = JSON.parse(String((fetchMock.mock.calls[1]?.[1] as RequestInit | undefined)?.body ?? "{}")) as {
+        title?: string
+        markdown?: string
+      }
+      expect(secondPutBody.title).toBe("Edited Title")
+      expect(secondPutBody.markdown).not.toContain("# Launch Architecture")
     } finally {
       vi.unstubAllGlobals()
     }

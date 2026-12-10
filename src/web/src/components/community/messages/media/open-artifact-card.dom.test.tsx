@@ -161,4 +161,18 @@ describe("OpenArtifactCard", () => {
     fireEvent.click(excerptBtn)
     expect(onOpen).toHaveBeenCalledWith({ ...docWithExcerpt, sourceMessageId: "msg_9" })
   })
+
+  it("triggers Doc prefetch immediately on pointerDown without waiting for hover debounce", () => {
+    const onPrefetch = vi.fn()
+    const doc = {
+      kind: "alook_page" as const,
+      id: "pg_doc_tap",
+      type: "docs",
+      title: "Tap Spec",
+      excerpt: "Immediate pointerdown prefetch.",
+    }
+    render(<OpenArtifactCard page={doc} onPrefetch={onPrefetch} />)
+    fireEvent.pointerDown(screen.getByTestId(tid.openArtifactCard("pg_doc_tap")))
+    expect(onPrefetch).toHaveBeenCalledTimes(1)
+  })
 })

@@ -129,15 +129,15 @@ describe("Lightweight public Page HTML route (/p/[token])", () => {
 
   it("renders zero-hydration editorial SSR HTML for public Markdown Docs directly from R2 without ALOOK_PAGE_HOST", async () => {
     mocks.env.ALOOK_PAGE_HOST = undefined
+    const docRecord = {
+      etag: "doc_etag_1",
+      httpEtag: '"doc_etag_1"',
+      customMetadata: { updatedAt: "2026-12-10T12:00:00.000Z" },
+      text: async () => "# Launch Spec\n\n> [!NOTE]\n> Fast direct R2 doc.\n\n## One\n\n## Two\n\n## Three",
+    }
     mocks.env.COMMUNITY_MEDIA = {
-      get: vi.fn(async (key: string) => key === "docs/page_doc/content.md"
-        ? {
-            etag: "doc_etag_1",
-            httpEtag: '"doc_etag_1"',
-            customMetadata: { updatedAt: "2026-12-10T12:00:00.000Z" },
-            text: async () => "# Launch Spec\n\n> [!NOTE]\n> Fast direct R2 doc.\n\n## One\n\n## Two\n\n## Three",
-          }
-        : null),
+      head: vi.fn(async (key: string) => (key === "docs/page_doc/content.md" ? docRecord : null)),
+      get: vi.fn(async (key: string) => (key === "docs/page_doc/content.md" ? docRecord : null)),
     }
     mocks.byToken.mockResolvedValueOnce({
       id: "page_doc",
@@ -153,13 +153,65 @@ describe("Lightweight public Page HTML route (/p/[token])", () => {
       params: Promise.resolve({ token: validToken }),
     })
     expect(res.status).toBe(200)
-    expect(res.headers.get("cache-control")).toContain("s-maxage=300")
+    expect(res.headers.get("cache-control")).toBe("private, no-cache")
     expect(res.headers.get("etag")).toBe('"doc_etag_1"')
+    const csp = res.headers.get("content-security-policy") ?? ""
+    expect(csp).toContain("script-src 'sha256-")
+    expect(csp).toContain("style-src 'sha256-")
+    expect(csp).not.toContain("nonce-")
     const html = await res.text()
     expect(html).not.toContain("<iframe")
+    expect(html).not.toContain("nonce=")
     expect(html).toContain(`data-testid="${tid.publicDocArticle}"`)
     expect(html).toContain("Fast direct R2 doc.")
     expect(html).toContain("On this page")
     expect(html).toContain(`data-testid="${tid.publicPageBadge}"`)
+  })
+
+  it("checks D1 before edge cache so revoked docs return 404 immediately even if a PoP cache holds stale HTML", async () => {
+    const cacheMatch = vi.fn(async () => new Response("<html>stale cached doc</html>", { status: 200 }))
+    const cachePut = vi.fn(async () => undefined)
+    vi.stubGlobal("caches", { default: { match: cacheMatch, put: cachePut, delete: vi.fn() } })
+    try {
+      mocks.byToken.mockResolvedValueOnce(null)
+      const res = await GET(new NextRequest(`https://alook.page/p/${validToken}`), {
+        params: Promise.resolve({ token: validToken }),
+      })
+      expect(res.status).toBe(404)
+      expect(cacheMatch).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("returns 304 Not Modified on matching If-None-Match after verifying active D1 share", async () => {
+    const headRecord = {
+      etag: "doc_etag_304",
+      httpEtag: '"doc_etag_304"',
+      customMetadata: {},
+    }
+    const getSpy = vi.fn()
+    mocks.env.COMMUNITY_MEDIA = {
+      head: vi.fn(async () => headRecord),
+      get: getSpy,
+    }
+    mocks.byToken.mockResolvedValueOnce({
+      id: "page_doc",
+      artifactId: "doc_public",
+      ownerUserId: "owner",
+      publicShareToken: validToken,
+      type: "docs",
+      title: "Launch Spec",
+      createdAt: "2026-12-10T11:00:00.000Z",
+    })
+
+    const res = await GET(new NextRequest(`https://alook.page/p/${validToken}`, {
+      headers: { "If-None-Match": '"doc_etag_304"' },
+    }), {
+      params: Promise.resolve({ token: validToken }),
+    })
+    expect(res.status).toBe(304)
+    expect(res.headers.get("cache-control")).toBe("private, no-cache")
+    expect(getSpy).not.toHaveBeenCalled()
   })
 })

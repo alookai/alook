@@ -3,7 +3,9 @@ import { AlookPagePublicTokenSchema, queries } from "@alook/shared"
 import type { NextRequest } from "next/server"
 import { getDb } from "@/lib/db"
 import {
+  headDocMetadataFromR2,
   matchPublicDocEdgeCache,
+  normalizeDocEtag,
   putPublicDocEdgeCache,
   readDocFromR2,
 } from "@/lib/community/server/doc-storage.server"
@@ -31,9 +33,6 @@ export async function GET(
   const parsed = AlookPagePublicTokenSchema.safeParse(token)
   if (!parsed.success) return renderPublicPageUnavailableResponse(404)
 
-  const cachedDoc = await matchPublicDocEdgeCache(parsed.data)
-  if (cachedDoc) return cachedDoc
-
   const { env } = await getCloudflareContext({ async: true })
   const rateKey = `public:${await queries.communityPage.publicShareTokenHash(parsed.data)}:${clientIp(req)}`
   const rate = await checkRateLimit(env, "community:pageOpen", rateKey)
@@ -47,6 +46,21 @@ export async function GET(
 
   if (page.type === "docs") {
     if (!env.COMMUNITY_MEDIA) return renderPublicPageUnavailableResponse(503)
+    const head = await headDocMetadataFromR2(env, page.id)
+    if (!head) return renderPublicPageUnavailableResponse(404)
+    const ifNoneMatch = req.headers.get("if-none-match")
+    if (ifNoneMatch && normalizeDocEtag(ifNoneMatch) === head.etag) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          "Cache-Control": "private, no-cache",
+          ETag: `"${head.etag}"`,
+        },
+      })
+    }
+    const cacheVariant = `${head.etag}:${page.title}`
+    const cachedDoc = await matchPublicDocEdgeCache(parsed.data, cacheVariant)
+    if (cachedDoc) return cachedDoc
     const stored = await readDocFromR2(env, page.id)
     if (!stored) return renderPublicPageUnavailableResponse(404)
     const response = renderPublicDocResponse({
@@ -55,7 +69,7 @@ export async function GET(
       updatedAt: stored.updatedAt ?? page.createdAt,
       etag: stored.etag,
     })
-    await putPublicDocEdgeCache(parsed.data, response)
+    await putPublicDocEdgeCache(parsed.data, response, `${stored.etag}:${page.title}`)
     return response
   }
 

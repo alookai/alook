@@ -65,15 +65,44 @@ describe("Alook Docs Markdown engine", () => {
     ].join("\n\n"))
 
     expect(extractDocHeadings(doc)).toEqual([
-      { id: "overview", level: 2, text: "Overview" },
-      { id: "details", level: 3, text: "Details" },
-      { id: "overview-2", level: 2, text: "Overview" },
+      { id: "alook-doc-h-overview", level: 2, text: "Overview" },
+      { id: "alook-doc-h-details", level: 3, text: "Details" },
+      { id: "alook-doc-h-overview-2", level: 2, text: "Overview" },
     ])
 
     const html = renderDocJsonToHtml(doc)
-    expect(html).toContain('<h2 id="overview">Overview</h2>')
-    expect(html).toContain('<h3 id="details">Details</h3>')
-    expect(html).toContain('<h2 id="overview-2">Overview</h2>')
+    expect(html).toContain('<h2 id="alook-doc-h-overview">Overview</h2>')
+    expect(html).toContain('<h3 id="alook-doc-h-details">Details</h3>')
+    expect(html).toContain('<h2 id="alook-doc-h-overview-2">Overview</h2>')
+  })
+
+  it("round-trips nested code fences, multi-backtick inline code, and H5/H6 headings without corruption", () => {
+    const tricky = [
+      "##### Fifth Level Heading",
+      "",
+      "###### Sixth Level Heading",
+      "",
+      "Inline code with double backticks: ```foo ``bar`` baz``` and edge `` `tick` ``.",
+      "",
+      "````markdown",
+      "```ts",
+      "const a = 1",
+      "```",
+      "~~~~",
+      "tilde fence too",
+      "~~~~",
+      "````",
+      "",
+    ].join("\n")
+
+    const doc = markdownToDocJson(tricky)
+    const serialized = docJsonToMarkdown(doc)
+    const reparsed = markdownToDocJson(serialized)
+    expect(reparsed).toEqual(doc)
+    expect(serialized).toContain("##### Fifth Level Heading")
+    expect(serialized).toContain("###### Sixth Level Heading")
+    expect(serialized).toContain("````markdown")
+    expect(serialized).toContain("```foo ``bar`` baz```")
   })
 
   it("escapes raw HTML and strips unsafe link/image protocols", () => {

@@ -4,7 +4,6 @@ import {
   deriveDocTitle,
   extractDocExcerpt,
   queries,
-  visibilityIsDmParticipant,
   type Database,
 } from "@alook/shared"
 import { requireMessageSurfaceCommunicationAccess } from "./permissions.server"
@@ -141,8 +140,11 @@ export async function deleteDocFromR2(
   await env.COMMUNITY_MEDIA.delete(docContentKey(pageId))
 }
 
-function publicDocEdgeCacheKey(token: string): Request {
-  return new Request(`https://alook.internal/public-doc/${encodeURIComponent(token)}`, { method: "GET" })
+function publicDocEdgeCacheKey(token: string, variant?: string): Request {
+  const base = `https://alook.internal/public-doc/${encodeURIComponent(token)}`
+  if (!variant) return new Request(base, { method: "GET" })
+  const hash = createHash("sha256").update(variant).digest("base64url")
+  return new Request(`${base}?v=${encodeURIComponent(hash)}`, { method: "GET" })
 }
 
 function getDefaultEdgeCache(): Cache | null {
@@ -150,33 +152,54 @@ function getDefaultEdgeCache(): Cache | null {
   return cachesObj?.default ?? null
 }
 
-export async function matchPublicDocEdgeCache(token: string): Promise<Response | null> {
+export async function matchPublicDocEdgeCache(token: string, variant?: string): Promise<Response | null> {
   const cache = getDefaultEdgeCache()
   if (!cache) return null
   try {
-    const hit = await cache.match(publicDocEdgeCacheKey(token))
-    return hit ?? null
+    const hit = await cache.match(publicDocEdgeCacheKey(token, variant))
+    if (!hit) return null
+    const headers = new Headers(hit.headers)
+    headers.set("Cache-Control", "private, no-cache")
+    return new Response(hit.body, {
+      status: hit.status,
+      statusText: hit.statusText,
+      headers,
+    })
   } catch {
     return null
   }
 }
 
-export async function putPublicDocEdgeCache(token: string, response: Response): Promise<void> {
+export async function putPublicDocEdgeCache(
+  token: string,
+  response: Response,
+  variant?: string,
+): Promise<void> {
   const cache = getDefaultEdgeCache()
   if (!cache) return
   try {
-    await cache.put(publicDocEdgeCacheKey(token), response.clone())
+    const cloned = response.clone()
+    const headers = new Headers(cloned.headers)
+    headers.set("Cache-Control", "public, max-age=300")
+    await cache.put(
+      publicDocEdgeCacheKey(token, variant),
+      new Response(cloned.body, {
+        status: cloned.status,
+        statusText: cloned.statusText,
+        headers,
+      }),
+    )
   } catch {
     // Best-effort edge cache populate
   }
 }
 
-export async function purgePublicDocEdgeCache(token: string | null | undefined): Promise<void> {
+export async function purgePublicDocEdgeCache(token: string | null | undefined, variant?: string): Promise<void> {
   if (!token) return
   const cache = getDefaultEdgeCache()
   if (!cache) return
   try {
-    await cache.delete(publicDocEdgeCacheKey(token))
+    await cache.delete(publicDocEdgeCacheKey(token, variant))
   } catch {
     // Best-effort edge cache purge
   }
@@ -223,17 +246,11 @@ export async function resolveDocAccess(
   }
 
   if (linkedChannel) {
-    if (!visibilityIsDmParticipant(linkedChannel.channelType)) {
-      return { page, canEdit: true, canManageShare: false }
-    }
-    const dmAccess = await requireMessageSurfaceCommunicationAccess(db, linkedChannel.channelId, actor.userId)
-    return { page, canEdit: dmAccess.ok, canManageShare: false }
+    const commAccess = await requireMessageSurfaceCommunicationAccess(db, linkedChannel.channelId, actor.userId)
+    return { page, canEdit: commAccess.ok, canManageShare: false }
   }
 
   const channels = await queries.communityPage.listReadablePageChannels(db, page.id, actor.userId)
-  if (channels.some((entry) => !visibilityIsDmParticipant(entry.channelType))) {
-    return { page, canEdit: true, canManageShare: false }
-  }
   for (const entry of channels) {
     if ((await requireMessageSurfaceCommunicationAccess(db, entry.channelId, actor.userId)).ok) {
       return { page, canEdit: true, canManageShare: false }

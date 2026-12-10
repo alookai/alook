@@ -108,7 +108,9 @@ function renderDocBlocks(
         if (level === 1) return <h1 key={key} id={id}>{children}</h1>
         if (level === 2) return <h2 key={key} id={id}>{children}</h2>
         if (level === 3) return <h3 key={key} id={id}>{children}</h3>
-        return <h4 key={key} id={id}>{children}</h4>
+        if (level === 4) return <h4 key={key} id={id}>{children}</h4>
+        if (level === 5) return <h5 key={key} id={id}>{children}</h5>
+        return <h6 key={key} id={id}>{children}</h6>
       }
       case "paragraph":
         return <p key={key}>{renderInlineNodes(node.content, key)}</p>
@@ -242,24 +244,32 @@ function scrollToDocHeading(id: string): void {
 export function AlookDocReader({
   title,
   markdown,
+  parsedDoc: externalDoc,
   updatedAt,
   fullscreen,
   headings: externalHeadings,
 }: {
   title: string
   markdown: string
+  parsedDoc?: DocNode
   updatedAt?: string
   fullscreen: boolean
   headings?: DocHeading[]
 }) {
   const parsed = useMemo(() => {
+    if (externalDoc) {
+      return {
+        doc: externalDoc,
+        headings: externalHeadings ?? extractDocHeadings(externalDoc),
+      }
+    }
     const rawDoc = markdownToDocJson(markdown)
     const doc = stripLeadingMatchingTitleHeading(rawDoc, title)
     return {
       doc,
       headings: externalHeadings ?? extractDocHeadings(doc),
     }
-  }, [markdown, title, externalHeadings])
+  }, [externalDoc, markdown, title, externalHeadings])
 
   const renderedBlocks = useMemo(() => {
     const seen = new Map<string, number>()
