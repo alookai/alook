@@ -109,7 +109,8 @@ describe("/api/community/pages/[id]/doc", () => {
     )
     expect(res.status).toBe(200)
     expect(res.headers.get("ETag")).toBe('"etag_v1"')
-    await expect(res.json()).resolves.toMatchObject({
+    const body = await res.json() as Record<string, unknown>
+    expect(body).toMatchObject({
       id: "page_doc1",
       type: "docs",
       title: "Hello",
@@ -117,7 +118,21 @@ describe("/api/community/pages/[id]/doc", () => {
       etag: "etag_v1",
       canEdit: true,
       canManageShare: true,
+      doc: {
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "Body text" }] }],
+      },
+      headings: [],
     })
+
+    const botRes = await (GET as unknown as (req: NextRequest, ctx: unknown) => Promise<Response>)(
+      new NextRequest("https://alook.ai/api/community/pages/page_doc1/doc"),
+      { ...ctx, actor: { kind: "bot" as const, userId: "bot_1", ownerUserId: "user_1" } },
+    )
+    expect(botRes.status).toBe(200)
+    const botBody = await botRes.json() as Record<string, unknown>
+    expect(botBody.doc).toBeUndefined()
+    expect(botBody.headings).toBeUndefined()
 
     const res304 = await (GET as unknown as (req: NextRequest, ctx: unknown) => Promise<Response>)(
       new NextRequest("https://alook.ai/api/community/pages/page_doc1/doc", {
@@ -175,6 +190,11 @@ describe("/api/community/pages/[id]/doc", () => {
       title: "Updated Title",
       etag: "etag_v2",
       markdown: "# Updated Title\n\nNew content",
+      doc: {
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "New content" }] }],
+      },
+      headings: [],
     })
     expect(updatePageTitle).toHaveBeenCalledWith({}, "page_doc1", "Updated Title")
     expect(purgePublicDocEdgeCache).toHaveBeenCalledWith("a".repeat(43))
@@ -196,6 +216,11 @@ describe("/api/community/pages/[id]/doc", () => {
       current: {
         etag: "etag_v2",
         markdown: "# Updated Title\n\nNew content",
+        doc: {
+          type: "doc",
+          content: [{ type: "paragraph", content: [{ type: "text", text: "New content" }] }],
+        },
+        headings: [],
       },
     })
   })

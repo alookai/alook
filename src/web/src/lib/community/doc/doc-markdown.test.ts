@@ -6,6 +6,7 @@ import {
   markdownToDocJson,
   renderDocJsonToHtml,
 } from "./doc-markdown"
+import { fallbackTextToDocJson } from "./doc-markdown-ast"
 
 describe("Alook Docs Markdown engine", () => {
   it("round-trips GFM headings, inline marks, lists, task lists, quotes, GitHub Alert callouts, code blocks, tables, rules, and images", () => {
@@ -125,5 +126,19 @@ describe("Alook Docs Markdown engine", () => {
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;")
     expect(html).not.toContain("javascript:")
     expect(html).not.toContain("<img")
+  })
+
+  it("builds a zero-dependency paragraph AST fallback when server AST is omitted", () => {
+    expect(fallbackTextToDocJson("")).toEqual({
+      type: "doc",
+      content: [{ type: "paragraph" }],
+    })
+    expect(fallbackTextToDocJson("First para\r\n\r\nSecond para")).toEqual({
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "First para" }] },
+        { type: "paragraph", content: [{ type: "text", text: "Second para" }] },
+      ],
+    })
   })
 })

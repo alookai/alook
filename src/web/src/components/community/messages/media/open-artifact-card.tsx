@@ -16,6 +16,8 @@ import {
 } from "@/lib/community/media/open-artifact"
 import { tid } from "@/lib/community/testids"
 import { useUiHandlers } from "@/stores/community"
+import { preloadAlookDocSheetSurface } from "@/components/community/pages/alook-doc-sheet-lazy"
+import { preloadOpenArtifactSheet } from "./open-artifact-lazy"
 import styles from "./open-artifact-card.module.css"
 
 function PageFallbackSvg() {
@@ -94,8 +96,9 @@ export function OpenArtifactCard({
   const isError = coverUrl !== null && coverStatus?.url === coverUrl && coverStatus.state === "error"
   const triggerImmediatePrefetch = () => {
     if (disabled) return
+    void preloadOpenArtifactSheet().catch(() => {})
     if (isDoc) {
-      void import("@/components/community/pages/alook-doc-sheet-body")
+      void preloadAlookDocSheetSurface().catch(() => {})
     }
     onPrefetch?.()
   }

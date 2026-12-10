@@ -8,6 +8,11 @@ import { OpenArtifactSheet } from "@/components/community/messages/media/open-ar
 import { AlookDocEditor } from "@/components/community/pages/alook-doc-editor"
 import { AlookDocReader } from "@/components/community/pages/alook-doc-reader"
 import { PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
+import {
+  extractDocHeadings,
+  markdownToDocJson,
+  stripLeadingMatchingTitleHeading,
+} from "@/lib/community/doc/doc-markdown"
 import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
 
 const markdownDocPage: AlookPageEmbed = {
@@ -46,6 +51,12 @@ const sampleDocMarkdown = [
   "| Read sheet | < 0.5s |",
   "| Public SSR | Edge cached |",
 ].join("\n")
+
+const sampleDocAst = stripLeadingMatchingTitleHeading(
+  markdownToDocJson(sampleDocMarkdown),
+  "Alook In-House Docs Spec",
+)
+const sampleDocHeadings = extractDocHeadings(sampleDocAst)
 
 const docPage: AlookPageEmbed = {
   kind: "alook_page",
@@ -154,6 +165,8 @@ export const DocReader: Story = {
       <AlookDocReader
         title="Alook In-House Docs Spec"
         markdown={sampleDocMarkdown}
+        parsedDoc={sampleDocAst}
+        headings={sampleDocHeadings}
         updatedAt="2026-12-10T12:00:00.000Z"
         fullscreen
       />
@@ -167,6 +180,7 @@ function InteractiveDocEditorExample() {
     <div className="h-170 bg-background">
       <AlookDocEditor
         title={title}
+        initialDoc={sampleDocAst}
         initialMarkdown={sampleDocMarkdown}
         fullscreen={false}
         saving={false}

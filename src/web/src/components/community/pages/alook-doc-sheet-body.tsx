@@ -1,7 +1,6 @@
 "use client"
 
 import { useCallback, useMemo, useRef, useState } from "react"
-import dynamic from "next/dynamic"
 import { useQuery } from "@tanstack/react-query"
 import { toast } from "sonner"
 import {
@@ -26,11 +25,11 @@ import {
 import {
   docJsonToMarkdown,
   extractDocHeadings,
-  markdownToDocJson,
+  fallbackTextToDocJson,
   stripLeadingMatchingTitleHeading,
   type DocHeading,
   type DocNode,
-} from "@/lib/community/doc/doc-markdown"
+} from "@/lib/community/doc/doc-markdown-ast"
 import {
   AlookDocConflictError,
   classifyPageViewerError,
@@ -41,20 +40,17 @@ import {
   type AlookPageOpenTarget,
 } from "@/lib/community/media/open-artifact"
 import { useConsumePrefetchedDoc } from "@/hooks/community/use-page-viewer-prefetch"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { AlookDocReader } from "./alook-doc-reader"
 import styles from "./alook-doc-editorial.module.css"
 
-const LazyAlookDocEditor = dynamic(
+const alookDocEditorLazy = createPreloadableLazy(
   () => import("./alook-doc-editor").then((mod) => mod.AlookDocEditor),
-  {
-    ssr: false,
-    loading: () => (
-      <PageLoadingOverlay compact label="Preparing editor…" testId={tid.openArtifactStatus} />
-    ),
-  },
+  () => <PageLoadingOverlay compact label="Preparing editor…" testId={tid.openArtifactStatus} />,
 )
+const LazyAlookDocEditor = alookDocEditorLazy.Component
 
 export function AlookDocSheetSurface({
   openNonce,
@@ -132,10 +128,12 @@ export function AlookDocSheetSurface({
 
   const parsedDoc = useMemo(() => {
     if (!doc) return null
-    const stripped = stripLeadingMatchingTitleHeading(markdownToDocJson(doc.markdown), doc.title)
+    const ast = doc.doc
+      ? stripLeadingMatchingTitleHeading(doc.doc, doc.title)
+      : fallbackTextToDocJson(doc.markdown)
     return {
-      doc: stripped,
-      headings: extractDocHeadings(stripped),
+      doc: ast,
+      headings: doc.headings ?? extractDocHeadings(ast),
     }
   }, [doc])
 
@@ -201,11 +199,15 @@ export function AlookDocSheetSurface({
       ...doc,
       title: conflict.title,
       markdown: conflict.markdown,
+      ...(conflict.doc ? { doc: conflict.doc } : {}),
+      ...(conflict.headings ? { headings: conflict.headings } : {}),
       etag: conflict.etag,
       updatedAt: conflict.updatedAt,
       ...(conflict.updatedBy ? { updatedBy: conflict.updatedBy } : {}),
     }
-    const stripped = stripLeadingMatchingTitleHeading(markdownToDocJson(reloaded.markdown), reloaded.title)
+    const stripped = reloaded.doc
+      ? stripLeadingMatchingTitleHeading(reloaded.doc, reloaded.title)
+      : fallbackTextToDocJson(reloaded.markdown)
     setSavedDoc(reloaded)
     setDraftTitle(reloaded.title)
     setEditorInitialDoc(stripped)
@@ -213,6 +215,10 @@ export function AlookDocSheetSurface({
     setConflict(null)
     setEditorSessionKey((k) => k + 1)
   }, [conflict, doc])
+
+  const warmEditorChunk = useCallback(() => {
+    void alookDocEditorLazy.preload().catch(() => {})
+  }, [])
 
   const errorInfo = docQuery.isError && !doc ? classifyPageViewerError(docQuery.error) : null
 
@@ -249,6 +255,9 @@ export function AlookDocSheetSurface({
               variant="ghost"
               size="sm"
               data-testid={tid.docEditButton}
+              onPointerEnter={warmEditorChunk}
+              onPointerDown={warmEditorChunk}
+              onFocus={warmEditorChunk}
               onClick={handleEnterEdit}
               className="h-11 gap-1.5 px-2.5 text-xs font-medium sm:h-8"
             >

@@ -5902,6 +5902,16 @@
     ],
     "reason": "The authored story mounts the original OpenArtifactCard component inside a message; opening live cloud pages requires the OA host worker."
   },
+  "src/web/src/components/community/messages/media/open-artifact-lazy.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-open-artifact--side-container",
+        "region": "Preloadable lazy loader wrapper for OpenArtifactSheet"
+      }
+    ],
+    "reason": "Thin dynamic-import wrapper around OpenArtifactSheet with no standalone UI surface."
+  },
   "src/web/src/components/community/messages/media/open-artifact-sheet.tsx": {
     "kind": "direct",
     "examples": [
@@ -5949,6 +5959,16 @@
       }
     ],
     "reason": "AlookDocSheetSurface composes AlookDocReader and lazy AlookDocEditor inside OpenArtifactSheet for type='docs' pages; live GET/PUT ETag sync is covered by API tests and Playwright E2E."
+  },
+  "src/web/src/components/community/pages/alook-doc-sheet-lazy.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-open-artifact--doc-reader",
+        "region": "Preloadable lazy loader wrapper for the Doc sheet surface"
+      }
+    ],
+    "reason": "Thin dynamic-import wrapper around AlookDocSheetSurface with no standalone UI surface."
   },
   "src/web/src/components/community/pages/page-loading-overlay.tsx": {
     "kind": "direct",

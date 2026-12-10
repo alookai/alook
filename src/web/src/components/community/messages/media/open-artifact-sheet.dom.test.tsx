@@ -4,6 +4,11 @@ import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { ApiError } from "@/lib/errors"
 import * as apiClient from "@/lib/api/client"
+import {
+  extractDocHeadings,
+  markdownToDocJson,
+  stripLeadingMatchingTitleHeading,
+} from "@/lib/community/doc/doc-markdown"
 import { HTML_PREVIEW_SANDBOX } from "@/lib/community/media/html-preview-policy"
 import { OPEN_ARTIFACT_SANDBOX } from "@/lib/community/media/open-artifact-policy"
 import { tid } from "@/lib/community/testids"
@@ -514,11 +519,20 @@ describe("OpenArtifactSheet", () => {
       title: "Launch Architecture",
       excerpt: "Zero Durable Objects.",
     }
+    const initialMarkdown = "# Launch Architecture\n\n> [!NOTE]\n> Fast direct R2 read.\n\n## One\n\n## Two\n\n## Three"
+    const initialAst = stripLeadingMatchingTitleHeading(markdownToDocJson(initialMarkdown), "Launch Architecture")
+    const conflictMarkdown = "# Remote Title\n\nBot updated this."
+    const conflictAst = stripLeadingMatchingTitleHeading(markdownToDocJson(conflictMarkdown), "Remote Title")
+    const savedMarkdown = "> [!NOTE]\n> Fast direct R2 read.\n\n## One\n\n## Two\n\n## Three\n"
+    const savedAst = stripLeadingMatchingTitleHeading(markdownToDocJson(savedMarkdown), "Edited Title")
+
     const apiSpy = vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce({
       id: sampleDoc.id,
       type: "docs",
       title: "Launch Architecture",
-      markdown: "# Launch Architecture\n\n> [!NOTE]\n> Fast direct R2 read.\n\n## One\n\n## Two\n\n## Three",
+      markdown: initialMarkdown,
+      doc: initialAst,
+      headings: extractDocHeadings(initialAst),
       etag: "etag_v1",
       updatedAt: "2026-12-10T12:00:00.000Z",
       canEdit: true,
@@ -533,7 +547,9 @@ describe("OpenArtifactSheet", () => {
             code: "DOC_ETAG_CONFLICT",
             current: {
               title: "Remote Title",
-              markdown: "# Remote Title\n\nBot updated this.",
+              markdown: conflictMarkdown,
+              doc: conflictAst,
+              headings: extractDocHeadings(conflictAst),
               etag: "etag_v2",
               updatedAt: "2026-12-10T12:01:00.000Z",
             },
@@ -547,7 +563,9 @@ describe("OpenArtifactSheet", () => {
             id: sampleDoc.id,
             type: "docs",
             title: "Edited Title",
-            markdown: "> [!NOTE]\n> Fast direct R2 read.\n\n## One\n\n## Two\n\n## Three\n",
+            markdown: savedMarkdown,
+            doc: savedAst,
+            headings: extractDocHeadings(savedAst),
             etag: "etag_v3",
             updatedAt: "2026-12-10T12:02:00.000Z",
             canEdit: true,

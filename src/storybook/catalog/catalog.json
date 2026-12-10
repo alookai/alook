@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 386,
+    "composition": 388,
     "environment": 15,
     "direct": 176,
     "nonvisual": 33
@@ -4325,11 +4325,25 @@
       "reason": "The authored story mounts the original OpenArtifactCard component inside a message; opening live cloud pages requires the OA host worker."
     },
     {
+      "source": "src/web/src/components/community/messages/media/open-artifact-lazy.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyOpenArtifactSheet"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--side-container",
+          "region": "Preloadable lazy loader wrapper for OpenArtifactSheet"
+        }
+      ],
+      "reason": "Thin dynamic-import wrapper around OpenArtifactSheet with no standalone UI surface."
+    },
+    {
       "source": "src/web/src/components/community/messages/media/open-artifact-sheet.tsx",
       "application": "Web",
       "candidates": [
         "DocTocPopover",
-        "LazyAlookDocSheetSurface",
         "OpenArtifactSheet",
         "OpenArtifactSheetContainer",
         "OpenArtifactSheetSurface",
@@ -5029,6 +5043,21 @@
         }
       ],
       "reason": "AlookDocSheetSurface composes AlookDocReader and lazy AlookDocEditor inside OpenArtifactSheet for type='docs' pages; live GET/PUT ETag sync is covered by API tests and Playwright E2E."
+    },
+    {
+      "source": "src/web/src/components/community/pages/alook-doc-sheet-lazy.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyAlookDocSheetSurface"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--doc-reader",
+          "region": "Preloadable lazy loader wrapper for the Doc sheet surface"
+        }
+      ],
+      "reason": "Thin dynamic-import wrapper around AlookDocSheetSurface with no standalone UI surface."
     },
     {
       "source": "src/web/src/components/community/pages/page-loading-overlay.tsx",
@@ -6094,7 +6123,6 @@
         "AttachmentPreviewSheet",
         "ImageCropDialog",
         "ImageLightbox",
-        "OpenArtifactSheet",
         "ProfileCard",
         "ShellFrameOverlays",
         "UserSettings"

@@ -1,7 +1,7 @@
 import { Extension, Node, mergeAttributes } from "@tiptap/react"
 import { Plugin, PluginKey } from "@tiptap/pm/state"
 import { Decoration, DecorationSet } from "@tiptap/pm/view"
-import { isSafeDocUrl, type DocCalloutVariant } from "@/lib/community/doc/doc-markdown"
+import { isSafeDocUrl, type DocCalloutVariant } from "@/lib/community/doc/doc-markdown-ast"
 
 export const DocCallout = Node.create({
   name: "callout",

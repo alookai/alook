@@ -2,6 +2,7 @@ import { z } from "zod"
 import type { AlookPageEmbed } from "@alook/shared"
 import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
 import { apiFetch } from "@/lib/api/client"
+import type { DocHeading, DocNode } from "@/lib/community/doc/doc-markdown-ast"
 import { ApiError, CommunityResourceError } from "@/lib/errors"
 import { normalizeAllowedOrigin } from "./open-artifact-policy"
 
@@ -39,11 +40,23 @@ export type AlookPageOpenTarget = AlookPageEmbed & {
   sourceMessageId?: string
 }
 
+const DocNodeSchema = z.custom<DocNode>(
+  (value) => typeof value === "object" && value !== null && (value as { type?: unknown }).type === "doc",
+)
+
+const DocHeadingSchema = z.object({
+  id: z.string(),
+  level: z.number(),
+  text: z.string(),
+})
+
 const AlookDocPayloadSchema = z.object({
   id: z.string().trim().min(1),
   type: z.literal("docs"),
   title: z.string().trim().min(1),
   markdown: z.string(),
+  doc: DocNodeSchema.optional(),
+  headings: z.array(DocHeadingSchema).optional(),
   etag: z.string().trim().min(1),
   excerpt: z.string().optional(),
   updatedAt: z.string().trim().min(1),
@@ -52,17 +65,23 @@ const AlookDocPayloadSchema = z.object({
   canManageShare: z.boolean(),
 })
 
-export type AlookDocPayload = z.infer<typeof AlookDocPayloadSchema>
+export type AlookDocPayload = Omit<z.infer<typeof AlookDocPayloadSchema>, "headings"> & {
+  headings?: DocHeading[]
+}
 
 const AlookDocConflictSnapshotSchema = z.object({
   title: z.string(),
   markdown: z.string(),
+  doc: DocNodeSchema.optional(),
+  headings: z.array(DocHeadingSchema).optional(),
   etag: z.string(),
   updatedAt: z.string(),
   updatedBy: z.string().optional(),
 })
 
-export type AlookDocConflictSnapshot = z.infer<typeof AlookDocConflictSnapshotSchema>
+export type AlookDocConflictSnapshot = Omit<z.infer<typeof AlookDocConflictSnapshotSchema>, "headings"> & {
+  headings?: DocHeading[]
+}
 
 export class AlookDocConflictError extends Error {
   readonly status = 409
@@ -279,6 +298,8 @@ export async function saveDocContent(
           currentSnapshot = {
             title: latest.title,
             markdown: latest.markdown,
+            ...(latest.doc ? { doc: latest.doc } : {}),
+            ...(latest.headings ? { headings: latest.headings } : {}),
             etag: latest.etag,
             updatedAt: latest.updatedAt,
             ...(latest.updatedBy ? { updatedBy: latest.updatedBy } : {}),

@@ -7,13 +7,12 @@ import { Separator } from "@/components/ui/separator"
 import {
   extractDocHeadings,
   extractPlainText,
+  fallbackTextToDocJson,
   isSafeDocUrl,
-  markdownToDocJson,
   slugifyDocHeading,
-  stripLeadingMatchingTitleHeading,
   type DocHeading,
   type DocNode,
-} from "@/lib/community/doc/doc-markdown"
+} from "@/lib/community/doc/doc-markdown-ast"
 import { tid } from "@/lib/community/testids"
 import styles from "./alook-doc-editorial.module.css"
 
@@ -263,13 +262,12 @@ export function AlookDocReader({
         headings: externalHeadings ?? extractDocHeadings(externalDoc),
       }
     }
-    const rawDoc = markdownToDocJson(markdown)
-    const doc = stripLeadingMatchingTitleHeading(rawDoc, title)
+    const doc = fallbackTextToDocJson(markdown)
     return {
       doc,
       headings: externalHeadings ?? extractDocHeadings(doc),
     }
-  }, [externalDoc, markdown, title, externalHeadings])
+  }, [externalDoc, markdown, externalHeadings])
 
   const renderedBlocks = useMemo(() => {
     const seen = new Map<string, number>()

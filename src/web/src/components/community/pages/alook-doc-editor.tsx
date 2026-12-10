@@ -5,7 +5,7 @@ import { EditorContent } from "@tiptap/react"
 import { BubbleMenu } from "@tiptap/react/menus"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useAlookDocEditor } from "@/hooks/community/use-alook-doc-editor"
-import type { DocNode } from "@/lib/community/doc/doc-markdown"
+import type { DocNode } from "@/lib/community/doc/doc-markdown-ast"
 import { tid } from "@/lib/community/testids"
 import styles from "./alook-doc-editorial.module.css"
 

@@ -5,10 +5,10 @@ import { useEditor, type Editor } from "@tiptap/react"
 import StarterKit from "@tiptap/starter-kit"
 import {
   docJsonToMarkdown,
+  fallbackTextToDocJson,
   isSafeDocUrl,
-  markdownToDocJson,
   type DocNode,
-} from "@/lib/community/doc/doc-markdown"
+} from "@/lib/community/doc/doc-markdown-ast"
 import {
   DocCallout,
   DocImage,
@@ -219,7 +219,7 @@ export function useAlookDocEditor({
         ? initialDoc
         : { type: "doc", content: [{ type: "paragraph" }] }
     }
-    return markdownToDocJson(initialMarkdown ?? "")
+    return fallbackTextToDocJson(initialMarkdown ?? "")
   }, [initialDoc, initialMarkdown])
 
   const filteredSlash = useMemo(() => {

@@ -1,7 +1,6 @@
 "use client"
 
 import { useCallback, useMemo, useRef, useState } from "react"
-import dynamic from "next/dynamic"
 import { preconnect } from "react-dom"
 import { useQuery } from "@tanstack/react-query"
 import { useThemeScope } from "@/lib/theme/theme-scope"
@@ -27,7 +26,7 @@ import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
-import type { DocHeading } from "@/lib/community/doc/doc-markdown"
+import type { DocHeading } from "@/lib/community/doc/doc-markdown-ast"
 import {
   Sheet,
   SheetContent,
@@ -61,19 +60,10 @@ import {
 } from "@/lib/community/media/open-artifact-policy"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
+import { LazyAlookDocSheetSurface } from "@/components/community/pages/alook-doc-sheet-lazy"
 
 const DEFAULT_ARTIFACT_SHEET_WIDTH = 760
 const MIN_ARTIFACT_SHEET_WIDTH = 420
-
-const LazyAlookDocSheetSurface = dynamic(
-  () => import("@/components/community/pages/alook-doc-sheet-body").then((mod) => mod.AlookDocSheetSurface),
-  {
-    ssr: false,
-    loading: () => (
-      <PageLoadingOverlay compact label="Opening Doc…" testId={tid.openArtifactStatus} />
-    ),
-  },
-)
 
 function DocTocPopover({ headings }: { headings: DocHeading[] }) {
   const [tocOpen, setTocOpen] = useState(false)

@@ -6,6 +6,7 @@ import type { Breakpoint } from "@/hooks/use-mobile"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { QuickSwitcherDialog } from "./quick-switcher-dialog"
+import { LazyOpenArtifactSheet as OpenArtifactSheet } from "../messages/media/open-artifact-lazy"
 import type { useShellProfileController } from "./user-bar/use-shell-profile-controller"
 import type { ResolvedThemeScope } from "@/lib/theme/pack-contract"
 import { ThemeScopeProvider } from "@/lib/theme/theme-scope"
@@ -24,10 +25,6 @@ const ImageLightbox = dynamic(
 )
 const AttachmentPreviewSheet = dynamic(
   () => import("../messages/media/attachment-preview-sheet").then((m) => m.AttachmentPreviewSheet),
-  { loading: () => null },
-)
-const OpenArtifactSheet = dynamic(
-  () => import("../messages/media/open-artifact-sheet").then((m) => m.OpenArtifactSheet),
   { loading: () => null },
 )
 const ImageCropDialog = dynamic(

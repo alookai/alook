@@ -11,12 +11,30 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import {
+  extractDocHeadings,
+  markdownToDocJson,
+  stripLeadingMatchingTitleHeading,
+} from "@/lib/community/doc/doc-markdown"
+import {
   normalizeDocEtag,
   purgePublicDocEdgeCache,
   readDocFromR2,
   resolveDocAccess,
   writeDocToR2,
 } from "@/lib/community/server/doc-storage.server"
+
+function buildHumanDocAst(
+  actor: { kind: "human" | "bot" },
+  markdown: string,
+  title: string,
+) {
+  if (actor.kind !== "human") return {}
+  const doc = stripLeadingMatchingTitleHeading(markdownToDocJson(markdown), title)
+  return {
+    doc,
+    headings: extractDocHeadings(doc),
+  }
+}
 
 const noStoreHeaders = {
   "Cache-Control": "private, no-cache",
@@ -67,6 +85,7 @@ export const GET = withAuth(communityActorPolicy(), async (request, ctx) => {
       type: "docs" as const,
       title: access.page.title,
       markdown: stored.markdown,
+      ...buildHumanDocAst(ctx.actor, stored.markdown, access.page.title),
       etag: stored.etag,
       ...(stored.excerpt ? { excerpt: stored.excerpt } : {}),
       updatedAt: stored.updatedAt ?? access.page.createdAt,
@@ -124,6 +143,11 @@ export const PUT = withAuth(communityActorPolicy(), async (request, ctx) => {
                 current: {
                   title: written.current.title ?? access.page.title,
                   markdown: written.current.markdown,
+                  ...buildHumanDocAst(
+                    ctx.actor,
+                    written.current.markdown,
+                    written.current.title ?? access.page.title,
+                  ),
                   etag: written.current.etag,
                   updatedAt: written.current.updatedAt ?? access.page.createdAt,
                   ...(written.current.updatedBy ? { updatedBy: written.current.updatedBy } : {}),
@@ -154,6 +178,7 @@ export const PUT = withAuth(communityActorPolicy(), async (request, ctx) => {
       type: "docs" as const,
       title: written.title,
       markdown: parsed.data.markdown,
+      ...buildHumanDocAst(ctx.actor, parsed.data.markdown, written.title),
       etag: written.etag,
       ...(written.excerpt ? { excerpt: written.excerpt } : {}),
       updatedAt: written.updatedAt,
