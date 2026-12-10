@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useLayoutEffect, useRef, type CSSProperties, type ReactNode, type RefCallback, type RefObject } from "react"
+import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefCallback, type RefObject } from "react"
 import { useDefaultLayout, type GroupImperativeHandle, type Layout, type LayoutChangedMeta } from "react-resizable-panels"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useSplitPanelRevealMotion } from "@/hooks/use-surface-continuity-motion"
@@ -37,6 +37,7 @@ export function ThreadSplitView({
   parentReadPaused = false,
   onResumeParentRead,
   revealScopeKey,
+  allowSplit = true,
 }: {
   split: boolean
   layoutPending?: boolean
@@ -48,10 +49,18 @@ export function ThreadSplitView({
   parentReadPaused?: boolean
   onResumeParentRead?: () => void
   revealScopeKey?: string
+  allowSplit?: boolean
 }) {
   const isThread = conversationSubtype === "thread"
   const hasPrimaryParent = !isThread && !split && !layoutPending && parent != null && thread == null
-  const needsSplitGroup = isThread || conversationSubtype === "unknown" || split || layoutPending || hasPrimaryParent
+  // Latch split-group eligibility on mount so mobile sessions never mount
+  // react-resizable-panels (avoiding synchronous offsetWidth/offsetLeft layout
+  // reads on channel entry) while mobile <-> desktop resizes keep the mounted
+  // primary conversation DOM intact without remounting.
+  const [allowPrimarySplitGroup] = useState(allowSplit)
+  const needsSplitGroup = split
+    || layoutPending
+    || (allowPrimarySplitGroup && (isThread || conversationSubtype === "unknown" || hasPrimaryParent))
   const resumeParentRead = parentReadPaused ? onResumeParentRead : undefined
   const threadSectionRef = useRef<HTMLElement | null>(null)
   useSplitPanelRevealMotion({
@@ -99,10 +108,12 @@ export function ThreadSplitView({
         >
           <section
             ref={threadSectionRef}
-            aria-label="Conversation"
+            data-alook={isThread ? "thread-panel" : undefined}
+            data-testid={isThread ? tid.threadSplitPanel : undefined}
+            aria-label={isThread ? "Thread" : "Conversation"}
             className="flex min-h-0 min-w-0 flex-1 flex-col"
           >
-            {thread}
+            {hasPrimaryParent ? parent : thread}
           </section>
         </div>
       )}

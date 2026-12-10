@@ -2140,4 +2140,83 @@ describe("useConversationScroll", () => {
       h.view.unmount()
     }
   })
+
+  it("defers notifyTotalSizeChanged({ defer: true }) to rAF without synchronous layout reads and still pins to tail", () => {
+    const h = mount()
+    try {
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      const tailBefore = h.root.scrollTop
+      scrollFixture.bodyHeights.set("m15", 220)
+
+      let syncReads = 0
+      const desc = Object.getOwnPropertyDescriptor(h.root, "scrollHeight")
+      Object.defineProperty(h.root, "scrollHeight", {
+        configurable: true,
+        get() {
+          syncReads += 1
+          return desc?.get ? desc.get.call(h.root) : 0
+        },
+      })
+
+      act(() => {
+        scrollFixture.latest.scrollBridgeControl.notifyTotalSizeChanged({ defer: true })
+      })
+      expect(syncReads).toBe(0)
+      expect(h.root.scrollTop).toBe(tailBefore)
+
+      runFrames()
+      expect(syncReads).toBeGreaterThan(0)
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      expect(h.root.scrollHeight - h.root.clientHeight - h.root.scrollTop).toBeLessThanOrEqual(1)
+    } finally {
+      h.view.unmount()
+    }
+  })
+
+  it("reports automatic reading range from cached geometry and virtualizer bridge without DOM reads", () => {
+    const ranges: Array<{ topId: string; bottomId: string }> = []
+    const items = Array.from({ length: 12 }, (_, i) => message(`m${i}`))
+    // Probe wraps message inputs with a leading date divider (13 flat items total).
+    const flatCount = items.length + 1
+    const rowHeight = 80
+    const getListTopOffset = vi.fn(() => 0)
+    const findLastIndexAbove = vi.fn((offset: number) => {
+      const idx = Math.min(flatCount - 1, Math.floor(offset / rowHeight))
+      return idx >= 0 ? idx : -1
+    })
+    const bridge = {
+      getTotalSize: () => flatCount * rowHeight,
+      getListTopOffset,
+      getItemBounds: (index: number) =>
+        index >= 0 && index < flatCount
+          ? { start: index * rowHeight, end: (index + 1) * rowHeight, size: rowHeight }
+          : null,
+      findFirstMessageAtOrBelow: (offset: number) => {
+        const idx = Math.max(1, Math.floor(offset / rowHeight))
+        return idx < flatCount ? idx : null
+      },
+      findLastIndexAbove,
+      estimatePrefixHeight: (_list: readonly unknown[], count: number) => count * rowHeight,
+      syncScrollOffset: () => {},
+      setTransientPinKeys: () => {},
+    }
+    const h = mount({
+      items,
+      hasMoreOlder: false,
+      virtualizerBridge: bridge,
+      onReadingRange: (topId, bottomId) => {
+        ranges.push({ topId, bottomId: bottomId ?? "" })
+      },
+    })
+    try {
+      expect(ranges).toHaveLength(1)
+      expect(ranges[0]?.bottomId).toBe("m11")
+      expect(findLastIndexAbove).toHaveBeenCalled()
+      // Automatic bridge reading range uses cached lastGeometry instead of querying
+      // bridge.getListTopOffset() / root.clientHeight / root.scrollTop.
+      expect(getListTopOffset).not.toHaveBeenCalled()
+    } finally {
+      h.view.unmount()
+    }
+  })
 })

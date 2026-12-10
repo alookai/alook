@@ -178,4 +178,32 @@ describe("useSafeAreaBoundary singleton", () => {
     closedPopups.unmount()
     disabledHook.unmount()
   })
+
+  it("avoids redundant getBoundingClientRect calls on subscribe and additional consumers while connected", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+
+    const bounds = document.createElement("div")
+    bounds.setAttribute("data-slot", "app-safe-bounds")
+    const getRectSpy = vi.spyOn(bounds, "getBoundingClientRect").mockReturnValue(makeRect(0, 0, 1280, 800))
+    document.body.appendChild(bounds)
+
+    const h1 = renderHook(() => useSafeAreaBoundary())
+    const readsAfterFirstMount = getRectSpy.mock.calls.length
+    expect(readsAfterFirstMount).toBe(1)
+    expect(h1.result.current).toMatchObject({ width: 1280, height: 800 })
+
+    const h2 = renderHook(() => useSafeAreaBoundary())
+    expect(getRectSpy.mock.calls.length).toBe(readsAfterFirstMount)
+    expect(h2.result.current).toBe(h1.result.current)
+
+    h1.unmount()
+    h2.unmount()
+  })
 })

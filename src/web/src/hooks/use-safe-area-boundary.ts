@@ -74,7 +74,9 @@ function attachListeners() {
   window.addEventListener("alook:geometry-ready", handleBoundaryChange)
   window.addEventListener("alook:geometry-change", handleBoundaryChange)
   window.addEventListener("alook:keyboard-change", handleBoundaryChange)
-  measureAndUpdate(false)
+  if (!element || !element.isConnected || cachedRect === undefined) {
+    measureAndUpdate(false)
+  }
 }
 
 function detachListeners() {
@@ -95,7 +97,7 @@ function subscribe(listener: () => void): () => void {
   listeners.add(listener)
   const wasAttached = attached
   attachListeners()
-  if (wasAttached) {
+  if (wasAttached && (!cachedElement || !cachedElement.isConnected || cachedRect === undefined)) {
     // Re-check element connectivity when a new subscriber mounts after DOM updates.
     measureAndUpdate(false)
   }
@@ -113,6 +115,9 @@ function getSnapshot(): DOMRect | undefined {
     return cachedRect
   }
   if (typeof document === "undefined") return undefined
+  if (cachedElement && cachedElement.isConnected && cachedRect !== undefined) {
+    return cachedRect
+  }
   return measureAndUpdate(false)
 }
 
