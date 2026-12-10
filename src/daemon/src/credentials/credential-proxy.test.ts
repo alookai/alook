@@ -12,6 +12,7 @@ import {
 } from "./credential-proxy";
 import { createProxyServerApi } from "../cli/proxy-server-api";
 import { ChannelFollowWatchdog } from "../daemon/channel-follow-watchdog";
+import { InboxAckBeaconStore } from "./inbox-ack-beacon-store";
 
 const REAL_KEY = "sk_real_SUPER_SECRET";
 
@@ -791,175 +792,6 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     expect(onInboxPullResponse).toHaveBeenCalledTimes(1);
     expect(onInboxPullResponse).toHaveBeenCalledWith("agent-1", messages, undefined);
     expect(onInboxPullObservationError).not.toHaveBeenCalled();
-  });
-
-  it("observes only server-applied cursors from a successful inbox ack", async () => {
-    const applied = [
-      { channel: "/s#0001/c", seq: 3 },
-      { channel: "/s#0001/private", seq: 8 },
-    ];
-    const body = JSON.stringify({
-      ok: false,
-      applied,
-      failed: [{ channel: "/s#0001/blocked", seq: 5, code: "forbidden", error: "forbidden" }],
-    });
-    const upstream = await startUpstream({ body });
-    upstreamClose = upstream.close;
-    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
-    const onInboxAckStart = vi.fn(() => ({ generation: 4 }));
-    const onInboxAckResponse = vi.fn();
-    const onInboxAckObservationError = vi.fn();
-    proxy = await startCredentialProxy(broker, {
-      onInboxAckStart,
-      onInboxAckResponse,
-      onInboxAckObservationError,
-    });
-    const reg = broker.mint("agent-1", "l", ["read"], REAL_KEY);
-
-    const response = await post(
-      proxy.url,
-      reg.voucher,
-      "/api/community/users/me/inbox/ack",
-      { "accept-encoding": "gzip, deflate" },
-    );
-
-    expect(response).toEqual({ status: 200, body });
-    expect(upstream.seen[0]?.acceptEncoding).toBe("identity");
-    expect(onInboxAckStart).toHaveBeenCalledWith("agent-1");
-    expect(onInboxAckResponse).toHaveBeenCalledOnce();
-    expect(onInboxAckResponse).toHaveBeenCalledWith("agent-1", applied, { generation: 4 });
-    expect(onInboxAckObservationError).not.toHaveBeenCalled();
-  });
-
-  it("does not observe a failed inbox ack response", async () => {
-    const body = JSON.stringify({ ok: true, applied: [{ channel: "/s#0001/c", seq: 3 }], failed: [] });
-    const upstream = await startUpstream({ status: 500, body });
-    upstreamClose = upstream.close;
-    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
-    const onInboxAckResponse = vi.fn();
-    const onInboxAckObservationError = vi.fn();
-    proxy = await startCredentialProxy(broker, { onInboxAckResponse, onInboxAckObservationError });
-    const reg = broker.mint("agent-1", "l", ["read"], REAL_KEY);
-
-    const response = await post(proxy.url, reg.voucher, "/api/community/users/me/inbox/ack");
-
-    expect(response).toEqual({ status: 500, body });
-    expect(onInboxAckResponse).not.toHaveBeenCalled();
-    expect(onInboxAckObservationError).not.toHaveBeenCalled();
-  });
-
-  it("forwards a malformed successful ack body without advancing model-seen", async () => {
-    const body = JSON.stringify({ ok: true, applied: [{ channel: "/s#0001/c", seq: "3" }] });
-    const upstream = await startUpstream({ body });
-    upstreamClose = upstream.close;
-    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
-    const onInboxAckResponse = vi.fn();
-    const onInboxAckObservationError = vi.fn();
-    proxy = await startCredentialProxy(broker, { onInboxAckResponse, onInboxAckObservationError });
-    const reg = broker.mint("agent-1", "l", ["read"], REAL_KEY);
-
-    const response = await post(proxy.url, reg.voucher, "/api/community/users/me/inbox/ack");
-
-    expect(response).toEqual({ status: 200, body });
-    expect(onInboxAckResponse).not.toHaveBeenCalled();
-    expect(onInboxAckObservationError).toHaveBeenCalledWith({
-      agentId: "agent-1",
-      reason: "invalid_ack_shape",
-      contentEncoding: "identity",
-    });
-  });
-
-  it("forwards inbox ack when the observation start hook throws", async () => {
-    const body = JSON.stringify({ ok: true, applied: [], failed: [] });
-    const upstream = await startUpstream({ body });
-    upstreamClose = upstream.close;
-    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
-    const onInboxAckObservationError = vi.fn();
-    proxy = await startCredentialProxy(broker, {
-      onInboxAckStart: () => {
-        throw new Error("start observer failed");
-      },
-      onInboxAckResponse: vi.fn(),
-      onInboxAckObservationError,
-    });
-    const reg = broker.mint("agent-1", "l", ["read"], REAL_KEY);
-
-    const response = await post(proxy.url, reg.voucher, "/api/community/users/me/inbox/ack");
-
-    expect(response).toEqual({ status: 200, body });
-    expect(onInboxAckObservationError).toHaveBeenCalledWith({
-      agentId: "agent-1",
-      reason: "observer_failed",
-      contentEncoding: "identity",
-    });
-  });
-
-  it("forwards an encoded inbox ack without attempting to parse it", async () => {
-    const json = JSON.stringify({ ok: true, applied: [{ channel: "/s#0001/c", seq: 3 }], failed: [] });
-    const upstream = await startUpstream({
-      headers: { "content-encoding": "gzip" },
-      body: gzipSync(json),
-    });
-    upstreamClose = upstream.close;
-    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
-    const onInboxAckResponse = vi.fn();
-    const onInboxAckObservationError = vi.fn();
-    proxy = await startCredentialProxy(broker, { onInboxAckResponse, onInboxAckObservationError });
-    const reg = broker.mint("agent-1", "l", ["read"], REAL_KEY);
-
-    const response = await post(proxy.url, reg.voucher, "/api/community/users/me/inbox/ack");
-
-    expect(response).toEqual({ status: 200, body: json });
-    expect(onInboxAckResponse).not.toHaveBeenCalled();
-    expect(onInboxAckObservationError).toHaveBeenCalledWith({
-      agentId: "agent-1",
-      reason: "unexpected_content_encoding",
-      contentEncoding: "gzip",
-    });
-  });
-
-  it("keeps forwarding invalid ack JSON when the error observer also throws", async () => {
-    const body = "not-json";
-    const upstream = await startUpstream({ body });
-    upstreamClose = upstream.close;
-    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
-    const onInboxAckResponse = vi.fn();
-    proxy = await startCredentialProxy(broker, {
-      onInboxAckResponse,
-      onInboxAckObservationError: () => {
-        throw new Error("error observer failed");
-      },
-    });
-    const reg = broker.mint("agent-1", "l", ["read"], REAL_KEY);
-
-    const response = await post(proxy.url, reg.voucher, "/api/community/users/me/inbox/ack");
-
-    expect(response).toEqual({ status: 200, body });
-    expect(onInboxAckResponse).not.toHaveBeenCalled();
-  });
-
-  it("keeps forwarding a valid ack when the response observer throws", async () => {
-    const body = JSON.stringify({ ok: true, applied: [{ channel: "/s#0001/c", seq: 3 }], failed: [] });
-    const upstream = await startUpstream({ body });
-    upstreamClose = upstream.close;
-    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
-    const onInboxAckObservationError = vi.fn();
-    proxy = await startCredentialProxy(broker, {
-      onInboxAckResponse: () => {
-        throw new Error("ack observer failed");
-      },
-      onInboxAckObservationError,
-    });
-    const reg = broker.mint("agent-1", "l", ["read"], REAL_KEY);
-
-    const response = await post(proxy.url, reg.voucher, "/api/community/users/me/inbox/ack");
-
-    expect(response).toEqual({ status: 200, body });
-    expect(onInboxAckObservationError).toHaveBeenCalledWith({
-      agentId: "agent-1",
-      reason: "observer_failed",
-      contentEncoding: "identity",
-    });
   });
 
   it("preserves compression negotiation for non-pull and wrong-method lookalike routes", async () => {
@@ -2104,6 +1936,1100 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       (entry) => entry.agentId === "bot-a" && entry.path === "/api/community/channels/resolve/messages",
     );
     expect(botAUpstreamSends).toHaveLength(2); // only otherChannelSend + nextTurnSend
+  });
+
+  it("expands per-bot cumulative --ack beacons into ackCursors on send and pull, strips ack, and consumes only on success", async () => {
+    const upstreamBodies: Array<{ path: string; body: Record<string, unknown> }> = [];
+    let sendAttempt = 0;
+    const server = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (c) => { raw += String(c); });
+      req.on("end", () => {
+        const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+        upstreamBodies.push({ path: req.url ?? "", body });
+        if (req.url === "/api/community/channels/resolve/messages") {
+          sendAttempt += 1;
+          if (sendAttempt === 1) {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ state: "blocked", reason: "unaligned", unreadCount: 1, latestSeq: 12 }));
+            return;
+          }
+          if (sendAttempt === 2) {
+            // Transient sibling ack failure (e.g. D1 error caught by server): only /general applied; /other omitted and must stay pending!
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({
+              state: "sent",
+              message: { seq: "#13", channel: "/Alook#5620/general" },
+              ackApplied: [{ channel: "/Alook#5620/general", seq: 11 }],
+            }));
+            return;
+          }
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            state: "sent",
+            message: { seq: "#14", channel: "/Alook#5620/general" },
+            ackApplied: [{ channel: "/Alook#5620/other", seq: 4 }],
+          }));
+          return;
+        }
+        if (req.url === "/api/community/users/me/inbox/pull") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            messages: [],
+            hasMore: false,
+            markedCount: 0,
+            ackApplied: [
+              { channel: "/Alook#5620/other", seq: 4 },
+              { channel: "/Alook#5620/third", seq: 9 },
+            ],
+            ackFailed: [],
+          }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const ids = ["a111", "b222", "c333"];
+    let idx = 0;
+    const ackBeacons = new InboxAckBeaconStore({ generateId: () => ids[idx++]! });
+    const id1 = ackBeacons.commitAccepted("bot-a", ackBeacons.allocateId("bot-a"), [
+      { channel: "/Alook#5620/general", channelId: "ch_1", seq: 10 },
+    ]);
+    const id2 = ackBeacons.commitAccepted("bot-a", ackBeacons.allocateId("bot-a"), [
+      { channel: "/Alook#5620/general", channelId: "ch_1", seq: 11 },
+      { channel: "/Alook#5620/other", channelId: "ch_2", seq: 4 },
+    ]);
+    const id3 = ackBeacons.commitAccepted("bot-a", ackBeacons.allocateId("bot-a"), [
+      { channel: "/Alook#5620/third", channelId: "ch_3", seq: 9 },
+    ]);
+    expect([id1, id2, id3]).toEqual(["a111", "b222", "c333"]);
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    proxy = await startCredentialProxy(broker, { ackBeacons });
+    const botA = broker.mint("bot-a", "l1", ["read", "send"], REAL_KEY);
+
+    // 1. Blocked send expands id2 cumulatively, strips `ack`, and does NOT consume id2!
+    const blockedRes = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${botA.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ channel: "/Alook#5620/general", content: { text: "first" }, ack: "b222" }),
+    });
+    expect(blockedRes.status).toBe(200);
+    expect(await blockedRes.json()).toMatchObject({ state: "blocked" });
+    expect(upstreamBodies[0]?.body).toEqual({
+      channel: "/Alook#5620/general",
+      content: { text: "first" },
+      ackCursors: [
+        { channel: "/Alook#5620/general", channelId: "ch_1", seq: 11 },
+        { channel: "/Alook#5620/other", channelId: "ch_2", seq: 4 },
+      ],
+    });
+    expect("ack" in (upstreamBodies[0]?.body ?? {})).toBe(false);
+    expect(ackBeacons.resolveCumulativeCursors("bot-a", "b222")).not.toBeNull();
+
+    // 2. Partial sibling ack failure: id1 (/general#10) is pruned, id2 retains ONLY unacked /other#4!
+    const sentRes = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${botA.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ channel: "/Alook#5620/general", content: { text: "second" }, ack: "b222" }),
+    });
+    expect(sentRes.status).toBe(200);
+    expect(ackBeacons.resolveCumulativeCursors("bot-a", "a111")).toBeNull();
+    expect(ackBeacons.resolveCumulativeCursors("bot-a", "b222")).toEqual({
+      beaconId: "b222",
+      cursors: [{ channel: "/Alook#5620/other", channelId: "ch_2", seq: 4 }],
+    });
+    expect(ackBeacons.resolveCumulativeCursors("bot-a", "c333")).not.toBeNull();
+
+    // 3. Single-request inbox pull --ack c333 cumulatively retries /other#4 + /third#9 and clears all!
+    const pullRes = await fetch(`${proxy.url}/api/community/users/me/inbox/pull`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${botA.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ ack: "c333", ackPulled: true }),
+    });
+    expect(pullRes.status).toBe(200);
+    expect(upstreamBodies[2]?.body).toEqual({
+      ackPulled: true,
+      ackCursors: [
+        { channel: "/Alook#5620/other", channelId: "ch_2", seq: 4 },
+        { channel: "/Alook#5620/third", channelId: "ch_3", seq: 9 },
+      ],
+    });
+    expect("ack" in (upstreamBodies[2]?.body ?? {})).toBe(false);
+    expect(ackBeacons.pendingCount("bot-a")).toBe(0);
+  });
+
+  it("caps injected ackCursors to 200 (prioritizing send target) and evicts terminal ackFailed cursors", async () => {
+    const upstreamBodies: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const body = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown> : {};
+        upstreamBodies.push({ url: req.url ?? "", body });
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          state: "sent",
+          message: { seq: "#1", channel: "/Alook#5620/target", sender: "@bot#1", content: { text: "ok" }, time: "2026-12-10T10:00:00Z" },
+          ackApplied: [{ channel: "/Alook#5620/target", seq: 5 }],
+          ackFailed: [{ channel: "/Alook#5620/removed", seq: 3, code: "forbidden", error: "not a member" }],
+        }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const ackBeacons = new InboxAckBeaconStore({ generateId: () => "f111" });
+    const cursors = [
+      { channel: "/Alook#5620/removed", channelId: "ch_removed", seq: 3 },
+      ...Array.from({ length: 205 }, (_, i) => ({
+        channel: `/Alook#5620/ch-${i}`,
+        channelId: `ch_${i}`,
+        seq: 1,
+      })),
+      { channel: "/Alook#5620/target", channelId: "ch_target", seq: 5 },
+    ];
+    ackBeacons.commitAccepted("bot-cap", "f111", cursors);
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    proxy = await startCredentialProxy(broker, { ackBeacons });
+    const reg = broker.mint("bot-cap", "l1", ["send", "read"], REAL_KEY);
+
+    const res = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ channel: "/Alook#5620/target", content: { text: "ok" }, ack: "f111" }),
+    });
+    expect(res.status).toBe(200);
+
+    const sentCursors = upstreamBodies[0]?.body.ackCursors as Array<{ channel: string; seq: number }>;
+    expect(sentCursors).toHaveLength(200);
+    expect(sentCursors[0]).toEqual({ channel: "/Alook#5620/target", channelId: "ch_target", seq: 5 });
+
+    // Both applied (/target#5) and terminal forbidden (/removed#3) are evicted from ackBeacons!
+    const remaining = ackBeacons.resolveCumulativeCursors("bot-cap", "f111")?.cursors ?? [];
+    expect(remaining.some((c) => c.channel === "/Alook#5620/target")).toBe(false);
+    expect(remaining.some((c) => c.channel === "/Alook#5620/removed")).toBe(false);
+    expect(remaining).toHaveLength(205);
+  });
+
+  it("strips caller-supplied raw ackCursors and blocks beacon expansion for send-only vouchers lacking read capability", async () => {
+    const upstreamBodies: Array<Record<string, unknown>> = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const body = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown> : {};
+        upstreamBodies.push(body);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          state: "sent",
+          message: { seq: "#1", channel: "/Alook#5620/general", sender: "@bot#1", content: { text: "ok" }, time: "2026-12-10T10:00:00Z" },
+        }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const ackBeacons = new InboxAckBeaconStore({ generateId: () => "a7f2" });
+    ackBeacons.commitAccepted("bot-send-only", "a7f2", [
+      { channel: "/Alook#5620/secret", channelId: "ch_secret", seq: 9 },
+    ]);
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    proxy = await startCredentialProxy(broker, { ackBeacons });
+    const sendOnly = broker.mint("bot-send-only", "l1", ["send"], REAL_KEY);
+
+    const res = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${sendOnly.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        channel: "/Alook#5620/general",
+        content: { text: "hi" },
+        ack: "a7f2",
+        ackCursors: [{ channel: "/Alook#5620/forged", seq: 99 }],
+      }),
+    });
+    expect(res.status).toBe(200);
+    expect(upstreamBodies[0]).toEqual({
+      channel: "/Alook#5620/general",
+      content: { text: "hi" },
+    });
+    expect("ack" in (upstreamBodies[0] ?? {})).toBe(false);
+    expect("ackCursors" in (upstreamBodies[0] ?? {})).toBe(false);
+  });
+
+  it("strips caller-supplied raw ackCursors even for read+send vouchers on send and inbox/pull", async () => {
+    const upstreamBodies: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const body = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown> : {};
+        upstreamBodies.push({ url: req.url ?? "", body });
+        res.writeHead(200, { "content-type": "application/json" });
+        if ((req.url ?? "").includes("/inbox/pull")) {
+          res.end(JSON.stringify({ messages: [], hasMore: false, markedCount: 0 }));
+        } else {
+          res.end(JSON.stringify({
+            state: "sent",
+            message: { seq: "#1", channel: "/Alook#5620/general", sender: "@bot#1", content: { text: "ok" }, time: "2026-12-10T10:00:00Z" },
+          }));
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    proxy = await startCredentialProxy(broker, { ackBeacons: new InboxAckBeaconStore() });
+    const reg = broker.mint("bot-rs", "l1", ["read", "send"], REAL_KEY);
+
+    await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        channel: "/Alook#5620/general",
+        content: { text: "hi" },
+        ackCursors: [{ channel: "/Alook#5620/forged", seq: 42 }],
+      }),
+    });
+    await fetch(`${proxy.url}/api/community/users/me/inbox/pull`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        max: 20,
+        ackCursors: [{ channel: "/Alook#5620/forged", seq: 42 }],
+      }),
+    });
+
+    expect(upstreamBodies).toHaveLength(2);
+    expect("ackCursors" in (upstreamBodies[0]?.body ?? {})).toBe(false);
+    expect("ackCursors" in (upstreamBodies[1]?.body ?? {})).toBe(false);
+  });
+
+  it("parses >64 KiB send responses carrying ackApplied to consume beacons and fire onAck", async () => {
+    const largeEcho = "z".repeat(80 * 1024);
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        state: "sent",
+        message: { seq: "#12", channel: "/Alook#5620/large", sender: "@bot#1", content: { text: largeEcho }, time: "2026-12-10T10:00:00Z" },
+        ackApplied: [{ channel: "/Alook#5620/large", seq: 11 }],
+      }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const ackBeacons = new InboxAckBeaconStore({ generateId: () => "b999" });
+    ackBeacons.commitAccepted("bot-large", "b999", [
+      { channel: "/Alook#5620/large", channelId: "ch_large", seq: 11 },
+    ]);
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    proxy = await startCredentialProxy(broker, { ackBeacons });
+    const reg = broker.mint("bot-large", "l1", ["read", "send"], REAL_KEY);
+
+    const res = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ channel: "/Alook#5620/large", content: { text: "big reply" }, ack: "b999" }),
+    });
+    expect(res.status).toBe(200);
+    expect(ackBeacons.pendingCount("bot-large")).toBe(0);
+  });
+
+  it("blocks UTF-8 BOM / gzip / malformed JSON ackCursors smuggling on send and inbox/pull (fail-closed)", async () => {
+    const upstreamBodies: Array<Record<string, unknown>> = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        upstreamBodies.push(raw ? JSON.parse(raw) as Record<string, unknown> : {});
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ state: "sent", messages: [], hasMore: false, markedCount: 0 }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    proxy = await startCredentialProxy(broker, { ackBeacons: new InboxAckBeaconStore() });
+    const sendOnly = broker.mint("bot-bom", "l1", ["send"], REAL_KEY);
+    const readOnly = broker.mint("bot-bom-r", "l1", ["read"], REAL_KEY);
+
+    // 1. UTF-8 BOM prepended to JSON MUST be decoded and raw ackCursors stripped (never smuggled!).
+    const bomPayload = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from(JSON.stringify({
+        channel: "/Alook#5620/general",
+        content: { text: "bom" },
+        ackCursors: [{ channel: "/Alook#5620/forged", seq: 99 }],
+      }), "utf8"),
+    ]);
+    const bomSendRes = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${sendOnly.voucher}`, "content-type": "application/json" },
+      body: bomPayload,
+    });
+    expect(bomSendRes.status).toBe(200);
+    expect(upstreamBodies[0]).toEqual({ channel: "/Alook#5620/general", content: { text: "bom" } });
+
+    const bomPullRes = await fetch(`${proxy.url}/api/community/users/me/inbox/pull`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${readOnly.voucher}`, "content-type": "application/json" },
+      body: Buffer.concat([
+        Buffer.from([0xef, 0xbb, 0xbf]),
+        Buffer.from(JSON.stringify({ max: 10, ackCursors: [{ channel: "/Alook#5620/forged", seq: 99 }] }), "utf8"),
+      ]),
+    });
+    expect(bomPullRes.status).toBe(200);
+    expect(upstreamBodies[1]).toEqual({ max: 10 });
+
+    // 2. Non-identity content-encoding MUST fail closed with 415 without forwarding upstream.
+    const gzipRes = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${sendOnly.voucher}`,
+        "content-type": "application/json",
+        "content-encoding": "gzip",
+      },
+      body: JSON.stringify({ channel: "/Alook#5620/general", content: { text: "gz" } }),
+    });
+    expect(gzipRes.status).toBe(415);
+
+    // 3. Malformed JSON MUST fail closed with 400 without forwarding upstream.
+    const badJsonRes = await fetch(`${proxy.url}/api/community/users/me/inbox/pull`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${readOnly.voucher}`, "content-type": "application/json" },
+      body: "{not-json",
+    });
+    expect(badJsonRes.status).toBe(400);
+    expect(upstreamBodies).toHaveLength(2);
+  });
+
+  it("parses >256 KiB send --ack responses (320 KiB) without silently skipping beacon consumption or onAck", async () => {
+    const hugeEcho = "q".repeat(320 * 1024);
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        state: "sent",
+        message: { seq: "#12", channel: "/Alook#5620/huge", sender: "@bot#1", content: { text: hugeEcho }, time: "2026-12-10T10:00:00Z" },
+        ackApplied: [{ channel: "/Alook#5620/huge", seq: 11 }],
+      }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const ackBeacons = new InboxAckBeaconStore({ generateId: () => "c888" });
+    ackBeacons.commitAccepted("bot-huge", "c888", [{ channel: "/Alook#5620/huge", channelId: "ch_huge", seq: 11 }]);
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    proxy = await startCredentialProxy(broker, { ackBeacons });
+    const reg = broker.mint("bot-huge", "l1", ["read", "send"], REAL_KEY);
+
+    const res = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ channel: "/Alook#5620/huge", content: { text: "huge" }, ack: "c888" }),
+    });
+    expect(res.status).toBe(200);
+    expect(ackBeacons.pendingCount("bot-huge")).toBe(0);
+  });
+
+  it("blocks //api/... and percent-encoded /%61pi/... URL smuggling before reaching upstream", async () => {
+    let upstreamHits = 0;
+    const server = http.createServer((_req, res) => {
+      upstreamHits += 1;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ state: "sent" }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    proxy = await startCredentialProxy(broker);
+    const sendOnly = broker.mint("bot-smuggle", "l1", ["send"], REAL_KEY);
+    const proxyUrl = new URL(proxy.url);
+
+    const rawPost = (rawPath: string) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const req = http.request(
+          {
+            hostname: proxyUrl.hostname,
+            port: Number(proxyUrl.port),
+            method: "POST",
+            path: rawPath,
+            headers: {
+              Authorization: `Bearer ${sendOnly.voucher}`,
+              "content-type": "application/json",
+            },
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on("data", (c: Buffer) => chunks.push(c));
+            res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
+          },
+        );
+        req.on("error", reject);
+        req.end(JSON.stringify({
+          channel: "/Alook#5620/general",
+          content: { text: "smuggle" },
+          ackCursors: [{ channel: "/Alook#5620/secret", seq: 999 }],
+        }));
+      });
+
+    const doubleSlash = await rawPost("//api/community/channels/resolve/messages");
+    expect(doubleSlash.status).toBe(400);
+
+    const encodedApi = await rawPost("/%61pi/community/channels/resolve/messages");
+    expect(encodedApi.status).toBe(404);
+
+    const encodedSlash = await rawPost("/%2fapi/community/channels/resolve/messages");
+    expect(encodedSlash.status).toBe(400);
+
+    const dotTraversal = await rawPost("/x/%2e%2e/api/community/channels/resolve/messages");
+    expect(dotTraversal.status).toBe(400);
+
+    const hashDotBypass = await rawPost("/%23/..%2fapi/community/channels/resolve/messages");
+    expect(hashDotBypass.status).toBe(400);
+
+    const queryDotBypass = await rawPost("/%3f/..%2fapi/community/users/me/inbox/pull");
+    expect(queryDotBypass.status).toBe(400);
+
+    // Wildcard-route %2f / %5c traversal bypass attempts MUST be rejected with 400 before route match!
+    const attachOnly = broker.mint("bot-attach", "l2", ["attach"], REAL_KEY);
+    const rawReq = (method: string, rawPath: string, voucher: string) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const req = http.request(
+          {
+            hostname: proxyUrl.hostname,
+            port: Number(proxyUrl.port),
+            method,
+            path: rawPath,
+            headers: { Authorization: `Bearer ${voucher}`, "content-type": "application/json" },
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on("data", (c: Buffer) => chunks.push(c));
+            res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
+          },
+        );
+        req.on("error", reject);
+        if (method === "POST") {
+          req.end(JSON.stringify({
+            channel: "/Alook#5620/general",
+            content: { text: "smuggle" },
+            ackCursors: [{ channel: "/Alook#5620/secret", seq: 999 }],
+          }));
+        } else {
+          req.end();
+        }
+      });
+
+    expect((await rawReq("POST", "/api/community/channels/resolve/attachments/..%2fmessages", attachOnly.voucher)).status).toBe(400);
+    expect((await rawReq("POST", "/api/community/channels/resolve/attachments/..%2f..%2f..%2fusers%2fme%2finbox%2fpull", attachOnly.voucher)).status).toBe(400);
+    expect((await rawReq("POST", "/api/community/channels/resolve/attachments/..%5cmessages", attachOnly.voucher)).status).toBe(400);
+    expect((await rawReq("GET", "/api/community/messages/..%2f..%2fbots%2f1%2fpii", sendOnly.voucher)).status).toBe(400);
+
+    expect(upstreamHits).toBe(0);
+  });
+
+  it("piiProxy + --ack strips malformed caller ackCursors consistently and blocks beacon expansion for send-only vouchers", async () => {
+    const upstreamBodies: Array<Record<string, unknown>> = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        if (raw) upstreamBodies.push(JSON.parse(raw) as Record<string, unknown>);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          state: "sent",
+          message: { seq: "#5", channel: "/Alook#5620/general", sender: "@bot#1", content: { text: "clean" }, time: "2026-12-10T10:00:00Z" },
+          ackApplied: [{ channel: "/Alook#5620/general", seq: 4 }],
+        }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const ackBeacons = new InboxAckBeaconStore({ generateId: () => "p999" });
+    ackBeacons.commitAccepted("bot-pii", "p999", [{ channel: "/Alook#5620/general", channelId: "ch_g", seq: 4 }]);
+    const piiProxy = {
+      filterWithResult: async (_botId: string, text: string) => ({ text: text.replace("SECRET", "[REDACTED]"), triggeredFilters: [] }),
+    } as never;
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    proxy = await startCredentialProxy(broker, {
+      ackBeacons,
+      pii: piiProxy,
+    });
+    const sendOnly = broker.mint("bot-pii", "l0", ["send"], REAL_KEY);
+    const fullReg = broker.mint("bot-pii", "l1", ["read", "send"], REAL_KEY);
+
+    // 1. piiProxy + send-only voucher strips caller ack & ackCursors and NEVER expands beacon without "read"!
+    const sendOnlyRes = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${sendOnly.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        channel: "/Alook#5620/general",
+        content: { text: "hello SECRET" },
+        ack: "p999",
+        ackCursors: [{ channel: "/Alook#5620/forged", seq: 99 }],
+      }),
+    });
+    expect(sendOnlyRes.status).toBe(200);
+    expect(upstreamBodies[0]).toEqual({
+      channel: "/Alook#5620/general",
+      content: { text: "hello [REDACTED]" },
+    });
+    expect(ackBeacons.pendingCount("bot-pii")).toBe(1);
+
+    // 2. piiProxy + send+read strips malformed caller ackCursors BEFORE schema validation AND expands daemon beacon!
+    const sendRes = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${fullReg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        channel: "/Alook#5620/general",
+        content: { text: "hello SECRET" },
+        ack: "p999",
+        ackCursors: "malformed-caller-junk",
+      }),
+    });
+    expect(sendRes.status).toBe(200);
+    expect(upstreamBodies[1]).toMatchObject({
+      channel: "/Alook#5620/general",
+      content: { text: "hello [REDACTED]" },
+      ackCursors: [{ channel: "/Alook#5620/general", channelId: "ch_g", seq: 4 }],
+    });
+    expect(upstreamBodies[1]).not.toHaveProperty("ack");
+    expect(ackBeacons.pendingCount("bot-pii")).toBe(0);
+  });
+
+  it("handles onInboxPullSettled observation errors, null message entries without deadlock, undrained ackPulled:false peeks, and partial ackPulled failure (drained: false)", async () => {
+    let mode: "bad_json" | "null_msg" | "peek_with_beacon" | "partial_ack_pulled" = "bad_json";
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        if (mode === "bad_json") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end("{broken");
+          return;
+        }
+        if (mode === "null_msg") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ messages: [null], hasMore: false, markedCount: 0 }));
+          return;
+        }
+        if (mode === "partial_ack_pulled") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            messages: [
+              { seq: "#1", channel: "/Alook#5620/ch-a", sender: "@u#1", content: { text: "a" }, time: "2026-12-10T10:00:00Z" },
+              { seq: "#2", channel: "/Alook#5620/ch-b", sender: "@u#1", content: { text: "b" }, time: "2026-12-10T10:00:01Z" },
+            ],
+            hasMore: false,
+            markedCount: 0,
+            ackApplied: [{ channel: "/Alook#5620/ch-a", channelId: "ch_a", seq: 1 }],
+            ackFailed: [{ channel: "/Alook#5620/ch-b", channelId: "ch_b", seq: 2, code: "transient_error", error: "busy" }],
+          }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          messages: [{ seq: "#2", channel: "/Alook#5620/new-name", sender: "@u#1", content: { text: "unacked" }, time: "2026-12-10T10:00:00Z" }],
+          hasMore: false,
+          markedCount: 0,
+          ackCursors: [{ channel: "/Alook#5620/new-name", channelId: "ch_r", seq: 2 }],
+          ackApplied: [{ channel: "/Alook#5620/old-name", seq: 1 }],
+        }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const pullErrors: string[] = [];
+    const settledCalls: Array<{ drained: boolean }> = [];
+    const ackBeacons = new InboxAckBeaconStore({ generateId: () => "r1" });
+    ackBeacons.commitAccepted("bot-r8", "r1", [{ channel: "/Alook#5620/old-name", channelId: "ch_r", seq: 1 }]);
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    proxy = await startCredentialProxy(broker, {
+      ackBeacons,
+      onInboxPullStart: () => ({ tok: 1 }),
+      onInboxPullSettled: (_id, _tok, meta) => { settledCalls.push({ drained: meta.drained }); },
+      onInboxPullObservationError: (e) => { pullErrors.push(e.reason); },
+    });
+    const reg = broker.mint("bot-r8", "l1", ["read", "send"], REAL_KEY);
+
+    // 1. onInboxPullSettled wired WITHOUT onInboxPullResponse still reports onInboxPullObservationError!
+    await fetch(`${proxy.url}/api/community/users/me/inbox/pull`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(pullErrors).toEqual(["invalid_json"]);
+
+    // 2. {"messages":[null]} neither throws nor leaks PullSendAlignmentGuard lock!
+    mode = "null_msg";
+    const nullRes = await fetch(`${proxy.url}/api/community/users/me/inbox/pull`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(nullRes.status).toBe(200);
+
+    // 3. ackPulled:false peek with --ack beacon sets drained:false (not falsely drained by old beacon)!
+    mode = "peek_with_beacon";
+    await fetch(`${proxy.url}/api/community/users/me/inbox/pull`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ ack: "r1", ackPulled: false }),
+    });
+    expect(settledCalls.at(-1)).toEqual({ drained: false });
+
+    // 4. Partial ackPulled failure (ch-a acked, ch-b failed) MUST emit drained: false!
+    mode = "partial_ack_pulled";
+    await fetch(`${proxy.url}/api/community/users/me/inbox/pull`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ ackPulled: true }),
+    });
+    expect(settledCalls.at(-1)).toEqual({ drained: false });
+
+    // 5. Same-channel send blocked locally by 409 alignment guard returns 409!
+    ackBeacons.commitAccepted("bot-r8", "r2", [{ channel: "/Alook#5620/new-name", channelId: "ch_r", seq: 2 }]);
+    const blockedRes = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ channel: "/Alook#5620/new-name", content: { text: "too fast" }, ack: "r2" }),
+    });
+    expect(blockedRes.status).toBe(409);
+  });
+
+  it("R5/R9 security & beacon contracts: renamed-channel beacon consumption (send/empty-pull/ackFailed), drained default/malformed guards, double-encoded path rejection, aborted body, and send error/PII beacon preservation", async () => {
+    let upstreamMode:
+      | "send_renamed_ok"
+      | "pull_empty_renamed_ok"
+      | "send_renamed_terminal_fail"
+      | "pull_default_omitted_ack_pulled"
+      | "pull_malformed_msg"
+      | "pull_missing_has_more"
+      | "send_unexpected_state"
+      | "send_500"
+      | "send_ask_ok" = "send_renamed_ok";
+    const upstreamHits: Array<{ path: string; body: string }> = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const body = Buffer.concat(chunks).toString("utf8");
+        upstreamHits.push({ path: req.url ?? "", body });
+        if (upstreamMode === "send_renamed_ok") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            state: "sent",
+            message: { seq: "#11" },
+            ackApplied: [{ channel: "/Srv#1234/new", seq: 10 }],
+          }));
+          return;
+        }
+        if (upstreamMode === "pull_empty_renamed_ok") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            messages: [],
+            hasMore: false,
+            ackApplied: [{ channel: "/Srv#1234/new", seq: 10 }],
+          }));
+          return;
+        }
+        if (upstreamMode === "send_renamed_terminal_fail") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            state: "sent",
+            message: { seq: "#12" },
+            ackApplied: [],
+            ackFailed: [{ channel: "/Srv#1234/new", seq: 10, code: "unresolvable" }],
+          }));
+          return;
+        }
+        if (upstreamMode === "pull_default_omitted_ack_pulled") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            messages: [{ channel: "/Srv#1234/a", seq: "#1", sender: "@u#1", content: { text: "hi" }, time: "2026-12-10T00:00:00Z" }],
+            hasMore: false,
+            ackApplied: [{ channel: "/Srv#1234/a", seq: 1 }],
+          }));
+          return;
+        }
+        if (upstreamMode === "pull_malformed_msg") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            messages: [null],
+            hasMore: false,
+            ackApplied: [],
+          }));
+          return;
+        }
+        if (upstreamMode === "pull_missing_has_more") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            messages: [],
+            ackApplied: [],
+          }));
+          return;
+        }
+        if (upstreamMode === "send_unexpected_state") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ state: "queued" }));
+          return;
+        }
+        if (upstreamMode === "send_500") {
+          res.writeHead(500, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "boom" }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          state: "sent",
+          message: { seq: "#20" },
+          ackApplied: [{ channel: "/Srv#1234/ask", seq: 4 }],
+        }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const settled: Array<{ drained: boolean; emptyPull: boolean }> = [];
+    const ackBeacons = new InboxAckBeaconStore();
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    proxy = await startCredentialProxy(broker, {
+      ackBeacons,
+      onInboxPullStart: () => ({ tok: 1 }),
+      onInboxPullSettled: (_id, _tok, meta) => { settled.push({ drained: meta.drained, emptyPull: meta.emptyPull }); },
+    });
+    const reg = broker.mint("bot-r5", "l1", ["read", "send"], REAL_KEY);
+    const headers = { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" };
+
+    // 1. Renamed-channel beacon consumption on send --ack, empty inbox pull --ack, and terminal ackFailed (0 orphans!).
+    for (const mode of ["send_renamed_ok", "pull_empty_renamed_ok", "send_renamed_terminal_fail"] as const) {
+      ackBeacons.clearAgent("bot-r5");
+      ackBeacons.commitAccepted("bot-r5", "b1", [{ channel: "/Srv#1234/old", channelId: "ch_1", seq: 8 }]);
+      ackBeacons.commitAccepted("bot-r5", "b2", [{ channel: "/Srv#1234/new", channelId: "ch_1", seq: 10 }]);
+      upstreamMode = mode;
+      const endpoint = mode === "pull_empty_renamed_ok"
+        ? "/api/community/users/me/inbox/pull"
+        : "/api/community/channels/resolve/messages";
+      const payload = mode === "pull_empty_renamed_ok"
+        ? { ack: "b2", ackPulled: true }
+        : { channel: "/Srv#1234/new", content: { text: "reply" }, ack: "b2" };
+      const res = await fetch(`${proxy.url}${endpoint}`, { method: "POST", headers, body: JSON.stringify(payload) });
+      expect(res.status).toBe(200);
+      expect(ackBeacons.pendingCount("bot-r5")).toBe(0);
+      expect(ackBeacons.hasActiveTurnPending("bot-r5")).toBe(false);
+    }
+
+    // 2. Omitted ackPulled defaults to false (drained: false), malformed [null] and missing hasMore emit drained: false!
+    upstreamMode = "pull_default_omitted_ack_pulled";
+    await fetch(`${proxy.url}/api/community/users/me/inbox/pull`, { method: "POST", headers, body: JSON.stringify({}) });
+    expect(settled.at(-1)).toEqual({ drained: false, emptyPull: false });
+
+    upstreamMode = "pull_malformed_msg";
+    await fetch(`${proxy.url}/api/community/users/me/inbox/pull`, { method: "POST", headers, body: JSON.stringify({ ackPulled: true }) });
+    expect(settled.at(-1)).toEqual({ drained: false, emptyPull: false });
+
+    upstreamMode = "pull_missing_has_more";
+    await fetch(`${proxy.url}/api/community/users/me/inbox/pull`, { method: "POST", headers, body: JSON.stringify({ ackPulled: true }) });
+    expect(settled.at(-1)).toEqual({ drained: false, emptyPull: false });
+
+    // 3. Double-encoded /%2561pi/... and /%252e%252e/api/... MUST be rejected and NEVER reach upstream!
+    const hitsBeforeBadPaths = upstreamHits.length;
+    for (const badPath of [
+      "/%2561pi/community/channels/resolve/messages",
+      "/%252e%252e/api/community/channels/resolve/messages",
+      "/api/community/channels/%252f/messages",
+    ]) {
+      const r = await fetch(`${proxy.url}${badPath}`, { method: "POST", headers, body: "{}" });
+      expect([400, 404]).toContain(r.status);
+    }
+    expect(upstreamHits.length).toBe(hitsBeforeBadPaths);
+
+    // 4. Aborted client request body stream on /inbox/pull MUST NOT forward a synthetic empty pull upstream!
+    const hitsBeforeAbort = upstreamHits.length;
+    await new Promise<void>((resolve) => {
+      const parsed = new URL(proxy!.url);
+      const req = http.request({
+        hostname: parsed.hostname,
+        port: Number(parsed.port),
+        path: "/api/community/users/me/inbox/pull",
+        method: "POST",
+        headers: { ...headers, "content-length": "50" },
+      });
+      req.on("error", () => resolve());
+      req.on("close", () => resolve());
+      req.write('{"ack":');
+      setTimeout(() => req.destroy(), 20);
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(upstreamHits.length).toBe(hitsBeforeAbort);
+
+    // 5. send --ack >256 KiB (413), unexpected state, and upstream 500 preserve beacons!
+    ackBeacons.clearAgent("bot-r5");
+    ackBeacons.commitAccepted("bot-r5", "k1", [{ channel: "/Srv#1234/keep", channelId: "ch_k", seq: 7 }]);
+    const tooBig = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ channel: "/Srv#1234/keep", content: { text: "x".repeat(300 * 1024) }, ack: "k1" }),
+    });
+    expect(tooBig.status).toBe(413);
+    expect(ackBeacons.pendingCount("bot-r5")).toBe(1);
+
+    upstreamMode = "send_unexpected_state";
+    const weirdState = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ channel: "/Srv#1234/keep", content: { text: "ok" }, ack: "k1" }),
+    });
+    expect(weirdState.status).toBe(200);
+    expect(ackBeacons.pendingCount("bot-r5")).toBe(1);
+
+    upstreamMode = "send_500";
+    const err500 = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ channel: "/Srv#1234/keep", content: { text: "ok" }, ack: "k1" }),
+    });
+    expect(err500.status).toBe(500);
+    expect(ackBeacons.pendingCount("bot-r5")).toBe(1);
+
+    // 6. piiProxy + send --ack: 422 PII block preserves beacon; clean --ask card consumes beacon!
+    await proxy.close();
+    const pii = {
+      filterWithResult: vi.fn(async (_agentId: string, text: string) => {
+        if (text.includes("SECRET")) {
+          throw Object.assign(new Error("blocked by pii"), { code: "PII_BLOCKED", status: 422 });
+        }
+        return { text, triggeredFilters: [] };
+      }),
+    };
+    proxy = await startCredentialProxy(broker, {
+      ackBeacons,
+      pii: pii as never,
+    });
+    ackBeacons.clearAgent("bot-r5");
+    ackBeacons.commitAccepted("bot-r5", "p1", [{ channel: "/Srv#1234/ask", channelId: "ch_ask", seq: 4 }]);
+    const piiBlocked = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ channel: "/Srv#1234/ask", content: { text: "contains SECRET" }, ack: "p1" }),
+    });
+    expect(piiBlocked.status).toBe(422);
+    expect(ackBeacons.pendingCount("bot-r5")).toBe(1);
+
+    upstreamMode = "send_ask_ok";
+    const askOk = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        channel: "/Srv#1234/ask",
+        content: { text: "" },
+        question: {
+          summary: "Pick",
+          questions: [{ header: "H", question: "Q?", options: [{ label: "A" }, { label: "B" }] }],
+        },
+        ack: "p1",
+      }),
+    });
+    expect(askOk.status).toBe(200);
+    expect(ackBeacons.pendingCount("bot-r5")).toBe(0);
+  });
+
+  it("R7/R11 channelId reuse guards: pull drained uses channelId (no false drained on name reuse) and ambiguous ID-less ackFailed retains sibling channel safely", async () => {
+    let mode: "pull_reuse_postack_fail" | "send_ambiguous_idless_fail" = "pull_reuse_postack_fail";
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        if (mode === "pull_reuse_postack_fail") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            messages: [{ seq: "#2", channel: "/Srv#1/general", sender: "@u#1", content: { text: "new ch" }, time: "2026-12-10T10:00:00Z" }],
+            hasMore: false,
+            markedCount: 0,
+            ackCursors: [{ channel: "/Srv#1/general", channelId: "ch_NEW", seq: 2 }],
+            ackApplied: [{ channel: "/Srv#1/general", channelId: "ch_OLD", seq: 10 }],
+            ackFailed: [{ channel: "/Srv#1/general", channelId: "ch_NEW", seq: 2, code: "transient_error", error: "busy" }],
+          }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          state: "sent",
+          message: { seq: "#3" },
+          ackApplied: [],
+          // Legacy ID-less terminal failure for ch_OLD while ch_NEW shares the exact same name!
+          ackFailed: [{ channel: "/Srv#1/general", seq: 10, code: "unresolvable", error: "not found" }],
+        }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const settled: Array<{ drained: boolean }> = [];
+    const ackBeacons = new InboxAckBeaconStore();
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    proxy = await startCredentialProxy(broker, {
+      ackBeacons,
+      onInboxPullStart: () => ({ tok: 1 }),
+      onInboxPullSettled: (_id, _tok, meta) => { settled.push({ drained: meta.drained }); },
+    });
+    const reg = broker.mint("bot-r11", "l1", ["read", "send"], REAL_KEY);
+    const headers = { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" };
+
+    // 1. Pre-ack succeeds for ch_OLD#10, post-ack fails for ch_NEW#2 (same name) -> MUST emit drained: false!
+    ackBeacons.commitAccepted("bot-r11", "b1", [{ channel: "/Srv#1/general", channelId: "ch_OLD", seq: 10 }]);
+    const pullRes = await fetch(`${proxy.url}/api/community/users/me/inbox/pull`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ack: "b1", ackPulled: true }),
+    });
+    expect(pullRes.status).toBe(200);
+    expect(settled.at(-1)).toEqual({ drained: false });
+    expect(ackBeacons.pendingCount("bot-r11")).toBe(0);
+
+    // 2. Ambiguous ch_OLD + ch_NEW sharing "/Srv#1/general" with legacy ID-less ackFailed -> MUST retain ch_NEW safely!
+    mode = "send_ambiguous_idless_fail";
+    ackBeacons.commitAccepted("bot-r11", "b2", [
+      { channel: "/Srv#1/general", channelId: "ch_OLD", seq: 10 },
+      { channel: "/Srv#1/general", channelId: "ch_NEW", seq: 2 },
+    ]);
+    const sendRes = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ channel: "/Srv#1/other", content: { text: "ok" }, ack: "b2" }),
+    });
+    expect(sendRes.status).toBe(200);
+    expect(ackBeacons.resolveCumulativeCursors("bot-r11", "b2")?.cursors).toEqual(
+      expect.arrayContaining([{ channel: "/Srv#1/general", channelId: "ch_NEW", seq: 2 }]),
+    );
+  });
+
+  it("R8/R12 guards: ref-only /inbox/ack failure cannot wildcard-evict channelId beacon, legacy conflicting ackApplied reports drained:false, and fallback /inbox/ack with channelId advances alignment + consumes renamed beacon", async () => {
+    const settled: Array<{ drained: boolean }> = [];
+    let mode: "ref_only_fail" | "conflict_idless_pull" | "fallback_ack_with_id" | "send_check" = "ref_only_fail";
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        if (req.url === "/api/community/users/me/inbox/ack" && mode === "ref_only_fail") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            ok: false,
+            applied: [],
+            failed: [{ channel: "/Srv#1/general", seq: 10, code: "unresolvable", error: "deleted" }],
+          }));
+          return;
+        }
+        if (req.url === "/api/community/users/me/inbox/pull" && mode === "conflict_idless_pull") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            messages: [{ channel: "/Srv#1/general", seq: "#2", sender: "@u#1", content: { text: "hi" }, time: "2026-12-10T00:00:00Z" }],
+            ackCursors: [{ channel: "/Srv#1/general", channelId: "ch_NEW", seq: 2 }],
+            // Legacy ID-less ackApplied colliding with sent pre-ack beacon for ch_OLD under same channel name.
+            ackApplied: [{ channel: "/Srv#1/general", seq: 10 }],
+            ackFailed: [],
+            hasMore: false,
+          }));
+          return;
+        }
+        if (req.url === "/api/community/users/me/inbox/ack" && mode === "fallback_ack_with_id") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            ok: true,
+            applied: [{ channel: "/Srv#1/general-renamed", channelId: "ch_REN", seq: 10 }],
+            failed: [],
+          }));
+          return;
+        }
+        if (req.url === "/api/community/channels/resolve/messages" && mode === "send_check") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ state: "sent", message: { channel: "/Srv#1/general-renamed", seq: "#11" } }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const ackBeacons = new InboxAckBeaconStore();
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    proxy = await startCredentialProxy(broker, {
+      ackBeacons,
+      onInboxPullStart: () => ({ tok: 1 }),
+      onInboxPullSettled: (_id, _tok, meta) => { settled.push({ drained: meta.drained }); },
+    });
+    const reg = broker.mint("bot-r12", "l1", ["read", "send"], REAL_KEY);
+    const headers = { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" };
+
+    // 1. Ref-only POST /inbox/ack returning unresolvable WITHOUT channelId MUST NOT evict channelId-bearing beacon!
+    ackBeacons.commitAccepted("bot-r12", "b1", [{ channel: "/Srv#1/general", channelId: "ch_REN", seq: 10 }]);
+    const failAckRes = await fetch(`${proxy.url}/api/community/users/me/inbox/ack`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ cursors: [{ channel: "/Srv#1/general", seq: 10 }] }),
+    });
+    expect(failAckRes.status).toBe(200);
+    expect(ackBeacons.resolveCumulativeCursors("bot-r12", "b1")?.cursors).toEqual([
+      { channel: "/Srv#1/general", channelId: "ch_REN", seq: 10 },
+    ]);
+
+    // 2. Legacy ID-less ackApplied conflicting with sent pre-ack beacon (ch_OLD vs ackCursors ch_NEW) MUST report drained: false!
+    mode = "conflict_idless_pull";
+    ackBeacons.commitAccepted("bot-r12", "b2", [{ channel: "/Srv#1/general", channelId: "ch_OLD", seq: 10 }]);
+    const pullRes = await fetch(`${proxy.url}/api/community/users/me/inbox/pull`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ack: "b2", ackPulled: true }),
+    });
+    expect(pullRes.status).toBe(200);
+    expect(settled.at(-1)).toEqual({ drained: false });
+
+    // 3. Fallback POST /inbox/ack carrying server channelId consumes renamed beacon AND advances pullSendAlignmentGuard!
+    mode = "fallback_ack_with_id";
+    const okAckRes = await fetch(`${proxy.url}/api/community/users/me/inbox/ack`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ cursors: [{ channel: "/Srv#1/general-renamed", channelId: "ch_REN", seq: 10 }] }),
+    });
+    expect(okAckRes.status).toBe(200);
+    expect(ackBeacons.resolveCumulativeCursors("bot-r12", "b1")).toBeNull();
+
+    mode = "send_check";
+    const sendRes = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ channel: "/Srv#1/general-renamed", content: { text: "aligned" } }),
+    });
+    expect(sendRes.status).toBe(200);
   });
 
   it("proxies GET/PUT /api/community/pages/:id/doc with read/send capabilities and outbound PII redaction", async () => {

@@ -5,12 +5,14 @@ import { queries, withD1Retry, CommunityAgentInboxPullRequestSchema } from "@alo
 import { getPrimaryDb } from "@/lib/db"
 import { log } from "@/lib/logger"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
+import { applyBotAckCursors, mergeAckCursorResults } from "@/lib/community/server/bot-inbox-ack.server"
 
 const MAX_PULL = 200
 
 /**
- * Bot-only, self-scoped unread fetch. Neither fetch endpoint advances read
- * state; ack owns that write. The CLI combines pull and ack separately.
+ * Bot-only, self-scoped unread fetch. Read-only by default; when `ackCursors`
+ * or `ackPulled: true` are supplied, read-state updates are applied with
+ * per-cursor transient error isolation so pulled messages are never lost.
  */
 export const POST = withAuth(communityActorPolicy({ allowInactiveBot: true }), async (req: NextRequest, ctx) => {
   const gate = requireBot(ctx.actor)
@@ -42,6 +44,13 @@ export const POST = withAuth(communityActorPolicy({ allowInactiveBot: true }), a
     return NextResponse.json({ error: "invalid payload", details: flattenError(parsed.error) }, { status: 400 })
   }
   const max = Math.min(parsed.data.max ?? MAX_PULL, MAX_PULL)
+  const preAckCursors = parsed.data.ackCursors ?? []
+  const ackPulled = parsed.data.ackPulled === true
+  const shouldReturnAckResult = preAckCursors.length > 0 || ackPulled
+
+  const preAckResult = preAckCursors.length > 0
+    ? await applyBotAckCursors(db, botUserId, preAckCursors, { isolateTransientErrors: true })
+    : null
 
   const [anchorScope, notificationSettings] = await Promise.all([
     withD1Retry(
@@ -88,7 +97,13 @@ export const POST = withAuth(communityActorPolicy({ allowInactiveBot: true }), a
   const hasMore = rows.length > max
   const page = hasMore ? rows.slice(0, max) : rows
   if (page.length === 0) {
-    return NextResponse.json({ messages: [], hasMore: false, markedCount })
+    const mergedAck = shouldReturnAckResult ? mergeAckCursorResults(preAckResult) : null
+    return NextResponse.json({
+      messages: [],
+      hasMore: false,
+      markedCount,
+      ...(mergedAck ? { ackApplied: mergedAck.applied, ackFailed: mergedAck.failed } : {}),
+    })
   }
 
   // Batch-fetch attachments in parallel with message scope/author/reply hydration
@@ -133,10 +148,15 @@ export const POST = withAuth(communityActorPolicy({ allowInactiveBot: true }), a
     }
   }
   const ackCursors = [...ackCursorByChannelId.values()]
+  const postAckResult = ackPulled && ackCursors.length > 0
+    ? await applyBotAckCursors(db, botUserId, ackCursors, { isolateTransientErrors: true })
+    : null
+  const mergedAck = shouldReturnAckResult ? mergeAckCursorResults(preAckResult, postAckResult) : null
   return NextResponse.json({
     messages,
     hasMore,
     markedCount,
     ...(ackCursors.length > 0 ? { ackCursors } : {}),
+    ...(mergedAck ? { ackApplied: mergedAck.applied, ackFailed: mergedAck.failed } : {}),
   })
 })

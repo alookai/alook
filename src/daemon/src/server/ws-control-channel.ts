@@ -16,7 +16,7 @@ import type {
 } from "./contract.js";
 import { HostCommandSchema } from "./contract.js";
 import { createLogger, type Logger } from "../logger.js";
-import { WakeCoordinator } from "../manager/wake-coordinator.js";
+import { WakeCoordinator, type PullObservationToken } from "../manager/wake-coordinator.js";
 
 export type { WebSocketLike, WebSocketFactory } from "./contract.js";
 
@@ -263,24 +263,56 @@ export class WsControlChannel implements HostControlChannel {
     return { ...this.wakeCounters };
   }
 
-  invalidateAgentWakeCoverage(agentId: string): void {
-    this.wakeCoordinator.invalidate(agentId, true);
+  invalidateAgentWakeCoverage(agentId: string, preservePending = false, hasUnackedWork = false, dropLaunchId?: string): void {
+    this.wakeCoordinator.invalidate(agentId, preservePending, hasUnackedWork, dropLaunchId);
   }
 
   modelSeenGeneration(agentId: string): number {
     return this.wakeCoordinator.modelSeenGeneration(agentId);
   }
 
-  recordModelSeen(
-    agentId: string,
-    messages: ReadonlyArray<{ channel: string; seq: string }>,
-    generation = this.wakeCoordinator.modelSeenGeneration(agentId),
-  ): boolean {
-    return this.wakeCoordinator.recordModelSeen(agentId, messages, generation);
+  beginInboxPull(agentId: string): PullObservationToken {
+    return this.wakeCoordinator.beginInboxPull(agentId);
   }
 
-  releaseEmptyPullAdmission(agentId: string, generation: number): void {
-    this.wakeCoordinator.releaseEmptyPullAdmission(agentId, generation);
+  isPullTokenCurrent(agentId: string, token: PullObservationToken): boolean {
+    return this.wakeCoordinator.isPullTokenCurrent(agentId, token);
+  }
+
+  recordPullSettled(
+    agentId: string,
+    token: PullObservationToken,
+    options?: { hasMore?: boolean; drained?: boolean },
+  ): boolean {
+    return this.wakeCoordinator.recordPullSettled(agentId, token, options);
+  }
+
+  clearWaitingForPull(agentId: string): void {
+    this.wakeCoordinator.clearWaitingForPull(agentId);
+  }
+
+  recordAccepted(
+    agentId: string,
+    epoch: number,
+    options?: { truncated?: boolean; fallback?: boolean; launchId?: string; dirtyVersion?: number },
+  ): boolean {
+    return this.wakeCoordinator.recordAccepted(agentId, epoch, options);
+  }
+
+  recordReturned(
+    agentId: string,
+    epoch: number,
+    options: { retryable: boolean; launchId?: string } = { retryable: false },
+  ): boolean {
+    return this.wakeCoordinator.recordReturned(agentId, epoch, options);
+  }
+
+  recordSkipped(agentId: string, epoch: number, launchId?: string, dirtyVersion?: number): void {
+    this.wakeCoordinator.recordSkipped(agentId, epoch, launchId, dirtyVersion);
+  }
+
+  releaseInFlight(agentId: string, launchId?: string, retryable = false): void {
+    this.wakeCoordinator.releaseInFlight(agentId, launchId, retryable);
   }
 
   /**
@@ -649,20 +681,19 @@ export class WsControlChannel implements HostControlChannel {
         });
         return "suppressed";
       }
-      return;
     }
 
     if (cmd.type === "machine:reset_all") {
-      for (const reset of cmd.resets) this.wakeCoordinator.invalidate(reset.agentId, true);
+      for (const reset of cmd.resets) this.wakeCoordinator.invalidate(reset.agentId, false);
       await this.dispatchListeners(cmd);
       return;
     }
-    if (cmd.type === "agent:stop" || cmd.type === "agent:model_switch") {
+    if (cmd.type === "agent:stop") {
       this.wakeCoordinator.invalidate(cmd.agentId, false);
     } else if (cmd.type === "agent:reset") {
-      this.wakeCoordinator.invalidate(cmd.agentId, true);
+      this.wakeCoordinator.invalidate(cmd.agentId, false);
     } else if (cmd.type === "bot:removed") {
-      this.wakeCoordinator.invalidate(cmd.botId, true);
+      this.wakeCoordinator.invalidate(cmd.botId, false);
     }
     await this.dispatchListeners(cmd);
   }

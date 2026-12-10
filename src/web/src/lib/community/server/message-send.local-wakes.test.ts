@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   resolveMessageTarget: vi.fn(),
   getCommunityMessageReplay: vi.fn(),
   createCommunityMessage: vi.fn(),
+  createMessageWithThread: vi.fn(),
   mapPostedMessageForApi: vi.fn(),
   readCommunityMessageProfiles: vi.fn(),
   buildLocalMachineWakeCommands: vi.fn(),
@@ -15,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   getLatestSeqForScope: vi.fn(),
   getReadState: vi.fn(),
   hasDeliverableUnreadForAgentScope: vi.fn(),
+  applyBotAckCursors: vi.fn(),
 }))
 
 vi.mock("@alook/shared", async (importOriginal) => {
@@ -52,6 +54,9 @@ vi.mock("./message-handler.server", () => ({
   createCommunityMessage: mocks.createCommunityMessage,
   getCommunityMessageReplay: mocks.getCommunityMessageReplay,
 }))
+vi.mock("./create-channels.server", () => ({
+  createMessageWithThread: mocks.createMessageWithThread,
+}))
 vi.mock("./message-payload.server", () => ({
   mapPostedMessageForApi: mocks.mapPostedMessageForApi,
   readCommunityMessageProfiles: mocks.readCommunityMessageProfiles,
@@ -59,6 +64,13 @@ vi.mock("./message-payload.server", () => ({
 vi.mock("./message-dispatcher.server", () => ({
   buildLocalMachineWakeCommands: mocks.buildLocalMachineWakeCommands,
 }))
+vi.mock("./bot-inbox-ack.server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./bot-inbox-ack.server")>()
+  return {
+    ...actual,
+    applyBotAckCursors: (...a: unknown[]) => mocks.applyBotAckCursors(...a),
+  }
+})
 
 import { handleBotSend, handleHumanSend } from "./message-send.server"
 
@@ -124,6 +136,11 @@ describe("handleHumanSend & handleBotSend localWakes ownership gate", () => {
     mocks.getLatestSeqForScope.mockResolvedValue(8)
     mocks.getReadState.mockResolvedValue({ lastReadSeq: 8 })
     mocks.hasDeliverableUnreadForAgentScope.mockResolvedValue(false)
+    mocks.applyBotAckCursors.mockImplementation(async (_db: unknown, _botUserId: unknown, cursors: Array<{ channel: string; seq: number }>) => ({
+      ok: true,
+      applied: cursors.map(({ channel, seq }) => ({ channel, seq })),
+      failed: [],
+    }))
   })
 
   it("human arm (W1): omits localWakes and performs zero ownership lookup when header is absent", async () => {
@@ -221,5 +238,380 @@ describe("handleHumanSend & handleBotSend localWakes ownership gate", () => {
       localWakes: [sampleWake],
     })
     expect(mocks.buildLocalMachineWakeCommands).toHaveBeenCalledWith(expect.anything(), "msg_1", "cm_actual_machine")
+  })
+
+  it("bot arm: uses Math.max(lastReadSeq, seenUpToSeq, targetAckCursor.seq) for alignment and piggybacks sibling channel acks on send", async () => {
+    mocks.getLatestSeqForScope.mockResolvedValue(10)
+    mocks.getReadState.mockResolvedValue({ lastReadSeq: 8 })
+    mocks.hasDeliverableUnreadForAgentScope.mockResolvedValue(false)
+    mocks.createCommunityMessage.mockResolvedValueOnce({
+      ok: true,
+      row: { id: "msg_1", channelId: "ch_1", seq: 11, authorId: "bot_sender", content: "aligned via beacon" },
+      attachments: [],
+      deduped: false,
+    })
+
+    const sent = await handleBotSend(
+      {} as never,
+      "bot_sender",
+      {} as never,
+      {
+        channel: "/SRV#1000/general",
+        content: { text: "aligned via beacon" },
+        seenUpToSeq: 5,
+        ackCursors: [
+          { channel: "/srv#1000/general", channelId: "ch_1", seq: 10 },
+          { channel: "/srv#1000/other", channelId: "ch_2", seq: 4 },
+        ],
+      },
+      { requireAlignment: true },
+    )
+    expect(sent.status).toBe(200)
+    await expect(sent.json()).resolves.toMatchObject({
+      state: "sent",
+      ackApplied: [
+        { channel: "/srv#1000/general", seq: 10 },
+        { channel: "/srv#1000/other", seq: 4 },
+      ],
+    })
+    expect(mocks.hasDeliverableUnreadForAgentScope).not.toHaveBeenCalled()
+    expect(mocks.applyBotAckCursors).toHaveBeenCalledOnce()
+    expect(mocks.applyBotAckCursors).toHaveBeenCalledWith(
+      expect.anything(),
+      "bot_sender",
+      [{ channel: "/srv#1000/other", channelId: "ch_2", seq: 4 }],
+      { isolateTransientErrors: true },
+    )
+  })
+
+  it("bot arm: blocks when newer messages arrived beyond ackCursors without acking sibling channels", async () => {
+    mocks.getLatestSeqForScope.mockResolvedValue(11)
+    mocks.getReadState.mockResolvedValue({ lastReadSeq: 8 })
+    mocks.hasDeliverableUnreadForAgentScope.mockResolvedValue(true)
+
+    const blocked = await handleBotSend(
+      {} as never,
+      "bot_sender",
+      {} as never,
+      {
+        channel: "/srv#1000/general",
+        content: { text: "stale beacon" },
+        ackCursors: [
+          { channel: "/srv#1000/general", channelId: "ch_1", seq: 10 },
+          { channel: "/srv#1000/other", channelId: "ch_2", seq: 4 },
+        ],
+      },
+      { requireAlignment: true },
+    )
+    expect(blocked.status).toBe(200)
+    await expect(blocked.json()).resolves.toEqual({
+      state: "blocked",
+      reason: "unaligned",
+      unreadCount: 1,
+      latestSeq: 11,
+    })
+    expect(mocks.hasDeliverableUnreadForAgentScope).toHaveBeenCalledWith(expect.anything(), "bot_sender", "ch_1", 10)
+    expect(mocks.createCommunityMessage).not.toHaveBeenCalled()
+    expect(mocks.applyBotAckCursors).not.toHaveBeenCalled()
+  })
+
+  it("bot arm: never regresses alignment when seenUpToSeq is lower than readState.lastReadSeq", async () => {
+    mocks.getLatestSeqForScope.mockResolvedValue(8)
+    mocks.getReadState.mockResolvedValue({ lastReadSeq: 8 })
+
+    const res = await handleBotSend(
+      {} as never,
+      "bot_sender",
+      {} as never,
+      {
+        channel: "/srv#1000/general",
+        content: { text: "ok" },
+        seenUpToSeq: 3,
+      },
+      { requireAlignment: true },
+    )
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ state: "sent" })
+    expect(mocks.hasDeliverableUnreadForAgentScope).not.toHaveBeenCalled()
+  })
+
+  it("bot arm: validates out-of-range targetAckSeq (> committedSeq) via applyBotAckCursors instead of fabricating ackApplied", async () => {
+    mocks.getLatestSeqForScope.mockResolvedValue(5)
+    mocks.getReadState.mockResolvedValue({ lastReadSeq: 5 })
+    mocks.createCommunityMessage.mockResolvedValueOnce({
+      ok: true,
+      row: { id: "msg_6", channelId: "ch_1", seq: 6, authorId: "bot_sender", content: "hi" },
+      attachments: [],
+      deduped: false,
+    })
+    mocks.applyBotAckCursors.mockResolvedValueOnce({
+      ok: false,
+      applied: [],
+      failed: [{ channel: "/srv#1000/general", seq: 999, code: "no_such_seq", error: "no message with seq #999" }],
+    })
+
+    const res = await handleBotSend(
+      {} as never,
+      "bot_sender",
+      {} as never,
+      {
+        channel: "/srv#1000/general",
+        content: { text: "hi" },
+        ackCursors: [{ channel: "/srv#1000/general", channelId: "ch_1", seq: 999 }],
+      },
+      { requireAlignment: true },
+    )
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toMatchObject({
+      state: "sent",
+      ackApplied: [],
+      ackFailed: [{ channel: "/srv#1000/general", seq: 999, code: "no_such_seq" }],
+    })
+    expect(mocks.applyBotAckCursors).toHaveBeenCalledWith(
+      expect.anything(),
+      "bot_sender",
+      [{ channel: "/srv#1000/general", channelId: "ch_1", seq: 999 }],
+      { isolateTransientErrors: true },
+    )
+  })
+
+  it("bot arm: does not fabricate ackApplied for off-by-one targetAckSeq === committedSeq (latestSeq + 1)", async () => {
+    mocks.getLatestSeqForScope.mockResolvedValue(5)
+    mocks.getReadState.mockResolvedValue({ lastReadSeq: 5 })
+    mocks.createCommunityMessage.mockResolvedValueOnce({
+      ok: true,
+      row: { id: "msg_6", channelId: "ch_1", seq: 6, authorId: "bot_sender", content: "hi" },
+      attachments: [],
+      deduped: false,
+    })
+    mocks.applyBotAckCursors.mockResolvedValueOnce({
+      ok: true,
+      applied: [{ channel: "/srv#1000/general", seq: 6 }],
+      failed: [],
+    })
+
+    const res = await handleBotSend(
+      {} as never,
+      "bot_sender",
+      {} as never,
+      {
+        channel: "/srv#1000/general",
+        content: { text: "hi" },
+        ackCursors: [{ channel: "/srv#1000/general", channelId: "ch_1", seq: 6 }],
+      },
+      { requireAlignment: true },
+    )
+    expect(res.status).toBe(200)
+    expect(mocks.applyBotAckCursors).toHaveBeenCalledWith(
+      expect.anything(),
+      "bot_sender",
+      [{ channel: "/srv#1000/general", channelId: "ch_1", seq: 6 }],
+      { isolateTransientErrors: true },
+    )
+  })
+
+  it("bot arm: preserves both old and renamed target-channel refs in ackApplied after a mid-turn channel rename", async () => {
+    mocks.getLatestSeqForScope.mockResolvedValue(10)
+    mocks.getReadState.mockResolvedValue({ lastReadSeq: 0 })
+    mocks.createCommunityMessage.mockResolvedValueOnce({
+      ok: true,
+      row: { id: "msg_11", channelId: "ch_1", seq: 11, authorId: "bot_sender", content: "hi" },
+      attachments: [],
+      deduped: false,
+    })
+
+    const res = await handleBotSend(
+      {} as never,
+      "bot_sender",
+      {} as never,
+      {
+        channel: "/srv#1000/new",
+        content: { text: "hi" },
+        ackCursors: [
+          { channel: "/srv#1000/old", channelId: "ch_1", seq: 8 },
+          { channel: "/srv#1000/new", channelId: "ch_1", seq: 10 },
+        ],
+      },
+      { requireAlignment: true },
+    )
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toMatchObject({
+      state: "sent",
+      ackApplied: [
+        { channel: "/srv#1000/new", channelId: "ch_1", seq: 10 },
+      ],
+    })
+  })
+
+  it("bot arm: idempotent nonce replay routes target ackCursors through applyBotAckCursors instead of fabricating from replayed seq", async () => {
+    mocks.getCommunityMessageReplay.mockResolvedValueOnce({
+      row: { id: "msg_11", channelId: "ch_1", seq: 11, authorId: "bot_sender", content: "hi" },
+      attachments: [],
+    })
+    mocks.applyBotAckCursors.mockResolvedValueOnce({
+      ok: true,
+      applied: [{ channel: "/srv#1000/general", seq: 10 }],
+      failed: [],
+    })
+
+    const res = await handleBotSend(
+      {} as never,
+      "bot_sender",
+      {} as never,
+      {
+        channel: "/srv#1000/general",
+        content: { text: "hi" },
+        nonce: "nonce_replay",
+        ackCursors: [{ channel: "/srv#1000/general", channelId: "ch_1", seq: 10 }],
+      },
+      { requireAlignment: true },
+    )
+    expect(res.status).toBe(200)
+    expect(mocks.getCommunityMessageReplay).toHaveBeenCalledWith(
+      expect.objectContaining({ clientNonce: "nonce_replay" }),
+    )
+    expect(mocks.applyBotAckCursors).toHaveBeenCalledWith(
+      expect.anything(),
+      "bot_sender",
+      [{ channel: "/srv#1000/general", channelId: "ch_1", seq: 10 }],
+      { isolateTransientErrors: true },
+    )
+    await expect(res.json()).resolves.toMatchObject({
+      state: "sent",
+      deduped: true,
+      ackApplied: [{ channel: "/srv#1000/general", seq: 10 }],
+    })
+  })
+
+  it("bot arm: 409 CAS conflict race after initial alignment check never calls applyBotAckCursors", async () => {
+    mocks.getLatestSeqForScope.mockResolvedValue(5)
+    mocks.getReadState.mockResolvedValue({ lastReadSeq: 5 })
+    mocks.createCommunityMessage.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      error: "Channel advanced concurrently",
+    })
+
+    const res = await handleBotSend(
+      {} as never,
+      "bot_sender",
+      {} as never,
+      {
+        channel: "/srv#1000/general",
+        content: { text: "race" },
+        ackCursors: [{ channel: "/srv#1000/other", channelId: "ch_2", seq: 3 }],
+      },
+      { requireAlignment: true },
+    )
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toMatchObject({ state: "blocked", reason: "unaligned" })
+    expect(mocks.applyBotAckCursors).not.toHaveBeenCalled()
+  })
+
+  it("bot arm: forum opener with ackCursors applies piggybacked cursors cleanly", async () => {
+    mocks.resolveMessageTarget.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        target: { kind: "forum", channelId: "ch_forum", serverId: "srv_1", type: "forum" },
+      },
+    })
+    mocks.getLatestSeqForScope.mockResolvedValue(2)
+    mocks.getReadState.mockResolvedValue({ lastReadSeq: 2 })
+    mocks.createMessageWithThread.mockResolvedValueOnce({
+      ok: true,
+      message: { id: "msg_f3", channelId: "ch_forum", seq: 3, authorId: "bot_sender", content: "topic" },
+      thread: { id: "th_f3" },
+      deduped: false,
+    })
+    mocks.applyBotAckCursors.mockResolvedValueOnce({
+      ok: true,
+      applied: [{ channel: "/srv#1000/other", seq: 7 }],
+      failed: [],
+    })
+
+    const res = await handleBotSend(
+      {} as never,
+      "bot_sender",
+      {} as never,
+      {
+        channel: "/srv#1000/forum",
+        content: { text: "topic" },
+        ackCursors: [
+          { channel: "/srv#1000/forum", channelId: "ch_forum", seq: 2 },
+          { channel: "/srv#1000/other", channelId: "ch_2", seq: 7 },
+        ],
+      },
+      { requireAlignment: true },
+    )
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toMatchObject({
+      state: "sent",
+      threadId: "th_f3",
+      ackApplied: [
+        { channel: "/srv#1000/forum", channelId: "ch_forum", seq: 2 },
+        { channel: "/srv#1000/other", seq: 7 },
+      ],
+    })
+  })
+
+  it("bot arm: forum opener 409 CAS conflict skips piggybacked ackCursors; throwing applyBotAckCursors still returns HTTP 200 state: sent", async () => {
+    mocks.resolveMessageTarget.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        target: { kind: "forum", channelId: "ch_forum", serverId: "srv_1", type: "forum" },
+      },
+    })
+    mocks.getLatestSeqForScope.mockResolvedValueOnce(2)
+    mocks.getReadState.mockResolvedValueOnce({ lastReadSeq: 2 })
+    mocks.createMessageWithThread.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      error: "Channel advanced concurrently",
+    })
+
+    const conflictRes = await handleBotSend(
+      {} as never,
+      "bot_sender",
+      {} as never,
+      {
+        channel: "/srv#1000/forum",
+        content: { text: "race topic" },
+        ackCursors: [{ channel: "/srv#1000/other", channelId: "ch_2", seq: 7 }],
+      },
+      { requireAlignment: true },
+    )
+    expect(conflictRes.status).toBe(200)
+    await expect(conflictRes.json()).resolves.toMatchObject({ state: "blocked", reason: "unaligned" })
+    expect(mocks.applyBotAckCursors).not.toHaveBeenCalled()
+
+    // Even if applyBotAckCursors throws unexpectedly after message persistence, send MUST still return HTTP 200 state: "sent"!
+    mocks.resolveMessageTarget.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        target: { kind: "channel", channelId: "ch_1", serverId: "srv_1", type: "text" },
+      },
+    })
+    mocks.getLatestSeqForScope.mockResolvedValueOnce(5)
+    mocks.getReadState.mockResolvedValueOnce({ lastReadSeq: 5 })
+    mocks.createCommunityMessage.mockResolvedValueOnce({
+      ok: true,
+      row: { id: "msg_6", channelId: "ch_1", seq: 6, authorId: "bot_sender", content: "delivered" },
+      deduped: false,
+    })
+    mocks.applyBotAckCursors.mockRejectedValueOnce(new Error("unexpected D1 outage"))
+
+    const sentRes = await handleBotSend(
+      {} as never,
+      "bot_sender",
+      {} as never,
+      {
+        channel: "/srv#1000/general",
+        content: { text: "delivered" },
+        ackCursors: [{ channel: "/srv#1000/other", channelId: "ch_2", seq: 7 }],
+      },
+      { requireAlignment: true },
+    )
+    expect(sentRes.status).toBe(200)
+    await expect(sentRes.json()).resolves.toMatchObject({ state: "sent" })
   })
 })

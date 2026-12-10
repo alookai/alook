@@ -30,6 +30,15 @@ const mockLoadUserNotificationSettingLookup = vi.fn()
 const mockToAgentMessages = vi.fn()
 const mockListByMessageIds = vi.fn()
 const mockCountMarksForUser = vi.fn()
+const mockApplyBotAckCursors = vi.fn()
+
+vi.mock("@/lib/community/server/bot-inbox-ack.server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/community/server/bot-inbox-ack.server")>()
+  return {
+    ...actual,
+    applyBotAckCursors: (...a: unknown[]) => mockApplyBotAckCursors(...a),
+  }
+})
 
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMachine: { findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a) },
@@ -73,6 +82,11 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
       channelLevels: new Map(),
     })
     mockCountMarksForUser.mockResolvedValue(0)
+    mockApplyBotAckCursors.mockImplementation(async (_db: unknown, _botUserId: unknown, cursors: Array<{ channel: string; seq: number }>) => ({
+      ok: true,
+      applied: cursors.map(({ channel, seq }) => ({ channel, seq })),
+      failed: [],
+    }))
   })
 
   it("401 without Authorization (human arm, no session)", async () => {
@@ -311,5 +325,182 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
     })
     expect(mockListUnreadMessagesForAgent).toHaveBeenCalledTimes(2)
     expect(mockListUnreadMessagesForAgent.mock.results.map((r) => r.value)).toHaveLength(2)
+  })
+
+  it("applies pre-pull ackCursors before listing unread and acks newly pulled cursors in one request when ackPulled is true", async () => {
+    const callOrder: string[] = []
+    mockApplyBotAckCursors.mockImplementation(async (_db: unknown, _botUserId: unknown, cursors: Array<{ channel: string; seq: number }>) => {
+      callOrder.push(`ack:${cursors.map((c) => `${c.channel}#${c.seq}`).join(",")}`)
+      return { ok: true, applied: cursors.map(({ channel, seq }) => ({ channel, seq })), failed: [] }
+    })
+    mockListUnreadMessagesForAgent.mockImplementation(async () => {
+      callOrder.push("listUnread")
+      return [{ id: "m_new", channelId: "c_1", seq: 11 }]
+    })
+    mockToAgentMessages.mockResolvedValue([
+      { seq: "#11", channel: "/Demo#1234/general", sender: "@Alice#1234", content: { text: "newer" }, time: "2026-12-10T00:00:00Z" },
+    ])
+
+    const res = await POST(req(
+      JSON.stringify({
+        max: 20,
+        ackCursors: [
+          { channel: "/Demo#1234/general", channelId: "c_1", seq: 10 },
+          { channel: "/Demo#1234/other", channelId: "c_2", seq: 5 },
+        ],
+        ackPulled: true,
+      }),
+      { Authorization: "Bearer crk_abc" },
+    ))
+
+    expect(res.status).toBe(200)
+    expect(callOrder).toEqual([
+      "ack:/Demo#1234/general#10,/Demo#1234/other#5",
+      "listUnread",
+      "ack:/Demo#1234/general#11",
+    ])
+    await expect(res.json()).resolves.toMatchObject({
+      hasMore: false,
+      markedCount: 0,
+      ackApplied: [
+        { channel: "/Demo#1234/general", seq: 11 },
+        { channel: "/Demo#1234/other", seq: 5 },
+      ],
+      ackFailed: [],
+    })
+  })
+
+  it("returns ackApplied even when pre-pull ackCursors clear everything and no newer unread messages remain", async () => {
+    mockListUnreadMessagesForAgent.mockResolvedValue([])
+    const res = await POST(req(
+      JSON.stringify({
+        ackCursors: [{ channel: "/Demo#1234/general", channelId: "c_1", seq: 10 }],
+        ackPulled: true,
+      }),
+      { Authorization: "Bearer crk_abc" },
+    ))
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toEqual({
+      messages: [],
+      hasMore: false,
+      markedCount: 0,
+      ackApplied: [{ channel: "/Demo#1234/general", seq: 10 }],
+      ackFailed: [],
+    })
+    expect(mockApplyBotAckCursors).toHaveBeenCalledOnce()
+  })
+
+  it("isolates transient D1 ack failures during ackPulled so HTTP 200 still returns all pulled messages with partial ackApplied/ackFailed", async () => {
+    mockListUnreadMessagesForAgent.mockResolvedValue([
+      { id: "m_a", channelId: "c_a", seq: 4 },
+      { id: "m_b", channelId: "c_b", seq: 9 },
+    ])
+    mockToAgentMessages.mockResolvedValue([
+      { seq: "#4", channel: "/Demo#1234/alpha", sender: "@Alice#1234", content: { text: "msg-a" }, time: "2026-12-10T00:00:00Z" },
+      { seq: "#9", channel: "/Demo#1234/beta", sender: "@Bob#1234", content: { text: "msg-b" }, time: "2026-12-10T00:00:01Z" },
+    ])
+    mockApplyBotAckCursors.mockResolvedValueOnce({
+      ok: false,
+      applied: [{ channel: "/Demo#1234/alpha", seq: 4 }],
+      failed: [{ channel: "/Demo#1234/beta", seq: 9, code: "transient_error", error: "D1_ERROR: busy" }],
+    })
+
+    const res = await POST(req(
+      JSON.stringify({ max: 20, ackPulled: true }),
+      { Authorization: "Bearer crk_abc" },
+    ))
+
+    expect(res.status).toBe(200)
+    expect(mockApplyBotAckCursors).toHaveBeenCalledWith(
+      primaryDb,
+      "bot_1",
+      [
+        { channel: "/Demo#1234/alpha", channelId: "c_a", seq: 4 },
+        { channel: "/Demo#1234/beta", channelId: "c_b", seq: 9 },
+      ],
+      { isolateTransientErrors: true },
+    )
+    await expect(res.json()).resolves.toMatchObject({
+      messages: [
+        { seq: "#4", channel: "/Demo#1234/alpha", content: { text: "msg-a" } },
+        { seq: "#9", channel: "/Demo#1234/beta", content: { text: "msg-b" } },
+      ],
+      ackApplied: [{ channel: "/Demo#1234/alpha", seq: 4 }],
+      ackFailed: [{ channel: "/Demo#1234/beta", seq: 9, code: "transient_error", error: "D1_ERROR: busy" }],
+    })
+  })
+
+  it("never calls applyBotAckCursors for an inactive bot even when ackCursors and ackPulled are supplied", async () => {
+    mockGetBotBinding.mockResolvedValueOnce({ machineId: "m_1", runtime: "claude", isActive: false })
+
+    const res = await POST(req(
+      JSON.stringify({
+        max: 20,
+        ackPulled: true,
+        ackCursors: [{ channel: "/Demo#1234/alpha", channelId: "c_a", seq: 4 }],
+      }),
+      { Authorization: "Bearer crk_abc" },
+    ))
+
+    expect(res.status).toBe(200)
+    expect(mockApplyBotAckCursors).not.toHaveBeenCalled()
+    await expect(res.json()).resolves.toEqual({ messages: [], hasMore: false, markedCount: 0 })
+  })
+
+  it("handles ackCursors with omitted ackPulled, merges pre-ack transient fail with post-ack applied, and rejects invalid ackCursors with 400", async () => {
+    // 1. ackCursors with omitted ackPulled (defaults to false): applies pre-ack ONLY, does not ack pulled messages.
+    mockApplyBotAckCursors.mockResolvedValueOnce({
+      ok: true,
+      applied: [{ channel: "/Demo#1234/old", channelId: "c_old", seq: 2 }],
+      failed: [],
+    })
+    mockListUnreadMessagesForAgent.mockResolvedValueOnce([{ id: "m_1", channelId: "c_new", seq: 5 }])
+    mockToAgentMessages.mockResolvedValueOnce([
+      { seq: "#5", channel: "/Demo#1234/new", sender: "@Alice#1234", content: { text: "peek" }, time: "2026-12-10T00:00:00Z" },
+    ])
+    const peekRes = await POST(req(
+      JSON.stringify({ ackCursors: [{ channel: "/Demo#1234/old", channelId: "c_old", seq: 2 }] }),
+      { Authorization: "Bearer crk_abc" },
+    ))
+    expect(peekRes.status).toBe(200)
+    expect(mockApplyBotAckCursors).toHaveBeenCalledTimes(1)
+    await expect(peekRes.json()).resolves.toMatchObject({
+      messages: [{ seq: "#5", channel: "/Demo#1234/new" }],
+      ackApplied: [{ channel: "/Demo#1234/old", channelId: "c_old", seq: 2 }],
+      ackFailed: [],
+    })
+
+    // 2. Pre-ack transient_error on c_1#5 superseded by post-ack applied on c_1#6 merges cleanly with ok: true!
+    mockApplyBotAckCursors
+      .mockResolvedValueOnce({
+        ok: false,
+        applied: [],
+        failed: [{ channel: "/Demo#1234/general", channelId: "c_1", seq: 5, code: "transient_error", error: "D1 busy" }],
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        applied: [{ channel: "/Demo#1234/general", channelId: "c_1", seq: 6 }],
+        failed: [],
+      })
+    mockListUnreadMessagesForAgent.mockResolvedValueOnce([{ id: "m_6", channelId: "c_1", seq: 6 }])
+    mockToAgentMessages.mockResolvedValueOnce([
+      { seq: "#6", channel: "/Demo#1234/general", sender: "@Alice#1234", content: { text: "msg6" }, time: "2026-12-10T00:00:01Z" },
+    ])
+    const mergeRes = await POST(req(
+      JSON.stringify({ ackCursors: [{ channel: "/Demo#1234/general", channelId: "c_1", seq: 5 }], ackPulled: true }),
+      { Authorization: "Bearer crk_abc" },
+    ))
+    expect(mergeRes.status).toBe(200)
+    await expect(mergeRes.json()).resolves.toMatchObject({
+      ackApplied: [{ channel: "/Demo#1234/general", channelId: "c_1", seq: 6 }],
+      ackFailed: [],
+    })
+
+    // 3. Invalid ackCursors returns 400.
+    const badRes = await POST(req(
+      JSON.stringify({ ackCursors: [{ channel: "", seq: -1 }] }),
+      { Authorization: "Bearer crk_abc" },
+    ))
+    expect(badRes.status).toBe(400)
   })
 })

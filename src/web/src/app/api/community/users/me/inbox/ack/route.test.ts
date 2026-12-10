@@ -153,8 +153,8 @@ describe("POST /api/community/users/me/inbox/ack", () => {
     expect(body.ok).toBe(false)
     // Both good cursors applied AND bumped — despite the poison cursor between them.
     expect(body.applied).toEqual([
-      { channel: "/studio#0042/general", seq: 3 },
-      { channel: "/.dm/peer#0001", seq: 1 },
+      { channel: "/studio#0042/general", channelId: "ch_1", seq: 3 },
+      { channel: "/.dm/peer#0001", channelId: "dm_1", seq: 1 },
     ])
     expect(body.failed).toEqual([
       { channel: "/studio#0042/badpost", seq: 5, code: "unresolvable", error: expect.any(String) },
@@ -187,7 +187,7 @@ describe("POST /api/community/users/me/inbox/ack", () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.ok).toBe(false)
-    expect(body.applied).toEqual([{ channel: "/studio#0042/general", seq: 2 }])
+    expect(body.applied).toEqual([{ channel: "/studio#0042/general", channelId: "ch_1", seq: 2 }])
     expect(body.failed[0]).toMatchObject({ channel: "/studio#0042/secret", seq: 7, code: "forbidden" })
     expect(mockBumpReadCursor).toHaveBeenCalledTimes(1)
   })
@@ -224,8 +224,8 @@ describe("POST /api/community/users/me/inbox/ack", () => {
     expect(await res.json()).toEqual({
       ok: true,
       applied: [
-        { channel: "/studio#0042/general", seq: 3 },
-        { channel: "/.dm/peer#0001", seq: 1 },
+        { channel: "/studio#0042/general", channelId: "ch_1", seq: 3 },
+        { channel: "/.dm/peer#0001", channelId: "dm_1", seq: 1 },
       ],
       failed: [],
     })
@@ -286,8 +286,8 @@ describe("POST /api/community/users/me/inbox/ack", () => {
     expect(await res.json()).toEqual({
       ok: true,
       applied: [
-        { channel: "/studio#0042/general", seq: 3 },
-        { channel: "/studio#0042/random", seq: 8 },
+        { channel: "/studio#0042/general", channelId: "ch_1", seq: 3 },
+        { channel: "/studio#0042/random", channelId: "ch_2", seq: 8 },
       ],
       failed: [],
     })
@@ -333,12 +333,13 @@ describe("POST /api/community/users/me/inbox/ack", () => {
     expect(await res.json()).toEqual({
       ok: false,
       applied: [
-        { channel: "/studio#0042/general", seq: 3 },
-        { channel: "/studio#0042/general", seq: 5 },
+        { channel: "/studio#0042/general", channelId: "ch_1", seq: 3 },
+        { channel: "/studio#0042/general", channelId: "ch_1", seq: 5 },
       ],
       failed: [
         {
           channel: "/studio#0042/general",
+          channelId: "ch_1",
           seq: 99,
           code: "no_such_seq",
           error: "no message with seq #99 in /studio#0042/general",
@@ -395,12 +396,12 @@ describe("POST /api/community/users/me/inbox/ack", () => {
     expect(body).toEqual({
       ok: false,
       applied: [
-        { channel: "/studio#0042/general", seq: 4 },
-        { channel: "/.dm/peer#0001", seq: 2 },
+        { channel: "/studio#0042/general", channelId: "ch_fast", seq: 4 },
+        { channel: "/.dm/peer#0001", channelId: "dm_fast", seq: 2 },
       ],
       failed: [
-        { channel: "/studio#0042/secret", seq: 9, code: "forbidden", error: expect.any(String) },
-        { channel: "/studio#0042/missing", seq: 1, code: "unresolvable", error: expect.any(String) },
+        { channel: "/studio#0042/secret", channelId: "ch_denied", seq: 9, code: "forbidden", error: expect.any(String) },
+        { channel: "/studio#0042/missing", channelId: "ch_missing", seq: 1, code: "unresolvable", error: expect.any(String) },
       ],
     })
     expect(mockGetPrimaryDb).toHaveBeenCalledOnce()

@@ -60,6 +60,8 @@ export type PreparedUnreadDelivery =
       inlinedMessages?: Message[];
       typingChannels?: readonly TypingChannelScope[];
       onAccepted?: () => void;
+      onReturned?: (retryable: boolean) => void;
+      onRejected?: (retryable: boolean) => void;
     };
 type ManagedEvent = AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>;
 type TraceTerminationCause = "runtime_error" | "killed_stalled" | "other";
@@ -110,12 +112,14 @@ interface ActiveSpawnState {
   hadActiveTurnAtInterrupt: boolean;
   spawnOrdinal: number;
   launchIdSnapshot: string | null;
+  initialUnreadLaunchId: string | null;
   nextTurnOrdinal: number;
   activeSpan: ActiveTurnSpan | null;
   timelineTurnOwner: TimelineTurnOwner | null;
   pendingDeliverySpans: Map<string, PendingDeliveryTrace>;
   inputDeliveries: Map<string, AgentMsg>;
   pendingUnreadMessages: Map<string, AgentMsg>;
+  unreadHooks: Map<string, { launchId?: string; onReturned?: (retryable: boolean) => void; onRejected?: (retryable: boolean) => void }>;
   acceptedCallbacks: Map<string, { onAccepted?: () => void; inlinedMessages?: Message[]; typingChannels?: readonly TypingChannelScope[] }>;
   pendingTypingChannels: Map<string, readonly TypingChannelScope[]>;
   pendingTimelineInboxPulls: Map<string, Message[]>;
@@ -270,7 +274,7 @@ export interface ManagerRuntimeOpts {
   onAgentSession?: (info: { agentId: string; sessionId: string; launchId: string }) => void;
   onAgentActivity?: (info: { agentId: string; state: AgentActivityState }) => void;
   onTypingChannelsActivated?: (info: { agentId: string; channels: readonly TypingChannelScope[] }) => void;
-  onTurnCompleted?: (info: { agentId: string; ok: boolean }) => void;
+  onTurnCompleted?: (info: { agentId: string; ok: boolean; sessionClosing?: boolean }) => void;
   onTokenUsageStatus?: (info: { agentId: string; backendId: BuiltinBackendId; status: "available" | "unavailable" }) => void;
   onTokenUsage?: (info: {
     agentId: string;
@@ -322,6 +326,9 @@ export interface ManagerRuntimeOpts {
     message: AgentMsg,
     fallbackTypingChannels?: readonly TypingChannelScope[],
   ) => Promise<PreparedUnreadDelivery>;
+  onUnreadDropped?: (agentId: string, launchId?: string, retryable?: boolean) => void;
+  onSessionBoundaryReset?: (agentId: string, options: { preservePending: boolean; dropLaunchId?: string }) => void;
+  onAgentIdleSettled?: (agentId: string) => void;
   /**
    * True when `sessionFactory` forwards `prepareDeliveryBatch` to
    * `LogicalSession` (`AgentDriverHost.prepareDeliveryBatch`).
@@ -556,6 +563,9 @@ export class AgentProcessManager {
       | "timeline"
       | "wakePromptFooter"
       | "prepareUnreadDelivery"
+      | "onUnreadDropped"
+      | "onSessionBoundaryReset"
+      | "onAgentIdleSettled"
       | "sessionSupportsBatchPreparation"
       | "onRuntimeSpawnFailed"
       | "onRuntimeSessionEstablished"
@@ -581,6 +591,9 @@ export class AgentProcessManager {
       | "timeline"
       | "wakePromptFooter"
       | "prepareUnreadDelivery"
+      | "onUnreadDropped"
+      | "onSessionBoundaryReset"
+      | "onAgentIdleSettled"
       | "sessionSupportsBatchPreparation"
       | "onRuntimeSpawnFailed"
       | "onRuntimeSessionEstablished"
@@ -626,15 +639,22 @@ export class AgentProcessManager {
     this.dispatch({ type: "register", agentId });
     const registered = this.state.agents[agentId];
     if (
-      launch?.runtimeConfig
-      && launch.applyRuntimeConfig !== false
+      launch?.applyRuntimeConfig !== false
       && (runtimeConfigAcceptance === "accepted" || this.pendingRuntimeConfigUpdates.has(agentId))
       && this.sessions.has(agentId)
-      && registered
-      && !isActivelyWorking(registered)
+      && this.canConvergeRuntimeConfigNow(registered)
     ) {
       void this.convergeRuntimeConfig(agentId);
     }
+  }
+
+  private canConvergeRuntimeConfigNow(agent: AgentState | undefined): boolean {
+    if (!agent || agent.status !== "running" || agent.resetting) return false;
+    return !agent.turnActive
+      && agent.sessionActivity?.status !== "running"
+      && agent.execution.lease.state !== "active"
+      && agent.execution.lease.state !== "suspect_active"
+      && agent.pendingAdmissions.length === 0;
   }
 
   async updateRuntimeConfig(agentId: string, config: RuntimeConfig): Promise<RuntimeConfigUpdateResult> {
@@ -643,11 +663,12 @@ export class AgentProcessManager {
     if (accepted === "stale" || accepted === "idempotent") return accepted;
     const session = this.sessions.get(agentId);
     if (!session) {
+      if (this.activeSpawnState.has(agentId)) return "deferred";
       this.pendingRuntimeConfigUpdates.delete(agentId);
       return "saved_for_start";
     }
     const agent = this.state.agents[agentId];
-    if (agent && (agent.turnActive || isActivelyWorking(agent))) return "deferred";
+    if (!this.canConvergeRuntimeConfigNow(agent)) return "deferred";
     return this.convergeRuntimeConfig(agentId);
   }
 
@@ -764,6 +785,7 @@ export class AgentProcessManager {
 
   private async restartForRuntimeConfig(agentId: string, session: DaemonAgentSession): Promise<void> {
     if (this.sessions.get(agentId) !== session) return;
+    this.opts.onSessionBoundaryReset?.(agentId, { preservePending: true });
     this.opts.timeline?.fenceSession(agentId);
     this.markResetting(agentId);
     await this.stop(agentId);
@@ -784,6 +806,9 @@ export class AgentProcessManager {
         agentId,
         message: normalized,
       });
+      if (this.canConvergeRuntimeConfigNow(this.state.agents[agentId])) {
+        void this.convergeRuntimeConfig(agentId);
+      }
       return this.state.agents[agentId] !== undefined;
     }
     const effects = this.dispatch({ type: "wake", agentId, message: normalized, nowMs: this.now() });
@@ -886,6 +911,9 @@ export class AgentProcessManager {
       throw new Error("Reset aborted because resume control could not be persisted");
     }
     if (opts.forgetSession) opts.onResetPersisted?.();
+    this.opts.onSessionBoundaryReset?.(agentId, {
+      preservePending: !opts.forgetSession || opts.rewakePrompt === undefined,
+    });
     this.register(agentId, {
       runtimeConfig: opts.runtimeConfig,
       launchId: opts.launchId,
@@ -924,8 +952,11 @@ export class AgentProcessManager {
       });
     }
     const previousSession = previousOwner?.session ?? this.sessions.get(agentId);
+    const previousLifecycle = previousSession ? this.sessionLifecycles.get(previousSession) : undefined;
     await this.stop(agentId);
-    if (opts.rewakePrompt === undefined && previousSession) await previousSession.closed;
+    if (opts.rewakePrompt === undefined && previousSession) {
+      await (previousLifecycle?.done ?? previousSession.closed).catch(() => {});
+    }
   }
   async switchModel(
     agentId: string,
@@ -956,8 +987,24 @@ export class AgentProcessManager {
   }
   async stop(agentId: string): Promise<void> {
     const session = this.sessions.get(agentId);
-    if (!session) return;
     const owner = this.activeSpawnState.get(agentId);
+    if (!session) {
+      if (owner && !owner.session && !owner.torndown) {
+        owner.superseded = true;
+        owner.torndown = true;
+        owner.terminationSemantics = "owner_request";
+        const strippedInboxUnread = (this.state.agents[agentId]?.inbox ?? [])
+          .filter((m) => m.includeWakeFooter && m.unreadLaunchId)
+          .map((m) => m.unreadLaunchId!);
+        this.activeSpawnState.delete(agentId);
+        try {
+          this.dispatch({ type: "exit", agentId, terminationSemantics: "owner_request", stripInboxUnread: true }, owner);
+        } finally {
+          for (const launchId of strippedInboxUnread) this.notifyUnreadDropped(agentId, launchId, true);
+        }
+      }
+      return;
+    }
     if (owner) owner.terminationSemantics = "owner_request";
     this.abortCurrentTurn(agentId, "requested_stop");
     await session.stop({ reason: "owner_request", forceAfterMs: SESSION_STOP_GRACE_MS });
@@ -1296,10 +1343,18 @@ export class AgentProcessManager {
           : { event: "turn_end", outcome: "clean" },
       );
     }
+    const sessionStoppingOrClosed = event.type === "turn_completed"
+      && (
+        capturedOwner?.session?.snapshot().state === "stopping"
+        || capturedOwner?.session?.snapshot().state === "closed"
+        || state.agents[event.agentId]?.resetting === true
+      );
     if (
-      this.opts.onAgentActivity
+      (this.opts.onAgentActivity || this.opts.onAgentIdleSettled)
+      && !sessionStoppingOrClosed
+      && event.type !== "session_closed"
       && event.type !== "admission_started"
-      && event.type !== "admission_settled"
+      && !(event.type === "admission_settled" && event.outcome === "accepted")
     ) {
       const after = this.deriveActivitySnapshot(state);
       for (const [agentId, activity] of Object.entries(after)) {
@@ -1308,10 +1363,15 @@ export class AgentProcessManager {
           continue;
         }
         const previouslyPublished = this.publishedAgentActivity.get(agentId) ?? before[agentId];
-        const publishable = event.type !== "spawned" || activity === "running";
+        const postStartupTerminal = activity === "idle"
+          && state.agents[agentId]?.execution.lease.state === "none"
+          && state.agents[agentId]?.execution.lease.lastTerminal !== null;
+        const publishable = event.type !== "spawned" || activity === "running" || postStartupTerminal;
         if (publishable && previouslyPublished !== activity) {
-          this.opts.onAgentActivity({ agentId, state: activity });
+          this.opts.onAgentActivity?.({ agentId, state: activity });
           this.publishedAgentActivity.set(agentId, activity);
+        } else if (event.type === "exit" && agentId === event.agentId && activity === "idle") {
+          this.opts.onAgentIdleSettled?.(agentId);
         }
       }
     }
@@ -1460,7 +1520,7 @@ export class AgentProcessManager {
   private settlePendingDelivery(
     owner: ActiveSpawnState,
     commandId: string,
-    outcome: "accepted" | "failed" | "rejected" = "failed",
+    outcome: "accepted" | "failed" | "rejected" | "skipped" = "failed",
   ): PendingDeliveryTrace | undefined {
     const pending = owner.pendingDeliverySpans.get(commandId);
     if (!pending) return undefined;
@@ -1471,8 +1531,221 @@ export class AgentProcessManager {
       sessionInstanceId: pending.sessionInstanceId,
       commandId,
       outcome,
+      ...(outcome === "skipped" || outcome === "rejected" ? { nowMs: this.now() } : {}),
     }, owner);
+    if (
+      (outcome === "skipped" || outcome === "rejected" || outcome === "failed")
+      && this.pendingRuntimeConfigUpdates.has(owner.agentId)
+    ) {
+      queueMicrotask(() => {
+        if (
+          this.shuttingDown
+          || owner.torndown
+          || owner.superseded
+          || owner.terminationSemantics === "owner_request"
+          || !this.pendingRuntimeConfigUpdates.has(owner.agentId)
+          || this.sessions.get(owner.agentId) !== owner.session
+          || !this.canConvergeRuntimeConfigNow(this.state.agents[owner.agentId])
+        ) {
+          return;
+        }
+        void this.convergeRuntimeConfig(owner.agentId);
+      });
+    }
     return pending;
+  }
+  private clearCommandHooks(owner: ActiveSpawnState, commandId: string): void {
+    owner.pendingUnreadMessages.delete(commandId);
+    owner.unreadHooks.delete(commandId);
+    owner.pendingTypingChannels.delete(commandId);
+    owner.acceptedCallbacks.delete(commandId);
+    owner.pendingTimelineInboxPulls.delete(commandId);
+  }
+  private notifyUnreadDropped(agentId: string, launchId?: string, retryable = false): void {
+    try { this.opts.onUnreadDropped?.(agentId, launchId, retryable); } catch {}
+  }
+  private dropPendingUnreadForState(agentId: string, state: ActiveSpawnState): void {
+    const seen = new Set<string>();
+    for (const commandId of state.pendingDeliverySpans.keys()) {
+      const launchId = state.unreadHooks.get(commandId)?.launchId
+        ?? state.pendingUnreadMessages.get(commandId)?.unreadLaunchId;
+      if (!launchId || seen.has(launchId)) continue;
+      seen.add(launchId);
+      this.notifyUnreadDropped(agentId, launchId);
+    }
+  }
+  private takeUnreadRejecter(agentId: string, owner: ActiveSpawnState, commandId: string): ((retryable: boolean) => void) | null {
+    const unreadHook = owner.unreadHooks.get(commandId);
+    const pendingUnread = owner.pendingUnreadMessages.get(commandId);
+    this.clearCommandHooks(owner, commandId);
+    if (unreadHook?.onRejected) return (retryable) => { try { unreadHook.onRejected!(retryable); } catch {} };
+    if (unreadHook || pendingUnread) {
+      const launchId = unreadHook?.launchId ?? pendingUnread?.unreadLaunchId;
+      return (retryable) => this.notifyUnreadDropped(agentId, launchId, retryable);
+    }
+    return null;
+  }
+  private async runUnreadPreparation(
+    agentId: string,
+    message: AgentMsg,
+    fallbackTypingChannels?: readonly TypingChannelScope[],
+  ): Promise<PreparedUnreadDelivery> {
+    try {
+      return await this.opts.prepareUnreadDelivery!(agentId, message, fallbackTypingChannels);
+    } catch {
+      return { kind: "deliver", text: message.text, includeWakeFooter: true };
+    }
+  }
+  private skipPendingDelivery(owner: ActiveSpawnState, commandId: string): void {
+    this.clearCommandHooks(owner, commandId);
+    if (owner.pendingDeliverySpans.has(commandId)) {
+      this.settlePendingDelivery(owner, commandId, "skipped");
+      owner.inputDeliveries.delete(commandId);
+    }
+  }
+  private registerPreparedUnreadHooks(
+    owner: ActiveSpawnState,
+    commandId: string,
+    launchId: string | undefined,
+    prepared: Extract<PreparedUnreadDelivery, { kind: "deliver" }>,
+    fallbackTypingChannels?: readonly TypingChannelScope[],
+  ): void {
+    owner.unreadHooks.set(commandId, {
+      launchId,
+      onReturned: prepared.onReturned,
+      onRejected: prepared.onRejected,
+    });
+    const resolvedTypingChannels = prepared.typingChannels ?? fallbackTypingChannels;
+    owner.pendingTypingChannels.delete(commandId);
+    if (prepared.onAccepted || prepared.inlinedMessages?.length || resolvedTypingChannels?.length) {
+      owner.acceptedCallbacks.set(commandId, {
+        onAccepted: prepared.onAccepted,
+        inlinedMessages: prepared.inlinedMessages,
+        ...(resolvedTypingChannels?.length ? { typingChannels: resolvedTypingChannels } : {}),
+      });
+    } else {
+      owner.acceptedCallbacks.delete(commandId);
+    }
+  }
+  private handleFailedCommand(opts: {
+    agentId: string;
+    owner: ActiveSpawnState;
+    commandId: string;
+    inputFailure: boolean;
+    retryable?: boolean;
+    code: string;
+    detail: string;
+    requirePending?: boolean;
+    shouldAbortRoot?: (pending: PendingDeliveryTrace | undefined) => boolean;
+    abortSpan?: (pending: PendingDeliveryTrace | undefined) => ActiveTurnSpan | null;
+    stopSession?: () => void;
+  }): void {
+    const { agentId, owner, commandId, inputFailure, code, detail } = opts;
+    if (opts.requirePending && !owner.pendingDeliverySpans.has(commandId)) return;
+    const rejectUnread = this.takeUnreadRejecter(agentId, owner, commandId);
+    const turnBoundarySteeringCancelled = inputFailure && isTurnBoundarySteeringCancellation(code);
+    const isCloseCode = code === "session_stopping" || code === "session_stopped" || code === "session_closed" || code === "closed";
+    const ownerOrCleanClose = this.shuttingDown
+      || owner.superseded
+      || owner.terminationSemantics === "owner_request"
+      || owner.terminationSemantics === "idle_stop";
+    const nonOwnerAbortClose = isCloseCode && !ownerOrCleanClose;
+    const cleanStopCancel = isCloseCode && ownerOrCleanClose;
+    if (!rejectUnread && turnBoundarySteeringCancelled) owner.retriedCommandIds.add(commandId);
+    const requeueInputOnClose = nonOwnerAbortClose
+      || (cleanStopCancel && !this.shuttingDown && this.state.agents[agentId]?.resetting === true);
+    const pending = this.settlePendingDelivery(
+      owner,
+      commandId,
+      rejectUnread
+        ? "skipped"
+        : inputFailure && !turnBoundarySteeringCancelled && !requeueInputOnClose
+          ? "rejected"
+          : "failed",
+    );
+    owner.inputDeliveries.delete(commandId);
+    // On non-owner session aborts or abort+stopSession paths, keep `inFlightLaunchId` intact
+    // until `onSessionBoundaryReset` runs so the wake is atomically preserved (established) or
+    // dropped without wiping concurrent dirty wakes (unestablished).
+    const willAbortAndStop = !turnBoundarySteeringCancelled
+      && !nonOwnerAbortClose
+      && !cleanStopCancel
+      && !inputFailure
+      && (!opts.shouldAbortRoot || opts.shouldAbortRoot(pending))
+      && Boolean(opts.stopSession);
+    if (!nonOwnerAbortClose && !willAbortAndStop) {
+      rejectUnread?.(turnBoundarySteeringCancelled || (inputFailure && opts.retryable === true));
+    }
+    if (turnBoundarySteeringCancelled) {
+      if (!rejectUnread && pending) {
+        this.log.info("steering delivery cancelled at turn boundary; requeued for next turn", { agentId, commandId, code });
+      }
+      return;
+    }
+    if (nonOwnerAbortClose || cleanStopCancel) return;
+    if (inputFailure) {
+      this.emitErrorAudit(agentId, "runtime", code, detail);
+      return;
+    }
+    if (!opts.shouldAbortRoot || opts.shouldAbortRoot(pending)) {
+      this.closeTurn(owner, opts.abortSpan ? opts.abortSpan(pending) : (pending?.span ?? null), { event: "turn_abort", abortCause: "send_threw" });
+      this.emitErrorAudit(agentId, "runtime", code, detail);
+      if (opts.stopSession) {
+        const dropLaunchId = !owner.hasEstablished && owner.initialUnreadLaunchId ? owner.initialUnreadLaunchId : undefined;
+        this.opts.onSessionBoundaryReset?.(agentId, {
+          preservePending: true,
+          ...(dropLaunchId ? { dropLaunchId } : {}),
+        });
+        opts.stopSession();
+      }
+    }
+  }
+  private submitSessionSend(
+    agentId: string,
+    owner: ActiveSpawnState,
+    session: DaemonAgentSession,
+    mode: "busy" | "idle",
+    input: AgentMessage,
+    hasExistingRoot: boolean,
+    associatedSpan: ActiveTurnSpan | null,
+    rethrowIdleSyncError: boolean,
+  ): void {
+    const rejectDelivery = (code: string, detail: string, retryable = false) =>
+      this.handleFailedCommand({
+        agentId,
+        owner,
+        commandId: input.id,
+        inputFailure: hasExistingRoot,
+        retryable,
+        code,
+        detail,
+        requirePending: true,
+        abortSpan: (pending) => pending?.span ?? associatedSpan,
+        stopSession: () => { void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS }); },
+      });
+    let sent: ReturnType<DaemonAgentSession["send"]>;
+    try {
+      sent = session.send(input);
+      this.markPendingDeliveryObserved(owner, input.id);
+      this.log.info("steering message submitted to logical session", { agentId, mode });
+    } catch (error) {
+      rejectDelivery("send_failed", String(error));
+      if (rethrowIdleSyncError && !hasExistingRoot) throw error;
+      return;
+    }
+    void Promise.resolve(sent).then((receipt) => {
+      if (owner.torndown || this.sessions.get(agentId) !== session || this.activeSpawnState.get(agentId) !== owner) return;
+      if (receipt.status === "rejected" && owner.pendingDeliverySpans.has(input.id)) {
+        rejectDelivery(
+          receipt.error?.code ?? receipt.reason,
+          receipt.error?.message ?? `Delivery rejected (${receipt.reason})`,
+          receipt.error?.retryable === true,
+        );
+      }
+    }).catch((error) => {
+      if (owner.torndown || this.sessions.get(agentId) !== session || this.activeSpawnState.get(agentId) !== owner) return;
+      if (owner.pendingDeliverySpans.has(input.id)) rejectDelivery("send_failed", String(error));
+    });
   }
   private enqueueDeliveryStep(agentId: string, step: () => Promise<void>): void {
     const previous = this.deliveryPreparationTails.get(agentId) ?? Promise.resolve();
@@ -1521,35 +1794,18 @@ export class AgentProcessManager {
       case "send": {
         const session = this.sessions.get(effect.agentId);
         if (session && this.canSend(effect.agentId)) {
-          const owner = this.activeSpawnState.get(effect.agentId);
-          const exactOwner = owner?.session === session ? owner : undefined;
-          const hasInitialRoot = exactOwner?.activeSpan != null;
-          const needsAsyncPrep = Boolean(
-            exactOwner
-            && !this.opts.sessionSupportsBatchPreparation
-            && (
-              (this.opts.prepareUnreadDelivery && effect.message.includeWakeFooter && !hasInitialRoot)
-              || this.deliveryPreparationTails.has(effect.agentId)
-            ),
-          );
-          if (needsAsyncPrep && exactOwner) {
+          const exactOwner = this.activeSpawnState.get(effect.agentId)!;
+          const isUnread = Boolean(this.opts.prepareUnreadDelivery && effect.message.includeWakeFooter);
+          const needsAsyncPrep = !this.opts.sessionSupportsBatchPreparation
+            && (isUnread || this.deliveryPreparationTails.has(effect.agentId));
+          if (needsAsyncPrep) {
             const baseId = effect.message.preparedInput?.id ?? effect.message.id!;
-            const initialHasRoot = exactOwner.activeSpan != null;
-            const initialDeliveryMode = initialHasRoot ? "busy" : "idle";
-            this.beginPendingDelivery(exactOwner, baseId, effect.message, initialDeliveryMode, null);
+            const initialDeliveryMode = exactOwner.activeSpan != null ? "busy" : "idle";
+            this.beginPendingDelivery(exactOwner, baseId, effect.message, initialDeliveryMode, null, !isUnread);
             this.enqueueDeliveryStep(effect.agentId, async () => {
-              let prepared: PreparedUnreadDelivery | null = null;
-              if (effect.message.includeWakeFooter && this.opts.prepareUnreadDelivery && exactOwner.activeSpan == null) {
-                try {
-                  prepared = await this.opts.prepareUnreadDelivery(
-                    effect.agentId,
-                    effect.message,
-                    effect.message.typingChannels,
-                  );
-                } catch {
-                  prepared = { kind: "deliver", text: effect.message.text, includeWakeFooter: true };
-                }
-              }
+              const prepared = isUnread
+                ? await this.runUnreadPreparation(effect.agentId, effect.message, effect.message.typingChannels)
+                : null;
               if (
                 this.shuttingDown
                 || exactOwner.torndown
@@ -1560,22 +1816,18 @@ export class AgentProcessManager {
               ) {
                 exactOwner.pendingTypingChannels.delete(baseId);
                 if (exactOwner.pendingDeliverySpans.has(baseId)) {
-                  this.settlePendingDelivery(exactOwner, baseId, "rejected");
+                  this.settlePendingDelivery(exactOwner, baseId, isUnread ? "rejected" : "failed");
                   exactOwner.inputDeliveries.delete(baseId);
+                }
+                if (isUnread) {
+                  const retryable = !this.shuttingDown && !exactOwner.superseded && exactOwner.terminationSemantics !== "owner_request";
+                  this.notifyUnreadDropped(effect.agentId, effect.message.unreadLaunchId, retryable);
                 }
                 return;
               }
               if (prepared?.kind === "skip") {
-                exactOwner.pendingTypingChannels.delete(baseId);
-                if (exactOwner.pendingDeliverySpans.has(baseId)) {
-                  this.settlePendingDelivery(exactOwner, baseId, "accepted");
-                  exactOwner.inputDeliveries.delete(baseId);
-                }
-                try {
-                  prepared.onSkipped?.();
-                } catch {
-                  // Release callback must not disrupt manager state.
-                }
+                this.skipPendingDelivery(exactOwner, baseId);
+                try { prepared.onSkipped?.(); } catch {}
                 return;
               }
               const preparedMsg = prepared
@@ -1588,191 +1840,37 @@ export class AgentProcessManager {
                   })
                 : this.prepareDelivery({ ...effect.message, id: baseId });
               const finalMsg = exactOwner.retriedCommandIds.has(baseId)
-                ? {
-                    ...preparedMsg,
-                    preparedInput: {
-                      ...preparedMsg.preparedInput,
-                      attemptId: randomUUID(),
-                    },
-                  }
+                ? { ...preparedMsg, preparedInput: { ...preparedMsg.preparedInput, attemptId: randomUUID() } }
                 : preparedMsg;
-              effect.message = finalMsg;
               const input = finalMsg.preparedInput;
               const hasExistingRoot = exactOwner.activeSpan != null;
-              const associatedSpan = !hasExistingRoot && effect.mode === "idle"
+              const associatedSpan = !hasExistingRoot
                 ? this.openTurn(exactOwner)
                 : exactOwner.activeSpan;
               const pendingTrace = exactOwner.pendingDeliverySpans.get(input.id);
               if (pendingTrace) pendingTrace.span = associatedSpan;
               exactOwner.inputDeliveries.set(input.id, finalMsg);
               if (prepared) {
-                const resolvedTypingChannels = prepared.typingChannels ?? effect.message.typingChannels;
-                exactOwner.pendingTypingChannels.delete(input.id);
-                if (prepared.onAccepted || prepared.inlinedMessages?.length || resolvedTypingChannels?.length) {
-                  exactOwner.acceptedCallbacks.set(input.id, {
-                    onAccepted: prepared.onAccepted,
-                    inlinedMessages: prepared.inlinedMessages,
-                    ...(resolvedTypingChannels?.length ? { typingChannels: resolvedTypingChannels } : {}),
-                  });
-                }
+                this.registerPreparedUnreadHooks(exactOwner, input.id, effect.message.unreadLaunchId, prepared, effect.message.typingChannels);
               }
-              const rejectDelivery = (code: string, detail: string) => {
-                exactOwner.pendingTypingChannels.delete(input.id);
-                exactOwner.acceptedCallbacks.delete(input.id);
-                exactOwner.pendingTimelineInboxPulls.delete(input.id);
-                if (!exactOwner.pendingDeliverySpans.has(input.id)) return;
-                const turnBoundarySteeringCancelled = hasExistingRoot && isTurnBoundarySteeringCancellation(code);
-                if (turnBoundarySteeringCancelled) {
-                  exactOwner.retriedCommandIds.add(input.id);
-                }
-                this.settlePendingDelivery(
-                  exactOwner,
-                  input.id,
-                  hasExistingRoot && !turnBoundarySteeringCancelled ? "rejected" : "failed",
-                );
-                exactOwner.inputDeliveries.delete(input.id);
-                if (turnBoundarySteeringCancelled) {
-                  this.log.info("steering delivery cancelled at turn boundary; requeued for next turn", {
-                    agentId: effect.agentId,
-                    commandId: input.id,
-                    code,
-                  });
-                  return;
-                }
-                this.emitErrorAudit(effect.agentId, "runtime", code, detail);
-                if (!hasExistingRoot) {
-                  this.closeTurn(exactOwner, associatedSpan, { event: "turn_abort", abortCause: "send_threw" });
-                  void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
-                }
-              };
-              let sent: ReturnType<DaemonAgentSession["send"]>;
-              try {
-                sent = session.send(input);
-                this.markPendingDeliveryObserved(exactOwner, input.id);
-                this.log.info("steering message submitted to logical session", {
-                  agentId: effect.agentId,
-                  mode: effect.mode,
-                });
-              } catch (error) {
-                rejectDelivery("send_failed", String(error));
-                return;
-              }
-              void Promise.resolve(sent).then((receipt) => {
-                if (
-                  exactOwner.torndown
-                  || this.sessions.get(effect.agentId) !== session
-                  || this.activeSpawnState.get(effect.agentId) !== exactOwner
-                ) return;
-                if (receipt.status === "rejected") {
-                  if (!exactOwner.pendingDeliverySpans.has(input.id)) return;
-                  rejectDelivery(receipt.error?.code ?? receipt.reason, receipt.error?.message ?? `Delivery rejected (${receipt.reason})`);
-                }
-              }).catch((error) => {
-                if (
-                  exactOwner.torndown
-                  || this.sessions.get(effect.agentId) !== session
-                  || this.activeSpawnState.get(effect.agentId) !== exactOwner
-                ) return;
-                if (!exactOwner.pendingDeliverySpans.has(input.id)) return;
-                rejectDelivery("send_failed", String(error));
-              });
+              this.submitSessionSend(effect.agentId, exactOwner, session, hasExistingRoot ? "busy" : "idle", input, hasExistingRoot, associatedSpan, false);
             });
             break;
           }
           const preparedMessage = this.prepareDelivery(effect.message);
-          const message = exactOwner?.retriedCommandIds.has(preparedMessage.preparedInput.id)
-            ? {
-                ...preparedMessage,
-                preparedInput: {
-                  ...preparedMessage.preparedInput,
-                  attemptId: randomUUID(),
-                },
-              }
+          const message = exactOwner.retriedCommandIds.has(preparedMessage.preparedInput.id)
+            ? { ...preparedMessage, preparedInput: { ...preparedMessage.preparedInput, attemptId: randomUUID() } }
             : preparedMessage;
-          effect.message = message;
           const input = message.preparedInput;
-          const deferUnreadInSession = Boolean(
-            exactOwner
-            && this.opts.sessionSupportsBatchPreparation
-            && this.opts.prepareUnreadDelivery
-            && message.includeWakeFooter,
-          );
-          if (deferUnreadInSession && exactOwner) {
-            exactOwner.pendingUnreadMessages.set(input.id, message);
-          }
-          const hasExistingRoot = exactOwner?.activeSpan != null;
+          const deferUnreadInSession = Boolean(this.opts.sessionSupportsBatchPreparation && isUnread);
+          if (deferUnreadInSession) exactOwner.pendingUnreadMessages.set(input.id, message);
+          const hasExistingRoot = exactOwner.activeSpan != null;
           const deliveryMode = hasExistingRoot ? "busy" : "idle";
-          const associatedSpan = exactOwner
-            ? effect.mode === "idle" && !deferUnreadInSession
-              ? this.openTurn(exactOwner)
-              : exactOwner.activeSpan
-            : null;
-          if (exactOwner) this.beginPendingDelivery(exactOwner, input.id, message, deliveryMode, associatedSpan);
-          const rejectDelivery = (code: string, detail: string) => {
-            if (!exactOwner) return;
-            exactOwner.pendingUnreadMessages.delete(input.id);
-            exactOwner.pendingTypingChannels.delete(input.id);
-            exactOwner.acceptedCallbacks.delete(input.id);
-            exactOwner.pendingTimelineInboxPulls.delete(input.id);
-            if (!exactOwner.pendingDeliverySpans.has(input.id)) return;
-            const turnBoundarySteeringCancelled = hasExistingRoot && isTurnBoundarySteeringCancellation(code);
-            if (turnBoundarySteeringCancelled) {
-              exactOwner.retriedCommandIds.add(input.id);
-            }
-            this.settlePendingDelivery(
-              exactOwner,
-              input.id,
-              hasExistingRoot && !turnBoundarySteeringCancelled ? "rejected" : "failed",
-            );
-            exactOwner.inputDeliveries.delete(input.id);
-            if (turnBoundarySteeringCancelled) {
-              this.log.info("steering delivery cancelled at turn boundary; requeued for next turn", {
-                agentId: effect.agentId,
-                commandId: input.id,
-                code,
-              });
-              return;
-            }
-            this.emitErrorAudit(effect.agentId, "runtime", code, detail);
-            if (!hasExistingRoot) {
-              this.closeTurn(exactOwner, associatedSpan, { event: "turn_abort", abortCause: "send_threw" });
-              void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
-            }
-          };
-          let sent: ReturnType<DaemonAgentSession["send"]>;
-          try {
-            sent = session.send(input);
-            if (exactOwner) this.markPendingDeliveryObserved(exactOwner, input.id);
-            this.log.info("steering message submitted to logical session", {
-              agentId: effect.agentId,
-              mode: effect.mode,
-            });
-          } catch (error) {
-            rejectDelivery("send_failed", String(error));
-            if (!hasExistingRoot) throw error;
-            break;
-          }
-          void Promise.resolve(sent).then((receipt) => {
-            if (
-              !exactOwner
-              || exactOwner.torndown
-              || this.sessions.get(effect.agentId) !== session
-              || this.activeSpawnState.get(effect.agentId) !== exactOwner
-            ) return;
-            if (receipt.status === "rejected") {
-              if (!exactOwner.pendingDeliverySpans.has(input.id)) return;
-              rejectDelivery(receipt.error?.code ?? receipt.reason, receipt.error?.message ?? `Delivery rejected (${receipt.reason})`);
-            }
-          }).catch((error) => {
-            if (
-              !exactOwner
-              || exactOwner.torndown
-              || this.sessions.get(effect.agentId) !== session
-              || this.activeSpawnState.get(effect.agentId) !== exactOwner
-            ) return;
-            if (!exactOwner.pendingDeliverySpans.has(input.id)) return;
-            rejectDelivery("send_failed", String(error));
-          });
+          const associatedSpan = effect.mode === "idle" && !deferUnreadInSession
+            ? this.openTurn(exactOwner)
+            : exactOwner.activeSpan;
+          this.beginPendingDelivery(exactOwner, input.id, message, deliveryMode, associatedSpan, !isUnread);
+          this.submitSessionSend(effect.agentId, exactOwner, session, effect.mode, input, hasExistingRoot, associatedSpan, true);
         } else {
           this.dispatch({
             type: "delivery_rejected",
@@ -1844,10 +1942,6 @@ export class AgentProcessManager {
             abortCause: "terminate_stalled",
           });
         }
-        void session?.stop({
-          reason: effect.type === "stop" ? "idle_timeout" : "stalled",
-          forceAfterMs: SESSION_STOP_GRACE_MS,
-        });
         if (spawnState) spawnState.suppressExitLog = true;
         if (effect.type === "terminate_stalled") {
           this.nonCleanEndMarker.set(effect.agentId, { cause: "killed_stalled" });
@@ -1860,7 +1954,15 @@ export class AgentProcessManager {
           effect.type === "stop" ? "stopped" : "terminate_stalled",
           endedSessionId,
         );
-        this.opts.onAgentLocallyStopped?.({ agentId: effect.agentId, reason: effect.type });
+        this.opts.onSessionBoundaryReset?.(effect.agentId, { preservePending: true });
+        void session?.stop({
+          reason: effect.type === "stop" ? "idle_timeout" : "stalled",
+          forceAfterMs: SESSION_STOP_GRACE_MS,
+        });
+        this.opts.onAgentLocallyStopped?.({
+          agentId: effect.agentId,
+          reason: effect.type,
+        });
         break;
       }
       case "clear_stall_recovery": {
@@ -1888,8 +1990,10 @@ export class AgentProcessManager {
       case "expire_admission": {
         const owner = this.activeSpawnState.get(effect.agentId);
         if (!owner || owner.sessionInstanceId !== effect.sessionInstanceId) break;
+        this.opts.onSessionBoundaryReset?.(effect.agentId, { preservePending: true });
         for (const commandId of effect.commandIds) {
           owner.pendingDeliverySpans.delete(commandId);
+          this.takeUnreadRejecter(effect.agentId, owner, commandId)?.(false);
         }
         this.closeTurn(owner, owner.activeSpan, { event: "turn_abort", abortCause: "send_threw" });
         owner.terminationSemantics = "killed_stalled";
@@ -1935,14 +2039,20 @@ export class AgentProcessManager {
             reason: effect.reason,
           });
         }
-        if (state) state.torndown = true;
+        this.opts.onSessionBoundaryReset?.(effect.agentId, { preservePending: true });
+        if (state) {
+          state.torndown = true;
+          this.dropPendingUnreadForState(effect.agentId, state);
+          state.pendingUnreadMessages.clear();
+          state.unreadHooks.clear();
+        }
         this.logSessionEnded(effect.agentId, "terminate_stalled");
         if (this.sessions.get(effect.agentId) === session) this.sessions.delete(effect.agentId);
         this.liveSessions.delete(effect.agentId);
         if (this.activeSpawnState.get(effect.agentId) === state) this.activeSpawnState.delete(effect.agentId);
         this.nonCleanEndMarker.delete(effect.agentId);
         this.opts.onAgentLocallyStopped?.({ agentId: effect.agentId, reason: "terminate_stalled" });
-        this.dispatch({ type: "exit", agentId: effect.agentId, terminationSemantics: "force_exit" });
+        this.dispatch({ type: "exit", agentId: effect.agentId, terminationSemantics: "force_exit", stripInboxUnread: true });
         break;
       }
     }
@@ -1958,21 +2068,34 @@ export class AgentProcessManager {
     if (this.shuttingDown) return;
     const [initial, ...pending] = messages;
     if (!initial) throw new Error(`AgentProcessManager: spawn for ${agentId} has no command`);
-    this.dispatch({ type: "queue_delivery", agentId, messages: pending });
+    const abortSyncSpawn = (err: unknown): never => {
+      for (const msg of messages) {
+        if (msg.includeWakeFooter) this.notifyUnreadDropped(agentId, msg.unreadLaunchId);
+      }
+      this.dispatch({ type: "exit", agentId, spawnFailureReason: "spawn_threw", stripInboxUnread: true });
+      throw err;
+    };
     const first = this.prepareDelivery(initial);
     const prompt = this.withFooter(first.text, first.includeWakeFooter);
-    const driver = this.opts.driverFor(agentId, this.runtimeConfigs.get(agentId));
-    this.liveBackendIds.set(agentId, driver.id);
-    const base = this.opts.baseContextFor(agentId);
+    let driver: ReturnType<ManagerRuntimeOpts["driverFor"]>;
+    let base: ReturnType<ManagerRuntimeOpts["baseContextFor"]>;
+    const sessionFactory = this.opts.sessionFactory;
+    try {
+      driver = this.opts.driverFor(agentId, this.runtimeConfigs.get(agentId));
+      this.liveBackendIds.set(agentId, driver.id);
+      base = this.opts.baseContextFor(agentId);
+      if (!sessionFactory) {
+        throw new Error("AgentProcessManager: a public AgentSession factory is required");
+      }
+    } catch (error) {
+      throw abortSyncSpawn(error);
+    }
     const configuredRuntime = this.runtimeConfigs.get(agentId) ?? base.config?.runtimeConfig;
     this.log.info("spawning agent", {
       agentId,
       runtime: driver.id,
       model: runtimeModelName(configuredRuntime) ?? "default",
     });
-    if (!this.opts.sessionFactory) {
-      throw new Error("AgentProcessManager: a public AgentSession factory is required");
-    }
     const runtimeConfig = configuredRuntime ?? ({
       version: 1,
       runtime: driver.id,
@@ -2042,12 +2165,14 @@ export class AgentProcessManager {
       hadActiveTurnAtInterrupt: false,
       spawnOrdinal: this.nextSpawnOrdinal++,
       launchIdSnapshot: typeof ctx.launchId === "string" && ctx.launchId.length > 0 ? ctx.launchId : null,
+      initialUnreadLaunchId: first.includeWakeFooter && first.unreadLaunchId ? first.unreadLaunchId : null,
       nextTurnOrdinal: 1,
       activeSpan: null,
       timelineTurnOwner: null,
       pendingDeliverySpans: new Map(),
       inputDeliveries: new Map(),
       pendingUnreadMessages: new Map(),
+      unreadHooks: new Map(),
       acceptedCallbacks: new Map(),
       pendingTypingChannels: new Map(),
       pendingTimelineInboxPulls: new Map(),
@@ -2093,15 +2218,18 @@ export class AgentProcessManager {
         return;
       }
       const failedStart = result.outcome === "failed_to_start";
+      const requested = "requested" in result && result.requested === true;
+      const cleanStop = requested || this.shuttingDown || state.superseded
+        || state.terminationSemantics === "owner_request"
+        || state.terminationSemantics === "idle_stop";
       if (failedStart) reportSpawnFailure(result.error.code || "failed_to_start");
-      if (!state.hasEstablished && !failedStart) reportSpawnFailure("pre_handshake_exit");
+      if (!state.hasEstablished && !failedStart && !cleanStop) reportSpawnFailure("pre_handshake_exit");
       this.closeTurn(state, state.activeSpan, {
         event: "turn_abort",
         abortCause: failedStart ? "spawn_failure" : "physical_exit",
       });
       const exitCode = "exitCode" in result ? result.exitCode ?? null : null;
       const exitSignal = "signal" in result ? result.signal ?? null : null;
-      const requested = "requested" in result && result.requested === true;
       const abnormal = !requested && (exitSignal !== null || (exitCode !== null && exitCode !== 0));
       const interrupted = !this.shuttingDown && state.hasEstablished && !state.superseded && !state.discardEvents
         && (state.hadActiveTurnAtInterrupt || this.state.agents[agentId]?.turnActive === true)
@@ -2113,11 +2241,30 @@ export class AgentProcessManager {
           this.emitErrorAudit(agentId, "exit", "abnormal_exit", `Session ended unexpectedly (${detail})`);
         }
       }
+      const isAbnormalExit = !this.shuttingDown && !state.superseded
+        && state.terminationSemantics !== "owner_request"
+        && state.terminationSemantics !== "idle_stop";
+      const preserveBoundaryReset = result.outcome === "crashed"
+        || interrupted
+        || (isAbnormalExit && state.hasEstablished && (result.outcome === "forced" || state.discardEvents));
+      const preEstablishBoundaryReset = !preserveBoundaryReset
+        && isAbnormalExit
+        && !state.hasEstablished;
+      if (preserveBoundaryReset && state.hasEstablished) {
+        this.opts.onSessionBoundaryReset?.(agentId, { preservePending: true });
+      } else if (preserveBoundaryReset || preEstablishBoundaryReset) {
+        this.opts.onSessionBoundaryReset?.(agentId, {
+          preservePending: true,
+          ...(state.initialUnreadLaunchId ? { dropLaunchId: state.initialUnreadLaunchId } : {}),
+        });
+      }
       if (state.sessionInstanceId) {
         this.dispatch({ type: "session_closed", agentId, sessionInstanceId: state.sessionInstanceId }, state);
       }
+      this.dropPendingUnreadForState(agentId, state);
       state.pendingDeliverySpans.clear();
       state.pendingUnreadMessages.clear();
+      state.unreadHooks.clear();
       state.acceptedCallbacks.clear();
       state.pendingTypingChannels.clear();
       state.pendingTimelineInboxPulls.clear();
@@ -2130,17 +2277,32 @@ export class AgentProcessManager {
         this.activeSpawnState.delete(agentId);
         this.nonCleanEndMarker.delete(agentId);
       }
-      this.dispatch({
-        type: "exit",
-        agentId,
-        exitCode,
-        exitSignal,
-        abnormal,
-        spawnFailureReason: state.spawnFailureReason,
-        terminationSemantics: state.terminationSemantics,
-        interrupted,
-        nowMs: this.now(),
-      }, state);
+      const stripInboxUnread = state.terminationSemantics === "owner_request"
+        || this.state.agents[agentId]?.resetting === true
+        || preserveBoundaryReset
+        || preEstablishBoundaryReset
+        || state.terminationSemantics === "killed_stalled";
+      const strippedInboxUnread = stripInboxUnread
+        ? (this.state.agents[agentId]?.inbox ?? [])
+            .filter((m) => m.includeWakeFooter && m.unreadLaunchId)
+            .map((m) => m.unreadLaunchId!)
+        : [];
+      try {
+        this.dispatch({
+          type: "exit",
+          agentId,
+          exitCode,
+          exitSignal,
+          abnormal,
+          spawnFailureReason: state.spawnFailureReason,
+          terminationSemantics: state.terminationSemantics,
+          interrupted,
+          stripInboxUnread,
+          nowMs: this.now(),
+        }, state);
+      } finally {
+        for (const launchId of strippedInboxUnread) this.notifyUnreadDropped(agentId, launchId, true);
+      }
     };
     const onEvent = (event: ManagedEvent) => {
       if (state.torndown) return;
@@ -2193,7 +2355,13 @@ export class AgentProcessManager {
       const closed = session.closed.catch((error) => {
         reportSpawnFailure("session_closed_rejected", { message: String(error) });
         if (this.activeSpawnState.get(agentId) === state) {
-          this.dispatch({ type: "exit", agentId, spawnFailureReason: state.spawnFailureReason }, state);
+          teardown({
+            outcome: "crashed",
+            requested: false,
+            exitCode: null,
+            signal: null,
+            cleanup: { status: "not_acquired" },
+          });
         }
         throw error;
       });
@@ -2215,13 +2383,19 @@ export class AgentProcessManager {
       void done.then(() => {
         if (!this.shuttingDown) this.sessionLifecycles.delete(session);
       }, () => {});
-      if (state.torndown || this.activeSpawnState.get(agentId) !== state || this.shuttingDown) {
+      if (state.torndown || state.superseded || this.activeSpawnState.get(agentId) !== state || this.shuttingDown) {
         void this.stopManagedSession(lifecycle);
         return;
       }
       this.sessions.set(agentId, session);
       this.appliedRuntimeConfigs.set(agentId, runtimeConfig);
+      const latestRuntimeConfig = this.runtimeConfigs.get(agentId);
       if (
+        latestRuntimeConfig
+        && (latestRuntimeConfig.runtimeConfigRevision ?? 0) > (runtimeConfig.runtimeConfigRevision ?? 0)
+      ) {
+        this.pendingRuntimeConfigUpdates.set(agentId, latestRuntimeConfig);
+      } else if (
         (this.pendingRuntimeConfigUpdates.get(agentId)?.runtimeConfigRevision ?? -1)
         <= (runtimeConfig.runtimeConfigRevision ?? 0)
       ) {
@@ -2237,45 +2411,38 @@ export class AgentProcessManager {
       previousOwner?.pendingDeliverySpans.clear();
       const startAttachedSession = (
         launchMsg: AgentMsg & { preparedInput: NonNullable<AgentMsg["preparedInput"]> },
-        acceptedHook?: { onAccepted?: () => void; inlinedMessages?: Message[]; typingChannels?: readonly TypingChannelScope[] },
         deferOpenTurn = false,
       ) => {
         const startedSpan = deferOpenTurn ? null : this.openTurn(state);
         const commandId = launchMsg.id!;
         this.beginPendingDelivery(state, commandId, launchMsg, "idle", startedSpan, false);
-        if (acceptedHook && (acceptedHook.onAccepted || acceptedHook.inlinedMessages?.length || acceptedHook.typingChannels?.length)) {
-          state.pendingTypingChannels.delete(commandId);
-          state.acceptedCallbacks.set(commandId, acceptedHook);
-        }
         let startResult: Promise<DeliveryReceipt>;
         try {
           startResult = session.start(launchMsg.preparedInput);
           this.markPendingDeliveryObserved(state, commandId);
         } catch (error) {
-          state.pendingUnreadMessages.delete(commandId);
-          state.pendingTypingChannels.delete(commandId);
-          state.acceptedCallbacks.delete(commandId);
-          state.pendingTimelineInboxPulls.delete(commandId);
+          const rejectUnread = this.takeUnreadRejecter(agentId, state, commandId);
           this.settlePendingDelivery(state, commandId);
           this.closeTurn(state, startedSpan ?? state.activeSpan, { event: "turn_abort", abortCause: "start_threw" });
+          rejectUnread?.(false);
           throw error;
         }
         void startResult.then((receipt) => {
           if (this.sessions.get(agentId) !== session || state.torndown || state.superseded
             || this.activeSpawnState.get(agentId) !== state) return;
           if (receipt?.status === "skipped") {
-            state.pendingTypingChannels.delete(commandId);
+            this.clearCommandHooks(state, commandId);
+            state.terminationSemantics = "idle_stop";
             state.suppressExitLog = true;
             state.hasReportedSpawnFailure = true;
+            this.opts.onAgentLocallyStopped?.({ agentId, reason: "stop" });
             void this.stopManagedSession(lifecycle);
             return;
           }
           if (receipt?.status === "rejected") {
-            state.pendingUnreadMessages.delete(commandId);
-            state.pendingTypingChannels.delete(commandId);
-            state.acceptedCallbacks.delete(commandId);
-            state.pendingTimelineInboxPulls.delete(commandId);
+            const rejectUnread = this.takeUnreadRejecter(agentId, state, commandId);
             this.settlePendingDelivery(state, commandId);
+            rejectUnread?.(false);
             const reason = receipt.error?.code ?? receipt.reason;
             reportSpawnFailure(reason, { message: receipt.error?.message });
             void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
@@ -2304,28 +2471,25 @@ export class AgentProcessManager {
             void session.stop({ reason: "stalled", forceAfterMs: SESSION_STOP_GRACE_MS });
           }, this.opts.handshakeTimeoutMs);
         }).catch((error: unknown) => {
-          state.pendingUnreadMessages.delete(commandId);
-          state.pendingTypingChannels.delete(commandId);
-          state.acceptedCallbacks.delete(commandId);
-          state.pendingTimelineInboxPulls.delete(commandId);
+          if (this.sessions.get(agentId) !== session || state.torndown || state.superseded
+            || this.activeSpawnState.get(agentId) !== state) return;
+          const rejectUnread = this.takeUnreadRejecter(agentId, state, commandId);
+          this.settlePendingDelivery(state, commandId);
           this.closeTurn(state, startedSpan ?? state.activeSpan, { event: "turn_abort", abortCause: "start_rejected" });
+          rejectUnread?.(false);
           const code = (error as { code?: string } | undefined)?.code ?? "spawn_threw";
           reportSpawnFailure(String(code), { message: String(error) });
+          void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
         });
       };
       if (this.opts.prepareUnreadDelivery && first.includeWakeFooter) {
         if (this.opts.sessionSupportsBatchPreparation) {
           state.pendingUnreadMessages.set(first.id!, first);
-          startAttachedSession(first, undefined, true);
+          startAttachedSession(first, true);
           return;
         }
         this.enqueueDeliveryStep(agentId, async () => {
-          let prepared: PreparedUnreadDelivery;
-          try {
-            prepared = await this.opts.prepareUnreadDelivery!(agentId, first, first.typingChannels);
-          } catch {
-            prepared = { kind: "deliver", text: first.text, includeWakeFooter: true };
-          }
+          const prepared = await this.runUnreadPreparation(agentId, first, first.typingChannels);
           if (
             state.torndown
             || state.superseded
@@ -2333,18 +2497,17 @@ export class AgentProcessManager {
             || this.sessions.get(agentId) !== session
             || this.shuttingDown
           ) {
+            this.notifyUnreadDropped(agentId, first.unreadLaunchId);
             void this.stopManagedSession(lifecycle);
             return;
           }
           if (prepared.kind === "skip") {
+            state.terminationSemantics = "idle_stop";
             state.suppressExitLog = true;
             state.hasReportedSpawnFailure = true;
+            this.opts.onAgentLocallyStopped?.({ agentId, reason: "stop" });
             void this.stopManagedSession(lifecycle);
-            try {
-              prepared.onSkipped?.();
-            } catch {
-              // Release callback must not disrupt manager state.
-            }
+            try { prepared.onSkipped?.(); } catch {}
             return;
           }
           const resolvedTypingChannels = prepared.typingChannels ?? first.typingChannels;
@@ -2357,14 +2520,12 @@ export class AgentProcessManager {
             preparedInput: undefined,
           });
           try {
-            startAttachedSession(finalFirst, {
-              onAccepted: prepared.onAccepted,
-              inlinedMessages: prepared.inlinedMessages,
-              ...(resolvedTypingChannels?.length ? { typingChannels: resolvedTypingChannels } : {}),
-            });
+            this.registerPreparedUnreadHooks(state, first.id!, first.unreadLaunchId, prepared, first.typingChannels);
+            startAttachedSession(finalFirst);
           } catch (error) {
             const code = (error as { code?: string } | undefined)?.code ?? "spawn_threw";
             reportSpawnFailure(String(code), { message: String(error) });
+            void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
           }
         });
         return;
@@ -2372,17 +2533,29 @@ export class AgentProcessManager {
       startAttachedSession(first);
     };
     const failedOpen = (error: unknown) => {
+      if (first.includeWakeFooter) this.notifyUnreadDropped(agentId, first.unreadLaunchId);
       reportSpawnFailure(
         (error as { code?: string } | undefined)?.code ?? "open_failed",
         { message: String(error) },
       );
+      if (state.session) {
+        const leakedSession = state.session;
+        state.torndown = true;
+        if (this.sessions.get(agentId) === leakedSession) this.sessions.delete(agentId);
+        this.liveSessions.delete(agentId);
+        const lifecycle = this.sessionLifecycles.get(leakedSession);
+        if (lifecycle) void this.stopManagedSession(lifecycle);
+        else void leakedSession.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
+      }
       if (this.activeSpawnState.get(agentId) === state) {
+        this.appliedRuntimeConfigs.delete(agentId);
+        this.liveBackendIds.delete(agentId);
         this.activeSpawnState.delete(agentId);
         this.dispatch({ type: "exit", agentId, spawnFailureReason: state.spawnFailureReason }, state);
       }
     };
     const prepareDeliveryBatch: DeliveryBatchPreparer | undefined = this.opts.prepareUnreadDelivery
-      ? async (batch, context) => {
+      ? async (batch) => {
           const unreadIndices: number[] = [];
           for (let i = 0; i < batch.length; i += 1) {
             if (state.pendingUnreadMessages.has(batch[i]!.id)) {
@@ -2397,55 +2570,30 @@ export class AgentProcessManager {
           const fallbackTypingChannels = mergeTypingChannelScopes(
             ...unreadIndices.map((idx) => state.pendingUnreadMessages.get(batch[idx]!.id)?.typingChannels),
           );
+          state.pendingUnreadMessages.set(keptId, {
+            ...representativeMsg,
+            id: keptId,
+            ...(fallbackTypingChannels.length > 0 ? { typingChannels: fallbackTypingChannels } : {}),
+          });
           for (const dupIdx of unreadIndices.slice(1)) {
-            const dupId = batch[dupIdx]!.id;
-            state.pendingUnreadMessages.delete(dupId);
-            state.pendingTypingChannels.delete(dupId);
-            state.acceptedCallbacks.delete(dupId);
-            state.pendingTimelineInboxPulls.delete(dupId);
-            if (state.pendingDeliverySpans.has(dupId)) {
-              this.settlePendingDelivery(state, dupId, "accepted");
-              state.inputDeliveries.delete(dupId);
-            }
+            this.skipPendingDelivery(state, batch[dupIdx]!.id);
           }
-          const isSteerDelivery = context?.delivery === "steer";
-          let prepared: PreparedUnreadDelivery;
-          if (isSteerDelivery) {
-            state.pendingUnreadMessages.set(keptId, {
-              ...representativeMsg,
-              id: keptId,
-              typingChannels: fallbackTypingChannels,
-            });
-            prepared = { kind: "deliver", text: representativeMsg.text, includeWakeFooter: true };
-          } else {
-            try {
-              prepared = await this.opts.prepareUnreadDelivery!(agentId, representativeMsg, fallbackTypingChannels);
-            } catch {
-              prepared = { kind: "deliver", text: representativeMsg.text, includeWakeFooter: true };
-            }
-          }
+          const prepared = await this.runUnreadPreparation(agentId, representativeMsg, fallbackTypingChannels);
           if (
             this.shuttingDown
             || state.torndown
             || state.superseded
             || this.activeSpawnState.get(agentId) !== state
+            || !state.pendingDeliverySpans.has(keptId)
           ) {
+            if (state.pendingDeliverySpans.has(keptId)) {
+              this.notifyUnreadDropped(agentId, representativeMsg.unreadLaunchId);
+            }
             return [];
           }
           if (prepared.kind === "skip") {
-            state.pendingUnreadMessages.delete(keptId);
-            state.pendingTypingChannels.delete(keptId);
-            state.acceptedCallbacks.delete(keptId);
-            state.pendingTimelineInboxPulls.delete(keptId);
-            if (state.pendingDeliverySpans.has(keptId)) {
-              this.settlePendingDelivery(state, keptId, "accepted");
-              state.inputDeliveries.delete(keptId);
-            }
-            try {
-              prepared.onSkipped?.();
-            } catch {
-              // Release callback must not disrupt manager state.
-            }
+            this.skipPendingDelivery(state, keptId);
+            try { prepared.onSkipped?.(); } catch {}
             const dropSet = new Set(unreadIndices);
             const remaining = batch.filter((_, idx) => !dropSet.has(idx));
             if (remaining.length > 0 && state.activeSpan == null) {
@@ -2466,25 +2614,10 @@ export class AgentProcessManager {
             preparedInput: undefined,
           });
           const formattedMsg = keptAttemptId
-            ? {
-                ...preparedFormattedMsg,
-                preparedInput: {
-                  ...preparedFormattedMsg.preparedInput,
-                  attemptId: keptAttemptId,
-                },
-              }
+            ? { ...preparedFormattedMsg, preparedInput: { ...preparedFormattedMsg.preparedInput, attemptId: keptAttemptId } }
             : preparedFormattedMsg;
           state.inputDeliveries.set(keptId, formattedMsg);
-          state.pendingTypingChannels.delete(keptId);
-          if (prepared.onAccepted || prepared.inlinedMessages?.length || resolvedTypingChannels.length > 0) {
-            state.acceptedCallbacks.set(keptId, {
-              onAccepted: prepared.onAccepted,
-              inlinedMessages: prepared.inlinedMessages,
-              ...(resolvedTypingChannels.length > 0 ? { typingChannels: resolvedTypingChannels } : {}),
-            });
-          } else {
-            state.acceptedCallbacks.delete(keptId);
-          }
+          this.registerPreparedUnreadHooks(state, keptId, representativeMsg.unreadLaunchId, prepared, fallbackTypingChannels);
           if (state.activeSpan == null) {
             const opened = this.openTurn(state);
             const pending = state.pendingDeliverySpans.get(keptId);
@@ -2501,7 +2634,7 @@ export class AgentProcessManager {
       : undefined;
     let created: ReturnType<SessionFactory>;
     try {
-      created = this.opts.sessionFactory({
+      created = sessionFactory!({
         agentId,
         ctx,
         runtimeConfig,
@@ -2509,8 +2642,9 @@ export class AgentProcessManager {
       });
     } catch (error) {
       if (this.activeSpawnState.get(agentId) === state) this.activeSpawnState.delete(agentId);
-      throw error;
+      throw abortSyncSpawn(error);
     }
+    if (pending.length > 0) this.dispatch({ type: "queue_delivery", agentId, messages: pending });
     if (created && typeof (created as Promise<DaemonAgentSession>).then === "function") {
       const factory = Promise.resolve(created).then(attach).catch((error) => {
         failedOpen(error);
@@ -2575,6 +2709,13 @@ export class AgentProcessManager {
     const sessionSuperseded = owner.superseded;
     if (event.type === "session_activity" && !sessionSuperseded) {
       this.dispatch({ type: "session_activity", agentId, sessionInstanceId: event.sessionInstanceId, observation: event.observation, nowMs: this.now() }, owner);
+      if (
+        this.pendingRuntimeConfigUpdates.has(agentId)
+        && this.sessions.get(agentId) === owner.session
+        && this.canConvergeRuntimeConfigNow(this.state.agents[agentId])
+      ) {
+        void this.convergeRuntimeConfig(agentId);
+      }
     }
     const runtimeError = event.type === "session_failed"
       ? event.error
@@ -2701,9 +2842,20 @@ export class AgentProcessManager {
       const original = owner.inputDeliveries.get(event.input.commandId);
       const input = original?.preparedInput;
       if (!original || !input || (input.attemptId ?? input.id) !== event.input.attemptId) return;
+      const unreadHook = owner.unreadHooks.get(event.input.commandId);
       owner.inputDeliveries.delete(event.input.commandId);
-      if (event.evidence !== "unknown" && event.retryable) {
-        const retried: AgentMsg = { ...original, preparedInput: { ...input, attemptId: randomUUID(), delivery: "next_turn" } };
+      this.clearCommandHooks(owner, event.input.commandId);
+      const retryable = event.evidence !== "unknown" && event.retryable;
+      if (unreadHook) {
+        // Hard Rule: manager-runtime never re-queues ephemeral unread deliveries.
+        try { unreadHook.onReturned?.(retryable); } catch {}
+        if (!retryable) {
+          this.emitErrorAudit(agentId, "runtime", "input_delivery_returned", `Input responsibility returned (${event.evidence}): ${event.reason}`);
+        }
+        return;
+      }
+      if (retryable) {
+        const retried = { ...original, preparedInput: { ...input, attemptId: randomUUID(), delivery: "next_turn" as const } };
         this.dispatch({ type: "queue_delivery", agentId, messages: [retried] }, owner);
       } else {
         this.emitErrorAudit(agentId, "runtime", "input_delivery_returned", `Input responsibility returned (${event.evidence}): ${event.reason}`);
@@ -2716,40 +2868,18 @@ export class AgentProcessManager {
       this.notifyCommandAccepted(agentId, owner, event.commandId);
     }
     if (event.type === "command_failed") {
-      owner.pendingUnreadMessages.delete(event.commandId);
-      owner.pendingTypingChannels.delete(event.commandId);
-      owner.acceptedCallbacks.delete(event.commandId);
-      owner.pendingTimelineInboxPulls.delete(event.commandId);
       const inputFailure = event.scope === "input" || (event.scope !== "turn" && owner.pendingDeliverySpans.get(event.commandId)?.mode === "busy");
-      const turnBoundarySteeringCancelled = inputFailure && isTurnBoundarySteeringCancellation(event.error.code);
-      if (turnBoundarySteeringCancelled) {
-        owner.retriedCommandIds.add(event.commandId);
-      }
-      const pending = this.settlePendingDelivery(
+      this.handleFailedCommand({
+        agentId,
         owner,
-        event.commandId,
-        inputFailure && !turnBoundarySteeringCancelled ? "rejected" : "failed",
-      );
-      owner.inputDeliveries.delete(event.commandId);
-      if (turnBoundarySteeringCancelled) {
-        if (pending) {
-          this.log.info("steering delivery cancelled at turn boundary; requeued for next turn", {
-            agentId,
-            commandId: event.commandId,
-            code: event.error.code,
-          });
-        }
-        return;
-      }
-      if (inputFailure) {
-        this.emitErrorAudit(agentId, "runtime", event.error.code, event.error.message);
-        return;
-      }
-      if (pending && !sessionSuperseded && this.state.agents[agentId]?.status === "running") {
-        this.closeTurn(owner, pending.span, { event: "turn_abort", abortCause: "send_threw" });
-        this.emitErrorAudit(agentId, "runtime", event.error.code, event.error.message);
-        void owner.session?.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
-      }
+        commandId: event.commandId,
+        inputFailure,
+        retryable: event.error?.retryable === true,
+        code: event.error?.code ?? "command_failed",
+        detail: event.error?.message ?? "Command failed",
+        shouldAbortRoot: (pending) => Boolean(pending && !sessionSuperseded && this.state.agents[agentId]?.status === "running"),
+        stopSession: () => { void owner.session?.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS }); },
+      });
     }
     const rootWork = (() => {
       switch (event.type) {
@@ -2840,15 +2970,15 @@ export class AgentProcessManager {
     if (event.type === "turn_completed") {
       for (const commandId of event.commandIds) {
         owner.inputDeliveries.delete(commandId);
-        owner.pendingUnreadMessages.delete(commandId);
-        owner.pendingTypingChannels.delete(commandId);
-        owner.acceptedCallbacks.delete(commandId);
-        owner.pendingTimelineInboxPulls.delete(commandId);
+        this.clearCommandHooks(owner, commandId);
       }
       const marker = this.nonCleanEndMarker.get(agentId);
       const ok = event.result.outcome !== "failed" && marker === undefined;
+      const sessionState = owner.session?.snapshot().state;
+      const sessionClosing = sessionState === "stopping" || sessionState === "closed"
+        || owner.superseded || owner.discardEvents || this.state.agents[agentId]?.resetting === true;
       try {
-        this.opts.onTurnCompleted?.({ agentId, ok });
+        this.opts.onTurnCompleted?.({ agentId, ok, sessionClosing });
       } catch {
         // Post-turn hook must never disrupt runtime event processing.
       }
@@ -2873,15 +3003,23 @@ export class AgentProcessManager {
             turnId: event.turnId,
           };
       if (this.pendingRuntimeConfigUpdates.has(agentId) && this.sessions.get(agentId) === owner.session) {
+        const isCurrentOwner = () =>
+          !this.shuttingDown
+          && !owner.torndown
+          && !owner.superseded
+          && owner.session !== null
+          && this.sessions.get(agentId) === owner.session;
         void this.convergeRuntimeConfig(agentId, false).then((result) => {
-          if (result === "saved_for_start" && owner.session) this.markResetting(agentId);
+          if (!isCurrentOwner()) return;
+          if (result === "saved_for_start") this.markResetting(agentId);
           this.dispatch(completionEvent, owner);
           if (result === "saved_for_start" && owner.session) {
             void this.restartForRuntimeConfig(agentId, owner.session);
           }
         }).catch((error) => {
           this.log.error("runtime config convergence failed", { agentId, error: String(error) });
-          if (owner.session) this.markResetting(agentId);
+          if (!isCurrentOwner()) return;
+          this.markResetting(agentId);
           this.dispatch(completionEvent, owner);
           if (owner.session) void this.restartForRuntimeConfig(agentId, owner.session);
         });

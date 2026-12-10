@@ -6456,7 +6456,7 @@ describe("JIT pre-delivery unread preparation", () => {
       expect(beginTurn).toHaveBeenCalledTimes(1);
       expect(abortTurn).not.toHaveBeenCalled();
 
-      // Mid-turn steer while a turn is active skips prepareUnreadDelivery and sends the bodiless wake notice.
+      // Mid-turn steer while a turn is active ALSO runs prepareUnreadDelivery (read-only pre-pull + beacon, zero bodiless notice).
       const sentWhileBusy: string[] = [];
       const origSend = capturedSession.send.bind(capturedSession);
       capturedSession.send = async (msg) => {
@@ -6465,9 +6465,185 @@ describe("JIT pre-delivery unread preparation", () => {
       };
       mgr.deliver("a1", { id: "wake-busy-steer", text: "You have unread messages.", includeWakeFooter: true });
       await vi.waitFor(() => expect(sentWhileBusy).toHaveLength(1));
-      expect(prepareUnreadDelivery).toHaveBeenCalledTimes(1);
-      expect(onAccepted).toHaveBeenCalledTimes(1);
-      expect(sentWhileBusy[0]).toContain("Use `alook inbox pull` to read your messages.");
+      expect(prepareUnreadDelivery).toHaveBeenCalledTimes(2);
+      expect(onAccepted).toHaveBeenCalledTimes(2);
+      expect(sentWhileBusy[0]).toContain("hello jit");
+      expect(sentWhileBusy[0]).not.toContain("Use `alook inbox pull` to read your messages.");
+    } finally {
+      await mgr.stopAll();
+    }
+  });
+
+  it("delegates retryable command_returned on pre-pulled unread steer to onReturned(true) without re-queuing into agent.inbox", async () => {
+    let pullCount = 0;
+    const acceptedBeacons: string[] = [];
+    const returnedCalls: Array<{ beacon: string; retryable: boolean }> = [];
+    const prepareUnreadDelivery = vi.fn(async () => {
+      pullCount += 1;
+      const beacon = `b${pullCount}`;
+      return {
+        kind: "deliver" as const,
+        text: `inline batch ${beacon}`,
+        includeWakeFooter: false,
+        onAccepted: () => {
+          acceptedBeacons.push(beacon);
+        },
+        onReturned: (retryable: boolean) => {
+          returnedCalls.push({ beacon, retryable });
+        },
+      };
+    });
+    let capturedSession!: FakeSession;
+    const sentInputs: AgentMessage[] = [];
+    const mgr = createTestManager({
+      baseContextFor: (agentId) => ({ agentId, workingDirectory: "/tmp" }),
+      sessionFactory: () => {
+        const s = fakeSession();
+        const origSend = s.send.bind(s);
+        s.send = async (msg) => {
+          sentInputs.push(msg);
+          if (sentInputs.length === 1) {
+            await s.pushAgentEvent({
+              type: "command_returned",
+              input: { commandId: msg.id, attemptId: msg.attemptId ?? msg.id },
+              message: msg,
+              ordinal: 2,
+              evidence: "explicitly_rejected",
+              reason: "turn_closing",
+              retryable: true,
+            });
+            return { status: "queued" as const };
+          }
+          return origSend(msg);
+        };
+        capturedSession = s;
+        return s;
+      },
+      timeline: {
+        ...exactTimelineLifecycleStub(),
+        resumeSessionId: () => null,
+        setSession: () => true,
+      } as never,
+      wakePromptFooter: "Use `alook inbox pull` to read your messages.",
+      prepareUnreadDelivery,
+    });
+    mgr.start();
+    mgr.register("a1", { runtimeConfig, launchId: "launch-returned-unread" });
+    try {
+      mgr.deliver("a1", { id: "wake-1", text: "You have unread messages.", includeWakeFooter: true });
+      await vi.waitFor(() => expect(capturedSession?.startResolver).toBeDefined());
+      capturedSession.startResolver?.();
+      await vi.waitFor(() => expect(acceptedBeacons).toEqual(["b1"]));
+
+      mgr.deliver("a1", { id: "wake-2", text: "You have unread messages.", includeWakeFooter: true });
+      await vi.waitFor(() => expect(sentInputs).toHaveLength(1));
+      expect(sentInputs[0]!.text).toContain("inline batch b2");
+      expect(returnedCalls).toEqual([{ beacon: "b2", retryable: true }]);
+      expect(mgr.snapshot().agents.a1.inbox).toHaveLength(0);
+
+      // Turn 1 ends -> manager-runtime MUST NOT auto-requeue wake-2; doorbell owns fresh retry.
+      await capturedSession.fire("runtime_event", { kind: "turn_end" });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sentInputs).toHaveLength(1);
+      expect(acceptedBeacons).toEqual(["b1"]);
+    } finally {
+      await mgr.stopAll();
+    }
+  });
+
+  it("rolls back beacon via onReturned(true) and never re-queues old commandId when command_accepted is followed by retryable command_returned", async () => {
+    let pullCount = 0;
+    const acceptedBeacons: string[] = [];
+    const rolledBackBeacons: Array<{ beacon: string; retryable: boolean }> = [];
+    const prepareUnreadDelivery = vi.fn(async () => {
+      pullCount += 1;
+      const beacon = `b${pullCount}`;
+      return {
+        kind: "deliver" as const,
+        text: `inline batch ${beacon}`,
+        includeWakeFooter: false,
+        onAccepted: () => {
+          acceptedBeacons.push(beacon);
+        },
+        onReturned: (retryable: boolean) => {
+          rolledBackBeacons.push({ beacon, retryable });
+        },
+      };
+    });
+    let capturedSession!: FakeSession;
+    let capturedPrepareBatch:
+      | ((batch: readonly AgentMessage[]) => Promise<readonly AgentMessage[]>)
+      | undefined;
+    const queued: AgentMessage[] = [];
+
+    const mgr = createTestManager({
+      baseContextFor: (agentId) => ({ agentId, workingDirectory: "/tmp" }),
+      sessionSupportsBatchPreparation: true,
+      sessionFactory: ({ prepareDeliveryBatch }) => {
+        capturedPrepareBatch = prepareDeliveryBatch;
+        const s = fakeSession();
+        const origStart = s.start.bind(s);
+        s.start = async (msg) => {
+          const prepared = capturedPrepareBatch ? [...await capturedPrepareBatch([msg])] : [msg];
+          return origStart(prepared[0]!);
+        };
+        s.send = async (msg) => {
+          queued.push(msg);
+          return { status: "queued" as const };
+        };
+        capturedSession = s;
+        return s;
+      },
+      timeline: {
+        ...exactTimelineLifecycleStub(),
+        resumeSessionId: () => null,
+        setSession: () => true,
+      } as never,
+      wakePromptFooter: "Use `alook inbox pull` to read your messages.",
+      prepareUnreadDelivery,
+    });
+    mgr.start();
+    mgr.register("a1", { runtimeConfig, launchId: "launch-coalesced-returned" });
+    try {
+      mgr.deliver("a1", { id: "wake-1", text: "wake 1", includeWakeFooter: true });
+      await vi.waitFor(() => expect(capturedSession?.startResolver).toBeDefined());
+      capturedSession.startResolver?.();
+      await vi.waitFor(() => expect(acceptedBeacons).toEqual(["b1"]));
+
+      mgr.deliver("a1", { id: "wake-2", text: "wake 2 original", includeWakeFooter: true });
+      mgr.deliver("a1", { id: "wake-3", text: "wake 3 newer", includeWakeFooter: true });
+      await vi.waitFor(() => expect(queued).toHaveLength(2));
+
+      const batch1 = queued.splice(0, queued.length);
+      const prepared1 = [...await capturedPrepareBatch!(batch1)];
+      expect(prepared1).toHaveLength(1);
+      expect(prepared1[0]!.id).toBe("wake-2");
+      expect(prepared1[0]!.text).toContain("inline batch b2");
+
+      await capturedSession.pushAgentEvent({
+        type: "command_accepted",
+        commandId: prepared1[0]!.id,
+        turnId: "test-turn",
+        delivery: "steer",
+      });
+      expect(acceptedBeacons).toEqual(["b1", "b2"]);
+
+      await capturedSession.pushAgentEvent({
+        type: "command_returned",
+        input: { commandId: prepared1[0]!.id, attemptId: prepared1[0]!.attemptId ?? prepared1[0]!.id },
+        message: prepared1[0]!,
+        ordinal: 2,
+        evidence: "explicitly_rejected",
+        reason: "turn_closing",
+        retryable: true,
+      });
+      expect(rolledBackBeacons).toEqual([{ beacon: "b2", retryable: true }]);
+      expect(mgr.snapshot().agents.a1.inbox).toHaveLength(0);
+
+      // End Turn 1 -> manager-runtime never re-queues wake-2; doorbell dispatches a fresh commandId instead.
+      await capturedSession.fire("runtime_event", { kind: "turn_end" });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(queued).toHaveLength(0);
     } finally {
       await mgr.stopAll();
     }
@@ -6527,6 +6703,7 @@ describe("JIT pre-delivery unread preparation", () => {
       expect(beginTurn).toHaveBeenCalledTimes(1);
       expect(abortTurn).not.toHaveBeenCalled();
       expect(mgr.snapshot().agents.a1.status).toBe("running");
+      expect(mgr.snapshot().agents.a1.idleSince).not.toBeNull();
     } finally {
       await mgr.stopAll();
     }
@@ -6611,11 +6788,12 @@ describe("JIT pre-delivery unread preparation", () => {
     }
   });
 
-  it("requeues turn_completed_before_command_acceptance for immediate next turn without error audit and cleans JIT/typing state", async () => {
+  it("notifies onRejected(true) on turn_completed_before_command_acceptance without error audit or agent.inbox requeue", async () => {
     const session = b1Session([], "codex", "root-turn");
     const onBotAuditEvent = vi.fn();
     const onTypingChannelsActivated = vi.fn();
     const onAcceptedRetry = vi.fn();
+    const onRejected = vi.fn();
     let prepareCount = 0;
     const mgr = createTestManager({
       driverFor: () => b1PersistentDriver(),
@@ -6631,6 +6809,7 @@ describe("JIT pre-delivery unread preparation", () => {
           includeWakeFooter: false,
           typingChannels: [{ channelId: "ch-1" }],
           onAccepted: onAcceptedRetry,
+          onRejected,
         };
       }),
     });
@@ -6653,8 +6832,8 @@ describe("JIT pre-delivery unread preparation", () => {
       typingChannels: [{ channelId: "ch-1" }],
     });
     await vi.waitFor(() => expect(sentInputs).toHaveLength(1));
-    expect(prepareCount).toBe(0);
-    expect(sentInputs[0]!.text).toContain("You have 1 new unread message.");
+    expect(prepareCount).toBe(1);
+    expect(sentInputs[0]!.text).toContain("unread batch 1");
 
     const internal = mgr as unknown as {
       activeSpawnState: Map<string, {
@@ -6684,8 +6863,8 @@ describe("JIT pre-delivery unread preparation", () => {
     expect(owner.pendingUnreadMessages.has("steer-1")).toBe(false);
     expect(owner.pendingTypingChannels.has("steer-1")).toBe(false);
     expect(owner.acceptedCallbacks.has("steer-1")).toBe(false);
-    expect(mgr.snapshot().agents.a1.inbox).toHaveLength(1);
-    expect(mgr.snapshot().agents.a1.inbox[0]?.id).toBe("steer-1");
+    expect(mgr.snapshot().agents.a1.inbox).toHaveLength(0);
+    expect(onRejected).toHaveBeenCalledWith(true);
     expect(session.stop).not.toHaveBeenCalled();
     expect(onBotAuditEvent).not.toHaveBeenCalled();
     expect(onAcceptedRetry).not.toHaveBeenCalled();
@@ -6700,29 +6879,8 @@ describe("JIT pre-delivery unread preparation", () => {
       sessionInstanceId: "test-instance",
       at: Date.now(),
     } as never, "codex", owner);
-
-    await vi.waitFor(() => expect(sentInputs).toHaveLength(2));
-    expect(prepareCount).toBe(1);
-    expect(sentInputs[1]!.id).toBe("steer-1");
-    expect(sentInputs[1]!.attemptId).toBeTruthy();
-    expect(sentInputs[1]!.attemptId).not.toBe(sentInputs[0]!.attemptId);
-    expect(sentInputs[1]!.text).toContain("unread batch 1");
-
-    internal.onAgentEvent("a1", {
-      type: "command_accepted",
-      commandId: "steer-1",
-      turnId: "next-turn",
-      delivery: "prompt",
-      sequence: 302,
-      sessionInstanceId: "test-instance",
-      at: Date.now(),
-    } as never, "codex", owner);
-
-    expect(onAcceptedRetry).toHaveBeenCalledTimes(1);
-    expect(onTypingChannelsActivated).toHaveBeenCalledWith({
-      agentId: "a1",
-      channels: [{ channelId: "ch-1" }],
-    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sentInputs).toHaveLength(1);
     expect(onBotAuditEvent).not.toHaveBeenCalled();
   });
 
@@ -6883,5 +7041,632 @@ describe("JIT pre-delivery unread preparation", () => {
     expect(sentTexts[1]).toContain("message mark list");
     expect(sentTexts[1]).toContain("prioritize finishing this memory review, updating unfinished mark notes, and resetting yourself first");
     expect(sentTexts[1]).toContain("commit");
+  });
+
+  it("invokes onUnreadDropped and onSessionBoundaryReset on expire_admission, force_exit, and first terminate_stalled", async () => {
+    for (const mode of ["expire_admission", "force_exit"] as const) {
+      let now = 1_000;
+      const dropped: Array<{ agentId: string; launchId?: string; retryable: boolean }> = [];
+      const boundaryResets: Array<{ agentId: string; preservePending: boolean }> = [];
+      const session = b1Session([], "codex");
+      // Hold `send()` unacknowledged so the unread admission stays pending!
+      session.send = vi.fn(() => new Promise(() => {})) as never;
+      const mgr = createTestManager({
+        driverFor: () => b1PersistentDriver(),
+        sessionFactory: (hooks) => bindFactorySession(hooks, session),
+        now: () => now,
+        staleThresholdMs: 5_000,
+        stoppingStuckThresholdMs: 5_000,
+        prepareUnreadDelivery: async () => ({ kind: "deliver" as const, text: "prepared unread", includeWakeFooter: false }),
+        onUnreadDropped: (agentId, launchId, retryable) => {
+          dropped.push({ agentId, launchId, retryable });
+        },
+        onSessionBoundaryReset: (agentId, opts) => {
+          boundaryResets.push({ agentId, ...opts });
+        },
+      });
+      mgr.register("a1", { launchId: "launch-root" });
+      mgr.deliver("a1", { id: "root", seq: 1, text: "root" });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(true));
+      await session.fire("runtime_event", { kind: "session_init", sessionId: "s-exp" });
+      await session.fire("runtime_event", { kind: "turn_end", sessionId: "s-exp" });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(false));
+
+      // Deliver a pending unread wake while session is idle so `expire_admission` (not root stall) fires on tick!
+      mgr.deliver("a1", {
+        id: `unread-${mode}`,
+        seq: 2,
+        text: "You have unread messages.",
+        includeWakeFooter: true,
+        unreadLaunchId: `l_${mode}`,
+      });
+      await vi.waitFor(() => expect(session.send).toHaveBeenCalled());
+      expect(mgr.snapshot().agents.a1.pendingAdmissions).toHaveLength(1);
+
+      if (mode === "expire_admission") {
+        now += 6_000;
+        (mgr as unknown as { dispatch(event: object): void }).dispatch({ type: "tick", nowMs: now });
+      } else {
+        // First expire admission -> stopping, then advance past stoppingStuckThresholdMs -> force_exit!
+        const internal = mgr as unknown as {
+          activeSpawnState: Map<string, {
+            pendingDeliverySpans: Map<string, unknown>;
+            pendingUnreadMessages: Map<string, { id: string; text: string; includeWakeFooter?: boolean; unreadLaunchId?: string }>;
+            unreadHooks: Map<string, { launchId?: string }>;
+          }>;
+          dispatch(event: object): void;
+        };
+        now += 6_000;
+        internal.dispatch({ type: "tick", nowMs: now });
+        // Re-seed pending + already-accepted unread entries to verify force_exit deduplicates and ignores already-accepted hooks!
+        dropped.length = 0;
+        boundaryResets.length = 0;
+        const st = internal.activeSpawnState.get("a1")!;
+        st.pendingDeliverySpans.set("force-cmd", { sessionInstanceId: "test-instance", span: null, mode: "busy", driverObserved: true });
+        st.pendingUnreadMessages.set("force-cmd", {
+          id: "force-cmd",
+          text: "unread",
+          includeWakeFooter: true,
+          unreadLaunchId: "l_force_exit",
+        });
+        st.unreadHooks.set("force-cmd", { launchId: "l_force_exit" });
+        // Already-accepted hook (NOT in pendingDeliverySpans) and undefined-launchId entry MUST be ignored!
+        st.unreadHooks.set("already-accepted", { launchId: "l_old_accepted" });
+        st.pendingDeliverySpans.set("no-launch", { sessionInstanceId: "test-instance", span: null, mode: "busy", driverObserved: true });
+        st.pendingUnreadMessages.set("no-launch", { id: "no-launch", text: "unread", includeWakeFooter: true });
+        now += 6_000;
+        internal.dispatch({ type: "tick", nowMs: now });
+      }
+
+      expect(dropped).toEqual([
+        { agentId: "a1", launchId: `l_${mode}`, retryable: false },
+      ]);
+      expect(boundaryResets).toEqual([{ agentId: "a1", preservePending: true }]);
+    }
+
+    // Also verify `terminate_stalled` invokes onSessionBoundaryReset(agentId, { preservePending: true })!
+    let nowStall = 1_000;
+    const stallResets: Array<{ agentId: string; preservePending: boolean }> = [];
+    const stallSession = b1Session([], "codex");
+    const stallMgr = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionFactory: (hooks) => bindFactorySession(hooks, stallSession),
+      now: () => nowStall,
+      staleThresholdMs: 5_000,
+      onSessionBoundaryReset: (agentId, opts) => {
+        stallResets.push({ agentId, ...opts });
+      },
+    });
+    stallMgr.register("a1", { launchId: "launch-stall" });
+    stallMgr.deliver("a1", { id: "stall-root", seq: 1, text: "root" });
+    await vi.waitFor(() => expect(stallMgr.snapshot().agents.a1.turnActive).toBe(true));
+    await stallSession.fire("runtime_event", { kind: "session_init", sessionId: "s-stall" });
+    nowStall += 6_000;
+    (stallMgr as unknown as { dispatch(event: object): void }).dispatch({ type: "tick", nowMs: nowStall });
+    expect(stallResets).toEqual([{ agentId: "a1", preservePending: true }]);
+
+    // Verify clean `agent:stop` (owner_request) receiving command_failed("session_stopping") emits ZERO runtime error audit and does not double-stop!
+    const auditEvents: unknown[] = [];
+    const stopSession = b1Session([], "codex");
+    const stopSpy = vi.spyOn(stopSession, "stop");
+    const stopMgr = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionFactory: (hooks) => bindFactorySession(hooks, stopSession),
+      onBotAuditEvent: (_agentId, ev) => { auditEvents.push(ev); },
+    });
+    stopMgr.register("a1", { launchId: "launch-stop" });
+    stopMgr.deliver("a1", { id: "stop-root", seq: 1, text: "root" });
+    await vi.waitFor(() => expect(stopMgr.snapshot().agents.a1.turnActive).toBe(true));
+    await stopSession.fire("runtime_event", { kind: "session_init", sessionId: "s-stop" });
+    const stopInternal = stopMgr as unknown as {
+      activeSpawnState: Map<string, { terminationSemantics: string | null }>;
+      onAgentEvent: (agentId: string, event: unknown, runtimeId: string, owner: unknown) => void;
+    };
+    const stopOwner = stopInternal.activeSpawnState.get("a1")!;
+    stopOwner.terminationSemantics = "owner_request";
+    stopInternal.onAgentEvent("a1", {
+      type: "command_failed",
+      scope: "turn",
+      commandId: "stop-root",
+      turnId: "test-turn",
+      error: { category: "cancelled", code: "session_stopping", message: "stopping", retryable: false },
+      sequence: 99,
+      sessionInstanceId: "test-instance",
+      at: Date.now(),
+    }, "codex", stopOwner);
+    expect(auditEvents).toEqual([]);
+    expect(stopSpy).not.toHaveBeenCalled();
+  });
+
+  it("needsAsyncPrep (non-batch) opens Turn 2 span when Turn 1 ends mid-prep and requeues non-unread behind unread prep on superseded", async () => {
+    let resolvePrep!: (value: { kind: "deliver"; text: string; includeWakeFooter: boolean }) => void;
+    const prepGate = new Promise<{ kind: "deliver"; text: string; includeWakeFooter: boolean }>((resolve) => {
+      resolvePrep = resolve;
+    });
+    const session = b1Session([], "codex");
+    const mgr = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionFactory: (hooks) => bindFactorySession(hooks, session),
+      sessionSupportsBatchPreparation: false,
+      prepareUnreadDelivery: () => prepGate,
+    });
+    mgr.register("a1", { launchId: "launch-nb" });
+    mgr.deliver("a1", { id: "root", seq: 1, text: "root" });
+    await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(true));
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s-nb" });
+
+    // Unread steer starts async prep while Turn 1 is active (effect.mode === "busy"),
+    // followed by a durable non-unread message queued behind it in deliveryPreparationTails.
+    mgr.deliver("a1", { id: "u-nb", seq: 2, text: "unread", includeWakeFooter: true, unreadLaunchId: "l_nb" });
+    await Promise.resolve();
+
+    // Turn 1 completes while unread prep is STILL in flight!
+    await session.fire("runtime_event", { kind: "turn_end", sessionId: "s-nb" });
+    await vi.waitFor(() => expect((mgr as unknown as { activeSpawnState: Map<string, { activeSpan: unknown }> }).activeSpawnState.get("a1")?.activeSpan).toBeNull());
+
+    // Resolve unread prep -> MUST open Turn 2's activeSpan even though effect.mode was "busy"!
+    resolvePrep({ kind: "deliver", text: "prepared-nb", includeWakeFooter: false });
+    await vi.waitFor(() => expect(session.send).toHaveBeenCalled());
+    const owner = (mgr as unknown as { activeSpawnState: Map<string, { activeSpan: unknown }> }).activeSpawnState.get("a1")!;
+    expect(owner.activeSpan).not.toBeNull();
+
+    // Part 2: durable non-unread message queued behind an in-flight unread prep when owner is superseded MUST requeue into agent.inbox!
+    let resolvePrep2!: (value: { kind: "deliver"; text: string; includeWakeFooter: boolean }) => void;
+    const prepGate2 = new Promise<{ kind: "deliver"; text: string; includeWakeFooter: boolean }>((resolve) => {
+      resolvePrep2 = resolve;
+    });
+    const session2 = b1Session([], "codex");
+    const mgr2 = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionFactory: (hooks) => bindFactorySession(hooks, session2),
+      sessionSupportsBatchPreparation: false,
+      prepareUnreadDelivery: () => prepGate2,
+    });
+    mgr2.register("a1", { launchId: "launch-nb2" });
+    mgr2.deliver("a1", { id: "root2", seq: 1, text: "root2" });
+    await vi.waitFor(() => expect(mgr2.snapshot().agents.a1.turnActive).toBe(true));
+    await session2.fire("runtime_event", { kind: "session_init", sessionId: "s-nb2" });
+
+    mgr2.deliver("a1", { id: "u-nb2", seq: 2, text: "unread2", includeWakeFooter: true, unreadLaunchId: "l_nb2" });
+    mgr2.deliver("a1", { id: "durable-behind-unread", seq: 3, text: "must-not-drop" });
+    await Promise.resolve();
+
+    // Mark owner superseded before prep2 finishes -> durable message settles as "failed" -> requeued into inbox!
+    const owner2 = (mgr2 as unknown as { activeSpawnState: Map<string, { superseded: boolean }> }).activeSpawnState.get("a1")!;
+    owner2.superseded = true;
+    resolvePrep2({ kind: "deliver", text: "prepared-2", includeWakeFooter: false });
+    await vi.waitFor(() => expect(mgr2.snapshot().agents.a1.inbox.some((m) => m.id === "durable-behind-unread")).toBe(true));
+  });
+
+  it("publishes idle on spawned when a turn completes during starting (fast finish) and suppresses error audit on clean close codes", async () => {
+    const activities: string[] = [];
+    const auditEvents: unknown[] = [];
+    let releaseStart!: () => void;
+    const startGate = new Promise<void>((resolve) => { releaseStart = resolve; });
+    const session = b1Session([], "codex");
+    const origStart = session.start.bind(session);
+    session.start = vi.fn(async (input) => {
+      const res = await origStart(input);
+      // Emit turn_end BEFORE start() resolves so turn_completed arrives while agent.status === "starting"!
+      await session.fire("runtime_event", { kind: "turn_end", sessionId: "s-fast" });
+      await startGate;
+      return res;
+    });
+    const mgr = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionFactory: (hooks) => bindFactorySession(hooks, session),
+      onAgentActivity: ({ state }) => { activities.push(state); },
+      onBotAuditEvent: (_id, event) => { auditEvents.push(event); },
+    });
+    mgr.register("a1", { launchId: "l-fast" });
+    mgr.deliver("a1", { id: "fast-root", seq: 1, text: "fast" });
+    await vi.waitFor(() => expect(activities).toContain("starting"));
+    releaseStart();
+    // spawned MUST publish "idle" because the startup turn already terminated!
+    await vi.waitFor(() => expect(activities.at(-1)).toBe("idle"));
+
+    // Clean close codes ("closed" / "session_closed") under owner_request emit ZERO error audit!
+    const owner = (mgr as unknown as { activeSpawnState: Map<string, { terminationSemantics: string | null }> }).activeSpawnState.get("a1")!;
+    owner.terminationSemantics = "owner_request";
+    (mgr as unknown as {
+      handleFailedCommand: (opts: unknown) => void;
+    }).handleFailedCommand({
+      agentId: "a1",
+      owner,
+      commandId: "non-pending-cmd",
+      inputFailure: true,
+      code: "closed",
+      detail: "closed",
+      requirePending: true,
+    });
+    expect(auditEvents).toEqual([]);
+  });
+
+  it("scopes onAgentIdleSettled strictly to the exiting agentId and recovers to idle when driverFor throws synchronously", async () => {
+    const idleSettled: string[] = [];
+    const sessions = new Map<string, ReturnType<typeof b1Session>>();
+    let failB = true;
+    const mgr = createTestManager({
+      driverFor: (agentId) => {
+        if (agentId === "bot-sync-fail" && failB) throw new Error("runtime unavailable");
+        return b1PersistentDriver();
+      },
+      sessionFactory: (hooks) => {
+        const s = b1Session([], "codex");
+        sessions.set(hooks.agentId, s);
+        return bindFactorySession(hooks, s);
+      },
+      onAgentActivity: () => {},
+      onAgentIdleSettled: (agentId) => { idleSettled.push(agentId); },
+    });
+
+    // Synchronous throw in driverFor MUST exit cleanly back to idle (never wedge at "starting")!
+    mgr.register("bot-sync-fail", { launchId: "l-fail" });
+    expect(() => mgr.deliver("bot-sync-fail", { id: "m-fail", seq: 1, text: "fail" })).toThrow("runtime unavailable");
+    expect(mgr.snapshot().agents["bot-sync-fail"]?.status).toBe("idle");
+    failB = false;
+    mgr.deliver("bot-sync-fail", { id: "m-ok", seq: 2, text: "ok" });
+    await vi.waitFor(() => expect(sessions.has("bot-sync-fail")).toBe(true));
+
+    // Exiting bot-A MUST NOT fire onAgentIdleSettled for unrelated warm-idle bot-B!
+    mgr.register("bot-A", { launchId: "l-a" });
+    mgr.register("bot-B", { launchId: "l-b" });
+    mgr.deliver("bot-A", { id: "ma", seq: 1, text: "a" });
+    mgr.deliver("bot-B", { id: "mb", seq: 1, text: "b" });
+    await vi.waitFor(() => expect(sessions.has("bot-A") && sessions.has("bot-B")).toBe(true));
+    await sessions.get("bot-A")!.fire("runtime_event", { kind: "turn_end", sessionId: "sa" });
+    await sessions.get("bot-B")!.fire("runtime_event", { kind: "turn_end", sessionId: "sb" });
+    idleSettled.length = 0;
+    await sessions.get("bot-A")!.fire("exit", { reason: "requested" });
+    await vi.waitFor(() => expect(idleSettled).toEqual(["bot-A"]));
+  });
+
+  it("R5/R9 runtime boundary contracts: onExit sync doSpawn throw notifies onUnreadDropped, session.closed rejection runs teardown+boundaryReset, startResult rejection settles+stops, and handshake_timeout/killed_stalled suppress spurious runtime audits", async () => {
+    // 1. Synchronous doSpawn throw triggered from onExit MUST notify onUnreadDropped so inFlightLaunchId never wedges!
+    const dropped: Array<{ agentId: string; launchId?: string }> = [];
+    let throwOnSecondSpawn = false;
+    let spawnCount = 0;
+    const s1 = b1Session([], "codex");
+    const mgr1 = createTestManager({
+      driverFor: () => {
+        spawnCount += 1;
+        if (spawnCount >= 2 && throwOnSecondSpawn) throw new Error("runtime_unavailable");
+        return b1PersistentDriver();
+      },
+      sessionFactory: (hooks) => bindFactorySession(hooks, s1),
+      onUnreadDropped: (agentId, launchId) => { dropped.push({ agentId, launchId }); },
+    });
+    mgr1.register("bot-exit-throw", { launchId: "l1" });
+    mgr1.deliver("bot-exit-throw", { id: "m1", seq: 1, text: "first", includeWakeFooter: true, unreadLaunchId: "l1" });
+    await vi.waitFor(() => expect(mgr1.snapshot().agents["bot-exit-throw"]?.status).toBe("running"));
+    await s1.fire("runtime_event", { kind: "turn_end", sessionId: "s1" });
+    // Enter idle_stop so a queued wake stays in agent.inbox and spawns on exit!
+    (mgr1 as unknown as { dispatch(event: object): void }).dispatch({
+      type: "tick",
+      nowMs: Date.now() + 60 * 60_000,
+    });
+    await vi.waitFor(() => expect(mgr1.snapshot().agents["bot-exit-throw"]?.status).toBe("stopping"));
+    throwOnSecondSpawn = true;
+    mgr1.deliver("bot-exit-throw", { id: "m2", seq: 2, text: "queued", includeWakeFooter: true, unreadLaunchId: "l2_queued" });
+    await s1.fire("exit", { reason: "requested" });
+    await vi.waitFor(() => expect(dropped).toContainEqual({ agentId: "bot-exit-throw", launchId: "l2_queued" }));
+    expect(mgr1.snapshot().agents["bot-exit-throw"]?.status).toBe("idle");
+
+    // 2. session.closed rejection runs full teardown + onSessionBoundaryReset (preservePending: true on established S1,
+    //    and preservePending: false on pre-establishment failure so broken startup never loops infinitely)!
+    const resets: Array<{ agentId: string; preservePending: boolean }> = [];
+    const s2 = b1Session([], "codex");
+    let rejectClosed!: (err: Error) => void;
+    const rejectedClosed = new Promise<never>((_res, rej) => { rejectClosed = rej; });
+    rejectedClosed.catch(() => {});
+    let s2Spawns = 0;
+    const mgr2 = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionFactory: (hooks) => {
+        s2Spawns += 1;
+        const bound = bindFactorySession(hooks, s2Spawns === 1 ? s2 : b1Session([], "codex"));
+        return s2Spawns === 1 ? Object.assign({}, bound, { closed: rejectedClosed }) : bound;
+      },
+      onSessionBoundaryReset: (agentId, opts) => { resets.push({ agentId, ...opts }); },
+    });
+    mgr2.register("bot-closed-rej", { launchId: "l_cr" });
+    mgr2.deliver("bot-closed-rej", { id: "m_cr", seq: 1, text: "hi" });
+    await vi.waitFor(() => expect(mgr2.snapshot().agents["bot-closed-rej"]?.status).toBe("running"));
+    await s2.fire("runtime_event", { kind: "session_init", sessionId: "s_cr" });
+    rejectClosed(new Error("transport closed unexpectedly"));
+    await vi.waitFor(() => expect(resets).toEqual([{ agentId: "bot-closed-rej", preservePending: true }]));
+
+    // 3. startResult rejection settles pending delivery, calls session.stop, and notifies unread drop!
+    const s3 = b1Session([], "codex");
+    const s3Stop = vi.spyOn(s3, "stop");
+    const s3Dropped: string[] = [];
+    const mgr3 = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionFactory: (hooks) => {
+        const bound = bindFactorySession(hooks, s3);
+        return Object.assign({}, bound, {
+          start: () => Promise.reject(Object.assign(new Error("start boom"), { code: "start_boom" })),
+        });
+      },
+      prepareUnreadDelivery: async () => ({ kind: "deliver" as const, text: "hi", includeWakeFooter: false }),
+      onUnreadDropped: (_id, launchId) => { if (launchId) s3Dropped.push(launchId); },
+    });
+    mgr3.register("bot-start-rej", { launchId: "l_sr" });
+    mgr3.deliver("bot-start-rej", { id: "m_sr", seq: 1, text: "hi", includeWakeFooter: true, unreadLaunchId: "l_sr" });
+    await vi.waitFor(() => expect(s3Stop).toHaveBeenCalled());
+    expect(s3Dropped).toEqual(["l_sr"]);
+
+    // 4. handshake_timeout & killed_stalled command_failed("session_stopping") emit ZERO spurious runtime error audits!
+    const audits: Array<{ scope: string; code: string }> = [];
+    const s4 = b1Session([], "codex");
+    const mgr4 = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionFactory: (hooks) => bindFactorySession(hooks, s4),
+      onBotAuditEvent: (_id, ev) => { if (ev.kind === "error") audits.push({ scope: ev.payload.scope, code: ev.payload.code }); },
+    });
+    mgr4.register("bot-hs", { launchId: "l_hs" });
+    mgr4.deliver("bot-hs", { id: "m_hs", seq: 1, text: "hi" });
+    await vi.waitFor(() => expect(mgr4.snapshot().agents["bot-hs"]?.status).toBe("running"));
+    const owner4 = (mgr4 as unknown as {
+      activeSpawnState: Map<string, { spawnFailureReason: string | null; terminationSemantics: string | null }>;
+    }).activeSpawnState.get("bot-hs")!;
+    owner4.spawnFailureReason = "handshake_timeout";
+    (mgr4 as unknown as { handleFailedCommand: (opts: unknown) => void }).handleFailedCommand({
+      agentId: "bot-hs",
+      owner: owner4,
+      commandId: "q_hs",
+      inputFailure: true,
+      code: "session_stopping",
+      detail: "stopping for handshake timeout",
+    });
+    owner4.spawnFailureReason = null;
+    owner4.terminationSemantics = "killed_stalled";
+    (mgr4 as unknown as { handleFailedCommand: (opts: unknown) => void }).handleFailedCommand({
+      agentId: "bot-hs",
+      owner: owner4,
+      commandId: "q_st",
+      inputFailure: true,
+      code: "session_stopping",
+      detail: "stopping for stall",
+    });
+    expect(audits).toEqual([]);
+
+    // 5. idle_timeout hibernation invokes onSessionBoundaryReset(agentId, { preservePending: true })
+    //    so pre-hibernation beacons are cleared while any racing in-flight wake in AgentRouter is preserved!
+    let nowIdle = 1_000;
+    const idleResets: Array<{ agentId: string; preservePending: boolean; dropLaunchId?: string }> = [];
+    const s5 = b1Session([], "codex");
+    const mgr5 = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionFactory: (hooks) => bindFactorySession(hooks, s5),
+      now: () => nowIdle,
+      idleTimeoutMs: 50,
+      onSessionBoundaryReset: (agentId, opts) => { idleResets.push({ agentId, ...opts }); },
+    });
+    mgr5.register("bot-hib", { launchId: "l_hib" });
+    mgr5.deliver("bot-hib", { id: "m_hib", seq: 1, text: "hi" });
+    await vi.waitFor(() => expect(mgr5.snapshot().agents["bot-hib"]?.status).toBe("running"));
+    await s5.fire("runtime_event", { kind: "turn_end", sessionId: "s_hib" });
+    nowIdle += 100;
+    (mgr5 as unknown as { dispatch(event: object): void }).dispatch({ type: "tick", nowMs: nowIdle });
+    expect(idleResets).toEqual([{ agentId: "bot-hib", preservePending: true }]);
+  });
+
+  it("R8/R12 guards: non-batch sync start throw stops session, teardown try/finally releases stripped unread on respawn throw, and register without runtimeConfig converges pending update", async () => {
+    // 1. Non-batch startAttachedSession sync throw MUST call session.stop (no leaked session).
+    const sSync = b1Session([], "codex");
+    const sSyncStop = vi.spyOn(sSync, "stop");
+    const mgrSync = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionSupportsBatchPreparation: false,
+      sessionFactory: (hooks) => {
+        const bound = bindFactorySession(hooks, sSync);
+        return Object.assign({}, bound, {
+          start: () => { throw Object.assign(new Error("sync start boom"), { code: "sync_boom" }); },
+        });
+      },
+      prepareUnreadDelivery: async () => ({ kind: "deliver" as const, text: "hi", includeWakeFooter: false }),
+    });
+    mgrSync.register("bot-sync-throw", { launchId: "l_sync" });
+    mgrSync.deliver("bot-sync-throw", { id: "m_sync", seq: 1, text: "hi", includeWakeFooter: true, unreadLaunchId: "l_sync" });
+    await vi.waitFor(() => expect(sSyncStop).toHaveBeenCalled());
+
+    // 2. Teardown with strippedInboxUnread whose synchronous respawn throws MUST still invoke onUnreadDropped(..., true).
+    const sExit = b1Session([], "codex");
+    const droppedOnThrow: Array<{ launchId: string; retryable: boolean }> = [];
+    let driverCalls = 0;
+    const mgrThrow = createTestManager({
+      driverFor: () => {
+        driverCalls += 1;
+        if (driverCalls >= 2) throw new Error("respawn driver unavailable");
+        return b1PersistentDriver();
+      },
+      sessionFactory: (hooks) => bindFactorySession(hooks, sExit),
+      onUnreadDropped: (_id, launchId, retryable) => {
+        if (launchId) droppedOnThrow.push({ launchId, retryable: Boolean(retryable) });
+      },
+    });
+    mgrThrow.register("bot-exit-throw", { launchId: "l_e1" });
+    mgrThrow.deliver("bot-exit-throw", { id: "m_e1", seq: 1, text: "first" });
+    await vi.waitFor(() => expect(mgrThrow.snapshot().agents["bot-exit-throw"]?.status).toBe("running"));
+    await sExit.fire("runtime_event", { kind: "session_init", sessionId: "s_e1" });
+    // Queue both a non-unread message (triggers respawn on exit) and an unread wake into inbox during stopping.
+    const internalThrow = mgrThrow as unknown as {
+      state: { agents: Record<string, { inbox: Array<Record<string, unknown>> }> };
+    };
+    internalThrow.state.agents["bot-exit-throw"]!.inbox.push(
+      { id: "m_e2", seq: 2, text: "keep-respawn" },
+      { id: "m_e3", seq: 3, text: "unread-wake", includeWakeFooter: true, unreadLaunchId: "l_e3" },
+    );
+    await mgrThrow.stop("bot-exit-throw").catch(() => {});
+    await sExit.fire("exit", { reason: "requested" }).catch(() => {});
+    await vi.waitFor(() => expect(droppedOnThrow).toContainEqual({ launchId: "l_e3", retryable: true }));
+
+    // 3. register() without runtimeConfig (e.g. doorbell replay) MUST still converge pendingRuntimeConfigUpdates on warm-idle session.
+    const sReg = b1Session([], "codex");
+    const sRegStop = vi.spyOn(sReg, "stop");
+    const mgrReg = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionFactory: (hooks) => bindFactorySession(hooks, sReg),
+    });
+    mgrReg.register("bot-reg-rc", {
+      launchId: "l_r1",
+      runtimeConfig: { version: 1, runtime: "codex", model: "gpt-5.4", mode: "default", runtimeConfigRevision: 1 },
+    });
+    mgrReg.deliver("bot-reg-rc", { id: "m_r1", seq: 1, text: "first" });
+    await vi.waitFor(() => expect(mgrReg.snapshot().agents["bot-reg-rc"]?.status).toBe("running"));
+    await sReg.fire("runtime_event", { kind: "session_init", sessionId: "s_r1" });
+    await expect(mgrReg.updateRuntimeConfig("bot-reg-rc", {
+      version: 1, runtime: "codex", model: "o3", mode: "default", runtimeConfigRevision: 2,
+    })).resolves.toBe("deferred");
+    await sReg.fire("runtime_event", { kind: "turn_end", sessionId: "s_r1" });
+    // Simulate a warm-idle doorbell replay arriving via register() without runtimeConfig while pending update exists.
+    mgrReg.register("bot-reg-rc", { launchId: "l_r2" });
+    await vi.waitFor(() => expect(sRegStop).toHaveBeenCalled());
+  });
+
+  it("R9/R13 guards: async-spawn runtimeConfig preservation, turn_completed crash ownership, session_activity/deliver convergence, terminate_stalled reset order, and sync start/resetSession cleanup", async () => {
+    const cfg = (rev: number, model: string) => ({
+      version: 1 as const,
+      runtime: "codex" as const,
+      model,
+      mode: "default" as const,
+      runtimeConfigRevision: rev,
+    });
+
+    // 1. updateRuntimeConfig arriving during async sessionFactory open defers & survives attach(), then converges on turn_end.
+    let releaseOpen!: () => void;
+    const sSpawn1 = b1Session([], "codex");
+    const sSpawn1Stop = vi.spyOn(sSpawn1, "stop");
+    let openCount = 0;
+    const mgrSpawn = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionFactory: (hooks) => {
+        openCount += 1;
+        if (openCount === 1) {
+          const bound = bindFactorySession(hooks, sSpawn1);
+          return new Promise<typeof bound>((res) => { releaseOpen = () => res(bound); }) as never;
+        }
+        return bindFactorySession(hooks, b1Session([], "codex"));
+      },
+    });
+    mgrSpawn.register("bot-open-rc", { launchId: "l_o1", runtimeConfig: cfg(1, "gpt-5.4") });
+    mgrSpawn.deliver("bot-open-rc", { id: "m_o1", seq: 1, text: "hi" });
+    await expect(mgrSpawn.updateRuntimeConfig("bot-open-rc", cfg(2, "o3"))).resolves.toBe("deferred");
+    releaseOpen();
+    await vi.waitFor(() => expect(mgrSpawn.snapshot().agents["bot-open-rc"]?.status).toBe("running"));
+    await sSpawn1.fire("runtime_event", { kind: "turn_end", sessionId: "s_o1" });
+    await vi.waitFor(() => expect(sSpawn1Stop).toHaveBeenCalled());
+
+    // 2. turn_completed convergence whose updateSettings resolves after S1 exits & S2 spawns MUST NOT poison S2 with resetting!
+    let resolveSettings!: (v: { status: "unsupported" }) => void;
+    const sOld = b1Session([], "codex");
+    sOld.updateSettings = vi.fn(() => new Promise<{ status: "unsupported" }>((res) => { resolveSettings = res; }));
+    const sNew = b1Session([], "codex");
+    let sIdx = 0;
+    const mgrOwn = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionFactory: (hooks) => {
+        sIdx += 1;
+        return bindFactorySession(hooks, sIdx === 1 ? sOld : sNew);
+      },
+    });
+    mgrOwn.register("bot-own-rc", { launchId: "l_w1", runtimeConfig: cfg(1, "gpt-5.4") });
+    mgrOwn.deliver("bot-own-rc", { id: "m_w1", seq: 1, text: "t1" });
+    await vi.waitFor(() => expect(mgrOwn.snapshot().agents["bot-own-rc"]?.status).toBe("running"));
+    await expect(mgrOwn.updateRuntimeConfig("bot-own-rc", {
+      ...cfg(2, "gpt-5.4"),
+      reasoningEffort: "high",
+    })).resolves.toBe("deferred");
+    await sOld.fire("runtime_event", { kind: "turn_end", sessionId: "s_w1" });
+    await vi.waitFor(() => expect(sOld.updateSettings).toHaveBeenCalledTimes(1));
+    // Crash S1 while updateSettings is in flight, then spawn S2!
+    await sOld.fire("exit", { code: 1 });
+    mgrOwn.register("bot-own-rc", { launchId: "l_w2", runtimeConfig: { ...cfg(2, "gpt-5.4"), reasoningEffort: "high" } });
+    mgrOwn.deliver("bot-own-rc", { id: "m_w2", seq: 2, text: "t2" });
+    await vi.waitFor(() => expect(mgrOwn.snapshot().agents["bot-own-rc"]?.status).toBe("running"));
+    resolveSettings({ status: "unsupported" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mgrOwn.snapshot().agents["bot-own-rc"]?.resetting).toBe(false);
+
+    // 3. session_activity -> idle converges deferred runtimeConfig (no wedge on subsequent non-register deliver).
+    const sAct = b1Session([], "codex");
+    const sActStop = vi.spyOn(sAct, "stop");
+    const mgrAct = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionFactory: (hooks) => bindFactorySession(hooks, sAct),
+    });
+    mgrAct.register("bot-act-rc", { launchId: "l_a1", runtimeConfig: cfg(1, "gpt-5.4") });
+    mgrAct.deliver("bot-act-rc", { id: "m_a1", seq: 1, text: "t1" });
+    await vi.waitFor(() => expect(mgrAct.snapshot().agents["bot-act-rc"]?.status).toBe("running"));
+    await sAct.fire("runtime_event", { kind: "turn_end", sessionId: "s_a1" });
+    await sAct.pushAgentEvent({ type: "session_activity", observation: { status: "running", source: "native" } });
+    await expect(mgrAct.updateRuntimeConfig("bot-act-rc", cfg(2, "o3"))).resolves.toBe("deferred");
+    await sAct.pushAgentEvent({ type: "session_activity", observation: { status: "idle", source: "native" } });
+    await vi.waitFor(() => expect(sActStop).toHaveBeenCalled());
+
+    // 4. terminate_stalled calls onSessionBoundaryReset BEFORE session.stop() and sets terminationSemantics first.
+    const order: string[] = [];
+    const sOrd = b1Session([], "codex");
+    sOrd.stop = vi.fn(async () => {
+      order.push("session.stop");
+      return { status: "accepted" as const, requestId: "r" };
+    });
+    let nowOrd = 1_000;
+    const mgrOrd = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionFactory: (hooks) => bindFactorySession(hooks, sOrd),
+      now: () => nowOrd,
+      staleThresholdMs: 50,
+      onSessionBoundaryReset: () => { order.push("boundary_reset"); },
+    });
+    mgrOrd.register("bot-ord", { launchId: "l_ord" });
+    mgrOrd.deliver("bot-ord", { id: "m_ord", seq: 1, text: "hi" });
+    await vi.waitFor(() => expect(mgrOrd.snapshot().agents["bot-ord"]?.status).toBe("running"));
+    nowOrd += 100;
+    (mgrOrd as unknown as { dispatch(event: object): void }).dispatch({ type: "tick", nowMs: nowOrd });
+    expect(order).toEqual(["boundary_reset", "session.stop"]);
+
+    // 5. Sync throw in batch/direct session.start() cleans up sessions map & stops leaked session (failedOpen).
+    const sLeak = b1Session([], "codex");
+    const sLeakStop = vi.spyOn(sLeak, "stop");
+    const mgrLeak = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionSupportsBatchPreparation: true,
+      sessionFactory: (hooks) => {
+        const bound = bindFactorySession(hooks, sLeak);
+        return Object.assign({}, bound, {
+          start: () => { throw Object.assign(new Error("sync open throw"), { code: "sync_open_boom" }); },
+        });
+      },
+    });
+    mgrLeak.register("bot-leak", { launchId: "l_lk" });
+    mgrLeak.deliver("bot-leak", { id: "m_lk", seq: 1, text: "hi" });
+    await vi.waitFor(() => expect(sLeakStop).toHaveBeenCalled());
+    expect((mgrLeak as unknown as { sessions: Map<string, unknown> }).sessions.has("bot-leak")).toBe(false);
+    expect(mgrLeak.snapshot().agents["bot-leak"]?.status).toBe("idle");
+
+    // 6. Unaccepted mid-steer non-unread message (agent:event / IM) hitting command_failed(scope=input, session_closed)
+    //    on crash is requeued into agent.inbox (never dropped), while owner stop does NOT requeue it!
+    const sEv = b1Session([], "codex");
+    const mgrEv = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionFactory: (hooks) => bindFactorySession(hooks, sEv),
+    });
+    mgrEv.register("bot-ev-crash", { launchId: "l_ev1" });
+    mgrEv.deliver("bot-ev-crash", { id: "m_ev_root", seq: 1, text: "root" });
+    await vi.waitFor(() => expect(mgrEv.snapshot().agents["bot-ev-crash"]?.status).toBe("running"));
+    await sEv.fire("runtime_event", { kind: "session_init", sessionId: "s_ev1" });
+    sEv.send = vi.fn(async () => ({ status: "queued" as const, reason: "unsafe_boundary" as const, commandId: "m_ev_steer" }));
+    mgrEv.deliver("bot-ev-crash", { id: "m_ev_steer", seq: 2, text: "important webhook" });
+    await Promise.resolve();
+    await sEv.pushAgentEvent({
+      type: "command_failed",
+      scope: "input",
+      commandId: "m_ev_steer",
+      turnId: "test-turn",
+      error: { category: "process", code: "session_closed", message: "crashed", retryable: false },
+    });
+    expect(mgrEv.snapshot().agents["bot-ev-crash"]?.inbox.some((m) => m.id === "m_ev_steer")).toBe(true);
   });
 });

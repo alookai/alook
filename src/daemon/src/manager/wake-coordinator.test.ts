@@ -1,613 +1,334 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { HostCommand } from "@alook/shared";
 import { WakeCoordinator } from "./wake-coordinator.js";
 
-type Wake = Extract<HostCommand, { type: "agent:wake" }>;
+type WakeCommand = Extract<HostCommand, { type: "agent:wake" }>;
 
-function wake(agentId: string, channel: string, seq: number, launchId = `${agentId}-${channel}-${seq}`): Wake {
-  return {
-    type: "agent:wake",
-    agentId,
-    launchId,
-    config: {} as Wake["config"],
-    unreadNotice: { kind: "unread_notice", channel, latestSeq: seq },
-  };
-}
+const wake = (agentId: string, channel: string, latestSeq: number, launchId = `l-${latestSeq}`): WakeCommand => ({
+  type: "agent:wake",
+  agentId,
+  launchId,
+  config: { runtime: "codex" } as WakeCommand["config"],
+  unreadNotice: { kind: "unread_notice", channel, latestSeq },
+});
 
-const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const tick = () => new Promise<void>((r) => setImmediate(r));
 
-describe("WakeCoordinator", () => {
-  it("admits only one active turn per agent across channels", async () => {
-    const coordinator = new WakeCoordinator();
-    let release!: () => void;
-    const blocked = new Promise<void>((resolve) => { release = resolve; });
-    const dispatch = vi.fn(async () => blocked);
+describe("WakeCoordinator (0-Map 1-bit UnreadDoorbell + monotonic sessionEpoch)", () => {
+  it("coalesces bursts behind inFlight into dirty and flushes once on recordAccepted with fresh launchId", async () => {
+    const coord = new WakeCoordinator();
+    const dispatched: WakeCommand[] = [];
+    const dispatch = async (cmd: WakeCommand) => { dispatched.push(cmd); };
 
-    const first = coordinator.run(wake("a1", "/s/c1", 1), dispatch);
+    expect(await coord.run(wake("a1", "/s/c", 10, "l10"), dispatch)).toEqual({ state: "accepted" });
+    expect(dispatched).toHaveLength(1);
+
+    // Exact paired local+WS duplicate notice is suppressed without dirtying.
+    expect(await coord.run(wake("a1", "/s/c", 10, "l10_ws"), dispatch)).toEqual({ state: "suppressed", coveredSeq: 10 });
+    // Newer wakes behind inFlight coalesce into a single dirty flag.
+    expect(await coord.run(wake("a1", "/s/c", 11, "l11"), dispatch)).toEqual({ state: "suppressed", coveredSeq: 11 });
+    expect(await coord.run(wake("a1", "/s/c", 12, "l12"), dispatch)).toEqual({ state: "suppressed", coveredSeq: 12 });
+    expect(dispatched).toHaveLength(1);
+
+    // Accepting l10 flushes the coalesced burst once with a fresh launchId.
+    const epoch = coord.modelSeenGeneration("a1");
+    expect(coord.recordAccepted("a1", epoch, { launchId: "l10" })).toBe(true);
     await tick();
-    await expect(coordinator.run(wake("a1", "/s/c2", 1), dispatch)).resolves.toMatchObject({ state: "suppressed" });
-    expect(dispatch).toHaveBeenCalledTimes(1);
-    release();
-    await expect(first).resolves.toEqual({ state: "accepted" });
+    expect(dispatched).toHaveLength(2);
+    expect(dispatched[1]!.unreadNotice.latestSeq).toBe(12);
+    expect(dispatched[1]!.launchId).not.toBe("l12");
   });
 
-  it("delivers the first higher watermark into an active agent after the prior wake was seen", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async (command: Wake) => {
-      coordinator.recordDeliveryAck(command.agentId, command.launchId, "ok");
-    });
+  it("clears dirty without extra flush when JIT pull captured current dirtyVersion before recordAccepted/recordSkipped", async () => {
+    const coord = new WakeCoordinator();
+    const dispatched: WakeCommand[] = [];
+    const dispatch = async (cmd: WakeCommand) => { dispatched.push(cmd); };
 
-    await coordinator.run(wake("a1", "/s/c", 1), dispatch);
-    coordinator.recordAgentActivity("a1", "running");
-    coordinator.recordModelSeen("a1", [{ channel: "/s/c", seq: "#1" }], 0);
+    await coord.run(wake("a1", "/s/c", 1, "l1"), dispatch);
+    await coord.run(wake("a1", "/s/c", 2, "l2"), dispatch);
+    const pullToken = coord.beginInboxPull("a1");
+    // JIT pull ran AFTER l2 arrived -> accepting with pullToken.dirtyVersion clears dirty (zero extra pull).
+    coord.recordAccepted("a1", pullToken.epoch, { launchId: "l1", dirtyVersion: pullToken.dirtyVersion });
+    await tick();
+    expect(dispatched).toHaveLength(1);
 
-    await expect(coordinator.run(wake("a1", "/s/c", 2), dispatch)).resolves.toEqual({ state: "accepted" });
-    expect(dispatch.mock.calls.map(([command]) => command.unreadNotice.latestSeq)).toEqual([1, 2]);
+    // If a new wake arrives AFTER pullToken was captured, dirtyVersion diverges and flush runs!
+    await coord.run(wake("a1", "/s/c", 3, "l3"), dispatch);
+    const pullToken2 = coord.beginInboxPull("a1");
+    await coord.run(wake("a1", "/s/c", 4, "l4"), dispatch);
+    coord.recordSkipped("a1", pullToken2.epoch, "l3", pullToken2.dirtyVersion);
+    await tick();
+    expect(dispatched).toHaveLength(3);
   });
 
-  it("coalesces a five-message busy burst into one active-agent delivery until the pull covers it", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async (command: Wake) => {
-      coordinator.recordDeliveryAck(command.agentId, command.launchId, "ok");
-    });
+  it("holds waitingForPull on truncated/fallback until drained recordPullSettled or idle, and ignores multi-page hasMore", async () => {
+    const coord = new WakeCoordinator();
+    const dispatched: WakeCommand[] = [];
+    const dispatch = async (cmd: WakeCommand) => { dispatched.push(cmd); };
 
-    await coordinator.run(wake("a1", "/s/c", 1), dispatch);
-    coordinator.recordAgentActivity("a1", "running");
-    coordinator.recordModelSeen("a1", [{ channel: "/s/c", seq: "#1" }], 0);
+    coord.recordAgentActivity("a1", "running");
+    await coord.run(wake("a1", "/s/c", 25, "l25"), dispatch);
+    const epoch = coord.modelSeenGeneration("a1");
+    coord.recordAccepted("a1", epoch, { truncated: true, launchId: "l25" });
 
-    await expect(coordinator.run(wake("a1", "/s/c", 2), dispatch)).resolves.toEqual({ state: "accepted" });
-    for (let seq = 3; seq <= 6; seq++) {
-      await expect(coordinator.run(wake("a1", "/s/c", seq), dispatch)).resolves.toMatchObject({
-        state: "suppressed",
-      });
-    }
-    expect(dispatch.mock.calls.map(([command]) => command.unreadNotice.latestSeq)).toEqual([1, 2]);
+    // Duplicate wake of same notice does not dirty; new wake sets dirty while held by waitingForPull.
+    expect(await coord.run(wake("a1", "/s/c", 25, "l25_dup"), dispatch)).toEqual({ state: "suppressed", coveredSeq: 25 });
+    expect(await coord.run(wake("a1", "/s/c", 26, "l26"), dispatch)).toEqual({ state: "suppressed", coveredSeq: 26 });
+    expect(dispatched).toHaveLength(1);
 
-    coordinator.recordModelSeen("a1", [{ channel: "/s/c", seq: "#6" }], 0);
+    // Multi-page pull (hasMore: true) keeps waitingForPull (zero steer storm).
+    const pull1 = coord.beginInboxPull("a1");
+    coord.recordPullSettled("a1", pull1, { hasMore: true, drained: true });
     await tick();
-    expect(dispatch).toHaveBeenCalledTimes(2);
+    expect(dispatched).toHaveLength(1);
+
+    // Final drained pull at same dirtyVersion clears waitingForPull AND dirty (zero redundant pull).
+    coord.recordPullSettled("a1", pull1, { hasMore: false, drained: true });
+    await tick();
+    expect(dispatched).toHaveLength(1);
+
+    // If a wake arrives DURING an in-flight inbox pull, dirtyVersion advances so recordPullSettled flushes it!
+    await coord.run(wake("a1", "/s/c", 27, "l27"), dispatch);
+    coord.recordAccepted("a1", epoch, { fallback: true, launchId: "l27" });
+    const pull2 = coord.beginInboxPull("a1");
+    await coord.run(wake("a1", "/s/c", 28, "l28"), dispatch);
+    coord.recordPullSettled("a1", pull2, { hasMore: false, drained: true });
+    await tick();
+    expect(dispatched).toHaveLength(3);
   });
 
-  it("re-arms one active delivery when a pull covers the admitted wake but not a newer desired watermark", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async (command: Wake) => {
-      coordinator.recordDeliveryAck(command.agentId, command.launchId, "ok");
-    });
+  it("retryable recordReturned waits for idle when active, ignores undrained pulls, and flushes once on idle", async () => {
+    const coord = new WakeCoordinator();
+    const dispatched: WakeCommand[] = [];
+    const dispatch = async (cmd: WakeCommand) => { dispatched.push(cmd); };
 
-    await coordinator.run(wake("a1", "/s/c", 1), dispatch);
-    coordinator.recordAgentActivity("a1", "running");
-    coordinator.recordModelSeen("a1", [{ channel: "/s/c", seq: "#1" }], 0);
-    await coordinator.run(wake("a1", "/s/c", 2), dispatch);
-    await coordinator.run(wake("a1", "/s/c", 3), dispatch);
-    expect(dispatch.mock.calls.map(([command]) => command.unreadNotice.latestSeq)).toEqual([1, 2]);
+    coord.recordAgentActivity("a1", "running");
+    await coord.run(wake("a1", "/s/c", 5, "l5"), dispatch);
+    const epoch = coord.modelSeenGeneration("a1");
+    coord.recordAccepted("a1", epoch, { launchId: "l5" });
 
-    coordinator.recordModelSeen("a1", [{ channel: "/s/c", seq: "#2" }], 0);
+    coord.recordReturned("a1", epoch, { retryable: true, launchId: "l5" });
     await tick();
-    expect(dispatch.mock.calls.map(([command]) => command.unreadNotice.latestSeq)).toEqual([1, 2, 3]);
+    expect(dispatched).toHaveLength(1); // active === true -> waits for idle
+
+    // Undrained peek pull (ackPulled: false) must NOT clear dirty!
+    const peek = coord.beginInboxPull("a1");
+    coord.recordPullSettled("a1", peek, { hasMore: false, drained: false });
+    await tick();
+    expect(dispatched).toHaveLength(1);
+
+    coord.recordAgentActivity("a1", "idle");
+    await tick();
+    expect(dispatched).toHaveLength(2);
+    expect(dispatched[1]!.launchId).not.toBe("l5");
   });
 
-  it("keeps a later channel covered when the active reminder pull observes only an earlier channel", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async (command: Wake) => {
-      coordinator.recordDeliveryAck(command.agentId, command.launchId, "ok");
-    });
+  it("monotonic sessionEpoch drops stale callbacks and preserves pending/inFlight/unacked work only when preservePending=true", async () => {
+    const coord = new WakeCoordinator();
+    const dispatched: WakeCommand[] = [];
+    const dispatch = async (cmd: WakeCommand) => { dispatched.push(cmd); };
 
-    await coordinator.run(wake("a1", "/s/root", 1), dispatch);
-    coordinator.recordAgentActivity("a1", "running");
-    coordinator.recordModelSeen("a1", [{ channel: "/s/root", seq: "#1" }], 0);
+    coord.recordAgentActivity("a1", "running");
+    await coord.run(wake("a1", "/s/c", 10, "l10"), dispatch);
+    const e0 = coord.modelSeenGeneration("a1");
+    const pull0 = coord.beginInboxPull("a1");
+    coord.recordAccepted("a1", e0, { launchId: "l10" });
 
-    await coordinator.run(wake("a1", "/s/c1", 2), dispatch);
-    await coordinator.run(wake("a1", "/s/c2", 7), dispatch);
-    expect(dispatch.mock.calls.map(([command]) => command.unreadNotice.channel)).toEqual(["/s/root", "/s/c1"]);
+    // Mid-turn boundary with unacked active-turn beacon (preservePending=true, hasUnackedWork=true):
+    coord.invalidate("a1", true, true);
+    expect(coord.modelSeenGeneration("a1")).toBe(e0 + 1);
+    expect(coord.recordAccepted("a1", e0, { launchId: "l10" })).toBe(false);
+    expect(coord.recordReturned("a1", e0, { retryable: true, launchId: "l10" })).toBe(false);
+    expect(coord.recordPullSettled("a1", pull0, { hasMore: false, drained: true })).toBe(false);
+    expect(dispatched).toHaveLength(1);
 
-    coordinator.recordModelSeen("a1", [{ channel: "/s/c1", seq: "#2" }], 0);
+    coord.recordAgentActivity("a1", "idle");
     await tick();
-    expect(dispatch.mock.calls.map(([command]) => command.unreadNotice.channel)).toEqual([
-      "/s/root",
-      "/s/c1",
-      "/s/c2",
-    ]);
+    expect(dispatched).toHaveLength(2);
+
+    // Boundary with preservePending=true and NO pending/inFlight/unacked work does NOT re-wake!
+    const e1 = coord.modelSeenGeneration("a1");
+    coord.recordAccepted("a1", e1, { launchId: dispatched[1]!.launchId });
+    coord.invalidate("a1", true, false);
+    coord.recordAgentActivity("a1", "idle");
+    await tick();
+    expect(dispatched).toHaveLength(2);
+
+    // Hard stop boundary (preservePending=false) drops dirty and never re-wakes on idle.
+    await coord.run(wake("a1", "/s/c", 12, "l12"), dispatch);
+    coord.invalidate("a1", false, true);
+    coord.recordAgentActivity("a1", "idle");
+    await tick();
+    expect(dispatched).toHaveLength(3);
   });
 
-  it("re-arms an unseen channel when a multi-channel admission pull observes only its sibling", async () => {
-    const coordinator = new WakeCoordinator();
-    let releaseInitial!: () => void;
-    const initialBlocked = new Promise<void>((resolve) => { releaseInitial = resolve; });
-    const dispatch = vi.fn(async (command: Wake) => {
-      coordinator.recordDeliveryAck(command.agentId, command.launchId, "ok");
-      if (command.launchId === "initial") await initialBlocked;
-    });
+  it("guards waitingForPullLaunchId and releaseInFlight against mismatched launchIds and flushes dirty on idle delivery error", async () => {
+    const coord = new WakeCoordinator();
+    const dispatched: WakeCommand[] = [];
+    const dispatch = async (cmd: WakeCommand) => { dispatched.push(cmd); };
 
-    const initial = coordinator.run(wake("a1", "/s/root", 1, "initial"), dispatch);
+    // Idle delivery error flushes coalesced dirty wake automatically.
+    await coord.run(wake("a1", "/s/c", 1, "l1"), dispatch);
+    await coord.run(wake("a1", "/s/c", 2, "l2"), dispatch);
+    coord.recordDeliveryAck("a1", "unrelated", "error");
     await tick();
-    await coordinator.run(wake("a1", "/s/c1", 2, "c1"), dispatch);
-    await coordinator.run(wake("a1", "/s/c2", 7, "c2"), dispatch);
-    coordinator.recordModelSeen("a1", [{ channel: "/s/root", seq: "#1" }], 0);
-    releaseInitial();
-    await initial;
-
-    expect(dispatch.mock.calls.map(([command]) => command.unreadNotice.channel)).toEqual([
-      "/s/root",
-      "/s/c2",
-    ]);
-
-    coordinator.recordModelSeen("a1", [{ channel: "/s/c1", seq: "#2" }], 0);
+    expect(dispatched).toHaveLength(1);
+    coord.recordDeliveryAck("a1", "l1", "error");
     await tick();
-    expect(dispatch.mock.calls.map(([command]) => command.unreadNotice.channel)).toEqual([
-      "/s/root",
-      "/s/c2",
-      "/s/c2",
-    ]);
+    expect(dispatched).toHaveLength(2);
 
-    coordinator.recordModelSeen("a1", [{ channel: "/s/c2", seq: "#7" }], 0);
+    // Stale fallback recordAccepted / recordReturned for l1 never clobbers l2's waitingForPullLaunchId!
+    coord.recordAgentActivity("a1", "running");
+    const epoch = coord.modelSeenGeneration("a1");
+    const l2Id = dispatched[1]!.launchId;
+    coord.recordAccepted("a1", epoch, { truncated: true, launchId: l2Id });
+    coord.recordAccepted("a1", epoch, { fallback: true, launchId: "l1" });
+    coord.recordReturned("a1", epoch, { retryable: false, launchId: "l1" });
+    expect(await coord.run(wake("a1", "/s/c", 3, "l3"), dispatch)).toEqual({ state: "suppressed", coveredSeq: 3 });
+
+    // Mismatched releaseInFlight after invalidate does NOT flush while still idle/stopping!
+    coord.invalidate("a1", true, false);
+    coord.releaseInFlight("a1", "l3", true);
     await tick();
-    expect(dispatch).toHaveBeenCalledTimes(3);
+    expect(dispatched).toHaveLength(2);
+
+    // Matching releaseInFlight(retryable=true) on idle flushes cleanly!
+    coord.recordAgentActivity("a1", "idle");
+    await tick();
+    expect(dispatched).toHaveLength(3);
   });
 
-  it("replaces a failed working delivery without dropping the runtime-active lane", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async (command: Wake) => {
-      if (command.launchId === "initial") coordinator.recordDeliveryAck("a1", "initial", "ok");
-    });
+  it("deduplicates local+WS wake twins behind inFlight, strips sessionId on replay, rejects stale pre-truncation pulls, re-flushes on dispatch throw, and keeps active across invalidate(false)", async () => {
+    const coord = new WakeCoordinator();
+    const dispatched: WakeCommand[] = [];
+    let throwFirst = false;
+    const dispatch = async (cmd: WakeCommand) => {
+      dispatched.push(cmd);
+      if (throwFirst) {
+        throwFirst = false;
+        throw new Error("dispatch boom");
+      }
+    };
 
-    await coordinator.run(wake("a1", "/s/c", 1, "initial"), dispatch);
-    coordinator.recordAgentActivity("a1", "running");
-    coordinator.recordModelSeen("a1", [{ channel: "/s/c", seq: "#1" }], 0);
+    // 1. Local + WS wake twins behind inFlight only advance desired ONCE and never bump dirtyVersion twice.
+    let desiredCalls = 0;
+    const onDesired = () => { desiredCalls += 1; };
+    await coord.run({ ...wake("a1", "/s/c", 1, "l1"), sessionId: "sess_old" }, dispatch, onDesired);
+    expect(desiredCalls).toBe(1);
+    const pullBefore = coord.beginInboxPull("a1");
+    await coord.run({ ...wake("a1", "/s/c", 2, "l2_local"), sessionId: "sess_old" }, dispatch, onDesired);
+    const pullAfterFirstTwin = coord.beginInboxPull("a1");
+    await coord.run({ ...wake("a1", "/s/c", 2, "l2_ws"), sessionId: "sess_old" }, dispatch, onDesired);
+    const pullAfterSecondTwin = coord.beginInboxPull("a1");
+    expect(desiredCalls).toBe(2);
+    expect(pullAfterSecondTwin.dirtyVersion).toBe(pullAfterFirstTwin.dirtyVersion);
+    expect(pullAfterFirstTwin.dirtyVersion).toBeGreaterThan(pullBefore.dirtyVersion);
 
-    await coordinator.run(wake("a1", "/s/c", 2, "working_failed"), dispatch);
-    await coordinator.run(wake("a1", "/s/c", 3, "working_replacement"), dispatch);
-    coordinator.recordDeliveryAck("a1", "working_failed", "error");
+    // 2. Stale pull started BEFORE truncated/fallback wake cannot clear waitingForPullLaunchId; fresh pull CAN.
+    coord.recordAgentActivity("a1", "running");
+    const epoch = coord.modelSeenGeneration("a1");
+    coord.recordAccepted("a1", epoch, { launchId: "l1" });
     await tick();
+    expect(dispatched).toHaveLength(2);
+    // Doorbell replay MUST strip stale sessionId!
+    expect(dispatched[1]!.launchId).toMatch(/^doorbell-/);
+    expect(dispatched[1]!.sessionId).toBeUndefined();
 
-    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual([
-      "initial",
-      "working_failed",
-      "working_replacement",
-    ]);
-  });
-
-  it("reconciles a pending active wake when model-seen beats the delivery ack", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async () => {});
-
-    await coordinator.run(wake("a1", "/s/c", 1, "launch_1"), dispatch);
-    coordinator.recordAgentActivity("a1", "running");
-    coordinator.recordModelSeen("a1", [{ channel: "/s/c", seq: "#1" }], 0);
-    await coordinator.run(wake("a1", "/s/c", 2, "launch_2"), dispatch);
-    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual(["launch_1"]);
-
-    coordinator.recordDeliveryAck("a1", "launch_1", "ok");
+    const replayId = dispatched[1]!.launchId;
+    coord.recordAccepted("a1", epoch, { truncated: true, launchId: replayId });
+    const freshPull = coord.beginInboxPull("a1");
+    expect(coord.isPullTokenCurrent("a1", freshPull)).toBe(true);
+    await coord.run(wake("a1", "/s/c", 3, "l3"), dispatch);
+    // pullBefore had dirtyVersion < replay's inFlightDirtyVersion -> MUST return false and NOT flush l3!
+    expect(coord.recordPullSettled("a1", pullBefore, { hasMore: false, drained: true })).toBe(false);
     await tick();
-    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual(["launch_1", "launch_2"]);
-  });
-
-  it("lets the first reminder pull cover a higher pre-observation burst even when its ack is delayed", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async () => {});
-    await coordinator.run(wake("a1", "/s/c", 5, "initial"), dispatch);
-    await coordinator.run(wake("a1", "/s/c", 6), dispatch);
-    expect(dispatch).toHaveBeenCalledTimes(1);
-
-    const generation = coordinator.modelSeenGeneration("a1");
-    expect(coordinator.recordModelSeen("a1", [{ channel: "/s/c", seq: "#6" }], generation)).toBe(true);
-    coordinator.recordDeliveryAck("a1", "initial", "ok");
-    coordinator.recordAgentActivity("a1", "idle");
+    expect(dispatched).toHaveLength(2);
+    // isPullTokenCurrent returns false for stale pull tokens after newer wake / accept!
+    expect(coord.isPullTokenCurrent("a1", pullBefore)).toBe(false);
+    expect(coord.isPullTokenCurrent("a1", freshPull)).toBe(false);
+    // Fresh pull started AFTER replay accepted (before l3 arrived) clears waitingForPull and flushes l3!
+    expect(coord.recordPullSettled("a1", freshPull, { hasMore: false, drained: true })).toBe(true);
     await tick();
-    expect(dispatch).toHaveBeenCalledTimes(1);
-  });
+    expect(dispatched).toHaveLength(3);
 
-  it("does not strand an acknowledged but unobserved admission across idle", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async (command: Wake) => {
-      coordinator.recordDeliveryAck(command.agentId, command.launchId, "ok");
-    });
-
-    await coordinator.run(wake("a1", "/s/c", 5, "initial"), dispatch);
-    coordinator.recordAgentActivity("a1", "idle");
-    await tick();
-    await coordinator.run(wake("a1", "/s/c", 5, "durable_retry"), dispatch);
-    await tick();
-
-    expect(dispatch).toHaveBeenCalledTimes(2);
-
-    coordinator.recordModelSeen("a1", [{ channel: "/s/c", seq: "#5" }], 0);
-    coordinator.recordAgentActivity("a1", "idle");
-    await tick();
-    expect(dispatch).toHaveBeenCalledTimes(2);
-  });
-
-  it("does not strand an unobserved admission when idle precedes its delivery ack", async () => {
-    const coordinator = new WakeCoordinator();
-    let releaseInitial!: () => void;
-    const initialBlocked = new Promise<void>((resolve) => { releaseInitial = resolve; });
-    const dispatch = vi.fn(async (command: Wake) => {
-      if (command.launchId === "initial") await initialBlocked;
-      coordinator.recordDeliveryAck(command.agentId, command.launchId, "ok");
-    });
-
-    const initial = coordinator.run(wake("a1", "/s/c", 5, "initial"), dispatch);
-    await tick();
-    coordinator.recordAgentActivity("a1", "idle");
-    releaseInitial();
-    await initial;
-    await coordinator.run(wake("a1", "/s/c", 5, "durable_retry"), dispatch);
-    await tick();
-
-    expect(dispatch).toHaveBeenCalledTimes(2);
-
-    coordinator.recordModelSeen("a1", [{ channel: "/s/c", seq: "#5" }], 0);
-    coordinator.recordAgentActivity("a1", "idle");
-    await tick();
-    expect(dispatch).toHaveBeenCalledTimes(2);
-  });
-
-  it("promotes a same-watermark replacement already coalesced before idle", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async (command: Wake) => {
-      coordinator.recordDeliveryAck(command.agentId, command.launchId, "ok");
-    });
-
-    await coordinator.run(wake("a1", "/s/c", 5, "initial"), dispatch);
-    await coordinator.run(wake("a1", "/s/c", 5, "durable_retry"), dispatch);
-    coordinator.recordAgentActivity("a1", "idle");
-    await tick();
-
-    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual([
-      "initial",
-      "durable_retry",
-    ]);
-
-    coordinator.recordModelSeen("a1", [{ channel: "/s/c", seq: "#5" }], 0);
-    coordinator.recordAgentActivity("a1", "idle");
-    await tick();
-    expect(dispatch).toHaveBeenCalledTimes(2);
-  });
-
-  it("suppresses an old wake after model-seen confirmation", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async () => {});
-    coordinator.recordModelSeen("a1", [{ channel: "/s/c", seq: "#9" }], 0);
-    await expect(coordinator.run(wake("a1", "/s/c", 9), dispatch)).resolves.toEqual({
-      state: "suppressed",
-      coveredSeq: 9,
-    });
-    expect(dispatch).not.toHaveBeenCalled();
-  });
-
-  it("admits a higher seq after model-seen coverage and idle", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async () => {});
-    coordinator.recordModelSeen("a1", [{ channel: "/s/c", seq: "#5" }], 0);
-    coordinator.recordAgentActivity("a1", "idle");
-    await expect(coordinator.run(wake("a1", "/s/c", 6), dispatch)).resolves.toEqual({ state: "accepted" });
-    expect(dispatch).toHaveBeenCalledTimes(1);
-  });
-
-  it("re-arms after an error wake ack", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async () => {});
-    await coordinator.run(wake("a1", "/s/c", 5, "failed"), dispatch);
-    coordinator.recordDeliveryAck("a1", "failed", "error");
-    await coordinator.run(wake("a1", "/s/c", 5, "retry"), dispatch);
-    expect(dispatch).toHaveBeenCalledTimes(2);
-  });
-
-  it("fences a pull that began before stop while preserving committed seen", () => {
-    const coordinator = new WakeCoordinator();
-    coordinator.recordModelSeen("a1", [{ channel: "/s/c", seq: "#3" }], 0);
-    const staleGeneration = coordinator.modelSeenGeneration("a1");
-    coordinator.invalidate("a1", false);
-    expect(coordinator.recordModelSeen("a1", [{ channel: "/s/c", seq: "#8" }], staleGeneration)).toBe(false);
-    expect(coordinator.modelSeenGeneration("a1")).toBe(1);
-  });
-
-  it("keeps different agents independent", async () => {
-    const coordinator = new WakeCoordinator();
-    let release!: () => void;
-    const blocked = new Promise<void>((resolve) => { release = resolve; });
-    const dispatchA = vi.fn(async () => blocked);
-    const dispatchB = vi.fn(async () => {});
-    const first = coordinator.run(wake("a1", "/s/c", 1), dispatchA);
-    await tick();
-    await expect(coordinator.run(wake("a2", "/s/c", 1), dispatchB)).resolves.toEqual({ state: "accepted" });
-    expect(dispatchB).toHaveBeenCalledOnce();
-    release();
-    await first;
-  });
-
-  it("admits the same desired vector only once across repeated idle transitions", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async () => {});
-    await coordinator.run(wake("a1", "/s/c", 5), dispatch);
-    await coordinator.run(wake("a1", "/s/c", 6), dispatch);
-    coordinator.recordAgentActivity("a1", "idle");
-    await tick();
-    expect(dispatch).toHaveBeenCalledTimes(2);
-    coordinator.recordAgentActivity("a1", "running");
-    coordinator.recordAgentActivity("a1", "idle");
-    await tick();
-    expect(dispatch).toHaveBeenCalledTimes(2);
-  });
-
-  it("suppresses a same-seq duplicate after compensation admission", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async () => {});
-    await coordinator.run(wake("a1", "/s/c", 5), dispatch);
-    await coordinator.run(wake("a1", "/s/c", 6), dispatch);
-    coordinator.recordAgentActivity("a1", "idle");
-    await tick();
-
-    await expect(coordinator.run(wake("a1", "/s/c", 6, "duplicate"), dispatch)).resolves.toEqual({
-      state: "suppressed",
-      coveredSeq: 6,
-    });
-    expect(dispatch).toHaveBeenCalledTimes(2);
-  });
-
-  it("does not re-admit a pending vector after an unrelated pull", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async () => {});
-    await coordinator.run(wake("a1", "/s/c1", 1), dispatch);
-    await coordinator.run(wake("a1", "/s/c1", 2), dispatch);
-    coordinator.recordAgentActivity("a1", "idle");
-    await tick();
-    expect(dispatch).toHaveBeenCalledTimes(2);
-
-    const generation = coordinator.modelSeenGeneration("a1");
-    coordinator.recordModelSeen("a1", [{ channel: "/s/unrelated", seq: "#9" }], generation);
-    coordinator.recordAgentActivity("a1", "running");
-    coordinator.recordAgentActivity("a1", "idle");
-    await tick();
-    expect(dispatch).toHaveBeenCalledTimes(2);
-  });
-
-  it("covers every pending channel in one agent admission", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async () => {});
-    await coordinator.run(wake("a1", "/s/c0", 1), dispatch);
-    await coordinator.run(wake("a1", "/s/c1", 5), dispatch);
-    await coordinator.run(wake("a1", "/s/c2", 7), dispatch);
-
-    coordinator.recordAgentActivity("a1", "idle");
-    await tick();
-    expect(dispatch).toHaveBeenCalledTimes(2);
-    coordinator.recordAgentActivity("a1", "running");
-    coordinator.recordAgentActivity("a1", "idle");
-    await tick();
-    expect(dispatch).toHaveBeenCalledTimes(2);
-  });
-
-  it("rolls back an errored admission vector without reviving an old covered launch", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async () => {});
-    await coordinator.run(wake("a1", "/s/c0", 1), dispatch);
-    await coordinator.run(wake("a1", "/s/c1", 5), dispatch);
-    await coordinator.run(wake("a1", "/s/c2", 7, "compensation"), dispatch);
-    coordinator.recordAgentActivity("a1", "idle");
-    await tick();
-    expect(dispatch).toHaveBeenCalledTimes(2);
-
-    coordinator.recordDeliveryAck("a1", "compensation", "error");
-    await tick();
-    expect(dispatch).toHaveBeenCalledTimes(2);
-    await expect(coordinator.run(wake("a1", "/s/c1", 5, "retry"), dispatch)).resolves.toEqual({
-      state: "accepted",
-    });
-    expect(dispatch).toHaveBeenCalledTimes(3);
-    await expect(coordinator.run(wake("a1", "/s/c2", 7, "duplicate"), dispatch)).resolves.toEqual({
-      state: "suppressed",
-      coveredSeq: 7,
-    });
-  });
-
-  it("auto-admits a different-launch wake coalesced behind a failed provisional admission", async () => {
-    const coordinator = new WakeCoordinator();
-    let release!: () => void;
-    const blocked = new Promise<void>((resolve) => { release = resolve; });
-    const dispatch = vi.fn(async (command: Wake) => {
-      if (command.launchId === "launch_a") await blocked;
-    });
-
-    const first = coordinator.run(wake("a1", "/s/c", 5, "launch_a"), dispatch);
-    await tick();
-    await expect(coordinator.run(wake("a1", "/s/c", 5, "launch_b"), dispatch)).resolves.toMatchObject({
-      state: "suppressed",
-    });
-    coordinator.recordDeliveryAck("a1", "launch_a", "error");
-    expect(dispatch).toHaveBeenCalledTimes(1);
-    release();
-    await first;
-
-    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual(["launch_a", "launch_b"]);
-  });
-
-  it("does not let a stale lower-seq launch replace the current retry candidate", async () => {
-    const coordinator = new WakeCoordinator();
-    let release!: () => void;
-    const blocked = new Promise<void>((resolve) => { release = resolve; });
-    const dispatch = vi.fn(async (command: Wake) => {
-      if (command.launchId === "launch_a") await blocked;
-    });
-
-    const first = coordinator.run(wake("a1", "/s/c", 5, "launch_a"), dispatch);
-    await tick();
-    await coordinator.run(wake("a1", "/s/c", 5, "launch_b"), dispatch);
-    await coordinator.run(wake("a1", "/s/c", 4, "launch_c"), dispatch);
-    coordinator.recordDeliveryAck("a1", "launch_a", "error");
-    release();
-    await first;
-
-    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual(["launch_a", "launch_b"]);
-  });
-
-  it("fences a rejected old admission from a new lifecycle admission", async () => {
-    const coordinator = new WakeCoordinator();
-    let rejectA!: (error: Error) => void;
-    let releaseB!: () => void;
-    const blockedA = new Promise<void>((_resolve, reject) => { rejectA = reject; });
-    const blockedB = new Promise<void>((resolve) => { releaseB = resolve; });
-    const dispatch = vi.fn(async (command: Wake) => {
-      if (command.launchId === "launch_a") await blockedA;
-      if (command.launchId === "launch_b") await blockedB;
-    });
-
-    const first = coordinator.run(wake("a1", "/s/c", 5, "launch_a"), dispatch);
-    await tick();
-    coordinator.invalidate("a1", true);
-    const second = coordinator.run(wake("a1", "/s/c", 6, "launch_b"), dispatch);
-    await tick();
-    await coordinator.run(wake("a1", "/s/c", 6, "launch_c"), dispatch);
-
-    rejectA(new Error("old lifecycle failed"));
-    await expect(first).rejects.toThrow("old lifecycle failed");
-    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual(["launch_a", "launch_b"]);
-
-    coordinator.recordDeliveryAck("a1", "launch_b", "error");
-    releaseB();
-    await second;
-    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual([
-      "launch_a",
-      "launch_b",
-      "launch_c",
-    ]);
-  });
-
-  it("reconciles pending desired work when idle arrives before dispatch returns", async () => {
-    const coordinator = new WakeCoordinator();
-    let release!: () => void;
-    const blocked = new Promise<void>((resolve) => { release = resolve; });
-    const dispatch = vi.fn(async (command: Wake) => {
-      if (command.launchId === "launch_a") await blocked;
-    });
-
-    const first = coordinator.run(wake("a1", "/s/c", 5, "launch_a"), dispatch);
-    await tick();
-    await coordinator.run(wake("a1", "/s/c", 6, "launch_b"), dispatch);
-    coordinator.recordAgentActivity("a1", "idle");
-    release();
-    await first;
-
-    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual(["launch_a", "launch_b"]);
-  });
-
-  it("does not spin-retry a permanently failed admission without a different launch", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async (command: Wake) => {
-      coordinator.recordDeliveryAck(command.agentId, command.launchId, "error");
-    });
-
-    await coordinator.run(wake("a1", "/s/c", 5, "launch_a"), dispatch);
-    coordinator.recordAgentActivity("a1", "idle");
-    await tick();
-    expect(dispatch).toHaveBeenCalledTimes(1);
-  });
-
-  it("does not fall back to the old failed launch when its replacement also fails", async () => {
-    const coordinator = new WakeCoordinator();
-    let release!: () => void;
-    const blocked = new Promise<void>((resolve) => { release = resolve; });
-    const dispatch = vi.fn(async (command: Wake) => {
-      if (command.launchId === "launch_a") {
-        await blocked;
-      } else {
-        coordinator.recordDeliveryAck(command.agentId, command.launchId, "error");
+    // 3. flush() catch re-flushes if a newer wake arrived during throwing dispatch.
+    coord.recordAgentActivity("a1", "idle");
+    coord.recordAccepted("a1", coord.modelSeenGeneration("a1"), { launchId: dispatched[2]!.launchId });
+    throwFirst = true;
+    await coord.run(wake("a1", "/s/c", 4, "l4"), async (cmd) => {
+      dispatched.push(cmd);
+      if (throwFirst) {
+        throwFirst = false;
+        void coord.run(wake("a1", "/s/c", 5, "l5"), dispatch);
+        throw new Error("transient dispatch error");
       }
     });
-
-    const first = coordinator.run(wake("a1", "/s/c", 5, "launch_a"), dispatch);
     await tick();
-    await coordinator.run(wake("a1", "/s/c", 5, "launch_b"), dispatch);
-    coordinator.recordDeliveryAck("a1", "launch_a", "error");
-    release();
-    await first;
-    coordinator.recordAgentActivity("a1", "idle");
+    expect(dispatched.length).toBeGreaterThanOrEqual(5);
+
+    // 4. invalidate(agentId, false) does NOT clear `active` while session is still running.
+    coord.recordAgentActivity("a1", "running");
+    coord.invalidate("a1", false, false);
+    await coord.run(wake("a1", "/s/c", 6, "l6"), dispatch);
+    const eAfter = coord.modelSeenGeneration("a1");
+    const countBeforeReturn = dispatched.length;
+    coord.recordReturned("a1", eAfter, { retryable: true, launchId: "l6" });
     await tick();
-
-    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual(["launch_a", "launch_b"]);
-  });
-
-  it("bounds automatic retries when covered launches on different channels both fail", async () => {
-    const coordinator = new WakeCoordinator();
-    let release!: () => void;
-    const blocked = new Promise<void>((resolve) => { release = resolve; });
-    const dispatch = vi.fn(async (command: Wake) => {
-      if (command.launchId === "launch_a") await blocked;
-      coordinator.recordDeliveryAck(command.agentId, command.launchId, "error");
-    });
-
-    const first = coordinator.run(wake("a1", "/s/c1", 5, "launch_a"), dispatch);
+    // Must wait for idle (active remained true across invalidate(false))!
+    expect(dispatched).toHaveLength(countBeforeReturn);
+    coord.recordAgentActivity("a1", "idle");
     await tick();
-    await coordinator.run(wake("a1", "/s/c2", 7, "launch_b"), dispatch);
-    release();
-    await first;
+    expect(dispatched).toHaveLength(countBeforeReturn + 1);
+    coord.recordAccepted("a1", eAfter, { launchId: dispatched.at(-1)!.launchId });
+
+    // 5. invalidate(agentId, true, hasUnackedWork, dropLaunchId) drops lone failing launch without infinite loop,
+    //    while preserving a concurrent W2 in inFlightLaunchId (even when dirty === false)!
+    const countBeforeDrop = dispatched.length;
+    await coord.run(wake("a1", "/s/c", 7, "l7"), dispatch);
+    expect(dispatched).toHaveLength(countBeforeDrop + 1);
+    coord.invalidate("a1", true, true, "l7"); // lone failing l7 excluded -> dirty stays false!
+    coord.recordAgentActivity("a1", "idle");
     await tick();
+    expect(dispatched).toHaveLength(countBeforeDrop + 1);
 
-    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual(["launch_a", "launch_b"]);
-  });
-
-  it("keeps failed-launch tracking bounded across unique external re-arms", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async (command: Wake) => {
-      coordinator.recordDeliveryAck(command.agentId, command.launchId, "error");
-    });
-
-    for (let attempt = 1; attempt <= 100; attempt++) {
-      await coordinator.run(wake("a1", "/s/c", 5, `launch_${attempt}`), dispatch);
-    }
-    coordinator.recordAgentActivity("a1", "idle");
+    // Concurrent W2 (l9) entered inFlight while dirty === false (e.g. during async stop of failed l8) -> preserved!
+    await coord.run({ ...wake("a1", "/s/c", 9, "l9"), sessionId: "sess_stale" }, dispatch);
+    expect(dispatched).toHaveLength(countBeforeDrop + 2);
+    coord.invalidate("a1", true, false, "l8_failed"); // l9 !== l8_failed -> preserved!
+    coord.recordAgentActivity("a1", "idle");
     await tick();
+    expect(dispatched).toHaveLength(countBeforeDrop + 3);
+    expect(dispatched.at(-1)!.launchId).toMatch(/^doorbell-/);
+    expect(dispatched.at(-1)!.sessionId).toBeUndefined();
 
-    expect(dispatch).toHaveBeenCalledTimes(100);
-  });
-
-  it("releaseEmptyPullAdmission clears active admission and rolls back admittedSeq without forging modelSeenSeq", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async (_command: Wake) => {});
-    const generation = coordinator.modelSeenGeneration("a1");
-
-    await coordinator.run(wake("a1", "/s/c", 5, "launch_empty"), dispatch);
-    expect(dispatch).toHaveBeenCalledTimes(1);
-
-    coordinator.releaseEmptyPullAdmission("a1", generation);
-
-    // Same seq (5) can be admitted again because modelSeenSeq was NOT forged.
-    await coordinator.run(wake("a1", "/s/c", 5, "launch_real"), dispatch);
-    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual([
-      "launch_empty",
-      "launch_real",
-    ]);
-  });
-
-  it("releaseEmptyPullAdmission immediately retries a coalesced newer wake that arrived during the empty pull", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async (_command: Wake) => {});
-    const generation = coordinator.modelSeenGeneration("a1");
-
-    await coordinator.run(wake("a1", "/s/c", 5, "launch_empty"), dispatch);
-    // While launch_empty is active, a newer wake arrives and coalesces.
-    await coordinator.run(wake("a1", "/s/c", 6, "launch_newer"), dispatch);
-    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual(["launch_empty"]);
-
-    coordinator.releaseEmptyPullAdmission("a1", generation);
+    // 6. recordPullSettled does NOT prematurely flush a recordReturned(retryable) wake while active && !waitingForPull;
+    //    clearWaitingForPull unblocks back-to-back Turn 2 steers on clean turn completion!
+    coord.recordAgentActivity("a1", "running");
+    const eNow = coord.modelSeenGeneration("a1");
+    const curId = dispatched.at(-1)!.launchId;
+    coord.recordAccepted("a1", eNow, { launchId: curId });
+    const countBeforeRet = dispatched.length;
+    const unrelatedPull = coord.beginInboxPull("a1");
+    coord.recordReturned("a1", eNow, { retryable: true, launchId: curId });
+    coord.recordPullSettled("a1", unrelatedPull, { hasMore: false, drained: true });
     await tick();
+    expect(dispatched).toHaveLength(countBeforeRet); // still active & !wasWaitingForPull -> stays deferred!
+    coord.recordAgentActivity("a1", "idle");
+    await tick();
+    expect(dispatched).toHaveLength(countBeforeRet + 1);
 
-    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual([
-      "launch_empty",
-      "launch_newer",
-    ]);
-  });
+    coord.recordAgentActivity("a1", "running");
+    const eTurn = coord.modelSeenGeneration("a1");
+    coord.recordAccepted("a1", eTurn, { truncated: true, launchId: dispatched.at(-1)!.launchId });
+    await coord.run(wake("a1", "/s/c", 11, "l11"), dispatch);
+    expect(dispatched).toHaveLength(countBeforeRet + 1);
+    coord.clearWaitingForPull("a1");
+    await tick();
+    expect(dispatched).toHaveLength(countBeforeRet + 2);
 
-  it("releaseEmptyPullAdmission ignores stale generations after invalidation", async () => {
-    const coordinator = new WakeCoordinator();
-    const dispatch = vi.fn(async (_command: Wake) => {});
-    const staleGen = coordinator.modelSeenGeneration("a1");
-    coordinator.invalidate("a1", false);
-
-    await coordinator.run(wake("a1", "/s/c", 5, "launch_current"), dispatch);
-    coordinator.releaseEmptyPullAdmission("a1", staleGen);
-
-    // Active admission for launch_current must still cover seq 5.
-    await coordinator.run(wake("a1", "/s/c", 5, "launch_dup"), dispatch);
-    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual(["launch_current"]);
+    // 7. Mismatched launchId on recordAccepted returns false and MUST NOT bump acceptVersion or clobber waitingForPull!
+    const pullBeforeStale = coord.beginInboxPull("a1");
+    expect(coord.recordAccepted("a1", coord.modelSeenGeneration("a1"), { launchId: "stale_old_launch", fallback: true })).toBe(false);
+    expect(coord.isPullTokenCurrent("a1", pullBeforeStale)).toBe(true);
   });
 });

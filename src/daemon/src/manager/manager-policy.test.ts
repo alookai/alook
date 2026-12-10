@@ -1821,4 +1821,66 @@ describe("daily 05:00-08:00 randomized serial auto-reset", () => {
       { type: "maintain_idle_memory", agentId: second!.id, sessionId: `sess-${second!.id}`, reason: "daily" },
     ]);
   });
+
+  it("coalescing unread wakes in drainInbox preserves the newest unreadLaunchId", () => {
+    let s = createInitialManagerState();
+    s = register(s, "a", PERSISTENT_GATED);
+    s = reduceManager(s, { type: "wake", agentId: "a", message: { id: "root", text: "root" }, nowMs: 1 }).state;
+    s = spawnRoot(s, 2);
+    // Stopping while two unread wakes queue in inbox -> exit drains and coalesces them.
+    s = { ...s, agents: { ...s.agents, a: { ...s.agents.a, status: "stopping" } } };
+    s = reduceManager(s, {
+      type: "wake",
+      agentId: "a",
+      message: { id: "u1", text: "unread", includeWakeFooter: true, unreadLaunchId: "l_old" },
+      nowMs: 3,
+    }).state;
+    s = reduceManager(s, {
+      type: "wake",
+      agentId: "a",
+      message: { id: "u2", text: "unread", includeWakeFooter: true, unreadLaunchId: "l_new" },
+      nowMs: 4,
+    }).state;
+    const exited = reduceManager(s, { type: "exit", agentId: "a" });
+    expect(exited.effects).toEqual([
+      {
+        type: "spawn",
+        agentId: "a",
+        messages: [
+          expect.objectContaining({ id: "u1", includeWakeFooter: true, unreadLaunchId: "l_new" }),
+        ],
+        resumeSessionId: null,
+      },
+    ]);
+  });
+
+  it("admission_settled('rejected') restores idleSince when clearing the last pending admission on a non-working running agent", () => {
+    let s = createInitialManagerState();
+    s = register(s, "a", PERSISTENT_GATED);
+    s = reduceManager(s, { type: "wake", agentId: "a", message: { id: "root", text: "root" }, nowMs: 1 }).state;
+    s = spawnRoot(s, 2);
+    s = completeRoot(s, "turn-a", 3).state;
+    s = reduceManager(s, {
+      type: "admission_started",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+      commandId: "steer-1",
+      exactAgentMsg: { id: "steer-1", text: "steer" },
+      mode: "idle",
+      requeueOnFailure: false,
+      nowMs: 4,
+    }).state;
+    expect(s.agents.a.idleSince).toBeNull();
+
+    const settled = reduceManager(s, {
+      type: "admission_settled",
+      agentId: "a",
+      sessionInstanceId: SESSION_INSTANCE,
+      commandId: "steer-1",
+      outcome: "rejected",
+      nowMs: 5,
+    });
+    expect(settled.state.agents.a.turnActive).toBe(false);
+    expect(settled.state.agents.a.idleSince).toBe(5);
+  });
 });

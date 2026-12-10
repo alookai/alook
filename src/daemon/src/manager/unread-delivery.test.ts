@@ -91,9 +91,43 @@ describe("unreadDelivery", () => {
     expect(result.ackCursors).toEqual([
       { channel: "/Alook#5620/gus-infra", channelId: "ch_infra", seq: 11 },
     ]);
-    expect(result.text).toContain("$ALOOK_CLI inbox pull");
+    expect(result.text).toContain("inbox pull");
     expect(result.text).toContain("You have 2 marked messages. Resolve them before going dark unless blocked.");
     expect(result.text).not.toContain("message mark list");
+  });
+
+  it("includes [ack:<id>] beacon and explicit --ack guidance for normal and truncated batches", () => {
+    const m1 = msg(10, "hello");
+    const normal = formatInlinedUnreadWakePrompt(
+      {
+        messages: [m1],
+        hasMore: false,
+        markedCount: 0,
+        ackCursors: [{ channel: "/Alook#5620/gus-infra", channelId: "ch_infra", seq: 10 }],
+      },
+      { issueAckBeacon: () => "a7f2" },
+    );
+    expect(normal.kind).toBe("inlined");
+    if (normal.kind !== "inlined") return;
+    expect(normal.ackBeaconId).toBe("a7f2");
+    expect(normal.text).toContain("You have 1 new unread message [ack:a7f2]:");
+    expect(normal.text).toContain("Reply with `--ack a7f2` on `message send`, or run `inbox pull --ack a7f2` if not replying.");
+
+    const truncated = formatInlinedUnreadWakePrompt(
+      {
+        messages: [m1, msg(11, "second")],
+        hasMore: false,
+        markedCount: 0,
+        ackCursors: [{ channel: "/Alook#5620/gus-infra", channelId: "ch_infra", seq: 11 }],
+      },
+      { maxMessages: 1, issueAckBeacon: () => "c3d9" },
+    );
+    expect(truncated.kind).toBe("inlined");
+    if (truncated.kind !== "inlined") return;
+    expect(truncated.ackBeaconId).toBe("c3d9");
+    expect(truncated.text).toContain("You have 1 new unread message [ack:c3d9] (more unread remain):");
+    expect(truncated.text).toContain("More unread remain. Run `inbox pull --ack c3d9` to ack and fetch the rest.");
+    expect(truncated.text).not.toContain("message send");
   });
 
   it("falls back to classic bodiless wake without acking when the very first message exceeds maxBytes", () => {
@@ -101,6 +135,18 @@ describe("unreadDelivery", () => {
     const result = formatInlinedUnreadWakePrompt(
       { messages: [huge], hasMore: false, markedCount: 0 },
       { maxBytes: 128 },
+    );
+    expect(result).toEqual({
+      kind: "fallback",
+      text: "You have unread messages.",
+      includeWakeFooter: true,
+    });
+  });
+
+  it("falls back to classic bodiless wake when filtered messages are empty but hasMore is true", () => {
+    const result = formatInlinedUnreadWakePrompt(
+      { messages: [], hasMore: true, markedCount: 0 },
+      { fallbackText: "You have unread messages." },
     );
     expect(result).toEqual({
       kind: "fallback",

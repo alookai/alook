@@ -9,6 +9,7 @@ export interface AgentMsg {
   seq?: number;
   text: string;
   includeWakeFooter?: boolean;
+  unreadLaunchId?: string;
   typingChannels?: readonly TypingChannelScope[];
   readonly preparedInput?: AgentMessage;
 }
@@ -157,7 +158,8 @@ export type ManagerEvent =
       agentId: string;
       sessionInstanceId: string;
       commandId: string;
-      outcome: "accepted" | "failed" | "rejected";
+      outcome: "accepted" | "failed" | "rejected" | "skipped";
+      nowMs?: number;
     }
   | {
       type: "admission_acknowledged";
@@ -196,6 +198,7 @@ export type ManagerEvent =
       spawnFailureReason?: string | null;
       terminationSemantics?: string | null;
       interrupted?: boolean;
+      stripInboxUnread?: boolean;
       nowMs?: number;
     }
   | { type: "tick"; nowMs: number }
@@ -417,6 +420,19 @@ export function reduceManager(state: ManagerState, event: ManagerEvent): ReduceR
       agent.pendingAdmissions = agent.pendingAdmissions.filter((entry) =>
         entry.sessionInstanceId !== event.sessionInstanceId || entry.commandId !== event.commandId);
       syncExecutionProjection(agent);
+      if (
+        (event.outcome === "skipped" || event.outcome === "rejected")
+        && agent.status === "running"
+        && !agent.turnActive
+        && !agent.resetting
+        && !sessionBlocksIdleCleanup(agent)
+        && agent.pendingAdmissions.length === 0
+        && agent.inbox.length === 0
+        && agent.idleSince === null
+        && event.nowMs !== undefined
+      ) {
+        agent.idleSince = event.nowMs;
+      }
       return commit(
         state,
         agent,
@@ -855,6 +871,10 @@ function onExit(state: ManagerState, event: Extract<ManagerEvent, { type: "exit"
   agent.stoppingSince = null;
   syncExecutionProjection(agent);
 
+  if (event.stripInboxUnread || (event.terminationSemantics === "owner_request" && !agent.resetting)) {
+    agent.inbox = agent.inbox.filter((m) => !m.includeWakeFooter);
+  }
+
   if (event.interrupted && !agent.recoveryAttempted && agent.inbox.length === 0) {
     agent.recoveryAttempted = true;
     agent.inbox.push(interruptedTurnMessage(agentId, event.terminationSemantics ?? "abnormal_exit", event.nowMs ?? 0));
@@ -1075,13 +1095,14 @@ function drainInbox(agent: AgentState): AgentMsg[] {
     if (m.id) seenIds.add(m.id);
     if (m.includeWakeFooter) {
       if (keptUnreadWakeIndex !== -1) {
-        if (m.typingChannels?.length) {
-          const kept = unique[keptUnreadWakeIndex]!;
-          unique[keptUnreadWakeIndex] = {
-            ...kept,
-            typingChannels: mergeTypingChannelScopes(kept.typingChannels, m.typingChannels),
-          };
-        }
+        const kept = unique[keptUnreadWakeIndex]!;
+        unique[keptUnreadWakeIndex] = {
+          ...kept,
+          ...(m.unreadLaunchId ? { unreadLaunchId: m.unreadLaunchId } : {}),
+          ...(m.typingChannels?.length
+            ? { typingChannels: mergeTypingChannelScopes(kept.typingChannels, m.typingChannels) }
+            : {}),
+        };
         continue;
       }
       keptUnreadWakeIndex = unique.length;

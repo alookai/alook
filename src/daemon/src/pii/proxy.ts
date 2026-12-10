@@ -160,11 +160,17 @@ export async function filterPiiRequest(
   botId: string,
   pii: PiiProxy,
 ): Promise<{
-  body: Buffer;
+  bodyObj: Record<string, unknown>;
+  rawAck?: unknown;
   triggeredFilters: { id: string; name: string }[];
   channel?: string;
 }> {
   const body = await readJson(request);
+  // Strip proxy-only `ack` and caller-supplied `ackCursors` before schema
+  // validation so `piiSend` and non-PII send handle them identically.
+  const rawAck = body.ack;
+  delete body.ack;
+  delete body.ackCursors;
   const channel = typeof body.channel === "string" && body.channel.trim().length > 0 ? body.channel : undefined;
   const content = body.content;
   if (!content || typeof content !== "object" || Array.isArray(content)
@@ -180,7 +186,8 @@ export async function filterPiiRequest(
     body.question = filteredQuestion.question;
     if (!CommunityAgentSendRequestSchema.safeParse(body).success) throw new PiiError("PII_INVALID_RESULT");
     return {
-      body: Buffer.from(JSON.stringify(body)),
+      bodyObj: body,
+      rawAck,
       triggeredFilters: filteredQuestion.triggeredFilters,
       ...(channel ? { channel } : {}),
     };
@@ -190,7 +197,8 @@ export async function filterPiiRequest(
   body.content = { ...content, text };
   if (!CommunityAgentSendRequestSchema.safeParse(body).success) throw new PiiError("PII_INVALID_RESULT");
   return {
-    body: Buffer.from(JSON.stringify(body)),
+    bodyObj: body,
+    rawAck,
     triggeredFilters,
     ...(channel ? { channel } : {}),
   };

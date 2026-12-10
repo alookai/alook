@@ -131,6 +131,7 @@ export {
   CommunityAgentSendRequestSchema,
   CommunityAgentInboxPullRequestSchema,
   CommunityAgentAckRequestSchema,
+  type CommunityAgentCursor,
   CommunityAgentNapRequestSchema,
   CommunityAgentFriendRequestSchema,
   CommunityAgentUpdateProfileRequestSchema,

@@ -29,7 +29,7 @@ import { registerPiiCommands } from "./pii.js";
 import { realpathSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import type { ServerApi, Cursor, AckFailure, NotificationSettingCliLevel } from "../server/contract.js";
+import type { ServerApi, AckFailure, NotificationSettingCliLevel } from "../server/contract.js";
 import { DM_SERVER, formatCanonicalMessageRef, formatRef, parseFullMessageRef, parseRef } from "../server/contract.js";
 import { proxyServerApiFromEnv } from "./proxy-server-api.js";
 import type { DaemonInfo } from "./daemon-start.js";
@@ -39,6 +39,8 @@ import { MAX_PROFILE_ABOUT_LENGTH } from "@alook/shared/constants/community";
 import { nowLocalISO } from "../util/local-time.js";
 import { formatAgentMessages } from "../util/agent-message.js";
 import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/system-prompt.js";
+import { normalizeAckBeaconId } from "../credentials/inbox-ack-beacon-store.js";
+import { buildAckCursorsForMessages } from "../manager/unread-delivery.js";
 import { checkSupportedNodeVersion } from "./node-version.js";
 
 /** The mandatory output envelope. Null/undefined fields are stripped on print. */
@@ -293,9 +295,10 @@ async function dispatchSend(
     throw err;
   }
   if (res.state === "blocked") {
+    const pullCmd = req.ack ? `alook inbox pull --ack ${req.ack}` : "alook inbox pull";
     throw new CliError(
       `channel not aligned: ${res.unreadCount} unread message(s) in ${channel} (latest ${formatCanonicalMessageRef(channel, res.latestSeq)}). ` +
-        `Run \`alook inbox pull\` and READ the new messages before deciding whether to resend, ` +
+        `Run \`${pullCmd}\` and READ the new messages before deciding whether to resend, ` +
         `adjust, or skip your message.`,
     );
   }
@@ -378,12 +381,22 @@ async function uploadPageDirectory(api: ServerApi, agent: string, directory: str
   return page;
 }
 
+function parseAckBeaconOption(raw: unknown, commandName: string): string | undefined {
+  if (raw === undefined) return undefined;
+  const normalized = normalizeAckBeaconId(String(raw));
+  if (!normalized) {
+    throw new CliError(`${commandName}: --ack <id> must be a short alphanumeric delivery beacon id (e.g. a7f2)`);
+  }
+  return normalized;
+}
+
 async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStream): Promise<unknown> {
   const api = getApi();
   const agent = agentId(opts);
   const channel = opts.target as string | undefined;
   const externalRef = (opts.externalRef as string | undefined)?.trim();
   const attachmentIds = Array.isArray(opts.attachment) ? (opts.attachment as string[]) : [];
+  const ack = parseAckBeaconOption(opts.ack, "message send");
 
   if (externalRef && channel) {
     throw new CliError("message send: --external-ref and --target are mutually exclusive");
@@ -392,6 +405,7 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     if (opts.ask === true) throw new CliError("message send: cannot combine --external-ref with --ask");
     if (opts.page) throw new CliError("message send: cannot combine --external-ref with --page");
     if (opts.reply !== undefined && opts.reply !== "") throw new CliError("message send: cannot combine --external-ref with --reply");
+    if (ack !== undefined) throw new CliError("message send: cannot combine --external-ref with --ack");
     if (attachmentIds.length > 4) {
       throw new CliError("message send --external-ref: at most 4 --attachment flags are allowed per send");
     }
@@ -475,6 +489,7 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
       question: validated.data,
       replyToSeq,
       nonce,
+      ...(ack ? { ack } : {}),
       ...(opts.force === true ? { force: true } : {}),
     });
   }
@@ -515,6 +530,7 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     attachments: attachmentIds.length > 0 ? attachmentIds : undefined,
     replyToSeq,
     nonce,
+    ...(ack ? { ack } : {}),
     ...(opts.force === true ? { force: true } : {}),
   });
 }
@@ -776,8 +792,14 @@ async function cmdInboxPull(opts: Record<string, unknown>): Promise<unknown> {
   const api = getApi();
   const agent = agentId(opts);
   const max = opts.max ? Number(opts.max) : undefined;
+  const ack = parseAckBeaconOption(opts.ack, "inbox pull");
   const pullStartedAt = performance.now();
-  const { messages, hasMore, markedCount, ackCursors } = await api.inboxPull({ agentId: agent, max });
+  const { messages, hasMore, markedCount, ackCursors, ackApplied, ackFailed } = await api.inboxPull({
+    agentId: agent,
+    max,
+    ...(ack ? { ack } : {}),
+    ackPulled: true,
+  });
   const pullElapsedMs = performance.now() - pullStartedAt;
   const pulledAt = nowLocalISO();
 
@@ -785,20 +807,11 @@ async function cmdInboxPull(opts: Record<string, unknown>): Promise<unknown> {
   let ackError: string | undefined;
   let failed: AckFailure[] | undefined;
   let ackDeferred: { reason: "slow_pull"; thresholdMs: number; elapsedMs: number } | undefined;
-  if (messages.length > 0) {
-    const channelIdByRef = new Map<string, string>();
-    for (const cursor of ackCursors ?? []) {
-      if (cursor.channel && cursor.channelId) channelIdByRef.set(cursor.channel, cursor.channelId);
-    }
-    const latest = new Map<string, Cursor>();
-    for (const m of messages) {
-      const seqN = Number(m.seq.replace("#", ""));
-      const cur = latest.get(m.channel);
-      if (!cur || seqN > cur.seq) {
-        const channelId = channelIdByRef.get(m.channel);
-        latest.set(m.channel, { channel: m.channel, ...(channelId ? { channelId } : {}), seq: seqN });
-      }
-    }
+  if (Array.isArray(ackApplied)) {
+    acked = ackApplied.length;
+    failed = ackFailed ?? [];
+  } else if (messages.length > 0) {
+    const fallbackCursors = buildAckCursorsForMessages(messages, ackCursors);
     if (pullElapsedMs >= INBOX_PULL_OUTPUT_DEADLINE_MS) {
       ackDeferred = {
         reason: "slow_pull",
@@ -807,7 +820,7 @@ async function cmdInboxPull(opts: Record<string, unknown>): Promise<unknown> {
       };
     } else {
       try {
-        const result = await api.ack({ agentId: agent, cursors: [...latest.values()] });
+        const result = await api.ack({ agentId: agent, cursors: fallbackCursors });
         acked = result.applied.length;
         failed = result.failed;
       } catch (err) {
@@ -1040,6 +1053,7 @@ function buildProgram(stdin: CliInputStream): Command {
     )
     .option("--force", "bypass duplicate detection only; channel alignment and other send checks still apply")
     .option("--reply <msg_ref|seq>", 'reply to a message in --target by msg_ref (e.g. "/demo#1234/general#37")')
+    .option("--ack <id>", "acknowledge an inline delivery beacon (e.g. a7f2) in the same request")
     .action(jsonAction((opts) => cmdMessageSend(opts, stdin)));
 
   const pageCommand = silentCommand(program, "page", "preview, upload, read, write, list, or delete Alook Pages and Markdown Docs");
@@ -1180,6 +1194,7 @@ function buildProgram(stdin: CliInputStream): Command {
   const inbox = silentCommand(program, "inbox", "inbox operations");
   silentCommand(inbox, "pull", "fetch unread messages from all channels and advance their read waterlines")
     .option("--max <n>", "max messages to return")
+    .option("--ack <id>", "acknowledge an inline delivery beacon (e.g. a7f2) and return only newer unread messages")
     .action(jsonAction(cmdInboxPull));
 
   const server = silentCommand(program, "server", "server operations");
