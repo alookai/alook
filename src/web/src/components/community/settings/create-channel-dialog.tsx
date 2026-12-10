@@ -6,7 +6,7 @@ import { Bot, CircleHelp, Lock } from "@/components/icons/lucide"
 import { EntityIcon } from "../entity-icon"
 import { CreateDialogShell } from "./create-dialog-shell"
 import { Button, buttonVariants } from "@/components/ui/button"
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
 import { tid } from "@/lib/community/testids"
 import { onEnterSubmit } from "@/lib/ime"
@@ -78,6 +78,8 @@ export function CreateChannelDialog({
   ]
   const selectedBotPermissionOption =
     BOT_PERMISSION_OPTIONS.find((o) => o.value === botDefaultPermission) ?? BOT_PERMISSION_OPTIONS[0]!
+  const showBotPermissionTightenHelp =
+    editing && initialBotDefaultPermission === "write" && botDefaultPermission !== "write"
 
   const namePreview = previewSlug(name)
   const submit = () => {
@@ -148,93 +150,92 @@ export function CreateChannelDialog({
             </div>
           )}
           {canEditPostingPolicy && (
-            <div className="flex items-center justify-between gap-3 border-t border-border/60 pt-3">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <Lock className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <div className="min-w-0">
+            <div className="flex items-center gap-2.5 border-t border-border/60 pt-3">
+              <Lock className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-center justify-between gap-2">
                   <div className="text-sm font-medium text-foreground">Read-only</div>
-                  <div className="text-xs leading-snug text-muted-foreground">
-                    Only admins and allowed posters can post
-                  </div>
+                  <Switch
+                    data-testid={tid.channelReadOnlySwitch}
+                    aria-label="Read-only channel"
+                    checked={postingPolicy === "admins_only"}
+                    onCheckedChange={(checked) => setPostingPolicy(checked ? "admins_only" : "everyone")}
+                  />
                 </div>
+                <p className="text-xs leading-snug text-muted-foreground">
+                  Only admins and allowed posters can post
+                </p>
               </div>
-              <Switch
-                data-testid={tid.channelReadOnlySwitch}
-                aria-label="Read-only channel"
-                checked={postingPolicy === "admins_only"}
-                onCheckedChange={(checked) => setPostingPolicy(checked ? "admins_only" : "everyone")}
-              />
             </div>
           )}
           {canEditBotDefaultPermission && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
-              <div className="flex min-w-0 items-center gap-2">
-                <Bot className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <div id="channel-bot-permission-label" className="whitespace-nowrap text-sm font-medium text-foreground">
-                  Bot permissions
+            <div className="flex items-center gap-2.5 border-t border-border/60 pt-3">
+              <Bot className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div id="channel-bot-permission-label" className="whitespace-nowrap text-sm font-medium text-foreground">
+                    Bot permissions
+                  </div>
+                  <div className="ml-auto flex shrink-0 items-center gap-1">
+                    {showBotPermissionTightenHelp && (
+                      <Popover>
+                        <PopoverTrigger
+                          openOnHover
+                          delay={150}
+                          data-testid={tid.channelBotPermissionHelp}
+                          aria-label="Bot permissions info"
+                          className={cn(
+                            buttonVariants({ variant: "ghost", size: "icon-xs" }),
+                            "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          <CircleHelp className="size-3.5" aria-hidden="true" />
+                        </PopoverTrigger>
+                        <PopoverContent
+                          data-testid={tid.channelBotPermissionHelpContent}
+                          side="top"
+                          align="end"
+                          className="w-68 max-w-[calc(var(--app-safe-width)-2rem)] p-3 text-xs leading-relaxed"
+                        >
+                          <p
+                            data-testid={tid.channelBotPermissionTightenNote}
+                            className="text-muted-foreground"
+                          >
+                            Admin bots stay set to Can read &amp; write. Other bots inherit the new default.
+                          </p>
+                        </PopoverContent>
+                      </Popover>
+                    )}
+                    <Select
+                      items={BOT_PERMISSION_OPTIONS}
+                      value={botDefaultPermission}
+                      onValueChange={(value) => { if (value) setBotDefaultPermission(value as ChannelBotDefaultPermission) }}
+                    >
+                      <SelectTrigger
+                        aria-labelledby="channel-bot-permission-label"
+                        data-testid={tid.channelBotPermissionSelect}
+                        size="sm"
+                        className="shrink-0 bg-background"
+                      >
+                        <SelectValue>{selectedBotPermissionOption.label}</SelectValue>
+                      </SelectTrigger>
+                      <SelectContent align="end" alignItemWithTrigger={false}>
+                        {BOT_PERMISSION_OPTIONS.map((o) => (
+                          <SelectItem
+                            key={o.value}
+                            value={o.value}
+                            data-testid={tid.channelBotPermissionOption(o.value)}
+                          >
+                            {o.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
-              </div>
-              <div className="ml-auto flex shrink-0 items-center gap-1">
-                <Popover>
-                  <PopoverTrigger
-                    openOnHover
-                    delay={150}
-                    data-testid={tid.channelBotPermissionHelp}
-                    aria-label="Bot permissions info"
-                    className={cn(
-                      buttonVariants({ variant: "ghost", size: "icon-xs" }),
-                      "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <CircleHelp className="size-3.5" aria-hidden="true" />
-                  </PopoverTrigger>
-                  <PopoverContent
-                    data-testid={tid.channelBotPermissionHelpContent}
-                    side="top"
-                    align="end"
-                    className="w-68 max-w-[calc(var(--app-safe-width)-2rem)] space-y-1.5 p-3 text-xs leading-relaxed"
-                  >
-                    <PopoverTitle className="text-xs font-medium text-foreground">
-                      {selectedBotPermissionOption.label}
-                    </PopoverTitle>
-                    <p className="text-muted-foreground">
-                      {selectedBotPermissionOption.desc}
-                    </p>
-                    {editing && initialBotDefaultPermission === "write" && botDefaultPermission !== "write" && (
-                      <p
-                        data-testid={tid.channelBotPermissionTightenNote}
-                        className="border-t border-border/60 pt-1.5 text-muted-foreground"
-                      >
-                        Admin bots stay set to Can read &amp; write. Other bots inherit the new default.
-                      </p>
-                    )}
-                  </PopoverContent>
-                </Popover>
-                <Select
-                  items={BOT_PERMISSION_OPTIONS}
-                  value={botDefaultPermission}
-                  onValueChange={(value) => { if (value) setBotDefaultPermission(value as ChannelBotDefaultPermission) }}
-                >
-                  <SelectTrigger
-                    aria-labelledby="channel-bot-permission-label"
-                    data-testid={tid.channelBotPermissionSelect}
-                    size="sm"
-                    className="shrink-0 bg-background"
-                  >
-                    <SelectValue>{selectedBotPermissionOption.label}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent align="end" alignItemWithTrigger={false}>
-                    {BOT_PERMISSION_OPTIONS.map((o) => (
-                      <SelectItem
-                        key={o.value}
-                        value={o.value}
-                        data-testid={tid.channelBotPermissionOption(o.value)}
-                      >
-                        {o.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <p className="text-xs leading-snug text-muted-foreground">
+                  {selectedBotPermissionOption.desc}
+                </p>
               </div>
             </div>
           )}
