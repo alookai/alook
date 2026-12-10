@@ -419,6 +419,39 @@ describe("chatSyntaxPlugin — channelRef", () => {
     expect(paragraphChildren(parse("Use /Gus#0042/界！"))[1]).toMatchObject({ value: "/Gus#0042/界" })
     expect(paragraphChildren(parse("Is /Gus#0042/界？OK"))[1]).toMatchObject({ value: "/Gus#0042/界" })
   })
+
+  it("terminates refs before opening brackets, quotes, and dashes without swallowing following prose", () => {
+    const cases: Array<[string, string, string]> = [
+      ["/studio#0042/general(note)", "/studio#0042/general", "(note)"],
+      ["/studio#0042/general[note]", "/studio#0042/general", "[note]"],
+      ["/studio#0042/general{note}", "/studio#0042/general", "{note}"],
+      ["/studio#0042/general（说明）", "/studio#0042/general", "（说明）"], // cjk-fixture
+      ["/studio#0042/general【注】", "/studio#0042/general", "【注】"], // cjk-fixture
+      ["/studio#0042/general「引」", "/studio#0042/general", "「引」"], // cjk-fixture
+      ["/studio#0042/general“quote”", "/studio#0042/general", "“quote”"],
+      ["/studio#0042/general–note", "/studio#0042/general", "–note"],
+      ["/studio#0042/general—note", "/studio#0042/general", "—note"],
+      ["/studio#0042/general―note", "/studio#0042/general", "―note"],
+    ]
+    for (const [input, expectedRef, expectedTail] of cases) {
+      const children = paragraphChildren(parse(input))
+      expect(children.map((c) => c.type), input).toEqual(["channelRef", "text"])
+      expect(children[0], input).toMatchObject({ value: expectedRef })
+      expect(children[1], input).toMatchObject({ type: "text", value: expectedTail })
+    }
+  })
+
+  it("does not match 3-segment paths or malformed hash suffixes as channel refs", () => {
+    for (const input of [
+      "/studio#0042/general/extra",
+      "/studio#0042/general#abc",
+      "/studio#0042/general#12#34",
+      "/studio#0042/general/#12#34/extra",
+    ]) {
+      const children = paragraphChildren(parse(input))
+      expect(children.some((c) => c.type === "channelRef"), input).toBe(false)
+    }
+  })
 })
 
 describe("chatSyntaxPlugin — serverRef", () => {
@@ -470,6 +503,45 @@ describe("chatSyntaxPlugin — serverRef", () => {
     expect(cjk.map((c) => c.type)).toEqual(["text", "serverRef", "text"])
     expect(cjk[1]).toMatchObject({ value: "/界#0042" })
     expect(cjk[2]).toMatchObject({ type: "text", value: "。" })
+  })
+
+  it("wraps bare /server refs inside opening brackets, quotes, and punctuation delimiters", () => {
+    const cases: Array<[string, string[]]> = [
+      ["(/studio#0042)", ["/studio#0042"]],
+      ["see(/studio#0042)", ["/studio#0042"]],
+      ["[/studio#0042]", ["/studio#0042"]],
+      ["（/studio#0042）", ["/studio#0042"]],
+      ["【/studio#0042】", ["/studio#0042"]],
+      ["“/studio#0042”", ["/studio#0042"]],
+      ['"/studio#0042"', ["/studio#0042"]],
+      ["/studio#0042(note)", ["/studio#0042"]],
+      ["/studio#0042（说明）", ["/studio#0042"]], // cjk-fixture
+      ["/A#0001，/B#0002", ["/A#0001", "/B#0002"]],
+    ]
+    for (const [input, expected] of cases) {
+      const refs = paragraphChildren(parse(input))
+        .filter((c): c is ServerRefNode => c.type === "serverRef")
+        .map((c) => c.value)
+      expect(refs, input).toEqual(expected)
+    }
+  })
+
+  it("rejects URL, path, and hash-suffix forms for serverRef", () => {
+    for (const input of [
+      "/api/studio#0042",
+      "//studio#0042",
+      "https://studio#0042",
+      "http:/studio#0042",
+      "./studio#0042",
+      "../studio#0042",
+      "example.com/studio#0042",
+      "#/studio#0042",
+      "?/studio#0042",
+      "/studio#0042#99",
+    ]) {
+      const children = paragraphChildren(parse(input))
+      expect(children.some((c) => c.type === "serverRef"), input).toBe(false)
+    }
   })
 })
 

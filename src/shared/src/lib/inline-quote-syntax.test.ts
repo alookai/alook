@@ -134,4 +134,22 @@ describe("inline-quote-syntax", () => {
     expect(isValidInlineQuoteSourceRef("/.dm/alice#0042#42")).toBe(false)
     expect(isValidInlineQuoteSourceRef("/Alook#5620/general")).toBe(false)
   })
+
+  it("shares Unicode punctuation terminator rules with channel-ref-syntax", () => {
+    expect(isValidInlineQuoteSourceRef("/Gus-Team#5994/front_end-v2#42")).toBe(true)
+    expect(isValidInlineQuoteSourceRef("/界-🎉#0042/设计_v1#12")).toBe(true) // cjk-fixture
+    for (const invalid of [
+      "/Alook#5620/gen(eral)#42",
+      "/Alook#5620/gen[eral]#42",
+      "/Alook#5620/gen（注）#42", // cjk-fixture
+      "/Alook#5620/gen【注】#42", // cjk-fixture
+      "/Alook#5620/gen“q”#42",
+      "/Alook#5620/gen–dash#42",
+      "/Alook#5620/gen—dash#42",
+      "/A(b)#5620/general#42",
+    ]) {
+      expect(isValidInlineQuoteSourceRef(invalid), invalid).toBe(false)
+      expect(formatInlineQuote("valid", invalid), invalid).toBe('[[> "valid"]]')
+    }
+  })
 })
