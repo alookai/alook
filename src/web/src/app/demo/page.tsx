@@ -38,7 +38,7 @@ export default async function DemoPage({
   const requestedMode = rawMode === "light" || rawMode === "dark" ? rawMode : undefined
   const mode = pack.supportedModes.length === 1 ? pack.supportedModes[0] : requestedMode
   const serverTheme = normalizeServerThemeQuery(rawServerTheme)
-  const scopedDemo = Boolean(serverTheme) || packId !== DEFAULT_THEME_PACK_ID
+  const scopedDemo = Boolean(serverTheme) || packId !== DEFAULT_THEME_PACK_ID || Boolean(mode)
   const shellThemeScope = scopedDemo
     ? createThemeScope({
       scopeId: "shell",

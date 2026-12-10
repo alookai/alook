@@ -1360,7 +1360,8 @@
   --border: color-mix(in oklab, var(--tn-line) 60%, transparent);
 }
 
-.theme :is([data-slot="community-sidebar-panel-content"], [data-slot="community-shell-root"]) header {
+.theme :is([data-slot="community-sidebar-panel-content"], [data-slot="community-shell-root"], [data-slot="community-app-surface"]) header,
+.theme[data-slot="community-app-surface"] header {
   border-bottom-color: transparent !important;
 }
 
@@ -1549,13 +1550,16 @@
 }
 
 /* Body: smooth plastic, no grain */
-.theme [data-slot="community-shell-root"] {
+.theme [data-slot="community-shell-root"],
+.theme[data-slot="community-shell-root"],
+.theme[data-slot="community-frame-paint"] {
   background: var(--app-frame) !important;
 }
 
 /* Screen: one plain, faint hairline around the app surface — not recessed,
  * so the channel + message area doesn't look sunk in (Gus #2403). */
-.theme [data-slot="community-app-surface"] {
+.theme [data-slot="community-app-surface"],
+.theme[data-slot="community-app-surface"] {
   --tn-shell-edge-width: var(--shell-edge-width);
   --tn-shell-edge-color: var(--shell-edge-color);
   --tw-ring-color: transparent !important;
@@ -1564,11 +1568,14 @@
   box-shadow: 0 0 0 var(--shell-edge-width) var(--shell-edge-color) !important;
 }
 .theme[data-tn-mode="dark"] [data-slot="community-app-surface"],
-[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="community-app-surface"] {
+.theme[data-tn-mode="dark"][data-slot="community-app-surface"],
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="community-app-surface"],
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"])[data-slot="community-app-surface"] {
   --shell-edge-color: rgb(255 255 255 / 12%);
   --tn-shell-edge-color: var(--shell-edge-color);
 }
-.theme [data-slot="community-app-surface"] [data-slot="resizable-handle"][aria-orientation="vertical"]::before {
+.theme [data-slot="community-app-surface"] [data-slot="resizable-handle"][aria-orientation="vertical"]::before,
+.theme[data-slot="community-app-surface"] [data-slot="resizable-handle"][aria-orientation="vertical"]::before {
   content: "";
   position: absolute;
   inset-block: 0;
@@ -1992,14 +1999,17 @@
 
 
 /* Rail: keys need air so the lip reads; they sit in a shallow groove in the body */
-.theme [data-community-rail] nav [class~="gap-2"] {
+.theme [data-community-rail] nav [class~="gap-2"],
+.theme[data-community-rail] nav [class~="gap-2"] {
   gap: 12px !important;
 }
-.theme [data-community-rail] > nav {
+.theme [data-community-rail] > nav,
+.theme[data-community-rail] > nav {
   position: relative;
   isolation: isolate;
 }
-.theme [data-community-rail] > nav::before {
+.theme [data-community-rail] > nav::before,
+.theme[data-community-rail] > nav::before {
   position: absolute;
   z-index: -1;
   inset: 4px 6px 8px 3px;
@@ -2010,7 +2020,9 @@
   pointer-events: none;
 }
 .theme[data-tn-mode="dark"] [data-community-rail] > nav::before,
-[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-community-rail] > nav::before {
+.theme[data-tn-mode="dark"][data-community-rail] > nav::before,
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-community-rail] > nav::before,
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"])[data-community-rail] > nav::before {
   background: linear-gradient(90deg, rgb(255 255 255 / 3%), transparent);
   box-shadow: inset 0 2px 3px -1px rgb(0 0 0 / 90%);
 }
@@ -2478,7 +2490,8 @@
 }
 
 /* Rail merges with the body: no groove, no edge (#2275) */
-.theme [data-community-rail] > nav::before {
+.theme [data-community-rail] > nav::before,
+.theme[data-community-rail] > nav::before {
   display: none !important;
 }
 
@@ -3280,16 +3293,11 @@
  * The route marker also scopes portal content through body inheritance;
  * marketing materials keep their accepted palette. */
 :global(html[data-community-shell-active]) .theme {
-  background-color: var(--app-edge-fade-color, var(--app-frame));
   --primary: var(--link);
   --primary-foreground: var(--tn-paper-raised);
   --status-online: #16a34a;
   --status-offline: #666666;
   --destructive: #973f32;
-}
-
-:global(html[data-community-startup-active]) .theme {
-  background-color: var(--app-edge-fade-color, var(--app-startup-background));
 }
 
 :global(html.dark[data-community-shell-active]) .theme:not([data-tn-mode="light"]),

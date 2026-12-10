@@ -66,7 +66,7 @@ export async function surfaceGeometry(page: Page): Promise<SurfaceGeometry> {
     reference.className = "border border-border/40"
     reference.style.position = "fixed"
     reference.style.visibility = "hidden"
-    document.body.appendChild(reference)
+    ;(card.parentElement ?? document.body).appendChild(reference)
     const expectedColor = getComputedStyle(reference).borderTopColor
     reference.remove()
     const borders = (style: CSSStyleDeclaration) => ({

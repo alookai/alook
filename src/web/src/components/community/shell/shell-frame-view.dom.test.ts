@@ -1,6 +1,7 @@
 import { createElement, useLayoutEffect, useState, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render } from "@/test/react-dom-harness"
+import * as themeStyles from "@/lib/theme/theme-styles"
 import { ShellFrameView } from "./shell-frame-view"
 import { CommunitySessionPendingFrame } from "./community-session-pending-frame"
 import { normalizeCommunityHref, resolveCommunityCheckpointPlan, type CommunityCheckpointPlan, type CommunitySurface } from "@/lib/community/navigation/community-route"
@@ -1492,6 +1493,56 @@ describe("ShellFrameView", () => {
       { opacity: 0.4, transform: "translate3d(0, -10px, 0)" },
       { opacity: 1, transform: "translate3d(0, 0, 0)" },
     ])
+    view.unmount()
+  })
+
+  it("preloads lazy theme packs referenced by joined servers while staying idle for default-only servers", () => {
+    const preloadSpy = vi.spyOn(themeStyles, "preloadThemePack").mockImplementation(() => {})
+    const common = {
+      ...extensionProps,
+      breakpoint: "desktop" as const,
+      checkpoint: committedCheckpoint("/c/me/friends", "detail"),
+      sidebar: () => createElement("sidebar-content"),
+      profile,
+      inbox,
+    }
+
+    const defaultRail = {
+      ...rail,
+      railProps: {
+        ...rail.railProps,
+        servers: [
+          { id: "s1", name: "Alpha", active: false, theme: null },
+          { id: "s2", name: "Beta", active: false, theme: "technostalgia" },
+        ],
+      },
+    }
+    const view = render(createElement(
+      ShellFrameView,
+      { ...common, rail: defaultRail },
+      createElement("main-content"),
+    ))
+    expect(preloadSpy).not.toHaveBeenCalled()
+
+    const themedRail = {
+      ...rail,
+      railProps: {
+        ...rail.railProps,
+        servers: [
+          { id: "s1", name: "Alpha", active: false, theme: null },
+          { id: "s2", name: "Shipmas HQ", active: false, theme: JSON.stringify({ v: 1, pack: "shipmas", mode: "dark" }) },
+        ],
+      },
+    }
+    view.rerender(createElement(
+      ShellFrameView,
+      { ...common, rail: themedRail },
+      createElement("main-content"),
+    ))
+    expect(preloadSpy).toHaveBeenCalledTimes(1)
+    expect(preloadSpy).toHaveBeenCalledWith("shipmas")
+
+    preloadSpy.mockRestore()
     view.unmount()
   })
 })

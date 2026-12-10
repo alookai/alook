@@ -131,12 +131,13 @@ export function CommunityShellLayout({
   serverThemeScope = null,
 }: CommunityShellLayoutProps) {
   const preview = useCommunityPreviewNavigation()
+  const hydratedClient = useHydratedClient()
   const defaultShellScope = useShellThemeScope()
   const hydratedShellScope = useHydratedThemeScope(shellThemeScope)
   const hydratedServerScope = useHydratedThemeScope(serverThemeScope)
   const shellScope = hydratedShellScope ?? defaultShellScope
   const contentScope = hydratedServerScope ?? shellScope
-  const scopedThemeActive = Boolean(hydratedServerScope) || Boolean(hydratedShellScope)
+  const scopedThemeActive = hydratedClient || Boolean(hydratedShellScope) || Boolean(hydratedServerScope)
   useScopedThemeHost(scopedThemeActive)
   const shellScopeDomProps = useMemo(
     () => (scopedThemeActive ? getThemeScopeDomProps(shellScope) : undefined),
@@ -163,7 +164,6 @@ export function CommunityShellLayout({
     onlySaveAfterUserInteractions: true,
     storage: communityLayoutStorage,
   })
-  const hydratedClient = useHydratedClient()
   const persistedSidebarPercentage = hydratedClient
     ? defaultLayout?.sidebar
     : undefined

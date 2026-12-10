@@ -508,7 +508,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       reference.className = "border border-border/40"
       reference.style.position = "fixed"
       reference.style.visibility = "hidden"
-      document.body.appendChild(reference)
+      ;(card.parentElement ?? document.body).appendChild(reference)
       const expectedBorderColor = getComputedStyle(reference).borderTopColor
       reference.remove()
       return {

@@ -2,8 +2,14 @@ import { createElement, useLayoutEffect, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import technostalgiaCssRaw from "@/components/brand/technostalgia.module.css?raw"
+import shipmasCssRaw from "@/components/brand/shipmas.module.css?raw"
 import type { Breakpoint } from "@/hooks/use-mobile"
+import { THEME_PORTAL_HOST_ATTR } from "@/lib/theme/pack-contract"
+import { THEME_PACK_ATTR } from "@/lib/theme/registry"
+import { ThemePackProvider } from "@/lib/theme/theme-context"
 import { createThemeScope } from "@/lib/theme/theme-scope"
+import { DEFAULT_THEME_PACK_BODY_CLASS, getLoadedThemePackBodyClass } from "@/lib/theme/theme-styles"
 import { CommunityShellLayout } from "./community-shell-layout"
 import { COMMUNITY_LAYOUT_PREPAINT_ATTRIBUTE } from "./shell-frame-geometry"
 
@@ -13,6 +19,22 @@ const layoutMocks = vi.hoisted(() => ({
   defaultLayout: undefined as { sidebar: number; main: number } | undefined,
   onResizeCapture: null as ((size: { inPixels: number; asPercentage: number }) => void) | null,
   groupRenderCount: 0,
+  pathname: "/c/channels/s-default/c1",
+  theme: "light" as string | undefined,
+  resolvedTheme: "light" as string | undefined,
+  systemTheme: "light" as string | undefined,
+}))
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => layoutMocks.pathname,
+}))
+
+vi.mock("next-themes", () => ({
+  useTheme: () => ({
+    theme: layoutMocks.theme,
+    resolvedTheme: layoutMocks.resolvedTheme,
+    systemTheme: layoutMocks.systemTheme,
+  }),
 }))
 
 vi.mock("react-resizable-panels", () => ({
@@ -124,10 +146,25 @@ beforeEach(() => {
   layoutMocks.defaultLayout = { sidebar: 30, main: 70 }
   layoutMocks.groupRenderCount = 0
   layoutMocks.onResizeCapture = null
+  layoutMocks.pathname = "/c/channels/s-default/c1"
+  layoutMocks.theme = "light"
+  layoutMocks.resolvedTheme = "light"
+  layoutMocks.systemTheme = "light"
+  document.body.className = ""
+  document.documentElement.removeAttribute(THEME_PACK_ATTR)
+  document.documentElement.removeAttribute("data-community-shell-active")
+  document.documentElement.removeAttribute("data-tn-mode")
+  document.documentElement.classList.remove("dark", "light")
 })
 
 afterEach(() => {
   document.documentElement.removeAttribute(COMMUNITY_LAYOUT_PREPAINT_ATTRIBUTE)
+  document.documentElement.removeAttribute(THEME_PACK_ATTR)
+  document.documentElement.removeAttribute("data-community-shell-active")
+  document.documentElement.removeAttribute("data-tn-mode")
+  document.documentElement.classList.remove("dark", "light")
+  document.body.className = ""
+  document.querySelectorAll(`[${THEME_PORTAL_HOST_ATTR}]`).forEach((node) => node.remove())
   vi.restoreAllMocks()
 })
 
@@ -342,5 +379,238 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
     expect(footer.querySelector('button[aria-label="Fairy lights"]')).not.toBeNull()
 
     view.unmount()
+  })
+
+  it("keeps CommunityShellLayout permanently scoped across default and themed server switches without mutating document.body or recreating the shell portal host", async () => {
+    const shipmasScope = createThemeScope({
+      scopeId: "server:s-shipmas",
+      packId: "shipmas",
+      mode: "dark",
+    })
+
+    const baseProps = {
+      breakpoint: "desktop" as Breakpoint,
+      surface: "detail" as const,
+      rail: createElement("nav", null, createElement("div", { className: "flex flex-col gap-2" }, "rail")),
+      sidebar: createElement("aside", { "data-alook": "channel-sidebar" }, "sidebar"),
+      main: createElement("div", null, "main"),
+      userBar: createElement("div", null, "userbar"),
+    }
+
+    const view = render(
+      createElement(
+        ThemePackProvider,
+        null,
+        createElement(
+          TooltipProvider,
+          null,
+          createElement(CommunityShellLayout, { ...baseProps, serverThemeScope: null }),
+        ),
+      ),
+    )
+
+    expect(document.body.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(false)
+
+    const shellRoot = view.container.querySelector<HTMLElement>('[data-slot="community-shell-root"]')!
+    const framePaint = view.container.querySelector<HTMLElement>('[data-slot="community-frame-paint"]')!
+    const rail = view.container.querySelector<HTMLElement>("[data-community-rail]")!
+    const appSurface = view.container.querySelector<HTMLElement>('[data-slot="community-app-surface"]')!
+    const userBarOverlay = view.container.querySelector<HTMLElement>('[data-slot="community-user-bar-overlay"]')!
+    const initialShellPortalHost = document.body.querySelector<HTMLDivElement>(
+      `[${THEME_PORTAL_HOST_ATTR}="shell"]`,
+    )
+
+    expect(initialShellPortalHost).not.toBeNull()
+    expect(initialShellPortalHost?.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(true)
+    expect(shellRoot.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(false)
+    expect(framePaint.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(true)
+    expect(rail.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(true)
+    expect(userBarOverlay.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(true)
+    expect(appSurface.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(true)
+
+    const bodyClassMutations: string[] = []
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.attributeName === "class") {
+          bodyClassMutations.push(document.body.className)
+        }
+      }
+    })
+    observer.observe(document.body, { attributes: true, attributeFilter: ["class"] })
+
+    try {
+      appSurface.style.setProperty("--sidebar", "#0b0907")
+      appSurface.style.setProperty("--shell-edge-color", "rgba(246, 231, 200, 0.16)")
+
+      await act(async () => {
+        view.rerender(
+          createElement(
+            ThemePackProvider,
+            null,
+            createElement(
+              TooltipProvider,
+              null,
+              createElement(CommunityShellLayout, { ...baseProps, serverThemeScope: shipmasScope }),
+            ),
+          ),
+        )
+      })
+
+      await waitFor(() => {
+        const shipmasClass = getLoadedThemePackBodyClass("shipmas")
+        expect(shipmasClass.length).toBeGreaterThan(0)
+        expect(appSurface.classList.contains(shipmasClass)).toBe(true)
+      })
+
+      const shipmasClass = getLoadedThemePackBodyClass("shipmas")
+      expect(bodyClassMutations).toEqual([])
+      expect(document.body.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(false)
+      expect(document.body.classList.contains(shipmasClass)).toBe(false)
+      expect(document.body.querySelector(`[${THEME_PORTAL_HOST_ATTR}="shell"]`)).toBe(initialShellPortalHost)
+      expect(document.body.querySelector(`[${THEME_PORTAL_HOST_ATTR}="server:s-shipmas"]`)).not.toBeNull()
+
+      expect(rail.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(true)
+      expect(rail.classList.contains(shipmasClass)).toBe(false)
+      expect(userBarOverlay.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(true)
+      expect(userBarOverlay.classList.contains(shipmasClass)).toBe(false)
+      expect(appSurface.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(false)
+      expect(appSurface.classList.contains(shipmasClass)).toBe(true)
+      expect(shellRoot.style.getPropertyValue("--shell-active-sidebar-bg")).toBe("#0b0907")
+      expect(shellRoot.style.getPropertyValue("--shell-active-sidebar-edge")).toBe("rgba(246, 231, 200, 0.16)")
+
+      await act(async () => {
+        view.rerender(
+          createElement(
+            ThemePackProvider,
+            null,
+            createElement(
+              TooltipProvider,
+              null,
+              createElement(CommunityShellLayout, { ...baseProps, serverThemeScope: null }),
+            ),
+          ),
+        )
+      })
+
+      expect(bodyClassMutations).toEqual([])
+      expect(document.body.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(false)
+      expect(document.body.querySelector(`[${THEME_PORTAL_HOST_ATTR}="shell"]`)).toBe(initialShellPortalHost)
+      expect(document.body.querySelector(`[${THEME_PORTAL_HOST_ATTR}="server:s-shipmas"]`)).toBeNull()
+      expect(appSurface.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(true)
+      expect(appSurface.classList.contains(shipmasClass)).toBe(false)
+      expect(shellRoot.style.getPropertyValue("--shell-active-sidebar-bg")).toBe("")
+      expect(shellRoot.style.getPropertyValue("--shell-active-sidebar-edge")).toBe("")
+    } finally {
+      observer.disconnect()
+    }
+
+    // Leaving /c unmounts CommunityShellLayout and restores the root body theme class.
+    await act(async () => {
+      view.rerender(createElement(ThemePackProvider, null, createElement("div", null, "outside")))
+    })
+    expect(document.body.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(true)
+    expect(document.body.querySelector(`[${THEME_PORTAL_HOST_ATTR}="shell"]`)).toBeNull()
+
+    view.unmount()
+  })
+
+  it("matches Technostalgia rail spacing (12px) and surface rules identically in default and Shipmas servers with zero cross-scope leakage", async () => {
+    const shipmasScope = createThemeScope({
+      scopeId: "server:s-shipmas",
+      packId: "shipmas",
+      mode: "dark",
+    })
+    document.documentElement.setAttribute("data-community-shell-active", "true")
+    document.body.style.setProperty("--app-edge-fade-color", "rgb(12, 34, 56)")
+
+    const renderShell = (serverThemeScope: ReturnType<typeof createThemeScope> | null) =>
+      createElement(
+        ThemePackProvider,
+        null,
+        createElement(
+          TooltipProvider,
+          null,
+          createElement(CommunityShellLayout, {
+            breakpoint: "desktop",
+            surface: "detail",
+            rail: createElement(
+              "nav",
+              { "data-testid": "rail-nav" },
+              createElement(
+                "div",
+                { "data-testid": "rail-list", className: "flex flex-col gap-2", style: { gap: "8px" } },
+                "servers",
+              ),
+            ),
+            sidebar: createElement("aside", { "data-alook": "channel-sidebar" }, createElement("header", { "data-testid": "sidebar-header" }, "S")),
+            main: createElement(
+              "section",
+              null,
+              createElement(
+                "header",
+                { "data-testid": "main-header", style: { borderBottomColor: "rgb(1, 2, 3)" } },
+                "General",
+              ),
+            ),
+            userBar: createElement("div", null, "userbar"),
+            serverThemeScope,
+          }),
+        ),
+      )
+
+    const view = render(renderShell(shipmasScope))
+
+    await waitFor(() => {
+      expect(getLoadedThemePackBodyClass("shipmas").length).toBeGreaterThan(0)
+    })
+
+    const tnClass = DEFAULT_THEME_PACK_BODY_CLASS
+    const shipmasClass = getLoadedThemePackBodyClass("shipmas")
+
+    const compileModuleCss = (raw: string, themeClass: string) =>
+      raw
+        .replace(/:global\(([^)]+)\)/g, "$1")
+        .replace(/\.theme\b/g, `.${themeClass}`)
+
+    const styleEl = document.createElement("style")
+    styleEl.textContent = `${compileModuleCss(technostalgiaCssRaw, tnClass)}\n${compileModuleCss(shipmasCssRaw, shipmasClass)}`
+    document.head.appendChild(styleEl)
+
+    try {
+      const railNav = view.getByTestId("rail-nav")
+      const railList = view.getByTestId("rail-list")
+      const appSurface = view.container.querySelector<HTMLElement>('[data-slot="community-app-surface"]')!
+      const userBarOverlay = view.container.querySelector<HTMLElement>('[data-slot="community-user-bar-overlay"]')!
+      const mainHeader = view.getByTestId("main-header")
+
+      // Shipmas server active: rail keeps Technostalgia 12px gap (overriding 8px) and nav isolation, while AppSurface stays isolated from Technostalgia rules.
+      expect(getComputedStyle(railList).gap).toBe("12px")
+      expect(getComputedStyle(railNav).position).toBe("relative")
+      expect(getComputedStyle(railNav).isolation).toBe("isolate")
+      expect(getComputedStyle(userBarOverlay).backgroundColor).toBe("rgba(0, 0, 0, 0)")
+      expect(appSurface.matches(`.${tnClass}[data-slot="community-app-surface"]`)).toBe(false)
+      expect(appSurface.matches(`.${shipmasClass}[data-slot="community-app-surface"]`)).toBe(true)
+      expect(railList.closest(`.${shipmasClass}`)).toBeNull()
+      expect(mainHeader.closest(`.${tnClass}`)).toBeNull()
+      expect(getComputedStyle(mainHeader).borderBottomColor).toBe("rgb(1, 2, 3)")
+
+      // Switch to default Technostalgia server: rail stays identical (12px gap) and AppSurface matches Technostalgia surface & header rules.
+      await act(async () => {
+        view.rerender(renderShell(null))
+      })
+
+      expect(getComputedStyle(railList).gap).toBe("12px")
+      expect(getComputedStyle(railNav).position).toBe("relative")
+      expect(getComputedStyle(railNav).isolation).toBe("isolate")
+      expect(getComputedStyle(userBarOverlay).backgroundColor).toBe("rgba(0, 0, 0, 0)")
+      expect(appSurface.matches(`.${tnClass}[data-slot="community-app-surface"]`)).toBe(true)
+      expect(appSurface.matches(`.${shipmasClass}[data-slot="community-app-surface"]`)).toBe(false)
+      expect(getComputedStyle(appSurface).borderWidth).toBe("0px")
+      expect(getComputedStyle(mainHeader).borderBottomColor).toBe("rgba(0, 0, 0, 0)")
+    } finally {
+      document.body.style.removeProperty("--app-edge-fade-color")
+      styleEl.remove()
+      view.unmount()
+    }
   })
 })
