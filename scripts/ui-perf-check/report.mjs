@@ -14,6 +14,7 @@ export function buildReport({ head, css, source, surfaceInventory = null, runtim
     for (const p of runtime.leakProbes ?? []) runtimeHazards.push(...p.hazards)
     if (runtime.resizeGeometry?.hazards) runtimeHazards.push(...runtime.resizeGeometry.hazards)
     if (runtime.sidebarDragGeometry?.hazards) runtimeHazards.push(...runtime.sidebarDragGeometry.hazards)
+    if (runtime.docsSheetProbe?.hazards) runtimeHazards.push(...runtime.docsSheetProbe.hazards)
     for (const t of runtime.scenarioTraces ?? []) runtimeHazards.push(...t.hazards)
   }
 
@@ -176,6 +177,17 @@ export function markdownReport(report) {
         `- Off-center handle drag Δ: forward **${d.edgeDragDeltaPx}px**, return **${d.returnDragDeltaPx}px** (invariant: ≥ 20px)`,
         `- Mid-drag UserBar desync max: **${d.userBarDesyncMaxPx}px** (invariant: ≤ 1px)`,
         `- Post-drag channel-switch UserBar desync max: **${d.postSwitchUserBarDesyncPx}px** (invariant: ≤ 1px)`,
+        '',
+      )
+    }
+
+    if (report.runtime.docsSheetProbe) {
+      const d = report.runtime.docsSheetProbe
+      lines.push(
+        '### Alook Docs 50KB Sheet Open & Read Isolation',
+        `- Document size: **${(d.docBytes / 1024).toFixed(1)} KiB**`,
+        `- Click -> Reader paint: **${d.openToPaintMs}ms** (sheet=${d.sheetMountMs}ms, dom=${d.readerDomMs}ms; budget: ≤ ${d.budget.maxOpenToPaintMs}ms)`,
+        `- Read isolation: \`/cover\`=**${d.coverRequestCount}**, \`iframe\`=**${d.iframeCount}**, Tiptap chunks=**${d.tiptapReadChunkCount}**, micromark chunks=**${d.micromarkReadChunkCount}**`,
         '',
       )
     }

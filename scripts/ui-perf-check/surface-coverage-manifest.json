@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "policy": "Zero-growth interactive surface coverage ratchet. Every new community Dialog/AlertDialog/Drawer/Popover/Sheet/SwipePopup or /c route entry must map to an executed runtime CDP probe in scripts/ui-perf-check/runtime-probe.mjs under runtimeMapped. legacyBacklog and primitiveWrappers may only shrink.",
-  "maxLegacyBacklogCount": 56,
+  "maxLegacyBacklogCount": 55,
   "maxPrimitiveWrapperCount": 6,
   "runtimeMapped": {
     "overlay:src/web/src/components/community/channels/forum/forum-post-item.tsx": [
@@ -15,6 +15,9 @@
     ],
     "overlay:src/web/src/components/community/messages/forwarded-messages-sheet.tsx": [
       "message_click"
+    ],
+    "overlay:src/web/src/components/community/messages/media/open-artifact-sheet.tsx": [
+      "docs_sheet"
     ],
     "overlay:src/web/src/components/community/shell/community-panel.tsx": [
       "member_sidebar"
@@ -121,7 +124,6 @@
     "overlay:src/web/src/components/community/messages/message-context-sheet.tsx": "Pre-existing message context sheet",
     "overlay:src/web/src/components/community/messages/message-reactions.tsx": "Pre-existing reaction details dialog",
     "overlay:src/web/src/components/community/messages/message-share-dialog.tsx": "Pre-existing message share dialog",
-    "overlay:src/web/src/components/community/messages/media/open-artifact-sheet.tsx": "Pre-existing open artifact sheet/popover",
     "overlay:src/web/src/components/community/messages/media/table-block-sheet.tsx": "Pre-existing table block sheet",
     "overlay:src/web/src/components/community/messages/media/video-attachment-block.tsx": "Pre-existing video fullscreen dialog",
     "overlay:src/web/src/components/community/onboarding-tiles/agent-help-gallery.tsx": "Pre-existing onboarding gallery dialog",

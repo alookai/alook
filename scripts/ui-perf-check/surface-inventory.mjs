@@ -15,7 +15,7 @@ export const COMMUNITY_ROUTE_FILE = 'src/web/src/lib/community/navigation/commun
 export const DEFAULT_MANIFEST_PATH = fileURLToPath(
   new URL('./surface-coverage-manifest.json', import.meta.url),
 )
-export const LEGACY_BACKLOG_HARD_CEILING = 56
+export const LEGACY_BACKLOG_HARD_CEILING = 55
 export const PRIMITIVE_WRAPPER_HARD_CEILING = 6
 
 const DIRECT_OVERLAY_MODULES = new Map([

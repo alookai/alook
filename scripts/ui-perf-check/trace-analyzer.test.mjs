@@ -9,6 +9,7 @@ import {
   analyzeLiveCssom,
   analyzeCommunityBootBundle,
   analyzeCommunityBootApis,
+  analyzeDocsSheetProbe,
   COMMUNITY_BOOT_JS_BUDGET,
   COMMUNITY_BOOT_API_BUDGET,
   isTimingOnlyFailure,
@@ -391,6 +392,40 @@ test('analyzeCommunityBootApis passes clean channel boot and fails on excess fan
     'runtime-community-boot-api-budget',
     'runtime-community-boot-api-duplicate',
     'runtime-community-boot-api-forbidden',
+  ])
+  assert.ok(regressed.hazards.every(h => h.severity === 'error'))
+})
+
+test('analyzeDocsSheetProbe passes fast isolated 50KB Docs open and catches >500ms, /cover, iframe, Tiptap, and micromark leaks', () => {
+  const clean = analyzeDocsSheetProbe({
+    docBytes: 51 * 1024,
+    openToPaintMs: 123.4,
+    sheetMountMs: 38.2,
+    readerDomMs: 92.1,
+    coverRequests: [],
+    iframeCount: 0,
+    tiptapReadChunks: [],
+    micromarkReadChunks: [],
+  })
+  assert.equal(clean.hazards.length, 0)
+  assert.equal(clean.openToPaintMs, 123.4)
+
+  const regressed = analyzeDocsSheetProbe({
+    docBytes: 51 * 1024,
+    openToPaintMs: 4334.3,
+    sheetMountMs: 324.1,
+    readerDomMs: 4278.7,
+    coverRequests: ['http://localhost:3000/api/community/pages/pg_1/cover'],
+    iframeCount: 1,
+    tiptapReadChunks: ['http://localhost:3000/_next/static/chunks/tiptap.js'],
+    micromarkReadChunks: ['http://localhost:3000/_next/static/chunks/micromark.js'],
+  })
+  assert.deepEqual(regressed.hazards.map(h => h.ruleId), [
+    'runtime-docs-open-budget',
+    'runtime-docs-cover-fetch',
+    'runtime-docs-read-iframe',
+    'runtime-docs-read-tiptap-leak',
+    'runtime-docs-read-micromark-leak',
   ])
   assert.ok(regressed.hazards.every(h => h.severity === 'error'))
 })
