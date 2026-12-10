@@ -6,6 +6,15 @@ import {
 } from "./model-pricing";
 
 describe("model pricing", () => {
+  it("prices MiniMax-M4 using the published API rates", () => {
+    expect(resolveModelPricing("MiniMax-M4")).toEqual({
+      inputPerM: 0.8,
+      outputPerM: 3.1,
+      cacheReadPerM: 0.05,
+      cacheWritePerM: 0.8,
+    });
+  });
+
   it("resolves exact canonical and normalized provider/model variants", () => {
     expect(resolveModelPricing("claude-sonnet-4-6", "claude")).toEqual({
       inputPerM: 3,
