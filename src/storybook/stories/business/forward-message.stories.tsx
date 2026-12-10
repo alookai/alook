@@ -478,9 +478,13 @@ function wcagContrastRatio(a: string, b: string): number {
 }
 
 export const ShipmasDarkerSidebar: Story = {
+  globals: { theme: "dark" },
   render: () => <ShipmasSidebarShowcase />,
   play: async ({ canvasElement }) => {
     await waitFor(async () => {
+      await expect(document.documentElement.getAttribute("data-tn-mode")).toBe("dark")
+      await expect(document.documentElement.classList.contains("dark")).toBe(true)
+
       const activeRow = canvasElement.querySelector<HTMLElement>(
         '[data-channel-tree-row][data-active="true"]',
       )
