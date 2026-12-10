@@ -22,7 +22,7 @@ async function chooseBotPermissionOption(
 }
 
 describe("CreateChannelDialog bot permissions", () => {
-  it("keeps the Bot permissions row compact and shows the option explanation and tightening rule inside the help popover", async () => {
+  it("renders full-width inline descriptions and shows the tightening help popover only when switching off write in edit mode", async () => {
     const user = setupUser()
     const onCreate = vi.fn()
     const onClose = vi.fn()
@@ -44,46 +44,55 @@ describe("CreateChannelDialog bot permissions", () => {
     )
 
     const selectTrigger = screen.getByTestId(tid.channelBotPermissionSelect)
-    const helpTrigger = screen.getByTestId(tid.channelBotPermissionHelp)
     expect(selectTrigger).toHaveTextContent("Can read & write")
-    // Inline description and tightening copy must stay out of the dialog body.
-    expect(screen.queryByText("Server bots can read and post here")).toBeNull()
+    expect(screen.getByText("Only admins and allowed posters can post")).toBeVisible()
+    expect(screen.getByText("Server bots can read and post here")).toBeVisible()
+    // Help trigger stays hidden while editing a channel that remains on write.
+    expect(screen.queryByTestId(tid.channelBotPermissionHelp)).toBeNull()
     expect(screen.queryByTestId(tid.channelBotPermissionTightenNote)).toBeNull()
-    expect(screen.queryByTestId(tid.channelBotPermissionHelpContent)).toBeNull()
 
-    // Clicking the help trigger opens the popover with the selected option explanation.
-    await user.click(helpTrigger)
-    const initialPopover = await screen.findByTestId(tid.channelBotPermissionHelpContent)
-    expect(initialPopover).toHaveTextContent("Can read & write")
-    expect(initialPopover).toHaveTextContent("Server bots can read and post here")
-    expect(screen.queryByTestId(tid.channelBotPermissionTightenNote)).toBeNull()
-    await user.click(helpTrigger)
-
-    // Switching off write keeps the dialog body clean and surfaces the tightening rule inside the popover.
+    // Switching off write updates the inline description and reveals the conditional tightening help trigger.
     await chooseBotPermissionOption(user, selectTrigger, "none")
 
     expect(selectTrigger).toHaveTextContent("No access")
-    expect(screen.queryByText("Hidden from bots unless granted access")).toBeNull()
+    expect(screen.getByText("Hidden from bots unless granted access")).toBeVisible()
     expect(screen.queryByTestId(tid.channelBotPermissionTightenNote)).toBeNull()
 
+    const helpTrigger = screen.getByTestId(tid.channelBotPermissionHelp)
     await user.click(helpTrigger)
     const tightenedPopover = await screen.findByTestId(tid.channelBotPermissionHelpContent)
-    expect(tightenedPopover).toHaveTextContent("No access")
-    expect(tightenedPopover).toHaveTextContent("Hidden from bots unless granted access")
-    expect(screen.getByTestId(tid.channelBotPermissionTightenNote)).toHaveTextContent(
+    expect(tightenedPopover).toHaveTextContent(
       "Admin bots stay set to Can read & write. Other bots inherit the new default.",
     )
+    expect(tightenedPopover).not.toHaveTextContent("No access")
+    expect(tightenedPopover).not.toHaveTextContent("Hidden from bots unless granted access")
+    expect(screen.getByTestId(tid.channelBotPermissionTightenNote)).toBeVisible()
+
+    // Switching back to write hides the tightening help trigger again.
+    await chooseBotPermissionOption(user, selectTrigger, "write")
+    expect(screen.getByText("Server bots can read and post here")).toBeVisible()
+    expect(screen.queryByTestId(tid.channelBotPermissionHelp)).toBeNull()
+
+    // Hovering the tightening trigger in edit mode also opens the popover.
+    await chooseBotPermissionOption(user, selectTrigger, "read")
+    expect(screen.getByText("Bots can read and wake on @mention")).toBeVisible()
+    await user.hover(screen.getByTestId(tid.channelBotPermissionHelp))
+    const hoveredPopover = await screen.findByTestId(tid.channelBotPermissionHelpContent)
+    expect(hoveredPopover).toHaveTextContent(
+      "Admin bots stay set to Can read & write. Other bots inherit the new default.",
+    )
+    expect(hoveredPopover).not.toHaveTextContent("Read-only")
 
     await user.click(screen.getByRole("button", { name: "Save" }))
     expect(onCreate).toHaveBeenCalledWith({
       name: "general",
       type: "text",
       postingPolicy: "everyone",
-      botDefaultPermission: "none",
+      botDefaultPermission: "read",
     })
   })
 
-  it("opens the Bot permissions help popover on hover and omits the edit tightening rule in create mode", async () => {
+  it("omits the tightening help trigger in create mode even when selecting read or none", async () => {
     const user = setupUser()
 
     render(
@@ -97,13 +106,15 @@ describe("CreateChannelDialog bot permissions", () => {
     )
 
     const selectTrigger = screen.getByTestId(tid.channelBotPermissionSelect)
-    await chooseBotPermissionOption(user, selectTrigger, "read")
+    expect(screen.getByText("Server bots can read and post here")).toBeVisible()
+    expect(screen.queryByTestId(tid.channelBotPermissionHelp)).toBeNull()
 
-    const helpTrigger = screen.getByTestId(tid.channelBotPermissionHelp)
-    await user.hover(helpTrigger)
-    const popover = await screen.findByTestId(tid.channelBotPermissionHelpContent)
-    expect(popover).toHaveTextContent("Read-only")
-    expect(popover).toHaveTextContent("Bots can read and wake on @mention")
-    expect(screen.queryByTestId(tid.channelBotPermissionTightenNote)).toBeNull()
+    await chooseBotPermissionOption(user, selectTrigger, "read")
+    expect(screen.getByText("Bots can read and wake on @mention")).toBeVisible()
+    expect(screen.queryByTestId(tid.channelBotPermissionHelp)).toBeNull()
+
+    await chooseBotPermissionOption(user, selectTrigger, "none")
+    expect(screen.getByText("Hidden from bots unless granted access")).toBeVisible()
+    expect(screen.queryByTestId(tid.channelBotPermissionHelp)).toBeNull()
   })
 })
