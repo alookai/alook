@@ -135,7 +135,9 @@ function VirtualizedMessageRows({
   const getScrollElement = useCallback(() => controller.scrollRef.current, [controller.scrollRef])
   const heightCacheScopeKey = resolvedProps.embedded
     ? `${controller.scopeKey}:embedded`
-    : controller.scopeKey
+    : resolvedProps.secondary
+      ? `${controller.scopeKey}:secondary`
+      : controller.scopeKey
   const heightCache = resolvedProps.embedded || resolvedProps.secondary || resolvedProps.kind === "thread"
     ? MESSAGE_LIST_HEIGHT_CACHE_SCOPED_ONLY
     : MESSAGE_LIST_HEIGHT_CACHE_FALLBACK_ELIGIBLE

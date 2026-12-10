@@ -12,6 +12,9 @@ export function resolveItemCacheKey(item: FlatItem): string | null {
     if (state === "hidden") return null
     return state === "loading" ? `${item.key}:loading` : item.key
   }
+  if (item.kind === "message" && item.m.thread) {
+    return `${item.key}:thread`
+  }
   return item.key
 }
 
@@ -92,7 +95,7 @@ export function recordObservedScrollRect(
     height: roundedHeight,
     innerWidth: getCurrentWindowInnerWidth(),
   }
-  if (options?.updateFallback !== false && !scopeKey.endsWith(":embedded")) {
+  if (options?.updateFallback !== false && !scopeKey.endsWith(":embedded") && !scopeKey.endsWith(":secondary")) {
     lastObservedScrollRect = entry
   }
   observedScrollRectByScope.delete(scopeKey)

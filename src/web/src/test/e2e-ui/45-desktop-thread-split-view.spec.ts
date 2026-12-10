@@ -753,4 +753,419 @@ test.describe("desktop thread split view", () => {
     ))
     expect(badSamples, JSON.stringify({ baseline, settled, samples })).toEqual([])
   })
+
+  test("keeps the last-message thread pill steady on mobile return across scrollable, underfill, and newly created threads", async ({ caseActors }) => {
+    test.setTimeout(120_000)
+
+    const actors = await caseActors(["alice"])
+    const { asUser } = actors
+    const { seedChannel, seedMessage, seedServer, seedThread } = actors.seed
+    const serverId = await seedServer("alice", `Mobile pill steady ${Date.now()}`)
+
+    // 1. Scrollable channel where the LAST message already has a thread pill.
+    const scrollableChannelId = await seedChannel("alice", serverId, "mobile-last-pill-scroll")
+    let scrollableLastId = ""
+    for (let i = 0; i < 24; i += 1) {
+      scrollableLastId = await seedMessage(
+        "alice",
+        scrollableChannelId,
+        `Mobile scrollable row ${i}: ${"Long body wrapping across multiple lines on narrow mobile screens. ".repeat(2)}`,
+      )
+    }
+    const scrollableThreadId = await seedThread("alice", scrollableLastId, "Last scrollable thread")
+    await seedMessage("alice", scrollableThreadId, "Scrollable thread reply 1")
+
+    // 2. Underfill channel (only 3 messages) where the LAST message has a thread pill.
+    const underfillChannelId = await seedChannel("alice", serverId, "mobile-last-pill-underfill")
+    await seedMessage("alice", underfillChannelId, "Short channel row 1")
+    await seedMessage("alice", underfillChannelId, "Short channel row 2")
+    const underfillLastId = await seedMessage("alice", underfillChannelId, "Short channel last row")
+    const underfillThreadId = await seedThread("alice", underfillLastId, "Last underfill thread")
+    await seedMessage("alice", underfillThreadId, "Underfill thread reply 1")
+
+    // 3. Scrollable channel where the LAST message starts WITHOUT a thread,
+    // gets measured into height cache, then gains a thread before returning.
+    const newThreadChannelId = await seedChannel("alice", serverId, "mobile-last-pill-new-thread")
+    let newThreadLastId = ""
+    for (let i = 0; i < 20; i += 1) {
+      newThreadLastId = await seedMessage("alice", newThreadChannelId, `New thread candidate ${i}`)
+    }
+
+    const { page } = await asUser("alice")
+    await page.setViewportSize({ width: 390, height: 844 })
+
+    type FrameSample = {
+      active: string | null
+      pillBottom: number
+      footerTop: number
+      gapToFooter: number
+      scrollTop: number
+      scrollHeight: number
+      clientHeight: number
+      rowsHeight: number
+      scrollerWidth: number
+    }
+
+    async function startParentPillProbe(channelId: string, openerId: string) {
+      const pillTid = tid.threadIndicator(openerId)
+      const scrollerTid = tid.messageScroller
+      await page.evaluate(({ cid, pTid, sTid }) => {
+        const samples: FrameSample[] = []
+        let stopped = false
+        let rafId = 0
+        const ch = new MessageChannel()
+        const capture = () => {
+          const surface = document.querySelector<HTMLElement>(
+            `[data-slot="community-conversation-surface"][data-channel-id="${cid}"]`,
+          )
+          if (!surface) return
+          const mobilePage = surface.closest<HTMLElement>("[data-mobile-page-active]")
+          const scroller = surface.querySelector<HTMLElement>(`[data-testid="${sTid}"]`)
+          const pill = surface.querySelector<HTMLElement>(`[data-testid="${pTid}"]`)
+          const footer = surface.querySelector<HTMLElement>('[data-slot="community-conversation-footer"]')
+          const rows = surface.querySelector<HTMLElement>("[data-message-rows]")
+          if (!scroller || !pill || !footer) return
+          const pillRect = pill.getBoundingClientRect()
+          const footerRect = footer.getBoundingClientRect()
+          if (pillRect.height <= 0 || footerRect.height <= 0) return
+          samples.push({
+            active: mobilePage?.getAttribute("data-mobile-page-active") ?? null,
+            pillBottom: Math.round(pillRect.bottom * 10) / 10,
+            footerTop: Math.round(footerRect.top * 10) / 10,
+            gapToFooter: Math.round((footerRect.top - pillRect.bottom) * 10) / 10,
+            scrollTop: Math.round(scroller.scrollTop * 10) / 10,
+            scrollHeight: scroller.scrollHeight,
+            clientHeight: scroller.clientHeight,
+            rowsHeight: rows ? Math.round((parseFloat(rows.style.height) || 0) * 10) / 10 : 0,
+            scrollerWidth: scroller.clientWidth,
+          })
+        }
+        ch.port1.onmessage = () => {
+          if (!stopped) capture()
+        }
+        const tick = () => {
+          if (stopped) return
+          ch.port2.postMessage(null)
+          rafId = requestAnimationFrame(tick)
+        }
+        rafId = requestAnimationFrame(tick)
+        ;(window as unknown as Record<string, unknown>).__stopMobilePillProbe = () => {
+          stopped = true
+          cancelAnimationFrame(rafId)
+          ch.port1.close()
+          ch.port2.close()
+          return samples
+        }
+      }, { cid: channelId, pTid: pillTid, sTid: scrollerTid })
+    }
+
+    async function stopParentPillProbe(): Promise<FrameSample[]> {
+      await page.evaluate(() => new Promise<void>((resolve) => {
+        let remaining = 15
+        const step = () => {
+          remaining -= 1
+          if (remaining <= 0) resolve()
+          else requestAnimationFrame(step)
+        }
+        requestAnimationFrame(step)
+      }))
+      return page.evaluate(() => {
+        const stop = (window as unknown as Record<string, () => FrameSample[]>).__stopMobilePillProbe
+        return stop ? stop() : []
+      })
+    }
+
+    async function readSettledGeometry(channelId: string, openerId: string): Promise<FrameSample> {
+      const pillTid = tid.threadIndicator(openerId)
+      const scrollerTid = tid.messageScroller
+      return page.evaluate(({ cid, pTid, sTid }) => {
+        const surface = document.querySelector<HTMLElement>(
+          `[data-slot="community-conversation-surface"][data-channel-id="${cid}"]`,
+        )!
+        const mobilePage = surface.closest<HTMLElement>("[data-mobile-page-active]")
+        const scroller = surface.querySelector<HTMLElement>(`[data-testid="${sTid}"]`)!
+        const pill = surface.querySelector<HTMLElement>(`[data-testid="${pTid}"]`)!
+        const footer = surface.querySelector<HTMLElement>('[data-slot="community-conversation-footer"]')!
+        const rows = surface.querySelector<HTMLElement>("[data-message-rows]")
+        const pillRect = pill.getBoundingClientRect()
+        const footerRect = footer.getBoundingClientRect()
+        return {
+          active: mobilePage?.getAttribute("data-mobile-page-active") ?? null,
+          pillBottom: Math.round(pillRect.bottom * 10) / 10,
+          footerTop: Math.round(footerRect.top * 10) / 10,
+          gapToFooter: Math.round((footerRect.top - pillRect.bottom) * 10) / 10,
+          scrollTop: Math.round(scroller.scrollTop * 10) / 10,
+          scrollHeight: scroller.scrollHeight,
+          clientHeight: scroller.clientHeight,
+          rowsHeight: rows ? Math.round((parseFloat(rows.style.height) || 0) * 10) / 10 : 0,
+          scrollerWidth: scroller.clientWidth,
+        }
+      }, { cid: channelId, pTid: pillTid, sTid: scrollerTid })
+    }
+
+    const failures: string[] = []
+    async function verifyMobileReturn(label: string, channelId: string, openerId: string, replyText: string) {
+      await page.goto(`/c/channels/${serverId}/${channelId}`)
+      const activePage = page.locator('[data-mobile-page-active="true"]')
+      const pill = activePage.getByTestId(tid.threadIndicator(openerId))
+      await expect(pill).toBeVisible({ timeout: 20_000 })
+      await expect(activePage.locator('[data-message-list-content][data-initial-position-phase="revealed"]')).toBeVisible({ timeout: 20_000 })
+      await page.waitForTimeout(250)
+      const before = await readSettledGeometry(channelId, openerId)
+
+      await pill.click()
+      await expect(activePage.getByText(replyText, { exact: false })).toBeVisible({ timeout: 20_000 })
+      await page.waitForTimeout(250)
+
+      await startParentPillProbe(channelId, openerId)
+      await activePage.getByRole("banner").getByRole("button", { name: "Back", exact: true }).click()
+      await expect.poll(() => new URL(page.url()).pathname, { timeout: 20_000 }).toBe(`/c/channels/${serverId}/${channelId}`)
+      await expect(activePage.getByTestId(tid.threadIndicator(openerId))).toBeVisible({ timeout: 20_000 })
+
+      const samples = await stopParentPillProbe()
+      const settled = await readSettledGeometry(channelId, openerId)
+      expect(samples.length, `${label}: expected frame samples`).toBeGreaterThan(0)
+      const bounced = samples.filter((s) => (
+        Math.abs(s.gapToFooter - settled.gapToFooter) > 2
+        || Math.abs(s.pillBottom - settled.pillBottom) > 2
+      ))
+      if (bounced.length > 0) {
+        failures.push(`${label}: ${JSON.stringify({ before, settled, firstBounced: bounced[0], lastBounced: bounced.at(-1), bouncedCount: bounced.length, totalSamples: samples.length })}`)
+      }
+    }
+
+    await verifyMobileReturn("mobile-scrollable", scrollableChannelId, scrollableLastId, "Scrollable thread reply 1")
+    await verifyMobileReturn("mobile-underfill", underfillChannelId, underfillLastId, "Underfill thread reply 1")
+
+    // Case 3: Visit channel BEFORE last message has a thread (populates in-memory height cache without pill),
+    // then create a thread + reply on the last message, enter via SPA click (keeping cache warm), and return via Back.
+    await page.goto(`/c/channels/${serverId}/${newThreadChannelId}`)
+    const activePage = page.locator('[data-mobile-page-active="true"]')
+    await expect(activePage.getByText("New thread candidate 19", { exact: false })).toBeVisible({ timeout: 20_000 })
+    await expect(activePage.locator('[data-message-list-content][data-initial-position-phase="revealed"]')).toBeVisible({ timeout: 20_000 })
+    await page.waitForTimeout(250)
+
+    const createdThreadId = await seedThread("alice", newThreadLastId, "Freshly created thread")
+    await seedMessage("alice", createdThreadId, "Fresh thread reply 1")
+    const newThreadPill = activePage.getByTestId(tid.threadIndicator(newThreadLastId))
+    await expect(newThreadPill).toBeVisible({ timeout: 20_000 })
+    await newThreadPill.click()
+    await expect(activePage.getByText("Fresh thread reply 1", { exact: false })).toBeVisible({ timeout: 20_000 })
+    await page.waitForTimeout(250)
+
+    await startParentPillProbe(newThreadChannelId, newThreadLastId)
+    await activePage.getByRole("banner").getByRole("button", { name: "Back", exact: true }).click()
+    await expect.poll(() => new URL(page.url()).pathname, { timeout: 20_000 }).toBe(`/c/channels/${serverId}/${newThreadChannelId}`)
+    await expect(activePage.getByTestId(tid.threadIndicator(newThreadLastId))).toBeVisible({ timeout: 20_000 })
+
+    const newThreadSamples = await stopParentPillProbe()
+    const newThreadSettled = await readSettledGeometry(newThreadChannelId, newThreadLastId)
+    expect(newThreadSamples.length, "mobile-new-thread: expected frame samples").toBeGreaterThan(0)
+    const newThreadBounced = newThreadSamples.filter((s) => (
+      Math.abs(s.gapToFooter - newThreadSettled.gapToFooter) > 2
+      || Math.abs(s.pillBottom - newThreadSettled.pillBottom) > 2
+    ))
+    if (newThreadBounced.length > 0) {
+      failures.push(`mobile-new-thread: ${JSON.stringify({ settled: newThreadSettled, firstBounced: newThreadBounced[0], lastBounced: newThreadBounced.at(-1), bouncedCount: newThreadBounced.length, totalSamples: newThreadSamples.length })}`)
+    }
+    expect(failures).toEqual([])
+  })
+
+  test("keeps the last-message thread pill steady on desktop split-close and fullscreen return across scrollable and underfill channels", async ({ caseActors }) => {
+    test.setTimeout(120_000)
+
+    const actors = await caseActors(["alice"])
+    const { asUser } = actors
+    const { seedChannel, seedMessage, seedServer, seedThread } = actors.seed
+    const serverId = await seedServer("alice", `Desktop last pill ${Date.now()}`)
+
+    // 1. Scrollable channel where the LAST message (i === 29) has a thread pill.
+    const scrollableChannelId = await seedChannel("alice", serverId, "desktop-last-pill-scroll")
+    let scrollableLastId = ""
+    for (let i = 0; i < 30; i += 1) {
+      scrollableLastId = await seedMessage(
+        "alice",
+        scrollableChannelId,
+        `Desktop last-pill row ${i}: ${"Long message content wrapping differently between split and full-width layouts. ".repeat(2)}`,
+      )
+    }
+    const scrollableThreadId = await seedThread("alice", scrollableLastId, "Desktop last thread")
+    await seedMessage("alice", scrollableThreadId, "Desktop last thread reply 1")
+
+    // 2. Underfill channel (3 messages) where the LAST message has a thread pill.
+    const underfillChannelId = await seedChannel("alice", serverId, "desktop-last-pill-underfill")
+    await seedMessage("alice", underfillChannelId, "Desktop short row 1")
+    await seedMessage("alice", underfillChannelId, "Desktop short row 2")
+    const underfillLastId = await seedMessage("alice", underfillChannelId, "Desktop short last row")
+    const underfillThreadId = await seedThread("alice", underfillLastId, "Desktop short last thread")
+    await seedMessage("alice", underfillThreadId, "Desktop short reply 1")
+
+    const { page } = await asUser("alice")
+    await page.setViewportSize({ width: 1440, height: 900 })
+
+    type DesktopSample = {
+      pillBottom: number
+      footerTop: number
+      gapToFooter: number
+      scrollTop: number
+      scrollHeight: number
+      clientHeight: number
+      scrollerWidth: number
+      rowsHeight: number
+    }
+
+    async function startDesktopPillProbe(channelId: string, openerId: string) {
+      const pillTid = tid.threadIndicator(openerId)
+      const scrollerTid = tid.messageScroller
+      const splitTid = tid.threadSplit
+      await page.evaluate(({ cid, pTid, sTid, spTid }) => {
+        const samples: DesktopSample[] = []
+        let stopped = false
+        let rafId = 0
+        const ch = new MessageChannel()
+        const capture = () => {
+          if (document.querySelector(`[data-testid="${spTid}"][data-layout="split"]`)) return
+          const surface = document.querySelector<HTMLElement>(
+            `[data-slot="community-conversation-surface"][data-channel-id="${cid}"]`,
+          )
+          if (!surface) return
+          const scroller = surface.querySelector<HTMLElement>(`[data-testid="${sTid}"]`)
+          const pill = surface.querySelector<HTMLElement>(`[data-testid="${pTid}"]`)
+          const footer = surface.querySelector<HTMLElement>('[data-slot="community-conversation-footer"]')
+          const rows = surface.querySelector<HTMLElement>("[data-message-rows]")
+          if (!scroller || !pill || !footer || scroller.clientWidth <= 0) return
+          const pillRect = pill.getBoundingClientRect()
+          const footerRect = footer.getBoundingClientRect()
+          if (pillRect.height <= 0 || footerRect.height <= 0) return
+          samples.push({
+            pillBottom: Math.round(pillRect.bottom * 10) / 10,
+            footerTop: Math.round(footerRect.top * 10) / 10,
+            gapToFooter: Math.round((footerRect.top - pillRect.bottom) * 10) / 10,
+            scrollTop: Math.round(scroller.scrollTop * 10) / 10,
+            scrollHeight: scroller.scrollHeight,
+            clientHeight: scroller.clientHeight,
+            scrollerWidth: scroller.clientWidth,
+            rowsHeight: rows ? Math.round((parseFloat(rows.style.height) || 0) * 10) / 10 : 0,
+          })
+        }
+        ch.port1.onmessage = () => {
+          if (!stopped) capture()
+        }
+        const tick = () => {
+          if (stopped) return
+          ch.port2.postMessage(null)
+          rafId = requestAnimationFrame(tick)
+        }
+        rafId = requestAnimationFrame(tick)
+        ;(window as unknown as Record<string, unknown>).__stopDesktopPillProbe = () => {
+          stopped = true
+          cancelAnimationFrame(rafId)
+          ch.port1.close()
+          ch.port2.close()
+          return samples
+        }
+      }, { cid: channelId, pTid: pillTid, sTid: scrollerTid, spTid: splitTid })
+    }
+
+    async function stopDesktopPillProbe(): Promise<DesktopSample[]> {
+      await page.evaluate(() => new Promise<void>((resolve) => {
+        let remaining = 15
+        const step = () => {
+          remaining -= 1
+          if (remaining <= 0) resolve()
+          else requestAnimationFrame(step)
+        }
+        requestAnimationFrame(step)
+      }))
+      return page.evaluate(() => {
+        const stop = (window as unknown as Record<string, () => DesktopSample[]>).__stopDesktopPillProbe
+        return stop ? stop() : []
+      })
+    }
+
+    async function readDesktopSettled(channelId: string, openerId: string): Promise<DesktopSample> {
+      const pillTid = tid.threadIndicator(openerId)
+      const scrollerTid = tid.messageScroller
+      return page.evaluate(({ cid, pTid, sTid }) => {
+        const surface = document.querySelector<HTMLElement>(
+          `[data-slot="community-conversation-surface"][data-channel-id="${cid}"]`,
+        )!
+        const scroller = surface.querySelector<HTMLElement>(`[data-testid="${sTid}"]`)!
+        const pill = surface.querySelector<HTMLElement>(`[data-testid="${pTid}"]`)!
+        const footer = surface.querySelector<HTMLElement>('[data-slot="community-conversation-footer"]')!
+        const rows = surface.querySelector<HTMLElement>("[data-message-rows]")
+        const pillRect = pill.getBoundingClientRect()
+        const footerRect = footer.getBoundingClientRect()
+        return {
+          pillBottom: Math.round(pillRect.bottom * 10) / 10,
+          footerTop: Math.round(footerRect.top * 10) / 10,
+          gapToFooter: Math.round((footerRect.top - pillRect.bottom) * 10) / 10,
+          scrollTop: Math.round(scroller.scrollTop * 10) / 10,
+          scrollHeight: scroller.scrollHeight,
+          clientHeight: scroller.clientHeight,
+          scrollerWidth: scroller.clientWidth,
+          rowsHeight: rows ? Math.round((parseFloat(rows.style.height) || 0) * 10) / 10 : 0,
+        }
+      }, { cid: channelId, pTid: pillTid, sTid: scrollerTid })
+    }
+
+    const desktopFailures: string[] = []
+    async function verifyDesktopFlows(label: string, channelId: string, openerId: string, replyText: string) {
+      await page.goto(`/c/channels/${serverId}/${channelId}`)
+      const pill = page.getByTestId(tid.threadIndicator(openerId))
+      await expect(pill).toBeVisible({ timeout: 20_000 })
+      await expect(page.locator('[data-message-list-content][data-initial-position-phase="revealed"]')).toBeVisible({ timeout: 20_000 })
+      await page.waitForTimeout(250)
+
+      // A. Open split -> close split
+      await pill.click()
+      const shell = page.getByTestId(tid.threadSplit)
+      const thread = page.getByTestId(tid.threadSplitPanel)
+      await expect(shell).toHaveAttribute("data-layout", "split", { timeout: 20_000 })
+      await expect(thread.getByText(replyText, { exact: false })).toBeVisible({ timeout: 20_000 })
+      await page.waitForTimeout(250)
+
+      await startDesktopPillProbe(channelId, openerId)
+      await page.getByTestId(tid.threadSplitClose).click()
+      await page.waitForURL(`/c/channels/${serverId}/${channelId}`)
+      await expect(pill).toBeVisible({ timeout: 20_000 })
+      const splitSamples = await stopDesktopPillProbe()
+      const splitSettled = await readDesktopSettled(channelId, openerId)
+      expect(splitSamples.length, `${label}-split-close: expected samples`).toBeGreaterThan(0)
+      const splitBounced = splitSamples.filter((s) => (
+        Math.abs(s.gapToFooter - splitSettled.gapToFooter) > 2
+        || Math.abs(s.pillBottom - splitSettled.pillBottom) > 2
+      ))
+      if (splitBounced.length > 0) {
+        desktopFailures.push(`${label}-split-close: ${JSON.stringify({ settled: splitSettled, firstBounced: splitBounced[0], lastBounced: splitBounced.at(-1), bouncedCount: splitBounced.length, totalSamples: splitSamples.length })}`)
+      }
+
+      // B. Open split -> fullscreen (?threadView=full) -> Back to channel
+      await pill.click()
+      await expect(shell).toHaveAttribute("data-layout", "split", { timeout: 20_000 })
+      await page.getByTestId(tid.threadSplitFullscreen).click()
+      await expect(shell).toHaveAttribute("data-layout", "full", { timeout: 20_000 })
+      await expect(page.getByTestId(tid.threadSplitParent)).toHaveCount(0)
+      await page.waitForTimeout(250)
+
+      await startDesktopPillProbe(channelId, openerId)
+      await page.getByRole("banner").getByRole("button", { name: "Back", exact: true }).click()
+      await page.waitForURL(`/c/channels/${serverId}/${channelId}`)
+      await expect(pill).toBeVisible({ timeout: 20_000 })
+      const fullSamples = await stopDesktopPillProbe()
+      const fullSettled = await readDesktopSettled(channelId, openerId)
+      expect(fullSamples.length, `${label}-fullscreen-back: expected samples`).toBeGreaterThan(0)
+      const fullBounced = fullSamples.filter((s) => (
+        Math.abs(s.gapToFooter - fullSettled.gapToFooter) > 2
+        || Math.abs(s.pillBottom - fullSettled.pillBottom) > 2
+      ))
+      if (fullBounced.length > 0) {
+        desktopFailures.push(`${label}-fullscreen-back: ${JSON.stringify({ settled: fullSettled, firstBounced: fullBounced[0], lastBounced: fullBounced.at(-1), bouncedCount: fullBounced.length, totalSamples: fullSamples.length })}`)
+      }
+    }
+
+    await verifyDesktopFlows("desktop-scrollable", scrollableChannelId, scrollableLastId, "Desktop last thread reply 1")
+    await verifyDesktopFlows("desktop-underfill", underfillChannelId, underfillLastId, "Desktop short reply 1")
+    expect(desktopFailures).toEqual([])
+  })
 })
