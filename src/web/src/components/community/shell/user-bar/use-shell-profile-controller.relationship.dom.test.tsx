@@ -253,4 +253,63 @@ describe("profile message visibility from the existing relationship owner", () =
     hook.open("other", "Other")
     await waitFor(() => expect(hook.current.canMessage).toBe(true))
   })
+
+  it("derives friendAction states (none, outgoing, incoming) and suppresses them while unloaded, blocked, self, or accepted", async () => {
+    const held = holdFriends(), hook = await mountController()
+    hook.open("other", "Other")
+    await waitFor(() => expect(held).toHaveLength(3))
+    expect(hook.current.friendAction).toBeNull()
+
+    await act(async () => {
+      for (const request of held) {
+        request.resolve(response(request.path, {
+          friends: [peer],
+          pending: [],
+          blocked: [],
+        }, request.viewer))
+      }
+    })
+    await waitFor(() => expect(hook.current.friendAction).toEqual({ status: "none", pending: false }))
+
+    hook.open("peer")
+    expect(hook.current.friendAction).toBeNull()
+
+    hook.open("A")
+    expect(hook.current.friendAction).toBeNull()
+
+    hook.open("other", "Other")
+    act(() => projectCommunityWsEventToDb(hook.client, { type: "community:friend.block", userId: "other", blockedByViewer: true }))
+    await waitFor(() => expect(hook.current.friendAction).toBeNull())
+  })
+
+  it("transitions ProfileCard friendAction from incoming -> accepted and sends friend request via addProfileFriend", async () => {
+    let pendingList: Array<typeof peer & { kind: "incoming" | "outgoing" }> = [{ ...peer, kind: "incoming" }]
+    let acceptedList: Array<typeof peer> = []
+    mocks.api.mockImplementation((path: string, init?: { method?: string; body?: string }) => {
+      if (path === "/api/community/friends/request" && init?.method === "POST") {
+        pendingList = [...pendingList, { ...peer, id: "req-other", userId: "other", name: "Other", kind: "outgoing" }]
+        return Promise.resolve({ id: "req-other" })
+      }
+      if (path === `/api/community/friends/${peer.id}/accept` && init?.method === "POST") {
+        pendingList = pendingList.filter((item) => item.id !== peer.id)
+        acceptedList = [peer]
+        return Promise.resolve({ ok: true })
+      }
+      return Promise.resolve(response(path, { friends: acceptedList, pending: pendingList, blocked: [] }))
+    })
+
+    const hook = await mountController()
+    hook.open("peer")
+    await waitFor(() => expect(hook.current.friendAction).toEqual({ status: "incoming", friendshipId: peer.id, pending: false }))
+
+    act(() => hook.current.acceptProfileFriend(peer.id))
+    await waitFor(() => expect(hook.current.canMessage).toBe(true))
+    expect(hook.current.friendAction).toBeNull()
+
+    hook.open("other", "Other")
+    await waitFor(() => expect(hook.current.friendAction).toEqual({ status: "none", pending: false }))
+
+    act(() => hook.current.addProfileFriend("other"))
+    await waitFor(() => expect(hook.current.friendAction).toEqual({ status: "outgoing", friendshipId: "req-other" }))
+  })
 })

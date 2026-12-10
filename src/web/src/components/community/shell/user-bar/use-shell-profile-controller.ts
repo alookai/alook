@@ -46,10 +46,13 @@ import { useCurrentUser } from "@/contexts/community/current-user"
 import { useFriends } from "@/hooks/community/use-friends"
 import { useServerMembers } from "@/hooks/community/use-server-members"
 import {
+  useAcceptFriendRequest,
   useCreateOrGetDm,
+  useSendFriendRequest,
   useUpdateProfile,
   useUploadUserAvatar,
   } from "@/hooks/community/mutations"
+import type { ProfileFriendAction } from "@/components/community/social/profile-card"
 import { useDmMessageSender } from "@/hooks/community/use-dm-message-sender"
 import type { UserSettings } from "@/components/community/settings/user-settings"
 import type { ImageCropDialog } from "@/components/community/image-crop-dialog"
@@ -103,10 +106,14 @@ export function useShellProfileController({
   const currentUser = useCurrentUser()
   const friendsEnabled = Boolean(profileTarget) || view === "dm"
   const friendsQuery = useFriends({ enabled: friendsEnabled, includePresence: false })
-  const { friends, blocked } = friendsQuery
+  const { friends, pending, blocked } = friendsQuery
   const profileServerId = resolveProfileServerId(view, activeServerId)
   const { members } = useServerMembers(profileTarget ? profileServerId : null)
   const createOrGetDm = useCreateOrGetDm()
+  const sendFriendRequest = useSendFriendRequest()
+  const acceptFriendRequest = useAcceptFriendRequest()
+  const [sendingFriendUserId, setSendingFriendUserId] = useAtom(useCreateAtom<string | null>(null))
+  const [acceptingFriendshipId, setAcceptingFriendshipId] = useAtom(useCreateAtom<string | null>(null))
   const profileDmSeqRef = useRef(0)
   const { accept: acceptDmMessage } = useDmMessageSender()
   const updateProfile = useUpdateProfile()
@@ -157,12 +164,32 @@ export function useShellProfileController({
     const state = queryClient.getQueryState<typeof lookup.data>(["community", "user-search", lookupHandle])
     return state?.status === "success" && !state.isInvalidated && state.data === lookup.data && state.data?.observed === true
   }
-  const canMessage = !!profileUserId && profileUserId !== currentUser.id
-    && activeDmPeerUserId !== profileUserId
+  const relationshipKnown = !!profileUserId && profileUserId !== currentUser.id
     && isCurrentLookup()
     && friendsQuery.data !== undefined
     && !blocked.some((user) => user.userId === profileUserId)
-    && friends.some((user) => user.userId === profileUserId)
+  const isFriend = relationshipKnown && friends.some((user) => user.userId === profileUserId)
+  const canMessage = isFriend && activeDmPeerUserId !== profileUserId
+  const pendingRelationship = relationshipKnown && !isFriend
+    ? pending.find((row) => row.userId === profileUserId)
+    : undefined
+  const friendAction: ProfileFriendAction | null = !relationshipKnown || isFriend
+    ? null
+    : pendingRelationship
+      ? pendingRelationship.kind === "incoming" && !pendingRelationship.needsOwnerApproval
+        ? {
+            status: "incoming",
+            friendshipId: pendingRelationship.id,
+            pending: acceptingFriendshipId === pendingRelationship.id,
+          }
+        : {
+            status: "outgoing",
+            friendshipId: pendingRelationship.id,
+          }
+      : {
+          status: "none",
+          pending: sendingFriendUserId === profileUserId,
+        }
   const canonicalProfile = useCanonicalCommunityProfile(profileUserId)
   useQuery({ queryKey: communityKeys.profile(profileUserId ?? "__none__"), enabled: !!profileUserId && profileUserId !== currentUser.id,
     queryFn: userProfileQueryFn(profileUserId ?? ""), staleTime: PROFILE_STALE_TIME_MS })
@@ -414,6 +441,30 @@ export function useShellProfileController({
     }
   }
 
+  const addProfileFriend = useCallback((userId: string) => {
+    setSendingFriendUserId(userId)
+    sendFriendRequest.mutate(
+      { userId },
+      {
+        onSuccess: () => toast("Friend request sent"),
+        onError: (error) => toastApiError(error, "Failed to send friend request"),
+        onSettled: () => setSendingFriendUserId((current) => (current === userId ? null : current)),
+      },
+    )
+  }, [sendFriendRequest, setSendingFriendUserId])
+
+  const acceptProfileFriend = useCallback((friendshipId: string) => {
+    setAcceptingFriendshipId(friendshipId)
+    acceptFriendRequest.mutate(
+      { friendshipId },
+      {
+        onSuccess: () => toast("Friend request accepted"),
+        onError: (error) => toastApiError(error, "Failed to accept request"),
+        onSettled: () => setAcceptingFriendshipId((current) => (current === friendshipId ? null : current)),
+      },
+    )
+  }, [acceptFriendRequest, setAcceptingFriendshipId])
+
   const closeProfile = useCallback(() => setProfile(null), [setProfile])
   const closePreview = useCallback(() => setPreview(null), [setPreview])
   const onAttachmentPreviewOpenChange = useCallback((open: boolean) => {
@@ -442,6 +493,9 @@ export function useShellProfileController({
     openPage,
     profile,
     canMessage,
+    friendAction,
+    addProfileFriend,
+    acceptProfileFriend,
     closeProfile,
     profileMessage,
     updateOwnStatus,

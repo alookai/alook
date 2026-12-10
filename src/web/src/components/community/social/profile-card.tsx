@@ -3,7 +3,7 @@
 import { Button } from "@/components/ui/button"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, type ComponentProps, type CSSProperties, type ReactNode } from "react"
-import { Bot, MessagesSquare, Shield, UserRound } from "@/components/icons/lucide";
+import { Bot, Check, LoaderCircle, MessagesSquare, Shield, UserPlus, UserRound } from "@/components/icons/lucide";
 import { BOT_ACTIVITY_PRESETS } from "@alook/shared"
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover"
 import { Sheet, SheetClose, SheetContent, SheetTitle } from "@/components/ui/sheet"
@@ -75,6 +75,11 @@ export function displayOwnerHandle(handle: string): string {
   return handle.replace(/#\d+$/, "")
 }
 
+export type ProfileFriendAction =
+  | { status: "none"; pending?: boolean }
+  | { status: "outgoing"; friendshipId: string }
+  | { status: "incoming"; friendshipId: string; pending?: boolean }
+
 type ProfileCardProps = {
   data: Profile
   x: number
@@ -83,6 +88,9 @@ type ProfileCardProps = {
   onClose: () => void
   onMessage?: (userId: string, text: string) => void
   canMessage?: boolean
+  friendAction?: ProfileFriendAction | null
+  onAddFriend?: (userId: string) => void
+  onAcceptFriend?: (friendshipId: string) => void
   isSelf?: boolean
 
   onUpdateStatus?: (emoji: string | null, text: string | null) => void
@@ -127,7 +135,7 @@ function SelfProfileCard(props: ProfileCardProps) {
 // Profile card — popover anchored at the click point on desktop, bottom sheet on mobile.
 // Identity, about, status, and presence are read from the global profile map
 // whenever a userId is present. Static cards use their supplied display data.
-function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = false, isSelf, onUpdateStatus, onOpenOwnerProfile, onOpenBotAudit, initialStatusEmoji, initialStatusText, activityStatusEmoji, activityStatusText, secondaryCard, runningBots, embedded, extension, hasSelfRunningBots }: ProfileCardProps & {
+function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = false, friendAction = null, onAddFriend, onAcceptFriend, isSelf, onUpdateStatus, onOpenOwnerProfile, onOpenBotAudit, initialStatusEmoji, initialStatusText, activityStatusEmoji, activityStatusText, secondaryCard, runningBots, embedded, extension, hasSelfRunningBots }: ProfileCardProps & {
   hasSelfRunningBots: boolean
 }) {
   const registry = useOptionalCommunityDbRegistry()
@@ -188,6 +196,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
   const backdropSeed = resolveProfileBackdropSeed(avatar, data.userId, name)
   const close = () => setOpen(false)
   const canSendMessage = !isSelf && canMessage && !!data.userId && !!onMessage
+  const canShowFriendAction = !isSelf && !canSendMessage && !!data.userId && !!friendAction
   const send = () => {
     const text = msg.trim()
     if (!canSendMessage || !text || !data.userId) return
@@ -405,6 +414,54 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
                 </Tooltip>
               </div>
             </TooltipProvider>
+          )}
+          {canShowFriendAction && (
+            <div className="mt-4">
+              {friendAction.status === "none" ? (
+                <Button
+                  type="button"
+                  data-testid={tid.profileAddFriend}
+                  disabled={Boolean(friendAction.pending) || !onAddFriend}
+                  onClick={() => {
+                    if (data.userId) onAddFriend?.(data.userId)
+                  }}
+                  className="h-11 w-full gap-2 sm:h-9"
+                >
+                  {friendAction.pending ? (
+                    <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                  ) : (
+                    <UserPlus className="size-4" aria-hidden="true" />
+                  )}
+                  <span>{friendAction.pending ? "Sending…" : "Add friend"}</span>
+                </Button>
+              ) : friendAction.status === "incoming" ? (
+                <Button
+                  type="button"
+                  data-testid={tid.profileAcceptFriend}
+                  disabled={Boolean(friendAction.pending) || !onAcceptFriend}
+                  onClick={() => onAcceptFriend?.(friendAction.friendshipId)}
+                  className="h-11 w-full gap-2 sm:h-9"
+                >
+                  {friendAction.pending ? (
+                    <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                  ) : (
+                    <Check className="size-4" aria-hidden="true" />
+                  )}
+                  <span>{friendAction.pending ? "Accepting…" : "Accept friend request"}</span>
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled
+                  data-testid={tid.profileFriendRequestSent}
+                  className="h-11 w-full gap-2 sm:h-9"
+                >
+                  <Check className="size-4" aria-hidden="true" />
+                  <span>Request sent</span>
+                </Button>
+              )}
+            </div>
           )}
         </div>
       </div>
