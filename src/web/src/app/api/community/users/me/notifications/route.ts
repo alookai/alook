@@ -18,7 +18,7 @@ export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx
   }
 
   if (ctx.actor.kind === "bot") {
-    return writeError("missing ref query param", 400)
+    return writeError("forbidden: bots must specify a ref query param", 403)
   }
 
   const settings = await queries.communityNotificationSetting.getSettings(db, userId)

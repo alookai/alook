@@ -57,10 +57,10 @@ it("returns settings for each authenticated human without reusing the previous i
   expect(mocks.getSettings).toHaveBeenCalledTimes(2)
 })
 
-it("rejects bot GET without a ref query param", async () => {
+it("rejects bot GET without a ref query param with 403", async () => {
   mocks.resolve.mockResolvedValue({ context: { env: { DB: {} }, actor: { kind: "bot", userId: "bot-1" } } })
   const response = await GET(request())
-  expect(response.status).toBe(400)
+  expect(response.status).toBe(403)
   expect(mocks.getSettings).not.toHaveBeenCalled()
 })
 
