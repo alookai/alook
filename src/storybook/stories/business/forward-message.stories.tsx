@@ -1,5 +1,6 @@
 import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
+import { expect, waitFor } from "storybook/test"
 import type { ForwardedMessageEmbed } from "@alook/shared"
 import shipmas from "@/components/brand/shipmas.module.css"
 import { Button } from "@/components/ui/button"
@@ -451,6 +452,53 @@ export const PinnedDmSidebar: Story = {
   render: () => <PinnedDmSidebarShowcase />,
 }
 
+function parseRgbChannels(cssColor: string): [number, number, number] | null {
+  const match = cssColor.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/)
+  if (!match) return null
+  return [Number(match[1]), Number(match[2]), Number(match[3])]
+}
+
+function relativeLuminance([r, g, b]: [number, number, number]): number {
+  const toLinear = (channel: number) => {
+    const s = channel / 255
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b)
+}
+
+function wcagContrastRatio(a: string, b: string): number {
+  const rgbA = parseRgbChannels(a)
+  const rgbB = parseRgbChannels(b)
+  if (!rgbA || !rgbB) return 0
+  const lA = relativeLuminance(rgbA)
+  const lB = relativeLuminance(rgbB)
+  const lighter = Math.max(lA, lB)
+  const darker = Math.min(lA, lB)
+  return (lighter + 0.05) / (darker + 0.05)
+}
+
 export const ShipmasDarkerSidebar: Story = {
   render: () => <ShipmasSidebarShowcase />,
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => {
+      const activeRow = canvasElement.querySelector<HTMLElement>(
+        '[data-channel-tree-row][data-active="true"]',
+      )
+      const categoryHeader = canvasElement.querySelector<HTMLElement>(
+        '[data-slot="channel-category-header"]',
+      )
+      await expect(activeRow).not.toBeNull()
+      await expect(categoryHeader).not.toBeNull()
+
+      const activeStyle = getComputedStyle(activeRow!)
+      await expect(activeStyle.backgroundColor).toBe("rgb(246, 231, 200)")
+      await expect(activeStyle.backgroundImage).toBe("none")
+      await expect(activeStyle.color).toBe("rgb(18, 13, 9)")
+      await expect(wcagContrastRatio(activeStyle.backgroundColor, activeStyle.color)).toBeGreaterThan(10)
+
+      const categoryStyle = getComputedStyle(categoryHeader!)
+      await expect(categoryStyle.color).toBe("rgb(111, 194, 176)")
+      await expect(categoryStyle.fontSize).toBe("11px")
+    })
+  },
 }
