@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { render } from "@/test/react-dom-harness"
 import * as themeStyles from "@/lib/theme/theme-styles"
-import { usePreloadServerThemePacks } from "./use-theme-pack-assets"
+import { usePreloadServerThemePacks } from "./use-preload-server-theme-packs"
 
 function PreloadProbe({ themes }: { themes: readonly (string | null | undefined)[] | null | undefined }) {
   usePreloadServerThemePacks(themes)

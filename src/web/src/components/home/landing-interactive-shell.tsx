@@ -30,7 +30,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { useLandingAnnotationDismiss } from "@/hooks/home/use-landing-annotation-dismiss"
 import { useDocumentAttribute } from "@/hooks/use-document-attribute"
 import { useBreakpoint } from "@/hooks/use-mobile"
-import { usePreloadServerThemePacks } from "@/hooks/use-theme-pack-assets"
+import { usePreloadServerThemePacks } from "@/hooks/use-preload-server-theme-packs"
 import type { Msg, SendAttachment } from "@/lib/community/models/message"
 import { applyMessageReaction } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"

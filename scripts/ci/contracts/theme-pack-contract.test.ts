@@ -246,6 +246,7 @@ describe("theme pack architecture contract", () => {
       "src/web/src/lib/theme/pack-contract.ts",
       "src/web/src/lib/theme/pack-decorations.tsx",
       "src/web/src/hooks/use-theme-pack-assets.ts",
+      "src/web/src/hooks/use-preload-server-theme-packs.ts",
     ]
     expect(
       themeStylesSource.trimStart().startsWith('"use client"'),
