@@ -310,9 +310,36 @@
   box-shadow: 0 0 0 var(--shipmas-vermilion);
 }
 
-/* Composer Send Button: Neobrutalist Brushed Gold CTA ("BECOME A SPONSOR →") */
-.theme [data-slot="community-composer-base"] [data-composer-send-size] {
+/* Composer Send Button: keep outer touch target transparent/borderless and paint the
+   neobrutalist brushed-gold key on the inner fill so mobile's 44px touch target never
+   overlaps the composer border (inset: 6px -> 32px key aligned with the left + button). */
+.theme [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size] {
   border-radius: 3px;
+  background-color: transparent;
+  background-image: none;
+  border: 0;
+  box-shadow: none;
+  color: rgba(246, 231, 200, 0.52);
+  transform: none;
+}
+
+.theme [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size]:enabled {
+  color: var(--shipmas-ink);
+}
+
+.theme [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size] > [data-slot="composer-send-fill"] {
+  inset: 0;
+  border-radius: 3px;
+  opacity: 1;
+  transform: scale(1);
+  background-color: rgba(246, 231, 200, 0.08);
+  background-image: none;
+  border: 1.5px solid rgba(246, 231, 200, 0.22);
+  box-shadow: none;
+  transition: transform 120ms ease, box-shadow 120ms ease, filter 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+.theme [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size]:enabled > [data-slot="composer-send-fill"] {
   background-color: var(--shipmas-gold);
   background-image: linear-gradient(
     112deg,
@@ -321,25 +348,49 @@
     #eab44c 72%,
     #f4cc72 100%
   );
-  color: var(--shipmas-ink);
   border: 2px solid var(--shipmas-ink);
   box-shadow: 2px 2px 0 var(--shipmas-vermilion);
-  transition: transform 120ms ease, box-shadow 120ms ease, filter 120ms ease;
 }
 
-.theme [data-slot="community-composer-base"] [data-composer-send-size]:hover:not(:disabled) {
-  filter: brightness(1.06);
-  transform: translate(-1px, -1px);
-  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+.theme [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size="sm"]:enabled > [data-slot="composer-send-fill"] {
+  box-shadow: 1.5px 1.5px 0 var(--shipmas-vermilion);
 }
 
-.theme [data-slot="community-composer-base"] [data-composer-send-size]:active:not(:disabled) {
-  transform: translate(2px, 2px);
+@media (hover: hover) and (pointer: fine) {
+  .theme [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size]:enabled:hover > [data-slot="composer-send-fill"] {
+    filter: brightness(1.06);
+    transform: translate(-1px, -1px);
+    box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+  }
+}
+
+.theme [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size]:enabled:active > [data-slot="composer-send-fill"] {
+  transform: translate(1px, 1px);
   box-shadow: 0 0 0 var(--shipmas-vermilion);
 }
 
+@media (width < 640px) {
+  .theme [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size]:not([data-composer-send-size="sm"]) > [data-slot="composer-send-fill"] {
+    inset: 6px;
+  }
+
+  .theme [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size]:not([data-composer-send-size="sm"]) .community-composer-send-glyph {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+.theme [data-composer-send-mobile] [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size]:not([data-composer-send-size="sm"]) > [data-slot="composer-send-fill"] {
+  inset: 6px;
+}
+
+.theme [data-composer-send-mobile] [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size]:not([data-composer-send-size="sm"]) .community-composer-send-glyph {
+  width: 18px;
+  height: 18px;
+}
+
 /* ── Global Neobrutalist Primary, Outline & Secondary Buttons ── */
-.theme [data-slot="button"][data-variant="default"] {
+.theme [data-slot="button"][data-variant="default"]:not([data-composer-send-size]) {
   border-radius: 3px;
   background-color: var(--shipmas-gold);
   background-image: linear-gradient(
@@ -357,13 +408,13 @@
   transition: transform 120ms ease, box-shadow 120ms ease, filter 120ms ease;
 }
 
-.theme [data-slot="button"][data-variant="default"]:hover:not(:disabled) {
+.theme [data-slot="button"][data-variant="default"]:not([data-composer-send-size]):hover:not(:disabled) {
   filter: brightness(1.06);
   transform: translate(-1px, -1px);
   box-shadow: 4px 4px 0 var(--shipmas-vermilion);
 }
 
-.theme [data-slot="button"][data-variant="default"]:active:not(:disabled) {
+.theme [data-slot="button"][data-variant="default"]:not([data-composer-send-size]):active:not(:disabled) {
   transform: translate(2px, 2px);
   box-shadow: 0 0 0 var(--shipmas-vermilion);
 }

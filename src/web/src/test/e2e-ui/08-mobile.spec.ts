@@ -304,7 +304,46 @@ test.describe("mobile layout", () => {
       backdropAfterTarget: true,
     })
 
-    // Verify desktop (1280x800) also shows strictly 1 visible fairy-lights garland above the message list.
+    // Verify Shipmas mobile send button visual key stays compact (32px) with clean clearance
+    // inside the composer border in both idle (empty) and active (typing) states.
+    const checkShipmasSendClearance = async () => page.evaluate(() => {
+      const base = document.querySelector<HTMLElement>('[data-mobile-page-active="true"] [data-slot="community-composer-base"]')
+        ?? document.querySelector<HTMLElement>('[data-slot="community-composer-base"]')
+      const btn = base?.querySelector<HTMLElement>('[data-composer-send-size]')
+      const fill = btn?.querySelector<HTMLElement>('[data-slot="composer-send-fill"]')
+      if (!base || !btn || !fill) return null
+      const baseRect = base.getBoundingClientRect()
+      const fillRect = fill.getBoundingClientRect()
+      const btnStyle = getComputedStyle(btn)
+      return {
+        outerShadow: btnStyle.boxShadow,
+        outerBgImage: btnStyle.backgroundImage,
+        fillHeight: Math.round(fillRect.height),
+        bottomClearance: Math.round(baseRect.bottom - fillRect.bottom),
+        rightClearance: Math.round(baseRect.right - fillRect.right),
+      }
+    })
+
+    const mobileIdle = await checkShipmasSendClearance()
+    expect(mobileIdle).not.toBeNull()
+    expect(mobileIdle!.outerShadow).toBe("none")
+    expect(mobileIdle!.outerBgImage).toBe("none")
+    expect(mobileIdle!.fillHeight).toBeLessThanOrEqual(34)
+    expect(mobileIdle!.bottomClearance).toBeGreaterThanOrEqual(8)
+    expect(mobileIdle!.rightClearance).toBeGreaterThanOrEqual(8)
+
+    await page.getByTestId(tid.composerInput).click()
+    await page.keyboard.type("Merry Shipmas!")
+    await expect(page.getByTestId(tid.composerSend)).toBeEnabled({ timeout: 10_000 })
+    const mobileTyping = await checkShipmasSendClearance()
+    expect(mobileTyping).not.toBeNull()
+    expect(mobileTyping!.outerShadow).toBe("none")
+    expect(mobileTyping!.fillHeight).toBeLessThanOrEqual(34)
+    expect(mobileTyping!.bottomClearance).toBeGreaterThanOrEqual(8)
+    expect(mobileTyping!.rightClearance).toBeGreaterThanOrEqual(8)
+
+    // Verify desktop (1280x800) also shows strictly 1 visible fairy-lights garland above the message list
+    // and clean composer send clearance.
     await page.setViewportSize({ width: 1280, height: 800 })
     await expect(page.locator('[data-theme-decoration="shipmas-main"]')).toHaveCount(1, { timeout: 20_000 })
     await expect(page.locator('[data-theme-decoration="shipmas-main"]')).toBeVisible()
@@ -314,5 +353,11 @@ test.describe("mobile layout", () => {
     expect(desktopSvgBox!.height).toBeGreaterThan(20)
     expect(desktopSvgBox!.y).toBeGreaterThanOrEqual(40)
     expect(desktopSvgBox!.y).toBeLessThanOrEqual(60)
+    const desktopTyping = await checkShipmasSendClearance()
+    expect(desktopTyping).not.toBeNull()
+    expect(desktopTyping!.outerShadow).toBe("none")
+    expect(desktopTyping!.fillHeight).toBeLessThanOrEqual(34)
+    expect(desktopTyping!.bottomClearance).toBeGreaterThanOrEqual(8)
+    expect(desktopTyping!.rightClearance).toBeGreaterThanOrEqual(8)
   })
 })
