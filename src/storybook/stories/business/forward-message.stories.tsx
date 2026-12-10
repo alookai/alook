@@ -10,6 +10,8 @@ import { ChannelSidebar } from "@/components/community/channels/sidebar/channel-
 import { useChannelTree } from "@/components/community/channels/sidebar/use-channel-tree"
 import { ForwardMessageDialog } from "@/components/community/messages/forward-message-dialog"
 import { ForwardedMessageCard } from "@/components/community/messages/forwarded-message-card"
+import { ForwardedMessagesSheet } from "@/components/community/messages/forwarded-messages-sheet"
+import type { ForwardedMessagesPreviewTarget } from "@/stores/community"
 import type { ForwardServerOption, ForwardTarget } from "@/hooks/community/use-forward-picker"
 import { sortDmsByActivity } from "@/lib/community/channels/dm-order"
 import type { RenderMsg } from "@/lib/community/models/message"
@@ -431,21 +433,40 @@ export const ForwardPickerDialog: Story = {
   render: () => <ForwardDialogShowcase />,
 }
 
-export const ForwardedMessageCards: Story = {
-  render: () => (
+function ForwardedCardsShowcase() {
+  const [sheetTarget, setSheetTarget] = useState<ForwardedMessagesPreviewTarget | null>(null)
+  return (
     <AccountFixtures>
       <div className="max-w-2xl space-y-6 p-4">
         <div className="space-y-1">
           <div className="text-xs font-medium text-muted-foreground">Single public channel forward</div>
-          <ForwardedMessageCard card={SINGLE_PUBLIC_FORWARD} onOpenSourceRef={() => {}} />
+          <ForwardedMessageCard
+            card={SINGLE_PUBLIC_FORWARD}
+            onOpenSourceRef={() => {}}
+            onOpenForwarded={setSheetTarget}
+          />
         </div>
         <div className="space-y-1">
           <div className="text-xs font-medium text-muted-foreground">Multi-message private DM forward (click to open sheet)</div>
-          <ForwardedMessageCard card={BUNDLE_DM_FORWARD} />
+          <ForwardedMessageCard
+            card={BUNDLE_DM_FORWARD}
+            onOpenForwarded={setSheetTarget}
+          />
         </div>
       </div>
+      <ForwardedMessagesSheet
+        target={sheetTarget}
+        open={Boolean(sheetTarget)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setSheetTarget(null)
+        }}
+      />
     </AccountFixtures>
-  ),
+  )
+}
+
+export const ForwardedMessageCards: Story = {
+  render: () => <ForwardedCardsShowcase />,
 }
 
 export const PinnedDmSidebar: Story = {

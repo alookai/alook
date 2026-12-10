@@ -2658,6 +2658,16 @@
     ],
     "reason": "The authored story mounts ForwardedMessageCard directly in both single-message and multi-message bundle configurations."
   },
+  "src/web/src/components/community/messages/forwarded-message-source.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-forward-message--forwarded-message-cards",
+        "region": "ForwardedSourceLink inside ForwardedMessageCard footer and ForwardedMessagesSheet header"
+      }
+    ],
+    "reason": "The authored story renders ForwardedSourceLink inside both ForwardedMessageCard and ForwardedMessagesSheet."
+  },
   "src/web/src/components/community/messages/forwarded-messages-sheet.tsx": {
     "kind": "composition",
     "examples": [
@@ -2666,7 +2676,7 @@
         "region": "Click a ForwardedMessageCard preview to open ForwardedMessagesSheet with the full forwarded conversation"
       }
     ],
-    "reason": "The authored story mounts ForwardedMessageCard which opens ForwardedMessagesSheet on click."
+    "reason": "The authored story mounts ForwardedMessagesSheet alongside ForwardedMessageCard so clicking a card opens the full conversation sheet."
   },
   "src/web/src/components/community/messages/message-share-dialog.tsx": {
     "kind": "composition",

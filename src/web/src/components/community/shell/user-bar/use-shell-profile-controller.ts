@@ -24,6 +24,7 @@ import { userProfileQueryFn, PROFILE_STALE_TIME_MS } from "@/hooks/community/use
 import { acquireIconCropSource, type IconCropSource } from "@/lib/community/media/image-crop"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
+import type { ForwardedMessagesPreviewTarget } from "@/stores/community"
 import type {
   OwnerProfileRef,
   Profile,
@@ -121,6 +122,7 @@ export function useShellProfileController({
 
   const [preview, setPreview] = useAtom(useCreateAtom<ImagePreview | null>(null))
   const [attachmentPreview, setAttachmentPreview] = useAtom(useCreateAtom<FileAttachment | null>(null))
+  const [forwardedPreview, setForwardedPreview] = useAtom(useCreateAtom<ForwardedMessagesPreviewTarget | null>(null))
   const [activePage, setActivePage] = useAtom(useCreateAtom<AlookPageOpenTarget | null>(null))
   const avatarCropTask = useCreateAtom<(IconCropSource & {
     assertActive: ReturnType<typeof source.capture>
@@ -281,6 +283,10 @@ export function useShellProfileController({
   const previewAttachment = useCallback(
     (attachment: FileAttachment) => setAttachmentPreview(attachment),
     [setAttachmentPreview],
+  )
+  const previewForwardedMessages = useCallback(
+    (target: ForwardedMessagesPreviewTarget) => setForwardedPreview(target),
+    [setForwardedPreview],
   )
   const openPage = useCallback(
     (page: AlookPageOpenTarget) => setActivePage(page),
@@ -470,6 +476,9 @@ export function useShellProfileController({
   const onAttachmentPreviewOpenChange = useCallback((open: boolean) => {
     if (!open) setAttachmentPreview(null)
   }, [setAttachmentPreview])
+  const onForwardedPreviewOpenChange = useCallback((open: boolean) => {
+    if (!open) setForwardedPreview(null)
+  }, [setForwardedPreview])
   const onActivePageOpenChange = useCallback((open: boolean) => {
     if (!open) setActivePage(null)
   }, [setActivePage])
@@ -490,6 +499,7 @@ export function useShellProfileController({
     openBotAudit,
     previewImage,
     previewAttachment,
+    previewForwardedMessages,
     openPage,
     profile,
     canMessage,
@@ -503,6 +513,8 @@ export function useShellProfileController({
     closePreview,
     attachmentPreview,
     onAttachmentPreviewOpenChange,
+    forwardedPreview,
+    onForwardedPreviewOpenChange,
     activePage,
     onActivePageOpenChange,
     editingProfile: userSettingsOpen,

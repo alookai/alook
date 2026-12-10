@@ -485,7 +485,7 @@ function useMessageRowView({
             {hideAvatar ? null : m.grouped ? (
               <div className={avatarSize === 32 ? "w-8 shrink-0" : "w-10 shrink-0"} style={avatarSize !== 40 && avatarSize !== 32 ? { width: avatarSize } : undefined} />
             ) : readOnly ? (
-              <div className="shrink-0 self-start"><Avatar label={authorAvatar} seed={m.authorId} size={avatarSize} /></div>
+              <div className="shrink-0 self-start"><Avatar label={authorAvatar} seed={m.authorId ?? m.avatarSeed} size={avatarSize} /></div>
             ) : (
               <button
                 type="button"
@@ -495,7 +495,7 @@ function useMessageRowView({
                   ? `Open ${authorName} profile; long press to mention`
                   : `Open ${authorName} profile`}
               >
-                <Avatar label={authorAvatar} seed={m.authorId} size={avatarSize} />
+                <Avatar label={authorAvatar} seed={m.authorId ?? m.avatarSeed} size={avatarSize} />
               </button>
             )}
           </>,
@@ -581,9 +581,6 @@ function useMessageRowView({
                     attachments={m.attachments}
                     readOnly={readOnly}
                     selectMode={selectMode}
-                    onOpenProfile={readOnly ? undefined : onOpenProfile}
-                    onPreviewImage={onPreviewImage}
-                    onPreviewAttachment={onPreviewAttachment}
                   />
                 )}
               </>

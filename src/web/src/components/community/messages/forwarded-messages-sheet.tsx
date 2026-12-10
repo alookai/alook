@@ -1,11 +1,10 @@
 "use client"
 
-import { useCallback, useMemo } from "react"
+import { useCallback, useMemo, useState } from "react"
 import { Forward } from "lucide-react"
 import { toast } from "sonner"
 import type {
   ForwardedMessageAttachmentSummary,
-  ForwardedMessageEmbed,
   ForwardedMessageItem,
 } from "@alook/shared"
 import { DateDivider } from "@/components/community/dividers"
@@ -23,6 +22,8 @@ import type {
   RenderMsg,
 } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
+import type { ForwardedMessagesPreviewTarget } from "@/stores/community"
+import { ForwardedSourceLink } from "./forwarded-message-source"
 import { withImageGallery } from "./media/image-preview-gallery"
 import { MessageRow } from "./message-row"
 
@@ -63,45 +64,40 @@ function toFallbackFileAttachment(summary: ForwardedMessageAttachmentSummary): F
 }
 
 export function ForwardedMessagesSheet({
+  target,
   open,
   onOpenChange,
-  onOpenChangeComplete,
-  card,
-  sourceLabel,
-  sourceAction,
-  parentAttachments,
-  readOnly = false,
   onOpenProfile,
   onPreviewImage,
   onPreviewAttachment,
 }: {
+  target: ForwardedMessagesPreviewTarget | null
   open: boolean
   onOpenChange: (open: boolean) => void
-  onOpenChangeComplete?: (open: boolean) => void
-  card: ForwardedMessageEmbed
-  sourceLabel: string
-  sourceAction?: React.ReactNode
-  parentAttachments?: readonly Attachment[]
-  readOnly?: boolean
   onOpenProfile?: OpenProfile
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
 }) {
+  const [lastTarget, setLastTarget] = useState<ForwardedMessagesPreviewTarget | null>(target)
+  if (target && target !== lastTarget) {
+    setLastTarget(target)
+  }
+  const activeTarget = target ?? lastTarget
   const hoverCapable = useHoverCapable()
   const hasCanonicalProfile = useCanonicalProfileLookup()
-  const isBundle = card.items.length > 1
 
   const parentAttachmentById = useMemo(() => {
     const map = new Map<string, Attachment>()
-    for (const attachment of parentAttachments ?? []) {
+    for (const attachment of activeTarget?.attachments ?? []) {
       if (attachment.id) map.set(attachment.id, attachment)
     }
     return map
-  }, [parentAttachments])
+  }, [activeTarget?.attachments])
 
-  const rows = useMemo<RenderMsg[]>(() => (
-    card.items.map((item, index) => {
-      const prev = index > 0 ? card.items[index - 1]! : null
+  const rows = useMemo<RenderMsg[]>(() => {
+    const items = activeTarget?.card.items ?? []
+    return items.map((item, index) => {
+      const prev = index > 0 ? items[index - 1]! : null
       const showDate = !prev || !isSameCalendarDay(prev.createdAt, item.createdAt)
       const grouped = !showDate && isGroupedWithPrevious(prev, item)
       const useCanonical = Boolean(item.authorId && hasCanonicalProfile(item.authorId))
@@ -113,6 +109,7 @@ export function ForwardedMessagesSheet({
         id: `forwarded-item-${index}-${item.createdAt}`,
         type: "chat",
         ...(useCanonical && item.authorId ? { authorId: item.authorId } : {}),
+        avatarSeed: item.authorId ?? item.authorName,
         authorName: item.authorName,
         authorAvatar: item.authorAvatar ?? avatarInitial(item.authorName),
         content: item.content,
@@ -121,11 +118,11 @@ export function ForwardedMessagesSheet({
         ...(itemAttachments.length > 0 ? { attachments: itemAttachments } : {}),
       }
     })
-  ), [card.items, hasCanonicalProfile, parentAttachmentById])
+  }, [activeTarget?.card.items, hasCanonicalProfile, parentAttachmentById])
 
   const onCopyId = useCallback((id: string, selectedText?: string) => {
-    const target = rows.find((row) => row.id === id)
-    const text = target ? (selectedText ?? target.content ?? "") : ""
+    const row = rows.find((entry) => entry.id === id)
+    const text = row ? (selectedText ?? row.content ?? "") : ""
     if (text) {
       void navigator.clipboard?.writeText(text)
       toast("Copied to clipboard")
@@ -136,13 +133,14 @@ export function ForwardedMessagesSheet({
     onPreviewImage?.(withImageGallery(image, rows))
   }, [onPreviewImage, rows])
 
-  const countText = isBundle ? `${card.items.length} messages` : "1 message"
+  const card = activeTarget?.card
+  const isBundle = (card?.items.length ?? 0) > 1
+  const countText = isBundle ? `${card?.items.length ?? 0} messages` : "1 message"
 
   return (
     <CommunitySheet
-      open={open}
+      open={open && Boolean(card)}
       onOpenChange={onOpenChange}
-      onOpenChangeComplete={onOpenChangeComplete}
       resizable
       contentTestId={tid.forwardMessagesSheet}
       title={
@@ -153,13 +151,18 @@ export function ForwardedMessagesSheet({
           </span>
         </span>
       }
-      description={
+      description={card ? (
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           <span className="shrink-0">{countText}</span>
           <span aria-hidden className="shrink-0 opacity-50">·</span>
-          {sourceAction ?? <span className="min-w-0 truncate">{sourceLabel}</span>}
+          <ForwardedSourceLink
+            card={card}
+            readOnly={activeTarget?.readOnly}
+            onOpenSourceRef={activeTarget?.onOpenSourceRef}
+            onNavigate={() => onOpenChange(false)}
+          />
         </span>
-      }
+      ) : undefined}
       bodyClassName="px-4 py-3"
     >
       <div className="flex flex-col">
@@ -177,7 +180,7 @@ export function ForwardedMessagesSheet({
                   m={m}
                   hoverCapable={hoverCapable}
                   onOpenThread={() => {}}
-                  onOpenProfile={readOnly ? undefined : onOpenProfile}
+                  onOpenProfile={activeTarget?.readOnly ? undefined : onOpenProfile}
                   onCopyId={onCopyId}
                   onPreviewImage={onPreviewImage ? handlePreviewImage : undefined}
                   onPreviewAttachment={onPreviewAttachment}

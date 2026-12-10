@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 389,
+    "composition": 390,
     "environment": 15,
     "direct": 176,
     "nonvisual": 33
@@ -3733,10 +3733,8 @@
       "application": "Web",
       "candidates": [
         "AttachmentIcon",
-        "ConnectedForwardedSourceLink",
         "ForwardedCompactItemRow",
-        "ForwardedMessageCard",
-        "ForwardedMessagesSheet"
+        "ForwardedMessageCard"
       ],
       "kind": "direct",
       "examples": [
@@ -3746,6 +3744,22 @@
         }
       ],
       "reason": "The authored story mounts ForwardedMessageCard directly in both single-message and multi-message bundle configurations."
+    },
+    {
+      "source": "src/web/src/components/community/messages/forwarded-message-source.tsx",
+      "application": "Web",
+      "candidates": [
+        "ConnectedForwardedSourceLink",
+        "ForwardedSourceLink"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-forward-message--forwarded-message-cards",
+          "region": "ForwardedSourceLink inside ForwardedMessageCard footer and ForwardedMessagesSheet header"
+        }
+      ],
+      "reason": "The authored story renders ForwardedSourceLink inside both ForwardedMessageCard and ForwardedMessagesSheet."
     },
     {
       "source": "src/web/src/components/community/messages/forwarded-messages-sheet.tsx",
@@ -3760,7 +3774,7 @@
           "region": "Click a ForwardedMessageCard preview to open ForwardedMessagesSheet with the full forwarded conversation"
         }
       ],
-      "reason": "The authored story mounts ForwardedMessageCard which opens ForwardedMessagesSheet on click."
+      "reason": "The authored story mounts ForwardedMessagesSheet alongside ForwardedMessageCard so clicking a card opens the full conversation sheet."
     },
     {
       "source": "src/web/src/components/community/messages/list/message-channel-controller.tsx",
@@ -6135,6 +6149,7 @@
       "application": "Web",
       "candidates": [
         "AttachmentPreviewSheet",
+        "ForwardedMessagesSheet",
         "ImageCropDialog",
         "ImageLightbox",
         "ProfileCard",

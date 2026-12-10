@@ -1,11 +1,13 @@
-import React from "react"
+import React, { useState } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ForwardedMessageEmbed } from "@alook/shared"
-import { fireEvent, render, waitFor, within } from "@/test/react-dom-harness"
+import { fireEvent, render, within } from "@/test/react-dom-harness"
 import { ApplicationOwnerProvider, createApplicationOwner, retireApplicationOwner } from "@/lib/application-owner"
 import type { Attachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
+import type { ForwardedMessagesPreviewTarget } from "@/stores/community"
 import { ForwardedMessageCard } from "./forwarded-message-card"
+import { ForwardedMessagesSheet } from "./forwarded-messages-sheet"
 
 const mocks = vi.hoisted(() => ({
   hasCommunityDb: true,
@@ -13,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   navigatePath: vi.fn(),
   jumpToSeq: vi.fn(),
+  previewForwardedMessages: vi.fn(),
   paneNav: null as { channelId: string; jumpToSeq: ReturnType<typeof vi.fn> } | null,
   channelRefState: "ready" as "ready" | "missing" | "loading",
   channelRefTarget: {
@@ -47,6 +50,7 @@ vi.mock("@/stores/community", () => ({
     navigate: mocks.navigate,
     navigatePath: mocks.navigatePath,
     jumpToSeq: mocks.jumpToSeq,
+    previewForwardedMessages: mocks.previewForwardedMessages,
   }),
 }))
 
@@ -97,6 +101,41 @@ const PUBLIC_CHANNEL_CARD: ForwardedMessageEmbed = {
   ],
 }
 
+function CardWithSheetHost({
+  card,
+  attachments,
+  readOnly,
+  onOpenSourceRef,
+  onPreviewAttachment,
+}: {
+  card: ForwardedMessageEmbed
+  attachments?: readonly Attachment[]
+  readOnly?: boolean
+  onOpenSourceRef?: (ref: string) => void
+  onPreviewAttachment?: (attachment: Extract<Attachment, { kind: "file" }>) => void
+}) {
+  const [target, setTarget] = useState<ForwardedMessagesPreviewTarget | null>(null)
+  return (
+    <>
+      <ForwardedMessageCard
+        card={card}
+        attachments={attachments}
+        readOnly={readOnly}
+        onOpenSourceRef={onOpenSourceRef}
+        onOpenForwarded={setTarget}
+      />
+      <ForwardedMessagesSheet
+        target={target}
+        open={Boolean(target)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setTarget(null)
+        }}
+        onPreviewAttachment={onPreviewAttachment}
+      />
+    </>
+  )
+}
+
 describe("ForwardedMessageCard", () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -111,7 +150,7 @@ describe("ForwardedMessageCard", () => {
     mocks.channelRefSeq = 42
   })
 
-  it("renders a compact single-line public channel forward with clickable source badge and attachment pill", () => {
+  it("renders a compact single-line public channel forward with clickable source badge and opens via uiHandlers", () => {
     const onOpenSourceRef = vi.fn()
 
     const view = render(
@@ -129,7 +168,13 @@ describe("ForwardedMessageCard", () => {
 
     fireEvent.click(view.getByRole("button", { name: "#general" }))
     expect(onOpenSourceRef).toHaveBeenCalledWith("/acme#1234/general#42")
-    expect(view.queryByTestId(tid.forwardMessagesSheet)).toBeNull()
+    expect(mocks.previewForwardedMessages).not.toHaveBeenCalled()
+
+    fireEvent.click(view.getByTestId(tid.forwardMessageCardTrigger))
+    expect(mocks.previewForwardedMessages).toHaveBeenCalledWith({
+      card: PUBLIC_CHANNEL_CARD,
+      onOpenSourceRef,
+    })
   })
 
   it("navigates across channels through the default ConnectedForwardedSourceLink when onOpenSourceRef is omitted", () => {
@@ -169,7 +214,7 @@ describe("ForwardedMessageCard", () => {
     expect(unresolvedView.getByText("#general")).toBeTruthy()
   })
 
-  it("collapses multi-line bundle items to single truncated rows and opens the full MessageRow sheet on click", async () => {
+  it("collapses multi-line bundle items to single truncated rows and opens the full MessageRow sheet on click", () => {
     const card: ForwardedMessageEmbed = {
       kind: "forwarded_message",
       sourceKind: "dm",
@@ -185,7 +230,7 @@ describe("ForwardedMessageCard", () => {
     const owner = createApplicationOwner("test-forward-bundle")
     const view = render(
       <ApplicationOwnerProvider owner={owner}>
-        <ForwardedMessageCard card={card} />
+        <CardWithSheetHost card={card} />
       </ApplicationOwnerProvider>,
     )
 
@@ -198,7 +243,7 @@ describe("ForwardedMessageCard", () => {
 
     fireEvent.click(view.getByTestId(tid.forwardMessageCardTrigger))
 
-    const sheet = await waitFor(() => view.getByTestId(tid.forwardMessagesSheet), { timeout: 5000 })
+    const sheet = view.getByTestId(tid.forwardMessagesSheet)
     expect(within(sheet).getByText("Forwarded messages")).toBeTruthy()
     expect(within(sheet).getByText("5 messages")).toBeTruthy()
     expect(within(sheet).getByText("First paragraph")).toBeTruthy()
@@ -215,10 +260,10 @@ describe("ForwardedMessageCard", () => {
     const trigger = view.getByTestId(tid.forwardMessageCardTrigger) as HTMLButtonElement
     expect(trigger.disabled).toBe(true)
     fireEvent.click(trigger)
-    expect(view.queryByTestId(tid.forwardMessagesSheet)).toBeNull()
+    expect(mocks.previewForwardedMessages).not.toHaveBeenCalled()
   })
 
-  it("reuses native AttachmentCard inside the opened sheet, supports attachment preview for matched parent attachments, and closes when jumping to source", async () => {
+  it("reuses native AttachmentCard inside the opened sheet, supports attachment preview for matched parent attachments, and closes when jumping to source", () => {
     const onOpenSourceRef = vi.fn()
     const onPreviewAttachment = vi.fn()
     const card: ForwardedMessageEmbed = {
@@ -262,7 +307,7 @@ describe("ForwardedMessageCard", () => {
     const owner = createApplicationOwner("test-forward-attachments")
     const view = render(
       <ApplicationOwnerProvider owner={owner}>
-        <ForwardedMessageCard
+        <CardWithSheetHost
           card={card}
           attachments={parentAttachments}
           onOpenSourceRef={onOpenSourceRef}
@@ -274,9 +319,10 @@ describe("ForwardedMessageCard", () => {
     expect(view.getByText("archive.zip")).toBeTruthy()
     fireEvent.click(view.getByTestId(tid.forwardMessageCardTrigger))
 
-    const sheet = await waitFor(() => view.getByTestId(tid.forwardMessagesSheet), { timeout: 5000 })
+    const sheet = view.getByTestId(tid.forwardMessagesSheet)
     expect(within(sheet).getByRole("heading", { name: "Launch checklist" })).toBeTruthy()
     expect(within(sheet).getByText("Verify migrations")).toBeTruthy()
+    expect(sheet.querySelectorAll('[data-avatar-kind="beam"]')).toHaveLength(2)
 
     const specCard = within(sheet).getByTestId(tid.attachmentCard("forward-spec.md")) as HTMLButtonElement
     expect(specCard.disabled).toBe(false)

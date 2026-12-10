@@ -1,29 +1,15 @@
 "use client"
 
-import dynamic from "next/dynamic"
-import { useState } from "react"
 import { Forward } from "lucide-react"
 import { ChevronRight, File, ImageIcon } from "@/components/icons/lucide"
 import type { ForwardedMessageEmbed, ForwardedMessageItem } from "@alook/shared"
 import { Avatar } from "@/components/community/community-avatar"
-import type { OpenProfile } from "@/components/community/social/profile-types"
 import { Card, CardFooter } from "@/components/ui/card"
-import { useChannelRefTarget } from "@/hooks/community/use-channel-ref-target"
-import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import {
-  navigateToChannelRefTarget,
-  parseChannelRefDestination,
-} from "@/lib/community/messages/channel-ref"
-import type { Attachment, FileAttachment, ImagePreview } from "@/lib/community/models/message"
+import type { Attachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
-import { useCommunityStore, useUiHandlers } from "@/stores/community"
-import { useMessagePaneNavigation } from "./message-pane-navigation"
-
-const ForwardedMessagesSheet = dynamic(
-  () => import("./forwarded-messages-sheet").then((module) => module.ForwardedMessagesSheet),
-  { loading: () => null },
-)
+import { useUiHandlers, type ForwardedMessagesPreviewTarget } from "@/stores/community"
+import { ForwardedSourceLink } from "./forwarded-message-source"
 
 const PREVIEW_ITEM_LIMIT = 4
 
@@ -39,54 +25,6 @@ function formatAttachmentSummaryText(item: ForwardedMessageItem): string {
     return first.filename
   }
   return `${attachments.length} attachments`
-}
-
-function sourceContextLabel(card: ForwardedMessageEmbed): string {
-  if (card.sourceLabel) return card.sourceLabel
-  if (card.sourceKind === "dm") return "Direct Message"
-  if (card.sourceKind === "group_dm") return "Group Chat"
-  if (card.sourceKind === "thread") return "Thread"
-  return "Channel"
-}
-
-function ConnectedForwardedSourceLink({
-  sourceRef,
-  label,
-  onNavigate,
-}: {
-  sourceRef: string
-  label: string
-  onNavigate?: () => void
-}) {
-  const currentChannelId = useCommunityStore((s) => s.currentChannelId)
-  const ui = useUiHandlers()
-  const paneNav = useMessagePaneNavigation()
-  const resolution = useChannelRefTarget(sourceRef)
-  const { target, state, messageSeq } = resolution
-  const canJump = state === "ready" && target !== null
-
-  if (!canJump) {
-    return <span className="min-w-0 truncate">{label}</span>
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={() => {
-        const current = resolution.currentTarget()
-        if (!current) return
-        onNavigate?.()
-        if (messageSeq !== undefined && paneNav && paneNav.channelId === current.channel.id) {
-          paneNav.jumpToSeq(messageSeq)
-          return
-        }
-        navigateToChannelRefTarget(current, messageSeq, ui, currentChannelId)
-      }}
-      className="min-w-0 cursor-pointer truncate font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-    >
-      {label}
-    </button>
-  )
 }
 
 function ForwardedCompactItemRow({ item }: { item: ForwardedMessageItem }) {
@@ -140,9 +78,7 @@ export function ForwardedMessageCard({
   readOnly = false,
   selectMode = false,
   onOpenSourceRef,
-  onOpenProfile,
-  onPreviewImage,
-  onPreviewAttachment,
+  onOpenForwarded,
   className,
 }: {
   card: ForwardedMessageEmbed
@@ -150,137 +86,90 @@ export function ForwardedMessageCard({
   readOnly?: boolean
   selectMode?: boolean
   onOpenSourceRef?: (ref: string) => void
-  onOpenProfile?: OpenProfile
-  onPreviewImage?: (image: ImagePreview) => void
-  onPreviewAttachment?: (attachment: FileAttachment) => void
+  onOpenForwarded?: (target: ForwardedMessagesPreviewTarget) => void
   className?: string
 }) {
-  const [sheetOpen, setSheetOpen] = useState(false)
-  const [sheetMounted, setSheetMounted] = useState(false)
-  const hasCommunityDb = useOptionalCommunityDbRegistry() !== null
+  const ui = useUiHandlers()
   const isBundle = card.items.length > 1
   const visibleItems = card.items.slice(0, PREVIEW_ITEM_LIMIT)
   const hiddenCount = Math.max(0, card.items.length - PREVIEW_ITEM_LIMIT)
-  const sourceLabel = sourceContextLabel(card)
-  const canOpenViaCallback = Boolean(!readOnly && card.sourceRef && onOpenSourceRef)
-  const canOpenViaRouter = Boolean(
-    !readOnly
-      && !onOpenSourceRef
-      && hasCommunityDb
-      && card.sourceRef
-      && parseChannelRefDestination(card.sourceRef) !== null,
-  )
 
   const openSheet = () => {
     if (selectMode) return
-    setSheetMounted(true)
-    setSheetOpen(true)
-  }
-
-  const renderSourceLink = (onNavigate?: () => void) => {
-    if (canOpenViaCallback) {
-      return (
-        <button
-          type="button"
-          onClick={() => {
-            onNavigate?.()
-            onOpenSourceRef?.(card.sourceRef!)
-          }}
-          className="min-w-0 cursor-pointer truncate font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-        >
-          {sourceLabel}
-        </button>
-      )
+    const target: ForwardedMessagesPreviewTarget = {
+      card,
+      ...(attachments ? { attachments } : {}),
+      ...(readOnly ? { readOnly } : {}),
+      ...(onOpenSourceRef ? { onOpenSourceRef } : {}),
     }
-    if (canOpenViaRouter && card.sourceRef) {
-      return (
-        <ConnectedForwardedSourceLink
-          sourceRef={card.sourceRef}
-          label={sourceLabel}
-          onNavigate={onNavigate}
-        />
-      )
+    if (onOpenForwarded) {
+      onOpenForwarded(target)
+      return
     }
-    return <span className="min-w-0 truncate">{sourceLabel}</span>
+    ui.previewForwardedMessages(target)
   }
 
   return (
-    <>
-      <Card
-        size="sm"
-        data-testid={tid.forwardMessageCard}
+    <Card
+      size="sm"
+      data-testid={tid.forwardMessageCard}
+      className={cn(
+        "mt-1.5 w-full max-w-104 gap-0 py-0 data-[size=sm]:gap-0 data-[size=sm]:py-0",
+        className,
+      )}
+    >
+      <button
+        type="button"
+        data-testid={tid.forwardMessageCardTrigger}
+        disabled={selectMode}
+        aria-label={
+          isBundle
+            ? `View ${card.items.length} forwarded messages`
+            : "View forwarded message"
+        }
+        onClick={openSheet}
         className={cn(
-          "mt-1.5 w-full max-w-104 gap-0 py-0 data-[size=sm]:gap-0 data-[size=sm]:py-0",
-          className,
+          "group/forward flex w-full min-w-0 items-center gap-2 px-3.5 py-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+          selectMode
+            ? "cursor-default"
+            : "cursor-pointer hover:bg-accent/40",
         )}
       >
-        <button
-          type="button"
-          data-testid={tid.forwardMessageCardTrigger}
-          disabled={selectMode}
-          aria-label={
-            isBundle
-              ? `View ${card.items.length} forwarded messages`
-              : "View forwarded message"
-          }
-          onClick={openSheet}
-          className={cn(
-            "group/forward flex w-full min-w-0 items-center gap-2 px-3.5 py-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
-            selectMode
-              ? "cursor-default"
-              : "cursor-pointer hover:bg-accent/40",
-          )}
-        >
-          <div className={cn("min-w-0 flex-1", isBundle ? "space-y-1.5" : "")}>
-            {visibleItems.map((item, index) => (
-              <ForwardedCompactItemRow
-                key={`${item.createdAt}-${index}`}
-                item={item}
-              />
-            ))}
-            {hiddenCount > 0 && (
-              <p className="pt-0.5 text-xs font-medium text-muted-foreground">
-                +{hiddenCount} more {hiddenCount === 1 ? "message" : "messages"}
-              </p>
-            )}
-          </div>
-          {!selectMode && (
-            <ChevronRight
-              className="size-4 shrink-0 text-muted-foreground/60 transition-transform duration-150 group-hover/forward:translate-x-0.5 group-hover/forward:text-foreground/80"
-              aria-hidden
+        <div className={cn("min-w-0 flex-1", isBundle ? "space-y-1.5" : "")}>
+          {visibleItems.map((item, index) => (
+            <ForwardedCompactItemRow
+              key={`${item.createdAt}-${index}`}
+              item={item}
             />
+          ))}
+          {hiddenCount > 0 && (
+            <p className="pt-0.5 text-xs font-medium text-muted-foreground">
+              +{hiddenCount} more {hiddenCount === 1 ? "message" : "messages"}
+            </p>
           )}
-        </button>
+        </div>
+        {!selectMode && (
+          <ChevronRight
+            className="size-4 shrink-0 text-muted-foreground/60 transition-transform duration-150 group-hover/forward:translate-x-0.5 group-hover/forward:text-foreground/80"
+            aria-hidden
+          />
+        )}
+      </button>
 
-        <CardFooter className="flex items-center gap-x-1.5 rounded-none border-t border-border/50 bg-muted/30 px-3.5 py-1.5 text-xs text-muted-foreground group-data-[size=sm]/card:px-3.5 group-data-[size=sm]/card:py-1.5 dark:bg-muted/15">
-          <Forward className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="shrink-0 font-medium text-foreground/80">
-            {isBundle ? `Forwarded · ${card.items.length} messages` : "Forwarded"}
-          </span>
-          <span aria-hidden className="shrink-0 opacity-50">·</span>
-          <span className="flex min-w-0 flex-1 items-center">
-            {renderSourceLink()}
-          </span>
-        </CardFooter>
-      </Card>
-
-      {sheetMounted && (
-        <ForwardedMessagesSheet
-          open={sheetOpen}
-          onOpenChange={setSheetOpen}
-          onOpenChangeComplete={(nextOpen) => {
-            if (!nextOpen) setSheetMounted(false)
-          }}
-          card={card}
-          sourceLabel={sourceLabel}
-          sourceAction={renderSourceLink(() => setSheetOpen(false))}
-          parentAttachments={attachments}
-          readOnly={readOnly}
-          onOpenProfile={onOpenProfile}
-          onPreviewImage={onPreviewImage}
-          onPreviewAttachment={onPreviewAttachment}
-        />
-      )}
-    </>
+      <CardFooter className="flex items-center gap-x-1.5 rounded-none border-t border-border/50 bg-muted/30 px-3.5 py-1.5 text-xs text-muted-foreground group-data-[size=sm]/card:px-3.5 group-data-[size=sm]/card:py-1.5 dark:bg-muted/15">
+        <Forward className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="shrink-0 font-medium text-foreground/80">
+          {isBundle ? `Forwarded · ${card.items.length} messages` : "Forwarded"}
+        </span>
+        <span aria-hidden className="shrink-0 opacity-50">·</span>
+        <span className="flex min-w-0 flex-1 items-center">
+          <ForwardedSourceLink
+            card={card}
+            readOnly={readOnly}
+            onOpenSourceRef={onOpenSourceRef}
+          />
+        </span>
+      </CardFooter>
+    </Card>
   )
 }

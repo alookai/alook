@@ -27,6 +27,10 @@ const AttachmentPreviewSheet = dynamic(
   () => import("../messages/media/attachment-preview-sheet").then((m) => m.AttachmentPreviewSheet),
   { loading: () => null },
 )
+const ForwardedMessagesSheet = dynamic(
+  () => import("../messages/forwarded-messages-sheet").then((m) => m.ForwardedMessagesSheet),
+  { loading: () => null },
+)
 const ImageCropDialog = dynamic(
   () => import("../image-crop-dialog").then((m) => m.ImageCropDialog),
   { loading: () => null },
@@ -53,22 +57,26 @@ export function ShellFrameOverlays({
   const [everOpened, setEverOpened] = useState({
     preview: false,
     attachment: false,
+    forwarded: false,
     page: false,
     settings: false,
   })
   const nextPreview = everOpened.preview || Boolean(controller.preview)
   const nextAttachment = everOpened.attachment || Boolean(controller.attachmentPreview)
+  const nextForwarded = everOpened.forwarded || Boolean(controller.forwardedPreview)
   const nextPage = everOpened.page || Boolean(controller.activePage)
   const nextSettings = everOpened.settings || controller.editingProfile
   if (
     nextPreview !== everOpened.preview
     || nextAttachment !== everOpened.attachment
+    || nextForwarded !== everOpened.forwarded
     || nextPage !== everOpened.page
     || nextSettings !== everOpened.settings
   ) {
     setEverOpened({
       preview: nextPreview,
       attachment: nextAttachment,
+      forwarded: nextForwarded,
       page: nextPage,
       settings: nextSettings,
     })
@@ -101,6 +109,16 @@ export function ShellFrameOverlays({
             attachment={controller.attachmentPreview}
             open={!!controller.attachmentPreview}
             onOpenChange={controller.onAttachmentPreviewOpenChange}
+          />
+        )}
+        {nextForwarded && (
+          <ForwardedMessagesSheet
+            target={controller.forwardedPreview}
+            open={!!controller.forwardedPreview}
+            onOpenChange={controller.onForwardedPreviewOpenChange}
+            onOpenProfile={controller.openProfile}
+            onPreviewImage={controller.previewImage}
+            onPreviewAttachment={controller.previewAttachment}
           />
         )}
         {nextPage && (
