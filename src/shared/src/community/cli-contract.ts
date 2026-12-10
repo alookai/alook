@@ -486,6 +486,16 @@ export interface UpdateProfileResult {
   avatarUrl?: string;
 }
 
+export type NotificationSettingCliLevel = "all" | "mentions" | "nothing" | "default";
+
+export interface NotificationSettingResult {
+  target: string;
+  scope: "server" | "channel";
+  override: "all" | "mentions" | "nothing" | null;
+  effective: "all" | "mentions" | "nothing";
+  serverDefault?: "all" | "mentions";
+}
+
 export interface ChannelFollowSyncDelta {
   state: "following" | "unfollowed";
   channel: ChannelRef;
@@ -834,6 +844,10 @@ export interface ServerApi {
 
   /** Update the authenticated account's public bio and/or avatar. */
   updateProfile(req: UpdateProfileRequest): Promise<UpdateProfileResult>;
+
+  /** Inspect or update the authenticated account's notification setting for a server or channel ref. */
+  getNotificationSetting?(req: { target: string }): Promise<NotificationSettingResult>;
+  setNotificationSetting?(req: { target: string; level: NotificationSettingCliLevel }): Promise<NotificationSettingResult>;
 
   /** Add one supported property value to a message. */
   messagePropertySet(req: MessagePropertyRequest): Promise<MessagePropertyMutationResult>;

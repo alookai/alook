@@ -864,9 +864,13 @@ export function SettingsNotifications({
   const botSetting = useBotNotificationSetting(botId, { kind: "server", id: serverId })
   const setBotSetting = useSetBotNotificationSetting()
   const notificationView = useCommunityViewSource(`bot-server-notifications:${serverId}:${botId}`, Boolean(botId))
-  const showServerDefaultOption = !botId && serverDefaultNotificationLevel !== undefined
+  const showServerDefaultOption = serverDefaultNotificationLevel !== undefined
   const selectedLevel = botId
-    ? botSetting.data === undefined ? "" : notifLevelDisplay((botSetting.data.level ?? "all") as "all" | "mentions" | "nothing")
+    ? botSetting.data === undefined
+      ? ""
+      : showServerDefaultOption && botSetting.data.level === null
+        ? USE_SERVER_DEFAULT
+        : notifLevelDisplay((botSetting.data.level ?? "all") as "all" | "mentions" | "nothing")
     : showServerDefaultOption && !hasServerOverride
       ? USE_SERVER_DEFAULT
       : resolveServerNotificationDisplayLevel(level)
@@ -878,7 +882,9 @@ export function SettingsNotifications({
           value: USE_SERVER_DEFAULT,
           raw: null,
           label: `Use server default (${serverDefaultLabel})`,
-          hint: "Follow this server's default notification setting automatically",
+          hint: botId
+            ? `Follow this server's default notification setting automatically for ${botDisplayName}`
+            : "Follow this server's default notification setting automatically",
         }]
       : []),
     ...NOTIF_LEVELS.map((l) => ({
@@ -895,7 +901,7 @@ export function SettingsNotifications({
         ? l.value === "all"
           ? `${botDisplayName} wakes up for every new message in this server`
           : l.value === "mentions"
-            ? `${botDisplayName} only wakes up when someone mentions @${botDisplayName}`
+            ? `${botDisplayName} only wakes up when someone mentions @${botDisplayName} or replies`
             : `${botDisplayName} won't wake up for messages in this server`
         : l.value === "all"
           ? "Alert for every new message on this server"
@@ -906,7 +912,7 @@ export function SettingsNotifications({
   ]
   const update = (display: string, raw: "all" | "mentions" | "nothing" | null) => {
     if (!botId) return onSetLevel?.(display)
-    if (!botSetting.confirmed || raw === null) return
+    if (!botSetting.confirmed) return
     setBotSetting.mutate({ botId, scope: { kind: "server", id: serverId }, level: raw, assertActive: notificationView.capture() }, {
       onError: (error) => toastApiError(error, "Failed to update bot notifications"),
     })

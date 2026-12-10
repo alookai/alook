@@ -295,6 +295,7 @@ describe("POST /api/community/daemon/resync-wakes", () => {
     expect(mockLoadNotificationSettingLookupsForUsers).toHaveBeenCalledExactlyOnceWith(
       expect.anything(),
       ["bot_1", "bot_2", "bot_3"],
+      { includeServerDefaults: true },
     );
     expect(mockListUserIdsWithAnyMarks).toHaveBeenCalledExactlyOnceWith(
       expect.anything(),

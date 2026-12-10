@@ -155,7 +155,9 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
       resolvedChannels: expect.any(Map),
     })
     expect(mockListAccessVisibleAnchorScopeForUser).toHaveBeenCalledOnce()
-    expect(mockLoadUserNotificationSettingLookup).toHaveBeenCalledWith(primaryDb, "bot_1")
+    expect(mockLoadUserNotificationSettingLookup).toHaveBeenCalledWith(primaryDb, "bot_1", {
+      includeServerDefaults: true,
+    })
     expect(mockCountMarksForUser).toHaveBeenCalledWith(expect.anything(), "bot_1", {
       visibleAnchorChannelIds: ["c_1"],
     })

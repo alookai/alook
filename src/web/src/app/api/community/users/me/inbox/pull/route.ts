@@ -49,7 +49,11 @@ export const POST = withAuth(communityActorPolicy({ allowInactiveBot: true }), a
       { route: "community/users/me/inbox/pull:visibility" },
     ),
     withD1Retry(
-      () => queries.communityNotificationEligibility.loadUserNotificationSettingLookup(db, botUserId),
+      () => queries.communityNotificationEligibility.loadUserNotificationSettingLookup(
+        db,
+        botUserId,
+        { includeServerDefaults: true },
+      ),
       { route: "community/users/me/inbox/pull:notification-settings" },
     ),
   ])

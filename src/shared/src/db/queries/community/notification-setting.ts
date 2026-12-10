@@ -11,7 +11,7 @@ import {
 } from "./read-state";
 import { advanceReadStateRevisionsForUsersBuilder } from "./read-state-revision";
 import type { NotificationLevelValue } from "../../../constants/community";
-import { currentEffectiveLevelSql, serverDefaultLevelForHumanSql } from "./notification-eligibility";
+import { currentEffectiveLevelSql, serverDefaultLevelSql } from "./notification-eligibility";
 
 
 export function policyAllows(
@@ -126,7 +126,7 @@ function nextEffectiveLevelSql(userId: string, change: SettingChange) {
     return sql<NotificationLevelValue>`coalesce(
       ${settingLevelForChannelSql(userId, communityChannel.id)},
       ${settingLevelForChannelSql(userId, communityChannel.parentChannelId)},
-      ${serverDefaultLevelForHumanSql(userId, communityChannel.serverId)},
+      ${serverDefaultLevelSql(communityChannel.serverId)},
       'all'
     )`;
   }
@@ -157,7 +157,7 @@ function nextEffectiveLevelSql(userId: string, change: SettingChange) {
       sql`${communityChannel.parentChannelId} <> ${change.id}`,
     )},
     ${serverLevelSql(userId)},
-    ${serverDefaultLevelForHumanSql(userId, communityChannel.serverId)},
+    ${serverDefaultLevelSql(communityChannel.serverId)},
     'all'
   )`;
 }

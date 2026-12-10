@@ -846,3 +846,63 @@ it("sends cover bytes unchanged through the credential proxy with attach capabil
  expect(fetchImpl).toHaveBeenCalledWith("http://proxy.test/api/community/pages/page_test/cover", { method: "PUT", headers: { authorization: "Bearer vch_test", "content-type": "image/png" }, body: data });
  expect(resolveProxyCapability("PUT", "/api/community/pages/page_test/cover")).toBe("attach");
 });
+
+describe("notification settings proxy client + route policy", () => {
+  it("routes GET, PUT, and DELETE for server and channel notification refs through existing /users/me/notifications endpoints", async () => {
+    const { resolveProxyCapability } = await import("../credentials/route-policy");
+    const calls: Array<{ url: string; method?: string; body?: string }> = [];
+    const fetchImpl: FetchLike = vi.fn(async (url, init) => {
+      calls.push({ url: String(url), method: init?.method, body: init?.body as string | undefined });
+      return jsonBody(JSON.stringify({
+        target: "/Studio#0042",
+        scope: "server",
+        override: null,
+        effective: "mentions",
+        serverDefault: "mentions",
+      }));
+    });
+    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+
+    await api.getNotificationSetting!({ target: "/Studio#0042" });
+    await api.setNotificationSetting!({ target: "/Studio#0042", level: "all" });
+    await api.setNotificationSetting!({ target: "/Studio#0042", level: "default" });
+    await api.setNotificationSetting!({ target: "/Studio#0042/general", level: "mentions" });
+    await api.setNotificationSetting!({ target: "/Studio#0042/general/#12", level: "default" });
+
+    expect(calls).toEqual([
+      {
+        url: "http://proxy.test/api/community/users/me/notifications?ref=%2FStudio%230042",
+        method: "GET",
+        body: undefined,
+      },
+      {
+        url: "http://proxy.test/api/community/users/me/notifications/server/resolve?server=Studio%230042",
+        method: "PUT",
+        body: JSON.stringify({ level: "all" }),
+      },
+      {
+        url: "http://proxy.test/api/community/users/me/notifications/server/resolve?server=Studio%230042",
+        method: "DELETE",
+        body: undefined,
+      },
+      {
+        url: "http://proxy.test/api/community/users/me/notifications/channel/resolve?ref=%2FStudio%230042%2Fgeneral",
+        method: "PUT",
+        body: JSON.stringify({ level: "mentions" }),
+      },
+      {
+        url: "http://proxy.test/api/community/users/me/notifications/channel/resolve?ref=%2FStudio%230042%2Fgeneral%2F%2312",
+        method: "DELETE",
+        body: undefined,
+      },
+    ]);
+
+    expect(resolveProxyCapability("GET", "/api/community/users/me/notifications")).toBe("read");
+    expect(resolveProxyCapability("PUT", "/api/community/users/me/notifications/server/resolve")).toBe("profile");
+    expect(resolveProxyCapability("DELETE", "/api/community/users/me/notifications/server/resolve")).toBe("profile");
+    expect(resolveProxyCapability("PUT", "/api/community/users/me/notifications/channel/resolve")).toBe("profile");
+    expect(resolveProxyCapability("DELETE", "/api/community/users/me/notifications/channel/resolve")).toBe("profile");
+    expect(resolveProxyCapability("PUT", "/api/community/users/me/notifications/server/srv_raw_id")).toBeUndefined();
+    expect(resolveProxyCapability("PUT", "/api/community/users/me/notifications/channel/ch_raw_id")).toBeUndefined();
+  });
+});

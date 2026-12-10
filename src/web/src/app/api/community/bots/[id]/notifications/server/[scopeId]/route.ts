@@ -43,3 +43,14 @@ export const PUT = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   })
   return writeJSON(result.setting)
 })
+
+export const DELETE = withAuth(humanAuthPolicy, async (_req, ctx) => {
+  const auth = await authorize(ctx, getPrimaryDb(ctx.env.DB))
+  if (!auth.ok) return auth.response
+  await queries.communityNotificationSetting.removeServerOverride(auth.db, {
+    userId: auth.botId,
+    serverId: auth.serverId,
+    actorKind: "bot",
+  })
+  return new Response(null, { status: 204 })
+})

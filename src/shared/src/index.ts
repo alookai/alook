@@ -185,6 +185,8 @@ export type {
   HostAgentActivity,
   HostBotAuditEventFrame,
   BotAuditEventPayload,
+  NotificationSettingCliLevel,
+  NotificationSettingResult,
 } from "./community/cli-contract";
 export {
   AGENT_EVENT_PROMPT_MAX_LENGTH,

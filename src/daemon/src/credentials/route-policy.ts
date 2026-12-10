@@ -13,6 +13,9 @@ export const communityProxyRoutes = {
   profile: "/api/community/users/me/profile",
   avatar: "/api/community/users/me/avatar",
   marks: "/api/community/users/me/marks",
+  notifications: "/api/community/users/me/notifications",
+  notificationChannel: (channelId: string) => `/api/community/users/me/notifications/channel/${channelId}`,
+  notificationServer: (serverId: string) => `/api/community/users/me/notifications/server/${serverId}`,
 } as const;
 
 export const DEFAULT_UPSTREAM_TIMEOUT_MS = 20_000;
@@ -374,6 +377,30 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/users\/me\/avatar$/,
     capability: "profile",
     auditOperation: "profileAvatarUpdate",
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "users.notifications.list",
+    methods: ["GET"],
+    pattern: /^\/api\/community\/users\/me\/notifications$/,
+    capability: "read",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "users.notifications.channel",
+    methods: ["PUT", "DELETE"],
+    pattern: /^\/api\/community\/users\/me\/notifications\/channel\/resolve$/,
+    capability: "profile",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "users.notifications.server",
+    methods: ["PUT", "DELETE"],
+    pattern: /^\/api\/community\/users\/me\/notifications\/server\/resolve$/,
+    capability: "profile",
+    auditOperation: null,
     locality: { kind: "cloud_only" },
   },
 

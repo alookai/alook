@@ -29,11 +29,12 @@ import { registerPiiCommands } from "./pii.js";
 import { realpathSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import type { ServerApi, Cursor, AckFailure } from "../server/contract.js";
+import type { ServerApi, Cursor, AckFailure, NotificationSettingCliLevel } from "../server/contract.js";
 import { DM_SERVER, formatCanonicalMessageRef, formatRef, parseFullMessageRef, parseRef } from "../server/contract.js";
 import { proxyServerApiFromEnv } from "./proxy-server-api.js";
 import type { DaemonInfo } from "./daemon-start.js";
 import { parseInviteToken } from "@alook/shared/lib/invite-link";
+import { parseNameAndTag } from "@alook/shared/lib/discriminator";
 import { MAX_PROFILE_ABOUT_LENGTH } from "@alook/shared/constants/community";
 import { nowLocalISO } from "../util/local-time.js";
 import { formatAgentMessages } from "../util/agent-message.js";
@@ -668,6 +669,67 @@ async function cmdSettingProfile(opts: Record<string, unknown>): Promise<unknown
   });
 }
 
+const VALID_NOTIFICATION_CLI_LEVELS = new Set<NotificationSettingCliLevel>([
+  "all",
+  "mentions",
+  "nothing",
+  "default",
+]);
+
+function validateNotificationTargetRef(target: string): string {
+  const trimmed = target.trim();
+  if (!trimmed.startsWith("/")) {
+    throw new CliError(
+      "setting notification: --target must be /<server#0042>, /<server#0042>/<channel>, /<server#0042>/<channel>/#N, /.dm/<peer#0042>, or /.group/<id>",
+    );
+  }
+  const rest = trimmed.slice(1);
+  if (!rest.includes("/")) {
+    if (!parseNameAndTag(rest)) {
+      throw new CliError("setting notification: server target must use /<name#0042>");
+    }
+    return trimmed;
+  }
+  let parsed: ReturnType<typeof parseRef>;
+  try {
+    parsed = parseRef(trimmed);
+  } catch (err) {
+    throw new CliError(`setting notification: ${(err as Error).message}`);
+  }
+  if (!parsed.channel) {
+    throw new CliError("setting notification: channel ref must include a non-empty channel name");
+  }
+  if (parsed.seq !== undefined) {
+    throw new CliError("setting notification: --target must be a server, channel, thread, or DM ref, not a message ref");
+  }
+  return trimmed;
+}
+
+async function cmdSettingNotification(opts: Record<string, unknown>): Promise<unknown> {
+  const rawTarget = opts.target as string | undefined;
+  if (!rawTarget) {
+    throw new CliError("setting notification: --target <ref> is required");
+  }
+  const target = validateNotificationTargetRef(rawTarget);
+  const rawLevel = opts.level as string | undefined;
+  const api = getApi();
+
+  if (rawLevel === undefined) {
+    if (!api.getNotificationSetting) {
+      throw new CliError("setting notification is not supported by this server API");
+    }
+    return api.getNotificationSetting({ target });
+  }
+
+  if (!VALID_NOTIFICATION_CLI_LEVELS.has(rawLevel as NotificationSettingCliLevel)) {
+    throw new CliError("setting notification: --level must be one of all, mentions, nothing, default");
+  }
+  if (!api.setNotificationSetting) {
+    throw new CliError("setting notification is not supported by this server API");
+  }
+  return api.setNotificationSetting({ target, level: rawLevel as NotificationSettingCliLevel });
+}
+
 async function cmdInboxPull(opts: Record<string, unknown>): Promise<unknown> {
   const api = getApi();
   const agent = agentId(opts);
@@ -1080,6 +1142,11 @@ function buildProgram(stdin: CliInputStream): Command {
     .option("--set-bio <text>", "set public bio; pass an empty string to clear it")
     .option("--set-avatar <path>", "upload a png, jpeg, webp, or gif avatar")
     .action(jsonAction(cmdSettingProfile));
+
+  silentCommand(setting, "notification", "inspect or update your notification level for a server, channel, thread, or DM")
+    .option("--target <ref>", "target ref: /<server#0042>, /<server#0042>/<channel>, /<server#0042>/<channel>/#N, /.dm/<peer#0042>, or /.group/<id>")
+    .option("--level <level>", "new level: all | mentions | nothing | default (omit to inspect current setting)")
+    .action(jsonAction(cmdSettingNotification));
 
   silentCommand(program, "commit", "record memory review in .commits.jsonl, then reset; log max 10 KiB UTF-8")
     .option("--file <file>", "read the required memory-review log from a UTF-8 file")
