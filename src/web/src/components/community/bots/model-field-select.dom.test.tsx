@@ -26,6 +26,9 @@ describe("ModelField with the real Select", () => {
       await act(async () => {});
       expect(host.querySelectorAll('[role="option"]')).toHaveLength(3);
       expect(host.querySelector('[data-slot="select-content"]')).toHaveClass("p-1.5");
+      const fixedControls = host.querySelector('[data-testid="bot-model-fixed-controls"]');
+      expect(fixedControls).toHaveClass("shrink-0");
+      expect(fixedControls).not.toHaveClass("bg-popover");
       for (const option of host.querySelectorAll('[role="option"]')) {
         expect(option).toHaveClass("min-h-10", "py-2", "pr-9", "pl-3", "leading-snug");
       }

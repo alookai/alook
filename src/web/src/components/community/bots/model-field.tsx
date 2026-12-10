@@ -179,7 +179,7 @@ export function ModelField({
             </>
           ) : (
             <>
-              <div data-testid="bot-model-fixed-controls" className="shrink-0 bg-popover">
+              <div data-testid="bot-model-fixed-controls" className="shrink-0">
                 <div className="p-1.5">
                   <Input
                     autoFocus={!menu}

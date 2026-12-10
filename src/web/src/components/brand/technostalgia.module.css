@@ -539,6 +539,11 @@
   border-radius: 16px;
 }
 
+.theme :is([data-slot="select-scroll-up-button"], [data-slot="select-scroll-down-button"]),
+.theme:is([data-slot="select-content"]) :is([data-slot="select-scroll-up-button"], [data-slot="select-scroll-down-button"]) {
+  background-color: var(--tn-surface);
+}
+
 .theme :is([data-slot="dropdown-menu-sub-content"], [data-slot="context-menu-sub-content"]),
 .theme:is([data-slot="dropdown-menu-sub-content"], [data-slot="context-menu-sub-content"]) {
   padding: 6px;
