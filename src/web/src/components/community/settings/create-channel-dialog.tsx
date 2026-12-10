@@ -2,10 +2,12 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import { Bot, Lock } from "@/components/icons/lucide"
+import { Bot, CircleHelp, Lock } from "@/components/icons/lucide"
 import { EntityIcon } from "../entity-icon"
 import { CreateDialogShell } from "./create-dialog-shell"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
+import { cn } from "@/lib/utils"
 import { tid } from "@/lib/community/testids"
 import { onEnterSubmit } from "@/lib/ime"
 import { SlugHint } from "./slug-hint"
@@ -165,17 +167,49 @@ export function CreateChannelDialog({
             </div>
           )}
           {canEditBotDefaultPermission && (
-            <div className="space-y-2 border-t border-border/60 pt-3">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  <Bot className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <div className="min-w-0">
-                    <div id="channel-bot-permission-label" className="text-sm font-medium text-foreground">Bot permissions</div>
-                    <div className="text-xs leading-snug text-muted-foreground">
-                      {selectedBotPermissionOption.desc}
-                    </div>
-                  </div>
+            <div className="flex items-center justify-between gap-3 border-t border-border/60 pt-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Bot className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <div id="channel-bot-permission-label" className="truncate text-sm font-medium text-foreground">
+                  Bot permissions
                 </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Popover>
+                  <PopoverTrigger
+                    openOnHover
+                    delay={150}
+                    data-testid={tid.channelBotPermissionHelp}
+                    aria-label="Bot permissions info"
+                    className={cn(
+                      buttonVariants({ variant: "ghost", size: "icon-sm" }),
+                      "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <CircleHelp className="size-4" aria-hidden="true" />
+                  </PopoverTrigger>
+                  <PopoverContent
+                    data-testid={tid.channelBotPermissionHelpContent}
+                    side="top"
+                    align="end"
+                    className="w-68 max-w-[calc(var(--app-safe-width)-2rem)] space-y-1.5 p-3 text-xs leading-relaxed"
+                  >
+                    <PopoverTitle className="text-xs font-medium text-foreground">
+                      {selectedBotPermissionOption.label}
+                    </PopoverTitle>
+                    <p className="text-muted-foreground">
+                      {selectedBotPermissionOption.desc}
+                    </p>
+                    {editing && initialBotDefaultPermission === "write" && botDefaultPermission !== "write" && (
+                      <p
+                        data-testid={tid.channelBotPermissionTightenNote}
+                        className="border-t border-border/60 pt-1.5 text-muted-foreground"
+                      >
+                        Admin bots stay set to Can read &amp; write. Other bots inherit the new default.
+                      </p>
+                    )}
+                  </PopoverContent>
+                </Popover>
                 <Select
                   items={BOT_PERMISSION_OPTIONS}
                   value={botDefaultPermission}
@@ -202,14 +236,6 @@ export function CreateChannelDialog({
                   </SelectContent>
                 </Select>
               </div>
-              {editing && initialBotDefaultPermission === "write" && botDefaultPermission !== "write" && (
-                <p
-                  data-testid={tid.channelBotPermissionTightenNote}
-                  className="text-xs leading-relaxed text-muted-foreground"
-                >
-                  Admin bots stay set to Can read &amp; write. Other bots inherit the new default.
-                </p>
-              )}
             </div>
           )}
         </div>

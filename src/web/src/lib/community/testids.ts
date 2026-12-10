@@ -150,6 +150,8 @@ export const tid = {
   channelReadOnlySwitch: "community-channel-read-only-switch",
   channelBotPermissionSelect: "community-channel-bot-permission-select",
   channelBotPermissionOption: (value: string) => `community-channel-bot-permission-${value}`,
+  channelBotPermissionHelp: "community-channel-bot-permission-help",
+  channelBotPermissionHelpContent: "community-channel-bot-permission-help-content",
   channelBotPermissionTightenNote: "community-channel-bot-permission-tighten-note",
   channelRowReadOnly: (id: string) => `community-channel-row-read-only-${id}`,
   channelRowBotNone: (id: string) => `community-channel-row-bot-none-${id}`,

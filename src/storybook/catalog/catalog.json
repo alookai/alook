@@ -10280,6 +10280,12 @@
       "source": "src/storybook/stories/business/create-channel.stories.tsx"
     },
     {
+      "id": "web-business-create-channel--edit-bot-permissions",
+      "title": "Web/Business/Create channel",
+      "name": "Edit Bot Permissions",
+      "source": "src/storybook/stories/business/create-channel.stories.tsx"
+    },
+    {
       "id": "web-business-decisioncard--interactive",
       "title": "Web/Business/DecisionCard",
       "name": "Interactive",

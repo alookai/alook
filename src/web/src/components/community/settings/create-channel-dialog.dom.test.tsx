@@ -4,7 +4,7 @@ import { tid } from "@/lib/community/testids"
 import { CreateChannelDialog } from "./create-channel-dialog"
 
 describe("CreateChannelDialog bot permissions", () => {
-  it("renders compact Bot permissions select, tightening helper note when switching from write, and submits botDefaultPermission", async () => {
+  it("keeps the Bot permissions row compact and shows the option explanation and tightening rule inside the help popover", async () => {
     const user = setupUser()
     const onCreate = vi.fn()
     const onClose = vi.fn()
@@ -26,14 +26,34 @@ describe("CreateChannelDialog bot permissions", () => {
     )
 
     const selectTrigger = screen.getByTestId(tid.channelBotPermissionSelect)
+    const helpTrigger = screen.getByTestId(tid.channelBotPermissionHelp)
     expect(selectTrigger).toHaveTextContent("Can read & write")
+    // Inline description and tightening copy must stay out of the dialog body.
+    expect(screen.queryByText("Server bots can read and post here")).toBeNull()
     expect(screen.queryByTestId(tid.channelBotPermissionTightenNote)).toBeNull()
+    expect(screen.queryByTestId(tid.channelBotPermissionHelpContent)).toBeNull()
 
+    // Clicking the help trigger opens the popover with the selected option explanation.
+    await user.click(helpTrigger)
+    const initialPopover = await screen.findByTestId(tid.channelBotPermissionHelpContent)
+    expect(initialPopover).toHaveTextContent("Can read & write")
+    expect(initialPopover).toHaveTextContent("Server bots can read and post here")
+    expect(screen.queryByTestId(tid.channelBotPermissionTightenNote)).toBeNull()
+    await user.click(helpTrigger)
+
+    // Switching off write keeps the dialog body clean and surfaces the tightening rule inside the popover.
     await user.click(selectTrigger)
     const noneOption = await screen.findByTestId(tid.channelBotPermissionOption("none"))
     await user.click(noneOption)
 
     expect(selectTrigger).toHaveTextContent("No access")
+    expect(screen.queryByText("Hidden from bots unless granted access")).toBeNull()
+    expect(screen.queryByTestId(tid.channelBotPermissionTightenNote)).toBeNull()
+
+    await user.click(helpTrigger)
+    const tightenedPopover = await screen.findByTestId(tid.channelBotPermissionHelpContent)
+    expect(tightenedPopover).toHaveTextContent("No access")
+    expect(tightenedPopover).toHaveTextContent("Hidden from bots unless granted access")
     expect(screen.getByTestId(tid.channelBotPermissionTightenNote)).toHaveTextContent(
       "Admin bots stay set to Can read & write. Other bots inherit the new default.",
     )
@@ -45,5 +65,31 @@ describe("CreateChannelDialog bot permissions", () => {
       postingPolicy: "everyone",
       botDefaultPermission: "none",
     })
+  })
+
+  it("opens the Bot permissions help popover on hover and omits the edit tightening rule in create mode", async () => {
+    const user = setupUser()
+
+    render(
+      <CreateChannelDialog
+        category="Public"
+        canEditPostingPolicy
+        canEditBotDefaultPermission
+        onClose={vi.fn()}
+        onCreate={vi.fn()}
+      />,
+    )
+
+    const selectTrigger = screen.getByTestId(tid.channelBotPermissionSelect)
+    await user.click(selectTrigger)
+    const readOption = await screen.findByTestId(tid.channelBotPermissionOption("read"))
+    await user.click(readOption)
+
+    const helpTrigger = screen.getByTestId(tid.channelBotPermissionHelp)
+    await user.hover(helpTrigger)
+    const popover = await screen.findByTestId(tid.channelBotPermissionHelpContent)
+    expect(popover).toHaveTextContent("Read-only")
+    expect(popover).toHaveTextContent("Bots can read and wake on @mention")
+    expect(screen.queryByTestId(tid.channelBotPermissionTightenNote)).toBeNull()
   })
 })
