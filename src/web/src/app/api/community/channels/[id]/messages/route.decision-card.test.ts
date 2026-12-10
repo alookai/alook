@@ -95,6 +95,7 @@ function seedDb() {
       user_id TEXT NOT NULL REFERENCES user(id),
       channel_id TEXT NOT NULL DEFAULT 'thread_1',
       note TEXT,
+      following INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT '2026-11-20T00:00:00.000Z',
       updated_at TEXT NOT NULL DEFAULT '2026-11-20T00:00:00.000Z',
       UNIQUE(message_id, user_id)

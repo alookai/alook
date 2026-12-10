@@ -6,6 +6,7 @@ import { drizzle } from "drizzle-orm/better-sqlite3"
 import { describe, expect, it } from "vitest"
 import type { Database } from "../../src/db"
 import * as q from "../../src/db/queries/community/bot-follow"
+import * as markQueries from "../../src/db/queries/community/mark"
 
 const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), "../../../web/migrations")
 
@@ -275,6 +276,73 @@ describe("communityBotFollow queries (real migrations)", () => {
         statusText: "Working on it",
       })
       expect(await q.getFollowingBotPublicProfile(db, "owner_1")).toBeNull()
+    } finally {
+      sqlite.close()
+    }
+  })
+
+  it("hydrates followed marks (including forum openers) + lastActivityAt and clears follows while preserving marks", async () => {
+    const { sqlite, db } = openMigratedSqlite()
+    try {
+      seedFixture(sqlite)
+      const now = "2026-12-04T06:00:00.000Z"
+      sqlite.exec(`
+        INSERT INTO community_channel (id, server_id, name, type, created_at, last_message_at) VALUES
+          ('ch_forum', 'srv_1', 'issues', 'forum', '${now}', '2026-12-04T06:10:00.000Z');
+        INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at) VALUES
+          ('msg_pub_2', 'ch_pub', 'owner_1', 'second pub task', 2609, '2026-12-04T06:01:00.000Z'),
+          ('msg_forum_opener', 'ch_forum', 'owner_1', 'Follow v2 spec', 354, '2026-12-04T06:02:00.000Z');
+        INSERT INTO community_channel (id, server_id, parent_channel_id, parent_message_id, name, type, created_at, last_message_at) VALUES
+          ('ch_forum_thread', 'srv_1', 'ch_forum', 'msg_forum_opener', 'Follow v2 spec', 'thread', '2026-12-04T06:02:00.000Z', '2026-12-04T06:15:00.000Z');
+        INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at) VALUES
+          ('msg_forum_reply', 'ch_forum_thread', 'owner_1', 'Merge follow into mark', 2, '2026-12-04T06:03:00.000Z');
+      `)
+
+      await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_pub", messageId: "msg_root", note: "active root" })
+      await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_pub", messageId: "msg_pub_2", note: "parked", following: false })
+      await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_forum", messageId: "msg_forum_opener", note: "track post" })
+      await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_forum_thread", messageId: "msg_forum_reply", note: "implement PR" })
+
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:04:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_forum_thread", now: "2026-12-04T06:05:00.000Z" })
+
+      const listed = await q.listBotChannelFollowsForMachine(db, "machine_1", { botId: "bot_1" })
+      const pubEntry = listed.bot_1?.find((e) => e.channelId === "ch_pub")
+      expect(pubEntry).toMatchObject({
+        channel: "/Alook#5620/gus-infra",
+        lastActivityAt: "2026-12-04T06:04:00.000Z",
+        markRefs: ["/Alook#5620/gus-infra#2608"],
+      })
+
+      const forumEntry = listed.bot_1?.find((e) => e.channelId === "ch_forum_thread")
+      expect(forumEntry).toMatchObject({
+        channel: "/Alook#5620/issues/#354",
+        lastActivityAt: "2026-12-04T06:15:00.000Z",
+        markRefs: ["/Alook#5620/issues#354", "/Alook#5620/issues/#354#2"],
+      })
+
+      // Unauthorized machine cannot clear another machine's bot follows.
+      const denied = await q.clearBotChannelFollowsForMachine(db, {
+        machineId: "machine_2",
+        botId: "bot_1",
+        channelIds: ["ch_pub"],
+      })
+      expect(denied.authorized).toBe(false)
+      expect(await q.hasBotChannelFollow(db, { botId: "bot_1", channelId: "ch_pub" })).toBe(true)
+
+      // Authorized machine clears follows and switches marks to following=false without deleting them.
+      const cleared = await q.clearBotChannelFollowsForMachine(db, {
+        machineId: "machine_1",
+        botId: "bot_1",
+        channelIds: ["ch_pub", "ch_forum_thread"],
+      })
+      expect(cleared.authorized).toBe(true)
+      expect(cleared.clearedChannelIds.sort()).toEqual(["ch_forum_thread", "ch_pub"])
+      expect(await q.hasBotChannelFollow(db, { botId: "bot_1", channelId: "ch_pub" })).toBe(false)
+      expect(await q.hasBotChannelFollow(db, { botId: "bot_1", channelId: "ch_forum_thread" })).toBe(false)
+      expect(await markQueries.getMessageMark(db, "bot_1", "msg_root")).toMatchObject({ following: false, note: "active root" })
+      expect(await markQueries.getMessageMark(db, "bot_1", "msg_forum_opener")).toMatchObject({ following: false, note: "track post" })
+      expect(await markQueries.getMessageMark(db, "bot_1", "msg_forum_reply")).toMatchObject({ following: false, note: "implement PR" })
     } finally {
       sqlite.close()
     }

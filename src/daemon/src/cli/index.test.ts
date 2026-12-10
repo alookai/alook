@@ -320,13 +320,13 @@ describe("channel alignment (message send)", () => {
   });
 });
 
-describe("message send --follow / --unfollow", () => {
+describe("message send without follow flags & mark-based follow hints", () => {
   const ok = {
     state: "sent" as const,
     message: { seq: "#7", channel: "/s#0042/general/#3", sender: "@a", content: { text: "hi" }, time: "" },
   };
 
-  it("omits follow when neither flag is passed", async () => {
+  it("sends cleanly without any follow fields", async () => {
     const send = vi.fn(async () => ok);
     setApiForTesting(stubApi({ send }));
     await mainWithStdin(["message", "send", "--target", "/s#0042/general/#3", "--stdin"]);
@@ -336,69 +336,33 @@ describe("message send --follow / --unfollow", () => {
     });
   });
 
-  it("forwards follow=start and follow=end and surfaces public follow state without internal channelId", async () => {
-    const send = vi.fn(async (req: { follow?: "start" | "end" }) => ({
-      ...ok,
-      follow: {
-        state: req.follow === "start" ? ("following" as const) : ("unfollowed" as const),
-        channel: "/s#0042/general/#3",
-        channelId: "internal_ch_123",
-      },
-    }));
+  it.each(["--follow", "--unfollow", "--remind-after"])("returns a migration hint if an older session passes removed %s", async (removedFlag) => {
+    const send = vi.fn(async () => ok);
     setApiForTesting(stubApi({ send }));
+    const args = removedFlag === "--remind-after"
+      ? ["message", "send", "--target", "/s#0042/general", removedFlag, "0", "--stdin"]
+      : ["message", "send", "--target", "/s#0042/general", removedFlag, "--stdin"];
+    await mainWithStdin(args);
+    const env = parseEnvelope(cap.lines());
+    expect(env.error).toContain(removedFlag);
+    expect(env.hint).toContain("message property set");
+    expect(env.hint).toContain('"follow":false');
+    expect(send).not.toHaveBeenCalled();
+  });
 
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general/#3", "--follow", "--stdin"]);
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ follow: "start" }));
-    expect(parseEnvelope(cap.lines())).toEqual({
-      success: {
-        sent: "/s#0042/general/#3#7",
-        follow: { state: "following", channel: "/s#0042/general/#3" },
-      },
-    });
+  it("omits --follow, --unfollow, and --remind-after from message send help and documents mark follow in property set help", async () => {
+    await main(["message", "send", "-h"]);
+    const sendHelp = cap.lines().join("");
+    expect(sendHelp).not.toContain("--follow");
+    expect(sendHelp).not.toContain("--unfollow");
+    expect(sendHelp).not.toContain("--remind-after");
 
     cap.lines().length = 0;
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general/#3", "--unfollow", "--stdin"]);
-    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ follow: "end" }));
-    expect(parseEnvelope(cap.lines())).toEqual({
-      success: {
-        sent: "/s#0042/general/#3#7",
-        follow: { state: "unfollowed", channel: "/s#0042/general/#3" },
-      },
-    });
-  });
-
-  it("rejects combining --follow and --unfollow before calling the API", async () => {
-    const send = vi.fn(async () => ok);
-    setApiForTesting(stubApi({ send }));
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--follow", "--unfollow", "--stdin"]);
-    expect(parseEnvelope(cap.lines()).error).toContain("mutually exclusive");
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it("rejects combining --external-ref with --follow or --unfollow", async () => {
-    const externalSend = vi.fn();
-    setApiForTesting(stubApi({ externalSend }));
-    await mainWithStdin(["message", "send", "--external-ref", "ext_tg_1", "--follow", "--stdin"], "hi");
-    expect(parseEnvelope(cap.lines()).error).toContain("--external-ref");
-    expect(externalSend).not.toHaveBeenCalled();
-  });
-
-  it("returns a migration hint if an older session passes removed --remind-after", async () => {
-    const send = vi.fn(async () => ok);
-    setApiForTesting(stubApi({ send }));
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--remind-after", "0", "--stdin"]);
-    const env = parseEnvelope(cap.lines());
-    expect(env.error).toContain("--remind-after");
-    expect(env.hint).toContain("--follow");
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it("documents --follow and --unfollow in command help", async () => {
-    await main(["message", "send", "-h"]);
-    const output = cap.lines().join("");
-    expect(output).toContain("--follow");
-    expect(output).toContain("--unfollow");
-    expect(output).not.toContain("--remind-after");
+    await main(["message", "property", "set", "-h"]);
+    const propHelp = cap.lines().join("");
+    expect(propHelp).toContain('"follow":true|false');
+    expect(propHelp).toContain("pause reminders");
+    expect(propHelp).toContain("resume reminders");
   });
 
   it.each([
@@ -2701,8 +2665,8 @@ it("uploads a Page via page upload and attaches only its id on message send, ret
     expect(upload).toHaveBeenCalledOnce();
     expect(pageCreate).toHaveBeenCalledWith({ archiveAttachmentId: "archive-id" });
     expect(pageCover).toHaveBeenCalledWith({ id: "page_existing", data: new Uint8Array(png), contentType: "image/png" });
-    expect(await mainWithStdin(["message", "send", "--page", "page_existing", "--target", "/s#0042/general", "--follow", "--stdin"], "Review this Page")).toBe(0);
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ page: { id: "page_existing" }, content: { text: "Review this Page" }, follow: "start", nonce: expect.any(String) }));
+    expect(await mainWithStdin(["message", "send", "--page", "page_existing", "--target", "/s#0042/general", "--stdin"], "Review this Page")).toBe(0);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ page: { id: "page_existing" }, content: { text: "Review this Page" }, nonce: expect.any(String) }));
   } finally { await fs.rm(folder, { recursive: true, force: true }); }
 });
 

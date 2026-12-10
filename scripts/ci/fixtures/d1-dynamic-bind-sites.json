@@ -183,6 +183,12 @@
     "key": "src/shared/src/db/queries/community/bot-creation.ts:submitCreationRequest:values:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/bot-follow.ts:clearBotChannelFollowsForMachine:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-follow.ts:clearBotChannelFollowsForMachine:inArray:2"
+  },
+  {
     "key": "src/shared/src/db/queries/community/bot-follow.ts:listBotChannelFollowsForMachine:inArray:1"
   },
   {
@@ -196,6 +202,18 @@
   },
   {
     "key": "src/shared/src/db/queries/community/bot-follow.ts:listBotChannelFollowsForMachine:inArray:5"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-follow.ts:listBotChannelFollowsForMachine:inArray:6"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-follow.ts:listBotChannelFollowsForMachine:inArray:7"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-follow.ts:listBotChannelFollowsForMachine:inArray:8"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-follow.ts:listBotChannelFollowsForMachine:inArray:9"
   },
   {
     "key": "src/shared/src/db/queries/community/bot-private-inbox.ts:enqueuePrivateInboxEvent:notInArray:1"
@@ -469,6 +487,15 @@
   },
   {
     "key": "src/shared/src/db/queries/community/mark.ts:listUserIdsWithAnyMarks:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/mark.ts:markMessage:or-map:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/mark.ts:unfollowMarksForUserInChannels:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/mark.ts:unfollowMarksForUserInChannels:inArray:2"
   },
   {
     "key": "src/shared/src/db/queries/community/member.ts:findRestrictedBotsForPrivateChannelAdd:inArray:1"

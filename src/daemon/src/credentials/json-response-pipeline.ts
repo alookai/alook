@@ -133,6 +133,8 @@ export function createSyncChannelFollowTransform(args: {
     state: "following" | "unfollowed";
     channel: string;
     channelId?: string;
+    resetBackoff?: boolean;
+    markRefs?: string[];
   }) => void;
   onMessageSent?: (input: {
     agentId: string;
@@ -141,12 +143,7 @@ export function createSyncChannelFollowTransform(args: {
   }) => void;
 }): JsonResponseTransform {
   return (ctx) => {
-    if (ctx.body.state !== "sent") return;
-    if (
-      !ctx.body.follow
-      || typeof ctx.body.follow !== "object"
-      || Array.isArray(ctx.body.follow)
-    ) {
+    if (ctx.body.state === "sent") {
       const msg = ctx.body.message;
       const msgChannel = msg && typeof msg === "object" && !Array.isArray(msg)
         && typeof (msg as { channel?: unknown }).channel === "string"
@@ -162,10 +159,22 @@ export function createSyncChannelFollowTransform(args: {
       }
       return;
     }
+
+    if (
+      ctx.body.type !== "mark"
+      || !ctx.body.follow
+      || typeof ctx.body.follow !== "object"
+      || Array.isArray(ctx.body.follow)
+    ) {
+      return;
+    }
+
     const rawFollow = ctx.body.follow as {
       state?: unknown;
       channel?: unknown;
       channelId?: unknown;
+      resetBackoff?: unknown;
+      markRefs?: unknown;
     };
     const state = rawFollow.state === "following" || rawFollow.state === "unfollowed" ? rawFollow.state : null;
     const channel = typeof rawFollow.channel === "string" && rawFollow.channel.trim().length > 0
@@ -174,20 +183,26 @@ export function createSyncChannelFollowTransform(args: {
     const channelId = typeof rawFollow.channelId === "string" && rawFollow.channelId.trim().length > 0
       ? rawFollow.channelId.trim()
       : undefined;
+    const resetBackoff = typeof rawFollow.resetBackoff === "boolean" ? rawFollow.resetBackoff : undefined;
+    const markRefs = Array.isArray(rawFollow.markRefs)
+      ? rawFollow.markRefs.filter((ref): ref is string => typeof ref === "string" && ref.trim().length > 0)
+      : undefined;
+
     if (state && channel) {
       args.applyFollowMutation?.({
         agentId: args.agentId,
         state,
         channel,
         ...(channelId ? { channelId } : {}),
+        ...(resetBackoff !== undefined ? { resetBackoff } : {}),
+        ...(markRefs ? { markRefs } : {}),
       });
     }
-    if ("channelId" in rawFollow) {
-      const publicFollow: Record<string, unknown> = { ...rawFollow };
-      delete publicFollow.channelId;
-      ctx.body = { ...ctx.body, follow: publicFollow };
-      ctx.bodyModified = true;
-    }
+
+    const cleaned: Record<string, unknown> = { ...ctx.body };
+    delete cleaned.follow;
+    ctx.body = cleaned;
+    ctx.bodyModified = true;
   };
 }
 

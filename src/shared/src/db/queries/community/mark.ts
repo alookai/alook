@@ -9,39 +9,165 @@ import type { OtherBotMark } from "../../../community/cli-contract";
 import { chunk, D1_MAX_IN_PARAMS, maxInParams } from "../chunk";
 import { jsonTextSet } from "../json-set";
 
+export const MAX_FOLLOW_MARKS_PER_CHANNEL = 10;
+
 export async function markMessage(
   db: Database,
-  data: { userId: string; channelId: string; messageId: string; note?: string | null }
+  data: { userId: string; channelId: string; messageId: string; note?: string | null; following?: boolean }
 ) {
   const updatedAt = new Date().toISOString();
+  const followingVal = data.following === undefined ? undefined : (data.following ? 1 : 0);
   const insert = db.insert(communityMessageMark).values({
     userId: data.userId,
     channelId: data.channelId,
     messageId: data.messageId,
     note: data.note ?? null,
+    following: followingVal ?? 1,
     updatedAt,
   });
   const target = [communityMessageMark.userId, communityMessageMark.messageId];
-  const mutation = data.note === undefined
-    ? insert.onConflictDoNothing({ target })
-    : insert.onConflictDoUpdate({
-        target,
-        set: { note: data.note, updatedAt },
-        setWhere: data.note === null
-          ? isNotNull(communityMessageMark.note)
-          : or(isNull(communityMessageMark.note), ne(communityMessageMark.note, data.note)),
-      });
-  const [changed] = await mutation.returning();
+  if (data.note === undefined && followingVal === undefined) {
+    const [changed] = await insert.onConflictDoNothing({ target }).returning();
+    return changed ?? null;
+  }
+  const set: { note?: string | null; following?: number; updatedAt: string } = { updatedAt };
+  const changeConditions = [];
+  if (data.note !== undefined) {
+    set.note = data.note;
+    changeConditions.push(
+      data.note === null
+        ? isNotNull(communityMessageMark.note)
+        : or(isNull(communityMessageMark.note), ne(communityMessageMark.note, data.note)),
+    );
+  }
+  if (followingVal !== undefined) {
+    set.following = followingVal;
+    changeConditions.push(ne(communityMessageMark.following, followingVal));
+  }
+  const setWhere = changeConditions.length === 1 ? changeConditions[0] : or(...changeConditions);
+  const [changed] = await insert
+    .onConflictDoUpdate({
+      target,
+      set,
+      setWhere,
+    })
+    .returning();
   return changed ?? null;
 }
 
 export async function getMessageMark(db: Database, userId: string, messageId: string) {
   const [mark] = await db
-    .select({ id: communityMessageMark.id, note: communityMessageMark.note, updatedAt: communityMessageMark.updatedAt })
+    .select({
+      id: communityMessageMark.id,
+      note: communityMessageMark.note,
+      following: communityMessageMark.following,
+      updatedAt: communityMessageMark.updatedAt,
+    })
     .from(communityMessageMark)
     .where(and(eq(communityMessageMark.userId, userId), eq(communityMessageMark.messageId, messageId)))
     .limit(1);
-  return mark ?? null;
+  return mark
+    ? {
+        id: mark.id,
+        note: mark.note,
+        following: mark.following !== 0,
+        updatedAt: mark.updatedAt,
+      }
+    : null;
+}
+
+export interface FollowingMarkRow {
+  messageId: string;
+  channelId: string;
+  seq: number | null;
+  createdAt: string;
+}
+
+export async function listFollowingMarksForUserInChannel(
+  db: Database,
+  data: { userId: string; channelId: string; forumOpenerMessageId?: string | null; limit?: number },
+): Promise<FollowingMarkRow[]> {
+  const limit = Math.max(1, data.limit ?? MAX_FOLLOW_MARKS_PER_CHANNEL);
+  const [channelRows, openerRows] = await Promise.all([
+    db
+      .select({
+        messageId: communityMessageMark.messageId,
+        channelId: communityMessageMark.channelId,
+        seq: communityMessage.seq,
+        createdAt: communityMessageMark.createdAt,
+      })
+      .from(communityMessageMark)
+      .innerJoin(communityMessage, eq(communityMessageMark.messageId, communityMessage.id))
+      .where(
+        and(
+          eq(communityMessageMark.userId, data.userId),
+          eq(communityMessageMark.following, 1),
+          eq(communityMessageMark.channelId, data.channelId),
+        ),
+      )
+      .orderBy(desc(communityMessageMark.createdAt))
+      .limit(limit),
+    data.forumOpenerMessageId
+      ? db
+          .select({
+            messageId: communityMessageMark.messageId,
+            channelId: communityMessageMark.channelId,
+            seq: communityMessage.seq,
+            createdAt: communityMessageMark.createdAt,
+          })
+          .from(communityMessageMark)
+          .innerJoin(communityMessage, eq(communityMessageMark.messageId, communityMessage.id))
+          .where(
+            and(
+              eq(communityMessageMark.userId, data.userId),
+              eq(communityMessageMark.messageId, data.forumOpenerMessageId),
+              eq(communityMessageMark.following, 1),
+            ),
+          )
+          .limit(1)
+      : Promise.resolve([]),
+  ]);
+  const byMessageId = new Map<string, FollowingMarkRow>();
+  for (const row of [...openerRows, ...channelRows]) {
+    byMessageId.set(row.messageId, row);
+  }
+  const merged = [...byMessageId.values()].sort(
+    (a, b) => a.createdAt.localeCompare(b.createdAt) || a.messageId.localeCompare(b.messageId),
+  );
+  return merged.slice(-limit);
+}
+
+export async function unfollowMarksForUserInChannels(
+  db: Database,
+  data: { userId: string; channelIds: string[]; forumOpenerMessageIds?: string[]; now?: string },
+): Promise<void> {
+  const updatedAt = data.now ?? new Date().toISOString();
+  const uniqueChannelIds = [...new Set(data.channelIds.map((id) => id.trim()).filter(Boolean))];
+  const uniqueOpenerIds = [...new Set((data.forumOpenerMessageIds ?? []).map((id) => id.trim()).filter(Boolean))];
+  for (const batch of chunk(uniqueChannelIds, maxInParams(4))) {
+    await db
+      .update(communityMessageMark)
+      .set({ following: 0, updatedAt })
+      .where(
+        and(
+          eq(communityMessageMark.userId, data.userId),
+          eq(communityMessageMark.following, 1),
+          inArray(communityMessageMark.channelId, batch),
+        ),
+      );
+  }
+  for (const batch of chunk(uniqueOpenerIds, maxInParams(4))) {
+    await db
+      .update(communityMessageMark)
+      .set({ following: 0, updatedAt })
+      .where(
+        and(
+          eq(communityMessageMark.userId, data.userId),
+          inArray(communityMessageMark.messageId, batch),
+          eq(communityMessageMark.following, 1),
+        ),
+      );
+  }
 }
 
 // Self-scoped: only the marking user's own row is deletable. A DELETE targeting

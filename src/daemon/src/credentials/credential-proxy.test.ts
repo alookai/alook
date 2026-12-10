@@ -1690,11 +1690,21 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     }
   });
 
-  it("syncs channel follow on 2xx message send and strips internal channelId before returning to CLI", async () => {
+  it("syncs channel follow on 2xx mark property mutations and strips internal follow payload before returning to CLI", async () => {
     let responseBody = JSON.stringify({
-      state: "sent",
-      message: { seq: "#7", channel: "/s#0001/c1", sender: "@a", content: { text: "ok" }, time: "" },
-      follow: { state: "following", channelId: "ch_secret_id", channel: "/s#0001/c1" },
+      type: "mark",
+      value: true,
+      following: true,
+      changed: true,
+      updatedAt: "2026-12-10T06:00:00.000Z",
+      otherBotMarks: [],
+      follow: {
+        state: "following",
+        channelId: "ch_secret_id",
+        channel: "/s#0001/c1",
+        resetBackoff: true,
+        markRefs: ["/s#0001/c1#7"],
+      },
     });
     const seen: string[] = [];
     const server = http.createServer((req, res) => {
@@ -1711,8 +1721,14 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     upstreamClose = () => new Promise<void>((r) => server.close(() => r()));
 
     const watchdog = new ChannelFollowWatchdog({ deliver: vi.fn() });
-    const onChannelFollowMutation = vi.fn((input: { agentId: string; state: "following" | "unfollowed"; channel: string; channelId?: string }) =>
-      watchdog.applyMutation(input));
+    const onChannelFollowMutation = vi.fn((input: {
+      agentId: string;
+      state: "following" | "unfollowed";
+      channel: string;
+      channelId?: string;
+      resetBackoff?: boolean;
+      markRefs?: string[];
+    }) => watchdog.applyMutation(input));
 
     const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
     proxy = await startCredentialProxy(broker, { onChannelFollowMutation });
@@ -1720,40 +1736,51 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     const api = createProxyServerApi({ proxyUrl: proxy.url, voucher: reg.voucher });
 
     try {
-      const startRes = await api.send({
-        agentId: "agent-follow",
+      const startRes = await api.messagePropertySet({
         channel: "/s#0001/c1",
-        content: { text: "claiming" },
-        follow: "start",
+        seq: 7,
+        property: { type: "mark", value: true },
       });
-      expect(JSON.parse(seen[0]!)).toMatchObject({ follow: "start" });
-      expect(startRes).toMatchObject({
-        state: "sent",
-        follow: { state: "following", channel: "/s#0001/c1" },
+      expect(JSON.parse(seen[0]!)).toMatchObject({ property: { type: "mark", value: true } });
+      expect(startRes).toEqual({
+        type: "mark",
+        value: true,
+        following: true,
+        changed: true,
+        updatedAt: "2026-12-10T06:00:00.000Z",
+        otherBotMarks: [],
       });
-      expect((startRes as { follow?: Record<string, unknown> }).follow?.channelId).toBeUndefined();
       expect(onChannelFollowMutation).toHaveBeenCalledWith({
         agentId: "agent-follow",
         state: "following",
         channelId: "ch_secret_id",
         channel: "/s#0001/c1",
+        resetBackoff: true,
+        markRefs: ["/s#0001/c1#7"],
       });
       expect(watchdog.hasFollowedChannels("agent-follow")).toBe(true);
 
       responseBody = JSON.stringify({
-        state: "sent",
-        message: { seq: "#8", channel: "/s#0001/c1", sender: "@a", content: { text: "done" }, time: "" },
+        type: "mark",
+        value: true,
+        following: false,
+        changed: true,
+        updatedAt: "2026-12-10T06:05:00.000Z",
+        otherBotMarks: [],
         follow: { state: "unfollowed", channelId: "ch_secret_id", channel: "/s#0001/c1" },
       });
-      const endRes = await api.send({
-        agentId: "agent-follow",
+      const endRes = await api.messagePropertySet({
         channel: "/s#0001/c1",
-        content: { text: "done" },
-        follow: "end",
+        seq: 7,
+        property: { type: "mark", value: true, follow: false },
       });
-      expect(endRes).toMatchObject({
-        state: "sent",
-        follow: { state: "unfollowed", channel: "/s#0001/c1" },
+      expect(endRes).toEqual({
+        type: "mark",
+        value: true,
+        following: false,
+        changed: true,
+        updatedAt: "2026-12-10T06:05:00.000Z",
+        otherBotMarks: [],
       });
       expect(watchdog.hasFollowedChannels("agent-follow")).toBe(false);
     } finally {

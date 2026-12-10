@@ -299,8 +299,7 @@ async function dispatchSend(
   }
   const sent = `${res.message.channel}${res.message.seq}`;
   const pii = { ...(res.pii?.triggeredFilters.length ? { pii: res.pii } : {}), ...(res.message.content.pages?.length ? { pages: res.message.content.pages } : {}) };
-  const follow = res.follow ? { follow: { state: res.follow.state, channel: res.follow.channel } } : {};
-  return { sent, ...pii, ...follow };
+  return { sent, ...pii };
 }
 
 export type LocalPageCoverCapturer = (directory: string, options?: LocalPagePreviewOptions) => Promise<LocalPagePreviewResult>;
@@ -338,18 +337,10 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
   const externalRef = (opts.externalRef as string | undefined)?.trim();
   const attachmentIds = Array.isArray(opts.attachment) ? (opts.attachment as string[]) : [];
 
-  const startFollow = opts.follow === true;
-  const endFollow = opts.unfollow === true;
-  if (startFollow && endFollow) {
-    throw new CliError("message send: --follow and --unfollow are mutually exclusive");
-  }
-  const follow = startFollow ? "start" : endFollow ? "end" : undefined;
-
   if (externalRef && channel) {
     throw new CliError("message send: --external-ref and --target are mutually exclusive");
   }
   if (externalRef) {
-    if (follow) throw new CliError("message send: cannot combine --external-ref with --follow or --unfollow");
     if (opts.ask === true) throw new CliError("message send: cannot combine --external-ref with --ask");
     if (opts.page) throw new CliError("message send: cannot combine --external-ref with --page");
     if (opts.reply !== undefined && opts.reply !== "") throw new CliError("message send: cannot combine --external-ref with --reply");
@@ -436,7 +427,6 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
       question: validated.data,
       replyToSeq,
       nonce,
-      ...(follow ? { follow } : {}),
       ...(opts.force === true ? { force: true } : {}),
     });
   }
@@ -477,7 +467,6 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     attachments: attachmentIds.length > 0 ? attachmentIds : undefined,
     replyToSeq,
     nonce,
-    ...(follow ? { follow } : {}),
     ...(opts.force === true ? { force: true } : {}),
   });
 }
@@ -961,14 +950,6 @@ function buildProgram(stdin: CliInputStream): Command {
     )
     .option("--force", "bypass duplicate detection only; channel alignment and other send checks still apply")
     .option("--reply <msg_ref|seq>", 'reply to a message in --target by msg_ref (e.g. "/demo#1234/general#37")')
-    .option(
-      "--follow",
-      "add this channel to your server-persisted followed set after send commits (errors 409 if already followed)",
-    )
-    .option(
-      "--unfollow",
-      "remove this channel from your server-persisted followed set after send commits (errors 409 if not followed)",
-    )
     .action(jsonAction((opts) => cmdMessageSend(opts, stdin)));
 
   const pageCommand = silentCommand(program, "page", "read or change a published Page through its native file or editor actions")
@@ -1051,7 +1032,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .requiredOption("--target <ref>", "full message ref")
     .requiredOption(
       "--json <json>",
-      'property JSON: emoji {"type":"emoji","value":"👍"} (text/DM/thread), tag {"type":"tag","value":["bug"]} or reserved "archived" (forum openers), mark {"type":"mark","value":true,"note":"..."} (shared across bots; note <= 10 KiB UTF-8, omit to keep, null to clear)',
+      'property JSON: emoji {"type":"emoji","value":"👍"} (text/DM/thread), tag {"type":"tag","value":["bug"]} or reserved "archived" (forum openers), mark {"type":"mark","value":true,"note":"...","follow":true|false} (shared across bots; follow defaults to true on create, pass false to pause reminders while keeping a long-term mark, pass true to resume reminders and reset backoff, omit to keep current follow state; note <= 10 KiB UTF-8, omit to keep, null to clear)',
     )
     .action(jsonAction(cmdMessagePropertySet));
 
@@ -1343,10 +1324,10 @@ export async function main(argv = process.argv.slice(2), io: CliIo = {}): Promis
         process.stdout.write(getHelpText(program, argv) + "\n");
       } else if (err.code === "commander.unknownCommand") {
         printEnvelope({ error: `unknown command: ${argv.join(" ") || "(none)"}. Run \`alook help\`.` });
-      } else if (err.code === "commander.unknownOption" && err.message.includes("--remind-after")) {
+      } else if (err.code === "commander.unknownOption" && (err.message.includes("--remind-after") || err.message.includes("--follow") || err.message.includes("--unfollow"))) {
         printEnvelope({
           error: err.message,
-          hint: "--remind-after was replaced by --follow and --unfollow flags; omit both to leave follow state unchanged.",
+          hint: 'Channel follow is now driven automatically by marks: use `message property set --target <msg_ref> --json \'{"type":"mark","value":true}\'` (pass `"follow":false` to pause reminders while keeping the mark, or `message property remove` when finished).',
         });
       } else {
         printEnvelope({ error: err.message });

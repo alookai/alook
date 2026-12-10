@@ -655,6 +655,7 @@ export const communityMessageMark = sqliteTable(
       .notNull()
       .references(() => communityMessage.id, { onDelete: "cascade" }),
     note: text("note"),
+    following: integer("following").notNull().default(1),
     updatedAt: text("updated_at"),
     createdAt: text("created_at").notNull().$defaultFn(() => new Date().toISOString()),
   },
@@ -663,6 +664,7 @@ export const communityMessageMark = sqliteTable(
     unique("uq_mark_user_message").on(t.userId, t.messageId),
     index("idx_mark_user_created").on(t.userId, t.createdAt),
     index("idx_mark_message_user").on(t.messageId, t.userId),
+    index("idx_mark_user_following_channel").on(t.userId, t.following, t.channelId),
   ]
 );
 

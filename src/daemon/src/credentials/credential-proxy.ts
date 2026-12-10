@@ -211,7 +211,6 @@ export const DEFAULT_CAPABILITY_RESOLVER: CapabilityResolver = resolveProxyCapab
 export interface ProxySendTarget {
   channel?: string;
   channelId?: string;
-  follow?: "start" | "end";
 }
 
 export interface CredentialProxyOptions {
@@ -734,7 +733,6 @@ export async function startCredentialProxy(
       // ── 4. Request transforms (PII send / external-send) ─────────────────
       let filteredBody: Buffer | undefined;
       let filteredSendChannel: string | undefined;
-      let filteredSendFollow: "start" | "end" | undefined;
       let piiTriggeredFilters: { id: string; name: string }[] = [];
       let extFiltered: Awaited<ReturnType<typeof filterPiiExternalSendRequest>> | undefined;
 
@@ -753,7 +751,6 @@ export async function startCredentialProxy(
           const filtered = await filterPiiRequest(req, reg.agentId, piiProxy);
           filteredBody = filtered.body;
           filteredSendChannel = filtered.channel;
-          filteredSendFollow = filtered.follow;
           piiTriggeredFilters = filtered.triggeredFilters;
         } catch (error) {
           writePiiError(res, error);
@@ -882,11 +879,10 @@ export async function startCredentialProxy(
         const pathChannelId = matched.params.channelId && matched.params.channelId !== "resolve"
           ? matched.params.channelId
           : undefined;
-        if (filteredSendChannel || pathChannelId || filteredSendFollow) {
+        if (filteredSendChannel || pathChannelId) {
           sendTarget = {
             ...(filteredSendChannel ? { channel: filteredSendChannel } : {}),
             ...(pathChannelId ? { channelId: pathChannelId } : {}),
-            ...(filteredSendFollow ? { follow: filteredSendFollow } : {}),
           };
         }
       }

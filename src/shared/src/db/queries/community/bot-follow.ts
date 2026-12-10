@@ -5,20 +5,26 @@ import {
   communityChannel,
   communityChannelMember,
   communityMessage,
+  communityMessageMark,
   communityServer,
   communityUserProfile,
 } from "../../community-schema";
 import { communityBotBinding } from "../../community-machine-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
-import type { ChannelRef, DaemonFollowedChannelEntry } from "../../../community/cli-contract";
+import type {
+  ChannelRef,
+  DaemonFollowedChannelEntry,
+} from "../../../community/cli-contract";
 import { formatCanonicalRef } from "../../../community/cli-contract";
 import { formatHandle } from "../../../lib/discriminator";
 import type { StoredChannelType } from "../../../lib/community-roles";
 import { chunk, D1_MAX_IN_PARAMS, maxInParams } from "../chunk";
+import { jsonTextSet } from "../json-set";
 import { listBotsForMachine } from "./bot";
 import { channelReadableSql } from "./channel";
 import { dmPeerReadableSql } from "./dm";
+import { MAX_FOLLOW_MARKS_PER_CHANNEL, unfollowMarksForUserInChannels } from "./mark";
 
 export async function hasBotChannelFollow(
   db: Database,
@@ -115,6 +121,7 @@ export async function listBotChannelFollowsForMachine(
         channelId: communityBotChannelFollow.channelId,
         createdAt: communityBotChannelFollow.createdAt,
         updatedAt: communityBotChannelFollow.updatedAt,
+        channelLastMessageAt: communityChannel.lastMessageAt,
         channelName: communityChannel.name,
         channelType: communityChannel.type,
         serverId: communityChannel.serverId,
@@ -155,8 +162,10 @@ export async function listBotChannelFollowsForMachine(
   const parentMessageIds = [
     ...new Set(rows.map((r) => r.parentMessageId).filter((id): id is string => Boolean(id))),
   ];
+  const followedChannelIds = [...new Set(rows.map((r) => r.channelId))];
+  const followedBotIds = [...new Set(rows.map((r) => r.botId))];
 
-  const [dmMemberRows, parentChannels, parentMessages] = await Promise.all([
+  const [dmMemberRows, parentChannels, parentMessages, channelMarkRows, openerMarkRows] = await Promise.all([
     chunkedIn(dmChannelIds, (ids) =>
       db
         .select({
@@ -192,7 +201,63 @@ export async function listBotChannelFollowsForMachine(
         .from(communityMessage)
         .where(inArray(communityMessage.id, ids)),
     ),
+    chunkedIn(
+      followedChannelIds,
+      (ids) =>
+        db
+          .select({
+            botId: communityMessageMark.userId,
+            channelId: communityMessageMark.channelId,
+            messageId: communityMessageMark.messageId,
+            seq: communityMessage.seq,
+            createdAt: communityMessageMark.createdAt,
+          })
+          .from(communityMessageMark)
+          .innerJoin(communityMessage, eq(communityMessage.id, communityMessageMark.messageId))
+          .where(
+            and(
+              inArray(communityMessageMark.userId, jsonTextSet(db, followedBotIds)),
+              eq(communityMessageMark.following, 1),
+              inArray(communityMessageMark.channelId, ids),
+            ),
+          ),
+      maxInParams(4),
+    ),
+    chunkedIn(
+      parentMessageIds,
+      (ids) =>
+        db
+          .select({
+            botId: communityMessageMark.userId,
+            channelId: communityMessageMark.channelId,
+            messageId: communityMessageMark.messageId,
+            seq: communityMessage.seq,
+            createdAt: communityMessageMark.createdAt,
+          })
+          .from(communityMessageMark)
+          .innerJoin(communityMessage, eq(communityMessage.id, communityMessageMark.messageId))
+          .where(
+            and(
+              inArray(communityMessageMark.userId, jsonTextSet(db, followedBotIds)),
+              inArray(communityMessageMark.messageId, ids),
+              eq(communityMessageMark.following, 1),
+            ),
+          ),
+      maxInParams(4),
+    ),
   ]);
+
+  const marksByBotChannel = new Map<string, typeof channelMarkRows>();
+  for (const m of channelMarkRows) {
+    const key = `${m.botId}:${m.channelId}`;
+    const list = marksByBotChannel.get(key) ?? [];
+    list.push(m);
+    marksByBotChannel.set(key, list);
+  }
+  const openerMarkByBotMessage = new Map<string, (typeof openerMarkRows)[number]>();
+  for (const m of openerMarkRows) {
+    openerMarkByBotMessage.set(`${m.botId}:${m.messageId}`, m);
+  }
 
   const serverIds = [
     ...new Set(
@@ -259,16 +324,114 @@ export async function listBotChannelFollowsForMachine(
     }
 
     if (!ref) continue;
+    const rawMarks: Array<{
+      msgRef: string;
+      createdAt: string;
+      messageId: string;
+    }> = [];
+    if (row.parentChannelId && row.parentMessageId) {
+      const parent = parentChannelById.get(row.parentChannelId);
+      const openerMark = openerMarkByBotMessage.get(`${row.botId}:${row.parentMessageId}`);
+      if (parent?.type === "forum" && parent.serverId && openerMark && openerMark.seq !== null) {
+        const serverHandle = serverHandleById.get(parent.serverId);
+        if (serverHandle) {
+          const parentForumRef = formatCanonicalRef({ type: "forum", serverHandle, name: parent.name });
+          rawMarks.push({
+            msgRef: `${parentForumRef}#${openerMark.seq}`,
+            createdAt: openerMark.createdAt,
+            messageId: openerMark.messageId,
+          });
+        }
+      }
+    }
+    for (const m of marksByBotChannel.get(`${row.botId}:${row.channelId}`) ?? []) {
+      if (m.seq === null) continue;
+      rawMarks.push({
+        msgRef: `${ref}#${m.seq}`,
+        createdAt: m.createdAt,
+        messageId: m.messageId,
+      });
+    }
+    rawMarks.sort(
+      (a, b) => a.createdAt.localeCompare(b.createdAt) || a.messageId.localeCompare(b.messageId),
+    );
+    const markRefs = rawMarks
+      .slice(-MAX_FOLLOW_MARKS_PER_CHANNEL)
+      .map((item) => item.msgRef);
+
     const list = result[row.botId] ?? [];
     list.push({
       channelId: row.channelId,
       channel: ref,
       updatedAt: row.updatedAt,
+      lastActivityAt: newerIsoTimestamp(row.channelLastMessageAt, row.updatedAt),
+      ...(markRefs.length > 0 ? { markRefs } : {}),
     });
     result[row.botId] = list;
   }
 
   return result;
+}
+
+export async function clearBotChannelFollowsForMachine(
+  db: Database,
+  data: { machineId: string; botId: string; channelIds: string[] },
+): Promise<{
+  authorized: boolean;
+  clearedChannelIds: string[];
+  serverIdByChannelId: Map<string, string | null>;
+}> {
+  const bots = await listBotsForMachine(db, data.machineId);
+  if (!bots.some((b) => b.id === data.botId)) {
+    return { authorized: false, clearedChannelIds: [], serverIdByChannelId: new Map() };
+  }
+  const uniqueChannelIds = [...new Set(data.channelIds.map((id) => id.trim()).filter(Boolean))];
+  if (uniqueChannelIds.length === 0) {
+    return { authorized: true, clearedChannelIds: [], serverIdByChannelId: new Map() };
+  }
+
+  const channelMeta = await Promise.all(
+    chunk(uniqueChannelIds, maxInParams(4)).map((batch) =>
+      db
+        .select({
+          id: communityChannel.id,
+          parentMessageId: communityChannel.parentMessageId,
+        })
+        .from(communityChannel)
+        .where(inArray(communityChannel.id, batch)),
+    ),
+  ).then((parts) => parts.flat());
+  const forumOpenerMessageIds = channelMeta
+    .map((ch) => ch.parentMessageId)
+    .filter((id): id is string => Boolean(id));
+
+  await unfollowMarksForUserInChannels(db, {
+    userId: data.botId,
+    channelIds: uniqueChannelIds,
+    forumOpenerMessageIds,
+  });
+
+  const clearedChannelIds: string[] = [];
+  const serverIdByChannelId = new Map<string, string | null>();
+  for (const batch of chunk(uniqueChannelIds, maxInParams(4))) {
+    const deleted = await db
+      .delete(communityBotChannelFollow)
+      .where(
+        and(
+          eq(communityBotChannelFollow.botId, data.botId),
+          inArray(communityBotChannelFollow.channelId, batch),
+        ),
+      )
+      .returning({
+        channelId: communityBotChannelFollow.channelId,
+        serverId: communityBotChannelFollow.serverId,
+      });
+    for (const row of deleted) {
+      clearedChannelIds.push(row.channelId);
+      serverIdByChannelId.set(row.channelId, row.serverId ?? null);
+    }
+  }
+  return { authorized: true, clearedChannelIds, serverIdByChannelId };
 }
 
 export type ChannelFollowingBotRow = {

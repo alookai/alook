@@ -156,7 +156,7 @@ export type {
 
 export type {
   AckResponse as CommunityCliAckResponse,
-  SendFollowResult,
+  ChannelFollowSyncDelta,
   DaemonFollowedChannelEntry,
   DaemonFollowListResponse,
   MessagePropertyMutation,
