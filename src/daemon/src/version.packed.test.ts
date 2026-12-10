@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { execPackageManagerSync } from "./test-package-manager.js";
 
@@ -97,5 +97,23 @@ describe("packed daemon version", () => {
       { maxBuffer: 10 * 1024 * 1024 },
     );
     expect(listRun.stdout).toContain("No daemons");
+
+    const oldNodePreload = join(root, "simulate-old-node.mjs");
+    writeFileSync(
+      oldNodePreload,
+      'Object.defineProperty(process.versions, "node", { value: "18.19.0", configurable: true });\n',
+    );
+    const oldNodeFailure = await execFileAsync(
+      process.execPath,
+      ["--import", pathToFileURL(oldNodePreload).href, cliEntry, "--help"],
+      { maxBuffer: 10 * 1024 * 1024 },
+    ).then(
+      () => { throw new Error("expected packed CLI to reject Node 18.19.0"); },
+      (error: unknown) => error as { code?: number; stdout?: string; stderr?: string },
+    );
+    expect(oldNodeFailure.code).toBe(1);
+    expect(oldNodeFailure.stdout).toBe("");
+    expect(oldNodeFailure.stderr).toContain("@alook/daemon requires Node.js >= 22.12 (detected v18.19.0)");
+    expect(oldNodeFailure.stderr).toContain("Upgrade Node.js to 22.12 or newer");
   });
 });

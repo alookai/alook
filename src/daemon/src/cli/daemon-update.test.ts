@@ -27,7 +27,7 @@ vi.mock("./daemon-state.js", async (importOriginal) => ({
 
 import { readDaemonVersion } from "../version";
 import { daemonReplace } from "./daemon-update";
-import { createDaemonSelfUpdateHandler, resolveNpmLaunchCommand, type NpmLaunchFileProbe } from "./daemon-self-update";
+import { createDaemonSelfUpdateHandler, envWithNodeDirOnPath, resolveNpmLaunchCommand, type NpmLaunchFileProbe } from "./daemon-self-update";
 
 const machineId = "cm_update_unit_123456";
 
@@ -125,6 +125,9 @@ describe("daemon self-update lifecycle", () => {
       expect.stringMatching(/^[A-Za-z0-9_-]{16,128}$/),
     ]);
     expect(options).toMatchObject({ detached: true, shell: false });
+    const spawnEnv = (options as { env?: NodeJS.ProcessEnv }).env;
+    const pathKey = Object.keys(spawnEnv ?? {}).find((key) => key.toLowerCase() === "path") ?? "PATH";
+    expect(spawnEnv?.[pathKey]?.split(path.delimiter)[0]).toBe(path.dirname(process.execPath));
     const serializedInvocation = JSON.stringify([command, args, options]);
     expect(serializedInvocation).not.toContain("cmk_UNIT_TEST_SECRET");
     expect(serializedInvocation).not.toContain(owner.ownerToken);
@@ -186,6 +189,136 @@ describe("daemon self-update lifecycle", () => {
     expect(spawnProcess.mock.calls[0]![2]).toMatchObject({ shell: false });
   });
 
+  it("prepends dirname(nodePath) to child PATH without duplicating when already first", () => {
+    const posixEnv = envWithNodeDirOnPath(
+      { PATH: "/usr/bin:/bin", HOME: "/home/dev" },
+      "/home/dev/.nvm/versions/node/v22.12.0/bin/node",
+      "linux",
+    );
+    expect(posixEnv.PATH).toBe("/home/dev/.nvm/versions/node/v22.12.0/bin:/usr/bin:/bin");
+    expect(posixEnv.HOME).toBe("/home/dev");
+
+    const alreadyFirst = envWithNodeDirOnPath(
+      { PATH: "/home/dev/.nvm/versions/node/v22.12.0/bin/:/usr/bin" },
+      "/home/dev/.nvm/versions/node/v22.12.0/bin/node",
+      "linux",
+    );
+    expect(alreadyFirst.PATH).toBe("/home/dev/.nvm/versions/node/v22.12.0/bin/:/usr/bin");
+
+    const deduplicated = envWithNodeDirOnPath(
+      { PATH: "/usr/bin:/home/dev/.nvm/versions/node/v22.12.0/bin:/bin" },
+      "/home/dev/.nvm/versions/node/v22.12.0/bin/node",
+      "linux",
+    );
+    expect(deduplicated.PATH).toBe("/home/dev/.nvm/versions/node/v22.12.0/bin:/usr/bin:/bin");
+
+    const windowsEnv = envWithNodeDirOnPath(
+      { Path: "C:\\Windows\\System32" },
+      "C:\\nvm\\v22.12.0\\node.exe",
+      "win32",
+    );
+    expect(windowsEnv.Path).toBe("C:\\nvm\\v22.12.0;C:\\Windows\\System32");
+    expect("PATH" in windowsEnv).toBe(false);
+  });
+
+  it("resolves POSIX sibling npm-cli.js ahead of stale PATH entries when npm_execpath is missing", () => {
+    const nvmNode = "/home/dev/.nvm/versions/node/v22.12.0/bin/node";
+    const siblingCli = "/home/dev/.nvm/versions/node/v22.12.0/lib/node_modules/npm/bin/npm-cli.js";
+    const staleSystemNpm = "/usr/bin/npm";
+    const files = new Set([siblingCli, staleSystemNpm]);
+    const probe: NpmLaunchFileProbe = {
+      isFile: (filePath) => files.has(filePath),
+      isExecutable: (filePath) => filePath === staleSystemNpm,
+    };
+
+    expect(resolveNpmLaunchCommand({
+      env: { PATH: "/usr/bin:/bin" },
+      platform: "linux",
+      nodePath: nvmNode,
+      probe,
+    })).toEqual({ file: nvmNode, prefixArgs: [siblingCli] });
+
+    expect(resolveNpmLaunchCommand({
+      env: {},
+      platform: "linux",
+      nodePath: nvmNode,
+      probe,
+    })).toEqual({ file: nvmNode, prefixArgs: [siblingCli] });
+  });
+
+  it("falls back to an executable POSIX sibling npm binary when sibling npm-cli.js is absent", () => {
+    const shimNode = "/home/dev/.volta/bin/node";
+    const siblingNpm = "/home/dev/.volta/bin/npm";
+    const probe: NpmLaunchFileProbe = {
+      isFile: (filePath) => filePath === siblingNpm,
+      isExecutable: (filePath) => filePath === siblingNpm,
+    };
+
+    expect(resolveNpmLaunchCommand({
+      env: {},
+      platform: "linux",
+      nodePath: shimNode,
+      probe,
+    })).toEqual({ file: siblingNpm, prefixArgs: [] });
+  });
+
+  it("resolves Windows sibling npm-cli.js and npm.exe without a shell when PATH is empty", () => {
+    const winNode = "C:\\Users\\dev\\nvm\\v22.12.0\\node.exe";
+    const siblingCli = "C:\\Users\\dev\\nvm\\v22.12.0\\node_modules\\npm\\bin\\npm-cli.js";
+    expect(resolveNpmLaunchCommand({
+      env: {},
+      platform: "win32",
+      nodePath: winNode,
+      probe: {
+        isFile: (filePath) => filePath === siblingCli,
+        isExecutable: () => false,
+      },
+    })).toEqual({ file: winNode, prefixArgs: [siblingCli] });
+
+    const siblingExe = "C:\\Users\\dev\\volta\\npm.exe";
+    expect(resolveNpmLaunchCommand({
+      env: {},
+      platform: "win32",
+      nodePath: "C:\\Users\\dev\\volta\\node.exe",
+      probe: {
+        isFile: (filePath) => filePath === siblingExe,
+        isExecutable: () => false,
+      },
+    })).toEqual({ file: siblingExe, prefixArgs: [] });
+  });
+
+  it("prepends nodePath directory to child env.PATH when spawning the update helper from a non-PATH nvm install", () => {
+    const owner = writePid();
+    const nvmBin = "/home/dev/.nvm/versions/node/v22.12.0/bin";
+    const nvmNode = `${nvmBin}/node`;
+    const siblingCli = "/home/dev/.nvm/versions/node/v22.12.0/lib/node_modules/npm/bin/npm-cli.js";
+    const spawnProcess = vi.fn(() => fakeChild());
+    const handle = createDaemonSelfUpdateHandler({
+      machineId,
+      baseDir,
+      pid: owner.pid,
+      startedAt: owner.startedAt,
+      ownerToken: owner.ownerToken,
+    }, {
+      spawnProcess: spawnProcess as typeof import("node:child_process").spawn,
+      npmLaunchEnv: { PATH: "/usr/bin:/bin" },
+      npmLaunchPlatform: "linux",
+      npmLaunchNodePath: nvmNode,
+      npmLaunchFileProbe: {
+        isFile: (filePath) => filePath === siblingCli,
+        isExecutable: () => false,
+      },
+    });
+
+    handle();
+
+    expect(spawnProcess).toHaveBeenCalledOnce();
+    const [command, args, options] = spawnProcess.mock.calls[0]!;
+    expect(command).toBe(nvmNode);
+    expect(args[0]).toBe(siblingCli);
+    expect((options as { env?: NodeJS.ProcessEnv }).env?.PATH).toBe(`${nvmBin}:/usr/bin:/bin`);
+  });
+
   it("resolves missing inherited context from PATH and ignores relative or empty entries", () => {
     const safeDir = "/safe-bin";
     const fallbackNpm = `${safeDir}/npm`;
@@ -207,18 +340,21 @@ describe("daemon self-update lifecycle", () => {
     () => {
       const binDir = path.join(baseDir, "posix-bin");
       const fallbackNpm = path.join(binDir, "npm");
+      const isolatedNode = path.join(baseDir, "isolated-node", "bin", "node");
       fs.mkdirSync(binDir);
       fs.writeFileSync(fallbackNpm, "#!/bin/sh\n", { mode: 0o600 });
 
       expect(() => resolveNpmLaunchCommand({
         env: { PATH: binDir },
         platform: "linux",
+        nodePath: isolatedNode,
       })).toThrow("no safe npm executable was found on PATH");
 
       fs.chmodSync(fallbackNpm, 0o700);
       expect(resolveNpmLaunchCommand({
         env: { PATH: binDir },
         platform: "linux",
+        nodePath: isolatedNode,
       })).toEqual({ file: fallbackNpm, prefixArgs: [] });
     },
   );
@@ -291,6 +427,7 @@ describe("daemon self-update lifecycle", () => {
       npmExecPath: path.join(baseDir, "missing-npm-cli.js"),
       npmLaunchEnv: { PATH: "relative-only" },
       npmLaunchPlatform: "linux",
+      npmLaunchNodePath: path.join(baseDir, "isolated-node", "bin", "node"),
     });
 
     handle();
@@ -393,6 +530,9 @@ describe("daemon self-update lifecycle", () => {
       requestId,
     ]);
     expect(options).toMatchObject({ shell: false });
+    const rollbackEnv = (options as { env?: NodeJS.ProcessEnv }).env;
+    const rollbackPathKey = Object.keys(rollbackEnv ?? {}).find((key) => key.toLowerCase() === "path") ?? "PATH";
+    expect(rollbackEnv?.[rollbackPathKey]?.split(path.delimiter)[0]).toBe(path.dirname(process.execPath));
     expect(JSON.stringify([command, args, options])).not.toContain(owner.ownerToken);
   });
 });

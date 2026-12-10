@@ -535,7 +535,7 @@ function Step1({
           <TerminalIcon aria-hidden className="size-3.5" />
           Terminal.
         </span>{" "}
-        Requires Node.js &amp; npm.
+        Requires Node.js 22.12+ &amp; npm 10+.
       </p>
       {generationError ? (
         <div className="flex flex-col items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/5 p-3">
@@ -585,7 +585,7 @@ function Step1({
                 <p
                   data-testid={tid.machinePairRuntimeHint}
                   role={launchError || connectTimedOut || runtimeCapability?.reason ? "status" : undefined}
-                  className="text-sm text-muted-foreground"
+                  className="wrap-break-word text-sm text-muted-foreground"
                 >
                   {launchError
                     ? `${launchError} The terminal command remains available below.`
@@ -593,7 +593,7 @@ function Step1({
                       ? "The connector started, but this machine hasn't connected yet. Retry or run the terminal command below."
                       : checkingRuntime
                         ? "Checking this computer for Node.js and npm…"
-                        : runtimeCapability?.reason ?? "Node.js and npm are required for one-click connection."}
+                        : runtimeCapability?.reason ?? "Node.js 22.12+ and npm 10+ are required for one-click connection."}
                 </p>
               )}
             </div>

@@ -5,7 +5,7 @@ import { parseReleaseVersion, releaseVersionGte } from "@alook/shared";
 import { readDaemonVersion } from "../version.js";
 import { daemonResume } from "./daemon-start.js";
 import { acquireDaemonReplacementLock, pidfilePathById, readDaemonLaunchRecord, readPidFile, removeReplacementLockIfMatches, stopExactDaemonPid } from "./daemon-state.js";
-import { REQUEST_ID_PATTERN, type DaemonUpdateIntent, type NpmLaunchCommand, appendUpdateLog, readIntent, removeIntentIfMatches, resolveNpmLaunchCommand, packageSpec, fixedNpmArgs, openUpdateLog } from "./daemon-self-update.js";
+import { REQUEST_ID_PATTERN, type DaemonUpdateIntent, type NpmLaunchCommand, appendUpdateLog, envWithNodeDirOnPath, readIntent, removeIntentIfMatches, resolveNpmLaunchCommand, packageSpec, fixedNpmArgs, openUpdateLog } from "./daemon-self-update.js";
 
 function currentPidTuple(baseDir: string, machineId: string): ReturnType<typeof readDaemonOwnership> {
   return readDaemonOwnership(readPidFile(pidfilePathById(baseDir, machineId)));
@@ -36,6 +36,7 @@ async function runPinnedResume(args: {
         requestId: args.requestId,
       }),
     ], {
+      env: envWithNodeDirOnPath(process.env, process.execPath, process.platform),
       shell: false,
       stdio: ["ignore", fd, fd],
     });

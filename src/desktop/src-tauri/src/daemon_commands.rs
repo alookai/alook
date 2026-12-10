@@ -25,6 +25,65 @@ const DAEMON_PAIR_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_FAILURE_MESSAGE_CHARS: usize = 512;
 
 #[cfg(desktop)]
+const MIN_NODE_VERSION: (u64, u64, u64) = (22, 12, 0);
+
+#[cfg(desktop)]
+const MIN_NPM_VERSION: (u64, u64, u64) = (10, 0, 0);
+
+#[cfg(desktop)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Semver {
+    major: u64,
+    minor: u64,
+    patch: u64,
+    is_prerelease: bool,
+}
+
+#[cfg(desktop)]
+fn parse_semver(raw: &str) -> Option<Semver> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.lines().count() != 1 {
+        return None;
+    }
+    let rest = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed);
+    let without_build = rest.split_once('+').map_or(rest, |(lhs, _)| lhs);
+    let (core, is_prerelease) = match without_build.split_once('-') {
+        Some((_, prerelease)) if prerelease.is_empty() => return None,
+        Some((lhs, _)) => (lhs, true),
+        None => (without_build, false),
+    };
+    let mut parts = core.split('.');
+    let parse_part = |part: Option<&str>| -> Option<u64> {
+        let part = part?;
+        if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        part.parse().ok()
+    };
+    let major = parse_part(parts.next())?;
+    let minor = parse_part(parts.next())?;
+    let patch = parse_part(parts.next())?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(Semver {
+        major,
+        minor,
+        patch,
+        is_prerelease,
+    })
+}
+
+#[cfg(desktop)]
+fn version_meets_floor(version: Semver, floor: (u64, u64, u64)) -> bool {
+    let tuple = (version.major, version.minor, version.patch);
+    tuple > floor || (tuple == floor && !version.is_prerelease)
+}
+
+#[cfg(desktop)]
 static DAEMON_PAIR_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 #[cfg(desktop)]
@@ -572,28 +631,82 @@ fn evaluate_runtime_capability_for(
     package_manager_name: &str,
 ) -> DaemonRuntimeCapability {
     let node_output = match node {
-        Ok(output) => output,
+        Ok(output) => output.trim().to_string(),
         Err(reason) => {
             return DaemonRuntimeCapability {
                 available: false,
-                reason: Some(format!("Node.js is required: {reason}.")),
+                reason: Some(format!(
+                    "Node.js 22.12 or newer is required: {reason}. Install Node.js 22.12+ (which includes a compatible npm) and try again."
+                )),
                 node_version: None,
             };
         }
     };
-    if let Err(reason) = package_manager {
+    let node_version = (!node_output.is_empty()).then_some(node_output.clone());
+    let Some(parsed_node) = parse_semver(&node_output) else {
+        let detail = if node_output.is_empty() {
+            "empty output".to_string()
+        } else {
+            format!("got \"{node_output}\"")
+        };
         return DaemonRuntimeCapability {
             available: false,
             reason: Some(format!(
-                "Node.js is available, but {reason}. Install {package_manager_name} with Node.js and try again."
+                "Could not verify the Node.js version ({detail}). Node.js 22.12 or newer is required; upgrade Node.js or switch your default shell version (e.g. nvm, fnm, or volta) and try again."
             )),
-            node_version: (!node_output.is_empty()).then_some(node_output),
+            node_version,
         };
+    };
+    if !version_meets_floor(parsed_node, MIN_NODE_VERSION) {
+        return DaemonRuntimeCapability {
+            available: false,
+            reason: Some(format!(
+                "Node.js {node_output} is too old. Node.js 22.12 or newer is required; upgrade Node.js (which includes a compatible npm) or switch your default shell version (e.g. nvm, fnm, or volta) and try again."
+            )),
+            node_version,
+        };
+    }
+    let pm_output = match package_manager {
+        Ok(output) => output.trim().to_string(),
+        Err(reason) => {
+            return DaemonRuntimeCapability {
+                available: false,
+                reason: Some(format!(
+                    "Node.js {node_output} is available, but {reason}. Install {package_manager_name} with Node.js and try again."
+                )),
+                node_version,
+            };
+        }
+    };
+    if package_manager_name == "npm" {
+        let Some(parsed_npm) = parse_semver(&pm_output) else {
+            let detail = if pm_output.is_empty() {
+                "empty output".to_string()
+            } else {
+                format!("got \"{pm_output}\"")
+            };
+            return DaemonRuntimeCapability {
+                available: false,
+                reason: Some(format!(
+                    "Could not verify the npm version ({detail}). npm 10.0.0 or newer is required; upgrade Node.js/npm or update your default shell PATH and try again."
+                )),
+                node_version,
+            };
+        };
+        if !version_meets_floor(parsed_npm, MIN_NPM_VERSION) {
+            return DaemonRuntimeCapability {
+                available: false,
+                reason: Some(format!(
+                    "npm {pm_output} is too old. npm 10.0.0 or newer is required (Node.js {node_output} detected); upgrade Node.js/npm or remove the older system npm from your default shell PATH and try again."
+                )),
+                node_version,
+            };
+        }
     }
     DaemonRuntimeCapability {
         available: true,
         reason: None,
-        node_version: (!node_output.is_empty()).then_some(node_output),
+        node_version,
     }
 }
 
@@ -727,6 +840,27 @@ fn truncate_chars(input: &str, max_chars: usize) -> String {
 }
 
 #[cfg(desktop)]
+fn runtime_version_failure_detail(detail: &str) -> Option<String> {
+    if let Some(line) = detail
+        .lines()
+        .map(str::trim)
+        .find(|line| line.contains("@alook/daemon requires Node.js"))
+    {
+        return Some(line.strip_prefix("Error: ").unwrap_or(line).to_string());
+    }
+    let lower = detail.to_ascii_lowercase();
+    let is_engine_mismatch = detail.contains("EBADENGINE")
+        || lower.contains("unsupported engine")
+        || (detail.contains("ERR_UNKNOWN_BUILTIN_MODULE") && detail.contains("node:sqlite"));
+    if is_engine_mismatch {
+        return Some(format!(
+            "Node.js 22.12+ and npm 10.0.0+ are required. Upgrade Node.js/npm or switch your default shell version (e.g. nvm, fnm, or volta). ({detail})"
+        ));
+    }
+    None
+}
+
+#[cfg(desktop)]
 fn daemon_failure_message(stdout: &str, stderr: &str) -> String {
     let raw = if !stderr.trim().is_empty() {
         stderr.trim()
@@ -738,9 +872,9 @@ fn daemon_failure_message(stdout: &str, stderr: &str) -> String {
     let sanitized = redact_sensitive_text(&strip_ansi_sequences(raw));
     let trimmed = sanitized.trim();
     let detail = if trimmed.is_empty() {
-        "The daemon process exited before it reported a reason."
+        "The daemon process exited before it reported a reason.".to_string()
     } else {
-        trimmed
+        runtime_version_failure_detail(trimmed).unwrap_or_else(|| trimmed.to_string())
     };
     truncate_chars(
         &format!("The daemon couldn't start: {detail}"),
@@ -832,29 +966,113 @@ mod tests {
     use super::*;
 
     #[test]
-    fn runtime_capability_requires_node_and_npm() {
-        let ok = || Ok("10.9.3".to_string());
-        let old = evaluate_runtime_capability(Ok("v16.0.0".to_string()), ok());
-        assert!(old.available);
-        assert_eq!(old.node_version.as_deref(), Some("v16.0.0"));
+    fn runtime_capability_enforces_minimum_node_and_npm_versions() {
+        let ok_npm = || Ok("10.9.3".to_string());
 
-        let unrecognized = evaluate_runtime_capability(Ok("not-a-version".to_string()), ok());
-        assert!(unrecognized.available);
+        for old_node in ["v16.0.0", "v20.19.0", "v22.11.9", "v22.12.0-rc.1"] {
+            let result = evaluate_runtime_capability(Ok(old_node.to_string()), ok_npm());
+            assert!(!result.available, "expected {old_node} to be rejected");
+            assert_eq!(result.node_version.as_deref(), Some(old_node));
+            let reason = result.reason.unwrap();
+            assert!(reason.contains(old_node));
+            assert!(reason.contains("22.12"));
+        }
+
+        for invalid_node in ["not-a-version", "", "v22.12", "v22.12.0\nextra"] {
+            let result = evaluate_runtime_capability(Ok(invalid_node.to_string()), ok_npm());
+            assert!(!result.available, "expected {invalid_node:?} to be rejected");
+            let reason = result.reason.unwrap();
+            assert!(reason.contains("Could not verify the Node.js version"));
+            assert!(reason.contains("22.12"));
+        }
+
+        for valid_node in ["v22.12.0", "v22.12.1", "v22.13.0-rc.1", "v24.14.1"] {
+            for valid_npm in ["10.0.0", "10.9.3", "11.11.0"] {
+                let result = evaluate_runtime_capability(
+                    Ok(valid_node.to_string()),
+                    Ok(valid_npm.to_string()),
+                );
+                assert!(
+                    result.available,
+                    "expected {valid_node} + npm {valid_npm} to be accepted"
+                );
+                assert!(result.reason.is_none());
+                assert_eq!(result.node_version.as_deref(), Some(valid_node));
+            }
+        }
+
+        for old_npm in ["8.5.1", "9.9.0", "10.0.0-alpha.1"] {
+            let result = evaluate_runtime_capability(
+                Ok("v22.12.0".to_string()),
+                Ok(old_npm.to_string()),
+            );
+            assert!(!result.available, "expected npm {old_npm} to be rejected");
+            assert_eq!(result.node_version.as_deref(), Some("v22.12.0"));
+            let reason = result.reason.unwrap();
+            assert!(reason.contains(old_npm));
+            assert!(reason.contains("10.0.0"));
+        }
+
+        for invalid_npm in ["not-a-version", "", "10.9"] {
+            let result = evaluate_runtime_capability(
+                Ok("v22.12.0".to_string()),
+                Ok(invalid_npm.to_string()),
+            );
+            assert!(!result.available, "expected npm {invalid_npm:?} to be rejected");
+            let reason = result.reason.unwrap();
+            assert!(reason.contains("Could not verify the npm version"));
+            assert!(reason.contains("10.0.0"));
+        }
+
+        let missing_node = evaluate_runtime_capability(Err("node was not found".to_string()), ok_npm());
+        assert!(!missing_node.available);
+        assert!(missing_node.reason.unwrap().contains("22.12"));
 
         let missing_npm = evaluate_runtime_capability(
-            Ok("v22.0.0".to_string()),
+            Ok("v22.12.0".to_string()),
             Err("npm was not found".to_string()),
         );
         assert!(!missing_npm.available);
         assert!(missing_npm.reason.unwrap().contains("npm was not found"));
 
+        let ok_pnpm = evaluate_runtime_capability_for(
+            Ok("v22.12.0".to_string()),
+            Ok("9.15.0".to_string()),
+            "pnpm",
+        );
+        assert!(ok_pnpm.available);
+        assert!(ok_pnpm.reason.is_none());
+
         let missing_pnpm = evaluate_runtime_capability_for(
-            Ok("v22.0.0".to_string()),
+            Ok("v22.12.0".to_string()),
             Err("pnpm was not found".to_string()),
             "pnpm",
         );
         assert!(!missing_pnpm.available);
         assert!(missing_pnpm.reason.unwrap().contains("Install pnpm"));
+    }
+
+    #[test]
+    fn daemon_failure_surfaces_actionable_version_guidance() {
+        let noisy_ebadengine = format!(
+            "{}\nnpm ERR! code EBADENGINE\nnpm ERR! engine Unsupported engine\nnpm ERR! engine Not compatible with your version of node/npm",
+            "x".repeat(600)
+        );
+        let ebadengine_message = daemon_failure_message("", &noisy_ebadengine);
+        assert!(ebadengine_message.contains("Node.js 22.12+ and npm 10.0.0+ are required"));
+        assert!(ebadengine_message.chars().count() <= MAX_FAILURE_MESSAGE_CHARS);
+
+        let wrapped_cli_guard = "npm warn exec The following package was not found\nError: @alook/daemon requires Node.js >= 22.12 (detected v18.19.0). Upgrade Node.js to 22.12 or newer (or switch your active version with nvm/fnm/volta) and try again.\nnpm error A complete log of this run can be found in /tmp/npm.log";
+        assert_eq!(
+            daemon_failure_message("", wrapped_cli_guard),
+            "The daemon couldn't start: @alook/daemon requires Node.js >= 22.12 (detected v18.19.0). Upgrade Node.js to 22.12 or newer (or switch your active version with nvm/fnm/volta) and try again."
+        );
+
+        let missing_sqlite = "Error [ERR_UNKNOWN_BUILTIN_MODULE]: No such built-in module: node:sqlite";
+        assert!(
+            daemon_failure_message("", missing_sqlite)
+                .contains("Node.js 22.12+ and npm 10.0.0+ are required")
+        );
     }
 
     #[test]
