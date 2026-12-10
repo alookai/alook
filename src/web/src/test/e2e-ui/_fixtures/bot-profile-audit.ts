@@ -181,7 +181,7 @@ export async function expectSheetThemeTokens(sheet: Locator): Promise<void> {
       "background-color:var(--background)",
       "border:1px solid var(--border)",
     ].join(";")
-    document.body.appendChild(probe)
+    ;(element.parentElement ?? document.body).appendChild(probe)
 
     const sheetStyle = getComputedStyle(element)
     const probeStyle = getComputedStyle(probe)
