@@ -278,7 +278,7 @@ export interface CreateDaemonOptions {
   typingHeartbeatMs?: number;
   /**
    * Max duration an unfollowed channel keeps typing when the agent is
-   * concurrently active/following another channel (default 15_000ms).
+   * concurrently active/following another channel (default 30_000ms).
    */
   concurrentUnfollowedTypingMaxMs?: number;
   /** Called when the server rejects our machine key (fatal — no reconnect). */
@@ -1011,7 +1011,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
 
   const typingHeartbeats = new Map<string, ReturnType<typeof setInterval>>();
   const typingHeartbeatMs = opts.typingHeartbeatMs ?? 5_000;
-  const concurrentUnfollowedTypingMaxMs = opts.concurrentUnfollowedTypingMaxMs ?? 15_000;
+  const concurrentUnfollowedTypingMaxMs = opts.concurrentUnfollowedTypingMaxMs ?? 30_000;
   function stopTypingHeartbeat(agentId: string): void {
     const timer = typingHeartbeats.get(agentId);
     if (timer) {

@@ -6712,4 +6712,169 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       await daemon.stop();
     }
   });
+
+  it("keeps unfollowed typing active up to the default 30s window when following another channel, stops at 30s, and re-activates on accepted follow-up steer", async () => {
+    const sockets: FakeSocket[] = [];
+    const realSetInterval = globalThis.setInterval;
+    const heartbeatCallbacks: Array<() => void> = [];
+    vi.spyOn(globalThis, "setInterval").mockImplementation(((cb: TimerHandler, ms?: number, ...args: unknown[]) => {
+      if (ms === 5_000 && typeof cb === "function") {
+        heartbeatCallbacks.push(cb as () => void);
+        return { unref() {} } as unknown as ReturnType<typeof setInterval>;
+      }
+      return realSetInterval(cb, ms, ...args);
+    }) as typeof setInterval);
+
+    let fakeNow = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => fakeNow);
+
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-typing-30s-default-"));
+    startupSweepDirs.push(workingDirectoryBase);
+    mkdirSync(join(workingDirectoryBase, "bot_30s"), { recursive: true });
+
+    const activeTurnId = "turn_30s_1";
+    const turnCommandIds: string[] = [];
+    let ackedSeq = 0;
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/daemon/bots")) return Response.json({ bots: [{ id: "bot_30s", name: "tbot", discriminator: "0001", runtime: "codex" }] });
+      if (url.includes("/daemon/enroll-agent")) return Response.json({ runnerKey: "rk_30s" });
+      if (url.includes("/api/community/daemon/follow")) {
+        return Response.json({
+          follows: {
+            bot_30s: [{ channelId: "ch_followed", channel: "/Alook#5620/followed", updatedAt: "2026-12-10T00:00:00.000Z" }],
+          },
+        });
+      }
+      if (url.includes("/api/community/users/me/inbox/pull")) {
+        return Response.json({
+          messages: [{
+            id: "msg_unfollowed_1",
+            channel: "/Alook#5620/unfollowed",
+            seq: "#1",
+            sender: "@gus#1813",
+            content: { text: "ping" },
+            time: new Date(fakeNow).toISOString(),
+          }],
+          hasMore: false,
+          markedCount: 0,
+          ackCursors: [{ channel: "/Alook#5620/unfollowed", channelId: "ch_unfollowed", seq: 1 }],
+        });
+      }
+      if (url.includes("/api/community/users/me/inbox/ack")) {
+        ackedSeq = 1;
+        return Response.json({
+          ok: true,
+          applied: [{ channel: "/Alook#5620/unfollowed", seq: 1 }],
+          failed: [],
+        });
+      }
+      if (url.includes("/daemon/im-triggers")) return Response.json({ triggers: [] });
+      return Response.json({ attempted: 0 });
+    }));
+
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_30s",
+      serverUrl: "http://server.invalid",
+      sessionSupportsBatchPreparation: true,
+      sessionFactory: ({ prepareDeliveryBatch }) => {
+        const base = daemonFakeSession();
+        let turnActive = false;
+        const acceptCommand = async (msg: { id: string }, delivery: "prompt" | "steer") => {
+          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch([msg] as never, { delivery })] : [msg];
+          if (resolved.length === 0) return { status: "skipped", commandId: msg.id };
+          const startingNewTurn = delivery === "prompt" || !turnActive;
+          if (startingNewTurn) {
+            turnCommandIds.splice(0, turnCommandIds.length, ...resolved.map((m) => m.id));
+            if (delivery === "prompt") {
+              await base.fire("runtime_event", { kind: "session_init", sessionId: "sess_30s" });
+            }
+          } else {
+            turnCommandIds.push(...resolved.map((m) => m.id));
+          }
+          for (const m of resolved) {
+            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId: activeTurnId, delivery });
+          }
+          if (startingNewTurn) {
+            turnActive = true;
+            await base.fire("agent_event", { type: "turn_started", turnId: activeTurnId, commandIds: [...turnCommandIds] });
+          }
+          return { status: "accepted", delivery, commandId: resolved.at(-1)!.id, turnId: activeTurnId };
+        };
+        base.start = async (msg) => acceptCommand(msg, "prompt") as never;
+        base.send = async (msg) => acceptCommand(msg, "steer") as never;
+        return base;
+      },
+      providerQuotaReader: async () => null,
+      capabilities: ["send", "read"],
+      workingDirectoryBase,
+    });
+
+    try {
+      const ws = sockets[0]!;
+      ws.emit("open");
+      await vi.waitFor(() => expect(ws.sent.some((m) => m.includes('"type":"ready"'))).toBe(true));
+
+      const typingFramesOf = (sock: FakeSocket) =>
+        sock.sent
+          .map((m) => JSON.parse(m) as { type: string; agentId?: string; channelId?: string })
+          .filter((f) => f.type === "agent_typing" || f.type === "agent_typing_stop");
+
+      ws.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_30s",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_30s",
+        unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/unfollowed", latestSeq: 1, channelId: "ch_unfollowed" },
+      }));
+
+      await vi.waitFor(() =>
+        expect(typingFramesOf(ws)).toContainEqual({ type: "agent_typing", agentId: "bot_30s", channelId: "ch_unfollowed" }),
+      { timeout: 3000 });
+      await vi.waitFor(() => expect(ackedSeq).toBe(1), { timeout: 3000 });
+
+      // At +20s (past old 15s cap, under new 30s cap): unfollowed channel must stay typing.
+      fakeNow += 20_000;
+      const before20s = typingFramesOf(ws).length;
+      heartbeatCallbacks.at(-1)!();
+      expect(typingFramesOf(ws).slice(before20s)).toEqual(expect.arrayContaining([
+        { type: "agent_typing", agentId: "bot_30s", channelId: "ch_unfollowed" },
+        { type: "agent_typing", agentId: "bot_30s", channelId: "ch_followed" },
+      ]));
+      expect(typingFramesOf(ws).slice(before20s).some((f) => f.type === "agent_typing_stop")).toBe(false);
+
+      // At +30s: unfollowed channel expires cleanly while followed channel keeps typing.
+      fakeNow += 10_000;
+      const before30s = typingFramesOf(ws).length;
+      heartbeatCallbacks.at(-1)!();
+      expect(typingFramesOf(ws).slice(before30s)).toEqual(expect.arrayContaining([
+        { type: "agent_typing_stop", agentId: "bot_30s", channelId: "ch_unfollowed" },
+        { type: "agent_typing", agentId: "bot_30s", channelId: "ch_followed" },
+      ]));
+
+      // A follow-up steer accepted on ch_unfollowed re-activates typing with a fresh 30s window.
+      const beforeSteer = typingFramesOf(ws).length;
+      ws.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_30s",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_30s_steer",
+        unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/unfollowed", latestSeq: 2, channelId: "ch_unfollowed" },
+      }));
+      await vi.waitFor(() =>
+        expect(typingFramesOf(ws).slice(beforeSteer)).toContainEqual({ type: "agent_typing", agentId: "bot_30s", channelId: "ch_unfollowed" }),
+      { timeout: 3000 });
+      fakeNow += 20_000;
+      const beforeSteer20s = typingFramesOf(ws).length;
+      heartbeatCallbacks.at(-1)!();
+      expect(typingFramesOf(ws).slice(beforeSteer20s)).toEqual(expect.arrayContaining([
+        { type: "agent_typing", agentId: "bot_30s", channelId: "ch_unfollowed" },
+        { type: "agent_typing", agentId: "bot_30s", channelId: "ch_followed" },
+      ]));
+      expect(typingFramesOf(ws).slice(beforeSteer20s).some((f) => f.type === "agent_typing_stop")).toBe(false);
+    } finally {
+      await daemon.stop();
+    }
+  });
 });
