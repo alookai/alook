@@ -1,4 +1,5 @@
 import { MEMORY_MAINTENANCE_PROMPT } from "./memory-maintenance-prompt.js";
+import { dailyResetSlotMs } from "./manager-policy.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "events";
 import type { ChildProcess } from "child_process";
@@ -515,7 +516,10 @@ describe("AgentProcessManager — idle memory maintenance", () => {
     expect(deliveredPrompt).toContain("Do not proactively send the owner, users, or channels progress updates, completion notices, or details about your memory state");
     expect(deliveredPrompt).toContain("Communicate task-relevant results, questions, and blockers normally");
     expect(deliveredPrompt).toContain("If nothing needs a user-facing response, send no message");
-    expect(deliveredPrompt).toContain("If new work arrives, finish it first, then resume this review");
+    expect(deliveredPrompt).toContain("update its mark note with current progress, blockers, and the exact next step");
+    expect(deliveredPrompt).toContain("If new work arrives during this review, briefly acknowledge it and mark it");
+    expect(deliveredPrompt).toContain("prioritize finishing this memory review, updating unfinished mark notes, and resetting yourself first");
+    expect(deliveredPrompt).toContain("The mark's follow-up reminder will wake your fresh session to handle that work");
     expect(deliveredPrompt).not.toContain("--handoff");
     expect(deliveredPrompt).toContain("$ALOOK_CLI commit --file <log-file>");
     expect(forgetSession).not.toHaveBeenCalled();
@@ -6846,5 +6850,38 @@ describe("JIT pre-delivery unread preparation", () => {
       }),
       expect.anything(),
     );
+  });
+
+  it("delivers shared MEMORY_MAINTENANCE_PROMPT (with step 5 follow-up and mark-first reset priority) for daily maintain_idle_memory even when bot is active", async () => {
+    const slot = dailyResetSlotMs(new Date(2026, 11, 10, 5, 0, 0, 0).getTime(), "a1")!;
+    let now = slot.slotMs - 90_000;
+    const sentTexts: string[] = [];
+    const session = b1Session([], "codex", "root-turn");
+    const origSend = session.send.bind(session);
+    session.send = vi.fn(async (input) => {
+      sentTexts.push(input.text);
+      return origSend(input);
+    });
+    const { mgr } = b1Manager({ sessions: [session], now: () => now });
+    mgr.deliver("a1", { id: "first", seq: 1, text: "initial work" });
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s-active" });
+    await session.fire("runtime_event", { kind: "turn_end", sessionId: "s-active" });
+
+    // Start fresh active turn 10s before a1's daily slot so bot is actively working (idleSince === null, not stalled).
+    now = slot.slotMs - 10_000;
+    mgr.deliver("a1", { id: "second", seq: 2, text: "working continuously" });
+    await vi.waitFor(() => expect(sentTexts).toHaveLength(1));
+    expect(mgr.snapshot().agents.a1.idleSince).toBeNull();
+
+    // Tick at a1's daily slot inside [05:00, 08:00) -> fires shared MEMORY_MAINTENANCE_PROMPT even though idleSince is null.
+    now = slot.slotMs;
+    (mgr as unknown as { dispatch(event: object): void }).dispatch({ type: "tick", nowMs: now });
+    await vi.waitFor(() => expect(sentTexts).toHaveLength(2));
+    expect(sentTexts[1]).toContain("5. Follow up & save in-flight state:");
+    expect(sentTexts[1]).toContain("update its mark note with current progress, blockers, and the exact next step");
+    expect(sentTexts[1]).toContain("message mark list");
+    expect(sentTexts[1]).toContain("prioritize finishing this memory review, updating unfinished mark notes, and resetting yourself first");
+    expect(sentTexts[1]).toContain("commit");
   });
 });

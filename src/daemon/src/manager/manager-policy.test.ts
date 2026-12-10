@@ -2,6 +2,9 @@ import { describe, it, expect } from "vitest";
 import {
   reduceManager,
   createInitialManagerState,
+  DAILY_RESET_ACTIVE_TIMEOUT_MS,
+  DAILY_RESET_MIN_SESSION_AGE_MS,
+  dailyResetSlotMs,
   DEFAULT_IDLE_RESET_TIMEOUT_MS,
   DEFAULT_IDLE_TIMEOUT_MS,
   isActivelyWorking,
@@ -1676,5 +1679,94 @@ describe("drainInbox unread wake collapsing", () => {
       .filter((e): e is Extract<typeof e, { type: "send" }> => e.type === "send")
       .map((e) => e.message.id);
     expect(delivered).toEqual(["wake_1", "im_1", "wh_1"]);
+  });
+});
+
+describe("daily 05:00-08:00 randomized serial auto-reset", () => {
+  const localMs = (year: number, month: number, day: number, hour: number, minute = 0, second = 0) =>
+    new Date(year, month - 1, day, hour, minute, second, 0).getTime();
+
+  it("ignores timestamps outside [05:00, 08:00), empty sessions, and freshly created sessions under min age", () => {
+    const tBefore = localMs(2026, 12, 10, 4, 59, 59);
+    const tAfter = localMs(2026, 12, 10, 8, 0, 0);
+    let s = createInitialManagerState();
+    s = register(s, "empty", PERSISTENT_GATED);
+    s = register(s, "fresh", PERSISTENT_GATED);
+    s = reduceManager(s, { type: "backend_session", agentId: "fresh", sessionId: "sess-fresh", nowMs: localMs(2026, 12, 10, 7, 59, 30) }).state;
+
+    expect(reduceManager(s, { type: "tick", nowMs: tBefore }).effects).toEqual([]);
+    expect(reduceManager(s, { type: "tick", nowMs: tAfter }).effects).toEqual([]);
+    // Empty session (sessionId === null) and 10s-old session (< 60s) must not trigger.
+    expect(reduceManager(s, { type: "tick", nowMs: localMs(2026, 12, 10, 7, 59, 40) }).effects).toEqual([]);
+    // Once session age >= 60s inside window (and past slot), daily reset fires.
+    const slot = dailyResetSlotMs(localMs(2026, 12, 10, 5, 0), "fresh")!;
+    const sOld = reduceManager(
+      register(createInitialManagerState(), "fresh", PERSISTENT_GATED),
+      { type: "backend_session", agentId: "fresh", sessionId: "sess-fresh", nowMs: slot.slotMs - DAILY_RESET_MIN_SESSION_AGE_MS },
+    ).state;
+    expect(reduceManager(sOld, { type: "tick", nowMs: slot.slotMs }).effects).toEqual([
+      { type: "maintain_idle_memory", agentId: "fresh", sessionId: "sess-fresh", reason: "daily" },
+    ]);
+  });
+
+  it("triggers continuously active non-empty sessions serially in daily randomized slot order and deduplicates per day", () => {
+    const dayStart = localMs(2026, 12, 10, 5, 0);
+    const prevNight = localMs(2026, 12, 9, 23, 0);
+    const slots = ["bot-a", "bot-b", "bot-c"]
+      .map((id) => ({ id, slot: dailyResetSlotMs(dayStart, id)! }))
+      .sort((a, b) => a.slot.slotMs - b.slot.slotMs || a.id.localeCompare(b.id));
+    const [first, second, third] = slots;
+
+    let s = createInitialManagerState();
+    for (const { id } of slots) {
+      s = register(s, id, PERSISTENT_GATED);
+      s = reduceManager(s, { type: "wake", agentId: id, message: { text: "busy" }, nowMs: prevNight }).state;
+      s = reduceManager(s, { type: "backend_session", agentId: id, sessionId: `sess-${id}`, nowMs: prevNight }).state;
+    }
+
+    // Even when all bots are continuously active (idleSince === null), ticking at 07:59 fires strictly one at a time in randomized slot order.
+    const tLate = localMs(2026, 12, 10, 7, 59);
+    const firstTick = reduceManager(s, { type: "tick", nowMs: tLate });
+    expect(firstTick.effects).toEqual([
+      { type: "maintain_idle_memory", agentId: first!.id, sessionId: `sess-${first!.id}`, reason: "daily" },
+    ]);
+
+    // While first bot is still resetting, adjacent ticks do NOT dispatch second bot concurrently.
+    const blockedTick = reduceManager(firstTick.state, { type: "tick", nowMs: tLate + 2_000 });
+    expect(blockedTick.effects).toEqual([]);
+
+    // Once first bot completes reset_session, second bot dispatches immediately on next tick.
+    const afterFirstReset = reduceManager(blockedTick.state, { type: "reset_session", agentId: first!.id }).state;
+    const secondTick = reduceManager(afterFirstReset, { type: "tick", nowMs: tLate + 4_000 });
+    expect(secondTick.effects).toEqual([
+      { type: "maintain_idle_memory", agentId: second!.id, sessionId: `sess-${second!.id}`, reason: "daily" },
+    ]);
+
+    // If second bot hangs past 15m cap, serial lock clears so third bot is not starved.
+    const capStart = localMs(2026, 12, 10, 7, 40);
+    const capState: ManagerState = {
+      ...secondTick.state,
+      activeDailyReset: { agentId: second!.id, startedAtMs: capStart },
+    };
+    const thirdTick = reduceManager(capState, { type: "tick", nowMs: capStart + DAILY_RESET_ACTIVE_TIMEOUT_MS });
+    expect(thirdTick.effects).toEqual([
+      { type: "maintain_idle_memory", agentId: third!.id, sessionId: `sess-${third!.id}`, reason: "daily" },
+    ]);
+
+    // After third resets, no bot triggers again on the same day.
+    const allDone = reduceManager(thirdTick.state, { type: "reset_session", agentId: third!.id }).state;
+    expect(reduceManager(allDone, { type: "tick", nowMs: localMs(2026, 12, 10, 7, 59, 59) }).effects).toEqual([]);
+
+    // Next day with a new non-empty session becomes eligible again.
+    const nextDaySession = reduceManager(allDone, {
+      type: "backend_session",
+      agentId: first!.id,
+      sessionId: "sess-next-day",
+      nowMs: localMs(2026, 12, 10, 20, 0),
+    }).state;
+    const nextSlot = dailyResetSlotMs(localMs(2026, 12, 11, 5, 0), first!.id)!;
+    expect(reduceManager(nextDaySession, { type: "tick", nowMs: nextSlot.slotMs }).effects).toEqual([
+      { type: "maintain_idle_memory", agentId: first!.id, sessionId: "sess-next-day", reason: "daily" },
+    ]);
   });
 });
