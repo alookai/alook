@@ -167,14 +167,14 @@ export function CreateChannelDialog({
             </div>
           )}
           {canEditBotDefaultPermission && (
-            <div className="flex items-center justify-between gap-3 border-t border-border/60 pt-3">
-              <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+              <div className="flex min-w-0 items-center gap-2">
                 <Bot className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <div id="channel-bot-permission-label" className="truncate text-sm font-medium text-foreground">
+                <div id="channel-bot-permission-label" className="whitespace-nowrap text-sm font-medium text-foreground">
                   Bot permissions
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="ml-auto flex shrink-0 items-center gap-1">
                 <Popover>
                   <PopoverTrigger
                     openOnHover
@@ -182,11 +182,11 @@ export function CreateChannelDialog({
                     data-testid={tid.channelBotPermissionHelp}
                     aria-label="Bot permissions info"
                     className={cn(
-                      buttonVariants({ variant: "ghost", size: "icon-sm" }),
+                      buttonVariants({ variant: "ghost", size: "icon-xs" }),
                       "text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    <CircleHelp className="size-4" aria-hidden="true" />
+                    <CircleHelp className="size-3.5" aria-hidden="true" />
                   </PopoverTrigger>
                   <PopoverContent
                     data-testid={tid.channelBotPermissionHelpContent}

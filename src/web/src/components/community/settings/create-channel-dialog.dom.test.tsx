@@ -1,7 +1,25 @@
 import { describe, expect, it, vi } from "vitest"
-import { render, screen, setupUser } from "@/test/react-dom-harness"
+import { render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { CreateChannelDialog } from "./create-channel-dialog"
+
+async function chooseBotPermissionOption(
+  user: ReturnType<typeof setupUser>,
+  selectTrigger: HTMLElement,
+  value: "write" | "read" | "none",
+) {
+  await user.click(selectTrigger)
+  const option = await screen.findByTestId(tid.channelBotPermissionOption(value))
+  await waitFor(() => {
+    expect(option).toBeVisible()
+    expect(getComputedStyle(option).pointerEvents).not.toBe("none")
+    const positioner = option.closest<HTMLElement>("[data-slot='select-positioner']")
+    if (positioner) {
+      expect(getComputedStyle(positioner).pointerEvents).not.toBe("none")
+    }
+  })
+  await user.click(option)
+}
 
 describe("CreateChannelDialog bot permissions", () => {
   it("keeps the Bot permissions row compact and shows the option explanation and tightening rule inside the help popover", async () => {
@@ -42,9 +60,7 @@ describe("CreateChannelDialog bot permissions", () => {
     await user.click(helpTrigger)
 
     // Switching off write keeps the dialog body clean and surfaces the tightening rule inside the popover.
-    await user.click(selectTrigger)
-    const noneOption = await screen.findByTestId(tid.channelBotPermissionOption("none"))
-    await user.click(noneOption)
+    await chooseBotPermissionOption(user, selectTrigger, "none")
 
     expect(selectTrigger).toHaveTextContent("No access")
     expect(screen.queryByText("Hidden from bots unless granted access")).toBeNull()
@@ -81,9 +97,7 @@ describe("CreateChannelDialog bot permissions", () => {
     )
 
     const selectTrigger = screen.getByTestId(tid.channelBotPermissionSelect)
-    await user.click(selectTrigger)
-    const readOption = await screen.findByTestId(tid.channelBotPermissionOption("read"))
-    await user.click(readOption)
+    await chooseBotPermissionOption(user, selectTrigger, "read")
 
     const helpTrigger = screen.getByTestId(tid.channelBotPermissionHelp)
     await user.hover(helpTrigger)
