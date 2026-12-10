@@ -43,6 +43,15 @@ export interface TypingScopeEntry {
   activatedAtMs: number;
 }
 
+export interface TypingScopeAddOptions {
+  /**
+   * True when re-lighting a pre-existing followed channel on running/heartbeat
+   * without active wake/send work in that channel during this run. Passive
+   * scopes keep followed typing alive without flipping `isConcurrent`.
+   */
+  passive?: boolean;
+}
+
 /**
  * Per-agent typing-scope tracker — the daemon's in-memory record of which
  * channel ids each actively working bot should broadcast a "bot is typing…"
@@ -50,7 +59,13 @@ export interface TypingScopeEntry {
  * `message send` clears only the replied channel.
  */
 export interface TypingScopeTracker {
-  add(agentId: string, channelId: string, channelRef?: string, nowMs?: number): boolean;
+  add(
+    agentId: string,
+    channelId: string,
+    channelRef?: string,
+    nowMs?: number,
+    options?: TypingScopeAddOptions,
+  ): boolean;
 
   remove(agentId: string, channelId: string): boolean;
 
@@ -62,6 +77,13 @@ export interface TypingScopeTracker {
 
   isConcurrent(agentId: string): boolean;
 
+  /**
+   * Reset per-turn active-channel concurrency tracking without dropping
+   * surviving (e.g. followed) typing scopes when `turn_completed` fires
+   * while the agent remains running.
+   */
+  resetConcurrency(agentId: string): void;
+
   hasAny(agentId: string): boolean;
 
   clear(agentId: string): void;
@@ -69,18 +91,29 @@ export interface TypingScopeTracker {
 
 export function createTypingScopeTracker(): TypingScopeTracker {
   const scopes = new Map<string, Map<string, number>>();
+  const activeWorkChannels = new Map<string, Set<string>>();
   const concurrentAgents = new Set<string>();
   const refsByAgent = new Map<string, Map<string, string>>();
   return {
-    add(agentId, channelId, channelRef, nowMs = Date.now()) {
+    add(agentId, channelId, channelRef, nowMs = Date.now(), options) {
       let map = scopes.get(agentId);
       if (!map) {
         map = new Map();
         scopes.set(agentId, map);
       }
       const added = !map.has(channelId);
-      map.set(channelId, nowMs);
-      if (map.size > 1) concurrentAgents.add(agentId);
+      if (added || !options?.passive) {
+        map.set(channelId, nowMs);
+      }
+      if (!options?.passive) {
+        let active = activeWorkChannels.get(agentId);
+        if (!active) {
+          active = new Set();
+          activeWorkChannels.set(agentId, active);
+        }
+        active.add(channelId);
+        if (active.size > 1) concurrentAgents.add(agentId);
+      }
       const refKey = channelRef ? normalizeTypingChannelRefKey(channelRef) : null;
       if (refKey) {
         let refs = refsByAgent.get(agentId);
@@ -123,12 +156,17 @@ export function createTypingScopeTracker(): TypingScopeTracker {
     isConcurrent(agentId) {
       return concurrentAgents.has(agentId);
     },
+    resetConcurrency(agentId) {
+      activeWorkChannels.delete(agentId);
+      concurrentAgents.delete(agentId);
+    },
     hasAny(agentId) {
       const map = scopes.get(agentId);
       return !!map && map.size > 0;
     },
     clear(agentId) {
       scopes.delete(agentId);
+      activeWorkChannels.delete(agentId);
       concurrentAgents.delete(agentId);
       refsByAgent.delete(agentId);
     },
