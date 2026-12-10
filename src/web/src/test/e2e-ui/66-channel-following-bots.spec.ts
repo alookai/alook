@@ -6,11 +6,31 @@ import { WEB_URL } from "./_setup/paths"
 import { connectMachine } from "./_fixtures/community-machine"
 import { enrollBot, prepareCase } from "./_fixtures/bot-profile-audit"
 
+async function mutateBotMark(
+  runnerKey: string,
+  method: "PUT" | "DELETE",
+  channel: string,
+  seq: number,
+  property: { type: "mark"; value: true; follow?: boolean },
+): Promise<void> {
+  const response = await fetch(`${WEB_URL}/api/community/messages/resolve/properties`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${runnerKey}`,
+      "Content-Type": "application/json",
+      Origin: WEB_URL,
+    },
+    body: JSON.stringify({ channel, seq, property }),
+  })
+  const raw = await response.text()
+  expect(response.status, raw).toBe(200)
+}
+
 async function sendBotFollowMessage(
   runnerKey: string,
   channel: string,
   text: string,
-  options: { follow?: "start" | "end"; seenUpToSeq?: number } = {},
+  options: { follow?: "start" | "end" | "pause"; unfollowSeq?: number; seenUpToSeq?: number } = {},
 ): Promise<{ seq: number }> {
   const response = await fetch(`${WEB_URL}/api/community/channels/resolve/messages`, {
     method: "POST",
@@ -24,7 +44,6 @@ async function sendBotFollowMessage(
       content: { text },
       attachments: [],
       seenUpToSeq: options.seenUpToSeq ?? 0,
-      ...(options.follow ? { follow: options.follow } : {}),
       nonce: `following-bots:${crypto.randomUUID()}`,
     }),
   })
@@ -32,7 +51,15 @@ async function sendBotFollowMessage(
   expect(response.status, raw).toBe(200)
   const data = JSON.parse(raw) as { state: string; message: { seq: string } }
   expect(data.state).toBe("sent")
-  return { seq: Number(data.message.seq.replace(/^#/, "")) }
+  const seq = Number(data.message.seq.replace(/^#/, ""))
+  if (options.follow === "start") {
+    await mutateBotMark(runnerKey, "PUT", channel, seq, { type: "mark", value: true })
+  } else if (options.follow === "pause") {
+    await mutateBotMark(runnerKey, "PUT", channel, options.unfollowSeq ?? seq, { type: "mark", value: true, follow: false })
+  } else if (options.follow === "end") {
+    await mutateBotMark(runnerKey, "DELETE", channel, options.unfollowSeq ?? seq, { type: "mark", value: true })
+  }
+  return { seq }
 }
 
 test.describe("channel following bots live status card", () => {
@@ -279,24 +306,28 @@ test.describe("channel following bots live status card", () => {
       await bob.page.screenshot({ path: path.join(saveDir, "2-narrow-sidebar.png") })
     }
 
-    // 5. All bots unfollow channel -> count drops 4 -> 3 -> 2 -> 1 -> 0 with zero extra GET, toggle & tray disappear cleanly.
-    const msg4Unfollow = await sendBotFollowMessage(runnerKey4, channelRef, "Bot 4 done", {
-      follow: "end",
+    // 5. All bots unfollow channel (Bot 4 via mark follow:false, Bots 3/2/1 via mark remove) -> count drops 4 -> 3 -> 2 -> 1 -> 0 with zero extra GET, toggle & tray disappear cleanly.
+    const msg4Unfollow = await sendBotFollowMessage(runnerKey4, channelRef, "Bot 4 paused", {
+      follow: "pause",
+      unfollowSeq: msg4Multi.seq,
       seenUpToSeq: msg4Multi.seq,
     })
     await expect(toggle).toContainText("3", { timeout: 15_000 })
     const msg5Unfollow = await sendBotFollowMessage(runnerKey3, channelRef, "Bot 3 done", {
       follow: "end",
+      unfollowSeq: msg3Multi.seq,
       seenUpToSeq: msg4Unfollow.seq,
     })
     await expect(toggle).toContainText("2", { timeout: 15_000 })
     const msg6Unfollow = await sendBotFollowMessage(runnerKey2, channelRef, "Done watching", {
       follow: "end",
+      unfollowSeq: msg2.seq,
       seenUpToSeq: msg5Unfollow.seq,
     })
     await expect(toggle).toContainText("1", { timeout: 15_000 })
     await sendBotFollowMessage(runnerKey1, channelRef, "All done", {
       follow: "end",
+      unfollowSeq: msg1.seq,
       seenUpToSeq: msg6Unfollow.seq,
     })
     await expect(bob.page.getByTestId(tid.followingBotsToggle)).toHaveCount(0, { timeout: 15_000 })
