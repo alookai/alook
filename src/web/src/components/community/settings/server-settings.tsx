@@ -715,7 +715,7 @@ export function SettingsMembers({
         >
           <TabsList className="grid w-full shrink-0 grid-cols-2 p-1 group-data-horizontal/tabs:h-11 sm:group-data-horizontal/tabs:h-9">
             <TabsTrigger value="members" data-testid={tid.serverMembersTab} className="min-w-0 justify-center! gap-1.5 text-xs sm:text-sm">
-              Members
+              Active
             </TabsTrigger>
             <TabsTrigger value="banned" data-testid={tid.serverBansTab} className="min-w-0 justify-center! gap-1.5 text-xs sm:text-sm">
               Banned

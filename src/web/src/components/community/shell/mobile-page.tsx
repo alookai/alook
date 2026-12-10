@@ -29,7 +29,7 @@ export function MobilePage({ children, parentPath, active = true, backgroundVisi
   const departed = useRef(false)
   const mobile = breakpoint === "mobile"
   const themeScope = useThemeScope()
-  const decorations = useThemePackDecorations(themeScope.packId)
+  const decorations = useThemePackDecorations(mobile && active ? themeScope.packId : null)
   const MainBackdrop = decorations?.mainBackdrop
   const parentReturnPending = hasPendingParentReturn(navigation)
   const request = useCallback((target: string) => {

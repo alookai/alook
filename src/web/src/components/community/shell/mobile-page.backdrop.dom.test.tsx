@@ -12,11 +12,15 @@ vi.mock("@/lib/theme/theme-scope", async (importOriginal) => ({
 }))
 
 vi.mock("@/lib/theme/pack-decorations", () => ({
-  useThemePackDecorations: () => ({
-    mainBackdrop: ({ mode }: { mode: string }) => (
-      <div data-testid="mock-shipmas-backdrop" data-mode={mode} />
-    ),
-  }),
+  useThemePackDecorations: (packId: string | null | undefined) => (
+    packId
+      ? {
+          mainBackdrop: ({ mode }: { mode: string }) => (
+            <div data-testid="mock-shipmas-backdrop" data-mode={mode} />
+          ),
+        }
+      : null
+  ),
 }))
 
 function renderMobilePage(opts: { breakpoint: "mobile" | "desktop"; active?: boolean }) {
