@@ -3733,6 +3733,8 @@
       "application": "Web",
       "candidates": [
         "AttachmentIcon",
+        "ConnectedForwardedCardTrigger",
+        "ForwardedCardTriggerButton",
         "ForwardedCompactItemRow",
         "ForwardedMessageCard"
       ],

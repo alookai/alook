@@ -1,10 +1,12 @@
 "use client"
 
+import type { ReactNode } from "react"
 import { Forward } from "lucide-react"
 import { ChevronRight, File, ImageIcon } from "@/components/icons/lucide"
 import type { ForwardedMessageEmbed, ForwardedMessageItem } from "@alook/shared"
 import { Avatar } from "@/components/community/community-avatar"
 import { Card, CardFooter } from "@/components/ui/card"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import type { Attachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
@@ -72,6 +74,68 @@ function ForwardedCompactItemRow({ item }: { item: ForwardedMessageItem }) {
   )
 }
 
+function ForwardedCardTriggerButton({
+  ariaLabel,
+  disabled,
+  onClick,
+  children,
+}: {
+  ariaLabel: string
+  disabled: boolean
+  onClick?: () => void
+  children: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      data-testid={tid.forwardMessageCardTrigger}
+      disabled={disabled}
+      aria-label={ariaLabel}
+      onClick={onClick}
+      className={cn(
+        "group/forward flex w-full min-w-0 items-center gap-2 px-3.5 py-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+        disabled
+          ? "cursor-default"
+          : "cursor-pointer hover:bg-accent/40",
+      )}
+    >
+      {children}
+      {!disabled && (
+        <ChevronRight
+          className="size-4 shrink-0 text-muted-foreground/60 transition-transform duration-150 group-hover/forward:translate-x-0.5 group-hover/forward:text-foreground/80"
+          aria-hidden
+        />
+      )}
+    </button>
+  )
+}
+
+function ConnectedForwardedCardTrigger({
+  ariaLabel,
+  disabled,
+  target,
+  children,
+}: {
+  ariaLabel: string
+  disabled: boolean
+  target: ForwardedMessagesPreviewTarget
+  children: ReactNode
+}) {
+  const ui = useUiHandlers()
+  return (
+    <ForwardedCardTriggerButton
+      ariaLabel={ariaLabel}
+      disabled={disabled}
+      onClick={() => {
+        if (disabled) return
+        ui.previewForwardedMessages(target)
+      }}
+    >
+      {children}
+    </ForwardedCardTriggerButton>
+  )
+}
+
 export function ForwardedMessageCard({
   card,
   attachments,
@@ -89,25 +153,36 @@ export function ForwardedMessageCard({
   onOpenForwarded?: (target: ForwardedMessagesPreviewTarget) => void
   className?: string
 }) {
-  const ui = useUiHandlers()
+  const hasCommunityDb = useOptionalCommunityDbRegistry() !== null
   const isBundle = card.items.length > 1
   const visibleItems = card.items.slice(0, PREVIEW_ITEM_LIMIT)
   const hiddenCount = Math.max(0, card.items.length - PREVIEW_ITEM_LIMIT)
+  const ariaLabel = isBundle
+    ? `View ${card.items.length} forwarded messages`
+    : "View forwarded message"
 
-  const openSheet = () => {
-    if (selectMode) return
-    const target: ForwardedMessagesPreviewTarget = {
-      card,
-      ...(attachments ? { attachments } : {}),
-      ...(readOnly ? { readOnly } : {}),
-      ...(onOpenSourceRef ? { onOpenSourceRef } : {}),
-    }
-    if (onOpenForwarded) {
-      onOpenForwarded(target)
-      return
-    }
-    ui.previewForwardedMessages(target)
+  const previewTarget: ForwardedMessagesPreviewTarget = {
+    card,
+    ...(attachments ? { attachments } : {}),
+    ...(readOnly ? { readOnly } : {}),
+    ...(onOpenSourceRef ? { onOpenSourceRef } : {}),
   }
+
+  const previewRows = (
+    <div className={cn("min-w-0 flex-1", isBundle ? "space-y-1.5" : "")}>
+      {visibleItems.map((item, index) => (
+        <ForwardedCompactItemRow
+          key={`${item.createdAt}-${index}`}
+          item={item}
+        />
+      ))}
+      {hiddenCount > 0 && (
+        <p className="pt-0.5 text-xs font-medium text-muted-foreground">
+          +{hiddenCount} more {hiddenCount === 1 ? "message" : "messages"}
+        </p>
+      )}
+    </div>
+  )
 
   return (
     <Card
@@ -118,43 +193,33 @@ export function ForwardedMessageCard({
         className,
       )}
     >
-      <button
-        type="button"
-        data-testid={tid.forwardMessageCardTrigger}
-        disabled={selectMode}
-        aria-label={
-          isBundle
-            ? `View ${card.items.length} forwarded messages`
-            : "View forwarded message"
-        }
-        onClick={openSheet}
-        className={cn(
-          "group/forward flex w-full min-w-0 items-center gap-2 px-3.5 py-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
-          selectMode
-            ? "cursor-default"
-            : "cursor-pointer hover:bg-accent/40",
-        )}
-      >
-        <div className={cn("min-w-0 flex-1", isBundle ? "space-y-1.5" : "")}>
-          {visibleItems.map((item, index) => (
-            <ForwardedCompactItemRow
-              key={`${item.createdAt}-${index}`}
-              item={item}
-            />
-          ))}
-          {hiddenCount > 0 && (
-            <p className="pt-0.5 text-xs font-medium text-muted-foreground">
-              +{hiddenCount} more {hiddenCount === 1 ? "message" : "messages"}
-            </p>
-          )}
-        </div>
-        {!selectMode && (
-          <ChevronRight
-            className="size-4 shrink-0 text-muted-foreground/60 transition-transform duration-150 group-hover/forward:translate-x-0.5 group-hover/forward:text-foreground/80"
-            aria-hidden
-          />
-        )}
-      </button>
+      {onOpenForwarded ? (
+        <ForwardedCardTriggerButton
+          ariaLabel={ariaLabel}
+          disabled={selectMode}
+          onClick={() => {
+            if (selectMode) return
+            onOpenForwarded(previewTarget)
+          }}
+        >
+          {previewRows}
+        </ForwardedCardTriggerButton>
+      ) : hasCommunityDb ? (
+        <ConnectedForwardedCardTrigger
+          ariaLabel={ariaLabel}
+          disabled={selectMode}
+          target={previewTarget}
+        >
+          {previewRows}
+        </ConnectedForwardedCardTrigger>
+      ) : (
+        <ForwardedCardTriggerButton
+          ariaLabel={ariaLabel}
+          disabled
+        >
+          {previewRows}
+        </ForwardedCardTriggerButton>
+      )}
 
       <CardFooter className="flex items-center gap-x-1.5 rounded-none border-t border-border/50 bg-muted/30 px-3.5 py-1.5 text-xs text-muted-foreground group-data-[size=sm]/card:px-3.5 group-data-[size=sm]/card:py-1.5 dark:bg-muted/15">
         <Forward className="size-3 shrink-0 text-muted-foreground" aria-hidden />
