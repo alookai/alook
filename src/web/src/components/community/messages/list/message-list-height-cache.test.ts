@@ -12,6 +12,7 @@ import {
   recordMeasuredItemSize,
   recordObservedScrollRect,
   resolveItemCacheKey,
+  resolveItemHeightFingerprint,
   resolveItemSize,
 } from "./message-list-height-cache"
 
@@ -171,9 +172,13 @@ describe("message-list-height-cache", () => {
     const estimated = estimateFlatItemSize(item, 640)
     expect(resolveItemSize("chan-resolve", item, 640)).toBe(estimated)
 
-    recordMeasuredItemSize("chan-resolve", item.key, 184, 640)
+    recordMeasuredItemSize("chan-resolve", resolveItemCacheKey(item)!, 184, 640)
     expect(resolveItemSize("chan-resolve", item, 640)).toBe(184)
     expect(resolveItemSize("chan-resolve", item, 800)).toBe(estimateFlatItemSize(item, 800))
+    // An un-fingerprinted bare key write must never satisfy a structural resolveItemSize lookup.
+    clearMessageListHeightCache()
+    recordMeasuredItemSize("chan-resolve", item.key, 184, 640)
+    expect(resolveItemSize("chan-resolve", item, 640)).toBe(estimated)
   })
 
   it("remembers observed scroll rects per scope with LRU eviction and clears on reset", () => {
@@ -237,25 +242,420 @@ describe("message-list-height-cache", () => {
     expect(estimateFlatItemSize(heroLeading, 640)).toBe(120)
   })
 
-  it("keys cached message heights by thread presence so newly threaded messages never reuse stale pre-thread heights", () => {
-    const plain = makeChatItem("last-1", { content: "Short message" })
-    const threaded = makeChatItem("last-1", {
-      content: "Short message",
-      thread: { id: "th-1", name: "Thread", messageCount: 1, lastReplyAt: "2026-01-01T00:00:00Z" },
+  it("invalidates stale cached heights across all structural mutations and replaces slots in place without LRU bloat", () => {
+    const scope = "chan-structural"
+    const base = makeChatItem("mut-1", { content: "Short message" })
+    const baseKey = resolveItemCacheKey(base)!
+    recordMeasuredItemSize(scope, baseKey, 64, 390)
+    expect(resolveItemSize(scope, base, 390)).toBe(64)
+
+    const variants: Array<{ label: string; item: FlatItem }> = [
+      {
+        label: "thread added",
+        item: makeChatItem("mut-1", {
+          content: "Short message",
+          thread: { id: "th-1", name: "Thread", messageCount: 1, lastReplyAt: "2026-01-01T00:00:00Z" },
+        }),
+      },
+      {
+        label: "reactions added",
+        item: makeChatItem("mut-1", {
+          content: "Short message",
+          reactions: [{ emoji: "👍", count: 1, me: true, userIds: ["u1"] }],
+        }),
+      },
+      {
+        label: "more distinct reaction pills",
+        item: makeChatItem("mut-1", {
+          content: "Short message",
+          reactions: [
+            { emoji: "👍", count: 1, me: true, userIds: ["u1"] },
+            { emoji: "🔥", count: 1, me: false, userIds: ["u2"] },
+          ],
+        }),
+      },
+      {
+        label: "same-length content edit",
+        item: makeChatItem("mut-1", { content: "Edited msg!!!" }),
+      },
+      {
+        label: "multiline content edit",
+        item: makeChatItem("mut-1", { content: "Line 1\nLine 2\nLine 3" }),
+      },
+      {
+        label: "soft-delete tombstone with thread",
+        item: makeChatItem("mut-1", {
+          content: "Short message",
+          deletedAt: "2026-01-02T00:00:00Z",
+          thread: { id: "th-1", name: "Thread", messageCount: 2, lastReplyAt: "2026-01-01T00:00:00Z" },
+        }),
+      },
+      {
+        label: "grouped toggle",
+        item: makeChatItem("mut-1", { content: "Short message", grouped: true }),
+      },
+      {
+        label: "replyTo added",
+        item: makeChatItem("mut-1", {
+          content: "Short message",
+          replyTo: { id: "r1", authorId: "u2", authorName: "Bob", text: "Parent" },
+        }),
+      },
+      {
+        label: "image attachment added",
+        item: makeChatItem("mut-1", {
+          content: "Short message",
+          attachments: [{ kind: "image", name: "a.png", url: "https://example.com/a.png", width: 800, height: 600 }],
+        }),
+      },
+      {
+        label: "inline html preview attachment",
+        item: makeChatItem("mut-1", {
+          content: "Preview:\n[alook-html-preview](att-html-1)",
+          attachments: [{ kind: "file", id: "att-html-1", name: "demo.html", contentType: "text/html", url: "https://example.com/demo.html", size: "4 KB", sizeBytes: 4096 }],
+        }),
+      },
+      {
+        label: "embed unfurled",
+        item: makeChatItem("mut-1", {
+          content: "Short message",
+          embeds: [{ title: "Docs", desc: "Overview", image: { url: "https://example.com/e.png" } }],
+        }),
+      },
+      {
+        label: "page added",
+        item: makeChatItem("mut-1", {
+          content: "Short message",
+          pages: [{ id: "p1", title: "Spec" } as never],
+        }),
+      },
+      {
+        label: "forwarded card added",
+        item: makeChatItem("mut-1", {
+          content: "Short message",
+          forwarded: {
+            kind: "forwarded_message",
+            sourceKind: "channel",
+            sourceLabel: "#general",
+            items: [{ authorName: "Bob", content: "Original note", createdAt: "2026-01-01T00:00:00Z" }],
+          },
+        }),
+      },
+      {
+        label: "failed send bar shown",
+        item: makeChatItem("mut-1", { content: "Short message", failed: true }),
+      },
+      {
+        label: "decision card pending",
+        item: makeChatItem("mut-1", {
+          type: "question",
+          decisionCard: {
+            kind: "decision_card",
+            version: 1,
+            assignees: [],
+            questions: [{ id: "q1", question: "Ship?", multiSelect: false, allowOther: false, options: [{ id: "o1", label: "Yes" }, { id: "o2", label: "No" }] }],
+          },
+        }),
+      },
+      {
+        label: "decision card answered",
+        item: makeChatItem("mut-1", {
+          type: "question",
+          decisionCard: {
+            kind: "decision_card",
+            version: 1,
+            assignees: [],
+            questions: [{ id: "q1", question: "Ship?", multiSelect: false, allowOther: false, options: [{ id: "o1", label: "Yes" }, { id: "o2", label: "No" }] }],
+            respondedUserIds: ["u1"],
+          },
+        }),
+      },
+      {
+        label: "decision card dismissed",
+        item: makeChatItem("mut-1", {
+          type: "question",
+          decisionCard: {
+            kind: "decision_card",
+            version: 1,
+            assignees: [],
+            questions: [{ id: "q1", question: "Ship?", multiSelect: false, allowOther: false, options: [{ id: "o1", label: "Yes" }, { id: "o2", label: "No" }] }],
+            viewerDismissed: true,
+          },
+        }),
+      },
+      {
+        label: "approval approved",
+        item: makeChatItem("mut-1", {
+          approval: {
+            friendshipId: "f1",
+            status: "approved",
+            waitingOn: null,
+            otherProfile: { id: "u2", name: "Bob", discriminator: "0001", image: null },
+            botProfile: { id: "b1", name: "Bot", discriminator: "0002", image: null },
+          },
+        }),
+      },
+      {
+        label: "botCreation multi-bot",
+        item: makeChatItem("mut-1", {
+          botCreation: {
+            requestId: "req-1",
+            status: "approved",
+            requesterId: "u1",
+            ownerUserId: "u1",
+            createdAt: "2026-01-01T00:00:00Z",
+            resolvedAt: "2026-01-01T00:01:00Z",
+            bots: [{ itemId: "i1" } as never, { itemId: "i2" } as never],
+          },
+        }),
+      },
+      {
+        label: "serverSetup approved",
+        item: makeChatItem("mut-1", {
+          serverSetup: {
+            requestId: "ss-1",
+            status: "approved",
+            requesterId: "u1",
+            ownerUserId: "u1",
+            createdAt: "2026-01-01T00:00:00Z",
+            resolvedAt: "2026-01-01T00:01:00Z",
+            name: "Team",
+            description: "Desc",
+            reason: "Reason",
+            members: [{ userId: "u1" } as never],
+            createdServer: { id: "s1", name: "Team", discriminator: "0001", handle: "Team#0001", defaultChannelId: "c1", channels: [] },
+          },
+        }),
+      },
+      {
+        label: "botTrigger approved",
+        item: makeChatItem("mut-1", {
+          botTrigger: {
+            requestId: "bt-1",
+            status: "approved",
+            requesterId: "u1",
+            ownerUserId: "u1",
+            createdAt: "2026-01-01T00:00:00Z",
+            resolvedAt: "2026-01-01T00:01:00Z",
+            action: "create",
+            provider: "github",
+            category: "webhook",
+            transport: "webhook",
+            targetTriggerId: null,
+            targetName: "CI",
+            reason: "Alerts",
+            result: { triggerId: "t1", name: "CI", provider: "github", category: "webhook", transport: "webhook" },
+          },
+        }),
+      },
+      {
+        label: "botError present",
+        item: makeChatItem("mut-1", {
+          botError: {
+            kind: "bot_error",
+            version: 1,
+            botId: "b1",
+            eventId: null,
+            scope: "runtime",
+            code: "timeout",
+            message: "Timed out",
+            model: null,
+            occurredAt: "2026-01-01T00:00:00Z",
+          },
+        }),
+      },
+    ]
+
+    let previousFp = resolveItemHeightFingerprint(base)
+    for (let i = 0; i < variants.length; i += 1) {
+      const { label, item } = variants[i]!
+      const nextKey = resolveItemCacheKey(item)!
+      const nextFp = resolveItemHeightFingerprint(item)
+      expect(nextFp, label).not.toBe(previousFp)
+      // Must miss the previously cached measurement and fall back to estimateFlatItemSize.
+      expect(getCachedItemSize(scope, nextKey, 390), label).toBeUndefined()
+      expect(resolveItemSize(scope, item, 390), label).toBe(estimateFlatItemSize(item, 390))
+
+      const measuredHeight = 100 + i * 7
+      recordMeasuredItemSize(scope, nextKey, measuredHeight, 390)
+      expect(resolveItemSize(scope, item, 390), label).toBe(measuredHeight)
+      // Bare logical key lookup still returns the latest measured size for this slot.
+      expect(getCachedItemSize(scope, "msg:id:mut-1", 390), label).toBe(measuredHeight)
+      // Previous structural variant was overwritten in place rather than retained alongside.
+      expect(getCachedItemSize(scope, baseKey, 390), label).toBeUndefined()
+      previousFp = nextFp
+    }
+
+    // Empty reactions array produces the same fingerprint as omitted reactions (both render 0px).
+    const emptyReactions = makeChatItem("mut-1", { content: "Short message", reactions: [] })
+    expect(resolveItemHeightFingerprint(emptyReactions)).toBe(resolveItemHeightFingerprint(base))
+  })
+
+  it("adjusts cached measured heights by exact vertical padding delta without discarding tall body measurements", () => {
+    const scope = "chan-padding-delta"
+    const tallBeforePeer = makeChatItem("tall-1", { content: "Tall body", grouped: true }, { paddingTop: 4, paddingBottom: 8 })
+    const tallAfterPeer = makeChatItem("tall-1", { content: "Tall body", grouped: true }, { paddingTop: 4, paddingBottom: 4 })
+
+    recordMeasuredItemSize(scope, resolveItemCacheKey(tallBeforePeer)!, 2913, 883)
+    expect(resolveItemSize(scope, tallBeforePeer, 883)).toBe(2913)
+    // Losing 4px of paddingBottom when a grouped peer arrives must adjust 2913 -> 2909 exactly instead of falling back to a rough estimate.
+    expect(resolveItemSize(scope, tallAfterPeer, 883)).toBe(2909)
+    expect(resolveItemCacheKey(tallBeforePeer)).not.toBe(resolveItemCacheKey(tallAfterPeer))
+  })
+
+  it("invalidates divider and fold items on structural state transitions", () => {
+    const scope = "chan-non-msg"
+    const newOnly: FlatItem = { kind: "divider", key: "new:1", messageId: "m1", newDivider: true }
+    const newWithDate: FlatItem = { kind: "divider", key: "new:1", messageId: "m1", newDivider: true, dateLabel: "Today" }
+    recordMeasuredItemSize(scope, resolveItemCacheKey(newOnly)!, 24, 640)
+    expect(resolveItemSize(scope, newOnly, 640)).toBe(24)
+    expect(getCachedItemSize(scope, resolveItemCacheKey(newWithDate)!, 640)).toBeUndefined()
+
+    const collapsedPrivateFold: FlatItem = { kind: "private_event_fold", key: "fold:1", groupId: "g1", count: 3, expanded: false }
+    const expandedPrivateFold: FlatItem = { kind: "private_event_fold", key: "fold:1", groupId: "g1", count: 3, expanded: true }
+    recordMeasuredItemSize(scope, resolveItemCacheKey(collapsedPrivateFold)!, 28, 640)
+    expect(getCachedItemSize(scope, resolveItemCacheKey(expandedPrivateFold)!, 640)).toBeUndefined()
+
+    const collapsedBotFold: FlatItem = {
+      kind: "bot_error_fold",
+      key: "bot-fold:1",
+      groupId: "e1",
+      count: 2,
+      expanded: false,
+      memberIds: ["e1", "e2"],
+      hiddenMessageIds: ["e1"],
+    }
+    const expandedBotFold: FlatItem = { ...collapsedBotFold, expanded: true, count: 4 }
+    recordMeasuredItemSize(scope, resolveItemCacheKey(collapsedBotFold)!, 34, 640)
+    expect(getCachedItemSize(scope, resolveItemCacheKey(expandedBotFold)!, 640)).toBeUndefined()
+  })
+
+  it("does not leak LRU entries when a single message mutates repeatedly in place", () => {
+    const scope = "chan-lru-no-leak"
+    // Fill exactly MAX_HEIGHT_CACHE_ENTRIES_PER_SCOPE distinct slots.
+    const anchor = makeChatItem("anchor-0", { content: "First slot" })
+    recordMeasuredItemSize(scope, resolveItemCacheKey(anchor)!, 72, 640)
+    for (let i = 1; i < MAX_HEIGHT_CACHE_ENTRIES_PER_SCOPE; i += 1) {
+      const item = makeChatItem(`slot-${i}`, { content: `Message ${i}` })
+      recordMeasuredItemSize(scope, resolveItemCacheKey(item)!, 60, 640)
+    }
+
+    // Mutate the last message 50 times in place (edits + reactions + thread).
+    const targetId = `slot-${MAX_HEIGHT_CACHE_ENTRIES_PER_SCOPE - 1}`
+    for (let rev = 0; rev < 50; rev += 1) {
+      const mutated = makeChatItem(targetId, {
+        content: `Updated revision ${rev}`,
+        reactions: rev % 2 === 0 ? [{ emoji: "👍", count: 1, me: true, userIds: ["u1"] }] : undefined,
+      })
+      recordMeasuredItemSize(scope, resolveItemCacheKey(mutated)!, 80 + rev, 640)
+    }
+
+    // Because mutations overwrite the same slot in place, anchor-0 must NOT have been evicted.
+    expect(resolveItemSize(scope, anchor, 640)).toBe(72)
+  })
+
+  it("estimates deleted tombstones, question decision cards, structured cards, forwarded cards, HTML previews, and failed bars accurately", () => {
+    const plain = makeChatItem("est-plain", { content: "Short" })
+    const plainEstimate = estimateFlatItemSize(plain, 640)
+
+    const deletedWithThread = makeChatItem("est-del", {
+      content: "A very long deleted message\n".repeat(20),
+      attachments: [{ kind: "image", name: "a.png", url: "https://example.com/a.png", width: 800, height: 600 }],
+      deletedAt: "2026-01-02T00:00:00Z",
+      thread: { id: "th-del", name: "Thread", messageCount: 2, lastReplyAt: "2026-01-02T00:00:00Z" },
     })
+    const deletedEstimate = estimateFlatItemSize(deletedWithThread, 640)
+    // Tombstone ignores old content/images and estimates compact notice + thread pill.
+    expect(deletedEstimate).toBeLessThan(120)
+    expect(deletedEstimate).toBeGreaterThan(50)
 
-    expect(resolveItemCacheKey(plain)).toBe("msg:id:last-1")
-    expect(resolveItemCacheKey(threaded)).toBe("msg:id:last-1:thread")
+    const questionCard = makeChatItem("est-question", {
+      type: "question",
+      content: "Fallback summary",
+      decisionCard: {
+        kind: "decision_card",
+        version: 1,
+        assignees: [],
+        questions: [{ id: "q1", question: "Proceed?", multiSelect: false, allowOther: false, options: [{ id: "o1", label: "Yes" }, { id: "o2", label: "No" }] }],
+      },
+    })
+    const dismissedQuestionCard = makeChatItem("est-question-dismissed", {
+      type: "question",
+      content: "Fallback summary",
+      decisionCard: {
+        kind: "decision_card",
+        version: 1,
+        assignees: [],
+        questions: [{ id: "q1", question: "Proceed?", multiSelect: false, allowOther: false, options: [{ id: "o1", label: "Yes" }, { id: "o2", label: "No" }] }],
+        viewerDismissed: true,
+      },
+    })
+    expect(estimateFlatItemSize(questionCard, 640)).toBeGreaterThanOrEqual(180)
+    expect(estimateFlatItemSize(questionCard, 640)).toBeGreaterThan(estimateFlatItemSize(dismissedQuestionCard, 640))
 
-    recordMeasuredItemSize("chan-thread-key", resolveItemCacheKey(plain)!, 64, 390)
-    expect(resolveItemSize("chan-thread-key", plain, 390)).toBe(64)
-    // Gaining a thread pill must miss the stale 64px entry and use the taller estimate until measured.
-    expect(resolveItemSize("chan-thread-key", threaded, 390)).toBe(estimateFlatItemSize(threaded, 390))
-    expect(resolveItemSize("chan-thread-key", threaded, 390)).toBeGreaterThan(64)
+    const serverSetupMsg = makeChatItem("est-ss", {
+      serverSetup: {
+        requestId: "ss-1",
+        status: "pending",
+        requesterId: "u1",
+        ownerUserId: "u1",
+        createdAt: "2026-01-01T00:00:00Z",
+        resolvedAt: null,
+        name: "Ops",
+        description: "",
+        reason: "New project",
+        members: [{ userId: "u1" } as never],
+      },
+    })
+    const botTriggerMsg = makeChatItem("est-bt", {
+      botTrigger: {
+        requestId: "bt-1",
+        status: "pending",
+        requesterId: "u1",
+        ownerUserId: "u1",
+        createdAt: "2026-01-01T00:00:00Z",
+        resolvedAt: null,
+        action: "create",
+        provider: "github",
+        category: "webhook",
+        transport: "webhook",
+        targetTriggerId: null,
+        targetName: "CI",
+        reason: "Alerts",
+      },
+    })
+    const forwardedMsg = makeChatItem("est-fw", {
+      content: "",
+      forwarded: {
+        kind: "forwarded_message",
+        sourceKind: "channel",
+        sourceLabel: "#general",
+        items: [
+          { authorName: "Alice", content: "First", createdAt: "2026-01-01T00:00:00Z" },
+          { authorName: "Bob", content: "Second", createdAt: "2026-01-01T00:01:00Z" },
+          { authorName: "Carol", content: "Third", createdAt: "2026-01-01T00:02:00Z" },
+        ],
+      },
+    })
+    const htmlPreviewMsg = makeChatItem("est-html", {
+      content: "Check this chart:\n[alook-html-preview](att-html-1)",
+      attachments: [
+        { kind: "file", id: "att-html-1", name: "chart.html", contentType: "text/html", url: "https://example.com/chart.html", size: "4 KB", sizeBytes: 4096 },
+      ],
+    })
+    const plainFileMsg = makeChatItem("est-file", {
+      content: "Check this chart:",
+      attachments: [
+        { kind: "file", id: "att-html-1", name: "chart.html", contentType: "text/html", url: "https://example.com/chart.html", size: "4 KB", sizeBytes: 4096 },
+      ],
+    })
+    const failedMsg = makeChatItem("est-failed", { content: "Short", failed: true })
 
-    recordMeasuredItemSize("chan-thread-key", resolveItemCacheKey(threaded)!, 96, 390)
-    expect(resolveItemSize("chan-thread-key", threaded, 390)).toBe(96)
-    expect(resolveItemSize("chan-thread-key", plain, 390)).toBe(64)
+    expect(estimateFlatItemSize(serverSetupMsg, 640)).toBeGreaterThan(plainEstimate + 80)
+    expect(estimateFlatItemSize(botTriggerMsg, 640)).toBeGreaterThan(plainEstimate + 80)
+    expect(estimateFlatItemSize(forwardedMsg, 640)).toBeGreaterThan(plainEstimate + 80)
+    expect(estimateFlatItemSize(htmlPreviewMsg, 640)).toBeGreaterThan(estimateFlatItemSize(plainFileMsg, 640) + 200)
+    expect(estimateFlatItemSize(failedMsg, 640)).toBeGreaterThan(plainEstimate)
   })
 
   it("isolates :secondary split-parent scroll rects from primary full-width rects and fallback", () => {

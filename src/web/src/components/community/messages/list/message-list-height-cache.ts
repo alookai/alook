@@ -1,22 +1,15 @@
-import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem, type LeadingItemState } from "@/lib/community/messages/message-list-items"
+import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/messages/message-list-items"
+import {
+  hasStructuredMessageCard,
+  parseItemCacheKey,
+  resolveItemCacheKey,
+  resolveItemHeightFingerprint,
+  resolveLeadingItemState,
+  summarizeMessageAttachments,
+} from "@/lib/community/messages/message-list-height-key"
 import { getCurrentTextScaleFactor } from "@/lib/theme/text-scale"
 
-function resolveLeadingItemState(item: Extract<FlatItem, { kind: "leading" }>): LeadingItemState {
-  if (item.hidden || item.leadingState === "hidden") return "hidden"
-  return item.leadingState === "loading" ? "loading" : "hero"
-}
-
-export function resolveItemCacheKey(item: FlatItem): string | null {
-  if (item.kind === "leading") {
-    const state = resolveLeadingItemState(item)
-    if (state === "hidden") return null
-    return state === "loading" ? `${item.key}:loading` : item.key
-  }
-  if (item.kind === "message" && item.m.thread) {
-    return `${item.key}:thread`
-  }
-  return item.key
-}
+export { resolveItemCacheKey, resolveItemHeightFingerprint }
 
 export const MAX_HEIGHT_CACHE_SCOPES = 32
 export const MAX_HEIGHT_CACHE_ENTRIES_PER_SCOPE = 1200
@@ -34,19 +27,33 @@ const MIN_SINGLE_IMAGE_HEIGHT_PX = 120
 const MAX_SINGLE_IMAGE_HEIGHT_PX = 320
 const MAX_SINGLE_IMAGE_WIDTH_PX = 360
 const FILE_ATTACHMENT_HEIGHT_PX = 56
+const HTML_PREVIEW_HEIGHT_PX = 320
 const EMBED_BASE_HEIGHT_PX = 120
 const EMBED_IMAGE_HEIGHT_PX = 140
 const PAGE_EMBED_HEIGHT_PX = 110
 const DECISION_CARD_HEIGHT_PX = 160
+const DECISION_CARD_DISMISSED_HEIGHT_PX = 64
 const BOT_ERROR_HEIGHT_PX = 96
 const STRUCTURED_CARD_HEIGHT_PX = 140
+const STRUCTURED_CARD_EXTRA_ROW_HEIGHT_PX = 48
+const FORWARDED_CARD_BASE_HEIGHT_PX = 76
+const FORWARDED_CARD_ITEM_HEIGHT_PX = 38
+const FORWARDED_CARD_COLLAPSE_TOGGLE_HEIGHT_PX = 24
 const REACTIONS_HEIGHT_PX = 32
 const THREAD_PILL_HEIGHT_PX = 32
+const DELETED_THREAD_GAP_PX = 6
+const FAILED_BAR_HEIGHT_PX = 36
+
+type CachedHeightEntry = {
+  fingerprint: string | null
+  padding: number | null
+  size: number
+}
 
 type ScopeHeightEntry = {
   widthBucket: number
   fontScale: number
-  heights: Map<string, number>
+  heights: Map<string, CachedHeightEntry>
 }
 
 export type ObservedScrollRect = {
@@ -161,12 +168,20 @@ export function getCachedItemSize(
     existing.fontScale = scale
     return undefined
   }
-  const value = existing.heights.get(itemKey)
-  if (value === undefined) return undefined
-  existing.heights.delete(itemKey)
-  existing.heights.set(itemKey, value)
+  const { slotKey, padding, fingerprint } = parseItemCacheKey(itemKey)
+  const stored = existing.heights.get(slotKey)
+  if (stored === undefined) return undefined
+  if (fingerprint !== null && stored.fingerprint !== fingerprint) {
+    return undefined
+  }
+  const adjustedSize = padding !== null && stored.padding !== null
+    ? stored.size + (padding - stored.padding)
+    : stored.size
+  if (adjustedSize <= 0) return undefined
+  existing.heights.delete(slotKey)
+  existing.heights.set(slotKey, stored)
   touchScope(cacheKey, existing)
-  return value
+  return adjustedSize
 }
 
 export function recordMeasuredItemSize(
@@ -181,8 +196,9 @@ export function recordMeasuredItemSize(
   const bucket = normalizeViewportWidthBucket(viewportWidth)
   const scale = resolveFontScale(fontScale)
   const entry = getOrCreateScope(scopeKey, bucket, scale)
-  entry.heights.delete(itemKey)
-  entry.heights.set(itemKey, rounded)
+  const { slotKey, padding, fingerprint } = parseItemCacheKey(itemKey)
+  entry.heights.delete(slotKey)
+  entry.heights.set(slotKey, { fingerprint, padding, size: rounded })
   while (entry.heights.size > MAX_HEIGHT_CACHE_ENTRIES_PER_SCOPE) {
     const oldest = entry.heights.keys().next().value
     if (oldest === undefined) break
@@ -255,7 +271,12 @@ export function estimateFlatItemSize(
   const { m } = item
   const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
   const padBottom = item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX
-  if (m.type !== "chat") return Math.round(20 * scale) + padTop + padBottom
+  if (m.deletedAt) {
+    const noticeHeight = Math.ceil(20 * scale)
+    const threadHeight = m.thread ? DELETED_THREAD_GAP_PX + THREAD_PILL_HEIGHT_PX : 0
+    return Math.ceil(padTop + padBottom + noticeHeight + threadHeight)
+  }
+  if (m.type === "system") return Math.round(20 * scale) + padTop + padBottom
 
   const effectiveWidth = viewportWidth && Number.isFinite(viewportWidth) && viewportWidth > 0
     ? viewportWidth
@@ -264,32 +285,44 @@ export function estimateFlatItemSize(
 
   let bodyHeight = m.grouped ? 0 : Math.ceil(HEADER_HEIGHT_PX * scale)
   if (m.replyTo) bodyHeight += Math.ceil(REPLY_PREVIEW_HEIGHT_PX * scale)
-  if (m.content) bodyHeight += estimateTextHeight(m.content, textColumnWidth, scale)
 
-  if (m.attachments?.length) {
-    let imageCount = 0
-    let firstImageWidth: number | undefined
-    let firstImageHeight: number | undefined
-    let fileCount = 0
-    for (const attachment of m.attachments) {
-      if (attachment.kind === "image") {
-        imageCount += 1
-        if (imageCount === 1) {
-          firstImageWidth = attachment.width
-          firstImageHeight = attachment.height
-        }
-      } else {
-        fileCount += 1
-      }
+  if (hasStructuredMessageCard(m)) {
+    if (m.botCreation) {
+      const extraRows = Math.max(0, (m.botCreation.bots?.length ?? 1) - 1)
+      bodyHeight += STRUCTURED_CARD_HEIGHT_PX + extraRows * STRUCTURED_CARD_EXTRA_ROW_HEIGHT_PX
+    } else if (m.serverSetup) {
+      bodyHeight += STRUCTURED_CARD_HEIGHT_PX
+    } else if (m.botTrigger) {
+      bodyHeight += STRUCTURED_CARD_HEIGHT_PX
+    } else if (m.approval) {
+      bodyHeight += STRUCTURED_CARD_HEIGHT_PX
+    } else if (m.decisionCard) {
+      bodyHeight += m.decisionCard.viewerDismissed ? DECISION_CARD_DISMISSED_HEIGHT_PX : DECISION_CARD_HEIGHT_PX
+    } else if (m.botError) {
+      bodyHeight += BOT_ERROR_HEIGHT_PX
     }
-    if (imageCount === 1) {
-      bodyHeight += 8 + estimateSingleImageHeight(firstImageWidth, firstImageHeight, textColumnWidth)
-    } else if (imageCount > 1) {
-      bodyHeight += 8 + IMAGE_STACK_HEIGHT_PX
+  } else {
+    if (m.content) bodyHeight += estimateTextHeight(m.content, textColumnWidth, scale)
+    if (m.forwarded) {
+      const totalItems = Array.isArray(m.forwarded.items) ? m.forwarded.items.length : 1
+      const visibleItems = Math.max(1, Math.min(2, totalItems))
+      bodyHeight += FORWARDED_CARD_BASE_HEIGHT_PX
+        + visibleItems * FORWARDED_CARD_ITEM_HEIGHT_PX
+        + (totalItems > 2 ? FORWARDED_CARD_COLLAPSE_TOGGLE_HEIGHT_PX : 0)
     }
-    if (fileCount > 0) {
-      bodyHeight += fileCount * FILE_ATTACHMENT_HEIGHT_PX
-    }
+  }
+
+  const attachments = summarizeMessageAttachments(m)
+  if (attachments.htmlPreviewCount > 0) {
+    bodyHeight += attachments.htmlPreviewCount * HTML_PREVIEW_HEIGHT_PX
+  }
+  if (attachments.imageCount === 1) {
+    bodyHeight += 8 + estimateSingleImageHeight(attachments.firstImageWidth, attachments.firstImageHeight, textColumnWidth)
+  } else if (attachments.imageCount > 1) {
+    bodyHeight += 8 + IMAGE_STACK_HEIGHT_PX
+  }
+  if (attachments.fileCount > 0) {
+    bodyHeight += attachments.fileCount * FILE_ATTACHMENT_HEIGHT_PX
   }
 
   if (m.embeds?.length) {
@@ -298,12 +331,9 @@ export function estimateFlatItemSize(
     }
   }
   if (m.pages?.length) bodyHeight += m.pages.length * PAGE_EMBED_HEIGHT_PX
-  if (m.decisionCard) bodyHeight += DECISION_CARD_HEIGHT_PX
-  if (m.botError) bodyHeight += BOT_ERROR_HEIGHT_PX
-  if (m.approval) bodyHeight += STRUCTURED_CARD_HEIGHT_PX
-  if (m.botCreation) bodyHeight += STRUCTURED_CARD_HEIGHT_PX
   if (m.reactions?.length) bodyHeight += REACTIONS_HEIGHT_PX
   if (m.thread) bodyHeight += THREAD_PILL_HEIGHT_PX
+  if (m.failed) bodyHeight += FAILED_BAR_HEIGHT_PX
 
   const minBodyHeight = m.grouped ? 44 : 56
   return Math.ceil(padTop + padBottom + Math.max(minBodyHeight, bodyHeight))
