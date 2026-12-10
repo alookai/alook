@@ -440,7 +440,7 @@ export const ForwardedMessageCards: Story = {
           <ForwardedMessageCard card={SINGLE_PUBLIC_FORWARD} onOpenSourceRef={() => {}} />
         </div>
         <div className="space-y-1">
-          <div className="text-xs font-medium text-muted-foreground">Multi-message private DM forward (collapsible)</div>
+          <div className="text-xs font-medium text-muted-foreground">Multi-message private DM forward (click to open sheet)</div>
           <ForwardedMessageCard card={BUNDLE_DM_FORWARD} />
         </div>
       </div>

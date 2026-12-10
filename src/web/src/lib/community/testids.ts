@@ -60,6 +60,8 @@ export const tid = {
   forwardNoteInput: "community-forward-note-input",
   forwardSubmitButton: "community-forward-submit-button",
   forwardMessageCard: "community-forward-message-card",
+  forwardMessageCardTrigger: "community-forward-message-card-trigger",
+  forwardMessagesSheet: "community-forward-messages-sheet",
   messageScroller: "community-message-scroller",
   businessSchemaUpdate: "business-schema-update",
   wsReconnectOverlay: "community-ws-reconnect-overlay",

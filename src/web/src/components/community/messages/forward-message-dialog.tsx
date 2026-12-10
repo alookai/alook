@@ -166,7 +166,7 @@ function QuickPickPill({
       data-testid={`forward-quick-pick-${target.id}`}
       onClick={() => onSelect(target)}
       className={cn(
-        "inline-flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-xs font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
         selected
           ? "border-primary bg-primary/10 text-foreground ring-1 ring-primary/35"
           : "border-border/80 bg-card text-foreground hover:border-foreground/25 hover:bg-accent/50",
@@ -544,7 +544,7 @@ export function ForwardMessageDialog({
       <DialogContent
         data-testid={tid.forwardDialog}
         data-own-padding=""
-        className="flex h-148 max-h-[calc(100%-2rem)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-132"
+        className="flex h-[calc(var(--app-overlay-safe-height,100dvh)*0.9)] max-h-[calc(var(--app-overlay-safe-height,100dvh)-2rem)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-132"
       >
         <PeoplePickerHeader title={titleText} subtitle={summaryText} />
 
@@ -581,7 +581,10 @@ export function ForwardMessageDialog({
               <div className="text-xs font-medium text-muted-foreground">
                 Recent
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div
+                data-slot="forward-quick-pick-rail"
+                className="flex flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain py-0.5 scrollbar-none"
+              >
                 {picker.quickPickTargets.map((target) => (
                   <QuickPickPill
                     key={`quick-${target.id}`}

@@ -572,7 +572,17 @@ function useMessageRowView({
                     }
                   />
                 )}
-                {m.forwarded && <ForwardedMessageCard card={m.forwarded} readOnly={readOnly} />}
+                {m.forwarded && (
+                  <ForwardedMessageCard
+                    card={m.forwarded}
+                    attachments={m.attachments}
+                    readOnly={readOnly}
+                    selectMode={selectMode}
+                    onOpenProfile={readOnly ? undefined : onOpenProfile}
+                    onPreviewImage={onPreviewImage}
+                    onPreviewAttachment={onPreviewAttachment}
+                  />
+                )}
               </>
             )}
 
