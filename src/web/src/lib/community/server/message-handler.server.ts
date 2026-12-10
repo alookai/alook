@@ -187,6 +187,7 @@ export async function createCommunityMessage(params: {
   forumThread?: Parameters<typeof queries.communityMessage.createMessage>[1]["forumThread"]
   type?: string
   embeds?: string
+  allowEmbedOnly?: boolean
   /**
    * Trusted server override for mention targets (e.g., decision cards). When
    * provided, bypasses text `@` scanning and `@everyone` expansion so mention
@@ -218,6 +219,7 @@ export async function createCommunityMessage(params: {
     extraStatementsForMessage,
     type,
     embeds,
+    allowEmbedOnly,
     explicitMentionedUserIds,
     preserveReadState,
   } = params
@@ -244,7 +246,7 @@ export async function createCommunityMessage(params: {
   // both means the client wired something wrong — but a bare
   // attachments-only send is a legitimate flow (drop an image, hit Enter).
   const hasAttachments = attachmentIdCount > 0
-  if (content.trim().length === 0 && !hasAttachments) {
+  if (content.trim().length === 0 && !hasAttachments && !allowEmbedOnly) {
     return { ok: false, status: 400, error: "content or attachments required" }
   }
 

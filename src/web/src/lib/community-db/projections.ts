@@ -507,6 +507,7 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
             status: "offline",
             preview: channel.preview ?? "",
             ...(channel.lastMessageAt ?? channel.createdAt ? { activityAt: channel.lastMessageAt ?? channel.createdAt } : {}),
+            ...(channel.pinnedAt ? { pinnedAt: channel.pinnedAt } : {}),
             unread: scope?.ordinaryUnread ?? false,
             ...(scope ? { lastUnreadSeq: scope.lastUnreadSeq } : {}),
           }]
@@ -524,6 +525,7 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
           status: profile.presence,
           preview: channel.preview ?? "",
           ...(channel.lastMessageAt ? { activityAt: channel.lastMessageAt } : {}),
+          ...(channel.pinnedAt ? { pinnedAt: channel.pinnedAt } : {}),
           unread: scope?.ordinaryUnread ?? false,
           ...(scope ? { lastUnreadSeq: scope.lastUnreadSeq } : {}),
         }]

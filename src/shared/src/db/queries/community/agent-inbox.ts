@@ -28,6 +28,10 @@ import {
   parseRawEmbedsArray,
   toDecisionCardAgentPayload,
 } from "../../../community/decision-card";
+import {
+  extractForwardedMessageFromEmbeds,
+  formatForwardedMessageAgentText,
+} from "../../../community/forward";
 import { formatHandle } from "../../../lib/discriminator";
 import {
   listVisibleTopLevelChannelsForUser,
@@ -341,14 +345,20 @@ export async function toAgentMessages(
     // Absent (not empty array) when a message has no attachments — smaller
     // wire payload; documented invariant in the plan.
     const atts = resolvedAttachments?.get(r.id);
+    const rawEmbeds = parseRawEmbedsArray(r.embeds);
     const decisionCard = r.type === DECISION_CARD_MESSAGE_TYPE
-      ? extractDecisionCardFromEmbeds(parseRawEmbedsArray(r.embeds)).card
+      ? extractDecisionCardFromEmbeds(rawEmbeds).card
+      : undefined;
+    const forwardedCard = !decisionCard
+      ? extractForwardedMessageFromEmbeds(rawEmbeds).card
       : undefined;
     const content: MessageContent = decisionCard
       ? { question: toDecisionCardAgentPayload(decisionCard) }
-      : { text: r.content };
+      : forwardedCard
+        ? { text: formatForwardedMessageAgentText(forwardedCard, r.content) }
+        : { text: r.content };
     if (atts && atts.length > 0) content.attachments = atts;
-    const pages = getAlookPageEmbeds(parseRawEmbedsArray(r.embeds));
+    const pages = getAlookPageEmbeds(rawEmbeds);
     if (pages.length > 0) content.pages = pages;
     const replyTo = r.replyToId ? replyByMessageId.get(r.replyToId) : undefined;
     if (replyTo) content.replyTo = replyTo;

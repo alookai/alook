@@ -316,6 +316,7 @@ export function useMessageListController({
   useLayoutEffect(() => () => setSelectMode(false), [setSelectMode])
   const [selectedIds, setSelectedIds] = useAtom(useCreateAtom<Set<string>>(useMemo<Set<string>>(() => new Set<string>(), [])))
   const [shareOpen, setShareOpen] = useAtom(useCreateAtom(false))
+  const [forwardOpen, setForwardOpen] = useAtom(useCreateAtom(false))
   const onEnterSelectId = useCallback((id: string) => {
     setSelectMode(true)
     setSelectedIds(new Set([id]))
@@ -333,7 +334,7 @@ export function useMessageListController({
     setSelectedIds(new Set<string>())
   }, [setSelectMode, setSelectedIds])
   useEffect(() => {
-    if (!selectMode || shareOpen) return
+    if (!selectMode || shareOpen || forwardOpen) return
     if (typeof window === "undefined" || typeof window.addEventListener !== "function") return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return
@@ -342,7 +343,7 @@ export function useMessageListController({
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [exitSelect, selectMode, shareOpen])
+  }, [exitSelect, forwardOpen, selectMode, shareOpen])
   const selectedMessages = useMemo<RenderMsg[]>(() => {
     if (selectedIds.size === 0) return []
     const picked = items.flatMap((item) => (
@@ -767,6 +768,11 @@ export function useMessageListController({
     exitSelect()
   }, [exitSelect, setShareOpen])
 
+  const closeForward = useCallback(() => {
+    setForwardOpen(false)
+    exitSelect()
+  }, [exitSelect, setForwardOpen])
+
   return {
     scopeKey,
     items,
@@ -778,9 +784,12 @@ export function useMessageListController({
     selectedMessages,
     shareOpen,
     setShareOpen,
+    forwardOpen,
+    setForwardOpen,
     exitSelect,
     copySelectedMessages,
     closeShare,
+    closeForward,
     onEnterSelectId,
     onToggleSelectId,
     togglePrivateEventGroup,

@@ -594,6 +594,7 @@ export { messagePreview, messagePreviewText } from "./lib/message-preview";
 export * from "./community/feedback";
 export * from "./community/decision-card";
 export * from "./community/bot-error-card";
+export * from "./community/forward";
 export * from "./community/page";
 export * from "./models/model-observation";
 export * from "./community/schedule";

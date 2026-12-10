@@ -1,0 +1,90 @@
+"use client"
+
+import { useCallback } from "react"
+import { nanoid } from "nanoid"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import type { CommunityMessageResource } from "@alook/shared"
+import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
+import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
+import { useCommunityMutationOrigin } from "../community-origin"
+import { communityKeys } from "@/lib/query-keys"
+
+export type ForwardMessagesArgs = {
+  sourceChannelId: string
+  messageIds: string[]
+  targetChannelId: string
+  comment?: string
+  assertActive?: ActiveViewGuard
+}
+
+export type ForwardMessagesResult = {
+  channelId: string
+  message: CommunityMessageResource
+  deduped?: boolean
+}
+
+export function useForwardMessages() {
+  const origin = useCommunityMutationOrigin()
+  const queryClient = useQueryClient()
+  type Intent = ForwardMessagesArgs & {
+    nonce: string
+    original: ReturnType<typeof origin.begin>["token"]
+  }
+
+  const native = useMutation<ForwardMessagesResult, Error, Intent>({
+    mutationKey: ["community", "forward-messages"],
+    mutationFn: async ({
+      sourceChannelId,
+      messageIds,
+      targetChannelId,
+      comment,
+      nonce,
+      original,
+      assertActive,
+    }) => {
+      origin.assert(original)
+      assertActive?.()
+      const result = await origin.request<ForwardMessagesResult>(
+        original,
+        "/api/community/messages/forward",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            sourceChannelId,
+            messageIds,
+            targetChannelId,
+            ...(comment?.trim() ? { comment: comment.trim() } : {}),
+            nonce,
+          }),
+          signal: assertActive?.signal,
+          assertActive,
+        },
+      )
+      origin.assert(original)
+      void queryClient.invalidateQueries({ queryKey: communityKeys.dms(), exact: true }, { cancelRefetch: false })
+      return result
+    },
+  })
+
+  const capture = useCallback(
+    (input: ForwardMessagesArgs): Intent => {
+      input.assertActive?.()
+      return {
+        ...input,
+        nonce: nanoid(),
+        original: origin.begin().token,
+      }
+    },
+    [origin],
+  )
+
+  const assertCurrent = useCallback(
+    (args: Intent) => {
+      origin.assert(args.original)
+      args.assertActive?.()
+    },
+    [origin],
+  )
+
+  return useNativeMutationFacade(native, capture, assertCurrent)
+}

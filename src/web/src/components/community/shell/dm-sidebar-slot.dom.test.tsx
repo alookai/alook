@@ -49,6 +49,9 @@ vi.mock("@/hooks/community/use-inbox", () => ({
 vi.mock("@/hooks/community/use-channel-following-bots", () => ({
   useDmFollowingBots: () => ({}),
 }))
+vi.mock("@/hooks/community/mutations/dm", () => ({
+  usePinDm: () => ({ mutate: vi.fn() }),
+}))
 vi.mock("@/components/community/channels/dm/dm-sidebar", () => ({
   DmSidebar: ({ dms, activeDm }: { dms: Array<{ userId: string; avatar: string }>; activeDm?: string | null }) => <aside data-active-dm={activeDm ?? ""}>
     <input aria-label="Sidebar state" defaultValue="retained" />

@@ -2,6 +2,8 @@
 
 import { memo, useMemo } from "react"
 import { useSelector } from "@tanstack/react-store"
+import { Forward } from "lucide-react"
+import { MAX_FORWARDED_MESSAGES } from "@alook/shared"
 import { ArrowDown, ArrowUp, Copy, LoaderCircle, ImageIcon, X } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { NumberTicker } from "@/components/ui/number-ticker"
@@ -150,11 +152,13 @@ export function MessageSelectionFooter({
   selectedCount,
   onCancel,
   onCopy,
+  onForward,
   onShare,
 }: {
   selectedCount: number
   onCancel: () => void
   onCopy?: () => void
+  onForward?: () => void
   onShare: () => void
 }) {
   return (
@@ -162,7 +166,13 @@ export function MessageSelectionFooter({
       data-selection="active"
       className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-(--app-bg) px-2 sm:px-4"
     >
-      <SelectionToolbar selectedCount={selectedCount} onCancel={onCancel} onCopy={onCopy} onShare={onShare} />
+      <SelectionToolbar
+        selectedCount={selectedCount}
+        onCancel={onCancel}
+        onCopy={onCopy}
+        onForward={onForward}
+        onShare={onShare}
+      />
     </div>
   )
 }
@@ -171,13 +181,16 @@ function SelectionToolbar({
   selectedCount,
   onCancel,
   onCopy,
+  onForward,
   onShare,
 }: {
   selectedCount: number
   onCancel: () => void
   onCopy?: () => void
+  onForward?: () => void
   onShare: () => void
 }) {
+  const forwardDisabled = selectedCount === 0 || selectedCount > MAX_FORWARDED_MESSAGES
   return (
     <div
       data-testid={tid.messageSelectionToolbar}
@@ -212,7 +225,25 @@ function SelectionToolbar({
           className="relative h-8 shrink-0 rounded-full px-3 after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] sm:after:hidden"
         >
           <Copy />
-          <span>Copy</span>
+          <span className="hidden sm:inline">Copy</span>
+        </Button>
+      )}
+      {onForward && (
+        <Button
+          size="sm"
+          variant="secondary"
+          data-testid={tid.messageSelectionForward}
+          disabled={forwardDisabled}
+          onClick={onForward}
+          aria-label={
+            selectedCount > MAX_FORWARDED_MESSAGES
+              ? `Forward up to ${MAX_FORWARDED_MESSAGES} messages at a time`
+              : `Forward ${selectedCount} selected messages`
+          }
+          className="relative h-8 shrink-0 rounded-full px-3 after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] sm:after:hidden"
+        >
+          <Forward className="size-4" />
+          <span>Forward</span>
         </Button>
       )}
       <Button

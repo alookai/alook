@@ -74,6 +74,7 @@ export function serializeGroupDmConversation(
   row: Awaited<ReturnType<typeof queries.communityGroupDm.listGroupDMs>>[number] & { preview?: string },
   viewerId: string,
   lastUnreadSeq?: number,
+  pinnedAt?: string | null,
 ): CommunityGroupDmReadItem {
   return CommunityGroupDmReadItemSchema.parse({
     kind: "group_dm",
@@ -105,6 +106,7 @@ export function serializeGroupDmConversation(
     ),
     preview: row.preview ?? "",
     activityAt: row.lastMessageAt ?? row.createdAt,
+    ...(pinnedAt !== undefined ? { pinnedAt } : {}),
     unread: lastUnreadSeq !== undefined,
     ...(lastUnreadSeq !== undefined ? { lastUnreadSeq } : {}),
   })

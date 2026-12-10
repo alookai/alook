@@ -10,6 +10,7 @@ export const CommunityDmReadItemSchema = z.strictObject({
   memberships: z.array(CommunityMemberRelationSchema).length(2),
   preview: z.string(),
   activityAt: CommunityChannelResourceSchema.shape.createdAt,
+  pinnedAt: z.string().nullable().optional(),
   unread: z.boolean(),
   lastUnreadSeq: CommunityMessageResourceSchema.shape.seq.optional(),
 }).superRefine((dm, ctx) => {
@@ -32,6 +33,7 @@ export const CommunityGroupDmReadItemSchema = z.strictObject({
   memberPreviews: z.array(CommunityResourceProfileSchema).max(4),
   preview: z.string(),
   activityAt: CommunityChannelResourceSchema.shape.createdAt,
+  pinnedAt: z.string().nullable().optional(),
   unread: z.boolean(),
   lastUnreadSeq: CommunityMessageResourceSchema.shape.seq.optional(),
 }).superRefine((group, ctx) => {

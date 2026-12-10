@@ -9,9 +9,81 @@ import { useCommunityMutationOrigin } from "../community-origin"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 
 import { communityKeys } from "@/lib/query-keys"
+import { beginCommunityCommandRevision } from "@/lib/community-db/sync"
 
 export type CreateOrGetDmArgs = { userId: string; assertActive?: ActiveViewGuard }
 export type CreateOrGetDmResult = { conversation: { id: string } }
+export type PinDmArgs = { channelId: string; pinned: boolean; assertActive?: ActiveViewGuard }
+export type PinDmResult = { channelId: string; pinnedAt: string | null }
+
+export function usePinDm() {
+  const origin = useCommunityMutationOrigin()
+  const queryClient = useQueryClient()
+  type Intent = PinDmArgs & { original: ReturnType<typeof origin.begin>["token"] }
+  const native = useMutation<PinDmResult, Error, Intent>({
+    mutationKey: ["community", "dm-pin"],
+    mutationFn: async ({ channelId, pinned, original, assertActive }) => {
+      const assert = () => { origin.assert(original); assertActive?.() }
+      assert()
+      const registry = origin.registry
+      const resources = queryClient.getQueryCache().findAll({ queryKey: communityKeys.dms() })
+      for (const resource of resources) {
+        if (queryClient.getQueryCache().find({ queryKey: resource.queryKey, exact: true }) === resource) {
+          await queryClient.cancelQueries({ queryKey: resource.queryKey, exact: true })
+        }
+      }
+      assert()
+      const token = beginCommunityCommandRevision(queryClient, original)
+      const optimisticPinnedAt = pinned ? new Date().toISOString() : null
+      let result: PinDmResult = { channelId, pinnedAt: optimisticPinnedAt }
+      const persist = async () => {
+        result = await origin.request<PinDmResult>(token, `/api/community/users/me/dms/${channelId}/pin`, {
+          method: pinned ? "PUT" : "DELETE",
+          signal: assertActive?.signal,
+          assertActive: assert,
+        })
+        assert()
+      }
+      if (registry) {
+        await registry.ready
+        assert()
+        const transaction = registry.dbClient.createTransaction({ autoCommit: false, mutationFn: persist })
+        transaction.mutate(() => {
+          if (registry.collections.channels.has(channelId)) {
+            registry.collections.channels.update(channelId, (row) => {
+              row.pinnedAt = optimisticPinnedAt
+            })
+          }
+        })
+        try {
+          if (transaction.mutations.length) await transaction.commit()
+          else await persist()
+        } catch (error) {
+          assert()
+          throw error
+        }
+      } else {
+        await persist()
+      }
+      assert()
+      for (const resource of resources) {
+        if (queryClient.getQueryCache().find({ queryKey: resource.queryKey, exact: true }) === resource) {
+          void queryClient.invalidateQueries({ queryKey: resource.queryKey, exact: true }, { cancelRefetch: false })
+        }
+      }
+      return result
+    },
+  })
+  const capture = useCallback((input: PinDmArgs): Intent => {
+    input.assertActive?.()
+    return { ...input, original: origin.begin().token }
+  }, [origin])
+  const assertCurrent = useCallback((args: Intent) => {
+    origin.assert(args.original)
+    args.assertActive?.()
+  }, [origin])
+  return useNativeMutationFacade(native, capture, assertCurrent)
+}
 
 export function useCreateOrGetDm() {
   const origin = useCommunityMutationOrigin()

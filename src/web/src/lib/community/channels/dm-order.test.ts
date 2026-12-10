@@ -32,4 +32,16 @@ describe("DM sidebar order", () => {
       "kMRip4KDm4Ki2HU8vQ2qd",
     ])
   })
+
+  it("keeps pinned conversations above unpinned ones regardless of recent activity", () => {
+    expect(sortDmsByActivity([
+      { id: "dm-fresh", activityAt: "2026-12-09T12:00:00.000Z", pinnedAt: null },
+      { id: "dm-pin-old", activityAt: "2026-12-08T08:00:00.000Z", pinnedAt: "2026-12-09T09:00:00.000Z" },
+      { id: "grp-pin-active", activityAt: "2026-12-09T10:00:00.000Z", pinnedAt: "2026-12-09T08:00:00.000Z" },
+    ]).map((dm) => dm.id)).toEqual([
+      "grp-pin-active",
+      "dm-pin-old",
+      "dm-fresh",
+    ])
+  })
 })

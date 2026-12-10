@@ -3,16 +3,22 @@
 import { EmptyState } from "../../empty-state"
 import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import { dmHref } from "@/lib/community/navigation/community-route"
-import { memo, useCallback, useRef } from "react"
+import { memo, useCallback, useRef, useState } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { type LucideIcon } from "lucide-react";
-import { Users, Ban, Monitor, Bot, Shield, CalendarDays, MessagesSquare, Plus } from "@/components/icons/lucide";
+import { PinOff, type LucideIcon } from "lucide-react";
+import { Users, Ban, Monitor, Bot, Shield, CalendarDays, MessagesSquare, Pin, Plus } from "@/components/icons/lucide";
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { ConversationResolutionErrorFrame } from "../conversation-resolution-error-frame"
 import { Avatar } from "../../community-avatar"
 import { GroupDmAvatar } from "../../group-dm-avatar"
 import { ChannelRowFollowingBots } from "../channel-following-bots"
 import { Badge } from "@/components/ui/badge"
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu"
 import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Separator } from "@/components/ui/separator"
@@ -34,70 +40,148 @@ const DmSidebarRow = memo(function DmSidebarRow({
   dm,
   active,
   isBlocked,
+  isFirstUnpinned,
   onPickDm,
+  onTogglePinDm,
 }: {
   dm: DM
   active: boolean
   isBlocked: boolean
+  isFirstUnpinned: boolean
   onPickDm: (id: string) => void
+  onTogglePinDm?: (dm: DM) => void
 }) {
   const isGroup = dm.kind === "group_dm"
+  const isPinned = Boolean(dm.pinnedAt)
+  const [menuActivated, setMenuActivated] = useState(false)
+  const activateMenu = useCallback(() => {
+    if (!menuActivated) setMenuActivated(true)
+  }, [menuActivated])
   const unread = selectUnreadPresentation({
     accountUnread: dm.unread === true,
     active,
     muted: !isGroup && isBlocked,
   })
   const handleActivate = useCallback(() => onPickDm(dm.id), [dm.id, onPickDm])
+  const handleTogglePin = useCallback(() => onTogglePinDm?.(dm), [dm, onTogglePinDm])
   const previewText = dm.preview || ""
-  return (
-    <CommunityNavigationLink
-      data-testid={tid.dmRow(dm.id)}
-      href={dmHref(dm.id)}
-      active={active}
-      onActivate={handleActivate}
+
+  const rowBody = (
+    <div
       className={[
-        "flex w-full items-center gap-3 rounded-md px-2 py-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-        active ? "bg-sidebar-accent text-foreground" : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+        "group/dm-row relative flex w-full items-center",
+        isFirstUnpinned ? "mt-1.5 pt-1.5" : "",
       ].join(" ")}
     >
-      {isGroup ? (
-        <GroupDmAvatar members={dm.memberPreviews ?? []} size={32} />
-      ) : (
-        <Avatar label={dm.avatar} seed={dm.userId} size={32} presence={isBlocked ? undefined : dm.status} ringColor="var(--sidebar)" />
+      {isFirstUnpinned && (
+        <Separator className="pointer-events-none absolute inset-x-2 top-0" />
       )}
-      <div className="min-w-0 flex-1 text-left">
-        <div className="flex items-center gap-1.5">
-          <span className="min-w-0 truncate text-sm leading-tight text-foreground">{dm.name}</span>
-          {isGroup && dm.memberCount != null && (
-            <Badge variant="secondary" className="h-4.5 px-1.5 py-0 leading-none tabular-nums text-muted-foreground">
-              {dm.memberCount}
-            </Badge>
-          )}
-        </div>
-        <div className="truncate text-xs leading-tight text-muted-foreground">{previewText}</div>
-      </div>
-      <ChannelRowFollowingBots
-        channelId={dm.id}
+      <CommunityNavigationLink
+        data-testid={tid.dmRow(dm.id)}
+        data-pinned={isPinned ? "true" : undefined}
+        href={dmHref(dm.id)}
         active={active}
-        showAvatars={isGroup}
-        className={isGroup || unread.showDot || isBlocked ? undefined : "w-7 justify-center sm:w-6"}
-      />
-      {!isGroup && isBlocked && (
-        <span data-slot="dm-sidebar-blocked-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
-          <Ban className="size-4 text-destructive" />
-        </span>
+        onActivate={handleActivate}
+        className={[
+          "flex w-full items-center gap-3 rounded-md px-2 py-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+          active
+            ? "bg-sidebar-accent text-foreground"
+            : isPinned
+              ? "bg-sidebar-accent/35 text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground"
+              : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+        ].join(" ")}
+      >
+        {isGroup ? (
+          <GroupDmAvatar members={dm.memberPreviews ?? []} size={32} />
+        ) : (
+          <Avatar label={dm.avatar} seed={dm.userId} size={32} presence={isBlocked ? undefined : dm.status} ringColor="var(--sidebar)" />
+        )}
+        <div className="min-w-0 flex-1 text-left">
+          <div className="flex items-center gap-1.5">
+            <span className="min-w-0 truncate text-sm leading-tight text-foreground">{dm.name}</span>
+            {isGroup && dm.memberCount != null && (
+              <Badge variant="secondary" className="h-4.5 px-1.5 py-0 leading-none tabular-nums text-muted-foreground">
+                {dm.memberCount}
+              </Badge>
+            )}
+            {isPinned && (
+              <Pin
+                data-testid={tid.dmPinnedBadge(dm.id)}
+                aria-label="Pinned"
+                className="size-3 shrink-0 text-primary/80"
+              />
+            )}
+          </div>
+          <div className="truncate text-xs leading-tight text-muted-foreground">{previewText}</div>
+        </div>
+        <ChannelRowFollowingBots
+          channelId={dm.id}
+          active={active}
+          showAvatars={isGroup}
+          className={isGroup || unread.showDot || isBlocked ? undefined : "w-7 justify-center sm:w-6"}
+        />
+        {!isGroup && isBlocked && (
+          <span data-slot="dm-sidebar-blocked-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
+            <Ban className="size-4 text-destructive" />
+          </span>
+        )}
+        {unread.showDot && (
+          <span data-slot="dm-sidebar-unread-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
+            <span className="size-2 shrink-0 rounded-full bg-primary" />
+          </span>
+        )}
+      </CommunityNavigationLink>
+      {onTogglePinDm && (
+        <IconButton
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          data-testid={tid.dmPinToggle(dm.id)}
+          tooltip={isPinned ? "Unpin from top" : "Pin to top"}
+          className={[
+            "absolute right-1.5 top-1/2 -translate-y-1/2 size-6 rounded-md bg-sidebar/90 text-muted-foreground opacity-0 transition-opacity hover:bg-sidebar-accent hover:text-foreground focus-visible:opacity-100 group-hover/dm-row:opacity-100",
+            isPinned ? "text-primary" : "",
+          ].join(" ")}
+          onClick={(event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            handleTogglePin()
+          }}
+        >
+          {isPinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
+        </IconButton>
       )}
-      {unread.showDot && (
-        <span data-slot="dm-sidebar-unread-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
-          <span className="size-2 shrink-0 rounded-full bg-primary" />
-        </span>
+    </div>
+  )
+
+  if (!onTogglePinDm) return rowBody
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger
+        onPointerEnter={activateMenu}
+        onFocusCapture={activateMenu}
+        onContextMenuCapture={activateMenu}
+        onPointerDownCapture={activateMenu}
+        onKeyDownCapture={activateMenu}
+        render={<div className="w-full" />}
+      >
+        {rowBody}
+      </ContextMenuTrigger>
+      {menuActivated && (
+        <ContextMenuContent className="w-44">
+          <ContextMenuItem onClick={handleTogglePin}>
+            {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+            {isPinned ? "Unpin from top" : "Pin to top"}
+          </ContextMenuItem>
+        </ContextMenuContent>
       )}
-    </CommunityNavigationLink>
+    </ContextMenu>
   )
 })
 
 export const DmSidebar = memo(function DmSidebar({
-  dms, activeDm, blockedUserIds, loading, onPickDm, onCreateGroupDm, onShowFriends, onShowMachines, onShowBots, onShowPrivacy, onShowSchedule,
+  dms, activeDm, blockedUserIds, loading, onPickDm, onTogglePinDm, onCreateGroupDm, onShowFriends, onShowMachines, onShowBots, onShowPrivacy, onShowSchedule,
   friendsActive, machinesActive, botsActive, privacyActive, scheduleActive,
   friendRequestCount = 0,
   loadError,
@@ -108,6 +192,7 @@ export const DmSidebar = memo(function DmSidebar({
   loading?: boolean
   loadError?: { retrying: boolean; onRetry: () => void }
   onPickDm: (id: string) => void
+  onTogglePinDm?: (dm: DM) => void
   onCreateGroupDm?: () => void
   onShowFriends: () => void
   onShowMachines?: () => void
@@ -227,6 +312,8 @@ export const DmSidebar = memo(function DmSidebar({
                 {virtualItems.map((virtualItem) => {
                   const d = dms[virtualItem.index]
                   if (!d) return null
+                  const prev = virtualItem.index > 0 ? dms[virtualItem.index - 1] : undefined
+                  const isFirstUnpinned = !d.pinnedAt && Boolean(prev?.pinnedAt)
                   return (
                     <div
                       key={d.id}
@@ -239,7 +326,9 @@ export const DmSidebar = memo(function DmSidebar({
                         dm={d}
                         active={d.id === activeDm}
                         isBlocked={d.kind !== "group_dm" && (blockedUserIds?.has(d.userId) ?? false)}
+                        isFirstUnpinned={isFirstUnpinned}
                         onPickDm={onPickDm}
+                        onTogglePinDm={onTogglePinDm}
                       />
                     </div>
                   )

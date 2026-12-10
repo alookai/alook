@@ -6,11 +6,13 @@ const mockListDMs = vi.fn()
 const mockListEligibleUnreadDms = vi.fn()
 const mockListGroupDMs = vi.fn()
 const mockListEligibleUnreadGroupDms = vi.fn()
+const mockListPinnedDmChannels = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityDm: { listDMs: (...a: unknown[]) => mockListDMs(...a) },
+  communityDmPin: { listPinnedDmChannels: (...a: unknown[]) => mockListPinnedDmChannels(...a) },
   communityGroupDm: { listGroupDMs: (...a: unknown[]) => mockListGroupDMs(...a) },
   communityInbox: { listEligibleUnreadDms: (...a: unknown[]) => mockListEligibleUnreadDms(...a), listEligibleUnreadGroupDms: (...a: unknown[]) => mockListEligibleUnreadGroupDms(...a) },
   communityFriendship: { isBlocked: vi.fn() },
@@ -35,6 +37,7 @@ describe("GET /api/community/users/me/dms — name projection", () => {
     mockListEligibleUnreadDms.mockResolvedValue([])
     mockListGroupDMs.mockResolvedValue([])
     mockListEligibleUnreadGroupDms.mockResolvedValue([])
+    mockListPinnedDmChannels.mockResolvedValue([])
   })
 
   it("returns the counterpart's user.name verbatim (no email fallback)", async () => {

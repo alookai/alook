@@ -80,6 +80,7 @@ export type DM = CommunityUserCore & {
   preview: string
   /** Server-authoritative `lastMessageAt ?? createdAt`, used only for list order. */
   activityAt?: NonNullable<CommunityChannelIdentity["lastMessageAt"]>
+  pinnedAt?: string | null
   unread?: boolean
   lastUnreadSeq?: number
 }

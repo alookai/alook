@@ -78,6 +78,7 @@ export const communityWsRegistry = {
   "community:channel.child_create": { handler: handleChildChannelCreate, reconnectPolicies: ["focused-threads", "all-cached-servers"] },
   "community:channel.child_update": { handler: handleChildChannelUpdate, reconnectPolicies: ["focused-threads", "all-cached-servers"] },
   "community:server_rail.changed": { handler: handleServerRailChanged, reconnectPolicies: ["server-rail"] },
+  "community:dm_pin.changed": { reconnectPolicies: ["inbox-dms"] },
   "community:server.update": { handler: handleServerUpdate, reconnectPolicies: ["all-cached-servers"] },
   "community:server.delete": { handler: handleServerDelete, reconnectPolicies: ["all-cached-servers"] },
   "community:channel.create": { handler: handleChannelEvent, reconnectPolicies: ["all-cached-servers"] },

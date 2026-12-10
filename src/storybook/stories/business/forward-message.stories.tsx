@@ -1,0 +1,456 @@
+import { useState } from "react"
+import type { Meta, StoryObj } from "@storybook/nextjs-vite"
+import type { ForwardedMessageEmbed } from "@alook/shared"
+import shipmas from "@/components/brand/shipmas.module.css"
+import { Button } from "@/components/ui/button"
+import { DmHeader } from "@/components/community/channels/dm/dm-header"
+import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
+import { ChannelSidebar } from "@/components/community/channels/sidebar/channel-sidebar"
+import { useChannelTree } from "@/components/community/channels/sidebar/use-channel-tree"
+import { ForwardMessageDialog } from "@/components/community/messages/forward-message-dialog"
+import { ForwardedMessageCard } from "@/components/community/messages/forwarded-message-card"
+import type { ForwardServerOption, ForwardTarget } from "@/hooks/community/use-forward-picker"
+import { sortDmsByActivity } from "@/lib/community/channels/dm-order"
+import type { RenderMsg } from "@/lib/community/models/message"
+import type { Category } from "@/lib/community/models/navigation"
+import type { DM } from "@/lib/community/models/people"
+import { ShipmasSidebarBackdrop, ShipmasSidebarControls } from "@/lib/theme/packs/shipmas-decorations"
+import { AccountFixtures } from "../../preview/business-fixtures"
+
+const SAMPLE_MESSAGES: RenderMsg[] = [
+  {
+    id: "fwd-msg-1",
+    type: "chat",
+    authorId: "user-alice",
+    authorName: "Alice",
+    authorAvatar: "A",
+    content: "Shipped per-server scoped themes and DM pinning — ready for QA screenshots.",
+    createdAt: "2026-12-09T14:20:00.000Z",
+    grouped: false,
+  },
+  {
+    id: "fwd-msg-2",
+    type: "chat",
+    authorId: "user-bob",
+    authorName: "Bob",
+    authorAvatar: "B",
+    content: "Confirmed 0px horizontal overflow across desktop and 390px mobile.",
+    createdAt: "2026-12-09T14:21:00.000Z",
+    grouped: false,
+  },
+]
+
+const SAMPLE_SERVERS: ForwardServerOption[] = [
+  { id: "srv-acme", name: "Acme HQ", initial: "A", icon: null, writableCount: 3 },
+  { id: "srv-design", name: "Design Studio", initial: "D", icon: null, writableCount: 2 },
+]
+
+const SAMPLE_DMS: ForwardTarget[] = [
+  {
+    id: "dm-claire",
+    kind: "dm",
+    label: "Claire",
+    subtitle: "@claire#1042",
+    href: "/c/me/dm-claire",
+    pinnedAt: "2026-12-09T12:00:00.000Z",
+    canWrite: true,
+    userId: "user-claire",
+    avatar: "C",
+    activityAt: "2026-12-09T14:15:00.000Z",
+    visitedRank: 0,
+  },
+  {
+    id: "grp-launch",
+    kind: "group_dm",
+    label: "Launch Crew",
+    subtitle: "4 members",
+    href: "/c/me/grp-launch",
+    pinnedAt: "2026-12-09T11:30:00.000Z",
+    canWrite: true,
+    memberCount: 4,
+    memberPreviews: [
+      { id: "u1", name: "Alice", avatar: "A", avatarVersion: 0 },
+      { id: "u2", name: "Bob", avatar: "B", avatarVersion: 0 },
+    ],
+    activityAt: "2026-12-09T13:50:00.000Z",
+    visitedRank: 2,
+  },
+  {
+    id: "dm-maya",
+    kind: "dm",
+    label: "Maya",
+    subtitle: "@maya#2208",
+    href: "/c/me/dm-maya",
+    pinnedAt: null,
+    canWrite: true,
+    userId: "user-maya",
+    avatar: "M",
+    activityAt: "2026-12-09T13:10:00.000Z",
+  },
+]
+
+const SAMPLE_CHANNELS_BY_SERVER: Record<string, ForwardTarget[]> = {
+  "srv-acme": [
+    {
+      id: "ch-general",
+      kind: "channel",
+      label: "general",
+      subtitle: "Acme HQ",
+      href: "/c/channels/srv-acme/ch-general",
+      serverId: "srv-acme",
+      serverName: "Acme HQ",
+      serverInitial: "A",
+      categoryId: "cat-public",
+      categoryName: "Public",
+      categoryPosition: 0,
+      position: 0,
+      canWrite: true,
+      activityAt: "2026-12-09T14:10:00.000Z",
+      visitedRank: 1,
+    },
+    {
+      id: "ch-announcements",
+      kind: "channel",
+      label: "announcements",
+      subtitle: "Acme HQ",
+      href: "/c/channels/srv-acme/ch-announcements",
+      serverId: "srv-acme",
+      serverName: "Acme HQ",
+      serverInitial: "A",
+      categoryId: "cat-public",
+      categoryName: "Public",
+      categoryPosition: 0,
+      position: 1,
+      canWrite: false,
+      readOnlyReason: "Read-only",
+      activityAt: "2026-12-09T10:00:00.000Z",
+    },
+    {
+      id: "ch-design-ops",
+      kind: "channel",
+      label: "design-ops",
+      subtitle: "Acme HQ",
+      href: "/c/channels/srv-acme/ch-design-ops",
+      serverId: "srv-acme",
+      serverName: "Acme HQ",
+      serverInitial: "A",
+      categoryId: "cat-private",
+      categoryName: "Private",
+      categoryPosition: 1,
+      position: 0,
+      isPrivate: true,
+      canWrite: true,
+      activityAt: "2026-12-09T14:05:00.000Z",
+      visitedRank: 3,
+    },
+  ],
+  "srv-design": [
+    {
+      id: "ch-critique",
+      kind: "channel",
+      label: "critique",
+      subtitle: "Design Studio",
+      href: "/c/channels/srv-design/ch-critique",
+      serverId: "srv-design",
+      serverName: "Design Studio",
+      serverInitial: "D",
+      categoryId: "cat-studio",
+      categoryName: "Public",
+      categoryPosition: 0,
+      position: 0,
+      canWrite: true,
+      activityAt: "2026-12-09T12:00:00.000Z",
+    },
+  ],
+}
+
+const SAMPLE_QUICK_PICKS: ForwardTarget[] = [
+  SAMPLE_DMS[0]!,
+  SAMPLE_CHANNELS_BY_SERVER["srv-acme"]![0]!,
+  SAMPLE_DMS[1]!,
+  SAMPLE_CHANNELS_BY_SERVER["srv-acme"]![2]!,
+]
+
+const SINGLE_PUBLIC_FORWARD: ForwardedMessageEmbed = {
+  kind: "forwarded_message",
+  sourceKind: "channel",
+  sourceLabel: "#general",
+  sourceRef: "/acme#1234/general#42",
+  items: [
+    {
+      authorId: "user-alice",
+      authorName: "Alice",
+      authorAvatar: "A",
+      content: "Release notes are live now. Pinning DMs and cross-channel forwarding are ready in this build.",
+      createdAt: "2026-12-09T14:20:00.000Z",
+      attachments: [
+        { id: "att-1", filename: "release-notes.md", contentType: "text/markdown", size: 4210 },
+      ],
+    },
+  ],
+}
+
+const BUNDLE_DM_FORWARD: ForwardedMessageEmbed = {
+  kind: "forwarded_message",
+  sourceKind: "dm",
+  items: [
+    {
+      authorId: "user-bob",
+      authorName: "Bob",
+      authorAvatar: "B",
+      content: "Desktop and 390px mobile screenshots both look crisp in light and dark mode.",
+      createdAt: "2026-12-09T14:22:00.000Z",
+    },
+    {
+      authorId: "user-claire",
+      authorName: "Claire",
+      authorAvatar: "C",
+      content: "CI is green and DB query check passed with zero table scans.",
+      createdAt: "2026-12-09T14:23:00.000Z",
+    },
+    {
+      authorId: "user-devon",
+      authorName: "Devon",
+      authorAvatar: "D",
+      content: "Merged! Cleaning up the local worktree now.",
+      createdAt: "2026-12-09T14:24:00.000Z",
+    },
+    {
+      authorId: "user-alice",
+      authorName: "Alice",
+      authorAvatar: "A",
+      content: "Nice, ship it.",
+      createdAt: "2026-12-09T14:25:00.000Z",
+    },
+  ],
+}
+
+const PINNED_SIDEBAR_INITIAL: DM[] = [
+  {
+    id: "dm-claire",
+    userId: "user-claire",
+    kind: "dm",
+    name: "Claire",
+    discriminator: "1042",
+    avatar: "C",
+    avatarVersion: 0,
+    status: "online",
+    preview: "Ready for final review",
+    activityAt: "2026-12-09T11:20:00.000Z",
+    pinnedAt: "2026-12-09T12:00:00.000Z",
+  },
+  {
+    id: "grp-launch",
+    userId: "",
+    kind: "group_dm",
+    name: "Launch Crew",
+    discriminator: "",
+    avatar: "L",
+    avatarVersion: 0,
+    memberCount: 4,
+    memberPreviews: [
+      { id: "u1", name: "Alice", avatar: "A", avatarVersion: 0 },
+      { id: "u2", name: "Bob", avatar: "B", avatarVersion: 0 },
+      { id: "u3", name: "Claire", avatar: "C", avatarVersion: 0 },
+    ],
+    status: "offline",
+    preview: "Alice: Screenshots look great",
+    unread: true,
+    activityAt: "2026-12-09T11:00:00.000Z",
+    pinnedAt: "2026-12-09T11:30:00.000Z",
+  },
+  {
+    id: "dm-maya",
+    userId: "user-maya",
+    kind: "dm",
+    name: "Maya",
+    discriminator: "2208",
+    avatar: "M",
+    avatarVersion: 0,
+    status: "online",
+    preview: "Latest build passed E2E",
+    unread: true,
+    activityAt: "2026-12-09T14:30:00.000Z",
+    pinnedAt: null,
+  },
+  {
+    id: "dm-devon",
+    userId: "user-devon",
+    kind: "dm",
+    name: "Devon",
+    discriminator: "8841",
+    avatar: "D",
+    avatarVersion: 0,
+    status: "offline",
+    preview: "See you tomorrow",
+    activityAt: "2026-12-09T09:10:00.000Z",
+    pinnedAt: null,
+  },
+]
+
+const SHIPMAS_CATEGORIES: Category[] = [
+  {
+    id: "cat-public",
+    name: "Public",
+    private: false,
+    channels: [
+      { id: "ch-general", name: "general", type: "text", unread: false, active: true },
+      { id: "ch-ship-log", name: "ship-log", type: "text", unread: true, active: false },
+      { id: "ch-ideas", name: "ideas", type: "forum", unread: false, active: false },
+    ],
+  },
+  {
+    id: "cat-private",
+    name: "Private",
+    private: true,
+    channels: [
+      { id: "ch-release-ops", name: "release-ops", type: "text", unread: false, active: false },
+      { id: "ch-design-qa", name: "design-qa", type: "text", unread: true, active: false },
+    ],
+  },
+]
+
+const meta: Meta = {
+  title: "Web/Business/Forward Message",
+  parameters: { layout: "padded" },
+}
+
+export default meta
+
+type Story = StoryObj
+
+function ForwardDialogShowcase() {
+  const [open, setOpen] = useState(true)
+  const [lastTarget, setLastTarget] = useState<string | null>(null)
+  return (
+    <AccountFixtures>
+      <div className="space-y-3 p-4">
+        <div className="flex items-center gap-3">
+          <Button size="sm" onClick={() => setOpen(true)}>
+            Open Forward Picker
+          </Button>
+          {lastTarget && (
+            <span className="text-xs text-muted-foreground">
+              Last forwarded to: {lastTarget}
+            </span>
+          )}
+        </div>
+        <ForwardMessageDialog
+          open={open}
+          onOpenChange={setOpen}
+          sourceChannelId="ch-design-ops"
+          messages={SAMPLE_MESSAGES}
+          onForwarded={(target) => setLastTarget(target.label)}
+          previewData={{
+            quickPickTargets: SAMPLE_QUICK_PICKS,
+            dmTargets: SAMPLE_DMS,
+            servers: SAMPLE_SERVERS,
+            channelsByServer: SAMPLE_CHANNELS_BY_SERVER,
+          }}
+        />
+      </div>
+    </AccountFixtures>
+  )
+}
+
+function PinnedDmSidebarShowcase() {
+  const [dms, setDms] = useState<DM[]>(PINNED_SIDEBAR_INITIAL)
+  const [activeDmId, setActiveDmId] = useState<string>("dm-claire")
+  const ordered = sortDmsByActivity(dms)
+  const activeDm = ordered.find((item) => item.id === activeDmId) ?? ordered[0]!
+
+  const togglePin = (dm: DM) => {
+    setDms((prev) =>
+      prev.map((item) =>
+        item.id === dm.id
+          ? { ...item, pinnedAt: item.pinnedAt ? null : new Date().toISOString() }
+          : item,
+      ),
+    )
+  }
+
+  return (
+    <AccountFixtures>
+      <div className="flex h-140 w-full max-w-3xl overflow-hidden rounded-xl border border-border bg-background shadow-sm">
+        <div className="flex w-64 shrink-0 flex-col border-r border-border bg-sidebar">
+          <DmSidebar
+            dms={ordered}
+            activeDm={activeDmId}
+            onPickDm={setActiveDmId}
+            onShowFriends={() => {}}
+            onShowMachines={() => {}}
+            onShowBots={() => {}}
+            onTogglePinDm={togglePin}
+          />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col bg-background">
+          <DmHeader
+            dm={activeDm}
+            onTogglePin={() => togglePin(activeDm)}
+          />
+          <div className="flex-1 space-y-4 p-4">
+            <div className="text-xs text-muted-foreground">
+              Pinned conversations stay anchored above the divider and sync across devices.
+            </div>
+            <ForwardedMessageCard card={SINGLE_PUBLIC_FORWARD} onOpenSourceRef={() => {}} />
+          </div>
+        </div>
+      </div>
+    </AccountFixtures>
+  )
+}
+
+function ShipmasSidebarShowcase() {
+  const [activeChannel, setActiveChannel] = useState("ch-general")
+  const tree = useChannelTree(SHIPMAS_CATEGORIES)
+  return (
+    <AccountFixtures>
+      <div
+        data-server-theme="shipmas"
+        className={`${shipmas.theme} flex h-155 w-full max-w-xs flex-col overflow-hidden rounded-xl border border-border bg-sidebar text-sidebar-foreground shadow-md`}
+      >
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <ShipmasSidebarBackdrop />
+          <div className="relative z-1 flex min-h-0 flex-1 flex-col">
+            <ChannelSidebar
+              tree={tree}
+              serverName="Holiday HQ"
+              activeChannel={activeChannel}
+              setActiveChannel={setActiveChannel}
+            />
+            <ShipmasSidebarControls />
+          </div>
+        </div>
+      </div>
+    </AccountFixtures>
+  )
+}
+
+export const ForwardPickerDialog: Story = {
+  render: () => <ForwardDialogShowcase />,
+}
+
+export const ForwardedMessageCards: Story = {
+  render: () => (
+    <AccountFixtures>
+      <div className="max-w-2xl space-y-6 p-4">
+        <div className="space-y-1">
+          <div className="text-xs font-medium text-muted-foreground">Single public channel forward</div>
+          <ForwardedMessageCard card={SINGLE_PUBLIC_FORWARD} onOpenSourceRef={() => {}} />
+        </div>
+        <div className="space-y-1">
+          <div className="text-xs font-medium text-muted-foreground">Multi-message private DM forward (collapsible)</div>
+          <ForwardedMessageCard card={BUNDLE_DM_FORWARD} />
+        </div>
+      </div>
+    </AccountFixtures>
+  ),
+}
+
+export const PinnedDmSidebar: Story = {
+  render: () => <PinnedDmSidebarShowcase />,
+}
+
+export const ShipmasDarkerSidebar: Story = {
+  render: () => <ShipmasSidebarShowcase />,
+}

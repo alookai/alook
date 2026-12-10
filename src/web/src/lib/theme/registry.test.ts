@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   DEFAULT_THEME_PACK_ID,
@@ -94,5 +96,21 @@ describe("theme registry", () => {
     const communityAttrs = runFor("/c/me")
     expect(communityAttrs.get("data-community-shell-active")).toBe("true")
     expect(communityAttrs.get("data-preview-root")).toBeUndefined()
+  })
+
+  it("keeps Shipmas active channel rows and category headers immune to technostalgia dark !important overrides", () => {
+    const css = readFileSync(
+      resolve(__dirname, "../../components/brand/shipmas.module.css"),
+      "utf8",
+    )
+    const activeRowBlock = css.match(/\.theme \[data-channel-tree-row\]\[data-active="true"\],[\s\S]*?\{[^}]*\}/)
+    expect(activeRowBlock?.[0]).toContain("background-color: var(--shipmas-cream) !important;")
+    expect(activeRowBlock?.[0]).toContain("background-image: none !important;")
+    expect(activeRowBlock?.[0]).toContain("color: var(--shipmas-ink) !important;")
+    expect(activeRowBlock?.[0]).toContain("box-shadow: 3px 3px 0 var(--shipmas-vermilion) !important;")
+
+    const categoryBlock = css.match(/\.theme \[data-slot="channel-category-header"\],[\s\S]*?\{[^}]*\}/)
+    expect(categoryBlock?.[0]).toContain("color: var(--shipmas-teal) !important;")
+    expect(categoryBlock?.[0]).toContain("font-size: 0.6875rem !important;")
   })
 })

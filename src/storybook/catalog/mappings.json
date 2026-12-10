@@ -2638,6 +2638,26 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/messages/forward-message-dialog.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-forward-message--forward-picker-dialog",
+        "region": "ForwardMessageDialog with Quick Pick recent strip, mini server rail, DM/channel picker, search, and optional note"
+      }
+    ],
+    "reason": "The authored story mounts ForwardMessageDialog directly with representative DMs, pinned DMs, servers, and writable/read-only channels."
+  },
+  "src/web/src/components/community/messages/forwarded-message-card.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-forward-message--forwarded-message-cards",
+        "region": "ForwardedMessageCard single public-channel forward and multi-message collapsible private DM forward"
+      }
+    ],
+    "reason": "The authored story mounts ForwardedMessageCard directly in both single-message and multi-message bundle configurations."
+  },
   "src/web/src/components/community/messages/message-share-dialog.tsx": {
     "kind": "composition",
     "examples": [

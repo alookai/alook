@@ -193,6 +193,16 @@ export function projectCommunityWsEventToDb(
     }
     case "community:channel.membership.change":
       return
+    case "community:dm_pin.changed":
+      patchRows(
+        registry,
+        "channels",
+        (row) => ({ ...row, pinnedAt: event.pinnedAt }),
+        (row) => row.id === event.channelId,
+        [event.channelId],
+        ["pinnedAt"],
+      )
+      return
     case "community:category.create":
       upsertRows(registry, "categories", [{
         id: event.category.id,

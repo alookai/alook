@@ -134,6 +134,7 @@ vi.mock("@/hooks/community/mutations", () => ({
   useSetChannelNotif: () => ({ mutate: vi.fn() }),
   useSendDmMessage: () => ({ mutateAsync: vi.fn() }),
   useCreateThread: () => ({ mutateAsync: vi.fn() }),
+  usePinDm: () => ({ mutate: vi.fn() }),
   useUnblockUser: () => ({ mutate: vi.fn(), isPending: false }),
 }))
 vi.mock("@/components/community/channels/channel-following-bots", () => ({
