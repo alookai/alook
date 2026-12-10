@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { fetchPageHost, pageHostOrigin, pageServiceAuthorized, pageTicketHash } from "./page-viewer.server"
+import { fetchPageHost, pageHostOrigin, pageServiceAuthorized } from "./page-viewer.server"
 
 describe("Page host trust boundary", () => {
   it("allows only a configured HTTPS origin or local loopback without URL credentials or paths", () => {
@@ -10,16 +10,13 @@ describe("Page host trust boundary", () => {
     }
   })
 
-  it("checks the dedicated service credential and accepts only correctly sized opaque tickets", () => {
+  it("checks the dedicated service credential strictly", () => {
     const secret = "test-key-material-with-at-least-32-bytes"
     const req = (value: string) => new Request("https://alook.invalid", { headers: { authorization: value } })
     expect(pageServiceAuthorized(req(`Bearer ${secret}`), secret)).toBe(true)
     expect(pageServiceAuthorized(req(`Bearer ${secret}x`), secret)).toBe(false)
     expect(pageServiceAuthorized(req(`Bearer ${secret}`), undefined)).toBe(false)
     expect(pageServiceAuthorized(req("Bearer short"), "short")).toBe(false)
-    expect(pageTicketHash("a".repeat(43))).toMatch(/^[0-9a-f]{64}$/)
-    expect(pageTicketHash("a".repeat(42))).toBeNull()
-    expect(pageTicketHash("?".repeat(43))).toBeNull()
   })
 })
 

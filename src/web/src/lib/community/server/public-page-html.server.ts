@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto"
 import {
   OPEN_ARTIFACT_FRAME_ALLOW,
-  OPEN_ARTIFACT_HOST_PROTOCOL,
   OPEN_ARTIFACT_SANDBOX,
 } from "../media/open-artifact-policy"
 import { tid } from "../testids"
@@ -185,36 +184,16 @@ export function renderPublicPageRateLimitedResponse(retryAfterSec: number): Resp
 export function renderPublicPageResponse(input: {
   token: string
   title: string
-  pageOrigin: string
-  directUrl?: string | null
-  contentOrigin: string | null
-  openAction: string | null
-  openAssertion: string | null
-  embedUrl: string
+  directUrl: string
+  contentOrigin: string
 }): Response {
   const nonce = randomBytes(18).toString("base64url")
   const escapedTitle = escapeHtml(input.title)
-  const useDirectContent = Boolean(input.directUrl && input.contentOrigin)
-  const preconnects = [
-    ...(input.contentOrigin ? [`<link rel="preconnect" href="${escapeHtml(input.contentOrigin)}">`] : []),
-    `<link rel="preconnect" href="${escapeHtml(input.pageOrigin)}" crossorigin>`,
-  ].join("")
-
-  const useDirectPost = !useDirectContent && Boolean(input.openAction && input.openAssertion)
-  const formHtml = useDirectPost
-    ? `<form id="alook-open-form" method="POST" target="${PUBLIC_FRAME_NAME}" action="${escapeHtml(input.openAction!)}" hidden><input id="alook-open-assertion" type="hidden" name="assertion" value="${escapeHtml(input.openAssertion!)}"></form>`
-    : ""
-  const frameSrcAttr = useDirectContent
-    ? ` src="${escapeHtml(input.directUrl!)}"`
-    : (useDirectPost ? "" : ` src="${escapeHtml(input.embedUrl)}"`)
+  const preconnects = `<link rel="preconnect" href="${escapeHtml(input.contentOrigin)}">`
 
   const configJson = escapeScriptJson({
     token: input.token,
-    pageOrigin: input.pageOrigin,
     contentOrigin: input.contentOrigin,
-    protocol: OPEN_ARTIFACT_HOST_PROTOCOL,
-    useDirectContent,
-    useDirectPost,
   })
 
   const viewerScript = `
@@ -224,19 +203,9 @@ export function renderPublicPageResponse(input: {
   var overlay=document.getElementById('alook-public-loading');
   var errBox=document.getElementById('alook-public-error');
   var retryBtn=document.getElementById('alook-public-retry');
-  var form=document.getElementById('alook-open-form');
-  var assertionInput=document.getElementById('alook-open-assertion');
-  var activeDirect=cfg.useDirectContent;
-  var activeOrigin=cfg.useDirectContent&&cfg.contentOrigin?cfg.contentOrigin:cfg.pageOrigin;
   var revealed=false;
   var fallbackTimer=null;
-  var mq=window.matchMedia?window.matchMedia('(prefers-color-scheme: dark)'):null;
 
-  function scheme(){return mq&&mq.matches?'dark':'light';}
-  function postHello(){
-    if(!frame||!frame.contentWindow)return;
-    frame.contentWindow.postMessage({openArtifact:'host_hello',protocol:cfg.protocol,caps:{toolbar:true,switcher:true},theme:{scheme:scheme()}},activeOrigin);
-  }
   function reveal(){
     if(revealed)return;
     revealed=true;
@@ -246,7 +215,7 @@ export function renderPublicPageResponse(input: {
   }
   function armFallback(){
     if(fallbackTimer)clearTimeout(fallbackTimer);
-    fallbackTimer=setTimeout(reveal,12000);
+    fallbackTimer=setTimeout(reveal,6000);
   }
   function showError(){
     if(fallbackTimer){clearTimeout(fallbackTimer);fallbackTimer=null;}
@@ -254,17 +223,7 @@ export function renderPublicPageResponse(input: {
     if(overlay)overlay.hidden=true;
     if(errBox)errBox.hidden=false;
   }
-  if(frame){frame.addEventListener('load',function(){if(activeDirect)reveal();});}
-  window.addEventListener('message',function(e){
-    if(!frame||e.source!==frame.contentWindow||e.origin!==activeOrigin)return;
-    var d=e.data;
-    if(!d||typeof d!=='object')return;
-    if(d.openArtifact==='shell_hello'){postHello();}
-    else if(d.openArtifact==='shell_ready'){reveal();}
-    else if(d.openArtifact==='bootstrap_error'){showError();}
-    else if(d.openArtifact==='open_external'&&typeof d.url==='string'&&/^https?:\\/\\//i.test(d.url)){window.open(d.url,'_blank','noopener,noreferrer');}
-  });
-  if(mq&&mq.addEventListener){mq.addEventListener('change',postHello);}
+  if(frame){frame.addEventListener('load',reveal);}
   if(retryBtn){
     retryBtn.addEventListener('click',function(){
       retryBtn.disabled=true;
@@ -275,20 +234,8 @@ export function renderPublicPageResponse(input: {
           if(errBox)errBox.hidden=true;
           if(overlay){overlay.classList.remove('fade-out');overlay.hidden=false;}
           if(frame){frame.hidden=false;frame.dataset.visible='false';frame.setAttribute('aria-hidden','true');}
-          if(data.directUrl&&cfg.contentOrigin&&typeof data.directUrl==='string'&&data.directUrl.indexOf(cfg.contentOrigin+'/')===0&&frame){
-            activeDirect=true;
-            activeOrigin=cfg.contentOrigin;
+          if(data.directUrl&&typeof data.directUrl==='string'&&data.directUrl.indexOf(cfg.contentOrigin+'/')===0&&frame){
             frame.src=data.directUrl;
-          }else if(data.openAction&&data.openAssertion&&typeof data.openAction==='string'&&data.openAction.indexOf(cfg.pageOrigin+'/')===0&&form&&assertionInput){
-            activeDirect=false;
-            activeOrigin=cfg.pageOrigin;
-            form.action=data.openAction;
-            assertionInput.value=data.openAssertion;
-            form.submit();
-          }else if(data.embedUrl&&typeof data.embedUrl==='string'&&data.embedUrl.indexOf(cfg.pageOrigin+'/')===0&&frame){
-            activeDirect=false;
-            activeOrigin=cfg.pageOrigin;
-            frame.src=data.embedUrl;
           }else{
             throw new Error('Untrusted origin');
           }
@@ -298,15 +245,10 @@ export function renderPublicPageResponse(input: {
         .finally(function(){retryBtn.disabled=false;});
     });
   }
-  if(cfg.useDirectPost&&form){form.submit();}
   armFallback();
 })();`
 
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow"><title>${escapedTitle} · Alook</title>${preconnects}<style nonce="${nonce}">${baseCss()}</style></head><body><main class="shell"><iframe id="alook-public-frame" name="${PUBLIC_FRAME_NAME}" data-testid="${tid.publicPageFrame}" title="${escapedTitle}"${frameSrcAttr} sandbox="${OPEN_ARTIFACT_SANDBOX}" allow="${OPEN_ARTIFACT_FRAME_ALLOW}" referrerpolicy="strict-origin" aria-hidden="true" class="frame"></iframe><div id="alook-public-loading" role="status" aria-live="polite" aria-atomic="true" data-testid="${tid.publicPageLoading}" class="overlay"><div class="mark" aria-hidden="true"><img src="/alook.svg" alt="" width="24" height="24"></div><div><p class="loading-title">${escapedTitle}</p><p class="loading-label">Opening page…</p></div></div><div id="alook-public-error" class="state" hidden><span class="state-icon" aria-hidden="true">!</span><div><h1>Couldn&apos;t open page</h1><p>This page couldn&apos;t finish loading. Try again in a moment.</p></div><button id="alook-public-retry" type="button" class="btn">Retry</button></div>${formHtml}</main>${badgeMarkup()}<script nonce="${nonce}">${viewerScript}${badgeScript()}</script></body></html>`
-
-  const frameSrc = input.contentOrigin
-    ? `frame-src ${input.contentOrigin} ${input.pageOrigin}`
-    : `frame-src ${input.pageOrigin}`
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow"><title>${escapedTitle} · Alook</title>${preconnects}<style nonce="${nonce}">${baseCss()}</style></head><body><main class="shell"><iframe id="alook-public-frame" name="${PUBLIC_FRAME_NAME}" data-testid="${tid.publicPageFrame}" title="${escapedTitle}" src="${escapeHtml(input.directUrl)}" sandbox="${OPEN_ARTIFACT_SANDBOX}" allow="${OPEN_ARTIFACT_FRAME_ALLOW}" referrerpolicy="strict-origin" aria-hidden="true" class="frame"></iframe><div id="alook-public-loading" role="status" aria-live="polite" aria-atomic="true" data-testid="${tid.publicPageLoading}" class="overlay"><div class="mark" aria-hidden="true"><img src="/alook.svg" alt="" width="24" height="24"></div><div><p class="loading-title">${escapedTitle}</p><p class="loading-label">Opening page…</p></div></div><div id="alook-public-error" class="state" hidden><span class="state-icon" aria-hidden="true">!</span><div><h1>Couldn&apos;t open page</h1><p>This page couldn&apos;t finish loading. Try again in a moment.</p></div><button id="alook-public-retry" type="button" class="btn">Retry</button></div></main>${badgeMarkup()}<script nonce="${nonce}">${viewerScript}${badgeScript()}</script></body></html>`
 
   const csp = [
     "default-src 'none'",
@@ -314,8 +256,8 @@ export function renderPublicPageResponse(input: {
     `style-src 'nonce-${nonce}'`,
     "img-src 'self' data:",
     "connect-src 'self'",
-    frameSrc,
-    `form-action ${input.pageOrigin}`,
+    `frame-src ${input.contentOrigin}`,
+    "form-action 'none'",
     "base-uri 'none'",
     "frame-ancestors 'none'",
   ].join("; ")

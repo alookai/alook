@@ -7,21 +7,14 @@ import {
   isPageEntitlementLimitError,
 } from "../../src/db/queries/product-plan";
 import {
-  consumePageViewerTicket,
   createPage,
-  createPageViewerTicket,
   deleteOwnedPage,
   getOwnedPage,
-  getPageAccessContext,
-  getPageByArtifactIdForPublicCheck,
   getPageByPublicShareToken,
   getReadablePage,
   getReadableResource,
   listOwnedPages,
-  listReadablePageChannels,
-  matchesPublicShareSubject,
   pageBindingStatement,
-  publicShareSubject,
   publicShareTokenHash,
   setPagePublicShareToken,
 } from "../../src/db/queries/community/page";
@@ -84,7 +77,6 @@ describe("Page ownership, bindings, and public share", () => {
     await expect(getReadablePage(store.db, "page", "reader")).resolves.toBeNull();
     await expect(getReadablePage(store.db, "page", "reader", "public-message")).resolves.toMatchObject({ channelId: "public" });
     await expect(getReadablePage(store.db, "page", "reader", "dm-message")).resolves.toBeNull();
-    expect(await listReadablePageChannels(store.db, "art_page", "reader")).toHaveLength(2);
     store.sqlite.prepare("DELETE FROM community_message WHERE id=?").run("public-message");
     await expect(getReadableResource(store.db, "page", "reader")).resolves.not.toBeNull();
     await expect(getReadablePage(store.db, "page", "reader", "public-message")).resolves.toBeNull();
@@ -140,36 +132,14 @@ describe("Page ownership, bindings, and public share", () => {
     reads = [];
     await getReadablePage(store.db, "dm-page", "reader");
     await getReadableResource(store.db, "dm-page", "reader");
-    await listReadablePageChannels(store.db, "art_dm-page", "reader");
-    expect(reads).toHaveLength(3);
+    expect(reads).toHaveLength(2);
     for (const query of reads) {
       assertNoBusinessTableScans(store.sqlite, query);
       expect(queryPlan(store.sqlite, query).some(row => /SEARCH community_page USING INDEX/.test(row.detail))).toBe(true);
     }
   });
 
-  it("consumes a short-lived viewer ticket once and rechecks permissions at consumption", async () => {
-    await resource();
-    await pageBindingStatement(store.db, binding());
-    const now = "2026-11-27T00:00:00.000Z";
-    const ticket = { hash: "hash", sourceMessageId: "public-message", userId: "reader", pageId: "page", origin: "https://pages.example.invalid", now, expiresAt: "2026-11-27T00:01:00.000Z" };
-    await createPageViewerTicket(store.db, ticket);
-    const consumed = await Promise.all([
-      consumePageViewerTicket(store.db, ticket.hash, ticket.origin, now),
-      consumePageViewerTicket(store.db, ticket.hash, ticket.origin, now),
-    ]);
-    expect(consumed.filter(Boolean)).toHaveLength(1);
-    expect(consumed.find(Boolean)).toMatchObject({ kind: "user", userId: "reader", subject: "reader", name: "reader", page: { id: "page" } });
-    await createPageViewerTicket(store.db, { ...ticket, hash: "expired" });
-    await expect(consumePageViewerTicket(store.db, "expired", ticket.origin, ticket.expiresAt)).resolves.toBeNull();
-    await createPageViewerTicket(store.db, { ...ticket, hash: "wrong-origin" });
-    await expect(consumePageViewerTicket(store.db, "wrong-origin", "https://evil.invalid", now)).resolves.toBeNull();
-    await createPageViewerTicket(store.db, { ...ticket, hash: "removed-reader" });
-    store.sqlite.prepare("DELETE FROM community_server_member WHERE user_id=?").run("reader");
-    await expect(consumePageViewerTicket(store.db, "removed-reader", ticket.origin, now)).resolves.toBeNull();
-  });
-
-  it("manages public share tokens with owner-only control, indexed lookup, and instant ticket revocation", async () => {
+  it("manages public share tokens with owner-only control and indexed lookup", async () => {
     await resource();
     const tokenA = "A".repeat(43);
     const tokenB = "B".repeat(43);
@@ -180,27 +150,15 @@ describe("Page ownership, bindings, and public share", () => {
     expect(idempotent?.publicShareToken).toBe(tokenA);
     reads = [];
     const byToken = await getPageByPublicShareToken(store.db, tokenA);
-    const byArtifact = await getPageByArtifactIdForPublicCheck(store.db, "art_page");
     expect(byToken).toMatchObject({ id: "page", ownerUserId: "owner", publicShareToken: tokenA });
-    expect(byArtifact).toMatchObject({ id: "page", artifactId: "art_page", publicShareToken: tokenA });
     for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
     expect(queryPlan(store.sqlite, reads[0]!).some(row => /uq_community_page_public_share_token/.test(row.detail))).toBe(true);
-    expect(await matchesPublicShareSubject(tokenA, await publicShareSubject(tokenA))).toBe(true);
-    expect(await matchesPublicShareSubject(tokenA, await publicShareSubject(tokenB))).toBe(false);
-    expect(await matchesPublicShareSubject(null, await publicShareSubject(tokenA))).toBe(false);
+    expect(await publicShareTokenHash(tokenA)).toMatch(/^[0-9a-f]{24}$/);
+    expect(await publicShareTokenHash(tokenA)).not.toBe(await publicShareTokenHash(tokenB));
 
-    const now = "2026-11-27T00:00:00.000Z";
-    const expiresAt = "2026-11-27T00:01:00.000Z";
-    const origin = "https://pages.example.invalid";
-    await createPageViewerTicket(store.db, { hash: "pub-1", kind: "public", publicTokenHash: await publicShareTokenHash(tokenA), pageId: "page", origin, now, expiresAt });
-    const ok = await consumePageViewerTicket(store.db, "pub-1", origin, now);
-    expect(ok).toMatchObject({ kind: "public", subject: await publicShareSubject(tokenA), name: "Guest", page: { id: "page" } });
-
-    await createPageViewerTicket(store.db, { hash: "pub-2", kind: "public", publicTokenHash: await publicShareTokenHash(tokenA), pageId: "page", origin, now, expiresAt });
     const disabled = await setPagePublicShareToken(store.db, "page", "owner", null);
     expect(disabled).toEqual({ id: "page", artifactId: "art_page", publicShareToken: null });
     await expect(getPageByPublicShareToken(store.db, tokenA)).resolves.toBeNull();
-    await expect(consumePageViewerTicket(store.db, "pub-2", origin, now)).resolves.toBeNull();
 
     await setPagePublicShareToken(store.db, "page", "owner", tokenB);
     await expect(getPageByPublicShareToken(store.db, tokenA)).resolves.toBeNull();
@@ -269,31 +227,6 @@ describe("Page ownership, bindings, and public share", () => {
     for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
     store.sqlite.prepare('UPDATE user SET "deletedAt"=? WHERE id=?').run("now", "bot");
     await expect(getOwnedAttachmentById(store.db, uploaded.id, "bot")).resolves.toBeNull();
-  });
-
-  it("fetches page access context with household membership and channel types using indexed lookups", async () => {
-    await resource("ctx-page");
-    await pageBindingStatement(store.db, binding("ctx-page", "public-message"));
-    await pageBindingStatement(store.db, binding("ctx-page", "dm-message"));
-    reads = [];
-    const readerCtx = await getPageAccessContext(store.db, "art_ctx-page", "reader");
-    expect(readerCtx.page).toMatchObject({ id: "ctx-page", ownerUserId: "owner", botId: "bot" });
-    expect(readerCtx.isHouseholdMember).toBe(false);
-    expect(readerCtx.channels).toEqual(expect.arrayContaining([
-      { channelId: "public", channelType: "text" },
-      { channelId: "dm", channelType: "dm" },
-    ]));
-    const ownerCtx = await getPageAccessContext(store.db, "art_ctx-page", "owner");
-    expect(ownerCtx.isHouseholdMember).toBe(true);
-    const siblingCtx = await getPageAccessContext(store.db, "art_ctx-page", "sibling-bot");
-    expect(siblingCtx.isHouseholdMember).toBe(true);
-    for (const query of reads) {
-      assertNoBusinessTableScans(store.sqlite, query);
-    }
-    const denied = await getPageAccessContext(store.db, "art_ctx-page", "outsider");
-    expect(denied.page).toBeNull();
-    expect(denied.isHouseholdMember).toBe(false);
-    expect(denied.channels).toEqual([]);
   });
 
   it("enforces per-owner hidden Page quotas across Free (8), Studio (32), House (64), sibling bots, deletes, downgrades, and idempotent retries", async () => {

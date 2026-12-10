@@ -5,7 +5,7 @@ import { renderCommunity } from "@/test/community-owner-harness"
 import { ApiError } from "@/lib/errors"
 import * as apiClient from "@/lib/api/client"
 import { HTML_PREVIEW_SANDBOX } from "@/lib/community/media/html-preview-policy"
-import { OPEN_ARTIFACT_HOST_PROTOCOL, OPEN_ARTIFACT_SANDBOX } from "@/lib/community/media/open-artifact-policy"
+import { OPEN_ARTIFACT_SANDBOX } from "@/lib/community/media/open-artifact-policy"
 import { tid } from "@/lib/community/testids"
 import { MessageOpenArtifactCard } from "./open-artifact-card"
 import { OpenArtifactSheet } from "./open-artifact-sheet"
@@ -19,8 +19,8 @@ vi.mock("next-themes", () => ({
 const samplePage = {
   kind: "alook_page" as const,
   id: "pg_launch",
-  type: "slides",
-  title: "Q4 Product Deck",
+  type: "page",
+  title: "Q4 Product Brief",
 }
 
 describe("OpenArtifactSheet", () => {
@@ -43,22 +43,35 @@ describe("OpenArtifactSheet", () => {
     vi.unstubAllGlobals()
   })
 
-  it("validates allowedOrigins, mounts iframe, toggles fullscreen without remounting, and syncs host_hello theme", async () => {
+  it("validates allowedOrigins, mounts direct static iframe, reveals on load, and toggles fullscreen without remounting", async () => {
     vi.spyOn(apiClient, "apiFetch").mockResolvedValue({
-      embedUrl: "https://oa.alook.ai/a/pg_launch?v=1",
-      allowedOrigins: ["https://oa.alook.ai"],
+      embedUrl: "https://art-launch.alook.page/_p/v1/sig1/index.html",
+      directUrl: "https://art-launch.alook.page/_p/v1/sig1/index.html",
+      staticDirect: true,
+      contentVersion: "v1",
+      contentOrigin: "https://art-launch.alook.page",
+      allowedOrigins: ["https://art-launch.alook.page"],
       expiresAt: "2026-11-27T13:00:00Z",
     })
 
     const onOpenChange = vi.fn()
-    const view = renderCommunity(
+    renderCommunity(
       <OpenArtifactSheet page={samplePage} open onOpenChange={onOpenChange} />,
     )
 
     const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
-    expect(frame.getAttribute("src")).toBe("https://oa.alook.ai/a/pg_launch?v=1")
+    expect(frame.getAttribute("src")).toBe("https://art-launch.alook.page/_p/v1/sig1/index.html?theme=light")
     expect(frame.getAttribute("sandbox")).toBe(OPEN_ARTIFACT_SANDBOX)
     expect(frame.getAttribute("sandbox")).not.toBe(HTML_PREVIEW_SANDBOX)
+    expect(frame.getAttribute("referrerpolicy")).toBe("strict-origin")
+    expect(screen.getByTestId(tid.publicPageLoading)).toBeTruthy()
+    expect(frame.className).toContain("opacity-0")
+
+    fireEvent.load(frame)
+    await waitFor(() => {
+      expect(screen.queryByTestId(tid.publicPageLoading)).toBeNull()
+    })
+    expect(frame.className).toContain("opacity-100")
 
     const sheet = screen.getByTestId(tid.openArtifactSheet)
     expect(sheet.getAttribute("data-fullscreen")).toBe("false")
@@ -66,66 +79,15 @@ describe("OpenArtifactSheet", () => {
     expect(sheet.getAttribute("data-fullscreen")).toBe("true")
     expect(screen.getByTestId(tid.openArtifactFrame)).toBe(frame)
 
-    const postMessage = vi.fn()
-    const fakeWindow = { postMessage } as unknown as Window
-    Object.defineProperty(frame, "contentWindow", { value: fakeWindow, configurable: true })
-
-    act(() => {
-      window.dispatchEvent(new MessageEvent("message", {
-        origin: "https://evil.example",
-        source: fakeWindow,
-        data: { openArtifact: "shell_hello", version: "1", protocol: 1, artifact: "p", id: "pg_launch", title: "Deck", type: "slides" },
-      }))
-    })
-    expect(postMessage).not.toHaveBeenCalled()
-
-    act(() => {
-      window.dispatchEvent(new MessageEvent("message", {
-        origin: "https://oa.alook.ai",
-        source: fakeWindow,
-        data: { openArtifact: "shell_hello", version: "1", protocol: 1, artifact: "p", id: "pg_launch", title: "Deck", type: "slides" },
-      }))
-    })
-    expect(postMessage).toHaveBeenCalledWith(
-      {
-        openArtifact: "host_hello",
-        protocol: OPEN_ARTIFACT_HOST_PROTOCOL,
-        caps: { toolbar: true, switcher: true },
-        theme: expect.objectContaining({
-          scheme: "light",
-          packId: "technostalgia",
-          variables: expect.any(Object),
-        }),
-      },
-      "https://oa.alook.ai",
-    )
-
-    themeState.resolvedTheme = "dark"
-    view.rerender(
-      <OpenArtifactSheet page={samplePage} open onOpenChange={onOpenChange} />,
-    )
-
-    await waitFor(() => {
-      expect(postMessage).toHaveBeenLastCalledWith(
-        {
-          openArtifact: "host_hello",
-          protocol: OPEN_ARTIFACT_HOST_PROTOCOL,
-          caps: { toolbar: true, switcher: true },
-          theme: expect.objectContaining({
-            scheme: "dark",
-            packId: "technostalgia",
-            variables: expect.any(Object),
-          }),
-        },
-        "https://oa.alook.ai",
-      )
-    })
+    fireEvent.click(screen.getByLabelText("Close page"))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
   it("blocks untrusted origins without mounting an iframe", async () => {
     vi.spyOn(apiClient, "apiFetch").mockResolvedValue({
-      embedUrl: "https://untrusted.example/a/pg_launch",
-      allowedOrigins: ["https://oa.alook.ai"],
+      embedUrl: "https://untrusted.example/_p/v1/sig/index.html",
+      directUrl: "https://untrusted.example/_p/v1/sig/index.html",
+      allowedOrigins: ["https://art-launch.alook.page"],
       expiresAt: "2026-11-27T13:00:00Z",
     })
 
@@ -155,8 +117,9 @@ describe("OpenArtifactSheet", () => {
     const spy = vi.spyOn(apiClient, "apiFetch")
     spy.mockRejectedValueOnce(new ApiError("Host unavailable", 503))
     spy.mockResolvedValueOnce({
-      embedUrl: "https://oa.alook.ai/a/pg_launch?retry=1",
-      allowedOrigins: ["https://oa.alook.ai"],
+      embedUrl: "https://art-launch.alook.page/_p/v1/sig2/index.html",
+      directUrl: "https://art-launch.alook.page/_p/v1/sig2/index.html",
+      allowedOrigins: ["https://art-launch.alook.page"],
       expiresAt: "2026-11-27T13:00:00Z",
     })
 
@@ -169,101 +132,21 @@ describe("OpenArtifactSheet", () => {
 
     fireEvent.click(retryButton)
     const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
-    expect(frame.getAttribute("src")).toBe("https://oa.alook.ai/a/pg_launch?retry=1")
+    expect(frame.getAttribute("src")).toBe("https://art-launch.alook.page/_p/v1/sig2/index.html?theme=light")
   })
 
-  it("guards closing when leaveLosesWork is reported and exposes no Sheet comment button", async () => {
+  it("does not refetch viewer token on window focus or reconnect, and fetches a fresh URL on reopen", async () => {
     const fetchSpy = vi.spyOn(apiClient, "apiFetch")
     fetchSpy.mockResolvedValueOnce({
-      embedUrl: "https://oa.alook.ai/a/pg_launch",
-      allowedOrigins: ["https://oa.alook.ai"],
-      expiresAt: "2026-11-27T13:00:00Z",
-    })
-
-    const onOpenChange = vi.fn()
-    renderCommunity(
-      <OpenArtifactSheet page={samplePage} open onOpenChange={onOpenChange} />,
-    )
-
-    const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
-    const fakeWindow = { postMessage: vi.fn() } as unknown as Window
-    Object.defineProperty(frame, "contentWindow", { value: fakeWindow, configurable: true })
-
-    act(() => {
-      window.dispatchEvent(new MessageEvent("message", {
-        origin: "https://oa.alook.ai",
-        source: fakeWindow,
-        data: { openArtifact: "saved", state: "unsaved", leaveLosesWork: true },
-      }))
-    })
-
-    expect(screen.getByTestId(tid.openArtifactStatus).textContent).toContain("Unsaved changes")
-    expect(screen.queryByRole("button", { name: /comment/i })).toBeNull()
-    expect(fetchSpy).toHaveBeenCalledTimes(1)
-
-    fireEvent.click(screen.getByLabelText("Close page"))
-    expect(onOpenChange).not.toHaveBeenCalled()
-    expect(screen.getByText("Unsaved changes may be lost if you close now.")).toBeTruthy()
-    fireEvent.click(screen.getByText("Close anyway"))
-    expect(onOpenChange).toHaveBeenCalledWith(false)
-  })
-
-  it("resets stale leaveLosesWork and confirmClose state when switching to another page while open", async () => {
-    const fetchSpy = vi.spyOn(apiClient, "apiFetch")
-    fetchSpy.mockResolvedValueOnce({
-      embedUrl: "https://oa.alook.ai/a/pg_launch",
-      allowedOrigins: ["https://oa.alook.ai"],
+      embedUrl: "https://art-launch.alook.page/_p/v1/first/index.html",
+      directUrl: "https://art-launch.alook.page/_p/v1/first/index.html",
+      allowedOrigins: ["https://art-launch.alook.page"],
       expiresAt: "2026-11-27T13:00:00Z",
     })
     fetchSpy.mockResolvedValueOnce({
-      embedUrl: "https://oa.alook.ai/a/pg_next",
-      allowedOrigins: ["https://oa.alook.ai"],
-      expiresAt: "2026-11-27T13:05:00Z",
-    })
-
-    const onOpenChange = vi.fn()
-    const view = renderCommunity(
-      <OpenArtifactSheet page={samplePage} open onOpenChange={onOpenChange} />,
-    )
-
-    const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
-    const fakeWindow = { postMessage: vi.fn() } as unknown as Window
-    Object.defineProperty(frame, "contentWindow", { value: fakeWindow, configurable: true })
-
-    act(() => {
-      window.dispatchEvent(new MessageEvent("message", {
-        origin: "https://oa.alook.ai",
-        source: fakeWindow,
-        data: { openArtifact: "saved", state: "unsaved", leaveLosesWork: true },
-      }))
-    })
-
-    fireEvent.click(screen.getByLabelText("Close page"))
-    expect(screen.getByText("Unsaved changes may be lost if you close now.")).toBeTruthy()
-
-    const nextPage = { kind: "alook_page" as const, id: "pg_next", type: "doc", title: "Next Brief" }
-    view.rerender(<OpenArtifactSheet page={nextPage} open onOpenChange={onOpenChange} />)
-
-    await waitFor(() => {
-      expect((screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement).getAttribute("src"))
-        .toBe("https://oa.alook.ai/a/pg_next")
-    })
-    expect(screen.queryByText("Unsaved changes may be lost if you close now.")).toBeNull()
-
-    fireEvent.click(screen.getByLabelText("Close page"))
-    expect(onOpenChange).toHaveBeenCalledWith(false)
-  })
-
-  it("does not refetch one-time viewer token on window focus or reconnect, and fetches a fresh ticket on reopen", async () => {
-    const fetchSpy = vi.spyOn(apiClient, "apiFetch")
-    fetchSpy.mockResolvedValueOnce({
-      embedUrl: "https://oa.alook.ai/a/pg_launch?ticket=first",
-      allowedOrigins: ["https://oa.alook.ai"],
-      expiresAt: "2026-11-27T13:00:00Z",
-    })
-    fetchSpy.mockResolvedValueOnce({
-      embedUrl: "https://oa.alook.ai/a/pg_launch?ticket=second",
-      allowedOrigins: ["https://oa.alook.ai"],
+      embedUrl: "https://art-launch.alook.page/_p/v1/second/index.html",
+      directUrl: "https://art-launch.alook.page/_p/v1/second/index.html",
+      allowedOrigins: ["https://art-launch.alook.page"],
       expiresAt: "2026-11-27T13:05:00Z",
     })
 
@@ -273,7 +156,7 @@ describe("OpenArtifactSheet", () => {
     )
 
     const initialFrame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
-    expect(initialFrame.getAttribute("src")).toBe("https://oa.alook.ai/a/pg_launch?ticket=first")
+    expect(initialFrame.getAttribute("src")).toBe("https://art-launch.alook.page/_p/v1/first/index.html?theme=light")
     expect(fetchSpy).toHaveBeenCalledTimes(1)
 
     act(() => {
@@ -291,26 +174,27 @@ describe("OpenArtifactSheet", () => {
     })
     expect(fetchSpy).toHaveBeenCalledTimes(1)
     expect(screen.getByTestId(tid.openArtifactFrame)).toBe(initialFrame)
-    expect(initialFrame.getAttribute("src")).toBe("https://oa.alook.ai/a/pg_launch?ticket=first")
 
     view.rerender(<OpenArtifactSheet page={null} open={false} onOpenChange={onOpenChange} />)
     view.rerender(<OpenArtifactSheet page={samplePage} open onOpenChange={onOpenChange} />)
 
     const reopenedFrame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
     expect(fetchSpy).toHaveBeenCalledTimes(2)
-    expect(reopenedFrame.getAttribute("src")).toBe("https://oa.alook.ai/a/pg_launch?ticket=second")
+    expect(reopenedFrame.getAttribute("src")).toBe("https://art-launch.alook.page/_p/v1/second/index.html?theme=light")
   })
 
   it("forwards sourceMessageId to viewer-token and refreshes when switching source messages for the same page", async () => {
     const fetchSpy = vi.spyOn(apiClient, "apiFetch")
     fetchSpy.mockResolvedValueOnce({
-      embedUrl: "https://oa.alook.ai/a/pg_launch?src=msg_a",
-      allowedOrigins: ["https://oa.alook.ai"],
+      embedUrl: "https://art-launch.alook.page/_p/v1/msg-a/index.html",
+      directUrl: "https://art-launch.alook.page/_p/v1/msg-a/index.html",
+      allowedOrigins: ["https://art-launch.alook.page"],
       expiresAt: "2026-11-27T13:00:00Z",
     })
     fetchSpy.mockResolvedValueOnce({
-      embedUrl: "https://oa.alook.ai/a/pg_launch?src=msg_b",
-      allowedOrigins: ["https://oa.alook.ai"],
+      embedUrl: "https://art-launch.alook.page/_p/v1/msg-b/index.html",
+      directUrl: "https://art-launch.alook.page/_p/v1/msg-b/index.html",
+      allowedOrigins: ["https://art-launch.alook.page"],
       expiresAt: "2026-11-27T13:05:00Z",
     })
 
@@ -324,7 +208,7 @@ describe("OpenArtifactSheet", () => {
     )
 
     const frameA = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
-    expect(frameA.getAttribute("src")).toBe("https://oa.alook.ai/a/pg_launch?src=msg_a")
+    expect(frameA.getAttribute("src")).toBe("https://art-launch.alook.page/_p/v1/msg-a/index.html?theme=light")
     expect(fetchSpy).toHaveBeenNthCalledWith(1, "/api/community/pages/pg_launch/viewer-token", {
       method: "POST",
       body: JSON.stringify({ sourceMessageId: "msg_a" }),
@@ -341,7 +225,7 @@ describe("OpenArtifactSheet", () => {
 
     await waitFor(() => {
       expect((screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement).getAttribute("src"))
-        .toBe("https://oa.alook.ai/a/pg_launch?src=msg_b")
+        .toBe("https://art-launch.alook.page/_p/v1/msg-b/index.html?theme=light")
     })
     expect(fetchSpy).toHaveBeenNthCalledWith(2, "/api/community/pages/pg_launch/viewer-token", {
       method: "POST",
@@ -353,8 +237,9 @@ describe("OpenArtifactSheet", () => {
   it("shows Share popover only for the page owner, toggles public link on/off, and never shows the public badge", async () => {
     const fetchSpy = vi.spyOn(apiClient, "apiFetch")
     fetchSpy.mockResolvedValueOnce({
-      embedUrl: "https://oa.alook.ai/a/pg_launch",
-      allowedOrigins: ["https://oa.alook.ai"],
+      embedUrl: "https://art-launch.alook.page/_p/v1/sig/index.html",
+      directUrl: "https://art-launch.alook.page/_p/v1/sig/index.html",
+      allowedOrigins: ["https://art-launch.alook.page"],
       expiresAt: "2026-11-27T13:00:00Z",
       canManageShare: true,
     })
@@ -366,7 +251,7 @@ describe("OpenArtifactSheet", () => {
     fetchSpy.mockResolvedValueOnce({
       canManage: true,
       publicAccess: true,
-      shareUrl: "https://alook.ai/p/share-token-123",
+      shareUrl: "https://alook.page/share-token-123",
     })
     fetchSpy.mockResolvedValueOnce({
       canManage: true,
@@ -393,7 +278,7 @@ describe("OpenArtifactSheet", () => {
 
     fireEvent.click(toggle)
     const linkBox = await waitFor(() => screen.getByTestId(tid.openArtifactShareUrl))
-    expect(linkBox.textContent).toBe("https://alook.ai/p/share-token-123")
+    expect(linkBox.textContent).toBe("https://alook.page/share-token-123")
     expect(fetchSpy).toHaveBeenCalledWith("/api/community/pages/pg_launch/share", {
       method: "PATCH",
       body: JSON.stringify({ publicAccess: true }),
@@ -407,7 +292,7 @@ describe("OpenArtifactSheet", () => {
     })
     fireEvent.click(screen.getByTestId(tid.openArtifactShareCopy))
     await waitFor(() => {
-      expect(writeText).toHaveBeenCalledWith("https://alook.ai/p/share-token-123")
+      expect(writeText).toHaveBeenCalledWith("https://alook.page/share-token-123")
     })
     expect(screen.getByTestId(tid.openArtifactShareCopy).textContent).toContain("Copied")
 
@@ -424,8 +309,9 @@ describe("OpenArtifactSheet", () => {
 
   it("hides Share trigger when viewer is not the page owner", async () => {
     vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce({
-      embedUrl: "https://oa.alook.ai/a/pg_launch",
-      allowedOrigins: ["https://oa.alook.ai"],
+      embedUrl: "https://art-launch.alook.page/_p/v1/sig/index.html",
+      directUrl: "https://art-launch.alook.page/_p/v1/sig/index.html",
+      allowedOrigins: ["https://art-launch.alook.page"],
       expiresAt: "2026-11-27T13:00:00Z",
       canManageShare: false,
     })
@@ -439,140 +325,24 @@ describe("OpenArtifactSheet", () => {
     expect(screen.queryByTestId(tid.publicPageBadge)).toBeNull()
   })
 
-  it("keeps branded loading overlay across bootstrap onLoad until shell_ready and recovers from bootstrap_error", async () => {
-    const fetchSpy = vi.spyOn(apiClient, "apiFetch")
-    fetchSpy.mockResolvedValueOnce({
-      embedUrl: "https://oa.alook.ai/alook/open/art_sheet#ticket=first",
-      allowedOrigins: ["https://oa.alook.ai"],
-      expiresAt: "2026-11-27T13:00:00Z",
-    })
-    fetchSpy.mockResolvedValueOnce({
-      embedUrl: "https://oa.alook.ai/alook/open/art_sheet#ticket=second",
-      allowedOrigins: ["https://oa.alook.ai"],
-      expiresAt: "2026-11-27T13:05:00Z",
-    })
-
-    renderCommunity(
-      <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
-    )
-
-    const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
-    const fakeWindow = { postMessage: vi.fn() } as unknown as Window
-    Object.defineProperty(frame, "contentWindow", { value: fakeWindow, configurable: true })
-
-    fireEvent.load(frame)
-    expect(screen.getByTestId(tid.publicPageLoading)).toBeTruthy()
-    expect(frame.className).toContain("opacity-0")
-
-    act(() => {
-      window.dispatchEvent(new MessageEvent("message", {
-        origin: "https://oa.alook.ai",
-        source: fakeWindow,
-        data: { openArtifact: "bootstrap_error", message: "Could not open Page." },
-      }))
-    })
-
-    const retryButton = await waitFor(() => screen.getByTestId(tid.openArtifactRetry))
-    expect(screen.queryByTestId(tid.openArtifactFrame)).toBeNull()
-
-    fireEvent.click(retryButton)
-    const retriedFrame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
-    expect(retriedFrame.getAttribute("src")).toBe("https://oa.alook.ai/alook/open/art_sheet#ticket=second")
-    Object.defineProperty(retriedFrame, "contentWindow", { value: fakeWindow, configurable: true })
-
-    act(() => {
-      window.dispatchEvent(new MessageEvent("message", {
-        origin: "https://oa.alook.ai",
-        source: fakeWindow,
-        data: { openArtifact: "shell_ready", artifact: "art_sheet" },
-      }))
-    })
-
-    await waitFor(() => {
-      expect(screen.queryByTestId(tid.publicPageLoading)).toBeNull()
-    })
-    expect(retriedFrame.className).toContain("opacity-100")
-  })
-
-  it("uses 1-hop POST form boot when openAction and openAssertion are present and sends host_hello once on shell_hello", async () => {
-    const submitSpy = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => {})
-    vi.spyOn(apiClient, "apiFetch").mockResolvedValue({
-      embedUrl: "https://oa.alook.ai/alook/open/art_direct#ticket=fallback",
-      openAction: "https://oa.alook.ai/alook/open/art_direct",
-      openAssertion: "payload.signature",
-      contentOrigin: "https://art-direct.alook.page",
-      allowedOrigins: ["https://oa.alook.ai"],
-      expiresAt: "2026-11-27T13:00:00Z",
-    })
-
-    renderCommunity(
-      <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
-    )
-
-    const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
-    expect(frame.getAttribute("src")).toBeNull()
-    expect(frame.getAttribute("name")).toMatch(/^alook-page-frame-/)
-    expect(submitSpy).toHaveBeenCalledTimes(1)
-
-    const postMessage = vi.fn()
-    const fakeWindow = { postMessage } as unknown as Window
-    Object.defineProperty(frame, "contentWindow", { value: fakeWindow, configurable: true })
-
-    act(() => {
-      window.dispatchEvent(new MessageEvent("message", {
-        origin: "https://oa.alook.ai",
-        source: fakeWindow,
-        data: { openArtifact: "shell_hello", version: "1", protocol: 1, artifact: "p", id: "art_direct", title: "Deck", type: "slides" },
-      }))
-    })
-    expect(postMessage).toHaveBeenCalledTimes(1)
-  })
-
-  it("embeds directUrl straight on the content origin without outer Shell form and reveals on load", async () => {
-    const submitSpy = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => {})
-    vi.spyOn(apiClient, "apiFetch").mockResolvedValue({
-      embedUrl: "https://oa.alook.ai/alook/open/art_direct",
-      directUrl: "https://art-direct.alook.page/docs/signed-tok/index.html",
-      contentOrigin: "https://art-direct.alook.page",
-      allowedOrigins: ["https://oa.alook.ai", "https://art-direct.alook.page"],
-      expiresAt: "2026-11-27T13:00:00Z",
-    })
-
-    renderCommunity(
-      <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
-    )
-
-    const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
-    expect(frame.getAttribute("src")).toBe("https://art-direct.alook.page/docs/signed-tok/index.html?theme=light")
-    expect(frame.getAttribute("referrerpolicy")).toBe("strict-origin")
-    expect(submitSpy).not.toHaveBeenCalled()
-    expect(screen.getByTestId(tid.publicPageLoading)).toBeTruthy()
-
-    fireEvent.load(frame)
-    await waitFor(() => {
-      expect(screen.queryByTestId(tid.publicPageLoading)).toBeNull()
-    })
-    expect(frame.className).toContain("opacity-100")
-  })
-
   it("consumes a fresh hover-prefetched directUrl on click with 0 extra fetches and fetches fresh on reopen", async () => {
     const fetchSpy = vi.spyOn(apiClient, "apiFetch")
       .mockResolvedValueOnce({
-        embedUrl: "https://oa.alook.ai/alook/open/art_static",
-        directUrl: "https://art-static--opaque123456789012345678.alook.page/_f/v1/",
+        embedUrl: "https://art-static.alook.page/_p/v1/sig1/index.html",
+        directUrl: "https://art-static.alook.page/_p/v1/sig1/index.html",
         staticDirect: true,
         contentVersion: "v1",
-        contentOrigin: "https://art-static--opaque123456789012345678.alook.page",
-        allowedOrigins: ["https://oa.alook.ai", "https://art-static--opaque123456789012345678.alook.page"],
+        contentOrigin: "https://art-static.alook.page",
+        allowedOrigins: ["https://art-static.alook.page"],
         expiresAt: new Date(Date.now() + 60_000).toISOString(),
       })
       .mockResolvedValueOnce({
-        embedUrl: "https://oa.alook.ai/alook/open/art_static",
-        directUrl: "https://art-static--opaque123456789012345678.alook.page/_f/v2/",
+        embedUrl: "https://art-static.alook.page/_p/v2/sig2/index.html",
+        directUrl: "https://art-static.alook.page/_p/v2/sig2/index.html",
         staticDirect: true,
         contentVersion: "v2",
-        contentOrigin: "https://art-static--opaque123456789012345678.alook.page",
-        allowedOrigins: ["https://oa.alook.ai", "https://art-static--opaque123456789012345678.alook.page"],
+        contentOrigin: "https://art-static.alook.page",
+        allowedOrigins: ["https://art-static.alook.page"],
         expiresAt: new Date(Date.now() + 60_000).toISOString(),
       })
 
@@ -596,8 +366,7 @@ describe("OpenArtifactSheet", () => {
     )
 
     const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
-    expect(frame.getAttribute("src")).toBe("https://art-static--opaque123456789012345678.alook.page/_f/v1/?theme=light")
-    expect(frame.getAttribute("referrerpolicy")).toBe("strict-origin")
+    expect(frame.getAttribute("src")).toBe("https://art-static.alook.page/_p/v1/sig1/index.html?theme=light")
     expect(fetchSpy).toHaveBeenCalledTimes(1)
 
     view.rerender(
@@ -618,7 +387,7 @@ describe("OpenArtifactSheet", () => {
     })
     await waitFor(() => {
       const reopened = screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement
-      expect(reopened.getAttribute("src")).toBe("https://art-static--opaque123456789012345678.alook.page/_f/v2/?theme=light")
+      expect(reopened.getAttribute("src")).toBe("https://art-static.alook.page/_p/v2/sig2/index.html?theme=light")
     })
   })
 
@@ -630,12 +399,12 @@ describe("OpenArtifactSheet", () => {
     const fetchSpy = vi.spyOn(apiClient, "apiFetch")
       .mockReturnValueOnce(pendingPromise as Promise<never>)
       .mockResolvedValueOnce({
-        embedUrl: "https://oa.alook.ai/alook/open/art_static",
-        directUrl: "https://art-static--opaque123456789012345678.alook.page/_f/v2/",
+        embedUrl: "https://art-static.alook.page/_p/v2/sig2/index.html",
+        directUrl: "https://art-static.alook.page/_p/v2/sig2/index.html",
         staticDirect: true,
         contentVersion: "v2",
-        contentOrigin: "https://art-static--opaque123456789012345678.alook.page",
-        allowedOrigins: ["https://oa.alook.ai", "https://art-static--opaque123456789012345678.alook.page"],
+        contentOrigin: "https://art-static.alook.page",
+        allowedOrigins: ["https://art-static.alook.page"],
         expiresAt: new Date(Date.now() + 60_000).toISOString(),
       })
 
@@ -651,7 +420,6 @@ describe("OpenArtifactSheet", () => {
       expect(fetchSpy).toHaveBeenCalledTimes(1)
     })
 
-    // User clicks while prefetch is still in flight -> must NOT fire a second POST /viewer-token
     view.rerender(
       <>
         <MessageOpenArtifactCard page={samplePage} />
@@ -665,22 +433,20 @@ describe("OpenArtifactSheet", () => {
 
     act(() => {
       resolveInFlight({
-        embedUrl: "https://oa.alook.ai/alook/open/art_static",
-        directUrl: "https://art-static--opaque123456789012345678.alook.page/_f/v1/",
+        embedUrl: "https://art-static.alook.page/_p/v1/sig1/index.html",
+        directUrl: "https://art-static.alook.page/_p/v1/sig1/index.html",
         staticDirect: true,
         contentVersion: "v1",
-        contentOrigin: "https://art-static--opaque123456789012345678.alook.page",
-        allowedOrigins: ["https://oa.alook.ai", "https://art-static--opaque123456789012345678.alook.page"],
+        contentOrigin: "https://art-static.alook.page",
+        allowedOrigins: ["https://art-static.alook.page"],
         expiresAt: new Date(Date.now() + 60_000).toISOString(),
       })
     })
 
     const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
-    expect(frame.getAttribute("src")).toBe("https://art-static--opaque123456789012345678.alook.page/_f/v1/?theme=light")
-    expect(frame.getAttribute("referrerpolicy")).toBe("strict-origin")
+    expect(frame.getAttribute("src")).toBe("https://art-static.alook.page/_p/v1/sig1/index.html?theme=light")
     expect(fetchSpy).toHaveBeenCalledTimes(1)
 
-    // Reopen must fetch fresh (in-flight prefetch was single-use)
     view.rerender(
       <>
         <MessageOpenArtifactCard page={samplePage} />
@@ -698,7 +464,7 @@ describe("OpenArtifactSheet", () => {
     })
   })
 
-  it("routes Page open_external and Share public link through Tauri opener instead of window.open", async () => {
+  it("routes Share public link through Tauri opener instead of window.open", async () => {
     const openUrl = vi.fn().mockResolvedValue(undefined)
     const openWindow = vi.fn()
     vi.stubGlobal("open", openWindow)
@@ -713,8 +479,9 @@ describe("OpenArtifactSheet", () => {
         return { canManage: true, publicAccess: true, shareUrl: "https://alook.page/pub_token_123" }
       }
       return {
-        embedUrl: "https://oa.alook.ai/a/pg_launch?v=1",
-        allowedOrigins: ["https://oa.alook.ai"],
+        embedUrl: "https://art-launch.alook.page/_p/v1/sig/index.html",
+        directUrl: "https://art-launch.alook.page/_p/v1/sig/index.html",
+        allowedOrigins: ["https://art-launch.alook.page"],
         expiresAt: "2026-11-27T13:00:00Z",
         canManageShare: true,
       }
@@ -725,23 +492,7 @@ describe("OpenArtifactSheet", () => {
         <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
       )
 
-      const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
-      const fakeWindow = { postMessage: vi.fn() } as unknown as Window
-      Object.defineProperty(frame, "contentWindow", { value: fakeWindow, configurable: true })
-
-      act(() => {
-        window.dispatchEvent(new MessageEvent("message", {
-          origin: "https://oa.alook.ai",
-          source: fakeWindow,
-          data: { openArtifact: "open_external", url: "https://docs.example.com/guide" },
-        }))
-      })
-
-      await waitFor(() => {
-        expect(openUrl).toHaveBeenCalledWith("https://docs.example.com/guide")
-      })
-      expect(openWindow).not.toHaveBeenCalled()
-
+      await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
       fireEvent.click(screen.getByTestId(tid.openArtifactShareTrigger))
       const openPublicBtn = await waitFor(() => screen.getByTestId(tid.openArtifactShareOpen))
       fireEvent.click(openPublicBtn)

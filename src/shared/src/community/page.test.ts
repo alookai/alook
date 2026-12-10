@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { AlookPageOperationSchema, AlookPagePublicTokenSchema, AlookPageSharePatchSchema, getAlookPageEmbeds } from "./page";
+import { AlookPagePublicTokenSchema, AlookPageSharePatchSchema, getAlookPageEmbeds } from "./page";
 
 describe("Alook Page wire contract", () => {
   it("extracts valid cards while preserving unrelated embeds and refusing injected destinations", () => {
-    const page = { kind: "alook_page", id: "page_1", type: "docs", title: "A document" };
+    const page = { kind: "alook_page", id: "page_1", type: "page", title: "A static page" };
     const unrelated = { kind: "decision_card", title: "An unrelated embed" };
     const input = [unrelated, page, { ...page, id: "bad/url" }, { ...page, embedUrl: "https://evil.example" }, null];
     expect(getAlookPageEmbeds(input)).toEqual([page]);
@@ -21,12 +21,6 @@ describe("Alook Page wire contract", () => {
     expect(AlookPagePublicTokenSchema.safeParse(`${"a".repeat(42)}/`).success).toBe(false);
   });
 });
-
-it("refuses unsafe paths and unconditional Page writes", () => {
-  for (const path of ["/absolute", "../outside", "a/../b", "a\\b", "a//b"]) expect(AlookPageOperationSchema.safeParse({ kind: "read", path }).success).toBe(false);
-  expect(AlookPageOperationSchema.safeParse({ kind: "write", writes: [{ path: "index.html", content: "YQ==" }] }).success).toBe(false);
-  expect(AlookPageOperationSchema.safeParse({ kind: "write", writes: [{ path: "index.html", content: "YQ==", if_match: null }] }).success).toBe(true);
-})
 
 it("identifies bounded raster covers and rejects scriptable or spoofed formats", async () => {
  const { PAGE_COVER_MAX_BYTES, pageCoverContentType } = await import("./page");

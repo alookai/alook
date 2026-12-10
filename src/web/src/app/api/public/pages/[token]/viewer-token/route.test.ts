@@ -6,9 +6,9 @@ const mocks = vi.hoisted(() => ({
     DB: {},
     ALOOK_PAGE_ORIGIN: "https://pages.example.invalid",
     ALOOK_PAGE_SERVICE_KEY: "a-private-test-key-that-is-long-enough",
+    ALOOK_PAGE_HOST: undefined as { fetch(request: Request): Promise<Response> } | undefined,
   },
   byToken: vi.fn(),
-  register: vi.fn(),
   rate: vi.fn(),
 }))
 
@@ -16,29 +16,37 @@ vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: async () => ({ 
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({}) }))
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: (...args: unknown[]) => mocks.rate(...args) }))
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
-  communityPage: { getPageByPublicShareToken: (...args: unknown[]) => mocks.byToken(...args), createPageViewerTicket: (...args: unknown[]) => mocks.register(...args) },
+  communityPage: { getPageByPublicShareToken: (...args: unknown[]) => mocks.byToken(...args) },
 }))
 
 import { POST } from "./route"
 
 const validToken = "P".repeat(43)
+const directUrl = "https://art-public123456.alook.page/_pub/v1/0123456789abcdef01234567/sig123/index.html"
 
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.rate.mockResolvedValue({ allowed: true })
-  mocks.register.mockResolvedValue(undefined)
+  mocks.env.ALOOK_PAGE_HOST = {
+    fetch: vi.fn(async () => Response.json({
+      directUrl,
+      contentOrigin: "https://art-public123456.alook.page",
+      staticDirect: true,
+      contentVersion: "v1",
+    })),
+  }
   mocks.byToken.mockResolvedValue({
     id: "page_public",
     artifactId: "art_public123456",
     ownerUserId: "owner",
     publicShareToken: validToken,
-    type: "docs",
+    type: "page",
     title: "Public Launch Brief",
   })
 })
 
 describe("Anonymous public Page viewer-token route", () => {
-  it("mints a short-lived public ticket with no channel or owner metadata", async () => {
+  it("mints a direct static public URL with no channel or owner metadata", async () => {
     const req = new NextRequest(`https://alook.ai/api/public/pages/${validToken}/viewer-token`, {
       method: "POST",
       headers: { "cf-connecting-ip": "203.0.113.1" },
@@ -49,20 +57,16 @@ describe("Anonymous public Page viewer-token route", () => {
     const body = await res.json()
     expect(body).toEqual({
       title: "Public Launch Brief",
-      type: "docs",
+      type: "page",
       artifactId: "art_public123456",
-      embedUrl: expect.stringMatching(/^https:\/\/pages\.example\.invalid\/alook\/open\/art_public123456#ticket=[A-Za-z0-9_-]{43}$/),
-      openAction: "https://pages.example.invalid/alook/open/art_public123456",
-      openAssertion: expect.stringMatching(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/),
-      allowedOrigins: ["https://pages.example.invalid"],
+      embedUrl: directUrl,
+      directUrl,
+      staticDirect: true,
+      contentVersion: "v1",
+      contentOrigin: "https://art-public123456.alook.page",
+      allowedOrigins: ["https://art-public123456.alook.page"],
       expiresAt: expect.any(String),
     })
-    expect(mocks.register).toHaveBeenCalledWith({}, expect.objectContaining({
-      kind: "public",
-      pageId: "page_public",
-      origin: "https://pages.example.invalid",
-      publicTokenHash: expect.stringMatching(/^[0-9a-f]{24}$/),
-    }))
   })
 
   it("returns 404 for malformed or disabled tokens and 429 when rate-limited", async () => {

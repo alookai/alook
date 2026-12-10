@@ -116,7 +116,7 @@
       "name": "@alook/page-host",
       "root": "src/page-host",
       "static": true,
-      "build": false,
+      "build": true,
       "knip": false,
       "unit_root": "src/page-host",
       "coverage_roots": [

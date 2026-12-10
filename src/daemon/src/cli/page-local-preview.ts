@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -8,7 +7,6 @@ import { delimiter, extname, join, resolve } from "node:path";
 import WebSocket from "ws";
 import { PAGE_COVER_MAX_BYTES, pageCoverContentType } from "@alook/shared";
 import { isAllowedPageRelativePath, preparePageDirectory } from "./page-directory.js";
-import { ensurePageRuntime, type EnsurePageRuntimeOptions } from "./page-runtime.js";
 
 export interface LocalPagePreviewResult {
   data: Uint8Array;
@@ -20,7 +18,6 @@ export interface LocalPagePreviewResult {
 
 export interface LocalPagePreviewOptions {
   browserPath?: string;
-  runtimeOptions?: EnsurePageRuntimeOptions;
   timeoutMs?: number;
   settleMs?: number;
   width?: number;
@@ -643,115 +640,6 @@ async function captureStaticPageDirectory(
   }
 }
 
-async function waitForTypeServerReady(child: ChildProcess, timeoutMs: number): Promise<string> {
-  return new Promise((resolveUrl, reject) => {
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-    const done = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      child.stdout?.off("data", onStdout);
-      child.stderr?.off("data", onStderr);
-      child.off("error", onError);
-      child.off("exit", onExit);
-      fn();
-    };
-    const timer = setTimeout(() => done(() => reject(new Error(`Timed out starting local Open Artifact server: ${stderr.slice(-300)}`))), timeoutMs);
-    const onStdout = (chunk: Buffer | string) => {
-      stdout += String(chunk);
-      for (const line of stdout.split(/\r?\n/)) {
-        if (!line.trim().startsWith("{")) continue;
-        try {
-          const parsed = JSON.parse(line) as { openArtifact?: string; url?: string };
-          const readyUrl = parsed.url;
-          if (parsed.openArtifact === "ready" && typeof readyUrl === "string") {
-            done(() => resolveUrl(readyUrl));
-            return;
-          }
-        } catch { /* wait for complete JSON line */ }
-      }
-    };
-    const onStderr = (chunk: Buffer | string) => { stderr += String(chunk); };
-    const onError = (err: Error) => done(() => reject(err));
-    const onExit = (code: number | null, signal: NodeJS.Signals | null) =>
-      done(() => reject(new Error(`Local Open Artifact server exited early (${code ?? signal}): ${stderr.slice(-300)}`)));
-    child.stdout?.on("data", onStdout);
-    child.stderr?.on("data", onStderr);
-    child.once("error", onError);
-    child.once("exit", onExit);
-  });
-}
-
-async function captureBuiltinArtifactDirectory(
-  absDir: string,
-  type: string,
-  browserPath: string,
-  width: number,
-  height: number,
-  timeoutMs: number,
-  settleMs: number,
-  runtimeOptions?: EnsurePageRuntimeOptions,
-): Promise<Uint8Array> {
-  const runtime = await ensurePageRuntime(runtimeOptions);
-  const secret = randomBytes(24).toString("hex");
-  const stateHome = await mkdtemp(join(tmpdir(), "alook-oa-serve-"));
-  let child: ChildProcess | null = null;
-
-  try {
-    child = spawn(process.execPath, [runtime.cliPath, "serve", "--type", type, "--port", "0", "--idle", "1"], {
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: process.platform !== "win32",
-      env: {
-        ...process.env,
-        OPEN_ARTIFACT_SECRET: secret,
-        OPEN_ARTIFACT_CHROME: browserPath,
-        OPEN_ARTIFACT_TYPE_SERVER_HOME: stateHome,
-        OPEN_ARTIFACT_PORT: "",
-        OPEN_ARTIFACT_DAEMON_URL: "",
-        OPEN_ARTIFACT_TYPE_TOKEN: "",
-        OPEN_ARTIFACT_TYPE: "",
-      },
-    });
-    const baseUrl = await waitForTypeServerReady(child, Math.min(15_000, timeoutMs));
-    const response = await fetch(new URL("/__open-artifact/open", baseUrl), {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${secret}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ root: absDir, type }),
-      signal: AbortSignal.timeout(Math.min(15_000, timeoutMs)),
-    });
-    const body = (await response.json().catch(() => null)) as { page_url?: string; url?: string; error?: string; message?: string } | null;
-    const targetUrl = body?.page_url || body?.url;
-    if (!response.ok || !targetUrl) {
-      throw new Error(body?.message || body?.error || `Local editor open failed (${response.status})`);
-    }
-    // Load the editor's direct index.html (bypassing the Shell iframe wrapper on docs/slides/design/sheets)
-    // so cover thumbnails show the clean artifact content directly and DOM readiness checks inspect the editor itself.
-    const editorUrl = new URL("./index.html", targetUrl.endsWith("/") ? targetUrl : `${targetUrl}/`).href;
-    const readyExpression = type === "sheets"
-      ? "document.readyState === 'complete' && document.querySelector('[role=gridcell]') !== null"
-      : type === "motion"
-        ? "document.readyState === 'complete' && !!document.body && !document.body.innerText.includes('Loading the animation') && (document.querySelector('canvas,svg,video') !== null || document.body.innerText.trim().length > 0)"
-        : "document.readyState === 'complete' && !!document.body && (document.body.innerText.trim().length > 0 || document.querySelector('canvas,svg,img,video,iframe') !== null)";
-    return await captureUrlWithCdp(editorUrl, {
-      browserPath,
-      width,
-      height,
-      timeoutMs,
-      settleMs: Math.max(settleMs, 1_200),
-      readyExpression,
-      label: `Local ${type} editor`,
-    });
-  } finally {
-    await terminateProcessTree(child);
-    await rm(stateHome, { recursive: true, force: true }).catch(() => {});
-  }
-}
-
 export async function captureLocalPagePreview(
   directory: string,
   options: LocalPagePreviewOptions = {},
@@ -767,9 +655,7 @@ export async function captureLocalPagePreview(
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const settleMs = options.settleMs ?? DEFAULT_SETTLE_MS;
 
-  const rawPng = prepared.type === "page"
-    ? await captureStaticPageDirectory(absDir, browserPath, width, height, timeoutMs, settleMs)
-    : await captureBuiltinArtifactDirectory(absDir, prepared.type, browserPath, width, height, timeoutMs, settleMs, options.runtimeOptions);
+  const rawPng = await captureStaticPageDirectory(absDir, browserPath, width, height, timeoutMs, settleMs);
 
   const normalized = await normalizeCoverBytes(rawPng, width, height);
   return { ...normalized, type: prepared.type, width, height };

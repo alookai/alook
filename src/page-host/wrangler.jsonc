@@ -1,26 +1,18 @@
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "alook-page-host",
-  "main": "dist/site/worker.js",
+  "main": "src/worker.mjs",
   "compatibility_date": "2026-11-25",
   "compatibility_flags": ["nodejs_compat", "request_signal_passthrough"],
   "workers_dev": false,
   "preview_urls": false,
-  "no_bundle": true,
-  "base_dir": "dist/site",
-  "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": false }],
-  "assets": {
-    "directory": "dist/assets",
-    "binding": "ASSETS",
-    "html_handling": "none",
-    "not_found_handling": "none",
-    "run_worker_first": ["/_open-artifact/shell/index.html"]
-  },
-  "d1_databases": [{ "binding": "DB", "database_name": "alook-pages", "database_id": "2d9811eb-ca87-4d05-9c0d-3b147a241203" }],
-  "durable_objects": {
-    "bindings": [{ "name": "ROOMS", "class_name": "ArtifactObject" }, { "name": "HUB", "class_name": "SiteHubObject" }]
-  },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ArtifactObject", "SiteHubObject"] }],
+  "r2_buckets": [
+    { "binding": "PAGES_BUCKET", "bucket_name": "alook-community-media" }
+  ],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["ArtifactObject", "SiteHubObject"] },
+    { "tag": "v2", "deleted_classes": ["ArtifactObject", "SiteHubObject"] }
+  ],
   "services": [{ "binding": "ALOOK_WEB", "service": "alook-web" }],
   "routes": [
     { "pattern": "page.alook.ai", "custom_domain": true },
@@ -32,16 +24,11 @@
     "logs": { "enabled": true, "invocation_logs": false, "head_sampling_rate": 1, "persist": true },
     "traces": { "enabled": true, "head_sampling_rate": 1 }
   },
-  "triggers": { "crons": ["17 * * * *"] },
   "vars": {
-    "OA_APP_ORIGIN": "https://page.alook.ai",
-    "OA_CONTENT_ORIGIN": "https://{id}.alook.page",
-    "OA_SIGNUP": "owners-only",
-    "OA_PUBLIC_ACCESS": "false",
-    "OA_TYPES_PUBLISH": "off",
+    "ALOOK_PAGE_ORIGIN": "https://page.alook.ai",
+    "ALOOK_CONTENT_ORIGIN": "https://{id}.alook.page",
     "ALOOK_WEB_ORIGIN": "https://alook.ai",
     "ALOOK_PUBLIC_SHARE_ORIGIN": "https://alook.page",
-    "ALOOK_EMBED_ORIGINS": "[\"https://alook.ai\",\"https://alook.page\"]",
-    "OA_PLUGINS": "[{\"use\":\"alook\",\"config\":{\"origin\":{\"env\":\"ALOOK_WEB_ORIGIN\"},\"secret\":{\"env\":\"ALOOK_PAGE_SERVICE_KEY\"}}}]"
+    "ALOOK_EMBED_ORIGINS": "[\"https://alook.ai\",\"https://alook.page\"]"
   }
 }

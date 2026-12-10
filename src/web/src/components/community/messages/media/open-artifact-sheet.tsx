@@ -10,12 +10,10 @@ import {
   Copy,
   ExternalLink,
   File,
-  FileText,
   Globe,
   Lock,
   Maximize,
   Minimize,
-  Presentation,
   RefreshCw,
   Shield,
   XIcon,
@@ -42,12 +40,11 @@ import {
 } from "@/lib/application-owner"
 import {
   classifyPageViewerError,
-  describePageSaveState,
   describePageType,
   fetchPageViewerToken,
   type AlookPageOpenTarget,
 } from "@/lib/community/media/open-artifact"
-import { useOpenArtifactShellBridge } from "@/hooks/community/use-open-artifact-shell-bridge"
+import { usePageFrameReveal } from "@/hooks/community/use-page-frame-reveal"
 import { usePageSharePopover } from "@/hooks/community/use-page-share-popover"
 import { useConsumePrefetchedPageViewer } from "@/hooks/community/use-page-viewer-prefetch"
 import { useFlipMorph } from "@/hooks/use-flip-morph"
@@ -63,12 +60,6 @@ import { cn } from "@/lib/utils"
 
 const DEFAULT_ARTIFACT_SHEET_WIDTH = 760
 const MIN_ARTIFACT_SHEET_WIDTH = 420
-
-function PageHeaderIcon({ kind }: { kind: "doc" | "slides" | "other" }) {
-  if (kind === "doc") return <FileText className="size-4 shrink-0" aria-hidden="true" />
-  if (kind === "slides") return <Presentation className="size-4 shrink-0" aria-hidden="true" />
-  return <File className="size-4 shrink-0" aria-hidden="true" />
-}
 
 function PageSharePopover({ pageId }: { pageId: string }) {
   const {
@@ -212,43 +203,6 @@ export function OpenArtifactSheet({
       openNonce: openSession.nonce,
     })
   }
-  const [closeGuard, setCloseGuard] = useState<{
-    sessionKey: string | null
-    leaveLosesWork: boolean
-    confirmClose: boolean
-  }>({
-    sessionKey: null,
-    leaveLosesWork: false,
-    confirmClose: false,
-  })
-
-  const leaveLosesWork = closeGuard.sessionKey === activeKey && closeGuard.leaveLosesWork
-  const confirmClose = closeGuard.sessionKey === activeKey && closeGuard.confirmClose
-
-  const setLeaveLosesWork = useCallback((value: boolean) => {
-    setCloseGuard((current) => ({
-      sessionKey: activeKey,
-      leaveLosesWork: value,
-      confirmClose: value && current.sessionKey === activeKey ? current.confirmClose : false,
-    }))
-  }, [activeKey])
-
-  const handleCloseConfirmed = useCallback(() => {
-    setCloseGuard({ sessionKey: null, leaveLosesWork: false, confirmClose: false })
-    onOpenChange(false)
-  }, [onOpenChange])
-
-  const handleOpenChange = useCallback((nextOpen: boolean) => {
-    if (nextOpen) {
-      onOpenChange(true)
-      return
-    }
-    if (leaveLosesWork) {
-      setCloseGuard({ sessionKey: activeKey, leaveLosesWork: true, confirmClose: true })
-      return
-    }
-    handleCloseConfirmed()
-  }, [activeKey, handleCloseConfirmed, leaveLosesWork, onOpenChange])
 
   const displayedPage = open ? page : (retainedTarget?.page ?? page)
   const displayedSourceMessageId = open ? resolvedSourceMessageId : retainedTarget?.sourceMessageId
@@ -258,7 +212,7 @@ export function OpenArtifactSheet({
   return (
     <Sheet
       open={open}
-      onOpenChange={handleOpenChange}
+      onOpenChange={onOpenChange}
       onOpenChangeComplete={(nextOpen) => {
         if (!nextOpen) {
           setFullscreen(false)
@@ -275,13 +229,7 @@ export function OpenArtifactSheet({
         open={open}
         fullscreen={fullscreen}
         onToggleFullscreen={() => setFullscreen((current) => !current)}
-        confirmClose={confirmClose}
-        onCancelClose={() => setCloseGuard((current) => (
-          current.sessionKey === activeKey ? { ...current, confirmClose: false } : current
-        ))}
-        onConfirmClose={handleCloseConfirmed}
-        onRequestClose={() => handleOpenChange(false)}
-        onLeaveLosesWorkChange={setLeaveLosesWork}
+        onClose={() => onOpenChange(false)}
       />
     </Sheet>
   )
@@ -294,11 +242,7 @@ function OpenArtifactSheetSurface({
   open,
   fullscreen,
   onToggleFullscreen,
-  confirmClose,
-  onCancelClose,
-  onConfirmClose,
-  onRequestClose,
-  onLeaveLosesWorkChange,
+  onClose,
 }: {
   openNonce: number
   page: AlookPageOpenTarget | null
@@ -306,28 +250,21 @@ function OpenArtifactSheetSurface({
   open: boolean
   fullscreen: boolean
   onToggleFullscreen: () => void
-  confirmClose: boolean
-  onCancelClose: () => void
-  onConfirmClose: () => void
-  onRequestClose: () => void
-  onLeaveLosesWorkChange: (value: boolean) => void
+  onClose: () => void
 }) {
   const owner = useApplicationOwner()
-  const { mode: scopedMode, revisionKey: themeRevisionKey } = useThemeScope()
+  const { mode: scopedMode } = useThemeScope()
   const resize = useSheetResize({
     defaultWidth: DEFAULT_ARTIFACT_SHEET_WIDTH,
     minWidth: MIN_ARTIFACT_SHEET_WIDTH,
   })
   const sheetRef = useRef<HTMLDivElement>(null)
-  const frameRef = useRef<HTMLIFrameElement>(null)
-  const submittedFormKeyRef = useRef<string | null>(null)
   const [retryNonce, setRetryNonce] = useState(0)
-  const [directLoadedKey, setDirectLoadedKey] = useState<string | null>(null)
 
   useFlipMorph(sheetRef, fullscreen, open)
 
   const themeScheme: OpenArtifactThemeScheme = scopedMode === "dark" ? "dark" : "light"
-  const typeInfo = describePageType(page?.type ?? "page")
+  const typeInfo = describePageType(page?.type)
 
   const { initialData: prefetchedInitial, clearPrefetch, consumeInFlightPrefetch } = useConsumePrefetchedPageViewer(
     page?.id ?? null,
@@ -335,9 +272,6 @@ function OpenArtifactSheetSurface({
     open,
   )
 
-  // One-time viewer tickets must never auto-refetch on window focus or reconnect,
-  // which would replace the iframe URL and discard in-progress edits. A fresh ticket
-  // is fetched only on a new open session (openNonce) or explicit Retry.
   const tokenQuery = useQuery({
     queryKey: applicationKey(
       owner,
@@ -375,79 +309,39 @@ function OpenArtifactSheetSurface({
 
   const verifiedEmbed = useMemo(() => {
     if (!tokenQuery.data || tokenQuery.isFetching) return null
-    return verifyOpenArtifactEmbedUrl(tokenQuery.data.embedUrl, tokenQuery.data.allowedOrigins)
+    const candidate = tokenQuery.data.directUrl ?? tokenQuery.data.embedUrl
+    return verifyOpenArtifactEmbedUrl(candidate, tokenQuery.data.allowedOrigins)
   }, [tokenQuery.data, tokenQuery.isFetching])
 
-  const verifiedDirectContent = useMemo(() => {
-    if (!tokenQuery.data || tokenQuery.isFetching || !tokenQuery.data.directUrl) return null
-    const checked = verifyOpenArtifactEmbedUrl(tokenQuery.data.directUrl, tokenQuery.data.allowedOrigins)
-    if (!checked.ok) return null
-    const themed = new URL(checked.url)
+  const themedFrameUrl = useMemo(() => {
+    if (!verifiedEmbed?.ok) return null
+    const themed = new URL(verifiedEmbed.url)
     themed.searchParams.set("theme", themeScheme)
-    return { url: themed.href, baseUrl: checked.url, origin: checked.origin }
-  }, [tokenQuery.data, tokenQuery.isFetching, themeScheme])
+    return themed.href
+  }, [verifiedEmbed, themeScheme])
 
-  const verifiedDirectOpen = useMemo(() => {
-    if (verifiedDirectContent) return null
-    if (!tokenQuery.data || tokenQuery.isFetching) return null
-    if (!tokenQuery.data.openAction || !tokenQuery.data.openAssertion) return null
-    const checked = verifyOpenArtifactEmbedUrl(tokenQuery.data.openAction, tokenQuery.data.allowedOrigins)
-    if (!checked.ok) return null
-    return { action: checked.url, assertion: tokenQuery.data.openAssertion }
-  }, [tokenQuery.data, tokenQuery.isFetching, verifiedDirectContent])
-
-  const verifiedOrigin = verifiedDirectContent?.origin ?? (verifiedEmbed?.ok ? verifiedEmbed.origin : null)
-  const verifiedUrl = verifiedDirectContent?.baseUrl ?? (verifiedEmbed?.ok ? verifiedEmbed.url : null)
   const contentPreconnectOrigin = tokenQuery.data?.contentOrigin
     ? normalizeAllowedOrigin(tokenQuery.data.contentOrigin)
-    : null
-  if (verifiedEmbed?.ok) {
-    preconnect(verifiedEmbed.origin, { crossOrigin: "anonymous" })
-  }
+    : (verifiedEmbed?.ok ? verifiedEmbed.origin : null)
   if (contentPreconnectOrigin) {
     preconnect(contentPreconnectOrigin)
   }
+
   const errorInfo = !tokenQuery.isFetching && tokenQuery.isError
     ? classifyPageViewerError(tokenQuery.error)
     : null
-  const bridgeResetKey = verifiedUrl ? `${verifiedUrl}#${retryNonce}` : null
-  const directFrameName = `alook-page-frame-${openNonce}-${retryNonce}`
-  const directSubmitKey = verifiedDirectOpen
-    ? `${directFrameName}:${verifiedDirectOpen.action}:${verifiedDirectOpen.assertion}`
-    : null
-  const submitDirectOpenForm = useCallback((form: HTMLFormElement | null) => {
-    if (!form || !directSubmitKey || submittedFormKeyRef.current === directSubmitKey) return
-    submittedFormKeyRef.current = directSubmitKey
-    form.submit()
-  }, [directSubmitKey])
-
-  const { shellReady, fallbackRevealed, savedState, bootstrapError } = useOpenArtifactShellBridge({
-    frameRef,
+  const frameResetKey = verifiedEmbed?.ok ? `${verifiedEmbed.url}#${retryNonce}` : null
+  const { visible: contentVisible, markLoaded: handleFrameLoad, reset: resetFrameReveal } = usePageFrameReveal(
     open,
-    verifiedOrigin,
-    resetKey: bridgeResetKey,
-    themeScheme,
-    themeRevisionKey,
-    onConfirmClose,
-    onLeaveLosesWorkChange,
-  })
+    frameResetKey,
+  )
 
   const handleRetry = useCallback(() => {
     clearPrefetch()
-    setDirectLoadedKey(null)
+    resetFrameReveal()
     setRetryNonce((current) => current + 1)
     void tokenQuery.refetch()
-  }, [clearPrefetch, tokenQuery])
-
-  const handleDirectFrameLoad = useCallback(() => {
-    if (verifiedDirectContent && bridgeResetKey) {
-      setDirectLoadedKey(bridgeResetKey)
-    }
-  }, [bridgeResetKey, verifiedDirectContent])
-
-  const saveLabel = describePageSaveState(savedState)
-  const directLoaded = Boolean(verifiedDirectContent && bridgeResetKey && directLoadedKey === bridgeResetKey)
-  const contentVisible = Boolean(verifiedUrl) && (shellReady || fallbackRevealed || directLoaded)
+  }, [clearPrefetch, resetFrameReveal, tokenQuery])
 
   return (
     <SheetContent
@@ -475,7 +369,7 @@ function OpenArtifactSheetSurface({
       <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted/70 text-foreground/80">
-            <PageHeaderIcon kind={typeInfo.kind} />
+            <File className="size-4 shrink-0" aria-hidden="true" />
           </span>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <SheetTitle className="truncate text-sm font-medium sm:text-base">
@@ -483,22 +377,6 @@ function OpenArtifactSheetSurface({
             </SheetTitle>
             <SheetDescription className="flex items-center gap-2 truncate text-xs text-muted-foreground">
               <span>{typeInfo.label}</span>
-              {saveLabel && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span
-                    data-testid={tid.openArtifactStatus}
-                    className={cn(
-                      "inline-flex items-center gap-1",
-                      savedState === "unsaved" && "text-warning",
-                    )}
-                  >
-                    {savedState === "unsaved" && <AlertCircle className="size-3 shrink-0" aria-hidden="true" />}
-                    {savedState === "readonly" && <Lock className="size-3 shrink-0" aria-hidden="true" />}
-                    <span>{saveLabel}</span>
-                  </span>
-                </>
-              )}
             </SheetDescription>
           </div>
         </div>
@@ -526,33 +404,13 @@ function OpenArtifactSheetSurface({
             variant="ghost"
             size="icon-sm"
             tooltip="Close page"
-            onClick={onRequestClose}
+            onClick={onClose}
             className="size-11 sm:size-8"
           >
             <XIcon className="size-4" />
           </IconButton>
         </div>
       </header>
-
-      {confirmClose && (
-        <div
-          role="alert"
-          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/50 px-4 py-2 text-xs sm:px-5"
-        >
-          <span className="flex items-center gap-2 text-foreground">
-            <AlertCircle className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
-            <span>Unsaved changes may be lost if you close now.</span>
-          </span>
-          <div className="flex items-center gap-2">
-            <Button type="button" variant="ghost" size="sm" onClick={onCancelClose}>
-              Keep editing
-            </Button>
-            <Button type="button" variant="destructive" size="sm" onClick={onConfirmClose}>
-              Close anyway
-            </Button>
-          </div>
-        </div>
-      )}
 
       <div className="relative flex min-h-0 flex-1 flex-col bg-background">
         {(tokenQuery.isPending || tokenQuery.isFetching) && (
@@ -594,44 +452,7 @@ function OpenArtifactSheetSurface({
               <Button
                 type="button"
                 variant="outline"
-                onClick={onConfirmClose}
-              >
-                Close
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {!errorInfo && bootstrapError && (
-          <div
-            role="alert"
-            data-testid={tid.openArtifactStatus}
-            className="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-12 text-center"
-          >
-            <div className="flex flex-col items-center gap-3">
-              <div className="grid size-14 place-items-center rounded-full bg-muted text-muted-foreground">
-                <AlertCircle className="size-7" aria-hidden="true" />
-              </div>
-              <p className="max-w-65 text-sm font-medium text-foreground">Couldn&apos;t open {typeInfo.label}</p>
-              <p className="-mt-1.5 max-w-xs text-xs leading-relaxed text-muted-foreground">
-                This page couldn&apos;t finish loading. Try again in a moment.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                data-testid={tid.openArtifactRetry}
-                onClick={handleRetry}
-                className="gap-1.5"
-              >
-                <RefreshCw className="size-3.5" aria-hidden="true" />
-                <span>Retry</span>
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={onConfirmClose}
+                onClick={onClose}
               >
                 Close
               </Button>
@@ -657,14 +478,14 @@ function OpenArtifactSheetSurface({
             <Button
               type="button"
               variant="outline"
-              onClick={onConfirmClose}
+              onClick={onClose}
             >
               Close
             </Button>
           </div>
         )}
 
-        {verifiedUrl && page && !bootstrapError && (
+        {themedFrameUrl && page && (
           <>
             {!contentVisible && (
               <PageLoadingOverlay
@@ -675,12 +496,11 @@ function OpenArtifactSheetSurface({
               />
             )}
             <iframe
-              ref={frameRef}
-              name={verifiedDirectOpen ? directFrameName : undefined}
+              key={frameResetKey}
               title={page.title}
               data-testid={tid.openArtifactFrame}
-              src={verifiedDirectContent ? verifiedDirectContent.url : (verifiedDirectOpen ? undefined : verifiedUrl)}
-              onLoad={verifiedDirectContent ? handleDirectFrameLoad : undefined}
+              src={themedFrameUrl}
+              onLoad={handleFrameLoad}
               sandbox={OPEN_ARTIFACT_SANDBOX}
               allow={OPEN_ARTIFACT_FRAME_ALLOW}
               referrerPolicy="strict-origin"
@@ -690,17 +510,6 @@ function OpenArtifactSheetSurface({
                 contentVisible ? "opacity-100" : "opacity-0",
               )}
             />
-            {verifiedDirectOpen && (
-              <form
-                ref={submitDirectOpenForm}
-                method="POST"
-                target={directFrameName}
-                action={verifiedDirectOpen.action}
-                hidden
-              >
-                <input type="hidden" name="assertion" value={verifiedDirectOpen.assertion} />
-              </form>
-            )}
           </>
         )}
       </div>

@@ -370,7 +370,7 @@ describe("message send without follow flags & mark-based follow hints", () => {
     { argv: ["platform", "bot", "-h"], match: /repeat up to 20.*machineId.*backendId.*reason/s },
     { argv: ["pii", "add", "-h"], match: /pure sync TS default export.*immutable copy/s },
     { argv: ["schedule", "list", "-h"], match: /62 days.*ackResult/s },
-    { argv: ["page", "-h"], match: /"kind":"manifest".*"if_match":"<etag>\|null"/s },
+    { argv: ["page", "-h"], match: /preview.*upload.*list.*delete/s },
     { argv: ["page", "upload", "-h"], match: /16\s+MiB\s+compressed.*32\s+MiB\s+unpacked.*2,000\s+files/s },
   ])("documents exact JSON schemas and limits in $argv", async ({ argv, match }) => {
     await main(argv);
@@ -2661,9 +2661,9 @@ it("uploads a Page via page upload and attaches only its id on message send, ret
     expect(pageCreate).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
 
-    expect(await main(["page", "upload", "--dir", folder, "--cover", coverPath])).toBe(0);
+    expect(await main(["page", "upload", "--dir", folder, "--title", "Custom Title", "--cover", coverPath])).toBe(0);
     expect(upload).toHaveBeenCalledOnce();
-    expect(pageCreate).toHaveBeenCalledWith({ archiveAttachmentId: "archive-id" });
+    expect(pageCreate).toHaveBeenCalledWith({ archiveAttachmentId: "archive-id", title: "Custom Title" });
     expect(pageCover).toHaveBeenCalledWith({ id: "page_existing", data: new Uint8Array(png), contentType: "image/png" });
     expect(await mainWithStdin(["message", "send", "--page", "page_existing", "--target", "/s#0042/general", "--stdin"], "Review this Page")).toBe(0);
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ page: { id: "page_existing" }, content: { text: "Review this Page" }, nonce: expect.any(String) }));
@@ -2730,16 +2730,6 @@ it("lists the bot's own Page total and deletes by id through the canonical resou
   expect(JSON.parse(cap.lines().at(-1)!)).toEqual({ success: { deleted: true } });
 });
 
-it("requires a file version for Page writes before calling the server", async () => {
-  const page = vi.fn(async () => ({ results: [] }));
-  setApiForTesting(stubApi({ page }));
-  expect(await mainWithStdin(["page", "--id", "page_1", "--stdin"], JSON.stringify({ kind: "write", writes: [{ path: "index.html", content: "YQ==" }] }))).toBe(0);
-  expect(JSON.parse(cap.lines()[0])).toHaveProperty("error");
-  expect(page).not.toHaveBeenCalled();
-  expect(await mainWithStdin(["page", "--id", "page_1", "--stdin"], JSON.stringify({ kind: "write", writes: [{ path: "index.html", content: "YQ==", if_match: "prior-etag" }] }))).toBe(0);
-  expect(page).toHaveBeenCalledWith({ id: "page_1", operation: { kind: "write", writes: [{ path: "index.html", content: "YQ==", if_match: "prior-etag" }] } });
-});
-
 it("uploads required cover only during page upload and rejects removed cover commands/flags", async () => {
  const fs = await import("node:fs/promises"); const dir = await fs.mkdtemp(join(tmpdir(), "page-cli-cover-"));
  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=", "base64");
@@ -2782,68 +2772,23 @@ it("rolls back a newly created Page when cover upload fails, and reports page_id
  } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
 
-it("page guide, page local (with piped stdin and non-zero exit), and page preview work cleanly through CLI", async () => {
+it("page preview requires --out and rejects removed legacy page guide / page local subcommands", async () => {
   const fs = await import("node:fs/promises");
-  const tmp = await fs.mkdtemp(join(tmpdir(), "page-local-cli-"));
-  const runtimeDir = join(tmp, "runtime-root");
-  await fs.mkdir(join(runtimeDir, "runtime"), { recursive: true });
-  await fs.mkdir(join(runtimeDir, "guides", "docs", "reference"), { recursive: true });
-  await fs.writeFile(join(runtimeDir, "guides", "docs", "SKILL.md"), "# Docs Guide\nRun open-artifact create.\n");
-  await fs.writeFile(join(runtimeDir, "guides", "docs", "reference", "tabs.md"), "# Tabs\n");
-  await fs.writeFile(join(runtimeDir, "runtime", "cli.mjs"), [
-    'const args = process.argv.slice(2);',
-    'if (args[0] === "fail") { console.error("refused"); process.exit(1); }',
-    'if (args[0] === "open") { console.log(JSON.stringify({ url: "http://127.0.0.1:41234/docs/tok/" })); process.exit(0); }',
-    'let input = "";',
-    'if (args.includes("-")) { for await (const chunk of process.stdin) input += chunk; }',
-    'console.log(JSON.stringify({ argv: args, stdin: input }));',
-  ].join("\n") + "\n");
-  const prevRuntimeDir = process.env.ALOOK_PAGE_RUNTIME_DIR;
-  process.env.ALOOK_PAGE_RUNTIME_DIR = runtimeDir;
+  const tmp = await fs.mkdtemp(join(tmpdir(), "page-static-cli-"));
   try {
-    await main(["page", "guide", "--ref", "tabs.md"]);
-    expect(parseEnvelope(cap.lines()).error).toContain("--ref requires --type");
+    await fs.writeFile(join(tmp, "index.html"), "<h1>Static</h1>");
+    cap.lines().length = 0;
+    await main(["page", "preview", "--dir", tmp]);
+    expect(parseEnvelope(cap.lines()).error).toContain("--out <path> is required");
 
     cap.lines().length = 0;
     await main(["page", "guide", "--type", "docs"]);
-    const guideEnv = parseEnvelope(cap.lines()) as { success: { type: string; content: string; references: string[] } };
-    expect(guideEnv.success.type).toBe("docs");
-    expect(guideEnv.success.references).toEqual(["tabs.md"]);
-    expect(guideEnv.success.content).toContain("alook page local");
-    expect(guideEnv.success.content).toContain("# Docs Guide");
+    expect(parseEnvelope(cap.lines()).error).toBeDefined();
 
     cap.lines().length = 0;
-    await mainWithStdin(["page", "local", "update", "/tmp/d", "-"], '{"ops":["hello"]}');
-    const localEnv = parseEnvelope(cap.lines()) as { success: { exitCode: number; stdout: string } };
-    expect(localEnv.success.exitCode).toBe(0);
-    expect(JSON.parse(localEnv.success.stdout)).toEqual({ argv: ["update", "/tmp/d", "-"], stdin: '{"ops":["hello"]}' });
-
-    // Regression: parent `page` options (--out, --id, --stdin) must pass through untouched to `page local`.
-    cap.lines().length = 0;
-    await main(["page", "local", "archive", "/tmp/demo", "--out", "/tmp/result.zip"]);
-    const archiveEnv = parseEnvelope(cap.lines()) as { success: { exitCode: number; stdout: string } };
-    expect(archiveEnv.success.exitCode).toBe(0);
-    expect(JSON.parse(archiveEnv.success.stdout).argv).toEqual(["archive", "/tmp/demo", "--out", "/tmp/result.zip"]);
-
-    cap.lines().length = 0;
-    await main(["page", "local", "echo", "/tmp/demo", "--id", "example", "--type", "docs", "--json"]);
-    const idEnv = parseEnvelope(cap.lines()) as { success: { exitCode: number; stdout: string } };
-    expect(idEnv.success.exitCode).toBe(0);
-    expect(JSON.parse(idEnv.success.stdout).argv).toEqual(["echo", "/tmp/demo", "--id", "example", "--type", "docs", "--json"]);
-
-    cap.lines().length = 0;
-    await main(["page", "local", "fail"]);
-    expect(parseEnvelope(cap.lines())).toMatchObject({ error: "refused", code: "EXIT_1" });
-
-    const docDir = join(tmp, "doc-artifact");
-    await fs.mkdir(join(docDir, "doc"), { recursive: true });
-    await fs.writeFile(join(docDir, "doc", "doc.json"), JSON.stringify({ format: "oa-doc", tabs: {} }));
-    cap.lines().length = 0;
-    await main(["page", "preview", "--dir", docDir]);
-    expect(parseEnvelope(cap.lines()).error).toContain("--out <path> is required");
+    await main(["page", "local", "check", tmp]);
+    expect(parseEnvelope(cap.lines()).error).toBeDefined();
   } finally {
-    if (prevRuntimeDir === undefined) delete process.env.ALOOK_PAGE_RUNTIME_DIR;
-    else process.env.ALOOK_PAGE_RUNTIME_DIR = prevRuntimeDir;
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });

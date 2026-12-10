@@ -6,56 +6,45 @@ import { tid } from "@/lib/community/testids"
 describe("OpenArtifactCard", () => {
   it("renders a real cover image inside the convex plastic-glass frame with zero iframes and invokes onOpen", () => {
     const onOpen = vi.fn()
-    const docPage = { kind: "alook_page" as const, id: "pg_doc", type: "doc", title: "Q4 Launch Brief" }
-    const slidesPage = { kind: "alook_page" as const, id: "pg_deck", type: "slides", title: "Design Review" }
+    const firstPage = { kind: "alook_page" as const, id: "pg_launch", type: "page", title: "Q4 Launch Brief" }
+    const secondPage = { kind: "alook_page" as const, id: "pg_demo", type: "page", title: "Interactive Demo" }
 
     const { container } = render(
       <div>
-        <OpenArtifactCard page={docPage} sourceMessageId="msg_doc_1" onOpen={onOpen} />
-        <OpenArtifactCard page={slidesPage} onOpen={onOpen} />
+        <OpenArtifactCard page={firstPage} sourceMessageId="msg_1" onOpen={onOpen} />
+        <OpenArtifactCard page={secondPage} onOpen={onOpen} />
       </div>,
     )
 
     expect(container.querySelectorAll("iframe").length).toBe(0)
 
-    const docBtn = screen.getByTestId(tid.openArtifactCard("pg_doc"))
-    const slidesBtn = screen.getByTestId(tid.openArtifactCard("pg_deck"))
+    const firstBtn = screen.getByTestId(tid.openArtifactCard("pg_launch"))
+    const secondBtn = screen.getByTestId(tid.openArtifactCard("pg_demo"))
 
-    expect(docBtn.textContent).toContain("Q4 Launch Brief")
-    expect(docBtn.textContent).toContain("Document")
-    expect(docBtn.getAttribute("data-page-type")).toBe("doc")
-    expect(docBtn.getAttribute("data-has-cover")).toBe("true")
-    expect(slidesBtn.textContent).toContain("Design Review")
-    expect(slidesBtn.textContent).toContain("Slides")
+    expect(firstBtn.textContent).toContain("Q4 Launch Brief")
+    expect(firstBtn.textContent).toContain("Page")
+    expect(firstBtn.getAttribute("data-page-type")).toBe("page")
+    expect(firstBtn.getAttribute("data-has-cover")).toBe("true")
+    expect(secondBtn.textContent).toContain("Interactive Demo")
+    expect(secondBtn.textContent).toContain("Page")
 
-    const docImg = docBtn.querySelector("img") as HTMLImageElement | null
-    const slidesImg = slidesBtn.querySelector("img") as HTMLImageElement | null
-    expect(docImg?.getAttribute("src")).toBe("/api/community/pages/pg_doc/cover?sourceMessageId=msg_doc_1")
-    expect(docImg?.getAttribute("loading")).toBe("lazy")
-    expect(docImg?.getAttribute("decoding")).toBe("async")
-    expect(slidesImg?.getAttribute("src")).toBe("/api/community/pages/pg_deck/cover")
+    const firstImg = firstBtn.querySelector("img") as HTMLImageElement | null
+    const secondImg = secondBtn.querySelector("img") as HTMLImageElement | null
+    expect(firstImg?.getAttribute("src")).toBe("/api/community/pages/pg_launch/cover?sourceMessageId=msg_1")
+    expect(firstImg?.getAttribute("loading")).toBe("lazy")
+    expect(firstImg?.getAttribute("decoding")).toBe("async")
+    expect(secondImg?.getAttribute("src")).toBe("/api/community/pages/pg_demo/cover")
 
-    fireEvent.click(docBtn)
-    fireEvent.click(slidesBtn)
-    expect(onOpen).toHaveBeenNthCalledWith(1, { ...docPage, sourceMessageId: "msg_doc_1" })
-    expect(onOpen).toHaveBeenNthCalledWith(2, slidesPage)
+    fireEvent.click(firstBtn)
+    fireEvent.click(secondBtn)
+    expect(onOpen).toHaveBeenNthCalledWith(1, { ...firstPage, sourceMessageId: "msg_1" })
+    expect(onOpen).toHaveBeenNthCalledWith(2, secondPage)
   })
 
-  it("falls back in-place to the lightweight type SVG on 404/onError and retries when sourceMessageId changes", () => {
-    const types = [
-      { type: "docs", expected: "docs" },
-      { type: "slides", expected: "slides" },
-      { type: "sheets", expected: "sheets" },
-      { type: "whiteboard", expected: "whiteboard" },
-      { type: "design", expected: "design" },
-      { type: "data", expected: "data" },
-      { type: "motion", expected: "motion" },
-      { type: "design-system", expected: "design-system" },
-      { type: "page", expected: "page" },
-    ]
+  it("falls back in-place to the lightweight page SVG on 404/onError and retries when sourceMessageId changes", () => {
     const view = render(
       <OpenArtifactCard
-        page={{ kind: "alook_page", id: "pg_nocover", type: "sheets", title: "Hiring Plan" }}
+        page={{ kind: "alook_page", id: "pg_nocover", type: "page", title: "Hiring Plan" }}
         sourceMessageId="msg_1"
       />,
     )
@@ -67,11 +56,11 @@ describe("OpenArtifactCard", () => {
     fireEvent.error(img)
     expect(button.getAttribute("data-has-cover")).toBe("false")
     expect(button.querySelector("img")).toBeNull()
-    expect(button.querySelector('svg[data-fallback-kind="sheets"]')).not.toBeNull()
+    expect(button.querySelector('svg[data-fallback-kind="page"]')).not.toBeNull()
 
     view.rerender(
       <OpenArtifactCard
-        page={{ kind: "alook_page", id: "pg_nocover", type: "sheets", title: "Hiring Plan" }}
+        page={{ kind: "alook_page", id: "pg_nocover", type: "page", title: "Hiring Plan" }}
         sourceMessageId="msg_2"
       />,
     )
@@ -79,22 +68,12 @@ describe("OpenArtifactCard", () => {
     expect(button.querySelector("img")?.getAttribute("src")).toBe(
       "/api/community/pages/pg_nocover/cover?sourceMessageId=msg_2",
     )
-
-    for (const entry of types) {
-      view.rerender(
-        <OpenArtifactCard
-          page={{ kind: "alook_page", id: `pg_${entry.expected}`, type: entry.type, title: entry.expected }}
-        />,
-      )
-      const card = screen.getByTestId(tid.openArtifactCard(`pg_${entry.expected}`))
-      expect(card.querySelector(`svg[data-fallback-kind="${entry.expected}"]`)).not.toBeNull()
-    }
   })
 
   it("disables opening when disabled is true", () => {
     const onOpen = vi.fn()
-    const docPage = { kind: "alook_page" as const, id: "pg_disabled", type: "doc", title: "Locked" }
-    render(<OpenArtifactCard page={docPage} onOpen={onOpen} disabled />)
+    const lockedPage = { kind: "alook_page" as const, id: "pg_disabled", type: "page", title: "Locked" }
+    render(<OpenArtifactCard page={lockedPage} onOpen={onOpen} disabled />)
 
     const button = screen.getByTestId(tid.openArtifactCard("pg_disabled")) as HTMLButtonElement
     expect(button.disabled).toBe(true)
@@ -103,8 +82,8 @@ describe("OpenArtifactCard", () => {
   })
 
   it("keeps the button hit-box stationary by nesting the visual frame inside an inner surface wrapper", () => {
-    const docPage = { kind: "alook_page" as const, id: "pg_surface", type: "doc", title: "Hover Target" }
-    render(<OpenArtifactCard page={docPage} />)
+    const page = { kind: "alook_page" as const, id: "pg_surface", type: "page", title: "Hover Target" }
+    render(<OpenArtifactCard page={page} />)
 
     const button = screen.getByTestId(tid.openArtifactCard("pg_surface"))
     expect(button.tagName).toBe("BUTTON")
@@ -118,8 +97,8 @@ describe("OpenArtifactCard", () => {
     vi.useFakeTimers()
     try {
       const onPrefetch = vi.fn()
-      const docPage = { kind: "alook_page" as const, id: "pg_prefetch", type: "page", title: "Fast Page" }
-      const view = render(<OpenArtifactCard page={docPage} onPrefetch={onPrefetch} />)
+      const page = { kind: "alook_page" as const, id: "pg_prefetch", type: "page", title: "Fast Page" }
+      const view = render(<OpenArtifactCard page={page} onPrefetch={onPrefetch} />)
       const button = screen.getByTestId(tid.openArtifactCard("pg_prefetch"))
 
       fireEvent.pointerEnter(button)
@@ -136,7 +115,7 @@ describe("OpenArtifactCard", () => {
       vi.advanceTimersByTime(50)
       expect(onPrefetch).toHaveBeenCalledTimes(2)
 
-      view.rerender(<OpenArtifactCard page={docPage} onPrefetch={onPrefetch} disabled />)
+      view.rerender(<OpenArtifactCard page={page} onPrefetch={onPrefetch} disabled />)
       fireEvent.pointerEnter(button)
       vi.advanceTimersByTime(100)
       expect(onPrefetch).toHaveBeenCalledTimes(2)
