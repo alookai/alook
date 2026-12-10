@@ -16,6 +16,7 @@ import {
   formatAlookAuditCommand,
   formatAuditToolName,
 } from "@/lib/community/bots/audit-event-summary"
+import { formatImSenderLabel } from "@/lib/community/private-events"
 
 export function BotActivityRow({ event }: { event: AuditEvent }) {
   return (
@@ -172,6 +173,7 @@ function RowBody({ event }: { event: AuditEvent }) {
           : p.triggerName?.trim() || "IM"
       const chatLabel = p.chatLabel?.trim() || null
       const senderLabel = p.senderLabel?.trim() || "Unknown sender"
+      const displaySenderLabel = formatImSenderLabel(senderLabel) || senderLabel
       const summary = p.summary?.trim() || ""
       const header = chatLabel
         ? `${platformLabel} · ${chatLabel} · ${senderLabel}`
@@ -185,7 +187,7 @@ function RowBody({ event }: { event: AuditEvent }) {
               {chatLabel} <span className="text-muted-foreground/60">·</span>{" "}
             </>
           ) : null}
-          {senderLabel}
+          {displaySenderLabel}
           {summary ? (
             <>
               {" "}

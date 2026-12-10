@@ -100,7 +100,7 @@ export const MutedSystemEventRow = memo(function MutedSystemEventRow({
         {showSource ? (
           <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground">{source}</span>
         ) : null}
-        <span className="min-w-0 truncate text-muted-foreground" title={summary}>
+        <span className="min-w-0 truncate text-muted-foreground" title={event.summaryTitle ?? summary}>
           {summary}
         </span>
         {repeatCount ? (

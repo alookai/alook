@@ -10,11 +10,19 @@ export type PrivateEventItem = {
   eventKind: PrivateEventKind
   source: string
   summary: string
+  summaryTitle?: string
   provider?: string
   systemIcon?: SystemEventIconKind
   createdAt: string
   repeatCount?: number
 }
+
+const MAX_IM_SENDER_DISPLAY_UNITS = 16
+const MAX_ILINK_LOCAL_LEN = 12
+const MAX_OPAQUE_ID_LEN = 14
+const ILINK_SENDER_RE = /^([^\s@]+)@im\.(?:wechat|bot)$/i
+const OPAQUE_ID_PREFIX_RE = /^(?:ou|on|oc|cli|wxid|user)[_-][A-Za-z0-9_-]{8,}$/i
+const OPAQUE_ASCII_TOKEN_RE = /^[A-Za-z0-9._-]+$/
 
 function isKnownProvider(key: string): key is BotWebhookProvider {
   return Object.prototype.hasOwnProperty.call(BOT_WEBHOOK_PROVIDER_META, key)
@@ -23,6 +31,54 @@ function isKnownProvider(key: string): key is BotWebhookProvider {
 function cleanText(value: unknown, maxLen: number): string {
   if (typeof value !== "string") return ""
   return value.replace(/\s+/g, " ").trim().slice(0, maxLen)
+}
+
+function codePointDisplayUnits(cp: number): number {
+  return (cp >= 0x2600 && cp <= 0x27bf) || cp >= 0x2e80 ? 2 : 1
+}
+
+function isOpaqueImIdentifier(value: string): boolean {
+  if (/\s/.test(value) || value.startsWith("@") || value.length <= MAX_OPAQUE_ID_LEN) {
+    return false
+  }
+  if (OPAQUE_ID_PREFIX_RE.test(value)) return true
+  if (!OPAQUE_ASCII_TOKEN_RE.test(value)) return false
+  return /\d/.test(value) || value.length >= 20
+}
+
+export function formatImSenderLabel(raw: string): string {
+  const sender = cleanText(raw, 120)
+  if (!sender) return ""
+
+  const ilinkMatch = ILINK_SENDER_RE.exec(sender)
+  if (ilinkMatch) {
+    const localId = ilinkMatch[1]
+    return localId.length > MAX_ILINK_LOCAL_LEN
+      ? `${localId.slice(0, 6)}…${localId.slice(-4)}`
+      : localId
+  }
+
+  if (isOpaqueImIdentifier(sender)) {
+    return `${sender.slice(0, 7)}…${sender.slice(-4)}`
+  }
+
+  let totalUnits = 0
+  for (const ch of sender) {
+    totalUnits += codePointDisplayUnits(ch.codePointAt(0) ?? 0)
+  }
+  if (totalUnits <= MAX_IM_SENDER_DISPLAY_UNITS) {
+    return sender
+  }
+
+  let usedUnits = 0
+  let prefix = ""
+  for (const ch of sender) {
+    const units = codePointDisplayUnits(ch.codePointAt(0) ?? 0)
+    if (usedUnits + units > MAX_IM_SENDER_DISPLAY_UNITS - 1) break
+    prefix += ch
+    usedUnits += units
+  }
+  return `${prefix.trimEnd()}…`
 }
 
 function formatProviderSource(provider: string | undefined, fallbackName: string | undefined, defaultLabel: string): string {
@@ -68,16 +124,21 @@ export function privateEventFromAuditEvent(event: AuditEvent): PrivateEventItem 
   if (reason === "im") {
     const platform = cleanText(payload.platform, 40) || undefined
     const source = formatProviderSource(platform, cleanText(payload.triggerName, 48), "Messaging")
-    const sender = cleanText(payload.senderLabel, 60)
+    const rawSender = cleanText(payload.senderLabel, 120)
+    const sender = formatImSenderLabel(rawSender)
     const body = cleanText(payload.summary, 160)
     const summary = sender && body
       ? `${sender}: ${body}`.slice(0, 180)
       : body || sender || cleanText(payload.triggerName, 120) || "Message received"
+    const summaryTitle = rawSender !== sender
+      ? (rawSender && body ? `${rawSender}: ${body}`.slice(0, 220) : rawSender || undefined)
+      : undefined
     return {
       id: event.id,
       eventKind: "im",
       source,
       summary,
+      ...(summaryTitle ? { summaryTitle } : {}),
       ...(platform ? { provider: platform } : {}),
       createdAt: event.createdAt,
     }
