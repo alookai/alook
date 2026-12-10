@@ -113,4 +113,10 @@ describe("theme registry", () => {
     expect(categoryBlock?.[0]).toContain("color: var(--shipmas-teal) !important;")
     expect(categoryBlock?.[0]).toContain("font-size: 0.6875rem !important;")
   })
+
+  it("keeps theme-scope.tsx pinned to the @alook/shared/server-theme subpath instead of the root barrel", () => {
+    const source = readFileSync(resolve(__dirname, "./theme-scope.tsx"), "utf8")
+    expect(source).toContain('"@alook/shared/server-theme"')
+    expect(source).not.toMatch(/from\s+["']@alook\/shared["']/)
+  })
 })
