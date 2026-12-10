@@ -8,7 +8,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useEffect, useMemo, useRef } from "react"
 import { elementScroll, useVirtualizer, type Rect, type Virtualizer } from "@tanstack/react-virtual"
-import { Bot, Shield, UserMinus, Search, UserPlus, LogOut } from "@/components/icons/lucide";
+import { Shield, UserMinus, Search, UserPlus, LogOut } from "@/components/icons/lucide";
 import {
   ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
   ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent,
@@ -270,8 +270,16 @@ export function MemberList({
   }, [query, onSearch, source.signal, source])
 
   const items = useMemo(() => flattenGroups(members, Boolean(botAccess)), [botAccess, members])
-  const addedBotCount = useMemo(() => (botAccess ? members.filter(isChannelBotRow).length : 0), [botAccess, members])
   const duplicateNames = useMemo(() => computeDuplicateNames(members), [members])
+  const canAddBotNow = Boolean(botAccess?.canAddBot && botAccess.onAddBot)
+  const addBotDisabled = !canAddBotNow || botAccess?.actionable === false
+  const addBotTooltip = botAccess
+    ? !botAccess.canAddBot
+      ? "Only server admins can add bots to this channel"
+      : botAccess.viewerIsAdmin
+        ? "Add bots"
+        : "Add your bots"
+    : ""
   const scrollRef = useRef<HTMLDivElement>(null)
   const sentinelRef = useRef<HTMLDivElement>(null)
   const getScrollElement = useDeferredVirtualizerScrollElement(scrollRef)
@@ -305,7 +313,7 @@ export function MemberList({
   }, [onLoadMore, hasMore, loadingMore])
 
   if (loading && members.length === 0 && !query) {
-    return <MemberListSkeleton showSearch={Boolean(onSearch)} showAddMember={Boolean(onAddMember)} />
+    return <MemberListSkeleton showSearch={Boolean(onSearch)} showAddMember={Boolean(onAddMember || botAccess)} />
   }
 
   return (
@@ -370,7 +378,7 @@ export function MemberList({
             <Button variant="ghost" size="sm" disabled={!onRetry || retrying} onClick={onRetry}>{retrying ? "Retrying…" : "Retry"}</Button>
           </div>
         )}
-        {(onSearch || onAddMember) && (
+        {(onSearch || onAddMember || botAccess) && (
           <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
             {onSearch && (
               <div className="relative flex-1">
@@ -393,36 +401,18 @@ export function MemberList({
                 <UserPlus className="size-4" />
               </IconButton>
             )}
-          </div>
-        )}
-        {botAccess && (
-          <div
-            data-testid={tid.channelMembersBotAccessSummary}
-            className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/30 px-4 py-2.5"
-          >
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                <Bot className="size-3.5 shrink-0 text-muted-foreground" />
-                <span>Bots ({addedBotCount})</span>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {botAccess.policy === "admins_only"
-                  ? "Admins only can add bots."
-                  : "Members can add their own bots."}
-              </p>
-            </div>
-            {botAccess.canAddBot && botAccess.onAddBot && (
-              <Button
-                variant="outline"
-                size="xs"
+            {!onAddMember && botAccess && (
+              <IconButton variant="ghost" size="icon"
                 type="button"
                 data-testid={tid.channelMembersAddBotButton}
-                disabled={botAccess.actionable === false}
-                onClick={botAccess.onAddBot}
+                disabled={addBotDisabled}
+                tooltipWhenDisabled
+                onClick={canAddBotNow ? botAccess.onAddBot : undefined}
+                className="grid size-9 shrink-0 place-items-center rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                tooltip={addBotTooltip}
               >
-                <UserPlus className="size-3" />
-                Add bot
-              </Button>
+                <UserPlus className="size-4" />
+              </IconButton>
             )}
           </div>
         )}

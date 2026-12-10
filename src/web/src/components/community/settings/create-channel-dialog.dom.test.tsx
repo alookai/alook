@@ -1,7 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { act, render } from "@/test/react-dom-harness"
+import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { CreateChannelDialog } from "./create-channel-dialog"
+
+async function chooseBotAccessOption(policy: "all" | "members_can_add" | "admins_only") {
+  const trigger = document.body.querySelector(`[data-testid="${tid.channelBotAccessGroup}"]`) as HTMLElement
+  expect(trigger).not.toBeNull()
+  await act(async () => {
+    fireEvent.click(trigger)
+  })
+  const option = await waitFor(() => {
+    const el = document.body.querySelector(`[data-testid="${tid.channelBotAccessOption(policy)}"]`) as HTMLElement | null
+    expect(el).not.toBeNull()
+    return el!
+  })
+  await act(async () => {
+    fireEvent.pointerDown(option)
+    fireEvent.click(option)
+  })
+}
 
 describe("CreateChannelDialog bot access policy", () => {
   afterEach(() => {
@@ -28,12 +45,9 @@ describe("CreateChannelDialog bot access policy", () => {
         nameInput.dispatchEvent(new Event("input", { bubbles: true }))
       })
 
-      expect(document.body.querySelector(`[data-testid="${tid.channelBotAccessGroup}"]`)).not.toBeNull()
-      const adminsOption = document.body.querySelector(`[data-testid="${tid.channelBotAccessOption("admins_only")}"]`) as HTMLElement
-      expect(adminsOption).not.toBeNull()
-      await act(async () => {
-        adminsOption.click()
-      })
+      expect(document.body.textContent).toContain("Every bot in this server can participate.")
+      await chooseBotAccessOption("admins_only")
+      expect(document.body.textContent).toContain("Only server admins can add bots to participate.")
       // Create mode does not show the edit-only tightening note.
       expect(document.body.querySelector(`[data-testid="${tid.channelBotAccessTightenNote}"]`)).toBeNull()
 
@@ -68,10 +82,8 @@ describe("CreateChannelDialog bot access policy", () => {
       expect(document.body.querySelector(`[data-testid="${tid.channelReadOnlySwitch}"]`)).not.toBeNull()
       expect(document.body.querySelector(`[data-testid="${tid.channelBotAccessTightenNote}"]`)).toBeNull()
 
-      const membersOption = document.body.querySelector(`[data-testid="${tid.channelBotAccessOption("members_can_add")}"]`) as HTMLElement
-      await act(async () => {
-        membersOption.click()
-      })
+      await chooseBotAccessOption("members_can_add")
+      expect(document.body.textContent).toContain("Only added bots participate; members can add their own bots.")
 
       const note = document.body.querySelector(`[data-testid="${tid.channelBotAccessTightenNote}"]`)
       expect(note?.textContent).toContain("Admin bots stay added")

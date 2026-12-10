@@ -13,6 +13,7 @@ import type { ChannelBotAccessPolicy, ChannelPostingPolicy, ChannelType } from "
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { FieldLabel } from "@/components/ui/field"
 import { Switch } from "@/components/ui/switch"
 
@@ -63,6 +64,8 @@ export function CreateChannelDialog({
     { value: "forum", label: "Forum", desc: "Create a space for organized discussions" },
   ]
 
+  const selectedBotAccessOption =
+    BOT_ACCESS_OPTIONS.find((o) => o.value === botAccessPolicy) ?? BOT_ACCESS_OPTIONS[0]!
   const namePreview = previewSlug(name)
   const submit = () => {
     if (!namePreview.slug || (editing && !dirty)) return
@@ -152,32 +155,41 @@ export function CreateChannelDialog({
           )}
           {canEditBotAccessPolicy && (
             <div className="space-y-2">
-              <div className="text-xs text-muted-foreground">Bot access</div>
-              <RadioGroup
-                data-testid={tid.channelBotAccessGroup}
-                value={botAccessPolicy}
-                onValueChange={(value) => setBotAccessPolicy(value as ChannelBotAccessPolicy)}
-                aria-label="Bot access"
-                className="gap-1"
-              >
-                {BOT_ACCESS_OPTIONS.map((o) => (
-                  <FieldLabel
-                    key={o.value}
-                    data-testid={tid.channelBotAccessOption(o.value)}
-                    data-selected={botAccessPolicy === o.value || undefined}
-                    className={[
-                      "flex w-full items-start gap-3 rounded-lg border p-2 text-left cursor-pointer transition-colors",
-                      botAccessPolicy === o.value ? "bg-accent" : "hover:bg-accent/40",
-                    ].join(" ")}
+              <Card size="sm" className="bg-muted/35">
+                <CardContent className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div id="channel-bot-access-label" className="text-sm font-medium text-foreground">Bot access</div>
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      {selectedBotAccessOption.desc}
+                    </p>
+                  </div>
+                  <Select
+                    items={BOT_ACCESS_OPTIONS}
+                    value={botAccessPolicy}
+                    onValueChange={(value) => { if (value) setBotAccessPolicy(value as ChannelBotAccessPolicy) }}
                   >
-                    <RadioGroupItem value={o.value} className="mt-0.5" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-medium">{o.label}</span>
-                      <span className="block text-xs text-muted-foreground">{o.desc}</span>
-                    </span>
-                  </FieldLabel>
-                ))}
-              </RadioGroup>
+                    <SelectTrigger
+                      aria-labelledby="channel-bot-access-label"
+                      data-testid={tid.channelBotAccessGroup}
+                      size="sm"
+                      className="mt-0.5 shrink-0 bg-background"
+                    >
+                      <SelectValue>{selectedBotAccessOption.label}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent align="end" alignItemWithTrigger={false}>
+                      {BOT_ACCESS_OPTIONS.map((o) => (
+                        <SelectItem
+                          key={o.value}
+                          value={o.value}
+                          data-testid={tid.channelBotAccessOption(o.value)}
+                        >
+                          {o.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </CardContent>
+              </Card>
               {editing && initialBotAccessPolicy === "all" && botAccessPolicy !== "all" && (
                 <p
                   data-testid={tid.channelBotAccessTightenNote}

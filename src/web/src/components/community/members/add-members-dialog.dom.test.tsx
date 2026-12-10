@@ -221,6 +221,23 @@ describe("AddMembersDialog native membership lifecycle", () => {
     const renderedRows = dialog.querySelectorAll('[data-slot="people-picker-row"]')
     expect(renderedRows.length).toBeGreaterThan(0)
     expect(renderedRows.length).toBeLessThan(40)
+    expect(dialog.querySelector('input[placeholder="Search members"]')).not.toBeNull()
     view.unmount()
+
+    const botView = render(
+      <CommunityTestProvider client={owner.client} registry={owner.registry} retainOwner>
+        <AddMembersDialog
+          title="Add bots to /alerts"
+          subtitle="Members can add their own bots."
+          searchPlaceholder="Search bots"
+          candidates={manyCandidates.slice(0, 3)}
+          queryState={{ loading: false, resolved: true, error: false, retrying: false, retry: vi.fn() }}
+          onAdd={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </CommunityTestProvider>,
+    )
+    expect(screen.getByRole("dialog").querySelector('input[placeholder="Search bots"]')).not.toBeNull()
+    botView.unmount()
   })
 })

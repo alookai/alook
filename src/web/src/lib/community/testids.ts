@@ -150,7 +150,6 @@ export const tid = {
   channelBotAccessOption: (policy: string) => `community-channel-bot-access-${policy}`,
   channelBotAccessTightenNote: "community-channel-bot-access-tighten-note",
   channelBotAccessIndicator: (id: string) => `community-channel-bot-access-indicator-${id}`,
-  channelMembersBotAccessSummary: "community-channel-members-bot-access-summary",
   channelMembersAddBotButton: "community-channel-members-add-bot",
   channelMembersRemoveBotButton: (userId: string) => `community-channel-members-remove-bot-${userId}`,
   settingsChannels: "community-settings-channels",

@@ -98,6 +98,7 @@ export function AddMembersDialog({
   scopeId = "members",
   title,
   subtitle,
+  searchPlaceholder = "Search members",
   candidates,
   queryState,
   hasMore = false,
@@ -110,6 +111,7 @@ export function AddMembersDialog({
   scopeId?: string
   title: string
   subtitle: string
+  searchPlaceholder?: string
   candidates: AddableCandidate[]
   queryState: PeoplePickerAsyncState
   hasMore?: boolean
@@ -207,7 +209,7 @@ export function AddMembersDialog({
                 setQuery(next)
                 onSearch?.(next)
               }}
-              placeholder="Search members"
+              placeholder={searchPlaceholder}
               className="h-10 rounded-xl pl-9.5 text-sm"
             />
           </label>

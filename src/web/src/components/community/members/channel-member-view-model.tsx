@@ -623,6 +623,7 @@ export function useChannelMemberViewModel({
               : "Members can add their own bots. Admins can add any server bot."
             : "Added members can see and post here."
         }
+        searchPlaceholder={isRestrictedPublicChannel ? "Search bots" : undefined}
         candidates={candidates}
         hasMore={Boolean(addableChannelMembers.hasMore)}
         loadingMore={Boolean(addableChannelMembers.loadingMore)}

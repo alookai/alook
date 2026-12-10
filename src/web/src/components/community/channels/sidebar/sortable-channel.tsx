@@ -7,7 +7,8 @@ import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import { useCommunityPreviewNavigation } from "../../shell/community-preview-navigation"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import { BellOff, Bot, Loader2, Pencil, Trash2, Users } from "@/components/icons/lucide";
+import { BotOff } from "lucide-react"
+import { BellOff, Loader2, Pencil, Trash2, Users } from "@/components/icons/lucide";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { EntityIcon } from "../../entity-icon"
 import { ChannelDndBinding, useChannelDndRow } from "./channel-dnd"
@@ -140,9 +141,7 @@ export const SortableChannel = memo(function SortableChannel({
   }
   const botAccessTooltip = ch.botAccessPolicy === "admins_only"
     ? "Bot access: Admins only"
-    : ch.botAccessPolicy === "members_can_add"
-      ? "Bot access: Members can add their bots"
-      : null
+    : null
   const content = (
     <>
       {showLine && <DropLine side={lineSide} />}
@@ -166,7 +165,7 @@ export const SortableChannel = memo(function SortableChannel({
               />
             }
           >
-            <Bot className="size-3.5" />
+            <BotOff className="size-3.5" />
           </TooltipTrigger>
           <TooltipContent>{botAccessTooltip}</TooltipContent>
         </Tooltip>

@@ -14,7 +14,9 @@ import {
   publishCommunityForumFeed,
 } from "@/lib/community-db/sync"
 import { tid } from "@/lib/community/testids"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { ChannelSidebar } from "./channel-sidebar"
+import { SortableChannel } from "./sortable-channel"
 import { useChannelTree } from "./use-channel-tree"
 
 const api = vi.hoisted(() => vi.fn())
@@ -221,5 +223,44 @@ describe("SortableChannel stale Forum row hover/focus prefetch", () => {
       await Promise.resolve()
     })
     expect(threadCalls()).toHaveLength(0)
+  })
+})
+
+describe("SortableChannel bot access policy indicator", () => {
+  it("shows BotOff indicator only on admins_only channels and keeps members_can_add and all rows clean", async () => {
+    const owner = await createCommunityQueryOwner("u_viewer")
+    const view = render(
+      <CommunityTestProvider client={owner.client} registry={owner.registry} retainOwner>
+        <TooltipProvider delay={0}>
+          <div>
+            <SortableChannel
+              ch={{ id: "ch_admins", name: "admins-only", type: "text", unread: false, active: false, botAccessPolicy: "admins_only" }}
+              active={false}
+              onClick={() => {}}
+              canReorder={false}
+            />
+            <SortableChannel
+              ch={{ id: "ch_members", name: "member-bots", type: "text", unread: false, active: false, botAccessPolicy: "members_can_add" }}
+              active={false}
+              onClick={() => {}}
+              canReorder={false}
+            />
+            <SortableChannel
+              ch={{ id: "ch_all", name: "general", type: "text", unread: false, active: false, botAccessPolicy: "all" }}
+              active={false}
+              onClick={() => {}}
+              canReorder={false}
+            />
+          </div>
+        </TooltipProvider>
+      </CommunityTestProvider>,
+    )
+    const adminsIndicator = view.queryByTestId(tid.channelBotAccessIndicator("ch_admins"))
+    expect(adminsIndicator).not.toBeNull()
+    expect(adminsIndicator?.getAttribute("aria-label")).toBe("Bot access: Admins only")
+    expect(adminsIndicator?.querySelector("svg")).not.toBeNull()
+
+    expect(view.queryByTestId(tid.channelBotAccessIndicator("ch_members"))).toBeNull()
+    expect(view.queryByTestId(tid.channelBotAccessIndicator("ch_all"))).toBeNull()
   })
 })

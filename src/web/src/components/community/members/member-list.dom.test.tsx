@@ -1,11 +1,26 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { act, render } from "@/test/react-dom-harness"
+import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CurrentUserProvider } from "@/contexts/community/current-user"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { resetHoverTooltipWarmupForTests } from "@/hooks/use-hover-tooltip-delay"
 import { tid } from "@/lib/community/testids"
 import type { Member } from "@/lib/community/models/people"
 import { MemberList } from "./member-list"
+
+function stubHoverCapable(matches: boolean) {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("hover: hover") ? matches : false,
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }))
+}
 
 const VIEWER_USER = {
   id: "viewer",
@@ -32,7 +47,9 @@ function makeMembers(count: number): Member[] {
 
 describe("MemberList deferred scroll-element attachment", () => {
   afterEach(() => {
+    resetHoverTooltipWarmupForTests()
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   it("paints visible rows immediately from initialRect before rAF and attaches ResizeObserver on the next frame", async () => {
@@ -109,7 +126,7 @@ describe("MemberList deferred scroll-element attachment", () => {
     }
   })
 
-  it("renders restricted public channel bot access summary, Add bot action, and owner/admin Remove bot controls", async () => {
+  it("reuses the header + icon button for restricted public channels without a separate banner and supports owner/admin bot removal", async () => {
     const { client, registry } = await createCommunityQueryOwner("viewer", {
       defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
     })
@@ -160,31 +177,34 @@ describe("MemberList deferred scroll-element attachment", () => {
     const view = render(
       <CommunityTestProvider client={client} registry={registry} retainOwner>
         <CurrentUserProvider initialUser={VIEWER_USER}>
-          <MemberList
-            scopeId="srv-bot-access"
-            members={members}
-            myRole="member"
-            currentUserId="viewer"
-            botAccess={{
-              policy: "members_can_add",
-              actionable: true,
-              unitLabel: "alerts",
-              canAddBot: true,
-              viewerIsAdmin: false,
-              onAddBot,
-              onRemoveBot,
-            }}
-          />
+          <TooltipProvider delay={0}>
+            <MemberList
+              scopeId="srv-bot-access"
+              members={members}
+              onSearch={vi.fn()}
+              myRole="member"
+              currentUserId="viewer"
+              botAccess={{
+                policy: "members_can_add",
+                actionable: true,
+                unitLabel: "alerts",
+                canAddBot: true,
+                viewerIsAdmin: false,
+                onAddBot,
+                onRemoveBot,
+              }}
+            />
+          </TooltipProvider>
         </CurrentUserProvider>
       </CommunityTestProvider>,
     )
     try {
-      const summary = view.container.querySelector(`[data-testid="${tid.channelMembersBotAccessSummary}"]`)
-      expect(summary?.textContent).toContain("Bots (2)")
-      expect(summary?.textContent).toContain("Members can add their own bots.")
+      expect(view.container.textContent).not.toContain("Bots (2)")
 
       const addBotBtn = view.container.querySelector(`[data-testid="${tid.channelMembersAddBotButton}"]`) as HTMLButtonElement
       expect(addBotBtn).not.toBeNull()
+      expect(addBotBtn.disabled).toBe(false)
+      expect(addBotBtn.getAttribute("aria-label")).toBe("Add your bots")
       await act(async () => {
         addBotBtn.click()
       })
@@ -209,6 +229,114 @@ describe("MemberList deferred scroll-element attachment", () => {
       expect(onRemoveBot).toHaveBeenCalledWith("b-own", expect.anything())
     } finally {
       view.unmount()
+    }
+  })
+
+  it("shows enabled Add bots for admins, disabled hover-tooltip button for members in admins_only, and no + button on all channels", async () => {
+    stubHoverCapable(true)
+    const { client, registry } = await createCommunityQueryOwner("viewer", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    })
+    const onAddBot = vi.fn()
+    const onRemoveBot = vi.fn().mockResolvedValue(undefined)
+    const members = makeMembers(2)
+
+    const adminView = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <TooltipProvider delay={0}>
+            <MemberList
+              scopeId="srv-bot-admin"
+              members={members}
+              onSearch={vi.fn()}
+              myRole="admin"
+              currentUserId="viewer"
+              botAccess={{
+                policy: "admins_only",
+                actionable: true,
+                unitLabel: "ops",
+                canAddBot: true,
+                viewerIsAdmin: true,
+                onAddBot,
+                onRemoveBot,
+              }}
+            />
+          </TooltipProvider>
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    try {
+      const adminAddBtn = adminView.container.querySelector(`[data-testid="${tid.channelMembersAddBotButton}"]`) as HTMLButtonElement
+      expect(adminAddBtn).not.toBeNull()
+      expect(adminAddBtn.disabled).toBe(false)
+      expect(adminAddBtn.getAttribute("aria-label")).toBe("Add bots")
+      await act(async () => {
+        adminAddBtn.click()
+      })
+      expect(onAddBot).toHaveBeenCalledTimes(1)
+    } finally {
+      adminView.unmount()
+    }
+
+    const memberView = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <TooltipProvider delay={0}>
+            <MemberList
+              scopeId="srv-bot-member-blocked"
+              members={members}
+              onSearch={vi.fn()}
+              myRole="member"
+              currentUserId="viewer"
+              botAccess={{
+                policy: "admins_only",
+                actionable: true,
+                unitLabel: "ops",
+                canAddBot: false,
+                viewerIsAdmin: false,
+                onAddBot: undefined,
+                onRemoveBot,
+              }}
+            />
+          </TooltipProvider>
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    try {
+      const memberAddBtn = memberView.container.querySelector(`[data-testid="${tid.channelMembersAddBotButton}"]`) as HTMLButtonElement
+      expect(memberAddBtn).not.toBeNull()
+      expect(memberAddBtn.disabled).toBe(true)
+      expect(memberAddBtn.getAttribute("aria-label")).toBe("Only server admins can add bots to this channel")
+
+      const disabledTrigger = memberView.container.querySelector<HTMLElement>('[data-slot="icon-button-disabled-trigger"]')
+      expect(disabledTrigger).not.toBeNull()
+      fireEvent.focus(disabledTrigger!)
+      await waitFor(() => {
+        expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toContain(
+          "Only server admins can add bots to this channel",
+        )
+      })
+    } finally {
+      memberView.unmount()
+    }
+
+    const allView = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="srv-bot-all"
+            members={members}
+            onSearch={vi.fn()}
+            myRole="member"
+            currentUserId="viewer"
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    try {
+      expect(allView.container.querySelector(`[data-testid="${tid.channelMembersAddBotButton}"]`)).toBeNull()
+    } finally {
+      allView.unmount()
     }
   })
 })

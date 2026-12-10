@@ -98,7 +98,7 @@ describe("member action identity contract", () => {
   it("keeps loading inside the real toolbar and scroll ownership", () => {
     const source = resolvedRawInput0
     expect(source).toContain(
-      "<MemberListSkeleton showSearch={Boolean(onSearch)} showAddMember={Boolean(onAddMember)} />",
+      "<MemberListSkeleton showSearch={Boolean(onSearch)} showAddMember={Boolean(onAddMember || botAccess)} />",
     )
     expect(source).toContain(
       'className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3"',
