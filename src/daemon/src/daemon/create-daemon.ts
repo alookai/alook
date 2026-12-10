@@ -171,14 +171,12 @@ export function emitImplicitTypingStopOnSend(args: {
   agentId: string;
   targetChannel?: string;
   targetChannelId?: string;
-  follow?: "start" | "end";
   isFollowed?: boolean;
   typingTracker: Pick<TypingScopeTracker, "remove" | "resolveChannelId">;
   reportAgentTypingStop?: (info: { agentId: string; channelId: string }) => void;
 }): void {
   if (args.subcommand !== "send") return;
-  if (args.follow === "start") return;
-  if (args.follow !== "end" && args.isFollowed) return;
+  if (args.isFollowed) return;
   const channelId = args.targetChannelId
     ?? (args.targetChannel ? args.typingTracker.resolveChannelId(args.agentId, args.targetChannel) : undefined);
   if (!channelId) return;
@@ -736,6 +734,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     follow: {
       applyMutation: (input) => {
         followMutationGeneration += 1;
+        if (input.state === "following" && input.channelId) {
+          clearPendingAutoUnfollow(input.agentId, [input.channelId]);
+        }
         followWatchdogRef?.applyMutation(input);
         if (input.state === "following") {
           if (input.channelId) {
@@ -853,7 +854,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         agentId,
         targetChannel: sendTarget?.channel,
         targetChannelId: sendTarget?.channelId,
-        follow: sendTarget?.follow,
         isFollowed,
         typingTracker,
         reportAgentTypingStop: channelRef?.reportAgentTypingStop?.bind(channelRef),
@@ -1245,6 +1245,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   const followHydrationRetryDelaysMs = opts.followHydrationRetryDelaysMs && opts.followHydrationRetryDelaysMs.length > 0
     ? opts.followHydrationRetryDelaysMs
     : FOLLOW_HYDRATION_RETRY_DELAYS_MS;
+  const pendingAutoUnfollowByBot = new Map<string, Set<string>>();
+  const autoUnfollowRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   function cancelFollowHydrationRetry(): void {
     if (followHydrationRetryTimer !== null) {
@@ -1253,15 +1255,122 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     }
   }
 
+  function clearPendingAutoUnfollow(botId: string, channelIds: readonly string[]): void {
+    const pending = pendingAutoUnfollowByBot.get(botId);
+    if (!pending) return;
+    for (const id of channelIds) {
+      pending.delete(id);
+    }
+    if (pending.size === 0) {
+      pendingAutoUnfollowByBot.delete(botId);
+      const timer = autoUnfollowRetryTimers.get(botId);
+      if (timer) {
+        clearTimeout(timer);
+        autoUnfollowRetryTimers.delete(botId);
+      }
+    }
+  }
+
+  function cancelAllAutoUnfollowRetries(): void {
+    for (const timer of autoUnfollowRetryTimers.values()) {
+      clearTimeout(timer);
+    }
+    autoUnfollowRetryTimers.clear();
+    pendingAutoUnfollowByBot.clear();
+  }
+
+  function filterPendingAutoUnfollows(
+    botId: string,
+    entries: DaemonFollowedChannelEntry[],
+  ): DaemonFollowedChannelEntry[] {
+    const pending = pendingAutoUnfollowByBot.get(botId);
+    if (!pending || pending.size === 0) return entries;
+    return entries.filter((entry) => !entry.channelId || !pending.has(entry.channelId));
+  }
+
   function applyFollowSnapshot(followSnapshot: Record<string, DaemonFollowedChannelEntry[]>): void {
+    const filteredSnapshot: Record<string, DaemonFollowedChannelEntry[]> = {};
+    for (const [agentId, entries] of Object.entries(followSnapshot)) {
+      filteredSnapshot[agentId] = filterPendingAutoUnfollows(agentId, entries);
+    }
     const agentsSnapshot = manager.snapshot().agents;
-    for (const agentId of Object.keys(followSnapshot)) {
+    for (const agentId of Object.keys(filteredSnapshot)) {
       followWatchdogRef?.observeAgentActivity(agentId, isAgentBusy(agentsSnapshot[agentId]));
     }
-    followWatchdogRef?.hydrateAll(followSnapshot);
-    for (const agentId of Object.keys(followSnapshot)) {
+    followWatchdogRef?.hydrateAll(filteredSnapshot);
+    for (const agentId of Object.keys(filteredSnapshot)) {
       if (manager.agentActivity(agentId) === "running") {
         activateFollowedTypingChannels(agentId);
+      }
+    }
+  }
+
+  function scheduleAutoUnfollowRetry(botId: string, attempt: number): void {
+    if (stopping) return;
+    const pending = pendingAutoUnfollowByBot.get(botId);
+    if (!pending || pending.size === 0) return;
+    const existing = autoUnfollowRetryTimers.get(botId);
+    if (existing) clearTimeout(existing);
+    const delayMs = followHydrationRetryDelaysMs[Math.min(attempt, followHydrationRetryDelaysMs.length - 1)]!;
+    const timer = setTimeout(() => {
+      autoUnfollowRetryTimers.delete(botId);
+      const ids = [...(pendingAutoUnfollowByBot.get(botId) ?? [])];
+      if (stopping || ids.length === 0) return;
+      void unfollowBotChannelsHttp(botId, ids, attempt + 1);
+    }, delayMs);
+    timer.unref?.();
+    autoUnfollowRetryTimers.set(botId, timer);
+  }
+
+  async function unfollowBotChannelsHttp(
+    botId: string,
+    channelIds: string[],
+    attempt = 0,
+  ): Promise<void> {
+    const uniqueIds = [...new Set(channelIds.map((id) => id.trim()).filter(Boolean))];
+    if (uniqueIds.length === 0 || stopping) return;
+    let pending = pendingAutoUnfollowByBot.get(botId);
+    if (!pending) {
+      pending = new Set();
+      pendingAutoUnfollowByBot.set(botId, pending);
+    }
+    for (const id of uniqueIds) pending.add(id);
+
+    try {
+      const res = await fetch(`${opts.serverUrl}/api/community/daemon/follow`, {
+        method: "DELETE",
+        headers: {
+          authorization: `Bearer ${opts.machineKey}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ botId, channelIds: uniqueIds }),
+        signal: AbortSignal.any([stopAbort.signal, AbortSignal.timeout(FOLLOW_HYDRATION_TIMEOUT_MS)]),
+      });
+      if (res.ok || res.status === 400 || res.status === 403 || res.status === 404) {
+        clearPendingAutoUnfollow(botId, uniqueIds);
+        if (!res.ok && !stopping) {
+          log.warn("follow auto-unfollow request rejected", { botId, channelIds: uniqueIds, status: res.status });
+        }
+        return;
+      }
+      if (!stopping) {
+        log.warn("follow auto-unfollow request failed; scheduling retry", {
+          botId,
+          channelIds: uniqueIds,
+          status: res.status,
+          attempt,
+        });
+        scheduleAutoUnfollowRetry(botId, attempt);
+      }
+    } catch (err) {
+      if (!stopping) {
+        log.warn("follow auto-unfollow request errored; scheduling retry", {
+          botId,
+          channelIds: uniqueIds,
+          attempt,
+          err: err instanceof Error ? err.message : String(err),
+        });
+        scheduleAutoUnfollowRetry(botId, attempt);
       }
     }
   }
@@ -1846,7 +1955,23 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     syncAgentFollow: async (agentId) => {
       const result = await fetchBotFollowsHttp(agentId);
       if (!result.ok) return null;
-      return result.follows[agentId] ?? [];
+      return filterPendingAutoUnfollows(agentId, result.follows[agentId] ?? []);
+    },
+    onAutoUnfollow: async (agentId, entries) => {
+      followMutationGeneration += 1;
+      const channelIds: string[] = [];
+      for (const entry of entries) {
+        const channelId = entry.channelId || typingTracker.resolveChannelId(agentId, entry.channel);
+        if (channelId) {
+          channelIds.push(channelId);
+          if (typingTracker.remove(agentId, channelId)) {
+            channelRef?.reportAgentTypingStop?.({ agentId, channelId });
+          }
+        }
+      }
+      if (channelIds.length > 0) {
+        await unfollowBotChannelsHttp(agentId, channelIds);
+      }
     },
     ...opts.channelFollowClock,
   });
@@ -2104,6 +2229,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       manager.beginShutdown();
       selfSleepScheduler?.stop();
       cancelFollowHydrationRetry();
+      cancelAllAutoUnfollowRetries();
       followWatchdogRef?.stop();
 
       for (const agentId of [...typingHeartbeats.keys()]) {

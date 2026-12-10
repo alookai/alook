@@ -474,7 +474,6 @@ export const CommunityAgentSendRequestSchema = z
     seenUpToSeq: CommunityAgentSeqSchema.optional(),
     replyToSeq: CommunityAgentPositiveSeqSchema.optional(),
     force: z.boolean().optional(),
-    follow: z.enum(["start", "end"]).optional(),
     nonce: z.string().min(1).max(128).optional(),
   })
   .superRefine((d, ctx) => {

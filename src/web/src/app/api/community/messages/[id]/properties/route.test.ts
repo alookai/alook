@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from "next/server"
 
 const mockResolve = vi.fn()
 const mockGetChannelType = vi.fn()
+const mockGetChannel = vi.fn()
+const mockGetThreadChannelByParentMessage = vi.fn()
 const mockListTags = vi.fn()
 const mockMutateTags = vi.fn()
 const mockListReactions = vi.fn()
@@ -12,6 +14,12 @@ const mockGetMessageMark = vi.fn()
 const mockOtherBotMarks = vi.fn()
 const mockMarkMessage = vi.fn()
 const mockUnmarkMessage = vi.fn()
+const mockListFollowingMarks = vi.fn()
+const mockHasBotChannelFollow = vi.fn()
+const mockSetBotChannelFollow = vi.fn()
+const mockClearBotChannelFollow = vi.fn()
+const mockGetFollowingBotProfile = vi.fn()
+const mockFanOutToChannel = vi.fn()
 
 const replicaDb = { __db: "replica" }
 const primaryDb = { __db: "primary" }
@@ -24,9 +32,28 @@ vi.mock("@/lib/db", () => ({
 vi.mock("@/lib/community/server/resolve-message-ref.server", () => ({
   resolveMessageRefForBot: (...args: unknown[]) => mockResolve(...args),
 }))
+vi.mock("@/lib/community/server/fanout.server", () => ({
+  fanOutToChannel: (...args: unknown[]) => mockFanOutToChannel(...args),
+}))
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
-  communityChannel: { getChannelType: (...args: unknown[]) => mockGetChannelType(...args) },
-  communityMessageMark: { listOtherBotMarks: (...args: unknown[]) => mockOtherBotMarks(...args), getMessageMark: (...args: unknown[]) => mockGetMessageMark(...args), markMessage: (...args: unknown[]) => mockMarkMessage(...args), unmarkMessage: (...args: unknown[]) => mockUnmarkMessage(...args) },
+  communityChannel: {
+    getChannelType: (...args: unknown[]) => mockGetChannelType(...args),
+    getChannel: (...args: unknown[]) => mockGetChannel(...args),
+    getThreadChannelByParentMessage: (...args: unknown[]) => mockGetThreadChannelByParentMessage(...args),
+  },
+  communityMessageMark: {
+    listOtherBotMarks: (...args: unknown[]) => mockOtherBotMarks(...args),
+    getMessageMark: (...args: unknown[]) => mockGetMessageMark(...args),
+    markMessage: (...args: unknown[]) => mockMarkMessage(...args),
+    unmarkMessage: (...args: unknown[]) => mockUnmarkMessage(...args),
+    listFollowingMarksForUserInChannel: (...args: unknown[]) => mockListFollowingMarks(...args),
+  },
+  communityBotFollow: {
+    hasBotChannelFollow: (...args: unknown[]) => mockHasBotChannelFollow(...args),
+    buildSetBotChannelFollowStatement: (...args: unknown[]) => mockSetBotChannelFollow(...args),
+    buildClearBotChannelFollowStatement: (...args: unknown[]) => mockClearBotChannelFollow(...args),
+    getFollowingBotPublicProfile: (...args: unknown[]) => mockGetFollowingBotProfile(...args),
+  },
 }))
 vi.mock("@/lib/community/server/forum-tag-operations.server", () => ({
   listForumTagsForActor: (...args: unknown[]) => mockListTags(...args),
@@ -82,6 +109,8 @@ describe("bot message property route", () => {
     mockOtherBotMarks.mockResolvedValue(new Map())
     mockResolve.mockResolvedValue({ ok: true, messageId: "m1", channelId: "c1" })
     mockGetChannelType.mockResolvedValue("forum")
+    mockGetChannel.mockResolvedValue({ id: "c1", type: "text", serverId: "srv1", parentChannelId: null, parentMessageId: null })
+    mockGetThreadChannelByParentMessage.mockResolvedValue(null)
     mockListTags.mockResolvedValue({ ok: true, value: ["archived", "bug"] })
     mockMutateTags.mockResolvedValue({ ok: true, value: { tags: ["bug"], changed: true } })
     mockListReactions.mockResolvedValue({ ok: true, value: [] })
@@ -90,6 +119,11 @@ describe("bot message property route", () => {
     mockGetMessageMark.mockResolvedValue(null)
     mockMarkMessage.mockResolvedValue({ id: "mark1" })
     mockUnmarkMessage.mockResolvedValue({ id: "mark1" })
+    mockListFollowingMarks.mockResolvedValue([])
+    mockHasBotChannelFollow.mockResolvedValue(false)
+    mockSetBotChannelFollow.mockResolvedValue(undefined)
+    mockClearBotChannelFollow.mockResolvedValue(undefined)
+    mockGetFollowingBotProfile.mockResolvedValue(null)
   })
 
   it("lists forum tags with the capability envelope", async () => {
@@ -99,7 +133,7 @@ describe("bot message property route", () => {
       capabilities: ["tag", "mark"],
       properties: [
         { type: "tag", value: ["archived", "bug"] },
-        { type: "mark", value: false, note: null, updatedAt: null, otherBotMarks: [] },
+        { type: "mark", value: false, following: false, note: null, updatedAt: null, otherBotMarks: [] },
       ],
     })
     expect(mockResolve).toHaveBeenCalledWith(replicaDb, "bot1", {
@@ -119,7 +153,7 @@ describe("bot message property route", () => {
       capabilities: ["emoji", "mark"],
       properties: [
         { type: "emoji", value: [{ emoji: "👍", actors: ["@a#0001"], me: true }] },
-        { type: "mark", value: false, note: null, updatedAt: null, otherBotMarks: [] },
+        { type: "mark", value: false, following: false, note: null, updatedAt: null, otherBotMarks: [] },
       ],
     })
   })
@@ -227,25 +261,142 @@ describe("bot message property route", () => {
     expect(await invalidEmoji.json()).toEqual({ error: "emoji too long" })
   })
 
-  it("sets, lists, and removes the calling bot's universal mark", async () => {
+  it("sets, lists, and removes the calling bot's universal mark and syncs channel follow projection", async () => {
+    mockGetChannelType.mockResolvedValue("text")
+    mockGetMessageMark
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "mark1", note: null, following: true, updatedAt: null })
+    mockListFollowingMarks.mockResolvedValueOnce([
+      { messageId: "m1", channelId: "c1", seq: 7, createdAt: "2026-12-10T00:00:00.000Z" },
+    ])
+    mockGetFollowingBotProfile.mockResolvedValueOnce({
+      id: "bot1",
+      name: "Elwira",
+      discriminator: "8700",
+      image: null,
+      avatarVersion: 0,
+      statusEmoji: null,
+      statusText: null,
+    })
+
     const setRes = await PUT(mutationRequest("PUT", { type: "mark", value: true }), ctx)
-    expect(await setRes.json()).toEqual({ type: "mark", value: true, changed: true, updatedAt: null, otherBotMarks: [] })
+    expect(await setRes.json()).toEqual({
+      type: "mark",
+      value: true,
+      following: true,
+      changed: true,
+      updatedAt: null,
+      otherBotMarks: [],
+      follow: {
+        state: "following",
+        channel: "/demo#1234/forum",
+        channelId: "c1",
+        resetBackoff: true,
+        markRefs: ["/demo#1234/forum#7"],
+      },
+    })
     expect(mockMarkMessage).toHaveBeenCalledWith(primaryDb, {
       userId: "bot1",
       channelId: "c1",
       messageId: "m1",
     })
+    expect(mockSetBotChannelFollow).toHaveBeenCalledWith(primaryDb, expect.objectContaining({
+      botId: "bot1",
+      channelId: "c1",
+      serverId: "srv1",
+    }))
+    expect(mockFanOutToChannel).toHaveBeenCalledWith("c1", expect.objectContaining({
+      type: "community:bot_follow.update",
+      channelId: "c1",
+      botId: "bot1",
+      state: "following",
+    }))
 
-    mockGetMessageMark.mockResolvedValue({ id: "mark1", note: "waiting for QA" })
+    mockGetMessageMark.mockResolvedValue({ id: "mark1", note: "waiting for QA", following: true, updatedAt: null })
     const listRes = await GET(getRequest(), ctx)
-    expect((await listRes.json()).properties).toContainEqual({ type: "mark", value: true, note: "waiting for QA", updatedAt: null, otherBotMarks: [] })
+    expect((await listRes.json()).properties).toContainEqual({
+      type: "mark",
+      value: true,
+      following: true,
+      note: "waiting for QA",
+      updatedAt: null,
+      otherBotMarks: [],
+    })
 
+    mockHasBotChannelFollow.mockResolvedValueOnce(true)
+    mockListFollowingMarks.mockResolvedValueOnce([])
     const removeRes = await DELETE(mutationRequest("DELETE", { type: "mark", value: true }), ctx)
-    expect(await removeRes.json()).toEqual({ type: "mark", value: true, changed: true })
+    expect(await removeRes.json()).toEqual({
+      type: "mark",
+      value: true,
+      changed: true,
+      follow: { state: "unfollowed", channel: "/demo#1234/forum", channelId: "c1" },
+    })
     expect(mockUnmarkMessage).toHaveBeenCalledWith(primaryDb, {
       userId: "bot1",
       messageId: "m1",
     })
+    expect(mockClearBotChannelFollow).toHaveBeenCalledWith(primaryDb, {
+      botId: "bot1",
+      channelId: "c1",
+    })
+  })
+
+  it("supports follow:false to keep a long-term mark without active channel follow, and maps forum opener marks to the post thread", async () => {
+    // 1. Unfollowing the last active mark keeps the mark but clears channel follow.
+    mockGetChannelType.mockResolvedValue("text")
+    mockGetMessageMark
+      .mockResolvedValueOnce({ id: "mark1", note: "working", following: true, updatedAt: null })
+      .mockResolvedValueOnce({ id: "mark1", note: "parked", following: false, updatedAt: "2026-12-10T01:00:00.000Z" })
+    mockHasBotChannelFollow.mockResolvedValueOnce(true)
+    mockListFollowingMarks.mockResolvedValueOnce([])
+
+    const parked = await PUT(mutationRequest("PUT", { type: "mark", value: true, follow: false, note: "parked" }), ctx)
+    expect(parked.status).toBe(200)
+    expect(mockMarkMessage).toHaveBeenCalledWith(primaryDb, {
+      userId: "bot1",
+      channelId: "c1",
+      messageId: "m1",
+      note: "parked",
+      following: false,
+    })
+    expect(await parked.json()).toEqual({
+      type: "mark",
+      value: true,
+      following: false,
+      changed: true,
+      updatedAt: "2026-12-10T01:00:00.000Z",
+      otherBotMarks: [],
+      follow: { state: "unfollowed", channel: "/demo#1234/forum", channelId: "c1" },
+    })
+    expect(mockClearBotChannelFollow).toHaveBeenCalledWith(primaryDb, { botId: "bot1", channelId: "c1" })
+
+    // 2. Marking a forum opener projects follow to the post thread channel while preserving opener msgRef.
+    mockGetChannelType.mockResolvedValue("forum")
+    mockGetThreadChannelByParentMessage.mockResolvedValueOnce({ id: "th_7", serverId: "srv1" })
+    mockGetMessageMark
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "mark_f", note: null, following: true, updatedAt: null })
+    mockHasBotChannelFollow.mockResolvedValueOnce(false)
+    mockListFollowingMarks.mockResolvedValueOnce([
+      { messageId: "m1", channelId: "c1", seq: 7, createdAt: "2026-12-10T02:00:00.000Z" },
+    ])
+    const forumRes = await PUT(mutationRequest("PUT", { type: "mark", value: true }), ctx)
+    expect(forumRes.status).toBe(200)
+    expect(await forumRes.json()).toMatchObject({
+      following: true,
+      follow: {
+        state: "following",
+        channel: "/demo#1234/forum/#7",
+        channelId: "th_7",
+        resetBackoff: true,
+        markRefs: ["/demo#1234/forum#7"],
+      },
+    })
+
+    // 3. Rejects invalid follow value or follow on DELETE.
+    expect((await PUT(mutationRequest("PUT", { type: "mark", value: true, follow: "no" }), ctx)).status).toBe(400)
+    expect((await DELETE(mutationRequest("DELETE", { type: "mark", value: true, follow: false }), ctx)).status).toBe(400)
   })
 
   it.each(["接口完成，等验收\n下一步：合并", "", null])("writes a nullable note for the authenticated actor: %j", async (note) => {
@@ -363,27 +514,31 @@ describe("shared mark responses and note byte limit", () => {
     vi.clearAllMocks()
     mockResolve.mockResolvedValue({ ok: true, messageId: "m1", channelId: "c1" })
     mockGetChannelType.mockResolvedValue("forum")
+    mockGetChannel.mockResolvedValue({ id: "c1", type: "forum", serverId: "srv1", parentChannelId: null, parentMessageId: null })
+    mockGetThreadChannelByParentMessage.mockResolvedValue(null)
     mockListTags.mockResolvedValue({ ok: true, value: [] })
     mockGetMessageMark.mockResolvedValue(null)
     mockMarkMessage.mockResolvedValue(null)
+    mockListFollowingMarks.mockResolvedValue([])
+    mockHasBotChannelFollow.mockResolvedValue(false)
     mockOtherBotMarks.mockResolvedValue(new Map([["m1", [{ handle: "@Peer#0002", note: "QA pending", updatedAt: "2026-11-11T12:00:00.000Z" }]]]))
   })
   it("returns other bots on unchanged set using the primary session, and permits read before marking", async () => {
     const peers = [{ handle: "@Peer#0002", note: "QA pending", updatedAt: "2026-11-11T12:00:00.000Z" }]
     const set = await PUT(mutationRequest("PUT", { type: "mark", value: true }), ctx)
-    expect(await set.json()).toEqual({ type: "mark", value: true, changed: false, updatedAt: null, otherBotMarks: peers })
+    expect(await set.json()).toMatchObject({ type: "mark", value: true, following: false, changed: false, updatedAt: null, otherBotMarks: peers })
     expect(mockOtherBotMarks).toHaveBeenLastCalledWith(primaryDb, "bot1", ["m1"])
     const read = await GET(getRequest(), ctx)
-    expect((await read.json()).properties).toContainEqual({ type: "mark", value: false, note: null, updatedAt: null, otherBotMarks: peers })
+    expect((await read.json()).properties).toContainEqual({ type: "mark", value: false, following: false, note: null, updatedAt: null, otherBotMarks: peers })
   })
   it("returns the stored own timestamp in set and property list", async () => {
     const updatedAt = "2026-11-11T13:00:00.000Z"
-    mockGetMessageMark.mockResolvedValue({ id: "internal", note: "working", updatedAt })
+    mockGetMessageMark.mockResolvedValue({ id: "internal", note: "working", following: true, updatedAt })
     const set = await PUT(mutationRequest("PUT", { type: "mark", value: true }), ctx)
-    expect(await set.json()).toMatchObject({ updatedAt, changed: false })
+    expect(await set.json()).toMatchObject({ following: true, updatedAt, changed: false })
     expect(mockGetMessageMark).toHaveBeenLastCalledWith(primaryDb, "bot1", "m1")
     const read = await GET(getRequest(), ctx)
-    expect((await read.json()).properties).toContainEqual({ type: "mark", value: true, note: "working", updatedAt, otherBotMarks: [{ handle: "@Peer#0002", note: "QA pending", updatedAt: "2026-11-11T12:00:00.000Z" }] })
+    expect((await read.json()).properties).toContainEqual({ type: "mark", value: true, following: true, note: "working", updatedAt, otherBotMarks: [{ handle: "@Peer#0002", note: "QA pending", updatedAt: "2026-11-11T12:00:00.000Z" }] })
   })
   it.each(["a".repeat(10240), "界".repeat(3413) + "a"])("accepts exactly 10240 UTF-8 bytes", async note => {
     expect((await PUT(mutationRequest("PUT", { type: "mark", value: true, note }), ctx)).status).toBe(200)

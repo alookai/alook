@@ -99,29 +99,50 @@ describe("Step 1.1: Declarative PROXY_ROUTE_TABLE fail-closed invariants", () =>
 });
 
 describe("Step 1.2: Composable JsonResponsePipeline", () => {
-  it("composes syncChannelFollow and annotatePii in a single pass, syncing follow state and stripping internal channelId", async () => {
+  it("composes annotatePii on message send and syncChannelFollow on mark property mutations while stripping internal follow delta", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pipeline-pii-"));
     cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
     const piiStore = new PiiStore(path.join(dir, "state"));
     cleanups.push(() => piiStore.close());
 
-    const upstream = await startMockUpstream((_req, res) => {
+    const upstream = await startMockUpstream((req, res) => {
       res.writeHead(200, { "content-type": "application/json", etag: '"weak-etag"' });
+      if (req.url?.includes("/properties")) {
+        res.end(
+          JSON.stringify({
+            type: "mark",
+            value: true,
+            following: true,
+            changed: true,
+            updatedAt: "2026-12-10T06:00:00.000Z",
+            otherBotMarks: [],
+            follow: {
+              state: "following",
+              channelId: "ch_internal_1",
+              channel: "/team#1234/general",
+              resetBackoff: true,
+              markRefs: ["/team#1234/general#42"],
+            },
+          }),
+        );
+        return;
+      }
       res.end(
         JSON.stringify({
           state: "sent",
           message: { channel: "/team#1234/general", seq: "#42" },
-          follow: { state: "following", channelId: "ch_internal_1", channel: "/team#1234/general" },
         }),
       );
     });
     const followSpy = vi.fn();
+    const sentSpy = vi.fn();
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url, voucherDir: path.join(dir, "vouchers") });
     const proxy = await startCredentialProxy(broker, {
       localServices: {
         pii: piiStore,
         follow: {
           applyMutation: followSpy,
+          onMessageSent: sentSpy,
         },
       },
     });
@@ -137,7 +158,6 @@ describe("Step 1.2: Composable JsonResponsePipeline", () => {
       body: JSON.stringify({
         channel: "/team#1234/general",
         content: { text: "Contact alice@example.com ASAP" },
-        follow: "start",
       }),
     });
 
@@ -147,14 +167,41 @@ describe("Step 1.2: Composable JsonResponsePipeline", () => {
     expect(json).toEqual({
       state: "sent",
       message: { channel: "/team#1234/general", seq: "#42" },
-      follow: { state: "following", channel: "/team#1234/general" },
       pii: { triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }] },
+    });
+    expect(sentSpy).toHaveBeenCalledExactlyOnceWith({
+      agentId: "bot-a",
+      channel: "/team#1234/general",
+    });
+
+    const markResponse = await fetch(`${proxy.url}/api/community/messages/resolve/properties`, {
+      method: "PUT",
+      headers: {
+        authorization: `Bearer ${reg.voucher}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        channel: "/team#1234/general",
+        seq: 42,
+        property: { type: "mark", value: true },
+      }),
+    });
+    expect(markResponse.status).toBe(200);
+    expect(await markResponse.json()).toEqual({
+      type: "mark",
+      value: true,
+      following: true,
+      changed: true,
+      updatedAt: "2026-12-10T06:00:00.000Z",
+      otherBotMarks: [],
     });
     expect(followSpy).toHaveBeenCalledExactlyOnceWith({
       agentId: "bot-a",
       state: "following",
       channelId: "ch_internal_1",
       channel: "/team#1234/general",
+      resetBackoff: true,
+      markRefs: ["/team#1234/general#42"],
     });
   });
 

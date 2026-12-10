@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { flattenError } from "zod"
-import { queries, withD1Retry, createLogger, CommunityAgentSendRequestSchema, WS_EVENTS, PARTICIPANT_SOURCE, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, communityMessageProfileIds, type AgentWakeCommand, type CommunityContract, type CommunityResourceProfile, type SendFollowResult } from "@alook/shared"
+import { queries, withD1Retry, createLogger, CommunityAgentSendRequestSchema, WS_EVENTS, PARTICIPANT_SOURCE, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, communityMessageProfileIds, type AgentWakeCommand, type CommunityContract, type CommunityResourceProfile } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { mapPostedMessageForApi, readCommunityMessageProfiles } from "./message-payload.server"
 import { checkRateLimit } from "@/lib/rate-limit"
@@ -8,9 +8,7 @@ import { createCommunityMessage, getCommunityMessageReplay, type MessageTarget }
 import { buildLocalMachineWakeCommands } from "./message-dispatcher.server"
 import { createMessageWithThread } from "./create-channels.server"
 import { resolveMessageTarget, type MessageTargetDescriptor } from "../messages/message-door"
-import { fanOutToChannel, fanOutToUsers } from "./fanout.server"
-import { canonicalUserImage } from "../storage"
-import { isBotActivityActive } from "../bots/bot-activity-status"
+import { fanOutToUsers } from "./fanout.server"
 import { preparePagePublication } from "./page-publish.server"
 import { prepareBotDecisionCard } from "./decision-card.server"
 
@@ -31,18 +29,6 @@ async function resolveHumanLocalWakes(
   } catch (err) {
     log.warn("human_local_wakes_failed", { messageId, err: String(err) })
     return undefined
-  }
-}
-
-function buildFollowingBotSnapshot(
-  profile: Awaited<ReturnType<typeof queries.communityBotFollow.getFollowingBotPublicProfile>>,
-) {
-  if (!profile) return undefined
-  return {
-    name: profile.name,
-    discriminator: profile.discriminator,
-    avatar: canonicalUserImage(profile.id, profile.image, profile.avatarVersion),
-    running: isBotActivityActive(profile.statusEmoji, profile.statusText),
   }
 }
 
@@ -279,42 +265,7 @@ export async function handleBotSend(
       ...(expectedSeq !== undefined ? { expectedSeq } : {}),
       source: "cli",
       ...(pagePublication ? { embeds: pagePublication.embeds, extraStatementsForMessage: pagePublication.statements } : {}),
-      ...(body.follow === "start"
-        ? {
-            extraStatementsForThread: (threadId: string) => [
-              queries.communityBotFollow.buildSetBotChannelFollowStatement(db, {
-                botId: botUserId,
-                channelId: threadId,
-                serverId,
-              }),
-            ],
-          }
-        : {}),
     })
-
-  const buildChannelFollowResult = (
-    followChannelId: string,
-    followChannelRef: string,
-  ): SendFollowResult | undefined => {
-    if (!body.follow) return undefined
-    return {
-      state: body.follow === "start" ? "following" : "unfollowed",
-      channelId: followChannelId,
-      channel: followChannelRef,
-    }
-  }
-  const buildForumFollowResult = (
-    threadId: string,
-    messageChannel: string,
-    messageSeq: string,
-  ): SendFollowResult | undefined => {
-    if (body.follow !== "start") return undefined
-    return {
-      state: "following",
-      channelId: threadId,
-      channel: `${messageChannel}/${messageSeq}`,
-    }
-  }
 
   const replayResponse = async () => {
     const replay = await getCommunityMessageReplay({
@@ -328,19 +279,16 @@ export async function handleBotSend(
       const created = await createForumOpener(target.serverId)
       if (!created.ok) return NextResponse.json({ error: created.error }, { status: created.status })
       const message = await queries.communityAgentInbox.toAgentMessage(db, created.message, botUserId)
-      const follow = buildForumFollowResult(created.thread.id, message.channel, message.seq)
       return NextResponse.json({
         state: "sent",
         message,
         threadId: created.thread.id,
         deduped: created.deduped,
-        ...(follow ? { follow } : {}),
       })
     }
     const orderedAttachments = replay.attachments.map((a) => ({ id: a.id, filename: a.filename, contentType: a.contentType, size: a.size }))
     const message = await queries.communityAgentInbox.toAgentMessage(db, replay.row, botUserId, orderedAttachments)
-    const follow = buildChannelFollowResult(channelId, message.channel)
-    return NextResponse.json({ state: "sent", message, deduped: true, ...(follow ? { follow } : {}) })
+    return NextResponse.json({ state: "sent", message, deduped: true })
   }
   const replay = await replayResponse()
   if (replay) return replay
@@ -391,46 +339,6 @@ export async function handleBotSend(
     }
   }
 
-  if (body.follow) {
-    if (target.kind === "forum") {
-      if (body.follow === "end") {
-        return NextResponse.json(
-          {
-            error: "cannot unfollow a forum channel",
-            code: "not_following",
-            hint: "Forum posts live in threads. Pass --unfollow on the post thread /<server>/<forum>/#N.",
-          },
-          { status: 409 },
-        )
-      }
-    } else {
-      const currentlyFollowing = await withD1Retry(
-        () => queries.communityBotFollow.hasBotChannelFollow(db, { botId: botUserId, channelId }),
-        { route: "community/messages:follow-check" },
-      )
-      if (body.follow === "start" && currentlyFollowing) {
-        return NextResponse.json(
-          {
-            error: "channel is already followed",
-            code: "already_following",
-            hint: "This channel is already being followed. Resend without --follow, or pass --unfollow when work is done.",
-          },
-          { status: 409 },
-        )
-      }
-      if (body.follow === "end" && !currentlyFollowing) {
-        return NextResponse.json(
-          {
-            error: "channel is not followed",
-            code: "not_following",
-            hint: "This channel is not currently being followed. Verify the target ref (for example, thread vs parent channel) or resend without --unfollow.",
-          },
-          { status: 409 },
-        )
-      }
-    }
-  }
-
   let preparedQuestion: Extract<Awaited<ReturnType<typeof prepareBotDecisionCard>>, { ok: true }> | null = null
   if (body.question !== undefined) {
     const prepared = await prepareBotDecisionCard(db, target, body.question)
@@ -465,36 +373,15 @@ export async function handleBotSend(
       }
       return NextResponse.json({ error: created.error }, { status: created.status })
     }
-    const [message, localWakes, followBotProfile] = await Promise.all([
+    const [message, localWakes] = await Promise.all([
       queries.communityAgentInbox.toAgentMessage(db, created.message, botUserId),
       created.deduped ? Promise.resolve(undefined) : resolveBotLocalWakes(db, botUserId, created.message.id, options.localMachineId),
-      body.follow === "start" && !created.deduped
-        ? queries.communityBotFollow.getFollowingBotPublicProfile(db, botUserId).catch((err) => {
-            log.warn("bot_follow_update_profile_lookup_failed", { botUserId, err: String(err) })
-            return null
-          })
-        : Promise.resolve(null),
     ])
-    const follow = buildForumFollowResult(created.thread.id, message.channel, message.seq)
-    if (follow && !created.deduped) {
-      const followChannelId = follow.channelId ?? created.thread.id
-      const bot = follow.state === "following" ? buildFollowingBotSnapshot(followBotProfile) : undefined
-      void fanOutToChannel(followChannelId, {
-        type: WS_EVENTS.BOT_FOLLOW_UPDATE,
-        channelId: followChannelId,
-        serverId: target.serverId,
-        botId: botUserId,
-        state: follow.state,
-        updatedAt: created.message.createdAt,
-        ...(bot ? { bot } : {}),
-      })
-    }
     return NextResponse.json({
       state: "sent",
       message,
       threadId: created.thread.id,
       deduped: created.deduped,
-      ...(follow ? { follow } : {}),
       ...(localWakes ? { localWakes } : {}),
     })
   }
@@ -513,66 +400,32 @@ export async function handleBotSend(
     resolvedReplyMessage = replyTarget
   }
 
-  const followStatements = body.follow
-    ? [
-        body.follow === "start"
-          ? queries.communityBotFollow.buildSetBotChannelFollowStatement(db, {
-              botId: botUserId,
-              channelId,
-              serverId: "serverId" in target ? target.serverId : null,
-            })
-          : queries.communityBotFollow.buildClearBotChannelFollowStatement(db, { botId: botUserId, channelId }),
-      ]
-    : []
-  const extraStatementsForMessage = pagePublication || followStatements.length > 0
-    ? (messageId: string) => [
-        ...(pagePublication ? pagePublication.statements(messageId) : []),
-        ...followStatements,
-      ]
+  const extraStatementsForMessage = pagePublication
+    ? (messageId: string) => pagePublication.statements(messageId)
     : undefined
 
   const resolvedChannel = resolved.value.access?.channel
-  let result: Awaited<ReturnType<typeof createCommunityMessage>>
-  try {
-    result = await createCommunityMessage({
-      db,
-      authorId: botUserId,
-      authorKind: "bot",
-      target,
-      body: { content: effectiveContent, replyToId },
-      source: "cli",
-      ...(resolvedChannel ? { resolvedChannel } : {}),
-      ...(latestSeq !== undefined ? { expectedSeq: latestSeq } : {}),
-      attachmentIds: body.attachments.length > 0 ? body.attachments : undefined,
-      clientNonce: body.nonce,
-      skipNoncePrecheck: true,
-      ...(resolvedReplyMessage ? { resolvedReplyMessage } : {}),
-      ...(preparedQuestion ? {
-        type: preparedQuestion.type,
-        embeds: preparedQuestion.embeds,
-        explicitMentionedUserIds: preparedQuestion.explicitMentionedUserIds,
-      } : {}),
-      ...(pagePublication ? { embeds: pagePublication.embeds } : {}),
-      ...(extraStatementsForMessage ? { extraStatementsForMessage } : {}),
-    })
-  } catch (err) {
-    const errMsg = err instanceof Error ? err.message : String(err)
-    if (
-      body.follow === "start"
-      && errMsg.includes("UNIQUE constraint failed")
-      && errMsg.includes("community_bot_channel_follow")
-    ) {
-      return NextResponse.json(
-        {
-          error: "channel is already followed",
-          code: "already_following",
-          hint: "This channel is already being followed. Resend without --follow, or pass --unfollow when work is done.",
-        },
-        { status: 409 },
-      )
-    }
-    throw err
-  }
+  const result = await createCommunityMessage({
+    db,
+    authorId: botUserId,
+    authorKind: "bot",
+    target,
+    body: { content: effectiveContent, replyToId },
+    source: "cli",
+    ...(resolvedChannel ? { resolvedChannel } : {}),
+    ...(latestSeq !== undefined ? { expectedSeq: latestSeq } : {}),
+    attachmentIds: body.attachments.length > 0 ? body.attachments : undefined,
+    clientNonce: body.nonce,
+    skipNoncePrecheck: true,
+    ...(resolvedReplyMessage ? { resolvedReplyMessage } : {}),
+    ...(preparedQuestion ? {
+      type: preparedQuestion.type,
+      embeds: preparedQuestion.embeds,
+      explicitMentionedUserIds: preparedQuestion.explicitMentionedUserIds,
+    } : {}),
+    ...(pagePublication ? { embeds: pagePublication.embeds } : {}),
+    ...(extraStatementsForMessage ? { extraStatementsForMessage } : {}),
+  })
   if (!result.ok) {
     if (requireAlignment && result.status === 409) {
       const freshLatestSeq = await withD1Retry(
@@ -585,36 +438,14 @@ export async function handleBotSend(
   }
 
   const orderedAttachments = (result.attachments ?? []).map((a) => ({ id: a.id, filename: a.filename, contentType: a.contentType, size: a.size }))
-  const [message, localWakes, followBotProfile] = await Promise.all([
+  const [message, localWakes] = await Promise.all([
     queries.communityAgentInbox.toAgentMessage(db, result.row, botUserId, orderedAttachments),
     result.deduped ? Promise.resolve(undefined) : resolveBotLocalWakes(db, botUserId, result.row.id, options.localMachineId),
-    body.follow === "start" && !result.deduped
-      ? queries.communityBotFollow.getFollowingBotPublicProfile(db, botUserId).catch((err) => {
-          log.warn("bot_follow_update_profile_lookup_failed", { botUserId, err: String(err) })
-          return null
-        })
-      : Promise.resolve(null),
   ])
-  const follow = buildChannelFollowResult(channelId, message.channel)
-  if (follow && !result.deduped) {
-    const followChannelId = follow.channelId ?? channelId
-    const bot = follow.state === "following" ? buildFollowingBotSnapshot(followBotProfile) : undefined
-    const serverId = target.kind === "dm" || target.kind === "group_dm" ? null : target.serverId
-    void fanOutToChannel(followChannelId, {
-      type: WS_EVENTS.BOT_FOLLOW_UPDATE,
-      channelId: followChannelId,
-      serverId,
-      botId: botUserId,
-      state: follow.state,
-      updatedAt: result.row.createdAt,
-      ...(bot ? { bot } : {}),
-    })
-  }
   return NextResponse.json({
     state: "sent",
     message,
     deduped: result.deduped,
-    ...(follow ? { follow } : {}),
     ...(localWakes ? { localWakes } : {}),
   })
 }

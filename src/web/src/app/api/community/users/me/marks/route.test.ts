@@ -163,7 +163,7 @@ describe("GET /api/community/users/me/marks", () => {
       id: "m1", authorId: "u-alice", channelId: "c1", seq: 42,
       content: "task", createdAt: "2026-06-25T09:00:00Z", replyToId: "m0",
     }
-    mockListMarksForUser.mockResolvedValue([{ mark: { id: "mk1", channelId: "c1", note: "QA pending" }, message, author: {} }])
+    mockListMarksForUser.mockResolvedValue([{ mark: { id: "mk1", channelId: "c1", following: 1, note: "QA pending" }, message, author: {} }])
     mockListByMessageIds.mockResolvedValue([{ id: "att1", messageId: "m1", filename: "proof.png", contentType: "image/png", size: 12 }])
     mockToAgentMessages.mockResolvedValue([{ seq: "#42", channel: "/s#0001/c", content: { text: "task" } }])
 
@@ -171,7 +171,7 @@ describe("GET /api/community/users/me/marks", () => {
       headers: { "x-test-actor": "bot" },
     }))
     expect(await res.json()).toEqual({
-      marked: [{ seq: "#42", channel: "/s#0001/c", content: { text: "task" }, note: "QA pending", updatedAt: null, otherBotMarks: [] }],
+      marked: [{ seq: "#42", channel: "/s#0001/c", content: { text: "task" }, following: true, note: "QA pending", updatedAt: null, otherBotMarks: [] }],
     })
     expect(mockListMarksForUser).toHaveBeenCalledWith({}, "bot_1", {
       visibleAnchorChannelIds: ["c1"],
@@ -189,7 +189,7 @@ describe("GET /api/community/users/me/marks", () => {
   it("keeps each note with its message and includes null for an unannotated mark", async () => {
     const messages = [{ id: "m2", content: "second" }, { id: "m1", content: "first" }]
     mockListMarksForUser.mockResolvedValue(messages.map((message, index) => ({
-      mark: { id: `mark${index}`, channelId: "c1", note: index === 0 ? "second progress" : null, updatedAt: index === 0 ? "2026-11-11T13:00:00.000Z" : null },
+      mark: { id: `mark${index}`, channelId: "c1", following: index === 0 ? 1 : 0, note: index === 0 ? "second progress" : null, updatedAt: index === 0 ? "2026-11-11T13:00:00.000Z" : null },
       message, author: {},
     })))
     mockToAgentMessages.mockResolvedValue(messages.map((message, index) => ({
@@ -200,8 +200,8 @@ describe("GET /api/community/users/me/marks", () => {
       headers: { "x-test-actor": "bot" },
     }))
     expect((await res.json()).marked).toEqual([
-      { seq: "#2", channel: "/s#0001/c", content: { text: "second" }, note: "second progress", updatedAt: "2026-11-11T13:00:00.000Z", otherBotMarks: [{ handle: "@B#0002", note: "review", updatedAt: "2026-11-11T12:00:00.000Z" }] },
-      { seq: "#1", channel: "/s#0001/c", content: { text: "first" }, note: null, updatedAt: null, otherBotMarks: [] },
+      { seq: "#2", channel: "/s#0001/c", content: { text: "second" }, following: true, note: "second progress", updatedAt: "2026-11-11T13:00:00.000Z", otherBotMarks: [{ handle: "@B#0002", note: "review", updatedAt: "2026-11-11T12:00:00.000Z" }] },
+      { seq: "#1", channel: "/s#0001/c", content: { text: "first" }, following: false, note: null, updatedAt: null, otherBotMarks: [] },
     ])
   })
 

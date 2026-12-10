@@ -304,6 +304,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
         : null
     ),
     propertyAuditQuery: true,
+    responseTransform: ["syncChannelFollow"],
     locality: { kind: "cloud_only" },
   },
   {

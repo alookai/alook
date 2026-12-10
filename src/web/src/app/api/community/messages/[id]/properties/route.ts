@@ -5,30 +5,47 @@ import {
   isStoredChannelType,
   MAX_MARK_NOTE_BYTES,
   messagePropertyCapabilities,
+  WS_EVENTS,
+  type ChannelFollowSyncDelta,
   type MessagePropertyMutation,
 } from "@alook/shared"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import { listForumTagsForActor, mutateForumTagsForActor } from "@/lib/community/server/forum-tag-operations.server"
 import { listReactionsForActor, removeReactionForActor, setReactionForActor } from "@/lib/community/server/reaction-operations.server"
 import { resolveMessageRefForBot } from "@/lib/community/server/resolve-message-ref.server"
+import { fanOutToChannel } from "@/lib/community/server/fanout.server"
+import { canonicalUserImage } from "@/lib/community/storage"
+import { isBotActivityActive } from "@/lib/community/bots/bot-activity-status"
 import { requireBot, communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { queries } from "@alook/shared"
 
 type PropertyType = MessagePropertyMutation["type"]
 
+function buildFollowingBotSnapshot(
+  profile: Awaited<ReturnType<typeof queries.communityBotFollow.getFollowingBotPublicProfile>>,
+) {
+  if (!profile) return undefined
+  return {
+    name: profile.name,
+    discriminator: profile.discriminator,
+    avatar: canonicalUserImage(profile.id, profile.image, profile.avatarVersion),
+    running: isBotActivityActive(profile.statusEmoji, profile.statusText),
+  }
+}
+
 function parseProperty(raw: unknown):
-  | { ok: true; property: { type: PropertyType; value: unknown; note?: unknown } }
+  | { ok: true; property: { type: PropertyType; value: unknown; note?: unknown; follow?: unknown } }
   | { ok: false; response: Response } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { ok: false, response: writeError("property must be an object", 400) }
   }
-  const property = raw as { type?: unknown; value?: unknown; note?: unknown }
+  const property = raw as { type?: unknown; value?: unknown; note?: unknown; follow?: unknown }
   if (property.type !== "tag" && property.type !== "emoji" && property.type !== "mark") {
     return { ok: false, response: writeError("unknown property type", 400) }
   }
   const keys = Object.keys(raw)
-  const allowed = property.type === "mark" ? ["type", "value", "note"] : ["type", "value"]
+  const allowed = property.type === "mark" ? ["type", "value", "note", "follow"] : ["type", "value"]
   if (!keys.includes("value") || keys.some((key) => !allowed.includes(key))) {
     return { ok: false, response: writeError("invalid property fields", 400) }
   }
@@ -38,13 +55,14 @@ function parseProperty(raw: unknown):
       type: property.type,
       value: property.value,
       ...(keys.includes("note") ? { note: property.note } : {}),
+      ...(keys.includes("follow") ? { follow: property.follow } : {}),
     },
   }
 }
 
 function hasExactMutationKeys(raw: unknown): raw is {
-  channel: unknown
-  seq: unknown
+  channel: string
+  seq: number
   property: unknown
 } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false
@@ -70,6 +88,145 @@ async function resolveTarget(
     return { ok: false as const, status: 404, error: "message not found" }
   }
   return { ...target, channelType }
+}
+
+async function resolveMarkFollowScope(
+  db: ReturnType<typeof getPrimaryDb>,
+  target: { channelId: string; messageId: string; channelType: string },
+  targetChannelRef: string,
+  targetSeq: number,
+): Promise<{
+  channelId: string
+  serverId: string | null
+  channelRef: string
+  forumOpenerMessageId: string | null
+  openerRef: string | null
+}> {
+  if (target.channelType === "forum") {
+    const thread = await queries.communityChannel.getThreadChannelByParentMessage(
+      db,
+      target.channelId,
+      target.messageId,
+    )
+    if (thread) {
+      return {
+        channelId: thread.id,
+        serverId: thread.serverId ?? null,
+        channelRef: `${targetChannelRef}/#${targetSeq}`,
+        forumOpenerMessageId: target.messageId,
+        openerRef: `${targetChannelRef}#${targetSeq}`,
+      }
+    }
+    const forumChannel = await queries.communityChannel.getChannel(db, target.channelId)
+    return {
+      channelId: target.channelId,
+      serverId: forumChannel?.serverId ?? null,
+      channelRef: targetChannelRef,
+      forumOpenerMessageId: null,
+      openerRef: null,
+    }
+  }
+
+  const channelRow = await queries.communityChannel.getChannel(db, target.channelId)
+  let forumOpenerMessageId: string | null = null
+  let openerRef: string | null = null
+  if (target.channelType === "thread" && channelRow?.parentChannelId && channelRow.parentMessageId) {
+    const parentType = await queries.communityChannel.getChannelType(db, channelRow.parentChannelId)
+    if (parentType === "forum") {
+      forumOpenerMessageId = channelRow.parentMessageId
+      openerRef = targetChannelRef.replace(/\/#(\d+)$/, "#$1")
+    }
+  }
+  return {
+    channelId: target.channelId,
+    serverId: channelRow?.serverId ?? null,
+    channelRef: targetChannelRef,
+    forumOpenerMessageId,
+    openerRef,
+  }
+}
+
+async function syncMarkChannelFollow(
+  db: ReturnType<typeof getPrimaryDb>,
+  args: {
+    botId: string
+    scope: Awaited<ReturnType<typeof resolveMarkFollowScope>>
+    resetBackoff: boolean
+  },
+): Promise<ChannelFollowSyncDelta> {
+  const [activeMarks, wasFollowing] = await Promise.all([
+    queries.communityMessageMark.listFollowingMarksForUserInChannel(db, {
+      userId: args.botId,
+      channelId: args.scope.channelId,
+      forumOpenerMessageId: args.scope.forumOpenerMessageId,
+    }),
+    queries.communityBotFollow.hasBotChannelFollow(db, {
+      botId: args.botId,
+      channelId: args.scope.channelId,
+    }),
+  ])
+
+  const now = new Date().toISOString()
+  if (activeMarks.length > 0) {
+    await queries.communityBotFollow.buildSetBotChannelFollowStatement(db, {
+      botId: args.botId,
+      channelId: args.scope.channelId,
+      serverId: args.scope.serverId,
+      now,
+    })
+    if (!wasFollowing) {
+      const profile = await queries.communityBotFollow
+        .getFollowingBotPublicProfile(db, args.botId)
+        .catch(() => null)
+      const bot = buildFollowingBotSnapshot(profile)
+      void fanOutToChannel(args.scope.channelId, {
+        type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+        channelId: args.scope.channelId,
+        serverId: args.scope.serverId,
+        botId: args.botId,
+        state: "following",
+        updatedAt: now,
+        ...(bot ? { bot } : {}),
+      })
+    }
+    const markRefs: string[] = []
+    for (const row of activeMarks) {
+      if (row.seq === null) continue
+      const msgRef = args.scope.forumOpenerMessageId
+        && row.messageId === args.scope.forumOpenerMessageId
+        && args.scope.openerRef
+        ? args.scope.openerRef
+        : `${args.scope.channelRef}#${row.seq}`
+      markRefs.push(msgRef)
+    }
+    return {
+      state: "following",
+      channel: args.scope.channelRef,
+      channelId: args.scope.channelId,
+      resetBackoff: args.resetBackoff,
+      markRefs,
+    }
+  }
+
+  if (wasFollowing) {
+    await queries.communityBotFollow.buildClearBotChannelFollowStatement(db, {
+      botId: args.botId,
+      channelId: args.scope.channelId,
+    })
+    void fanOutToChannel(args.scope.channelId, {
+      type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+      channelId: args.scope.channelId,
+      serverId: args.scope.serverId,
+      botId: args.botId,
+      state: "unfollowed",
+      updatedAt: now,
+    })
+  }
+  return {
+    state: "unfollowed",
+    channel: args.scope.channelRef,
+    channelId: args.scope.channelId,
+  }
 }
 
 function unsupportedProperty(type: PropertyType, channelType: string, capabilities: readonly PropertyType[]) {
@@ -116,7 +273,14 @@ export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx
         target.messageId,
       )
       const peers = await queries.communityMessageMark.listOtherBotMarks(db, gate.bot.userId, [target.messageId])
-      properties.push({ type: "mark" as const, value: mark !== null, note: mark?.note ?? null, updatedAt: mark?.updatedAt ?? null, otherBotMarks: peers.get(target.messageId) ?? [] })
+      properties.push({
+        type: "mark" as const,
+        value: mark !== null,
+        following: mark ? mark.following : false,
+        note: mark?.note ?? null,
+        updatedAt: mark?.updatedAt ?? null,
+        otherBotMarks: peers.get(target.messageId) ?? [],
+      })
     }
   }
   return writeJSON({ capabilities, properties })
@@ -175,21 +339,57 @@ async function mutate(req: NextRequest, ctx: Parameters<CommunityActorHandler>[1
     if (typeof parsed.property.note === "string" && new TextEncoder().encode(parsed.property.note).byteLength > MAX_MARK_NOTE_BYTES) {
       return writeError(`mark note must be at most ${MAX_MARK_NOTE_BYTES} UTF-8 bytes`, 400)
     }
+    const hasFollow = Object.hasOwn(parsed.property, "follow")
+    if (hasFollow && (action !== "set" || typeof parsed.property.follow !== "boolean")) {
+      return writeError(action === "set" ? "mark follow must be a boolean" : "follow is only supported when setting a mark", 400)
+    }
+
+    const prevMark = action === "set"
+      ? await queries.communityMessageMark.getMessageMark(db, gate.bot.userId, target.messageId)
+      : null
     const changed = action === "set"
       ? await queries.communityMessageMark.markMessage(db, {
           userId: gate.bot.userId,
           channelId: target.channelId,
           messageId: target.messageId,
           ...(hasNote ? { note: parsed.property.note as string | null } : {}),
+          ...(hasFollow ? { following: parsed.property.follow as boolean } : {}),
         }) !== null
       : await queries.communityMessageMark.unmarkMessage(db, {
           userId: gate.bot.userId,
           messageId: target.messageId,
         }) !== null
-    if (action === "remove") return writeJSON({ type: "mark", value: true, changed })
-    const peers = await queries.communityMessageMark.listOtherBotMarks(db, gate.bot.userId, [target.messageId])
-    const mark = await queries.communityMessageMark.getMessageMark(db, gate.bot.userId, target.messageId)
-    return writeJSON({ type: "mark", value: true, changed, updatedAt: mark?.updatedAt ?? null, otherBotMarks: peers.get(target.messageId) ?? [] })
+
+    const scope = await resolveMarkFollowScope(db, target, raw.channel.trim(), raw.seq)
+    if (action === "remove") {
+      const follow = await syncMarkChannelFollow(db, {
+        botId: gate.bot.userId,
+        scope,
+        resetBackoff: false,
+      })
+      return writeJSON({ type: "mark", value: true, changed, follow })
+    }
+
+    const [peers, mark] = await Promise.all([
+      queries.communityMessageMark.listOtherBotMarks(db, gate.bot.userId, [target.messageId]),
+      queries.communityMessageMark.getMessageMark(db, gate.bot.userId, target.messageId),
+    ])
+    const following = mark ? mark.following : false
+    const resetBackoff = following && (!prevMark || !prevMark.following)
+    const follow = await syncMarkChannelFollow(db, {
+      botId: gate.bot.userId,
+      scope,
+      resetBackoff,
+    })
+    return writeJSON({
+      type: "mark",
+      value: true,
+      following,
+      changed,
+      updatedAt: mark?.updatedAt ?? null,
+      otherBotMarks: peers.get(target.messageId) ?? [],
+      follow,
+    })
   }
 
   const result = action === "set"

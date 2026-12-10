@@ -444,8 +444,6 @@ export interface SendRequest {
    */
   replyToSeq?: Seq;
   force?: boolean;
-  /** Optional channel follow transition applied atomically after the send commits. */
-  follow?: SendFollowAction;
   /**
    * Idempotency key (mutation-idempotency plan). Generate ONE per logical
    * message and REUSE it across retries — the server dedupes on
@@ -488,18 +486,20 @@ export interface UpdateProfileResult {
   avatarUrl?: string;
 }
 
-export type SendFollowAction = "start" | "end";
-
-export interface SendFollowResult {
+export interface ChannelFollowSyncDelta {
   state: "following" | "unfollowed";
   channel: ChannelRef;
   channelId?: ChannelId;
+  resetBackoff?: boolean;
+  markRefs?: string[];
 }
 
 export interface DaemonFollowedChannelEntry {
   channelId: ChannelId;
   channel: ChannelRef;
   updatedAt: string;
+  lastActivityAt?: string;
+  markRefs?: string[];
 }
 
 export interface DaemonFollowListResponse {
@@ -515,7 +515,6 @@ export type SendResponse =
       state: "sent";
       message: Message;
       pii?: { triggeredFilters: { id: string; name: string }[] };
-      follow?: SendFollowResult;
       /**
        * True when this send matched an existing (author, nonce) message — i.e.
        * a retry of an already-committed send. `message` is the ORIGINAL (its
@@ -532,7 +531,7 @@ export type SendResponse =
 export type MessagePropertyMutation =
   | { type: "tag"; value: string[] }
   | { type: "emoji"; value: string }
-  | { type: "mark"; value: true; note?: string | null };
+  | { type: "mark"; value: true; note?: string | null; follow?: boolean };
 
 export interface MessagePropertyRequest {
   channel: ChannelRef;
@@ -550,6 +549,7 @@ export interface OtherBotMark {
 
 export type MessagePropertyMutationResult = MessagePropertyMutation & {
   changed: boolean;
+  following?: boolean;
   otherBotMarks?: OtherBotMark[];
   updatedAt?: string | null;
 };
@@ -563,7 +563,7 @@ export interface MessagePropertyEmojiEntry {
 export type MessagePropertyValue =
   | { type: "tag"; value: string[] }
   | { type: "emoji"; value: MessagePropertyEmojiEntry[] }
-  | { type: "mark"; value: boolean; note: string | null; updatedAt: string | null; otherBotMarks: OtherBotMark[] };
+  | { type: "mark"; value: boolean; following: boolean; note: string | null; updatedAt: string | null; otherBotMarks: OtherBotMark[] };
 
 export interface MessagePropertyListResult {
   capabilities: Array<MessagePropertyMutation["type"]>;
@@ -571,7 +571,7 @@ export interface MessagePropertyListResult {
 }
 
 export interface MessageMarkListResponse {
-  marked: Array<Message & { note: string | null; updatedAt: string | null; otherBotMarks: OtherBotMark[] }>;
+  marked: Array<Message & { following: boolean; note: string | null; updatedAt: string | null; otherBotMarks: OtherBotMark[] }>;
 }
 
 export interface ReadRequest {

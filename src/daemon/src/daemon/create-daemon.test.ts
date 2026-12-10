@@ -5510,20 +5510,31 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       req.on("data", (chunk: Buffer) => chunks.push(chunk));
       req.on("end", () => {
         const raw = Buffer.concat(chunks).toString("utf8");
-        const parsed = raw ? JSON.parse(raw) as { channel?: string; follow?: "start" | "end" } : {};
+        const parsed = raw ? JSON.parse(raw) as {
+          channel?: string;
+          property?: { type?: string; follow?: boolean };
+        } : {};
         res.writeHead(200, { "content-type": "application/json" });
-        if (url.includes("/messages") && req.method === "POST") {
+        if (url.includes("/properties") && (req.method === "PUT" || req.method === "DELETE")) {
           const ch = parsed.channel ?? "/Alook#5620/gus-infra";
           const channelId = ch.includes("gus-infra") ? "ch_infra" : "dm_quick";
-          const followPayload = parsed.follow === "start"
-            ? { state: "following", channelId, channel: ch }
-            : parsed.follow === "end"
+          const isUnfollow = req.method === "DELETE" || parsed.property?.follow === false;
+          res.end(JSON.stringify({
+            type: "mark",
+            value: true,
+            following: !isUnfollow,
+            changed: true,
+            follow: isUnfollow
               ? { state: "unfollowed", channelId, channel: ch }
-              : undefined;
+              : { state: "following", channelId, channel: ch, resetBackoff: true, markRefs: [`${ch}#1`] },
+          }));
+          return;
+        }
+        if (url.includes("/messages") && req.method === "POST") {
+          const ch = parsed.channel ?? "/Alook#5620/gus-infra";
           res.end(JSON.stringify({
             state: "sent",
             message: { seq: "#2", channel: ch, sender: "@fbot#0001", content: { text: "ok" }, time: "2026-12-04T12:00:00Z" },
-            ...(followPayload ? { follow: followPayload } : {}),
           }));
           return;
         }
@@ -5581,7 +5592,7 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       serverUrl,
       sessionSupportsBatchPreparation: true,
       channelFollowClock: {
-        scheduleMs: [60_000],
+        scheduleMs: [60_000, 300_000],
         setTimer: (cb) => {
           followClockTick = cb;
           return 1 as unknown as ReturnType<typeof setTimeout>;
@@ -5640,12 +5651,12 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       { timeout: 3000 });
       expect(capturedVoucher).toBeTruthy();
 
-      // 1. Send `--follow` ack: MUST NOT stop typing, and MUST immediately re-emit agent_typing on 200.
+      // 1. Mark source message (default follow:true): MUST NOT stop typing, and MUST immediately re-emit agent_typing on 200.
       const beforeFollowAck = typingFramesOf(ws).length;
-      const followRes = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
-        method: "POST",
+      const followRes = await realFetch(`${daemon.proxyUrl}/api/community/messages/resolve/properties`, {
+        method: "PUT",
         headers: { authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
-        body: JSON.stringify({ channel: "/Alook#5620/gus-infra", content: { text: "starting work" }, follow: "start" }),
+        body: JSON.stringify({ channel: "/Alook#5620/gus-infra", seq: 1, property: { type: "mark", value: true } }),
       });
       expect(followRes.status).toBe(200);
       expect(typingFramesOf(ws).slice(beforeFollowAck)).toEqual([
@@ -5745,10 +5756,10 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       { timeout: 3000 });
 
       const beforeUnfollow = typingFramesOf(ws).length;
-      const unfollowRes = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
-        method: "POST",
+      const unfollowRes = await realFetch(`${daemon.proxyUrl}/api/community/messages/resolve/properties`, {
+        method: "DELETE",
         headers: { authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
-        body: JSON.stringify({ channel: "/Alook#5620/gus-infra", content: { text: "all done" }, follow: "end" }),
+        body: JSON.stringify({ channel: "/Alook#5620/gus-infra", seq: 1, property: { type: "mark", value: true } }),
       });
       expect(unfollowRes.status).toBe(200);
       expect(typingFramesOf(ws).slice(beforeUnfollow)).toEqual([
@@ -5788,20 +5799,28 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
     const realFetch = globalThis.fetch;
 
     const upstream = http.createServer((req, res) => {
+      if (req.url === "/api/community/messages/resolve/properties" && req.method === "PUT") {
+        let raw = "";
+        req.on("data", (chunk) => { raw += String(chunk); });
+        req.on("end", () => {
+          const body = JSON.parse(raw) as { channel?: string };
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            type: "mark",
+            value: true,
+            following: true,
+            changed: true,
+            follow: { state: "following", channel: body.channel, channelId: "ch_a", resetBackoff: true },
+          }));
+        });
+        return;
+      }
       if (req.url === "/api/community/channels/resolve/messages" && req.method === "POST") {
         let raw = "";
         req.on("data", (chunk) => { raw += String(chunk); });
         req.on("end", () => {
-          const body = JSON.parse(raw) as { channel?: string; follow?: "start" | "end" };
+          const body = JSON.parse(raw) as { channel?: string };
           res.writeHead(200, { "content-type": "application/json" });
-          if (body.follow === "start") {
-            res.end(JSON.stringify({
-              state: "sent",
-              message: { seq: "#2", channel: body.channel },
-              follow: { state: "following", channel: body.channel, channelId: "ch_a" },
-            }));
-            return;
-          }
           res.end(JSON.stringify({ state: "sent", message: { seq: "#3", channel: body.channel } }));
         });
         return;
@@ -5950,10 +5969,10 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
         ]),
       { timeout: 3000 });
 
-      const followA = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
-        method: "POST",
+      const followA = await realFetch(`${daemon.proxyUrl}/api/community/messages/resolve/properties`, {
+        method: "PUT",
         headers: { authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
-        body: JSON.stringify({ channel: "/Alook#5620/ch-a", content: { text: "on it" }, follow: "start" }),
+        body: JSON.stringify({ channel: "/Alook#5620/ch-a", seq: 1, property: { type: "mark", value: true } }),
       });
       expect(followA.status).toBe(200);
 
@@ -6002,11 +6021,11 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
     const realFetch = globalThis.fetch;
 
     const upstream = http.createServer((req, res) => {
-      if (req.url === "/api/community/channels/resolve/messages" && req.method === "POST") {
+      if (req.url === "/api/community/messages/resolve/properties" && req.method === "PUT") {
         let raw = "";
         req.on("data", (chunk) => { raw += String(chunk); });
         req.on("end", () => {
-          const body = JSON.parse(raw) as { channel?: string; follow?: "start" | "end" };
+          const body = JSON.parse(raw) as { channel?: string };
           const channelId = body.channel === "/Alook#5620/ch-a"
             ? "ch_a"
             : body.channel === "/Alook#5620/ch-c"
@@ -6014,17 +6033,29 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
               : "ch_b";
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({
+            type: "mark",
+            value: true,
+            following: true,
+            changed: true,
+            follow: {
+              state: "following",
+              channel: body.channel,
+              channelId,
+              resetBackoff: true,
+            },
+          }));
+        });
+        return;
+      }
+      if (req.url === "/api/community/channels/resolve/messages" && req.method === "POST") {
+        let raw = "";
+        req.on("data", (chunk) => { raw += String(chunk); });
+        req.on("end", () => {
+          const body = JSON.parse(raw) as { channel?: string };
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
             state: "sent",
             message: { seq: "#2", channel: body.channel },
-            ...(body.follow
-              ? {
-                  follow: {
-                    state: body.follow === "start" ? "following" : "unfollowed",
-                    channel: body.channel,
-                    channelId,
-                  },
-                }
-              : {}),
           }));
         });
         return;
@@ -6132,10 +6163,10 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
         ]),
       { timeout: 3000 });
 
-      const followA = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
-        method: "POST",
+      const followA = await realFetch(`${daemon.proxyUrl}/api/community/messages/resolve/properties`, {
+        method: "PUT",
         headers: { authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
-        body: JSON.stringify({ channel: "/Alook#5620/ch-a", content: { text: "starting" }, follow: "start" }),
+        body: JSON.stringify({ channel: "/Alook#5620/ch-a", seq: 1, property: { type: "mark", value: true } }),
       });
       expect(followA.status).toBe(200);
 
@@ -6575,18 +6606,18 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
     const secondFetchStartedPromise = new Promise<void>((resolve) => { secondFetchStarted = resolve; });
 
     const upstream = http.createServer((req, res) => {
-      if (req.url === "/api/community/channels/resolve/messages" && req.method === "POST") {
+      if (req.url === "/api/community/messages/resolve/properties" && req.method === "PUT") {
         let body = "";
         req.on("data", (c) => { body += c; });
         req.on("end", () => {
-          const parsed = JSON.parse(body) as { channel: string; follow?: "start" | "end" };
+          const parsed = JSON.parse(body) as { channel: string };
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({
-            state: "sent",
-            message: { id: "msg_mut", channel: parsed.channel, seq: "#10", createdAt: "2026-12-09T17:30:00Z" },
-            ...(parsed.follow === "start"
-              ? { follow: { state: "following", channel: parsed.channel, channelId: "ch_new" } }
-              : {}),
+            type: "mark",
+            value: true,
+            following: true,
+            changed: true,
+            follow: { state: "following", channel: parsed.channel, channelId: "ch_new", resetBackoff: true },
           }));
         });
         return;
@@ -6662,10 +6693,10 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       await secondFetchStartedPromise;
       await vi.waitFor(() => expect(capturedVoucher.length).toBeGreaterThan(0), { timeout: 3000 });
 
-      const followStart = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
-        method: "POST",
+      const followStart = await realFetch(`${daemon.proxyUrl}/api/community/messages/resolve/properties`, {
+        method: "PUT",
         headers: { authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
-        body: JSON.stringify({ channel: "/Alook#5620/ch-new", content: { text: "claim" }, follow: "start" }),
+        body: JSON.stringify({ channel: "/Alook#5620/ch-new", seq: 1, property: { type: "mark", value: true } }),
       });
       expect(followStart.status).toBe(200);
 
@@ -6676,6 +6707,95 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       releaseSecondFetch();
       await daemon.stop();
       await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
+
+  it("retries failed DELETE /api/community/daemon/follow after 60m auto-unfollow and blocks stale reconnect hydration from resurrecting pending channels", async () => {
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-auto-unfollow-retry-"));
+    startupSweepDirs.push(workingDirectoryBase);
+    const sockets: FakeSocket[] = [];
+    let deleteAttempts = 0;
+    let firstDeleteSeen!: () => void;
+    const firstDeleteSeenPromise = new Promise<void>((resolve) => { firstDeleteSeen = resolve; });
+    let releaseFirstDelete!: () => void;
+    const firstDeleteGate = new Promise<void>((resolve) => { releaseFirstDelete = resolve; });
+    let followClockTick: (() => void) | null = null;
+    const realFetch = globalThis.fetch;
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith("http://127.0.0.1:")) return realFetch(input, init);
+      if (url.includes("/daemon/bots")) {
+        return Response.json({ bots: [{ id: "bot_auto", name: "AutoBot", discriminator: "0001", runtime: "mock" }] });
+      }
+      if (url.includes("/daemon/enroll-agent")) return Response.json({ runnerKey: "rk_auto" });
+      if (url.includes("/api/community/daemon/follow")) {
+        if ((init?.method ?? "GET").toUpperCase() === "DELETE") {
+          deleteAttempts += 1;
+          if (deleteAttempts === 1) {
+            firstDeleteSeen();
+            await firstDeleteGate;
+            return new Response("unavailable", { status: 503 });
+          }
+          return Response.json({ ok: true, cleared: ["ch_auto"] });
+        }
+        return Response.json({
+          follows: {
+            bot_auto: [{
+              channelId: "ch_auto",
+              channel: "/Alook#5620/auto-chan",
+              updatedAt: "2026-12-10T06:00:00Z",
+              markRefs: ["/Alook#5620/auto-chan#1"],
+            }],
+          },
+        });
+      }
+      if (url.includes("/daemon/im-triggers")) return Response.json({ triggers: [] });
+      return Response.json({ attempted: 0 });
+    }));
+
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_auto_unfollow",
+      serverUrl: "http://server.invalid",
+      runtimeReport: [{ id: "mock" }],
+      driverFor: () => fullFakeDriver("mock"),
+      sessionFactory: () => daemonFakeSession(),
+      followHydrationRetryDelaysMs: [25],
+      channelFollowClock: {
+        scheduleMs: [60_000],
+        setTimer: (cb) => {
+          followClockTick = cb;
+          return 1 as unknown as ReturnType<typeof setTimeout>;
+        },
+        clearTimer: () => {},
+      },
+      providerQuotaReader: async () => null,
+      capabilities: ["send", "read"],
+      workingDirectoryBase,
+    });
+
+    try {
+      const ws = sockets[0]!;
+      ws.emit("open");
+      await vi.waitFor(() => expect(followClockTick).not.toBeNull(), { timeout: 3000 });
+
+      // Trigger final step -> auto-unfollow sends DELETE (attempt #1 gated before returning 503).
+      const tick = followClockTick!;
+      followClockTick = null;
+      tick();
+      await firstDeleteSeenPromise;
+      expect(deleteAttempts).toBe(1);
+      // Reconnect while DELETE is in-flight/pending retry must NOT resurrect ch_auto.
+      ws.emit("open");
+      await new Promise((r) => setTimeout(r, 30));
+      expect(followClockTick).toBeNull();
+      // Release 503 -> bounded retry fires attempt #2 and clears pending entry.
+      releaseFirstDelete();
+      await vi.waitFor(() => expect(deleteAttempts).toBe(2), { timeout: 3000 });
+      expect(followClockTick).toBeNull();
+    } finally {
+      releaseFirstDelete();
+      await daemon.stop();
     }
   });
 
