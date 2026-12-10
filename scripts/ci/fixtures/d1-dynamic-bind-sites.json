@@ -285,6 +285,21 @@
     "key": "src/shared/src/db/queries/community/category.ts:reorderCategories:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/channel.ts:addChannelPoster:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:cleanupDroppedPermissionState:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:cleanupDroppedPermissionState:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:cleanupDroppedPermissionState:inArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:clearChannelPermissionOverride:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/channel.ts:createChannel:values:1"
   },
   {
@@ -312,10 +327,13 @@
     "key": "src/shared/src/db/queries/community/channel.ts:deleteChannelMemberAndChildParticipants:inArray:8"
   },
   {
-    "key": "src/shared/src/db/queries/community/channel.ts:filterChannelReadableUserIds:inArray:1"
+    "key": "src/shared/src/db/queries/community/channel.ts:deleteChannelMemberAndChildParticipants:inArray:9"
   },
   {
-    "key": "src/shared/src/db/queries/community/channel.ts:filterChannelVisibleUserIds:inArray:1"
+    "key": "src/shared/src/db/queries/community/channel.ts:filterChannelBulkWakeUserIds:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:filterChannelReadableUserIds:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:getChannelsByIds:inArray:1"
@@ -330,6 +348,9 @@
     "key": "src/shared/src/db/queries/community/channel.ts:listChannelMembershipsForUserInChannels:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/channel.ts:listChannelPermissionOverrides:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/channel.ts:listChildChannelsByParentMessageIds:inArray:1"
   },
   {
@@ -339,13 +360,40 @@
     "key": "src/shared/src/db/queries/community/channel.ts:listReadableMessageChannelsForUser:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/channel.ts:listReadableServerChannelMemberUserIds:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:listReadableServerChannelMemberUserIds:inArray:2"
+  },
+  {
     "key": "src/shared/src/db/queries/community/channel.ts:listServerChannelDirectoryForAdmin:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:listServerChannelDirectoryForAdmin:inArray:2"
   },
   {
+    "key": "src/shared/src/db/queries/community/channel.ts:listUserChannelAccessAndOverrides:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:resolveChannelAccessContext:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/channel.ts:resolveTopLevelChannelsForRefBatch:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:setChannelPermissionOverride:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:setChannelPermissionOverride:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:transitionChannelBotDefaultPermission:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:transitionChannelBotDefaultPermission:values:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:userMatcher:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/delete-media.ts:deleteChannelWithMediaAttempt:inArray:1"

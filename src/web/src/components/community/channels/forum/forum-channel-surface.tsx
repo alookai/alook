@@ -164,7 +164,7 @@ export function ForumChannelSurface({
             members={composerMembers}
             mentionCandidates={composerMentionCandidates}
             onOpenPost={onOpenPost}
-            readOnly={isReadOnly && !canPost}
+            readOnly={!canPost}
             onCreatePost={createForumThread}
             canEditPostTags={(post) => post.authorId === viewer.id ? true : viewerRole === undefined ? undefined : canManage}
             savingTagsFor={updatePostTagsMut.isPending ? updatePostTagsMut.variables?.threadId ?? null : null}

@@ -126,7 +126,7 @@ export function TextChannelSurface({
   const togglePanel = (panel: Exclude<RightPanel, null>) => {
     setRightPanel((current) => current === panel ? null : panel)
   }
-  const canWrite = !isReadOnly || canPost
+  const canWrite = canPost
   const inputActive = routeActive && feed.navigationBlocked === false && canWrite
   const insertQuote = useCallback((quote: ComposerQuoteInput) => {
     mentionInsertion.composerRef.current?.insertQuote(quote)

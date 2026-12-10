@@ -47,6 +47,7 @@ import {
   evaluateServerCapability,
   isServerOwner,
   notifLevelDisplay,
+  type ChannelBotDefaultPermission,
   type ChannelPostingPolicy,
   type ChannelType,
   type ServerDefaultNotificationLevel,
@@ -474,7 +475,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     categoryId: string,
     name: string,
     type: ChannelType,
-    opts?: { postingPolicy?: ChannelPostingPolicy },
+    opts?: { postingPolicy?: ChannelPostingPolicy; botDefaultPermission?: ChannelBotDefaultPermission },
   ) => {
     try {
       const res = await createChannelMut.mutateAsync({
@@ -483,6 +484,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
         name,
         type,
         ...(opts?.postingPolicy ? { postingPolicy: opts.postingPolicy } : {}),
+        ...(opts?.botDefaultPermission ? { botDefaultPermission: opts.botDefaultPermission } : {}),
       })
       return res.channel.id
     } catch (e) {
@@ -496,9 +498,15 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
       { onError: (e) => toastApiError(e, "Failed to create category") },
     )
   }, [createCategoryMut, serverId])
-  const onRenameChannel = useCallback((channelId: string, name: string, opts?: { postingPolicy?: ChannelPostingPolicy }) => {
+  const onRenameChannel = useCallback((channelId: string, name: string, opts?: { postingPolicy?: ChannelPostingPolicy; botDefaultPermission?: ChannelBotDefaultPermission }) => {
     renameChannelMut.mutate(
-      { serverId, channelId, name, ...(opts?.postingPolicy ? { postingPolicy: opts.postingPolicy } : {}) },
+      {
+        serverId,
+        channelId,
+        name,
+        ...(opts?.postingPolicy ? { postingPolicy: opts.postingPolicy } : {}),
+        ...(opts?.botDefaultPermission ? { botDefaultPermission: opts.botDefaultPermission } : {}),
+      },
       { onError: (e) => toastApiError(e, "Failed to update channel") },
     )
   }, [renameChannelMut, serverId])

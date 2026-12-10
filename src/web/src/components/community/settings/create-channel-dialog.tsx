@@ -2,7 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import { Lock } from "@/components/icons/lucide"
+import { Bot, Lock } from "@/components/icons/lucide"
 import { EntityIcon } from "../entity-icon"
 import { CreateDialogShell } from "./create-dialog-shell"
 import { Button } from "@/components/ui/button"
@@ -10,38 +10,72 @@ import { tid } from "@/lib/community/testids"
 import { onEnterSubmit } from "@/lib/ime"
 import { SlugHint } from "./slug-hint"
 import { previewSlug } from "@/lib/community/channels/slug-preview"
-import type { ChannelPostingPolicy, ChannelType } from "@alook/shared"
+import type { ChannelBotDefaultPermission, ChannelPostingPolicy, ChannelType } from "@alook/shared"
 import { Input } from "@/components/ui/input"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { FieldLabel } from "@/components/ui/field"
 import { Switch } from "@/components/ui/switch"
+
+const BOT_PERMISSION_OPTIONS: { value: ChannelBotDefaultPermission; label: string; desc: string }[] = [
+  { value: "write", label: "Can read & write", desc: "Server bots can read and post here" },
+  { value: "read", label: "Read-only", desc: "Bots can read and wake on @mention" },
+  { value: "none", label: "No access", desc: "Hidden from bots unless granted access" },
+]
 
 // Create / edit Channel dialog. v0.1 supports Text + Forum only. No private toggle.
 // Submits { name, type, postingPolicy }.
 // Pass `initial` to edit an existing channel (prefills + relabels to "Edit Channel").
-export function CreateChannelDialog({ category, initial, canEditPostingPolicy = false, onClose, onCreate }: {
+export function CreateChannelDialog({
+  category,
+  initial,
+  canEditPostingPolicy = false,
+  canEditBotDefaultPermission = canEditPostingPolicy,
+  onClose,
+  onCreate,
+}: {
   category: string
-  initial?: { name: string; type: ChannelType; postingPolicy?: ChannelPostingPolicy }
+  initial?: {
+    name: string
+    type: ChannelType
+    postingPolicy?: ChannelPostingPolicy
+    botDefaultPermission?: ChannelBotDefaultPermission
+  }
   canEditPostingPolicy?: boolean
+  canEditBotDefaultPermission?: boolean
   onClose: () => void
-  onCreate: (channel: { name: string; type: ChannelType; postingPolicy?: ChannelPostingPolicy }) => void
+  onCreate: (channel: {
+    name: string
+    type: ChannelType
+    postingPolicy?: ChannelPostingPolicy
+    botDefaultPermission?: ChannelBotDefaultPermission
+  }) => void
 }) {
   const editing = !!initial
   const initialType: ChannelType = initial?.type ?? "text"
   const initialName = initial?.name ?? ""
   const initialPostingPolicy: ChannelPostingPolicy = initial?.postingPolicy ?? "everyone"
+  const initialBotDefaultPermission: ChannelBotDefaultPermission = initial?.botDefaultPermission ?? "write"
   const [type, setType] = useAtom(useCreateAtom<ChannelType>(initialType))
   const [name, setName] = useAtom(useCreateAtom(initialName))
   const [postingPolicy, setPostingPolicy] = useAtom(useCreateAtom<ChannelPostingPolicy>(initialPostingPolicy))
+  const [botDefaultPermission, setBotDefaultPermission] = useAtom(useCreateAtom<ChannelBotDefaultPermission>(initialBotDefaultPermission))
   const trimmedName = name.trim()
   const dirty = editing
-    ? trimmedName !== initialName.trim() || (canEditPostingPolicy && postingPolicy !== initialPostingPolicy)
-    : name !== initialName || type !== initialType || (canEditPostingPolicy && postingPolicy !== initialPostingPolicy)
+    ? trimmedName !== initialName.trim()
+      || (canEditPostingPolicy && postingPolicy !== initialPostingPolicy)
+      || (canEditBotDefaultPermission && botDefaultPermission !== initialBotDefaultPermission)
+    : name !== initialName
+      || type !== initialType
+      || (canEditPostingPolicy && postingPolicy !== initialPostingPolicy)
+      || (canEditBotDefaultPermission && botDefaultPermission !== initialBotDefaultPermission)
 
   const options: { value: ChannelType; label: string; desc: string }[] = [
     { value: "text", label: "Text", desc: "Send messages, images, emoji, and opinions" },
     { value: "forum", label: "Forum", desc: "Create a space for organized discussions" },
   ]
+  const selectedBotPermissionOption =
+    BOT_PERMISSION_OPTIONS.find((o) => o.value === botDefaultPermission) ?? BOT_PERMISSION_OPTIONS[0]!
 
   const namePreview = previewSlug(name)
   const submit = () => {
@@ -50,6 +84,7 @@ export function CreateChannelDialog({ category, initial, canEditPostingPolicy = 
       name: trimmedName,
       type,
       ...(canEditPostingPolicy ? { postingPolicy } : {}),
+      ...(canEditBotDefaultPermission ? { botDefaultPermission } : {}),
     })
     onClose()
   }
@@ -66,7 +101,7 @@ export function CreateChannelDialog({ category, initial, canEditPostingPolicy = 
         </>
       )}
     >
-        <div className="space-y-4 px-5 pb-5 pt-2">
+        <div className="min-w-0 space-y-4 px-5 pb-5 pt-2">
           {/* Channel name = hero: large inline title input, glyph in front. */}
           <div>
             <div className="flex items-center gap-2">
@@ -116,7 +151,7 @@ export function CreateChannelDialog({ category, initial, canEditPostingPolicy = 
                 <Lock className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-foreground">Read-only</div>
-                  <div className="truncate text-xs text-muted-foreground">
+                  <div className="text-xs leading-snug text-muted-foreground">
                     Only admins and allowed posters can post
                   </div>
                 </div>
@@ -127,6 +162,54 @@ export function CreateChannelDialog({ category, initial, canEditPostingPolicy = 
                 checked={postingPolicy === "admins_only"}
                 onCheckedChange={(checked) => setPostingPolicy(checked ? "admins_only" : "everyone")}
               />
+            </div>
+          )}
+          {canEditBotDefaultPermission && (
+            <div className="space-y-2 border-t border-border/60 pt-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <Bot className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <div id="channel-bot-permission-label" className="text-sm font-medium text-foreground">Bot permissions</div>
+                    <div className="text-xs leading-snug text-muted-foreground">
+                      {selectedBotPermissionOption.desc}
+                    </div>
+                  </div>
+                </div>
+                <Select
+                  items={BOT_PERMISSION_OPTIONS}
+                  value={botDefaultPermission}
+                  onValueChange={(value) => { if (value) setBotDefaultPermission(value as ChannelBotDefaultPermission) }}
+                >
+                  <SelectTrigger
+                    aria-labelledby="channel-bot-permission-label"
+                    data-testid={tid.channelBotPermissionSelect}
+                    size="sm"
+                    className="shrink-0 bg-background"
+                  >
+                    <SelectValue>{selectedBotPermissionOption.label}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent align="end" alignItemWithTrigger={false}>
+                    {BOT_PERMISSION_OPTIONS.map((o) => (
+                      <SelectItem
+                        key={o.value}
+                        value={o.value}
+                        data-testid={tid.channelBotPermissionOption(o.value)}
+                      >
+                        {o.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {editing && initialBotDefaultPermission === "write" && botDefaultPermission !== "write" && (
+                <p
+                  data-testid={tid.channelBotPermissionTightenNote}
+                  className="text-xs leading-relaxed text-muted-foreground"
+                >
+                  Admin bots stay set to Can read &amp; write. Other bots inherit the new default.
+                </p>
+              )}
             </div>
           )}
         </div>

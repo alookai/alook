@@ -71,6 +71,7 @@ async function setupForumRow(options?: {
   storedTag?: string
   type?: "forum" | "text"
   revoked?: boolean
+  botDefaultPermission?: "write" | "read" | "none"
 }) {
   const owner = await createCommunityQueryOwner()
   const type = options?.type ?? "forum"
@@ -138,7 +139,14 @@ async function setupForumRow(options?: {
       name: "",
       channels: [
         { id: "other", name: "Other", type: "text", active: false, unread: false },
-        { id: "forum_1", name: "Forum", type, active: options?.active ?? false, unread: false },
+        {
+          id: "forum_1",
+          name: "Forum",
+          type,
+          active: options?.active ?? false,
+          unread: false,
+          ...(options?.botDefaultPermission ? { botDefaultPermission: options.botDefaultPermission } : {}),
+        },
       ],
     }])
     return (
@@ -221,5 +229,19 @@ describe("SortableChannel stale Forum row hover/focus prefetch", () => {
       await Promise.resolve()
     })
     expect(threadCalls()).toHaveLength(0)
+  })
+
+  it("shows BotOff badge only when botDefaultPermission is none (clean on write and read)", async () => {
+    const writeRow = await setupForumRow({ type: "text", warm: false, botDefaultPermission: "write" })
+    expect(writeRow.view.queryByTestId(tid.channelRowBotNone("forum_1"))).toBeNull()
+    writeRow.view.unmount()
+
+    const readRow = await setupForumRow({ type: "text", warm: false, botDefaultPermission: "read" })
+    expect(readRow.view.queryByTestId(tid.channelRowBotNone("forum_1"))).toBeNull()
+    readRow.view.unmount()
+
+    const noneRow = await setupForumRow({ type: "text", warm: false, botDefaultPermission: "none" })
+    expect(noneRow.view.getByTestId(tid.channelRowBotNone("forum_1"))).toBeInTheDocument()
+    noneRow.view.unmount()
   })
 })

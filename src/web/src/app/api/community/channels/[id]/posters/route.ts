@@ -80,10 +80,11 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const targetUserId = typeof body.userId === "string" ? body.userId.trim() : ""
   if (!targetUserId) return writeError("userId is required", 400)
 
-  const targetMember = await queries.communityMember.getMember(db, channel.serverId, targetUserId)
+  const targetMembers = await queries.communityMember.getMembersByUserIds(db, channel.serverId, [targetUserId])
+  const targetMember = targetMembers[0]
   if (!targetMember) return writeError("user is not a member of this server", 404)
 
-  if (canManageServer(targetMember.role)) {
+  if (!targetMember.userIsBot && canManageServer(targetMember.role)) {
     return writeError("admins and owners can already post", 400)
   }
 
@@ -108,10 +109,19 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
     userId: targetUserId,
     present: true,
   })
+  const permEvent = CommunityResourceWsEventSchema.parse({
+    type: WS_EVENTS.CHANNEL_PERMISSION_CHANGE,
+    serverId: channel.serverId,
+    channelId: channel.id,
+    userId: targetUserId,
+    permission: "write",
+  })
   if (access.value.isPrivate) {
     await fanOutToChannel(channel.id, event)
+    await fanOutToChannel(channel.id, permEvent)
   } else {
     await fanOutToServerMembers(channel.serverId, event)
+    await fanOutToServerMembers(channel.serverId, permEvent)
   }
 
   return writeJSON({ ok: true, channelId: channel.id, userId: targetUserId }, 201)

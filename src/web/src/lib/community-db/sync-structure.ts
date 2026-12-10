@@ -543,7 +543,7 @@ export function publishCommunityServerFields(
 export function publishCommunityChannelFields(
   queryClient: QueryClient,
   channelId: string,
-  changes: Partial<Pick<ChannelRow, "name" | "categoryId" | "position" | "postingPolicy">>,
+  changes: Partial<Pick<ChannelRow, "name" | "categoryId" | "position" | "postingPolicy" | "botDefaultPermission">>,
   proof: CommunityFreshQueryProof,
 ) {
   return publishConfirmedFields(queryClient, "channels", channelId, changes, proof)

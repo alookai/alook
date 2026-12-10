@@ -160,6 +160,15 @@ export function handleChannelEvent(
   { queryClient, projection }: StructureTreeEventContext,
 ) {
   invalidateChannelRefDirectory(projection, { serverId: event.serverId, channelId: event.type === "community:channel.create" ? event.channel.id : "channelId" in event ? event.channelId : undefined })
+  if (
+    event.type === "community:channel.update"
+    && (event.changes.postingPolicy !== undefined || event.changes.botDefaultPermission !== undefined)
+  ) {
+    projection.invalidate("channel-permissions", {
+      queryKey: communityKeys.channelPermissions(event.channelId),
+      exact: true,
+    })
+  }
 
   if (event.type === "community:channel.delete") {
     const channels = getCanonicalCommunityChannels(queryClient)

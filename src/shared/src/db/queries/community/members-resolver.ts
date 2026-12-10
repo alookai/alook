@@ -18,13 +18,12 @@ import {
   getChannelScopeDescriptor,
   getChannelType,
   filterChannelReadableUserIds,
-  getPrivateChannelAudienceUserIds,
   isCategoryPrivate,
   isChannelPrivate,
   listChannelMemberUserIds,
   listPrivateAnchorAudienceUserIds,
+  listReadableServerChannelMemberUserIds,
 } from "./channel";
-import { listMemberUserIds } from "./member";
 import { listThreadParticipantUserIds } from "./thread";
 
 // Why a user is in the resolved set. Lets callers distinguish an explicitly
@@ -59,6 +58,7 @@ export type PreloadedChannelScope = {
   categoryId: string | null;
   parentChannelId: string | null;
   creatorId: string | null;
+  botDefaultPermission?: string | null;
 };
 
 export async function resolveChannelNotificationRecipientUserIds(
@@ -110,6 +110,7 @@ export async function resolveChannelContentRecipientUserIds(
     let isPrivate = false;
     let anchorId = preloadedChannel.id;
     let anchorCreatorId: string | null = preloadedChannel.creatorId;
+    let anchorBotDefaultPermission: string | null | undefined = preloadedChannel.botDefaultPermission;
     if (preloadedChannel.parentChannelId) {
       anchorId = preloadedChannel.parentChannelId;
       const anchor = await runQuery(
@@ -118,6 +119,7 @@ export async function resolveChannelContentRecipientUserIds(
       );
       isPrivate = anchor?.isPrivate ?? false;
       anchorCreatorId = anchor?.creatorId ?? null;
+      anchorBotDefaultPermission = anchor?.botDefaultPermission ?? "write";
     } else if (preloadedChannel.categoryId) {
       isPrivate = await runQuery(
         "scope-members",
@@ -126,7 +128,14 @@ export async function resolveChannelContentRecipientUserIds(
     }
 
     if (!isPrivate) {
-      return runQuery("scope-members", () => listMemberUserIds(db, preloadedChannel.serverId!));
+      return runQuery("scope-members", () =>
+        listReadableServerChannelMemberUserIds(
+          db,
+          preloadedChannel.serverId!,
+          anchorId,
+          anchorBotDefaultPermission,
+        ),
+      );
     }
     const candidates = await runQuery(
       "scope-members",
@@ -148,7 +157,14 @@ export async function resolveChannelContentRecipientUserIds(
     return [];
   }
   if (!scope.isPrivate) {
-    return runQuery("scope-members", () => listMemberUserIds(db, scope.serverId!));
+    return runQuery("scope-members", () =>
+      listReadableServerChannelMemberUserIds(
+        db,
+        scope.serverId!,
+        scope.anchorId,
+        scope.anchorBotDefaultPermission,
+      ),
+    );
   }
   const candidates = await runQuery(
     "scope-members",
@@ -158,33 +174,24 @@ export async function resolveChannelContentRecipientUserIds(
   return runQuery("readable-members", () => filterChannelReadableUserIds(db, channelId, candidates));
 }
 
-/**
- * The single source of truth for "who can access this scope." Consolidates the
- * public/private split for the ACCESS dimension:
- *
- *   - public / uncategorized channel/forum → every server member (unfiltered —
- *     matches `listMemberUserIds`, so a soft-deleted user is still in the set; a
- *     dead user simply has no live socket to receive a broadcast).
- *   - private-category channel/forum → the channel audience: explicit members ∪
- *     creator (delegates to `getPrivateChannelAudienceUserIds`, which climbs
- *     `parentChannelId` so a forum resolves its own roster like a text channel).
- *
- */
 export async function resolveScopeMemberUserIds(
   db: Database,
   scopeId: string
 ): Promise<string[]> {
-  const channel = await db
-    .select({ serverId: communityChannel.serverId })
-    .from(communityChannel)
-    .where(eq(communityChannel.id, scopeId))
-    .limit(1);
-  if (channel.length === 0) return [];
+  const scope = await getChannelScopeDescriptor(db, scopeId);
+  if (!scope || !scope.serverId) return [];
 
-  if (await isChannelPrivate(db, scopeId)) {
-    return getPrivateChannelAudienceUserIds(db, scopeId);
+  if (scope.isPrivate) {
+    const candidates = await listPrivateAnchorAudienceUserIds(db, scope.anchorId, scope.anchorCreatorId);
+    if (candidates.length === 0) return [];
+    return filterChannelReadableUserIds(db, scopeId, candidates);
   }
-  return listMemberUserIds(db, channel[0]!.serverId);
+  return listReadableServerChannelMemberUserIds(
+    db,
+    scope.serverId,
+    scope.anchorId,
+    scope.anchorBotDefaultPermission,
+  );
 }
 
 /**

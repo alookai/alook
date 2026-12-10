@@ -15,6 +15,15 @@ export type ServerDefaultNotificationLevel = (typeof SERVER_DEFAULT_NOTIFICATION
 export const CHANNEL_POSTING_POLICIES = ["everyone", "admins_only"] as const
 export type ChannelPostingPolicy = (typeof CHANNEL_POSTING_POLICIES)[number]
 
+export const CHANNEL_PERMISSIONS = ["none", "read", "write"] as const
+export type ChannelPermission = (typeof CHANNEL_PERMISSIONS)[number]
+
+export const CHANNEL_BOT_DEFAULT_PERMISSIONS = ["write", "read", "none"] as const
+export type ChannelBotDefaultPermission = (typeof CHANNEL_BOT_DEFAULT_PERMISSIONS)[number]
+
+export const CHANNEL_PERMISSION_OVERRIDE_RELATIONS = ["poster", "perm_read", "perm_none"] as const
+export type ChannelPermissionOverrideRelation = (typeof CHANNEL_PERMISSION_OVERRIDE_RELATIONS)[number]
+
 export type ServerPolicy = {
   invitePolicy: ServerPolicyScope
   privateChannelCreatePolicy: ServerPolicyScope
@@ -82,6 +91,76 @@ export function isValidServerTheme(value: unknown): value is string | null {
 
 export function isChannelPostingPolicy(value: unknown): value is ChannelPostingPolicy {
   return typeof value === "string" && (CHANNEL_POSTING_POLICIES as readonly string[]).includes(value)
+}
+
+export function isChannelPermission(value: unknown): value is ChannelPermission {
+  return typeof value === "string" && (CHANNEL_PERMISSIONS as readonly string[]).includes(value)
+}
+
+export function isChannelBotDefaultPermission(value: unknown): value is ChannelBotDefaultPermission {
+  return typeof value === "string" && (CHANNEL_BOT_DEFAULT_PERMISSIONS as readonly string[]).includes(value)
+}
+
+export function isChannelPermissionOverrideRelation(value: unknown): value is ChannelPermissionOverrideRelation {
+  return typeof value === "string" && (CHANNEL_PERMISSION_OVERRIDE_RELATIONS as readonly string[]).includes(value)
+}
+
+export function normalizeChannelBotDefaultPermission(value?: string | null): ChannelBotDefaultPermission {
+  return isChannelBotDefaultPermission(value) ? value : "write"
+}
+
+export function permissionToOverrideRelation(permission: ChannelPermission): ChannelPermissionOverrideRelation {
+  switch (permission) {
+    case "write":
+      return "poster"
+    case "read":
+      return "perm_read"
+    case "none":
+      return "perm_none"
+  }
+}
+
+export function overrideRelationToPermission(relation?: string | null): ChannelPermission | null {
+  switch (relation) {
+    case "poster":
+      return "write"
+    case "perm_read":
+      return "read"
+    case "perm_none":
+      return "none"
+    default:
+      return null
+  }
+}
+
+export function resolveChannelPermission(
+  channel: {
+    postingPolicy?: string | null
+    botDefaultPermission?: string | null
+  },
+  subject: {
+    userId?: string | null
+    role?: CommunityRole | string | null
+    isBot?: boolean
+  },
+  overrideRelation?: string | null,
+): ChannelPermission {
+  if (!subject.isBot && canManageServer(subject.role)) {
+    return "write"
+  }
+  const override = overrideRelationToPermission(overrideRelation)
+  if (override !== null) {
+    return override
+  }
+  const postingPolicy = normalizeChannelPostingPolicy(channel.postingPolicy)
+  if (subject.isBot) {
+    const botDefault = normalizeChannelBotDefaultPermission(channel.botDefaultPermission)
+    if (postingPolicy === "admins_only" && botDefault === "write") {
+      return "read"
+    }
+    return botDefault
+  }
+  return postingPolicy === "admins_only" ? "read" : "write"
 }
 
 export function normalizeServerPolicy(input?: Partial<{
@@ -175,6 +254,8 @@ export type ChannelCapabilityContext = {
   isCreator: boolean
   isChannelMember: boolean
   postingPolicy?: string | null
+  botDefaultPermission?: string | null
+  permissionOverride?: string | null
   isAllowedPoster?: boolean
   targetUserId?: string | null
   targetIsCreator?: boolean
@@ -187,21 +268,31 @@ export function evaluateChannelCapability(
 ): boolean {
   if (!isMemberRole(subject.role)) return false
   const isAdmin = canManageServer(subject.role)
-  const canRead = context.isPrivate
+  const canReadAccess = context.isPrivate
     ? canSeePrivateChannel({ isCreator: context.isCreator, isChannelMember: context.isChannelMember })
     : true
-  if (!canRead) return false
+  if (!canReadAccess) return false
 
-  const postingPolicy = normalizeChannelPostingPolicy(context.postingPolicy)
   const isHuman = !subject.isBot
+  const effectiveOverride = context.permissionOverride ?? (context.isAllowedPoster ? "poster" : null)
+  const permission = resolveChannelPermission(
+    {
+      postingPolicy: context.postingPolicy,
+      botDefaultPermission: context.botDefaultPermission,
+    },
+    subject,
+    effectiveOverride,
+  )
 
   switch (capability) {
     case "channel.read":
+      return permission !== "none"
     case "channel.react":
-      return true
+      if (permission === "none") return false
+      return permission === "write" ? true : isHuman
     case "channel.post":
     case "channel.reply_thread":
-      return postingPolicy === "everyone" ? true : (isAdmin || Boolean(context.isAllowedPoster))
+      return permission === "write"
     case "channel.manage":
       return isHuman && (isAdmin || (context.isPrivate && context.isCreator))
     case "channel.manage_posting_policy":

@@ -340,6 +340,7 @@ export function useServerTreeProjection(serverId: string | null) {
       tags: channel.tags,
       creatorId: channel.creatorId,
       ...(channel.postingPolicy !== undefined ? { postingPolicy: channel.postingPolicy } : {}),
+      ...(channel.botDefaultPermission !== undefined ? { botDefaultPermission: channel.botDefaultPermission } : {}),
       pending: channel.pending,
     })
     const byCategory = new Map<string | null, ChannelRow[]>()

@@ -419,14 +419,14 @@ describe("high-cardinality query bind matrix", () => {
 
     await channelQueries.listVisibleChannelIdsForUser(capture.db as never, "user_1");
 
-    expect(capture.statements.map(({ params }) => params.length)).toEqual([1, 2, 1]);
+    expect(capture.statements.map(({ params }) => params.length)).toEqual([1, 5, 3]);
     for (const { params } of capture.statements) {
       expect(params.length).toBeLessThanOrEqual(D1_MAX_BIND_PARAMS);
     }
 
     const topCapture = makeD1Capture([memberships, [], []]);
     await channelQueries.listVisibleTopLevelChannelsForUser(topCapture.db as never, "user_1");
-    expect(topCapture.statements.map(({ params }) => params.length)).toEqual([1, 2, 1]);
+    expect(topCapture.statements.map(({ params }) => params.length)).toEqual([1, 5, 3]);
     for (const { params } of topCapture.statements) {
       expect(params.length).toBeLessThanOrEqual(D1_MAX_BIND_PARAMS);
     }

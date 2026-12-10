@@ -8,11 +8,12 @@ import {
   evaluateChannelCapability,
   isGroupDm,
   isThread,
+  resolveChannelPermission,
   WS_EVENTS,
   CommunityResourceWsEventSchema,
 } from "@alook/shared"
 import { requireChannelAccess } from "@/lib/community/server/permissions.server"
-import { fanOutToChannel, fanOutToServerMembers } from "@/lib/community/server/fanout.server"
+import { fanOutToChannel, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/server/fanout.server"
 
 export const DELETE = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   const channelId = ctx.params?.id
@@ -41,8 +42,27 @@ export const DELETE = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) =
   )
   if (!canManage) return writeError("admin permission required", 403)
 
-  const removed = await queries.communityChannel.removeChannelPoster(db, channel.id, targetUserId)
-  if (!removed) return writeError("poster grant not found", 404)
+  const targetMembers = await queries.communityMember.getMembersByUserIds(db, channel.serverId, [targetUserId])
+  const targetMember = targetMembers[0]
+  const targetIsBot = Boolean(targetMember?.userIsBot)
+  const resultingPermission = targetMember
+    ? resolveChannelPermission(
+        { postingPolicy: channel.postingPolicy, botDefaultPermission: channel.botDefaultPermission },
+        { userId: targetUserId, role: targetMember.role, isBot: targetIsBot },
+        null,
+      )
+    : "none"
+
+  const cleared = await queries.communityChannel.clearChannelPermissionOverride(db, {
+    channelId: channel.id,
+    userId: targetUserId,
+    targetIsBot,
+    resultingPermission,
+    onlyRelation: "poster",
+  })
+  if (!cleared.removed) {
+    return writeError("poster grant not found", 404)
+  }
 
   const event = CommunityResourceWsEventSchema.parse({
     type: WS_EVENTS.CHANNEL_POSTER_CHANGE,
@@ -51,10 +71,36 @@ export const DELETE = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) =
     userId: targetUserId,
     present: false,
   })
+  const permEvent = CommunityResourceWsEventSchema.parse({
+    type: WS_EVENTS.CHANNEL_PERMISSION_CHANGE,
+    serverId: channel.serverId,
+    channelId: channel.id,
+    userId: targetUserId,
+    permission: null,
+  })
   if (access.value.isPrivate) {
     await fanOutToChannel(channel.id, event)
+    await fanOutToChannel(channel.id, permEvent)
+    if (resultingPermission === "none") {
+      await fanOutToUsers([targetUserId], permEvent)
+    }
   } else {
     await fanOutToServerMembers(channel.serverId, event)
+    await fanOutToServerMembers(channel.serverId, permEvent)
+  }
+
+  if (cleared.removedFollows.length > 0) {
+    const now = new Date().toISOString()
+    for (const follow of cleared.removedFollows) {
+      void fanOutToChannel(follow.channelId, {
+        type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+        channelId: follow.channelId,
+        serverId: follow.serverId,
+        botId: follow.botId,
+        state: "unfollowed",
+        updatedAt: now,
+      })
+    }
   }
 
   return writeJSON({ ok: true, channelId: channel.id, userId: targetUserId })

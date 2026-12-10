@@ -285,4 +285,81 @@ describe("Read-only channel message-row action gating", () => {
     expect(listProps.onReact).toBe(mocks.onReact)
     view.unmount()
   })
+
+  it("gates Composer and write actions when isReadOnly is false and canPost is false (per-member perm_read override)", () => {
+    const wrapper = makeWrapper()
+    const textView = render(
+      <TextChannelSurface
+        channelId="ch_1"
+        serverId="srv_1"
+        serverParam="srv_1"
+        channelName="general"
+        viewer={{ id: "u_member", name: "Bob", avatar: "B" }}
+        canManagePins={false}
+        isReadOnly={false}
+        canPost={false}
+        notificationLevel={USE_SERVER_DEFAULT}
+        onSetNotificationLevel={vi.fn()}
+        composerMembers={[]}
+        composerMentionCandidates={undefined}
+        channelRefCandidates={[]}
+        memberPanelProps={baseMemberPanelProps}
+        manageMembersDialog={null}
+        uiHandlers={{}}
+        onOpenThread={vi.fn()}
+        onOpenProfile={vi.fn()}
+        resolveUserName={(id) => id}
+      />,
+      { wrapper },
+    )
+
+    const textSurface = mocks.capturedSurfaceProps.at(-1)!
+    const textListProps = textSurface.messageListProps as Record<string, unknown>
+    expect(textSurface.inputActive).toBe(false)
+    expect(textListProps.onReply).toBeUndefined()
+    expect(textListProps.onCreateThread).toBeUndefined()
+    expect(textListProps.onSubmitDecisionCard).toBeUndefined()
+    expect(textListProps.onQuote).toBeUndefined()
+    expect(textListProps.onInsertMentionText).toBeUndefined()
+    textView.unmount()
+
+    const threadView = render(
+      <ThreadChannelSurface
+        channelId="th_1"
+        serverId="srv_1"
+        serverParam="srv_1"
+        channelName="side-thread"
+        viewer={{ id: "u_member", name: "Bob", avatar: "B" }}
+        canManagePins={false}
+        parentChannelId="ch_1"
+        parentMessageId="msg_1"
+        parentIsForum={false}
+        canRenameThread={false}
+        onNavigateParent={vi.fn()}
+        isReadOnly={false}
+        canPost={false}
+        notificationLevel={USE_SERVER_DEFAULT}
+        onSetNotificationLevel={vi.fn()}
+        composerMembers={[]}
+        composerMentionCandidates={undefined}
+        channelRefCandidates={[]}
+        memberPanelProps={baseMemberPanelProps}
+        manageMembersDialog={null}
+        uiHandlers={{}}
+        onOpenChild={vi.fn()}
+        onOpenProfile={vi.fn()}
+        resolveUserName={(id) => id}
+      />,
+      { wrapper },
+    )
+
+    const threadSurface = mocks.capturedSurfaceProps.at(-1)!
+    const threadListProps = threadSurface.messageListProps as Record<string, unknown>
+    expect(threadSurface.inputActive).toBe(false)
+    expect(threadListProps.onReply).toBeUndefined()
+    expect(threadListProps.onSubmitDecisionCard).toBeUndefined()
+    expect(threadListProps.onQuote).toBeUndefined()
+    expect(threadListProps.onInsertMentionText).toBeUndefined()
+    threadView.unmount()
+  })
 })

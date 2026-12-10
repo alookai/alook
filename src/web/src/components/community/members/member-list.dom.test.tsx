@@ -187,4 +187,81 @@ describe("MemberList deferred scroll-element attachment", () => {
     expect(viewerView.queryByTestId(tid.memberPosterToggleMenuItem("u-bob"))).toBeNull()
     viewerView.unmount()
   })
+
+  it("hides no-access bots from regular members and lets admins manage 3-tier permissions via tabs and context menu without public add/remove buttons", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    })
+    const onSetPermission = vi.fn()
+    const onResetPermission = vi.fn()
+    const roster: Member[] = [
+      { id: "m-owner", userId: "u-owner", name: "Owner", discriminator: "0001", avatar: "O", avatarVersion: 1, role: "owner", status: "online", sub: "" },
+      { id: "m-bob", userId: "u-bob", name: "Bob", discriminator: "0002", avatar: "B", avatarVersion: 1, role: "member", status: "online", sub: "" },
+      { id: "m-b-admin", userId: "b-admin", name: "AdminBot", discriminator: "0003", avatar: "A", avatarVersion: 1, role: "member", status: "online", sub: "", kind: "bot" },
+      { id: "m-b-read", userId: "b-read", name: "ReaderBot", discriminator: "0004", avatar: "R", avatarVersion: 1, role: "member", status: "online", sub: "", kind: "bot" },
+      { id: "m-b-none", userId: "b-none", name: "HiddenBot", discriminator: "0005", avatar: "H", avatarVersion: 1, role: "member", status: "offline", sub: "", kind: "bot" },
+    ]
+
+    // Regular member: hidden bot is excluded, no "No access" tab, no Add member button on public channel.
+    const memberView = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="unified-member"
+            members={roster}
+            myRole="member"
+            currentUserId="u-bob"
+            readOnlyPosters={{
+              allowedUserIds: new Set(["b-admin"]),
+              canManage: false,
+              isReadOnlyChannel: false,
+              botDefaultPermission: "none",
+              readOnlyUserIds: new Set(["b-read"]),
+              noAccessUserIds: new Set(["b-none"]),
+              overridesByUserId: new Map([["b-admin", "write"], ["b-read", "read"]]),
+            }}
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    expect(memberView.getByTestId(tid.memberListTabCanPost)).toHaveTextContent("Can post3")
+    expect(memberView.getByTestId(tid.memberListTabReadOnly)).toHaveTextContent("Read-only1")
+    expect(memberView.queryByTestId(tid.memberListTabNoAccess)).toBeNull()
+    expect(memberView.queryByTestId(tid.memberRow("b-none"))).toBeNull()
+    expect(memberView.queryByRole("button", { name: /add members/i })).toBeNull()
+    memberView.unmount()
+
+    // Admin: sees all 3 tabs including No access, can promote HiddenBot to Can write and reset overrides.
+    const adminView = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="unified-admin"
+            members={roster}
+            myRole="admin"
+            currentUserId="u-owner"
+            readOnlyPosters={{
+              allowedUserIds: new Set(["b-admin"]),
+              canManage: true,
+              isReadOnlyChannel: false,
+              botDefaultPermission: "none",
+              readOnlyUserIds: new Set(["b-read"]),
+              noAccessUserIds: new Set(["b-none"]),
+              overridesByUserId: new Map([["b-admin", "write"], ["b-read", "read"]]),
+              onSetPermission,
+              onResetPermission,
+            }}
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    expect(adminView.getByTestId(tid.memberListTabCanPost)).toHaveTextContent("Can post3")
+    expect(adminView.getByTestId(tid.memberListTabReadOnly)).toHaveTextContent("Read-only1")
+    expect(adminView.getByTestId(tid.memberListTabNoAccess)).toHaveTextContent("No access1")
+    fireEvent.click(adminView.getByTestId(tid.memberListTabNoAccess))
+    expect(adminView.getByTestId(tid.memberRow("b-none"))).toBeInTheDocument()
+    fireEvent.contextMenu(adminView.getByTestId(tid.memberRow("b-none")))
+    expect(await adminView.findByTestId(tid.memberPermissionMenuTrigger("b-none"))).toBeInTheDocument()
+    adminView.unmount()
+  })
 })

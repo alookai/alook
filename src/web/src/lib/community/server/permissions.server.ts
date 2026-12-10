@@ -4,8 +4,10 @@ import {
   canSeePrivateChannel,
   evaluateChannelCapability,
   evaluateServerCapability,
+  normalizeChannelBotDefaultPermission,
   normalizeChannelPostingPolicy,
   normalizeServerPolicy,
+  resolveChannelPermission,
   visibilityIsDmParticipant,
   visibilityIsGroupMember,
   withD1Retry,
@@ -407,24 +409,53 @@ function evaluateMessageSurfaceAccessContext(
 
   if (!canRead) return err(403, "forbidden")
 
-  if (opts.checkCommunication && opts.enforcePostingPolicy && channel.serverId) {
+  if (channel.serverId && ctx.serverMemberRole !== null) {
     const rawPolicy = channel.parentChannelId && ctx.parentExists
       ? ctx.parentPostingPolicy
       : channel.postingPolicy
+    const rawBotDefault = channel.parentChannelId && ctx.parentExists
+      ? ctx.parentBotDefaultPermission
+      : channel.botDefaultPermission
     const effectivePostingPolicy = normalizeChannelPostingPolicy(rawPolicy)
-    if (effectivePostingPolicy !== "everyone") {
-      const allowed = ctx.serverMemberRole !== null && evaluateChannelCapability(
-        { userId, role: ctx.serverMemberRole },
-        channel.parentChannelId ? "channel.reply_thread" : "channel.post",
-        {
-          isPrivate: false,
-          isCreator: false,
-          isChannelMember: true,
-          postingPolicy: effectivePostingPolicy,
-          isAllowedPoster: ctx.isAllowedPoster,
-        },
-      )
-      if (!allowed) return err(403, "This channel is read-only")
+    const effectiveBotDefault = normalizeChannelBotDefaultPermission(rawBotDefault)
+    const effectiveOverride = ctx.permissionOverride ?? (ctx.isAllowedPoster ? "poster" : null)
+    const resolvedPermission = resolveChannelPermission(
+      { postingPolicy: effectivePostingPolicy, botDefaultPermission: effectiveBotDefault },
+      { userId, role: ctx.serverMemberRole, isBot: ctx.isBot },
+      effectiveOverride,
+    )
+    if (resolvedPermission === "none") return err(404, "not found")
+
+    if (opts.checkCommunication) {
+      if (opts.enforcePostingPolicy) {
+        const allowed = evaluateChannelCapability(
+          { userId, role: ctx.serverMemberRole, isBot: ctx.isBot },
+          channel.parentChannelId ? "channel.reply_thread" : "channel.post",
+          {
+            isPrivate: false,
+            isCreator: false,
+            isChannelMember: true,
+            postingPolicy: effectivePostingPolicy,
+            botDefaultPermission: effectiveBotDefault,
+            permissionOverride: effectiveOverride,
+          },
+        )
+        if (!allowed) return err(403, "This channel is read-only")
+      } else if (ctx.isBot) {
+        const canReact = evaluateChannelCapability(
+          { userId, role: ctx.serverMemberRole, isBot: true },
+          "channel.react",
+          {
+            isPrivate: false,
+            isCreator: false,
+            isChannelMember: true,
+            postingPolicy: effectivePostingPolicy,
+            botDefaultPermission: effectiveBotDefault,
+            permissionOverride: effectiveOverride,
+          },
+        )
+        if (!canReact) return err(403, "This channel is read-only")
+      }
     }
   }
 
@@ -507,18 +538,29 @@ async function requireMessageSurfaceAccessWithDmGate(
 
 export async function canCommunicateInServerChannel(
   db: Database,
-  channel: { id?: string; serverId: string | null; parentChannelId: string | null; postingPolicy?: string | null },
+  channel: {
+    id?: string
+    serverId: string | null
+    parentChannelId: string | null
+    postingPolicy?: string | null
+    botDefaultPermission?: string | null
+  },
   userId: string,
 ): Promise<boolean> {
   if (!channel.serverId) return true
+  if (channel.id && canUseSurfaceAccessContext(db) && typeof queries.communityChannel.canUserWriteChannel === "function") {
+    return queries.communityChannel.canUserWriteChannel(db, channel.id, userId)
+  }
   let effectivePostingPolicy = normalizeChannelPostingPolicy(channel.postingPolicy)
+  let effectiveBotDefault = normalizeChannelBotDefaultPermission(channel.botDefaultPermission)
   if (channel.parentChannelId) {
     const parent = await queries.communityChannel.getChannel(db, channel.parentChannelId)
     if (parent) {
       effectivePostingPolicy = normalizeChannelPostingPolicy(parent.postingPolicy)
+      effectiveBotDefault = normalizeChannelBotDefaultPermission(parent.botDefaultPermission)
     }
   }
-  if (effectivePostingPolicy === "everyone") return true
+  if (effectivePostingPolicy === "everyone" && effectiveBotDefault === "write") return true
   const member = await queries.communityMember.getMember(db, channel.serverId, userId)
   if (!member) return false
   const anchorId = channel.parentChannelId ?? channel.id ?? null
@@ -533,6 +575,7 @@ export async function canCommunicateInServerChannel(
       isCreator: false,
       isChannelMember: true,
       postingPolicy: effectivePostingPolicy,
+      botDefaultPermission: effectiveBotDefault,
       isAllowedPoster,
     },
   )

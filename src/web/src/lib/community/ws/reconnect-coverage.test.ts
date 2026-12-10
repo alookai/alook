@@ -122,6 +122,7 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
   channelPresence: () => communityKeys.channelPresence("ch_other_group"),
   channelAddableMembers: () => communityKeys.channelAddableMembers("ch_focus"),
   channelPosters: () => communityKeys.channelPosters("ch_focus"),
+  channelPermissions: () => communityKeys.channelPermissions("ch_focus"),
   threadParticipants: () => communityKeys.threadParticipants("ch_focus"),
   pins: () => communityKeys.pins("ch_focus"),
   channelFollowingBots: () => communityKeys.channelFollowingBots("ch_focus"),

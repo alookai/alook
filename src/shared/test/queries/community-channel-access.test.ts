@@ -249,7 +249,6 @@ describe("canonical scoped channel visibility through real SQLite", () => {
   beforeEach(() => {
     fixture = communityWriteDb();
     fixture.sqlite.exec(`
-      ALTER TABLE community_server_member ADD COLUMN role TEXT;
       INSERT INTO user(id) VALUES ('viewer'), ('creator'), ('outsider');
       INSERT INTO community_server_member(id, server_id, user_id, role) VALUES ('viewer-member', 'server', 'viewer', 'member'), ('creator-member', 'server', 'creator', 'member');
       INSERT INTO community_category(id, private) VALUES ('private', 1);

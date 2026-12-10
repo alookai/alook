@@ -105,6 +105,11 @@ export class ChannelAccessCache {
           this.invalidateChannel(userId, event.channelId)
         }
         return
+      case "community:channel.permission.change":
+        if (event.userId === userId) {
+          this.invalidateChannel(userId, event.channelId)
+        }
+        return
       case "community:channel.update":
       case "community:channel.delete":
         this.invalidateChannel(userId, event.channelId)

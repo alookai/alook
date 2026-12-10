@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server"
 const mockResolve = vi.fn()
 const mockGetChannelType = vi.fn()
 const mockGetChannel = vi.fn()
+const mockCanUserWriteChannel = vi.fn()
 const mockGetThreadChannelByParentMessage = vi.fn()
 const mockListTags = vi.fn()
 const mockMutateTags = vi.fn()
@@ -39,6 +40,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   communityChannel: {
     getChannelType: (...args: unknown[]) => mockGetChannelType(...args),
     getChannel: (...args: unknown[]) => mockGetChannel(...args),
+    canUserWriteChannel: (...args: unknown[]) => mockCanUserWriteChannel(...args),
     getThreadChannelByParentMessage: (...args: unknown[]) => mockGetThreadChannelByParentMessage(...args),
   },
   communityMessageMark: {
@@ -110,6 +112,7 @@ describe("bot message property route", () => {
     mockResolve.mockResolvedValue({ ok: true, messageId: "m1", channelId: "c1" })
     mockGetChannelType.mockResolvedValue("forum")
     mockGetChannel.mockResolvedValue({ id: "c1", type: "text", serverId: "srv1", parentChannelId: null, parentMessageId: null })
+    mockCanUserWriteChannel.mockResolvedValue(true)
     mockGetThreadChannelByParentMessage.mockResolvedValue(null)
     mockListTags.mockResolvedValue({ ok: true, value: ["archived", "bug"] })
     mockMutateTags.mockResolvedValue({ ok: true, value: { tags: ["bug"], changed: true } })
@@ -507,6 +510,16 @@ describe("bot message property route", () => {
     expect(mutation.status).toBe(403)
     expect(mockResolve).not.toHaveBeenCalled()
   })
+
+  it("blocks PUT and DELETE property mutations with 403 when bot lacks channel write permission", async () => {
+    mockCanUserWriteChannel.mockResolvedValue(false)
+    const putRes = await PUT(mutationRequest("PUT", { type: "mark", value: true }), ctx)
+    expect(putRes.status).toBe(403)
+    const delRes = await DELETE(mutationRequest("DELETE", { type: "emoji", value: "👍" }), ctx)
+    expect(delRes.status).toBe(403)
+    expect(mockMarkMessage).not.toHaveBeenCalled()
+    expect(mockRemoveReaction).not.toHaveBeenCalled()
+  })
 })
 
 describe("shared mark responses and note byte limit", () => {
@@ -515,6 +528,7 @@ describe("shared mark responses and note byte limit", () => {
     mockResolve.mockResolvedValue({ ok: true, messageId: "m1", channelId: "c1" })
     mockGetChannelType.mockResolvedValue("forum")
     mockGetChannel.mockResolvedValue({ id: "c1", type: "forum", serverId: "srv1", parentChannelId: null, parentMessageId: null })
+    mockCanUserWriteChannel.mockResolvedValue(true)
     mockGetThreadChannelByParentMessage.mockResolvedValue(null)
     mockListTags.mockResolvedValue({ ok: true, value: [] })
     mockGetMessageMark.mockResolvedValue(null)

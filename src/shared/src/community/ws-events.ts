@@ -162,7 +162,7 @@ const communityChannelCreateSchema = z.strictObject({
 
 const communityChannelUpdateSchema = z.strictObject({
   type: z.literal("community:channel.update"), serverId: nullableString, channelId: string,
-  changes: CommunityChannelResourceSchema.pick({ name: true, topic: true, categoryId: true, creatorId: true, type: true, postingPolicy: true }).partial().extend({ type: channelTypeSchema.optional() }),
+  changes: CommunityChannelResourceSchema.pick({ name: true, topic: true, categoryId: true, creatorId: true, type: true, postingPolicy: true, botDefaultPermission: true }).partial().extend({ type: channelTypeSchema.optional() }),
 })
 
 const communityChannelDeleteSchema = z.strictObject({
@@ -201,6 +201,14 @@ const communityChannelPosterChangeSchema = z.strictObject({
   serverId: string,
   userId: string,
   present: z.boolean(),
+})
+
+const communityChannelPermissionChangeSchema = z.strictObject({
+  type: z.literal("community:channel.permission.change"),
+  channelId: string,
+  serverId: string,
+  userId: string,
+  permission: z.enum(["write", "read", "none"]).nullable(),
 })
 
 const communityCategoryCreateSchema = z.strictObject({
@@ -465,6 +473,7 @@ const commonCommunityEventSchemas = [
   communityChannelReorderSchema,
   communityChannelMembershipChangeSchema,
   communityChannelPosterChangeSchema,
+  communityChannelPermissionChangeSchema,
   communityCategoryCreateSchema,
   communityCategoryUpdateSchema,
   communityCategoryDeleteSchema,
@@ -529,6 +538,7 @@ export type CommunityChannelDelete = Extract<CommunityWsEvent, { type: "communit
 export type CommunityChannelReorder = Extract<CommunityWsEvent, { type: "community:channel.reorder" }>
 export type CommunityChannelMembershipChange = Extract<CommunityWsEvent, { type: "community:channel.membership.change" }>
 export type CommunityChannelPosterChange = Extract<CommunityWsEvent, { type: "community:channel.poster.change" }>
+export type CommunityChannelPermissionChange = Extract<CommunityWsEvent, { type: "community:channel.permission.change" }>
 export type CommunityCategoryCreate = Extract<CommunityWsEvent, { type: "community:category.create" }>
 export type CommunityCategoryUpdate = Extract<CommunityWsEvent, { type: "community:category.update" }>
 export type CommunityCategoryDelete = Extract<CommunityWsEvent, { type: "community:category.delete" }>
@@ -614,6 +624,7 @@ export const WS_EVENTS = {
   CHANNEL_REORDER: "community:channel.reorder",
   CHANNEL_MEMBERSHIP_CHANGE: "community:channel.membership.change",
   CHANNEL_POSTER_CHANGE: "community:channel.poster.change",
+  CHANNEL_PERMISSION_CHANGE: "community:channel.permission.change",
   CATEGORY_CREATE: "community:category.create",
   CATEGORY_UPDATE: "community:category.update",
   CATEGORY_DELETE: "community:category.delete",

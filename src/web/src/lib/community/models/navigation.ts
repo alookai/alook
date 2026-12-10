@@ -1,4 +1,5 @@
 import type {
+  ChannelBotDefaultPermission,
   ChannelPostingPolicy,
   ChannelType,
   CommunityRole,
@@ -60,6 +61,7 @@ export type NavigationChannel = {
   tags?: string[]
   creatorId?: string | null
   postingPolicy?: ChannelPostingPolicy
+  botDefaultPermission?: ChannelBotDefaultPermission
   // Optimistic placeholder row — non-interactive until the create resolves.
   pending?: boolean
 }

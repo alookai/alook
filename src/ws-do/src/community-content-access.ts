@@ -25,6 +25,7 @@ export const communityContentAccessKinds = {
   "community:server.delete": "control",
   "community:channel.membership.change": "control",
   "community:channel.poster.change": "channel",
+  "community:channel.permission.change": "control",
   "community:member.join": "control",
   "community:server.update": "control",
   "community:server_rail.changed": "control",

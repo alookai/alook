@@ -21,7 +21,7 @@ import { useReadOnlyChannelPosters } from "@/hooks/community/use-channel-posters
 import { ServerMemberProvider } from "@/hooks/community/server-member-context"
 import { ConversationResourceProvider } from "@/hooks/community/conversation-resource-context"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import { canManageServer, USE_SERVER_DEFAULT, type ChannelPostingPolicy, type NotifLevel } from "@alook/shared"
+import { canManageServer, USE_SERVER_DEFAULT, type ChannelBotDefaultPermission, type ChannelPostingPolicy, type NotifLevel } from "@alook/shared"
 import { commitCommunityChannelRoute } from "@/lib/community/navigation/last-community-route"
 import { resolveChannelDisplayName } from "@/lib/community/channels/channel-display-name"
 import { toChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"
@@ -502,7 +502,7 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
       : !resolvingParent && routeModel.routeLifecycle === "ready" && routeModel.routeHydrated,
   })
   const {
-    composerMembers,
+    composerMembers: rawComposerMembers,
     composerMentionCandidates,
     memberPanelProps,
     manageMembersDialog,
@@ -516,6 +516,9 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
   const effectivePostingPolicy: ChannelPostingPolicy = isChildChannel
     ? (routeModel.parent?.postingPolicy ?? channelInServer?.postingPolicy ?? "everyone")
     : (channelInServer?.postingPolicy ?? "everyone")
+  const effectiveBotDefaultPermission: ChannelBotDefaultPermission = isChildChannel
+    ? (routeModel.parent?.botDefaultPermission ?? channelInServer?.botDefaultPermission ?? "write")
+    : (channelInServer?.botDefaultPermission ?? "write")
   const posterAnchorChannelId = isChildChannel
     ? (currentChannelMeta?.parentChannelId ?? channelId)
     : channelId
@@ -524,10 +527,12 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
     canPost: canPostInChannel,
     canManagePosters,
     allowedPosterCount,
+    noAccessUserIds,
     readOnlyPosters,
   } = useReadOnlyChannelPosters({
     anchorChannelId: posterAnchorChannelId,
     postingPolicy: effectivePostingPolicy,
+    botDefaultPermission: effectiveBotDefaultPermission,
     isChildChannel,
     isPrivate,
     viewerUserId: currentUser.id,
@@ -536,6 +541,12 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
       ? active && splitParentCanRead
       : presented && !resolvingParent && routeModel.routeLifecycle === "ready",
   })
+  const composerMembers = useMemo(
+    () => (noAccessUserIds.size === 0
+      ? rawComposerMembers
+      : rawComposerMembers.filter((member) => !noAccessUserIds.has(member.userId))),
+    [noAccessUserIds, rawComposerMembers],
+  )
   const resolvedMemberPanelProps = useMemo(
     () => (readOnlyPosters ? { ...memberPanelProps, readOnlyPosters } : memberPanelProps),
     [memberPanelProps, readOnlyPosters],

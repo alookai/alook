@@ -6,6 +6,7 @@ import {
   createDO,
   flushAsyncWork,
   mockD1WithSession,
+  mockCanUserWriteChannel,
   mockGetChannelForMember,
   mockGetChannelType,
   mockGetCoMemberUserIds,
@@ -875,6 +876,29 @@ describe("WebSocketDurableObject", () => {
       await flush()
 
       expect(mockGetChannelForMember).toHaveBeenCalledWith(expect.anything(), "dm-1", "attacker")
+      expect((env.WS_DO as any).get).not.toHaveBeenCalled()
+      expect(mockStubFetch).not.toHaveBeenCalled()
+    })
+
+    it("does not fan out typing start or stop when sender lacks channel write permission (read or none)", async () => {
+      const { durable, env } = createDO()
+      mockGetChannelForMember.mockResolvedValue({ id: "ch-ro", serverId: "srv-1", type: "text" })
+      mockCanUserWriteChannel.mockResolvedValue(false)
+
+      const ws = createMockWebSocket()
+      ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "bot-readonly", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
+
+      await durable.webSocketMessage(
+        ws as any,
+        JSON.stringify({ type: "community:typing.start", channelId: "ch-ro", schemaVersion: BUSINESS_SCHEMA_VERSION }),
+      )
+      await durable.webSocketMessage(
+        ws as any,
+        JSON.stringify({ type: "community:typing.stop", channelId: "ch-ro", schemaVersion: BUSINESS_SCHEMA_VERSION }),
+      )
+      await flush()
+
+      expect(mockCanUserWriteChannel).toHaveBeenCalledWith(expect.anything(), "ch-ro", "bot-readonly")
       expect((env.WS_DO as any).get).not.toHaveBeenCalled()
       expect(mockStubFetch).not.toHaveBeenCalled()
     })

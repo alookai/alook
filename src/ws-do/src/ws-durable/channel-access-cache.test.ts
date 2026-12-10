@@ -213,4 +213,35 @@ describe("ChannelAccessCache TTL and jitter", () => {
     expect(cache.getReadable("u-1", "ch-b", baseNow + 233_999)).toEqual({ serverId: "srv-1", parentChannelId: "ch-a" })
     expect(cache.getReadable("u-1", "ch-b", baseNow + 234_000)).toBeUndefined()
   })
+
+  it("evicts target channel and child threads on community:channel.permission.change for the matching user only", () => {
+    const baseNow = 3_000_000
+    const cache = new ChannelAccessCache({ jitterMs: 0 })
+    cache.setReadable("u-1", [
+      { id: "ch-a", serverId: "srv-1", parentChannelId: null },
+      { id: "th-a", serverId: "srv-1", parentChannelId: "ch-a" },
+      { id: "ch-other", serverId: "srv-1", parentChannelId: null },
+    ], baseNow)
+
+    cache.invalidateForControlEvent("u-1", {
+      type: WS_EVENTS.CHANNEL_PERMISSION_CHANGE,
+      serverId: "srv-1",
+      channelId: "ch-a",
+      userId: "u-other",
+      permission: "none",
+    })
+    expect(cache.getReadable("u-1", "ch-a", baseNow)).toBeDefined()
+    expect(cache.getReadable("u-1", "th-a", baseNow)).toBeDefined()
+
+    cache.invalidateForControlEvent("u-1", {
+      type: WS_EVENTS.CHANNEL_PERMISSION_CHANGE,
+      serverId: "srv-1",
+      channelId: "ch-a",
+      userId: "u-1",
+      permission: "none",
+    })
+    expect(cache.getReadable("u-1", "ch-a", baseNow)).toBeUndefined()
+    expect(cache.getReadable("u-1", "th-a", baseNow)).toBeUndefined()
+    expect(cache.getReadable("u-1", "ch-other", baseNow)).toBeDefined()
+  })
 })

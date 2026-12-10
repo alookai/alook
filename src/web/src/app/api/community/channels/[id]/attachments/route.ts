@@ -5,6 +5,7 @@ import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, requireBot, type CommunityActor } from "@/lib/middleware/community-actor"
 import { resolveTargetForMember, resolveErrorResponse } from "@/lib/community/server/resolve-ref.server"
 import {
+  canCommunicateInServerChannel,
   requireChannelMember,
   requireDMCommunicationAccess,
 } from "@/lib/community/server/permissions.server"
@@ -63,6 +64,10 @@ async function handleBotAttachmentUpload(
       } else {
         const gate = await requireChannelMember(db, resolved.channelId, botUserId)
         if (!gate.ok) return NextResponse.json({ error: gate.error }, { status: gate.status })
+        if (gate.value.serverId) {
+          const canWrite = await canCommunicateInServerChannel(db, gate.value, botUserId)
+          if (!canWrite) return NextResponse.json({ error: "This channel is read-only" }, { status: 403 })
+        }
       }
     }
 
