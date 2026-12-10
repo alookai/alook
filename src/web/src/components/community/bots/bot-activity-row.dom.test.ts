@@ -281,9 +281,29 @@ describe("BotActivityRow — wake_trigger", () => {
       createdAt: "2026-11-28T05:01:00.000Z",
     })
     expect(rowText(groupRenderer, "bot-activity-event-wake_trigger")).toBe(
-      "Feishu / Lark · #release · Bob — Ship build 42?",
+      "Feishu · #release · Bob — Ship build 42?",
     )
     groupRenderer.unmount()
+
+    const larkRenderer = render({
+      id: "e-im-lark",
+      kind: "wake_trigger",
+      payload: {
+        reason: "im",
+        triggerId: "im_lk",
+        triggerName: "Lark",
+        platform: "lark",
+        senderLabel: "Carol",
+        summary: "Global launch ready",
+      },
+      sessionId: null,
+      launchId: "im_lk",
+      createdAt: "2026-11-28T05:01:30.000Z",
+    })
+    expect(rowText(larkRenderer, "bot-activity-event-wake_trigger")).toBe(
+      "Lark · Carol — Global launch ready",
+    )
+    larkRenderer.unmount()
 
     const rawWechatId = "o9cq801234567890abcdef1234a1b2@im.wechat"
     const opaqueRenderer = render({

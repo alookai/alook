@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const IM_CONNECTOR_CAPABILITY = "im-connector-v1";
 
-export const BOT_IM_PROVIDERS = ["telegram", "feishu", "slack", "wechat"] as const;
+export const BOT_IM_PROVIDERS = ["telegram", "feishu", "lark", "slack", "wechat"] as const;
 export const BotImProviderSchema = z.enum(BOT_IM_PROVIDERS);
 export type BotImProvider = z.infer<typeof BotImProviderSchema>;
 

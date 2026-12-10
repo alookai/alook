@@ -320,6 +320,7 @@ test("IM Triggers support Slack allowlist -> one-click Allow -> NDJSON wake -> A
   await expect(sheet.getByText("Connect a messaging platform")).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("telegram"))).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("feishu"))).toBeVisible()
+  await expect(sheet.getByTestId(tid.botWebhookProviderSelect("lark"))).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("slack"))).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("wechat"))).toBeVisible()
 

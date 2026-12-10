@@ -665,7 +665,7 @@ export const AuditLogImWakeTriggerPayloadSchema = z.object({
   reason: z.literal("im"),
   triggerId: z.string().min(1),
   triggerName: z.string().min(1).max(120),
-  platform: z.enum(["telegram", "feishu", "slack", "wechat"]),
+  platform: z.enum(["telegram", "feishu", "lark", "slack", "wechat"]),
   senderLabel: z.string().min(1).max(120),
   chatLabel: z.string().max(120).optional(),
   summary: z.string().min(1).max(240),

@@ -66,7 +66,7 @@ type ParsedInboundImMedia =
     }
 
 export interface ParsedInboundImMessage {
-  platform: "telegram" | "feishu" | "slack"
+  platform: "telegram" | "feishu" | "lark" | "slack"
   externalDeliveryId: string | null
   chatType: "dm" | "group"
   chatId: string

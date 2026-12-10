@@ -3,7 +3,9 @@ import {
   BOT_WEBHOOK_SUMMARY_MAX_LENGTH,
   ExternalSendRequestSchema,
   MAX_ATTACHMENT_SIZE_BYTES,
+  isFeishuFamilyProvider,
   parseImReplyRefPlatform,
+  resolveFeishuRegion,
   queries,
 } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
@@ -75,7 +77,11 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
   }
 
   const creds = await decryptOutboundImCreds(ctx.env, trigger.outboundCredsEnc)
-  if (!creds || creds.platform !== refRow.platform) {
+  const credsMatch =
+    creds !== null &&
+    (creds.platform === refRow.platform ||
+      (creds.platform === "feishu" && isFeishuFamilyProvider(refRow.platform)))
+  if (!credsMatch) {
     return writeError("Missing outbound IM credentials", 409)
   }
 
@@ -125,12 +131,13 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
         ? await sendTelegramAttachments(creds.botToken, target, body.text, resolvedAttachments)
         : await sendTelegramMessage(creds.botToken, target, body.text)
   } else if (creds.platform === "feishu" && target.platform === "feishu") {
+    const feishuRegion = resolveFeishuRegion(trigger.provider, trigger.config.region)
     sendResult =
       resolvedAttachments.length > 0
         ? await sendFeishuAttachments(
             ctx.env,
             trigger.id,
-            trigger.config.region ?? "cn",
+            feishuRegion,
             creds.appId,
             creds.appSecret,
             target,
@@ -140,7 +147,7 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
         : await sendFeishuMessage(
             ctx.env,
             trigger.id,
-            trigger.config.region ?? "cn",
+            feishuRegion,
             creds.appId,
             creds.appSecret,
             target,

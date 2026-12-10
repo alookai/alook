@@ -10,8 +10,8 @@ import {
   BotWebhookCreateSchema,
   BotWebhookUpdateSchema,
   defaultBotImAccessPolicy,
+  isFeishuFamilyProvider,
   type BotImAccessPolicy,
-  type BotImFeishuRegion,
   type BotTriggerCategory,
   type BotWebhookCreateInput,
   type BotWebhookDelivery,
@@ -186,15 +186,15 @@ function triggerDotClass(
   }
 }
 
+function effectiveWebhookProvider(webhook: Pick<BotWebhookSummary, "provider" | "region">): BotWebhookProvider {
+  return webhook.provider === "feishu" && webhook.region === "global" ? "lark" : webhook.provider
+}
+
 function triggerSubtitle(webhook: BotWebhookSummary): string {
-  const meta = BOT_WEBHOOK_PROVIDER_META[webhook.provider]
+  const effectiveProvider = effectiveWebhookProvider(webhook)
+  const meta = BOT_WEBHOOK_PROVIDER_META[effectiveProvider]
   if (webhook.category === "im") {
-    const parts: string[] = []
-    if (webhook.provider === "feishu") {
-      parts.push(webhook.region === "global" ? "Lark" : "Feishu")
-    } else {
-      parts.push(meta.label)
-    }
+    const parts: string[] = [meta.label]
     if (webhook.provider === "telegram" && webhook.botUsername) {
       parts.push(`@${webhook.botUsername.replace(/^@/, "")}`)
     }
@@ -332,7 +332,7 @@ function ImPairingSection({
   onRefreshCode: (webhookId: string) => Promise<void>
 }) {
   const [refreshError, setRefreshError] = useAtom(useCreateAtom<string | null>(null))
-  const meta = BOT_WEBHOOK_PROVIDER_META[webhook.provider]
+  const meta = BOT_WEBHOOK_PROVIDER_META[effectiveWebhookProvider(webhook)]
   const isPaired = webhook.accessPolicy === "anyone" || webhook.allowedSenders.length > 0
   const code = webhook.pairingCode
   const isExpired = !code && Boolean(webhook.pairingExpiresAt)
@@ -399,7 +399,7 @@ function ImPairingPanel({
   onRefreshCode: (webhookId: string) => Promise<void>
   onDone: () => void
 }) {
-  const meta = BOT_WEBHOOK_PROVIDER_META[webhook.provider]
+  const meta = BOT_WEBHOOK_PROVIDER_META[effectiveWebhookProvider(webhook)]
   const isPaired = webhook.accessPolicy === "anyone" || webhook.allowedSenders.length > 0
 
   return (
@@ -460,7 +460,7 @@ function CredentialsReveal({
   onRequestDone: (needsConfirm: boolean) => void
 }) {
   const [externalSecret, setExternalSecret] = useAtom(useCreateAtom(""))
-  const meta = BOT_WEBHOOK_PROVIDER_META[liveWebhook.provider]
+  const meta = BOT_WEBHOOK_PROVIDER_META[effectiveWebhookProvider(liveWebhook)]
   const isIm = liveWebhook.category === "im"
   const showImPairing =
     isIm &&
@@ -778,17 +778,16 @@ function TriggerForm({
   onSubmitCreate: (input: BotWebhookCreateInput) => Promise<void>
   onSubmitUpdate: (webhookId: string, input: BotWebhookUpdateInput) => Promise<void>
 }) {
-  const meta = BOT_WEBHOOK_PROVIDER_META[provider]
+  const effectiveProvider = webhook ? effectiveWebhookProvider(webhook) : provider
+  const meta = BOT_WEBHOOK_PROVIDER_META[effectiveProvider]
   const isIm = meta.category === "im"
+  const isFeishuFamily = isFeishuFamilyProvider(effectiveProvider)
   const defaultName = webhook
     ? webhook.name
     : provider === "generic"
       ? ""
-      : provider === "feishu"
-        ? "Feishu"
-        : meta.label
+      : meta.label
   const initialRequireSecret = webhook?.hasSigningSecret ?? false
-  const initialFeishuRegion: BotImFeishuRegion = webhook?.region ?? "cn"
   const initialFeishuAppId = webhook?.feishuAppId ?? ""
   const initialAccessPolicy: BotImAccessPolicy = webhook?.accessPolicy ?? defaultBotImAccessPolicy(provider)
   const initialAllowedSendersText = (webhook?.allowedSenders ?? []).join("\n")
@@ -799,9 +798,6 @@ function TriggerForm({
   const [requireSecret, setRequireSecret] = useAtom(useCreateAtom(initialRequireSecret))
   const [externalSecret, setExternalSecret] = useAtom(useCreateAtom(""))
   const [botToken, setBotToken] = useAtom(useCreateAtom(""))
-  const [feishuRegion, setFeishuRegion] = useAtom(
-    useCreateAtom<BotImFeishuRegion>(initialFeishuRegion),
-  )
   const [feishuAppId, setFeishuAppId] = useAtom(useCreateAtom(initialFeishuAppId))
   const [feishuAppSecret, setFeishuAppSecret] = useAtom(useCreateAtom(""))
   const [feishuVerificationToken, setFeishuVerificationToken] = useAtom(useCreateAtom(""))
@@ -836,7 +832,6 @@ function TriggerForm({
     requireSecret !== initialRequireSecret ||
     externalSecret.length > 0 ||
     botToken.length > 0 ||
-    feishuRegion !== initialFeishuRegion ||
     feishuAppId !== initialFeishuAppId ||
     feishuAppSecret.length > 0 ||
     feishuVerificationToken.length > 0 ||
@@ -901,7 +896,7 @@ function TriggerForm({
             setError("Bot Token is required.")
             return
           }
-          if (provider === "feishu" && (!trimmedAppId || !trimmedAppSecret)) {
+          if (isFeishuFamily && (!trimmedAppId || !trimmedAppSecret)) {
             setError("App ID and App Secret are required.")
             return
           }
@@ -920,9 +915,8 @@ function TriggerForm({
         const commonFields = {
           name,
           ...(meta.secretMode === "optional" ? { requireSecret } : {}),
-          ...(provider === "feishu"
+          ...(isFeishuFamily
             ? {
-                feishuRegion,
                 ...(trimmedVerifyToken.length > 0 ? { feishuVerificationToken: trimmedVerifyToken } : {}),
                 ...(trimmedEncryptKey.length > 0 ? { feishuEncryptKey: trimmedEncryptKey } : {}),
               }
@@ -946,7 +940,7 @@ function TriggerForm({
             ...((provider === "telegram" || provider === "slack") && trimmedBotToken.length > 0
               ? { botToken: trimmedBotToken }
               : {}),
-            ...(provider === "feishu"
+            ...(isFeishuFamily
               ? {
                   ...(trimmedAppId.length > 0 ? { feishuAppId: trimmedAppId } : {}),
                   ...(trimmedAppSecret.length > 0 ? { feishuAppSecret: trimmedAppSecret } : {}),
@@ -975,7 +969,7 @@ function TriggerForm({
           eventFilter,
           ...(provider === "slack" ? { signingSecret: trimmedSecret, botToken: trimmedBotToken } : {}),
           ...(provider === "telegram" ? { botToken: trimmedBotToken } : {}),
-          ...(provider === "feishu" ? { feishuAppId: trimmedAppId, feishuAppSecret: trimmedAppSecret } : {}),
+          ...(isFeishuFamily ? { feishuAppId: trimmedAppId, feishuAppSecret: trimmedAppSecret } : {}),
         }
         const parsed = BotWebhookCreateSchema.safeParse(createPayload)
         if (!parsed.success) {
@@ -1023,25 +1017,6 @@ function TriggerForm({
         </p>
       </div>
 
-      {provider === "feishu" ? (
-        <div className="space-y-2">
-          <Label>Region</Label>
-          <Tabs
-            value={feishuRegion}
-            onValueChange={(value) => setFeishuRegion(value as BotImFeishuRegion)}
-          >
-            <TabsList aria-label="Region" className="w-fit scrollbar-none">
-              <TabsTrigger value="cn" data-testid={tid.botImFeishuRegion("cn")} disabled={pending}>
-                Feishu (CN)
-              </TabsTrigger>
-              <TabsTrigger value="global" data-testid={tid.botImFeishuRegion("global")} disabled={pending}>
-                Lark (Global)
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-        </div>
-      ) : null}
-
       <div className="space-y-2">
         <Label htmlFor="bot-webhook-name">Name</Label>
         <Input
@@ -1081,7 +1056,7 @@ function TriggerForm({
             {setupStepsOpen ? <SetupStepsList label="Telegram" steps={meta.setupSteps} /> : null}
           </div>
         </div>
-      ) : provider === "feishu" ? (
+      ) : isFeishuFamily ? (
         <div className="space-y-4">
           <MonoInputField
             id="bot-im-feishu-appid"
@@ -1104,7 +1079,7 @@ function TriggerForm({
             placeholder={
               webhook?.hasOutboundCredentials
                 ? "Leave blank to keep current secret"
-                : "Paste Feishu App Secret"
+                : meta.secretPlaceholder
             }
             required={!webhook}
             disabled={pending}
@@ -1143,13 +1118,13 @@ function TriggerForm({
           {!webhook ? (
             <div className="space-y-2">
               <p className="text-xs leading-5 text-muted-foreground">
-                Next: Alook creates an Event Callback URL for you to paste into Feishu Open Platform.
+                Next: Alook creates an Event Callback URL for you to paste into {meta.label} Open Platform.
               </p>
               <div className="flex flex-col gap-1.5">
                 <DisclosureToggle
                   open={setupStepsOpen}
                   onToggle={() => setSetupStepsOpen((open) => !open)}
-                  label="How to get a Feishu App ID & Secret"
+                  label={`How to get a ${meta.label} App ID & Secret`}
                 />
                 {setupStepsOpen ? <SetupStepsList label={meta.label} steps={meta.setupSteps} /> : null}
               </div>
@@ -1445,7 +1420,7 @@ function TriggerHistoryPanel({
   onAllowSender: (webhook: BotWebhookSummary, senderId: string) => Promise<void>
 }) {
   const deliveriesQuery = useBotWebhookDeliveries(botId, webhook.id, true)
-  const meta = BOT_WEBHOOK_PROVIDER_META[webhook.provider]
+  const meta = BOT_WEBHOOK_PROVIDER_META[effectiveWebhookProvider(webhook)]
   const isIm = webhook.category === "im"
 
   return (

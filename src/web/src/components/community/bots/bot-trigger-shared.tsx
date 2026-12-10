@@ -6,6 +6,7 @@ import {
   BOT_WEBHOOK_SECRET_MAX_LENGTH,
   BOT_WEBHOOK_SECRET_MIN_LENGTH,
   BotWebhookUpdateSchema,
+  isFeishuFamilyProvider,
   type BotWebhookProvider,
 } from "@alook/shared"
 import {
@@ -31,7 +32,7 @@ export const TRIGGER_CONTROL_CLASS = "h-11 sm:h-8"
 const TRIGGER_COMPACT_CONTROL_CLASS = "h-10 sm:h-8"
 
 export function triggerUrlLabel(provider: BotWebhookProvider): string {
-  if (provider === "feishu") return "Event Callback URL"
+  if (isFeishuFamilyProvider(provider)) return "Event Callback URL"
   if (provider === "slack") return "Event Request URL"
   return "Trigger link"
 }

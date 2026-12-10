@@ -5,6 +5,8 @@ import {
   BOT_WEBHOOK_PROVIDER_META,
   DEFAULT_BOT_IM_CONFIG,
   defaultBotImAccessPolicy,
+  isFeishuFamilyProvider,
+  resolveFeishuRegion,
   queries,
   type BotImConfig,
   type BotWebhookCreateInput,
@@ -150,13 +152,13 @@ export async function executeCreateBotWebhook(
     secretToEncrypt = secretToken
     outboundCreds = { platform: "telegram", botToken }
     config.botUsername = registered.botUsername
-  } else if (body.provider === "feishu") {
+  } else if (isFeishuFamilyProvider(body.provider)) {
     const appId = body.feishuAppId?.trim()
     const appSecret = body.feishuAppSecret?.trim()
     if (!appId || !appSecret) {
-      return { ok: false, status: 400, error: "Feishu App ID and App Secret are required" }
+      return { ok: false, status: 400, error: `${meta.label} App ID and App Secret are required` }
     }
-    config.region = body.feishuRegion ?? "cn"
+    config.region = resolveFeishuRegion(body.provider, body.feishuRegion)
     config.feishuAppId = appId
     outboundCreds = {
       platform: "feishu",
@@ -351,8 +353,13 @@ export async function executeUpdateBotWebhook(
       nextConfig.botUsername = registered.botUsername
       hasConfig = true
     }
-  } else if (existing.provider === "feishu") {
-    if (body.feishuRegion !== undefined) {
+  } else if (isFeishuFamilyProvider(existing.provider)) {
+    if (existing.provider === "lark") {
+      if (nextConfig.region !== "global") {
+        nextConfig.region = "global"
+        hasConfig = true
+      }
+    } else if (body.feishuRegion !== undefined) {
       nextConfig.region = body.feishuRegion
       hasConfig = true
     }
@@ -371,7 +378,7 @@ export async function executeUpdateBotWebhook(
       const appId = body.feishuAppId?.trim() ?? prevFeishu?.appId ?? existing.config.feishuAppId ?? ""
       const appSecret = body.feishuAppSecret?.trim() ?? prevFeishu?.appSecret ?? ""
       if (!appId || !appSecret) {
-        return { ok: false, status: 400, error: "Feishu App ID and App Secret are required" }
+        return { ok: false, status: 400, error: `${meta.label} App ID and App Secret are required` }
       }
       const nextCreds: OutboundImCreds = {
         platform: "feishu",

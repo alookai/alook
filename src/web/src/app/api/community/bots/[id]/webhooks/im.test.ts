@@ -916,4 +916,108 @@ describe("IM Triggers end-to-end backend routes", () => {
     expect(calls.some((c) => c.url === "https://slack.com/api/files.getUploadURLExternal")).toBe(true)
     expect(calls.some((c) => c.url === "https://slack.com/api/files.completeUploadExternal")).toBe(true)
   })
+
+  it("supports Lark as a first-class IM provider routed through open.larksuite.com with ext_lk_ reply refs", async () => {
+    const fetchCalls: string[] = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString()
+        fetchCalls.push(url)
+        if (url.endsWith("/open-apis/auth/v3/tenant_access_token/internal")) {
+          return new Response(
+            JSON.stringify({ code: 0, tenant_access_token: "t_lark_1", expire: 7200 }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          )
+        }
+        if (url.includes("/open-apis/im/v1/messages")) {
+          return new Response(
+            JSON.stringify({ code: 0, data: { message_id: "om_lark_reply_1" } }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          )
+        }
+        return new Response("not found", { status: 404 })
+      }),
+    )
+
+    const createRes = await createTrigger(
+      new NextRequest("https://alook.ai/api/community/bots/bot_1/webhooks", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "Lark Global",
+          provider: "lark",
+          feishuAppId: "cli_lark_global_1",
+          feishuAppSecret: "sec_lark_global_1",
+          accessPolicy: "anyone",
+        }),
+      }),
+      { params: Promise.resolve({ id: "bot_1" }) },
+    )
+    expect(createRes.status).toBe(201)
+    const created = (await createRes.json()) as {
+      webhook: { id: string; provider: string; region: string | null }
+      webhookUrl: string
+    }
+    expect(created.webhook.provider).toBe("lark")
+    expect(created.webhook.region).toBe("global")
+    const larkToken = created.webhookUrl.split("/api/webhooks/bot/")[1]!
+
+    const verifyRes = await ingestWebhook(
+      new NextRequest(`https://alook.ai/api/webhooks/bot/${larkToken}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "url_verification", challenge: "chal_lark_1" }),
+      }),
+      { params: Promise.resolve({ token: larkToken }) },
+    )
+    expect(verifyRes.status).toBe(200)
+    expect(await verifyRes.json()).toEqual({ challenge: "chal_lark_1" })
+
+    const inRes = await ingestWebhook(
+      new NextRequest(`https://alook.ai/api/webhooks/bot/${larkToken}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          header: { event_id: "ev_lark_1", event_type: "im.message.receive_v1" },
+          event: {
+            sender: { sender_type: "user", sender_id: { open_id: "ou_lark_user_1" } },
+            message: {
+              message_id: "om_lark_in_1",
+              chat_id: "oc_lark_chat_1",
+              chat_type: "p2p",
+              message_type: "text",
+              content: JSON.stringify({ text: "Hello from Lark" }),
+            },
+          },
+        }),
+      }),
+      { params: Promise.resolve({ token: larkToken }) },
+    )
+    expect(inRes.status).toBe(200)
+    const larkWake = JSON.parse(
+      ((mocks.pushBotEventToMachine.mock.calls.at(-1) as unknown[])[2] as { prompt: string }).prompt,
+    )
+    expect(larkWake.platform).toBe("lark")
+    expect(larkWake.ref).toMatch(/^ext_lk_/)
+
+    const outRes = await externalSend(
+      new NextRequest("https://alook.ai/api/community/messages/external-send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          externalRef: larkWake.ref,
+          text: "Reply via Lark",
+        }),
+      }),
+    )
+    expect(outRes.status).toBe(200)
+    expect(await outRes.json()).toMatchObject({
+      state: "sent",
+      platform: "lark",
+      messageId: "om_lark_reply_1",
+    })
+    expect(fetchCalls.some((url) => url.startsWith("https://open.larksuite.com/open-apis/auth/v3/tenant_access_token/internal"))).toBe(true)
+    expect(fetchCalls.some((url) => url.startsWith("https://open.larksuite.com/open-apis/im/v1/messages"))).toBe(true)
+  })
 })

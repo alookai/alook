@@ -55,6 +55,7 @@ export const BOT_IM_PAIRING_CODE_TTL_MS = 10 * 60 * 1000
 export const BOT_WEBHOOK_PROVIDERS = [
   "telegram",
   "feishu",
+  "lark",
   "slack",
   "wechat",
   "github",
@@ -154,18 +155,36 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
   },
   feishu: {
     id: "feishu",
-    label: "Feishu / Lark",
+    label: "Feishu",
     category: "im",
     transport: "cloud_webhook",
     supportsGroups: true,
-    shortDescription: "Direct messages and @mentions in Feishu or Lark",
+    shortDescription: "Direct messages and @mentions in Feishu",
     defaultNamePlaceholder: "e.g. Feishu",
     protocol: "feishu",
     secretMode: "none",
     secretLabel: "App Secret",
     secretPlaceholder: "Paste Feishu App Secret",
     setupSteps: [
-      "In Feishu / Lark Open Platform, create a Custom App and copy its App ID and App Secret.",
+      "In Feishu Open Platform, create a Custom App and copy its App ID and App Secret.",
+      "Under Events & Callbacks, choose HTTP Callback and paste the Event Callback URL from Alook.",
+      "Subscribe to im.message.receive_v1, enable Bot capability, and publish the app version.",
+    ],
+  },
+  lark: {
+    id: "lark",
+    label: "Lark",
+    category: "im",
+    transport: "cloud_webhook",
+    supportsGroups: true,
+    shortDescription: "Direct messages and @mentions in Lark",
+    defaultNamePlaceholder: "e.g. Lark",
+    protocol: "feishu",
+    secretMode: "none",
+    secretLabel: "App Secret",
+    secretPlaceholder: "Paste Lark App Secret",
+    setupSteps: [
+      "In Lark Open Platform, create a Custom App and copy its App ID and App Secret.",
       "Under Events & Callbacks, choose HTTP Callback and paste the Event Callback URL from Alook.",
       "Subscribe to im.message.receive_v1, enable Bot capability, and publish the app version.",
     ],
@@ -546,6 +565,18 @@ export function getProviderTransport(provider: BotWebhookProvider): BotTriggerTr
   return BOT_WEBHOOK_PROVIDER_META[provider].transport
 }
 
+export function isFeishuFamilyProvider(provider: string): provider is "feishu" | "lark" {
+  return provider === "feishu" || provider === "lark"
+}
+
+export function resolveFeishuRegion(
+  provider: string,
+  configRegion?: BotImFeishuRegion | null,
+): BotImFeishuRegion {
+  if (provider === "lark") return "global"
+  return configRegion ?? "cn"
+}
+
 export function computeBotTriggerConnectionStatus(input: {
   provider: BotWebhookProvider
   category: BotTriggerCategory
@@ -574,7 +605,7 @@ export function computeBotTriggerConnectionStatus(input: {
       if (!input.hasOutboundCredentials || !input.hasSigningSecret) return "setup_required"
       return needsPairing ? "pairing_required" : "connected"
     }
-    if (input.provider === "feishu") {
+    if (isFeishuFamilyProvider(input.provider)) {
       if (!input.hasOutboundCredentials || !input.config.feishuAppId) return "setup_required"
       if (!input.config.feishuVerifiedAtMs) return "setup_required"
       return needsPairing ? "pairing_required" : "connected"
@@ -780,6 +811,7 @@ export type BotImQrStatusResponse = z.infer<typeof BotImQrStatusResponseSchema>
 export const IM_REPLY_REF_PREFIX: Record<BotImProvider, string> = {
   telegram: "ext_tg_",
   feishu: "ext_fs_",
+  lark: "ext_lk_",
   slack: "ext_sl_",
   wechat: "ext_wx_",
 }
@@ -788,6 +820,7 @@ export function parseImReplyRefPlatform(ref: string): BotImProvider | null {
   const trimmed = ref.trim()
   if (trimmed.startsWith(IM_REPLY_REF_PREFIX.telegram)) return "telegram"
   if (trimmed.startsWith(IM_REPLY_REF_PREFIX.feishu)) return "feishu"
+  if (trimmed.startsWith(IM_REPLY_REF_PREFIX.lark)) return "lark"
   if (trimmed.startsWith(IM_REPLY_REF_PREFIX.slack)) return "slack"
   if (trimmed.startsWith(IM_REPLY_REF_PREFIX.wechat)) return "wechat"
   return null
