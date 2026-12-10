@@ -596,7 +596,7 @@ export function useMessageListVirtualizer({
     const nextTotalSize = instance.getTotalSize()
     if (lastTotalSizeRef.current !== nextTotalSize) {
       lastTotalSizeRef.current = nextTotalSize
-      scrollBridgeControlRef.current?.notifyTotalSizeChanged()
+      scrollBridgeControlRef.current?.notifyTotalSizeChanged({ defer: true })
     }
   }, [])
 
@@ -678,8 +678,12 @@ export function useMessageListVirtualizer({
       }
       const widthBucket = viewportWidthBucketRef.current
       const getCached = heightCacheRef.current.getCachedItemSize
-      const canReuseCachedMountRead = isFirstRowBatchForScope
-        && (initialObserved.hasObserved || switchedScope || hadPreviousScopeRef.current)
+      const canReuseCachedMountRead = (
+        initialObserved.hasObserved
+        || switchedScope
+        || hadPreviousScopeRef.current
+        || hasObservedInitialRectRef.current
+      )
         && !wasHiddenRef.current
         && scrollVisible
         && typeof ResizeObserver !== "undefined"
@@ -817,7 +821,7 @@ export function useMessageListVirtualizer({
       const nextTotalSize = virtualizer.getTotalSize()
       if (lastTotalSizeRef.current !== nextTotalSize) {
         lastTotalSizeRef.current = nextTotalSize
-        scrollBridgeControlRef.current?.notifyTotalSizeChanged()
+        scrollBridgeControlRef.current?.notifyTotalSizeChanged({ defer: true })
       }
       return
     }

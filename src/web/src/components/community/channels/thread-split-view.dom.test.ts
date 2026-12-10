@@ -348,4 +348,61 @@ describe("ThreadSplitView", () => {
     expect(screen.getByText("Forum channel content")).toBeVisible()
     renderer.unmount()
   })
+
+  it("skips ResizablePanelGroup when allowSplit is false, preserves DOM on breakpoint flip, and keeps mobile thread panel attributes", () => {
+    mocks.useDefaultLayout.mockClear()
+    const parentInput = createElement("input", { "data-testid": "mobile-parent-input" })
+    const renderer = render(createElement(ThreadSplitView, {
+      allowSplit: false,
+      split: false,
+      conversationSubtype: "text",
+      parent: parentInput,
+      thread: null,
+    }))
+    expect(screen.queryByTestId("panel-group")).not.toBeInTheDocument()
+    expect(mocks.useDefaultLayout).not.toHaveBeenCalled()
+    const mountedInput = screen.getByTestId("mobile-parent-input") as HTMLInputElement
+    mountedInput.value = "Draft kept across resize"
+
+    // Flipping allowSplit to true while staying unsplit keeps the primary DOM mounted.
+    renderer.rerender(createElement(ThreadSplitView, {
+      allowSplit: true,
+      split: false,
+      conversationSubtype: "text",
+      parent: parentInput,
+      thread: null,
+    }))
+    expect(screen.queryByTestId("panel-group")).not.toBeInTheDocument()
+    expect(screen.getByTestId("mobile-parent-input")).toBe(mountedInput)
+    expect(mountedInput.value).toBe("Draft kept across resize")
+
+    // Entering split still mounts ResizablePanelGroup when needed.
+    renderer.rerender(createElement(ThreadSplitView, {
+      allowSplit: true,
+      split: true,
+      conversationSubtype: "thread",
+      parent: parentInput,
+      thread: createElement("span", null, "Split thread"),
+    }))
+    expect(screen.getByTestId("panel-group")).toBeInTheDocument()
+    expect(screen.getByText("Split thread")).toBeVisible()
+    renderer.unmount()
+
+    // Mobile full-screen thread omits ResizablePanelGroup while preserving thread panel attributes.
+    mocks.useDefaultLayout.mockClear()
+    const mobileThread = render(createElement(ThreadSplitView, {
+      allowSplit: false,
+      split: false,
+      conversationSubtype: "thread",
+      parent: null,
+      thread: createElement("span", null, "Mobile thread"),
+    }))
+    expect(screen.queryByTestId("panel-group")).not.toBeInTheDocument()
+    expect(mocks.useDefaultLayout).not.toHaveBeenCalled()
+    const panel = screen.getByTestId("community-thread-split-panel")
+    expect(panel).toHaveAttribute("data-alook", "thread-panel")
+    expect(panel).toHaveAttribute("aria-label", "Thread")
+    expect(screen.getByText("Mobile thread")).toBeVisible()
+    mobileThread.unmount()
+  })
 })

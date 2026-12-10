@@ -102,6 +102,30 @@ const MESSAGE_LIST_HEIGHT_CACHE_SCOPED_ONLY = {
     recordObservedScrollRect(scopeKey, width, height, { updateFallback: false }),
 }
 
+const MESSAGE_LIST_HEIGHT_CACHE_EMBEDDED = {
+  normalizeViewportWidthBucket,
+  recordMeasuredItemSize,
+  resolveItemSize,
+  resolveItemCacheKey,
+  getCachedItemSize,
+  getInitialObservedScrollRect: (scopeKey: string) =>
+    getInitialObservedScrollRect(`${scopeKey}:embedded`),
+  recordObservedScrollRect: (scopeKey: string, width: number, height: number) =>
+    recordObservedScrollRect(`${scopeKey}:embedded`, width, height, { updateFallback: false }),
+}
+
+const MESSAGE_LIST_HEIGHT_CACHE_SECONDARY = {
+  normalizeViewportWidthBucket,
+  recordMeasuredItemSize,
+  resolveItemSize,
+  resolveItemCacheKey,
+  getCachedItemSize,
+  getInitialObservedScrollRect: (scopeKey: string) =>
+    getInitialObservedScrollRect(`${scopeKey}:secondary`),
+  recordObservedScrollRect: (scopeKey: string, width: number, height: number) =>
+    recordObservedScrollRect(`${scopeKey}:secondary`, width, height, { updateFallback: false }),
+}
+
 function VirtualizedMessageRows({
   controller,
   resolvedProps,
@@ -133,18 +157,20 @@ function VirtualizedMessageRows({
     || resolvedProps.hasMoreNewer,
   )
   const getScrollElement = useCallback(() => controller.scrollRef.current, [controller.scrollRef])
-  const heightCacheScopeKey = resolvedProps.embedded
-    ? `${controller.scopeKey}:embedded`
+  // Keep item height cache scope stable across primary/secondary transitions
+  // (item heights are already bucketed by viewport width), while keeping
+  // observed scroll rects isolated per presentation role.
+  const heightCache = resolvedProps.embedded
+    ? MESSAGE_LIST_HEIGHT_CACHE_EMBEDDED
     : resolvedProps.secondary
-      ? `${controller.scopeKey}:secondary`
-      : controller.scopeKey
-  const heightCache = resolvedProps.embedded || resolvedProps.secondary || resolvedProps.kind === "thread"
-    ? MESSAGE_LIST_HEIGHT_CACHE_SCOPED_ONLY
-    : MESSAGE_LIST_HEIGHT_CACHE_FALLBACK_ELIGIBLE
+      ? MESSAGE_LIST_HEIGHT_CACHE_SECONDARY
+      : resolvedProps.kind === "thread"
+        ? MESSAGE_LIST_HEIGHT_CACHE_SCOPED_ONLY
+        : MESSAGE_LIST_HEIGHT_CACHE_FALLBACK_ELIGIBLE
   const { virtualizer, measureRowElement: measureVirtualizerRowElement } = useMessageListVirtualizer({
     getScrollElement,
     items: controller.items,
-    scopeKey: heightCacheScopeKey,
+    scopeKey: controller.scopeKey,
     tailPaddingEnd: controller.tailPaddingEnd,
     heightCache,
     scrollBridgeControl: controller.scrollBridgeControl,

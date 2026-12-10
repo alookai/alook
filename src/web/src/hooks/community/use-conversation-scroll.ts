@@ -34,7 +34,7 @@ export type ScrollBridgeControl = {
   getAnchorKey: () => string | null
   getAnchorId: () => string | null
   getJumpTargetKey: () => string | null
-  notifyTotalSizeChanged: () => void
+  notifyTotalSizeChanged: (options?: { defer?: boolean }) => void
   shouldAdjustScrollPositionOnItemSizeChange: (item: VirtualizerItemBounds, delta: number) => boolean
   getPrependPinKey: (visible: boolean, currentFirstKey: string | null) => string | null
   isInitialTailPending?: () => boolean
@@ -323,6 +323,23 @@ function createScrollEngine(
     }
   }
 
+  const captureAutomaticBridgeBottomId = (): string | null => {
+    const bridge = props.virtualizerBridge
+    if (!bridge || !lastGeometry || lastGeometry.clientHeight <= 0 || props.items.length === 0) return null
+    const listTopOffset = Math.max(0, lastGeometry.clientHeight - bridge.getTotalSize())
+    const visibleTopInList = lastGeometry.scrollTop - listTopOffset + 1
+    const visibleBottomInList = lastGeometry.scrollTop + lastGeometry.clientHeight - props.viewportInsetEnd - listTopOffset - 0.5
+    let idx = bridge.findLastIndexAbove(visibleBottomInList)
+    while (idx >= 0) {
+      const bounds = bridge.getItemBounds(idx)
+      if (bounds && bounds.end <= visibleTopInList) break
+      const item = props.items[idx]
+      if (item?.kind === "message") return item.m.id
+      idx -= 1
+    }
+    return null
+  }
+
   const reportReadingMessage = (automatic = false, knownAnchor?: ReadingAnchor | null) => {
     const root = getRoot()
     if ((!props.onReadingMessage && !props.onReadingRange) || !root || !props.visible || !props.active || props.dataState !== "ready" || !readReady || state.mode === "jumping") return
@@ -343,7 +360,9 @@ function createScrollEngine(
       props.onReadingMessage?.(anchor.anchorId)
     }
     if (props.onReadingRange) {
-      const bottomId = captureBottomVisibleMessageId(root, props.items, props.viewportInsetEnd, props.virtualizerBridge) ?? anchor.anchorId
+      const bottomId = (automatic ? captureAutomaticBridgeBottomId() : null)
+        ?? captureBottomVisibleMessageId(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
+        ?? anchor.anchorId
       const lastRange = lastReportedReadingRange
       const rangeChanged = !lastRange || lastRange.entry !== props.positionEntry || lastRange.scope !== props.positionScope
         || lastRange.window !== props.messageWindow || lastRange.topId !== anchor.anchorId || lastRange.bottomId !== bottomId
@@ -779,9 +798,13 @@ function createScrollEngine(
         : findMessageIndex(props.items, state.targetId)
       return idx !== null ? props.items[idx]?.key ?? null : null
     },
-    notifyTotalSizeChanged() {
+    notifyTotalSizeChanged(options) {
       if (!entryResolved || !props.visible || state.mode !== "following") return
       if (props.hasMoreNewer && props.dataState === "ready" && initialSettled) return
+      if (options?.defer) {
+        scheduleFrame()
+        return
+      }
       const root = getRoot()
       if (!root) return
       const geo = readGeometry(root)

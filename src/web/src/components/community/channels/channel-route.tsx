@@ -325,6 +325,7 @@ function ChannelRouteFrame(target: RouteTarget) {
     <ServerMemberProvider serverId={serverId} currentUserId={currentUser.id} enabled={shareServerMembers}>
       <ThreadSplitView
         modeMarkerRef={modeMarkerRef}
+        allowSplit={breakpoint !== "mobile"}
         split={split} layoutPending={layoutPending} resolvingParent={resolvingLayout || resolvingParent} conversationSubtype={isThread ? "thread" : routeModel.skeletonSubtype}
         revealScopeKey={parent?.id ?? channelId}
         parentReadPaused={parentReadPaused} onResumeParentRead={resumeParentRead}
