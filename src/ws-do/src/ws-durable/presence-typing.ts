@@ -670,6 +670,13 @@ export async function fanOutTyping(
     context.log.warn("fanOutTyping: sender not a channel member", { senderUserId, channelId })
     return null
   }
+  if (!await withD1Retry(
+    () => queries.communityChannel.isChannelActiveParticipant(db, channelId, senderUserId),
+    { route: "ws-do:agent-typing-active-participant" },
+  )) {
+    context.log.warn("fanOutTyping: sender is not an active channel participant", { senderUserId, channelId })
+    return null
+  }
   if (membership.type === "thread" && !await withD1Retry(
     () => queries.communityThread.isThreadParticipant(db, channelId, senderUserId),
     { route: "ws-do:agent-typing-participation" },
@@ -699,6 +706,13 @@ export async function fanOutTypingStop(
   )
   if (!membership) {
     context.log.warn("fanOutTypingStop: sender not a channel member", { senderUserId, channelId })
+    return
+  }
+  if (!await withD1Retry(
+    () => queries.communityChannel.isChannelActiveParticipant(db, channelId, senderUserId),
+    { route: "ws-do:agent-typing-stop-active-participant" },
+  )) {
+    context.log.warn("fanOutTypingStop: sender is not an active channel participant", { senderUserId, channelId })
     return
   }
   const communication = await withD1Retry(

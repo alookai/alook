@@ -1653,7 +1653,7 @@ export async function transitionChannelBotAccessPolicy(
         ownerRole: ownerMember.role,
       })
       .from(communityServerMember)
-      .innerJoin(user, eq(user.id, communityServerMember.userId))
+      .crossJoin(user)
       .leftJoin(
         ownerMember,
         and(
@@ -1664,6 +1664,7 @@ export async function transitionChannelBotAccessPolicy(
       .where(
         and(
           eq(communityServerMember.serverId, params.serverId),
+          eq(user.id, communityServerMember.userId),
           eq(user.isBot, true),
           isNull(user.deletedAt),
         ),

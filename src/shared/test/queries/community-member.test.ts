@@ -382,6 +382,7 @@ describe("searchMembers", () => {
     chain.select = vi.fn(() => chain);
     chain.from = vi.fn(() => chain);
     chain.innerJoin = vi.fn(() => chain);
+    chain.crossJoin = vi.fn(() => chain);
     chain.leftJoin = vi.fn(() => chain);
     chain.where = vi.fn(() => chain);
     chain.orderBy = vi.fn(() => chain);
@@ -503,6 +504,7 @@ describe("getMembersByUserIds", () => {
     chain.select = vi.fn(() => chain);
     chain.from = vi.fn(() => chain);
     chain.innerJoin = vi.fn(() => chain);
+    chain.crossJoin = vi.fn(() => chain);
     chain.leftJoin = vi.fn(() => chain);
     chain.where = vi.fn(() => Promise.resolve(rows));
     return chain;

@@ -273,7 +273,9 @@ function buildExcludeChannelConditions(
     result.push(ne(communityServerMember.userId, filter.excludeUserId));
   }
   if (filter.botsOnly) {
-    result.push(eq(user.isBot, true));
+    // Disqualify the non-unique idx_user_isBot_deletedAt_id_lookup so SQLite
+    // keeps the unique primary-key lookup on user(id=?) inside the crossJoin.
+    result.push(sql`+${user.isBot} = 1`);
   }
   if (filter.botOwnerUserId) {
     result.push(eq(user.ownerUserId, filter.botOwnerUserId));
@@ -333,7 +335,7 @@ export async function listMembersPaginated(
     conditions.push(...(buildExcludeChannelConditions(db, opts.excludeChannel) as ReturnType<typeof eq>[]));
   }
 
-  conditions.push(isNull(user.deletedAt) as any);
+  conditions.push(eq(user.id, communityServerMember.userId) as any, isNull(user.deletedAt) as any);
   const rows = await db
     .select({
       id: communityServerMember.id,
@@ -352,7 +354,7 @@ export async function listMembersPaginated(
       statusText: communityUserProfile.statusText,
     })
     .from(communityServerMember)
-    .innerJoin(user, eq(communityServerMember.userId, user.id))
+    .crossJoin(user)
     .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
     .where(and(...conditions))
     .orderBy(asc(communityServerMember.joinedAt), asc(communityServerMember.id))
@@ -393,6 +395,7 @@ export async function searchMembers(
 
   const conditions = [
     eq(communityServerMember.serverId, serverId),
+    eq(user.id, communityServerMember.userId),
     isNull(user.deletedAt),
     or(
       sql`${user.name} LIKE ${pattern} ESCAPE '\\'`,
@@ -430,7 +433,7 @@ export async function searchMembers(
       statusText: communityUserProfile.statusText,
     })
     .from(communityServerMember)
-    .innerJoin(user, eq(communityServerMember.userId, user.id))
+    .crossJoin(user)
     .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
     .where(and(...conditions))
     .orderBy(asc(user.name), asc(communityServerMember.id))

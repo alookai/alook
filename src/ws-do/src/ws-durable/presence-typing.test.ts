@@ -7,6 +7,7 @@ import {
   flushAsyncWork,
   mockD1WithSession,
   mockGetChannelForMember,
+  mockIsChannelActiveParticipant,
   mockGetChannelType,
   mockGetCoMemberUserIds,
   mockGetDMPeer,
@@ -32,7 +33,7 @@ import {
   createUserSocket,
 } from "./test-harness"
 import { publishMachinePresence } from "./machine-presence"
-import { broadcastPresence, broadcastToAudience, sendPresenceSnapshot } from "./presence-typing"
+import { broadcastPresence, broadcastToAudience, fanOutTyping, fanOutTypingStop, sendPresenceSnapshot } from "./presence-typing"
 import { ChannelAccessCache } from "./channel-access-cache"
 import { createScopeRoomState } from "./scope-room"
 import { BUSINESS_SCHEMA_VERSION, createLogger, TYPING_INDICATOR_THROTTLE_MS } from "@alook/shared"
@@ -876,6 +877,38 @@ describe("WebSocketDurableObject", () => {
 
       expect(mockGetChannelForMember).toHaveBeenCalledWith(expect.anything(), "dm-1", "attacker")
       expect((env.WS_DO as any).get).not.toHaveBeenCalled()
+      expect(mockStubFetch).not.toHaveBeenCalled()
+    })
+
+    it("drops typing start and stop when sender is read-only and not an active participant (e.g. non-added bot on restricted public channel/thread)", async () => {
+      const { context, env } = createPresenceDomain()
+      mockGetChannelForMember.mockResolvedValue({ id: "ch-rest", serverId: "srv-1", type: "text" })
+      mockIsChannelActiveParticipant.mockResolvedValue(false)
+
+      const startRoute = await fanOutTyping(context, "b-member", "ch-rest", {
+        type: "community:typing.start",
+        channelId: "ch-rest",
+        userId: "b-member",
+      })
+      expect(startRoute).toBeNull()
+      expect(mockIsChannelActiveParticipant).toHaveBeenCalledWith(expect.anything(), "ch-rest", "b-member")
+      expect((env.WS_DO as any).get).not.toHaveBeenCalled()
+      expect(mockStubFetch).not.toHaveBeenCalled()
+
+      await fanOutTypingStop(context, "b-member", "ch-rest")
+      expect((env.WS_DO as any).get).not.toHaveBeenCalled()
+      expect(mockStubFetch).not.toHaveBeenCalled()
+
+      // Child thread under a restricted public channel is also blocked before thread-participant check.
+      mockGetChannelForMember.mockResolvedValue({ id: "th-rest", serverId: "srv-1", type: "thread" })
+      mockIsThreadParticipant.mockResolvedValue(true)
+      const threadRoute = await fanOutTyping(context, "b-member", "th-rest", {
+        type: "community:typing.start",
+        channelId: "th-rest",
+        userId: "b-member",
+      })
+      expect(threadRoute).toBeNull()
+      expect(mockIsThreadParticipant).not.toHaveBeenCalled()
       expect(mockStubFetch).not.toHaveBeenCalled()
     })
 

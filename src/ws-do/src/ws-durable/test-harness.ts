@@ -109,6 +109,7 @@ export const mockGetFriendUserIds = vi.fn<(db: unknown, userId: string) => Promi
 export const mockListReadableChannelsForUser = vi.fn()
 const mockGetReadableMessageChannelId = vi.fn()
 export const mockGetChannelForMember = vi.fn()
+export const mockIsChannelActiveParticipant = vi.fn<(db: unknown, channelId: string, userId: string) => Promise<boolean>>().mockResolvedValue(true)
 export const mockListChannelMemberUserIds = vi.fn<(db: unknown, channelId: string) => Promise<string[]>>().mockResolvedValue([])
 export const mockResolveScopeMemberUserIds = vi.fn<(db: unknown, opts: { scope: string; scopeId: string }) => Promise<string[]>>().mockResolvedValue([])
 // Default: non-thread channel → typing uses the shared resolver path.
@@ -325,6 +326,7 @@ vi.mock("@alook/shared", async () => {
         listReadableChannelsForUser: (...a: unknown[]) => mockListReadableChannelsForUser(...a),
         getReadableMessageChannelId: (...a: unknown[]) => mockGetReadableMessageChannelId(...a),
         getChannelForMember: (...a: any[]) => mockGetChannelForMember(...a),
+        isChannelActiveParticipant: (...a: [unknown, string, string]) => mockIsChannelActiveParticipant(...a),
         getChannelType: (...a: any[]) => mockGetChannelType(...a),
         listChannelMemberUserIds: (...a: any[]) => mockListChannelMemberUserIds(...a),
       },
@@ -453,6 +455,7 @@ export function resetHarness() {
     mockListThreadParticipantUserIds.mockResolvedValue([])
     mockIsThreadParticipant.mockReset().mockResolvedValue(false)
     mockListChannelMemberUserIds.mockResolvedValue([])
+    mockIsChannelActiveParticipant.mockResolvedValue(true)
     mockGetDMPeer.mockResolvedValue(null)
     mockCreateOrGetDM.mockReset().mockResolvedValue({ id: "dm_alert_1" })
     mockCreateMessage.mockReset().mockImplementation(async (_db, data: any) => ({

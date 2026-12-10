@@ -8,6 +8,7 @@ export function createSelectMock(
   chain.select = vi.fn(() => chain);
   chain.from = vi.fn(() => chain);
   chain.innerJoin = vi.fn(() => chain);
+  chain.crossJoin = vi.fn(() => chain);
   chain.leftJoin = vi.fn(() => chain);
   chain.orderBy = vi.fn(() => chain);
   chain.limit = vi.fn(() => Promise.resolve(rows));
@@ -25,6 +26,7 @@ export function createSequentialSelectMock(resultSets: unknown[][]) {
   chain.select = vi.fn(() => chain);
   chain.from = vi.fn(() => chain);
   chain.innerJoin = vi.fn(() => chain);
+  chain.crossJoin = vi.fn(() => chain);
   chain.leftJoin = vi.fn(() => chain);
   chain.where = vi.fn(() => Promise.resolve(resultSets[call++] ?? []));
   chain.__chain = chain;
