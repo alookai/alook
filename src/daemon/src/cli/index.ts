@@ -311,14 +311,18 @@ export function setLocalPageCoverCapturerForTesting(fn: LocalPageCoverCapturer |
   localPageCoverCapturerOverride = fn;
 }
 
-async function uploadPageDirectory(api: ServerApi, agent: string, directory: string, coverFile?: string) {
+async function uploadPageDirectory(api: ServerApi, agent: string, directory: string, options: { coverFile?: string; title?: string } = {}) {
   const { preparePageDirectory } = await import("./page-directory.js");
   const prepared = await preparePageDirectory(directory);
-  const cover = coverFile !== undefined
-    ? await (await import("./page-cover.js")).preparePageCover(coverFile)
+  const cover = options.coverFile !== undefined
+    ? await (await import("./page-cover.js")).preparePageCover(options.coverFile)
     : await (localPageCoverCapturerOverride ?? (await import("./page-local-preview.js")).captureLocalPagePreview)(directory);
   const uploaded = await api.attachmentUpload({ agentId: agent, file: { data: prepared.bytes, filename: "page.zip", contentType: "application/zip" } });
-  const page = await withTransientMutationRetry(() => api.pageCreate({ archiveAttachmentId: uploaded.id }));
+  const title = options.title?.trim() || undefined;
+  const page = await withTransientMutationRetry(() => api.pageCreate({
+    archiveAttachmentId: uploaded.id,
+    ...(title ? { title } : {}),
+  }));
   try {
     await withTransientMutationRetry(() => api.pageCover({ id: page.id, data: cover.data, contentType: cover.contentType }));
   } catch (error) {
@@ -879,25 +883,6 @@ async function cmdCommit(opts: Record<string, unknown>, stdin: CliInputStream): 
   return await getApi().commit(request);
 }
 
-async function executePageLocal(forwarded: string[], stdin: CliInputStream): Promise<void> {
-  if (forwarded.length === 0) {
-    throw new CliError("page local: pass a local Open Artifact subcommand and arguments (e.g. check <dir>)");
-  }
-  const { ensurePageRuntime, runPageLocalCli } = await import("./page-runtime.js");
-  const runtime = await ensurePageRuntime();
-  const result = await runPageLocalCli(runtime, forwarded, {
-    ...(stdin.isTTY ? {} : { stdinStream: stdin }),
-  });
-  if (result.exitCode !== 0) {
-    printEnvelope({
-      error: result.stderr.trim() || result.stdout.trim() || `page local exited with code ${result.exitCode}`,
-      code: `EXIT_${result.exitCode}`,
-    });
-    return;
-  }
-  printEnvelope({ success: result });
-}
-
 function buildProgram(stdin: CliInputStream): Command {
   const program = new Command("alook")
     .description("agent CLI")
@@ -937,7 +922,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .requiredOption("--stdin", "read the required UTF-8 message body from non-TTY stdin (max 1 KiB, or 8 KiB JSON with --ask)")
     .option(
       "--page <id>",
-      "attach or forward an uploaded live Page by id across channels without re-uploading (all linked cards share one live cloud Page)",
+      "attach or forward an uploaded static HTML Page by id across channels without re-uploading",
     )
     .option(
       "--ask",
@@ -953,64 +938,32 @@ function buildProgram(stdin: CliInputStream): Command {
     .option("--reply <msg_ref|seq>", 'reply to a message in --target by msg_ref (e.g. "/demo#1234/general#37")')
     .action(jsonAction((opts) => cmdMessageSend(opts, stdin)));
 
-  const pageCommand = silentCommand(program, "page", "read or change a published Page through its native file or editor actions")
-    .option("--id <id>", "Page id from upload or a message card")
-    .option(
-      "--stdin",
-      'operation JSON on stdin: {"kind":"manifest"}, {"kind":"read","path":"..."}, {"kind":"write","writes":[{"path":"...","content":"<base64>","if_match":"<etag>|null"}]} (read first; use null for new files), {"kind":"actions"}, or {"kind":"action","name":"...","args":{...}}',
-    )
-    .option("--out <path>", "write a read operation's base64 file response to this local path")
-    .action(async function (this: Command) {
-      const opts = this.opts();
-      if (!opts.id || !opts.stdin) throw new CliError("page: --id and --stdin are required for operations");
-      const text = await readLiteralInput({ command: "page", stdinSelected: opts.stdin === true, stdin, maxBytes: 2 * 1024 * 1024, strictUtf8: true });
-      const { AlookPageOperationSchema } = await import("@alook/shared");
-      const operation = AlookPageOperationSchema.parse(JSON.parse(text ?? ""));
-      const result = await getApi().page({ id: String(opts.id), operation });
-      if (opts.out) {
-        if (operation.kind !== "read" || !result || typeof result !== "object" || !("content" in result) || typeof result.content !== "string") throw new CliError("page: --out requires a successful read operation");
-        const fs = await import("node:fs/promises");
-        await fs.writeFile(String(opts.out), Buffer.from(result.content, "base64"), { flag: "wx" });
-        printEnvelope({ success: { path: opts.out, etag: "etag" in result ? result.etag : undefined } });
-      } else printEnvelope({ success: result });
-    });
+  const pageCommand = silentCommand(program, "page", "preview, upload, list, or delete static HTML Alook Pages");
 
-  silentCommand(pageCommand, "guide", "ensure the shared Open Artifact runtime (~/.alook/page-runtime/) and read the official authoring SKILL.md and reference docs for any of the 9 Page artifact types")
-    .option("--type <type>", "artifact type: docs, slides, sheets, whiteboard, design, data, motion, design-system, or page")
-    .option("--ref <file>", "reference markdown filename under the type's reference/ folder (requires --type)")
-    .action(async function (this: Command) {
-      const opts = this.opts();
-      if (opts.ref && !opts.type) throw new CliError("page guide: --ref requires --type <type>");
-      const { ensurePageRuntime, readPageGuide } = await import("./page-runtime.js");
-      const runtime = await ensurePageRuntime();
-      printEnvelope({ success: await readPageGuide(runtime, opts.type as string | undefined, opts.ref as string | undefined) });
-    });
-
-  silentCommand(pageCommand, "local [args...]", "run a local Open Artifact authoring or validation command (create, update, read, batch, write-db, read-db, check, generate, upload, info) via the cached runtime; forwards piped stdin (e.g. - <<'EOF') and upstream flags verbatim")
-    .allowUnknownOption()
-    .allowExcessArguments()
-    .action(async function (this: Command, rawArgs: string[]) {
-      await executePageLocal(Array.isArray(rawArgs) ? rawArgs : [], stdin);
-    });
-
-  silentCommand(pageCommand, "preview", "render a local Page directory (all 9 types) at 16:10, save a screenshot to --out, and automatically shut down the temporary browser and local server")
-    .requiredOption("--dir <directory>", "local artifact directory")
+  silentCommand(pageCommand, "preview", "render a local static HTML Page directory (requiring root index.html) at 16:10, save a screenshot to --out, and automatically shut down the temporary browser and local server")
+    .requiredOption("--dir <directory>", "local static HTML directory containing index.html")
     .option("--out <path>", "required destination image path for the rendered 16:10 screenshot")
     .action(async function (this: Command) {
-      const outPath = this.opts().out ?? pageCommand.opts().out;
+      const outPath = this.opts().out;
       if (!outPath) throw new CliError("page preview: --out <path> is required");
       const { writeLocalPagePreviewFile } = await import("./page-local-preview.js");
       printEnvelope({ success: await writeLocalPagePreviewFile(String(this.opts().dir), String(outPath)) });
     });
 
-  silentCommand(pageCommand, "upload", "validate and auto-zip a local artifact directory (auto-detects doc/doc.json, sheet/sheet.json, project/deck.json, db/board/meta.json, or root .artifact.json; generic page requires .artifact.json + index.html; auto-excludes .git, node_modules, .DS_Store, _agent; rejects symlinks; limits: 16 MiB compressed, 32 MiB unpacked, 2,000 files), capture its 16:10 homepage cover locally before upload (or use --cover), and return its reusable live Page id")
-    .requiredOption("--dir <directory>", "directory containing .artifact.json and artifact files")
+  silentCommand(pageCommand, "upload", "validate and auto-zip a local static HTML directory (requires root index.html; optional .artifact.json; auto-excludes .git, node_modules, .DS_Store, _agent; rejects symlinks; limits: 16 MiB compressed, 32 MiB unpacked, 2,000 files), capture its 16:10 cover locally before upload (or use --cover), and return its reusable Page id")
+    .requiredOption("--dir <directory>", "directory containing root index.html and static assets")
+    .option("--title <title>", "optional display title (defaults to index.html <title> or .artifact.json title)")
     .option("--cover <image>", "optional 16:10 cover image override (PNG, JPEG or WebP, max 2 MiB); auto-rendered locally before upload when omitted")
     .action(async function (this: Command) {
-      printEnvelope({ success: await uploadPageDirectory(getApi(), agentId(program.opts()), String(this.opts().dir), this.opts().cover as string | undefined) });
+      printEnvelope({
+        success: await uploadPageDirectory(getApi(), agentId(program.opts()), String(this.opts().dir), {
+          coverFile: this.opts().cover as string | undefined,
+          title: this.opts().title as string | undefined,
+        }),
+      });
     });
 
-  silentCommand(pageCommand, "list", "list Pages created by this bot, including unused uploads; return the total and message counts")
+  silentCommand(pageCommand, "list", "list static HTML Pages owned by this household, including unused uploads; return the total and message counts")
     .option("--limit <n>", "page size, 1..100 (default 50)").option("--cursor <cursor>", "nextCursor from the previous result")
     .action(async function (this: Command) {
       const opts = this.opts();
@@ -1019,10 +972,10 @@ function buildProgram(stdin: CliInputStream): Command {
       printEnvelope({ success: await getApi().pageList({ ...(limit === undefined ? {} : { limit }), ...(opts.cursor ? { cursor: String(opts.cursor) } : {}) }) });
     });
 
-  silentCommand(pageCommand, "delete", "permanently delete a Page created by this bot, destroy its cloud data and cover, and unlink all messages (deleting a message removes only that link)")
+  silentCommand(pageCommand, "delete", "permanently delete a Page, destroy its hosted static files and cover, and unlink all messages (deleting a message removes only that link)")
     .option("--id <id>", "required Page id to delete")
     .action(async function (this: Command) {
-      const id = this.opts().id ?? pageCommand.opts().id;
+      const id = this.opts().id;
       if (!id) throw new CliError("page delete: --id is required");
       printEnvelope({ success: await getApi().pageDelete({ id: String(id) }) });
     });
@@ -1306,17 +1259,6 @@ export async function main(argv = process.argv.slice(2), io: CliIo = {}): Promis
   const program = buildProgram(stdin);
   let internalExitCode = 0;
   try {
-    // True verbatim passthrough for `alook page local <cmd> [args...]`:
-    // prevent parent `page` options (--out, --id, --stdin) or root flags (--agent)
-    // from being consumed by Commander before reaching the local Open Artifact CLI.
-    if (
-      argv[0] === "page"
-      && argv[1] === "local"
-      && !(argv.length === 3 && (argv[2] === "-h" || argv[2] === "--help"))
-    ) {
-      await executePageLocal(argv.slice(2), stdin);
-      return 0;
-    }
     await program.parseAsync(argv, { from: "user" });
   } catch (err) {
     if (err instanceof CommanderError) {

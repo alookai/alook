@@ -4,7 +4,6 @@ import * as apiClient from "@/lib/api/client"
 import {
   buildPageCoverUrl,
   classifyPageViewerError,
-  describePageSaveState,
   describePageType,
   extractAlookPagesFromEmbeds,
   fetchPageViewerToken,
@@ -17,9 +16,9 @@ describe("open-artifact", () => {
   })
 
   it("extracts deduplicated alook_page embeds and preserves unrelated embeds", () => {
-    const page1 = { kind: "alook_page", id: "pg_1", type: "doc", title: "Launch brief" }
-    const page1Dup = { kind: "alook_page", id: "pg_1", type: "doc", title: "Launch brief" }
-    const pageInvalid = { kind: "alook_page", id: "", type: "doc", title: "Broken" }
+    const page1 = { kind: "alook_page", id: "pg_1", type: "page", title: "Launch brief" }
+    const page1Dup = { kind: "alook_page", id: "pg_1", type: "page", title: "Launch brief" }
+    const pageInvalid = { kind: "alook_page", id: "", type: "page", title: "Broken" }
     const link = { title: "Docs", url: "https://example.com" }
 
     const result = extractAlookPagesFromEmbeds([page1, page1Dup, pageInvalid, link])
@@ -47,13 +46,9 @@ describe("open-artifact", () => {
     })
   })
 
-  it("formats page types and save states in natural sentence case", () => {
-    expect(describePageType("doc")).toEqual({ kind: "doc", label: "Document" })
-    expect(describePageType("slides")).toEqual({ kind: "slides", label: "Slides" })
-    expect(describePageType("design_board")).toEqual({ kind: "other", label: "Design board" })
-    expect(describePageSaveState("saved")).toBe("Saved")
-    expect(describePageSaveState("unsaved")).toBe("Unsaved changes")
-    expect(describePageSaveState(null)).toBeNull()
+  it("describes static pages uniformly as Page", () => {
+    expect(describePageType("page")).toEqual({ kind: "page", label: "Page" })
+    expect(describePageType("")).toEqual({ kind: "page", label: "Page" })
   })
 
   it("builds encoded page cover URLs with optional sourceMessageId", () => {
@@ -64,8 +59,9 @@ describe("open-artifact", () => {
 
   it("calls POST /api/community/pages/:id/viewer-token with optional sourceMessageId and validates the payload", async () => {
     const spy = vi.spyOn(apiClient, "apiFetch").mockResolvedValue({
-      embedUrl: "https://oa.alook.ai/a/pg_1?token=short",
-      allowedOrigins: ["https://oa.alook.ai"],
+      embedUrl: "https://art-1.alook.page/_p/v1/sig/index.html",
+      directUrl: "https://art-1.alook.page/_p/v1/sig/index.html",
+      allowedOrigins: ["https://art-1.alook.page"],
       expiresAt: "2026-11-27T13:00:00Z",
     })
 
@@ -74,7 +70,7 @@ describe("open-artifact", () => {
       method: "POST",
       signal: undefined,
     })
-    expect(res.embedUrl).toBe("https://oa.alook.ai/a/pg_1?token=short")
+    expect(res.directUrl).toBe("https://art-1.alook.page/_p/v1/sig/index.html")
 
     await fetchPageViewerToken("pg_1", { sourceMessageId: " msg_42 " })
     expect(spy).toHaveBeenLastCalledWith("/api/community/pages/pg_1/viewer-token", {

@@ -2,7 +2,7 @@ import { z } from "zod"
 import type { AlookPageEmbed } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import { ApiError, CommunityResourceError } from "@/lib/errors"
-import { normalizeAllowedOrigin, type OpenArtifactSavedState } from "./open-artifact-policy"
+import { normalizeAllowedOrigin } from "./open-artifact-policy"
 
 const PRODUCTION_PAGE_HOST_ORIGIN = "https://page.alook.ai"
 
@@ -42,8 +42,6 @@ const PageViewerTokenResponseSchema = z.object({
   directUrl: z.string().trim().min(1).optional(),
   staticDirect: z.boolean().optional(),
   contentVersion: z.string().optional(),
-  openAction: z.string().trim().min(1).optional(),
-  openAssertion: z.string().trim().min(1).optional(),
   contentOrigin: z.string().trim().min(1).optional(),
   allowedOrigins: z.array(z.string()),
   expiresAt: z.string().trim().min(1),
@@ -180,38 +178,9 @@ export function classifyPageViewerError(error: unknown): {
   }
 }
 
-export function describePageType(type: string): {
-  kind: "doc" | "slides" | "other"
+export function describePageType(_type?: string): {
+  kind: "page"
   label: string
 } {
-  const normalized = type.trim().toLowerCase()
-  if (normalized === "doc" || normalized === "docs" || normalized === "document") {
-    return { kind: "doc", label: "Document" }
-  }
-  if (normalized === "slides" || normalized === "slide" || normalized === "deck" || normalized === "presentation") {
-    return { kind: "slides", label: "Slides" }
-  }
-  const clean = normalized.replace(/[_-]+/g, " ").trim()
-  if (!clean) return { kind: "other", label: "Page" }
-  return {
-    kind: "other",
-    label: clean.charAt(0).toUpperCase() + clean.slice(1),
-  }
-}
-
-export function describePageSaveState(state: OpenArtifactSavedState | null): string | null {
-  switch (state) {
-    case "saved":
-      return "Saved"
-    case "saving":
-      return "Saving…"
-    case "unsaved":
-      return "Unsaved changes"
-    case "reconnecting":
-      return "Reconnecting…"
-    case "readonly":
-      return "View only"
-    default:
-      return null
-  }
+  return { kind: "page", label: "Page" }
 }

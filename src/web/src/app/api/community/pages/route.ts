@@ -6,7 +6,10 @@ import { communityActorPolicy, requireBot } from "@/lib/middleware/community-act
 import { getPrimaryDb } from "@/lib/db"
 import { registerPageArchive } from "@/lib/community/server/page-publish.server"
 
-const bodySchema = z.strictObject({ archiveAttachmentId: z.string().min(1).max(128) })
+const bodySchema = z.strictObject({
+  archiveAttachmentId: z.string().min(1).max(128),
+  title: z.string().trim().min(1).max(256).optional(),
+})
 
 export const POST = withAuth(communityActorPolicy(), async (req, ctx) => {
   const actor = requireBot(ctx.actor)
@@ -14,7 +17,22 @@ export const POST = withAuth(communityActorPolicy(), async (req, ctx) => {
   const raw = await readBoundedJsonRequest(req, 2048)
   const body = bodySchema.safeParse(raw.ok ? raw.value : null)
   if (!body.success) return NextResponse.json({ error: "Invalid Page archive" }, { status: 400 })
-  const result = await registerPageArchive(getPrimaryDb(ctx.env.DB), ctx.env, actor.bot.ownerUserId, actor.bot.userId, body.data.archiveAttachmentId)
+  const result = body.data.title !== undefined
+    ? await registerPageArchive(
+        getPrimaryDb(ctx.env.DB),
+        ctx.env,
+        actor.bot.ownerUserId,
+        actor.bot.userId,
+        body.data.archiveAttachmentId,
+        body.data.title,
+      )
+    : await registerPageArchive(
+        getPrimaryDb(ctx.env.DB),
+        ctx.env,
+        actor.bot.ownerUserId,
+        actor.bot.userId,
+        body.data.archiveAttachmentId,
+      )
   return NextResponse.json(
     result.ok
       ? result.page

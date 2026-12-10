@@ -16,7 +16,14 @@ function pageLimitFailure(capacity: { ownedCount: number; limit: number }) {
   }
 }
 
-export async function registerPageArchive(db: Database, env: RuntimeEnv, ownerUserId: string, botId: string, attachmentId: string) {
+export async function registerPageArchive(
+  db: Database,
+  env: RuntimeEnv,
+  ownerUserId: string,
+  botId: string,
+  attachmentId: string,
+  title?: string,
+) {
   const fail = (status: number, error: string, code?: string) => ({ ok: false as const, status, error, ...(code ? { code } : {}) })
   const identity = createHash("sha256").update(JSON.stringify([ownerUserId, attachmentId])).digest("hex").slice(0, 32)
   const id = `page_${identity}`
@@ -42,7 +49,12 @@ export async function registerPageArchive(db: Database, env: RuntimeEnv, ownerUs
     const body = process.env.NODE_ENV === "development" ? await object.arrayBuffer() : object.body
     const init: RequestInit & { duplex?: "half" } = {
       method: "POST",
-      headers: { authorization: `Bearer ${env.ALOOK_PAGE_SERVICE_KEY}`, "x-alook-subject": ownerUserId, "content-type": "application/zip" },
+      headers: {
+        authorization: `Bearer ${env.ALOOK_PAGE_SERVICE_KEY}`,
+        "x-alook-subject": ownerUserId,
+        "content-type": "application/zip",
+        ...(title ? { "x-alook-title": encodeURIComponent(title) } : {}),
+      },
       body, ...(process.env.NODE_ENV === "development" ? {} : { duplex: "half" }), signal: AbortSignal.timeout(30_000),
     }
     response = await fetchPageHost(env.ALOOK_PAGE_HOST, origin, `/alook/import/${artifactId}`, init)
@@ -53,7 +65,7 @@ export async function registerPageArchive(db: Database, env: RuntimeEnv, ownerUs
   if (!raw || typeof raw !== "object" || !("artifactId" in raw) || raw.artifactId !== artifactId) return fail(503, "Invalid Page host response")
   const metadata = raw as { type?: unknown; title?: unknown }
   const embed = AlookPageEmbedSchema.safeParse({ kind: "alook_page", id: `page_${identity}`, type: metadata.type, title: metadata.title })
-  if (!embed.success) return fail(503, "Invalid Page host response")
+  if (!embed.success || embed.data.type !== "page") return fail(503, "Invalid Page host response")
   let page
   try {
     page = await queries.communityPage.createPage(db, {

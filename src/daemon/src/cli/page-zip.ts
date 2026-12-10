@@ -1,0 +1,179 @@
+import { deflateRawSync, inflateRawSync } from "node:zlib";
+
+const LOCAL_FILE_HEADER_SIG = 0x04034b50;
+const CENTRAL_DIR_HEADER_SIG = 0x02014b50;
+const END_OF_CENTRAL_DIR_SIG = 0x06054b50;
+const UTF8_FLAG = 0x0800;
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes: Uint8Array): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]!) & 0xff]! ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+export function foldedName(relPath: string): string {
+  return relPath.normalize("NFC").toLowerCase();
+}
+
+export function archiveKeeps(relPath: string): boolean {
+  const normalized = relPath.replace(/^\/+/, "");
+  if (!normalized || normalized.includes("\\")) return false;
+  const parts = normalized.split("/");
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    if (!part || part === "." || part === "..") return false;
+    const lower = part.toLowerCase();
+    if (lower === "node_modules" || lower === "__macosx" || lower === "_agent" || lower === ".ds_store" || lower === "thumbs.db") {
+      return false;
+    }
+    if (part.startsWith(".")) {
+      if (!(i === 0 && parts.length === 1 && part === ".artifact.json")) return false;
+    }
+  }
+  return true;
+}
+
+export interface PageZipInputEntry {
+  path: string;
+  data: Uint8Array;
+}
+
+export function createPageZip(entries: readonly PageZipInputEntry[], enclosingDir = "page"): Uint8Array {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const fullName = enclosingDir ? `${enclosingDir}/${entry.path}` : entry.path;
+    const nameBytes = Buffer.from(fullName, "utf8");
+    const raw = Buffer.from(entry.data.buffer, entry.data.byteOffset, entry.data.byteLength);
+    const checksum = crc32(raw);
+    const deflated = deflateRawSync(raw);
+    const useDeflate = deflated.length < raw.length;
+    const method = useDeflate ? 8 : 0;
+    const payload = useDeflate ? deflated : raw;
+
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(LOCAL_FILE_HEADER_SIG, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(UTF8_FLAG, 6);
+    localHeader.writeUInt16LE(method, 8);
+    localHeader.writeUInt16LE(0, 10);
+    localHeader.writeUInt16LE(0, 12);
+    localHeader.writeUInt32LE(checksum, 14);
+    localHeader.writeUInt32LE(payload.length, 18);
+    localHeader.writeUInt32LE(raw.length, 22);
+    localHeader.writeUInt16LE(nameBytes.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(CENTRAL_DIR_HEADER_SIG, 0);
+    centralHeader.writeUInt16LE((3 << 8) | 20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(UTF8_FLAG, 8);
+    centralHeader.writeUInt16LE(method, 10);
+    centralHeader.writeUInt16LE(0, 12);
+    centralHeader.writeUInt16LE(0, 14);
+    centralHeader.writeUInt32LE(checksum, 16);
+    centralHeader.writeUInt32LE(payload.length, 20);
+    centralHeader.writeUInt32LE(raw.length, 24);
+    centralHeader.writeUInt16LE(nameBytes.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt16LE(0, 34);
+    centralHeader.writeUInt16LE(0, 36);
+    centralHeader.writeUInt32LE(((0o100644 << 16) >>> 0), 38);
+    centralHeader.writeUInt32LE(offset, 42);
+
+    localParts.push(localHeader, nameBytes, payload);
+    centralParts.push(centralHeader, nameBytes);
+    offset += localHeader.length + nameBytes.length + payload.length;
+  }
+
+  const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(END_OF_CENTRAL_DIR_SIG, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralSize, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  return new Uint8Array(Buffer.concat([...localParts, ...centralParts, eocd]));
+}
+
+export interface InspectedZipEntry {
+  path: string;
+  method: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  crc32: number;
+  localOffset: number;
+}
+
+export function readPageZipEntries(bytes: Uint8Array): { top: string | null; files: InspectedZipEntry[] } {
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, buf.length - 22 - 65535);
+  for (let i = buf.length - 22; i >= minOffset; i--) {
+    if (buf.readUInt32LE(i) === END_OF_CENTRAL_DIR_SIG) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) throw new Error("Invalid Page ZIP archive");
+  const count = buf.readUInt16LE(eocdOffset + 10);
+  const cdOffset = buf.readUInt32LE(eocdOffset + 16);
+  const rawEntries: Array<{ rawName: string; entry: Omit<InspectedZipEntry, "path"> }> = [];
+  let cursor = cdOffset;
+  for (let i = 0; i < count; i++) {
+    if (buf.readUInt32LE(cursor) !== CENTRAL_DIR_HEADER_SIG) throw new Error("Corrupt ZIP central directory");
+    const method = buf.readUInt16LE(cursor + 10);
+    const checksum = buf.readUInt32LE(cursor + 16);
+    const compressedSize = buf.readUInt32LE(cursor + 20);
+    const uncompressedSize = buf.readUInt32LE(cursor + 24);
+    const nameLen = buf.readUInt16LE(cursor + 28);
+    const extraLen = buf.readUInt16LE(cursor + 30);
+    const commentLen = buf.readUInt16LE(cursor + 32);
+    const localOffset = buf.readUInt32LE(cursor + 42);
+    const rawName = buf.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8");
+    cursor += 46 + nameLen + extraLen + commentLen;
+    if (rawName.endsWith("/")) continue;
+    rawEntries.push({ rawName, entry: { method, compressedSize, uncompressedSize, crc32: checksum, localOffset } });
+  }
+  const topCandidates = new Set(rawEntries.map(e => (e.rawName.includes("/") ? e.rawName.split("/")[0]! : "")));
+  const top = topCandidates.size === 1 && ![...topCandidates][0]!.startsWith(".") && [...topCandidates][0] !== ""
+    ? [...topCandidates][0]!
+    : null;
+  const files = rawEntries.map(({ rawName, entry }) => ({
+    ...entry,
+    path: top ? rawName.slice(top.length + 1) : rawName,
+  }));
+  return { top, files };
+}
+
+export function extractPageZipEntry(bytes: Uint8Array, entry: InspectedZipEntry): Buffer {
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (buf.readUInt32LE(entry.localOffset) !== LOCAL_FILE_HEADER_SIG) throw new Error("Corrupt ZIP local header");
+  const nameLen = buf.readUInt16LE(entry.localOffset + 26);
+  const extraLen = buf.readUInt16LE(entry.localOffset + 28);
+  const dataStart = entry.localOffset + 30 + nameLen + extraLen;
+  const compressed = buf.subarray(dataStart, dataStart + entry.compressedSize);
+  const data = entry.method === 0
+    ? Buffer.from(compressed)
+    : inflateRawSync(compressed, { maxOutputLength: entry.uncompressedSize });
+  if (crc32(data) !== entry.crc32) throw new Error(`ZIP CRC mismatch for ${entry.path}`);
+  return data;
+}

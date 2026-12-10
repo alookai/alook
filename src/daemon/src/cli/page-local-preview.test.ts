@@ -279,10 +279,10 @@ describe("captureLocalPagePreview", () => {
     }
   }, 30_000);
 
-  it("rejects an empty generic page directory before launching a browser", async () => {
+  it("rejects an empty static page directory before launching a browser", async () => {
     const dir = await mkdtemp(join(tmpdir(), "alook-local-invalid-"));
     try {
-      await expect(captureLocalPagePreview(dir, { browserPath: "/missing/chrome" })).rejects.toThrow(".artifact.json");
+      await expect(captureLocalPagePreview(dir, { browserPath: "/missing/chrome" })).rejects.toThrow("index.html");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -28,11 +28,24 @@ it("registers an owned archive under ownerUserId and repeats registration withou
   expect(media).toHaveBeenCalledOnce()
   expect(host.mock.calls[0]![0].headers.get("x-alook-subject")).toBe("owner")
 })
+it("percent-encodes non-ASCII and emoji titles in the x-alook-title import header", async () => {
+  const title = "项目进度看板 🚀" // cjk-fixture
+  host.mockImplementationOnce(async (request: Request) => Response.json({
+    artifactId: new URL(request.url).pathname.split("/").at(-1),
+    type: "page",
+    title: decodeURIComponent(request.headers.get("x-alook-title") ?? ""),
+  }))
+  const result = await registerPageArchive({} as never, env, "owner", "bot", "attachment-unicode", title)
+  expect(result.ok).toBe(true)
+  if (!result.ok) return
+  expect(result.page.title).toBe(title)
+  expect(host.mock.calls[0]![0].headers.get("x-alook-title")).toBe(encodeURIComponent(title))
+})
 it("links an authorized reader's existing resource with no archive read or import", async () => {
-  mocks.resource.mockResolvedValue({ id: "page_existing", artifactId: "art_live", botId: "original-bot", type: "docs", title: "Shared" })
+  mocks.resource.mockResolvedValue({ id: "page_existing", artifactId: "art_live", botId: "original-bot", type: "page", title: "Shared" })
   const result = await preparePagePublication({} as never, "forwarding-bot", "page_existing")
   expect(mocks.resource).toHaveBeenCalledWith({}, "page_existing", "forwarding-bot")
-  expect(result.ok && JSON.parse(result.embeds)).toEqual([{ kind: "alook_page", id: "page_existing", type: "docs", title: "Shared" }])
+  expect(result.ok && JSON.parse(result.embeds)).toEqual([{ kind: "alook_page", id: "page_existing", type: "page", title: "Shared" }])
   expect(result.ok && result.statements("new-message")).toEqual(["binding"])
   expect(mocks.binding).toHaveBeenCalledWith({}, { id: "page_existing", messageId: "new-message", authorId: "forwarding-bot" })
   expect(media).not.toHaveBeenCalled(); expect(host).not.toHaveBeenCalled()
@@ -46,6 +59,8 @@ it("does not register when ownership or host publication fails", async () => {
   host.mockResolvedValueOnce(Response.json({ error: "unavailable" }, { status: 503 }))
   expect(await registerPageArchive({} as never, env, "owner", "bot", "attachment")).toMatchObject({ ok: false, status: 503 })
   expect(mocks.create).not.toHaveBeenCalled()
+  host.mockResolvedValueOnce(Response.json({ artifactId: "art_bad", type: "docs", title: "Legacy" }))
+  expect(await registerPageArchive({} as never, env, "owner", "bot", "attachment")).toMatchObject({ ok: false, status: 503 })
 })
 it("rejects creation before touching R2 or page-host when the owner reaches their Page limit, while allowing idempotent retries", async () => {
   mocks.capacity.mockResolvedValueOnce({ plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 8, ownedCount: 8 })

@@ -800,8 +800,7 @@ export interface ServerApi {
   pageList(req: { limit?: number; cursor?: string }): Promise<{ total: number; pages: { id: string; type: string; title: string; createdAt: string; messageCount: number }[]; nextCursor?: string }>;
   pageDelete(req: { id: string }): Promise<{ deleted: true }>;
   pageCover(req: { id: string; data: Uint8Array; contentType: string }): Promise<{ id: string; etag: string }>;
-  pageCreate(req: { archiveAttachmentId: string }): Promise<import("./page").AlookPageEmbed>;
-  page(req: { id: string; operation: import("./page").AlookPageOperation }): Promise<unknown>;
+  pageCreate(req: { archiveAttachmentId: string; title?: string }): Promise<import("./page").AlookPageEmbed>;
 
   /** Read history for a channel with seq-anchored pagination. */
   read(req: ReadRequest): Promise<Page<Message>>;
