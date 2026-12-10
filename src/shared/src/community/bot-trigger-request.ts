@@ -10,6 +10,7 @@ import {
   BOT_WEBHOOK_NAME_MAX_LENGTH,
   BOT_WEBHOOK_PROVIDER_META,
   BOT_WEBHOOK_PROVIDERS,
+  isFeishuFamilyProvider,
   BOT_WEBHOOK_SECRET_MAX_LENGTH,
   BOT_WEBHOOK_SECRET_MIN_LENGTH,
   BotImFeishuRegionSchema,
@@ -287,7 +288,7 @@ export interface BotTriggerProviderCatalogEntry {
 function ownerApprovalSecretFieldsFor(provider: BotWebhookProvider): readonly string[] {
   const meta = BOT_WEBHOOK_PROVIDER_META[provider]
   if (provider === "telegram") return ["botToken (required on DM approval card)"]
-  if (provider === "feishu") {
+  if (isFeishuFamilyProvider(provider)) {
     return [
       "feishuAppId (required on DM approval card if omitted by bot)",
       "feishuAppSecret (required on DM approval card)",
@@ -318,6 +319,7 @@ function botCreateFieldsFor(provider: BotWebhookProvider): readonly string[] {
       ...(meta.supportsGroups ? ["requireMentionInGroups?"] : []),
     ]
     if (provider === "feishu") return [...imFields, "feishuRegion? (cn|global)", "feishuAppId?"]
+    if (provider === "lark") return [...imFields, "feishuAppId?"]
     return imFields
   }
   return [

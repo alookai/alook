@@ -20,8 +20,10 @@ import {
   formatStandardWebhookEvent,
   formatStripeWebhookEvent,
   formatVercelWebhookEvent,
+  isFeishuFamilyProvider,
   matchesWebhookEventFilter,
   parseImReplyRefPlatform,
+  resolveFeishuRegion,
 } from "./bot-webhook"
 import { ExternalSendRequestSchema } from "../contracts/im-contract"
 
@@ -191,17 +193,45 @@ describe("bot-webhook schemas and formatters", () => {
   })
 
   it("computes IM connection status without inbound_only and formats compact NDJSON IM lines", () => {
-    expect(BOT_IM_PROVIDERS).toEqual(["telegram", "feishu", "slack", "wechat"])
+    expect(BOT_IM_PROVIDERS).toEqual(["telegram", "feishu", "lark", "slack", "wechat"])
     for (const imProvider of BOT_IM_PROVIDERS) {
       expect(BOT_WEBHOOK_PROVIDER_META[imProvider].category).toBe("im")
     }
+    expect(BOT_WEBHOOK_PROVIDER_META.feishu.label).toBe("Feishu")
+    expect(BOT_WEBHOOK_PROVIDER_META.lark.label).toBe("Lark")
+    expect(BOT_WEBHOOK_PROVIDER_META.lark.protocol).toBe("feishu")
+    expect(isFeishuFamilyProvider("feishu")).toBe(true)
+    expect(isFeishuFamilyProvider("lark")).toBe(true)
+    expect(isFeishuFamilyProvider("slack")).toBe(false)
+    expect(resolveFeishuRegion("lark")).toBe("global")
+    expect(resolveFeishuRegion("lark", "cn")).toBe("global")
+    expect(resolveFeishuRegion("feishu")).toBe("cn")
+    expect(resolveFeishuRegion("feishu", "global")).toBe("global")
     expect(BOT_WEBHOOK_PROVIDER_META.wechat.transport).toBe("daemon_poll")
     expect(BOT_WEBHOOK_PROVIDER_META.wechat.supportsGroups).toBe(false)
     expect(BOT_WEBHOOK_PROVIDER_META.telegram.transport).toBe("cloud_webhook")
     expect(defaultBotImAccessPolicy("wechat")).toBe("anyone")
     expect(defaultBotImAccessPolicy("telegram")).toBe("allowlist")
     expect(defaultBotImAccessPolicy("feishu")).toBe("allowlist")
+    expect(defaultBotImAccessPolicy("lark")).toBe("allowlist")
     expect(defaultBotImAccessPolicy("slack")).toBe("allowlist")
+
+    expect(
+      computeBotTriggerConnectionStatus({
+        provider: "lark",
+        category: "im",
+        transport: "cloud_webhook",
+        enabled: true,
+        hasSigningSecret: false,
+        hasOutboundCredentials: true,
+        config: {
+          ...DEFAULT_BOT_IM_CONFIG,
+          region: "global",
+          feishuAppId: "cli_lark_1",
+          feishuVerifiedAtMs: 1_700_000_000_000,
+        },
+      }),
+    ).toBe("pairing_required")
 
     // Slack missing outbound token falls back to setup_required (no inbound_only).
     expect(
@@ -312,6 +342,7 @@ describe("bot-webhook schemas and formatters", () => {
 
     expect(parseImReplyRefPlatform("ext_tg_1")).toBe("telegram")
     expect(parseImReplyRefPlatform("ext_fs_1")).toBe("feishu")
+    expect(parseImReplyRefPlatform("ext_lk_1")).toBe("lark")
     expect(parseImReplyRefPlatform("ext_sl_1")).toBe("slack")
     expect(parseImReplyRefPlatform("ext_wx_1")).toBe("wechat")
     expect(parseImReplyRefPlatform("bad_ref")).toBeNull()

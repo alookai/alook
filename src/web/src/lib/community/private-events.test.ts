@@ -164,11 +164,35 @@ describe("privateEventFromAuditEvent", () => {
     })).toEqual({
       id: "bae_im_feishu",
       eventKind: "im",
-      source: "Feishu / Lark",
+      source: "Feishu",
       summary: "ou_7d8a…6706: Release checklist ready",
       summaryTitle: `${feishuId}: Release checklist ready`,
       provider: "feishu",
       createdAt: "2026-11-30T06:03:20.000Z",
+    })
+
+    expect(privateEventFromAuditEvent({
+      id: "bae_im_lark",
+      kind: "wake_trigger",
+      sessionId: null,
+      launchId: "del_im_lark",
+      createdAt: "2026-11-30T06:03:25.000Z",
+      payload: {
+        reason: "im",
+        triggerId: "wh_lk",
+        triggerName: "Lark",
+        platform: "lark",
+        senderLabel: feishuId,
+        summary: "Global deploy green",
+      },
+    })).toEqual({
+      id: "bae_im_lark",
+      eventKind: "im",
+      source: "Lark",
+      summary: "ou_7d8a…6706: Global deploy green",
+      summaryTitle: `${feishuId}: Global deploy green`,
+      provider: "lark",
+      createdAt: "2026-11-30T06:03:25.000Z",
     })
 
     expect(privateEventFromAuditEvent({

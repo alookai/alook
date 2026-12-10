@@ -50,6 +50,7 @@ export const POST = withAuth(machineAuthPolicy, async (req: NextRequest, ctx) =>
     body.status === "dispatched" &&
     (trigger.provider === "telegram" ||
       trigger.provider === "feishu" ||
+      trigger.provider === "lark" ||
       trigger.provider === "slack" ||
       trigger.provider === "wechat")
   ) {
@@ -57,7 +58,10 @@ export const POST = withAuth(machineAuthPolicy, async (req: NextRequest, ctx) =>
       reason: "im" as const,
       triggerId: trigger.id,
       triggerName: trigger.name.slice(0, 120),
-      platform: trigger.provider,
+      platform:
+        trigger.provider === "feishu" && trigger.config.region === "global"
+          ? ("lark" as const)
+          : trigger.provider,
       senderLabel: (body.senderLabel?.trim() || body.senderId?.trim() || "Unknown sender").slice(0, 120),
       ...(body.chatLabel?.trim() ? { chatLabel: body.chatLabel.trim().slice(0, 120) } : {}),
       summary: body.summary.slice(0, 240),

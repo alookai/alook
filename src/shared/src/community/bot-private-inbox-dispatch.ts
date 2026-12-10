@@ -221,9 +221,12 @@ export async function dispatchBotPrivateInboxEvent(
       webhook.category === "im" &&
       (webhook.provider === "telegram" ||
         webhook.provider === "feishu" ||
+        webhook.provider === "lark" ||
         webhook.provider === "slack" ||
         webhook.provider === "wechat")
-        ? webhook.provider
+        ? webhook.provider === "feishu" && webhook.config.region === "global"
+          ? "lark"
+          : webhook.provider
         : null
     const auditPayload: WakeTriggerPayload = imPlatform
       ? {

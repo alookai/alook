@@ -313,6 +313,63 @@ describe("BotTriggerRequestCard", () => {
     expect(screen.getByTestId(tid.botTriggerPairingCode)).toHaveTextContent("112 233")
   })
 
+  it("renders Lark approval card with Lark copy and submits App ID/Secret cleanly", async () => {
+    const req = requestFixture({
+      requestId: "req-lk",
+      provider: "lark",
+      category: "im",
+      targetName: "Lark Ops",
+      reason: "Connect Lark bot for global alerts.",
+      create: {
+        name: "Lark Ops",
+        instruction: "",
+        feishuAppId: "cli_lark_123",
+      },
+    })
+
+    render(<BotTriggerRequestCard request={req} messageId="msg-lk" viewerUserId="owner-1" />)
+
+    expect(screen.getByPlaceholderText("Paste Lark App Secret")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "How to get a Lark App ID & Secret" })).toBeInTheDocument()
+    expect(screen.getByTestId(tid.botTriggerFeishuAppIdInput)).toHaveValue("cli_lark_123")
+    expect(screen.queryByText("cli_lark_123")).not.toBeInTheDocument()
+    fireEvent.change(screen.getByTestId(tid.botTriggerFeishuAppSecretInput), {
+      target: { value: "sec_lark_xyz" },
+    })
+
+    mocks.request.mockResolvedValueOnce({
+      botTrigger: {
+        ...req,
+        status: "approved",
+        resolvedAt: "2026-12-08T10:03:00.000Z",
+        result: {
+          triggerId: "wh-lk-1",
+          name: "Lark Ops",
+          provider: "lark",
+          category: "im",
+          transport: "cloud_webhook",
+          connectionStatus: "setup_required",
+        },
+      },
+      webhook: webhookFixture({
+        id: "wh-lk-1",
+        provider: "lark",
+        category: "im",
+        name: "Lark Ops",
+        region: "global",
+        feishuAppId: "cli_lark_123",
+      }),
+      webhookUrl: "https://alook.test/api/webhooks/bot/tok_lk_1",
+    })
+
+    fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
+    await waitFor(() =>
+      expect(screen.getByLabelText("Event Callback URL")).toHaveValue(
+        "https://alook.test/api/webhooks/bot/tok_lk_1",
+      ),
+    )
+  })
+
   it("supports Stripe external-secret post-approval key save flow", async () => {
     const req = requestFixture({
       requestId: "req-stripe",

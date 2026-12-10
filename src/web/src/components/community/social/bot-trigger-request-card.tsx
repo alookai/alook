@@ -6,6 +6,7 @@ import {
   BOT_WEBHOOK_SECRET_MAX_LENGTH,
   BOT_WEBHOOK_SECRET_MIN_LENGTH,
   BotTriggerDecisionSchema,
+  isFeishuFamilyProvider,
   type BotTriggerRequestPayload,
   type BotWebhookProvider,
 } from "@alook/shared"
@@ -90,7 +91,7 @@ function providerAcceptsOwnerSecretsOnCard(
 ): boolean {
   const meta = BOT_WEBHOOK_PROVIDER_META[provider]
   if (action === "create") {
-    if (provider === "telegram" || provider === "feishu" || provider === "slack") return true
+    if (provider === "telegram" || isFeishuFamilyProvider(provider) || provider === "slack") return true
     if (meta.category === "webhook" && meta.secretMode === "external") return true
     return false
   }
@@ -113,7 +114,7 @@ function ProposalDetails({
     const spec = request.create
     const badges: string[] = []
     if (spec.feishuRegion) {
-      badges.push(spec.feishuRegion === "global" ? "Lark (Global)" : "Feishu (CN)")
+      badges.push(spec.feishuRegion === "global" ? "Lark" : "Feishu")
     }
     if (spec.accessPolicy) {
       badges.push(spec.accessPolicy === "anyone" ? "Anyone can message" : "Allowlist only")
@@ -207,7 +208,7 @@ function ProposalDetails({
       rows.push({
         key: "feishuRegion",
         label: "Region",
-        value: u.feishuRegion === "global" ? "Lark (Global)" : "Feishu (CN)",
+        value: u.feishuRegion === "global" ? "Lark" : "Feishu",
       })
     }
     if (u.feishuAppId !== undefined) {
@@ -483,13 +484,13 @@ export function BotTriggerRequestCard({
         setValidationError("Telegram Bot Token is required.")
         return
       }
-      if (effectiveRequest.provider === "feishu") {
+      if (isFeishuFamilyProvider(effectiveRequest.provider)) {
         if (!trimmedFeishuAppId) {
-          setValidationError("Feishu App ID is required.")
+          setValidationError(`${meta.label} App ID is required.`)
           return
         }
         if (!trimmedFeishuAppSecret) {
-          setValidationError("Feishu App Secret is required.")
+          setValidationError(`${meta.label} App Secret is required.`)
           return
         }
       }
@@ -545,7 +546,7 @@ export function BotTriggerRequestCard({
       ...(trimmedSigningSecret ? { signingSecret: trimmedSigningSecret } : {}),
       ...(trimmedBotToken ? { botToken: trimmedBotToken } : {}),
       ...(trimmedFeishuAppId &&
-      effectiveRequest.provider === "feishu" &&
+      isFeishuFamilyProvider(effectiveRequest.provider) &&
       (effectiveRequest.action === "create" || isUpdateCredentials)
         ? { feishuAppId: trimmedFeishuAppId }
         : {}),
@@ -660,7 +661,7 @@ export function BotTriggerRequestCard({
 
       <ProposalDetails
         request={effectiveRequest}
-        showFeishuAppIdRow={!showSecretInputs || effectiveRequest.provider !== "feishu"}
+        showFeishuAppIdRow={!showSecretInputs || !isFeishuFamilyProvider(effectiveRequest.provider)}
       />
 
       {showSecretInputs ? (
@@ -688,7 +689,7 @@ export function BotTriggerRequestCard({
                 {setupStepsOpen ? <SetupStepsList label="Telegram" steps={meta.setupSteps} boxed /> : null}
               </div>
             </>
-          ) : effectiveRequest.provider === "feishu" ? (
+          ) : isFeishuFamilyProvider(effectiveRequest.provider) ? (
             <>
               <MonoInputField
                 id={`${idPrefix}-feishu-appid`}
@@ -709,7 +710,7 @@ export function BotTriggerRequestCard({
                 testId={tid.botTriggerFeishuAppSecretInput}
                 value={feishuAppSecret}
                 onChange={setFeishuAppSecret}
-                placeholder="Paste Feishu App Secret"
+                placeholder={meta.secretPlaceholder}
                 required={!isUpdateCredentials}
                 disabled={decide.isPending}
                 compact
@@ -749,12 +750,12 @@ export function BotTriggerRequestCard({
               {!isUpdateCredentials ? (
                 <div className="space-y-1.5">
                   <p className="text-xs leading-5 text-muted-foreground">
-                    Next: Alook creates an Event Callback URL for Feishu Open Platform.
+                    Next: Alook creates an Event Callback URL for {meta.label} Open Platform.
                   </p>
                   <DisclosureToggle
                     open={setupStepsOpen}
                     onToggle={() => setSetupStepsOpen((open) => !open)}
-                    label="How to get a Feishu App ID & Secret"
+                    label={`How to get a ${meta.label} App ID & Secret`}
                     compact
                   />
                   {setupStepsOpen ? <SetupStepsList label={meta.label} steps={meta.setupSteps} boxed /> : null}

@@ -838,7 +838,7 @@ export function TriggerExternalSurface({
 
   // 12–19. OpenAI / Resend / Clerk / Polar / Cloudflare + IM — Brand-authentic surfaces
   const brandStyle: Record<
-    "openai" | "resend" | "clerk" | "polar" | "cloudflare" | "telegram" | "feishu" | "wechat",
+    "openai" | "resend" | "clerk" | "polar" | "cloudflare" | "telegram" | "feishu" | "lark" | "wechat",
     { bar: string; accentText: string; surface: string; border: string }
   > = {
     telegram: {
@@ -848,6 +848,12 @@ export function TriggerExternalSurface({
       border: "border-[#bae6fd] dark:border-[#1e3a52]",
     },
     feishu: {
+      bar: "bg-[#eef6ff] text-[#1d2129] border-[#cde2ff] dark:bg-[#101c2e] dark:text-[#f2f3f5] dark:border-[#1f3454]",
+      accentText: "text-[#3370ff] dark:text-[#6698ff]",
+      surface: "bg-white text-[#1d2129] dark:bg-[#11151d] dark:text-[#f2f3f5]",
+      border: "border-[#cde2ff] dark:border-[#1f3454]",
+    },
+    lark: {
       bar: "bg-[#eef6ff] text-[#1d2129] border-[#cde2ff] dark:bg-[#101c2e] dark:text-[#f2f3f5] dark:border-[#1f3454]",
       accentText: "text-[#3370ff] dark:text-[#6698ff]",
       surface: "bg-white text-[#1d2129] dark:bg-[#11151d] dark:text-[#f2f3f5]",

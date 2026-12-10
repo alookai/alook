@@ -24,6 +24,7 @@ export function WebhookProviderIcon({
         </svg>
       )
     case "feishu":
+    case "lark":
       return (
         <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
           <path

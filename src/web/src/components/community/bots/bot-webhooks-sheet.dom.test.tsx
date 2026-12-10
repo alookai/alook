@@ -366,6 +366,7 @@ describe("BotWebhooksSheet", () => {
     expect(view.getByText("Connect a messaging platform")).toBeInTheDocument()
     expect(view.getByTestId(tid.botWebhookProviderSelect("telegram"))).toBeInTheDocument()
     expect(view.getByTestId(tid.botWebhookProviderSelect("feishu"))).toBeInTheDocument()
+    expect(view.getByTestId(tid.botWebhookProviderSelect("lark"))).toBeInTheDocument()
     expect(view.getByTestId(tid.botWebhookProviderSelect("slack"))).toBeInTheDocument()
     expect(view.getByTestId(tid.botWebhookProviderSelect("wechat"))).toBeInTheDocument()
 
@@ -418,17 +419,17 @@ describe("BotWebhooksSheet", () => {
   })
 
   it("connects Feishu/Lark and bidirectional Slack with Event Callback URL reveal and no Send test", async () => {
-    const feishuCreated = imItem({
-      id: "im_fs_new",
-      name: "Feishu",
-      provider: "feishu",
+    const larkCreated = imItem({
+      id: "im_lk_new",
+      name: "Lark",
+      provider: "lark",
       region: "global",
       feishuAppId: "cli_12345",
       connectionStatus: "setup_required",
     })
     mocks.createWebhook.mockResolvedValueOnce({
-      webhook: feishuCreated,
-      webhookUrl: "https://alook.ai/api/webhooks/bot/tok_fs_1",
+      webhook: larkCreated,
+      webhookUrl: "https://alook.ai/api/webhooks/bot/tok_lk_1",
       signingSecret: null,
     })
 
@@ -437,8 +438,7 @@ describe("BotWebhooksSheet", () => {
     )
 
     fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
-    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("feishu")))
-    fireEvent.click(view.getByTestId(tid.botImFeishuRegion("global")))
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("lark")))
     fireEvent.change(view.getByTestId(tid.botImFeishuAppIdInput), { target: { value: "cli_12345" } })
     fireEvent.change(view.getByTestId(tid.botImFeishuAppSecretInput), { target: { value: "fs_secret_1234" } })
     fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
@@ -446,8 +446,8 @@ describe("BotWebhooksSheet", () => {
     await waitFor(() => expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument())
     expect(mocks.createWebhook).toHaveBeenCalledWith(
       expect.objectContaining({
-        provider: "feishu",
-        feishuRegion: "global",
+        provider: "lark",
+        name: "Lark",
         feishuAppId: "cli_12345",
         feishuAppSecret: "fs_secret_1234",
       }),
@@ -780,7 +780,7 @@ describe("BotWebhooksSheet", () => {
     expect(feishuSteps).toHaveAttribute("aria-expanded", "false")
     fireEvent.click(feishuSteps)
     expect(feishuSteps).toHaveAttribute("aria-expanded", "true")
-    expect(view.getByText("Connect in Feishu / Lark")).toBeInTheDocument()
+    expect(view.getByText("Connect in Feishu")).toBeInTheDocument()
 
     const preapproveToggle = view.getByRole("button", { name: "Pre-approve sender IDs (optional)" })
     expect(preapproveToggle).toHaveAttribute("aria-expanded", "false")
@@ -788,6 +788,14 @@ describe("BotWebhooksSheet", () => {
     fireEvent.click(preapproveToggle)
     expect(preapproveToggle).toHaveAttribute("aria-expanded", "true")
     expect(view.getByLabelText("Allowed sender IDs")).toBeInTheDocument()
+
+    fireEvent.click(view.getByRole("button", { name: "Choose another source" }))
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("lark")))
+    const larkSteps = view.getByRole("button", { name: "How to get a Lark App ID & Secret" })
+    expect(larkSteps).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(larkSteps)
+    expect(larkSteps).toHaveAttribute("aria-expanded", "true")
+    expect(view.getByText("Connect in Lark")).toBeInTheDocument()
 
     fireEvent.click(view.getByRole("button", { name: "Choose another source" }))
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("slack")))

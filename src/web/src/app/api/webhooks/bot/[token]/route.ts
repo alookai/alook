@@ -17,7 +17,9 @@ import {
   formatStandardWebhookEvent,
   formatStripeWebhookEvent,
   formatVercelWebhookEvent,
+  isFeishuFamilyProvider,
   matchesWebhookEventFilter,
+  resolveFeishuRegion,
   queries,
   type BotImAttachmentRef,
   type FormattedWebhookEvent,
@@ -120,7 +122,7 @@ async function ingestCloudImAttachments(
         const dl = await downloadFeishuMedia(
           env,
           webhook.id,
-          webhook.config.region ?? "cn",
+          resolveFeishuRegion(webhook.provider, webhook.config.region),
           creds.appId,
           creds.appSecret,
           item.messageId,
@@ -170,7 +172,11 @@ async function sendImPairingConfirmation(
   msg: ParsedInboundImMessage,
 ): Promise<void> {
   const creds = await decryptOutboundImCreds(env, webhook.outboundCredsEnc)
-  if (!creds || creds.platform !== msg.platform) return
+  const credsMatch =
+    creds !== null &&
+    (creds.platform === msg.platform ||
+      (creds.platform === "feishu" && isFeishuFamilyProvider(msg.platform)))
+  if (!credsMatch) return
   const replyText = "Connected to Alook! You're verified and can chat with this bot now."
   if (creds.platform === "telegram" && msg.replyTarget.platform === "telegram") {
     await sendTelegramMessage(creds.botToken, msg.replyTarget, replyText)
@@ -178,7 +184,7 @@ async function sendImPairingConfirmation(
     await sendFeishuMessage(
       env,
       webhook.id,
-      webhook.config.region ?? "cn",
+      resolveFeishuRegion(webhook.provider, webhook.config.region),
       creds.appId,
       creds.appSecret,
       msg.replyTarget,
@@ -427,9 +433,12 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
   }
 
   if (meta.protocol === "feishu") {
+    const effectivePlatform =
+      resolveFeishuRegion(webhook.provider, webhook.config.region) === "global" ? "lark" : "feishu"
+    const brandLabel = effectivePlatform === "lark" ? "Lark" : "Feishu"
     const creds = await decryptOutboundImCreds(ctx.env, webhook.outboundCredsEnc)
     if (!creds || creds.platform !== "feishu") {
-      return writeError("Feishu credentials not configured", 503)
+      return writeError(`${brandLabel} credentials not configured`, 503)
     }
     let parsedPayload: unknown
     const rawParsed = parseJsonBody(bodyResult.text)
@@ -438,7 +447,7 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
     const encrypted = getStringField(rawParsed.value, "encrypt")
     if (encrypted) {
       if (!creds.encryptKey) {
-        return writeError("Feishu encrypt key not configured", 401)
+        return writeError(`${brandLabel} encrypt key not configured`, 401)
       }
       const sig = req.headers.get("x-lark-signature")
       if (sig) {
@@ -449,12 +458,12 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
           bodyResult.text,
           sig,
         )
-        if (!sigOk) return writeError("invalid Feishu signature", 401)
+        if (!sigOk) return writeError(`invalid ${brandLabel} signature`, 401)
       }
       const decrypted = await decryptFeishuPayload(creds.encryptKey, encrypted)
-      if (!decrypted) return writeError("failed to decrypt Feishu payload", 401)
+      if (!decrypted) return writeError(`failed to decrypt ${brandLabel} payload`, 401)
       const decParsed = parseJsonBody(decrypted)
-      if (!decParsed.ok) return writeError("invalid decrypted Feishu JSON", 400)
+      if (!decParsed.ok) return writeError(`invalid decrypted ${brandLabel} JSON`, 400)
       parsedPayload = decParsed.value
     } else {
       parsedPayload = rawParsed.value
@@ -462,7 +471,7 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
 
     const inbound = parseFeishuInboundEvent(parsedPayload, creds.verificationToken)
     if (inbound.kind === "unauthorized") {
-      return writeError("invalid Feishu verification token", 401)
+      return writeError(`invalid ${brandLabel} verification token`, 401)
     }
     if (inbound.kind === "url_verification") {
       const nowMs = Date.now()
@@ -484,7 +493,7 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
         externalDeliveryId: null,
         direction: "inbound",
         eventType: "url_verification",
-        summary: "Feishu URL verification connected",
+        summary: `${brandLabel} URL verification connected`,
         promptText: "",
         status: "dispatched",
         lastError: null,
@@ -495,7 +504,10 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
     if (inbound.kind === "ignore") {
       return writeJSON({ ok: true, ignored: inbound.reason })
     }
-    return handleCloudImInbound(db, ctx.env, webhook, inbound.message)
+    return handleCloudImInbound(db, ctx.env, webhook, {
+      ...inbound.message,
+      platform: effectivePlatform,
+    })
   }
 
   let signingSecret: string | null = null

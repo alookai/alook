@@ -183,18 +183,23 @@ describe("platform server setup transport", () => {
 });
 
 describe("platform trigger CLI transport and zero-secret guard", () => {
-  it("lists all 19 providers locally with zero network calls and rejects unknown provider names", async () => {
+  it("lists all 20 providers locally with zero network calls and rejects unknown provider names", async () => {
     const fetchImpl = vi.fn();
     const all = await run(["platform", "trigger", "--providers"], fetchImpl);
     expect(fetchImpl).not.toHaveBeenCalled();
     const providers = all.output.mock.calls[0][0].success.providers as Array<{ id: string }>;
-    expect(providers.length).toBe(19);
+    expect(providers.length).toBe(20);
     expect(providers.some((p) => p.id === "telegram")).toBe(true);
+    expect(providers.some((p) => p.id === "lark")).toBe(true);
     expect(providers.some((p) => p.id === "github")).toBe(true);
 
     const one = await run(["platform", "trigger", "--providers", "feishu"], fetchImpl);
     expect(one.output.mock.calls[0][0].success.providers).toHaveLength(1);
-    expect(one.output.mock.calls[0][0].success.providers[0]).toMatchObject({ id: "feishu", category: "im" });
+    expect(one.output.mock.calls[0][0].success.providers[0]).toMatchObject({ id: "feishu", label: "Feishu", category: "im" });
+
+    const lark = await run(["platform", "trigger", "--providers", "lark"], fetchImpl);
+    expect(lark.output.mock.calls[0][0].success.providers).toHaveLength(1);
+    expect(lark.output.mock.calls[0][0].success.providers[0]).toMatchObject({ id: "lark", label: "Lark", category: "im" });
 
     await expect(run(["platform", "trigger", "--providers", "nonexistent"], fetchImpl)).rejects.toMatchObject({
       code: "UNKNOWN_PROVIDER",

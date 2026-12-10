@@ -238,7 +238,6 @@ export const tid = {
   botWebhookEventFilterInput: "bot-webhook-event-filter-input",
   botWebhookEventFilters: (id: string) => `bot-webhook-event-filters-${id}`,
   botImBotTokenInput: "bot-im-bot-token-input",
-  botImFeishuRegion: (region: "cn" | "global") => `bot-im-feishu-region-${region}`,
   botImFeishuAppIdInput: "bot-im-feishu-app-id-input",
   botImFeishuAppSecretInput: "bot-im-feishu-app-secret-input",
   botImFeishuVerificationTokenInput: "bot-im-feishu-verification-token-input",
