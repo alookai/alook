@@ -386,6 +386,12 @@ export interface InboxPullRequest {
   agentId: AgentId;
   /** Optional: limit how many full messages to drain (inbox notice is unbounded). */
   max?: number;
+  /** Optional 4-char daemon delivery beacon id; stripped & expanded by local proxy into `ackCursors`. */
+  ack?: string;
+  /** Optional pre-pull cursors to acknowledge before querying net-new unread messages. */
+  ackCursors?: Cursor[];
+  /** When true, server acknowledges the returned page's cursors in the same request. */
+  ackPulled?: boolean;
 }
 export interface InboxPullResponse {
   /** Flat agent-facing messages drained this pull (JSONL on the wire). */
@@ -396,6 +402,10 @@ export interface InboxPullResponse {
   markedCount: number;
   /** Optional per-channel high-water cursors with opaque channelId for fast ack. */
   ackCursors?: Array<{ channel: ChannelRef; channelId: string; seq: Seq }>;
+  /** Applied cursors when `ackCursors` or `ackPulled` was processed in the same request. */
+  ackApplied?: Cursor[];
+  /** Per-cursor ack failures when `ackCursors` or `ackPulled` was processed in the same request. */
+  ackFailed?: AckFailure[];
 }
 
 export interface AckRequest {
@@ -405,7 +415,7 @@ export interface AckRequest {
 }
 
 export interface AckFailure extends Cursor {
-  code: "unresolvable" | "forbidden" | "no_such_seq";
+  code: "unresolvable" | "forbidden" | "no_such_seq" | "transient_error";
   error: string;
 }
 
@@ -436,6 +446,10 @@ export interface SendRequest {
    * can't render it moot.
    */
   seenUpToSeq?: Seq;
+  /** Optional 4-char daemon delivery beacon id; stripped & expanded by local proxy into `ackCursors`. */
+  ack?: string;
+  /** Optional per-channel cursors acknowledged atomically with alignment and sibling catch-up. */
+  ackCursors?: Cursor[];
   /**
    * Seq (within `channel`) of the message this send replies to. The route
    * resolves it to the target's message id — scope-first, within `channel`
@@ -535,6 +549,8 @@ export type SendResponse =
        */
       deduped?: boolean;
       localWakes?: AgentWakeCommand[];
+      ackApplied?: Cursor[];
+      ackFailed?: AckFailure[];
     }
   | { state: "blocked"; reason: "unaligned"; unreadCount: number; latestSeq: Seq };
 

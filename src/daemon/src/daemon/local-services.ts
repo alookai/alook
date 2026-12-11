@@ -6,6 +6,7 @@ import type {
   LocalWakeIngressOutcome,
 } from "../server/ws-control-channel.js";
 import type { ChannelFollowMutation } from "./channel-follow-watchdog.js";
+import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import type { LocalMachineService } from "./local-machine-service.js";
 import type { LocalSelfUploadCache, CachedSelfUploadAttachment } from "./local-self-upload-cache.js";
 
@@ -51,7 +52,7 @@ export interface DaemonLocalServices {
   follow: LocalChannelFollowService;
   memory: LocalMemoryService;
   selfUploads: LocalSelfUploadCache;
-  waitInFlightAcks?: (agentId: string) => Promise<void> | void;
+  ackBeacons?: InboxAckBeaconStore;
   wakeIngress: (frame: unknown) => Promise<LocalWakeIngressOutcome>;
   getWakeCounters?: () => LocalWakeBoundaryCounters;
   recordLocalWakeError?: () => void;

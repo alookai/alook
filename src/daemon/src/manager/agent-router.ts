@@ -59,7 +59,7 @@ export class UnknownRuntimeError extends Error {
 
 export interface AgentRouterOpts {
   manager: AgentProcessManager;
-  channel: HostControlChannel;
+  channel: HostControlChannel & { modelSeenGeneration?: (agentId: string) => number };
 
   runtimeReport: HostReadyRuntime[];
   machineService?: LocalMachineService;
@@ -379,13 +379,24 @@ export class AgentRouter {
           latestSeq: cmd.unreadNotice.latestSeq,
         });
         try {
+          const wakeEpoch = this.opts.channel.modelSeenGeneration?.(cmd.agentId);
           await this.pendingAgentEvents.get(cmd.agentId);
-          const beforeStatus =
-            this.opts.manager.snapshot?.().agents?.[cmd.agentId]?.status ?? "unregistered";
+          const agentSnapshot = this.opts.manager.snapshot?.().agents?.[cmd.agentId];
+          const beforeStatus = agentSnapshot?.status ?? "unregistered";
           await this.opts.onBeforeAgent?.(cmd.agentId);
+          if (wakeEpoch !== undefined && this.opts.channel.modelSeenGeneration?.(cmd.agentId) !== wakeEpoch) {
+            await this.opts.channel.reportWakeAck?.({
+              agentId: cmd.agentId,
+              launchId: cmd.launchId,
+              status: "ok",
+            });
+            return;
+          }
+          const isDoorbellReplay = cmd.launchId.startsWith("doorbell-");
           this.opts.manager.register(cmd.agentId, {
-            runtimeConfig: cmd.config,
-            sessionId: cmd.sessionId,
+            ...(isDoorbellReplay && agentSnapshot !== undefined
+              ? {}
+              : { runtimeConfig: cmd.config, sessionId: cmd.sessionId }),
             launchId: cmd.launchId,
           });
           this.running.add(cmd.agentId);
@@ -403,6 +414,7 @@ export class AgentRouter {
             seq: cmd.unreadNotice.latestSeq,
             text,
             includeWakeFooter: true,
+            unreadLaunchId: cmd.launchId,
             ...(typingChannels ? { typingChannels } : {}),
           });
           // Honest-ack diagnostic: a wake that produced NO executable effect was only

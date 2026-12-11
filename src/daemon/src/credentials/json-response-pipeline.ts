@@ -18,7 +18,6 @@ export type JsonResponseTransform = (
 export interface JsonResponsePipelineOptions {
   maxBufferBytes?: number;
   transforms: readonly JsonResponseTransform[];
-  headerTransforms?: readonly ((headers: http.OutgoingHttpHeaders, statusCode: number) => void)[];
 }
 
 function isIdentityEncoding(headerValue: string | string[] | undefined): boolean {
@@ -34,15 +33,6 @@ export function pipeJsonResponse(
   const statusCode = upstreamRes.statusCode ?? 502;
   const isSuccess = statusCode >= 200 && statusCode < 300;
   const baseHeaders: http.OutgoingHttpHeaders = { ...upstreamRes.headers };
-  if (isSuccess && options.headerTransforms?.length) {
-    for (const applyHeader of options.headerTransforms) {
-      try {
-        applyHeader(baseHeaders, statusCode);
-      } catch {
-        // Header transform is best-effort.
-      }
-    }
-  }
 
   if (!isSuccess || options.transforms.length === 0 || !isIdentityEncoding(upstreamRes.headers["content-encoding"])) {
     downstreamRes.writeHead(statusCode, baseHeaders);

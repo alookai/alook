@@ -3007,4 +3007,164 @@ describe("message send --external-ref", () => {
       attachments: ["att_1", "att_2"],
     });
   });
+
+  it("supports --ack <id> on inbox pull (single-request ackPulled:true with zero separate ack call) and message send", async () => {
+    const inboxPull = vi.fn(async () => ({
+      messages: [],
+      hasMore: false,
+      markedCount: 0,
+      ackApplied: [{ channel: "/s#0042/general", seq: 10 }],
+      ackFailed: [],
+    }));
+    const ack = vi.fn();
+    const send = vi.fn(async (req) => ({
+      state: "sent" as const,
+      message: {
+        seq: "#11",
+        channel: req.channel,
+        sender: "@bot#0001",
+        content: { text: req.content.text },
+        time: "2026-12-10T00:00:00Z",
+      },
+    }));
+    setApiForTesting(stubApi({ inboxPull, ack, send }));
+
+    const pullCode = await main(["inbox", "pull", "--ack", "A7F2"]);
+    expect(pullCode).toBe(0);
+    expect(inboxPull).toHaveBeenCalledWith({
+      agentId: expect.any(String),
+      max: undefined,
+      ack: "a7f2",
+      ackPulled: true,
+    });
+    expect(ack).not.toHaveBeenCalled();
+    expect(parseEnvelope(cap.lines())).toMatchObject({
+      success: { messages: [], hasMore: false, acked: 1, failed: [] },
+    });
+
+    cap.lines().length = 0;
+    const sendCode = await mainWithStdin(
+      ["message", "send", "--target", "/s#0042/general", "--ack", "A7F2", "--stdin"],
+      "reply with beacon",
+    );
+    expect(sendCode).toBe(0);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      channel: "/s#0042/general",
+      ack: "a7f2",
+    }));
+    expect(parseEnvelope(cap.lines())).toEqual({
+      success: { sent: "/s#0042/general#11" },
+    });
+
+    cap.lines().length = 0;
+    await mainWithStdin(
+      ["message", "send", "--external-ref", "ext_tg_1", "--ack", "a7f2", "--stdin"],
+      "bad combo",
+    );
+    expect(parseEnvelope(cap.lines()).error).toContain("--external-ref");
+
+    cap.lines().length = 0;
+    const blockedSend = vi.fn(async () => ({
+      state: "blocked" as const,
+      reason: "unaligned" as const,
+      unreadCount: 1,
+      latestSeq: 12,
+    }));
+    setApiForTesting(stubApi({ send: blockedSend }));
+    await mainWithStdin(
+      ["message", "send", "--target", "/s#0042/general", "--ack", "a7f2", "--stdin"],
+      "stale",
+    );
+    expect(parseEnvelope(cap.lines()).error).toContain("alook inbox pull --ack a7f2");
+
+    // Invalid --ack values rejected cleanly.
+    for (const badAck of ["../bad", "too-long-1234567890", "a7_2"]) {
+      cap.lines().length = 0;
+      await mainWithStdin(
+        ["message", "send", "--target", "/s#0042/general", "--ack", badAck, "--stdin"],
+        "bad ack",
+      );
+      expect(parseEnvelope(cap.lines()).error).toContain("--ack <id>");
+    }
+
+    // --ack combined with --ask forwards normalized beacon alongside question card.
+    cap.lines().length = 0;
+    const askSend = vi.fn(async (req) => ({
+      state: "sent" as const,
+      message: {
+        seq: "#12",
+        channel: req.channel,
+        sender: "@bot#0001",
+        content: { text: "" },
+        time: "2026-12-10T00:00:00Z",
+      },
+    }));
+    setApiForTesting(stubApi({ send: askSend }));
+    const askCode = await mainWithStdin(
+      ["message", "send", "--target", "/s#0042/general", "--ask", "--ack", "B1C2", "--stdin"],
+      JSON.stringify({ summary: "Ship decision", questions: [{ header: "Ship", question: "Ship it?", options: ["Yes", "No"] }] }),
+    );
+    expect(askCode).toBe(0);
+    expect(askSend).toHaveBeenCalledWith(expect.objectContaining({
+      channel: "/s#0042/general",
+      ack: "b1c2",
+      question: expect.objectContaining({
+        questions: [expect.objectContaining({ header: "Ship", question: "Ship it?" })],
+      }),
+    }));
+
+    // Older-server backward-compat fallback: inbox pull --ack with messages.length > 0 and ackApplied omitted
+    // MUST still call inboxAck for the pulled messages!
+    cap.lines().length = 0;
+    const compatInboxPull = vi.fn(async () => ({
+      messages: [
+        { channel: "/s#0042/general", seq: "#7", sender: "@u#0001", content: { text: "older" }, time: "2026-12-10T00:00:00Z" },
+      ],
+      hasMore: false,
+      markedCount: 0,
+      ackCursors: [{ channel: "/s#0042/general", channelId: "ch_g", seq: 7 }],
+    }));
+    const compatAck = vi.fn(async () => ({
+      ok: true,
+      applied: [{ channel: "/s#0042/general", seq: 7 }],
+      failed: [],
+    }));
+    setApiForTesting(stubApi({ inboxPull: compatInboxPull, ack: compatAck }));
+    const compatCode = await mainWithStdin(["inbox", "pull", "--ack", "A1B2"], "");
+    expect(compatCode).toBe(0);
+    expect(compatInboxPull).toHaveBeenCalledWith(expect.objectContaining({ ack: "a1b2", ackPulled: true }));
+    expect(compatAck).toHaveBeenCalledWith({
+      agentId: "agent_test",
+      cursors: [{ channel: "/s#0042/general", channelId: "ch_g", seq: 7 }],
+    });
+
+    // Invalid --ack on inbox pull rejects cleanly before any API call.
+    cap.lines().length = 0;
+    const badPullApi = vi.fn();
+    setApiForTesting(stubApi({ inboxPull: badPullApi }));
+    const badPullCode = await mainWithStdin(["inbox", "pull", "--ack", "not valid!"], "");
+    expect(badPullCode).toBe(0);
+    expect(badPullApi).not.toHaveBeenCalled();
+    expect(JSON.parse(cap.lines().at(-1)!)).toMatchObject({ error: expect.stringContaining("--ack") });
+
+    // Non-empty ackFailed from single-request inbox pull surfaces cleanly in success.failed!
+    cap.lines().length = 0;
+    setApiForTesting(stubApi({
+      inboxPull: vi.fn(async () => ({
+        messages: [],
+        hasMore: false,
+        markedCount: 0,
+        ackApplied: [{ channel: "/s#0042/general", seq: 7 }],
+        ackFailed: [{ channel: "/s#0042/denied", seq: 3, code: "forbidden" as const, error: "forbidden" }],
+      })),
+    }));
+    const failedPullCode = await mainWithStdin(["inbox", "pull", "--ack", "a1b2"], "");
+    expect(failedPullCode).toBe(0);
+    expect(JSON.parse(cap.lines().at(-1)!)).toMatchObject({
+      success: {
+        acked: 1,
+        failed: [{ channel: "/s#0042/denied", seq: 3, code: "forbidden", error: "forbidden" }],
+      },
+    });
+  });
 });

@@ -29,7 +29,6 @@ export type LocalHandlerId =
   | "machineModels"
   | "machineDiscoverModels";
 
-export type PreForwardHook = "waitInFlightAcks";
 export type RequestTransform = "piiSend" | "piiExternalSend" | "piiDocWrite";
 export type ResponseTransform = "syncChannelFollow" | "annotatePii" | "ingestLocalWakes";
 export type ResponseObserver = "inboxPull" | "inboxAck" | "selfUploadCache";
@@ -69,7 +68,6 @@ export interface ProxyRouteSpec {
   auditOperation?: string | null | ((method: string) => string | null);
   propertyAuditQuery?: boolean;
   locality: RouteLocality;
-  preForward?: readonly PreForwardHook[];
   requestTransform?: RequestTransform;
   responseTransform?: readonly ResponseTransform[];
   responseObserver?: ResponseObserver;
@@ -245,7 +243,6 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     params: (match) => ({ channelId: decodeSegment(match[1]!) }),
     capability: "send",
     auditOperation: "send",
-    preForward: ["waitInFlightAcks"],
     requestTransform: "piiSend",
     responseTransform: ["syncChannelFollow", "annotatePii", "ingestLocalWakes"],
     locality: { kind: "cloud_only" },
@@ -334,7 +331,6 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/users\/me\/inbox\/pull$/,
     capability: "read",
     auditOperation: "inboxPull",
-    preForward: ["waitInFlightAcks"],
     responseObserver: "inboxPull",
     locality: { kind: "cloud_only" },
   },

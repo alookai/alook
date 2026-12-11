@@ -1374,3 +1374,51 @@ it("rejects removed nap wire commands explicitly without resetting or carrying a
   expect(ack).toHaveBeenCalledWith({ agentId: "a1", launchId: "old", status: "error", error: expect.objectContaining({ code: "command_removed" }) });
   expect(resets).toEqual([]); expect(delivers).toEqual([]);
 });
+
+it("fences agent:wake across async onBeforeAgent when modelSeenGeneration advances mid-await (e.g. concurrent agent:stop)", async () => {
+  const { mgr, delivers } = fakeManager();
+  const { ch, fire } = fakeChannel();
+  let epoch = 1;
+  (ch as unknown as { modelSeenGeneration: (id: string) => number }).modelSeenGeneration = () => epoch;
+  let releaseEnroll!: () => void;
+  const enrollGate = new Promise<void>((resolve) => { releaseEnroll = resolve; });
+  const router = new AgentRouter({
+    manager: mgr,
+    channel: ch,
+    runtimeReport: [{ id: "mock" }],
+    onBeforeAgent: () => enrollGate,
+  });
+  await router.start();
+  const wakePromise = fire({
+    type: "agent:wake",
+    agentId: "a1",
+    launchId: "l_fenced",
+    config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
+    unreadNotice: { kind: "unread_notice", channel: "/s#1/c", latestSeq: 5 },
+  });
+  await Promise.resolve();
+  // Concurrent agent:stop/reset bumps epoch while wake is suspended in onBeforeAgent!
+  epoch = 2;
+  releaseEnroll();
+  await wakePromise;
+  expect(delivers).toEqual([]);
+});
+
+it("skips re-applying stale runtimeConfig and sessionId on doorbell replay for already-registered agents", async () => {
+  const { mgr, delivers } = fakeManager();
+  const registerSpy = vi.spyOn(mgr, "register");
+  mgr.snapshot = () => ({ agents: { a1: { status: "idle" as const } } }) as ReturnType<NonNullable<typeof mgr.snapshot>>;
+  const { ch, fire } = fakeChannel();
+  const router = new AgentRouter({ manager: mgr, channel: ch, runtimeReport: [{ id: "mock" }] });
+  await router.start();
+  await fire({
+    type: "agent:wake",
+    agentId: "a1",
+    launchId: "doorbell-replay-1",
+    sessionId: "sess_stale",
+    config: { version: 1, runtime: "mock", model: { kind: "custom", id: "gpt-4" }, mode: { kind: "default" }, runtimeConfigRevision: 0 },
+    unreadNotice: { kind: "unread_notice", channel: "/s#1/c", latestSeq: 6 },
+  });
+  expect(registerSpy).toHaveBeenCalledWith("a1", { launchId: "doorbell-replay-1" });
+  expect(delivers).toHaveLength(1);
+});

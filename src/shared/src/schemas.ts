@@ -472,6 +472,7 @@ export const CommunityAgentSendRequestSchema = z
       .max(MAX_ATTACHMENTS_PER_MESSAGE)
       .default([]),
     seenUpToSeq: CommunityAgentSeqSchema.optional(),
+    ackCursors: z.array(CommunityAgentCursorSchema).max(200).optional(),
     replyToSeq: CommunityAgentPositiveSeqSchema.optional(),
     force: z.boolean().optional(),
     nonce: z.string().min(1).max(128).optional(),
@@ -532,11 +533,13 @@ export type CommunityAgentUpdateProfileRequest = z.infer<
 
 export const CommunityAgentInboxPullRequestSchema = z.object({
   max: z.number().int().min(1).max(200).optional(),
+  ackCursors: z.array(CommunityAgentCursorSchema).max(200).optional(),
+  ackPulled: z.boolean().optional(),
 });
 export type CommunityAgentInboxPullRequest = z.infer<typeof CommunityAgentInboxPullRequestSchema>;
 
 export const CommunityAgentAckRequestSchema = z.object({
-  cursors: z.array(CommunityAgentCursorSchema).min(1),
+  cursors: z.array(CommunityAgentCursorSchema).min(1).max(200),
 });
 export type CommunityAgentAckRequest = z.infer<typeof CommunityAgentAckRequestSchema>;
 

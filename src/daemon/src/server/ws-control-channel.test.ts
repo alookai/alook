@@ -713,17 +713,17 @@ describe("WsControlChannel — downlink HostCommand validation (convergence #6)"
     let release!: () => void;
     const blocked = new Promise<void>((resolve) => { release = resolve; });
     ch.onCommand((command) => command.type === "agent:stop" ? blocked : undefined);
-    const staleGeneration = ch.modelSeenGeneration("bot_1");
+    const stalePull = ch.beginInboxPull("bot_1");
 
     const stopping = ch.ingestCommand({ type: "agent:stop", agentId: "bot_1" });
-    expect(ch.modelSeenGeneration("bot_1")).toBe(staleGeneration + 1);
-    expect(ch.recordModelSeen("bot_1", [{ channel: "/demo#1234/general", seq: "#9" }], staleGeneration))
+    expect(ch.modelSeenGeneration("bot_1")).toBe(stalePull.epoch + 1);
+    expect(ch.recordPullSettled("bot_1", stalePull, { hasMore: false, drained: true }))
       .toBe(false);
     release();
     await stopping;
   });
 
-  it("routes one active-session delivery for a five-wake burst until model-seen covers the watermark", async () => {
+  it("routes one active-session delivery for a five-wake burst until pull settles", async () => {
     const { ch } = makeChannel();
     const received: Array<Extract<HostCommand, { type: "agent:wake" }>> = [];
     ch.onCommand(async (command) => {
@@ -749,17 +749,19 @@ describe("WsControlChannel — downlink HostCommand validation (convergence #6)"
 
     await ch.ingestCommand(command(1));
     await ch.reportAgentActivity({ agentId: "bot_1", state: "running" });
-    ch.recordModelSeen("bot_1", [{ channel: "/demo#1234/general", seq: "#1" }]);
+    ch.recordAccepted("bot_1", ch.modelSeenGeneration("bot_1"), { launchId: "launch_1" });
 
     for (let seq = 2; seq <= 6; seq++) await ch.ingestCommand(command(seq));
     expect(received.map((wake) => wake.unreadNotice.latestSeq)).toEqual([1, 2]);
 
-    ch.recordModelSeen("bot_1", [{ channel: "/demo#1234/general", seq: "#6" }]);
+    const pullToken = ch.beginInboxPull("bot_1");
+    ch.recordAccepted("bot_1", pullToken.epoch, { launchId: "launch_2", dirtyVersion: pullToken.dirtyVersion });
+    ch.recordPullSettled("bot_1", pullToken, { hasMore: false, drained: true });
     await Promise.resolve();
     expect(received.map((wake) => wake.unreadNotice.latestSeq)).toEqual([1, 2]);
   });
 
-  it("preserves coalesced wake coverage and model-seen observations when rejecting old nap", async () => {
+  it("preserves coalesced doorbell state and epoch when rejecting old nap", async () => {
     const { ch } = makeChannel();
     const received: number[] = [];
     ch.onCommand(async (command) => {
@@ -772,15 +774,16 @@ describe("WsControlChannel — downlink HostCommand validation (convergence #6)"
     });
     const wake = (seq: number): Extract<HostCommand, { type: "agent:wake" }> => ({ ...realWake, launchId: `wake-${seq}`, unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: seq } });
     await ch.ingestCommand(wake(1));
-    ch.recordModelSeen("bot_1", [{ channel: "/demo#1234/general", seq: "#1" }]);
+    ch.recordAccepted("bot_1", ch.modelSeenGeneration("bot_1"), { launchId: "wake-1" });
     await ch.reportAgentActivity({ agentId: "bot_1", state: "running" });
     await ch.ingestCommand(wake(2));
+    const pull2 = ch.beginInboxPull("bot_1");
     await ch.ingestCommand(wake(3));
     expect(received).toEqual([1, 2]);
     const generation = ch.modelSeenGeneration("bot_1");
     await ch.ingestCommand(realNap);
     expect(ch.modelSeenGeneration("bot_1")).toBe(generation);
-    expect(ch.recordModelSeen("bot_1", [{ channel: "/demo#1234/general", seq: "#2" }], generation)).toBe(true);
+    expect(ch.recordAccepted("bot_1", generation, { launchId: "wake-2", dirtyVersion: pull2.dirtyVersion })).toBe(true);
     await vi.waitFor(() => expect(received).toEqual([1, 2, 3]));
   });
 

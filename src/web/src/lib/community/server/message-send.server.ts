@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server"
 import { flattenError } from "zod"
-import { queries, withD1Retry, createLogger, CommunityAgentSendRequestSchema, WS_EVENTS, PARTICIPANT_SOURCE, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, communityMessageProfileIds, type AgentWakeCommand, type CommunityContract, type CommunityResourceProfile } from "@alook/shared"
+import { queries, withD1Retry, createLogger, CommunityAgentSendRequestSchema, WS_EVENTS, PARTICIPANT_SOURCE, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, communityMessageProfileIds, type AgentWakeCommand, type CommunityAgentCursor, type CommunityCliAckResponse, type CommunityContract, type CommunityResourceProfile } from "@alook/shared"
 import { getDb } from "@/lib/db"
+import { applyBotAckCursors, mergeAckCursorResults } from "./bot-inbox-ack.server"
 import { mapPostedMessageForApi, readCommunityMessageProfiles } from "./message-payload.server"
 import { checkRateLimit } from "@/lib/rate-limit"
 import { createCommunityMessage, getCommunityMessageReplay, type MessageTarget } from "./message-handler.server"
@@ -251,6 +252,73 @@ export async function handleBotSend(
   }
   const target = resolved.value.target
   const channelId = target.channelId
+  const normalizedBodyChannel = body.channel.trim().toLowerCase()
+  const requestAckCursors = body.ackCursors ?? []
+  let targetAckSeq = 0
+  const targetAckCursors: CommunityAgentCursor[] = []
+  const otherAckCursors: CommunityAgentCursor[] = []
+  for (const cursor of requestAckCursors) {
+    const matchesTarget = cursor.channelId
+      ? cursor.channelId === channelId
+      : cursor.channel.trim().toLowerCase() === normalizedBodyChannel
+    if (matchesTarget) {
+      targetAckSeq = Math.max(targetAckSeq, cursor.seq)
+      targetAckCursors.push({ ...cursor, channelId })
+    } else {
+      otherAckCursors.push(cursor)
+    }
+  }
+
+  const applyPiggybackedAcks = async (
+    committedTargetSeq: number | null,
+    isReplay: boolean,
+  ): Promise<CommunityCliAckResponse | undefined> => {
+    if (requestAckCursors.length === 0) return undefined
+    const coveredTargetCursors: CommunityAgentCursor[] = []
+    const unverifiedTargetCursors: CommunityAgentCursor[] = []
+    for (const cursor of targetAckCursors) {
+      if (!isReplay && committedTargetSeq !== null && cursor.seq < committedTargetSeq) {
+        coveredTargetCursors.push({ channel: cursor.channel, channelId, seq: cursor.seq })
+      } else {
+        unverifiedTargetCursors.push(cursor)
+      }
+    }
+    const targetApplied: CommunityCliAckResponse | null = coveredTargetCursors.length > 0
+      ? mergeAckCursorResults({ ok: true, applied: coveredTargetCursors, failed: [] })
+      : null
+    const cursorsToBump = [...unverifiedTargetCursors, ...otherAckCursors]
+    if (cursorsToBump.length === 0) return targetApplied ?? undefined
+    try {
+      const bumpedResult = await applyBotAckCursors(db, botUserId, cursorsToBump, { isolateTransientErrors: true })
+      return mergeAckCursorResults(targetApplied, bumpedResult)
+    } catch (err) {
+      log.warn("bot_send_piggyback_ack_failed", { botUserId, channelId, err: String(err) })
+      return targetApplied ?? undefined
+    }
+  }
+
+  const botSentResponse = (
+    message: unknown,
+    extra: {
+      deduped?: boolean
+      threadId?: string
+      localWakes?: unknown
+      piggybackAck?: CommunityCliAckResponse
+    },
+  ) => NextResponse.json({
+    state: "sent",
+    message,
+    ...(extra.threadId !== undefined ? { threadId: extra.threadId } : {}),
+    deduped: extra.deduped,
+    ...(extra.localWakes ? { localWakes: extra.localWakes } : {}),
+    ...(extra.piggybackAck
+      ? {
+          ackApplied: extra.piggybackAck.applied,
+          ...(extra.piggybackAck.failed.length > 0 ? { ackFailed: extra.piggybackAck.failed } : {}),
+        }
+      : {}),
+  })
+
   let pagePublication: Extract<Awaited<ReturnType<typeof preparePagePublication>>, { ok: true }> | undefined
   const createForumOpener = (serverId: string, expectedSeq?: number, skipNoncePrecheck = false) =>
     createMessageWithThread({
@@ -278,17 +346,18 @@ export async function handleBotSend(
     if (target.kind === "forum") {
       const created = await createForumOpener(target.serverId)
       if (!created.ok) return NextResponse.json({ error: created.error }, { status: created.status })
-      const message = await queries.communityAgentInbox.toAgentMessage(db, created.message, botUserId)
-      return NextResponse.json({
-        state: "sent",
-        message,
-        threadId: created.thread.id,
-        deduped: created.deduped,
-      })
+      const [message, piggybackAck] = await Promise.all([
+        queries.communityAgentInbox.toAgentMessage(db, created.message, botUserId),
+        applyPiggybackedAcks(created.message.seq ?? null, created.deduped === true),
+      ])
+      return botSentResponse(message, { threadId: created.thread.id, deduped: created.deduped, piggybackAck })
     }
     const orderedAttachments = replay.attachments.map((a) => ({ id: a.id, filename: a.filename, contentType: a.contentType, size: a.size }))
-    const message = await queries.communityAgentInbox.toAgentMessage(db, replay.row, botUserId, orderedAttachments)
-    return NextResponse.json({ state: "sent", message, deduped: true })
+    const [message, piggybackAck] = await Promise.all([
+      queries.communityAgentInbox.toAgentMessage(db, replay.row, botUserId, orderedAttachments),
+      applyPiggybackedAcks(replay.row.seq ?? null, true),
+    ])
+    return botSentResponse(message, { deduped: true, piggybackAck })
   }
   const replay = await replayResponse()
   if (replay) return replay
@@ -325,7 +394,7 @@ export async function handleBotSend(
       withD1Retry(() => queries.communityReadState.getReadState(db, { userId: botUserId, ...scopeTarget }), { route: "community/messages:read-state" }),
     ])
     latestSeq = currentLatestSeq
-    seen = body.seenUpToSeq ?? readState?.lastReadSeq ?? 0
+    seen = Math.max(readState?.lastReadSeq ?? 0, body.seenUpToSeq ?? 0, targetAckSeq)
     const hasUnread = latestSeq > seen
       ? await withD1Retry(
           () => queries.communityAgentInbox.hasDeliverableUnreadForAgentScope(db, botUserId, channelId, seen),
@@ -373,17 +442,12 @@ export async function handleBotSend(
       }
       return NextResponse.json({ error: created.error }, { status: created.status })
     }
-    const [message, localWakes] = await Promise.all([
+    const [message, localWakes, piggybackAck] = await Promise.all([
       queries.communityAgentInbox.toAgentMessage(db, created.message, botUserId),
       created.deduped ? Promise.resolve(undefined) : resolveBotLocalWakes(db, botUserId, created.message.id, options.localMachineId),
+      applyPiggybackedAcks(created.message.seq ?? null, created.deduped === true),
     ])
-    return NextResponse.json({
-      state: "sent",
-      message,
-      threadId: created.thread.id,
-      deduped: created.deduped,
-      ...(localWakes ? { localWakes } : {}),
-    })
+    return botSentResponse(message, { threadId: created.thread.id, deduped: created.deduped, localWakes, piggybackAck })
   }
 
   let replyToId: string | undefined
@@ -438,16 +502,12 @@ export async function handleBotSend(
   }
 
   const orderedAttachments = (result.attachments ?? []).map((a) => ({ id: a.id, filename: a.filename, contentType: a.contentType, size: a.size }))
-  const [message, localWakes] = await Promise.all([
+  const [message, localWakes, piggybackAck] = await Promise.all([
     queries.communityAgentInbox.toAgentMessage(db, result.row, botUserId, orderedAttachments),
     result.deduped ? Promise.resolve(undefined) : resolveBotLocalWakes(db, botUserId, result.row.id, options.localMachineId),
+    applyPiggybackedAcks(result.row.seq ?? null, result.deduped === true),
   ])
-  return NextResponse.json({
-    state: "sent",
-    message,
-    deduped: result.deduped,
-    ...(localWakes ? { localWakes } : {}),
-  })
+  return botSentResponse(message, { deduped: result.deduped, localWakes, piggybackAck })
 }
 
 export async function postChannelSystemMessage(

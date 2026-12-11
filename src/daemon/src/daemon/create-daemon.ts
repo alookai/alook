@@ -39,12 +39,11 @@ import type { HostLaunchContext } from "../manager/host-context.js";
 import type { RuntimeConfig } from "../runtime-config.js";
 import type { Cursor, HostCommand, InboxPullResponse } from "../server/contract.js";
 import {
-  BACKGROUND_ACK_RETRY_DELAYS_MS,
   formatInlinedUnreadWakePrompt,
-  IN_FLIGHT_ACK_WAIT_CAP_MS,
   JIT_INBOX_PULL_TIMEOUT_MS,
   MAX_INLINE_UNREAD_MESSAGES,
 } from "../manager/unread-delivery.js";
+import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { formatHandle } from "@alook/shared/lib/discriminator";
 import { isProviderQuotaBackend, makeRuntimeConfig, resolveModelConfig, tokenUsageCapability, type DaemonFollowedChannelEntry, type DaemonFollowListResponse, type DaemonImTriggerConfig, type DiagnosticCollectCommand } from "@alook/shared";
 import { createBuiltinAgentDriverSdk, readBuiltinProviderQuota, supportsBuiltinQuotaPolling } from "@alook/agent-driver/host";
@@ -679,37 +678,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   };
 
   const typingTracker: TypingScopeTracker = createTypingScopeTracker();
-
-  const inFlightBackgroundAcks = new Map<string, Set<Promise<void>>>();
-  const trackBackgroundAck = (agentId: string, task: Promise<void>): void => {
-    let set = inFlightBackgroundAcks.get(agentId);
-    if (!set) {
-      set = new Set();
-      inFlightBackgroundAcks.set(agentId, set);
-    }
-    set.add(task);
-    void task.finally(() => {
-      const current = inFlightBackgroundAcks.get(agentId);
-      current?.delete(task);
-      if (current && current.size === 0) inFlightBackgroundAcks.delete(agentId);
-    });
-  };
-  const waitForInFlightBackgroundAcks = async (agentId: string): Promise<void> => {
-    const pending = inFlightBackgroundAcks.get(agentId);
-    if (!pending || pending.size === 0) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        Promise.allSettled([...pending]),
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, IN_FLIGHT_ACK_WAIT_CAP_MS);
-          timer.unref?.();
-        }),
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  };
+  const inboxAckBeacons = new InboxAckBeaconStore();
 
   const localMachineService = new LocalMachineService({
     machineId: opts.machineId,
@@ -719,6 +688,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
   });
   const localSelfUploadCache = new LocalSelfUploadCache();
+  const invalidateAgentUnreadBoundary = (agentId: string, preservePending = false, dropLaunchId?: string): void => {
+    const hasUnackedWork = inboxAckBeacons.hasActiveTurnPending(agentId);
+    inboxAckBeacons.clearAgent(agentId);
+    channelRef?.invalidateAgentWakeCoverage(agentId, preservePending, hasUnackedWork, dropLaunchId);
+  };
   const localServices: DaemonLocalServices = {
     ...(opts.machineId ? { machineId: opts.machineId } : {}),
     machine: localMachineService,
@@ -763,7 +737,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     memory: {
       commit: ({ agentId, launchId }, input) => {
         if (!botsById.has(agentId) || !managerRef) throw new Error("commit: unknown or unavailable bot");
-        const resetSession = managerRef.prepareLocalReset(agentId, launchId, () => channelRef?.invalidateAgentWakeCoverage(agentId));
+        const resetSession = managerRef.prepareLocalReset(agentId, launchId);
         const entry = appendMemoryCommit(workdirFor(agentId), input);
         if (!timeline.recordCommit(agentId, entry.no)) throw new Error(`commit: record ${entry.no} saved, but timeline write failed; session not reset`);
         return {
@@ -790,7 +764,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       },
     },
     selfUploads: localSelfUploadCache,
-    waitInFlightAcks: waitForInFlightBackgroundAcks,
+    ackBeacons: inboxAckBeacons,
     wakeIngress: (frame) => (channelRef ? channelRef.ingestLocalWake(frame) : Promise.resolve("rejected")),
     getWakeCounters: () => channelRef?.getLocalWakeCounters() ?? { localWin: 0, wsWin: 0, localErr: 0 },
     recordLocalWakeError: () => channelRef?.recordLocalWakeError(),
@@ -801,6 +775,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     localServices,
     onInboxPullStart: (agentId) => ({
       owner: managerRef?.timelineTurnOwner(agentId) ?? null,
+      pullToken: channelRef?.beginInboxPull(agentId) ?? null,
     }),
     onInboxPullResponse: (agentId, messages, observationToken, ackCursors) => {
       const token = observationToken && typeof observationToken === "object"
@@ -816,20 +791,17 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         );
       }
     },
+    onInboxPullSettled: (agentId, observationToken, { hasMore, emptyPull, drained }) => {
+      const pullToken = observationToken && typeof observationToken === "object"
+        ? (observationToken as { pullToken?: { epoch: number; dirtyVersion: number; acceptVersion: number } | null }).pullToken
+        : null;
+      if (emptyPull && (!pullToken || !channelRef || channelRef.isPullTokenCurrent(agentId, pullToken))) {
+        inboxAckBeacons.clearActiveTurn(agentId);
+      }
+      if (pullToken) channelRef?.recordPullSettled(agentId, pullToken, { hasMore, drained });
+    },
     onInboxPullObservationError: ({ agentId, reason, contentEncoding }) => {
       log.warn("inbox pull timeline observation failed", { agentId, reason, contentEncoding });
-    },
-    onInboxAckStart: (agentId) => channelRef?.modelSeenGeneration(agentId),
-    onInboxAckResponse: (agentId, applied, observationToken) => {
-      if (typeof observationToken !== "number") return;
-      channelRef?.recordModelSeen(
-        agentId,
-        applied.map((cursor) => ({ channel: cursor.channel, seq: `#${cursor.seq}` })),
-        observationToken,
-      );
-    },
-    onInboxAckObservationError: ({ agentId, reason, contentEncoding }) => {
-      log.warn("inbox ack observation failed", { agentId, reason, contentEncoding });
     },
     // Bot audit log — Producer B (authoritative for `alook <sub>`). Fires
     // ONLY on `verdict.ok === true`, before the upstream request is written.
@@ -883,27 +855,20 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     const runnerKey = enrolledKeys.get(agentId);
     if (!runnerKey || stopping) return null;
     try {
-      const headers = {
-        authorization: `Bearer ${runnerKey}`,
-        "content-type": "application/json",
-        "x-agent-id": agentId,
-        "x-client": "daemon",
+      const init = {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${runnerKey}`,
+          "content-type": "application/json",
+          "x-agent-id": agentId,
+          "x-client": "daemon",
+        },
+        body: JSON.stringify({ max: MAX_INLINE_UNREAD_MESSAGES + 1 }),
+        signal: AbortSignal.any([stopAbort.signal, AbortSignal.timeout(JIT_INBOX_PULL_TIMEOUT_MS)]),
       };
-      const body = JSON.stringify({ max: MAX_INLINE_UNREAD_MESSAGES + 1 });
-      const signal = AbortSignal.any([stopAbort.signal, AbortSignal.timeout(JIT_INBOX_PULL_TIMEOUT_MS)]);
       const res = opts.useProxyUpstreamPool
-        ? await proxy.fetchUpstream("/api/community/users/me/inbox/pull", {
-          method: "POST",
-          headers,
-          body,
-          signal,
-        })
-        : await fetch(`${opts.serverUrl.replace(/\/+$/, "")}/api/community/users/me/inbox/pull`, {
-          method: "POST",
-          headers,
-          body,
-          signal,
-        });
+        ? await proxy.fetchUpstream("/api/community/users/me/inbox/pull", init)
+        : await fetch(`${opts.serverUrl.replace(/\/+$/, "")}/api/community/users/me/inbox/pull`, init);
       if (!res.ok) return null;
       const parsed = (await res.json()) as unknown;
       if (
@@ -928,85 +893,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       });
       return null;
     }
-  };
-
-  const ackAgentInboxInBackground = (
-    agentId: string,
-    cursors: Cursor[],
-    generation: number,
-  ): void => {
-    if (cursors.length === 0 || stopping) return;
-    const runnerKey = enrolledKeys.get(agentId);
-    if (!runnerKey) return;
-    const task = (async () => {
-      const maxAttempts = BACKGROUND_ACK_RETRY_DELAYS_MS.length + 1;
-      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-        if (stopping) return;
-        try {
-          const headers = {
-            authorization: `Bearer ${runnerKey}`,
-            "content-type": "application/json",
-            "x-agent-id": agentId,
-            "x-client": "daemon",
-          };
-          const body = JSON.stringify({ cursors });
-          const signal = AbortSignal.any([stopAbort.signal, AbortSignal.timeout(10_000)]);
-          const res = opts.useProxyUpstreamPool
-            ? await proxy.fetchUpstream("/api/community/users/me/inbox/ack", {
-              method: "POST",
-              headers,
-              body,
-              signal,
-            })
-            : await fetch(`${opts.serverUrl.replace(/\/+$/, "")}/api/community/users/me/inbox/ack`, {
-              method: "POST",
-              headers,
-              body,
-              signal,
-            });
-          if (res.ok) {
-            const parsed = (await res.json().catch(() => null)) as { applied?: unknown } | null;
-            const applied = Array.isArray(parsed?.applied)
-              ? parsed.applied.filter((cursor): cursor is { channel: string; seq: number } => (
-                  Boolean(cursor)
-                  && typeof cursor === "object"
-                  && typeof (cursor as { channel?: unknown }).channel === "string"
-                  && typeof (cursor as { seq?: unknown }).seq === "number"
-                  && Number.isSafeInteger((cursor as { seq: number }).seq)
-                  && (cursor as { seq: number }).seq > 0
-                ))
-              : [];
-            if (applied.length > 0) {
-              channelRef?.recordModelSeen(
-                agentId,
-                applied.map((cursor) => ({ channel: cursor.channel, seq: `#${cursor.seq}` })),
-                generation,
-              );
-            }
-            return;
-          }
-          if (res.status >= 400 && res.status < 500) {
-            log.warn("background inbox ack rejected", { agentId, status: res.status });
-            return;
-          }
-        } catch (err) {
-          if (attempt === maxAttempts - 1) {
-            log.warn("background inbox ack failed", {
-              agentId,
-              err: err instanceof Error ? err.message : String(err),
-            });
-            return;
-          }
-        }
-        const delayMs = BACKGROUND_ACK_RETRY_DELAYS_MS[attempt];
-        if (delayMs === undefined || stopping) return;
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, delayMs);
-          timer.unref?.();
-        });
-      }
-    })();
-    trackBackgroundAck(agentId, task);
   };
 
   const typingHeartbeats = new Map<string, ReturnType<typeof setInterval>>();
@@ -1705,7 +1591,13 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         const descChanged = prev && (prev.description ?? "") !== (cmd.description ?? "");
         log.debug("bot:updated", { botId: cmd.botId, name: cmd.name });
         if (nameChanged || descChanged) {
-          void manager.stop(cmd.botId);
+          invalidateAgentUnreadBoundary(cmd.botId, true);
+          void manager.stop(cmd.botId).then(() => {
+            const activity = manager.agentActivity(cmd.botId);
+            if (!stopping && (!activity || activity === "idle")) {
+              channel.recordAgentActivity(cmd.botId, "idle");
+            }
+          });
         }
         break;
       }
@@ -1814,8 +1706,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         model: managerRef?.agentCurrentModel(info.agentId) ?? null,
       });
       reportAgentActivity(info);
+      if (info.state === "idle") {
+        inboxAckBeacons.clearActiveTurn(info.agentId);
+        refreshMachineQuota(managerRef?.agentBackendId(info.agentId) ?? undefined);
+      }
       channel.recordAgentActivity(info.agentId, info.state);
-      if (info.state === "idle") refreshMachineQuota(managerRef?.agentBackendId(info.agentId) ?? undefined);
       // Bot typing indicator (DM-only) — install / tear down the daemon-metered
       // heartbeat off the derived FSM activity, so the pill lifecycle exactly
       // mirrors "is this bot actively working."
@@ -1837,8 +1732,17 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         emitTypingStopsAndClear(info.agentId);
       }
     },
+    onAgentIdleSettled: (agentId) => {
+      if (stopping) return;
+      inboxAckBeacons.clearActiveTurn(agentId);
+      channel.recordAgentActivity(agentId, "idle");
+    },
     onTypingChannelsActivated: ({ agentId, channels }) => activateTypingChannels(agentId, channels),
-    onTurnCompleted: ({ agentId, ok }) => {
+    onTurnCompleted: ({ agentId, ok, sessionClosing }) => {
+      if (!sessionClosing) {
+        inboxAckBeacons.clearActiveTurn(agentId);
+        if (!stopping) channelRef?.clearWaitingForPull(agentId);
+      }
       if (!stopping) {
         emitTypingStopsForUnfollowedScopes(agentId);
         followWatchdogRef?.observeTurnOutcome(agentId, ok);
@@ -1874,7 +1778,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     // server-sent agent:stop; keep AgentRouter.running aligned so the next
     // `ready` frame's `runningAgents` reflects what's actually live and the
     // server's reconciler safety net can flip stale pills to idle.
-    onAgentLocallyStopped: (info) => router?.markLocallyStopped(info.agentId),
+    onAgentLocallyStopped: (info) => {
+      router?.markLocallyStopped(info.agentId);
+    },
     onRuntimeRawLine,
     // FSM transition trace → file. One JSON line per reduce so a wedge that
     // logs nothing else is reconstructable from its FSM history (the "no log
@@ -1892,53 +1798,86 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     wakePromptFooter: "Use `alook inbox pull` to read your messages.",
     stampWakePromptTime: true,
     sessionSupportsBatchPreparation: opts.sessionSupportsBatchPreparation ?? !opts.sessionFactory,
+    onUnreadDropped: (agentId, launchId, retryable) => {
+      if (!stopping) channelRef?.releaseInFlight(agentId, launchId, retryable === true);
+    },
+    onSessionBoundaryReset: (agentId, { preservePending, dropLaunchId }) => {
+      if (!stopping) invalidateAgentUnreadBoundary(agentId, preservePending, dropLaunchId);
+    },
     prepareUnreadDelivery: async (agentId, message, fallbackTypingChannels) => {
-      const generation = channelRef?.modelSeenGeneration(agentId);
-      await waitForInFlightBackgroundAcks(agentId);
-      const pull = await pullAgentInboxForDelivery(agentId);
-      if (!pull) {
-        return {
-          kind: "deliver",
-          text: message.text,
-          includeWakeFooter: true,
-          ...(fallbackTypingChannels?.length ? { typingChannels: fallbackTypingChannels } : {}),
-        };
-      }
-      const formatted = formatInlinedUnreadWakePrompt(pull, { fallbackText: message.text });
-      if (formatted.kind === "empty") {
-        return {
-          kind: "skip",
-          onSkipped: () => {
-            if (typeof generation === "number") {
-              channelRef?.releaseEmptyPullAdmission(agentId, generation);
-            }
+      const epoch = channelRef?.modelSeenGeneration(agentId) ?? 0;
+      const launchId = message.unreadLaunchId;
+      const isCurrentEpoch = () => !stopping && (channelRef?.modelSeenGeneration(agentId) ?? 0) === epoch;
+      const onUnacceptedDrop = (retryable: boolean) => {
+        if (!isCurrentEpoch()) return;
+        channelRef?.recordReturned(agentId, epoch, { retryable, launchId });
+      };
+      const fallbackResult = (text: string) => ({
+        kind: "deliver" as const,
+        text,
+        includeWakeFooter: true,
+        ...(fallbackTypingChannels?.length ? { typingChannels: fallbackTypingChannels } : {}),
+        onAccepted: () => {
+          if (!isCurrentEpoch()) return;
+          channelRef?.recordAccepted(agentId, epoch, { fallback: true, launchId });
+        },
+        onReturned: onUnacceptedDrop,
+        onRejected: onUnacceptedDrop,
+      });
+      try {
+        const pullToken = channelRef?.beginInboxPull(agentId);
+        const pull = await pullAgentInboxForDelivery(agentId);
+        if (!pull) return fallbackResult(message.text);
+        const filteredMessages = inboxAckBeacons.filterUndeliveredMessages(agentId, pull.messages, pull.ackCursors);
+        const formatted = formatInlinedUnreadWakePrompt(
+          { ...pull, messages: filteredMessages },
+          {
+            fallbackText: message.text,
+            issueAckBeacon: () => inboxAckBeacons.allocateId(agentId),
           },
-        };
-      }
-      if (formatted.kind === "fallback") {
+        );
+        if (formatted.kind === "empty") {
+          return {
+            kind: "skip",
+            onSkipped: () => {
+              if (isCurrentEpoch()) channelRef?.recordSkipped(agentId, epoch, launchId, pullToken?.dirtyVersion);
+            },
+          };
+        }
+        if (formatted.kind === "fallback") return fallbackResult(formatted.text);
+        const typingChannels = resolveInlinedTypingChannels(formatted.ackCursors, fallbackTypingChannels);
         return {
           kind: "deliver",
           text: formatted.text,
-          includeWakeFooter: true,
-          ...(fallbackTypingChannels?.length ? { typingChannels: fallbackTypingChannels } : {}),
+          includeWakeFooter: false,
+          inlinedMessages: formatted.inlinedMessages,
+          typingChannels,
+          onAccepted: () => {
+            if (!isCurrentEpoch()) return;
+            for (const cursor of formatted.ackCursors) {
+              if (!inboxAckBeacons.hasPendingCursor(agentId, cursor.channel, cursor.seq, cursor.channelId)) {
+                followWatchdogRef?.observeIncomingChannelMessage(agentId, cursor.channel, cursor.channelId);
+              }
+            }
+            if (formatted.ackBeaconId) {
+              inboxAckBeacons.commitAccepted(agentId, formatted.ackBeaconId, formatted.ackCursors);
+            }
+            channelRef?.recordAccepted(agentId, epoch, {
+              truncated: formatted.truncated,
+              launchId,
+              dirtyVersion: pullToken?.dirtyVersion,
+            });
+          },
+          onReturned: (retryable) => {
+            if (!isCurrentEpoch()) return;
+            if (formatted.ackBeaconId) inboxAckBeacons.rollbackBeacon(agentId, formatted.ackBeaconId);
+            channelRef?.recordReturned(agentId, epoch, { retryable, launchId });
+          },
+          onRejected: onUnacceptedDrop,
         };
+      } catch {
+        return fallbackResult(message.text);
       }
-      const typingChannels = resolveInlinedTypingChannels(formatted.ackCursors, fallbackTypingChannels);
-      for (const cursor of formatted.ackCursors) {
-        followWatchdogRef?.observeIncomingChannelMessage(agentId, cursor.channel, cursor.channelId);
-      }
-      return {
-        kind: "deliver",
-        text: formatted.text,
-        includeWakeFooter: false,
-        inlinedMessages: formatted.inlinedMessages,
-        typingChannels,
-        onAccepted: () => {
-          if (typeof generation === "number") {
-            ackAgentInboxInBackground(agentId, formatted.ackCursors, generation);
-          }
-        },
-      };
     },
     logger: log.child("manager"),
   });
@@ -2110,17 +2049,29 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     followWatchdogRef?.observeIncomingChannelMessage(cmd.agentId, cmd.unreadNotice.channel);
   });
   channel.onCommand((cmd) => {
-    if (
-      cmd.type === "agent:wake"
-      || cmd.type === "agent:event"
-      || cmd.type === "agent:reset"
-      || cmd.type === "agent:model_switch"
-    ) {
+    if (cmd.type === "machine:reset_all") {
+      for (const reset of cmd.resets) {
+        inboxAckBeacons.clearAgent(reset.agentId);
+      }
+      return;
+    }
+    if (cmd.type === "agent:reset") {
+      inboxAckBeacons.clearAgent(cmd.agentId);
+      serverWakeEpochs.set(cmd.agentId, (serverWakeEpochs.get(cmd.agentId) ?? 0) + 1);
+      return;
+    }
+    if (cmd.type === "agent:model_switch") {
+      invalidateAgentUnreadBoundary(cmd.agentId, true);
+      serverWakeEpochs.set(cmd.agentId, (serverWakeEpochs.get(cmd.agentId) ?? 0) + 1);
+      return;
+    }
+    if (cmd.type === "agent:wake" || cmd.type === "agent:event") {
       serverWakeEpochs.set(cmd.agentId, (serverWakeEpochs.get(cmd.agentId) ?? 0) + 1);
       return;
     }
     if (cmd.type !== "agent:stop" && cmd.type !== "bot:removed") return;
     const agentId = cmd.type === "agent:stop" ? cmd.agentId : cmd.botId;
+    inboxAckBeacons.clearAgent(agentId);
     localMessageEpochs.set(agentId, (localMessageEpochs.get(agentId) ?? 0) + 1);
     try { clearInterruptedTurn(agentId); }
     catch { interruptedTurns = interruptedTurns.filter(record => record.agentId !== agentId); log.warn("interrupted turn cancellation persistence failed"); }

@@ -90,7 +90,7 @@ function identitySection(config: HostLaunchConfig): string {
     "You are a brain in a vat. Other people cannot see your thoughts, ordinary text output, tool calls, or local work. " +
       `Observe and communicate with other accounts only through the Alook CLI (\`${CLI}\`); send messages there and upload files they need to see.`,
     "Local files and uploaded attachments are not delivered until you reference the attachment in a sent message.",
-    "Incoming messages are delivered in your prompt; recover missing conversation through history. Run `inbox pull` only when a prompt or error instructs you to. Reading does not notify the other participants.",
+    "Incoming messages arrive in your prompt with a 4-char beacon (e.g. `[ack:a7f2]`) and stay unread until acknowledged: pass `--ack <id>` on `message send` when replying, or run `inbox pull --ack <id>` when staying silent (newer beacons ack older ones). Recover missing history via `channel history`. Reading does not notify others.",
   );
   return parts.join("\n");
 }
@@ -219,8 +219,8 @@ function cliCommandsSection(): string {
     "",
     `**Run \`${CLI} <command> -h\` (or \`<group> <subcommand> -h\`) for exact flags, JSON schemas, and size/window limits before using unfamiliar options.**`,
     "",
-    "- `inbox pull` — fetch unread messages across all channels and advance read waterlines (use only when a prompt or alignment error asks you to).",
-    "- `message send` — send plain text, a decision card (`--ask`), a Page (`--page`), attachments, or an external IM reply (`--external-ref`).",
+    "- `inbox pull` — fetch unread messages and advance read waterlines (`--ack <id>` to ack a beacon and read only newer).",
+    "- `message send` — send plain text, a decision card (`--ask`), a Page (`--page`), attachments, or an external IM reply (`--external-ref`); pass `--ack <id>` to ack a beacon in one request.",
     "- `message attachment upload|download` — upload a local file for an attachment ID, or download an accessible attachment.",
     "- `message property list|set|remove` — inspect or update `emoji`, forum `tag`/`archived`, or `mark` (shared across bots with read access, not an exclusive claim; use `property list` to inspect another bot's progress and set a mark only when taking or updating work).",
     "- `message mark list` — list your currently visible marked messages with full content and shared notes.",
@@ -251,7 +251,7 @@ function contextAlignmentSection(): string {
     "",
     "### Channel alignment",
     "",
-    "Alook enforces context alignment mechanically: you cannot send to a conversation that has unread messages. Before speaking in an unfamiliar channel or when context is missing, read needed history first. On a `channel not aligned` error, run `inbox pull` and read the new messages, then adjust or skip your reply — never mechanically resend. Never chain `inbox pull` or `channel history` with `message send` in the same shell command or parallel tool call; read the returned messages first, then decide whether to send in the next turn.",
+    "Alook enforces context alignment mechanically: you cannot send to a conversation that has unread messages. Pass `--ack <id>` on `message send` to align in one step. Before speaking in an unfamiliar channel or when context is missing, read needed history first. On `channel not aligned`, run `inbox pull` (with `--ack <id>` if unacked) and read the new messages before adjusting or skipping — never mechanically resend. Never chain `inbox pull` or `channel history` with `message send` in one command or parallel tool call; read first, then decide in the next turn.",
   ].join("\n");
 }
 
@@ -318,7 +318,7 @@ function memorySection(): string {
     "",
     "### Waking",
     "",
-    "On cold wake (new or reset session), first read recent `.commits.jsonl` entries (if present) and `memory.md`, then read any `experiences/` file whose trigger under `## Experiences` matches the current task. Handle incoming messages included in the prompt directly; only run `inbox pull` if a prompt explicitly asks you to. Read the context timeline when you need to check original exchanges; it is not required on every wake. Read recent commits first and look further back as needed; do not load the whole file.",
+    "On cold wake (new or reset session), first read recent `.commits.jsonl` entries (if present) and `memory.md`, then read any `experiences/` file whose trigger under `## Experiences` matches the current task. Handle incoming prompt messages directly (using their `--ack <id>` beacon); run plain `inbox pull` only when asked or on alignment error. Read the context timeline when you need to check original exchanges; it is not required on every wake. Read recent commits first and look further back as needed; do not load the whole file.",
     "",
     "### Reset yourself",
     "",

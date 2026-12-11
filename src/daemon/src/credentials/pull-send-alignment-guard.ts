@@ -139,7 +139,7 @@ export class PullSendAlignmentGuard {
     }
 
     for (const msg of input.messages) {
-      if (typeof msg.channel !== "string" || !msg.channel.trim()) continue;
+      if (!msg || typeof msg !== "object" || typeof msg.channel !== "string" || !msg.channel.trim()) continue;
       const key = `ref:${normalizeChannelRef(msg.channel)}`;
       if (!map.has(key)) {
         map.set(key, {

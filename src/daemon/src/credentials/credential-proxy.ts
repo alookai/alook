@@ -17,6 +17,14 @@ import {
   PullSendAlignmentGuard,
   type PullSendAlignmentGuardOptions,
 } from "./pull-send-alignment-guard.js";
+import {
+  accumulateMaxSeq,
+  createMaxSeqIndex,
+  lookupMaxSeq,
+  normalizeChannelKey,
+  parsePositiveSeq,
+  type InboxAckBeaconStore,
+} from "./inbox-ack-beacon-store.js";
 import { LOCAL_MACHINE_ID_HEADER } from "@alook/shared";
 import * as crypto from "crypto";
 import * as fs from "fs";
@@ -44,6 +52,8 @@ import type { DaemonLocalServices } from "../daemon/local-services.js";
 import type { CachedSelfUploadAttachment } from "../daemon/local-self-upload-cache.js";
 
 const LOCAL_MACHINE_DISCOVERY_BODY_MAX_BYTES = 4 * 1024;
+const MAX_UPSTREAM_ACK_CURSORS = 200;
+const TERMINAL_ACK_FAILURE_CODES = new Set(["forbidden", "unresolvable", "no_such_seq"]);
 const SELF_UPLOAD_MULTIPART_OVERHEAD_BYTES = 256 * 1024;
 const MAX_LOCAL_IM_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const DEFAULT_UPSTREAM_KEEP_ALIVE_TIMEOUT_MS = 180_000;
@@ -230,10 +240,12 @@ export interface CredentialProxyOptions {
     observationToken?: unknown,
     ackCursors?: InboxPullResponse["ackCursors"],
   ) => void;
+  onInboxPullSettled?: (
+    agentId: string,
+    observationToken: unknown,
+    meta: { hasMore: boolean; emptyPull: boolean; drained: boolean },
+  ) => void;
   onInboxPullObservationError?: (failure: InboxPullObservationFailure) => void;
-  onInboxAckStart?: (agentId: string) => unknown;
-  onInboxAckResponse?: (agentId: string, applied: Cursor[], observationToken?: unknown) => void;
-  onInboxAckObservationError?: (failure: InboxAckObservationFailure) => void;
   onProxyRequest?: (
     agentId: string,
     method: string,
@@ -256,6 +268,7 @@ export interface CredentialProxyOptions {
   upstreamKeepAliveTimeoutMs?: number;
   beforeForwardRequest?: (agentId: string, method: string, pathname: string) => Promise<void> | void;
   pullSendAlignment?: PullSendAlignmentGuardOptions;
+  ackBeacons?: InboxAckBeaconStore;
 }
 
 export type InboxPullObservationFailureReason =
@@ -269,18 +282,6 @@ export type InboxPullContentEncoding = "identity" | "gzip" | "deflate" | "br" | 
 export interface InboxPullObservationFailure {
   agentId: string;
   reason: InboxPullObservationFailureReason;
-  contentEncoding: InboxPullContentEncoding;
-}
-
-export type InboxAckObservationFailureReason =
-  | "unexpected_content_encoding"
-  | "invalid_json"
-  | "invalid_ack_shape"
-  | "observer_failed";
-
-export interface InboxAckObservationFailure {
-  agentId: string;
-  reason: InboxAckObservationFailureReason;
   contentEncoding: InboxPullContentEncoding;
 }
 
@@ -321,6 +322,62 @@ function firstHeaderValue(value: string | string[] | undefined): string | null {
   if (typeof value === "string") return value;
   if (Array.isArray(value) && value.length > 0) return value[0] ?? null;
   return null;
+}
+
+function isValidCursor(cursor: unknown): cursor is Cursor {
+  return Boolean(cursor)
+    && typeof cursor === "object"
+    && !Array.isArray(cursor)
+    && typeof (cursor as { channel?: unknown }).channel === "string"
+    && (cursor as { channel: string }).channel.length > 0
+    && typeof (cursor as { seq?: unknown }).seq === "number"
+    && Number.isSafeInteger((cursor as { seq: number }).seq)
+    && (cursor as { seq: number }).seq > 0;
+}
+
+function parseValidCursors(raw: unknown): Cursor[] {
+  return Array.isArray(raw) ? raw.filter(isValidCursor) : [];
+}
+
+function parseTerminalFailedCursors(raw: unknown): Cursor[] {
+  if (!Array.isArray(raw)) return [];
+  const cursors: Cursor[] = [];
+  for (const item of raw) {
+    if (!isValidCursor(item)) continue;
+    const code = (item as Cursor & { code?: unknown }).code;
+    if (typeof code === "string" && TERMINAL_ACK_FAILURE_CODES.has(code)) {
+      cursors.push({
+        channel: item.channel,
+        ...(typeof item.channelId === "string" && item.channelId ? { channelId: item.channelId } : {}),
+        seq: item.seq,
+      });
+    }
+  }
+  return cursors;
+}
+
+function capUpstreamAckCursors(cursors: Cursor[], priorityChannel?: string): Cursor[] {
+  if (cursors.length <= MAX_UPSTREAM_ACK_CURSORS) return cursors;
+  if (!priorityChannel) return cursors.slice(0, MAX_UPSTREAM_ACK_CURSORS);
+  const targetKey = priorityChannel.trim().toLowerCase();
+  const prioritized: Cursor[] = [];
+  const rest: Cursor[] = [];
+  for (const cursor of cursors) {
+    if (cursor.channel.trim().toLowerCase() === targetKey) {
+      prioritized.push(cursor);
+    } else {
+      rest.push(cursor);
+    }
+  }
+  return [...prioritized, ...rest].slice(0, MAX_UPSTREAM_ACK_CURSORS);
+}
+
+function parseValidChannelIdCursors(raw: unknown): NonNullable<InboxPullResponse["ackCursors"]> | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return parseValidCursors(raw).filter(
+    (cursor): cursor is NonNullable<InboxPullResponse["ackCursors"]>[number] =>
+      typeof cursor.channelId === "string" && cursor.channelId.length > 0,
+  );
 }
 
 function fetchUpstreamAttachmentViaPool(
@@ -453,39 +510,38 @@ function normalizeContentEncoding(value: string | string[] | undefined): InboxPu
   return "other";
 }
 
-async function readBoundedRawBody(req: http.IncomingMessage, maxBytes: number): Promise<Buffer | null> {
-  const declaredLength = Number(req.headers["content-length"] ?? 0);
-  if (!Number.isFinite(declaredLength) || declaredLength > maxBytes) {
-    return null;
+function decodePathUntilStable(input: string): string | null {
+  let current = input;
+  for (let i = 0; i < 4; i += 1) {
+    let next: string;
+    try {
+      next = decodeURIComponent(current);
+    } catch {
+      return null;
+    }
+    if (next === current) return current;
+    current = next;
   }
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  let tooLarge = false;
-  await new Promise<void>((resolve) => {
-    req.on("data", (chunk: Buffer) => {
-      bytes += chunk.byteLength;
-      if (bytes > maxBytes) {
-        tooLarge = true;
-      } else {
-        chunks.push(chunk);
-      }
-    });
-    req.on("end", resolve);
-    req.on("error", resolve);
-  });
-  return tooLarge ? null : Buffer.concat(chunks, bytes);
+  return /%[0-9a-f]{2}/i.test(current) ? null : current;
 }
 
-async function readBoundedJsonBody(req: http.IncomingMessage, maxBytes: number): Promise<unknown> {
+type BoundedRawBodyResult =
+  | { ok: true; body: Buffer }
+  | { ok: false; reason: "too_large" | "aborted" };
+
+async function readBoundedRawBody(req: http.IncomingMessage, maxBytes: number): Promise<BoundedRawBodyResult> {
   const declaredLength = Number(req.headers["content-length"] ?? 0);
   if (!Number.isFinite(declaredLength) || declaredLength > maxBytes) {
     req.resume();
-    return null;
+    return { ok: false, reason: "too_large" };
   }
   const chunks: Buffer[] = [];
   let bytes = 0;
   let tooLarge = false;
+  let ended = false;
+  let aborted = false;
   await new Promise<void>((resolve) => {
+    const finish = () => resolve();
     req.on("data", (chunk: Buffer) => {
       bytes += chunk.byteLength;
       if (bytes > maxBytes) {
@@ -494,12 +550,33 @@ async function readBoundedJsonBody(req: http.IncomingMessage, maxBytes: number):
         chunks.push(chunk);
       }
     });
-    req.on("end", resolve);
-    req.on("error", resolve);
+    req.on("end", () => {
+      ended = true;
+      finish();
+    });
+    req.on("aborted", () => {
+      aborted = true;
+      finish();
+    });
+    req.on("error", () => {
+      aborted = true;
+      finish();
+    });
+    req.on("close", () => {
+      if (!ended) aborted = true;
+      finish();
+    });
   });
-  if (tooLarge || bytes === 0) return null;
+  if (tooLarge) return { ok: false, reason: "too_large" };
+  if (aborted || !ended) return { ok: false, reason: "aborted" };
+  return { ok: true, body: Buffer.concat(chunks, bytes) };
+}
+
+async function readBoundedJsonBody(req: http.IncomingMessage, maxBytes: number): Promise<unknown> {
+  const raw = await readBoundedRawBody(req, maxBytes);
+  if (!raw.ok || raw.body.byteLength === 0) return null;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    return JSON.parse(new TextDecoder("utf-8").decode(raw.body)) as unknown;
   } catch {
     return null;
   }
@@ -607,12 +684,12 @@ export async function startCredentialProxy(
   const machineService = localServices?.machine;
   const selfMachineId = localServices?.machineId ?? machineService?.machineId;
   const selfUploads = localServices?.selfUploads;
-  const waitInFlightAcks = localServices?.waitInFlightAcks;
+  const ackBeacons = localServices?.ackBeacons ?? options.ackBeacons;
   const wakeIngress = localServices?.wakeIngress;
   const recordLocalWakeError = localServices?.recordLocalWakeError;
 
   const onPull = options.onInboxPullResponse;
-  const onAck = options.onInboxAckResponse;
+  const onPullSettled = options.onInboxPullSettled;
   const onProxyRequest = options.onProxyRequest;
   const pullSendAlignmentGuard = new PullSendAlignmentGuard(options.pullSendAlignment);
   const pendingPullObservations = new Map<ReturnType<typeof setImmediate>, () => void>();
@@ -621,13 +698,6 @@ export async function startCredentialProxy(
       options.onInboxPullObservationError?.(failure);
     } catch {
       // Observational callback — never disrupt the proxy response.
-    }
-  };
-  const reportInboxAckObservationError = (failure: InboxAckObservationFailure): void => {
-    try {
-      options.onInboxAckObservationError?.(failure);
-    } catch {
-      return;
     }
   };
 
@@ -656,9 +726,45 @@ export async function startCredentialProxy(
     void (async () => {
       const method = req.method ?? "GET";
       const rawUrl = req.url ?? "/";
-      const requestUrl = new URL(rawUrl, "http://placeholder");
+      if (!rawUrl.startsWith("/") || rawUrl.startsWith("//") || rawUrl.startsWith("/\\")) {
+        writeJson(res, 400, { error: "malformed request path", code: "invalid_request" });
+        req.resume();
+        return;
+      }
+      const rawPath = rawUrl.split("?")[0] ?? rawUrl;
+      let requestUrl: URL;
+      let normalizedDecodedPath: string;
+      try {
+        requestUrl = new URL(rawUrl, "http://placeholder");
+        const stableDecoded = decodePathUntilStable(requestUrl.pathname);
+        if (stableDecoded === null) throw new Error("malformed");
+        const decoded = stableDecoded.replace(/\\+/g, "/").replace(/\/{2,}/g, "/");
+        normalizedDecodedPath = path.posix.normalize(decoded.startsWith("/") ? decoded : `/${decoded}`);
+      } catch {
+        writeJson(res, 400, { error: "malformed request path", code: "invalid_request" });
+        req.resume();
+        return;
+      }
+      if (rawPath !== requestUrl.pathname) {
+        writeJson(res, 400, { error: "malformed request path", code: "invalid_request" });
+        req.resume();
+        return;
+      }
       const pathname = requestUrl.pathname;
+      for (const seg of pathname.split("/")) {
+        const decodedSeg = decodePathUntilStable(seg);
+        if (decodedSeg === null || decodedSeg === "." || decodedSeg === ".." || decodedSeg.includes("/") || decodedSeg.includes("\\")) {
+          writeJson(res, 400, { error: "malformed request path", code: "invalid_request" });
+          req.resume();
+          return;
+        }
+      }
       const matched = matchProxyRoute(method, pathname, rawUrl);
+      if (!matched && /^\/(?:api|__alook)(?:\/|$)/i.test(normalizedDecodedPath)) {
+        writeJson(res, 404, { error: "unknown API route", code: "not_found" });
+        req.resume();
+        return;
+      }
 
       // ── 1. Local-only `/__alook/local/*` boundary (handled before generic auth) ──
       if (matched && (matched.spec.locality.kind === "local_only" || matched.spec.id === "local.deniedFallback")) {
@@ -737,6 +843,33 @@ export async function startCredentialProxy(
       let piiTriggeredFilters: { id: string; name: string }[] = [];
       let extFiltered: Awaited<ReturnType<typeof filterPiiExternalSendRequest>> | undefined;
 
+      const isCommunitySend = matched?.spec.id === "channels.messages.send";
+      const isCommunityInboxPull = matched?.spec.id === "users.inbox.pull";
+
+      let requestHasAckCursors = false;
+      let requestAckPulled = false;
+      const sentAckChannelIdByRef = new Map<string, string | null>();
+      const expandBeaconAck = (bodyObj: Record<string, unknown>, rawAck: unknown): void => {
+        if (typeof rawAck !== "string" || !ackBeacons || !reg.capabilities.has("read")) return;
+        const resolved = ackBeacons.resolveCumulativeCursors(reg.agentId, rawAck);
+        if (!resolved) return;
+        const cappedCursors = capUpstreamAckCursors(
+          resolved.cursors,
+          isCommunitySend ? filteredSendChannel : undefined,
+        );
+        if (cappedCursors.length > 0) {
+          for (const cursor of cappedCursors) {
+            if (!cursor.channelId) continue;
+            const key = normalizeChannelKey(cursor.channel);
+            const prev = sentAckChannelIdByRef.get(key);
+            if (prev === undefined) sentAckChannelIdByRef.set(key, cursor.channelId);
+            else if (prev !== cursor.channelId) sentAckChannelIdByRef.set(key, null);
+          }
+          bodyObj.ackCursors = cappedCursors;
+          requestHasAckCursors = true;
+        }
+      };
+
       if (matched?.spec.requestTransform === "piiExternalSend") {
         try {
           extFiltered = await filterPiiExternalSendRequest(req, reg.agentId, piiProxy);
@@ -750,9 +883,10 @@ export async function startCredentialProxy(
       } else if (piiProxy && matched?.spec.requestTransform === "piiSend") {
         try {
           const filtered = await filterPiiRequest(req, reg.agentId, piiProxy);
-          filteredBody = filtered.body;
           filteredSendChannel = filtered.channel;
           piiTriggeredFilters = filtered.triggeredFilters;
+          if (isCommunitySend) expandBeaconAck(filtered.bodyObj, filtered.rawAck);
+          filteredBody = Buffer.from(JSON.stringify(filtered.bodyObj), "utf8");
         } catch (error) {
           writePiiError(res, error);
           return;
@@ -768,23 +902,58 @@ export async function startCredentialProxy(
           return;
         }
         if (res.destroyed) return;
-      } else if (
-        matched?.spec.id === "channels.messages.send"
-        && pullSendAlignmentGuard.hasStateForAgent(reg.agentId)
-      ) {
-        const rawSendBody = await readBoundedRawBody(req, 256 * 1024);
+      } else if (isCommunitySend || isCommunityInboxPull) {
+        if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
+          req.resume();
+          writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });
+          return;
+        }
+        const rawBody = await readBoundedRawBody(req, isCommunitySend ? 256 * 1024 : 64 * 1024);
         if (res.destroyed) return;
-        if (rawSendBody !== null) {
-          filteredBody = rawSendBody;
-          if (rawSendBody.byteLength > 0) {
-            try {
-              const parsedSend = JSON.parse(rawSendBody.toString("utf8")) as { channel?: unknown };
-              if (typeof parsedSend?.channel === "string" && parsedSend.channel.trim()) {
-                filteredSendChannel = parsedSend.channel;
-              }
-            } catch {
-              // Preserve invalid JSON for upstream error handling.
+        if (!rawBody.ok) {
+          if (rawBody.reason === "too_large") {
+            writeJson(res, 413, { error: "request body too large" });
+          } else if (!res.writableEnded) {
+            res.destroy();
+          }
+          return;
+        }
+        filteredBody = rawBody.body;
+        if (filteredBody.byteLength > 0) {
+          const hasUtf8Bom = filteredBody.byteLength >= 3
+            && filteredBody[0] === 0xef
+            && filteredBody[1] === 0xbb
+            && filteredBody[2] === 0xbf;
+          let parsedBody: unknown;
+          try {
+            parsedBody = JSON.parse(new TextDecoder("utf-8").decode(filteredBody));
+          } catch {
+            writeJson(res, 400, { error: "invalid json payload", code: "invalid_request" });
+            return;
+          }
+          if (parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody)) {
+            const bodyObj = parsedBody as Record<string, unknown>;
+            if (isCommunityInboxPull && bodyObj.ackPulled === true) {
+              requestAckPulled = true;
             }
+            if (isCommunitySend && !filteredSendChannel && typeof bodyObj.channel === "string" && bodyObj.channel.trim()) {
+              filteredSendChannel = bodyObj.channel;
+            }
+            const hasRawAck = "ack" in bodyObj;
+            const hasRawAckCursors = "ackCursors" in bodyObj;
+            if (hasRawAck || hasRawAckCursors || hasUtf8Bom) {
+              const rawAck = bodyObj.ack;
+              const rewritten: Record<string, unknown> = { ...bodyObj };
+              // Never pass caller-supplied raw `ackCursors` through the proxy;
+              // only daemon-managed beacons (gated on `"read"` capability) may
+              // populate `ackCursors`.
+              delete rewritten.ack;
+              delete rewritten.ackCursors;
+              expandBeaconAck(rewritten, rawAck);
+              filteredBody = Buffer.from(JSON.stringify(rewritten), "utf8");
+            }
+          } else if (hasUtf8Bom) {
+            filteredBody = filteredBody.subarray(3);
           }
         }
       }
@@ -902,10 +1071,9 @@ export async function startCredentialProxy(
       const isInboxPull = observer === "inboxPull";
       const isInboxAck = observer === "inboxAck";
       const shouldObserveInboxPull = Boolean(isInboxPull && onPull);
-      const shouldObserveInboxAck = Boolean(isInboxAck && onAck);
+      const shouldTrackInboxPullStart = Boolean(isInboxPull && (onPull || onPullSettled));
       let inboxPullObservationToken: unknown;
-      let inboxAckObservationToken: unknown;
-      if (shouldObserveInboxPull) {
+      if (shouldTrackInboxPullStart) {
         try {
           inboxPullObservationToken = options.onInboxPullStart?.(reg.agentId);
         } catch {
@@ -916,18 +1084,6 @@ export async function startCredentialProxy(
           });
         }
       }
-      if (shouldObserveInboxAck) {
-        try {
-          inboxAckObservationToken = options.onInboxAckStart?.(reg.agentId);
-        } catch {
-          reportInboxAckObservationError({
-            agentId: reg.agentId,
-            reason: "observer_failed",
-            contentEncoding: "identity",
-          });
-        }
-      }
-
       emitProxyRequestObservation(reg.agentId, method, pathname, matched, sendTarget);
 
       if (matched?.spec.id === "channels.messages.send") {
@@ -947,14 +1103,6 @@ export async function startCredentialProxy(
         }
       }
 
-      if (matched?.spec.preForward?.includes("waitInFlightAcks") && waitInFlightAcks) {
-        try {
-          await waitInFlightAcks(reg.agentId);
-        } catch {
-          // Pre-forward synchronization is best-effort.
-        }
-        if (res.destroyed) return;
-      }
       if (options.beforeForwardRequest) {
         try {
           await options.beforeForwardRequest(reg.agentId, method, pathname);
@@ -971,8 +1119,44 @@ export async function startCredentialProxy(
         && piiTriggeredFilters.length > 0,
       );
 
+      const consumeAckState = (
+        rawApplied: unknown,
+        rawFailed: unknown,
+        recordAlignmentGuard: boolean,
+        extraChannelIdByRef?: Map<string, string>,
+      ): Cursor[] => {
+        const enrichChannelId = (cursor: Cursor): Cursor | null => {
+          if (cursor.channelId) return cursor;
+          const key = normalizeChannelKey(cursor.channel);
+          const sentCid = sentAckChannelIdByRef.get(key);
+          const extraCid = extraChannelIdByRef?.get(key);
+          if (sentCid === null || (sentCid !== undefined && extraCid !== undefined && sentCid !== extraCid)) {
+            return null;
+          }
+          const cid = sentCid ?? extraCid;
+          return cid ? { ...cursor, channelId: cid } : cursor;
+        };
+        const applied = parseValidCursors(rawApplied);
+        const terminalFailed = parseTerminalFailedCursors(rawFailed);
+        const enrichedApplied = applied
+          .map(enrichChannelId)
+          .filter((cursor): cursor is Cursor => cursor !== null);
+        // Require a resolved channelId before consuming terminal failures so ref-only
+        // failures can never wildcard-evict channelId-bearing beacons for a renamed channel.
+        const enrichedFailed = terminalFailed
+          .map(enrichChannelId)
+          .filter((cursor): cursor is Cursor => cursor !== null && Boolean(cursor.channelId));
+        const toConsume = [...enrichedApplied, ...enrichedFailed];
+        if (toConsume.length > 0) {
+          ackBeacons?.consumeAcknowledgedCursors(reg.agentId, toConsume);
+        }
+        if (recordAlignmentGuard && applied.length > 0) {
+          pullSendAlignmentGuard.recordInboxAck(reg.agentId, { applied });
+        }
+        return enrichedApplied;
+      };
+
       const responseTransforms: JsonResponseTransform[] = [];
-      const responseHeaderTransforms: Array<(headers: http.OutgoingHttpHeaders, statusCode: number) => void> = [];
       if (declaredResponseTransforms.includes("syncChannelFollow")) {
         responseTransforms.push(
           createSyncChannelFollowTransform({
@@ -982,6 +1166,12 @@ export async function startCredentialProxy(
             onMessageSent: onFollowMessageSent,
           }),
         );
+      }
+      if (isCommunitySend && requestHasAckCursors) {
+        responseTransforms.push((ctx) => {
+          if (ctx.body.state !== "sent") return;
+          consumeAckState(ctx.body.ackApplied, ctx.body.ackFailed, false);
+        });
       }
       if (wantsPiiAnnotation) {
         responseTransforms.push(createAnnotatePiiTransform(piiTriggeredFilters));
@@ -1017,7 +1207,7 @@ export async function startCredentialProxy(
       outHeaders[broker.headerNames.agentId.toLowerCase()] = reg.agentId;
       outHeaders[broker.headerNames.client.toLowerCase()] = broker.clientLabel;
       outHeaders[broker.headerNames.capabilities.toLowerCase()] = [...reg.capabilities].join(",");
-      if (matched?.spec.id === "channels.messages.send" && selfMachineId) {
+      if (isCommunitySend && selfMachineId) {
         outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()] = selfMachineId;
       }
       if (
@@ -1078,152 +1268,82 @@ export async function startCredentialProxy(
                   jsonValid = false;
                 }
               }
-              if (jsonValid && parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson)) {
-                if (isInboxPull && Array.isArray((parsedJson as { messages?: unknown }).messages)) {
-                  const messages = (parsedJson as { messages: Message[] }).messages;
-                  const rawAckCursors = (parsedJson as { ackCursors?: unknown }).ackCursors;
-                  const ackCursors = Array.isArray(rawAckCursors)
-                    ? rawAckCursors.filter((cursor): cursor is NonNullable<InboxPullResponse["ackCursors"]>[number] => (
-                        Boolean(cursor)
-                        && typeof cursor === "object"
-                        && !Array.isArray(cursor)
-                        && typeof (cursor as { channel?: unknown }).channel === "string"
-                        && (cursor as { channel: string }).channel.length > 0
-                        && typeof (cursor as { channelId?: unknown }).channelId === "string"
-                        && (cursor as { channelId: string }).channelId.length > 0
-                        && typeof (cursor as { seq?: unknown }).seq === "number"
-                        && Number.isSafeInteger((cursor as { seq: number }).seq)
-                        && (cursor as { seq: number }).seq > 0
-                      ))
-                    : undefined;
-                  pullSendAlignmentGuard.recordInboxPull(reg.agentId, {
-                    messages,
-                    ackCursors,
-                  });
-                } else if (isInboxAck && Array.isArray((parsedJson as { applied?: unknown }).applied)) {
-                  const applied = (parsedJson as { applied: unknown[] }).applied.filter((cursor): cursor is Cursor => (
-                    Boolean(cursor)
-                    && typeof cursor === "object"
-                    && !Array.isArray(cursor)
-                    && typeof (cursor as { channel?: unknown }).channel === "string"
-                    && (cursor as { channel: string }).channel.length > 0
-                    && typeof (cursor as { seq?: unknown }).seq === "number"
-                    && Number.isSafeInteger((cursor as { seq: number }).seq)
-                    && (cursor as { seq: number }).seq > 0
-                  ));
-                  pullSendAlignmentGuard.recordInboxAck(reg.agentId, {
-                    applied,
-                  });
-                }
-              }
-              releaseInFlightPull?.();
-              res.writeHead(res_.statusCode!, res_.headers);
-              res.end(body);
-              if (!shouldObserveInboxPull && !shouldObserveInboxAck) return;
-              const runObservation = () => {
-                if (contentEncoding !== "identity") {
-                  if (shouldObserveInboxPull) {
-                    reportInboxPullObservationError({
-                      agentId: reg.agentId,
-                      reason: "unexpected_content_encoding",
-                      contentEncoding,
+              try {
+                if (jsonValid && parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson)) {
+                  if (isInboxPull && Array.isArray((parsedJson as { messages?: unknown }).messages)) {
+                    const pullObj = parsedJson as { messages: Message[]; ackCursors?: unknown; ackApplied?: unknown; ackFailed?: unknown; hasMore?: unknown };
+                    const ackCursors = parseValidChannelIdCursors(pullObj.ackCursors);
+                    pullSendAlignmentGuard.recordInboxPull(reg.agentId, {
+                      messages: pullObj.messages,
+                      ackCursors,
                     });
-                  } else {
-                    reportInboxAckObservationError({
-                      agentId: reg.agentId,
-                      reason: "unexpected_content_encoding",
-                      contentEncoding,
+                    const idByChannel = new Map((ackCursors ?? []).map((c) => [normalizeChannelKey(c.channel), c.channelId]));
+                    const applied = consumeAckState(pullObj.ackApplied, pullObj.ackFailed, false, idByChannel);
+                    const emptyFinalPull = pullObj.messages.length === 0 && pullObj.hasMore === false;
+                    const appliedIndex = createMaxSeqIndex();
+                    accumulateMaxSeq(appliedIndex, applied);
+                    const allMessagesAcked = pullObj.messages.every((m) => {
+                      if (!m || typeof m !== "object" || typeof m.channel !== "string" || typeof m.seq !== "string") return false;
+                      const seqNum = parsePositiveSeq(m.seq);
+                      if (seqNum === null) return false;
+                      const k = normalizeChannelKey(m.channel);
+                      return lookupMaxSeq(appliedIndex, k, idByChannel.get(k)) >= seqNum;
                     });
-                  }
-                  return;
-                }
-                if (!jsonValid) {
-                  if (shouldObserveInboxPull) {
-                    reportInboxPullObservationError({ agentId: reg.agentId, reason: "invalid_json", contentEncoding });
-                  } else {
-                    reportInboxAckObservationError({ agentId: reg.agentId, reason: "invalid_json", contentEncoding });
-                  }
-                  return;
-                }
-                const parsed = parsedJson;
-                if (shouldObserveInboxPull) {
-                  if (
-                    !parsed
-                    || typeof parsed !== "object"
-                    || Array.isArray(parsed)
-                    || !Array.isArray((parsed as { messages?: unknown }).messages)
-                  ) {
-                    reportInboxPullObservationError({
-                      agentId: reg.agentId,
-                      reason: "invalid_inbox_shape",
-                      contentEncoding,
-                    });
-                  } else {
-                    const messages = (parsed as { messages: Message[] }).messages;
-                    const rawAckCursors = (parsed as { ackCursors?: unknown }).ackCursors;
-                    const ackCursors = Array.isArray(rawAckCursors)
-                      ? rawAckCursors.filter((cursor): cursor is NonNullable<InboxPullResponse["ackCursors"]>[number] => (
-                          Boolean(cursor)
-                          && typeof cursor === "object"
-                          && !Array.isArray(cursor)
-                          && typeof (cursor as { channel?: unknown }).channel === "string"
-                          && (cursor as { channel: string }).channel.length > 0
-                          && typeof (cursor as { channelId?: unknown }).channelId === "string"
-                          && (cursor as { channelId: string }).channelId.length > 0
-                          && typeof (cursor as { seq?: unknown }).seq === "number"
-                          && Number.isSafeInteger((cursor as { seq: number }).seq)
-                          && (cursor as { seq: number }).seq > 0
-                        ))
-                      : undefined;
-                    if (messages.length > 0) {
-                      try {
-                        if (ackCursors && ackCursors.length > 0) {
-                          onPull!(reg.agentId, messages, inboxPullObservationToken, ackCursors);
-                        } else {
-                          onPull!(reg.agentId, messages, inboxPullObservationToken);
-                        }
-                      } catch {
-                        reportInboxPullObservationError({
-                          agentId: reg.agentId,
-                          reason: "observer_failed",
-                          contentEncoding,
-                        });
-                      }
-                    }
-                  }
-                } else if (
-                  !parsed
-                  || typeof parsed !== "object"
-                  || Array.isArray(parsed)
-                  || !Array.isArray((parsed as { applied?: unknown }).applied)
-                  || !(parsed as { applied: unknown[] }).applied.every((cursor) => (
-                    Boolean(cursor)
-                    && typeof cursor === "object"
-                    && !Array.isArray(cursor)
-                    && typeof (cursor as { channel?: unknown }).channel === "string"
-                    && (cursor as { channel: string }).channel.length > 0
-                    && typeof (cursor as { seq?: unknown }).seq === "number"
-                    && Number.isSafeInteger((cursor as { seq: number }).seq)
-                    && (cursor as { seq: number }).seq > 0
-                  ))
-                ) {
-                  reportInboxAckObservationError({
-                    agentId: reg.agentId,
-                    reason: "invalid_ack_shape",
-                    contentEncoding,
-                  });
-                } else {
-                  const applied = (parsed as { applied: Cursor[] }).applied;
-                  if (applied.length > 0) {
                     try {
-                      onAck!(reg.agentId, applied, inboxAckObservationToken);
+                      onPullSettled?.(reg.agentId, inboxPullObservationToken, {
+                        hasMore: pullObj.hasMore === true,
+                        emptyPull: emptyFinalPull,
+                        drained: emptyFinalPull
+                          || (requestAckPulled && pullObj.hasMore === false && pullObj.messages.length > 0 && allMessagesAcked),
+                      });
                     } catch {
-                      reportInboxAckObservationError({
+                      reportInboxPullObservationError({
                         agentId: reg.agentId,
                         reason: "observer_failed",
                         contentEncoding,
                       });
                     }
+                  } else if (isInboxAck && Array.isArray((parsedJson as { applied?: unknown }).applied)) {
+                    const ackObj = parsedJson as { applied?: unknown; failed?: unknown };
+                    consumeAckState(ackObj.applied, ackObj.failed, true);
+                  }
+                }
+              } finally {
+                releaseInFlightPull?.();
+              }
+              if (!res.destroyed && !res.writableEnded) {
+                res.writeHead(res_.statusCode!, res_.headers);
+                res.end(body);
+              }
+              if (!shouldTrackInboxPullStart) return;
+              const runObservation = () => {
+                const reportPullErr = (reason: InboxPullObservationFailureReason) =>
+                  reportInboxPullObservationError({ agentId: reg.agentId, reason, contentEncoding });
+                if (contentEncoding !== "identity") {
+                  reportPullErr("unexpected_content_encoding");
+                  return;
+                }
+                if (!jsonValid) {
+                  reportPullErr("invalid_json");
+                  return;
+                }
+                const obj = parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson)
+                  ? parsedJson as Record<string, unknown>
+                  : null;
+                if (!obj || !Array.isArray(obj.messages)) {
+                  reportPullErr("invalid_inbox_shape");
+                  return;
+                }
+                if (shouldObserveInboxPull && obj.messages.length > 0) {
+                  const ackCursors = parseValidChannelIdCursors(obj.ackCursors);
+                  try {
+                    if (ackCursors && ackCursors.length > 0) {
+                      onPull!(reg.agentId, obj.messages as Message[], inboxPullObservationToken, ackCursors);
+                    } else {
+                      onPull!(reg.agentId, obj.messages as Message[], inboxPullObservationToken);
+                    }
+                  } catch {
+                    reportPullErr("observer_failed");
                   }
                 }
               };
@@ -1286,8 +1406,8 @@ export async function startCredentialProxy(
           }
 
           pipeJsonResponse(res_, res, {
+            ...(isCommunitySend && requestHasAckCursors ? { maxBufferBytes: 1024 * 1024 } : {}),
             transforms: responseTransforms,
-            headerTransforms: responseHeaderTransforms,
           });
         },
       );
