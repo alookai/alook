@@ -18,6 +18,7 @@
     { "pattern": "page.alook.ai", "custom_domain": true },
     { "pattern": "*.alook.page/*", "zone_name": "alook.page" }
   ],
+  "triggers": { "crons": [] },
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,

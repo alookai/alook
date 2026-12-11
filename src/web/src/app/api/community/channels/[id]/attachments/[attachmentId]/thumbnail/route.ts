@@ -23,12 +23,17 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
     }
 
     const thumbnailR2Key = authz.row.thumbnailR2Key
-    const obj = await withR2Retry(() => ctx.env.COMMUNITY_MEDIA.get(thumbnailR2Key), { op: "get" })
-    if (!obj) {
+    const fetched = await withR2Retry(async () => {
+      const obj = await ctx.env.COMMUNITY_MEDIA.get(thumbnailR2Key)
+      if (!obj) return null
+      const buffer = await obj.arrayBuffer()
+      return buffer
+    }, { op: "get", retryNetworkLoss: true })
+    if (!fetched) {
       return NextResponse.json({ error: "attachment storage unavailable" }, { status: 502 })
     }
 
-    return new Response(obj.body, {
+    return new Response(fetched, {
       headers: {
         "Content-Type": "image/jpeg",
         "Content-Disposition": "inline",

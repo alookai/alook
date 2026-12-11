@@ -13,6 +13,11 @@ import { serveSandboxedHtmlPreview } from "@/lib/community/server/html-attachmen
 import { withR2Retry } from "@/lib/community/media/r2-retry"
 
 const log = createLogger({ service: "community-attachments-download" })
+// Buffer standard attachments up to 8 MiB inside try/catch (with R2 retry) so
+// mid-read R2 "Network connection lost" drops never leave OpenNext's Node stream
+// adapter hanging in workerd. Larger media/video slices remain streamed with
+// explicit request-abort stream cancellation.
+const BUFFERED_ATTACHMENT_MAX_BYTES = 8 * 1024 * 1024
 
 type ParsedByteRange = { offset: number; length: number; end: number }
 
@@ -81,7 +86,10 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
       : null
     let knownSize = row.size
     if (requestedRange && (!Number.isSafeInteger(knownSize) || (knownSize ?? -1) < 0)) {
-      const metadata = await withR2Retry(() => ctx.env.COMMUNITY_MEDIA.head(row.r2Key), { op: "head" })
+      const metadata = await withR2Retry(() => ctx.env.COMMUNITY_MEDIA.head(row.r2Key), {
+        op: "head",
+        retryNetworkLoss: true,
+      })
       if (!metadata) {
         return NextResponse.json({ error: "attachment storage unavailable" }, { status: 502 })
       }
@@ -101,29 +109,40 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
       })
     }
 
-    const obj = await withR2Retry(
-      () => parsedRange
-        ? ctx.env.COMMUNITY_MEDIA.get(row.r2Key, {
-            range: { offset: parsedRange.offset, length: parsedRange.length },
-          })
-        : ctx.env.COMMUNITY_MEDIA.get(row.r2Key),
-      { op: "get" },
+    const loaded = await withR2Retry(
+      async () => {
+        const obj = parsedRange
+          ? await ctx.env.COMMUNITY_MEDIA.get(row.r2Key, {
+              range: { offset: parsedRange.offset, length: parsedRange.length },
+            })
+          : await ctx.env.COMMUNITY_MEDIA.get(row.r2Key)
+        if (!obj) return null
+        const expectedLength = parsedRange?.length ?? knownSize ?? row.size ?? obj.size
+        const shouldBuffer =
+          ctx.actor.kind === "bot" ||
+          (typeof expectedLength === "number" && expectedLength <= BUFFERED_ATTACHMENT_MAX_BYTES)
+        if (shouldBuffer) {
+          const buffer = await obj.arrayBuffer()
+          return { obj, buffer }
+        }
+        return { obj, buffer: null as ArrayBuffer | null }
+      },
+      { op: "get", retryNetworkLoss: true },
     )
-    if (!obj) {
+    if (!loaded) {
       // Row exists but R2 has no object — infra fault, distinct from the
       // enumeration-safe 404 above.
       return NextResponse.json({ error: "attachment storage unavailable" }, { status: 502 })
     }
+    const { obj, buffer } = loaded
 
     const storedContentType = row.contentType || obj.httpMetadata?.contentType || "application/octet-stream"
     const contentType = resolveMediaContentType(row.filename, storedContentType) ?? storedContentType
 
     if (ctx.actor.kind === "bot") {
-      // Bot arm — raw body + X-Alook-Filename. Buffer inside the try/catch so an
-      // R2 stream mid-read error surfaces as a structured 500 rather than a
-      // truncated 200 the daemon-side helper can't parse. The daemon
-      // `callDownload` buffers via arrayBuffer (attachments cap at 25 MB), so
-      // no streaming behavior is lost.
+      // Bot arm — raw body + X-Alook-Filename. Already buffered inside try/catch
+      // above so an R2 mid-read fault surfaces as a structured 500 rather than a
+      // truncated 200.
       const size = row.size ?? obj.size
       const headers: Record<string, string> = {
         "Content-Type": contentType,
@@ -132,8 +151,7 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
         "X-Alook-Filename": encodeRfc5987(row.filename),
       }
       if (typeof size === "number") headers["Content-Length"] = String(size)
-      const buffer = await obj.arrayBuffer()
-      return new Response(buffer, { headers })
+      return new Response(buffer ?? (await obj.arrayBuffer()), { headers })
     }
 
     const isImage = isInlineAttachmentContentType(contentType)
@@ -152,6 +170,25 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
     if (isMedia) headers["Accept-Ranges"] = "bytes"
     if (parsedRange) {
       headers["Content-Range"] = `bytes ${parsedRange.offset}-${parsedRange.end}/${size}`
+    }
+    if (buffer !== null) {
+      return new Response(buffer, {
+        status: parsedRange ? 206 : 200,
+        headers,
+      })
+    }
+    if (req.signal?.aborted) {
+      await obj.body?.cancel?.().catch(() => {})
+      return new Response(null, { status: 499 })
+    }
+    if (req.signal && obj.body) {
+      req.signal.addEventListener(
+        "abort",
+        () => {
+          void obj.body.cancel().catch(() => {})
+        },
+        { once: true },
+      )
     }
     return new Response(obj.body, {
       status: parsedRange ? 206 : 200,
