@@ -39,8 +39,8 @@
   --destructive: #ff5433;
   --warning: #f2b84b;
   --approval-pass: #6fc2b0;
-  --status-online: #6fc2b0;
-  --status-offline: #786c5c;
+  --status-online: #22c55e;
+  --status-offline: #6b6b6b;
   --inbox-unread: #ff5433;
   --inbox-unread-foreground: #f6e7c8;
 
@@ -132,6 +132,13 @@
 
 .theme aside[data-alook="channel-sidebar"] {
   background-color: transparent;
+}
+
+/* Reserve right gutter for the 10px overlay scrollbar + 3px vermilion shadow
+   so selected channel rows never overlap the scrollbar thumb. */
+.theme aside[data-alook="channel-sidebar"] [data-slot="scroll-area-viewport"],
+.theme[data-server-theme="shipmas"] [data-alook="channel-sidebar"] [data-slot="scroll-area-viewport"] {
+  padding-right: 1rem;
 }
 
 .theme [data-slot="community-sidebar-server-name"] {
