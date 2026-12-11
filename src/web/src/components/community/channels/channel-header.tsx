@@ -3,7 +3,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
-import { AtSign, Bell, BellOff, Pin, Users, MessagesSquare, ChevronLeft, Pencil, MoreHorizontal, RotateCcw, LogOut, Trash2, Lock } from "@/components/icons/lucide";
+import { AtSign, Bell, BellOff, Pin, Users, MessagesSquare, MessageSquareLock, ChevronLeft, Pencil, MoreHorizontal, RotateCcw, LogOut, Trash2 } from "@/components/icons/lucide";
 import { NOTIF_LEVELS, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -176,7 +176,7 @@ export function ChannelHeader({
           aria-label="Private channel"
           className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium leading-none text-muted-foreground"
         >
-          <Lock className="size-3 shrink-0" aria-hidden="true" />
+          <MessageSquareLock className="size-3 shrink-0" aria-hidden="true" />
           <span className="hidden sm:inline">Private</span>
         </span>
       )}

@@ -107,7 +107,6 @@ export function ThreadSplitParentSurface({
     isReadOnlyChannel,
     canPost: canPostInChannel,
     canManagePosters,
-    allowedPosterCount,
     noAccessUserIds,
     readOnlyPosters,
   } = useReadOnlyChannelPosters({
@@ -159,7 +158,6 @@ export function ThreadSplitParentSurface({
           isReadOnly={isReadOnlyChannel}
           canPost={canPostInChannel}
           canManagePosters={canManagePosters}
-          allowedPosterCount={allowedPosterCount}
           canShowLeaveChannel={members.canShowLeaveChannel}
           onLeaveChannel={members.onLeaveChannel}
           notificationLevel={notificationLevel}
@@ -193,7 +191,6 @@ export function ThreadSplitParentSurface({
         isReadOnly={isReadOnlyChannel}
         canPost={canPostInChannel}
         canManagePosters={canManagePosters}
-        allowedPosterCount={allowedPosterCount}
         canShowLeaveChannel={members.canShowLeaveChannel}
         onLeaveChannel={members.onLeaveChannel}
         notificationLevel={notificationLevel}

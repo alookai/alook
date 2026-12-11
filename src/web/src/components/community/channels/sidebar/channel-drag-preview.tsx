@@ -1,6 +1,6 @@
 "use client"
 
-import { Folder, Lock } from "@/components/icons/lucide";
+import { MessageSquareLock, MessagesSquare } from "@/components/icons/lucide";
 import { useMemo } from "react"
 import { DndDragPreview } from "../../dnd-drag-preview"
 import { EntityIcon } from "../../entity-icon"
@@ -29,7 +29,7 @@ export function ChannelDragPreview({ item, offset, tree, returning, onReturnComp
       </div>
     ) : (
       <div className="flex size-full items-center gap-1 rounded bg-sidebar px-1 py-1 text-xs font-semibold text-muted-foreground/80 opacity-50 select-none">
-        {tree.catPrivate[item.id] ? <Lock className="size-3 shrink-0" /> : <Folder className="size-3 shrink-0" />}
+        {tree.catPrivate[item.id] ? <MessageSquareLock className="size-3 shrink-0" /> : <MessagesSquare className="size-3 shrink-0" />}
         <span className="truncate">{name}</span>
       </div>
     )}

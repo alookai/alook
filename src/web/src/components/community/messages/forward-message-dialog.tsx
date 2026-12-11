@@ -5,7 +5,6 @@ import { Forward } from "lucide-react"
 import {
   Check,
   Loader2,
-  Lock,
   MessageSquareLock,
   MessagesSquare,
   Pin,
@@ -196,7 +195,7 @@ function QuickPickPill({
         />
       )}
       {target.isPrivate && (
-        <Lock className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+        <MessageSquareLock className="size-3 shrink-0 text-muted-foreground" aria-hidden />
       )}
       <span className="max-w-36 truncate">{pillLabel}</span>
       {selected && <Check className="size-3.5 shrink-0 text-primary" aria-hidden />}
@@ -231,7 +230,7 @@ function QuickPickLeading({ target, active }: { target: ForwardTarget; active: b
   return (
     <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-border/50 bg-background/60">
       {target.isPrivate ? (
-        <Lock className={iconClass} aria-hidden />
+        <MessageSquareLock className={iconClass} aria-hidden />
       ) : (
         <EntityIcon kind={target.kind === "thread" ? "thread" : "text"} className={iconClass} />
       )}
