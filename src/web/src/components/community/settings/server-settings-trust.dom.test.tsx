@@ -48,8 +48,8 @@ vi.mock("@/hooks/community/use-server-preferences", () => ({
 import { ServerSettings } from "./server-settings"
 import type { SettingsSection } from "./settings-types"
 import { CreateChannelDialog } from "./create-channel-dialog"
+import { ChannelHeader } from "../channels/channel-header"
 import {
-  ChannelReadOnlyBadge,
   ChannelReadOnlyBanner,
   ChannelReadOnlyWriterNotice,
 } from "../channels/channel-read-only"
@@ -321,14 +321,13 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
     const onManagePosters = vi.fn()
     const surfaceHints = render(
       <div>
-        <ChannelReadOnlyBadge />
+        <ChannelHeader channel="announcements" rightPanel={null} onToggle={vi.fn()} isReadOnly />
         <ChannelReadOnlyBanner />
         <ChannelReadOnlyWriterNotice canManagePosters onManagePosters={onManagePosters} />
       </div>,
     )
     const badge = surfaceHints.getByTestId(tid.channelReadOnlyBadge)
-    expect(badge).toHaveTextContent("Read-only")
-    expect(badge.querySelector(".lucide-lock")).not.toBeNull()
+    expect(badge.querySelector(".lucide-pencil-off")).not.toBeNull()
     expect(surfaceHints.getByTestId(tid.channelReadOnlyBanner)).toHaveTextContent(
       /This channel is read-only\. Only admins and allowed posters can post\./i,
     )
@@ -338,7 +337,7 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
     expect(manageButton.tagName).toBe("BUTTON")
     expect(manageButton).toHaveTextContent("Read-only")
     expect(manageButton).not.toHaveTextContent("Manage")
-    expect(manageButton.querySelector(".lucide-lock")).not.toBeNull()
+    expect(manageButton.querySelector(".lucide-pencil-off")).not.toBeNull()
     await user.click(manageButton)
     expect(onManagePosters).toHaveBeenCalledTimes(1)
     surfaceHints.unmount()

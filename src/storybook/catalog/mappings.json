@@ -4747,6 +4747,16 @@
     ],
     "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
   },
+  "src/web/src/components/icons/animateicons/bot-off.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-foundations-icons--all-identities",
+        "region": "bot-off row; current 16px and 24px icons"
+      }
+    ],
+    "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
+  },
   "src/web/src/components/icons/animateicons/box.tsx": {
     "kind": "direct",
     "examples": [
@@ -5383,6 +5393,16 @@
       {
         "story": "web-foundations-icons--all-identities",
         "region": "pencil row; current 16px and 24px icons"
+      }
+    ],
+    "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
+  },
+  "src/web/src/components/icons/animateicons/pencil-off.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-foundations-icons--all-identities",
+        "region": "pencil-off row; current 16px and 24px icons"
       }
     ],
     "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."

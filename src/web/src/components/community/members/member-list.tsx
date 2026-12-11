@@ -8,8 +8,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useEffect, useMemo, useRef } from "react"
 import { elementScroll, useVirtualizer, type Rect, type Virtualizer } from "@tanstack/react-virtual"
-import { BotOff } from "lucide-react"
-import { Bot, Lock, Pencil, Shield, UserMinus, Search, UserPlus, LogOut } from "@/components/icons/lucide";
+import { Bot, BotOff, Lock, Pencil, Shield, UserMinus, Search, UserPlus, LogOut } from "@/components/icons/lucide";
 import {
   ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
   ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent,

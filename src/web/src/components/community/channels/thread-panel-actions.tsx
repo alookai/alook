@@ -4,7 +4,7 @@ import { IconButton } from "@/components/ui/icon-button"
 import { tid } from "@/lib/community/testids"
 
 export function ThreadPanelActionsFrame({ children }: { children: ReactNode }) {
-  return <div data-thread-panel-actions className="flex shrink-0 items-center gap-1 border-l border-border/60 pl-1">{children}</div>
+  return <div data-thread-panel-actions className="flex shrink-0 items-center gap-0.5 border-l border-border/60 pl-1">{children}</div>
 }
 
 export function ThreadPanelActions({

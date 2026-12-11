@@ -1,0 +1,472 @@
+import { useState, type ReactNode } from "react"
+import type { Meta, StoryObj } from "@storybook/nextjs-vite"
+import { expect, fn } from "storybook/test"
+import { PinOff } from "lucide-react"
+import { Pin } from "@/components/icons/lucide"
+import { Badge } from "@/components/ui/badge"
+import { IconButton } from "@/components/ui/icon-button"
+import { ChannelHeader } from "@/components/community/channels/channel-header"
+import { FollowingBotsToggleButton } from "@/components/community/channels/channel-following-bots"
+import { DmHeader } from "@/components/community/channels/dm/dm-header"
+import { ThreadPanelActions } from "@/components/community/channels/thread-panel-actions"
+import { ChannelSidebarTreeOwner } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
+import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
+import technostalgia from "@/components/brand/technostalgia-community"
+
+const GROUP_MEMBERS = [
+  { id: "demo-maya", name: "Maya Lin", avatar: "avatar:beam:demo-maya", avatarVersion: 1 },
+  { id: "demo-noah", name: "Noah Chen", avatar: "avatar:beam:demo-noah", avatarVersion: 1 },
+  { id: "demo-alli", name: "Alli Bot", avatar: "avatar:beam:demo-alli", avatarVersion: 1 },
+  { id: "demo-kai", name: "Kai Patel", avatar: "avatar:beam:demo-kai", avatarVersion: 1 },
+]
+
+const ULTRA_LONG_CJK_LATIN =
+  "release-ops-跨区域多集群灾备自动化灰度发布协调讨论频道-2026-q4-ultra-long-title" // cjk-fixture
+const ULTRA_LONG_FORUM =
+  "architecture-rfc-分布式事件流一致性与前端状态机重构方案评审论坛-2026-edition" // cjk-fixture
+const ULTRA_LONG_THREAD =
+  "排查-safari-与移动端头部对齐及长标题截断边界-regression-audit-thread-2026" // cjk-fixture
+const ULTRA_LONG_DM_NAME =
+  "林清浅-Alexander-Maximilian-Vandenberg-跨平台设计系统架构师" // cjk-fixture
+const ULTRA_LONG_GROUP_NAME =
+  "设计系统与端到端体验评审小组-Design-Systems-Core-Review-2026" // cjk-fixture
+
+function HeaderFrame({
+  label,
+  header,
+  mobile = false,
+  showContentRuler = false,
+}: {
+  label: string
+  header: ReactNode
+  mobile?: boolean
+  showContentRuler?: boolean
+}) {
+  return (
+    <div className="overflow-hidden rounded-xl border border-border/70 bg-background text-foreground shadow-xs">
+      <div className="border-b border-border/50 bg-muted/35 px-3 py-1 text-xs font-medium text-muted-foreground">
+        {label}
+      </div>
+      <div data-slot="community-app-surface" className="bg-background">
+        {header}
+        {showContentRuler && (
+          <div className="border-t border-border/40 bg-background px-4 py-2 text-xs text-muted-foreground">
+            <div className="flex items-center justify-between border-x border-dashed border-primary/40 px-2 py-1">
+              <span>16px left content edge</span>
+              <span>{mobile ? "16px right edge" : "content bounds"}</span>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function SidebarPreview() {
+  const [activeChannel, setActiveChannel] = useState("ch-read-only")
+  const categories = [
+    {
+      id: "cat-public",
+      name: "Workspace",
+      private: false,
+      channels: [
+        { id: "ch-general", name: "general", type: "text" as const, active: false, unread: false },
+        {
+          id: "ch-read-only",
+          name: "announcements",
+          type: "text" as const,
+          active: false,
+          unread: false,
+          postingPolicy: "admins_only" as const,
+        },
+        {
+          id: "ch-bot-none",
+          name: "human-only-chat",
+          type: "text" as const,
+          active: false,
+          unread: true,
+          botDefaultPermission: "none" as const,
+        },
+        {
+          id: "ch-muted",
+          name: "ci-firehose",
+          type: "text" as const,
+          active: false,
+          unread: false,
+          muted: true,
+        },
+      ],
+    },
+    {
+      id: "cat-private",
+      name: "Private Core",
+      private: true,
+      channels: [
+        {
+          id: "ch-priv-ops",
+          name: "incident-war-room",
+          type: "text" as const,
+          active: false,
+          unread: true,
+        },
+        {
+          id: "ch-priv-ro",
+          name: "board-notices",
+          type: "text" as const,
+          active: false,
+          unread: false,
+          postingPolicy: "admins_only" as const,
+        },
+        {
+          id: "ch-priv-forum",
+          name: "security-reviews",
+          type: "forum" as const,
+          active: false,
+          unread: false,
+          unarchivedPostCount: 7,
+        },
+      ],
+    },
+  ]
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-border/70 bg-sidebar text-foreground shadow-xs">
+      <div className="border-b border-border/50 bg-muted/35 px-3 py-1 text-xs font-medium text-muted-foreground">
+        Sidebar (Lock = Private category, PencilOff = Read-only channel)
+      </div>
+      <div data-slot="community-shell-root" className="h-108 w-full bg-sidebar">
+        <ChannelSidebarTreeOwner
+          scopeKey="header-badges-sidebar"
+          categories={categories}
+          serverName="Alook Studio"
+          activeChannel={activeChannel}
+          setActiveChannel={setActiveChannel}
+          isAdmin
+          currentUserId="demo-viewer"
+        />
+      </div>
+    </div>
+  )
+}
+
+function ConversationHeadersMatrix({
+  pack = "default",
+  mobile = false,
+}: {
+  pack?: "default" | "technostalgia"
+  mobile?: boolean
+}) {
+  const noop = fn()
+  const mobileBackDisplay = mobile ? "always" : "viewport"
+  const followingToggle = (
+    <FollowingBotsToggleButton
+      open={false}
+      totalCount={3}
+      runningCount={2}
+      onToggle={noop}
+    />
+  )
+  const dmFollowingToggle = (
+    <FollowingBotsToggleButton
+      open={false}
+      totalCount={2}
+      runningCount={1}
+      showCount={false}
+      onToggle={noop}
+    />
+  )
+  const pinToggle = (
+    <IconButton
+      variant="ghost"
+      size="icon-sm"
+      tooltip="Pin thread"
+      className="text-muted-foreground hover:text-foreground"
+      onClick={noop}
+    >
+      <Pin className="size-4" />
+    </IconButton>
+  )
+  const unpinToggle = (
+    <IconButton
+      variant="ghost"
+      size="icon-sm"
+      tooltip="Unpin group chat"
+      className="text-primary hover:text-primary"
+      onClick={noop}
+    >
+      <PinOff className="size-4" />
+    </IconButton>
+  )
+
+  return (
+    <div
+      data-alook="app-shell"
+      className={`${pack === "technostalgia" ? technostalgia.theme : ""} ${mobile ? "w-97.5 max-w-full" : "w-full max-w-5xl"} bg-background p-4 text-foreground`}
+    >
+      <div className={mobile ? "flex flex-col gap-3" : "grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_17rem]"}>
+        <div className="flex min-w-0 flex-col gap-3">
+          <HeaderFrame
+            label="1a. Text channel · Public + Following bots"
+            mobile={mobile}
+            showContentRuler={mobile}
+            header={(
+              <ChannelHeader
+                channel="general"
+                kind="text"
+                rightPanel={null}
+                onToggle={noop}
+                extraActions={followingToggle}
+                notifLevel="All Messages"
+                onSetNotifLevel={noop}
+                mobileBack={noop}
+                mobileBackDisplay={mobileBackDisplay}
+              />
+            )}
+          />
+
+          <HeaderFrame
+            label="1b. Text channel · Private (Lock) + Ultra-long CJK/Latin"
+            mobile={mobile}
+            header={(
+              <ChannelHeader
+                channel={ULTRA_LONG_CJK_LATIN}
+                kind="text"
+                isPrivate
+                rightPanel={null}
+                onToggle={noop}
+                extraActions={followingToggle}
+                notifLevel="Only @mentions"
+                onSetNotifLevel={noop}
+                mobileBack={noop}
+                mobileBackDisplay={mobileBackDisplay}
+              />
+            )}
+          />
+
+          <HeaderFrame
+            label="1c. Text channel · Read-only (PencilOff)"
+            mobile={mobile}
+            header={(
+              <ChannelHeader
+                channel="announcements"
+                kind="text"
+                isReadOnly
+                rightPanel={null}
+                onToggle={noop}
+                notifLevel="All Messages"
+                onSetNotifLevel={noop}
+                mobileBack={noop}
+                mobileBackDisplay={mobileBackDisplay}
+              />
+            )}
+          />
+
+          <HeaderFrame
+            label="1d. Text channel · Private + Read-only (Lock wins)"
+            mobile={mobile}
+            header={(
+              <ChannelHeader
+                channel="board-notices"
+                kind="text"
+                isPrivate
+                isReadOnly
+                rightPanel={null}
+                onToggle={noop}
+                notifLevel="Nothing"
+                onSetNotifLevel={noop}
+                mobileBack={noop}
+                mobileBackDisplay={mobileBackDisplay}
+              />
+            )}
+          />
+
+          <HeaderFrame
+            label="2. Forum channel · Read-only (PencilOff) + Ultra-long CJK/Latin"
+            mobile={mobile}
+            header={(
+              <ChannelHeader
+                channel={ULTRA_LONG_FORUM}
+                kind="forum"
+                isReadOnly
+                rightPanel={null}
+                onToggle={noop}
+                tools={{ threads: false, pinned: false }}
+                notifLevel="All Messages"
+                onSetNotifLevel={noop}
+                mobileBack={noop}
+                mobileBackDisplay={mobileBackDisplay}
+              />
+            )}
+          />
+
+          <HeaderFrame
+            label="3. Thread (full-page) · Private + Read-only + Rename + Ultra-long"
+            mobile={mobile}
+            showContentRuler={mobile}
+            header={(
+              <ChannelHeader
+                channel={ULTRA_LONG_THREAD}
+                kind="thread"
+                isPrivate
+                isReadOnly
+                rightPanel={null}
+                onToggle={noop}
+                extraActions={(
+                  <>
+                    {followingToggle}
+                    {pinToggle}
+                  </>
+                )}
+                tools={{ threads: false }}
+                notifLevel="All Messages"
+                onSetNotifLevel={noop}
+                mobileBack={noop}
+                mobileBackDisplay="always"
+                onRename={noop}
+              />
+            )}
+          />
+
+          <HeaderFrame
+            label="4. Thread (split panel) · Read-only + Compact actions + Ultra-long"
+            mobile={mobile}
+            header={(
+              <ChannelHeader
+                channel={ULTRA_LONG_THREAD}
+                kind="thread"
+                isReadOnly
+                compactActions
+                rightPanel={null}
+                onToggle={noop}
+                endActions={(
+                  <>
+                    {followingToggle}
+                    {pinToggle}
+                    <ThreadPanelActions onFullscreen={noop} onClose={noop} />
+                  </>
+                )}
+              />
+            )}
+          />
+
+          <HeaderFrame
+            label="5. 1:1 DM · Following bots + Pin + Ultra-long CJK/Latin"
+            mobile={mobile}
+            showContentRuler={mobile}
+            header={(
+              <DmHeader
+                dm={{
+                  id: "story-dm-long",
+                  userId: "demo-maya",
+                  name: ULTRA_LONG_DM_NAME,
+                  discriminator: "6185",
+                  avatar: "M",
+                  avatarVersion: 0,
+                  status: "online",
+                  preview: "",
+                  pinnedAt: "2026-12-11T12:00:00Z",
+                }}
+                onBack={noop}
+                notifLevel="All Messages"
+                onSetNotifLevel={noop}
+                onTogglePin={noop}
+                extraActions={dmFollowingToggle}
+              />
+            )}
+          />
+
+          <HeaderFrame
+            label="6. Group DM · Member badge + Pin + Ultra-long CJK/Latin"
+            mobile={mobile}
+            header={(
+              <ChannelHeader
+                channel={ULTRA_LONG_GROUP_NAME}
+                kind="text"
+                leadingIcon={<GroupDmAvatar members={GROUP_MEMBERS} size={24} />}
+                badge={(
+                  <Badge variant="secondary" className="shrink-0 tabular-nums text-muted-foreground">
+                    5 / 10
+                  </Badge>
+                )}
+                rightPanel={null}
+                onToggle={noop}
+                extraActions={(
+                  <>
+                    {followingToggle}
+                    {unpinToggle}
+                  </>
+                )}
+                tools={{ threads: true, pinned: false, members: true }}
+                noServerDefaultNotif
+                notifLevel="All Messages"
+                onSetNotifLevel={noop}
+                mobileBack={noop}
+                mobileBackDisplay={mobileBackDisplay}
+                allowFreeformRename
+                onRename={noop}
+              />
+            )}
+          />
+        </div>
+
+        <SidebarPreview />
+      </div>
+    </div>
+  )
+}
+
+const meta: Meta<typeof ConversationHeadersMatrix> = {
+  title: "Web/Business/Conversation Headers",
+  component: ConversationHeadersMatrix,
+  parameters: {
+    layout: "fullscreen",
+  },
+}
+
+export default meta
+
+type Story = StoryObj<typeof ConversationHeadersMatrix>
+
+export const DesktopDefault: Story = {
+  render: () => <ConversationHeadersMatrix pack="default" />,
+  play: async ({ canvasElement }) => {
+    await expect(canvasElement.querySelector('[data-slot="separator"]')).toBeNull()
+    const actions = canvasElement.querySelectorAll('[data-slot="message-header-actions"]')
+    await expect(actions.length).toBeGreaterThanOrEqual(6)
+    for (const group of actions) {
+      await expect(group.className).toContain("gap-0.5")
+    }
+    const privateBadges = canvasElement.querySelectorAll('[data-slot="channel-header-private"]')
+    const readOnlyBadges = canvasElement.querySelectorAll('[data-slot="channel-header-read-only"]')
+    await expect(privateBadges.length).toBeGreaterThanOrEqual(2)
+    await expect(readOnlyBadges.length).toBeGreaterThanOrEqual(2)
+    for (const badge of privateBadges) {
+      await expect(badge.querySelector(".lucide-lock")).not.toBeNull()
+    }
+    for (const badge of readOnlyBadges) {
+      await expect(badge.querySelector(".lucide-pencil-off")).not.toBeNull()
+    }
+  },
+}
+
+export const DesktopTechnostalgia: Story = {
+  render: () => <ConversationHeadersMatrix pack="technostalgia" />,
+}
+
+export const MobileDefault: Story = {
+  render: () => <ConversationHeadersMatrix pack="default" mobile />,
+  play: async ({ canvasElement }) => {
+    const visibleBackButtons = [...canvasElement.querySelectorAll<HTMLElement>('button[aria-label="Back"]')]
+      .filter((btn) => btn.getBoundingClientRect().width > 0)
+    await expect(visibleBackButtons.length).toBeGreaterThanOrEqual(5)
+    for (const btn of visibleBackButtons) {
+      const rect = btn.getBoundingClientRect()
+      await expect(rect.width).toBeGreaterThanOrEqual(43.5)
+      await expect(rect.height).toBeGreaterThanOrEqual(43.5)
+    }
+  },
+}
+
+export const MobileTechnostalgia: Story = {
+  render: () => <ConversationHeadersMatrix pack="technostalgia" mobile />,
+}

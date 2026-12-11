@@ -267,18 +267,40 @@ describe("ChannelHeader hierarchy navigation", () => {
     expect(onNavigateParent).toHaveBeenCalledOnce()
   })
 
-  it("renders an explicit private message-lock badge only when isPrivate is true", () => {
+  it("renders bottom-right Lock/PencilOff corner badges on the 24px icon box with Lock precedence when both apply", () => {
     const publicView = renderHeader({ channel: "general" })
     expect(publicView.container.querySelector('[data-slot="channel-header-private"]')).toBeNull()
+    expect(publicView.container.querySelector('[data-slot="channel-header-read-only"]')).toBeNull()
+    expect(publicView.container.querySelector('[data-slot="separator"]')).toBeNull()
+    expect(publicView.container.querySelector('[data-slot="message-header-actions"]')).toHaveClass("gap-0.5")
     publicView.unmount()
 
     const privateView = renderHeader({ channel: "secret-ops", isPrivate: true })
-    const badge = privateView.container.querySelector('[data-slot="channel-header-private"]')
-    expect(badge).not.toBeNull()
-    expect(badge).toHaveAttribute("aria-label", "Private channel")
-    expect(badge?.querySelector(".lucide-message-square-lock")).not.toBeNull()
-    expect(badge?.querySelector(".lucide-lock")).toBeNull()
+    const privateIconBox = privateView.container.querySelector('[data-channel-header-icon]')
+    const privateBadge = privateIconBox?.querySelector('[data-slot="channel-header-private"]')
+    expect(privateIconBox).toHaveAttribute("aria-label", "Private channel")
+    expect(privateBadge).not.toBeNull()
+    expect(privateBadge?.querySelector(".lucide-lock")).not.toBeNull()
+    expect(privateBadge?.querySelector(".lucide-pencil-off")).toBeNull()
     privateView.unmount()
+
+    const readOnlyView = renderHeader({ channel: "announcements", isReadOnly: true })
+    const readOnlyIconBox = readOnlyView.container.querySelector('[data-channel-header-icon]')
+    const readOnlyBadge = readOnlyIconBox?.querySelector('[data-slot="channel-header-read-only"]')
+    expect(readOnlyIconBox).toHaveAttribute("aria-label", "Read-only channel")
+    expect(readOnlyBadge).toHaveAttribute("data-testid", tid.channelReadOnlyBadge)
+    expect(readOnlyBadge?.querySelector(".lucide-pencil-off")).not.toBeNull()
+    expect(readOnlyBadge?.querySelector(".lucide-lock")).toBeNull()
+    readOnlyView.unmount()
+
+    const bothView = renderHeader({ channel: "board-notices", isPrivate: true, isReadOnly: true })
+    const bothIconBox = bothView.container.querySelector('[data-channel-header-icon]')
+    const bothBadge = bothIconBox?.querySelector('[data-slot="channel-header-private"]')
+    expect(bothIconBox).toHaveAttribute("aria-label", "Private · Read-only channel")
+    expect(bothBadge).toHaveAttribute("data-testid", tid.channelReadOnlyBadge)
+    expect(bothBadge?.querySelector(".lucide-lock")).not.toBeNull()
+    expect(bothBadge?.querySelector(".lucide-pencil-off")).toBeNull()
+    bothView.unmount()
   })
 
   it("renders only supplied panel actions in compact split mode", () => {

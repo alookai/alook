@@ -3,7 +3,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
-import { AtSign, Bell, BellOff, Pin, Users, MessagesSquare, MessageSquareLock, ChevronLeft, Pencil, MoreHorizontal, RotateCcw, LogOut, Trash2 } from "@/components/icons/lucide";
+import { AtSign, Bell, BellOff, Lock, PencilOff, Pin, Users, MessagesSquare, ChevronLeft, Pencil, MoreHorizontal, RotateCcw, LogOut, Trash2 } from "@/components/icons/lucide";
 import { NOTIF_LEVELS, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -24,7 +24,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { EntityIcon } from "../entity-icon"
 import { SlugHint } from "../settings/slug-hint"
@@ -36,8 +35,6 @@ import { tid } from "@/lib/community/testids"
 import { MessageHeader, MessageHeaderMobileBack, MessageHeaderTitlePlaceholder, type MessageHeaderTitleState } from "./message-header"
 import { ThreadPanelActionsFrame } from "./thread-panel-actions"
 import { useConversationActivity } from "@/contexts/view-activity"
-
-const CHANNEL_OVERFLOW_GAP_CLASS_NAME = "ml-0.5"
 
 export function ChannelHeaderSkeleton({
   kind = "text",
@@ -57,11 +54,12 @@ export function ChannelHeaderSkeleton({
           data-slot="loading-mobile-leading"
           data-channel-header-full={kind === "thread" || undefined}
           aria-hidden
-          className={`grid size-11 shrink-0 place-items-center ${kind === "thread" && !compactActions ? "" : "sm:hidden"}`}
+          className={`-ml-3 grid size-11 shrink-0 place-items-center ${kind === "thread" && !compactActions ? "" : "sm:hidden"}`}
         >
           <Skeleton className="size-6 rounded-md" />
         </div>
       )}
+      identityClassName="gap-2"
       identity={(
         <>
           <Skeleton data-channel-header-icon className={`size-6 rounded-md ${kind === "thread" ? compactActions ? "ml-1" : "" : "sm:ml-1"}`} />
@@ -72,13 +70,8 @@ export function ChannelHeaderSkeleton({
         <>
           {(!compactActions || kind !== "thread") && <span data-channel-header-full className="contents">
             {Array.from({ length: actionCount }).map((_, index) => (
-              <span key={index} className="contents">
-                {!compactActions && index === 1 && (
-                  <Separator orientation="vertical" aria-hidden className="mx-1 h-5 bg-border/60 data-vertical:self-auto" />
-                )}
-                <span className={`grid size-7 shrink-0 place-items-center ${index === 2 ? CHANNEL_OVERFLOW_GAP_CLASS_NAME : ""}`}>
-                  <Skeleton className="size-5 rounded-md" />
-                </span>
+              <span key={index} className="grid size-7 shrink-0 place-items-center">
+                <Skeleton className="size-5 rounded-md" />
               </span>
             ))}
           </span>}
@@ -102,13 +95,14 @@ export function ChannelHeader({
   kind = "text", server, mobileBack, mobileBackDisplay = "viewport", onBack, tools,
   onRename, onLeave, showLeave, onDissolve, leaveDescription, leaveDisabledReason,
   leadingIcon, badge, extraActions, allowFreeformRename, renameValue, renameTitle, noServerDefaultNotif,
-  endActions, compactActions, titleState = "ready", onRetryTitle, retryingTitle, isPrivate = false,
+  endActions, compactActions, titleState = "ready", onRetryTitle, retryingTitle, isPrivate = false, isReadOnly = false,
 }: {
   channel: string
   titleState?: MessageHeaderTitleState
   onRetryTitle?: () => void
   retryingTitle?: boolean
   isPrivate?: boolean
+  isReadOnly?: boolean
   kind?: EntityKind
   rightPanel: RightPanel
   onToggle: (k: Exclude<RightPanel, null>) => void
@@ -150,8 +144,16 @@ export function ChannelHeader({
     </IconButton>
   )
   const [renameOpen, setRenameOpen] = useAtom(useCreateAtom(false))
+  const hoverCapable = useHoverCapable()
   const canRename = Boolean(onRename && titleState === "ready")
   const showMobileRenameInMenu = Boolean(canRename && mobileBack)
+  const statusTooltip = isPrivate && isReadOnly
+    ? "Private · Read-only channel"
+    : isPrivate
+      ? "Private channel"
+      : isReadOnly
+        ? "Read-only channel"
+        : undefined
   const leading = (
     <span data-channel-header-full className="contents">
       {onBack && (
@@ -160,26 +162,44 @@ export function ChannelHeader({
       {mobileBack && <MessageHeaderMobileBack onNavigate={mobileBack} display={mobileBackDisplay} />}
     </span>
   )
+  const defaultIconBox = (
+    <div
+      data-channel-header-icon
+      role={statusTooltip ? "img" : undefined}
+      aria-label={statusTooltip}
+      className={`relative grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground ${mobileBack ? (mobileBackDisplay === "viewport" ? "sm:ml-1" : "") : server ? "" : "ml-1"}`}
+    >
+      <EntityIcon kind={kind} className="size-4" />
+      {(isPrivate || isReadOnly) && (
+        <span
+          data-slot={isPrivate ? "channel-header-private" : "channel-header-read-only"}
+          data-testid={isReadOnly ? tid.channelReadOnlyBadge : undefined}
+          data-channel-private={isPrivate ? "true" : undefined}
+          data-channel-read-only={isReadOnly ? "true" : undefined}
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-1 -bottom-1 flex size-3.5 items-center justify-center rounded-full bg-background text-muted-foreground ring-1 ring-border/80"
+        >
+          {isPrivate
+            ? <Lock className="size-2.5 shrink-0" aria-hidden="true" />
+            : <PencilOff className="size-2.5 shrink-0" aria-hidden="true" />}
+        </span>
+      )}
+    </div>
+  )
+  const resolvedLeadingIcon = leadingIcon ?? (
+    hoverCapable && statusTooltip ? (
+      <Tooltip>
+        <TooltipTrigger render={defaultIconBox} />
+        <TooltipContent>{statusTooltip}</TooltipContent>
+      </Tooltip>
+    ) : defaultIconBox
+  )
   const identity = (
     <>
       {server && <ServerCrumb id={server.id} name={server.name} icon={server.icon} className="ml-1" />}
-      {leadingIcon ?? (
-        <div data-channel-header-icon className={`grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground ${mobileBack ? (mobileBackDisplay === "viewport" ? "sm:ml-1" : "") : server ? "" : "ml-1"}`}>
-          <EntityIcon kind={kind} className="size-4" />
-        </div>
-      )}
+      {resolvedLeadingIcon}
       {titleState === "ready" ? <span data-testid={leadingIcon ? tid.groupDmHeaderTitle : undefined} className="min-w-0 truncate text-base font-semibold" title={channel}>{channel}</span>
         : <MessageHeaderTitlePlaceholder state={titleState} />}
-      {isPrivate && (
-        <span
-          data-slot="channel-header-private"
-          aria-label="Private channel"
-          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium leading-none text-muted-foreground"
-        >
-          <MessageSquareLock className="size-3 shrink-0" aria-hidden="true" />
-          <span className="hidden sm:inline">Private</span>
-        </span>
-      )}
       {badge}
       {titleState === "unavailable" && onRetryTitle && <IconButton variant="ghost" size="icon-sm"
         className="size-11 sm:size-7" tooltip="Retry title" disabled={retryingTitle} onClick={onRetryTitle}>
@@ -215,7 +235,6 @@ export function ChannelHeader({
         <span data-channel-header-full className="contents">
           {extraActions}
           {tools?.members !== false && tool("members", Users, "Member list")}
-          <Separator orientation="vertical" aria-hidden className="mx-1 h-5 bg-border/60 data-vertical:self-auto" />
           <ChannelNotifDropdown
             level={notifLevel ?? (noServerDefaultNotif ? "All Messages" : USE_SERVER_DEFAULT)}
             onSetLevel={onSetNotifLevel}
@@ -246,6 +265,7 @@ export function ChannelHeader({
   return (
     <MessageHeader
       leading={leading}
+      identityClassName="gap-2"
       identity={identity}
       actions={actions}
     />
@@ -304,7 +324,7 @@ function ChannelOverflowMenu({
       variant="ghost"
       size="icon-sm"
       aria-label="More channel options"
-      className={`${CHANNEL_OVERFLOW_GAP_CLASS_NAME} text-muted-foreground hover:text-foreground ${activeInside ? "bg-accent text-foreground" : ""} ${!hasDesktopItems && onMobileRename ? "sm:hidden" : ""}`}
+      className={`text-muted-foreground hover:text-foreground ${activeInside ? "bg-accent text-foreground" : ""} ${!hasDesktopItems && onMobileRename ? "sm:hidden" : ""}`}
     />
   )
 

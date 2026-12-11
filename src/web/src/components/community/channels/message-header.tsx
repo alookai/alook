@@ -46,7 +46,7 @@ export function MessageHeader({
       </div>
       <div
         data-slot="message-header-actions"
-        className="ml-auto flex shrink-0 items-center text-muted-foreground"
+        className="ml-auto flex shrink-0 items-center gap-0.5 text-muted-foreground"
       >
         {actions}
       </div>
@@ -71,7 +71,7 @@ export function MessageHeaderMobileBack({
       onClick={onNavigate}
       disabled={!hydrated}
       className={cn(
-        "size-11 shrink-0 text-muted-foreground hover:text-foreground",
+        "-ml-3 size-11 shrink-0 text-muted-foreground hover:text-foreground",
         display === "viewport" && "sm:hidden",
       )}
       tooltip={label}

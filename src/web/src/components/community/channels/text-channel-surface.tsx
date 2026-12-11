@@ -26,7 +26,6 @@ import { ConversationSurface } from "./conversation-surface"
 import { useConversationFollowingBots } from "./channel-following-bots"
 import { buildMessageListProps } from "./build-message-list-props"
 import {
-  ChannelReadOnlyBadge,
   ChannelReadOnlyBanner,
   ChannelReadOnlyWriterNotice,
   PRIVATE_CHANNEL_LEAVE_DESCRIPTION,
@@ -171,7 +170,7 @@ export function TextChannelSurface({
               onSetNotifLevel={onSetNotificationLevel}
               mobileBack={onNavigateParent}
               isPrivate={isPrivate}
-              badge={isReadOnly ? <ChannelReadOnlyBadge /> : undefined}
+              isReadOnly={isReadOnly}
               leaveDescription={isPrivate ? PRIVATE_CHANNEL_LEAVE_DESCRIPTION : undefined}
               showLeave={canShowLeaveChannel}
               onLeave={onLeaveChannel ? async () => { await onLeaveChannel(); onNavigateParent?.() } : undefined}

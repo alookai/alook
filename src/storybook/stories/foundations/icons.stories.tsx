@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { useState } from "react"
 import { fn } from "storybook/test"
-import { Activity, Archive, ArchiveRestore, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, AtSign, Ban, Bell, BellOff, Bookmark, Bot, Box, Brain, CalendarDays, Camera, BarChart3, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUpIcon, CircleCheck, CircleDot, CircleAlert, PlusCircle, HelpCircle, CircleStop, Code2Icon, Copy, CreditCard, Database, Dices, Download, MoreHorizontal, MoreVertical, ExternalLink, Eye, File, FileImage, FileSpreadsheet, FileText, Folder, FolderLock, Gauge, Globe, Hash, Highlighter, HouseIcon, ImageIcon, ImageOff, ImagePlus, Inbox, InfoIcon, KeyRound, Link2, Link2Off, ListChevronsUpDown, ListFilter, Loader2, Lock, LockKeyhole, LogOut, Mail, MailWarning, Maximize, Maximize2, MessageSquare, MessageSquareLock, MessagesSquare, Minimize, MinusIcon, Monitor, MonitorDot, Moon, Network, Palette, Pause, Pencil, Pin, Play, Plus, Presentation, RefreshCw, Reply, RocketIcon, RotateCcw, Search, Settings, Share, Shield, Shuffle, Smartphone, Smile, SmilePlus, Square, Sun, Tag, Terminal, WrapText, Trash2, TriangleAlertIcon, Upload, User, UserMinus, UserPlus, UserRound, Users, UsersRound, Volume1, Volume2, VolumeX, WifiOff, X } from "@/components/icons/lucide"
+import { Activity, Archive, ArchiveRestore, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, AtSign, Ban, Bell, BellOff, Bookmark, Bot, BotOff, Box, Brain, CalendarDays, Camera, BarChart3, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUpIcon, CircleCheck, CircleDot, CircleAlert, PlusCircle, HelpCircle, CircleStop, Code2Icon, Copy, CreditCard, Database, Dices, Download, MoreHorizontal, MoreVertical, ExternalLink, Eye, File, FileImage, FileSpreadsheet, FileText, Folder, FolderLock, Gauge, Globe, Hash, Highlighter, HouseIcon, ImageIcon, ImageOff, ImagePlus, Inbox, InfoIcon, KeyRound, Link2, Link2Off, ListChevronsUpDown, ListFilter, Loader2, Lock, LockKeyhole, LogOut, Mail, MailWarning, Maximize, Maximize2, MessageSquare, MessageSquareLock, MessagesSquare, Minimize, MinusIcon, Monitor, MonitorDot, Moon, Network, Palette, Pause, Pencil, PencilOff, Pin, Play, Plus, Presentation, RefreshCw, Reply, RocketIcon, RotateCcw, Search, Settings, Share, Shield, Shuffle, Smartphone, Smile, SmilePlus, Square, Sun, Tag, Terminal, WrapText, Trash2, TriangleAlertIcon, Upload, User, UserMinus, UserPlus, UserRound, Users, UsersRound, Volume1, Volume2, VolumeX, WifiOff, X } from "@/components/icons/lucide"
 import { BriefcaseBusinessIcon, FileCode2, FileWarning, FileAudio, FileVideo, MousePointer2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -24,6 +24,7 @@ const identities: { name: string; Icon: typeof Activity; animated: boolean; alia
   { name: "bell-off", Icon: BellOff, animated: true, aliases: "BellOff" },
   { name: "bookmark", Icon: Bookmark, animated: true, aliases: "Bookmark" },
   { name: "bot", Icon: Bot, animated: true, aliases: "Bot" },
+  { name: "bot-off", Icon: BotOff, animated: true, aliases: "BotOff" },
   { name: "box", Icon: Box, animated: true, aliases: "Box" },
   { name: "brain", Icon: Brain, animated: true, aliases: "Brain" },
   { name: "briefcase-business", Icon: BriefcaseBusinessIcon, animated: false, aliases: "BriefcaseBusinessIcon" },
@@ -99,6 +100,7 @@ const identities: { name: string; Icon: typeof Activity; animated: boolean; alia
   { name: "palette", Icon: Palette, animated: true, aliases: "Palette" },
   { name: "pause", Icon: Pause, animated: true, aliases: "Pause" },
   { name: "pencil", Icon: Pencil, animated: true, aliases: "Pencil, PencilIcon" },
+  { name: "pencil-off", Icon: PencilOff, animated: true, aliases: "PencilOff" },
   { name: "pin", Icon: Pin, animated: true, aliases: "Pin" },
   { name: "play", Icon: Play, animated: true, aliases: "Play" },
   { name: "plus", Icon: Plus, animated: true, aliases: "Plus, PlusIcon" },
