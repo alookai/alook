@@ -378,11 +378,13 @@ test.describe("channel & member admin", () => {
     await alicePage.waitForURL(new RegExp(generalId), { timeout: 20_000, waitUntil: "commit" })
     await expect(alicePage.getByTestId(tid.composerInput)).toBeVisible({ timeout: 15_000 })
 
-    // 1. Open Create channel dialog from sidebar context menu and toggle Read-only ON.
+    // 1. Open Create channel dialog from sidebar context menu, expand Advanced, and toggle Read-only ON.
     await alicePage.getByTestId(tid.channelSidebarScroll).click({ button: "right", position: { x: 80, y: 260 } })
     await alicePage.getByRole("menuitem", { name: "Create channel" }).click()
-    await expect(alicePage.getByTestId(tid.channelReadOnlySwitch)).toBeVisible({ timeout: 10_000 })
+    await expect(alicePage.getByTestId(tid.createChannelAdvancedToggle)).toBeVisible({ timeout: 10_000 })
     await alicePage.getByLabel("Channel name").fill("announcements")
+    await alicePage.getByTestId(tid.createChannelAdvancedToggle).click()
+    await expect(alicePage.getByTestId(tid.channelReadOnlySwitch)).toBeVisible({ timeout: 5_000 })
     await alicePage.getByTestId(tid.channelReadOnlySwitch).click()
     await expect(alicePage.getByTestId(tid.channelReadOnlySwitch)).toHaveAttribute("aria-checked", "true")
     const createChannelResPromise = alicePage.waitForResponse((res) =>

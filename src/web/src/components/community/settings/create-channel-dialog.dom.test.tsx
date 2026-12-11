@@ -92,8 +92,9 @@ describe("CreateChannelDialog bot permissions", () => {
     })
   })
 
-  it("omits the tightening help trigger in create mode even when selecting read or none", async () => {
+  it("collapses permissions under Advanced in create mode, preserves edits across collapse, and omits the tightening help trigger", async () => {
     const user = setupUser()
+    const onCreate = vi.fn()
 
     render(
       <CreateChannelDialog
@@ -101,9 +102,17 @@ describe("CreateChannelDialog bot permissions", () => {
         canEditPostingPolicy
         canEditBotDefaultPermission
         onClose={vi.fn()}
-        onCreate={vi.fn()}
+        onCreate={onCreate}
       />,
     )
+
+    const advancedToggle = screen.getByTestId(tid.createChannelAdvancedToggle)
+    expect(advancedToggle).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByTestId(tid.channelReadOnlySwitch)).toBeNull()
+    expect(screen.queryByTestId(tid.channelBotPermissionSelect)).toBeNull()
+
+    await user.click(advancedToggle)
+    expect(advancedToggle).toHaveAttribute("aria-expanded", "true")
 
     const selectTrigger = screen.getByTestId(tid.channelBotPermissionSelect)
     expect(screen.getByText("Server bots can read and post here")).toBeVisible()
@@ -113,8 +122,40 @@ describe("CreateChannelDialog bot permissions", () => {
     expect(screen.getByText("Bots can read and wake on @mention")).toBeVisible()
     expect(screen.queryByTestId(tid.channelBotPermissionHelp)).toBeNull()
 
+    await user.click(screen.getByTestId(tid.channelReadOnlySwitch))
     await chooseBotPermissionOption(user, selectTrigger, "none")
     expect(screen.getByText("Hidden from bots unless granted access")).toBeVisible()
     expect(screen.queryByTestId(tid.channelBotPermissionHelp)).toBeNull()
+
+    // Collapsing Advanced preserves customized settings and summarizes them quietly on the toggle row.
+    await user.click(advancedToggle)
+    expect(advancedToggle).toHaveAttribute("aria-expanded", "false")
+    expect(advancedToggle).toHaveTextContent("Read-only · Bots: No access")
+    expect(screen.queryByTestId(tid.channelReadOnlySwitch)).toBeNull()
+
+    await user.type(screen.getByLabelText("Channel name"), "alerts")
+    await user.click(screen.getByTestId(tid.createChannelSubmit))
+    expect(onCreate).toHaveBeenCalledWith({
+      name: "alerts",
+      type: "text",
+      postingPolicy: "admins_only",
+      botDefaultPermission: "none",
+    })
+  })
+
+  it("omits the Advanced section in create mode when neither permission option can be edited", () => {
+    render(
+      <CreateChannelDialog
+        category="Private"
+        canEditPostingPolicy={false}
+        canEditBotDefaultPermission={false}
+        onClose={vi.fn()}
+        onCreate={vi.fn()}
+      />,
+    )
+
+    expect(screen.queryByTestId(tid.createChannelAdvancedToggle)).toBeNull()
+    expect(screen.queryByTestId(tid.channelReadOnlySwitch)).toBeNull()
+    expect(screen.queryByTestId(tid.channelBotPermissionSelect)).toBeNull()
   })
 })
