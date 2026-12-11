@@ -570,6 +570,16 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/css-testid-prefix-collision-contract.test.ts",
+      "prefixes": [
+        "src/web/src/components/",
+        "src/web/src/app/",
+        "src/web/blog/src/",
+        "src/storybook/",
+        "src/web/src/lib/community/testids.ts"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
       "prefixes": [
         "src/shared/src/",

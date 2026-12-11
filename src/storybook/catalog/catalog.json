@@ -10810,6 +10810,18 @@
       "source": "src/storybook/stories/business/navigation.stories.tsx"
     },
     {
+      "id": "web-business-navigation--channel-permission-badges-technostalgia",
+      "title": "Web/Business/Navigation",
+      "name": "Channel Permission Badges Technostalgia",
+      "source": "src/storybook/stories/business/navigation.stories.tsx"
+    },
+    {
+      "id": "web-business-navigation--channel-permission-badges-technostalgia-dark",
+      "title": "Web/Business/Navigation",
+      "name": "Channel Permission Badges Technostalgia Dark",
+      "source": "src/storybook/stories/business/navigation.stories.tsx"
+    },
+    {
       "id": "web-business-open-artifact--cards",
       "title": "Web/Business/Open Artifact",
       "name": "Cards",

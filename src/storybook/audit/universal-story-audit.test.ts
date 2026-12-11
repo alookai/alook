@@ -3,6 +3,7 @@ import {
   checkActionBarBounds,
   checkBrokenImages,
   checkInteractiveHitTest,
+  checkLucideIconBorderRadius,
   checkRootHorizontalOverflow,
   checkVirtualRowOverlaps,
   createRuntimeHygieneCollector,
@@ -172,5 +173,42 @@ describe("universal-story-audit probe", () => {
     }
     const afterNodes = document.body.querySelectorAll("*").length
     expect(afterNodes - beforeNodes).toBe(0)
+  })
+
+  it("flags visible svg.lucide icons with non-zero border-radius and passes clean, hidden, or non-lucide SVGs", () => {
+    const host = createHost()
+    host.innerHTML = `
+      <svg class="lucide lucide-lock" data-testid="community-channel-row-read-only-ch1" width="14" height="14" style="border-radius: 10px;"></svg>
+      <svg class="lucide lucide-bot-off" width="14" height="14" style="border-bottom-left-radius: 4px;"></svg>
+      <svg class="lucide lucide-hash" width="14" height="14" style="border-radius: 50%;"></svg>
+      <svg class="lucide lucide-check" width="14" height="14" style="border-radius: 0px;"></svg>
+      <svg class="lucide lucide-bell-off" width="14" height="14" style="display: none; border-radius: 10px;"></svg>
+      <svg class="custom-avatar-svg" width="16" height="16" style="border-radius: 8px;"></svg>
+    `
+
+    const violations = checkLucideIconBorderRadius(host, "synthetic")
+    expect(violations).toHaveLength(3)
+    expect(violations[0]).toMatchObject({
+      stage: "synthetic",
+      iconClass: "lucide-lock",
+      testId: "community-channel-row-read-only-ch1",
+      borderRadius: "10px",
+    })
+    expect(violations[1]).toMatchObject({
+      stage: "synthetic",
+      iconClass: "lucide-bot-off",
+      testId: null,
+    })
+    expect(violations[2]).toMatchObject({
+      stage: "synthetic",
+      iconClass: "lucide-hash",
+      testId: null,
+    })
+
+    for (const svg of host.querySelectorAll<SVGSVGElement>("svg.lucide")) {
+      svg.style.borderRadius = "0px"
+      svg.style.borderBottomLeftRadius = "0px"
+    }
+    expect(checkLucideIconBorderRadius(host, "fixed")).toEqual([])
   })
 })

@@ -172,3 +172,66 @@ export const RailSeamTechnostalgiaDark: Story = {
 export const RailSeamShipmas: Story = {
   render: () => <RailSeamAndUnreadExample pack="shipmas" dark />,
 }
+
+function ChannelPermissionBadgesExample({ dark = false }: { dark?: boolean }) {
+  const [activeChannel, setActiveChannel] = useState("perm-announcements")
+  const categories = [
+    {
+      id: "perm-cat",
+      name: "Channels",
+      channels: [
+        {
+          id: "perm-announcements",
+          name: "announcements",
+          type: "text" as const,
+          active: false,
+          unread: false,
+          postingPolicy: "admins_only" as const,
+        },
+        {
+          id: "perm-human-only",
+          name: "human-only",
+          type: "text" as const,
+          active: false,
+          unread: true,
+          botDefaultPermission: "none" as const,
+        },
+        {
+          id: "perm-locked-human-only",
+          name: "exec-notices",
+          type: "text" as const,
+          active: false,
+          unread: false,
+          postingPolicy: "admins_only" as const,
+          botDefaultPermission: "none" as const,
+        },
+      ],
+    },
+  ]
+  return (
+    <div
+      data-alook="app-shell"
+      data-slot="community-shell-root"
+      data-tn-mode={dark ? "dark" : "light"}
+      className={`${technostalgia.theme} flex h-96 w-72 overflow-hidden bg-sidebar`}
+    >
+      <ChannelSidebarTreeOwner
+        scopeKey={`perm-badges:${dark ? "dark" : "light"}`}
+        categories={categories}
+        serverName="Studio"
+        activeChannel={activeChannel}
+        setActiveChannel={setActiveChannel}
+        isAdmin
+        currentUserId="demo-viewer"
+      />
+    </div>
+  )
+}
+
+export const ChannelPermissionBadgesTechnostalgia: Story = {
+  render: () => <ChannelPermissionBadgesExample />,
+}
+
+export const ChannelPermissionBadgesTechnostalgiaDark: Story = {
+  render: () => <ChannelPermissionBadgesExample dark />,
+}

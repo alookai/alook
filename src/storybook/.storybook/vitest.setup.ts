@@ -13,6 +13,7 @@ type StoryAuditParameters = {
   skipViewportPerturbations?: boolean
   skipHorizontalOverflowCheck?: boolean
   skipBrokenImageCheck?: boolean
+  skipLucideIconBorderRadiusCheck?: boolean
   skipThemeParity?: boolean
   allowConsoleErrorPatterns?: Array<string | RegExp>
   allowFailedAssetPatterns?: Array<string | RegExp>
@@ -95,6 +96,7 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
       skipViewportPerturbations: auditParams.skipViewportPerturbations ?? hasPinnedViewport,
       skipHorizontalOverflowCheck: auditParams.skipHorizontalOverflowCheck ?? false,
       skipBrokenImageCheck: auditParams.skipBrokenImageCheck ?? false,
+      skipLucideIconBorderRadiusCheck: auditParams.skipLucideIconBorderRadiusCheck ?? false,
       skipThemeParity: auditParams.skipThemeParity ?? false,
       mountDurationMs,
       runtimeCollector: state?.runtime,
@@ -151,6 +153,12 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
         `broken images: ${report.geometry.brokenImages.map((img) => (img.reason ? `${img.src} (${img.reason})` : img.src)).join(" | ")}`,
       )
     }
+    if (report.geometry.lucideIconBorderRadiusViolations.length > 0) {
+      const sample = report.geometry.lucideIconBorderRadiusViolations[0]!
+      hardFailures.push(
+        `lucide icon border-radius (${report.geometry.lucideIconBorderRadiusViolations.length}): [${sample.stage}] svg.${sample.iconClass}${sample.testId ? `[data-testid="${sample.testId}"]` : ""} has border-radius=${sample.borderRadius}`,
+      )
+    }
     if (report.performance.domNodeCount > MAX_SAFE_DOM_NODES) {
       hardFailures.push(
         `excessive DOM nodes: ${report.performance.domNodeCount} exceeds ceiling ${MAX_SAFE_DOM_NODES}`,
@@ -173,6 +181,12 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
         const sample = report.themeParity.darkActionBarViolations[0]!
         hardFailures.push(
           `dark theme action bar bounds: ${sample.reason} bar=[${sample.barTop},${sample.barBottom}] wrapper=[${sample.wrapperTop},${sample.wrapperBottom}]`,
+        )
+      }
+      if (report.themeParity.darkLucideIconBorderRadiusViolations.length > 0) {
+        const sample = report.themeParity.darkLucideIconBorderRadiusViolations[0]!
+        hardFailures.push(
+          `dark theme lucide icon border-radius (${report.themeParity.darkLucideIconBorderRadiusViolations.length}): svg.${sample.iconClass}${sample.testId ? `[data-testid="${sample.testId}"]` : ""} has border-radius=${sample.borderRadius}`,
         )
       }
     }
