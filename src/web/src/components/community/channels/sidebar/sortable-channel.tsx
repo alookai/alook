@@ -7,8 +7,7 @@ import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import { useCommunityPreviewNavigation } from "../../shell/community-preview-navigation"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import { BotOff } from "lucide-react"
-import { BellOff, Loader2, Lock, Pencil, Trash2, Users } from "@/components/icons/lucide";
+import { BellOff, BotOff, Loader2, Pencil, PencilOff, Trash2, Users } from "@/components/icons/lucide";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { EntityIcon } from "../../entity-icon"
 import { ChannelDndBinding, useChannelDndRow } from "./channel-dnd"
@@ -152,7 +151,7 @@ export const SortableChannel = memo(function SortableChannel({
       </span>
       {ch.type !== "forum" ? <ChannelRowFollowingBots channelId={ch.id} active={active} /> : null}
       {ch.postingPolicy === "admins_only" ? (
-      <Lock
+      <PencilOff
         data-testid={tid.channelRowReadOnly(ch.id)}
         aria-hidden="true"
         className="pointer-events-none size-3.5 shrink-0 opacity-65"

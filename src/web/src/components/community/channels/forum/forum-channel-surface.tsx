@@ -15,7 +15,6 @@ import type { NewForumThread } from "@/components/community/channels/forum/creat
 import type { ComposerProps } from "@/components/community/messages/composer/composer"
 import { ForumSurface } from "@/components/community/channels/forum/forum-surface"
 import {
-  ChannelReadOnlyBadge,
   ChannelReadOnlyWriterNotice,
   PRIVATE_CHANNEL_LEAVE_DESCRIPTION,
 } from "../channel-read-only"
@@ -137,7 +136,7 @@ export function ForumChannelSurface({
           mobileBack={onNavigateParent}
           tools={{ threads: false, pinned: false }}
           isPrivate={isPrivate}
-          badge={isReadOnly ? <ChannelReadOnlyBadge /> : undefined}
+          isReadOnly={isReadOnly}
           leaveDescription={isPrivate ? PRIVATE_CHANNEL_LEAVE_DESCRIPTION : undefined}
           showLeave={canShowLeaveChannel}
           onLeave={onLeaveChannel ? async () => { await onLeaveChannel(); onNavigateParent?.() } : undefined}

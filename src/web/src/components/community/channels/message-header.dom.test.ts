@@ -16,6 +16,7 @@ describe("MessageHeader", () => {
     expect(header).toHaveClass("h-12")
     expect(header.querySelector('[data-zone="leading"]')).not.toBeNull()
     expect(header.querySelector('[data-slot="message-header-identity"]')).toHaveTextContent("Identity")
+    expect(header.querySelector('[data-slot="message-header-actions"]')).toHaveClass("gap-0.5")
     expect(header.querySelector('[data-slot="message-header-actions"]')).toContainElement(
       screen.getByRole("button", { name: "Action" }),
     )
@@ -27,7 +28,7 @@ describe("MessageHeader", () => {
     render(createElement(MessageHeaderMobileBack, { onNavigate }))
 
     const back = screen.getByRole("button", { name: "Back" })
-    expect(back).toHaveClass("size-11", "sm:hidden")
+    expect(back).toHaveClass("-ml-3", "size-11", "sm:hidden")
     await user.click(back)
     expect(onNavigate).toHaveBeenCalledOnce()
   })

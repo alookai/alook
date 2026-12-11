@@ -31,7 +31,6 @@ import { ConversationSurface } from "./conversation-surface"
 import { useConversationFollowingBots } from "./channel-following-bots"
 import { buildMessageListProps } from "./build-message-list-props"
 import {
-  ChannelReadOnlyBadge,
   ChannelReadOnlyBanner,
   ChannelReadOnlyWriterNotice,
 } from "./channel-read-only"
@@ -337,7 +336,7 @@ export function ThreadChannelSurface({
               tools={{ threads: false, ...(serverId === null ? { pinned: false } : {}) }}
               onRename={parentChannelId && !compactActions ? rename : undefined}
               isPrivate={isPrivate}
-              badge={isReadOnly ? <ChannelReadOnlyBadge /> : undefined}
+              isReadOnly={isReadOnly}
               showLeave={!compactActions && canShowLeaveChannel}
               onLeave={!compactActions && onLeaveChannel ? async () => { await onLeaveChannel(); onNavigateParent() } : undefined}
               compactActions={compactActions}

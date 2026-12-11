@@ -1,6 +1,6 @@
 "use client"
 
-import { ChevronRight, Lock } from "@/components/icons/lucide"
+import { ChevronRight, PencilOff } from "@/components/icons/lucide"
 import { Card, CardContent } from "@/components/ui/card"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
@@ -8,26 +8,12 @@ import { cn } from "@/lib/utils"
 export const PRIVATE_CHANNEL_LEAVE_DESCRIPTION =
   "You'll lose access until you're added back. Any of your bots here will also be removed unless you allow unattended bots in Bot privacy."
 
-export function ChannelReadOnlyBadge() {
-  return (
-    <span
-      data-slot="channel-header-read-only"
-      data-testid={tid.channelReadOnlyBadge}
-      aria-label="Read-only channel"
-      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium leading-none text-muted-foreground"
-    >
-      <Lock className="size-3 shrink-0" aria-hidden="true" />
-      <span className="hidden sm:inline">Read-only</span>
-    </span>
-  )
-}
-
 export function ChannelReadOnlyBanner() {
   return (
     <div data-testid={tid.channelReadOnlyBanner} className="px-4 pb-4 pt-2">
       <Card size="sm" className="bg-muted/35">
         <CardContent className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Lock className="size-3.5 shrink-0" aria-hidden="true" />
+          <PencilOff className="size-3.5 shrink-0" aria-hidden="true" />
           <span>This channel is read-only. Only admins and allowed posters can post.</span>
         </CardContent>
       </Card>
@@ -69,7 +55,7 @@ export function ChannelReadOnlyWriterNotice({
               : "bg-muted/45 py-1",
           )}
         >
-          <Lock className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <PencilOff className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span>Read-only</span>
           <ChevronRight className="size-3 shrink-0 opacity-60" aria-hidden="true" />
         </button>
@@ -80,7 +66,7 @@ export function ChannelReadOnlyWriterNotice({
             inline ? "h-full rounded-full bg-background px-2.5" : "px-1 py-1",
           )}
         >
-          <Lock className="size-3 shrink-0" aria-hidden="true" />
+          <PencilOff className="size-3 shrink-0" aria-hidden="true" />
           <span>Read-only</span>
         </span>
       )}

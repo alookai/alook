@@ -10,7 +10,7 @@
     "server-output": 7,
     "composition": 393,
     "environment": 15,
-    "direct": 176,
+    "direct": 178,
     "nonvisual": 33
   },
   "entries": [
@@ -2510,7 +2510,6 @@
       "source": "src/web/src/components/community/channels/channel-read-only.tsx",
       "application": "Web",
       "candidates": [
-        "ChannelReadOnlyBadge",
         "ChannelReadOnlyBanner",
         "ChannelReadOnlyWriterNotice"
       ],
@@ -7379,6 +7378,21 @@
       "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/icons/animateicons/bot-off.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotOffIcon"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-foundations-icons--all-identities",
+          "region": "bot-off row; current 16px and 24px icons"
+        }
+      ],
+      "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/icons/animateicons/bot.tsx",
       "application": "Web",
       "candidates": [
@@ -8379,6 +8393,21 @@
         {
           "story": "web-foundations-icons--all-identities",
           "region": "pause row; current 16px and 24px icons"
+        }
+      ],
+      "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/icons/animateicons/pencil-off.tsx",
+      "application": "Web",
+      "candidates": [
+        "PencilOffIcon"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-foundations-icons--all-identities",
+          "region": "pencil-off row; current 16px and 24px icons"
         }
       ],
       "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
@@ -10429,6 +10458,30 @@
       "title": "Web/Business/Composer suggestions",
       "name": "Unavailable",
       "source": "src/storybook/stories/business/composer-suggestions.stories.tsx"
+    },
+    {
+      "id": "web-business-conversation-headers--desktop-default",
+      "title": "Web/Business/Conversation Headers",
+      "name": "Desktop Default",
+      "source": "src/storybook/stories/business/conversation-headers.stories.tsx"
+    },
+    {
+      "id": "web-business-conversation-headers--desktop-technostalgia",
+      "title": "Web/Business/Conversation Headers",
+      "name": "Desktop Technostalgia",
+      "source": "src/storybook/stories/business/conversation-headers.stories.tsx"
+    },
+    {
+      "id": "web-business-conversation-headers--mobile-default",
+      "title": "Web/Business/Conversation Headers",
+      "name": "Mobile Default",
+      "source": "src/storybook/stories/business/conversation-headers.stories.tsx"
+    },
+    {
+      "id": "web-business-conversation-headers--mobile-technostalgia",
+      "title": "Web/Business/Conversation Headers",
+      "name": "Mobile Technostalgia",
+      "source": "src/storybook/stories/business/conversation-headers.stories.tsx"
     },
     {
       "id": "web-business-conversation-surfaces--text-channel",

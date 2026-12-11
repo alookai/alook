@@ -153,7 +153,7 @@ export function DmHeaderSkeleton({ onBack, onRetryIdentity, retryingIdentity, ti
   return (
     <MessageHeader
       leading={onBack && onRetryIdentity ? <MessageHeaderMobileBack onNavigate={onBack} /> : onBack ? (
-        <div data-slot="loading-mobile-leading" aria-hidden className="grid size-11 shrink-0 place-items-center sm:hidden">
+        <div data-slot="loading-mobile-leading" aria-hidden className="-ml-3 grid size-11 shrink-0 place-items-center sm:hidden">
           <Skeleton className="size-6 rounded-md" />
         </div>
       ) : undefined}

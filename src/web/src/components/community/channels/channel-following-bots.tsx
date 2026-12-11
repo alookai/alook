@@ -216,7 +216,7 @@ export function FollowingBotsToggleButton({
       aria-controls={open ? controlsId : undefined}
       onClick={onToggle}
       className={cn(
-        "gap-1.5 px-2.5 text-muted-foreground hover:text-foreground",
+        "gap-1.5 px-1.5 text-muted-foreground hover:text-foreground",
         open && "bg-accent text-foreground",
       )}
     >
