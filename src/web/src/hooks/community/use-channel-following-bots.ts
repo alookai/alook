@@ -14,6 +14,130 @@ import { useCommunityOnlineAccount } from "./community-origin"
 
 export type { ChannelFollowingBot } from "@/lib/community/bots/bots"
 
+type LiveBotActivityEntry = {
+  running: boolean
+  revision: number
+}
+
+type LiveBotActivityState = {
+  accountId: string | null
+  lifecycleGeneration: number
+  revision: number
+  byUserId: Map<string, LiveBotActivityEntry>
+}
+
+const liveBotActivityByClient = new WeakMap<QueryClient, LiveBotActivityState>()
+
+function getLiveBotActivityState(queryClient: QueryClient, create = false): LiveBotActivityState | null {
+  const registry = getCommunityDbRegistry(queryClient)
+  const accountId = registry?.accountId ?? null
+  const lifecycleGeneration = registry?.runtime.lifecycle.get().generation ?? 0
+  const existing = liveBotActivityByClient.get(queryClient)
+  if (
+    existing
+    && existing.accountId === accountId
+    && existing.lifecycleGeneration === lifecycleGeneration
+  ) {
+    return existing
+  }
+  if (!create) {
+    if (existing) liveBotActivityByClient.delete(queryClient)
+    return null
+  }
+  const fresh: LiveBotActivityState = {
+    accountId,
+    lifecycleGeneration,
+    revision: 0,
+    byUserId: new Map(),
+  }
+  liveBotActivityByClient.set(queryClient, fresh)
+  return fresh
+}
+
+function getLiveBotActivityRevision(queryClient: QueryClient): number {
+  return getLiveBotActivityState(queryClient)?.revision ?? 0
+}
+
+function recordLiveBotActivity(queryClient: QueryClient, userId: string, running: boolean): void {
+  const state = getLiveBotActivityState(queryClient, true)!
+  state.revision += 1
+  state.byUserId.set(userId, { running, revision: state.revision })
+}
+
+export function clearLiveBotActivity(queryClient: QueryClient): void {
+  const state = getLiveBotActivityState(queryClient)
+  if (!state) return
+  state.byUserId.clear()
+}
+
+function isBotKnownOffline(queryClient: QueryClient, userId: string): boolean {
+  return getCommunityDbRegistry(queryClient)?.runtime.ws.get().presenceByUserId.get(userId) === "offline"
+}
+
+function resolveFollowingBotUpdateRunning(
+  queryClient: QueryClient,
+  botId: string,
+  incomingRunning: boolean,
+): boolean {
+  if (isBotKnownOffline(queryClient, botId)) {
+    recordLiveBotActivity(queryClient, botId, false)
+    return false
+  }
+  const live = getLiveBotActivityState(queryClient)?.byUserId.get(botId)
+  if (!incomingRunning && live?.running) {
+    return true
+  }
+  if (incomingRunning) {
+    recordLiveBotActivity(queryClient, botId, true)
+    return true
+  }
+  return incomingRunning
+}
+
+function reconcileFollowingBotsWithLiveActivity(
+  queryClient: QueryClient,
+  bots: readonly ChannelFollowingBot[],
+  fetchStartRevision: number,
+): ChannelFollowingBot[] {
+  const state = getLiveBotActivityState(queryClient)
+  let changed = false
+  const next = bots.map((bot) => {
+    const live = state?.byUserId.get(bot.id)
+    if (live && live.revision > fetchStartRevision) {
+      if (live.running !== bot.running) {
+        changed = true
+        return { ...bot, running: live.running }
+      }
+      return bot
+    }
+    if (live && live.running !== bot.running) {
+      // Authoritative HTTP response supersedes older pre-fetch WS state.
+      state!.byUserId.set(bot.id, { running: bot.running, revision: live.revision })
+    }
+    return bot
+  })
+  return changed ? sortFollowingBots(next) : [...bots]
+}
+
+function reconcileSidebarFollowingBotsWithLiveActivity(
+  queryClient: QueryClient,
+  channels: Record<string, ChannelFollowingBot[]>,
+  fetchStartRevision: number,
+): Record<string, ChannelFollowingBot[]> {
+  let changed = false
+  const next: Record<string, ChannelFollowingBot[]> = {}
+  for (const [channelId, list] of Object.entries(channels)) {
+    const reconciled = reconcileFollowingBotsWithLiveActivity(queryClient, list, fetchStartRevision)
+    if (!followingBotListsEqual(list, reconciled)) {
+      changed = true
+      next[channelId] = reconciled
+    } else {
+      next[channelId] = list
+    }
+  }
+  return changed ? next : channels
+}
+
 export type ChannelFollowingBotsResponse = {
   bots: ChannelFollowingBot[]
 }
@@ -224,32 +348,42 @@ export function applyBotFollowUpdateToCache(
   queryClient: QueryClient,
   event: CommunityBotFollowUpdate,
 ): boolean {
-  const sidebarOk = applyBotFollowUpdateToSidebarCaches(queryClient, event)
+  const resolvedEvent: CommunityBotFollowUpdate =
+    event.state === "following" && event.bot
+      ? {
+          ...event,
+          bot: {
+            ...event.bot,
+            running: resolveFollowingBotUpdateRunning(queryClient, event.botId, event.bot.running),
+          },
+        }
+      : event
+  const sidebarOk = applyBotFollowUpdateToSidebarCaches(queryClient, resolvedEvent)
 
-  const key = communityKeys.channelFollowingBots(event.channelId)
+  const key = communityKeys.channelFollowingBots(resolvedEvent.channelId)
   const existing = queryClient.getQueryData<ChannelFollowingBotsResponse>(key)
   if (!existing) return sidebarOk
 
-  if (event.state === "unfollowed") {
-    const nextBots = existing.bots.filter((bot) => bot.id !== event.botId)
+  if (resolvedEvent.state === "unfollowed") {
+    const nextBots = existing.bots.filter((bot) => bot.id !== resolvedEvent.botId)
     if (nextBots.length !== existing.bots.length) {
       queryClient.setQueryData<ChannelFollowingBotsResponse>(key, { bots: nextBots })
     }
     return sidebarOk
   }
 
-  const idx = existing.bots.findIndex((bot) => bot.id === event.botId)
+  const idx = existing.bots.findIndex((bot) => bot.id === resolvedEvent.botId)
   if (idx !== -1) {
     const current = existing.bots[idx]!
     const nextBot: ChannelFollowingBot = {
       ...current,
-      ...(event.bot ? {
-        name: event.bot.name,
-        discriminator: event.bot.discriminator,
-        avatar: event.bot.avatar,
-        running: event.bot.running,
+      ...(resolvedEvent.bot ? {
+        name: resolvedEvent.bot.name,
+        discriminator: resolvedEvent.bot.discriminator,
+        avatar: resolvedEvent.bot.avatar,
+        running: resolvedEvent.bot.running,
       } : {}),
-      lastActivityAt: newerIso(current.lastActivityAt, event.updatedAt),
+      lastActivityAt: newerIso(current.lastActivityAt, resolvedEvent.updatedAt),
     }
     const nextBots = existing.bots.slice()
     nextBots[idx] = nextBot
@@ -259,17 +393,17 @@ export function applyBotFollowUpdateToCache(
     return sidebarOk
   }
 
-  if (!event.bot) return false
+  if (!resolvedEvent.bot) return false
 
   const nextBots = sortFollowingBots([
     ...existing.bots,
     {
-      id: event.botId,
-      name: event.bot.name,
-      discriminator: event.bot.discriminator,
-      avatar: event.bot.avatar,
-      running: event.bot.running,
-      lastActivityAt: event.updatedAt,
+      id: resolvedEvent.botId,
+      name: resolvedEvent.bot.name,
+      discriminator: resolvedEvent.bot.discriminator,
+      avatar: resolvedEvent.bot.avatar,
+      running: resolvedEvent.bot.running,
+      lastActivityAt: resolvedEvent.updatedAt,
     },
   ])
   queryClient.setQueryData<ChannelFollowingBotsResponse>(key, { bots: nextBots })
@@ -280,6 +414,7 @@ export function clearFollowingBotRunningInCache(
   queryClient: QueryClient,
   userId: string,
 ): void {
+  recordLiveBotActivity(queryClient, userId, false)
   mapBotListsAcrossCaches(queryClient, (list) => {
     const idx = list.findIndex((bot) => bot.id === userId && bot.running)
     if (idx === -1) return null
@@ -298,6 +433,7 @@ export function patchFollowingBotStatusInCache(
 ): void {
   const nextRunning = isBotActivityActive(statusEmoji, statusText)
   const isActivityPreset = isBotActivityStatus(statusEmoji, statusText)
+  recordLiveBotActivity(queryClient, userId, nextRunning)
   mapBotListsAcrossCaches(queryClient, (list) => {
     const idx = list.findIndex((bot) => bot.id === userId)
     if (idx === -1) return null
@@ -504,12 +640,19 @@ export function useChannelFollowingBots(
       : communityKeys.channelFollowingBots("__none__"),
     queryFn: async ({ signal }) => {
       const targetChannelId = channelId!
+      const fetchStartRevision = getLiveBotActivityRevision(queryClient)
       const data = await apiFetch<ChannelFollowingBotsResponse>(
         `/api/community/channels/${encodeURIComponent(targetChannelId)}/following-bots`,
         { signal },
       )
       if (Array.isArray(data?.bots)) {
-        syncChannelFollowingBotsToSidebarCaches(queryClient, targetChannelId, data.bots)
+        const reconciledBots = reconcileFollowingBotsWithLiveActivity(
+          queryClient,
+          data.bots,
+          fetchStartRevision,
+        )
+        syncChannelFollowingBotsToSidebarCaches(queryClient, targetChannelId, reconciledBots)
+        return { bots: reconciledBots }
       }
       return data
     },
@@ -548,17 +691,30 @@ export function useServerFollowingBots(
   serverId: string | null,
   enabled = true,
 ): Record<string, ChannelFollowingBot[]> {
+  const queryClient = useQueryClient()
   const onlineAccount = useCommunityOnlineAccount()
   const active = Boolean(serverId) && enabled && onlineAccount
   const query = useQuery({
     queryKey: serverId
       ? communityKeys.serverFollowingBots(serverId)
       : communityKeys.serverFollowingBots("__none__"),
-    queryFn: ({ signal }) =>
-      apiFetch<SidebarFollowingBotsResponse>(
+    queryFn: async ({ signal }) => {
+      const fetchStartRevision = getLiveBotActivityRevision(queryClient)
+      const data = await apiFetch<SidebarFollowingBotsResponse>(
         `/api/community/servers/${encodeURIComponent(serverId!)}/following-bots`,
         { signal },
-      ),
+      )
+      if (data?.channels) {
+        return {
+          channels: reconcileSidebarFollowingBotsWithLiveActivity(
+            queryClient,
+            data.channels,
+            fetchStartRevision,
+          ),
+        }
+      }
+      return data
+    },
     enabled: active,
     staleTime: FOLLOWING_BOTS_STALE_MS,
   })
@@ -568,15 +724,28 @@ export function useServerFollowingBots(
 export function useDmFollowingBots(
   enabled = true,
 ): Record<string, ChannelFollowingBot[]> {
+  const queryClient = useQueryClient()
   const onlineAccount = useCommunityOnlineAccount()
   const active = enabled && onlineAccount
   const query = useQuery({
     queryKey: communityKeys.dmFollowingBots(),
-    queryFn: ({ signal }) =>
-      apiFetch<SidebarFollowingBotsResponse>(
+    queryFn: async ({ signal }) => {
+      const fetchStartRevision = getLiveBotActivityRevision(queryClient)
+      const data = await apiFetch<SidebarFollowingBotsResponse>(
         "/api/community/users/me/dms/following-bots",
         { signal },
-      ),
+      )
+      if (data?.channels) {
+        return {
+          channels: reconcileSidebarFollowingBotsWithLiveActivity(
+            queryClient,
+            data.channels,
+            fetchStartRevision,
+          ),
+        }
+      }
+      return data
+    },
     enabled: active,
     staleTime: FOLLOWING_BOTS_STALE_MS,
   })

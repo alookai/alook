@@ -1073,4 +1073,46 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     expect(capturedQueryClient.getQueryState(communityKeys.invitableFriends("srv_b"))?.isInvalidated).toBe(true)
     expect(summary.failureCount).toBe(0)
   })
+
+  it("refreshes focused and sidebar following-bots on foreground recovery and reuses the run on immediate reconnect", async () => {
+    const { reconcileCommunityForeground, reconcileCommunityWsReconnect } = await import("./reconnect")
+    const { communityWsReconnectPolicies } = await import("./registry")
+    const { client, runtime } = await createCommunityQueryOwner("u_fg")
+    runtime.ui.actions.setCurrentServerId("srv_fg")
+    runtime.ui.actions.subscribe({ channelId: "ch_fg" })
+
+    const chKey = communityKeys.channelFollowingBots("ch_fg")
+    const srvKey = communityKeys.serverFollowingBots("srv_fg")
+    const dmKey = communityKeys.dmFollowingBots()
+    client.setQueryData(chKey, { bots: [] })
+    client.setQueryData(srvKey, { channels: {} })
+    client.setQueryData(dmKey, { channels: {} })
+
+    const channelFetch = vi.fn(async () => ({ bots: [] }))
+    const serverFetch = vi.fn(async () => ({ channels: {} }))
+    const dmFetch = vi.fn(async () => ({ channels: {} }))
+    const subs = [
+      new QueryObserver(client, { queryKey: chKey, queryFn: channelFetch, staleTime: Infinity }).subscribe(() => {}),
+      new QueryObserver(client, { queryKey: srvKey, queryFn: serverFetch, staleTime: Infinity }).subscribe(() => {}),
+      new QueryObserver(client, { queryKey: dmKey, queryFn: dmFetch, staleTime: Infinity }).subscribe(() => {}),
+    ]
+
+    try {
+      await reconcileCommunityForeground(client)
+      expect(channelFetch).toHaveBeenCalledTimes(1)
+      expect(serverFetch).toHaveBeenCalledTimes(1)
+      expect(dmFetch).toHaveBeenCalledTimes(1)
+
+      // Immediate reconnect within the dedup window reuses the foreground run instead of double-fetching.
+      await reconcileCommunityWsReconnect(client, 0, {
+        excludePolicies: communityWsReconnectPolicies.filter((policy) => policy !== "focused-following-bots"),
+      })
+      expect(channelFetch).toHaveBeenCalledTimes(1)
+      expect(serverFetch).toHaveBeenCalledTimes(1)
+      expect(dmFetch).toHaveBeenCalledTimes(1)
+    } finally {
+      for (const unsub of subs) unsub()
+      client.clear()
+    }
+  })
 })

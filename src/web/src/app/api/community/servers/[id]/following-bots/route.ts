@@ -4,14 +4,14 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError } from "@/lib/middleware/helpers"
 import { writeFollowingBotsByChannel } from "@/lib/middleware/route-guards"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { requireServerMember } from "@/lib/community/server/permissions.server"
 
 export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   const serverId = ctx.params?.id
   if (!serverId) return writeError("missing server id", 400)
 
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const access = await requireServerMember(db, serverId, ctx.userId)
   if (!access.ok) return writeError(access.error, access.status)
 

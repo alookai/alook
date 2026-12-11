@@ -3,10 +3,10 @@ import { queries, withD1Retry } from "@alook/shared"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeFollowingBotsByChannel } from "@/lib/middleware/route-guards"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 
 export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const rows = await withD1Retry(
     () => queries.communityBotFollow.listFollowingBotsForUserDms(db, ctx.userId),
     { route: "community/dms/following-bots:list" },

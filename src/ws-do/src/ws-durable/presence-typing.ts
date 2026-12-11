@@ -220,6 +220,23 @@ function otherSocketStillFocusesChannel(
   })
 }
 
+type SocketFocusState = {
+  seq: number
+  closed: boolean
+  chain: Promise<void>
+}
+
+const socketFocusStates = new WeakMap<WebSocket, SocketFocusState>()
+
+function getSocketFocusState(ws: WebSocket): SocketFocusState {
+  let state = socketFocusStates.get(ws)
+  if (!state) {
+    state = { seq: 0, closed: false, chain: Promise.resolve() }
+    socketFocusStates.set(ws, state)
+  }
+  return state
+}
+
 export function handleClientFocusSet(
   context: WsDurableContext,
   ws: WebSocket,
@@ -228,6 +245,10 @@ export function handleClientFocusSet(
 ): false | Promise<void> {
   const msg = parsed as { type?: unknown; serverId?: unknown; channelIds?: unknown }
   if (msg.type !== COMMUNITY_FOCUS_SET_EVENT) return false
+
+  const focusState = getSocketFocusState(ws)
+  focusState.seq += 1
+  const mySeq = focusState.seq
 
   return (async () => {
     const db = createDb(context.env.DB)
@@ -268,47 +289,53 @@ export function handleClientFocusSet(
       authorizedChannelIds = rawChannelIds.filter((id) => allowed.has(id))
     }
 
-    const current = ws.deserializeAttachment() as ConnectionState
-    if (current?.type !== "user" || !current.authenticated || current.userId !== state.userId) return
+    const commit = focusState.chain.catch(() => { }).then(async () => {
+      if (focusState.closed || focusState.seq !== mySeq) return
 
-    const previousServerId = current.focusedServerId ?? null
-    const previousChannelIds = new Set(current.focusedChannelIds ?? [])
-    const nextChannelSet = new Set(authorizedChannelIds)
+      const current = ws.deserializeAttachment() as ConnectionState
+      if (current?.type !== "user" || !current.authenticated || current.userId !== state.userId) return
 
-    ws.serializeAttachment({
-      ...current,
-      focusedServerId: authorizedServerId,
-      focusedChannelIds: authorizedChannelIds,
-      focusRenewedAt: current.focusRenewedAt ?? Date.now(),
-    } as ConnectionState)
+      const previousServerId = current.focusedServerId ?? null
+      const previousChannelIds = new Set(current.focusedChannelIds ?? [])
+      const nextChannelSet = new Set(authorizedChannelIds)
 
-    const operations: Promise<unknown>[] = []
-    if (previousServerId && previousServerId !== authorizedServerId && !otherSocketStillFocusesServer(context, ws, state.userId, previousServerId)) {
-      operations.push(postRoomFocus(context, serverRoomDoName(previousServerId), state.userId, false))
-    }
-    for (const prevChannelId of previousChannelIds) {
-      if (!nextChannelSet.has(prevChannelId) && !otherSocketStillFocusesChannel(context, ws, state.userId, prevChannelId)) {
-        operations.push(postRoomFocus(context, channelRoomDoName(prevChannelId), state.userId, false))
+      ws.serializeAttachment({
+        ...current,
+        focusedServerId: authorizedServerId,
+        focusedChannelIds: authorizedChannelIds,
+        focusRenewedAt: current.focusRenewedAt ?? Date.now(),
+      } as ConnectionState)
+
+      const operations: Promise<unknown>[] = []
+      if (previousServerId && previousServerId !== authorizedServerId && !otherSocketStillFocusesServer(context, ws, state.userId, previousServerId)) {
+        operations.push(postRoomFocus(context, serverRoomDoName(previousServerId), state.userId, false))
       }
-    }
-
-    let serverOnlineIds: string[] = []
-    if (authorizedServerId && authorizedServerId !== previousServerId) {
-      operations.push(
-        postRoomFocus(context, serverRoomDoName(authorizedServerId), state.userId, true, true)
-          .then((ids) => { serverOnlineIds = ids }),
-      )
-    }
-    for (const nextChannelId of authorizedChannelIds) {
-      if (!previousChannelIds.has(nextChannelId)) {
-        operations.push(postRoomFocus(context, channelRoomDoName(nextChannelId), state.userId, true))
+      for (const prevChannelId of previousChannelIds) {
+        if (!nextChannelSet.has(prevChannelId) && !otherSocketStillFocusesChannel(context, ws, state.userId, prevChannelId)) {
+          operations.push(postRoomFocus(context, channelRoomDoName(prevChannelId), state.userId, false))
+        }
       }
-    }
 
-    await Promise.allSettled(operations)
-    if (serverOnlineIds.length > 0) {
-      sendPresenceSnapshotFrame(ws, serverOnlineIds)
-    }
+      let serverOnlineIds: string[] = []
+      if (authorizedServerId && authorizedServerId !== previousServerId) {
+        operations.push(
+          postRoomFocus(context, serverRoomDoName(authorizedServerId), state.userId, true, true)
+            .then((ids) => { serverOnlineIds = ids }),
+        )
+      }
+      for (const nextChannelId of authorizedChannelIds) {
+        if (!previousChannelIds.has(nextChannelId)) {
+          operations.push(postRoomFocus(context, channelRoomDoName(nextChannelId), state.userId, true))
+        }
+      }
+
+      await Promise.allSettled(operations)
+      if (!focusState.closed && serverOnlineIds.length > 0) {
+        sendPresenceSnapshotFrame(ws, serverOnlineIds)
+      }
+    })
+    focusState.chain = commit
+    await commit
   })()
 }
 
@@ -592,11 +619,21 @@ export async function unregisterSocketFocus(
   ws: WebSocket,
   state: UserConnectionState,
 ): Promise<void> {
+  const focusState = getSocketFocusState(ws)
+  focusState.closed = true
+  focusState.seq += 1
+  await focusState.chain.catch(() => { })
+
+  const latest = ws.deserializeAttachment() as ConnectionState
+  const activeState = latest?.type === "user" && latest.authenticated && latest.userId === state.userId
+    ? latest
+    : state
+
   const operations: Promise<unknown>[] = []
-  if (state.focusedServerId && !otherSocketStillFocusesServer(context, ws, state.userId, state.focusedServerId)) {
-    operations.push(postRoomFocus(context, serverRoomDoName(state.focusedServerId), state.userId, false))
+  if (activeState.focusedServerId && !otherSocketStillFocusesServer(context, ws, state.userId, activeState.focusedServerId)) {
+    operations.push(postRoomFocus(context, serverRoomDoName(activeState.focusedServerId), state.userId, false))
   }
-  for (const channelId of state.focusedChannelIds ?? []) {
+  for (const channelId of activeState.focusedChannelIds ?? []) {
     if (!otherSocketStillFocusesChannel(context, ws, state.userId, channelId)) {
       operations.push(postRoomFocus(context, channelRoomDoName(channelId), state.userId, false))
     }
