@@ -306,7 +306,16 @@ async function startSessionTurn<Specs, Id extends BackendId<Specs>>(
 export async function startNextQueuedTurn<Specs, Id extends BackendId<Specs>>(
   ctx: LogicalSessionContext<Specs, Id>,
 ): Promise<void> {
-  if (ctx.state !== "idle" || ctx.preparingTurn || ctx.queued.length === 0 || ctx.processTurnEnded || ctx.retiringLane) return;
+  if (
+    ctx.state !== "idle"
+    || ctx.preparingTurn
+    || ctx.queued.length === 0
+    || ctx.safeBoundaryFlush !== undefined
+    || ctx.safeBoundaryDelivery !== undefined
+    || ctx.settingsUpdatePending
+    || ctx.processTurnEnded
+    || ctx.retiringLane
+  ) return;
   const items = takeBatch(ctx.queued, (entry) => entry.message);
   if (items.length === 0) return;
   for (const item of items) recordQueueDwell(ctx, item);

@@ -118,7 +118,10 @@ export function updateResumeControlState(
   try {
     const current = readResumeControlState(timelineDir);
     const base = current.kind === "state" ? current.state : EMPTY_RESUME_CONTROL;
-    const next = update({ ...base });
+    const next = update({
+      ...base,
+      pendingIdleResetEvents: [...base.pendingIdleResetEvents],
+    });
     if (!validPendingIdleResetEvents(next.pendingIdleResetEvents)) return false;
     const canonical: ResumeControlState = {
       version: 1,

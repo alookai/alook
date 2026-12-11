@@ -130,6 +130,7 @@ export async function readLiteralInput(args: {
       if (args.maxBytes !== undefined && (await fs.stat(filePath)).size > args.maxBytes) throw new CliError(`${command}: input exceeds ${args.maxBytes} UTF-8 bytes`);
       return await fs.readFile(filePath, "utf8");
     } catch (err) {
+      if (err instanceof CliError) throw err;
       throw new CliError(`${command}: cannot read file: ${(err as Error).message}`);
     }
   }

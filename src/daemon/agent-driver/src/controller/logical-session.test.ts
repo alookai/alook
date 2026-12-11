@@ -240,6 +240,123 @@ describe("LogicalAgentSession reasoning settings boundary", () => {
       error: { code: "settings_update_failed", retryable: true },
     });
   });
+
+  it("does not permanently wedge queued turns or subsequent settings updates after unsupported or failed updateSettings", async () => {
+    const lane = new ControlledRuntimeLane();
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
+    lane.sendAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:2" };
+    const sent = vi.fn();
+    lane.onSend = sent;
+    let attempt = 0;
+    lane.updateSettingsImpl = async () => {
+      attempt += 1;
+      if (attempt === 1) return { status: "unsupported" };
+      if (attempt === 2) throw new Error("transient settings failure");
+      return { status: "acknowledged", effective: "next_turn" };
+    };
+    const { session } = makeSession("codex-cli", { lane });
+
+    await expect(session.start({ id: "first", kind: "user", text: "hello" })).resolves.toMatchObject({
+      status: "accepted",
+    });
+    lane.emit({ kind: "turn_end", sessionId: "thread_1", turnOwner: "codex-cli:test:1" });
+    await Promise.resolve();
+
+    await expect(session.updateSettings!({ reasoningEffort: "high" })).resolves.toEqual({
+      status: "unsupported",
+    });
+    await expect(session.updateSettings!({ reasoningEffort: "medium" })).resolves.toMatchObject({
+      status: "failed",
+      error: { code: "settings_update_failed", retryable: true },
+    });
+    await expect(session.updateSettings!({ reasoningEffort: "low" })).resolves.toEqual({
+      status: "acknowledged",
+      effective: "next_turn",
+    });
+
+    await expect(session.send({ id: "second", kind: "user", text: "next turn" })).resolves.toMatchObject({
+      status: "accepted",
+    });
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds idle deliveries until every chained concurrent updateSettings settles", async () => {
+    const lane = new ControlledRuntimeLane();
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
+    lane.sendAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:2" };
+    const firstUpdate = deferredValue<RuntimeSettingsUpdateResult>();
+    const secondUpdate = deferredValue<RuntimeSettingsUpdateResult>();
+    const sent = vi.fn();
+    lane.onSend = sent;
+    let callCount = 0;
+    lane.updateSettingsImpl = () => {
+      callCount += 1;
+      return callCount === 1 ? firstUpdate.promise : secondUpdate.promise;
+    };
+    const { session } = makeSession("codex-cli", { lane });
+
+    await expect(session.start({ id: "first", kind: "user", text: "hello" })).resolves.toMatchObject({
+      status: "accepted",
+    });
+    lane.emit({ kind: "turn_end", sessionId: "thread_1", turnOwner: "codex-cli:test:1" });
+    // Flush macrotask so completeSessionTurn's post-turn chain has completely settled to idle.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const p1 = session.updateSettings!({ reasoningEffort: "high" });
+    const p2 = session.updateSettings!({ reasoningEffort: "low" });
+    await expect(session.send({ id: "second", kind: "user", text: "after both" })).resolves.toMatchObject({
+      status: "queued",
+    });
+
+    firstUpdate.resolve({ status: "acknowledged", effective: "next_turn" });
+    await expect(p1).resolves.toEqual({ status: "acknowledged", effective: "next_turn" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent).toHaveBeenCalledTimes(0);
+
+    secondUpdate.resolve({ status: "acknowledged", effective: "next_turn" });
+    await expect(p2).resolves.toEqual({ status: "acknowledged", effective: "next_turn" });
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+  });
+
+  it("waits for a second updateSettings chained after turn_end before dispatching a queued turn", async () => {
+    const lane = new ControlledRuntimeLane();
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
+    lane.sendAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:2" };
+    const firstUpdate = deferredValue<RuntimeSettingsUpdateResult>();
+    const secondUpdate = deferredValue<RuntimeSettingsUpdateResult>();
+    const sent = vi.fn();
+    lane.onSend = sent;
+    let callCount = 0;
+    lane.updateSettingsImpl = () => {
+      callCount += 1;
+      return callCount === 1 ? firstUpdate.promise : secondUpdate.promise;
+    };
+    const { session } = makeSession("codex-cli", { lane });
+
+    await expect(session.start({ id: "first", kind: "user", text: "hello" })).resolves.toMatchObject({
+      status: "accepted",
+    });
+    const p1 = session.updateSettings!({ reasoningEffort: "high" });
+    await expect(session.send({ id: "second", kind: "user", text: "queued behind both", delivery: "next_turn" })).resolves.toMatchObject({
+      status: "queued",
+    });
+
+    // End turn 1 while p1 is still in flight; completeSessionTurn awaits tail1.
+    lane.emit({ kind: "turn_end", sessionId: "thread_1", turnOwner: "codex-cli:test:1" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // Chain p2 after completeSessionTurn has already captured tail1.
+    const p2 = session.updateSettings!({ reasoningEffort: "low" });
+
+    firstUpdate.resolve({ status: "acknowledged", effective: "next_turn" });
+    await expect(p1).resolves.toEqual({ status: "acknowledged", effective: "next_turn" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent).toHaveBeenCalledTimes(0);
+
+    secondUpdate.resolve({ status: "acknowledged", effective: "next_turn" });
+    await expect(p2).resolves.toEqual({ status: "acknowledged", effective: "next_turn" });
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+  });
 });
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {

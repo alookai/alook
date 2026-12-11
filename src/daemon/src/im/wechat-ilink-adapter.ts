@@ -97,6 +97,7 @@ export class WeChatIlinkAdapter {
   }
 
   private handleSessionExpired(): void {
+    if (this.stopped) return;
     this.stopPollLoop();
     this.callbacks.onStatus({
       type: "im_status",
@@ -180,6 +181,11 @@ export class WeChatIlinkAdapter {
             this.ensurePollLoop();
           }
         },
+        onFinished: () => {
+          if (this.qrAbort === abort) {
+            this.qrAbort = null;
+          }
+        },
       },
       requestId,
       abort.signal,
@@ -190,27 +196,43 @@ export class WeChatIlinkAdapter {
     if (this.pollAbort || this.stopped || !this.config.enabled || !this.state.token) return;
     const abort = new AbortController();
     this.pollAbort = abort;
-    void runWeChatPollLoop(
-      {
-        getConfig: () => this.config,
-        state: this.state,
-        isStopped: () => this.stopped,
-        fetchImpl: this.fetchImpl,
-        defaultPollTimeoutMs: this.defaultPollTimeoutMs,
-        inboundRetryDelayMs: this.inboundRetryDelayMs,
-        cdnBaseUrl: this.cdnBaseUrl,
-        getMediaDir: () => this.mediaDirPath(),
-        dedup: this.dedup,
-        logger: this.logger,
-        callbacks: {
-          onInboundMessage: (event) => this.callbacks.onInboundMessage(event),
-          onBlockedMessage: (event) => this.callbacks.onBlockedMessage(event),
-        },
-        saveState: () => this.saveState(),
-        onSessionExpired: () => this.handleSessionExpired(),
-      },
-      abort.signal,
-    );
+    void Promise.resolve()
+      .then(() =>
+        runWeChatPollLoop(
+          {
+            getConfig: () => this.config,
+            state: this.state,
+            isStopped: () => this.stopped,
+            fetchImpl: this.fetchImpl,
+            defaultPollTimeoutMs: this.defaultPollTimeoutMs,
+            inboundRetryDelayMs: this.inboundRetryDelayMs,
+            cdnBaseUrl: this.cdnBaseUrl,
+            getMediaDir: () => this.mediaDirPath(),
+            dedup: this.dedup,
+            logger: this.logger,
+            callbacks: {
+              onInboundMessage: (event) => this.callbacks.onInboundMessage(event),
+              onBlockedMessage: (event) => this.callbacks.onBlockedMessage(event),
+            },
+            saveState: () => this.saveState(),
+            onSessionExpired: () => this.handleSessionExpired(),
+          },
+          abort.signal,
+        ),
+      )
+      .catch((err) => {
+        if (!abort.signal.aborted && !this.stopped) {
+          this.logger?.warn("wechat getupdates loop terminated unexpectedly", {
+            triggerId: this.config.triggerId,
+            err: err instanceof Error ? err.message : String(err),
+          });
+        }
+      })
+      .finally(() => {
+        if (this.pollAbort === abort) {
+          this.pollAbort = null;
+        }
+      });
   }
 
   async sendMessage(

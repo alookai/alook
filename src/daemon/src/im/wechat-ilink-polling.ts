@@ -77,6 +77,7 @@ export async function runWeChatPollLoop(
   ctx: WeChatPollContext,
   signal: AbortSignal,
 ): Promise<void> {
+  if (signal.aborted || ctx.isStopped()) return;
   let backoffMs = 2_000;
   let pollTimeoutMs = ctx.defaultPollTimeoutMs;
   const initialConfig = ctx.getConfig();
@@ -101,16 +102,25 @@ export async function runWeChatPollLoop(
         get_updates_buf: ctx.state.cursor,
         base_info: { channel_version: ILINK_CHANNEL_VERSION },
       });
-      const res = await ctx.fetchImpl(`${ctx.state.baseUrl}/ilink/bot/getupdates`, {
-        method: "POST",
-        headers: ilinkPostHeaders(ctx.state.token, body),
-        body,
-        signal: reqAbort.signal,
-      });
-      clearTimeout(timeout);
-      signal.removeEventListener("abort", onParentAbort);
-
-      const data = (await res.json().catch(() => null)) as IlinkGetUpdatesResponse | null;
+      let res: Response;
+      let data: IlinkGetUpdatesResponse | null;
+      try {
+        res = await ctx.fetchImpl(`${ctx.state.baseUrl}/ilink/bot/getupdates`, {
+          method: "POST",
+          headers: ilinkPostHeaders(ctx.state.token, body),
+          body,
+          signal: reqAbort.signal,
+        });
+        data = (await res.json().catch(() => null)) as IlinkGetUpdatesResponse | null;
+      } finally {
+        clearTimeout(timeout);
+        signal.removeEventListener("abort", onParentAbort);
+      }
+      if (signal.aborted || ctx.isStopped()) return;
+      if (timedOut) {
+        backoffMs = 2_000;
+        continue;
+      }
 
       if (
         typeof data?.longpolling_timeout_ms === "number" &&
@@ -153,6 +163,7 @@ export async function runWeChatPollLoop(
       let batchDelivered = true;
 
       for (const msg of msgs) {
+        if (signal.aborted || ctx.isStopped()) return;
         const currentConfig = ctx.getConfig();
         // Skip explicit bot-echo frames (message_type === 2) and self-authored messages.
         // Do not drop messages when message_type is omitted by upstream.
@@ -189,6 +200,7 @@ export async function runWeChatPollLoop(
             text: text || "(attachment)",
             externalDeliveryId,
           });
+          if (signal.aborted || ctx.isStopped()) return;
           ctx.dedup.markSeen([idDedupKey, contentDedupKey]);
           continue;
         }
@@ -201,10 +213,12 @@ export async function runWeChatPollLoop(
                 mediaDir: ctx.getMediaDir(),
                 fetchImpl: ctx.fetchImpl,
                 logger: ctx.logger,
+                signal,
               },
               itemList,
             )
           : [];
+        if (signal.aborted || ctx.isStopped()) return;
         if (!text && attachments.length === 0) continue;
 
         const ref = newWeChatReplyRef();
@@ -235,8 +249,10 @@ export async function runWeChatPollLoop(
             },
             signal,
           );
+          if (signal.aborted || ctx.isStopped()) return;
           ctx.dedup.markSeen([idDedupKey, contentDedupKey]);
         } catch (err) {
+          if (signal.aborted || ctx.isStopped()) return;
           batchDelivered = false;
           ctx.logger?.warn("wechat inbound delivery failed; deferring cursor advance", {
             triggerId: currentConfig.triggerId,
@@ -249,6 +265,7 @@ export async function runWeChatPollLoop(
       }
 
       // Persist the advanced cursor only after every message in this batch was delivered.
+      if (signal.aborted || ctx.isStopped()) return;
       if (
         batchDelivered &&
         typeof data?.get_updates_buf === "string" &&

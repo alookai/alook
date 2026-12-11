@@ -925,4 +925,29 @@ describe("timeline O(1) append fast path", () => {
     expect(updateRows[0]?.messages[0]?.content.text).toBe("external");
     expect(updateRows[0]?.agent_responses).toEqual([]);
   });
+
+  it("isolates EMPTY_RESUME_CONTROL.pendingIdleResetEvents from in-place updater mutation", () => {
+    const dirA = mkDir();
+    const dirB = mkDir();
+    expect(
+      updateResumeControlState(dirA, (state) => {
+        state.pendingIdleResetEvents.push({
+          eventId: "evt_mutated",
+          occurredAt: "2026-12-11T00:00:00.000Z",
+        });
+        return state;
+      }),
+    ).toBe(true);
+    expect(
+      updateResumeControlState(dirB, (state) => ({
+        ...state,
+        fullBarrier: "reset_session",
+      })),
+    ).toBe(true);
+    const stateB = readResumeControlState(dirB);
+    expect(stateB.kind).toBe("state");
+    if (stateB.kind === "state") {
+      expect(stateB.state.pendingIdleResetEvents).toEqual([]);
+    }
+  });
 });

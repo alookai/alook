@@ -20,6 +20,7 @@ import {
   ilinkPostHeaders,
   isAllowedInboundMediaUrl,
   isAllowedUploadUrl,
+  isSessionExpiredResponse,
   md5Hex,
 } from "./wechat-ilink-protocol.js";
 
@@ -29,6 +30,7 @@ export interface WeChatInboundMediaContext {
   mediaDir: string;
   fetchImpl: typeof fetch;
   logger: WeChatLogger | null;
+  signal?: AbortSignal;
 }
 
 export interface WeChatOutboundMediaContext {
@@ -191,6 +193,7 @@ export async function downloadInboundMediaItems(
 
   const results: WeChatInboundAttachment[] = [];
   for (const item of candidates) {
+    if (ctx.signal?.aborted) break;
     if (results.length >= MAX_INBOUND_ATTACHMENTS) break;
     let media: IlinkCdnMediaField | undefined;
     let rawAesKey: string | undefined;
@@ -231,7 +234,11 @@ export async function downloadInboundMediaItems(
     }
 
     try {
-      const res = await ctx.fetchImpl(downloadUrl, { method: "GET" });
+      const res = await ctx.fetchImpl(downloadUrl, {
+        method: "GET",
+        ...(ctx.signal ? { signal: ctx.signal } : {}),
+      });
+      if (ctx.signal?.aborted) break;
       if (!res.ok) {
         ctx.logger?.warn("wechat inbound media download failed", {
           triggerId: ctx.triggerId,
@@ -241,6 +248,7 @@ export async function downloadInboundMediaItems(
         continue;
       }
       const rawBytes = await readBoundedBytes(res, MAX_MEDIA_BYTES);
+      if (ctx.signal?.aborted) break;
       if (!rawBytes) continue;
 
       let plainBytes: Uint8Array = rawBytes;
@@ -249,8 +257,10 @@ export async function downloadInboundMediaItems(
         if (!parsedKey) continue;
         plainBytes = decryptIlinkMedia(rawBytes, parsedKey);
       }
+      if (ctx.signal?.aborted) break;
       results.push(saveInboundMediaFile(ctx.mediaDir, plainBytes, filename, contentType));
     } catch (err) {
+      if (ctx.signal?.aborted) break;
       ctx.logger?.warn("wechat inbound media download threw", {
         triggerId: ctx.triggerId,
         filename,
@@ -319,9 +329,16 @@ export async function uploadOutboundMediaToCdn(
       upload_full_url?: string;
     } | null;
 
-    if (upUrlData?.errcode === SESSION_EXPIRED_ERRCODE || upUrlData?.ret === SESSION_EXPIRED_ERRCODE) {
-      ctx.onSessionExpired();
-      return { ok: false, status: 409, error: "WeChat session expired" };
+    if (isSessionExpiredResponse(upUrlData)) {
+      if (upUrlData?.errcode === SESSION_EXPIRED_ERRCODE || upUrlData?.ret === SESSION_EXPIRED_ERRCODE) {
+        ctx.onSessionExpired();
+        return { ok: false, status: 409, error: "WeChat session expired" };
+      }
+      return {
+        ok: false,
+        status: 409,
+        error: upUrlData?.errmsg || upUrlData?.msg || "WeChat session not ready — ask the user to message the bot first",
+      };
     }
     const uploadParam = typeof upUrlData?.upload_param === "string" ? upUrlData.upload_param : "";
     const uploadUrl =
