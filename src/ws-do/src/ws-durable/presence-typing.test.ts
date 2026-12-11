@@ -22,6 +22,7 @@ import {
   mockListChannelMemberUserIds,
   mockListGroupDmPeerUserIds,
   mockListMembers,
+  mockListReadableChannelsForUser,
   mockListServerIdsForUser,
   mockListThreadParticipantUserIds,
   mockLogWarn,
@@ -1196,6 +1197,105 @@ describe("WebSocketDurableObject", () => {
       } finally {
         now.mockRestore()
       }
+    })
+
+    it("ignores an out-of-order earlier focus.set so it never unregisters the newer focused channel", async () => {
+      const { durable, ctx, env } = createDO()
+      const ws = createMockWebSocket()
+      ws.serializeAttachment({
+        communityContract: BUSINESS_SCHEMA_VERSION,
+        type: "user",
+        userId: "viewer-1",
+        authenticated: true,
+        sessionId: "test-session",
+        sessionValidUntil: Date.now() + 60_000,
+      })
+      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
+
+      let releaseOldChannelLookup!: () => void
+      mockListReadableChannelsForUser
+        .mockImplementationOnce(
+          () => new Promise((resolve) => {
+            releaseOldChannelLookup = () => resolve([{ id: "ch_old", serverId: "srv_1", parentChannelId: null }])
+          }),
+        )
+        .mockResolvedValueOnce([{ id: "ch_new", serverId: "srv_1", parentChannelId: null }])
+
+      const firstFocus = durable.webSocketMessage(
+        ws as any,
+        JSON.stringify({
+          type: "community:focus.set",
+          serverId: "srv_1",
+          channelIds: ["ch_old"],
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+        }),
+      )
+      const secondFocus = durable.webSocketMessage(
+        ws as any,
+        JSON.stringify({
+          type: "community:focus.set",
+          serverId: "srv_1",
+          channelIds: ["ch_new"],
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+        }),
+      )
+
+      await secondFocus
+      releaseOldChannelLookup()
+      await firstFocus
+
+      const attachment = ws.deserializeAttachment() as { focusedServerId?: string | null; focusedChannelIds?: string[] }
+      expect(attachment.focusedServerId).toBe("srv_1")
+      expect(attachment.focusedChannelIds).toEqual(["ch_new"])
+
+      const idCalls = (env.WS_DO as any).idFromName.mock.calls.map((c: unknown[]) => c[0])
+      expect(idCalls).toContain("room:channel:ch_new")
+      expect(idCalls).not.toContain("room:channel:ch_old")
+
+      const focusPayloads = await Promise.all(
+        mockStubFetch.mock.calls
+          .filter(([req]) => (req as Request).url === "http://internal/room/focus")
+          .map(async ([req]) => JSON.parse(await (req as Request).clone().text()) as { userId: string; active: boolean }),
+      )
+      expect(focusPayloads.every((payload) => payload.active === true)).toBe(true)
+    })
+
+    it("does not register rooms for a focus.set that completes after the socket closes", async () => {
+      const { durable, ctx } = createDO()
+      const ws = createMockWebSocket()
+      ws.serializeAttachment({
+        communityContract: BUSINESS_SCHEMA_VERSION,
+        type: "user",
+        userId: "viewer-1",
+        authenticated: true,
+        sessionId: "test-session",
+        sessionValidUntil: Date.now() + 60_000,
+      })
+      ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
+
+      let releaseLookup!: () => void
+      mockListReadableChannelsForUser.mockImplementationOnce(
+        () => new Promise((resolve) => {
+          releaseLookup = () => resolve([{ id: "ch_late", serverId: "srv_1", parentChannelId: null }])
+        }),
+      )
+
+      const pendingFocus = durable.webSocketMessage(
+        ws as any,
+        JSON.stringify({
+          type: "community:focus.set",
+          serverId: "srv_1",
+          channelIds: ["ch_late"],
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+        }),
+      )
+      await flushAsyncWork()
+      await durable.webSocketClose(ws as any, 1000, "closed", true)
+      releaseLookup()
+      await pendingFocus
+
+      const focusCalls = mockStubFetch.mock.calls.filter(([req]) => (req as Request).url === "http://internal/room/focus")
+      expect(focusCalls).toHaveLength(0)
     })
 
   })

@@ -257,6 +257,10 @@ export async function handleReadyFrame(
       machine.id,
       ready.runningAgents
     )
+    const reconcileNowMs = Date.now()
+    for (const { botUserId, statusEmoji, statusText } of activityChanges) {
+      context.telemetryCache?.updateBotProfileStatus(botUserId, statusEmoji, statusText, reconcileNowMs)
+    }
     await Promise.allSettled(
       activityChanges.map(({ botUserId, statusEmoji, statusText }) =>
         broadcastToAudience(context, botUserId, {

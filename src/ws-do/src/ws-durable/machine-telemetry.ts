@@ -159,7 +159,7 @@ export async function handleActivityFrame(
             context.telemetryCache?.setBotProfile(agentId, profile, frameNowMs)
             return profile
           })
-      const priorEmoji = prior?.statusEmoji ?? null
+      const priorEmoji = prior?.statusEmoji ? prior.statusEmoji : null
       // `status_text` defaults to "". Normalize it to null so an unset status
       // is writable and does not look like an owner-authored custom status.
       const priorText = prior?.statusText ? prior.statusText : null

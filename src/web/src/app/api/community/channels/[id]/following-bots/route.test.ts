@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
+const mockGetPrimaryDb = vi.fn(() => ({}))
+vi.mock("@/lib/db", () => ({ getPrimaryDb: (...args: unknown[]) => mockGetPrimaryDb(...args) }))
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "user_1" }))
 
 const mockRequireMessageSurfaceAccess = vi.fn()
@@ -70,6 +71,7 @@ describe("GET /api/community/channels/[id]/following-bots", () => {
 
     const res = await GET(request("ch_1"), { params: Promise.resolve({ id: "ch_1" }) } as any)
     expect(res.status).toBe(200)
+    expect(mockGetPrimaryDb).toHaveBeenCalledTimes(1)
     const body = await res.json() as { bots: Array<Record<string, unknown>> }
     expect(body.bots).toEqual([
       {

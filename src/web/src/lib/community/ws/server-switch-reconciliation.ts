@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query"
+import { clearLiveBotActivity } from "@/hooks/community/use-channel-following-bots"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityKeys } from "@/lib/query-keys"
 import { getCommunityRuntime } from "@/stores/community/runtime"
@@ -48,6 +49,7 @@ export function reconcileServerSwitchStatus(
   queryClient: QueryClient,
   serverId: string,
 ): Promise<void> {
+  clearLiveBotActivity(queryClient)
   const tasks: Array<Promise<unknown>> = [
     queryClient.invalidateQueries({
       queryKey: communityKeys.serverFollowingBots(serverId),

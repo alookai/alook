@@ -1,5 +1,8 @@
 import { refreshForumPostCounts } from "@/hooks/community/use-forum-post-counts"
-import { isSidebarFollowingBotsKey } from "@/hooks/community/use-channel-following-bots"
+import {
+  clearLiveBotActivity,
+  isSidebarFollowingBotsKey,
+} from "@/hooks/community/use-channel-following-bots"
 import { reconcileCommunityServerRail } from "./server-rail-reconciliation"
 
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -93,6 +96,7 @@ function getForegroundReconcileState(queryClient: QueryClient, create = false): 
 }
 
 export function noteCommunityWsDisconnect(queryClient: QueryClient) {
+  clearLiveBotActivity(queryClient)
   const state = getForegroundReconcileState(queryClient)
   if (!state) return
   for (const [key, run] of state.runs) {
@@ -159,7 +163,7 @@ async function invalidateInboxDms(queryClient: QueryClient) {
   const settled = await Promise.allSettled([
     queryClient.invalidateQueries({ queryKey: communityKeys.accountAttention(), refetchType: "active" }),
     queryClient.invalidateQueries({ queryKey: communityKeys.inboxMarked(), exact: true, refetchType: "active" }),
-    queryClient.invalidateQueries({ queryKey: communityKeys.dms(), refetchType: "active" }),
+    queryClient.invalidateQueries({ queryKey: communityKeys.dms(), exact: true, refetchType: "active" }),
   ])
   if (settled.some((result) => result.status === "rejected")) throw new Error("inbox reconciliation failed")
 }
@@ -167,7 +171,7 @@ async function invalidateInboxDms(queryClient: QueryClient) {
 function hasActiveInboxDmsQuery(queryClient: QueryClient) {
   return hasActiveQuery(queryClient, communityKeys.accountAttention())
     || hasActiveQuery(queryClient, communityKeys.inboxMarked(), true)
-    || hasActiveQuery(queryClient, communityKeys.dms())
+    || hasActiveQuery(queryClient, communityKeys.dms(), true)
 }
 
 function hasActiveServerRailQuery(queryClient: QueryClient) {
@@ -333,6 +337,15 @@ async function reconcileCachedServer(
       exact: true,
       refetchType,
     }),
+    ...(eager
+      ? []
+      : [
+          queryClient.invalidateQueries({
+            queryKey: communityKeys.serverFollowingBots(serverId),
+            exact: true,
+            refetchType: "none",
+          }),
+        ]),
     queryClient.invalidateQueries({
       queryKey: communityKeys.invites(serverId),
       exact: true,
@@ -448,6 +461,31 @@ async function reconcileForegroundCoreLists(queryClient: QueryClient) {
   await Promise.allSettled(tasks)
 }
 
+async function reconcileFocusedFollowingBots(
+  queryClient: QueryClient,
+  sub = getCommunityRuntime(queryClient).ui.get().subscription,
+) {
+  clearLiveBotActivity(queryClient)
+  const channelIds = [sub.channelId, sub.secondaryChannelId, sub.dmConversationId]
+    .filter((channelId): channelId is string => !!channelId)
+  const tasks = channelIds.map((channelId) =>
+    queryClient.invalidateQueries({ queryKey: communityKeys.channelFollowingBots(channelId), refetchType: "active" }),
+  )
+  const hasCachedSidebarFollowing = queryClient.getQueryCache().findAll({
+    predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
+  }).length > 0
+  if (hasCachedSidebarFollowing) {
+    tasks.push(
+      queryClient.invalidateQueries({
+        predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
+        refetchType: "active",
+      }),
+    )
+  }
+  if (tasks.length === 0) return
+  await Promise.all(tasks)
+}
+
 export async function reconcileCommunityForeground(
   queryClient: QueryClient,
   sub = getCommunityRuntime(queryClient).ui.get().subscription,
@@ -463,8 +501,14 @@ export async function reconcileCommunityForeground(
         () => reconcileFocusedCommunityMessages(queryClient, sub, initialMode),
       )
     : reconcileFocusedCommunityMessages(queryClient, sub, initialMode)
+  const followingBotsPromise = recordForegroundRun(
+    queryClient,
+    "focused-following-bots",
+    scopeKey,
+    () => reconcileFocusedFollowingBots(queryClient, sub),
+  )
   const coreListsPromise = reconcileForegroundCoreLists(queryClient)
-  const [focusedResult] = await Promise.allSettled([focusedPromise, coreListsPromise])
+  const [focusedResult] = await Promise.allSettled([focusedPromise, followingBotsPromise, coreListsPromise])
   if (focusedResult.status === "rejected") throw focusedResult.reason
 }
 
@@ -602,24 +646,13 @@ function policyExecutors(
       ))
     },
     "focused-following-bots": async () => {
-      const channelIds = [sub.channelId, sub.secondaryChannelId, sub.dmConversationId]
-        .filter((channelId): channelId is string => !!channelId)
-      const tasks = channelIds.map((channelId) =>
-        queryClient.invalidateQueries({ queryKey: communityKeys.channelFollowingBots(channelId), refetchType: "active" }),
-      )
-      const hasCachedSidebarFollowing = queryClient.getQueryCache().findAll({
-        predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
-      }).length > 0
-      if (hasCachedSidebarFollowing) {
-        tasks.push(
-          queryClient.invalidateQueries({
-            predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
-            refetchType: "active",
-          }),
-        )
+      const scopeKey = focusedScopeKey(sub)
+      const reusable = findReusableForegroundRun(queryClient, "focused-following-bots", scopeKey)
+      if (reusable) {
+        if (reusable.completedAt === null) await reusable.promise
+        return
       }
-      if (tasks.length === 0) return
-      await Promise.all(tasks)
+      await reconcileFocusedFollowingBots(queryClient, sub)
     },
     "focused-threads": async () => {
       const focusedChannelIds = [

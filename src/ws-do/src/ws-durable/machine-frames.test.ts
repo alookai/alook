@@ -7,13 +7,16 @@ import {
   createDO,
   mockD1Batch,
   mockFindCredentialByHash,
+  mockGetBotBinding,
   mockGetFriendUserIds,
   mockGetMachineByIdForUser,
+  mockGetProfile,
   mockListBotsForMachine,
   mockLogDebug,
   mockLogWarn,
   mockReconcileBotActivityFromRunningAgents,
   mockStubFetch,
+  mockUpdateProfile,
   mockUpsertMachineByMachineId,
   resetHarness,
   createMachineDO,
@@ -794,6 +797,76 @@ describe("WebSocketDurableObject", () => {
         const bodies = await Promise.all(activityCalls.map((c: any[]) => (c[0] as Request).clone().text()))
         const parsed = bodies.map((b) => JSON.parse(b)).filter((b) => b.type === "community:status.update")
         expect(parsed).toEqual([])
+      })
+
+      it("syncs telemetryCache on ready activity reconciliation so an immediate agent_activity(running) writes and broadcasts", async () => {
+        const { durable, getWebSockets } = createMachineDO()
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "claude", isActive: true } as any)
+        mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
+        mockGetFriendUserIds.mockResolvedValue(["viewer-1"])
+        mockUpsertMachineByMachineId.mockResolvedValue({
+          machine: {
+            id: "cm_1",
+            hostname: "host",
+            availableRuntimes: [],
+            status: "online",
+            lastSeenAt: "2026-07-13T00:00:00.000Z",
+          },
+          priorLastSeenAt: "2026-07-12T00:00:00.000Z",
+          priorAvailableRuntimes: [],
+          priorStatus: "online",
+        })
+
+        const ws = createMachineSocket()
+        getWebSockets.mockReturnValue([ws])
+
+        // 1. Prime telemetryCache with running status via agent_activity(running).
+        await durable.webSocketMessage(
+          ws as any,
+          JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "running" }),
+        )
+        expect(mockUpdateProfile).toHaveBeenCalledTimes(1)
+
+        // 2. Ready frame reconciles bot_1 back to Idle in D1 (must also update telemetryCache).
+        mockReconcileBotActivityFromRunningAgents.mockResolvedValue([
+          { botUserId: "bot_1", statusEmoji: "💤", statusText: "Idle" },
+        ])
+        mockUpdateProfile.mockClear()
+        mockStubFetch.mockClear()
+        await durable.webSocketMessage(
+          ws as any,
+          JSON.stringify({
+            type: "ready",
+            runtimeReport: [],
+            capabilities: ["control-heartbeat-v1"],
+            runningAgents: [],
+          }),
+        )
+
+        // 3. Immediate agent_activity(running) within the 30s cache TTL must see Idle (not stale running),
+        //    update D1 back to running, and broadcast STATUS_UPDATE(running).
+        mockUpdateProfile.mockClear()
+        mockStubFetch.mockClear()
+        await durable.webSocketMessage(
+          ws as any,
+          JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "running" }),
+        )
+
+        expect(mockUpdateProfile).toHaveBeenCalledWith(
+          expect.anything(),
+          "bot_1",
+          { statusEmoji: "⚡", statusText: "Working on it" },
+        )
+        const activityCalls = mockStubFetch.mock.calls.filter((c: any[]) => (c[0] as Request).url.endsWith("/community-broadcast"))
+        const bodies = await Promise.all(activityCalls.map((c: any[]) => (c[0] as Request).clone().text()))
+        const parsed = bodies.map((b) => JSON.parse(b)).filter((b) => b.type === "community:status.update")
+        expect(parsed).toContainEqual({
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+          type: "community:status.update",
+          userId: "bot_1",
+          statusEmoji: "⚡",
+          statusText: "Working on it",
+        })
       })
     })
 
