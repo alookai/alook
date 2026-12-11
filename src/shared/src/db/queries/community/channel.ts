@@ -2640,8 +2640,8 @@ export async function setChannelPermissionOverride(
 
   const removedFollows = data.permission !== "write"
     ? await cleanupDroppedPermissionState(db, data.channelId, [data.userId], {
-        clearFollows: data.targetIsBot,
-        clearMarks: data.permission === "none" || data.targetIsBot,
+        clearFollows: data.permission === "none" && data.targetIsBot,
+        clearMarks: data.permission === "none",
         clearChildNotify: data.permission === "none" || data.targetIsBot,
       })
     : [];
@@ -2682,8 +2682,8 @@ export async function clearChannelPermissionOverride(
 
   const removedFollows = data.resultingPermission !== "write"
     ? await cleanupDroppedPermissionState(db, data.channelId, [data.userId], {
-        clearFollows: data.targetIsBot,
-        clearMarks: data.resultingPermission === "none" || data.targetIsBot,
+        clearFollows: data.resultingPermission === "none" && data.targetIsBot,
+        clearMarks: data.resultingPermission === "none",
         clearChildNotify: data.resultingPermission === "none" || data.targetIsBot,
       })
     : [];
@@ -2804,8 +2804,8 @@ export async function transitionChannelBotDefaultPermission(
   const revokedReadBotIds = params.nextPermission === "none" ? [...droppedBotIds] : [];
   const removedFollows = droppedBotIds.length > 0
     ? await cleanupDroppedPermissionState(db, params.channelId, droppedBotIds, {
-        clearFollows: true,
-        clearMarks: true,
+        clearFollows: params.nextPermission === "none",
+        clearMarks: params.nextPermission === "none",
         clearChildNotify: true,
       })
     : [];

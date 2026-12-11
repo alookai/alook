@@ -10,8 +10,12 @@ import {
   communityServer,
   communityServerMember,
 } from "../../src/db/community-schema";
+import { communityBotBinding, communityMachine } from "../../src/db/community-machine-schema";
 import { user } from "../../src/db/schema";
+import * as agentInboxQueries from "../../src/db/queries/community/agent-inbox";
+import * as botFollowQueries from "../../src/db/queries/community/bot-follow";
 import * as channelQueries from "../../src/db/queries/community/channel";
+import * as markQueries from "../../src/db/queries/community/mark";
 import * as membersResolver from "../../src/db/queries/community/members-resolver";
 import { resolveNotificationEligibilityForUsers } from "../../src/db/queries/community/notification-eligibility";
 
@@ -301,6 +305,220 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       expect(defaultState.noAccessUserIds).toEqual(["u_member"]);
       const readableDefault = await channelQueries.listReadableServerChannelMemberUserIds(db, "srv", chText.id, "write");
       expect(readableDefault.sort()).toEqual(["b_admin", "b_member", "b_peer", "u_admin", "u_owner"]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("preserves bot marks and follows on downgrade to read and clears them on downgrade to none", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await db.insert(user).values([
+        { id: "u_owner", name: "Owner", email: "owner@example.test", isBot: false },
+        { id: "u_member", name: "Member", email: "member@example.test", isBot: false },
+        { id: "b_member", name: "MemberBot", email: "b_member@example.test", isBot: true, ownerUserId: "u_member" },
+        { id: "b_override", name: "OverrideBot", email: "b_override@example.test", isBot: true, ownerUserId: "u_member" },
+        { id: "b_clear", name: "ClearBot", email: "b_clear@example.test", isBot: true, ownerUserId: "u_member" },
+      ]).run();
+
+      await db.insert(communityMachine).values({
+        id: "m_1",
+        userId: "u_member",
+        displayName: "Dev",
+        status: "online",
+      }).run();
+      await db.insert(communityBotBinding).values([
+        { userId: "b_member", machineId: "m_1", runtime: "codex", isActive: true },
+        { userId: "b_override", machineId: "m_1", runtime: "codex", isActive: true },
+        { userId: "b_clear", machineId: "m_1", runtime: "codex", isActive: true },
+      ]).run();
+
+      await db.insert(communityServer).values({ id: "srv", name: "HQ", discriminator: "5620", ownerId: "u_owner" }).run();
+      await db.insert(communityServerMember).values([
+        { id: "sm_owner", serverId: "srv", userId: "u_owner", role: "owner" },
+        { id: "sm_member", serverId: "srv", userId: "u_member", role: "member" },
+        { id: "sm_b_member", serverId: "srv", userId: "b_member", role: "member" },
+        { id: "sm_b_override", serverId: "srv", userId: "b_override", role: "member" },
+        { id: "sm_b_clear", serverId: "srv", userId: "b_clear", role: "member" },
+      ]).run();
+
+      const ch = await channelQueries.createChannel(db, {
+        serverId: "srv",
+        name: "updates",
+        type: "text",
+        creatorId: "u_owner",
+      });
+      await db.insert(communityMessage).values({
+        id: "m_1",
+        channelId: ch.id,
+        authorId: "u_owner",
+        content: "release notice",
+        seq: 1,
+      }).run();
+      const thread = await channelQueries.createChannel(db, {
+        serverId: "srv",
+        parentChannelId: ch.id,
+        parentMessageId: "m_1",
+        name: "updates-thread",
+        type: "thread",
+        creatorId: "u_owner",
+      });
+      await db.insert(communityMessage).values({
+        id: "m_th_1",
+        channelId: thread.id,
+        authorId: "u_owner",
+        content: "thread detail",
+        seq: 1,
+      }).run();
+
+      for (const botId of ["b_member", "b_override", "b_clear"]) {
+        await markQueries.markMessage(db, { userId: botId, channelId: ch.id, messageId: "m_1", note: "track" });
+        await markQueries.markMessage(db, { userId: botId, channelId: thread.id, messageId: "m_th_1", note: "sub" });
+        await botFollowQueries.buildSetBotChannelFollowStatement(db, {
+          botId,
+          channelId: ch.id,
+          serverId: "srv",
+          now: "2026-12-11T00:00:00.000Z",
+        });
+        await botFollowQueries.buildSetBotChannelFollowStatement(db, {
+          botId,
+          channelId: thread.id,
+          serverId: "srv",
+          now: "2026-12-11T00:00:00.000Z",
+        });
+        await db.insert(communityChannelMember).values({
+          id: `ntf_${botId}`,
+          channelId: thread.id,
+          userId: botId,
+          relation: "notify",
+          source: "reply",
+        }).run();
+      }
+
+      // Give b_clear an explicit write override so we can test clearChannelPermissionOverride -> read later.
+      await channelQueries.setChannelPermissionOverride(db, {
+        channelId: ch.id,
+        userId: "b_clear",
+        permission: "write",
+        addedBy: "u_owner",
+        targetIsBot: true,
+      });
+
+      // 1. setChannelPermissionOverride write -> read preserves marks & follows, clears child-thread notify.
+      const toReadOverride = await channelQueries.setChannelPermissionOverride(db, {
+        channelId: ch.id,
+        userId: "b_override",
+        permission: "read",
+        addedBy: "u_owner",
+        targetIsBot: true,
+      });
+      expect(toReadOverride.removedFollows).toEqual([]);
+      expect(await markQueries.getMessageMark(db, "b_override", "m_1")).toMatchObject({ following: true, note: "track" });
+      expect(await markQueries.getMessageMark(db, "b_override", "m_th_1")).toMatchObject({ following: true, note: "sub" });
+      expect(await botFollowQueries.hasBotChannelFollow(db, { botId: "b_override", channelId: ch.id })).toBe(true);
+      expect(await channelQueries.isChannelMember(db, thread.id, "b_override", "notify")).toBe(false);
+
+      // 2. transitionChannelBotDefaultPermission write -> read preserves marks & follows for b_member, clears child-thread notify.
+      const toReadDefault = await channelQueries.transitionChannelBotDefaultPermission(db, {
+        channelId: ch.id,
+        serverId: "srv",
+        previousPermission: "write",
+        nextPermission: "read",
+        actorUserId: "u_owner",
+      });
+      expect(toReadDefault?.removedFollows).toEqual([]);
+      expect(toReadDefault?.revokedReadBotIds).toEqual([]);
+      expect(await markQueries.getMessageMark(db, "b_member", "m_1")).toMatchObject({ following: true, note: "track" });
+      expect(await botFollowQueries.hasBotChannelFollow(db, { botId: "b_member", channelId: ch.id })).toBe(true);
+      expect(await channelQueries.isChannelMember(db, thread.id, "b_member", "notify")).toBe(false);
+
+      // 3. clearChannelPermissionOverride falling back to read preserves marks & follows, clears child-thread notify.
+      const clearedToRead = await channelQueries.clearChannelPermissionOverride(db, {
+        channelId: ch.id,
+        userId: "b_clear",
+        targetIsBot: true,
+        resultingPermission: "read",
+      });
+      expect(clearedToRead.removed).toBe(true);
+      expect(clearedToRead.removedFollows).toEqual([]);
+      expect(await markQueries.getMessageMark(db, "b_clear", "m_1")).toMatchObject({ following: true, note: "track" });
+      expect(await botFollowQueries.hasBotChannelFollow(db, { botId: "b_clear", channelId: ch.id })).toBe(true);
+      expect(await channelQueries.isChannelMember(db, thread.id, "b_clear", "notify")).toBe(false);
+
+      // Read-only bot's marks and follows remain visible via mark list, daemon follow sync, and channel following-bots.
+      const readAnchorScope = await agentInboxQueries.listAccessVisibleAnchorScopeForUser(db, "b_member");
+      const readMarks = await markQueries.listMarksForUser(db, "b_member", {
+        visibleAnchorChannelIds: readAnchorScope.anchorChannelIds,
+      });
+      expect(readMarks.map((r) => r.message.id).sort()).toEqual(["m_1", "m_th_1"]);
+      const machineFollows = await botFollowQueries.listBotChannelFollowsForMachine(db, "m_1", { botId: "b_member" });
+      expect(machineFollows.b_member?.map((e) => e.channelId).sort()).toEqual([ch.id, thread.id].sort());
+      expect((await botFollowQueries.listFollowingBotsForChannel(db, ch.id)).map((b) => b.id).sort()).toEqual([
+        "b_clear",
+        "b_member",
+        "b_override",
+      ]);
+
+      // 4. Downgrading to none via override clears b_override marks & follows.
+      const toNoneOverride = await channelQueries.setChannelPermissionOverride(db, {
+        channelId: ch.id,
+        userId: "b_override",
+        permission: "none",
+        addedBy: "u_owner",
+        targetIsBot: true,
+      });
+      expect(toNoneOverride.removedFollows.map((f) => f.channelId).sort()).toEqual([ch.id, thread.id].sort());
+      expect(await markQueries.getMessageMark(db, "b_override", "m_1")).toBeNull();
+      expect(await markQueries.getMessageMark(db, "b_override", "m_th_1")).toBeNull();
+      expect(await botFollowQueries.hasBotChannelFollow(db, { botId: "b_override", channelId: ch.id })).toBe(false);
+
+      // 5. Downgrading default read -> none clears marks & follows for remaining non-overridden bots (b_member, b_clear).
+      const toNoneDefault = await channelQueries.transitionChannelBotDefaultPermission(db, {
+        channelId: ch.id,
+        serverId: "srv",
+        previousPermission: "read",
+        nextPermission: "none",
+        actorUserId: "u_owner",
+      });
+      expect(toNoneDefault?.revokedReadBotIds.sort()).toEqual(["b_clear", "b_member"]);
+      expect(toNoneDefault?.removedFollows.map((f) => `${f.botId}:${f.channelId}`).sort()).toEqual([
+        `b_clear:${ch.id}`,
+        `b_clear:${thread.id}`,
+        `b_member:${ch.id}`,
+        `b_member:${thread.id}`,
+      ].sort());
+      expect(await markQueries.getMessageMark(db, "b_member", "m_1")).toBeNull();
+      expect(await markQueries.getMessageMark(db, "b_clear", "m_1")).toBeNull();
+      const noneAnchorScope = await agentInboxQueries.listAccessVisibleAnchorScopeForUser(db, "b_member");
+      expect(await markQueries.listMarksForUser(db, "b_member", { visibleAnchorChannelIds: noneAnchorScope.anchorChannelIds })).toEqual([]);
+      expect(await botFollowQueries.listBotChannelFollowsForMachine(db, "m_1", { botId: "b_member" })).toEqual({ b_member: [] });
+      expect(await botFollowQueries.listFollowingBotsForChannel(db, ch.id)).toEqual([]);
+
+      // 6. clearChannelPermissionOverride falling back to none clears marks & follows.
+      await channelQueries.setChannelPermissionOverride(db, {
+        channelId: ch.id,
+        userId: "b_clear",
+        permission: "write",
+        addedBy: "u_owner",
+        targetIsBot: true,
+      });
+      await markQueries.markMessage(db, { userId: "b_clear", channelId: ch.id, messageId: "m_1", note: "re-marked" });
+      await botFollowQueries.buildSetBotChannelFollowStatement(db, {
+        botId: "b_clear",
+        channelId: ch.id,
+        serverId: "srv",
+        now: "2026-12-11T00:05:00.000Z",
+      });
+      const clearedToNone = await channelQueries.clearChannelPermissionOverride(db, {
+        channelId: ch.id,
+        userId: "b_clear",
+        targetIsBot: true,
+        resultingPermission: "none",
+      });
+      expect(clearedToNone.removed).toBe(true);
+      expect(clearedToNone.removedFollows.map((f) => f.channelId)).toEqual([ch.id]);
+      expect(await markQueries.getMessageMark(db, "b_clear", "m_1")).toBeNull();
+      expect(await botFollowQueries.hasBotChannelFollow(db, { botId: "b_clear", channelId: ch.id })).toBe(false);
     } finally {
       sqlite.close();
     }

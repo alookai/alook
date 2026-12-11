@@ -426,36 +426,20 @@ function evaluateMessageSurfaceAccessContext(
     )
     if (resolvedPermission === "none") return err(404, "not found")
 
-    if (opts.checkCommunication) {
-      if (opts.enforcePostingPolicy) {
-        const allowed = evaluateChannelCapability(
-          { userId, role: ctx.serverMemberRole, isBot: ctx.isBot },
-          channel.parentChannelId ? "channel.reply_thread" : "channel.post",
-          {
-            isPrivate: false,
-            isCreator: false,
-            isChannelMember: true,
-            postingPolicy: effectivePostingPolicy,
-            botDefaultPermission: effectiveBotDefault,
-            permissionOverride: effectiveOverride,
-          },
-        )
-        if (!allowed) return err(403, "This channel is read-only")
-      } else if (ctx.isBot) {
-        const canReact = evaluateChannelCapability(
-          { userId, role: ctx.serverMemberRole, isBot: true },
-          "channel.react",
-          {
-            isPrivate: false,
-            isCreator: false,
-            isChannelMember: true,
-            postingPolicy: effectivePostingPolicy,
-            botDefaultPermission: effectiveBotDefault,
-            permissionOverride: effectiveOverride,
-          },
-        )
-        if (!canReact) return err(403, "This channel is read-only")
-      }
+    if (opts.checkCommunication && opts.enforcePostingPolicy) {
+      const allowed = evaluateChannelCapability(
+        { userId, role: ctx.serverMemberRole, isBot: ctx.isBot },
+        channel.parentChannelId ? "channel.reply_thread" : "channel.post",
+        {
+          isPrivate: false,
+          isCreator: false,
+          isChannelMember: true,
+          postingPolicy: effectivePostingPolicy,
+          botDefaultPermission: effectiveBotDefault,
+          permissionOverride: effectiveOverride,
+        },
+      )
+      if (!allowed) return err(403, "This channel is read-only")
     }
   }
 

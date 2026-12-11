@@ -60,6 +60,10 @@ vi.mock("@/lib/middleware/community-actor", () => ({
     }
     return null
   },
+  requireBot: (actor: { kind: string; userId: string }) =>
+    actor.kind === "bot"
+      ? { ok: true, bot: actor }
+      : { ok: false, response: Response.json({ error: "forbidden: bot-only endpoint" }, { status: 403 }) },
 }))
 
 vi.mock("@/lib/middleware/idempotency", () => ({
@@ -96,6 +100,7 @@ import { GET as getNotifications } from "@/app/api/community/users/me/notificati
 import { PUT as putServerNotif, DELETE as deleteServerNotif } from "@/app/api/community/users/me/notifications/server/[id]/route"
 import { PUT as putChannelNotif, DELETE as deleteChannelNotif } from "@/app/api/community/users/me/notifications/channel/[id]/route"
 import { DELETE as deleteOwnerBotServerNotif } from "@/app/api/community/bots/[id]/notifications/server/[scopeId]/route"
+import { PUT as putProperty, DELETE as deleteProperty } from "@/app/api/community/messages/[id]/properties/route"
 import { requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
 import { authorizeReaction } from "@/lib/community/server/reaction-access.server"
 
@@ -354,17 +359,109 @@ describe("server permissions system contract matrix (real SQLite)", () => {
       (await createChannel(jsonReq("/api/community/channels", "POST", { type: "thread", messageId: "m_pub_1", name: "sub" }), {} as any)).status,
     ).toBe(403)
     expect((await requireMessageSurfaceAccess(fixture.db, "ch_pub", "u_member")).ok).toBe(true)
-    // Reactions remain open on read-only channels for humans, while read-only bots are blocked (403).
+    // Reactions remain open on read-only channels for both humans and bots (`channel.react` = true).
     expect(await authorizeReaction(fixture.db, "m_pub_1", "u_member", "add")).toMatchObject({
       ok: true,
       channelId: "ch_pub",
       isDm: false,
     })
-    expect(await authorizeReaction(fixture.db, "m_pub_1", "b_owned", "add")).toEqual({
-      ok: false,
-      status: 403,
-      error: "This channel is read-only",
+    expect(await authorizeReaction(fixture.db, "m_pub_1", "b_owned", "add")).toMatchObject({
+      ok: true,
+      channelId: "ch_pub",
+      isDm: false,
     })
+
+    // Read-only bot can set/remove emoji and mark via properties API, while forum tag stays 403 and none stays 404.
+    fixture.sqlite.exec(`
+      INSERT INTO community_channel (id, server_id, category_id, name, type, position, posting_policy, bot_default_permission, creator_id, created_at) VALUES
+        ('ch_forum_ro', 's1', 'cat_pub', 'rfc', 'forum', 1, 'everyone', 'read', 'u_owner', '2026-10-01T00:00:00.000Z'),
+        ('ch_none', 's1', 'cat_pub', 'hidden-bot', 'text', 2, 'everyone', 'none', 'u_owner', '2026-10-01T00:00:00.000Z');
+      INSERT INTO community_message (id, author_id, content, type, channel_id, seq, created_at) VALUES
+        ('m_forum_1', 'b_owned', 'RFC opener', 'default', 'ch_forum_ro', 1, '2026-10-01T00:03:00.000Z'),
+        ('m_none_1', 'u_owner', 'Hidden message', 'default', 'ch_none', 1, '2026-10-01T00:03:00.000Z');
+      INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, parent_message_id, creator_id, created_at) VALUES
+        ('th_forum_1', 's1', 'RFC opener', 'thread', 'ch_forum_ro', 'm_forum_1', 'b_owned', '2026-10-01T00:03:00.000Z');
+    `)
+    expect(await authorizeReaction(fixture.db, "m_none_1", "b_owned", "add")).toEqual({
+      ok: false,
+      status: 404,
+      error: "not found",
+    })
+    asBot("b_owned")
+    const botPutEmoji = await putProperty(
+      jsonReq("/api/community/messages/resolve/properties", "PUT", {
+        channel: "/alook#5620/announcements",
+        seq: 1,
+        property: { type: "emoji", value: "👍" },
+      }),
+      { params: { id: "resolve" } } as any,
+    )
+    expect(botPutEmoji.status).toBe(200)
+    expect(await botPutEmoji.json()).toEqual({ type: "emoji", value: "👍", changed: true })
+    const botDelEmoji = await deleteProperty(
+      jsonReq("/api/community/messages/resolve/properties", "DELETE", {
+        channel: "/alook#5620/announcements",
+        seq: 1,
+        property: { type: "emoji", value: "👍" },
+      }),
+      { params: { id: "resolve" } } as any,
+    )
+    expect(botDelEmoji.status).toBe(200)
+    expect(await botDelEmoji.json()).toEqual({ type: "emoji", value: "👍", changed: true })
+
+    const botPutMark = await putProperty(
+      jsonReq("/api/community/messages/resolve/properties", "PUT", {
+        channel: "/alook#5620/announcements",
+        seq: 1,
+        property: { type: "mark", value: true, note: "tracking" },
+      }),
+      { params: { id: "resolve" } } as any,
+    )
+    expect(botPutMark.status).toBe(200)
+    expect(await botPutMark.json()).toMatchObject({
+      type: "mark",
+      value: true,
+      following: true,
+      changed: true,
+      follow: { state: "following", channelId: "ch_pub" },
+    })
+    const botDelMark = await deleteProperty(
+      jsonReq("/api/community/messages/resolve/properties", "DELETE", {
+        channel: "/alook#5620/announcements",
+        seq: 1,
+        property: { type: "mark", value: true },
+      }),
+      { params: { id: "resolve" } } as any,
+    )
+    expect(botDelMark.status).toBe(200)
+    expect(await botDelMark.json()).toMatchObject({
+      type: "mark",
+      value: true,
+      changed: true,
+      follow: { state: "unfollowed", channelId: "ch_pub" },
+    })
+
+    const botPutTag = await putProperty(
+      jsonReq("/api/community/messages/resolve/properties", "PUT", {
+        channel: "/alook#5620/rfc",
+        seq: 1,
+        property: { type: "tag", value: ["bug"] },
+      }),
+      { params: { id: "resolve" } } as any,
+    )
+    expect(botPutTag.status).toBe(403)
+    expect(await botPutTag.json()).toEqual({ error: "This channel is read-only" })
+
+    const botPutNoneEmoji = await putProperty(
+      jsonReq("/api/community/messages/resolve/properties", "PUT", {
+        channel: "/alook#5620/hidden-bot",
+        seq: 1,
+        property: { type: "emoji", value: "👍" },
+      }),
+      { params: { id: "resolve" } } as any,
+    )
+    expect(botPutNoneEmoji.status).toBe(404)
+    asHuman("u_member")
     // Preserves unfriended DM 403 on reaction add.
     fixture.sqlite.exec(`
       INSERT INTO community_channel (id, server_id, category_id, name, type, creator_id, created_at) VALUES
