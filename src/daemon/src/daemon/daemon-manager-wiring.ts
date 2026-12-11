@@ -199,7 +199,8 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       ? { onFsmTransition: diagnosticTrace.onFsmTransition }
       : {}),
     timeline,
-    wakePromptFooter: "Use `alook inbox pull` to read your messages.",
+    wakePromptFooter:
+      "Use `alook inbox pull` to read your messages. If any message addresses you, pause your current work immediately to reply/ack and help first, then resume.",
     stampWakePromptTime: true,
     sessionSupportsBatchPreparation: opts.sessionSupportsBatchPreparation ?? !opts.sessionFactory,
     onUnreadDropped: (agentId, launchId, retryable) => {

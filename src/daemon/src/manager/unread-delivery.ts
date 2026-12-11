@@ -98,15 +98,19 @@ export function formatInlinedUnreadWakePrompt(
     ? `You have ${count} new unread ${plural}${beaconTag} (more unread remain):`
     : `You have ${count} new unread ${plural}${beaconTag}:`;
 
+  const priorityDirective =
+    "If any unread message addresses you, pause your current work immediately to reply and help first, then resume.";
   const sections = [header, lines.join("\n")];
   if (ackBeaconId) {
     sections.push(
       truncated
-        ? `More unread remain. Run \`inbox pull --ack ${ackBeaconId}\` to ack and fetch the rest.`
-        : `Reply with \`--ack ${ackBeaconId}\` on \`message send\`, or run \`inbox pull --ack ${ackBeaconId}\` if not replying.`,
+        ? `${priorityDirective} More unread remain. Run \`inbox pull --ack ${ackBeaconId}\` to ack and fetch the rest.`
+        : `If any unread message addresses you, pause your current work immediately to reply (passing \`--ack ${ackBeaconId}\` on \`message send\`) and help first, then resume. Otherwise run \`inbox pull --ack ${ackBeaconId}\`.`,
     );
   } else if (truncated) {
-    sections.push("More unread remain. Run `inbox pull` to read the rest.");
+    sections.push(`${priorityDirective} More unread remain. Run \`inbox pull\` to read the rest.`);
+  } else {
+    sections.push(priorityDirective);
   }
 
   if (pull.markedCount > 0) {

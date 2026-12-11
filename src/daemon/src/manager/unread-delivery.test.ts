@@ -47,6 +47,9 @@ describe("unreadDelivery", () => {
     expect(result.includeWakeFooter).toBe(false);
     expect(result.truncated).toBe(false);
     expect(result.text).toContain("You have 3 new unread messages:");
+    expect(result.text).toContain(
+      "If any unread message addresses you, pause your current work immediately to reply and help first, then resume.",
+    );
     expect(result.text).not.toContain("inbox pull");
     const jsonLines = result.text.split("\n\n")[1]!.split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
     expect(jsonLines).toHaveLength(3);
@@ -91,7 +94,9 @@ describe("unreadDelivery", () => {
     expect(result.ackCursors).toEqual([
       { channel: "/Alook#5620/gus-infra", channelId: "ch_infra", seq: 11 },
     ]);
-    expect(result.text).toContain("inbox pull");
+    expect(result.text).toContain(
+      "If any unread message addresses you, pause your current work immediately to reply and help first, then resume. More unread remain. Run `inbox pull` to read the rest.",
+    );
     expect(result.text).toContain("You have 2 marked messages. Resolve them before going dark unless blocked.");
     expect(result.text).not.toContain("message mark list");
   });
@@ -111,7 +116,9 @@ describe("unreadDelivery", () => {
     if (normal.kind !== "inlined") return;
     expect(normal.ackBeaconId).toBe("a7f2");
     expect(normal.text).toContain("You have 1 new unread message [ack:a7f2]:");
-    expect(normal.text).toContain("Reply with `--ack a7f2` on `message send`, or run `inbox pull --ack a7f2` if not replying.");
+    expect(normal.text).toContain(
+      "If any unread message addresses you, pause your current work immediately to reply (passing `--ack a7f2` on `message send`) and help first, then resume. Otherwise run `inbox pull --ack a7f2`.",
+    );
 
     const truncated = formatInlinedUnreadWakePrompt(
       {
@@ -126,7 +133,9 @@ describe("unreadDelivery", () => {
     if (truncated.kind !== "inlined") return;
     expect(truncated.ackBeaconId).toBe("c3d9");
     expect(truncated.text).toContain("You have 1 new unread message [ack:c3d9] (more unread remain):");
-    expect(truncated.text).toContain("More unread remain. Run `inbox pull --ack c3d9` to ack and fetch the rest.");
+    expect(truncated.text).toContain(
+      "If any unread message addresses you, pause your current work immediately to reply and help first, then resume. More unread remain. Run `inbox pull --ack c3d9` to ack and fetch the rest.",
+    );
     expect(truncated.text).not.toContain("message send");
   });
 

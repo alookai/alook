@@ -2778,7 +2778,9 @@ describe("createDaemon — logging", () => {
     await new Promise((r) => setTimeout(r, 20));
 
     expect(spawnedPrompt).toContain("You have unread messages.");
-    expect(spawnedPrompt).toContain("Use `alook inbox pull` to read your messages.");
+    expect(spawnedPrompt).toContain(
+      "Use `alook inbox pull` to read your messages. If any message addresses you, pause your current work immediately to reply/ack and help first, then resume.",
+    );
     expect(spawnedPrompt).not.toContain("/demo#1234/general");
     expect(spawnedPrompt).not.toContain("message send");
 
