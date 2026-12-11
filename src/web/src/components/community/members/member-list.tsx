@@ -8,12 +8,26 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useEffect, useMemo, useRef } from "react"
 import { elementScroll, useVirtualizer, type Rect, type Virtualizer } from "@tanstack/react-virtual"
-import { Lock, Pencil, Shield, UserMinus, Search, UserPlus, LogOut } from "@/components/icons/lucide";
+import { BotOff } from "lucide-react"
+import { Bot, Lock, Pencil, Shield, UserMinus, Search, UserPlus, LogOut } from "@/components/icons/lucide";
 import {
   ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
   ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent,
   ContextMenuRadioGroup, ContextMenuRadioItem,
 } from "@/components/ui/context-menu"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
+import { cn } from "@/lib/utils"
+import { CHANNEL_BOT_PERMISSION_OPTIONS } from "@/lib/community/channels/bot-permission-options"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Input } from "@/components/ui/input"
@@ -38,6 +52,7 @@ import {
   isPresenceOnline,
   isServerOwner,
   ROLES,
+  type ChannelBotDefaultPermission,
   type ChannelPermission,
   type CommunityRole as Role,
 } from "@alook/shared"
@@ -255,6 +270,10 @@ export function MemberList({
   const kicking = command.isPending && command.variables?.kind === "kick" && command.variables.assert.signal === source.signal
   const actioning = command.isPending && command.variables?.kind !== "kick" && command.variables?.assert.signal === source.signal
   const canManage = actionsEnabled && canManageServer(myRole)
+  const hoverCapable = useHoverCapable()
+  const showBotPermissions = Boolean(readOnlyPosters?.canManage && readOnlyPosters?.onSetBotDefaultPermission)
+  const botDefaultPermission: ChannelBotDefaultPermission = readOnlyPosters?.botDefaultPermission ?? "write"
+  const botPermissionsDisabled = !actionsEnabled || Boolean(readOnlyPosters?.botDefaultPermissionPending)
   const pending = useCallback(() => client.getMutationCache().findAll({ mutationKey: ["community", "member-list-command", scopeId], exact: true, status: "pending" }).some((mutation) => (mutation.state.variables as Intent).assert.signal === source.signal), [client, scopeId, source.signal])
   useEffect(() => {
     if (pending()) return
@@ -369,7 +388,13 @@ export function MemberList({
   }, [onLoadMore, hasMore, loadingMore])
 
   if (loading && members.length === 0 && !query) {
-    return <MemberListSkeleton showSearch={Boolean(onSearch)} showAddMember={Boolean(onAddMember)} />
+    return (
+      <MemberListSkeleton
+        showSearch={Boolean(onSearch)}
+        showBotPermissions={showBotPermissions}
+        showAddMember={Boolean(onAddMember)}
+      />
+    )
   }
 
   return (
@@ -424,7 +449,7 @@ export function MemberList({
             <Button variant="ghost" size="sm" disabled={!onRetry || retrying} onClick={onRetry}>{retrying ? "Retrying…" : "Retry"}</Button>
           </div>
         )}
-        {(onSearch || onAddMember) && (
+        {(onSearch || showBotPermissions || onAddMember) && (
           <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
             {onSearch && (
               <div className="relative flex-1">
@@ -436,6 +461,77 @@ export function MemberList({
                   onChange={(e) => setQuery(e.target.value)}
                 />
               </div>
+            )}
+            {showBotPermissions && (
+              <DropdownMenu>
+                {(() => {
+                  const triggerButton = (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      type="button"
+                      disabled={botPermissionsDisabled}
+                      aria-label="Bot permissions"
+                      data-testid={tid.memberListBotPermissionsTrigger}
+                      data-bot-permission={botDefaultPermission}
+                      className={cn(
+                        "grid size-9 shrink-0 place-items-center rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-popup-open:bg-accent data-popup-open:text-foreground",
+                        botDefaultPermission === "none" && "bg-accent/60 text-foreground",
+                      )}
+                    />
+                  )
+                  const triggerIcon = botDefaultPermission === "none"
+                    ? <BotOff className="size-4" />
+                    : <Bot className="size-4" />
+                  if (!hoverCapable) {
+                    return (
+                      <DropdownMenuTrigger disabled={botPermissionsDisabled} render={triggerButton}>
+                        {triggerIcon}
+                      </DropdownMenuTrigger>
+                    )
+                  }
+                  return (
+                    <Tooltip>
+                      <DropdownMenuTrigger
+                        disabled={botPermissionsDisabled}
+                        render={<TooltipTrigger render={triggerButton} />}
+                      >
+                        {triggerIcon}
+                      </DropdownMenuTrigger>
+                      <TooltipContent>Bot permissions</TooltipContent>
+                    </Tooltip>
+                  )
+                })()}
+                <DropdownMenuContent align="end" className="w-72">
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>Bot permissions</DropdownMenuLabel>
+                    <DropdownMenuRadioGroup
+                      value={botDefaultPermission}
+                      onValueChange={(value) => {
+                        if (botPermissionsDisabled) return
+                        const next = value as ChannelBotDefaultPermission
+                        if (next !== botDefaultPermission) {
+                          readOnlyPosters?.onSetBotDefaultPermission?.(next)
+                        }
+                      }}
+                    >
+                      {CHANNEL_BOT_PERMISSION_OPTIONS.map((option) => (
+                        <DropdownMenuRadioItem
+                          key={option.value}
+                          value={option.value}
+                          data-testid={tid.memberListBotPermissionOption(option.value)}
+                          closeOnClick
+                        >
+                          <span className="flex min-w-0 flex-1 flex-col">
+                            <span className="text-sm">{option.label}</span>
+                            <span className="text-xs text-muted-foreground">{option.desc}</span>
+                          </span>
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
             {onAddMember && (
               <IconButton variant="ghost" size="icon"
@@ -806,9 +902,11 @@ function MemberRow({
 
 function MemberListSkeleton({
   showSearch,
+  showBotPermissions = false,
   showAddMember,
 }: {
   showSearch: boolean
+  showBotPermissions?: boolean
   showAddMember: boolean
 }) {
   const groups: { width: number; rows: number }[] = [
@@ -818,9 +916,10 @@ function MemberListSkeleton({
   ]
   return (
     <aside className="flex h-full flex-col bg-background">
-      {(showSearch || showAddMember) && (
+      {(showSearch || showBotPermissions || showAddMember) && (
         <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
           {showSearch && <Skeleton className="h-9 flex-1 rounded-md" />}
+          {showBotPermissions && <Skeleton className="size-9 shrink-0 rounded-md" />}
           {showAddMember && <Skeleton className="size-9 shrink-0 rounded-md" />}
         </div>
       )}

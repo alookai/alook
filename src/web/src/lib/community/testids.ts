@@ -160,6 +160,8 @@ export const tid = {
   memberListTabCanPost: "community-member-list-tab-can-post",
   memberListTabReadOnly: "community-member-list-tab-read-only",
   memberListTabNoAccess: "community-member-list-tab-no-access",
+  memberListBotPermissionsTrigger: "community-member-list-bot-permissions",
+  memberListBotPermissionOption: (value: string) => `community-member-list-bot-permission-${value}`,
   memberPosterToggleMenuItem: (userId: string) => `community-member-poster-toggle-${userId}`,
   memberPermissionMenuTrigger: (userId: string) => `community-member-permission-menu-${userId}`,
   memberPermissionOption: (userId: string, permission: string) => `community-member-permission-${userId}-${permission}`,

@@ -1,13 +1,13 @@
 "use client"
 
 import { useConversationActivity } from "@/contexts/view-activity"
-import { useLayoutEffect, useMemo, useState, type ComponentProps } from "react"
+import { useCallback, useLayoutEffect, useMemo, useState, type ComponentProps } from "react"
 import { canManageServer, isForum, USE_SERVER_DEFAULT, type ChannelBotDefaultPermission, type ChannelPostingPolicy, type NotifLevel } from "@alook/shared"
 import { toastApiError } from "@/lib/api/client"
 import type { NavigationChannel } from "@/lib/community/models/navigation"
 import type { ServerDetail } from "@/hooks/community/use-servers"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
-import { useSetChannelNotif } from "@/hooks/community/mutations"
+import { useRenameChannel, useSetChannelNotif } from "@/hooks/community/mutations"
 import { useChannelMemberViewModel } from "@/components/community/members/channel-member-view-model"
 import { useReadOnlyChannelPosters } from "@/hooks/community/use-channel-posters"
 import type { ComposerProps } from "@/components/community/messages/composer/composer"
@@ -97,6 +97,12 @@ export function ThreadSplitParentSurface({
 
   const effectivePostingPolicy: ChannelPostingPolicy = channel.postingPolicy ?? "everyone"
   const effectiveBotDefaultPermission: ChannelBotDefaultPermission = channel.botDefaultPermission ?? "write"
+  const renameChannel = useRenameChannel()
+  const handleSetBotDefaultPermission = useCallback((permission: ChannelBotDefaultPermission) => {
+    void renameChannel
+      .mutateAsync({ serverId, channelId: channel.id, botDefaultPermission: permission })
+      .catch((error) => toastApiError(error, "Failed to update bot permissions"))
+  }, [channel.id, renameChannel, serverId])
   const {
     isReadOnlyChannel,
     canPost: canPostInChannel,
@@ -113,6 +119,8 @@ export function ThreadSplitParentSurface({
     viewerUserId: viewer.id,
     viewerRole: members.myRole,
     enabled: active && metadata.canRead,
+    onSetBotDefaultPermission: handleSetBotDefaultPermission,
+    botDefaultPermissionPending: Boolean(renameChannel.isPending),
   })
   const composerMembers = useMemo(
     () => (noAccessUserIds.size === 0

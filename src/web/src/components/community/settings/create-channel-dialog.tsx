@@ -13,17 +13,12 @@ import { onEnterSubmit } from "@/lib/ime"
 import { SlugHint } from "./slug-hint"
 import { previewSlug } from "@/lib/community/channels/slug-preview"
 import type { ChannelBotDefaultPermission, ChannelPostingPolicy, ChannelType } from "@alook/shared"
+import { CHANNEL_BOT_PERMISSION_OPTIONS } from "@/lib/community/channels/bot-permission-options"
 import { Input } from "@/components/ui/input"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { FieldLabel } from "@/components/ui/field"
 import { Switch } from "@/components/ui/switch"
-
-const BOT_PERMISSION_OPTIONS: { value: ChannelBotDefaultPermission; label: string; desc: string }[] = [
-  { value: "write", label: "Can read & write", desc: "Server bots can read and post here" },
-  { value: "read", label: "Read-only", desc: "Bots can read and wake on @mention" },
-  { value: "none", label: "No access", desc: "Hidden from bots unless granted access" },
-]
 
 // Create / edit Channel dialog. v0.1 supports Text + Forum only. No private toggle.
 // Submits { name, type, postingPolicy }.
@@ -77,7 +72,7 @@ export function CreateChannelDialog({
     { value: "forum", label: "Forum", desc: "Create a space for organized discussions" },
   ]
   const selectedBotPermissionOption =
-    BOT_PERMISSION_OPTIONS.find((o) => o.value === botDefaultPermission) ?? BOT_PERMISSION_OPTIONS[0]!
+    CHANNEL_BOT_PERMISSION_OPTIONS.find((o) => o.value === botDefaultPermission) ?? CHANNEL_BOT_PERMISSION_OPTIONS[0]!
   const showBotPermissionTightenHelp =
     editing && initialBotDefaultPermission === "write" && botDefaultPermission !== "write"
 
@@ -207,7 +202,7 @@ export function CreateChannelDialog({
                       </Popover>
                     )}
                     <Select
-                      items={BOT_PERMISSION_OPTIONS}
+                      items={CHANNEL_BOT_PERMISSION_OPTIONS}
                       value={botDefaultPermission}
                       onValueChange={(value) => { if (value) setBotDefaultPermission(value as ChannelBotDefaultPermission) }}
                     >
@@ -220,7 +215,7 @@ export function CreateChannelDialog({
                         <SelectValue>{selectedBotPermissionOption.label}</SelectValue>
                       </SelectTrigger>
                       <SelectContent align="end" alignItemWithTrigger={false}>
-                        {BOT_PERMISSION_OPTIONS.map((o) => (
+                        {CHANNEL_BOT_PERMISSION_OPTIONS.map((o) => (
                           <SelectItem
                             key={o.value}
                             value={o.value}
