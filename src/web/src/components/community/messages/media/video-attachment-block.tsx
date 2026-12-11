@@ -343,7 +343,9 @@ function VideoAttachmentSession({ attachment, registry, contextMenuDisabled }: {
       />
       {!activated && !error && (() => {
         const startButton = (
-          <button type="button" className="alook-video-start" aria-label={`Play video ${attachment.name}`} onClick={play}><Play /></button>
+          <button type="button" className="alook-video-start" aria-label={`Play video ${attachment.name}`} onClick={play}>
+            <span className="alook-video-start-badge"><Play /></span>
+          </button>
         )
         if (!hoverCapable) return startButton
         return (
