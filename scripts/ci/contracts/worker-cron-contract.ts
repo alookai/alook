@@ -1,9 +1,7 @@
-import { existsSync, readdirSync, statSync } from "node:fs"
-import { dirname, relative, resolve } from "node:path"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { dirname, extname, relative, resolve } from "node:path"
+import ts from "typescript"
 import { experimental_readRawConfig } from "wrangler"
-import { inspectWorkerEntryScheduled } from "./worker-entry-scheduled-ast"
-
-export { inspectWorkerEntryScheduled } from "./worker-entry-scheduled-ast"
 
 export interface WorkerCronEntryReport {
   configPath: string
@@ -17,6 +15,10 @@ export interface WorkerCronContractReport {
   workers: WorkerCronEntryReport[]
   violations: string[]
 }
+
+export type WorkerScheduledInspection =
+  | { ok: true; hasScheduled: boolean }
+  | { ok: false; reason: string }
 
 interface RawWranglerTriggers {
   crons?: unknown
@@ -49,6 +51,14 @@ function compareCodePoint(left: string, right: string): number {
 
 function isFile(filePath: string): boolean {
   return statSync(filePath, { throwIfNoEntry: false })?.isFile() ?? false
+}
+
+function scriptKindFor(filePath: string): ts.ScriptKind {
+  const ext = extname(filePath).toLowerCase()
+  if (ext === ".tsx") return ts.ScriptKind.TSX
+  if (ext === ".jsx") return ts.ScriptKind.JSX
+  if (ext === ".js" || ext === ".mjs" || ext === ".cjs") return ts.ScriptKind.JS
+  return ts.ScriptKind.TS
 }
 
 export function discoverWranglerConfigs(root: string, scanSubdir = "src"): string[] {
@@ -85,6 +95,176 @@ function resolveEntryFile(configDir: string, specifier: string): string | null {
     if (isFile(indexCandidate)) return indexCandidate
   }
   return null
+}
+
+function unwrapExpression(expr: ts.Expression): ts.Expression {
+  let current = expr
+  while (
+    ts.isParenthesizedExpression(current)
+    || ts.isAsExpression(current)
+    || ts.isSatisfiesExpression(current)
+    || ts.isTypeAssertionExpression(current)
+    || ts.isNonNullExpression(current)
+  ) {
+    current = current.expression
+  }
+  return current
+}
+
+function staticPropertyName(name: ts.PropertyName): string | null {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name)) {
+    return name.text
+  }
+  if (ts.isComputedPropertyName(name)) {
+    const inner = unwrapExpression(name.expression)
+    if (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner)) return inner.text
+  }
+  return null
+}
+
+function isExplicitUndefined(expr: ts.Expression): boolean {
+  const inner = unwrapExpression(expr)
+  return (ts.isIdentifier(inner) && inner.text === "undefined") || ts.isVoidExpression(inner)
+}
+
+function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
+  return ts.canHaveModifiers(node) && (ts.getModifiers(node)?.some((m) => m.kind === kind) ?? false)
+}
+
+export function inspectWorkerEntryScheduled(entryPath: string): WorkerScheduledInspection {
+  const source = readFileSync(entryPath, "utf8")
+  const sf = ts.createSourceFile(entryPath, source, ts.ScriptTarget.Latest, true, scriptKindFor(entryPath))
+
+  const constValues = new Map<string, ts.Expression>()
+  const classes = new Map<string, ts.ClassDeclaration>()
+  for (const stmt of sf.statements) {
+    if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name) && decl.initializer) constValues.set(decl.name.text, decl.initializer)
+      }
+    } else if (ts.isClassDeclaration(stmt) && stmt.name) {
+      classes.set(stmt.name.text, stmt)
+    }
+  }
+
+  const inspectClass = (cls: ts.ClassLikeDeclaration, seen: Set<string>): WorkerScheduledInspection => {
+    let hasScheduled = false
+    for (const clause of cls.heritageClauses ?? []) {
+      if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue
+      const baseExpr = clause.types[0]?.expression
+      if (baseExpr && ts.isIdentifier(baseExpr)) {
+        const localBase = classes.get(baseExpr.text)
+        if (localBase && !seen.has(`class:${baseExpr.text}`)) {
+          seen.add(`class:${baseExpr.text}`)
+          const baseRes = inspectClass(localBase, seen)
+          if (!baseRes.ok) return baseRes
+          hasScheduled = baseRes.hasScheduled
+        }
+      }
+    }
+    for (const member of cls.members) {
+      if (
+        hasModifier(member, ts.SyntaxKind.StaticKeyword)
+        || hasModifier(member, ts.SyntaxKind.DeclareKeyword)
+        || hasModifier(member, ts.SyntaxKind.AbstractKeyword)
+      ) {
+        continue
+      }
+      if (ts.isMethodDeclaration(member) || ts.isGetAccessorDeclaration(member)) {
+        if (staticPropertyName(member.name) === "scheduled") hasScheduled = true
+      } else if (ts.isPropertyDeclaration(member) && staticPropertyName(member.name) === "scheduled") {
+        hasScheduled = Boolean(member.initializer && !isExplicitUndefined(member.initializer))
+      }
+    }
+    return { ok: true, hasScheduled }
+  }
+
+  const inspectObject = (obj: ts.ObjectLiteralExpression, seen: Set<string>): WorkerScheduledInspection => {
+    let state: "present" | "absent" | "opaque" = "absent"
+    for (const prop of obj.properties) {
+      if (ts.isSpreadAssignment(prop)) {
+        const spreadRes = inspectExpr(prop.expression, new Set(seen))
+        if (!spreadRes.ok) {
+          state = "opaque"
+        } else if (spreadRes.hasScheduled) {
+          state = "present"
+        }
+        continue
+      }
+      if (ts.isMethodDeclaration(prop) || ts.isGetAccessorDeclaration(prop)) {
+        if (staticPropertyName(prop.name) === "scheduled") state = "present"
+      } else if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === "scheduled") {
+        const localInit = constValues.get("scheduled")
+        state = localInit && isExplicitUndefined(localInit) ? "absent" : "present"
+      } else if (ts.isPropertyAssignment(prop) && staticPropertyName(prop.name) === "scheduled") {
+        state = isExplicitUndefined(prop.initializer) ? "absent" : "present"
+      }
+    }
+    if (state === "opaque") {
+      return {
+        ok: false,
+        reason: "default export spreads an opaque expression without an explicit scheduled member",
+      }
+    }
+    return { ok: true, hasScheduled: state === "present" }
+  }
+
+  const inspectExpr = (expr: ts.Expression, seen: Set<string>): WorkerScheduledInspection => {
+    const inner = unwrapExpression(expr)
+    if (ts.isObjectLiteralExpression(inner)) return inspectObject(inner, seen)
+    if (ts.isClassExpression(inner)) return inspectClass(inner, seen)
+    if (ts.isIdentifier(inner)) {
+      if (seen.has(`id:${inner.text}`)) {
+        return { ok: false, reason: `cyclic default export reference "${inner.text}"` }
+      }
+      seen.add(`id:${inner.text}`)
+      const localInit = constValues.get(inner.text)
+      if (localInit) return inspectExpr(localInit, seen)
+      const localClass = classes.get(inner.text)
+      if (localClass) return inspectClass(localClass, seen)
+      return {
+        ok: false,
+        reason: `default export identifier "${inner.text}" is not a same-file const or class`,
+      }
+    }
+    return {
+      ok: false,
+      reason: "default export must be a plain object literal, same-file const, or class declaration (dynamic factories are rejected fail-closed)",
+    }
+  }
+
+  for (const stmt of sf.statements) {
+    if (ts.isExportAssignment(stmt) && !stmt.isExportEquals) {
+      return inspectExpr(stmt.expression, new Set())
+    }
+    if (
+      ts.isClassDeclaration(stmt)
+      && hasModifier(stmt, ts.SyntaxKind.ExportKeyword)
+      && hasModifier(stmt, ts.SyntaxKind.DefaultKeyword)
+    ) {
+      return inspectClass(stmt, new Set())
+    }
+    if (
+      ts.isExportDeclaration(stmt)
+      && !stmt.isTypeOnly
+      && stmt.exportClause
+      && ts.isNamedExports(stmt.exportClause)
+    ) {
+      const defSpec = stmt.exportClause.elements.find((e) => !e.isTypeOnly && e.name.text === "default")
+      if (defSpec) {
+        if (stmt.moduleSpecifier) {
+          return {
+            ok: false,
+            reason: "cross-file default re-export is rejected fail-closed; export a local object or class",
+          }
+        }
+        const targetName = defSpec.propertyName?.text ?? defSpec.name.text
+        return inspectExpr(ts.factory.createIdentifier(targetName), new Set())
+      }
+    }
+  }
+
+  return { ok: false, reason: "worker entry has no default export" }
 }
 
 function parseCronsList(
@@ -143,21 +323,24 @@ export function validateWorkerCronContracts(
 
     const entryRel = relative(root, entryFull).replaceAll("\\", "/")
     const inspected = inspectWorkerEntryScheduled(entryFull)
-    if (!inspected.foundDefaultExport) {
-      violations.push(`${relConfig}: worker entry "${entryRel}" has no default export.`)
+    const hasScheduled = inspected.ok ? inspected.hasScheduled : false
+    if (!inspected.ok) {
+      violations.push(`${relConfig}: worker entry "${entryRel}": ${inspected.reason}.`)
     }
 
     const topParsed = parseCronsList(rawConfig.triggers)
     if (!topParsed.ok) {
       violations.push(`${relConfig}: ${topParsed.reason}.`)
-    } else if (inspected.hasScheduled && topParsed.crons.length === 0) {
-      violations.push(
-        `${relConfig}: worker entry "${entryRel}" exports scheduled(), so top-level triggers.crons must be non-empty.`,
-      )
-    } else if (!inspected.hasScheduled && topParsed.crons.length > 0) {
-      violations.push(
-        `${relConfig}: worker entry "${entryRel}" does not export scheduled(), so top-level triggers.crons must be [] (found ${JSON.stringify(topParsed.crons)}).`,
-      )
+    } else if (inspected.ok) {
+      if (hasScheduled && topParsed.crons.length === 0) {
+        violations.push(
+          `${relConfig}: worker entry "${entryRel}" exports scheduled(), so top-level triggers.crons must be non-empty.`,
+        )
+      } else if (!hasScheduled && topParsed.crons.length > 0) {
+        violations.push(
+          `${relConfig}: worker entry "${entryRel}" does not export scheduled(), so top-level triggers.crons must be [] (found ${JSON.stringify(topParsed.crons)}).`,
+        )
+      }
     }
 
     const envCrons: Record<string, readonly string[] | null> = {}
@@ -166,7 +349,8 @@ export function validateWorkerCronContracts(
         const envConfig = rawConfig.env[envName]
         if (!envConfig || typeof envConfig !== "object") continue
 
-        let envHasScheduled = inspected.hasScheduled
+        let envOk = inspected.ok
+        let envHasScheduled = hasScheduled
         let envEntryRel = entryRel
         let envMainOverridden = false
         if (envConfig.main !== undefined) {
@@ -184,10 +368,11 @@ export function validateWorkerCronContracts(
           }
           envEntryRel = relative(root, resolvedEnvEntry).replaceAll("\\", "/")
           const envInspected = inspectWorkerEntryScheduled(resolvedEnvEntry)
-          if (!envInspected.foundDefaultExport) {
-            violations.push(`${relConfig} [env.${envName}]: worker entry "${envEntryRel}" has no default export.`)
+          envOk = envInspected.ok
+          envHasScheduled = envInspected.ok ? envInspected.hasScheduled : false
+          if (!envInspected.ok) {
+            violations.push(`${relConfig} [env.${envName}]: worker entry "${envEntryRel}": ${envInspected.reason}.`)
           }
-          envHasScheduled = envInspected.hasScheduled
         }
 
         if (envConfig.triggers !== undefined) {
@@ -197,7 +382,7 @@ export function validateWorkerCronContracts(
             envCrons[envName] = null
           } else {
             envCrons[envName] = envParsed.crons
-            if (!envHasScheduled && envParsed.crons.length > 0) {
+            if (envOk && !envHasScheduled && envParsed.crons.length > 0) {
               violations.push(
                 `${relConfig} [env.${envName}]: worker entry "${envEntryRel}" does not export scheduled(), so env.${envName}.triggers.crons must be [] (found ${JSON.stringify(envParsed.crons)}).`,
               )
@@ -206,11 +391,11 @@ export function validateWorkerCronContracts(
         } else {
           const inherited = topParsed.ok ? topParsed.crons : null
           envCrons[envName] = inherited
-          if (!envHasScheduled && inherited && inherited.length > 0) {
+          if (envOk && !envHasScheduled && inherited && inherited.length > 0) {
             violations.push(
               `${relConfig} [env.${envName}]: worker entry "${envEntryRel}" does not export scheduled() but inherits non-empty triggers.crons (${JSON.stringify(inherited)}).`,
             )
-          } else if (envMainOverridden && envHasScheduled && inherited && inherited.length === 0) {
+          } else if (envOk && envMainOverridden && envHasScheduled && inherited && inherited.length === 0) {
             violations.push(
               `${relConfig} [env.${envName}]: worker entry "${envEntryRel}" exports scheduled() but inherits empty triggers.crons = []; declare env.${envName}.triggers.crons explicitly.`,
             )
@@ -222,7 +407,7 @@ export function validateWorkerCronContracts(
     workers.push({
       configPath: relConfig,
       entryPath: entryRel,
-      hasScheduled: inspected.hasScheduled,
+      hasScheduled,
       topLevelCrons: topParsed.ok ? topParsed.crons : null,
       envCrons,
     })
