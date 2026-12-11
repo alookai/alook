@@ -61,6 +61,7 @@ export interface DaemonReadyReceipt {
 
 export interface RunPreparedDaemonOptions {
   foreground: boolean;
+  onAccepted?: () => void;
   onReady?: (receipt: DaemonReadyReceipt) => void;
   releaseOwnership: () => void;
 }
@@ -330,6 +331,7 @@ export async function runPreparedDaemon(
   });
   process.once("SIGINT", () => { void shutdown(0); });
   process.once("SIGTERM", () => { void shutdown(0); });
+  opts.onAccepted?.();
 
   try {
     logDaemonStartup(log, prepared);

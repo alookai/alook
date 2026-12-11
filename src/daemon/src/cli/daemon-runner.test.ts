@@ -547,12 +547,32 @@ describe("daemon runner logger", () => {
     const readyPromise = new Promise<void>((resolve) => { ready = resolve; });
 
     try {
+      let sigtermRegisteredAtAccept = false;
+      let sigintRegisteredAtAccept = false;
+      let createDaemonResolvedAtAccept = true;
+      let resolvedCreateDaemon = false;
+      const originalCreateDaemon = runnerDaemonHarness.create.getMockImplementation();
+      runnerDaemonHarness.create.mockImplementation(async (options) => {
+        const result = await originalCreateDaemon!(options);
+        resolvedCreateDaemon = true;
+        return result;
+      });
       void runPreparedDaemon(preparedDaemon(dir), {
         foreground: false,
         releaseOwnership: vi.fn(),
+        onAccepted: () => {
+          const originalTerm = listenersBefore.get("SIGTERM")!;
+          const originalInt = listenersBefore.get("SIGINT")!;
+          sigtermRegisteredAtAccept = process.listeners("SIGTERM").some((l) => !originalTerm.has(l));
+          sigintRegisteredAtAccept = process.listeners("SIGINT").some((l) => !originalInt.has(l));
+          createDaemonResolvedAtAccept = resolvedCreateDaemon;
+        },
         onReady: ready,
       });
       await readyPromise;
+      expect(sigtermRegisteredAtAccept).toBe(true);
+      expect(sigintRegisteredAtAccept).toBe(true);
+      expect(createDaemonResolvedAtAccept).toBe(false);
       const original = listenersBefore.get("SIGTERM")!;
       const signalHandler = (process.listeners("SIGTERM") as Array<(...args: never[]) => unknown>)
         .find((listener) => !original.has(listener));
