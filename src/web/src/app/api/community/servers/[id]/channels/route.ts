@@ -54,51 +54,101 @@ export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx
     const serverNow = new Date().toISOString()
     const windowMs = FORUM_SIDEBAR_ACTIVITY_WINDOW_MS
     const activeAfter = new Date(Date.parse(serverNow) - windowMs).toISOString()
+    const pinnedRows = await queries.communityThreadPin.listPinnedSidebarThreadsInServer(
+      db,
+      ctx.actor.userId,
+      serverId,
+      parentIds,
+    )
+    const pinnedById = new Map(pinnedRows.map((row) => [row.id, row.pinnedAt] as const))
+    const maxPinnedPerParent = pinnedRows.reduce((max, row) => {
+      const count = pinnedRows.filter((other) => other.parentChannelId === row.parentChannelId).length
+      return Math.max(max, count)
+    }, 0)
     const projection = await queries.communityThread.listParticipatingForumThreads(db, {
       parentChannelIds: parentIds,
       userId: ctx.actor.userId,
       activeAfter,
-      limitPerParent,
+      limitPerParent: limitPerParent + maxPinnedPerParent,
       ...(retainId ? { retainId } : {}),
     })
+    const activeByParent = new Map<string, typeof projection.canonical>()
+    for (const row of projection.canonical) {
+      if (pinnedById.has(row.id) || !row.parentChannelId) continue
+      const siblings = activeByParent.get(row.parentChannelId) ?? []
+      if (siblings.length < limitPerParent) {
+        siblings.push(row)
+        activeByParent.set(row.parentChannelId, siblings)
+      }
+    }
+    const activeCanonical = [...activeByParent.values()].flat()
+    const combinedCanonical = [
+      ...pinnedRows.map((row) => ({ ...row, pinnedAt: row.pinnedAt as string | null })),
+      ...activeCanonical.map((row) => ({ ...row, pinnedAt: null as string | null })),
+    ]
+    const retainedRow = projection.retained
+      ? { ...projection.retained, pinnedAt: pinnedById.get(projection.retained.id) ?? null }
+      : null
     const rows = [...new Map(
-      (projection.retained
-        ? [...projection.canonical, projection.retained]
-        : projection.canonical)
+      (retainedRow
+        ? [...combinedCanonical, retainedRow]
+        : combinedCanonical)
         .map((channel) => [channel.id, channel] as const),
     ).values()]
     const parentMessageIds = rows
       .map((channel) => channel.parentMessageId)
       .filter((id): id is string => !!id)
-    const [resources, unreadRows] = await Promise.all([
+    const [rawResources, unreadRows] = await Promise.all([
       readCommunityResourceBundle(db, ctx.actor.userId, { channelIds: [...parentIds, ...rows.map(row => row.id)], messageIds: parentMessageIds, serverIds: [serverId] }),
       queries.communityInbox.listEligibleUnreadChannels(db, ctx.actor.userId, rows.map((channel) => channel.id)),
     ])
+    const resources = {
+      ...rawResources,
+      channels: rawResources.channels.map((channel) => {
+        const pinnedAt = pinnedById.get(channel.id)
+        return channel.type === "thread" && pinnedAt
+          ? { ...channel, pinnedAt }
+          : channel
+      }),
+    }
     const unreadIds = new Set(unreadRows.map((row) => row.channelId))
     const projectChannel = (channel: (typeof rows)[number]) => CommunityForumSidebarChannelSummarySchema.strip().parse({
       ...channel,
+      ...(channel.pinnedAt ? { pinnedAt: channel.pinnedAt } : { pinnedAt: undefined }),
       expiresAt: new Date(Date.parse(channel.activityAt) + windowMs).toISOString(),
       unread: unreadIds.has(channel.id),
     })
-    const canonicalChannels = projection.canonical.map(projectChannel)
-    const retainedChannel = projection.retained ? projectChannel(projection.retained) : null
+    const sortSidebarSummaries = (
+      a: ReturnType<typeof projectChannel>,
+      b: ReturnType<typeof projectChannel>,
+    ) => {
+      const parentOrder = compareAsciiSqliteBinary(a.parentChannelId ?? "", b.parentChannelId ?? "")
+      if (parentOrder !== 0) return parentOrder
+      const leftPinned = a.pinnedAt ?? null
+      const rightPinned = b.pinnedAt ?? null
+      if (leftPinned !== null && rightPinned !== null) {
+        return compareAsciiSqliteBinary(rightPinned, leftPinned) || compareAsciiSqliteBinary(b.id, a.id)
+      }
+      if (leftPinned !== null) return -1
+      if (rightPinned !== null) return 1
+      return compareAsciiSqliteBinary(b.activityAt, a.activityAt) || compareAsciiSqliteBinary(b.id, a.id)
+    }
+    const canonicalChannels = combinedCanonical.map(projectChannel).sort(sortSidebarSummaries)
+    const retainedChannel = retainedRow ? projectChannel(retainedRow) : null
     let channels = canonicalChannels
     if (
       retainedChannel?.parentChannelId &&
       !canonicalChannels.some((channel) => channel.id === retainedChannel.id)
     ) {
       const parentId = retainedChannel.parentChannelId
+      const parentPinned = canonicalChannels.filter((channel) => channel.parentChannelId === parentId && Boolean(channel.pinnedAt))
+      const parentActive = canonicalChannels.filter((channel) => channel.parentChannelId === parentId && !channel.pinnedAt)
       channels = [
         ...canonicalChannels.filter((channel) => channel.parentChannelId !== parentId),
-        ...canonicalChannels
-          .filter((channel) => channel.parentChannelId === parentId)
-          .slice(0, limitPerParent - 1),
+        ...parentPinned,
+        ...parentActive.slice(0, limitPerParent - 1),
         retainedChannel,
-      ].sort((a, b) =>
-        compareAsciiSqliteBinary(a.parentChannelId ?? "", b.parentChannelId ?? "") ||
-        compareAsciiSqliteBinary(b.activityAt, a.activityAt) ||
-        compareAsciiSqliteBinary(b.id, a.id)
-      )
+      ].sort(sortSidebarSummaries)
     }
     return NextResponse.json(CommunityForumSidebarEnvelopeSchema.parse({
       schemaVersion: BUSINESS_SCHEMA_VERSION, serverId, resources,

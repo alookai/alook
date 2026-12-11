@@ -47,6 +47,7 @@ vi.mock("./structure-tree-events", () => ({
   handleChannelEvent: handlers.handleChannelEvent,
   handleChildChannelCreate: handlers.handleChildChannelCreate,
   handleChildChannelUpdate: handlers.handleChildChannelUpdate,
+  handleChannelPinChanged: handlers.handleChannelPinChanged,
   handleInviteCreate: handlers.handleInviteCreate,
   handleServerDelete: handlers.handleServerDelete,
   handleServerUpdate: handlers.handleServerUpdate,

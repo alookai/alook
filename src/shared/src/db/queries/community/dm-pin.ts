@@ -1,16 +1,22 @@
 import { and, desc, eq, or, sql } from "drizzle-orm";
 import type { Database } from "../../index";
-import { communityChannel, communityChannelMember, communityDmPin } from "../../community-schema";
+import { communityChannel, communityChannelMember, communityChannelPin } from "../../community-schema";
 
 export async function listPinnedDmChannels(db: Database, userId: string) {
   return db
     .select({
-      channelId: communityDmPin.channelId,
-      pinnedAt: communityDmPin.pinnedAt,
+      channelId: communityChannelPin.channelId,
+      pinnedAt: communityChannelPin.pinnedAt,
     })
-    .from(communityDmPin)
-    .where(eq(communityDmPin.userId, userId))
-    .orderBy(desc(communityDmPin.pinnedAt));
+    .from(communityChannelPin)
+    .innerJoin(communityChannel, eq(communityChannel.id, communityChannelPin.channelId))
+    .where(
+      and(
+        eq(communityChannelPin.userId, userId),
+        or(eq(communityChannel.type, "dm"), eq(communityChannel.type, "group_dm")),
+      ),
+    )
+    .orderBy(desc(communityChannelPin.pinnedAt));
 }
 
 export async function pinDmConversation(
@@ -43,10 +49,10 @@ export async function pinDmConversation(
   }
 
   await db
-    .insert(communityDmPin)
+    .insert(communityChannelPin)
     .values({ userId, channelId, pinnedAt })
     .onConflictDoUpdate({
-      target: [communityDmPin.userId, communityDmPin.channelId],
+      target: [communityChannelPin.userId, communityChannelPin.channelId],
       set: { pinnedAt: sql`excluded.pinned_at` },
     });
 
@@ -59,11 +65,11 @@ export async function unpinDmConversation(
   channelId: string,
 ): Promise<void> {
   await db
-    .delete(communityDmPin)
+    .delete(communityChannelPin)
     .where(
       and(
-        eq(communityDmPin.userId, userId),
-        eq(communityDmPin.channelId, channelId),
+        eq(communityChannelPin.userId, userId),
+        eq(communityChannelPin.channelId, channelId),
       ),
     );
 }

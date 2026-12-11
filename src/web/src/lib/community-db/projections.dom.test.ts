@@ -1161,6 +1161,24 @@ describe("community DB projections", () => {
         expect(secondM1).toBe(firstM1)
         expect(secondM1?.thread).toBe(firstM1?.thread)
         expect(secondM2).toBe(firstM2)
+
+        act(() => {
+          projectCommunityWsEventToDb(client, {
+            type: "community:channel_pin.changed",
+            channelId: "th-1",
+            pinnedAt: "2026-10-08T01:00:00.000Z",
+          })
+        })
+        await waitFor(() => expect(secondMount.result.current.canonicalMessages?.[0]?.thread?.pinnedAt).toBe("2026-10-08T01:00:00.000Z"))
+
+        act(() => {
+          projectCommunityWsEventToDb(client, {
+            type: "community:channel_pin.changed",
+            channelId: "th-1",
+            pinnedAt: null,
+          })
+        })
+        await waitFor(() => expect(secondMount.result.current.canonicalMessages?.[0]?.thread?.pinnedAt).toBeNull())
       } finally {
         secondMount.unmount()
       }

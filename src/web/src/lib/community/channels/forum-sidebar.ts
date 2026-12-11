@@ -1,4 +1,4 @@
-import { FORUM_SIDEBAR_MAX_PER_PARENT, FORUM_SIDEBAR_ACTIVITY_WINDOW_MS } from "@alook/shared/community-forum-sidebar"
+import { FORUM_SIDEBAR_MAX_PER_PARENT, FORUM_SIDEBAR_MAX_PINNED_PER_PARENT, FORUM_SIDEBAR_ACTIVITY_WINDOW_MS } from "@alook/shared/community-forum-sidebar"
 import { FORUM_ARCHIVE_TAG } from "@alook/shared/constants/community"
 import { compareAsciiSqliteBinary } from "@alook/shared/lib/sqlite-binary"
 import type { AttentionScopeRow, ChannelMembershipRow, ChannelRow, MessageRow } from "@/lib/community-db/schema"
@@ -9,6 +9,7 @@ export type ForumSidebarThread = Pick<ChannelRow, "id"> & { unread: boolean } & 
   title: string
   activityAt: string
   expiresAt: string
+  pinnedAt?: string | null
 }
 
 export function supportsSidebarThreads(type: string | null | undefined) {
@@ -74,9 +75,16 @@ export function forumSidebarActivityAt(channel: Pick<ChannelRow, "lastMessageAt"
 }
 
 export function compareForumSidebarThreads(left: ForumSidebarThread, right: ForumSidebarThread) {
-  return compareAsciiSqliteBinary(left.parentChannelId, right.parentChannelId)
-    || compareAsciiSqliteBinary(right.activityAt, left.activityAt)
-    || compareAsciiSqliteBinary(right.id, left.id)
+  const parentOrder = compareAsciiSqliteBinary(left.parentChannelId, right.parentChannelId)
+  if (parentOrder !== 0) return parentOrder
+  const leftPinned = left.pinnedAt ?? null
+  const rightPinned = right.pinnedAt ?? null
+  if (leftPinned !== null && rightPinned !== null) {
+    return compareAsciiSqliteBinary(rightPinned, leftPinned) || compareAsciiSqliteBinary(right.id, left.id)
+  }
+  if (leftPinned !== null) return -1
+  if (rightPinned !== null) return 1
+  return compareAsciiSqliteBinary(right.activityAt, left.activityAt) || compareAsciiSqliteBinary(right.id, left.id)
 }
 
 export function forumSidebarCandidates(
@@ -90,14 +98,15 @@ export function forumSidebarCandidates(
   const parentById = new Map(parents.map((channel) => [channel.id, channel]))
   return channels.flatMap((channel) => {
     const parent = channel.parentChannelId ? parentById.get(channel.parentChannelId) : undefined
+    const pinnedAt = channel.pinnedAt ?? null
     if (channel.serverId !== serverId || channel.type !== "thread" || channel.archived
-      || channel.tags.includes(FORUM_ARCHIVE_TAG) || !participating.has(channel.id)
+      || channel.tags.includes(FORUM_ARCHIVE_TAG) || (!pinnedAt && !participating.has(channel.id))
       || !channel.parentChannelId || !parent || !channel.parentMessageId) return []
     const activityAt = forumSidebarActivityAt(channel), activityMs = Date.parse(activityAt)
     const expiresAt = Number.isFinite(activityMs) ? new Date(activityMs + FORUM_SIDEBAR_ACTIVITY_WINDOW_MS).toISOString() : activityAt
     return [{ id: channel.id, parentChannelId: channel.parentChannelId, parentMessageId: channel.parentMessageId,
       title: resolveSidebarThreadTitle(parent.type, channel.name, messageById.get(channel.parentMessageId)?.content),
-      activityAt, expiresAt, unread: unreadScopes.has(channel.id) }]
+      activityAt, expiresAt, pinnedAt, unread: unreadScopes.has(channel.id) }]
   }).sort(compareForumSidebarThreads)
 }
 
@@ -106,7 +115,7 @@ export function projectForumSidebarStructure(
   viewerId: string | null, serverId: string, retainId: string | null, serverNowMs: number,
 ) {
   const candidates = forumSidebarCandidates(channels, memberships, messages, viewerId, serverId)
-    .filter((thread) => thread.id === retainId || !Number.isFinite(Date.parse(thread.expiresAt)) || Date.parse(thread.expiresAt) > serverNowMs)
+    .filter((thread) => Boolean(thread.pinnedAt) || thread.id === retainId || !Number.isFinite(Date.parse(thread.expiresAt)) || Date.parse(thread.expiresAt) > serverNowMs)
   const byParent = new Map<string, ForumSidebarThread[]>()
   for (const thread of candidates) {
     const siblings = byParent.get(thread.parentChannelId) ?? []
@@ -114,9 +123,13 @@ export function projectForumSidebarStructure(
     byParent.set(thread.parentChannelId, siblings)
   }
   const threads = [...byParent.values()].flatMap((siblings) => {
-    const retained = retainId ? siblings.find((thread) => thread.id === retainId) : undefined
-    if (!retained || siblings.slice(0, FORUM_SIDEBAR_MAX_PER_PARENT).some((thread) => thread.id === retainId)) return siblings.slice(0, FORUM_SIDEBAR_MAX_PER_PARENT)
-    return [...siblings.filter((thread) => thread.id !== retainId).slice(0, FORUM_SIDEBAR_MAX_PER_PARENT - 1), retained].sort(compareForumSidebarThreads)
+    const pinned = siblings.filter((thread) => Boolean(thread.pinnedAt)).slice(0, FORUM_SIDEBAR_MAX_PINNED_PER_PARENT)
+    const active = siblings.filter((thread) => !thread.pinnedAt)
+    const retained = retainId ? active.find((thread) => thread.id === retainId) : undefined
+    const selectedActive = !retained || active.slice(0, FORUM_SIDEBAR_MAX_PER_PARENT).some((thread) => thread.id === retainId)
+      ? active.slice(0, FORUM_SIDEBAR_MAX_PER_PARENT)
+      : [...active.filter((thread) => thread.id !== retainId).slice(0, FORUM_SIDEBAR_MAX_PER_PARENT - 1), retained].sort(compareForumSidebarThreads)
+    return [...pinned, ...selectedActive]
   })
   return { threads, parentIds: channels.filter(channel => channel.serverId === serverId && channel.type !== "thread").map(channel => channel.id) }
 }

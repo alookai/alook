@@ -4,6 +4,7 @@ import contractText2 from "../shell/community-module-route.tsx?raw"
 import contractText3 from "../shell/community-route-frame.tsx?raw"
 import contractText4 from "../shell/server-sidebar-slot.tsx?raw"
 import contractText5 from "./sidebar/channel-sidebar.tsx?raw"
+import contractText5b from "./sidebar/forum-sidebar-thread-row.tsx?raw"
 import contractText6 from "./dm/dm-view.tsx?raw"
 import contractText7 from "./server-conversation-route.tsx?raw"
 import contractText8 from "./thread-channel-surface.tsx?raw"
@@ -17,6 +18,7 @@ const contractSources: Record<string, string> = {
   "../shell/community-route-frame.tsx": contractText3,
   "../shell/server-sidebar-slot.tsx": contractText4,
   "./channel-sidebar.tsx": contractText5,
+  "./sidebar/forum-sidebar-thread-row.tsx": contractText5b,
   "./dm-view.tsx": contractText6,
   "./server-conversation-route.tsx": contractText7,
   "./thread-channel-surface.tsx": contractText8,
@@ -31,6 +33,7 @@ describe("adaptive navigation cutover contracts", () => {
     const contextSheet = readSource("../messages/message-context-sheet.tsx")
     const layout = readSource("../shell/server-sidebar-slot.tsx")
     const sidebar = readSource("./channel-sidebar.tsx")
+    const sidebarThreadRow = readSource("./sidebar/forum-sidebar-thread-row.tsx")
 
     expect(contextSheet).toContain(
       "push(channelHref(serverId, threadId))",
@@ -39,7 +42,8 @@ describe("adaptive navigation cutover contracts", () => {
       "child" + "ChannelHref",
     )
     expect(layout).toContain("channelHref(serverId, id)")
-    expect(sidebar).toContain("onSelectForumThread?.(parentId, thread.id)")
+    expect(sidebar).toContain("<ForumSidebarThreadRow")
+    expect(sidebarThreadRow).toContain("onSelectForumThread?.(parentId, thread.id)")
   })
 
   it("shares one channel subtree consumer across the layout and shell and removes the nested leaf", () => {

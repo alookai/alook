@@ -57,7 +57,7 @@ export const communityContentAccessKinds = {
   "community:machine.removed": "control",
   "community:bot.audit_event": "control",
   "community:schedule.changed": "control",
-  "community:dm_pin.changed": "control",
+  "community:channel_pin.changed": "control",
 } as const satisfies Record<CommunityWsEvent["type"], AccessKind>
 
 type Scope = { id: string; serverId?: string | null; parentChannelId?: string }

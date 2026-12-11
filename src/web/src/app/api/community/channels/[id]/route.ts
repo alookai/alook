@@ -46,7 +46,10 @@ export const GET = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
         ? await canCommunicateInServerChannel(db, channel, ctx.userId)
         : true
   )
-  return writeCommunityChannelRead(channelId, channel, { canRead: readable, canSend: communicable,
+  const pinnedAt = channel.type === "thread" && channel.serverId
+    ? await queries.communityThreadPin.getThreadPin(db, ctx.userId, channelId)
+    : undefined
+  return writeCommunityChannelRead(channelId, pinnedAt !== undefined ? { ...channel, pinnedAt } : channel, { canRead: readable, canSend: communicable,
     canCreateDiscussion: communicable && !channel.parentChannelId && (channel.type === "text" || channel.type === "forum" || channel.type === "group_dm") })
 })
 

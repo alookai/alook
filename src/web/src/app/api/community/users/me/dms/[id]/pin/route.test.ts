@@ -26,14 +26,14 @@ describe("/api/community/users/me/dms/[id]/pin", () => {
     mockBroadcastToUserSafe.mockResolvedValue(undefined)
   })
 
-  it("pins an accessible DM and broadcasts community:dm_pin.changed", async () => {
+  it("pins an accessible DM and broadcasts community:channel_pin.changed", async () => {
     mockPinDmConversation.mockResolvedValue({ pinned: true, pinnedAt: "2026-12-09T12:00:00.000Z" })
     const req = new NextRequest("http://localhost/api/community/users/me/dms/dm_1/pin", { method: "PUT" })
     const res = await PUT(req, { params: Promise.resolve({ id: "dm_1" }) } as any)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ channelId: "dm_1", pinnedAt: "2026-12-09T12:00:00.000Z" })
     expect(mockBroadcastToUserSafe).toHaveBeenCalledWith("u1", {
-      type: WS_EVENTS.DM_PIN_CHANGED,
+      type: WS_EVENTS.CHANNEL_PIN_CHANGED,
       channelId: "dm_1",
       pinnedAt: "2026-12-09T12:00:00.000Z",
     })
@@ -54,7 +54,7 @@ describe("/api/community/users/me/dms/[id]/pin", () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ channelId: "dm_1", pinnedAt: null })
     expect(mockBroadcastToUserSafe).toHaveBeenCalledWith("u1", {
-      type: WS_EVENTS.DM_PIN_CHANGED,
+      type: WS_EVENTS.CHANNEL_PIN_CHANGED,
       channelId: "dm_1",
       pinnedAt: null,
     })

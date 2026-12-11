@@ -32,6 +32,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   communityChannel: { resolveChannelAccessContext: (...a: unknown[]) => mockResolveChannelAccessContext(...a), getChannel: (...a: unknown[]) => mockGetChannel(...a), getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a), getChannelType: (...a: unknown[]) => mockGetChannelType(...a), isChannelPrivate: (...a: unknown[]) => mockIsChannelPrivate(...a), updateChannel: (...a: unknown[]) => mockUpdateChannel(...a), transitionChannelBotDefaultPermission: (...a: unknown[]) => mockTransitionChannelBotDefaultPermission(...a), getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a) },
   communityCategory: { getCategory: (...a: unknown[]) => mockGetCategory(...a) },
   communityDeleteMedia: { deleteChannelWithMedia: (...a: unknown[]) => mockDeleteChannelWithMedia(...a) },
+  communityThreadPin: { getThreadPin: async () => null },
 }))
 
 vi.mock("@/lib/community/server/fanout.server", () => ({
@@ -144,7 +145,7 @@ describe("GET /channels/[id] — channel meta", () => {
     const res = await GET(getReq(), { params: { id: "c1" } } as any)
     expect(res.status).toBe(200)
     expect(res.headers.get(COMMUNITY_CONTRACT_HEADER)).toBe(String(BUSINESS_SCHEMA_VERSION))
-    expect(communityReadSchemas().channel.parse(await res.json())).toEqual({ contractVersion: BUSINESS_SCHEMA_VERSION, channelId: "c1", channel, access: { channelId: "c1", canRead: true, canSend: true, canCreateDiscussion: false } })
+    expect(communityReadSchemas().channel.parse(await res.json())).toEqual({ contractVersion: BUSINESS_SCHEMA_VERSION, channelId: "c1", channel: { ...channel, pinnedAt: null }, access: { channelId: "c1", canRead: true, canSend: true, canCreateDiscussion: false } })
   })
 
   it("returns 400 when the id is missing", async () => {

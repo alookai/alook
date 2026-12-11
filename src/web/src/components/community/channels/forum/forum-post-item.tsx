@@ -1,7 +1,7 @@
 "use client"
 
 import { memo, type ReactNode } from "react"
-import { MessagesSquare } from "@/components/icons/lucide"
+import { MessagesSquare, Pin } from "@/components/icons/lucide"
 import { AvatarGroup, AvatarGroupCount } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -69,7 +69,7 @@ function ForumTagSummary({ tags }: { tags: string[] }) {
   )
 }
 
-const ForumPostTitle = memo(function ForumPostTitle({ name, postId, seq }: { name: string; postId: string; seq?: number }) {
+const ForumPostTitle = memo(function ForumPostTitle({ name, postId, seq, pinned }: { name: string; postId: string; seq?: number; pinned?: boolean }) {
   return (
     <h3
       data-testid={tid.forumThreadTitle(postId)}
@@ -78,6 +78,13 @@ const ForumPostTitle = memo(function ForumPostTitle({ name, postId, seq }: { nam
       className="w-full min-w-0 max-w-full self-center text-[15px] font-semibold leading-snug"
     >
       <span className="flex min-w-0 max-w-full items-baseline">
+        {pinned && (
+          <Pin
+            data-testid={tid.forumPostPinnedBadge(postId)}
+            aria-label="Pinned"
+            className="mr-1.5 size-3.5 shrink-0 self-center text-primary/80"
+          />
+        )}
         <span data-testid={tid.forumThreadTitleText(postId)} className="min-w-0 truncate py-0.5 -my-0.5">{name}</span>
         {seq === undefined ? null : (
           <span
@@ -129,7 +136,7 @@ export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUs
         hasPreview ? "grid-rows-[minmax(2rem,max-content)_auto]" : "grid-rows-[minmax(2rem,max-content)]",
         actions ? "grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-1",
       )}>
-        <ForumPostTitle name={p.name} postId={p.id} seq={p.parentSeq} />
+        <ForumPostTitle name={p.name} postId={p.id} seq={p.parentSeq} pinned={Boolean(p.pinnedAt)} />
         {actions}
 
         {hasPreview && (

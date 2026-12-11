@@ -1688,6 +1688,50 @@ describe("Message selected-text menu focus", () => {
     expect(cta?.textContent?.trim()).toBe("· View thread")
   })
 
+  it("renders a subtle pin indicator inside pinned message-area thread capsules without breaking hover width stability", () => {
+    const pinnedView = mount({
+      m: baseMsg({
+        id: "m-pin",
+        content: "Pinned thread opener",
+        thread: {
+          id: "th-pin",
+          name: "incident-runbook",
+          messageCount: 6,
+          lastReplyAt: "2026-06-01T12:05:00Z",
+          pinnedAt: "2026-06-01T12:10:00Z",
+        },
+      }),
+      onOpenThread: vi.fn(),
+    })
+    const pill = pinnedView.getByTestId(tid.threadIndicator("m-pin"))
+    const pinBadge = pinnedView.getByTestId(tid.messageThreadPinnedBadge("th-pin"))
+    expect(pill).toContainElement(pinBadge)
+    expect(pill.querySelector("[data-thread-pill-last-reply]")?.parentElement?.className).toContain("inline-grid")
+    pinnedView.unmount()
+
+    const unpinnedView = mount({
+      m: baseMsg({
+        id: "m-plain",
+        content: "Unpinned thread opener",
+        thread: { id: "th-plain", name: "triage", messageCount: 2, lastReplyAt: "2026-06-01T12:05:00Z", pinnedAt: null },
+      }),
+      onOpenThread: vi.fn(),
+    })
+    expect(unpinnedView.queryByTestId(tid.messageThreadPinnedBadge("th-plain"))).toBeNull()
+    unpinnedView.unmount()
+
+    const deletedPinnedView = mount({
+      m: baseMsg({
+        id: "m-del-pin",
+        content: "",
+        deletedAt: "2026-06-01T12:15:00Z",
+        thread: { id: "th-del-pin", name: "kept", messageCount: 3, lastReplyAt: "2026-06-01T12:05:00Z", pinnedAt: "2026-06-01T12:10:00Z" },
+      }),
+      onOpenThread: vi.fn(),
+    })
+    expect(deletedPinnedView.getByTestId(tid.messageThreadPinnedBadge("th-del-pin"))).toBeInTheDocument()
+  })
+
   it("renders BotTriggerRequestCard for bot_trigger_request messages and hides actions in readOnly mode", () => {
     const botTrigger = {
       requestId: "req-msg-1",

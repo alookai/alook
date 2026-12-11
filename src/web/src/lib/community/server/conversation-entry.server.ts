@@ -31,7 +31,7 @@ export async function readCommunityConversationEntry(db: Database, input: Conver
   if (channel.id !== channelId) throw new Error("Conversation entry target mismatch")
   if (channel.archived) return { ok: false, status: 403, error: "channel is archived" }
   const readProfiles = createCommunityResourceProfileReader(db)
-  const [read, canSend, peer, opener, parent] = await Promise.all([
+  const [read, canSend, peer, opener, parent, threadPinnedAt] = await Promise.all([
     readEntryWindow(db, input, readProfiles),
     target.access.surface === "dm"
       ? queries.communityFriendship.areFriends(db, viewerId, target.access.dm.otherUserId)
@@ -41,8 +41,10 @@ export async function readCommunityConversationEntry(db: Database, input: Conver
     target.access.surface === "dm" ? readPeer(db, viewerId, target.access.dm.otherUserId, readProfiles) : Promise.resolve(null),
     channel.parentChannelId && channel.parentMessageId ? readOpener(db, viewerId, channel.parentChannelId, channel.parentMessageId) : Promise.resolve(undefined),
     channel.parentChannelId ? readParent(db, viewerId, channel.parentChannelId) : Promise.resolve(undefined),
+    channel.type === "thread" && channel.serverId ? queries.communityThreadPin.getThreadPin(db, viewerId, channelId) : Promise.resolve(undefined),
   ])
   if (!read.ok) return read
+  const hydratedChannel = threadPinnedAt !== undefined ? { ...channel, pinnedAt: threadPinnedAt } : channel
   const openerProfiles = opener ? await readCommunityMessageProfiles(db, [opener.message, ...opener.relatedMessages], readProfiles) : []
   const profiles = [...new Map([...read.page.profiles, ...openerProfiles].map(profile => [profile.id, profile])).values()]
   const refMessages = input.includeRefs ? [
@@ -53,7 +55,7 @@ export async function readCommunityConversationEntry(db: Database, input: Conver
   ] : []
   const refs = input.includeRefs ? await resolveMessagePageRefs(db, viewerId, refMessages) : undefined
   return { ok: true, entry: CommunityConversationEntryReadSchema.parse({
-    ...communityMessagesReadFromPage(channelId, read.page), profiles, viewerId, channel, peer,
+    ...communityMessagesReadFromPage(channelId, read.page), profiles, viewerId, channel: hydratedChannel, peer,
     ...(refs ? { refs } : {}),
     ...(opener ? { opener: opener.message, relatedMessages: [...new Map([...(read.page.relatedMessages ?? []), ...opener.relatedMessages].filter(message => !read.page.messages.some(root => (root as { id: string }).id === message.id) && message.id !== opener.message.id).map(message => [message.id, message])).values()] } : {}),
     ...(parent ? { parent } : {}),
@@ -80,7 +82,7 @@ async function readEntryWindow(db: Database, { viewerId, target, window, preferT
   const hasExplicitAnchor = Boolean(window.anchorId || window.anchorSeq !== undefined)
   if (target.access.channel.type === "forum" && !hasExplicitAnchor) {
     if (boundarySeq > readState.lastReadSeq) return { ok: false as const, status: 400 as const, error: "New snapshot exceeds the conversation receipt" }
-    const page = await readCommunityForumRows(db, channelId, { tag, pageSize: window.pageSize, includes: new Set(["parentMessage", "firstMessage", "tags", "participants"]) })
+    const page = await readCommunityForumRows(db, channelId, { userId: viewerId, tag, pageSize: window.pageSize, includes: new Set(["parentMessage", "firstMessage", "tags", "participants"]) })
     const forumFeed = CommunityThreadsReadSchema.parse(await readCommunityThreadsResource(db, viewerId, target.access.channel, page.threads,
       { messages: [...page.parentMessages, ...page.firstMessages], tags: page.tags, participants: page.participants }, { hasMore: page.hasMore, nextCursor: page.nextCursor ?? null }, COMMUNITY_RESOURCE_CONTRACT_VERSION))
     return { ok: true as const, page: { messages: [], relatedMessages: [], profiles: [], latestSeq: readState.lastReadSeq, hasMoreOlder: false, hasMoreNewer: false, surfaceReceipt: { channelId, surfaceKind: "forum" as const } },

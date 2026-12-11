@@ -502,6 +502,12 @@ export const tid = {
 
   forumThreadCard: (id: string) => `community-forum-post-${id}`,
   forumSidebarThread: (id: string) => `community-forum-sidebar-thread-${id}`,
+  threadPinnedBadge: (id: string) => `community-thread-pinned-${id}`,
+  threadPinToggle: (id: string) => `community-thread-pin-toggle-${id}`,
+  threadHeaderPinToggle: "community-thread-header-pin-toggle",
+  forumPostPinnedBadge: (id: string) => `community-forum-pinned-${id}`,
+  threadsPanelPinnedBadge: (id: string) => `community-panel-thread-pinned-${id}`,
+  messageThreadPinnedBadge: (threadId: string) => `community-message-thread-pinned-${threadId}`,
   forumThreadTitle: (id: string) => `community-forum-post-title-${id}`,
   forumThreadTitleText: (id: string) => `community-forum-post-title-text-${id}`,
   forumThreadSeq: (id: string) => `community-forum-post-seq-${id}`,

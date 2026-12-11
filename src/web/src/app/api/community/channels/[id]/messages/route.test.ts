@@ -127,6 +127,10 @@ vi.mock("@alook/shared", async () => {
         addThreadParticipant: (...a: unknown[]) => mockAddThreadParticipant(...a),
         listThreadParticipantUserIds: (...a: unknown[]) => mockListThreadParticipantUserIds(...a),
       },
+      communityThreadPin: {
+        listPinnedThreadsInParent: vi.fn(async () => []),
+        getThreadPin: vi.fn(async () => null),
+      },
       communityAttachment: {
         listByMessageIds: (...a: unknown[]) => mockListByMessageIds(...a),
       },

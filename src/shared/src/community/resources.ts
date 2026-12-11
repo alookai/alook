@@ -57,6 +57,7 @@ export const CommunityChannelResourceSchema = z.strictObject({
   createdAt: z.string(),
   lastMessageAt: z.string().nullable(),
   messageCount: z.number().int().nonnegative(),
+  pinnedAt: z.string().nullable().optional(),
 })
 
 export const CommunityChannelIdentitySchema = CommunityChannelResourceSchema.pick({
@@ -94,6 +95,7 @@ const messageThreadSchema = z.strictObject({
   firstMessageId: id.nullable().optional(),
   participants: z.array(CommunityMessageThreadParticipantSchema).optional(),
   participantCount: z.number().int().nonnegative().optional(),
+  pinnedAt: CommunityChannelResourceSchema.shape.pinnedAt,
 })
 export const CommunityMessageResourceSchema = z.strictObject({
   id,

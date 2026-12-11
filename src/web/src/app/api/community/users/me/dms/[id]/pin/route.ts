@@ -17,7 +17,7 @@ export const PUT = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   }
 
   await broadcastToUserSafe(ctx.userId, {
-    type: WS_EVENTS.DM_PIN_CHANGED,
+    type: WS_EVENTS.CHANNEL_PIN_CHANGED,
     channelId: id,
     pinnedAt: result.pinnedAt,
   })
@@ -33,7 +33,7 @@ export const DELETE = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) =
   await queries.communityDmPin.unpinDmConversation(db, ctx.userId, id)
 
   await broadcastToUserSafe(ctx.userId, {
-    type: WS_EVENTS.DM_PIN_CHANGED,
+    type: WS_EVENTS.CHANNEL_PIN_CHANGED,
     channelId: id,
     pinnedAt: null,
   })

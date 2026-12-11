@@ -313,8 +313,8 @@ export const communityWsEventFixtures = {
     eventId: "sch_1",
     reason: "created",
   },
-  "community:dm_pin.changed": {
-    type: "community:dm_pin.changed",
+  "community:channel_pin.changed": {
+    type: "community:channel_pin.changed",
     channelId: "dm-1",
     pinnedAt: "2026-01-01T00:00:00.000Z",
   },
@@ -376,7 +376,7 @@ export const requiredFixturePaths = {
   "community:machine.removed": ["machineId"],
   "community:bot.audit_event": ["payload"],
   "community:schedule.changed": ["eventId"],
-  "community:dm_pin.changed": ["channelId"],
+  "community:channel_pin.changed": ["channelId"],
 } satisfies Record<CommunityWsEvent["type"], readonly [] | readonly [string, ...string[]]>
 
 

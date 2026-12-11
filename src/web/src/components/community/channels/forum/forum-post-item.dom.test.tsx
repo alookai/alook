@@ -111,4 +111,26 @@ describe("ForumPostItem layout", () => {
     card.click()
     expect(onOpen).toHaveBeenCalledExactlyOnceWith("post-42")
   })
+
+  it("renders a subtle resting pin indicator without adding an extra action button when pinned", () => {
+    const pinnedView = render(
+      <ForumPostItem
+        post={makePost({ id: "post-pin", pinnedAt: "2026-10-02T00:00:00.000Z" })}
+        profilesByUserId={profiles}
+        onOpen={vi.fn()}
+      />,
+    )
+    expect(pinnedView.getByTestId(tid.forumPostPinnedBadge("post-pin"))).toBeInTheDocument()
+    expect(pinnedView.container.querySelectorAll("button")).toHaveLength(0)
+    pinnedView.unmount()
+
+    const unpinnedView = render(
+      <ForumPostItem
+        post={makePost({ id: "post-plain", pinnedAt: null })}
+        profilesByUserId={profiles}
+        onOpen={vi.fn()}
+      />,
+    )
+    expect(unpinnedView.queryByTestId(tid.forumPostPinnedBadge("post-plain"))).toBeNull()
+  })
 })

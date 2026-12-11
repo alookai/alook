@@ -51,10 +51,16 @@ export function filterAndSortForumPosts(
     )
     : posts
   if (sortOrder === "recent") return q ? [...filtered] : (posts as ForumThread[])
-  return [...filtered].sort((a, b) => (
-    (Date.parse(b.openerCreatedAt ?? "") || 0)
-    - (Date.parse(a.openerCreatedAt ?? "") || 0)
-  ))
+  return [...filtered].sort((a, b) => {
+    const leftPinned = a.pinnedAt ?? null
+    const rightPinned = b.pinnedAt ?? null
+    if (leftPinned !== null && rightPinned !== null) {
+      return (rightPinned > leftPinned ? 1 : rightPinned < leftPinned ? -1 : 0) || (b.id > a.id ? 1 : b.id < a.id ? -1 : 0)
+    }
+    if (leftPinned !== null) return -1
+    if (rightPinned !== null) return 1
+    return (Date.parse(b.openerCreatedAt ?? "") || 0) - (Date.parse(a.openerCreatedAt ?? "") || 0)
+  })
 }
 
 const ForumViewPostRow = memo(function ForumViewPostRow({

@@ -104,6 +104,19 @@ describe("auxiliary panel read states", () => {
     expect(open).toHaveBeenCalledExactlyOnceWith("cached-thread")
   })
 
+  it("renders a subtle pin indicator on pinned threads inside the single row button without nested buttons", () => {
+    const view = render(<CommunityPanel open onOpenChange={vi.fn()} kind="threads" members={[]} pinned={[]}
+      threads={[
+        { id: "pinned-thread", name: "Pinned side thread", pinnedAt: "2026-11-02T00:00:00Z", messageCount: 4, lastMessageAt: "2026-11-01T00:00:00Z", parent: { text: "Opener", authorName: "Author" } },
+        { id: "regular-thread", name: "Regular side thread", pinnedAt: null, messageCount: 2, lastMessageAt: "2026-11-01T00:00:00Z", parent: { text: "Opener", authorName: "Author" } },
+      ]}
+      threadsKnown onOpenThread={vi.fn()} />)
+    const pinnedBadge = view.getByTestId("community-panel-thread-pinned-pinned-thread")
+    expect(pinnedBadge).toBeInTheDocument()
+    expect(pinnedBadge.closest("button")?.querySelectorAll("button")).toHaveLength(0)
+    expect(view.queryByTestId("community-panel-thread-pinned-regular-thread")).toBeNull()
+  })
+
   it("skips profile and identity subscriptions while closed", () => {
     projectionCalls.profiles = 0
     projectionCalls.identities = 0

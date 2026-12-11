@@ -11,7 +11,7 @@
     "src/shared/src/community/cli-contract.ts": 1819,
     "src/shared/src/db/queries/community/agent-inbox.ts": 1204,
     "src/shared/src/db/queries/community/bot.ts": 1435,
-    "src/shared/src/db/queries/community/channel.ts": 2814,
+    "src/shared/src/db/queries/community/channel.ts": 2768,
     "src/shared/src/db/queries/community/friendship.ts": 1605,
     "src/shared/src/db/queries/community/inbox.ts": 1133,
     "src/shared/src/db/queries/community/message.ts": 1238,

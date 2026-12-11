@@ -100,6 +100,8 @@ describe("deleteChannelMemberAndChildParticipants", () => {
     botFollowsStatement.returning = vi.fn(() => botFollowsStatement);
     const posterGrantsStatement: any = {};
     posterGrantsStatement.where = vi.fn(() => posterGrantsStatement);
+    const threadPinsStatement: any = {};
+    threadPinsStatement.where = vi.fn(() => threadPinsStatement);
     const selectStatement: any = {};
     selectStatement.from = vi.fn(() => selectStatement);
     selectStatement.where = vi.fn(() => selectStatement);
@@ -111,9 +113,10 @@ describe("deleteChannelMemberAndChildParticipants", () => {
         .mockReturnValueOnce(notifyStatement)
         .mockReturnValueOnce(marksStatement)
         .mockReturnValueOnce(botFollowsStatement)
-        .mockReturnValueOnce(posterGrantsStatement),
+        .mockReturnValueOnce(posterGrantsStatement)
+        .mockReturnValueOnce(threadPinsStatement),
       select: vi.fn(() => selectStatement),
-      batch: vi.fn().mockResolvedValue([[], [{ id: "cm1" }], { rowsAffected: 3 }, { rowsAffected: 2 }, [], { rowsAffected: 0 }]),
+      batch: vi.fn().mockResolvedValue([[], [{ id: "cm1" }], { rowsAffected: 3 }, { rowsAffected: 2 }, [], { rowsAffected: 0 }, { rowsAffected: 0 }]),
     };
 
     await expect(channelQueries.deleteChannelMemberAndChildParticipants(
@@ -129,6 +132,7 @@ describe("deleteChannelMemberAndChildParticipants", () => {
       marksStatement,
       botFollowsStatement,
       posterGrantsStatement,
+      threadPinsStatement,
     ]);
   });
 

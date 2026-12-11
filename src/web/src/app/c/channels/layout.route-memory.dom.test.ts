@@ -230,6 +230,7 @@ vi.mock("@/hooks/community/mutations", async () => {
     useDeleteCategory: mutation,
     useReorderCategories: mutation,
     useReorderChannels: mutation,
+    usePinThread: mutation,
     useBanMember: mutation,
     useUnbanMember: mutation,
     useDeleteServer: (callbacks: {

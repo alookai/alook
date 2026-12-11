@@ -3140,11 +3140,11 @@
 /* #32 Sidebar hover is a faint beige of the same family as the pressed-in
  * selection, not the blue tint. Covers channel and DM rows and the sidebar's
  * shortcut links. */
-.theme :is([data-channel-tree-row], [data-testid^="community-dm-row-"], [data-slot="forward-channel-row"], [data-slot="forward-dm-row"], [class~="hover:bg-sidebar-accent/60"], [class~="hover:bg-sidebar-accent"]):not([class~="bg-sidebar-accent"]):hover {
+.theme :is([data-channel-tree-row], [data-testid^="community-dm-row-"], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-slot="forward-dm-row"], [class~="hover:bg-sidebar-accent/60"], [class~="hover:bg-sidebar-accent"]):not([class~="bg-sidebar-accent"]):hover {
   background-color: color-mix(in oklab, var(--tn-text) 4.5%, transparent) !important;
 }
-.theme[data-tn-mode="dark"] :is([data-channel-tree-row], [data-testid^="community-dm-row-"], [data-slot="forward-channel-row"], [data-slot="forward-dm-row"], [class~="hover:bg-sidebar-accent/60"], [class~="hover:bg-sidebar-accent"]):not([class~="bg-sidebar-accent"]):hover,
-[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is([data-channel-tree-row], [data-testid^="community-dm-row-"], [data-slot="forward-channel-row"], [data-slot="forward-dm-row"], [class~="hover:bg-sidebar-accent/60"], [class~="hover:bg-sidebar-accent"]):not([class~="bg-sidebar-accent"]):hover {
+.theme[data-tn-mode="dark"] :is([data-channel-tree-row], [data-testid^="community-dm-row-"], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-slot="forward-dm-row"], [class~="hover:bg-sidebar-accent/60"], [class~="hover:bg-sidebar-accent"]):not([class~="bg-sidebar-accent"]):hover,
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is([data-channel-tree-row], [data-testid^="community-dm-row-"], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-slot="forward-dm-row"], [class~="hover:bg-sidebar-accent/60"], [class~="hover:bg-sidebar-accent"]):not([class~="bg-sidebar-accent"]):hover {
   background-color: rgb(255 255 255 / 5%) !important;
 }
 

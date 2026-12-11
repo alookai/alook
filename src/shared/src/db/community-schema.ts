@@ -761,8 +761,8 @@ export const communityBotChannelFollow = sqliteTable(
   ]
 );
 
-export const communityDmPin = sqliteTable(
-  "community_dm_pin",
+export const communityChannelPin = sqliteTable(
+  "community_channel_pin",
   {
     userId: text("user_id")
       .notNull()
@@ -776,7 +776,7 @@ export const communityDmPin = sqliteTable(
   },
   (t) => [
     primaryKey({ columns: [t.userId, t.channelId] }),
-    index("idx_community_dm_pin_channel").on(t.channelId),
-    index("idx_community_dm_pin_user_pinned").on(t.userId, t.pinnedAt),
+    index("idx_community_channel_pin_channel").on(t.channelId),
+    index("idx_community_channel_pin_user_pinned").on(t.userId, t.pinnedAt),
   ]
 );

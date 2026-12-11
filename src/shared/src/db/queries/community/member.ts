@@ -20,6 +20,7 @@ import {
 import { escapeLikePattern } from "../../../lib/sql-like";
 import { canSeePrivateChannel, reachIsParticipantSet } from "../../../lib/community-roles";
 import { buildCreatorHandoffStatement, resolveChannelAccessContext } from "./channel";
+import { buildDeleteChannelPinsForUsersInChannelsStatement } from "./thread-pin";
 import { buildPruneServerRailStatement } from "./server-rail";
 import { isThreadParticipant } from "./thread";
 import { chunk, maxInParams, maxRowsPerInsert } from "../chunk";
@@ -107,6 +108,11 @@ export function buildMemberRemovalCleanupStatements(
       inArray(communityMessageMark.channelId, serverChannelIds),
       inArray(communityMessageMark.userId, jsonTextSet(db, removedUserIds)),
     ));
+  const cleanupChannelPins = buildDeleteChannelPinsForUsersInChannelsStatement(
+    db,
+    removedUserIds,
+    serverChannelIds,
+  );
   const removeBots = removeOwnerBotsFromServerStatement(db, serverId, botUserIds);
   return {
     handoffCreators,
@@ -116,6 +122,7 @@ export function buildMemberRemovalCleanupStatements(
     cleanupBotFollows,
     cleanupChannelMemberships,
     cleanupMessageMarks,
+    cleanupChannelPins,
     removeBots,
   };
 }
@@ -147,6 +154,7 @@ export async function removeMemberAndOwnerBots(
     cleanup.cleanupMessageMarks,
     removeTarget,
     cleanup.removeBots,
+    cleanup.cleanupChannelPins,
   ] as any)) as any[];
   const removed = (results[7] as Array<typeof communityServerMember.$inferSelect>)[0] ?? null;
   if (!removed) return null;

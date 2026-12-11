@@ -1,7 +1,7 @@
 "use client"
 
 import { memo, useRef, useState } from "react"
-import { SmilePlus, MessagesSquare, Reply, MoreHorizontal, X, Share, ChevronRight, Copy } from "@/components/icons/lucide"
+import { SmilePlus, MessagesSquare, Pin, Reply, MoreHorizontal, X, Share, ChevronRight, Copy } from "@/components/icons/lucide"
 import { MutedSystemEventRow } from "./muted-system-event"
 import { mutedSystemEventFromMessage } from "@/lib/community/private-events"
 import { Button } from "@/components/ui/button"
@@ -666,6 +666,13 @@ function useMessageRowView({
                       </span>
                     )}
                   </span>
+                  {m.thread.pinnedAt && (
+                    <Pin
+                      data-testid={tid.messageThreadPinnedBadge(m.thread.id)}
+                      aria-label="Pinned"
+                      className="size-3 shrink-0 text-primary/80"
+                    />
+                  )}
                   <ChevronRight
                     aria-hidden="true"
                     className="size-3.5 shrink-0 text-muted-foreground/70 transition-transform duration-150 motion-reduce:transition-none group-hover/thread:translate-x-0.5 group-hover/thread:text-foreground"
@@ -801,6 +808,13 @@ function DeletedMessageRow({
                 {m.thread.messageCount} {m.thread.messageCount === 1 ? "reply" : "replies"}
               </span>
               <span className="text-muted-foreground">View thread</span>
+              {m.thread.pinnedAt && (
+                <Pin
+                  data-testid={tid.messageThreadPinnedBadge(m.thread.id)}
+                  aria-label="Pinned"
+                  className="size-3 shrink-0 text-primary/80"
+                />
+              )}
             </button>
           </div>
         )}

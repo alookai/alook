@@ -1,4 +1,10 @@
 import { readServerRailSnapshot } from "./server-rail";
+import { cleanupDroppedPermissionState } from "./channel-permission-cleanup";
+import {
+  buildDeleteChannelPinForUserStatement,
+  buildDeleteChannelPinsForChannelStatement,
+  buildDeleteChannelPinsForUsersInChannelsStatement,
+} from "./thread-pin";
 import { sortServerRailRows } from "../../../community/server-rail";
 import { aliasedTable, eq, and, asc, desc, exists, isNotNull, isNull, inArray, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import type { SQLWrapper } from "drizzle-orm";
@@ -722,11 +728,19 @@ export async function updateChannel(
     messageCount?: number;
   }
 ) {
-  const rows = await db
+  const updateStmt = db
     .update(communityChannel)
     .set(data)
     .where(eq(communityChannel.id, channelId))
     .returning();
+  if (data.archived === 1) {
+    const results = (await db.batch([
+      updateStmt,
+      buildDeleteChannelPinsForChannelStatement(db, channelId),
+    ] as any)) as any[];
+    return (results[0] as Array<typeof communityChannel.$inferSelect>)[0] ?? null;
+  }
+  const rows = await updateStmt;
   return rows[0] ?? null;
 }
 
@@ -1590,6 +1604,12 @@ export async function deleteChannelMemberAndChildParticipants(
         .limit(1)
     : null;
 
+  const removeThreadPins = buildDeleteChannelPinsForUsersInChannelsStatement(
+    db,
+    extraBotUserIds.length > 0 ? removedUserIds : [userId],
+    childIds,
+    cascadeGuards,
+  );
   const batch: any[] = removeBotAccess
     ? [
         removeChildParticipants,
@@ -1600,6 +1620,7 @@ export async function deleteChannelMemberAndChildParticipants(
         handoffCreators,
         removeUserAccess,
         ...(stillMemberOrCreator ? [stillMemberOrCreator] : []),
+        removeThreadPins,
       ]
     : [
         handoffCreators,
@@ -1609,6 +1630,7 @@ export async function deleteChannelMemberAndChildParticipants(
         removeChannelBotFollows,
         removePosterGrants,
         ...(stillMemberOrCreator ? [stillMemberOrCreator] : []),
+        removeThreadPins,
       ];
   const results = (await db.batch(batch as any)) as any[];
   const followsIdx = removeBotAccess ? 2 : 4;
@@ -1661,7 +1683,8 @@ export async function deleteThreadParticipantWithCreatorHandoff(
       eq(communityChannelMember.relation, "notify"),
     ))
     .returning();
-  const results = (await db.batch([handoffCreator, removeParticipant] as any)) as any[];
+  const removeThreadPin = buildDeleteChannelPinForUserStatement(db, userId, channelId);
+  const results = (await db.batch([handoffCreator, removeParticipant, removeThreadPin] as any)) as any[];
   return (results[1] as Array<typeof communityChannelMember.$inferSelect>)[0]
     ?? (results[0] as Array<{ id: string; creatorId: string | null }>)[0]
     ?? null;
@@ -2512,78 +2535,6 @@ export async function removeChannelPoster(
   return rows[0] ?? null;
 }
 
-async function cleanupDroppedPermissionState(
-  db: Database,
-  channelId: string,
-  userIds: readonly string[],
-  opts: { clearFollows: boolean; clearMarks: boolean; clearChildNotify: boolean },
-) {
-  if (userIds.length === 0) return [] as Array<{ botId: string; channelId: string; serverId: string | null }>;
-  const childIds = db
-    .select({ id: communityChannel.id })
-    .from(communityChannel)
-    .where(eq(communityChannel.parentChannelId, channelId));
-  const userMatcher = (col: any) =>
-    userIds.length === 1 ? eq(col, userIds[0]!) : inArray(col, jsonTextSet(db, [...userIds]));
-
-  const statements: any[] = [];
-  let followsIdx = -1;
-  if (opts.clearFollows) {
-    followsIdx = statements.length;
-    statements.push(
-      db
-        .delete(communityBotChannelFollow)
-        .where(
-          and(
-            userMatcher(communityBotChannelFollow.botId),
-            or(
-              eq(communityBotChannelFollow.channelId, channelId),
-              inArray(communityBotChannelFollow.channelId, childIds),
-            ),
-          ),
-        )
-        .returning({
-          botId: communityBotChannelFollow.botId,
-          channelId: communityBotChannelFollow.channelId,
-          serverId: communityBotChannelFollow.serverId,
-        }),
-    );
-  }
-  if (opts.clearMarks) {
-    statements.push(
-      db
-        .delete(communityMessageMark)
-        .where(
-          and(
-            userMatcher(communityMessageMark.userId),
-            or(
-              eq(communityMessageMark.channelId, channelId),
-              inArray(communityMessageMark.channelId, childIds),
-            ),
-          ),
-        ),
-    );
-  }
-  if (opts.clearChildNotify) {
-    statements.push(
-      db
-        .delete(communityChannelMember)
-        .where(
-          and(
-            inArray(communityChannelMember.channelId, childIds),
-            userMatcher(communityChannelMember.userId),
-            eq(communityChannelMember.relation, "notify"),
-          ),
-        ),
-    );
-  }
-  if (statements.length === 0) return [];
-  const results = (await db.batch(statements as any)) as any[];
-  return followsIdx >= 0
-    ? ((results[followsIdx] as Array<{ botId: string; channelId: string; serverId: string | null }>) ?? [])
-    : [];
-}
-
 export async function setChannelPermissionOverride(
   db: Database,
   data: {
@@ -2643,6 +2594,7 @@ export async function setChannelPermissionOverride(
         clearFollows: data.permission === "none" && data.targetIsBot,
         clearMarks: data.permission === "none",
         clearChildNotify: data.permission === "none" || data.targetIsBot,
+        clearThreadPins: data.permission === "none",
       })
     : [];
 
@@ -2685,6 +2637,7 @@ export async function clearChannelPermissionOverride(
         clearFollows: data.resultingPermission === "none" && data.targetIsBot,
         clearMarks: data.resultingPermission === "none",
         clearChildNotify: data.resultingPermission === "none" || data.targetIsBot,
+        clearThreadPins: data.resultingPermission === "none",
       })
     : [];
 
@@ -2807,6 +2760,7 @@ export async function transitionChannelBotDefaultPermission(
         clearFollows: params.nextPermission === "none",
         clearMarks: params.nextPermission === "none",
         clearChildNotify: true,
+        clearThreadPins: params.nextPermission === "none",
       })
     : [];
 
