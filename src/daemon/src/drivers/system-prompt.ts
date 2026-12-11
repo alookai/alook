@@ -8,8 +8,8 @@ export const MESSAGE_SEND_STDIN_POLICY = [
   "",
   "**Refer to ASD-STE100 (Simplified Technical English) when wording messages.**",
   "",
-  "- Lead with the result, decision, correction, or one concrete ask. Skip preambles, play-by-play, " +
-    "repeated recap, and closing pleasantries.",
+  "- Lead with the result, decision, correction, or one concrete ask. Do not go dark for long stretches — " +
+    "send a brief update at key intermediate milestones (e.g. resuming after a blocker clears or starting a long build/test/review step).",
   "- Keep one message to one topic. Keep prose brief. Use at most five short items when a list helps.",
   "- Default to short prose. Use a list for independent items and a table to compare the same fields across items. " +
     "Use short pseudocode for logic, a shallow text tree for hierarchy or ownership, and `diff` for changes.",
