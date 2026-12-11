@@ -15,7 +15,7 @@ const cases = [
   ["dynamic import", 'import("node:child_process").then((cp) => cp.spawn);'],
 ].map(([label, source], index) => ({
   label: label!, source: source!,
-  path: resolve(packageRoot, `src/adapters/__gate_${token}_${index}.ts`),
+  path: resolve(packageRoot, `src/adapters/gate-probe-${token}-${index}.ts`),
 }));
 
 describe("adapter process-spawn authority lint", () => {
