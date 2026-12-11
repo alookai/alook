@@ -1,5 +1,5 @@
 import type { CommunityProfilePatch } from "@/lib/community/models/people"
-import { BUSINESS_SCHEMA_VERSION, CommunityChannelResourceSchema, type CommunityWsEvent, type CommunityContract } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, CommunityChannelResourceSchema, FORUM_ARCHIVE_TAG, type CommunityWsEvent, type CommunityContract } from "@alook/shared"
 import { notifyManager, type QueryClient } from "@tanstack/react-query"
 import { applyMessageReaction, type Msg } from "@/lib/community/models/message"
 import { communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
@@ -243,7 +243,8 @@ export function projectCommunityWsEventToDb(
       }
       return
     }
-    case "community:channel.child_update":
+    case "community:channel.child_update": {
+      const archived = event.changes.archived === true || (event.changes.tags?.includes(FORUM_ARCHIVE_TAG) ?? false)
       patchRows(
         registry,
         "channels",
@@ -254,12 +255,14 @@ export function projectCommunityWsEventToDb(
           ...(event.changes.tags === undefined ? {} : { tags: event.changes.tags ?? [] }),
           ...(event.changes.lastMessageAt === undefined ? {} : { lastMessageAt: event.changes.lastMessageAt }),
           ...(event.changes.messageCount === undefined ? {} : { messageCount: event.changes.messageCount }),
+          ...(archived ? { pinnedAt: null } : {}),
         }),
         (row) => row.id === event.channelId,
         [event.channelId],
-        Object.keys(event.changes),
+        [...Object.keys(event.changes), ...(archived ? ["pinnedAt"] : [])],
       )
       return
+    }
     case "community:server.update": {
       const serverChanges = event.changes.ownerId !== undefined
         ? { ...event.changes, isOwner: event.changes.ownerId === registry.accountId }
@@ -314,7 +317,7 @@ export function projectCommunityWsEventToDb(
     }
     case "community:channel.membership.change":
       return
-    case "community:dm_pin.changed":
+    case "community:channel_pin.changed":
       patchRows(
         registry,
         "channels",

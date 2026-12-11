@@ -3,6 +3,7 @@ import { communityChannel, communityMessage, communityMessageTag } from "../../c
 import type { Database } from "../..";
 import { FORUM_ARCHIVE_TAG } from "../../../constants/community";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
+import { buildDeleteChannelPinsForChannelStatement } from "./thread-pin";
 
 function resolvedTagChannelId(messageId: string, channelId?: string) {
   return channelId ?? sql<string>`(SELECT ${communityMessage.channelId} FROM ${communityMessage} WHERE ${communityMessage.id} = ${messageId})`;
@@ -32,7 +33,8 @@ export async function addMessageTag(
       .update(communityChannel)
       .set({ archived: 1 })
       .where(eq(communityChannel.id, data.threadId));
-    await db.batch([insertTag, syncArchived] as any);
+    const clearPins = buildDeleteChannelPinsForChannelStatement(db, data.threadId);
+    await db.batch([insertTag, syncArchived, clearPins] as any);
     return;
   }
   await insertTag;
@@ -86,6 +88,9 @@ export async function replaceMessageTags(
             .update(communityChannel)
             .set({ archived: data.tags.includes(FORUM_ARCHIVE_TAG) ? 1 : 0 })
             .where(eq(communityChannel.id, data.threadId)),
+          ...(data.tags.includes(FORUM_ARCHIVE_TAG)
+            ? [buildDeleteChannelPinsForChannelStatement(db, data.threadId)]
+            : []),
         ]
       : []),
   ];

@@ -56,12 +56,23 @@ export const threadsQueryFn = (channelId: string, queryClient: QueryClient) => a
 
 export function materializeThreadsResponse(data: ThreadsResponse | undefined, messages: ReadonlyMap<string, Msg> | undefined, channels: ReadonlyMap<string, ChannelRow>): Thread[] {
   if (!data) return []
-  return data.threads.flatMap((window) => {
+  const items = data.threads.flatMap((window, index) => {
     const thread = channels.get(window.id), opener = window.openerMessageId ? messages?.get(window.openerMessageId) : undefined
     if (!thread || (window.openerMessageId && !opener) || thread.archived) return []
     const core = projectThread(thread, opener, data.parentType, thread.firstMessageId ? messages?.get(thread.firstMessageId) : undefined)
-    return [{ ...core, lastMessageAt: thread.lastMessageAt ?? thread.createdAt ?? "", parent: data.parentType === "forum" ? core.parent : { ...core.parent, text: core.parent.text.slice(0, 100) }, ...(window.openerMessageId ? { openerMessageId: window.openerMessageId } : {}) }]
+    return [{ index, item: { ...core, lastMessageAt: thread.lastMessageAt ?? thread.createdAt ?? "", parent: data.parentType === "forum" ? core.parent : { ...core.parent, text: core.parent.text.slice(0, 100) }, ...(window.openerMessageId ? { openerMessageId: window.openerMessageId } : {}) } }]
   })
+  items.sort((a, b) => {
+    const leftPinned = a.item.pinnedAt ?? null
+    const rightPinned = b.item.pinnedAt ?? null
+    if (leftPinned !== null && rightPinned !== null) {
+      return (rightPinned > leftPinned ? 1 : rightPinned < leftPinned ? -1 : 0) || (b.item.id > a.item.id ? 1 : b.item.id < a.item.id ? -1 : 0)
+    }
+    if (leftPinned !== null) return -1
+    if (rightPinned !== null) return 1
+    return a.index - b.index
+  })
+  return items.map((entry) => entry.item)
 }
 
 export function useThreads(channelId: string | null, requested = true): UseQueryResult<ThreadsResponse> & {

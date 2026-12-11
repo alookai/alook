@@ -5,12 +5,11 @@ import type { Menu as MenuPrimitive } from "@base-ui/react/menu"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { OfficialServerBadge } from "../../official-server-badge"
-import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import { channelHref } from "@/lib/community/navigation/community-route"
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, type ComponentProps, type MouseEvent } from "react"
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, type ComponentProps } from "react"
 import { Link2, Settings, Users, Bell, Bot, ChevronDown, UserPlus, Plus, LogOut, Shield } from "@/components/icons/lucide";
 import { CommunityDndProvider, useCommunityDndScrolling } from "../../community-dnd"
-import { ChannelDndScope, ChannelDropContainer, useChannelDragActive } from "./channel-dnd"
+import { ChannelDndScope, ChannelDropContainer } from "./channel-dnd"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from "@/components/ui/context-menu"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -30,17 +29,17 @@ import type { SettingsSection } from "@/components/community/settings/settings-t
 import type { ChannelBotDefaultPermission, ChannelPostingPolicy, ChannelType } from "@alook/shared"
 import { tid } from "@/lib/community/testids"
 import type { ForumSidebarThread } from "@/hooks/community/use-forum-sidebar-threads"
-import { selectUnreadPresentation } from "@/lib/community/navigation/unread-presentation"
-import { ChannelUnreadIndicator } from "./channel-unread-indicator"
-import { ChannelRowFollowingBots } from "../channel-following-bots"
 import { ForumPostCountsStatus } from "../forum/forum-post-count"
+import {
+  FORUM_SIDEBAR_ROW_HEIGHT,
+  ForumSidebarThreadRow,
+} from "./forum-sidebar-thread-row"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
   measureCommunityVirtualizerElement,
   observeCommunityVirtualizerRect,
 } from "@/hooks/community/virtualizer-react-options"
 
-const FORUM_SIDEBAR_ROW_HEIGHT = 28
 const CHANNEL_SIDEBAR_VIRTUALIZE_THRESHOLD = 60
 
 function resolveEffectiveThreadMute({
@@ -111,6 +110,7 @@ export type ChannelSidebarProps = {
   forumThreadsByParent?: Record<string, ForumSidebarThread[]>
   activeThreadId?: string | null
   onSelectForumThread?: (parentId: string, id: string) => void
+  onTogglePinThread?: (thread: ForumSidebarThread) => void
 }
 
 function ChannelSidebarContent({
@@ -119,7 +119,7 @@ function ChannelSidebarContent({
   onCreateChannel, onCreateCategory, onDeleteChannel, onDeleteCategory,
   onUpdateCategory, onRenameChannel, onReorderCategories, onReorderChannels,
   serverId, invitePopoverOpen, onInvitePopoverOpenChange,
-  forumThreadsByParent = {}, activeThreadId, onSelectForumThread,
+  forumThreadsByParent = {}, activeThreadId, onSelectForumThread, onTogglePinThread,
 }: ChannelSidebarProps) {
   const { collapsed, catOrder, order, catNames, catPrivate, catPending, toggleCat } = tree
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -333,6 +333,7 @@ function ChannelSidebarContent({
               serverMuted,
             })}
             onSelectForumThread={onSelectForumThread}
+            onTogglePinThread={onTogglePinThread}
           />
         ))}
       </div>
@@ -695,66 +696,6 @@ function ChannelSidebarContent({
 
 export const ChannelSidebar = memo(function ChannelSidebar(props: ComponentProps<typeof ChannelSidebarContent>) {
   return <CommunityDndProvider><ChannelSidebarContent {...props} /></CommunityDndProvider>
-})
-
-const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
-  parentId,
-  thread,
-  href,
-  active,
-  muted,
-  onSelectForumThread,
-}: {
-  parentId: string
-  thread: ForumSidebarThread
-  href?: string
-  active: boolean
-  muted: boolean
-  onSelectForumThread?: (parentId: string, id: string) => void
-}) {
-  const dragActive = useChannelDragActive()
-  const handleSelect = useCallback(() => onSelectForumThread?.(parentId, thread.id), [onSelectForumThread, parentId, thread.id])
-  const unread = selectUnreadPresentation({
-    accountUnread: thread.unread,
-    active,
-    muted,
-  })
-  const rowProps = {
-    style: { height: FORUM_SIDEBAR_ROW_HEIGHT },
-    "data-testid": tid.forumSidebarThread(thread.id),
-    "aria-current": active ? "page" as const : undefined,
-    onContextMenu: (event: MouseEvent<HTMLElement>) => {
-      event.preventDefault()
-      event.stopPropagation()
-    },
-    className: [
-      "relative ml-4 flex w-[calc(100%-1rem)] min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-xs font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-      active
-        ? "bg-sidebar-accent text-foreground"
-        : muted
-          ? "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground"
-          : unread.emphasize
-            ? "text-foreground hover:bg-sidebar-accent/60"
-            : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
-    ].join(" "),
-  }
-  const content = (<>
-    <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-    <ChannelRowFollowingBots channelId={thread.id} active={active} />
-    <ChannelUnreadIndicator visible={unread.showDot} dot />
-  </>)
-  return (
-    <div className="relative" style={{ height: FORUM_SIDEBAR_ROW_HEIGHT }}>
-      {href ? (
-        <CommunityNavigationLink {...rowProps} href={href} active={active} onActivate={handleSelect}
-          navigationDisabled={dragActive !== null}>
-          {content}
-        </CommunityNavigationLink>
-      ) : (
-        <button {...rowProps} type="button" onClick={handleSelect}>{content}</button>
-      )}
-    </div>
-  )
 })
 
 export function ChannelSidebarSkeleton({

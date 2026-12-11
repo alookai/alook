@@ -46,6 +46,7 @@ function projectedCanonicalMessage(message: MessageRow, child?: ChannelRow): Com
   const cached = byChild?.get(child)
   if (cached) return cached
   const fallbackThread = message.thread?.id === child.id ? message.thread : undefined
+  const pinnedAt = child.pinnedAt !== undefined ? child.pinnedAt : fallbackThread?.pinnedAt
   const projected: CommunityMessageResource = {
     ...message,
     thread: {
@@ -55,10 +56,9 @@ function projectedCanonicalMessage(message: MessageRow, child?: ChannelRow): Com
       lastReplyAt: child.lastMessageAt ?? fallbackThread?.lastReplyAt ?? undefined,
       tags: child.tags ?? fallbackThread?.tags,
       firstMessageId: child.firstMessageId ?? fallbackThread?.firstMessageId,
-      ...(fallbackThread?.participants !== undefined
-        ? { participants: fallbackThread.participants }
-        : {}),
+      ...(fallbackThread?.participants !== undefined ? { participants: fallbackThread.participants } : {}),
       participantCount: child.participantCount ?? fallbackThread?.participantCount,
+      ...(pinnedAt !== undefined ? { pinnedAt } : {}),
     },
   }
   if (!byChild) {

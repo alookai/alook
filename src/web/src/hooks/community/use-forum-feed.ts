@@ -231,7 +231,16 @@ export function mapForumFeedPages(pages: ForumFeedPage[], messages: ReadonlyMap<
     })
     byId.set(thread.id, projectForumThread(thread, opener, first, participants))
   }
-  return [...byId.values()].sort((a, b) => compareAsciiSqliteBinary(channels.get(b.id)?.createdAt ?? "", channels.get(a.id)?.createdAt ?? "") || compareAsciiSqliteBinary(b.id, a.id))
+  return [...byId.values()].sort((a, b) => {
+    const leftPinned = a.pinnedAt ?? null
+    const rightPinned = b.pinnedAt ?? null
+    if (leftPinned !== null && rightPinned !== null) {
+      return compareAsciiSqliteBinary(rightPinned, leftPinned) || compareAsciiSqliteBinary(b.id, a.id)
+    }
+    if (leftPinned !== null) return -1
+    if (rightPinned !== null) return 1
+    return compareAsciiSqliteBinary(channels.get(b.id)?.createdAt ?? "", channels.get(a.id)?.createdAt ?? "") || compareAsciiSqliteBinary(b.id, a.id)
+  })
 }
 
 export function useForumFeed(serverId: string, channelId: string, options?: { routeTag?: string | null; onSelectTag?: (tag: string) => void }) {

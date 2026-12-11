@@ -21,6 +21,7 @@ const mockFilterMessageIdsByTag = vi.fn()
 const mockListTagsForMessages = vi.fn()
 const mockListForumThreadsByCreatedAt = vi.fn()
 const mockListParticipantsForChannels = vi.fn()
+const mockListPinnedThreadsInParent = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
@@ -41,6 +42,9 @@ vi.mock("@alook/shared", async () => {
       },
       communityMember: {
         getMember: (...a: unknown[]) => mockGetMember(...a),
+      },
+      communityThreadPin: {
+        listPinnedThreadsInParent: (...a: unknown[]) => mockListPinnedThreadsInParent(...a),
       },
       communityMessage: {
         getMessage: (...a: unknown[]) => mockGetMessage(...a),
@@ -105,6 +109,7 @@ describe("GET /api/community/channels/[id]/threads", () => {
     mockGetFirstMessageByChannelIds.mockResolvedValue([])
     mockListTagsForMessages.mockResolvedValue([])
     mockListParticipantsForChannels.mockResolvedValue([])
+    mockListPinnedThreadsInParent.mockResolvedValue([])
     mockFilterMessageIdsByTag.mockResolvedValue([])
     mockGetChannel.mockResolvedValue(parentRow({ id: "c1", serverId: "s1" }))
     mockGetMember.mockResolvedValue({ id: "m1", userId: "u1", serverId: "s1" })

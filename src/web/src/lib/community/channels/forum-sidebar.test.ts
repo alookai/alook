@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { forumSidebarCandidates, resolveSidebarThreadTitle } from "./forum-sidebar"
+import { forumSidebarCandidates, projectForumSidebarStructure, resolveSidebarThreadTitle } from "./forum-sidebar"
 import {
   canonicalChannelMembershipRow,
   canonicalChannelRow,
@@ -113,5 +113,57 @@ describe("forumSidebarCandidates", () => {
     expect(titleById.get("thread-private")).toBe("renamed-private-thread")
     expect(titleById.get("thread-empty-name")).toBe("Opening message fallback")
     expect(titleById.get("forum-post")).toBe("Updated forum opener title")
+  })
+
+  it("includes non-participating pinned threads, exempts them from 72h expiry, and separates 5 pinned + 5 active slots", () => {
+    const serverNowMs = Date.parse("2026-10-10T12:00:00.000Z")
+    const channels: ChannelRow[] = [
+      channelFixture({ id: "forum-1", name: "forum", type: "forum", categoryId: "cat-public" }),
+      // 5 pinned threads (including non-participating and >72h stale)
+      ...Array.from({ length: 5 }, (_, index) => channelFixture({
+        id: `pin-${index + 1}`,
+        name: `Pinned ${index + 1}`,
+        type: "thread",
+        parentChannelId: "forum-1",
+        parentMessageId: `msg-pin-${index + 1}`,
+        lastMessageAt: "2026-09-01T00:00:00.000Z", // >72h expired!
+        pinnedAt: `2026-10-0${index + 1}T00:00:00.000Z`,
+      })),
+      // 1 archived pinned thread (must be excluded)
+      channelFixture({
+        id: "pin-archived",
+        name: "Archived Pin",
+        type: "thread",
+        parentChannelId: "forum-1",
+        parentMessageId: "msg-pin-archived",
+        archived: true,
+        pinnedAt: "2026-10-09T00:00:00.000Z",
+      }),
+      // 6 active participating threads within 72h
+      ...Array.from({ length: 6 }, (_, index) => channelFixture({
+        id: `active-${index + 1}`,
+        name: `Active ${index + 1}`,
+        type: "thread",
+        parentChannelId: "forum-1",
+        parentMessageId: `msg-active-${index + 1}`,
+        lastMessageAt: `2026-10-10T0${index + 1}:00:00.000Z`,
+        pinnedAt: null,
+      })),
+    ]
+    // Only active threads have notify memberships; pinned threads are non-participating!
+    const memberships = Array.from({ length: 6 }, (_, index) =>
+      canonicalChannelMembershipRow(`active-${index + 1}`, "viewer", "notify", { source: "explicit" }),
+    )
+    const messages = [
+      ...Array.from({ length: 5 }, (_, index) => messageFixture(`msg-pin-${index + 1}`, "forum-1", `Pinned ${index + 1}`)),
+      messageFixture("msg-pin-archived", "forum-1", "Archived Pin"),
+      ...Array.from({ length: 6 }, (_, index) => messageFixture(`msg-active-${index + 1}`, "forum-1", `Active ${index + 1}`)),
+    ]
+
+    const projected = projectForumSidebarStructure(channels, memberships, messages, "viewer", "server-1", null, serverNowMs)
+    expect(projected.threads.map((thread) => thread.id)).toEqual([
+      "pin-5", "pin-4", "pin-3", "pin-2", "pin-1",
+      "active-6", "active-5", "active-4", "active-3", "active-2",
+    ])
   })
 })

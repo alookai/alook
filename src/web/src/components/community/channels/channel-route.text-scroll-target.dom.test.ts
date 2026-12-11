@@ -385,6 +385,7 @@ vi.mock("@/hooks/community/mutations", () => ({
   useSetMemberRole: () => ({ mutate: vi.fn() }),
   useKickMember: () => ({ mutateAsync: vi.fn() }),
   useSetChannelNotif: () => ({ mutate: vi.fn() }),
+  usePinThread: () => ({ mutate: vi.fn() }),
   useUploadFile: () => ({ mutateAsync: vi.fn() }),
 }))
 vi.mock("@/lib/community/messages/message-send-input", async (importOriginal) => ({

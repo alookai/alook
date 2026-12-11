@@ -58,7 +58,7 @@ export const GET = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
     return writeError("invalid include", 400)
   }
 
-  let threads: Awaited<ReturnType<typeof queries.communityChannel.listChildChannels>> | Awaited<ReturnType<typeof queries.communityThread.listForumThreadsByCreatedAt>>
+  let threads: Array<(Awaited<ReturnType<typeof queries.communityChannel.listChildChannels>>[number] | Awaited<ReturnType<typeof queries.communityThread.listForumThreadsByCreatedAt>>[number]) & { pinnedAt?: string | null }>
   let hasMore = false
   let nextCursor: string | undefined
   if (order === "createdAt") {
@@ -71,7 +71,7 @@ export const GET = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
     })
     if (cursor === null) return writeError("invalid cursor", 400)
 
-    const page = await readCommunityForumRows(db, channelId, { tag, cursor: cursor ?? undefined, pageSize, includes })
+    const page = await readCommunityForumRows(db, channelId, { userId: ctx.userId, tag, cursor: cursor ?? undefined, pageSize, includes })
     return writeCommunityThreadsRead(db, ctx.userId, channel, page.threads, { messages: [...page.parentMessages, ...page.firstMessages], tags: page.tags, participants: page.participants }, { hasMore: page.hasMore, nextCursor: page.nextCursor ?? null }, contract)
 
   } else {
@@ -79,18 +79,26 @@ export const GET = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
     const cursor = parseChildActivityCursor(req.nextUrl.searchParams.get("cursor"))
     if (cursor === null) return writeError("invalid cursor", 400)
 
+    const pinnedRows = channel.serverId && archived !== true && tag !== FORUM_ARCHIVE_TAG
+      ? await queries.communityThreadPin.listPinnedThreadsInParent(db, ctx.userId, channelId, { tag: tag ?? null })
+      : []
+    const pinnedIds = new Set(pinnedRows.map((row) => row.id))
     const rawThreads = await queries.communityChannel.listChildChannels(db, channelId, {
       archived,
       type: "thread",
-      limit: pageSize + 1,
+      limit: pageSize + pinnedIds.size + 1,
       ...(cursor ? { cursor } : {}),
     })
-    hasMore = rawThreads.length > pageSize
-    threads = hasMore ? rawThreads.slice(0, pageSize) : rawThreads
-    const last = threads[threads.length - 1]
+    const ordinaryAll = pinnedIds.size > 0
+      ? rawThreads.filter((row) => !pinnedIds.has(row.id))
+      : rawThreads
+    hasMore = ordinaryAll.length > pageSize
+    const ordinaryThreads = hasMore ? ordinaryAll.slice(0, pageSize) : ordinaryAll
+    const last = ordinaryThreads[ordinaryThreads.length - 1]
     if (hasMore && last) {
       nextCursor = `${last.lastMessageAt ?? last.createdAt}|${last.id}`
     }
+    threads = cursor ? ordinaryThreads : [...pinnedRows, ...ordinaryThreads]
 
     const forum = isForum(channel.type)
     const openerIds = threads.map((child) => child.parentMessageId).filter((id): id is string => !!id)

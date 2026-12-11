@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 391,
+    "composition": 393,
     "environment": 15,
     "direct": 176,
     "nonvisual": 33
@@ -2968,8 +2968,7 @@
       "candidates": [
         "ChannelSidebar",
         "ChannelSidebarContent",
-        "ChannelSidebarSkeleton",
-        "ForumSidebarThreadRow"
+        "ChannelSidebarSkeleton"
       ],
       "kind": "composition",
       "examples": [
@@ -2991,6 +2990,21 @@
         {
           "story": "web-business-navigation--glyphs-and-indicators",
           "region": "Unread insertion-point example"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/channels/sidebar/forum-sidebar-thread-row.tsx",
+      "application": "Web",
+      "candidates": [
+        "ForumSidebarThreadRow"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-personal-thread-pins--default-light",
+          "region": "Pinned and unpinned sidebar thread rows with inline pin indicator, hover pin toggle with trailing clearance, and context menu"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -6216,6 +6230,21 @@
         {
           "story": "web-pages-community-shell--pending-session",
           "region": "Original full-viewport shell envelope"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/shell/threads-panel-list.tsx",
+      "application": "Web",
+      "candidates": [
+        "ThreadsPanelList"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-personal-thread-pins--default-light",
+          "region": "Threads panel rows with pinned items sorted first and subtle resting pin indicators"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -10876,6 +10905,36 @@
       "title": "Web/Business/Open Artifact",
       "name": "Doc Editor",
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-personal-thread-pins--default-light",
+      "title": "Web/Business/Personal thread pins",
+      "name": "Default Light",
+      "source": "src/storybook/stories/business/personal-thread-pins.stories.tsx"
+    },
+    {
+      "id": "web-business-personal-thread-pins--default-dark",
+      "title": "Web/Business/Personal thread pins",
+      "name": "Default Dark",
+      "source": "src/storybook/stories/business/personal-thread-pins.stories.tsx"
+    },
+    {
+      "id": "web-business-personal-thread-pins--technostalgia-light",
+      "title": "Web/Business/Personal thread pins",
+      "name": "Technostalgia Light",
+      "source": "src/storybook/stories/business/personal-thread-pins.stories.tsx"
+    },
+    {
+      "id": "web-business-personal-thread-pins--technostalgia-dark",
+      "title": "Web/Business/Personal thread pins",
+      "name": "Technostalgia Dark",
+      "source": "src/storybook/stories/business/personal-thread-pins.stories.tsx"
+    },
+    {
+      "id": "web-business-personal-thread-pins--shipmas-dark",
+      "title": "Web/Business/Personal thread pins",
+      "name": "Shipmas Dark",
+      "source": "src/storybook/stories/business/personal-thread-pins.stories.tsx"
     },
     {
       "id": "web-business-presence--status-pills",

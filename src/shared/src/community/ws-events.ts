@@ -144,8 +144,8 @@ const communityServerRailChangedSchema = z.strictObject({
   type: z.literal("community:server_rail.changed"),
 })
 
-const communityDmPinChangedSchema = z.strictObject({
-  type: z.literal("community:dm_pin.changed"),
+const communityChannelPinChangedSchema = z.strictObject({
+  type: z.literal("community:channel_pin.changed"),
   channelId: string,
   pinnedAt: nullableString,
 })
@@ -467,7 +467,7 @@ const commonCommunityEventSchemas = [
   communityTypingStopSchema,
   communityServerUpdateSchema,
   communityServerRailChangedSchema,
-  communityDmPinChangedSchema,
+  communityChannelPinChangedSchema,
   communityServerDeleteSchema,
   communityChannelDeleteSchema,
   communityChannelReorderSchema,
@@ -529,7 +529,7 @@ export type CommunityTypingStop = Extract<CommunityWsEvent, { type: "community:t
 export type CommunityChildChannelCreate = Extract<CommunityWsEvent, { type: "community:channel.child_create" }>
 export type CommunityChildChannelUpdate = Extract<CommunityWsEvent, { type: "community:channel.child_update" }>
 export type CommunityServerRailChanged = Extract<CommunityWsEvent, { type: "community:server_rail.changed" }>
-export type CommunityDmPinChanged = Extract<CommunityWsEvent, { type: "community:dm_pin.changed" }>
+export type CommunityChannelPinChanged = Extract<CommunityWsEvent, { type: "community:channel_pin.changed" }>
 export type CommunityServerUpdate = Extract<CommunityWsEvent, { type: "community:server.update" }>
 export type CommunityServerDelete = Extract<CommunityWsEvent, { type: "community:server.delete" }>
 export type CommunityChannelCreate = Extract<CommunityWsEvent, { type: "community:channel.create" }>
@@ -616,7 +616,7 @@ export const WS_EVENTS = {
   CHILD_CHANNEL_UPDATE: "community:channel.child_update",
   SERVER_UPDATE: "community:server.update",
   SERVER_RAIL_CHANGED: "community:server_rail.changed",
-  DM_PIN_CHANGED: "community:dm_pin.changed",
+  CHANNEL_PIN_CHANGED: "community:channel_pin.changed",
   SERVER_DELETE: "community:server.delete",
   CHANNEL_CREATE: "community:channel.create",
   CHANNEL_UPDATE: "community:channel.update",

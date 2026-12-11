@@ -583,6 +583,7 @@ export function publishCommunityForumFeed(queryClient: QueryClient, forumChannel
       const first = previewByChannelId.get(thread.id)
       return canonicalChannelRow({
         ...thread, type: "thread", serverId: input.channel.serverId, parentChannelId: forumChannelId,
+        pinnedAt: thread.pinnedAt ?? null,
         pending: false,
         tags: thread.parentMessageId ? (tagsByMessageId.get(thread.parentMessageId) ?? []) : [],
         firstMessageId: input.channel.type === "forum" ? first?.id || null : null,

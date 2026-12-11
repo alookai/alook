@@ -100,6 +100,7 @@ function projectForumSidebarThreads(data: SidebarThreadEnvelope) {
       ),
       activityAt: channel.activityAt,
       expiresAt: channel.expiresAt,
+      pinnedAt: channel.pinnedAt ?? null,
       unread: false,
     }]
   })
@@ -120,8 +121,11 @@ export function normalizeForumSidebarEnvelope(
   }
   const retained = envelope.retainedChannel ? projectForumSidebarThreads({ ...envelope, channels: [envelope.retainedChannel] })[0] : null
   const selected = [...new Map([...envelope.canonicalChannels, ...(envelope.retainedChannel ? [envelope.retainedChannel] : [])].map(row => [row.id, row])).values()]
+  const notifyIds = new Set(envelope.resources.memberships.filter(member => member.userId === envelope.resources.viewerId && member.relation === "notify").map(member => member.channelId))
   const channels = selected.map(summary => ({
-    ...envelope.resources.channels.find(row => row.id === summary.id)!, activityAt: summary.activityAt, unread: summary.unread, participating: true,
+    ...envelope.resources.channels.find(row => row.id === summary.id)!,
+    pinnedAt: summary.pinnedAt ?? null,
+    activityAt: summary.activityAt, unread: summary.unread, participating: notifyIds.has(summary.id),
   }))
   return { serverId: envelope.serverId, resources: envelope.resources, base, retained, retainedDisposition: envelope.retainedDisposition, channels, openers: envelope.resources.messages }
 }
@@ -181,7 +185,9 @@ async function publishNormalizedForumSidebar(
   })
   const reconciliation = await completeCommunityPublication(queryClient, () => reconcileForumSidebarNotifyMembershipsFromBase(queryClient, serverId, normalized.base, { token, signal },
     normalized.retainedDisposition === "eligible" ? normalized.retained?.id ?? null : null))
-  const reference = ({ id, parentChannelId, parentMessageId }: ForumSidebarThread) => ({ id, parentChannelId, parentMessageId })
+  const reference = ({ id, parentChannelId, parentMessageId, pinnedAt }: ForumSidebarThread) => ({
+    id, parentChannelId, parentMessageId, ...(pinnedAt ? { pinnedAt } : {}),
+  })
   const result = {
     ...normalized.base, threads: [], verifiedEpoch: token.accessEpoch,
     window: {
@@ -387,8 +393,21 @@ function reconcileForumSidebarNotifyMembershipsFromBase(
   ))
 
   const baseIds = new Set(base.threads.map((thread) => thread.id))
+  const pinnedBaseIds = new Set(base.threads.filter((thread) => Boolean(thread.pinnedAt)).map((thread) => thread.id))
+  for (const channel of channels) {
+    if (
+      channel.serverId === serverId
+      && channel.type === "thread"
+      && Boolean(channel.pinnedAt)
+      && !pinnedBaseIds.has(channel.id)
+      && isCommunityChannelSnapshotCurrent(queryClient, channel.id, proof)
+    ) {
+      patchCanonicalCommunityChannel(queryClient, channel.id, (row) => ({ ...row, pinnedAt: null }))
+    }
+  }
   const baseByParent = new Map<string, ForumSidebarThread[]>()
   for (const thread of base.threads) {
+    if (thread.pinnedAt) continue
     baseByParent.set(thread.parentChannelId, [
       ...(baseByParent.get(thread.parentChannelId) ?? []),
       thread,
@@ -460,7 +479,10 @@ export async function reconcileForumSidebarArchiveTag(
   void queryClient.invalidateQueries({ queryKey: communityKeys.forumSidebarThreads(serverId), exact: true, refetchType: "none" })
   const cancellation = queryClient.cancelQueries({ queryKey: communityKeys.forumSidebarRetained(serverId, childId), exact: true })
   if (archived) {
-    await completeCommunityPublication(queryClient, () => removeCanonicalCommunityChannelMembership(queryClient, childId, "notify"))
+    await completeCommunityPublication(queryClient, () => {
+      removeCanonicalCommunityChannelMembership(queryClient, childId, "notify")
+      patchCanonicalCommunityChannel(queryClient, childId, (row) => (row.pinnedAt ? { ...row, pinnedAt: null } : row))
+    })
   } else {
     await completeCommunityPublication(queryClient, () => setCanonicalCommunityChannelMembership(queryClient, childId, "notify", true))
   }
@@ -512,7 +534,7 @@ export function useForumSidebarThreads(
   useEffect(() => {
     if (serverNowMs === null) return
     const nextExpiry = projection.threads
-      .filter((thread) => thread.id !== retainId)
+      .filter((thread) => !thread.pinnedAt && thread.id !== retainId)
       .map((thread) => Date.parse(thread.expiresAt))
       .filter((expiry) => Number.isFinite(expiry) && expiry > serverNowMs)
       .sort((left, right) => left - right)[0]

@@ -285,16 +285,19 @@
     "key": "src/shared/src/db/queries/community/category.ts:reorderCategories:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/channel-permission-cleanup.ts:cleanupDroppedPermissionState:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel-permission-cleanup.ts:cleanupDroppedPermissionState:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel-permission-cleanup.ts:cleanupDroppedPermissionState:inArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel-permission-cleanup.ts:userMatcher:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/channel.ts:addChannelPoster:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/channel.ts:cleanupDroppedPermissionState:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/channel.ts:cleanupDroppedPermissionState:inArray:2"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/channel.ts:cleanupDroppedPermissionState:inArray:3"
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:clearChannelPermissionOverride:inArray:1"
@@ -391,9 +394,6 @@
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:transitionChannelBotDefaultPermission:values:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/channel.ts:userMatcher:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/delete-media.ts:deleteChannelWithMediaAttempt:inArray:1"
@@ -745,6 +745,12 @@
   },
   {
     "key": "src/shared/src/db/queries/community/server.ts:listUserServerSummariesByIds:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/thread-pin.ts:buildDeleteChannelPinsForUsersInChannelsStatement:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/thread-pin.ts:buildDeleteChannelPinsForUsersInChannelsStatement:inArray:2"
   },
   {
     "key": "src/shared/src/db/queries/community/thread.ts:countUnarchivedForumPosts:inArray:1"

@@ -112,6 +112,7 @@ export type RenderMsg = Msg & { grouped: boolean; avatarSeed?: string }
 export type Thread = Pick<CommunityChannelResource, "id" | "messageCount"> & {
   name: NonNullable<CommunityChannelResource["name"]>
   lastMessageAt: NonNullable<CommunityChannelResource["lastMessageAt"]>
+  pinnedAt?: string | null
   parent: Omit<ReplyTarget, "id">
   parentSeq?: CommunityMessageResource["seq"]
   openerMessageId?: CommunityMessageResource["id"]

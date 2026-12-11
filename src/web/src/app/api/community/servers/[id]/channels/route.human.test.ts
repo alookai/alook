@@ -16,6 +16,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   communityMember: { getMember: (...args: unknown[]) => mockGetMember(...args) },
   communityChannel: { listServerChannelsForViewer: (...args: unknown[]) => mockListServerChannelsForViewer(...args) },
   communityThread: { listParticipatingForumThreads: (...args: unknown[]) => mockListParticipatingForumThreads(...args) },
+  communityThreadPin: { listPinnedSidebarThreadsInServer: async () => [] },
   communityMessage: { getMessagesByIdsInChannels: (...args: unknown[]) => mockGetMessagesByIds(...args) },
   communityInbox: { listEligibleUnreadChannels: (...args: unknown[]) => mockListEligibleUnreadChannels(...args) },
 }))

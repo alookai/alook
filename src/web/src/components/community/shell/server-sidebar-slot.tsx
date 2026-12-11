@@ -105,6 +105,7 @@ import {
   useBanMember,
   useUnbanMember,
   useRevokeInvite,
+  usePinThread,
 } from "@/hooks/community/mutations"
 import {
   useOptionalCommunityDbRegistry,
@@ -525,6 +526,14 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
   const onReorderChannelsInSidebar = useCallback((channelIds: string[], move?: Parameters<typeof reorderChannelsMut.mutate>[0]["move"]) => {
     reorderChannelsMut.mutate({ serverId, channelIds, move }, { onError: (e) => toastApiError(e, "Failed to save channel order") })
   }, [reorderChannelsMut, serverId])
+  const pinThreadMut = usePinThread()
+  const onTogglePinThreadInSidebar = useCallback((thread: ForumSidebarThread) => {
+    const nextPinned = !thread.pinnedAt
+    pinThreadMut.mutate(
+      { channelId: thread.id, serverId, parentChannelId: thread.parentChannelId, pinned: nextPinned },
+      { onError: (e) => toastApiError(e, nextPinned ? "Failed to pin thread" : "Failed to unpin thread") },
+    )
+  }, [pinThreadMut, serverId])
   const channelProps = useMemo(() => ({
     serverName: currentServer?.name ?? "",
     serverIcon: currentServer?.icon ?? null,
@@ -539,6 +548,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     forumThreadsByParent,
     activeThreadId: activeForumThreadId,
     onSelectForumThread: setActiveForumThread,
+    onTogglePinThread: sidebarHintOnly ? undefined : onTogglePinThreadInSidebar,
     onOpenSettings: !sidebarHintOnly && hasServerRole ? onSidebarOpenSettings : undefined,
     onOpenNotifications: !sidebarHintOnly && currentServer ? onSidebarOpenNotifications : undefined,
     onLeaveServer: !sidebarHintOnly && currentServer && role !== undefined && !isOwner ? onSidebarLeaveServer : undefined,
@@ -556,7 +566,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     serverId,
     invitePopoverOpen: canInvite && invitePopoverOpen,
     onInvitePopoverOpenChange: sidebarHintOnly || !canInvite ? undefined : setInvitePopoverOpen,
-  }), [reorderCategoriesMut.isPending, reorderChannelsMut.isPending, currentServer, currentChannelMeta?.parentChannelId, currentChannelId, isAdmin, hasServerRole, canInvite, canCreatePrivateChannel, isOwner, role, currentUser.id, setActiveChannel, forumThreadsByParent, activeForumThreadId, setActiveForumThread, sidebarHintOnly, onSidebarOpenSettings, onSidebarOpenNotifications, onSidebarLeaveServer, onBlockedCreate, mutedChannels, serverMuted, onCreateChannelInSidebar, onCreateCategoryInSidebar, onRenameChannel, onDeleteChannelInSidebar, onDeleteCategoryInSidebar, onUpdateCategoryInSidebar, onReorderCategoriesInSidebar, onReorderChannelsInSidebar, serverId, invitePopoverOpen, setInvitePopoverOpen])
+  }), [reorderCategoriesMut.isPending, reorderChannelsMut.isPending, currentServer, currentChannelMeta?.parentChannelId, currentChannelId, isAdmin, hasServerRole, canInvite, canCreatePrivateChannel, isOwner, role, currentUser.id, setActiveChannel, forumThreadsByParent, activeForumThreadId, setActiveForumThread, onTogglePinThreadInSidebar, sidebarHintOnly, onSidebarOpenSettings, onSidebarOpenNotifications, onSidebarLeaveServer, onBlockedCreate, mutedChannels, serverMuted, onCreateChannelInSidebar, onCreateCategoryInSidebar, onRenameChannel, onDeleteChannelInSidebar, onDeleteCategoryInSidebar, onUpdateCategoryInSidebar, onReorderCategoriesInSidebar, onReorderChannelsInSidebar, serverId, invitePopoverOpen, setInvitePopoverOpen])
 
   const openProfile = (name: string, e: React.MouseEvent, discriminator?: string, userId?: string) => {
 

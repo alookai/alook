@@ -11,6 +11,7 @@ export function projectThread(thread: ChannelRow, opener: Msg | undefined, paren
     name: resolveSidebarThreadTitle(parentType, thread.name, opener?.content, parentType === "forum" ? "Post" : ""),
     messageCount: thread.messageCount ?? 0,
     lastMessageAt: thread.lastMessageAt ?? "",
+    ...(thread.pinnedAt === undefined ? {} : { pinnedAt: thread.pinnedAt }),
     parent: { authorId: opener?.authorId, authorName: opener?.authorName ?? "", text: parentType === "forum" ? first ? messagePreviewText(first) : "" : opener ? messagePreviewText(opener) : "" },
     ...(opener?.seq === undefined ? {} : { parentSeq: opener.seq }),
   }

@@ -3,6 +3,9 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { useCallback, useContext, useEffect, type ComponentProps, type ReactNode } from "react"
+import { PinOff } from "lucide-react"
+import { Pin } from "@/components/icons/lucide"
+import { IconButton } from "@/components/ui/icon-button"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { useQueryClient } from "@tanstack/react-query"
 import { formatHandle, type NotifLevel } from "@alook/shared"
@@ -76,6 +79,8 @@ export function ThreadChannelSurface({
   canManagePosters = false,
   canShowLeaveChannel,
   onLeaveChannel,
+  isPinned = false,
+  onTogglePin,
   notificationLevel,
   inheritedNotificationLevel,
   onSetNotificationLevel,
@@ -115,6 +120,8 @@ export function ThreadChannelSurface({
   canManagePosters?: boolean
   canShowLeaveChannel?: boolean
   onLeaveChannel?: () => Promise<void>
+  isPinned?: boolean
+  onTogglePin?: () => void
   notificationLevel: ChannelNotifLevel
   inheritedNotificationLevel?: NotifLevel
   onSetNotificationLevel: (level: ChannelNotifLevel) => void
@@ -186,6 +193,21 @@ export function ThreadChannelSurface({
   const followingBots = useConversationFollowingBots(channelId, {
     enabled: feed.navigationBlocked === false,
   })
+  const pinToggle = onTogglePin ? (
+    <IconButton
+      variant="ghost"
+      size="icon-sm"
+      data-testid={tid.threadHeaderPinToggle}
+      aria-pressed={isPinned}
+      tooltip={isPinned
+        ? (parentIsForum ? "Unpin post" : "Unpin thread")
+        : (parentIsForum ? "Pin post to top" : "Pin thread to top")}
+      className={isPinned ? "text-primary hover:text-primary" : "text-muted-foreground hover:text-foreground"}
+      onClick={onTogglePin}
+    >
+      {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+    </IconButton>
+  ) : null
 
   useEffect(() => {
     setRightPanel(null)
@@ -299,7 +321,12 @@ export function ThreadChannelSurface({
               kind="thread"
               rightPanel={rightPanel}
               onToggle={togglePanel}
-              extraActions={followingBots.toggle}
+              extraActions={(
+                <>
+                  {followingBots.toggle}
+                  {pinToggle}
+                </>
+              )}
               noServerDefaultNotif={serverId === null && parentChannelId === null}
               defaultNotifLabel={serverId === null && parentChannelId !== null ? "Use group default" : undefined}
               notifLevel={notificationLevel}
@@ -317,6 +344,7 @@ export function ThreadChannelSurface({
               endActions={splitActions ? (
                 <>
                   {compactActions ? followingBots.toggle : null}
+                  {compactActions ? pinToggle : null}
                   <ThreadPanelActions
                     onFullscreen={splitActions.onFullscreen}
                     onClose={splitActions.onClose}

@@ -2096,6 +2096,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/channels/sidebar/forum-sidebar-thread-row.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-personal-thread-pins--default-light",
+        "region": "Pinned and unpinned sidebar thread rows with inline pin indicator, hover pin toggle with trailing clearance, and context menu"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/channels/sidebar/sortable-category.tsx": {
     "kind": "composition",
     "examples": [
@@ -3574,6 +3584,16 @@
       {
         "story": "web-business-navigation--folder",
         "region": "Original sortable rail server row"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/shell/threads-panel-list.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-personal-thread-pins--default-light",
+        "region": "Threads panel rows with pinned items sorted first and subtle resting pin indicators"
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."

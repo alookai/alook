@@ -15,6 +15,7 @@ import type {
   CommunityInviteCreate,
   CommunityServerDelete,
   CommunityServerUpdate,
+  CommunityWsEvent,
 } from "@alook/shared"
 import { supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
 import { FORUM_ARCHIVE_TAG } from "@alook/shared"
@@ -225,4 +226,33 @@ export function handleInviteCreate(
   { projection }: StructureTreeEventContext,
 ) {
   invalidateInvites(projection, event.serverId)
+}
+
+export function handleChannelPinChanged(
+  event: Extract<CommunityWsEvent, { type: "community:channel_pin.changed" }>,
+  { queryClient, projection }: StructureTreeEventContext,
+) {
+  const channels = getCanonicalCommunityChannels(queryClient)
+  const channel = channels.find((row) => row.id === event.channelId)
+  if (channel?.type === "dm" || channel?.type === "group_dm") return
+  const uiState = getCommunityRuntime(queryClient).ui.get()
+  const serverId = channel?.serverId ?? uiState.currentServerId
+  if (channel?.parentChannelId) {
+    invalidateThreads(projection, channel.parentChannelId)
+    const parent = channels.find((row) => row.id === channel.parentChannelId)
+    if (serverId && parent?.type === "forum") {
+      scheduleWarmForumFeedRefresh(queryClient, serverId, channel.parentChannelId)
+    }
+  } else if (serverId && uiState.currentChannelId) {
+    const activeChannel = channels.find((row) => row.id === uiState.currentChannelId && row.serverId === serverId)
+    if (activeChannel?.type === "forum") {
+      invalidateThreads(projection, activeChannel.id)
+      scheduleWarmForumFeedRefresh(queryClient, serverId, activeChannel.id)
+    } else if (activeChannel?.type === "text") {
+      invalidateThreads(projection, activeChannel.id)
+    }
+  }
+  if (serverId) {
+    invalidateForumSidebar(projection, serverId)
+  }
 }
