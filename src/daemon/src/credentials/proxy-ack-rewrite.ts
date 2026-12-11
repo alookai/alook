@@ -1,0 +1,232 @@
+import type * as http from "http";
+import {
+  filterPiiDocUpdateRequest,
+  filterPiiExternalSendRequest,
+  filterPiiRequest,
+  writePiiError,
+  type PiiProxy,
+} from "../pii/proxy.js";
+import type { Cursor } from "../server/contract.js";
+import type { InternalRegistration } from "./credential-broker.js";
+import {
+  normalizeChannelKey,
+  type InboxAckBeaconStore,
+} from "./inbox-ack-beacon-store.js";
+import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
+import {
+  capUpstreamAckCursors,
+  normalizeContentEncoding,
+  parseTerminalFailedCursors,
+  parseValidCursors,
+  readBoundedRawBody,
+  writeJson,
+} from "./proxy-body-helpers.js";
+import type { MatchedProxyRoute } from "./route-policy.js";
+
+export type ExternalSendFilterResult = Awaited<ReturnType<typeof filterPiiExternalSendRequest>>;
+
+export type PreparedRequestBodyResult =
+  | { handled: true }
+  | {
+    handled: false;
+    filteredBody: Buffer | undefined;
+    filteredSendChannel: string | undefined;
+    piiTriggeredFilters: { id: string; name: string }[];
+    extFiltered: ExternalSendFilterResult | undefined;
+    requestHasAckCursors: boolean;
+    requestAckPulled: boolean;
+    sentAckChannelIdByRef: Map<string, string | null>;
+  };
+
+export type AckStateConsumer = (
+  rawApplied: unknown,
+  rawFailed: unknown,
+  recordAlignmentGuard: boolean,
+  extraChannelIdByRef?: Map<string, string>,
+) => Cursor[];
+
+export async function prepareRequestBodyAndAckState(params: {
+  req: http.IncomingMessage;
+  res: http.ServerResponse;
+  reg: InternalRegistration;
+  matched: MatchedProxyRoute | null;
+  piiProxy: PiiProxy | undefined;
+  ackBeacons: InboxAckBeaconStore | undefined;
+}): Promise<PreparedRequestBodyResult> {
+  const { req, res, reg, matched, piiProxy, ackBeacons } = params;
+  let filteredBody: Buffer | undefined;
+  let filteredSendChannel: string | undefined;
+  let piiTriggeredFilters: { id: string; name: string }[] = [];
+  let extFiltered: ExternalSendFilterResult | undefined;
+
+  const isCommunitySend = matched?.spec.id === "channels.messages.send";
+  const isCommunityInboxPull = matched?.spec.id === "users.inbox.pull";
+
+  let requestHasAckCursors = false;
+  let requestAckPulled = false;
+  const sentAckChannelIdByRef = new Map<string, string | null>();
+  const expandBeaconAck = (bodyObj: Record<string, unknown>, rawAck: unknown): void => {
+    if (typeof rawAck !== "string" || !ackBeacons || !reg.capabilities.has("read")) return;
+    const resolved = ackBeacons.resolveCumulativeCursors(reg.agentId, rawAck);
+    if (!resolved) return;
+    const cappedCursors = capUpstreamAckCursors(
+      resolved.cursors,
+      isCommunitySend ? filteredSendChannel : undefined,
+    );
+    if (cappedCursors.length > 0) {
+      for (const cursor of cappedCursors) {
+        if (!cursor.channelId) continue;
+        const key = normalizeChannelKey(cursor.channel);
+        const prev = sentAckChannelIdByRef.get(key);
+        if (prev === undefined) sentAckChannelIdByRef.set(key, cursor.channelId);
+        else if (prev !== cursor.channelId) sentAckChannelIdByRef.set(key, null);
+      }
+      bodyObj.ackCursors = cappedCursors;
+      requestHasAckCursors = true;
+    }
+  };
+
+  if (matched?.spec.requestTransform === "piiExternalSend") {
+    try {
+      extFiltered = await filterPiiExternalSendRequest(req, reg.agentId, piiProxy);
+      filteredBody = extFiltered.body;
+      piiTriggeredFilters = extFiltered.triggeredFilters;
+    } catch (error) {
+      writePiiError(res, error);
+      return { handled: true };
+    }
+    if (res.destroyed) return { handled: true };
+  } else if (piiProxy && matched?.spec.requestTransform === "piiSend") {
+    try {
+      const filtered = await filterPiiRequest(req, reg.agentId, piiProxy);
+      filteredSendChannel = filtered.channel;
+      piiTriggeredFilters = filtered.triggeredFilters;
+      if (isCommunitySend) expandBeaconAck(filtered.bodyObj, filtered.rawAck);
+      filteredBody = Buffer.from(JSON.stringify(filtered.bodyObj), "utf8");
+    } catch (error) {
+      writePiiError(res, error);
+      return { handled: true };
+    }
+    if (res.destroyed) return { handled: true };
+  } else if (piiProxy && matched?.spec.requestTransform === "piiDocWrite") {
+    try {
+      const filtered = await filterPiiDocUpdateRequest(req, reg.agentId, piiProxy);
+      filteredBody = filtered.body;
+      piiTriggeredFilters = filtered.triggeredFilters;
+    } catch (error) {
+      writePiiError(res, error);
+      return { handled: true };
+    }
+    if (res.destroyed) return { handled: true };
+  } else if (isCommunitySend || isCommunityInboxPull) {
+    if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
+      req.resume();
+      writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });
+      return { handled: true };
+    }
+    const rawBody = await readBoundedRawBody(req, isCommunitySend ? 256 * 1024 : 64 * 1024);
+    if (res.destroyed) return { handled: true };
+    if (!rawBody.ok) {
+      if (rawBody.reason === "too_large") {
+        writeJson(res, 413, { error: "request body too large" });
+      } else if (!res.writableEnded) {
+        res.destroy();
+      }
+      return { handled: true };
+    }
+    filteredBody = rawBody.body;
+    if (filteredBody.byteLength > 0) {
+      const hasUtf8Bom = filteredBody.byteLength >= 3
+        && filteredBody[0] === 0xef
+        && filteredBody[1] === 0xbb
+        && filteredBody[2] === 0xbf;
+      let parsedBody: unknown;
+      try {
+        parsedBody = JSON.parse(new TextDecoder("utf-8").decode(filteredBody));
+      } catch {
+        writeJson(res, 400, { error: "invalid json payload", code: "invalid_request" });
+        return { handled: true };
+      }
+      if (parsedBody && typeof parsedBody === "object" && !Array.isArray(parsedBody)) {
+        const bodyObj = parsedBody as Record<string, unknown>;
+        if (isCommunityInboxPull && bodyObj.ackPulled === true) {
+          requestAckPulled = true;
+        }
+        if (isCommunitySend && !filteredSendChannel && typeof bodyObj.channel === "string" && bodyObj.channel.trim()) {
+          filteredSendChannel = bodyObj.channel;
+        }
+        const hasRawAck = "ack" in bodyObj;
+        const hasRawAckCursors = "ackCursors" in bodyObj;
+        if (hasRawAck || hasRawAckCursors || hasUtf8Bom) {
+          const rawAck = bodyObj.ack;
+          const rewritten: Record<string, unknown> = { ...bodyObj };
+          // Never pass caller-supplied raw `ackCursors` through the proxy;
+          // only daemon-managed beacons (gated on `"read"` capability) may
+          // populate `ackCursors`.
+          delete rewritten.ack;
+          delete rewritten.ackCursors;
+          expandBeaconAck(rewritten, rawAck);
+          filteredBody = Buffer.from(JSON.stringify(rewritten), "utf8");
+        }
+      } else if (hasUtf8Bom) {
+        filteredBody = filteredBody.subarray(3);
+      }
+    }
+  }
+
+  return {
+    handled: false,
+    filteredBody,
+    filteredSendChannel,
+    piiTriggeredFilters,
+    extFiltered,
+    requestHasAckCursors,
+    requestAckPulled,
+    sentAckChannelIdByRef,
+  };
+}
+
+export function createAckStateConsumer(params: {
+  agentId: string;
+  ackBeacons: InboxAckBeaconStore | undefined;
+  pullSendAlignmentGuard: PullSendAlignmentGuard;
+  sentAckChannelIdByRef: Map<string, string | null>;
+}): AckStateConsumer {
+  const { agentId, ackBeacons, pullSendAlignmentGuard, sentAckChannelIdByRef } = params;
+  return (
+    rawApplied: unknown,
+    rawFailed: unknown,
+    recordAlignmentGuard: boolean,
+    extraChannelIdByRef?: Map<string, string>,
+  ): Cursor[] => {
+    const enrichChannelId = (cursor: Cursor): Cursor | null => {
+      if (cursor.channelId) return cursor;
+      const key = normalizeChannelKey(cursor.channel);
+      const sentCid = sentAckChannelIdByRef.get(key);
+      const extraCid = extraChannelIdByRef?.get(key);
+      if (sentCid === null || (sentCid !== undefined && extraCid !== undefined && sentCid !== extraCid)) {
+        return null;
+      }
+      const cid = sentCid ?? extraCid;
+      return cid ? { ...cursor, channelId: cid } : cursor;
+    };
+    const applied = parseValidCursors(rawApplied);
+    const terminalFailed = parseTerminalFailedCursors(rawFailed);
+    const enrichedApplied = applied
+      .map(enrichChannelId)
+      .filter((cursor): cursor is Cursor => cursor !== null);
+    // Require a resolved channelId before consuming terminal failures so ref-only
+    // failures can never wildcard-evict channelId-bearing beacons for a renamed channel.
+    const enrichedFailed = terminalFailed
+      .map(enrichChannelId)
+      .filter((cursor): cursor is Cursor => cursor !== null && Boolean(cursor.channelId));
+    const toConsume = [...enrichedApplied, ...enrichedFailed];
+    if (toConsume.length > 0) {
+      ackBeacons?.consumeAcknowledgedCursors(agentId, toConsume);
+    }
+    if (recordAlignmentGuard && applied.length > 0) {
+      pullSendAlignmentGuard.recordInboxAck(agentId, { applied });
+    }
+    return enrichedApplied;
+  };
+}

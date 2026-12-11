@@ -1,0 +1,242 @@
+import type * as http from "http";
+import type * as https from "https";
+import type { URL } from "url";
+import type { DaemonLocalServices } from "../daemon/local-services.js";
+import { handleLocalMemoryCommit, type LocalCommitResult } from "../memory/proxy.js";
+import {
+  handleLocalPii,
+  type filterPiiExternalSendRequest,
+  type PiiProxy,
+} from "../pii/proxy.js";
+import type { ExternalSendResponse } from "../server/contract.js";
+import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
+import {
+  fetchUpstreamAttachmentViaPool,
+  type LocalExternalSendAttachment,
+} from "./proxy-attachment-transport.js";
+import { readBoundedJsonBody, writeJson } from "./proxy-body-helpers.js";
+import {
+  DEFAULT_UPSTREAM_TIMEOUT_MS,
+  type LocalityPredicateContext,
+  type MatchedProxyRoute,
+} from "./route-policy.js";
+
+const LOCAL_MACHINE_DISCOVERY_BODY_MAX_BYTES = 4 * 1024;
+
+export interface LocalOnlyRouteContext {
+  req: http.IncomingMessage;
+  res: http.ServerResponse;
+  matched: MatchedProxyRoute;
+  broker: CredentialBroker;
+  memoryCommit:
+    | ((identity: { agentId: string; launchId: string }, input: { log: string; reset: boolean }) => LocalCommitResult)
+    | undefined;
+  memoryCommitResetError: ((agentId: string, error: unknown) => void) | undefined;
+  piiProxy: PiiProxy | undefined;
+}
+
+export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<void> {
+  const { req, res, matched, broker, memoryCommit, memoryCommitResetError, piiProxy } = ctx;
+  if (matched.queryMismatchStatus) {
+    writeJson(
+      res,
+      matched.queryMismatchStatus,
+      matched.queryMismatchStatus === 404
+        ? { error: "unknown local route", code: "not_found" }
+        : { error: "method not allowed", code: "method_not_allowed" },
+    );
+    req.resume();
+    return;
+  }
+  if (matched.methodMismatchStatus) {
+    writeJson(res, matched.methodMismatchStatus, { error: "method not allowed", code: "method_not_allowed" });
+    req.resume();
+    return;
+  }
+  if (matched.spec.locality.kind === "denied") {
+    writeJson(res, matched.spec.locality.status, {
+      error: matched.spec.locality.error,
+      code: matched.spec.locality.code,
+    });
+    req.resume();
+    return;
+  }
+  if (matched.spec.locality.kind !== "local_only") {
+    writeJson(res, 404, { error: "unknown local route", code: "not_found" });
+    req.resume();
+    return;
+  }
+  const localVerdict = broker.check(req.headers["authorization"], matched.capability);
+  if (!localVerdict.ok) {
+    writeJson(res, localVerdict.status, { error: localVerdict.error, code: localVerdict.code });
+    req.resume();
+    return;
+  }
+  switch (matched.spec.locality.handler) {
+    case "memoryCommit":
+      await handleLocalMemoryCommit(req, res, localVerdict.reg, memoryCommit, memoryCommitResetError);
+      return;
+    case "piiLocal":
+      await handleLocalPii(req, res, localVerdict.reg.agentId, piiProxy);
+      return;
+    default:
+      writeJson(res, 404, { error: "unknown local route", code: "not_found" });
+      req.resume();
+      return;
+  }
+}
+
+export type LocalExternalSendHandler = (input: {
+  agentId: string;
+  externalRef: string;
+  text: string;
+  attachments?: LocalExternalSendAttachment[];
+}) => Promise<
+  | { ok: true; response: ExternalSendResponse }
+  | { ok: false; status: number; error: string }
+>;
+
+export interface LocalFirstRouteContext {
+  req: http.IncomingMessage;
+  res: http.ServerResponse;
+  method: string;
+  pathname: string;
+  requestUrl: URL;
+  matched: MatchedProxyRoute;
+  reg: InternalRegistration;
+  broker: CredentialBroker;
+  upstream: URL;
+  upstreamClient: typeof http | typeof https;
+  upstreamAgent: http.Agent;
+  upstreamTimeoutMs: number | undefined;
+  selfMachineId: string | undefined;
+  machineService: DaemonLocalServices["machine"] | undefined;
+  selfUploads: DaemonLocalServices["selfUploads"] | undefined;
+  localExternalSend: LocalExternalSendHandler | undefined;
+  extFiltered: Awaited<ReturnType<typeof filterPiiExternalSendRequest>> | undefined;
+  piiTriggeredFilters: { id: string; name: string }[];
+  emitProxyRequestObservation: (
+    agentId: string,
+    method: string,
+    pathname: string,
+    matched: MatchedProxyRoute | null,
+  ) => void;
+}
+
+export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Promise<boolean> {
+  const {
+    req,
+    res,
+    method,
+    pathname,
+    requestUrl,
+    matched,
+    reg,
+    broker,
+    upstream,
+    upstreamClient,
+    upstreamAgent,
+    upstreamTimeoutMs,
+    selfMachineId,
+    machineService,
+    selfUploads,
+    localExternalSend,
+    extFiltered,
+    piiTriggeredFilters,
+    emitProxyRequestObservation,
+  } = ctx;
+
+  if (matched.spec.locality.kind !== "local_first") return false;
+
+  const predicateCtx: LocalityPredicateContext = {
+    method,
+    pathname,
+    url: requestUrl,
+    params: matched.params,
+    ...(selfMachineId ? { machineId: selfMachineId } : {}),
+    ...(extFiltered ? { externalRef: extFiltered.externalRef } : {}),
+    hasLocalMachineService: Boolean(machineService),
+  };
+  if (!matched.spec.locality.shouldHandleLocally(predicateCtx)) return false;
+
+  emitProxyRequestObservation(reg.agentId, method, pathname, matched);
+  switch (matched.spec.locality.handler) {
+    case "localExternalSend": {
+      if (!extFiltered) {
+        writeJson(res, 400, { error: "invalid external send request" });
+        return true;
+      }
+      if (!localExternalSend) {
+        writeJson(res, 503, { error: "WeChat IM connector unavailable", code: "im_unavailable" });
+        return true;
+      }
+      try {
+        const resolvedAttachments: LocalExternalSendAttachment[] = [];
+        const fetchTimeout = upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS;
+        for (const attachmentId of extFiltered.attachments) {
+          const cached = selfUploads?.get(reg.agentId, attachmentId) ?? null;
+          if (cached) {
+            resolvedAttachments.push(cached);
+            continue;
+          }
+          const fetched = await fetchUpstreamAttachmentViaPool(
+            upstream,
+            upstreamClient,
+            upstreamAgent,
+            broker,
+            reg,
+            attachmentId,
+            fetchTimeout,
+          );
+          if (!fetched.ok) {
+            writeJson(res, fetched.status, { error: fetched.error });
+            return true;
+          }
+          resolvedAttachments.push(fetched.attachment);
+        }
+        const localResult = await localExternalSend({
+          agentId: reg.agentId,
+          externalRef: extFiltered.externalRef,
+          text: extFiltered.text,
+          ...(resolvedAttachments.length > 0 ? { attachments: resolvedAttachments } : {}),
+        });
+        if (!localResult.ok) {
+          writeJson(res, localResult.status, { error: localResult.error });
+          return true;
+        }
+        writeJson(res, 200, {
+          ...localResult.response,
+          ...(piiTriggeredFilters.length > 0 ? { pii: { triggeredFilters: piiTriggeredFilters } } : {}),
+        });
+      } catch (err) {
+        writeJson(res, 502, {
+          error: err instanceof Error ? err.message : "Local external send failed",
+        });
+      }
+      return true;
+    }
+    case "machineInfo": {
+      const reply = machineService!.handleMachineInfo(matched.params.id!);
+      writeJson(res, reply.status, reply.body);
+      req.resume();
+      return true;
+    }
+    case "machineModels": {
+      const reply = machineService!.handleMachineModels(matched.params.id!, requestUrl);
+      writeJson(res, reply.status, reply.body);
+      req.resume();
+      return true;
+    }
+    case "machineDiscoverModels": {
+      const body = await readBoundedJsonBody(req, LOCAL_MACHINE_DISCOVERY_BODY_MAX_BYTES);
+      if (res.destroyed) return true;
+      const reply = await machineService!.handleMachineDiscoverModels(matched.params.id!, requestUrl, body);
+      if (!res.destroyed && !res.writableEnded) {
+        writeJson(res, reply.status, reply.body);
+      }
+      return true;
+    }
+    default:
+      return false;
+  }
+}

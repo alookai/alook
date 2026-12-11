@@ -1,0 +1,242 @@
+import { createBuiltinAgentDriverSdk } from "@alook/agent-driver/host";
+import type { BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-driver";
+import type { DiagnosticCollectCommand } from "@alook/shared";
+import type { AgentBackend } from "../drivers/index.js";
+import { syncWorkspaceGuides } from "../drivers/workspace-guides.js";
+import type { Logger } from "../logger.js";
+import { createDaemonAgentDriverHost } from "../manager/agent-driver-host.js";
+import type { SessionFactory } from "../manager/index.js";
+import { isActivelyWorking, type AgentState } from "../manager/manager-policy.js";
+import { toAgentBackendSelection, type RuntimeConfig } from "../runtime-config.js";
+import type { RotatingFileSink } from "../util/rotating-file-sink.js";
+import type { ChannelFollowWatchdogOptions } from "./channel-follow-watchdog.js";
+import type { DaemonSelfSleepClock } from "./daemon-self-sleep.js";
+import type { DiagnosticFailureReport } from "./diagnostics-command.js";
+
+export type DaemonBot = {
+  id: string;
+  name: string;
+  discriminator: string;
+  description?: string;
+  ownerName?: string;
+  ownerDiscriminator?: string;
+  runtime?: string;
+  modelName?: string | null;
+  reasoningEffort?: string | null;
+  runtimeConfigRevision?: number;
+};
+
+type DaemonBotAuditEvent =
+  | {
+      kind: "cli_invocation";
+      payload: {
+        subcommand: string;
+        propertyType?: "emoji" | "tag" | "mark";
+      };
+    }
+  | { kind: "tool_call"; payload: { name: string; target?: string } }
+  | { kind: "text"; payload: { text: string; truncated: boolean; chars: number } }
+  | { kind: "turn_interrupt"; payload: { status: "accepted" } }
+  | { kind: "session_reset"; payload: { trigger: "idle_timeout" } }
+  | {
+      kind: "error";
+      payload: {
+        scope: "spawn" | "runtime" | "exit" | "handshake_timeout" | "model_switch" | "reset";
+        code: string;
+        message: string;
+        model: string | null;
+      };
+    };
+
+export type BotAuditContext = {
+  sessionId?: string | null;
+  launchId?: string | null;
+  eventId?: string;
+  occurredAt?: string;
+};
+
+export type EmitBotAuditEventFn = (
+  agentId: string,
+  event: DaemonBotAuditEvent,
+  context?: BotAuditContext,
+) => void;
+
+export type DaemonWebSocketFactory = (url: string, headers: Record<string, string>) => unknown;
+
+export interface CreateDaemonOptions {
+  /** Machine id for this daemon; enables `<5ms` self-machine local proxy routes when set. */
+  machineId?: string;
+  daemonDir?: string;
+  /** Shared daemon data root (`~/.alook/daemon`) used for the OS-private local IPC bridge. */
+  daemonDataDir?: string;
+  /** Explicit override for the local IPC bridge path (primarily for tests). */
+  localBridgePath?: string;
+  /** Long-lived credential (`cmk_...`) minted by /activate. */
+  machineKey: string;
+  /** Server HTTP base, e.g. http://127.0.0.1:4517 (enroll + data plane upstream). */
+  serverUrl: string;
+  /** Server control-plane ws base, e.g. ws://127.0.0.1:4518. */
+  serverWsUrl: string;
+  /** Builds the real `ws` client (injected so this module has no hard ws dep). */
+  webSocketFactory: DaemonWebSocketFactory;
+  /** Runtime descriptors advertised on the ready frame. Must include unhealthy runtimes too. */
+  runtimeReport: Array<{
+    id: string;
+    version?: string;
+    status?: "healthy" | "unhealthy";
+    lastError?: string;
+    lastErrorAt?: string;
+    reasoning?: import("@alook/shared").RuntimeReasoningCatalog;
+  }>;
+  /**
+   * Per-agent runtime driver. `runtimeConfig` (server-pushed on
+   * `agent:wake`) is passed so callers can dispatch on the actual runtime
+   * the agent asked for; tests may omit it and hand back a stub driver.
+   */
+  driverFor: (agentId: string, runtimeConfig?: RuntimeConfig) => AgentBackend;
+  /** Public-session construction seam used by deterministic daemon tests. */
+  sessionFactory?: SessionFactory;
+  /** Override whether `sessionFactory` executes `prepareDeliveryBatch` at dequeue time. */
+  sessionSupportsBatchPreparation?: boolean;
+  /** Default capability set granted to each agent's voucher. */
+  capabilities: string[];
+  /** Working directory base for agent launch contexts. */
+  workingDirectoryBase?: string;
+  /** Override the manager's pre-handshake watchdog (primarily for tests). */
+  handshakeTimeoutMs?: number;
+  /**
+   * Directory for the DEFAULT-ON bounded FSM transition trace
+   * (`<fsmTraceDir>/fsm-trace.jsonl`, size-capped/rotating — batch E1). When
+   * omitted the default trace is off (test stubs). `ALOOK_FSM_TRACE=<path>`
+   * overrides BOTH: it takes precedence and uses an unbounded single-file
+   * append for deep investigations.
+   */
+  fsmTraceDir?: string;
+  /**
+   * Absolute path for the periodic `daemon status` snapshot file (batch E2).
+   * The running daemon writes a slim per-agent FSM projection here (atomic
+   * tmp→rename) on a timer; the `daemon status` CLI reads it. Omit for test
+   * stubs → no snapshot writing.
+   */
+  statusFilePath?: string;
+  /**
+   * Absolute path to the host's agent CLI entrypoint. Real deployments point this
+   * at the shim/binary the agent subprocess invokes (via a symlink in PATH).
+   * Omit for test stubs that don't invoke the CLI.
+   */
+  agentCliPath?: string;
+  tickIntervalMs?: number;
+  /** Override the typing heartbeat interval (primarily for tests; default 5_000ms). */
+  typingHeartbeatMs?: number;
+  /**
+   * Max duration an unfollowed channel keeps typing when the agent has
+   * concurrent active work in multiple channels during the same run (default 30_000ms).
+   */
+  concurrentUnfollowedTypingMaxMs?: number;
+  /** Called when the server rejects our machine key (fatal — no reconnect). */
+  onAuthRejected?: () => void;
+  /** Optional machine metadata surfaced in the ready frame. */
+  hostname?: string;
+  platform?: string;
+  arch?: string;
+  osRelease?: string;
+  daemonVersion?: string;
+  deviceFingerprint?: string;
+  /**
+   * Shared logger for the whole daemon process. Defaults to
+   * `createLogger({ header: "@alook/daemon" })`; `.child("ws")` /
+   * `.child("router")` / `.child("manager")` are passed into the respective
+   * collaborators so every line from one daemon process shares one header
+   * family. `daemonStart.ts` passes its own instance here so the process has
+   * exactly one logger tree instead of two independent ones.
+   */
+  logger?: Logger;
+  /** B2b interception seam; B2c supplies the local collector/uploader. */
+  handleDiagnosticCommand?: (command: DiagnosticCollectCommand) => void | Promise<void>;
+  /** Machine-level lifecycle command; consumed before bot observers/router. */
+  handleRefresh?: () => Promise<void>;
+  handleSelfUpdate?: () => void | Promise<void>;
+  onStopRequested?: () => void;
+  /** Fixed-code failure callback used when diagnostics is not available. */
+  reportDiagnosticFailure?: (failure: DiagnosticFailureReport) => void | Promise<void>;
+  /** Injectable daemon-local channel follow clock; tests only, defaults to Node timers. */
+  channelFollowClock?: Pick<ChannelFollowWatchdogOptions, "now" | "setTimer" | "clearTimer" | "scheduleMs" | "maxConsecutiveErrors">;
+  /** Override follow-hydration retry backoff delays (ms) when startup/reconnect hydration fails transiently; tests only. */
+  followHydrationRetryDelaysMs?: readonly number[];
+  providerQuotaReader?: (backend: BuiltinBackendId) => Promise<ProviderQuotaObservation | null>;
+  /** Called after one continuous 7-day window with no new message and no working agent. */
+  onSelfSleep?: () => void;
+  /** Injectable self-sleep clock; tests only, defaults to Node timers. */
+  selfSleepClock?: DaemonSelfSleepClock;
+  /**
+   * Share the credential proxy's 180s keep-alive HTTP/HTTPS agent for daemon
+   * JIT inbox pull and background ack calls so they reuse the same warm TLS
+   * sockets as CLI calls. Enabled in production (`daemonRunner.ts`); defaults
+   * to false so `vi.stubGlobal("fetch")` tests stay isolated.
+   */
+  useProxyUpstreamPool?: boolean;
+  /** Supplies only the bounded default FSM snapshot source and status snapshot path. */
+  onDiagnosticSources?: (sources: {
+    fsmTraceSource: Pick<RotatingFileSink, "openSnapshot"> | null;
+    statusFilePath: string | undefined;
+  }) => void;
+}
+
+export interface RunningDaemon {
+  /** True once the control plane is open (machine key accepted). */
+  isOpen(): boolean;
+  /**
+   * Register a hook fired after every (re)connect once the resync completes —
+   * including the first open. Delegates to `channel.onOpen` (see
+   * `WsControlChannel.onOpen`). Lets callers switch off event-driven signals
+   * instead of polling `isOpen()`.
+   *
+   * The channel is already connecting by the time a caller can reach this, so
+   * if the socket is ALREADY open at registration time the hook also fires
+   * once immediately — otherwise a hook registered a tick too late would never
+   * run for the connection it was meant to observe.
+   */
+  onOpen(hook: () => void): void;
+  proxyUrl: string;
+  stop(): Promise<void>;
+}
+
+export function isAgentBusy(agent: AgentState | undefined): boolean {
+  return agent !== undefined && (
+    agent.status === "starting"
+    || agent.status === "stopping"
+    || agent.resetting
+    || isActivelyWorking(agent)
+    || (agent.status === "running" && agent.sessionActivity !== undefined && agent.sessionActivity.status !== "idle")
+  );
+}
+
+export function createBuiltinDaemonSessionFactory(
+  onRuntimeRawLine?: (agentId: string, line: string) => void,
+  onRuntimeStderr?: (agentId: string, text: string) => void,
+): SessionFactory {
+  return async ({ ctx, runtimeConfig, prepareDeliveryBatch }) => {
+    syncWorkspaceGuides(ctx.workingDirectory);
+    const selected = toAgentBackendSelection(runtimeConfig);
+    const sdk = createBuiltinAgentDriverSdk({
+      host: createDaemonAgentDriverHost(
+        ctx,
+        onRuntimeRawLine?.bind(null, ctx.agentId),
+        onRuntimeStderr?.bind(null, ctx.agentId),
+        prepareDeliveryBatch,
+      ),
+    });
+    const opened = await sdk.open({
+      backend: selected.backend,
+      launch: {
+        workingDirectory: ctx.workingDirectory,
+        instructions: { format: "markdown", content: ctx.standingPrompt },
+        resumeSessionId: ctx.config.sessionId,
+        launchId: ctx.launchId ?? ctx.agentId,
+      },
+      config: selected.config as never,
+    });
+    if (!opened.ok) throw Object.assign(new Error(opened.error.message), { code: opened.error.code });
+    return opened.session;
+  };
+}

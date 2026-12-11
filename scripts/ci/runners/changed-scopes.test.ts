@@ -1381,6 +1381,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(result.jobs.test_linux).toBe(true)
     expect(result.suites.ci_contracts).toEqual([
       "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+      "scripts/ci/contracts/file-line-limit-contract.test.ts",
       "scripts/ci/contracts/filename-convention-contract.test.ts",
       "scripts/ci/contracts/native-oauth-desktop.test.ts",
       "scripts/ci/contracts/native-oauth-mobile.test.ts",
@@ -1405,6 +1406,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(cargoUpdate.jobs.blog_build).toBe(false)
     expect(cargoUpdate.suites.ci_contracts).toEqual([
       "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+      "scripts/ci/contracts/file-line-limit-contract.test.ts",
       "scripts/ci/contracts/filename-convention-contract.test.ts",
       "scripts/ci/contracts/native-oauth-desktop.test.ts",
       "scripts/ci/contracts/native-oauth-mobile.test.ts",
@@ -1424,6 +1426,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/community-architecture-contract.test.ts",
         "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/native-webview-external-link-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
@@ -1433,6 +1436,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       "src/web/blog/src/app/page.tsx",
       [
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
       ],
@@ -1444,6 +1448,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
         "scripts/ci/contracts/d1-dynamic-bind-contract.test.ts",
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
       ],
     ],
@@ -1453,6 +1458,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
         "scripts/ci/contracts/d1-mutation-primary-session-contract.test.ts",
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
       ],
@@ -1465,6 +1471,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
         "scripts/ci/contracts/d1-mutation-primary-session-contract.test.ts",
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/native-webview-external-link-contract.test.ts",
       ],
@@ -1475,6 +1482,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/canonical-ref-contract.test.ts",
         "scripts/ci/contracts/eslint-deprecation.test.ts",
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
       ],
     ],
@@ -1483,6 +1491,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       [
         "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
       ],
     ],

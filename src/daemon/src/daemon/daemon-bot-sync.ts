@@ -1,0 +1,277 @@
+import type { CredentialBroker } from "../credentials/index.js";
+import type { Logger } from "../logger.js";
+import type { AgentProcessManager } from "../manager/index.js";
+import { BotEnrollFailedError, UnknownBotError } from "../manager/agent-router.js";
+import type { HostCommand } from "../server/contract.js";
+import type { WsControlChannel } from "../server/ws-control-channel.js";
+import type { createTimelineRecorder } from "../timeline/index.js";
+import type { DaemonBot } from "./daemon-types.js";
+
+// Cold-start warmup backoff schedule (ms).
+const WARMUP_BACKOFF_MS = [250, 500, 1000, 2000, 4000] as const;
+const WARMUP_CEILING_MS = 30_000;
+
+export interface DaemonBotSyncDeps {
+  serverUrl: string;
+  machineKey: string;
+  stopSignal: AbortSignal;
+  log: Logger;
+  timeline: ReturnType<typeof createTimelineRecorder>;
+  isStopping: () => boolean;
+  getBroker: () => CredentialBroker | null;
+  getManager: () => AgentProcessManager | null;
+  getChannel: () => WsControlChannel | null;
+  invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
+}
+
+export interface DaemonBotSyncController {
+  hasBot: (agentId: string) => boolean;
+  getBot: (agentId: string) => Omit<DaemonBot, "id"> | undefined;
+  botCount: () => number;
+  isBotCacheReady: () => boolean;
+  getEnrolledKey: (agentId: string) => string | undefined;
+  listMyBotsHttp: (includeInactive?: boolean) => Promise<DaemonBot[]>;
+  replaceBotCache: (bots: DaemonBot[]) => void;
+  coldStartWarmup: () => Promise<boolean>;
+  enrollAgent: (agentId: string) => Promise<string>;
+  ensureBotEnrolled: (agentId: string) => Promise<void>;
+  handleBotFrame: (cmd: HostCommand) => void;
+}
+
+export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncController {
+  const { log, timeline } = deps;
+  const enrolledKeys = new Map<string, string>();
+  const inFlightEnrollments = new Map<string, Promise<string>>();
+  const enrollEpochs = new Map<string, number>();
+
+  // ── Bot cache ──────────────────────────────────────────────────────────
+  // `botsById` holds the minimum info the daemon needs to assemble system
+  // prompts + gate `agent:*` commands. Maintained by:
+  //   1. Cold-start warmup on WS `ready` (HTTP fetch, retried with backoff).
+  //   2. Steady-state server pushes: bot:added / bot:updated / bot:removed.
+  //   3. Reconnect: warmup re-runs; server's snapshot wins.
+  //
+  // Note: `cmk_`-rotation-implies-re-pair is documented as an assumption;
+  // runtime code doesn't handle rotation.
+  const botsById = new Map<string, Omit<DaemonBot, "id">>();
+  let botCacheReady = false;
+
+  async function listMyBotsHttp(includeInactive = false): Promise<DaemonBot[]> {
+    const res = await fetch(
+      `${deps.serverUrl}/api/community/daemon/bots${includeInactive ? "?includeInactive=true" : ""}`,
+      {
+        method: "GET",
+        headers: { authorization: `Bearer ${deps.machineKey}` },
+        signal: AbortSignal.any([deps.stopSignal, AbortSignal.timeout(10_000)]),
+      },
+    );
+    if (!res.ok) throw new Error(`listMyBots ${res.status}`);
+    const json = (await res.json()) as { bots?: DaemonBot[] };
+    return json.bots ?? [];
+  }
+
+  function restorePendingIdleResetEvents(agentId: string): void {
+    const channel = deps.getChannel();
+    if (!channel) return;
+    for (const pending of timeline.pendingIdleResetEvents(agentId)) {
+      channel.restorePendingBotAuditEvent({
+        type: "bot_audit_event",
+        eventId: pending.eventId,
+        occurredAt: pending.occurredAt,
+        agentId,
+        sessionId: null,
+        launchId: null,
+        event: { kind: "session_reset", payload: { trigger: "idle_timeout" } },
+      });
+    }
+  }
+
+  function replaceBotCache(bots: DaemonBot[]): void {
+    botsById.clear();
+    for (const b of bots) {
+      botsById.set(b.id, {
+        runtime: b.runtime,
+        modelName: b.modelName,
+        reasoningEffort: b.reasoningEffort,
+        runtimeConfigRevision: b.runtimeConfigRevision,
+        name: b.name,
+        discriminator: b.discriminator,
+        description: b.description,
+        ownerName: b.ownerName,
+        ownerDiscriminator: b.ownerDiscriminator,
+      });
+      restorePendingIdleResetEvents(b.id);
+    }
+    botCacheReady = true;
+  }
+
+  async function coldStartWarmup(): Promise<boolean> {
+    const start = Date.now();
+    let attempt = 0;
+    while (!deps.isStopping() && Date.now() - start < WARMUP_CEILING_MS) {
+      try {
+        const bots = await listMyBotsHttp();
+        if (deps.isStopping()) return false;
+
+        replaceBotCache(bots);
+        log.info("cold-start bot-cache warmup succeeded", { bots: bots.length, attempt });
+        return true;
+      } catch {
+        const delay = WARMUP_BACKOFF_MS[Math.min(attempt, WARMUP_BACKOFF_MS.length - 1)];
+        await new Promise((r) => setTimeout(r, delay));
+        attempt++;
+      }
+    }
+
+    log.warn("cold-start bot-cache warmup exhausted its ceiling", { ceilingMs: WARMUP_CEILING_MS, attempts: attempt });
+    return false;
+  }
+
+  const enrollAgent = (agentId: string): Promise<string> => {
+    const existing = enrolledKeys.get(agentId);
+    if (existing) return Promise.resolve(existing);
+    const inFlight = inFlightEnrollments.get(agentId);
+    if (inFlight) return inFlight;
+
+    const epoch = enrollEpochs.get(agentId) ?? 0;
+    // Bot-scoped cache-invalidation: if this agent isn't in `botsById` we
+    // don't have authoritative confirmation the server thinks it exists;
+    // proceed anyway (the server-side enroll route is the source of truth
+    // and will 404 if the bot is unknown/cross-owner).
+    const promise = (async () => {
+      try {
+        const res = await fetch(`${deps.serverUrl}/api/community/daemon/enroll-agent`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${deps.machineKey}` },
+          body: JSON.stringify({ agentId }),
+        });
+        const text = await res.text();
+        let json: { runnerKey?: string; error?: string } = {};
+        if (text) {
+          try {
+            json = JSON.parse(text) as { runnerKey?: string; error?: string };
+          } catch {
+            json = {};
+          }
+        }
+        if (!res.ok || !json.runnerKey) {
+          if (res.status === 404) {
+            throw new UnknownBotError(agentId);
+          }
+          throw new BotEnrollFailedError(
+            agentId,
+            new Error(json.error ?? `enroll failed (${res.status})${text ? `: ${text.slice(0, 512)}` : ""}`),
+          );
+        }
+        if ((enrollEpochs.get(agentId) ?? 0) !== epoch) {
+          throw new UnknownBotError(agentId);
+        }
+        enrolledKeys.set(agentId, json.runnerKey);
+        deps.getBroker()?.updateRunnerKey(agentId, json.runnerKey);
+        return json.runnerKey;
+      } catch (err) {
+        if (err instanceof UnknownBotError || err instanceof BotEnrollFailedError) {
+          log.warn("agent enroll failed", { agentId, err: err.message });
+          throw err;
+        }
+        const wrapped = new BotEnrollFailedError(agentId, err);
+        log.warn("agent enroll failed", { agentId, err: wrapped.message });
+        throw wrapped;
+      }
+    })();
+
+    inFlightEnrollments.set(agentId, promise);
+    const clearInFlight = () => {
+      if (inFlightEnrollments.get(agentId) === promise) {
+        inFlightEnrollments.delete(agentId);
+      }
+    };
+    promise.then(clearInFlight, clearInFlight);
+    return promise;
+  };
+
+  // Cache-side handler for bot:* frames. Runs BEFORE AgentRouter sees them.
+  function handleBotFrame(cmd: HostCommand): void {
+    const manager = deps.getManager();
+    const channel = deps.getChannel();
+    switch (cmd.type) {
+      case "bot:added":
+        botsById.set(cmd.botId, {
+          name: cmd.name,
+          discriminator: cmd.discriminator,
+          description: cmd.description,
+          ownerName: cmd.ownerName,
+          ownerDiscriminator: cmd.ownerDiscriminator,
+        });
+        restorePendingIdleResetEvents(cmd.botId);
+        log.debug("bot:added", { botId: cmd.botId, name: cmd.name });
+        break;
+      case "bot:updated": {
+        const prev = botsById.get(cmd.botId);
+        botsById.set(cmd.botId, {
+          name: cmd.name,
+          discriminator: cmd.discriminator,
+          description: cmd.description,
+          ownerName: cmd.ownerName,
+          ownerDiscriminator: cmd.ownerDiscriminator,
+        });
+        // If a subprocess is running for this bot AND name/description changed,
+        // stop it so the next wake trigger spawns a fresh subprocess with the
+        // new system prompt. Rename is effective on next spawn, not mid-flight.
+        const nameChanged = prev && prev.name !== cmd.name;
+        const descChanged = prev && (prev.description ?? "") !== (cmd.description ?? "");
+        log.debug("bot:updated", { botId: cmd.botId, name: cmd.name });
+        if ((nameChanged || descChanged) && manager) {
+          deps.invalidateAgentUnreadBoundary(cmd.botId, true);
+          void manager.stop(cmd.botId).then(() => {
+            const activity = manager.agentActivity(cmd.botId);
+            if (!deps.isStopping() && (!activity || activity === "idle")) {
+              channel?.recordAgentActivity(cmd.botId, "idle");
+            }
+          });
+        }
+        break;
+      }
+      case "bot:removed":
+        botsById.delete(cmd.botId);
+        enrolledKeys.delete(cmd.botId);
+        inFlightEnrollments.delete(cmd.botId);
+        enrollEpochs.set(cmd.botId, (enrollEpochs.get(cmd.botId) ?? 0) + 1);
+        log.debug("bot:removed", { botId: cmd.botId });
+        void manager?.stop(cmd.botId);
+        break;
+      default:
+        break;
+    }
+  }
+
+  return {
+    hasBot: (agentId) => botsById.has(agentId),
+    getBot: (agentId) => botsById.get(agentId),
+    botCount: () => botsById.size,
+    isBotCacheReady: () => botCacheReady,
+    getEnrolledKey: (agentId) => enrolledKeys.get(agentId),
+    listMyBotsHttp,
+    replaceBotCache,
+    coldStartWarmup,
+    enrollAgent,
+    ensureBotEnrolled: async (agentId) => {
+      if (!botsById.has(agentId)) {
+        // Try one deferred warmup pass — the ceiling-exhaustion case parks
+        // the daemon with an empty cache; the first real frame should retry
+        // the fetch once before erroring out.
+        try {
+          const bots = await listMyBotsHttp();
+          replaceBotCache(bots);
+        } catch {
+          // Best effort deferred warmup; unknown bot error thrown below if still missing.
+        }
+      }
+      if (!botsById.has(agentId)) {
+        throw new UnknownBotError(agentId);
+      }
+      await enrollAgent(agentId);
+    },
+    handleBotFrame,
+  };
+}

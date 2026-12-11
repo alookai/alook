@@ -1,0 +1,358 @@
+import type { CredentialProxyOptions, startCredentialProxy } from "../credentials/index.js";
+import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
+import type { ImConnectorManager } from "../im/im-connector-manager.js";
+import type { Logger } from "../logger.js";
+import {
+  mergeTypingChannelScopes,
+  normalizeTypingChannelRefKey,
+  type AgentProcessManager,
+  type AgentRouter,
+  type PreparedUnreadDelivery,
+  type TypingChannelScope,
+  type TypingScopeTracker,
+} from "../manager/index.js";
+import type { AgentMsg } from "../manager/manager-policy.js";
+import {
+  formatInlinedUnreadWakePrompt,
+  JIT_INBOX_PULL_TIMEOUT_MS,
+  MAX_INLINE_UNREAD_MESSAGES,
+} from "../manager/unread-delivery.js";
+import { appendMemoryCommit } from "../memory/commit.js";
+import type { PiiStore } from "../pii/store.js";
+import type { Cursor, InboxPullResponse } from "../server/contract.js";
+import type { WsControlChannel } from "../server/ws-control-channel.js";
+import type { createTimelineRecorder } from "../timeline/index.js";
+import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
+import { emitImplicitTypingStopOnSend } from "./daemon-typing.js";
+import type { EmitBotAuditEventFn } from "./daemon-types.js";
+import type { LocalMachineService } from "./local-machine-service.js";
+import type { LocalSelfUploadCache } from "./local-self-upload-cache.js";
+import type { DaemonLocalServices, LocalChannelFollowService } from "./local-services.js";
+
+export type RunningCredentialProxy = Awaited<ReturnType<typeof startCredentialProxy>>;
+
+function resolveInlinedTypingChannels(
+  ackCursors: ReadonlyArray<Cursor>,
+  fallbackTypingChannels?: readonly TypingChannelScope[],
+): TypingChannelScope[] {
+  const fallbackByRef = new Map<string, string>();
+  for (const scope of fallbackTypingChannels ?? []) {
+    if (!scope.channelId || !scope.channel) continue;
+    const key = normalizeTypingChannelRefKey(scope.channel);
+    if (key) fallbackByRef.set(key, scope.channelId);
+  }
+  const scopes: TypingChannelScope[] = [];
+  for (const cursor of ackCursors) {
+    const channelId = cursor.channelId ?? (() => {
+      const key = normalizeTypingChannelRefKey(cursor.channel);
+      return key ? fallbackByRef.get(key) : undefined;
+    })();
+    if (channelId) {
+      scopes.push({ channelId, channel: cursor.channel });
+    }
+  }
+  return mergeTypingChannelScopes(scopes);
+}
+
+export interface DaemonLocalServicesDeps {
+  machineId?: string;
+  localMachineService: LocalMachineService;
+  localPiiStore: PiiStore;
+  imConnectorManager: ImConnectorManager;
+  localFollowService: LocalChannelFollowService;
+  localSelfUploadCache: LocalSelfUploadCache;
+  inboxAckBeacons: InboxAckBeaconStore;
+  timeline: ReturnType<typeof createTimelineRecorder>;
+  workdirFor: (agentId: string) => string;
+  log: Logger;
+  hasBot: (agentId: string) => boolean;
+  getManager: () => AgentProcessManager | null;
+  getRouter: () => AgentRouter | null;
+  getChannel: () => WsControlChannel | null;
+  emitBotAuditEvent: EmitBotAuditEventFn;
+}
+
+export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): DaemonLocalServices {
+  return {
+    ...(deps.machineId ? { machineId: deps.machineId } : {}),
+    machine: deps.localMachineService,
+    pii: {
+      filterWithResult: (botId, text) => deps.localPiiStore.filterWithResult(botId, text),
+      filterBatchWithResult: (botId, texts) => deps.localPiiStore.filterBatchWithResult(botId, texts),
+      local: (botId, input) => deps.localPiiStore.local(botId, input),
+    },
+    im: {
+      sendExternalReply: ({ agentId, externalRef, text, attachments }) =>
+        deps.imConnectorManager.sendExternalReply(agentId, externalRef, text, attachments),
+    },
+    follow: deps.localFollowService,
+    memory: {
+      commit: ({ agentId, launchId }, input) => {
+        const manager = deps.getManager();
+        if (!deps.hasBot(agentId) || !manager) throw new Error("commit: unknown or unavailable bot");
+        const resetSession = manager.prepareLocalReset(agentId, launchId);
+        const entry = appendMemoryCommit(deps.workdirFor(agentId), input);
+        if (!deps.timeline.recordCommit(agentId, entry.no)) {
+          throw new Error(`commit: record ${entry.no} saved, but timeline write failed; session not reset`);
+        }
+        return {
+          no: entry.no,
+          reset: entry.reset,
+          ...(entry.reset
+            ? {
+                resetSession: async () => {
+                  await resetSession();
+                  if (deps.getManager()?.snapshot().agents[agentId]?.status === "idle") {
+                    deps.getRouter()?.markLocallyStopped(agentId);
+                  }
+                },
+              }
+            : {}),
+        };
+      },
+      onResetError: (agentId, error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        deps.log.error("memory commit saved but reset failed", { agentId, error: message });
+        deps.emitBotAuditEvent(
+          agentId,
+          { kind: "error", payload: { scope: "reset", code: "commit_reset_failed", message, model: null } },
+          deps.getManager()?.auditContext(agentId),
+        );
+      },
+    },
+    selfUploads: deps.localSelfUploadCache,
+    ackBeacons: deps.inboxAckBeacons,
+    wakeIngress: (frame) => {
+      const channel = deps.getChannel();
+      return channel ? channel.ingestLocalWake(frame) : Promise.resolve("rejected");
+    },
+    getWakeCounters: () => deps.getChannel()?.getLocalWakeCounters() ?? { localWin: 0, wsWin: 0, localErr: 0 },
+    recordLocalWakeError: () => deps.getChannel()?.recordLocalWakeError(),
+  };
+}
+
+export interface DaemonCredentialProxyCallbacksDeps {
+  localServices: DaemonLocalServices;
+  timeline: ReturnType<typeof createTimelineRecorder>;
+  inboxAckBeacons: InboxAckBeaconStore;
+  typingTracker: TypingScopeTracker;
+  log: Logger;
+  isStopping: () => boolean;
+  hasTypingHeartbeat: (agentId: string) => boolean;
+  activateTypingChannels: (agentId: string, channels: readonly TypingChannelScope[]) => void;
+  getManager: () => AgentProcessManager | null;
+  getChannel: () => WsControlChannel | null;
+  getFollowWatchdog: () => ChannelFollowWatchdog | null;
+  emitBotAuditEvent: EmitBotAuditEventFn;
+}
+
+export function createDaemonCredentialProxyOptions(
+  deps: DaemonCredentialProxyCallbacksDeps,
+): CredentialProxyOptions {
+  return {
+    localServices: deps.localServices,
+    onInboxPullStart: (agentId) => ({
+      owner: deps.getManager()?.timelineTurnOwner(agentId) ?? null,
+      pullToken: deps.getChannel()?.beginInboxPull(agentId) ?? null,
+    }),
+    onInboxPullResponse: (agentId, messages, observationToken, ackCursors) => {
+      const token = observationToken && typeof observationToken === "object"
+        ? observationToken as {
+            owner?: ReturnType<AgentProcessManager["timelineTurnOwner"]>;
+          }
+        : null;
+      deps.timeline.recordInboxPull(agentId, token?.owner ?? null, messages);
+      if (!deps.isStopping() && ackCursors && ackCursors.length > 0 && deps.hasTypingHeartbeat(agentId)) {
+        deps.activateTypingChannels(
+          agentId,
+          ackCursors.map(({ channelId, channel: channelRef }) => ({ channelId, channel: channelRef })),
+        );
+      }
+    },
+    onInboxPullSettled: (agentId, observationToken, { hasMore, emptyPull, drained }) => {
+      const pullToken = observationToken && typeof observationToken === "object"
+        ? (observationToken as { pullToken?: { epoch: number; dirtyVersion: number; acceptVersion: number } | null }).pullToken
+        : null;
+      const channel = deps.getChannel();
+      if (emptyPull && (!pullToken || !channel || channel.isPullTokenCurrent(agentId, pullToken))) {
+        deps.inboxAckBeacons.clearActiveTurn(agentId);
+      }
+      if (pullToken) channel?.recordPullSettled(agentId, pullToken, { hasMore, drained });
+    },
+    onInboxPullObservationError: ({ agentId, reason, contentEncoding }) => {
+      deps.log.warn("inbox pull timeline observation failed", { agentId, reason, contentEncoding });
+    },
+    // Bot audit log — Producer B (authoritative for `alook <sub>`). Fires
+    // ONLY on `verdict.ok === true`, before the upstream request is written.
+    onProxyRequest: (agentId, _method, _pathname, metadata, subcommand, sendTarget) => {
+      if (!subcommand) return;
+
+      const context = deps.getManager()?.auditContext(agentId);
+      deps.emitBotAuditEvent(agentId, {
+        kind: "cli_invocation",
+        payload: { subcommand, ...(metadata ? { propertyType: metadata.propertyType } : {}) },
+      }, context);
+
+      const isFollowed = Boolean(
+        sendTarget
+        && deps.getFollowWatchdog()?.findFollowedChannel(agentId, {
+          channelId: sendTarget.channelId,
+          channel: sendTarget.channel,
+        }),
+      );
+      const channel = deps.getChannel();
+      emitImplicitTypingStopOnSend({
+        subcommand,
+        agentId,
+        targetChannel: sendTarget?.channel,
+        targetChannelId: sendTarget?.channelId,
+        isFollowed,
+        typingTracker: deps.typingTracker,
+        reportAgentTypingStop: channel?.reportAgentTypingStop?.bind(channel),
+      });
+    },
+  };
+}
+
+export interface DaemonUnreadDeliveryDeps {
+  serverUrl: string;
+  useProxyUpstreamPool?: boolean;
+  stopSignal: AbortSignal;
+  proxy: Pick<RunningCredentialProxy, "fetchUpstream">;
+  inboxAckBeacons: InboxAckBeaconStore;
+  log: Logger;
+  isStopping: () => boolean;
+  getEnrolledKey: (agentId: string) => string | undefined;
+  getChannel: () => WsControlChannel | null;
+  getFollowWatchdog: () => ChannelFollowWatchdog | null;
+}
+
+export function createPrepareUnreadDelivery(
+  deps: DaemonUnreadDeliveryDeps,
+): (
+  agentId: string,
+  message: AgentMsg,
+  fallbackTypingChannels?: readonly TypingChannelScope[],
+) => Promise<PreparedUnreadDelivery> {
+  const pullAgentInboxForDelivery = async (agentId: string): Promise<InboxPullResponse | null> => {
+    const runnerKey = deps.getEnrolledKey(agentId);
+    if (!runnerKey || deps.isStopping()) return null;
+    try {
+      const init = {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${runnerKey}`,
+          "content-type": "application/json",
+          "x-agent-id": agentId,
+          "x-client": "daemon",
+        },
+        body: JSON.stringify({ max: MAX_INLINE_UNREAD_MESSAGES + 1 }),
+        signal: AbortSignal.any([deps.stopSignal, AbortSignal.timeout(JIT_INBOX_PULL_TIMEOUT_MS)]),
+      };
+      const res = deps.useProxyUpstreamPool
+        ? await deps.proxy.fetchUpstream("/api/community/users/me/inbox/pull", init)
+        : await fetch(`${deps.serverUrl.replace(/\/+$/, "")}/api/community/users/me/inbox/pull`, init);
+      if (!res.ok) return null;
+      const parsed = (await res.json()) as unknown;
+      if (
+        !parsed
+        || typeof parsed !== "object"
+        || Array.isArray(parsed)
+        || !Array.isArray((parsed as { messages?: unknown }).messages)
+      ) {
+        return null;
+      }
+      const data = parsed as Partial<InboxPullResponse>;
+      return {
+        messages: data.messages!,
+        hasMore: data.hasMore === true,
+        markedCount: typeof data.markedCount === "number" ? data.markedCount : 0,
+        ...(Array.isArray(data.ackCursors) ? { ackCursors: data.ackCursors } : {}),
+      };
+    } catch (err) {
+      deps.log.warn("jit inbox pull failed; falling back to wake notice", {
+        agentId,
+        err: err instanceof Error ? err.message : String(err),
+      });
+      return null;
+    }
+  };
+
+  return async (agentId, message, fallbackTypingChannels) => {
+    const channel = deps.getChannel();
+    const epoch = channel?.modelSeenGeneration(agentId) ?? 0;
+    const launchId = message.unreadLaunchId;
+    const isCurrentEpoch = () => !deps.isStopping() && (deps.getChannel()?.modelSeenGeneration(agentId) ?? 0) === epoch;
+    const onUnacceptedDrop = (retryable: boolean) => {
+      if (!isCurrentEpoch()) return;
+      deps.getChannel()?.recordReturned(agentId, epoch, { retryable, launchId });
+    };
+    const fallbackResult = (text: string): PreparedUnreadDelivery => ({
+      kind: "deliver" as const,
+      text,
+      includeWakeFooter: true,
+      ...(fallbackTypingChannels?.length ? { typingChannels: fallbackTypingChannels } : {}),
+      onAccepted: () => {
+        if (!isCurrentEpoch()) return;
+        deps.getChannel()?.recordAccepted(agentId, epoch, { fallback: true, launchId });
+      },
+      onReturned: onUnacceptedDrop,
+      onRejected: onUnacceptedDrop,
+    });
+    try {
+      const pullToken = deps.getChannel()?.beginInboxPull(agentId);
+      const pull = await pullAgentInboxForDelivery(agentId);
+      if (!pull) return fallbackResult(message.text);
+      const filteredMessages = deps.inboxAckBeacons.filterUndeliveredMessages(agentId, pull.messages, pull.ackCursors);
+      const formatted = formatInlinedUnreadWakePrompt(
+        { ...pull, messages: filteredMessages },
+        {
+          fallbackText: message.text,
+          issueAckBeacon: () => deps.inboxAckBeacons.allocateId(agentId),
+        },
+      );
+      if (formatted.kind === "empty") {
+        return {
+          kind: "skip",
+          onSkipped: () => {
+            if (isCurrentEpoch()) deps.getChannel()?.recordSkipped(agentId, epoch, launchId, pullToken?.dirtyVersion);
+          },
+        };
+      }
+      if (formatted.kind === "fallback") return fallbackResult(formatted.text);
+      const typingChannels = resolveInlinedTypingChannels(formatted.ackCursors, fallbackTypingChannels);
+      return {
+        kind: "deliver",
+        text: formatted.text,
+        includeWakeFooter: false,
+        inlinedMessages: formatted.inlinedMessages,
+        typingChannels,
+        onAccepted: () => {
+          if (!isCurrentEpoch()) return;
+          const followWatchdog = deps.getFollowWatchdog();
+          for (const cursor of formatted.ackCursors) {
+            if (!deps.inboxAckBeacons.hasPendingCursor(agentId, cursor.channel, cursor.seq, cursor.channelId)) {
+              followWatchdog?.observeIncomingChannelMessage(agentId, cursor.channel, cursor.channelId);
+            }
+          }
+          if (formatted.ackBeaconId) {
+            deps.inboxAckBeacons.commitAccepted(agentId, formatted.ackBeaconId, formatted.ackCursors);
+          }
+          deps.getChannel()?.recordAccepted(agentId, epoch, {
+            truncated: formatted.truncated,
+            launchId,
+            dirtyVersion: pullToken?.dirtyVersion,
+          });
+        },
+        onReturned: (retryable) => {
+          if (!isCurrentEpoch()) return;
+          if (formatted.ackBeaconId) deps.inboxAckBeacons.rollbackBeacon(agentId, formatted.ackBeaconId);
+          deps.getChannel()?.recordReturned(agentId, epoch, { retryable, launchId });
+        },
+        onRejected: onUnacceptedDrop,
+      };
+    } catch {
+      return fallbackResult(message.text);
+    }
+  };
+}

@@ -1,0 +1,272 @@
+import { LOCAL_MACHINE_ID_HEADER } from "@alook/shared";
+import type * as http from "http";
+import type * as https from "https";
+import type { URL } from "url";
+import type { ChannelFollowMutation } from "../daemon/channel-follow-watchdog.js";
+import type { DaemonLocalServices } from "../daemon/local-services.js";
+import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
+import type { InboxAckBeaconStore } from "./inbox-ack-beacon-store.js";
+import {
+  createAnnotatePiiTransform,
+  createIngestLocalWakesTransform,
+  createSyncChannelFollowTransform,
+  pipeJsonResponse,
+  type JsonResponseTransform,
+} from "./json-response-pipeline.js";
+import { createAckStateConsumer } from "./proxy-ack-rewrite.js";
+import {
+  createSelfUploadCapture,
+  resolveUpstreamTimeoutMs,
+} from "./proxy-attachment-transport.js";
+import { joinPath, writeJson } from "./proxy-body-helpers.js";
+import {
+  handleInboxPullOrAckResponse,
+  type InboxPullObservationFailure,
+} from "./proxy-inbox-observer.js";
+import type { CredentialProxyOptions, ProxySendTarget } from "./proxy-types.js";
+import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
+import type { MatchedProxyRoute } from "./route-policy.js";
+
+export interface ForwardProxyRequestParams {
+  req: http.IncomingMessage;
+  res: http.ServerResponse;
+  method: string;
+  rawUrl: string;
+  requestUrl: URL;
+  matched: MatchedProxyRoute | null;
+  reg: InternalRegistration;
+  broker: CredentialBroker;
+  upstream: URL;
+  upstreamClient: typeof http | typeof https;
+  upstreamAgent: http.Agent;
+  explicitTimeoutMs: number | undefined;
+  isCommunitySend: boolean;
+  isInboxPull: boolean;
+  isInboxAck: boolean;
+  shouldObserveInboxPull: boolean;
+  shouldTrackInboxPullStart: boolean;
+  inboxPullObservationToken: unknown;
+  sendTarget: ProxySendTarget | undefined;
+  filteredBody: Buffer | undefined;
+  piiTriggeredFilters: { id: string; name: string }[];
+  requestHasAckCursors: boolean;
+  requestAckPulled: boolean;
+  sentAckChannelIdByRef: Map<string, string | null>;
+  selfMachineId: string | undefined;
+  selfUploads: DaemonLocalServices["selfUploads"] | undefined;
+  ackBeacons: InboxAckBeaconStore | undefined;
+  applyFollowMutation: ((input: ChannelFollowMutation) => void) | undefined;
+  onFollowMessageSent: NonNullable<DaemonLocalServices["follow"]>["onMessageSent"] | undefined;
+  wakeIngress: DaemonLocalServices["wakeIngress"] | undefined;
+  recordLocalWakeError: DaemonLocalServices["recordLocalWakeError"] | undefined;
+  pullSendAlignmentGuard: PullSendAlignmentGuard;
+  onPull: CredentialProxyOptions["onInboxPullResponse"];
+  onPullSettled: CredentialProxyOptions["onInboxPullSettled"];
+  pendingPullObservations: Map<ReturnType<typeof setImmediate>, () => void>;
+  reportInboxPullObservationError: (failure: InboxPullObservationFailure) => void;
+}
+
+export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
+  const {
+    req,
+    res,
+    method,
+    rawUrl,
+    requestUrl,
+    matched,
+    reg,
+    broker,
+    upstream,
+    upstreamClient,
+    upstreamAgent,
+    explicitTimeoutMs,
+    isCommunitySend,
+    isInboxPull,
+    isInboxAck,
+    shouldObserveInboxPull,
+    shouldTrackInboxPullStart,
+    inboxPullObservationToken,
+    sendTarget,
+    filteredBody,
+    piiTriggeredFilters,
+    requestHasAckCursors,
+    requestAckPulled,
+    sentAckChannelIdByRef,
+    selfMachineId,
+    selfUploads,
+    ackBeacons,
+    applyFollowMutation,
+    onFollowMessageSent,
+    wakeIngress,
+    recordLocalWakeError,
+    pullSendAlignmentGuard,
+    onPull,
+    onPullSettled,
+    pendingPullObservations,
+    reportInboxPullObservationError,
+  } = params;
+
+  // ── 7. Response transforms & self-upload cache capture setup ─────────────
+  const observer = matched?.spec.responseObserver;
+  const declaredResponseTransforms = matched?.spec.responseTransform ?? [];
+  const wantsPiiAnnotation = Boolean(
+    declaredResponseTransforms.includes("annotatePii")
+    && piiTriggeredFilters.length > 0,
+  );
+  const consumeAckState = createAckStateConsumer({
+    agentId: reg.agentId,
+    ackBeacons,
+    pullSendAlignmentGuard,
+    sentAckChannelIdByRef,
+  });
+
+  const responseTransforms: JsonResponseTransform[] = [];
+  if (declaredResponseTransforms.includes("syncChannelFollow")) {
+    responseTransforms.push(
+      createSyncChannelFollowTransform({
+        agentId: reg.agentId,
+        ...(sendTarget?.channelId ? { targetChannelId: sendTarget.channelId } : {}),
+        applyFollowMutation,
+        onMessageSent: onFollowMessageSent,
+      }),
+    );
+  }
+  if (isCommunitySend && requestHasAckCursors) {
+    responseTransforms.push((ctx) => {
+      if (ctx.body.state !== "sent") return;
+      consumeAckState(ctx.body.ackApplied, ctx.body.ackFailed, false);
+    });
+  }
+  if (wantsPiiAnnotation) {
+    responseTransforms.push(createAnnotatePiiTransform(piiTriggeredFilters));
+  }
+  if (declaredResponseTransforms.includes("ingestLocalWakes") && selfMachineId && wakeIngress) {
+    responseTransforms.push(createIngestLocalWakesTransform({ wakeIngress, recordLocalWakeError }));
+  }
+
+  const uploadCapture = createSelfUploadCapture(req, observer, selfUploads);
+
+  // ── 8. Build upstream request headers & forward ──────────────────────────
+  const outHeaders: http.OutgoingHttpHeaders = { ...req.headers };
+  delete outHeaders["authorization"];
+  delete outHeaders["host"];
+  delete outHeaders["connection"];
+  delete outHeaders["keep-alive"];
+  delete outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()];
+  delete outHeaders["x-alook-shell-ppid"];
+  outHeaders["authorization"] = `Bearer ${reg.runnerKey}`;
+  outHeaders[broker.headerNames.agentId.toLowerCase()] = reg.agentId;
+  outHeaders[broker.headerNames.client.toLowerCase()] = broker.clientLabel;
+  outHeaders[broker.headerNames.capabilities.toLowerCase()] = [...reg.capabilities].join(",");
+  if (isCommunitySend && selfMachineId) {
+    outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()] = selfMachineId;
+  }
+  if (isInboxPull || isInboxAck || responseTransforms.length > 0 || uploadCapture.active) {
+    outHeaders["accept-encoding"] = "identity";
+  }
+  if (filteredBody) {
+    delete outHeaders["transfer-encoding"];
+    outHeaders["content-length"] = filteredBody.byteLength;
+  }
+
+  let responded = false;
+  let upstreamRes: http.IncomingMessage | undefined;
+  const releaseInFlightPull = isInboxPull ? pullSendAlignmentGuard.beginInboxPull(reg.agentId) : null;
+
+  const upstreamReq = upstreamClient.request(
+    {
+      protocol: upstream.protocol,
+      hostname: upstream.hostname,
+      port: upstream.port || (upstream.protocol === "https:" ? 443 : 80),
+      method,
+      path: joinPath(upstream.pathname, rawUrl),
+      headers: outHeaders,
+      agent: upstreamAgent,
+    },
+    (res_) => {
+      responded = true;
+      upstreamRes = res_;
+      const destroyResIfIncomplete = () => {
+        releaseInFlightPull?.();
+        if (!res_.complete) res.destroy();
+      };
+      res_.on("error", destroyResIfIncomplete);
+      res_.on("close", destroyResIfIncomplete);
+
+      if (
+        (isInboxPull || isInboxAck)
+        && res_.statusCode !== undefined
+        && res_.statusCode >= 200
+        && res_.statusCode < 300
+      ) {
+        handleInboxPullOrAckResponse({
+          upstreamRes: res_,
+          res,
+          agentId: reg.agentId,
+          isInboxPull,
+          isInboxAck,
+          requestAckPulled,
+          shouldObserveInboxPull,
+          shouldTrackInboxPullStart,
+          inboxPullObservationToken,
+          pullSendAlignmentGuard,
+          consumeAckState,
+          releaseInFlightPull,
+          onPull,
+          onPullSettled,
+          pendingPullObservations,
+          reportInboxPullObservationError,
+        });
+        return;
+      }
+      releaseInFlightPull?.();
+
+      if (uploadCapture.tryHandleResponse(res_, res, reg.agentId)) {
+        return;
+      }
+
+      pipeJsonResponse(res_, res, {
+        ...(isCommunitySend && requestHasAckCursors ? { maxBufferBytes: 1024 * 1024 } : {}),
+        transforms: responseTransforms,
+      });
+    },
+  );
+
+  upstreamReq.on("error", (err) => {
+    releaseInFlightPull?.();
+    if (responded) return;
+    responded = true;
+    writeJson(res, 502, { error: `upstream error: ${err.message}`, code: "upstream_error" });
+  });
+
+  const upstreamTimeoutMs = resolveUpstreamTimeoutMs(matched, requestUrl, explicitTimeoutMs);
+  upstreamReq.setTimeout(upstreamTimeoutMs, () => {
+    releaseInFlightPull?.();
+    upstreamReq.destroy();
+    upstreamRes?.destroy();
+    if (responded) {
+      res.destroy();
+      return;
+    }
+    responded = true;
+    writeJson(res, 504, {
+      error: `upstream request timed out after ${upstreamTimeoutMs}ms`,
+      code: "upstream_timeout",
+    });
+  });
+
+  res.on("close", () => {
+    releaseInFlightPull?.();
+    if (!res.writableEnded) {
+      upstreamReq.destroy();
+      upstreamRes?.destroy();
+    }
+  });
+
+  if (filteredBody) {
+    upstreamReq.end(filteredBody);
+  } else {
+    uploadCapture.attachRequestStream(req);
+    req.pipe(upstreamReq);
+  }
+}

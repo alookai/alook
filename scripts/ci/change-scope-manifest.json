@@ -636,6 +636,12 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/file-line-limit-contract.test.ts",
+      "prefixes": [
+        "src/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/filename-convention-contract.test.ts",
       "prefixes": [
         "src/"
