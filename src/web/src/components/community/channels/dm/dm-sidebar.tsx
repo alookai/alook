@@ -36,11 +36,33 @@ import {
 const DM_ROW_ESTIMATE = 48
 const DM_SIDEBAR_TRAILING_SLOT_CLASS = "inline-flex w-7 shrink-0 items-center justify-center sm:w-6"
 
+type PinnedGroupPosition = "single" | "top" | "middle" | "bottom"
+
+const PINNED_GROUP_RADIUS_CLASS: Record<PinnedGroupPosition, string> = {
+  single: "rounded-md",
+  top: "rounded-t-md rounded-b-none",
+  middle: "rounded-none",
+  bottom: "rounded-t-none rounded-b-md",
+}
+
+function resolvePinnedGroupPosition(
+  isPinned: boolean,
+  prevPinned: boolean,
+  nextPinned: boolean,
+): PinnedGroupPosition | undefined {
+  if (!isPinned) return undefined
+  if (prevPinned && nextPinned) return "middle"
+  if (prevPinned) return "bottom"
+  if (nextPinned) return "top"
+  return "single"
+}
+
 const DmSidebarRow = memo(function DmSidebarRow({
   dm,
   active,
   isBlocked,
   isFirstUnpinned,
+  pinnedGroup,
   onPickDm,
   onTogglePinDm,
 }: {
@@ -48,6 +70,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
   active: boolean
   isBlocked: boolean
   isFirstUnpinned: boolean
+  pinnedGroup?: PinnedGroupPosition
   onPickDm: (id: string) => void
   onTogglePinDm?: (dm: DM) => void
 }) {
@@ -79,11 +102,13 @@ const DmSidebarRow = memo(function DmSidebarRow({
       <CommunityNavigationLink
         data-testid={tid.dmRow(dm.id)}
         data-pinned={isPinned ? "true" : undefined}
+        data-pinned-group={pinnedGroup}
         href={dmHref(dm.id)}
         active={active}
         onActivate={handleActivate}
         className={[
-          "flex w-full items-center gap-3 rounded-md px-2 py-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+          "flex w-full items-center gap-3 px-2 py-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+          pinnedGroup ? PINNED_GROUP_RADIUS_CLASS[pinnedGroup] : "rounded-md",
           active
             ? "bg-sidebar-accent text-foreground"
             : isPinned
@@ -313,7 +338,13 @@ export const DmSidebar = memo(function DmSidebar({
                   const d = dms[virtualItem.index]
                   if (!d) return null
                   const prev = virtualItem.index > 0 ? dms[virtualItem.index - 1] : undefined
+                  const next = virtualItem.index + 1 < dms.length ? dms[virtualItem.index + 1] : undefined
                   const isFirstUnpinned = !d.pinnedAt && Boolean(prev?.pinnedAt)
+                  const pinnedGroup = resolvePinnedGroupPosition(
+                    Boolean(d.pinnedAt),
+                    Boolean(prev?.pinnedAt),
+                    Boolean(next?.pinnedAt),
+                  )
                   return (
                     <div
                       key={d.id}
@@ -327,6 +358,7 @@ export const DmSidebar = memo(function DmSidebar({
                         active={d.id === activeDm}
                         isBlocked={d.kind !== "group_dm" && (blockedUserIds?.has(d.userId) ?? false)}
                         isFirstUnpinned={isFirstUnpinned}
+                        pinnedGroup={pinnedGroup}
                         onPickDm={onPickDm}
                         onTogglePinDm={onTogglePinDm}
                       />
