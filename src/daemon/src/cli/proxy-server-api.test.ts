@@ -959,3 +959,226 @@ describe("Alook Docs proxy client + route policy", () => {
     expect(resolveProxyCapability("POST", "/api/community/pages/page_doc_9/doc")).toBeUndefined();
   });
 });
+
+describe("createProxyServerApi → route-policy exhaustive contract", () => {
+  it("exercises every createProxyServerApi method/action and verifies route-policy match, capability, and write-route PII policy", async () => {
+    const { matchProxyRoute } = await import("../credentials/route-policy");
+    type ProxyApi = ReturnType<typeof createProxyServerApi>;
+    type RecordedCall = { label: string; method: string; url: string };
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "proxy-api-contract-"));
+    try {
+      const recorded: RecordedCall[] = [];
+      let currentLabel = "";
+      const fetchImpl: FetchLike = vi.fn(async (url, init) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        recorded.push({ label: currentLabel, method, url: String(url) });
+        if (String(url).includes("/attachments/att_")) {
+          return bufferResponse(new Uint8Array([1, 2, 3]), {
+            "content-type": "application/octet-stream",
+            "content-length": "3",
+            "x-alook-filename": encodeURIComponent("doc.bin"),
+          });
+        }
+        if (method === "POST" && String(url).endsWith("/api/community/pages")) {
+          return jsonBody(JSON.stringify({
+            kind: "alook_page",
+            id: "page_1",
+            type: "docs",
+            title: "Spec",
+          }));
+        }
+        if (method === "POST" && String(url).includes("/invites/") && String(url).endsWith("/join")) {
+          return jsonBody(JSON.stringify({ server: { name: "Studio", discriminator: "0042" } }));
+        }
+        if (method === "GET" && String(url).endsWith("/api/community/servers")) {
+          return jsonBody(JSON.stringify({ servers: [{ name: "Studio", discriminator: "0042" }] }));
+        }
+        return jsonBody(JSON.stringify({
+          ok: true,
+          groups: [],
+          accepted: [],
+          pendingIncoming: [],
+          pendingOutgoing: [],
+          marked: [],
+          messages: [],
+          hasMore: false,
+          markedCount: 0,
+          applied: [],
+          failed: [],
+          url: "/api/community/bots/b1/avatar",
+          aboutMe: "bio",
+          id: "page_1",
+          etag: "etag_1",
+        }));
+      });
+
+      const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+      const run = async (label: string, fn: () => Promise<unknown>) => {
+        currentLabel = label;
+        await fn();
+      };
+
+      // Compile-time exhaustive over every method on ServerApi returned by createProxyServerApi.
+      const invokers: Record<keyof ProxyApi, (client: ProxyApi) => Promise<void>> = {
+        platformFeedback: (c) => run("platformFeedback", () => c.platformFeedback!({ category: "bug", summary: "s", details: "d" } as never)),
+        platformMachine: async (c) => {
+          await run("platformMachine:list", () => c.platformMachine!({ action: "list" }));
+          await run("platformMachine:backends", () => c.platformMachine!({ action: "backends", machineId: "mach_1" }));
+          await run("platformMachine:discover", () => c.platformMachine!({ action: "discover", machineId: "mach_1", backendId: "codex" } as never));
+        },
+        platformBot: async (c) => {
+          await run("platformBot:list", () => c.platformBot!({ action: "list" }));
+          await run("platformBot:create", () => c.platformBot!({ action: "create", requestId: "req_1", bots: [] } as never));
+        },
+        platformServer: (c) => run("platformServer", () => c.platformServer!({ action: "setup", requestId: "req_1" } as never)),
+        platformTrigger: async (c) => {
+          await run("platformTrigger:list", () => c.platformTrigger!({ action: "list" }));
+          await run("platformTrigger:deliveries", () => c.platformTrigger!({ action: "deliveries", triggerId: "trg_1", limit: 5 }));
+          await run("platformTrigger:test", () => c.platformTrigger!({ action: "test", triggerId: "trg_1" }));
+          await run("platformTrigger:qr", () => c.platformTrigger!({ action: "qr", triggerId: "trg_1" }));
+          await run("platformTrigger:request", () => c.platformTrigger!({ action: "request", request: {} } as never));
+        },
+        scheduleList: (c) => run("scheduleList", () => c.scheduleList!({ from: "2026-01-01T00:00:00Z" })),
+        scheduleCreate: (c) => run("scheduleCreate", () => c.scheduleCreate!({ title: "t" } as never)),
+        scheduleUpdate: (c) => run("scheduleUpdate", () => c.scheduleUpdate!({ id: "ev_1", patch: {} } as never)),
+        scheduleDelete: (c) => run("scheduleDelete", () => c.scheduleDelete!({ id: "ev_1" })),
+        listServers: (c) => run("listServers", () => c.listServers({ agentId: "a1" })),
+        joinServer: (c) => run("joinServer", () => c.joinServer({ agentId: "a1", invite: "inv_1" })),
+        leaveServer: (c) => run("leaveServer", () => c.leaveServer({ agentId: "a1", server: "Studio#0042" })),
+        listChannels: async (c) => {
+          await run("listChannels:all", () => c.listChannels({ agentId: "a1" }));
+          await run("listChannels:server", () => c.listChannels({ agentId: "a1", server: "Studio#0042" }));
+        },
+        channelMember: (c) => run("channelMember", () => c.channelMember({ channel: "/Studio#0042/general" })),
+        leaveChannel: async (c) => {
+          await run("leaveChannel:channel", () => c.leaveChannel({ agentId: "a1", channel: "/Studio#0042/general" }));
+          await run("leaveChannel:thread", () => c.leaveChannel({ agentId: "a1", channel: "/Studio#0042/general/#1" }));
+        },
+        inboxPull: (c) => run("inboxPull", () => c.inboxPull({ agentId: "a1", max: 10 })),
+        inboxSnapshot: (c) => run("inboxSnapshot", () => c.inboxSnapshot({ agentId: "a1" })),
+        ack: (c) => run("ack", () => c.ack({ agentId: "a1", cursors: [{ channel: "/Studio#0042/general", seq: 1 }] })),
+        send: (c) => run("send", () => c.send({ agentId: "a1", channel: "/Studio#0042/general", content: { text: "hi" } })),
+        externalSend: (c) => run("externalSend", () => c.externalSend!({ externalRef: "telegram:1", content: { text: "hi" } } as never)),
+        pageList: (c) => run("pageList", () => c.pageList({ limit: 10 })),
+        pageDelete: (c) => run("pageDelete", () => c.pageDelete({ id: "page_1" })),
+        pageCover: (c) => run("pageCover", () => c.pageCover({ id: "page_1", data: new Uint8Array([1, 2]), contentType: "image/png" })),
+        pageCreate: (c) => run("pageCreate", () => c.pageCreate({ type: "docs", title: "Spec" } as never)),
+        pageDocRead: (c) => run("pageDocRead", () => c.pageDocRead!({ id: "page_1" })),
+        pageDocWrite: (c) => run("pageDocWrite", () => c.pageDocWrite!({ id: "page_1", markdown: "# hi", ifMatch: "etag_1" })),
+        read: (c) => run("read", () => c.read({ agentId: "a1", channel: "/Studio#0042/general" })),
+        resolve: (c) => run("resolve", () => c.resolve({ agentId: "a1", channel: "/Studio#0042/general", seq: 1 })),
+        listMembers: (c) => run("listMembers", () => c.listMembers({ agentId: "a1", server: "Studio#0042" })),
+        attachmentUpload: (c) => run("attachmentUpload", () => c.attachmentUpload({
+          agentId: "a1",
+          file: { data: new Uint8Array([1, 2]), filename: "a.png", contentType: "image/png" },
+        })),
+        attachmentDownload: (c) => run("attachmentDownload", () => c.attachmentDownload({
+          agentId: "a1",
+          id: "att_1",
+          destPath: path.join(tmpDir, "dl.bin"),
+        })),
+        updateProfile: (c) => run("updateProfile", () => c.updateProfile({
+          bio: "hello",
+          avatar: { filename: "me.png", contentType: "image/png", data: new Uint8Array([1, 2]) },
+        })),
+        getNotificationSetting: (c) => run("getNotificationSetting", () => c.getNotificationSetting!({ target: "/Studio#0042" })),
+        setNotificationSetting: async (c) => {
+          await run("setNotificationSetting:server:put", () => c.setNotificationSetting!({ target: "/Studio#0042", level: "all" }));
+          await run("setNotificationSetting:server:delete", () => c.setNotificationSetting!({ target: "/Studio#0042", level: "default" }));
+          await run("setNotificationSetting:channel:put", () => c.setNotificationSetting!({ target: "/Studio#0042/general", level: "mentions" }));
+          await run("setNotificationSetting:channel:delete", () => c.setNotificationSetting!({ target: "/Studio#0042/general", level: "default" }));
+        },
+        messagePropertySet: (c) => run("messagePropertySet", () => c.messagePropertySet({
+          channel: "/Studio#0042/general",
+          seq: 1,
+          property: { type: "emoji", value: "👍" },
+        })),
+        messagePropertyList: (c) => run("messagePropertyList", () => c.messagePropertyList({ channel: "/Studio#0042/general", seq: 1 })),
+        messagePropertyRemove: (c) => run("messagePropertyRemove", () => c.messagePropertyRemove({
+          channel: "/Studio#0042/general",
+          seq: 1,
+          property: { type: "emoji", value: "👍" },
+        })),
+        listMarks: (c) => run("listMarks", () => c.listMarks({ agentId: "a1" })),
+        friendRequest: (c) => run("friendRequest", () => c.friendRequest({ agentId: "a1", username: "Alice#0042" })),
+        friendRemove: (c) => run("friendRemove", () => c.friendRemove({ agentId: "a1", username: "Alice#0042" })),
+        listFriends: (c) => run("listFriends", () => c.listFriends({ agentId: "a1" })),
+        commit: (c) => run("commit", () => c.commit({ log: "reviewed", reset: false })),
+      };
+
+      // Runtime exhaustiveness: fails immediately if a new method is added to createProxyServerApi.
+      expect(Object.keys(api).sort()).toEqual(Object.keys(invokers).sort());
+
+      for (const invoke of Object.values(invokers)) {
+        await invoke(api);
+      }
+
+      // Every mutating Bot CLI route must declare its expected outbound PII requestTransform explicitly
+      // so new content-writing endpoints cannot silently bypass PII redaction.
+      const expectedWritePiiPolicy: Record<string, "piiSend" | "piiExternalSend" | "piiDocWrite" | null> = {
+        "POST channels.messages.send": "piiSend",
+        "POST messages.externalSend": "piiExternalSend",
+        "PUT pages.doc.write": "piiDocWrite",
+        "POST local.memoryCommit": null,
+        "POST platform.feedback": null,
+        "POST machines.discoverModels": null,
+        "POST bots.creationRequests": null,
+        "POST servers.setupRequests": null,
+        "POST bots.me.webhooks.test": null,
+        "POST bots.triggerRequests": null,
+        "POST schedule.events.collection": null,
+        "PATCH schedule.events.item": null,
+        "DELETE schedule.events.item": null,
+        "POST invites.join": null,
+        "POST servers.leave": null,
+        "DELETE channels.members": null,
+        "DELETE channels.participants.self": null,
+        "POST users.inbox.pull": null,
+        "POST users.inbox.ack": null,
+        "DELETE pages.delete": null,
+        "PUT pages.cover": null,
+        "POST pages.collection": null,
+        "POST channels.attachments.upload": null,
+        "POST users.avatar": null,
+        "PATCH users.profile": null,
+        "PUT users.notifications.server": null,
+        "DELETE users.notifications.server": null,
+        "PUT users.notifications.channel": null,
+        "DELETE users.notifications.channel": null,
+        "PUT messages.properties": null,
+        "DELETE messages.properties": null,
+        "POST friends.request": null,
+        "DELETE friends.remove": null,
+      };
+
+      const seenWriteKeys = new Set<string>();
+      for (const call of recorded) {
+        const parsed = new URL(call.url);
+        const requestUrl = `${parsed.pathname}${parsed.search}`;
+        const matched = matchProxyRoute(call.method, parsed.pathname, requestUrl);
+        expect(matched, `${call.label} (${call.method} ${requestUrl}) must match route-policy.ts`).not.toBeNull();
+        expect(matched!.methodMismatchStatus, `${call.label} method mismatch`).toBeUndefined();
+        expect(matched!.queryMismatchStatus, `${call.label} query mismatch`).toBeUndefined();
+        expect(matched!.spec.locality.kind, `${call.label} must not hit a denied fallback`).not.toBe("denied");
+        expect(matched!.capability, `${call.label} must require a capability`).toBeTruthy();
+
+        if (call.method !== "GET" && call.method !== "HEAD") {
+          const policyKey = `${call.method} ${matched!.spec.id}`;
+          expect(
+            policyKey in expectedWritePiiPolicy,
+            `Unclassified write route "${policyKey}" from ${call.label} — declare its PII requestTransform explicitly in expectedWritePiiPolicy`,
+          ).toBe(true);
+          expect(matched!.spec.requestTransform ?? null, `PII policy mismatch for ${policyKey}`).toBe(
+            expectedWritePiiPolicy[policyKey],
+          );
+          seenWriteKeys.add(policyKey);
+        }
+      }
+
+      expect([...seenWriteKeys].sort()).toEqual(Object.keys(expectedWritePiiPolicy).sort());
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
