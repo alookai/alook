@@ -238,34 +238,32 @@ export function createSelfUploadCapture(
       const chunks: Buffer[] = [];
       upstreamRes.on("data", (chunk: Buffer) => chunks.push(chunk));
       upstreamRes.on("end", () => {
-        void (async () => {
-          const body = Buffer.concat(chunks);
-          try {
-            const parsed = JSON.parse(body.toString("utf8")) as {
-              id?: unknown;
-              filename?: unknown;
-              contentType?: unknown;
-            };
-            if (typeof parsed?.id === "string" && parsed.id.length > 0) {
-              const extracted = extractUploadedFileFromMultipart(
-                Buffer.concat(uploadReqChunks, uploadCapturedBytes),
-                reqContentType,
-                parsed,
-              );
-              if (extracted) {
-                selfUploads.set(agentId, parsed.id, extracted);
-              }
+        const body = Buffer.concat(chunks);
+        try {
+          const parsed = JSON.parse(body.toString("utf8")) as {
+            id?: unknown;
+            filename?: unknown;
+            contentType?: unknown;
+          };
+          if (typeof parsed?.id === "string" && parsed.id.length > 0) {
+            const extracted = extractUploadedFileFromMultipart(
+              Buffer.concat(uploadReqChunks, uploadCapturedBytes),
+              reqContentType,
+              parsed,
+            );
+            if (extracted) {
+              selfUploads.set(agentId, parsed.id, extracted);
             }
-          } catch {
-            // Best-effort cache population — never disrupt upload response.
-          } finally {
-            uploadReqChunks.length = 0;
           }
-          if (!res.destroyed && !res.writableEnded) {
-            res.writeHead(upstreamRes.statusCode!, upstreamRes.headers);
-            res.end(body);
-          }
-        })();
+        } catch {
+          // Best-effort cache population — never disrupt upload response.
+        } finally {
+          uploadReqChunks.length = 0;
+        }
+        if (!res.destroyed && !res.writableEnded) {
+          res.writeHead(upstreamRes.statusCode!, upstreamRes.headers);
+          res.end(body);
+        }
       });
       return true;
     },

@@ -17,6 +17,7 @@ import {
 } from "./cli-runtime.js";
 
 const CLIENT_MAX_MESSAGE_BODY_BYTES = 1024;
+const CLIENT_MAX_STDIN_READ_BYTES = 64 * 1024;
 
 /**
  * Send with a bounded, same-nonce internal retry (mutation-idempotency plan,
@@ -189,11 +190,23 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     });
   }
 
-  const literalText = await readLiteralInput({
-    command: "message send",
-    stdinSelected: opts.stdin === true,
-    stdin,
-  });
+  let literalText: string | undefined;
+  try {
+    literalText = await readLiteralInput({
+      command: "message send",
+      stdinSelected: opts.stdin === true,
+      stdin,
+      maxBytes: CLIENT_MAX_STDIN_READ_BYTES,
+    });
+  } catch (err) {
+    if (err instanceof CliError && err.message.includes(`exceeds ${CLIENT_MAX_STDIN_READ_BYTES} UTF-8 bytes`)) {
+      throw new CliError(
+        `message send: --stdin body exceeds ${CLIENT_MAX_MESSAGE_BODY_BYTES} bytes ` +
+        `(read stopped at ${CLIENT_MAX_STDIN_READ_BYTES} bytes). Rewrite it before retrying.\n\n${MESSAGE_SEND_STDIN_POLICY}`,
+      );
+    }
+    throw err;
+  }
   const text = stripMalformedAlookHeredocTail(literalText ?? "");
   const textBytes = Buffer.byteLength(text, "utf8");
   if (textBytes > CLIENT_MAX_MESSAGE_BODY_BYTES) {

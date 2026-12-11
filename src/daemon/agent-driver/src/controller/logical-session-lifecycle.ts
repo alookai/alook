@@ -209,13 +209,13 @@ export function updateSessionSettings<Specs, Id extends BackendId<Specs>>(
       };
     }
   });
-  ctx.settingsUpdateTail = operation.then((result) => {
-    if (result.status === "applied" || result.status === "acknowledged") {
+  const tail = operation.then(() => {
+    if (ctx.settingsUpdateTail === tail) {
       ctx.settingsUpdatePending = false;
-      return;
+      void ctx.ops.startNextQueued();
     }
-    return new Promise<void>(() => {});
   });
+  ctx.settingsUpdateTail = tail;
   return operation;
 }
 

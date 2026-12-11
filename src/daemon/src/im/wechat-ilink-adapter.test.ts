@@ -1,0 +1,395 @@
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DaemonImTriggerConfig, ImStatusFrame } from "../server/contract.js";
+import { WeChatIlinkAdapter } from "./wechat-ilink-adapter.js";
+import { runWeChatQrLogin } from "./wechat-ilink-auth.js";
+import { uploadOutboundMediaToCdn } from "./wechat-ilink-media.js";
+import { wechatMediaDirPath, wechatStateFilePath } from "./wechat-ilink-state.js";
+
+function makeTrigger(overrides: Partial<DaemonImTriggerConfig> = {}): DaemonImTriggerConfig {
+  return {
+    triggerId: "trig_wx_1",
+    botId: "bot_1",
+    provider: "wechat",
+    enabled: true,
+    accessPolicy: "allowlist",
+    allowedSenders: ["owner_1"],
+    ...overrides,
+  } as DaemonImTriggerConfig;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const tempDirs: string[] = [];
+function makeTempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "alook-wechat-test-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe("WeChatIlinkAdapter abort & expiration guards", () => {
+  it("ignores stale getupdates -14 and cursor writes when stop(true) aborts during res.json()", async () => {
+    const stateRootDir = makeTempDir();
+    const trigger = makeTrigger();
+    const jsonGate = deferred<unknown>();
+    const statuses: ImStatusFrame[] = [];
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: () => jsonGate.promise,
+    })) as unknown as typeof fetch;
+
+    const adapter = new WeChatIlinkAdapter(stateRootDir, trigger, {
+      fetchImpl,
+      onInboundMessage: vi.fn(async () => {}),
+      onBlockedMessage: vi.fn(async () => {}),
+      onStatus: (frame) => statuses.push(frame),
+    });
+
+    // Seed an active token so start() launches the poll loop.
+    (adapter as unknown as { state: { token: string; cursor: string }; saveState: () => void }).state.token = "tok_old";
+    (adapter as unknown as { saveState: () => void }).saveState();
+    const statePath = wechatStateFilePath(stateRootDir, trigger.botId, trigger.triggerId);
+    expect(existsSync(statePath)).toBe(true);
+
+    adapter.start();
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
+
+    // Stop and delete local state while res.json() is still pending.
+    adapter.stop(true);
+    expect(existsSync(statePath)).toBe(false);
+
+    // Resolve stale response with session-expired -14; must NOT emit session_expired or recreate state.
+    jsonGate.resolve({ errcode: -14, errmsg: "expired", get_updates_buf: "stale_cursor" });
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(statuses.map((s) => s.status)).toEqual(["connected"]);
+    expect(existsSync(statePath)).toBe(false);
+  });
+
+  it("ignores stale getupdates cursor persistence and media writes when stop(true) aborts during media download", async () => {
+    const stateRootDir = makeTempDir();
+    const trigger = makeTrigger();
+    const mediaGate = deferred<Response>();
+    let observedSignal: AbortSignal | undefined;
+    const onInbound = vi.fn(async () => {});
+    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const target = String(url);
+      if (target.includes("/getupdates")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ret: 0,
+            get_updates_buf: "cursor_after_download",
+            msgs: [
+              {
+                message_id: 42,
+                message_type: 1,
+                from_user_id: "owner_1",
+                context_token: "ctx_1",
+                item_list: [
+                  {
+                    type: 2,
+                    image_item: {
+                      media: { encrypt_query_param: "enc_1" },
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+        } as Response;
+      }
+      observedSignal = init?.signal ?? undefined;
+      return mediaGate.promise;
+    }) as unknown as typeof fetch;
+
+    const adapter = new WeChatIlinkAdapter(stateRootDir, trigger, {
+      fetchImpl,
+      onInboundMessage: onInbound,
+      onBlockedMessage: vi.fn(async () => {}),
+      onStatus: vi.fn(),
+    });
+    (adapter as unknown as { state: { token: string }; saveState: () => void }).state.token = "tok_1";
+    (adapter as unknown as { saveState: () => void }).saveState();
+    const statePath = wechatStateFilePath(stateRootDir, trigger.botId, trigger.triggerId);
+    const mediaDir = wechatMediaDirPath(stateRootDir, trigger.botId, trigger.triggerId);
+
+    adapter.start();
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
+    expect(observedSignal).toBeDefined();
+    expect(observedSignal?.aborted).toBe(false);
+
+    adapter.stop(true);
+    expect(observedSignal?.aborted).toBe(true);
+    expect(existsSync(statePath)).toBe(false);
+    expect(existsSync(mediaDir)).toBe(false);
+
+    // Even if a custom fetch ignores signal and resolves with bytes, aborted loop must not write disk or deliver.
+    mediaGate.resolve(new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }));
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(onInbound).not.toHaveBeenCalled();
+    expect(existsSync(mediaDir)).toBe(false);
+    expect(existsSync(statePath)).toBe(false);
+  });
+
+  it("ignores stale QR confirmed response when aborted during res.json()", async () => {
+    const statusJsonGate = deferred<unknown>();
+    const onStatus = vi.fn();
+    const saveState = vi.fn();
+    const onConfirmed = vi.fn();
+    const onFinished = vi.fn();
+    let calls = 0;
+    const fetchImpl = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ qrcode: "qr_1", qrcode_img_content: "https://wx.test/qr" }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: () => statusJsonGate.promise,
+      };
+    }) as unknown as typeof fetch;
+
+    const abort = new AbortController();
+    const state = {
+      version: 1 as const,
+      baseUrl: "https://ilinkai.weixin.qq.com",
+      token: null,
+      accountId: null,
+      ownerUserId: null,
+      cursor: "old",
+      replyRefs: {},
+    };
+    await runWeChatQrLogin(
+      {
+        getConfig: () => makeTrigger(),
+        state,
+        isStopped: () => false,
+        fetchImpl,
+        qrPollIntervalMs: 10,
+        logger: null,
+        onStatus,
+        saveState,
+        onConfirmed,
+        onFinished,
+      },
+      "req_1",
+      abort.signal,
+    );
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
+
+    abort.abort();
+    statusJsonGate.resolve({ status: "confirmed", bot_token: "stale_tok" });
+    await vi.waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1));
+
+    expect(state.token).toBeNull();
+    expect(saveState).not.toHaveBeenCalled();
+    expect(onConfirmed).not.toHaveBeenCalled();
+    expect(onStatus).toHaveBeenCalledTimes(1); // only the initial "pending"
+  });
+
+  it("clears pollAbort in finally if poll loop throws synchronously so ensurePollLoop is not wedged", async () => {
+    const stateRootDir = makeTempDir();
+    let throwFirst = true;
+    const logger = {
+      debug: vi.fn(),
+      info: vi.fn(() => {
+        if (throwFirst) {
+          throwFirst = false;
+          throw new Error("boom before try");
+        }
+      }),
+      warn: vi.fn(),
+      error: vi.fn(),
+    };
+    const fetchImpl = vi.fn(
+      () => new Promise<Response>(() => {}),
+    ) as unknown as typeof fetch;
+
+    const adapter = new WeChatIlinkAdapter(stateRootDir, makeTrigger(), {
+      fetchImpl,
+      logger,
+      onInboundMessage: vi.fn(async () => {}),
+      onBlockedMessage: vi.fn(async () => {}),
+      onStatus: vi.fn(),
+    });
+    (adapter as unknown as { state: { token: string } }).state.token = "tok_1";
+
+    adapter.start();
+    await vi.waitFor(() => expect(logger.warn).toHaveBeenCalledTimes(1));
+
+    // Updating config calls ensurePollLoop() — must recover and invoke fetchImpl.
+    adapter.updateConfig(makeTrigger());
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
+
+    adapter.stop();
+  });
+
+  it("handles ret -14 as bot session expired and stale-session -2 as per-peer 409 in uploadOutboundMediaToCdn", async () => {
+    const expiredSpy = vi.fn();
+    const expiredResult = await uploadOutboundMediaToCdn(
+      {
+        state: {
+          version: 1,
+          baseUrl: "https://ilinkai.weixin.qq.com",
+          token: "tok_1",
+          accountId: "acc_1",
+          ownerUserId: "owner_1",
+          cursor: "",
+          replyRefs: {},
+        },
+        cdnBaseUrl: "https://novac2c.cdn.weixin.qq.com/c2c",
+        fetchImpl: vi.fn(async () => ({
+          ok: true,
+          status: 200,
+          json: async () => ({ ret: -14, errmsg: "session expired" }),
+        })) as unknown as typeof fetch,
+        onSessionExpired: expiredSpy,
+      },
+      { peerUserId: "owner_1", contextToken: "ctx_1", updatedAtMs: Date.now() },
+      {
+        filename: "pic.png",
+        contentType: "image/png",
+        bytes: new Uint8Array([1, 2, 3]),
+        size: 3,
+      },
+    );
+    expect(expiredResult).toEqual({ ok: false, status: 409, error: "WeChat session expired" });
+    expect(expiredSpy).toHaveBeenCalledTimes(1);
+
+    const staleSpy = vi.fn();
+    const staleResult = await uploadOutboundMediaToCdn(
+      {
+        state: {
+          version: 1,
+          baseUrl: "https://ilinkai.weixin.qq.com",
+          token: "tok_1",
+          accountId: "acc_1",
+          ownerUserId: "owner_1",
+          cursor: "",
+          replyRefs: {},
+        },
+        cdnBaseUrl: "https://novac2c.cdn.weixin.qq.com/c2c",
+        fetchImpl: vi.fn(async () => ({
+          ok: true,
+          status: 200,
+          json: async () => ({ errcode: -2, errmsg: "prepare failed" }),
+        })) as unknown as typeof fetch,
+        onSessionExpired: staleSpy,
+      },
+      { peerUserId: "owner_1", contextToken: "ctx_1", updatedAtMs: Date.now() },
+      {
+        filename: "pic.png",
+        contentType: "image/png",
+        bytes: new Uint8Array([1, 2, 3]),
+        size: 3,
+      },
+    );
+    expect(staleResult).toEqual({ ok: false, status: 409, error: "prepare failed" });
+    expect(staleSpy).not.toHaveBeenCalled();
+  });
+
+  it("does not emit getupdates started log when stop() runs immediately after start()", async () => {
+    const stateRootDir = makeTempDir();
+    const logger = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+    };
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+
+    const adapter = new WeChatIlinkAdapter(stateRootDir, makeTrigger(), {
+      fetchImpl,
+      logger,
+      onInboundMessage: vi.fn(async () => {}),
+      onBlockedMessage: vi.fn(async () => {}),
+      onStatus: vi.fn(),
+    });
+    (adapter as unknown as { state: { token: string } }).state.token = "tok_1";
+
+    adapter.start();
+    adapter.stop();
+    await new Promise((r) => setTimeout(r, 15));
+
+    expect(logger.info).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("catches unexpected errors thrown inside detached pollWeChatQrStatus without unhandled rejection", async () => {
+    const logger = {
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+    };
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ qrcode: "qr_1", qrcode_img_content: "https://wx.test/qr" }),
+    })) as unknown as typeof fetch;
+    const abort = new AbortController();
+    let getConfigCalls = 0;
+
+    await runWeChatQrLogin(
+      {
+        getConfig: () => {
+          getConfigCalls += 1;
+          if (getConfigCalls >= 2) {
+            throw new Error("config getter boom");
+          }
+          return makeTrigger();
+        },
+        state: {
+          version: 1,
+          baseUrl: "https://ilinkai.weixin.qq.com",
+          token: null,
+          accountId: null,
+          ownerUserId: null,
+          cursor: "",
+          replyRefs: {},
+        },
+        isStopped: () => false,
+        fetchImpl,
+        qrPollIntervalMs: 10,
+        logger,
+        onStatus: vi.fn(),
+        saveState: vi.fn(),
+        onConfirmed: vi.fn(),
+      },
+      "req_boom",
+      abort.signal,
+    );
+
+    await vi.waitFor(() =>
+      expect(logger.warn).toHaveBeenCalledWith(
+        "wechat qr status poll exited with error",
+        expect.objectContaining({ err: "config getter boom" }),
+      ),
+    );
+  });
+});

@@ -2527,6 +2527,43 @@ describe("message send — required bounded stdin body contract", () => {
     expect(sendSpy).not.toHaveBeenCalled();
   });
 
+  it("caps plain message send --stdin reading at 64 KiB to prevent unbounded memory buffering", async () => {
+    const sendSpy = vi.fn();
+    setApiForTesting(stubApi({ send: sendSpy }));
+
+    await mainWithStdin(
+      ["message", "send", "--target", "/s#0042/general", "--stdin"],
+      "x".repeat(64 * 1024 + 1),
+    );
+
+    expect(parseEnvelope(cap.lines()).error).toBe(
+      `message send: --stdin body exceeds 1024 bytes (read stopped at 65536 bytes). Rewrite it before retrying.\n\n` +
+      MESSAGE_SEND_STDIN_POLICY,
+    );
+    expect(sendSpy).not.toHaveBeenCalled();
+  });
+
+  it("surfaces CliError cleanly without double-wrapping when --file exceeds maxBytes", async () => {
+    const fs = await import("node:fs");
+    const { ALOOK_DOC_MAX_BYTES } = await import("@alook/shared");
+    const tmp = fs.mkdtempSync(join(tmpdir(), "alook-cli-file-limit-"));
+    const oversized = join(tmp, "huge.md");
+    try {
+      fs.writeFileSync(oversized, "b".repeat(ALOOK_DOC_MAX_BYTES + 1), "utf8");
+      const pageWriteSpy = vi.fn();
+      setApiForTesting(stubApi({ pageDocWrite: pageWriteSpy }));
+
+      await main(["page", "write", "--id", "page_001", "--if-match", '"v1"', "--file", oversized]);
+
+      const error = parseEnvelope(cap.lines()).error ?? "";
+      expect(error).toContain(`input exceeds ${ALOOK_DOC_MAX_BYTES} UTF-8 bytes`);
+      expect(error).not.toContain("cannot read file:");
+      expect(pageWriteSpy).not.toHaveBeenCalled();
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("fails fast when --stdin is attached to a TTY", async () => {
     const sendSpy = vi.fn();
     setApiForTesting(stubApi({ send: sendSpy }));
