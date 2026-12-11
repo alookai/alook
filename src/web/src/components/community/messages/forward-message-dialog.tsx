@@ -88,19 +88,9 @@ function targetToastLabel(target: ForwardTarget): string {
 
 function summarizeSourceMessages(messages: readonly RenderMsg[]): string {
   if (messages.length === 0) return ""
-  if (messages.length === 1) {
-    const first = messages[0]!
-    const text = (first.content ?? "").replace(/\s+/gu, " ").trim()
-    if (text) return `${first.authorName}: ${text}`
-    const attCount = first.attachments?.length ?? 0
-    if (attCount > 0) return `${first.authorName} · ${attCount} attachment${attCount === 1 ? "" : "s"}`
-    return `Message from ${first.authorName}`
-  }
-  const names = [...new Set(messages.map((m) => m.authorName).filter(Boolean))]
-  const authorSummary = names.length <= 2
-    ? names.join(", ")
-    : `${names.slice(0, 2).join(", ")} +${names.length - 2}`
-  return `${messages.length} messages · ${authorSummary}`
+  return messages.length === 1
+    ? "1 message selected"
+    : `${messages.length} messages selected`
 }
 
 function groupChannelsByCategory(channels: readonly ForwardTarget[]): ChannelCategoryGroup[] {
@@ -503,7 +493,7 @@ export function ForwardMessageDialog({
   }
 
   const titleText = messages.length > 1
-    ? `Forward ${messages.length} messages`
+    ? "Forward messages"
     : "Forward message"
   const summaryText = summarizeSourceMessages(messages)
 
