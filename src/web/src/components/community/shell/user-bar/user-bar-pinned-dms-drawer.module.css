@@ -24,6 +24,7 @@
 /* Keep the sliding panel fully opaque throughout the slide so it emerges cleanly
  * from behind the UserBar seam without ghosting or corner bleed. */
 .panel {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -50,25 +51,16 @@
     visibility 0ms linear 240ms;
 }
 
-.headerRow {
-  position: relative;
-  z-index: 4;
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: flex-end;
-  width: 100%;
-  height: 15px;
-  padding: 2px 6px 0;
-  pointer-events: none;
-}
-
 .helpButton {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 4;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   border-radius: 9999px;
   background: transparent;
   color: var(--muted-foreground);
@@ -78,6 +70,12 @@
   transition: color 150ms ease, opacity 150ms ease;
 }
 
+.helpButton::after {
+  position: absolute;
+  inset: -4px -4px -1px -4px;
+  content: "";
+}
+
 .helpButton:hover,
 .helpButton:focus-visible,
 .helpButton[data-popup-open] {
@@ -85,10 +83,10 @@
   opacity: 1;
 }
 
-/* Strip spans y = 16..64 inside the 64px panel. With 5px top and 11px bottom
+/* Strip fills the 63px inner panel (y = 1..64). With 20px top and 11px bottom
  * padding, the 32px avatars sit at y = 21..53, centering evenly between the
- * visible grabber stroke (bottom at y = 10.25) and the UserBar divider (y = 64)
- * with full clearance for the 4px active ring on hover. */
+ * visible grabber stroke (bottom at y = 10) and the UserBar divider (y = 64)
+ * while staying clear of the top-right help icon (bottom at y = 21). */
 .strip {
   --pinned-strip-fade: 18px;
   display: flex;
@@ -96,8 +94,8 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 48px;
-  padding: 5px 10px 11px;
+  height: 100%;
+  padding: 20px 10px 11px;
   touch-action: pan-x;
 }
 
@@ -234,12 +232,12 @@
   cursor: grabbing;
 }
 
-/* Parent opacity flattens both overlapping round-capped halves into one uniform stroke. */
+/* Single SVG stroke keeps identical thickness in expanded flat bar and collapsed chevron. */
 .grabberGlyph {
-  position: relative;
   display: block;
   width: 30px;
-  height: 7px;
+  height: 8px;
+  overflow: visible;
   opacity: 0.44;
   transition: opacity 150ms ease, transform 150ms ease;
 }
@@ -254,35 +252,13 @@
   transform: translateY(-0.5px);
 }
 
-.grabberLeft,
-.grabberRight {
-  position: absolute;
-  top: 2px;
-  width: 16.25px;
-  height: 2.5px;
-  border-radius: 9999px;
-  background: currentColor;
-  transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+.grabberStroke {
+  d: path("M 2 3.75 L 15 3.75 L 28 3.75");
+  transition: d 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.grabberLeft {
-  left: 0;
-  transform-origin: 15px 1.25px;
-  transform: rotate(0deg);
-}
-
-.grabberRight {
-  left: 13.75px;
-  transform-origin: 1.25px 1.25px;
-  transform: rotate(0deg);
-}
-
-.dockRoot[data-state="collapsed"] .grabberLeft {
-  transform: translateY(-1px) rotate(-11deg);
-}
-
-.dockRoot[data-state="collapsed"] .grabberRight {
-  transform: translateY(-1px) rotate(11deg);
+.dockRoot[data-state="collapsed"] .grabberStroke {
+  d: path("M 2 5.25 L 15 2.5 L 28 5.25");
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -292,8 +268,7 @@
   .itemLink,
   .handleTrack,
   .grabberGlyph,
-  .grabberLeft,
-  .grabberRight {
+  .grabberStroke {
     transition: none;
   }
 

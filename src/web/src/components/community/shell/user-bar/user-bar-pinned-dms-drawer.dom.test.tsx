@@ -140,6 +140,75 @@ describe("UserBarPinnedDmsDrawer", () => {
     expect(onPickDm).toHaveBeenCalledWith("dm-alice")
   })
 
+  it("does not flash tooltip on mouse click focus but shows tooltip on keyboard :focus-visible", () => {
+    const onPickDm = vi.fn()
+    const view = render(
+      <UserBarPinnedDmsDrawer
+        items={SAMPLE_ITEMS}
+        snapState="expanded"
+        onSnapStateChange={vi.fn()}
+        onPickDm={onPickDm}
+      />,
+    )
+
+    const aliceItem = view.getByTestId(tid.userBarPinnedDmItem("dm-alice"))
+    const originalMatches = aliceItem.matches.bind(aliceItem)
+    let focusVisible = false
+    vi.spyOn(aliceItem, "matches").mockImplementation((selector: string) => {
+      if (selector === ":focus-visible") return focusVisible
+      return originalMatches(selector)
+    })
+
+    // Mouse click sequence: pointerDown -> focus (not :focus-visible) -> click must never mount tooltip.
+    fireEvent.pointerDown(aliceItem, { pointerId: 1, button: 0, pointerType: "mouse" })
+    fireEvent.focus(aliceItem)
+    expect(screen.queryByText("Alice")).toBeNull()
+    fireEvent.click(aliceItem)
+    expect(screen.queryByText("Alice")).toBeNull()
+    expect(onPickDm).toHaveBeenCalledWith("dm-alice")
+
+    // Keyboard focus (:focus-visible) shows tooltip immediately and hides on Escape/blur.
+    focusVisible = true
+    fireEvent.focus(aliceItem)
+    expect(screen.getByText("Alice")).toBeInTheDocument()
+    fireEvent.keyDown(aliceItem, { key: "Escape" })
+    expect(screen.queryByText("Alice")).toBeNull()
+  })
+
+  it("renders a single uniform-stroke SVG grabber path across expanded and collapsed states", () => {
+    const view = render(
+      <UserBarPinnedDmsDrawer
+        items={SAMPLE_ITEMS}
+        snapState="expanded"
+        onSnapStateChange={vi.fn()}
+        onPickDm={vi.fn()}
+      />,
+    )
+
+    const expandedPath = view.container.querySelector<SVGPathElement>(
+      '[data-slot="community-user-bar-pinned-dms-grabber"] path',
+    )
+    expect(expandedPath).not.toBeNull()
+    const expandedStrokeWidth = expandedPath!.getAttribute("stroke-width")
+    const expandedD = expandedPath!.getAttribute("d")
+
+    view.rerender(
+      <UserBarPinnedDmsDrawer
+        items={SAMPLE_ITEMS}
+        snapState="collapsed"
+        onSnapStateChange={vi.fn()}
+        onPickDm={vi.fn()}
+      />,
+    )
+
+    const collapsedPath = view.container.querySelector<SVGPathElement>(
+      '[data-slot="community-user-bar-pinned-dms-grabber"] path',
+    )
+    expect(collapsedPath).toBe(expandedPath)
+    expect(collapsedPath!.getAttribute("stroke-width")).toBe(expandedStrokeWidth)
+    expect(collapsedPath!.getAttribute("d")).not.toBe(expandedD)
+  })
+
   it("does not mount hover tooltips on touch devices", () => {
     hoverMock.capable = false
     const view = render(

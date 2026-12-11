@@ -89,7 +89,14 @@ const PinnedDmAvatarItem = memo(function PinnedDmAvatarItem({
       }}
       onPointerLeave={hideTooltip}
       onPointerDown={hideTooltip}
-      onFocus={showTooltip}
+      onFocus={(event) => {
+        try {
+          if (!event.target.matches(":focus-visible")) return
+        } catch {
+          return
+        }
+        showTooltip()
+      }}
       onBlur={hideTooltip}
       onKeyDown={(event) => {
         if (event.key === "Escape") hideTooltip()
@@ -286,37 +293,35 @@ export const UserBarPinnedDmsDrawer = memo(function UserBarPinnedDmsDrawer({
           onPointerUp={endDrag}
           onPointerCancel={cancelDrag}
         >
-          <div className={styles.headerRow}>
-            {!isCollapsed && (
-              <Popover>
-                <PopoverTrigger
-                  openOnHover
-                  delay={150}
-                  data-testid={tid.userBarPinnedDmsHelp}
-                  data-slot="community-user-bar-pinned-dms-help"
-                  aria-label="About pinned direct messages"
-                  className={cn(
-                    styles.helpButton,
-                    "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                  )}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onClick={(event) => event.stopPropagation()}
-                >
-                  <CircleHelp className="size-3.5" aria-hidden="true" />
-                </PopoverTrigger>
-                <PopoverContent
-                  data-testid={tid.userBarPinnedDmsHelpContent}
-                  side="top"
-                  align="end"
-                  className="w-68 max-w-[calc(var(--app-safe-width)-2rem)] p-3 text-xs leading-relaxed"
-                >
-                  <p className="text-muted-foreground">
-                    Shortcuts to your pinned Direct Messages. Pin or unpin conversations in Direct Messages to update this list.
-                  </p>
-                </PopoverContent>
-              </Popover>
-            )}
-          </div>
+          {!isCollapsed && (
+            <Popover>
+              <PopoverTrigger
+                openOnHover
+                delay={150}
+                data-testid={tid.userBarPinnedDmsHelp}
+                data-slot="community-user-bar-pinned-dms-help"
+                aria-label="About pinned direct messages"
+                className={cn(
+                  styles.helpButton,
+                  "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                )}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <CircleHelp className="size-3.5" aria-hidden="true" />
+              </PopoverTrigger>
+              <PopoverContent
+                data-testid={tid.userBarPinnedDmsHelpContent}
+                side="top"
+                align="end"
+                className="w-68 max-w-[calc(var(--app-safe-width)-2rem)] p-3 text-xs leading-relaxed"
+              >
+                <p className="text-muted-foreground">
+                  Shortcuts to your pinned Direct Messages. Pin or unpin conversations in Direct Messages to update this list.
+                </p>
+              </PopoverContent>
+            </Popover>
+          )}
           <div
             ref={stripRef}
             id={stripId}
@@ -373,10 +378,24 @@ export const UserBarPinnedDmsDrawer = memo(function UserBarPinnedDmsDrawer({
                   suppressClickUntilRef.current = 0
                 }}
               >
-                <span aria-hidden="true" className={styles.grabberGlyph}>
-                  <span className={styles.grabberLeft} />
-                  <span className={styles.grabberRight} />
-                </span>
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 30 8"
+                  width={30}
+                  height={8}
+                  fill="none"
+                  data-slot="community-user-bar-pinned-dms-grabber"
+                  className={styles.grabberGlyph}
+                >
+                  <path
+                    d={isCollapsed ? "M 2 5.25 L 15 2.5 L 28 5.25" : "M 2 3.75 L 15 3.75 L 28 3.75"}
+                    className={styles.grabberStroke}
+                    stroke="currentColor"
+                    strokeWidth={2.5}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
               </button>
             )}
           />

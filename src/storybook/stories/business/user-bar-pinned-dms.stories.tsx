@@ -355,27 +355,34 @@ export const DesktopExpanded: Story = {
     }
 
     const base = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-base"]')
+    const panel = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-pinned-dms-panel"]')
     const handle = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-pinned-dms-handle"]')
-    const stroke = handle?.querySelector<HTMLElement>("span > span") ?? null
+    const stroke = handle?.querySelector<SVGPathElement>('[data-slot="community-user-bar-pinned-dms-grabber"] path') ?? null
     const help = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-pinned-dms-help"]')
     await expect(base).not.toBeNull()
+    await expect(panel).not.toBeNull()
     await expect(handle).not.toBeNull()
     await expect(stroke).not.toBeNull()
     await expect(help).not.toBeNull()
 
     const baseRect = base!.getBoundingClientRect()
+    const panelRect = panel!.getBoundingClientRect()
     const handleRect = handle!.getBoundingClientRect()
     const strokeRect = stroke!.getBoundingClientRect()
+    const strokeHalfWidth = Number.parseFloat(stroke!.getAttribute("stroke-width") ?? "0") / 2
     const helpRect = help!.getBoundingClientRect()
 
     // Normal-flow centered handle aligns with UserBar center.
     await expect(Math.abs((handleRect.left + handleRect.width / 2) - (baseRect.left + baseRect.width / 2))).toBeLessThanOrEqual(0.5)
     // 32px avatars sit vertically centered between visible handle stroke and UserBar divider.
-    const topGap = first.top - strokeRect.bottom
+    const topGap = first.top - (strokeRect.bottom + strokeHalfWidth)
     const bottomGap = baseRect.top - first.bottom
     await expect(Math.abs(topGap - bottomGap)).toBeLessThanOrEqual(1.5)
-    // Top-right help trigger sits cleanly above avatars.
-    await expect(helpRect.bottom).toBeLessThanOrEqual(first.top)
+    // Top-right help trigger has equal top & right inset inside panel and stays clear of avatars.
+    const helpTopInset = helpRect.top - panelRect.top
+    const helpRightInset = panelRect.right - helpRect.right
+    await expect(Math.abs(helpTopInset - helpRightInset)).toBeLessThanOrEqual(0.5)
+    await expect(helpRect.bottom).toBeLessThanOrEqual(first.top + 0.5)
   },
 }
 
