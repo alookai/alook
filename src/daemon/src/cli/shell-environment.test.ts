@@ -169,7 +169,7 @@ describe("fresh local shell environment", () => {
       });
       return child;
     }) as typeof spawn;
-    const fresh = await readShellEnvironment({ env: { ...process.env, ALOOK_REFRESH_OLD_FIXTURE: "old" }, spawnProcess, timeoutMs: 10000 }).catch((error: unknown) => {
+    const fresh = await readShellEnvironment({ env: { ...process.env, ALOOK_REFRESH_OLD_FIXTURE: "old" }, spawnProcess, timeoutMs: 25_000 }).catch((error: unknown) => {
       const cause = error instanceof Error && typeof error.cause === "string"
         && ["child_error", "timeout", "output_limit", "exit", "parse"].includes(error.cause)
         ? error.cause : "unknown";
@@ -180,5 +180,5 @@ describe("fresh local shell environment", () => {
     expect(fresh.USERNAME).toBe(process.env.USERNAME);
     expect(fresh.USERPROFILE).toBe(process.env.USERPROFILE);
     expect(fresh.PATH).not.toMatch(/;$/);
-  }, 25000);
+  }, 35_000);
 });

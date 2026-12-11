@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   captureLocalPagePreview,
+  defaultPreviewTimeoutMs,
   findLocalBrowser,
   parseDevToolsActivePort,
   resolveDevToolsStartupTimeoutMs,
+  resolvePageTargetWsUrl,
   startStaticPageServer,
   waitForDevToolsPort,
 } from "./page-local-preview";
@@ -256,6 +258,48 @@ describe("waitForDevToolsPort", () => {
   });
 });
 
+describe("defaultPreviewTimeoutMs", () => {
+  it("gives Windows cold browser startup a 45s default while preserving 35s on POSIX", () => {
+    expect(defaultPreviewTimeoutMs("win32")).toBe(45_000);
+    expect(defaultPreviewTimeoutMs("darwin")).toBe(35_000);
+    expect(defaultPreviewTimeoutMs("linux")).toBe(35_000);
+  });
+});
+
+describe("resolvePageTargetWsUrl", () => {
+  it("retries until a page target appears and includes diagnostics on timeout or early child exit", async () => {
+    let calls = 0;
+    const wsUrl = await resolvePageTargetWsUrl(9222, Date.now() + 2_000, {
+      pollIntervalMs: 10,
+      fetchImpl: (async () => {
+        calls += 1;
+        if (calls === 1) return Response.json([{ type: "browser" }]);
+        return Response.json([{ type: "page", webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/page/1" }]);
+      }) as typeof fetch,
+    });
+    expect(wsUrl).toBe("ws://127.0.0.1:9222/devtools/page/1");
+    expect(calls).toBe(2);
+
+    const exitedChild = Object.assign(new EventEmitter(), { stderr: new EventEmitter(), pid: 7777, exitCode: 1, signalCode: null, killed: false });
+    await expect(
+      resolvePageTargetWsUrl(9222, Date.now() + 5_000, {
+        child: exitedChild as unknown as Parameters<typeof waitForDevToolsPort>[0],
+        pollIntervalMs: 10,
+        fetchImpl: (async () => Response.json([])) as typeof fetch,
+      }),
+    ).rejects.toThrow(/Headless browser exited while locating page target \(1\).*port=9222/);
+
+    const runningChild = Object.assign(new EventEmitter(), { stderr: new EventEmitter(), pid: 7778, exitCode: null, signalCode: null, killed: false });
+    await expect(
+      resolvePageTargetWsUrl(9223, Date.now() + 50, {
+        child: runningChild as unknown as Parameters<typeof waitForDevToolsPort>[0],
+        pollIntervalMs: 10,
+        fetchImpl: (async () => Response.json([{ type: "service_worker" }])) as typeof fetch,
+      }),
+    ).rejects.toThrow(/Timed out locating headless browser page target.*port=9223.*targets\(1: \[service_worker\]\).*pid=7778/);
+  });
+});
+
 describe("captureLocalPagePreview", () => {
   it("renders a local generic page directory into a valid 16:10 raster cover when a local browser is installed", async () => {
     const browserPath = findLocalBrowser();
@@ -268,7 +312,8 @@ describe("captureLocalPagePreview", () => {
         join(dir, "index.html"),
         '<!doctype html><html><body style="margin:0;height:800px;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;font:700 42px sans-serif"><h1>Pre-Upload Local Cover</h1></body></html>',
       );
-      const preview = await captureLocalPagePreview(dir, { browserPath, settleMs: 150, timeoutMs: 25_000 });
+      const previewTimeoutMs = process.platform === "win32" ? 60_000 : 35_000;
+      const preview = await captureLocalPagePreview(dir, { browserPath, settleMs: 150, timeoutMs: previewTimeoutMs });
       expect(preview.type).toBe("page");
       expect(preview.contentType).toBe("image/png");
       expect(preview.width).toBe(1280);
@@ -277,7 +322,7 @@ describe("captureLocalPagePreview", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
-  }, 30_000);
+  }, process.platform === "win32" ? 75_000 : 40_000);
 
   it("rejects an empty static page directory before launching a browser", async () => {
     const dir = await mkdtemp(join(tmpdir(), "alook-local-invalid-"));

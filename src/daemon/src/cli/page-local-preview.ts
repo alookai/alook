@@ -27,7 +27,12 @@ export interface LocalPagePreviewOptions {
 const DEFAULT_WIDTH = 1280;
 const DEFAULT_HEIGHT = 800;
 const DEFAULT_TIMEOUT_MS = 35_000;
+const WINDOWS_DEFAULT_TIMEOUT_MS = 45_000;
 const DEFAULT_SETTLE_MS = 600;
+
+export function defaultPreviewTimeoutMs(platform: NodeJS.Platform = process.platform): number {
+  return platform === "win32" ? WINDOWS_DEFAULT_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
+}
 
 const STATIC_MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -209,14 +214,23 @@ function buildHeadlessBrowserArgs(options: {
     "--disable-gpu",
     "--no-first-run",
     "--no-default-browser-check",
+    "--no-service-autorun",
     "--disable-background-networking",
     "--disable-background-timer-throttling",
     "--disable-backgrounding-occluded-windows",
     "--disable-renderer-backgrounding",
+    "--disable-breakpad",
+    "--disable-crash-reporter",
+    "--disable-client-side-phishing-detection",
     "--disable-component-update",
     "--disable-default-apps",
+    "--disable-domain-reliability",
+    "--disable-hang-monitor",
+    "--disable-popup-blocking",
+    "--disable-prompt-on-repost",
     "--disable-sync",
     "--disable-extensions",
+    "--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,CalculateNativeWinOcclusion",
     "--metrics-recording-only",
     "--mute-audio",
     ...(platform === "linux" && isRootOrCi ? ["--no-sandbox"] : []),
@@ -378,22 +392,59 @@ export function waitForDevToolsPort(
   });
 }
 
-async function resolvePageTargetWsUrl(port: number, deadlineMs: number): Promise<string> {
+export interface ResolvePageTargetOptions {
+  child?: DevToolsPortChild;
+  pollIntervalMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
+export async function resolvePageTargetWsUrl(
+  port: number,
+  deadlineMs: number,
+  options?: ResolvePageTargetOptions,
+): Promise<string> {
+  const startedAt = Date.now();
+  const pollIntervalMs = Math.max(10, options?.pollIntervalMs ?? 100);
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const child = options?.child;
+  let attempts = 0;
+  let lastState = "not-polled";
+
   while (Date.now() < deadlineMs) {
+    if (child && ((child.exitCode !== null && child.exitCode !== undefined) || (child.signalCode !== null && child.signalCode !== undefined))) {
+      throw new Error(
+        `Headless browser exited while locating page target (${child.exitCode ?? child.signalCode}) `
+        + `after ${Math.max(0, Date.now() - startedAt)}ms (port=${port}, attempts=${attempts}, lastState=${lastState})`,
+      );
+    }
     const remainingMs = deadlineMs - Date.now();
+    if (remainingMs <= 0) break;
+    attempts += 1;
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`, {
+      const response = await fetchImpl(`http://127.0.0.1:${port}/json/list`, {
         signal: AbortSignal.timeout(Math.min(2_000, Math.max(250, remainingMs))),
       });
       if (response.ok) {
         const targets = (await response.json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
         const page = targets.find(target => target.type === "page" && target.webSocketDebuggerUrl);
         if (page?.webSocketDebuggerUrl) return page.webSocketDebuggerUrl;
+        const types = targets.map(target => target.type ?? "unknown").slice(0, 8).join(",");
+        lastState = `targets(${targets.length}: [${types}])`;
+      } else {
+        lastState = `http(${response.status})`;
       }
-    } catch { /* wait for DevTools HTTP endpoint */ }
-    await new Promise(done => setTimeout(done, 100));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      lastState = `fetch-error(${msg.slice(0, 120)})`;
+    }
+    const sleepMs = Math.min(pollIntervalMs, Math.max(0, deadlineMs - Date.now()));
+    if (sleepMs > 0) await new Promise(done => setTimeout(done, sleepMs));
   }
-  throw new Error("Timed out locating headless browser page target");
+  const childInfo = child ? `, child=${describeChildState(child)}` : "";
+  throw new Error(
+    `Timed out locating headless browser page target after ${Math.max(0, Date.now() - startedAt)}ms `
+    + `(port=${port}, attempts=${attempts}, lastState=${lastState}${childInfo})`,
+  );
 }
 
 type CdpListener = (method: string, params: Record<string, unknown>) => void;
@@ -551,7 +602,7 @@ async function captureUrlWithCdp(
 
     const startupTimeoutMs = resolveDevToolsStartupTimeoutMs(timeoutMs, deadline - Date.now());
     const cdpPort = await waitForDevToolsPort(child, startupTimeoutMs, { userDataDir, browserPath });
-    const wsUrl = await resolvePageTargetWsUrl(cdpPort, deadline);
+    const wsUrl = await resolvePageTargetWsUrl(cdpPort, deadline, { child });
     cdp = await CdpSession.connect(wsUrl, Math.max(2_000, deadline - Date.now()));
 
     let mainStatus = 0;
@@ -652,7 +703,7 @@ export async function captureLocalPagePreview(
   const absDir = realpathSync(resolve(directory));
   const width = options.width ?? DEFAULT_WIDTH;
   const height = options.height ?? DEFAULT_HEIGHT;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutMs = options.timeoutMs ?? defaultPreviewTimeoutMs();
   const settleMs = options.settleMs ?? DEFAULT_SETTLE_MS;
 
   const rawPng = await captureStaticPageDirectory(absDir, browserPath, width, height, timeoutMs, settleMs);
