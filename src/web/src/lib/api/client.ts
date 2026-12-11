@@ -22,16 +22,10 @@ function parseCommunityReadError(body: unknown, contractVersion: number): Commun
     throw new Error("Invalid community error response");
   }
   const top = body as Record<string, unknown>;
-  const topKeys = Object.keys(top);
-  if (topKeys.length !== 2 || top.contractVersion !== contractVersion || typeof top.error !== "object" || top.error === null || Array.isArray(top.error)) {
+  if (top.contractVersion !== contractVersion || typeof top.error !== "object" || top.error === null || Array.isArray(top.error)) {
     throw new Error("Invalid community error response");
   }
   const err = top.error as Record<string, unknown>;
-  for (const key of Object.keys(err)) {
-    if (key !== "code" && key !== "message" && key !== "retryable" && key !== "details") {
-      throw new Error(`Unexpected key "${key}" in community error response`);
-    }
-  }
   if (typeof err.code !== "string" || !COMMUNITY_READ_ERROR_CODES.has(err.code)) {
     throw new Error("Invalid community error code");
   }
@@ -51,6 +45,26 @@ function parseCommunityReadError(body: unknown, contractVersion: number): Commun
 
 const API_BASE = "";
 export const ACCOUNT_DELETED_SIGN_IN_PATH = "/sign-in?account_deleted=1";
+const SW_UPDATE_ON_PARSE_ERROR_COOLDOWN_MS = 30_000;
+let lastSwUpdateOnParseErrorAt = Number.NEGATIVE_INFINITY;
+
+function triggerServiceWorkerUpdateBestEffort(): void {
+  try {
+    if (typeof navigator === "undefined") return;
+    const sw = navigator.serviceWorker;
+    if (!sw || typeof sw.getRegistration !== "function") return;
+    const now = Date.now();
+    if (now >= lastSwUpdateOnParseErrorAt && now - lastSwUpdateOnParseErrorAt < SW_UPDATE_ON_PARSE_ERROR_COOLDOWN_MS) {
+      return;
+    }
+    lastSwUpdateOnParseErrorAt = now;
+    void Promise.resolve(sw.getRegistration())
+      .then((registration) => registration?.update?.())
+      .catch(() => {});
+  } catch {
+    // Best-effort recovery only.
+  }
+}
 
 const MOCK_NETWORK_ENABLED = process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_MOCK_NETWORK === "true";
 const MOCK_NETWORK_DELAY_MS = parseInt(process.env.NEXT_PUBLIC_MOCK_NETWORK_DELAY_MS || "300", 10) || 300;
@@ -226,6 +240,7 @@ async function fetchQualifiedResponse(path: string, options?: ApiRequestOptions)
       if (isAbortError(error)) throw error;
       if (currentCommunityError) {
         if (error instanceof BusinessSchemaMismatch) throw requestBusinessSchemaUpdate(error.expectedVersion);
+        triggerServiceWorkerUpdateBestEffort();
         throw new CommunityResourceError(error, res.status);
       }
     }
@@ -315,6 +330,7 @@ export async function apiFetch<T>(path: string, options?: ApiRequestOptions): Pr
     if (isAbortError(error)) throw error;
     if (path.startsWith("/api/community/")) {
       if (error instanceof BusinessSchemaMismatch) throw requestBusinessSchemaUpdate(error.expectedVersion);
+      triggerServiceWorkerUpdateBestEffort();
       throw new CommunityResourceError(error, res.status);
     }
     throw error;

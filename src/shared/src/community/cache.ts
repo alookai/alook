@@ -6,8 +6,8 @@ import { CommunityServerMembershipResourceSchema, CommunityServerResourceSchema,
 const nullableString = z.string().nullable()
 const optionalNullableString = nullableString.optional()
 
-export const serverSchema = CommunityServerResourceSchema
-export const categorySchema = CommunityCategoryResourceSchema.extend({ pending: z.boolean() })
+export const serverSchema = z.strictObject(CommunityServerResourceSchema.shape)
+export const categorySchema = z.strictObject({ ...CommunityCategoryResourceSchema.shape, pending: z.boolean() })
 
 export const channelLocalSchema = z.strictObject({
   muted: z.boolean(),
@@ -23,22 +23,24 @@ export const channelLocalSchema = z.strictObject({
   pinnedAt: optionalNullableString,
 })
 
-export const channelSchema = CommunityChannelResourceSchema.extend(channelLocalSchema.shape)
+export const channelSchema = z.strictObject({ ...CommunityChannelResourceSchema.shape, ...channelLocalSchema.shape })
 
-export const serverMembershipSchema = CommunityServerMembershipResourceSchema.extend({
+export const serverMembershipSchema = z.strictObject({
+  ...CommunityServerMembershipResourceSchema.shape,
   id: z.string().min(1), nickname: optionalNullableString, joinedAt: z.string().optional(), viewer: z.boolean(),
 })
 
-export const channelMembershipSchema = CommunityChannelMembershipResourceSchema.extend({
+export const channelMembershipSchema = z.strictObject({
+  ...CommunityChannelMembershipResourceSchema.shape,
   id: z.string().min(1),
   addedBy: z.string().min(1).nullable().optional(),
   addedAt: z.string().optional(),
 })
 
-export const profileSchema = CommunityResourceProfileSchema.extend({ presence: z.enum(["online", "offline"]).optional() })
-export const messageSchema = CommunityMessageResourceSchema
+export const profileSchema = z.strictObject({ ...CommunityResourceProfileSchema.shape, presence: z.enum(["online", "offline"]).optional() })
+export const messageSchema = z.strictObject(CommunityMessageResourceSchema.shape)
 
-export const readStateSchema = CommunityReadStateResourceSchema.extend({ observedRevision: z.number().int().nonnegative().optional() })
+export const readStateSchema = z.strictObject({ ...CommunityReadStateResourceSchema.shape, observedRevision: z.number().int().nonnegative().optional() })
 
 export const friendshipSchema = z.strictObject({
   id: z.string().min(1),

@@ -163,7 +163,10 @@ describe("Community browser event runtime contract", () => {
       message: CommunityMessageCreate["message"] & { extra: boolean }
     }
     nestedExtra.message.extra = true
-    expect(validateCommunityWsEvent(nestedExtra)).toMatchObject({ reason: "invalid-payload" })
+    expect(validateCommunityWsEvent(nestedExtra)).toEqual({
+      ok: true,
+      event: communityWsEventFixtures["community:message.create"],
+    })
     expect(validateCommunityWsEvent({
       type: "community:message.edited",
       channelId: "child",

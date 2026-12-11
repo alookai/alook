@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-export const CommunityResourceProfileSchema = z.strictObject({
+export const CommunityResourceProfileSchema = z.object({
   id: z.string().min(1),
   name: z.string(),
   discriminator: z.string().min(1),

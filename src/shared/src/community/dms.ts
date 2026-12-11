@@ -2,7 +2,7 @@ import { z } from "zod"
 import { MAX_GROUP_DM_MEMBERS } from "../constants/community"
 import { CommunityChannelResourceSchema, CommunityMemberRelationSchema, CommunityMessageResourceSchema, CommunityResourceProfileSchema } from "./resources"
 
-export const CommunityDmReadItemSchema = z.strictObject({
+export const CommunityDmReadItemSchema = z.object({
   id: CommunityChannelResourceSchema.shape.id,
   userId: CommunityResourceProfileSchema.shape.id,
   channel: CommunityChannelResourceSchema,
@@ -23,7 +23,7 @@ export const CommunityDmReadItemSchema = z.strictObject({
   }
 })
 
-export const CommunityGroupDmReadItemSchema = z.strictObject({
+export const CommunityGroupDmReadItemSchema = z.object({
   kind: z.literal("group_dm"),
   id: CommunityChannelResourceSchema.shape.id,
   channel: CommunityChannelResourceSchema,
@@ -57,7 +57,7 @@ export const CommunityDmConversationItemSchema = z.union([
   CommunityGroupDmReadItemSchema,
 ])
 
-export const CommunityDmsReadSchema = z.strictObject({
+export const CommunityDmsReadSchema = z.object({
   conversations: z.array(CommunityDmConversationItemSchema),
 }).superRefine((value, ctx) => {
   if (new Set(value.conversations.map(row => row.id)).size !== value.conversations.length) {

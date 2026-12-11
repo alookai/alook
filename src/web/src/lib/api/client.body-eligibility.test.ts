@@ -170,3 +170,57 @@ it.each([undefined, "", "unknown", "0", "-1", String(BUSINESS_SCHEMA_VERSION) + 
   expect(upgrade).not.toHaveBeenCalled()
   expect(lifecycle.businessSchemaLifecycle.get().phase).toBe("current")
 })
+
+describe("best-effort service worker update on parse CommunityResourceError", () => {
+  it("triggers throttled registration.update() on active 2xx and 4xx parse errors without starting schema retirement", async () => {
+    let now = Date.now() + 120_000
+    vi.spyOn(Date, "now").mockImplementation(() => now)
+    const update = vi.fn(async () => undefined)
+    const getRegistration = vi.fn(async () => ({ update }))
+    vi.stubGlobal("navigator", { serviceWorker: { getRegistration } })
+    const upgrade = vi.spyOn(lifecycle, "requestBusinessSchemaUpdate")
+    const headers = { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...resource(), channel: { id: "channel" } }), { status: 200, headers })))
+    await expect(apiFetch("/api/community/channels/channel")).rejects.toBeInstanceOf(CommunityResourceError)
+    await Promise.resolve()
+    expect(getRegistration).toHaveBeenCalledTimes(1)
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(upgrade).not.toHaveBeenCalled()
+    expect(lifecycle.businessSchemaLifecycle.get().phase).toBe("current")
+
+    // Within 30s cooldown: throttled.
+    now += 15_000
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{bad-json", { status: 400, headers })))
+    await expect(apiFetch("/api/community/channels/channel")).rejects.toBeInstanceOf(CommunityResourceError)
+    await Promise.resolve()
+    expect(getRegistration).toHaveBeenCalledTimes(1)
+    expect(update).toHaveBeenCalledTimes(1)
+
+    // After 30s cooldown: fires again for 4xx error-body parse failures too.
+    now += 20_000
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ contractVersion: BUSINESS_SCHEMA_VERSION, error: { code: "unknown_code" } }), { status: 400, headers })))
+    await expect(apiFetch("/api/community/channels/channel")).rejects.toBeInstanceOf(CommunityResourceError)
+    await Promise.resolve()
+    expect(getRegistration).toHaveBeenCalledTimes(2)
+    expect(update).toHaveBeenCalledTimes(2)
+    expect(upgrade).not.toHaveBeenCalled()
+  })
+
+  it("does not trigger registration.update() for a retired or aborted owner's late parse failure", async () => {
+    const now = Date.now() + 240_000
+    vi.spyOn(Date, "now").mockImplementation(() => now)
+    const update = vi.fn(async () => undefined)
+    const getRegistration = vi.fn(async () => ({ update }))
+    vi.stubGlobal("navigator", { serviceWorker: { getRegistration } })
+    const headers = { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{bad-json", { status: 200, headers })))
+
+    const abort = new AbortController()
+    abort.abort()
+    await expect(apiFetch("/api/community/channels/channel", { signal: abort.signal })).rejects.toMatchObject({ name: "AbortError" })
+    await Promise.resolve()
+    expect(getRegistration).not.toHaveBeenCalled()
+    expect(update).not.toHaveBeenCalled()
+  })
+})

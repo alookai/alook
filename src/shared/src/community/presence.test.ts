@@ -15,7 +15,7 @@ describe("confirmed presence", () => {
   it("stores last-known presence as local user data without adding it to partial API profile resources", () => {
     const row = { id: "peer", name: "Peer", discriminator: "0042", avatar: null, avatarVersion: 0, presence: "online" }
     expect(profileSchema.parse(row)).toEqual(row)
-    expect(CommunityResourceProfileSchema.safeParse(row).success).toBe(false)
+    expect(CommunityResourceProfileSchema.parse(row)).not.toHaveProperty("presence")
     expect(profileSchema.safeParse({ ...row, presence: "unknown" }).success).toBe(false)
   })
 })

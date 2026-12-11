@@ -20,21 +20,30 @@ const publicAssets = new Set([
 
 export const publicFaviconQueryParameter = /^favicon\.[a-z0-9]+\.ico$/
 
-export function isPublicAssetPath(pathname: string): boolean {
+export function isNextBuildManifestPath(pathname: string): boolean {
+  return /^\/_next\/static\/[a-zA-Z0-9_-]+\/_(?:buildManifest|clientMiddlewareManifest|ssgManifest)\.js$/.test(pathname)
+}
+
+export function isMainAppPublicAssetPath(pathname: string): boolean {
   return publicAssets.has(pathname)
     || /^\/_next\/static\/chunks\/[a-zA-Z0-9_./-]+\.(?:js|css)$/.test(pathname)
-    || /^\/_next\/static\/[a-zA-Z0-9_-]+\/_(?:buildManifest|clientMiddlewareManifest|ssgManifest)\.js$/.test(pathname)
+    || isNextBuildManifestPath(pathname)
     || /^\/_next\/static\/media\/pdf\.worker\.min\.[a-zA-Z0-9_-]+\.mjs$/.test(pathname)
     || /^\/_next\/static\/media\/[a-zA-Z0-9_./-]+\.(?:woff2?|ttf|png|jpe?g|webp|svg|ico)$/.test(pathname)
+}
+
+export function isPublicAssetPath(pathname: string): boolean {
+  return isMainAppPublicAssetPath(pathname)
     || publicRuntimeAssetKind(pathname) !== undefined
 }
 
-export function publicRuntimeAssetKind(pathname: string): "code" | "fonts" | "images" | undefined {
+export function publicRuntimeAssetKind(pathname: string): "code" | "fonts" | "images" | "assets" | undefined {
   if (/^\/blog-static\/_next\/static\/chunks\/[a-zA-Z0-9_./-]+\.(?:js|css)$/.test(pathname)
     || /^\/blog-static\/_next\/static\/[a-zA-Z0-9_-]+\/_(?:buildManifest|clientMiddlewareManifest|ssgManifest)\.js$/.test(pathname)) return "code"
   if (/^\/blog-static\/_next\/static\/media\/[a-zA-Z0-9_./-]+\.(?:woff2?|ttf)$/.test(pathname)) return "fonts"
   if (/^\/blog\/_generated\/[a-f0-9]{16}-(?:480|960)\.webp$/.test(pathname)) return "images"
   if (/^\/blog\/[a-z0-9-]+\/[a-zA-Z0-9_.-]+\.(?:png|jpe?g|webp|svg)$/.test(pathname)) return "images"
+  if (isMainAppPublicAssetPath(pathname)) return "assets"
 }
 
 export function isPublicAssetRequest(request: Request, origin: string): boolean {

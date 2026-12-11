@@ -19,7 +19,7 @@ type RouteOptions = Parameters<typeof createSerwistRoute>[0]
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 beforeEach(() => { mocks.status = 200; mocks.type = "application/javascript"; mocks.script = true; mocks.options = null })
-const html = '<html><meta name="alook-web-build" content="fixture-build"><main data-community-shell="public">Neutral</main></html>'
+const html = '<html><head><link rel="stylesheet" href="/_next/static/chunks/styles-a.css"><link rel="preload" as="font" href="/_next/static/media/font-a.woff2"><script src="/_next/static/chunks/app-a.js"></script><meta name="alook-web-build" content="fixture-build"></head><body><main data-community-shell="public">Neutral</main></body></html>'
 function fixture() {
   const root = mkdtempSync(resolve(tmpdir(), "alook-public-shell-")); roots.push(root)
   mkdirSync(resolve(root, ".next/server/app"), { recursive: true }); mkdirSync(resolve(root, "public"))
@@ -55,9 +55,7 @@ describe("complete build shell and worker staging", () => {
     expect(options?.globPatterns).toEqual([
       ".next/static/chunks/**/*.{js,css}",
       ".next/static/media/**/*.{woff,woff2,ttf,png,jpg,jpeg,webp,svg,ico}",
-      ".next/static/media/pdf.worker.min.*.mjs",
       ".next/static/*/_{buildManifest,clientMiddlewareManifest,ssgManifest}.js",
-      "public/**/*.{svg,png,jpg,jpeg,webp,ttf,json}",
       "public/community-shell/*",
       "src/app/favicon.ico",
     ])
@@ -67,18 +65,24 @@ describe("complete build shell and worker staging", () => {
       "process.env.NODE_ENV": JSON.stringify("production"), "process.env.NEXT_PUBLIC_WEB_BUILD_ID": JSON.stringify("fixture-build"),
     } })
   })
-  it("filters private documents and unknown assets while retaining only the exact current shell", async () => {
+  it("retains only the current shell, core community boot assets, build manifests, and favicon while excluding non-boot and private assets", async () => {
     await stageServiceWorker(fixture())
     const options = mocks.options as RouteOptions | null
     const urls = [
       ".next/static/chunks/app-a.js",
       ".next/static/chunks/styles-a.css",
       ".next/static/media/font-a.woff2",
-      ".next/static/media/pdf.worker.min.35m0adryw15hm.mjs",
       ".next/static/PGQscKRC0WsRFC5mS4zSH/_buildManifest.js",
       ".next/static/PGQscKRC0WsRFC5mS4zSH/_clientMiddlewareManifest.js",
       ".next/static/PGQscKRC0WsRFC5mS4zSH/_ssgManifest.js",
       "/favicon.ico",
+    ]
+    const publicEntries = urls.map((url, i) => ({ url, revision: `public-${i}`, size: i + 1 }))
+    const excluded = [
+      ".next/static/chunks/lazy-feature.js",
+      ".next/static/chunks/lazy-feature.css",
+      ".next/static/media/non-boot-font.woff2",
+      ".next/static/media/pdf.worker.min.35m0adryw15hm.mjs",
       "public/manifest.json",
       "public/fonts/jgs5/jgs5.ttf",
       "public/contact/gus-photo.jpeg",
@@ -87,9 +91,6 @@ describe("complete build shell and worker staging", () => {
       "public/apple-touch-icon.png",
       "public/icon-192.png",
       "public/icon-512.png",
-    ]
-    const publicEntries = urls.map((url, i) => ({ url, revision: `public-${i}`, size: i + 1 }))
-    const excluded = [
       "public/sw.js", "public/unknown.png", "public/avatar.png",
       ".next/server/app/c.html", ".next/server/app/c.rsc",
       "/c", "/c?_rsc=private", "/api/community/users/me/profile",

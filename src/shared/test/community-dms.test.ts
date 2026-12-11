@@ -22,8 +22,9 @@ describe("named complete current DM read", () => {
     expect(Object.keys(value.conversations[0]!)).not.toContain("name")
     expect(parseCommunityDmsRead({ conversations: [] }, "viewer")).toEqual({ conversations: [] })
   })
-  it.each(["name", "discriminator", "avatar", "avatarVersion"])("refuses the second %s identity source", key => {
-    expect(() => parseCommunityDmsRead({ conversations: [{ ...item(), [key]: "duplicate" }] }, "viewer")).toThrow()
+  it.each(["name", "discriminator", "avatar", "avatarVersion"])("strips the second %s identity source from DM read items", key => {
+    const parsed = parseCommunityDmsRead({ conversations: [{ ...item(), [key]: "duplicate" }] }, "viewer")
+    expect(parsed.conversations[0]).not.toHaveProperty(key)
   })
   it.each(["avatar", "avatarVersion", "name", "discriminator"])("refuses a missing full profile %s", key => {
     const value = item()

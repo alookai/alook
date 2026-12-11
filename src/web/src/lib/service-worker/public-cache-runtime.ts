@@ -28,11 +28,11 @@ function waitForStaleExpiration(expiration: ExpirationPlugin): SerwistPlugin {
 
 export function createPublicRuntimeCaching(origin: string, limits: PublicRuntimeLimits): RuntimeCaching[] {
   const names = publicWorkerRuntimeCacheNames()
-  for (const kind of ["code", "fonts", "images"] as const) {
+  for (const kind of ["code", "fonts", "images", "assets"] as const) {
     const { maxEntries, maxAgeSeconds } = limits[kind]
     if (!Number.isSafeInteger(maxEntries) || maxEntries <= 0 || !Number.isFinite(maxAgeSeconds) || maxAgeSeconds <= 0) throw new RangeError(`Invalid public runtime limits: ${kind}`)
   }
-  return (["code", "fonts", "images"] as const).map<RuntimeCaching>(kind => ({
+  return (["code", "fonts", "images", "assets"] as const).map<RuntimeCaching>(kind => ({
     method: "GET",
     matcher: ({ request, url }) => isPublicAssetRequest(request, origin) && publicRuntimeAssetKind(url.pathname) === kind,
     handler: new (kind === "images" ? NetworkFirst : CacheFirst)({

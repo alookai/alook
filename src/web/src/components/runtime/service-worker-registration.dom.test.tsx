@@ -5,6 +5,7 @@ import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { businessDocumentVersionBootstrapScript, CURRENT_DOCUMENT_REQUEST, DOCUMENT_VERSION_PROBE, WORKER_VERSION_PROBE } from "@/lib/service-worker/business-upgrade"
 import { WEB_BUILD_ID } from "@/lib/web-build"
 import { businessSchemaLifecycle, registerBusinessSchemaOwner, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
+import { hasNativeBackOwner, requestNativeBack } from "@/components/ui/native-back-layer"
 
 beforeEach(() => businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION })))
 
@@ -32,11 +33,65 @@ it("keeps a compatible build visible without the full-screen update layer but re
     await act(async () => businessSchemaLifecycle.setState(() => ({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION, expectedBuildId: "next-build", preparing: true })))
     expect(screen.getByText("Current conversation")).toBeVisible()
     expect(screen.queryByRole("status")).not.toBeInTheDocument()
+    expect(screen.queryByText("Updating…")).not.toBeInTheDocument()
+    expect(hasNativeBackOwner(document)).toBe(false)
     await act(async () => { requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION) })
     expect(screen.getByRole("status")).toHaveAttribute("aria-busy", "true")
+    expect(screen.getByText("Updating…")).toBeVisible()
+    expect(hasNativeBackOwner(document)).toBe(true)
+    expect(requestNativeBack(document)).toBe("blocked")
     await act(async () => businessSchemaLifecycle.setState(() => ({ phase: "failed", expectedVersion: BUSINESS_SCHEMA_VERSION, expectedBuildId: "next-build", preparing: true })))
     expect(screen.getByRole("alert")).toBeVisible()
+    expect(screen.queryByText("Updating…")).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Retry" })).toBeVisible()
+    expect(hasNativeBackOwner(document)).toBe(true)
+    expect(requestNativeBack(document)).toBe("blocked")
+    await act(async () => businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION })))
+    expect(hasNativeBackOwner(document)).toBe(false)
+    expect(requestNativeBack(document)).toBe("none")
+  } finally { view.unmount() }
+})
+
+it("registers and cleans up a direct Tauri Android back guard only while the update overlay is visible on Android mobile", async () => {
+  vi.stubEnv("NODE_ENV", "development")
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36")
+  const unregister = vi.fn(async () => undefined)
+  const onBackButtonPress = vi.fn(async (_cb: () => void) => ({ unregister }))
+  vi.stubGlobal("__TAURI__", { app: { onBackButtonPress } })
+  const base = window
+  vi.stubGlobal("window", new Proxy(base, { get(target, key) {
+    return key === "location" ? { href: "https://alook.test/c/me", replace: vi.fn() } : Reflect.get(target, key, target)
+  } }))
+  const view = render(<ServiceWorkerRegistration />)
+  try {
+    expect(onBackButtonPress).not.toHaveBeenCalled()
+    await act(async () => businessSchemaLifecycle.setState(() => ({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION })))
+    await waitFor(() => expect(onBackButtonPress).toHaveBeenCalledTimes(1))
+    expect(hasNativeBackOwner(document)).toBe(true)
+    expect(requestNativeBack(document)).toBe("blocked")
+    // Invoke registered Android back callback directly to verify it safely swallows Back without throwing.
+    expect(() => onBackButtonPress.mock.calls[0]![0]()).not.toThrow()
+    await act(async () => businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION })))
+    await waitFor(() => expect(unregister).toHaveBeenCalledTimes(1))
+    expect(hasNativeBackOwner(document)).toBe(false)
+  } finally { view.unmount() }
+})
+
+it("does not register a Tauri Android back guard on desktop", async () => {
+  vi.stubEnv("NODE_ENV", "development")
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")
+  const onBackButtonPress = vi.fn(async () => ({ unregister: vi.fn(async () => undefined) }))
+  vi.stubGlobal("__TAURI__", { app: { onBackButtonPress } })
+  const base = window
+  vi.stubGlobal("window", new Proxy(base, { get(target, key) {
+    return key === "location" ? { href: "https://alook.test/c/me", replace: vi.fn() } : Reflect.get(target, key, target)
+  } }))
+  const view = render(<ServiceWorkerRegistration />)
+  try {
+    await act(async () => businessSchemaLifecycle.setState(() => ({ phase: "updating", expectedVersion: BUSINESS_SCHEMA_VERSION })))
+    expect(screen.getByText("Updating…")).toBeVisible()
+    expect(hasNativeBackOwner(document)).toBe(true)
+    expect(onBackButtonPress).not.toHaveBeenCalled()
   } finally { view.unmount() }
 })
 

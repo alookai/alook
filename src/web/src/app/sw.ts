@@ -34,6 +34,7 @@ const serwist = new Serwist({
     code: { maxEntries: 80, maxAgeSeconds: 30 * 24 * 60 * 60 },
     fonts: { maxEntries: 160, maxAgeSeconds: 30 * 24 * 60 * 60 },
     images: { maxEntries: 128, maxAgeSeconds: 7 * 24 * 60 * 60 },
+    assets: { maxEntries: 500, maxAgeSeconds: 30 * 24 * 60 * 60 },
   }),
   precacheOptions: {
     cacheName: publicWorkerCacheNames().precache,

@@ -3,9 +3,20 @@ import { createHash } from "node:crypto"
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { isPublicAssetPath } from "../src/lib/service-worker/public-cache"
+import { isMainAppPublicAssetPath, isNextBuildManifestPath } from "../src/lib/service-worker/public-cache"
 import { communityShellDirectory, communityShellHash } from "../src/lib/service-worker/community-shell"
 import { dedupeServerChunks } from "./dedupe-server-chunks"
+
+export function communityShellBootAssets(html: string): Set<string> {
+  const assets = new Set<string>()
+  for (const match of html.matchAll(/<script\b[^>]*\bsrc="(\/_next\/static\/[^"]+)"[^>]*>/gi)) {
+    if (isMainAppPublicAssetPath(match[1])) assets.add(match[1])
+  }
+  for (const match of html.matchAll(/<link\b[^>]*\bhref="(\/_next\/static\/[^"]+)"[^>]*>/gi)) {
+    if (isMainAppPublicAssetPath(match[1])) assets.add(match[1])
+  }
+  return assets
+}
 
 export function stageCommunityShell(webRoot: string): string {
   const buildId = readFileSync(resolve(webRoot, ".next/BUILD_ID"), "utf8").trim()
@@ -29,6 +40,7 @@ export function stageCommunityShell(webRoot: string): string {
 export async function stageServiceWorker(webRoot: string): Promise<void> {
   const shellUrl = stageCommunityShell(webRoot)
   const buildId = readFileSync(resolve(webRoot, ".next/BUILD_ID"), "utf8").trim()
+  const bootAssets = communityShellBootAssets(readFileSync(resolve(webRoot, ".next/server/app/c.html"), "utf8"))
   const serviceWorker = createSerwistRoute({
     cwd: webRoot,
     swSrc: "src/app/sw.ts",
@@ -36,9 +48,7 @@ export async function stageServiceWorker(webRoot: string): Promise<void> {
     globPatterns: [
       ".next/static/chunks/**/*.{js,css}",
       ".next/static/media/**/*.{woff,woff2,ttf,png,jpg,jpeg,webp,svg,ico}",
-      ".next/static/media/pdf.worker.min.*.mjs",
       ".next/static/*/_{buildManifest,clientMiddlewareManifest,ssgManifest}.js",
-      "public/**/*.{svg,png,jpg,jpeg,webp,ttf,json}",
       "public/community-shell/*",
       "src/app/favicon.ico",
     ],
@@ -47,7 +57,10 @@ export async function stageServiceWorker(webRoot: string): Promise<void> {
     manifestTransforms: [async entries => ({
       manifest: entries.filter(entry => {
         const pathname = entry.url.replace(/^\.next\//, "/_next/").replace(/^public\//, "/")
-        return pathname === shellUrl || isPublicAssetPath(pathname)
+        return pathname === shellUrl
+          || pathname === "/favicon.ico"
+          || isNextBuildManifestPath(pathname)
+          || bootAssets.has(pathname)
       }),
       warnings: [],
     })],
