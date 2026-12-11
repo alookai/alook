@@ -176,4 +176,49 @@ describe("ForwardMessageDialog", () => {
     expect(view.getByTestId("forward-target-ch-general")).toBeTruthy()
     expect(view.queryByTestId("forward-target-dm-claire")).toBeNull()
   })
+
+  it("shows only a compact selected message count in the header instead of full message text", () => {
+    const longBody = "A very long selected message body that should never bloat the forward dialog header."
+    const view = render(
+      <ForwardMessageDialog
+        open
+        onOpenChange={vi.fn()}
+        sourceChannelId="ch-source"
+        messages={[{ ...MESSAGES[0]!, content: longBody }]}
+        previewData={{
+          quickPickTargets: [],
+          dmTargets: DMS,
+          servers: SERVERS,
+          channelsByServer: CHANNELS_BY_SERVER,
+        }}
+      />,
+    )
+
+    expect(view.getByText("Forward message")).toBeTruthy()
+    expect(view.getByText("1 message selected")).toBeTruthy()
+    expect(view.queryByText(longBody, { exact: false })).toBeNull()
+
+    view.rerender(
+      <ForwardMessageDialog
+        open
+        onOpenChange={vi.fn()}
+        sourceChannelId="ch-source"
+        messages={[
+          { ...MESSAGES[0]!, id: "m-1", content: longBody },
+          { ...MESSAGES[0]!, id: "m-2", content: "Second selected message" },
+          { ...MESSAGES[0]!, id: "m-3", content: "Third selected message" },
+        ]}
+        previewData={{
+          quickPickTargets: [],
+          dmTargets: DMS,
+          servers: SERVERS,
+          channelsByServer: CHANNELS_BY_SERVER,
+        }}
+      />,
+    )
+
+    expect(view.getByText("Forward messages")).toBeTruthy()
+    expect(view.getByText("3 messages selected")).toBeTruthy()
+    expect(view.queryByText("Second selected message", { exact: false })).toBeNull()
+  })
 })

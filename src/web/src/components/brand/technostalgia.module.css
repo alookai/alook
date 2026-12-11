@@ -3134,8 +3134,8 @@
  * still hover with a mouse or trackpad (tablets, hybrids), and wide layouts
  * such as the My Bots heatmap rely on hover tooltips for their detail. */
 @media (hover: none) and (max-width: 39.99rem) {
-  .theme [data-slot="tooltip-content"],
-  .theme:is([data-slot="tooltip-content"]) {
+  .theme [data-slot="tooltip-content"]:not([data-touch-allowed="true"]),
+  .theme:is([data-slot="tooltip-content"]):not([data-touch-allowed="true"]) {
     display: none !important;
   }
 }

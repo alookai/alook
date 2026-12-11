@@ -49,3 +49,30 @@ export function useHoverTooltipDelay() {
 
   return { schedule, cancel }
 }
+
+/**
+ * Dismisses a touch- or click-opened tooltip when the user interacts outside
+ * its anchor element or presses Escape.
+ */
+export function useDismissTooltipOnOutsideInteraction(
+  open: boolean,
+  anchorEl: Element | null,
+  onDismiss: () => void,
+) {
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (anchorEl && event.target instanceof Node && anchorEl.contains(event.target)) return
+      onDismiss()
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onDismiss()
+    }
+    document.addEventListener("pointerdown", onPointerDown, true)
+    document.addEventListener("keydown", onKeyDown)
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true)
+      document.removeEventListener("keydown", onKeyDown)
+    }
+  }, [anchorEl, onDismiss, open])
+}
