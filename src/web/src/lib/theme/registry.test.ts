@@ -120,6 +120,12 @@ describe("theme registry", () => {
     const tabsListBlock = css.match(/\.theme \[data-slot="tabs-list"\]:not\(\[data-variant="line"\]\),[\s\S]*?\{[^}]*\}/)
     expect(tabsListBlock?.[0]).toContain("height: auto !important;")
     expect(tabsListBlock?.[0]).toContain("padding: 4px 6px 6px 4px !important;")
+
+    const sidebarScrollBlock = css.match(/\.theme aside\[data-alook="channel-sidebar"\] \[data-slot="scroll-area-viewport"\],[\s\S]*?\{[^}]*\}/)
+    expect(sidebarScrollBlock?.[0]).toContain("padding-right: 1rem;")
+
+    expect(css).toContain("--status-online: #22c55e;")
+    expect(css).toContain("--status-offline: #6b6b6b;")
   })
 
   it("scopes technostalgia channel-row rules to data-channel-tree-row so row child badges are never clipped", () => {
