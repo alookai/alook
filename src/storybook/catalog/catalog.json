@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 390,
+    "composition": 391,
     "environment": 15,
     "direct": 176,
     "nonvisual": 33
@@ -6272,6 +6272,26 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/shell/user-bar/user-bar-pinned-dms-drawer.tsx",
+      "application": "Web",
+      "candidates": [
+        "PinnedDmAvatarItem",
+        "UserBarPinnedDmsDrawer"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-user-bar-pinned-dms--desktop-expanded",
+          "region": "Expanded horizontal avatar dock attached above UserBar with grabber, unread dot, presence, and active ring"
+        },
+        {
+          "story": "web-business-user-bar-pinned-dms--desktop-collapsed",
+          "region": "Collapsed centered grabber pill directly above UserBar top-center"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/community/shell/user-bar/user-bar-popover.tsx",
       "application": "Web",
       "candidates": [
@@ -11072,6 +11092,72 @@
       "title": "Web/Business/Machine update notice",
       "name": "Open Notice",
       "source": "src/storybook/stories/business/update-notice.stories.tsx"
+    },
+    {
+      "id": "web-business-user-bar-pinned-dms--desktop-expanded",
+      "title": "Web/Business/User bar pinned DMs",
+      "name": "Desktop Expanded",
+      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
+    },
+    {
+      "id": "web-business-user-bar-pinned-dms--desktop-collapsed",
+      "title": "Web/Business/User bar pinned DMs",
+      "name": "Desktop Collapsed",
+      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
+    },
+    {
+      "id": "web-business-user-bar-pinned-dms--desktop-overflow",
+      "title": "Web/Business/User bar pinned DMs",
+      "name": "Desktop Overflow",
+      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
+    },
+    {
+      "id": "web-business-user-bar-pinned-dms--mobile-expanded",
+      "title": "Web/Business/User bar pinned DMs",
+      "name": "Mobile Expanded",
+      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
+    },
+    {
+      "id": "web-business-user-bar-pinned-dms--mobile-collapsed",
+      "title": "Web/Business/User bar pinned DMs",
+      "name": "Mobile Collapsed",
+      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
+    },
+    {
+      "id": "web-business-user-bar-pinned-dms--technostalgia-light-expanded",
+      "title": "Web/Business/User bar pinned DMs",
+      "name": "Technostalgia Light Expanded",
+      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
+    },
+    {
+      "id": "web-business-user-bar-pinned-dms--technostalgia-light-collapsed",
+      "title": "Web/Business/User bar pinned DMs",
+      "name": "Technostalgia Light Collapsed",
+      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
+    },
+    {
+      "id": "web-business-user-bar-pinned-dms--technostalgia-dark-expanded",
+      "title": "Web/Business/User bar pinned DMs",
+      "name": "Technostalgia Dark Expanded",
+      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
+    },
+    {
+      "id": "web-business-user-bar-pinned-dms--technostalgia-dark-collapsed",
+      "title": "Web/Business/User bar pinned DMs",
+      "name": "Technostalgia Dark Collapsed",
+      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
+    },
+    {
+      "id": "web-business-user-bar-pinned-dms--shipmas-expanded",
+      "title": "Web/Business/User bar pinned DMs",
+      "name": "Shipmas Expanded",
+      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
+    },
+    {
+      "id": "web-business-user-bar-pinned-dms--shipmas-collapsed",
+      "title": "Web/Business/User bar pinned DMs",
+      "name": "Shipmas Collapsed",
+      "source": "src/storybook/stories/business/user-bar-pinned-dms.stories.tsx"
     },
     {
       "id": "web-business-user-bar-machine-update--available",

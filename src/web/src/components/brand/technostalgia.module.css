@@ -897,6 +897,19 @@
 .theme [data-slot="community-user-bar-base"] {
   background: color-mix(in oklab, var(--tn-text) 4.5%, var(--tn-paper));
 }
+.theme [data-slot="community-user-bar-base"][data-pinned-dock-joined="true"] {
+  border-color: transparent !important;
+  border-top-color: color-mix(in oklab, var(--tn-text) 8%, transparent) !important;
+}
+.theme [data-slot="community-user-bar-pinned-dms"] {
+  --user-bar-surface: color-mix(in oklab, var(--tn-text) 4.5%, var(--tn-paper));
+}
+.theme [data-slot="community-user-bar-pinned-dms"][data-state="expanded"] {
+  border-color: transparent;
+}
+.theme [data-slot="community-user-bar-pinned-dms-tab"] {
+  border-color: color-mix(in oklab, var(--tn-text) 10%, transparent);
+}
 
 .theme [data-slot="community-composer-base"]:not([class~="bg-transparent"]) {
   border: 0;
@@ -1997,6 +2010,18 @@
 [data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is([data-slot="community-user-bar-base"], [data-slot="community-composer-base"]:not([class~="bg-transparent"])) {
   background: #121212 !important;
 }
+.theme[data-tn-mode="dark"] [data-slot="community-user-bar-base"][data-pinned-dock-joined="true"],
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="community-user-bar-base"][data-pinned-dock-joined="true"] {
+  border-top-color: rgb(255 255 255 / 10%) !important;
+}
+.theme[data-tn-mode="dark"] [data-slot="community-user-bar-pinned-dms"],
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="community-user-bar-pinned-dms"] {
+  --user-bar-surface: #121212;
+}
+.theme[data-tn-mode="dark"] [data-slot="community-user-bar-pinned-dms-tab"],
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="community-user-bar-pinned-dms-tab"] {
+  border-color: rgb(255 255 255 / 12%);
+}
 
 
 /* Rail: keys need air so the lip reads; they sit in a shallow groove in the body */
@@ -2051,7 +2076,8 @@
 .theme [data-slot="community-user-bar-base"] [class~="user-bar-running-bots-glow"] {
   display: none !important;
 }
-.theme [data-slot="community-user-bar-base"] [data-slot="avatar"] {
+.theme [data-slot="community-user-bar-base"] [data-slot="avatar"],
+.theme [data-slot="community-user-bar-pinned-dms"] [data-slot="avatar"] {
   outline: 0 !important;
 }
 

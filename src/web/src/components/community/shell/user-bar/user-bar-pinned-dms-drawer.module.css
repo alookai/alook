@@ -1,0 +1,168 @@
+.dock {
+  --user-bar-surface: var(--muted);
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.expandedSurface {
+  display: flex;
+  flex-direction: column;
+  height: 60px;
+  border-top-left-radius: 0.75rem;
+  border-top-right-radius: 0.75rem;
+  border-width: 1px 1px 0;
+  border-style: solid;
+  border-color: color-mix(in oklab, var(--border) 40%, transparent);
+  background: var(--user-bar-surface);
+  overflow: hidden;
+}
+
+.handleButton {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 15px;
+  flex-shrink: 0;
+  touch-action: none;
+  cursor: grab;
+}
+
+.handleButton:active {
+  cursor: grabbing;
+}
+
+.handleBar {
+  width: 32px;
+  height: 3px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--muted-foreground) 35%, transparent);
+  transition: background-color 150ms ease, width 150ms ease;
+}
+
+.handleButton:hover .handleBar,
+.handleButton:focus-visible .handleBar {
+  width: 38px;
+  background: color-mix(in oklab, var(--muted-foreground) 65%, transparent);
+}
+
+.strip {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 6px 10px;
+  touch-action: pan-x;
+}
+
+.itemLink {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  transition: transform 150ms ease, box-shadow 150ms ease;
+}
+
+.itemLink:hover {
+  transform: translateY(-1px);
+}
+
+.itemLink:active {
+  transform: scale(0.95);
+}
+
+.itemActive {
+  box-shadow:
+    0 0 0 2px var(--user-bar-surface),
+    0 0 0 4px var(--primary);
+}
+
+.unreadDot {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  z-index: 2;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--primary);
+  box-shadow: 0 0 0 2px var(--user-bar-surface);
+  pointer-events: none;
+}
+
+.collapsedShell {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+  height: 18px;
+  margin-bottom: -1px;
+  z-index: 1;
+}
+
+.collapsedTab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 15px;
+  border-top-left-radius: 9999px;
+  border-top-right-radius: 9999px;
+  border-width: 1px 1px 0;
+  border-style: solid;
+  border-color: color-mix(in oklab, var(--border) 40%, transparent);
+  background: var(--user-bar-surface);
+  touch-action: none;
+  cursor: grab;
+  transition: background-color 150ms ease, height 150ms ease;
+}
+
+.collapsedTab::after {
+  position: absolute;
+  inset: -20px -14px 0;
+  content: "";
+}
+
+.collapsedTab:hover,
+.collapsedTab:focus-visible {
+  height: 17px;
+}
+
+.collapsedTab:active {
+  cursor: grabbing;
+}
+
+.collapsedBar {
+  width: 28px;
+  height: 3.5px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--muted-foreground) 45%, transparent);
+  transition: background-color 150ms ease, width 150ms ease;
+}
+
+.collapsedTab:hover .collapsedBar,
+.collapsedTab:focus-visible .collapsedBar {
+  width: 34px;
+  background: color-mix(in oklab, var(--muted-foreground) 72%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .handleBar,
+  .itemLink,
+  .collapsedTab,
+  .collapsedBar {
+    transition: none;
+  }
+
+  .itemLink:hover,
+  .itemLink:active {
+    transform: none;
+  }
+}

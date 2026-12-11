@@ -27,7 +27,12 @@ import {
 } from "../shell-frame-geometry"
 import { UserBarExtensionDrawer } from "./user-bar-extension-drawer"
 import { UserBarExtensionSlot } from "./user-bar-extension-slot"
+import { UserBarPinnedDmsDrawer } from "./user-bar-pinned-dms-drawer"
 import { UserBarPopover } from "./user-bar-popover"
+import type {
+  UserBarPinnedDmItem,
+  UserBarPinnedDmSnapState,
+} from "./use-shell-pinned-dms-controller"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import styles from "./user-bar.module.css"
 import { USER_BAR_INTERACTIVE_SELECTOR } from "@/hooks/community/use-inbox-outside-dismiss"
@@ -51,7 +56,14 @@ type UserBarExtension = {
   dismissSuspended?: boolean
 }
 
-export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, onEditProfile, inbox, hasUnread, unreadCount, unreadCountPartial, inboxOpen, inboxOpening = false, onInboxOpenChange, extension }: {
+type UserBarPinnedDms = {
+  items: readonly UserBarPinnedDmItem[]
+  snapState: UserBarPinnedDmSnapState
+  onSnapStateChange: (next: UserBarPinnedDmSnapState) => void
+  onPickDm: (dmId: string) => void
+}
+
+export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, onEditProfile, inbox, hasUnread, unreadCount, unreadCountPartial, inboxOpen, inboxOpening = false, onInboxOpenChange, extension, pinnedDms }: {
   breakpoint: Breakpoint
   user: { id: string; name: string; avatar: string; presence?: Presence; runningBotCount?: number }
   onOpenProfile?: OpenProfile
@@ -64,6 +76,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
   inboxOpening?: boolean
   onInboxOpenChange?: (open: boolean) => void
   extension?: UserBarExtension
+  pinnedDms?: UserBarPinnedDms
 }) {
   const nativeMobile = useHydratedClient() && isMobile()
   const userBarHeightCss = nativeMobile
@@ -88,6 +101,12 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
     inboxOpen
     || inboxOpening
     || (extension && extension.active !== "none"),
+  )
+  const joinedPinnedDock = Boolean(
+    pinnedDms
+    && pinnedDms.items.length > 0
+    && pinnedDms.snapState === "expanded"
+    && !hasOpenExtension,
   )
   const dismissOpenSlot = () => {
     setPendingExtensionFocus("none")
@@ -171,13 +190,23 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
             {extensionContent}
           </UserBarPopover>
         )}
+      {pinnedDms && (
+        <UserBarPinnedDmsDrawer
+          items={pinnedDms.items}
+          snapState={pinnedDms.snapState}
+          onSnapStateChange={pinnedDms.onSnapStateChange}
+          onPickDm={pinnedDms.onPickDm}
+          yielded={hasOpenExtension}
+        />
+      )}
       <div
         ref={baseRef}
         data-slot="community-user-bar-base"
+        data-pinned-dock-joined={joinedPinnedDock ? "true" : undefined}
         className={cn(
           styles.base,
           "flex items-center gap-3 border border-border/40 bg-muted px-2",
-          joinedMobileExtension
+          joinedMobileExtension || joinedPinnedDock
             ? "rounded-b-xl"
             : "rounded-xl",
         )}

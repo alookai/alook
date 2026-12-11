@@ -1,0 +1,265 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
+import { tid } from "@/lib/community/testids"
+import { UserBar } from "./user-bar"
+import { UserBarPinnedDmsDrawer } from "./user-bar-pinned-dms-drawer"
+import type {
+  UserBarPinnedDmItem,
+  UserBarPinnedDmSnapState,
+} from "./use-shell-pinned-dms-controller"
+import type { UserBarExtensionKind } from "./user-bar-extension-state"
+
+const hoverMock = vi.hoisted(() => ({ capable: true }))
+
+vi.mock("@/hooks/use-hover-capable", () => ({
+  useHoverCapable: () => hoverMock.capable,
+}))
+
+vi.mock("@/hooks/use-hydrated-client", () => ({
+  useHydratedClient: () => true,
+}))
+
+const SAMPLE_ITEMS: readonly UserBarPinnedDmItem[] = [
+  {
+    id: "dm-alice",
+    kind: "dm",
+    name: "Alice",
+    userId: "u-alice",
+    avatar: "A",
+    presence: "online",
+    unread: true,
+    active: false,
+  },
+  {
+    id: "grp-design",
+    kind: "group_dm",
+    name: "Design Core",
+    userId: "",
+    avatar: "D",
+    memberPreviews: [
+      { id: "u-alice", name: "Alice", avatar: "A", avatarVersion: 1 },
+      { id: "u-bob", name: "Bob", avatar: "B", avatarVersion: 1 },
+      { id: "u-cara", name: "Cara", avatar: "C", avatarVersion: 1 },
+    ],
+    unread: false,
+    active: true,
+  },
+]
+
+const USER = { id: "u-me", name: "Viewer", avatar: "V", presence: "online" as const }
+
+beforeEach(() => {
+  hoverMock.capable = true
+  vi.useFakeTimers()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+describe("UserBarPinnedDmsDrawer", () => {
+  it("does not mount when there are zero pinned DMs", () => {
+    const view = render(
+      <UserBarPinnedDmsDrawer
+        items={[]}
+        snapState="expanded"
+        onSnapStateChange={vi.fn()}
+        onPickDm={vi.fn()}
+      />,
+    )
+
+    expect(view.queryByTestId(tid.userBarPinnedDms)).toBeNull()
+  })
+
+  it("renders avatar-only pinned DMs with presence, unread dot, active ring, navigation, and desktop hover tooltip", () => {
+    const onPickDm = vi.fn()
+    const view = render(
+      <UserBarPinnedDmsDrawer
+        items={SAMPLE_ITEMS}
+        snapState="expanded"
+        onSnapStateChange={vi.fn()}
+        onPickDm={onPickDm}
+      />,
+    )
+
+    const drawer = view.getByTestId(tid.userBarPinnedDms)
+    expect(drawer).toHaveAttribute("data-state", "expanded")
+
+    const aliceItem = view.getByTestId(tid.userBarPinnedDmItem("dm-alice"))
+    const groupItem = view.getByTestId(tid.userBarPinnedDmItem("grp-design"))
+
+    expect(aliceItem).toHaveAttribute("href", "/c/me/dm-alice")
+    expect(aliceItem).toHaveAttribute("aria-label", "Alice, unread")
+    expect(aliceItem).toHaveAttribute("data-unread", "true")
+    expect(aliceItem.querySelector('[data-slot="community-user-bar-pinned-dm-unread"]')).not.toBeNull()
+    expect(aliceItem.querySelector('[data-presence="online"]')).not.toBeNull()
+    expect(aliceItem.textContent).not.toContain("Alice")
+
+    expect(groupItem).toHaveAttribute("href", "/c/me/grp-design")
+    expect(groupItem).toHaveAttribute("aria-current", "page")
+    expect(groupItem).toHaveAttribute("data-active", "true")
+    expect(groupItem.querySelector('[data-slot="group-dm-avatar"]')).not.toBeNull()
+    expect(groupItem.querySelector('[data-slot="community-user-bar-pinned-dm-unread"]')).toBeNull()
+
+    fireEvent.pointerEnter(aliceItem, { pointerType: "mouse" })
+    act(() => {
+      vi.advanceTimersByTime(450)
+    })
+    expect(screen.getByText("Alice")).toBeInTheDocument()
+
+    fireEvent.pointerLeave(aliceItem)
+    expect(screen.queryByText("Alice")).toBeNull()
+
+    fireEvent.click(aliceItem)
+    expect(onPickDm).toHaveBeenCalledWith("dm-alice")
+  })
+
+  it("does not mount hover tooltips on touch devices", () => {
+    hoverMock.capable = false
+    const view = render(
+      <UserBarPinnedDmsDrawer
+        items={SAMPLE_ITEMS}
+        snapState="expanded"
+        onSnapStateChange={vi.fn()}
+        onPickDm={vi.fn()}
+      />,
+    )
+
+    const aliceItem = view.getByTestId(tid.userBarPinnedDmItem("dm-alice"))
+    fireEvent.pointerEnter(aliceItem, { pointerType: "touch" })
+    fireEvent.focus(aliceItem)
+    act(() => {
+      vi.advanceTimersByTime(500)
+    })
+
+    expect(screen.queryByText("Alice")).toBeNull()
+  })
+
+  it("toggles expanded <-> collapsed via click, swipe down, and swipe up while preserving horizontal scroll drags", () => {
+    const onSnapStateChange = vi.fn()
+    const onPickDm = vi.fn()
+
+    const view = render(
+      <UserBarPinnedDmsDrawer
+        items={SAMPLE_ITEMS}
+        snapState="expanded"
+        onSnapStateChange={onSnapStateChange}
+        onPickDm={onPickDm}
+      />,
+    )
+
+    const handle = view.getByTestId(tid.userBarPinnedDmsToggle)
+    expect(handle).toHaveAttribute("aria-expanded", "true")
+
+    // Horizontal drag on the strip must not collapse the drawer.
+    const drawer = view.getByTestId(tid.userBarPinnedDms)
+    fireEvent.pointerDown(drawer, { pointerId: 1, button: 0, pointerType: "touch", clientX: 20, clientY: 100 })
+    fireEvent.pointerMove(drawer, { pointerId: 1, pointerType: "touch", clientX: 90, clientY: 108 })
+    fireEvent.pointerUp(drawer, { pointerId: 1, pointerType: "touch", clientX: 90, clientY: 108 })
+    expect(onSnapStateChange).not.toHaveBeenCalled()
+
+    // Vertical swipe down on the strip collapses without triggering click on an avatar.
+    fireEvent.pointerDown(drawer, { pointerId: 2, button: 0, pointerType: "touch", clientX: 40, clientY: 100 })
+    fireEvent.pointerMove(drawer, { pointerId: 2, pointerType: "touch", clientX: 44, clientY: 132 })
+    fireEvent.pointerUp(drawer, { pointerId: 2, pointerType: "touch", clientX: 44, clientY: 132 })
+    expect(onSnapStateChange).toHaveBeenCalledWith("collapsed")
+
+    // Clicking handle toggles to collapsed.
+    onSnapStateChange.mockClear()
+    fireEvent.pointerDown(handle, { pointerId: 3, button: 0, pointerType: "mouse", clientX: 50, clientY: 10 })
+    fireEvent.pointerUp(handle, { pointerId: 3, pointerType: "mouse", clientX: 50, clientY: 10 })
+    fireEvent.click(handle)
+    expect(onSnapStateChange).toHaveBeenCalledWith("collapsed")
+
+    // Re-render in collapsed state: centered grabber pill peeks above UserBar.
+    onSnapStateChange.mockClear()
+    view.rerender(
+      <UserBarPinnedDmsDrawer
+        items={SAMPLE_ITEMS}
+        snapState="collapsed"
+        onSnapStateChange={onSnapStateChange}
+        onPickDm={onPickDm}
+      />,
+    )
+
+    expect(view.getByTestId(tid.userBarPinnedDms)).toHaveAttribute("data-state", "collapsed")
+    const tab = view.getByTestId(tid.userBarPinnedDmsToggle)
+    expect(tab).toHaveAttribute("aria-expanded", "false")
+    expect(view.queryByTestId(tid.userBarPinnedDmItem("dm-alice"))).toBeNull()
+
+    // Vertical swipe up on collapsed grabber snaps back to expanded.
+    fireEvent.pointerDown(tab, { pointerId: 4, button: 0, pointerType: "touch", clientX: 80, clientY: 200 })
+    fireEvent.pointerMove(tab, { pointerId: 4, pointerType: "touch", clientX: 82, clientY: 176 })
+    fireEvent.pointerUp(tab, { pointerId: 4, pointerType: "touch", clientX: 82, clientY: 176 })
+    expect(onSnapStateChange).toHaveBeenCalledWith("expanded")
+
+    // Click on collapsed grabber also expands cleanly.
+    onSnapStateChange.mockClear()
+    fireEvent.pointerDown(tab, { pointerId: 5, button: 0, pointerType: "mouse", clientX: 80, clientY: 200 })
+    fireEvent.pointerUp(tab, { pointerId: 5, pointerType: "mouse", clientX: 80, clientY: 200 })
+    fireEvent.click(tab)
+    expect(onSnapStateChange).toHaveBeenCalledWith("expanded")
+  })
+
+  it("yields cleanly when Inbox, Profile, or Update extension opens and restores previous snap state on close", () => {
+    const renderUserBar = (
+      activeExtension: UserBarExtensionKind,
+      snapState: UserBarPinnedDmSnapState,
+    ) => (
+      <UserBar
+        breakpoint="desktop"
+        user={USER}
+        hasUnread={false}
+        inbox={<div>Inbox</div>}
+        inboxOpen={activeExtension === "inbox"}
+        extension={{
+          active: activeExtension,
+          inbox: <div>Inbox panel</div>,
+          profile: <div>Profile panel</div>,
+          update: activeExtension === "update" ? {
+            phase: "expanded",
+            targetMachineIds: ["m1"],
+            acceptedMachineIds: [],
+            failedMachineIds: [],
+            pendingMachineIds: [],
+          } : null,
+          updateBadgePhase: null,
+          eligibleMachines: [],
+          onOpenUpdate: vi.fn(),
+          onRequestUpdate: vi.fn(),
+          onDismiss: vi.fn(),
+        }}
+        pinnedDms={{
+          items: SAMPLE_ITEMS,
+          snapState,
+          onSnapStateChange: vi.fn(),
+          onPickDm: vi.fn(),
+        }}
+      />
+    )
+
+    const view = render(renderUserBar("none", "expanded"))
+    expect(view.getByTestId(tid.userBarPinnedDms)).toHaveAttribute("data-state", "expanded")
+    const base = view.container.querySelector('[data-slot="community-user-bar-base"]')
+    expect(base).toHaveAttribute("data-pinned-dock-joined", "true")
+
+    for (const ext of ["inbox", "profile", "update"] as const) {
+      view.rerender(renderUserBar(ext, "expanded"))
+      expect(view.queryByTestId(tid.userBarPinnedDms)).toBeNull()
+      expect(base).not.toHaveAttribute("data-pinned-dock-joined")
+    }
+
+    // Restores to expanded when extension closes.
+    view.rerender(renderUserBar("none", "expanded"))
+    expect(view.getByTestId(tid.userBarPinnedDms)).toHaveAttribute("data-state", "expanded")
+    expect(base).toHaveAttribute("data-pinned-dock-joined", "true")
+
+    // Preserves collapsed state across open/close cycle too.
+    view.rerender(renderUserBar("profile", "collapsed"))
+    expect(view.queryByTestId(tid.userBarPinnedDms)).toBeNull()
+    view.rerender(renderUserBar("none", "collapsed"))
+    expect(view.getByTestId(tid.userBarPinnedDms)).toHaveAttribute("data-state", "collapsed")
+    expect(base).not.toHaveAttribute("data-pinned-dock-joined")
+  })
+})
