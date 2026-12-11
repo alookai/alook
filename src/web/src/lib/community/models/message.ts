@@ -103,7 +103,7 @@ export function messageProfileIds(message: Partial<Pick<CommunityMessageResource
 // — never a fact about a message itself, so it never belonged on `Msg`
 // (#7). `<Message>` and any other consumer that needs the clustering
 // decision takes a `RenderMsg`, not a bare `Msg` with `grouped` spread on.
-export type RenderMsg = Msg & { grouped: boolean }
+export type RenderMsg = Msg & { grouped: boolean; avatarSeed?: string }
 
 // ── Threads / forum ──────────────────────────────────────────────────────────
 // Child-thread summaries shown in side panels and forum lists. Actual

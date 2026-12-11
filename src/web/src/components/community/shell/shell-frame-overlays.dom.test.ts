@@ -31,6 +31,9 @@ vi.mock("../messages/media/image-lightbox", () => ({
 vi.mock("../messages/media/attachment-preview-sheet", () => ({
   AttachmentPreviewSheet: host("attachment-sheet"),
 }))
+vi.mock("../messages/forwarded-messages-sheet", () => ({
+  ForwardedMessagesSheet: host("forwarded-messages-sheet"),
+}))
 vi.mock("../messages/media/open-artifact-sheet", () => ({
   OpenArtifactSheet: host("open-artifact-sheet"),
 }))
@@ -58,6 +61,15 @@ const controller = {
   closePreview: vi.fn(),
   attachmentPreview: { id: "a1", filename: "notes.txt" },
   onAttachmentPreviewOpenChange: vi.fn(),
+  forwardedPreview: {
+    card: {
+      kind: "forwarded_message",
+      sourceKind: "channel",
+      sourceLabel: "#general",
+      items: [{ authorName: "Alice", content: "Hello", createdAt: "2026-12-09T12:00:00.000Z" }],
+    },
+  },
+  onForwardedPreviewOpenChange: vi.fn(),
   activePage: { kind: "alook_page", id: "pg_1", type: "doc", title: "Launch Plan" },
   onActivePageOpenChange: vi.fn(),
   editingProfile: true,
@@ -92,6 +104,7 @@ describe("ShellFrameOverlays", () => {
       expect(renderer.container.querySelectorAll("profile-card")).toHaveLength(1)
       expect(renderer.container.querySelectorAll("image-lightbox")).toHaveLength(1)
       expect(renderer.container.querySelectorAll("attachment-sheet")).toHaveLength(1)
+      expect(renderer.container.querySelectorAll("forwarded-messages-sheet")).toHaveLength(1)
       expect(renderer.container.querySelectorAll("open-artifact-sheet")).toHaveLength(1)
       expect(renderer.container.querySelectorAll("user-settings")).toHaveLength(1)
       expect(renderer.container.querySelectorAll("crop-dialog")).toHaveLength(1)
@@ -102,6 +115,7 @@ describe("ShellFrameOverlays", () => {
     expect(types.filter((type) => type === "profile-card")).toHaveLength(1)
     expect(types.filter((type) => type === "image-lightbox")).toHaveLength(1)
     expect(types.filter((type) => type === "attachment-sheet")).toHaveLength(1)
+    expect(types.filter((type) => type === "forwarded-messages-sheet")).toHaveLength(1)
     expect(types.filter((type) => type === "open-artifact-sheet")).toHaveLength(1)
     expect(types.filter((type) => type === "user-settings")).toHaveLength(1)
     expect(types.filter((type) => type === "crop-dialog")).toHaveLength(1)
@@ -109,7 +123,8 @@ describe("ShellFrameOverlays", () => {
     expect(types.filter((type) => type === "quick-switcher-dialog")).toHaveLength(1)
     expect(types.indexOf("profile-card")).toBeLessThan(types.indexOf("image-lightbox"))
     expect(types.indexOf("image-lightbox")).toBeLessThan(types.indexOf("attachment-sheet"))
-    expect(types.indexOf("attachment-sheet")).toBeLessThan(types.indexOf("open-artifact-sheet"))
+    expect(types.indexOf("attachment-sheet")).toBeLessThan(types.indexOf("forwarded-messages-sheet"))
+    expect(types.indexOf("forwarded-messages-sheet")).toBeLessThan(types.indexOf("open-artifact-sheet"))
     expect(types.indexOf("open-artifact-sheet")).toBeLessThan(types.indexOf("dialog-root"))
     expect(types.indexOf("dialog-root")).toBeLessThan(types.indexOf("crop-dialog"))
     expect(types.indexOf("crop-dialog")).toBeLessThan(types.indexOf("extra-dialog"))
@@ -127,6 +142,8 @@ describe("ShellFrameOverlays", () => {
 
     ;(hostProps.get("attachment-sheet")?.onOpenChange as (open: boolean) => void)(false)
     expect(controller.onAttachmentPreviewOpenChange).toHaveBeenCalledWith(false)
+    ;(hostProps.get("forwarded-messages-sheet")?.onOpenChange as (open: boolean) => void)(false)
+    expect(controller.onForwardedPreviewOpenChange).toHaveBeenCalledWith(false)
     ;(hostProps.get("dialog-root")?.onOpenChange as (open: boolean) => void)(false)
     expect(controller.onUserSettingsOpenChange).toHaveBeenCalledWith(false)
     ;(hostProps.get("user-settings")?.onClose as () => void)()
@@ -158,6 +175,7 @@ describe("ShellFrameOverlays", () => {
       profile: null,
       preview: null,
       attachmentPreview: null,
+      forwardedPreview: null,
       activePage: null,
       editingProfile: false,
       pendingAvatarCrop: null,
@@ -172,6 +190,7 @@ describe("ShellFrameOverlays", () => {
     expect(renderer.container.querySelectorAll("image-lightbox")).toHaveLength(0)
     expect(renderer.container.querySelectorAll("crop-dialog")).toHaveLength(0)
     expect(renderer.container.querySelectorAll("attachment-sheet")).toHaveLength(0)
+    expect(renderer.container.querySelectorAll("forwarded-messages-sheet")).toHaveLength(0)
     expect(renderer.container.querySelectorAll("open-artifact-sheet")).toHaveLength(0)
     expect(renderer.container.querySelectorAll("user-settings")).toHaveLength(0)
     expect(hostProps.get("dialog-root")?.open).toBe(false)
@@ -181,6 +200,7 @@ describe("ShellFrameOverlays", () => {
     await waitFor(() => {
       expect(renderer.container.querySelectorAll("image-lightbox")).toHaveLength(1)
       expect(renderer.container.querySelectorAll("attachment-sheet")).toHaveLength(1)
+      expect(renderer.container.querySelectorAll("forwarded-messages-sheet")).toHaveLength(1)
       expect(renderer.container.querySelectorAll("user-settings")).toHaveLength(1)
     })
     renderer.rerender(createElement(ShellFrameOverlays, { controller: emptyController, breakpoint: "desktop" }))
@@ -189,6 +209,10 @@ describe("ShellFrameOverlays", () => {
     expect(renderer.container.querySelectorAll("crop-dialog")).toHaveLength(0)
     expect(hostProps.get("attachment-sheet")).toMatchObject({
       attachment: null,
+      open: false,
+    })
+    expect(hostProps.get("forwarded-messages-sheet")).toMatchObject({
+      target: null,
       open: false,
     })
     expect(hostProps.get("dialog-root")?.open).toBe(false)

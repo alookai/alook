@@ -322,8 +322,11 @@ function useMessageRowView({
   const htmlPreviews = selectHtmlPreviews(m.approval || m.botCreation || m.serverSetup || m.botTrigger || m.decisionCard || m.botError ? "" : visibleContent, m.attachments)
   const reactionGroup = useMessageReactionMotion(m.reactions)
 
+  const forwardedAttachmentIds = m.forwarded
+    ? new Set(m.forwarded.items.flatMap((item) => (item.attachments ?? []).map((att) => att.id)))
+    : null
   const visibleAttachments = m.attachments?.map((attachment, index) => ({ attachment, index }))
-    .filter(({ attachment }) => !attachment.id || !htmlPreviews.has(attachment.id)) ?? []
+    .filter(({ attachment }) => !attachment.id || (!htmlPreviews.has(attachment.id) && !forwardedAttachmentIds?.has(attachment.id))) ?? []
 
   const avatarMention = useMobileAvatarMention({
     onMention: onMentionAuthor,
@@ -482,7 +485,7 @@ function useMessageRowView({
             {hideAvatar ? null : m.grouped ? (
               <div className={avatarSize === 32 ? "w-8 shrink-0" : "w-10 shrink-0"} style={avatarSize !== 40 && avatarSize !== 32 ? { width: avatarSize } : undefined} />
             ) : readOnly ? (
-              <div className="shrink-0 self-start"><Avatar label={authorAvatar} seed={m.authorId} size={avatarSize} /></div>
+              <div className="shrink-0 self-start"><Avatar label={authorAvatar} seed={m.authorId ?? m.avatarSeed} size={avatarSize} /></div>
             ) : (
               <button
                 type="button"
@@ -492,7 +495,7 @@ function useMessageRowView({
                   ? `Open ${authorName} profile; long press to mention`
                   : `Open ${authorName} profile`}
               >
-                <Avatar label={authorAvatar} seed={m.authorId} size={avatarSize} />
+                <Avatar label={authorAvatar} seed={m.authorId ?? m.avatarSeed} size={avatarSize} />
               </button>
             )}
           </>,
@@ -572,7 +575,14 @@ function useMessageRowView({
                     }
                   />
                 )}
-                {m.forwarded && <ForwardedMessageCard card={m.forwarded} readOnly={readOnly} />}
+                {m.forwarded && (
+                  <ForwardedMessageCard
+                    card={m.forwarded}
+                    attachments={m.attachments}
+                    readOnly={readOnly}
+                    selectMode={selectMode}
+                  />
+                )}
               </>
             )}
 

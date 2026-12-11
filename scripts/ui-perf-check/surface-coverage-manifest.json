@@ -13,6 +13,9 @@
     "overlay:src/web/src/components/community/messages/forward-message-dialog.tsx": [
       "message_click"
     ],
+    "overlay:src/web/src/components/community/messages/forwarded-messages-sheet.tsx": [
+      "message_click"
+    ],
     "overlay:src/web/src/components/community/shell/community-panel.tsx": [
       "member_sidebar"
     ],

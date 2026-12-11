@@ -127,7 +127,12 @@ describe("ForwardMessageDialog", () => {
     )
 
     expect(view.getByTestId(tid.forwardDialog)).toBeTruthy()
-    expect(view.getByTestId("forward-quick-pick-dm-claire")).toBeTruthy()
+    expect(view.getByTestId(tid.forwardDialog)).toHaveClass(
+      "h-[calc(var(--app-overlay-safe-height,100dvh)*0.9)]",
+    )
+    const quickPickRail = view.baseElement.querySelector('[data-slot="forward-quick-pick-rail"]')
+    expect(quickPickRail).toHaveClass("flex-nowrap", "overflow-x-auto", "scrollbar-none")
+    expect(view.getByTestId("forward-quick-pick-dm-claire")).toHaveClass("shrink-0", "whitespace-nowrap")
     expect(view.getByTestId("forward-rail-dms")).toBeTruthy()
     expect(view.getByTestId("forward-target-dm-claire")).toBeTruthy()
 

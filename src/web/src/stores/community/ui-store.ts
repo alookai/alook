@@ -1,15 +1,24 @@
 import { createStore } from "@tanstack/store"
 import type React from "react"
-import type { FileAttachment, ImagePreview, ReplyTarget } from "@/lib/community/models/message"
+import type { ForwardedMessageEmbed } from "@alook/shared"
+import type { Attachment, FileAttachment, ImagePreview, ReplyTarget } from "@/lib/community/models/message"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import type { CommunityOnboardingState } from "@/lib/community-onboarding"
 import type { CommunityWsSubscription } from "@/lib/community/ws/ws-connection-types"
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
+export type ForwardedMessagesPreviewTarget = {
+  card: ForwardedMessageEmbed
+  attachments?: readonly Attachment[]
+  readOnly?: boolean
+  onOpenSourceRef?: (ref: string) => void
+}
+
 export type CommunityUiHandlers = {
   previewImage?: (image: ImagePreview) => void
   previewAttachment?: (attachment: FileAttachment) => void
+  previewForwardedMessages?: (target: ForwardedMessagesPreviewTarget) => void
   openPage?: (page: AlookPageOpenTarget) => void
   openProfile?: (name: string, e: React.MouseEvent, discriminator?: string, userId?: string) => void
   goBackMobile?: (parentPath?: string) => void

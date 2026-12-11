@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 388,
+    "composition": 390,
     "environment": 15,
     "direct": 176,
     "nonvisual": 33
@@ -3732,21 +3732,51 @@
       "source": "src/web/src/components/community/messages/forwarded-message-card.tsx",
       "application": "Web",
       "candidates": [
-        "BundleForwardedItem",
-        "ConnectedForwardedSourceLink",
-        "ForwardedAttachmentChips",
-        "ForwardedMessageCard",
-        "Icon",
-        "SingleForwardedItem"
+        "AttachmentIcon",
+        "ConnectedForwardedCardTrigger",
+        "ForwardedCardTriggerButton",
+        "ForwardedCompactItemRow",
+        "ForwardedMessageCard"
       ],
       "kind": "direct",
       "examples": [
         {
           "story": "web-business-forward-message--forwarded-message-cards",
-          "region": "ForwardedMessageCard single public-channel forward and multi-message collapsible private DM forward"
+          "region": "ForwardedMessageCard compact single-line public-channel and multi-message private DM forwards"
         }
       ],
       "reason": "The authored story mounts ForwardedMessageCard directly in both single-message and multi-message bundle configurations."
+    },
+    {
+      "source": "src/web/src/components/community/messages/forwarded-message-source.tsx",
+      "application": "Web",
+      "candidates": [
+        "ConnectedForwardedSourceLink",
+        "ForwardedSourceLink"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-forward-message--forwarded-message-cards",
+          "region": "ForwardedSourceLink inside ForwardedMessageCard footer and ForwardedMessagesSheet header"
+        }
+      ],
+      "reason": "The authored story renders ForwardedSourceLink inside both ForwardedMessageCard and ForwardedMessagesSheet."
+    },
+    {
+      "source": "src/web/src/components/community/messages/forwarded-messages-sheet.tsx",
+      "application": "Web",
+      "candidates": [
+        "ForwardedMessagesSheet"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-forward-message--forwarded-message-cards",
+          "region": "Click a ForwardedMessageCard preview to open ForwardedMessagesSheet with the full forwarded conversation"
+        }
+      ],
+      "reason": "The authored story mounts ForwardedMessagesSheet alongside ForwardedMessageCard so clicking a card opens the full conversation sheet."
     },
     {
       "source": "src/web/src/components/community/messages/list/message-channel-controller.tsx",
@@ -6121,6 +6151,7 @@
       "application": "Web",
       "candidates": [
         "AttachmentPreviewSheet",
+        "ForwardedMessagesSheet",
         "ImageCropDialog",
         "ImageLightbox",
         "ProfileCard",

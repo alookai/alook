@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => {
   const handlers = {
     previewImage: vi.fn(),
     previewAttachment: vi.fn(),
+    previewForwardedMessages: vi.fn(),
     openPage: vi.fn(),
     openProfile: vi.fn(),
     navigate: vi.fn(),
@@ -64,6 +65,7 @@ const mocks = vi.hoisted(() => {
     profile: {
       previewImage: handlers.previewImage,
       previewAttachment: handlers.previewAttachment,
+      previewForwardedMessages: handlers.previewForwardedMessages,
       openPage: handlers.openPage,
       openProfile: handlers.openProfile,
     },
@@ -612,6 +614,7 @@ describe("ShellFrame orchestration", () => {
       "openPage",
       "openProfile",
       "previewAttachment",
+      "previewForwardedMessages",
       "previewImage",
       "replacePath",
     ])
