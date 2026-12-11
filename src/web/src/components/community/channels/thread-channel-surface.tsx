@@ -354,6 +354,13 @@ export function ThreadChannelSurface({
             localSubmitVersion: controller.localSubmitVersion,
             typingScope: controller.typingScope,
             typingUsers: controller.typingUsers,
+            composerAccessoryEnd: canWrite && isReadOnly ? (
+              <ChannelReadOnlyWriterNotice
+                inline
+                canManagePosters={canManagePosters}
+                onManagePosters={canManagePosters ? () => setRightPanel("members") : undefined}
+              />
+            ) : undefined,
           }}
           footerProps={{
             "data-onboarding-target": "channel-composer",
@@ -362,14 +369,7 @@ export function ThreadChannelSurface({
           }}
           inputActive={inputActive}
           footer={canWrite ? (
-            <>
-              {isReadOnly && (
-                <ChannelReadOnlyWriterNotice
-                  canManagePosters={canManagePosters}
-                  onManagePosters={canManagePosters ? () => setRightPanel("members") : undefined}
-                />
-              )}
-              <Composer
+            <Composer
                 ref={mentionInsertion.composerRef}
                 channel={displayName}
                 context="thread"
@@ -386,7 +386,6 @@ export function ThreadChannelSurface({
                 deferEditorMount={breakpoint === "mobile"}
                 draftKey={`${serverId ?? "dm"}/${channelId}`}
               />
-            </>
           ) : (
             <ChannelReadOnlyBanner />
           )}
