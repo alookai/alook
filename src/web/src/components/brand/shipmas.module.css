@@ -275,15 +275,15 @@
   box-shadow: 2px 2px 0 var(--shipmas-gold);
 }
 
-/* ── Composer Neobrutalist Console Frame & Color-Block Keys ── */
-.theme [data-slot="community-composer-base"] {
+/* ── Composer Neobrutalist Console Frame & Color-Block Keys (skip frameless forum body) ── */
+.theme [data-slot="community-composer-base"]:not([class~="bg-transparent"]) {
   border-radius: 4px;
   background-color: #16110c;
   border: 2px solid rgba(246, 231, 200, 0.32);
   box-shadow: 3px 3px 0 #050403;
 }
 
-.theme [data-slot="community-composer-base"]:focus-within {
+.theme [data-slot="community-composer-base"]:not([class~="bg-transparent"]):focus-within {
   border-color: var(--shipmas-gold);
   box-shadow: 3px 3px 0 var(--shipmas-vermilion);
 }
@@ -473,18 +473,23 @@
   box-shadow: 2px 2px 0 var(--shipmas-ink);
 }
 
-/* ── Inputs & Textareas ── */
-.theme [data-slot="input"],
-.theme [data-slot="textarea"] {
-  border-radius: 3px;
-  background-color: #16110c;
-  border: 2px solid rgba(246, 231, 200, 0.28);
+/* ── Inputs & Textareas (preserve frameless inline titles and border-0 fields) ── */
+.theme [data-slot="input"]:not([data-variant="frameless"], [class~="border-0"]),
+.theme [data-slot="textarea"]:not([class~="border-0"]),
+.theme[data-server-theme="shipmas"] [data-slot="input"]:not([data-variant="frameless"], [class~="border-0"]),
+.theme[data-server-theme="shipmas"] [data-slot="textarea"]:not([class~="border-0"]) {
+  border-radius: 3px !important;
+  background-color: #16110c !important;
+  border: 2px solid rgba(246, 231, 200, 0.28) !important;
+  box-shadow: none !important;
 }
 
-.theme [data-slot="input"]:focus-visible,
-.theme [data-slot="textarea"]:focus-visible {
-  border-color: var(--shipmas-gold);
-  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+.theme [data-slot="input"]:not([data-variant="frameless"], [class~="border-0"]):focus-visible,
+.theme [data-slot="textarea"]:not([class~="border-0"]):focus-visible,
+.theme[data-server-theme="shipmas"] [data-slot="input"]:not([data-variant="frameless"], [class~="border-0"]):focus-visible,
+.theme[data-server-theme="shipmas"] [data-slot="textarea"]:not([class~="border-0"]):focus-visible {
+  border-color: var(--shipmas-gold) !important;
+  box-shadow: 2px 2px 0 var(--shipmas-vermilion) !important;
 }
 
 /* ── Neobrutalist Popovers, Menus, Dialogs & Tooltips ── */
@@ -516,18 +521,37 @@
   box-shadow: 4px 4px 0 #050403;
 }
 
-.theme [data-slot="tabs-list"] {
-  border-radius: 3px;
-  background-color: #14100b;
-  border: 2px solid rgba(246, 231, 200, 0.24);
+.theme [data-slot="tabs-list"]:not([data-variant="line"]),
+.theme[data-server-theme="shipmas"] [data-slot="tabs-list"]:not([data-variant="line"]) {
+  height: auto !important;
+  padding: 4px 6px 6px 4px !important;
+  gap: 4px;
+  border-radius: 3px !important;
+  background-color: #14100b !important;
+  border: 2px solid rgba(246, 231, 200, 0.24) !important;
+  box-shadow: none !important;
 }
 
-.theme [data-slot="tabs-trigger"][data-active] {
-  border-radius: 2px;
-  background-color: var(--shipmas-cream);
-  color: var(--shipmas-ink);
+.theme [data-slot="tabs-list"]:not([data-variant="line"]) [data-slot="tabs-indicator"],
+.theme[data-server-theme="shipmas"] [data-slot="tabs-list"]:not([data-variant="line"]) [data-slot="tabs-indicator"] {
+  display: none !important;
+}
+
+.theme [data-slot="tabs-list"]:not([data-variant="line"]) [data-slot="tabs-trigger"],
+.theme[data-server-theme="shipmas"] [data-slot="tabs-list"]:not([data-variant="line"]) [data-slot="tabs-trigger"] {
+  height: auto !important;
+  border-radius: 2px !important;
+}
+
+.theme [data-slot="tabs-list"]:not([data-variant="line"]) [data-slot="tabs-trigger"][data-active],
+.theme[data-server-theme="shipmas"] [data-slot="tabs-list"]:not([data-variant="line"]) [data-slot="tabs-trigger"][data-active] {
+  border-radius: 2px !important;
+  background: var(--shipmas-cream) !important;
+  background-color: var(--shipmas-cream) !important;
+  color: var(--shipmas-ink) !important;
   font-weight: 700;
-  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+  text-shadow: none !important;
+  box-shadow: 2px 2px 0 var(--shipmas-vermilion) !important;
 }
 
 .theme [data-slot="switch"][data-checked] {
@@ -546,9 +570,11 @@
   border-right: 1px solid rgba(246, 231, 200, 0.14);
 }
 
-.theme [data-alook="settings-nav"] [data-slot="tabs-list"] {
-  background-color: transparent;
-  border: 0;
+.theme [data-alook="settings-nav"] [data-slot="tabs-list"],
+.theme[data-server-theme="shipmas"] [data-alook="settings-nav"] [data-slot="tabs-list"] {
+  background-color: transparent !important;
+  border: 0 !important;
+  padding: 0 4px 4px 0 !important;
   gap: 0.25rem;
 }
 
@@ -760,12 +786,12 @@
   border-color: rgba(242, 184, 75, 0.48);
 }
 
-/* Composer Focus: Subtle Corner Holiday Stamp */
-.theme [data-slot="community-composer-base"] {
+/* Composer Focus: Subtle Corner Holiday Stamp (chat composer only, not frameless forum body) */
+.theme [data-slot="community-composer-base"]:not([class~="bg-transparent"]) {
   position: relative;
 }
 
-.theme [data-slot="community-composer-base"]:focus-within::after {
+.theme [data-slot="community-composer-base"]:not([class~="bg-transparent"]):focus-within::after {
   content: "✦ SHIPMAS";
   position: absolute;
   top: -18px;
