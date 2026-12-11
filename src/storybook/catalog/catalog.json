@@ -10762,6 +10762,36 @@
       "source": "src/storybook/stories/business/navigation.stories.tsx"
     },
     {
+      "id": "web-business-navigation--rail-seam-and-unread",
+      "title": "Web/Business/Navigation",
+      "name": "Rail Seam And Unread",
+      "source": "src/storybook/stories/business/navigation.stories.tsx"
+    },
+    {
+      "id": "web-business-navigation--rail-seam-flush-top",
+      "title": "Web/Business/Navigation",
+      "name": "Rail Seam Flush Top",
+      "source": "src/storybook/stories/business/navigation.stories.tsx"
+    },
+    {
+      "id": "web-business-navigation--rail-seam-technostalgia",
+      "title": "Web/Business/Navigation",
+      "name": "Rail Seam Technostalgia",
+      "source": "src/storybook/stories/business/navigation.stories.tsx"
+    },
+    {
+      "id": "web-business-navigation--rail-seam-technostalgia-dark",
+      "title": "Web/Business/Navigation",
+      "name": "Rail Seam Technostalgia Dark",
+      "source": "src/storybook/stories/business/navigation.stories.tsx"
+    },
+    {
+      "id": "web-business-navigation--rail-seam-shipmas",
+      "title": "Web/Business/Navigation",
+      "name": "Rail Seam Shipmas",
+      "source": "src/storybook/stories/business/navigation.stories.tsx"
+    },
+    {
       "id": "web-business-open-artifact--cards",
       "title": "Web/Business/Open Artifact",
       "name": "Cards",

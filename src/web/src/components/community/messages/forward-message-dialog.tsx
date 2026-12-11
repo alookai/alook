@@ -131,7 +131,7 @@ function ForwardRailActiveTab({ geometry }: { geometry: RailActiveTabGeometry })
       data-slot="community-server-rail-active-tab"
       data-animate={geometry.animate ? "true" : undefined}
       data-folder-transition={geometry.folderTransition ? "true" : undefined}
-      data-flush-top={geometry.flushTop ? "true" : undefined}
+      data-flush-top={geometry.flushTop && geometry.visible ? "true" : undefined}
       className="alook-rail-active-tab"
       style={{
         left: `${geometry.left}px`,
@@ -142,7 +142,6 @@ function ForwardRailActiveTab({ geometry }: { geometry: RailActiveTabGeometry })
     >
       <span className="alook-rail-active-tab-scoop" data-corner="top" />
       <span className="alook-rail-active-tab-scoop" data-corner="bottom" />
-      <span className="alook-rail-active-tab-top-bridge" />
     </div>
   )
 }

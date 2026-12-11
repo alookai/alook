@@ -2452,9 +2452,14 @@ html[data-community-startup-active] body {
 
 :where([data-alook="app-surface"]) {
   border-top-left-radius: var(--shell-radius, 0.75rem);
+  transition: border-top-left-radius 200ms ease-out;
   border-width: 0;
   border-color: transparent;
   box-shadow: 0 0 0 var(--shell-edge-width, 1px) var(--shell-edge-color, var(--border));
+}
+
+[data-community-rail]:has(.alook-rail-active-tab[data-flush-top="true"]) + * > [data-alook="app-surface"] {
+  border-top-left-radius: 0;
 }
 
 :where([data-alook="app-surface"]) :where([data-slot="resizable-handle"][aria-orientation="vertical"])::before {
@@ -2986,9 +2991,9 @@ html[data-community-startup-active] body {
     animation: none;
   }
 
+  [data-alook="app-surface"],
   .alook-rail-active-tab,
-  .alook-rail-active-tab-scoop,
-  .alook-rail-active-tab-top-bridge {
+  .alook-rail-active-tab-scoop {
     transition: none !important;
   }
 }
@@ -3028,9 +3033,25 @@ html[data-community-startup-active] body {
   z-index: 0;
   pointer-events: none;
   background-color: var(--shell-active-sidebar-bg, var(--sidebar));
-  box-shadow: 0 0 0 var(--shell-edge-width, 1px) var(--shell-active-sidebar-edge, var(--shell-edge-color, var(--border)));
   border-top-left-radius: 16px;
   border-bottom-left-radius: 16px;
+}
+
+.alook-rail-active-tab::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow:
+    0 0 0 var(--shell-edge-width, 1px) var(--shell-active-sidebar-edge, var(--shell-edge-color, var(--border))),
+    0 0 0 var(--shell-edge-width, 1px) var(--app-frame);
+  clip-path: inset(
+    calc(max(1px, var(--shell-edge-width, 1px)) * -2)
+    0
+    calc(max(1px, var(--shell-edge-width, 1px)) * -2)
+    calc(max(1px, var(--shell-edge-width, 1px)) * -2)
+  );
+  pointer-events: none;
 }
 
 .alook-rail-active-tab[data-animate="true"] {
@@ -3048,14 +3069,15 @@ html[data-community-startup-active] body {
     opacity 150ms ease-out;
 }
 
-/* Seam bridge covering [data-alook="app-surface"]'s left hairline along the active tab's inner height */
+/* Seam seal covering [data-alook="app-surface"]'s outer left hairline (x in [-E, 0])
+ * and sub-pixel scoop junctions strictly within x <= 0 so ChannelUnreadIndicator is never clipped. */
 .alook-rail-active-tab::after {
   content: "";
   position: absolute;
   top: -1px;
   bottom: -1px;
-  right: -2px;
-  width: 2.5px;
+  right: 0;
+  width: max(2px, calc(var(--shell-edge-width, 1px) + 1px));
   background-color: var(--shell-active-sidebar-bg, var(--sidebar));
 }
 
@@ -3103,24 +3125,6 @@ html[data-community-startup-active] body {
 
 .alook-rail-active-tab[data-flush-top="true"] .alook-rail-active-tab-scoop[data-corner="top"] {
   opacity: 0;
-}
-
-.alook-rail-active-tab-top-bridge {
-  position: absolute;
-  top: 0;
-  right: -12px;
-  width: 12px;
-  height: 14px;
-  background-color: var(--shell-active-sidebar-bg, var(--sidebar));
-  box-shadow:
-    0 calc(var(--shell-edge-width, 1px) * -1) 0 0 var(--shell-active-sidebar-edge, var(--shell-edge-color, var(--border))),
-    0 calc(var(--shell-edge-width, 1px) * -1) 0 0 var(--app-frame);
-  opacity: 0;
-  transition: opacity 200ms ease-out;
-}
-
-.alook-rail-active-tab[data-flush-top="true"] .alook-rail-active-tab-top-bridge {
-  opacity: 1;
 }
 
 @media (prefers-contrast: more) {
