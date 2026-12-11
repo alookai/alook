@@ -1,8 +1,9 @@
 import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { expect, waitFor } from "storybook/test"
+import { expect, userEvent, waitFor } from "storybook/test"
 import type { ForwardedMessageEmbed } from "@alook/shared"
 import shipmas from "@/components/brand/shipmas.module.css"
+import technostalgia from "@/components/brand/technostalgia.module.css"
 import { Button } from "@/components/ui/button"
 import { DmHeader } from "@/components/community/channels/dm/dm-header"
 import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
@@ -471,6 +472,165 @@ export const ForwardedMessageCards: Story = {
 
 export const PinnedDmSidebar: Story = {
   render: () => <PinnedDmSidebarShowcase />,
+}
+
+function makePinnedGroupDms(pinnedCount: 1 | 2 | 3): DM[] {
+  const base: DM[] = [
+    {
+      id: `grp-${pinnedCount}-a`,
+      userId: "u-a",
+      kind: "dm",
+      name: "Claire",
+      discriminator: "1042",
+      avatar: "C",
+      avatarVersion: 0,
+      status: "online",
+      preview: "Pinned conversation 1",
+      activityAt: "2026-12-09T12:00:00.000Z",
+      pinnedAt: "2026-12-09T12:00:00.000Z",
+    },
+    {
+      id: `grp-${pinnedCount}-b`,
+      userId: "u-b",
+      kind: "dm",
+      name: "Bob",
+      discriminator: "2048",
+      avatar: "B",
+      avatarVersion: 0,
+      status: "online",
+      preview: "Pinned conversation 2",
+      activityAt: "2026-12-09T11:30:00.000Z",
+      pinnedAt: pinnedCount >= 2 ? "2026-12-09T11:30:00.000Z" : null,
+    },
+    {
+      id: `grp-${pinnedCount}-c`,
+      userId: "u-c",
+      kind: "dm",
+      name: "Alice",
+      discriminator: "3096",
+      avatar: "A",
+      avatarVersion: 0,
+      status: "offline",
+      preview: "Pinned conversation 3",
+      activityAt: "2026-12-09T11:00:00.000Z",
+      pinnedAt: pinnedCount >= 3 ? "2026-12-09T11:00:00.000Z" : null,
+    },
+    {
+      id: `grp-${pinnedCount}-d`,
+      userId: "u-d",
+      kind: "dm",
+      name: "Devon",
+      discriminator: "4120",
+      avatar: "D",
+      avatarVersion: 0,
+      status: "online",
+      preview: "Unpinned conversation",
+      activityAt: "2026-12-09T10:30:00.000Z",
+      pinnedAt: null,
+    },
+  ]
+  return sortDmsByActivity(base)
+}
+
+function PinnedDmGroupsShowcase({
+  pack = "default",
+  dark = false,
+}: {
+  pack?: "default" | "technostalgia"
+  dark?: boolean
+}) {
+  const [activeByPanel, setActiveByPanel] = useState<Record<number, string>>({
+    1: "grp-1-a",
+    2: "grp-2-b",
+    3: "grp-3-b",
+  })
+  const themeClass = pack === "technostalgia" ? technostalgia.theme : ""
+  const modeAttrs = pack === "technostalgia" ? { "data-tn-mode": dark ? "dark" : "light" } : {}
+  const counts: Array<1 | 2 | 3> = [1, 2, 3]
+  return (
+    <AccountFixtures>
+      <div
+        {...modeAttrs}
+        className={`${themeClass} flex flex-wrap items-start gap-4 bg-background p-4 text-foreground`}
+      >
+        {counts.map((count) => (
+          <div key={count} className="flex w-64 max-w-full flex-col gap-1.5">
+            <div className="px-1 text-xs font-medium text-muted-foreground">
+              {count === 1 ? "1 pinned (single)" : `${count} pinned (${count === 2 ? "top / bottom" : "top / middle / bottom"})`}
+            </div>
+            <div className="flex h-112 w-full flex-col overflow-hidden rounded-xl border border-border bg-sidebar">
+              <DmSidebar
+                dms={makePinnedGroupDms(count)}
+                activeDm={activeByPanel[count] ?? null}
+                onPickDm={(id) => setActiveByPanel((prev) => ({ ...prev, [count]: id }))}
+                onShowFriends={() => {}}
+              />
+            </div>
+          </div>
+        ))}
+      </div>
+    </AccountFixtures>
+  )
+}
+
+async function assertPinnedGroupRadii(canvasElement: HTMLElement, expectedCornerPx?: string) {
+  await waitFor(async () => {
+    const single = canvasElement.querySelector<HTMLElement>('[data-testid="community-dm-row-grp-1-a"]')
+    const pairTop = canvasElement.querySelector<HTMLElement>('[data-testid="community-dm-row-grp-2-a"]')
+    const pairBottom = canvasElement.querySelector<HTMLElement>('[data-testid="community-dm-row-grp-2-b"]')
+    const trioTop = canvasElement.querySelector<HTMLElement>('[data-testid="community-dm-row-grp-3-a"]')
+    const trioMid = canvasElement.querySelector<HTMLElement>('[data-testid="community-dm-row-grp-3-b"]')
+    const trioBottom = canvasElement.querySelector<HTMLElement>('[data-testid="community-dm-row-grp-3-c"]')
+    const unpinned = canvasElement.querySelector<HTMLElement>('[data-testid="community-dm-row-grp-3-d"]')
+    await expect(single).not.toBeNull()
+    await expect(pairTop).not.toBeNull()
+    await expect(pairBottom).not.toBeNull()
+    await expect(trioTop).not.toBeNull()
+    await expect(trioMid).not.toBeNull()
+    await expect(trioBottom).not.toBeNull()
+    await expect(unpinned).not.toBeNull()
+
+    const radii = (el: HTMLElement) => {
+      const s = getComputedStyle(el)
+      return [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomRightRadius, s.borderBottomLeftRadius]
+    }
+    const corner = expectedCornerPx ?? getComputedStyle(unpinned!).borderTopLeftRadius
+    await expect(Number.parseFloat(corner)).toBeGreaterThan(0)
+    await expect(radii(single!)).toEqual([corner, corner, corner, corner])
+    await expect(radii(pairTop!)).toEqual([corner, corner, "0px", "0px"])
+    await expect(radii(pairBottom!)).toEqual(["0px", "0px", corner, corner])
+    await expect(radii(trioTop!)).toEqual([corner, corner, "0px", "0px"])
+    await expect(radii(trioMid!)).toEqual(["0px", "0px", "0px", "0px"])
+    await expect(radii(trioBottom!)).toEqual(["0px", "0px", corner, corner])
+    await expect(radii(unpinned!)).toEqual([corner, corner, corner, corner])
+
+    await userEvent.hover(trioTop!)
+    await expect(radii(trioTop!)).toEqual([corner, corner, "0px", "0px"])
+    await userEvent.hover(trioBottom!)
+    await expect(radii(trioBottom!)).toEqual(["0px", "0px", corner, corner])
+  })
+}
+
+export const PinnedDmGroups: Story = {
+  render: () => <PinnedDmGroupsShowcase />,
+  play: async ({ canvasElement }) => {
+    await assertPinnedGroupRadii(canvasElement)
+  },
+}
+
+export const PinnedDmGroupsTechnostalgia: Story = {
+  render: () => <PinnedDmGroupsShowcase pack="technostalgia" />,
+  play: async ({ canvasElement }) => {
+    await assertPinnedGroupRadii(canvasElement, "10px")
+  },
+}
+
+export const PinnedDmGroupsTechnostalgiaDark: Story = {
+  globals: { theme: "dark" },
+  render: () => <PinnedDmGroupsShowcase pack="technostalgia" dark />,
+  play: async ({ canvasElement }) => {
+    await assertPinnedGroupRadii(canvasElement, "10px")
+  },
 }
 
 function parseRgbChannels(cssColor: string): [number, number, number] | null {

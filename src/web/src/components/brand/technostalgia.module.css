@@ -2352,6 +2352,15 @@
   border-radius: 10px !important;
   transition: background-color 140ms ease-out, box-shadow 140ms ease-out, transform 90ms ease-out;
 }
+.theme :is([data-testid^="community-dm-row-"], [data-slot="forward-dm-row"])[data-pinned-group="top"] {
+  border-radius: 10px 10px 0 0 !important;
+}
+.theme :is([data-testid^="community-dm-row-"], [data-slot="forward-dm-row"])[data-pinned-group="middle"] {
+  border-radius: 0 !important;
+}
+.theme :is([data-testid^="community-dm-row-"], [data-slot="forward-dm-row"])[data-pinned-group="bottom"] {
+  border-radius: 0 0 10px 10px !important;
+}
 .theme :is([data-testid^="community-dm-row-"], [data-slot="forward-dm-row"]):active { transform: translateY(1px); }
 .theme :is([data-testid^="community-dm-row-"], [data-slot="forward-dm-row"])[class~="bg-sidebar-accent"] {
   background: color-mix(in oklab, var(--tn-text) 6%, var(--sidebar)) !important;
