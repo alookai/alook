@@ -38,6 +38,7 @@ import {
   userBarExtensionReducer,
 } from "./user-bar/user-bar-extension-state"
 import { useShellDaemonUpdateController } from "./user-bar/use-shell-daemon-update-controller"
+import { useShellPinnedDmsController } from "./user-bar/use-shell-pinned-dms-controller"
 import { flushOwnerServerDeleteRouteCommit } from "@/lib/community/ws/scope-eviction"
 import {
   observeOwnerServerDeleteRouteCommit,
@@ -195,6 +196,20 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
     userId: currentUser.id,
     extensionState: userBarExtension,
     dispatch: dispatchUserBarExtension,
+  })
+  const activeDmId = displayedModule.main.kind === "dm"
+    ? (displayedChannel?.id === displayedModule.main.dmId
+      && displayedChannel.serverId === null
+      && displayedChannel.parentChannelId
+        ? displayedChannel.parentChannelId
+        : displayedModule.main.dmId)
+    : null
+  const onPickPinnedDm = useCallback((dmId: string) => {
+    navigation.push(dmHref(dmId))
+  }, [navigation])
+  const pinnedDms = useShellPinnedDmsController({
+    activeDmId,
+    onPickDm: onPickPinnedDm,
   })
   const inboxOnOpenChange = inbox.onOpenChange
   const closeProfile = profile.closeProfile
@@ -417,6 +432,7 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
       inboxOpening={inboxOpenRequest !== null}
       userBarExtension={userBarExtension}
       daemonUpdate={daemonUpdate}
+      pinnedDms={pinnedDms}
       onUserBarInboxOpenChange={onUserBarInboxOpenChange}
       onUserBarOpenProfile={onUserBarOpenProfile}
       onUserBarOpenUpdate={onUserBarOpenUpdate}

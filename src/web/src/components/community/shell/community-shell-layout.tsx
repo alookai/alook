@@ -37,6 +37,7 @@ import {
   COMMUNITY_SIDEBAR_MAX_WIDTH,
   COMMUNITY_SIDEBAR_MIN_WIDTH,
   COMMUNITY_SEPARATOR_WIDTH,
+  COMMUNITY_USER_BAR_BASE_HEIGHT,
   COMMUNITY_USER_BAR_HEIGHT_CSS,
   desktopSidebarRestoreTarget,
   desktopUserBarInitialOverlayCssWidth,
@@ -73,6 +74,7 @@ type CommunityShellLayoutProps = {
   sidebar: ReactNode
   main: ReactNode
   userBar: ReactNode
+  userBarClearancePx?: number
   overlays?: ReactNode
   busy?: boolean
   label?: string
@@ -119,6 +121,7 @@ export function CommunityShellLayout({
   sidebar,
   main,
   userBar,
+  userBarClearancePx = COMMUNITY_USER_BAR_BASE_HEIGHT,
   overlays,
   busy,
   label,
@@ -814,7 +817,12 @@ export function CommunityShellLayout({
               data-alook="shell-sidebar"
               data-mobile-active={sidebarMobileActive || undefined}
               data-mobile-hidden={sidebarMobileHidden || undefined}
-              style={!preview ? { overflow: "visible", isolation: "isolate" } : undefined}
+              style={{
+                ...(!preview ? { overflow: "visible", isolation: "isolate" } : {}),
+                ...(userBarClearancePx !== COMMUNITY_USER_BAR_BASE_HEIGHT && (isDesktop || breakpoint === "mobile" || isInitial)
+                  ? { paddingBottom: `${userBarClearancePx}px` }
+                  : {}),
+              }}
               className={cn(
                 "relative flex flex-col bg-sidebar",
                 (isDesktop || breakpoint === "mobile" || isInitial) && "pb-15",
@@ -935,7 +943,9 @@ export function CommunityShellLayout({
               aria-hidden
               className="pointer-events-none absolute inset-x-0 bottom-0 -z-10"
               style={{
-                height: COMMUNITY_USER_BAR_HEIGHT_CSS,
+                height: userBarClearancePx === COMMUNITY_USER_BAR_BASE_HEIGHT
+                  ? COMMUNITY_USER_BAR_HEIGHT_CSS
+                  : `${userBarClearancePx}px`,
                 backgroundImage: "linear-gradient(to top, var(--app-frame), transparent), linear-gradient(to top, var(--shell-active-sidebar-bg, var(--sidebar)), transparent)",
                 backgroundSize: `${COMMUNITY_RAIL_WIDTH}px 100%, calc(100% - ${COMMUNITY_RAIL_WIDTH}px) 100%`,
                 backgroundPosition: "left bottom, right bottom",

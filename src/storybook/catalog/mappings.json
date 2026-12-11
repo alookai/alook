@@ -3632,6 +3632,20 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/shell/user-bar/user-bar-pinned-dms-drawer.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-user-bar-pinned-dms--desktop-expanded",
+        "region": "Expanded horizontal avatar dock attached above UserBar with grabber, unread dot, presence, and active ring"
+      },
+      {
+        "story": "web-business-user-bar-pinned-dms--desktop-collapsed",
+        "region": "Collapsed centered grabber pill inset inside top of UserBar"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/shell/user-bar/user-bar-popover.tsx": {
     "kind": "composition",
     "examples": [

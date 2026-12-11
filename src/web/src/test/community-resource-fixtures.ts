@@ -86,6 +86,7 @@ export function dmListRowFixture(fields: Partial<import("@/lib/community/models/
   return { id: fields.id, userId: fields.userId, preview: fields.preview ?? "", profile, channel,
     activityAt: fields.activityAt ?? channel.lastMessageAt ?? channel.createdAt,
     unread: fields.unread ?? false,
+    ...(fields.pinnedAt === undefined ? {} : { pinnedAt: fields.pinnedAt }),
     ...(fields.lastUnreadSeq === undefined ? {} : { lastUnreadSeq: fields.lastUnreadSeq }),
     memberships: [viewerId, fields.userId].map(userId => ({ channelId: fields.id, userId, relation: "access" as const, source: "added" as const, isCreator: false, role: null, memberId: null })),
   }

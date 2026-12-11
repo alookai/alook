@@ -27,8 +27,10 @@ import type { useShellRailController } from "./rail/use-shell-rail-controller"
 import type { useShellProfileController } from "./user-bar/use-shell-profile-controller"
 import type { useShellInboxController } from "./inbox/use-shell-inbox-controller"
 import type { useShellDaemonUpdateController } from "./user-bar/use-shell-daemon-update-controller"
+import type { useShellPinnedDmsController } from "./user-bar/use-shell-pinned-dms-controller"
 import type { UserBarExtensionState } from "./user-bar/user-bar-extension-state"
 import { userBarUpdateBadgePhase } from "./user-bar/user-bar-extension-state"
+import { userBarClearanceHeight, type UserBarPinnedDmDockMode } from "./shell-frame-geometry"
 import type { OpenProfile } from "../social/profile-types"
 import { useRunningOwnedBots } from "@/hooks/community/use-running-owned-bots"
 import { ProfileRunningBotsCard } from "@/components/community/social/profile-running-bots-card"
@@ -135,6 +137,7 @@ type Props = Pick<ShellFrameProps, "sidebar" | "children" | "extraDialogs"> & {
   inboxOpening: boolean
   userBarExtension: UserBarExtensionState
   daemonUpdate: ReturnType<typeof useShellDaemonUpdateController>
+  pinnedDms?: ReturnType<typeof useShellPinnedDmsController>
   onUserBarInboxOpenChange: (open: boolean) => void
   onUserBarOpenProfile: OpenProfile
   onUserBarOpenUpdate: () => void
@@ -155,6 +158,7 @@ export function ShellFrameView({
   inboxOpening,
   userBarExtension,
   daemonUpdate,
+  pinnedDms,
   onUserBarInboxOpenChange,
   onUserBarOpenProfile,
   onUserBarOpenUpdate,
@@ -297,6 +301,21 @@ export function ShellFrameView({
     profileElement,
     userBarExtension,
   ])
+  const pinnedDockMode: UserBarPinnedDmDockMode =
+    pinnedDms && pinnedDms.items.length > 0
+      ? pinnedDms.snapState
+      : "hidden"
+  const userBarClearancePx = userBarClearanceHeight(pinnedDockMode)
+  const userBarPinnedDmsProp = useMemo(() => (
+    pinnedDms
+      ? {
+          items: pinnedDms.items,
+          snapState: pinnedDms.snapState,
+          onSnapStateChange: pinnedDms.setSnapState,
+          onPickDm: pinnedDms.onPickDm,
+        }
+      : undefined
+  ), [pinnedDms])
 
   const main = useMemo(() => {
     const content = mainKind === "dm-route" ? (
@@ -327,7 +346,7 @@ export function ShellFrameView({
       rail={(
         <ServerRail
           {...rail.railProps}
-          bottomInset={60}
+          bottomInset={userBarClearancePx}
           footer={<OfflineMachineRailAlert onOpenMachines={rail.onOpenMachines} />}
         />
       )}
@@ -354,6 +373,7 @@ export function ShellFrameView({
           {main}
         </div>
       )}
+      userBarClearancePx={userBarClearancePx}
       userBar={(
         <UserBar
           breakpoint={breakpoint}
@@ -368,6 +388,7 @@ export function ShellFrameView({
           inboxOpening={inboxOpening}
           onInboxOpenChange={onUserBarInboxOpenChange}
           extension={userBarExtensionProp}
+          pinnedDms={userBarPinnedDmsProp}
         />
       )}
       overlays={!isInitial && (
