@@ -323,17 +323,29 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
       <div>
         <ChannelReadOnlyBadge />
         <ChannelReadOnlyBanner />
-        <ChannelReadOnlyWriterNotice canManagePosters allowedPosterCount={2} onManagePosters={onManagePosters} />
+        <ChannelReadOnlyWriterNotice canManagePosters onManagePosters={onManagePosters} />
       </div>,
     )
-    expect(surfaceHints.getByTestId(tid.channelReadOnlyBadge)).toHaveTextContent("Read-only")
+    const badge = surfaceHints.getByTestId(tid.channelReadOnlyBadge)
+    expect(badge).toHaveTextContent("Read-only")
+    expect(badge.querySelector(".lucide-lock")).not.toBeNull()
     expect(surfaceHints.getByTestId(tid.channelReadOnlyBanner)).toHaveTextContent(
       /This channel is read-only\. Only admins and allowed posters can post\./i,
     )
-    expect(surfaceHints.getByTestId(tid.channelReadOnlyWriterNotice)).toHaveTextContent(
-      /Read-only · Admins \+ 2 allowed posters/i,
-    )
-    await user.click(surfaceHints.getByTestId(tid.channelReadOnlyManagePosters))
+    const writerNotice = surfaceHints.getByTestId(tid.channelReadOnlyWriterNotice)
+    expect(writerNotice).toHaveClass("justify-end")
+    const manageButton = surfaceHints.getByTestId(tid.channelReadOnlyManagePosters)
+    expect(manageButton.tagName).toBe("BUTTON")
+    expect(manageButton).toHaveTextContent("Read-only")
+    expect(manageButton).not.toHaveTextContent("Manage")
+    expect(manageButton.querySelector(".lucide-lock")).not.toBeNull()
+    await user.click(manageButton)
     expect(onManagePosters).toHaveBeenCalledTimes(1)
+    surfaceHints.unmount()
+
+    const nonAdminNotice = render(<ChannelReadOnlyWriterNotice canManagePosters={false} />)
+    expect(nonAdminNotice.getByTestId(tid.channelReadOnlyWriterNotice)).toHaveTextContent("Read-only")
+    expect(nonAdminNotice.queryByTestId(tid.channelReadOnlyManagePosters)).toBeNull()
+    nonAdminNotice.unmount()
   })
 })

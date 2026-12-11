@@ -534,7 +534,6 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
     isReadOnlyChannel,
     canPost: canPostInChannel,
     canManagePosters,
-    allowedPosterCount,
     noAccessUserIds,
     readOnlyPosters,
   } = useReadOnlyChannelPosters({
@@ -664,7 +663,6 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
             isReadOnly={isReadOnlyChannel}
             canPost={canPostInChannel}
             canManagePosters={canManagePosters}
-            allowedPosterCount={allowedPosterCount}
             canShowLeaveChannel={canShowLeaveChannel}
             onLeaveChannel={onLeaveChannel}
             notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
@@ -694,7 +692,6 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
           isReadOnly={isReadOnlyChannel}
           canPost={canPostInChannel}
           canManagePosters={canManagePosters}
-          allowedPosterCount={allowedPosterCount}
           canShowLeaveChannel={canShowLeaveChannel}
           onLeaveChannel={onLeaveChannel}
           notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
@@ -746,7 +743,6 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
               isReadOnly={isReadOnlyChannel}
               canPost={canPostInChannel}
               canManagePosters={canManagePosters}
-              allowedPosterCount={allowedPosterCount}
               canShowLeaveChannel={canShowLeaveChannel}
               onLeaveChannel={onLeaveChannel}
               notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
@@ -801,7 +797,6 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
           isReadOnly={isReadOnlyChannel}
           canPost={canPostInChannel}
           canManagePosters={canManagePosters}
-          allowedPosterCount={allowedPosterCount}
           canShowLeaveChannel={canShowLeaveChannel}
           onLeaveChannel={onLeaveChannel}
           notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
@@ -832,7 +827,6 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
         isReadOnly={isReadOnlyChannel}
         canPost={canPostInChannel}
         canManagePosters={canManagePosters}
-        allowedPosterCount={allowedPosterCount}
         canShowLeaveChannel={canShowLeaveChannel}
         onLeaveChannel={onLeaveChannel}
         notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}

@@ -267,7 +267,7 @@ describe("ChannelHeader hierarchy navigation", () => {
     expect(onNavigateParent).toHaveBeenCalledOnce()
   })
 
-  it("renders an explicit private lock badge only when isPrivate is true", () => {
+  it("renders an explicit private message-lock badge only when isPrivate is true", () => {
     const publicView = renderHeader({ channel: "general" })
     expect(publicView.container.querySelector('[data-slot="channel-header-private"]')).toBeNull()
     publicView.unmount()
@@ -276,6 +276,8 @@ describe("ChannelHeader hierarchy navigation", () => {
     const badge = privateView.container.querySelector('[data-slot="channel-header-private"]')
     expect(badge).not.toBeNull()
     expect(badge).toHaveAttribute("aria-label", "Private channel")
+    expect(badge?.querySelector(".lucide-message-square-lock")).not.toBeNull()
+    expect(badge?.querySelector(".lucide-lock")).toBeNull()
     privateView.unmount()
   })
 

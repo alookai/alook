@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { Bell, KeyRound, Lock, Search, Shield } from "@/components/icons/lucide"
+import { Bell, KeyRound, MessageSquareLock, Search, Shield } from "@/components/icons/lucide"
 import type {
   ServerDefaultNotificationLevel,
   ServerPolicyScope,
@@ -219,7 +219,7 @@ export function ServerSettingsTrust({
 
           <Card size="sm" className="bg-muted/35">
             <CardContent className="flex items-start gap-3">
-              <Lock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+              <MessageSquareLock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
               <div className="min-w-0 space-y-1">
                 <div className="text-sm font-medium text-foreground">Private channels stay private</div>
                 <p className="text-xs leading-relaxed text-muted-foreground">

@@ -2,7 +2,7 @@
 
 import { useMemo } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
-import { ChevronDown, Hash, Lock } from "@/components/icons/lucide";
+import { ChevronDown, Hash, Lock, MessageSquareLock } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { EntityIcon } from "../entity-icon"
@@ -64,7 +64,7 @@ export function ServerSettingsChannels({ serverId }: { serverId: string }) {
               return next
             })}
           >
-            {group.private ? <Lock aria-label="Private group" className="size-3 shrink-0" /> : <span className="size-3 shrink-0" aria-hidden="true" />}
+            {group.private ? <MessageSquareLock aria-label="Private group" className="size-3 shrink-0" /> : <span className="size-3 shrink-0" aria-hidden="true" />}
             <span className="flex-1 truncate text-left">{group.name}</span>
             <ChevronDown className={`size-3 shrink-0 transition-transform ${collapsed.has(id) ? "-rotate-90" : ""}`} />
           </button>

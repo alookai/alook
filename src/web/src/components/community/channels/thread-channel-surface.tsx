@@ -74,7 +74,6 @@ export function ThreadChannelSurface({
   isReadOnly = false,
   canPost = true,
   canManagePosters = false,
-  allowedPosterCount = 0,
   canShowLeaveChannel,
   onLeaveChannel,
   notificationLevel,
@@ -114,7 +113,6 @@ export function ThreadChannelSurface({
   isReadOnly?: boolean
   canPost?: boolean
   canManagePosters?: boolean
-  allowedPosterCount?: number
   canShowLeaveChannel?: boolean
   onLeaveChannel?: () => Promise<void>
   notificationLevel: ChannelNotifLevel
@@ -368,7 +366,6 @@ export function ThreadChannelSurface({
               {isReadOnly && (
                 <ChannelReadOnlyWriterNotice
                   canManagePosters={canManagePosters}
-                  allowedPosterCount={allowedPosterCount}
                   onManagePosters={canManagePosters ? () => setRightPanel("members") : undefined}
                 />
               )}

@@ -1,7 +1,6 @@
 "use client"
 
-import { Lock } from "@/components/icons/lucide"
-import { Button } from "@/components/ui/button"
+import { ChevronRight, Lock } from "@/components/icons/lucide"
 import { Card, CardContent } from "@/components/ui/card"
 import { tid } from "@/lib/community/testids"
 
@@ -37,39 +36,35 @@ export function ChannelReadOnlyBanner() {
 
 export function ChannelReadOnlyWriterNotice({
   canManagePosters = false,
-  allowedPosterCount = 0,
   onManagePosters,
 }: {
   canManagePosters?: boolean
-  allowedPosterCount?: number
   onManagePosters?: () => void
 }) {
-  const message = canManagePosters
-    ? allowedPosterCount > 0
-      ? `Read-only · Admins + ${allowedPosterCount} allowed ${allowedPosterCount === 1 ? "poster" : "posters"}`
-      : "Read-only · Only admins can post"
-    : "Read-only · You have permission to post here"
+  const canJumpToManage = Boolean(canManagePosters && onManagePosters)
 
   return (
     <div
       data-testid={tid.channelReadOnlyWriterNotice}
-      className="flex items-center justify-between gap-2 px-4 pt-1.5 text-xs text-muted-foreground"
+      className="flex items-center justify-end pl-(--community-composer-inline-start) pr-(--community-composer-inline-end) pt-1 pb-1.5"
     >
-      <div className="flex min-w-0 items-center gap-1.5">
-        <Lock className="size-3 shrink-0" aria-hidden="true" />
-        <span className="truncate">{message}</span>
-      </div>
-      {canManagePosters && onManagePosters && (
-        <Button
+      {canJumpToManage ? (
+        <button
           type="button"
-          variant="ghost"
-          size="xs"
           data-testid={tid.channelReadOnlyManagePosters}
           onClick={onManagePosters}
-          className="shrink-0 text-foreground"
+          aria-label="Read-only — manage who can post"
+          className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/75 bg-muted/45 px-2.5 py-1 text-xs font-medium leading-none text-foreground/85 transition-colors hover:border-border hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          Manage
-        </Button>
+          <Lock className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span>Read-only</span>
+          <ChevronRight className="size-3 shrink-0 opacity-60" aria-hidden="true" />
+        </button>
+      ) : (
+        <span className="inline-flex items-center gap-1 px-1 py-1 text-xs leading-none text-muted-foreground">
+          <Lock className="size-3 shrink-0" aria-hidden="true" />
+          <span>Read-only</span>
+        </span>
       )}
     </div>
   )

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef } from "react"
 import { toast } from "sonner"
 import type { ServerSettingsEditor } from "./server-settings-editor"
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { Ban, Link2, MoreHorizontal, Settings, Users, Trash2, UserMinus, X, Shield, Search, Camera, Hash, Bell, Bot, Lock, Palette, Eye } from "@/components/icons/lucide";
+import { Ban, Link2, MoreHorizontal, Settings, Users, Trash2, UserMinus, X, Shield, Search, Camera, Hash, Bell, Bot, MessageSquareLock, Palette, Eye } from "@/components/icons/lucide";
 import {
   canManageServer,
   canManageServerMember,
@@ -1046,7 +1046,7 @@ function ServerBotPrivacyPanel({ serverId }: { serverId: string }) {
 
       <Card size="sm" className="bg-muted/35">
         <CardContent className="flex items-start gap-2.5 text-xs leading-relaxed text-muted-foreground">
-          <Lock className="mt-0.5 size-3.5 shrink-0" />
+          <MessageSquareLock className="mt-0.5 size-3.5 shrink-0" />
           <span>
             {allowWithoutOwner
               ? unattendedChannels.length > 0

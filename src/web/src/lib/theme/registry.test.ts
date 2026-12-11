@@ -114,6 +114,15 @@ describe("theme registry", () => {
     expect(categoryBlock?.[0]).toContain("font-size: 0.6875rem !important;")
   })
 
+  it("scopes technostalgia channel-row rules to data-channel-tree-row so row child badges are never clipped", () => {
+    const css = readFileSync(
+      resolve(__dirname, "../../components/brand/technostalgia.module.css"),
+      "utf8",
+    )
+    expect(css).toContain("[data-channel-tree-row]")
+    expect(css).not.toContain('[data-testid^="community-channel-row-"]')
+  })
+
   it("keeps theme-scope.tsx pinned to the @alook/shared/server-theme subpath instead of the root barrel", () => {
     const source = readFileSync(resolve(__dirname, "./theme-scope.tsx"), "utf8")
     expect(source).toContain('"@alook/shared/server-theme"')

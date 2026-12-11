@@ -398,13 +398,13 @@ test.describe("channel & member admin", () => {
     expect(createdBody.channel.postingPolicy).toBe("admins_only")
     const announcementsId = createdBody.channel.id
 
-    // 2. Verify sidebar lock icon, non-clickable header badge, and composer writer notice with Manage button.
+    // 2. Verify sidebar lock icon, non-clickable header badge, and right-aligned clickable Read-only chip above composer.
     await expect(alicePage.getByTestId(tid.channelRowReadOnly(announcementsId))).toBeVisible({ timeout: 15_000 })
     await expect(alicePage.getByTestId(tid.channelReadOnlyBadge)).toBeVisible({ timeout: 15_000 })
-    await expect(alicePage.getByTestId(tid.channelReadOnlyWriterNotice)).toContainText("Read-only · Only admins can post")
+    await expect(alicePage.getByTestId(tid.channelReadOnlyWriterNotice)).toContainText("Read-only")
     await expect(alicePage.getByTestId(tid.composerInput)).toBeVisible()
 
-    // Click Manage on the writer notice to open right-hand Member List with Can post / Read-only switch tabs.
+    // Click the Read-only chip above the composer to open right-hand Member List with Can post / Read-only switch tabs.
     await alicePage.getByTestId(tid.channelReadOnlyManagePosters).click()
     await expect(alicePage.getByTestId(tid.memberListTabCanPost)).toContainText("Can post")
     await expect(alicePage.getByTestId(tid.memberListTabCanPost)).toContainText("1")
@@ -443,15 +443,12 @@ test.describe("channel & member admin", () => {
     await expect(alicePage.getByTestId(tid.memberListTabReadOnly)).toContainText("1")
     await alicePage.getByTestId(tid.memberListTabCanPost).click()
     await expect(alicePage.getByTestId(tid.memberRow(bobId))).toBeVisible({ timeout: 15_000 })
-    await expect(alicePage.getByTestId(tid.channelReadOnlyWriterNotice)).toContainText(
-      "Read-only · Admins + 1 allowed poster",
-    )
+    await expect(alicePage.getByTestId(tid.channelReadOnlyWriterNotice)).toContainText("Read-only")
 
-    // Bob's UI unlocks live without reload!
+    // Bob's UI unlocks live without reload (static non-clickable Read-only indicator)!
     await expect(bobPage.getByTestId(tid.composerInput)).toBeVisible({ timeout: 15_000 })
-    await expect(bobPage.getByTestId(tid.channelReadOnlyWriterNotice)).toContainText(
-      "Read-only · You have permission to post here",
-    )
+    await expect(bobPage.getByTestId(tid.channelReadOnlyWriterNotice)).toContainText("Read-only")
+    await expect(bobPage.getByTestId(tid.channelReadOnlyManagePosters)).toHaveCount(0)
     await bobPage.getByTestId(tid.composerInput).click()
     await bobPage.keyboard.type("Release notes from allowed poster!")
     await bobPage.keyboard.press("Enter")
