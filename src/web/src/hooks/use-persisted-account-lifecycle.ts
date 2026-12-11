@@ -2,9 +2,14 @@
 
 import { useEffect } from "react"
 import { useSelector } from "@tanstack/react-store"
-import { CACHE_INVALIDATION_STORAGE_KEY, cacheInvalidation, type QualifiedPersister } from "@/lib/query-persister"
+import { CACHE_INVALIDATION_STORAGE_KEY, cacheInvalidation } from "@/lib/persisted-account-store"
 
-export function usePersistedAccountLifecycle(persister: QualifiedPersister, onRetired: () => void) {
+type PersistedLifecycleHandle = {
+  isCurrent: () => Promise<boolean>
+  flushPendingPersist?: () => Promise<void>
+}
+
+export function usePersistedAccountLifecycle(persister: PersistedLifecycleHandle, onRetired: () => void) {
   const version = useSelector(cacheInvalidation, (state) => state)
   useEffect(() => {
     let active = true

@@ -7,7 +7,7 @@ import {
   captureApplicationOwner,
   invalidateApplicationAuthentication,
   type ApplicationOwner,
-} from "@/lib/application-owner"
+} from "@/lib/application-owner-core"
 import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
 import { useBillingCore, type BillingOriginCapture } from "./use-billing-core"
 

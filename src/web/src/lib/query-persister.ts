@@ -6,7 +6,6 @@ import { communityMessageProfileIds } from "@alook/shared/community-resources"
 import { forumSidebarWindowComplete, isForumSidebarWindowKey, readForumSidebarWindowResult } from "@/lib/community/forum-sidebar-window"
 import { clearLegacyChatCaches, getLegacyChatCacheSizeBytes } from "@/lib/legacy-chat-persistence"
 import { clearPublicWorkerCaches, getPublicWorkerCacheSizeBytes } from "@/lib/service-worker/public-cache-storage"
-import { createStore as createNativeStore } from "@tanstack/store"
 import { createAsyncStoragePersister } from "@tanstack/query-async-storage-persister"
 import type {
   PersistedClient,
@@ -26,12 +25,23 @@ import {
 } from "@/lib/community-db/schema"
 
 import {
-  PERSIST_VERSION, PERSIST_BUSTER, PERSIST_CACHE_PREFIX, PERSIST_ACCOUNT_PREFIX,
-  DEVICE_EPOCH_KEY, LAST_ACCOUNT_KEY, accountEpochKey, scopeEpochKey, blobKeyFor,
-  accountIdentityRecord, readPersistedAccountClaim, isEpoch, communityScopeEpoch,
+  PERSIST_VERSION, PERSIST_BUSTER,
+  DEVICE_EPOCH_KEY, LAST_ACCOUNT_KEY, scopeEpochKey, blobKeyFor,
+  readPersistedAccountClaim, communityScopeEpoch,
   channelFenceKey, isPersistedChannelFences as isChannelFences, type PersistedChannelFence as ChannelDiskFence,
   type AccountIdentityRecord, type PersistedAccountIdentity,
 } from "./persisted-account-identity"
+import {
+  CACHE_INVALIDATION_STORAGE_KEY,
+  cacheInvalidation,
+  changedChannelFences,
+  clearAccountRows,
+  decodeDiskSnapshot,
+  publishCacheInvalidation,
+  qualifyPersister,
+  readEligibility,
+  withEligiblePersister,
+} from "./persisted-account-store"
 import { cacheStore, cacheTransaction } from "./query-cache-store"
 import { clearVideoPreviewChannels, invalidateVideoMemoryDimensionsCache, isVideoPreviewCacheKey, videoPreviewSizeBytes } from "./community/media/video-preview-cache"
 import {
@@ -40,10 +50,10 @@ import {
   invalidateHtmlPreviewHeightMemoryCache,
   isHtmlPreviewHeightCacheKey,
 } from "./community/media/html-preview-height-cache"
+import { PERSIST_MAX_AGE_MS } from "./query-client"
 export { PERSIST_VERSION, PERSIST_BUSTER, PERSIST_CACHE_PREFIX, PERSIST_ACCOUNT_PREFIX, type PersistedAccountIdentity } from "./persisted-account-identity"
-const IDB_PREFIX = PERSIST_CACHE_PREFIX
+export { CACHE_INVALIDATION_STORAGE_KEY, cacheInvalidation, PERSIST_MAX_AGE_MS }
 
-export const PERSIST_MAX_AGE_MS = 24 * 60 * 60 * 1000
 export const PERSIST_THROTTLE_MS = 2_500
 
 export const MAX_PERSISTED_MESSAGE_SCOPES = 20
@@ -507,12 +517,6 @@ function scrubDehydratedClient(
   }
 }
 
-export const CACHE_INVALIDATION_STORAGE_KEY = "alook:qc:invalidation"
-export const cacheInvalidation = createNativeStore(0)
-function publishCacheInvalidation() {
-  cacheInvalidation.setState((version) => version + 1)
-  try { if (typeof localStorage !== "undefined") localStorage.setItem(CACHE_INVALIDATION_STORAGE_KEY, crypto.randomUUID()) } catch {}
-}
 export type QualifiedPersister = Persister & { stopPersisting: () => void; flushPendingPersist?: () => Promise<void>; rememberAccountIdentity: (identity: PersistedAccountIdentity, assertCurrent: () => void) => Promise<void>; isCurrent: () => Promise<boolean>; retireAccount: () => Promise<void>; retireChannels: (ids: Iterable<string>, deleted?: boolean) => Promise<void>; retireAuxiliaryScopes: (scopes: Iterable<AuxiliaryWindowScope>) => Promise<void>; captureAuxiliaryReadEpoch: () => Promise<string | undefined> }
 function isPersistedCacheBlobKey(key: IDBValidKey): key is string {
   return isVideoPreviewCacheKey(key)
@@ -530,21 +534,6 @@ export function formatBytes(bytes: number): string {
     unitIndex += 1
   }
   return `${Number(value.toFixed(1))} ${units[unitIndex]}`
-}
-
-type PersistEligibility = { device: string; scope: string; account: string; channels: Map<string, ChannelDiskFence> }
-function changedChannelFences(current: Map<string, ChannelDiskFence>, expected: Map<string, ChannelDiskFence>) {
-  return new Map([...current].filter(([id, fence]) => fence.epoch !== expected.get(id)?.epoch))
-}
-function decodeDiskSnapshot(raw: unknown) {
-  try {
-    if (typeof raw !== "string") return undefined
-    const { version, channelFences, ownerEpochs, ...snapshot } = JSON.parse(raw) as PersistedClient & { version?: unknown; channelFences?: unknown; ownerEpochs?: { device?: unknown; account?: unknown } }
-    if (version !== PERSIST_VERSION || snapshot.buster !== PERSIST_BUSTER || !ownerEpochs || !isEpoch(ownerEpochs.device) || !isEpoch(ownerEpochs.account) || !Array.isArray(channelFences)
-      || !channelFences.every((entry) => Array.isArray(entry) && entry.length === 2)) return undefined
-    const fences = new Map(channelFences)
-    return isChannelFences(fences) ? { snapshot, fences, ownerEpochs: { device: ownerEpochs.device, account: ownerEpochs.account } } : undefined
-  } catch { return undefined }
 }
 
 export async function readPersistedAccountIdentity(): Promise<PersistedAccountIdentity | undefined> {
@@ -573,67 +562,6 @@ export async function retirePersistedAccountIdentity(identity: AccountIdentityRe
     return true
   })
   if (retired) publishCacheInvalidation()
-}
-
-async function readEligibility(store: IDBObjectStore, key: string, userId: string | null) {
-  const [device, scope, account, channels] = await Promise.all([
-    promisifyRequest<unknown>(store.get(DEVICE_EPOCH_KEY)),
-    promisifyRequest<unknown>(store.get(scopeEpochKey(key))),
-    promisifyRequest<unknown>(store.get(accountEpochKey(userId))),
-    promisifyRequest<unknown>(store.get(channelFenceKey(userId))),
-  ])
-  return { device, scope, account, channels }
-}
-
-// Qualification starts when the account owner is created, before restore or
-// any throttled persistence. Missing/corrupt eligibility never revives an old
-// writer or trusts its payload; generation tombstones survive payload removal.
-function qualifyPersister(key: string, userId: string | null, captureSnapshot: (raw: string, decoded: NonNullable<ReturnType<typeof decodeDiskSnapshot>>) => void): Promise<PersistEligibility> {
-  return cacheTransaction("readwrite", async (store) => {
-    await clearAccountRows(store, userId, true)
-    const raw = await promisifyRequest<unknown>(store.get(key))
-    const current = await readEligibility(store, key, userId)
-    const device = isEpoch(current.device) ? current.device : crypto.randomUUID()
-    const intact = isEpoch(current.account) && isChannelFences(current.channels)
-    const account = intact ? current.account as string : crypto.randomUUID()
-    const channels = intact ? current.channels as Map<string, ChannelDiskFence> : new Map<string, ChannelDiskFence>()
-    const currentScope = communityScopeEpoch(current.scope)
-    const decoded = decodeDiskSnapshot(raw)
-    const compatiblePayload = raw === undefined || Boolean(decoded && decoded.ownerEpochs.device === device && decoded.ownerEpochs.account === account)
-    let scope = currentScope && compatiblePayload ? currentScope : crypto.randomUUID()
-    if (!intact) {
-      for (const domain of ["community", "application"] as const) {
-        const payloadKey = blobKeyFor(userId, domain)
-        const epoch = crypto.randomUUID()
-        store.delete(payloadKey)
-        store.put(epoch, scopeEpochKey(payloadKey))
-        if (payloadKey === key) scope = epoch
-      }
-      store.put(account, accountEpochKey(userId))
-      store.put(channels, channelFenceKey(userId))
-    }
-    if (!isEpoch(current.device) || !currentScope || !compatiblePayload) store.delete(key)
-    if (!isEpoch(current.device)) store.put(device, DEVICE_EPOCH_KEY)
-    store.put({ version: PERSIST_VERSION, epoch: scope }, scopeEpochKey(key))
-    if (intact && isEpoch(current.device) && currentScope && compatiblePayload && decoded && typeof raw === "string") captureSnapshot(raw, decoded)
-    return { device, scope, account, channels }
-  })
-}
-
-async function withEligiblePersister<T>(
-  key: string,
-  userId: string | null,
-  eligibility: Promise<PersistEligibility>,
-  mode: IDBTransactionMode,
-  staleValue: T,
-  operation: (store: IDBObjectStore, current: Map<string, ChannelDiskFence>, expected: Map<string, ChannelDiskFence>) => Promise<T>,
-): Promise<T> {
-  const expected = await eligibility
-  return cacheTransaction(mode, async (store) => {
-    const current = await readEligibility(store, key, userId)
-    if (current.device !== expected.device || communityScopeEpoch(current.scope) !== expected.scope || current.account !== expected.account || !isChannelFences(current.channels)) return staleValue
-    return operation(store, current.channels, expected.channels)
-  })
 }
 
 function boundDomainWindows(payloads: Array<{ domain: DisplayDomain; snapshot: PersistedClient }>) {
@@ -802,41 +730,6 @@ export function createIdbPersister(
       const retired = await withEligiblePersister(key, userId, eligibility, "readwrite", false, async (store) => { await clearAccountRows(store, userId); return true })
       if (retired) publishCacheInvalidation()
     },
-  })
-}
-
-async function clearAccountRows(store: IDBObjectStore, userId: string | null, legacyOnly = false): Promise<void> {
-  if (!legacyOnly) {
-    const identity = accountIdentityRecord(await promisifyRequest<unknown>(store.get(LAST_ACCOUNT_KEY)))
-    if (identity?.id === userId) store.delete(LAST_ACCOUNT_KEY)
-    store.put(crypto.randomUUID(), accountEpochKey(userId))
-    store.put(new Map(), channelFenceKey(userId))
-    for (const domain of ["community", "application"] as const) {
-      const key = blobKeyFor(userId, domain)
-      store.put(crypto.randomUUID(), scopeEpochKey(key))
-      store.delete(key)
-    }
-  }
-  await new Promise<void>((resolve, reject) => {
-    const request = store.openKeyCursor()
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => {
-      const cursor = request.result
-      if (!cursor) { resolve(); return }
-      if (!legacyOnly && (isVideoPreviewCacheKey(cursor.key, userId) || isHtmlPreviewHeightCacheKey(cursor.key, userId))) store.delete(cursor.primaryKey)
-      const match = typeof cursor.key === "string" && /^(alook:(?:qc:[^:]+|business:v[1-9]\d*)):([^:]+):((?:application:)?client(?::epoch)?|account-epoch(?::channels)?)$/.exec(cursor.key)
-      if (match && match[2] === (userId ?? "anon")) {
-        const version = /^alook:(?:business|qc):v([1-9]\d*)$/.exec(match[1])
-        const older = match[1] === PERSIST_ACCOUNT_PREFIX || Boolean(version && Number.isSafeInteger(Number(version[1])) && Number(version[1]) < PERSIST_VERSION)
-        const payload = match[3].startsWith("client") || match[3].startsWith("application:client")
-        if (legacyOnly ? older && payload : older || match[1] === IDB_PREFIX) {
-          if (match[3] === "account-epoch:channels") store.put(new Map(), cursor.key)
-          else if (match[3].endsWith("epoch")) store.put(crypto.randomUUID(), cursor.key)
-          else store.delete(cursor.key)
-        }
-      }
-      cursor.continue()
-    }
   })
 }
 

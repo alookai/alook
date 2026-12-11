@@ -41,6 +41,9 @@ export const FORBIDDEN_PUBLIC_JS_SUBSTRINGS: readonly string[] = [
   "react-easy-crop",
   "videojs",
   "drizzle-orm",
+  "$ZodError",
+  "auxiliary-window",
+  "Community read protocol confirmation mismatch",
 ]
 
 export const FORBIDDEN_PUBLIC_CSS_SUBSTRINGS: readonly string[] = [
@@ -84,10 +87,10 @@ export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
 }
 
 // Budgets for other critical public routes that must stay decoupled from the `/c`
-// community runtime, community theme CSS, showcase CSS, and lazy-only vendors:
-//   /pricing (prerendered HTML): JS ~1,400 KiB raw / ~440 KiB gz | CSS 553.6 KiB raw / 87.7 KiB gz
-//   /sign-in (dynamic client-reference manifest): JS ~634 KiB raw / ~209 KiB gz | CSS 411.7 KiB raw / 60.5 KiB gz
-//   /security (prerendered HTML when present): JS ~1,190 KiB raw / ~385 KiB gz | CSS 541.6 KiB raw / 85.1 KiB gz
+// community runtime, sync `zod`, community theme CSS, showcase CSS, and lazy-only vendors:
+//   /pricing (prerendered HTML): JS 25ch 1,134.9 KiB raw / 365.2 KiB gz | CSS 553.6 KiB raw / 87.7 KiB gz
+//   /sign-in (dynamic client-reference manifest): JS 17ch 541.6 KiB raw / 182.1 KiB gz | CSS 411.7 KiB raw / 60.5 KiB gz
+//   /security (prerendered HTML when present): JS ~996 KiB raw / ~319 KiB gz | CSS 541.6 KiB raw / 85.1 KiB gz
 export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
   kind: "html" | "client-manifest"
   relPaths: readonly string[]
@@ -97,9 +100,9 @@ export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
     route: "/pricing",
     kind: "html",
     relPaths: ["server/app/pricing.html"],
-    maxJsChunkCount: 32,
-    maxJsRawBytes: 1680 * 1024,
-    maxJsGzipBytes: 530 * 1024,
+    maxJsChunkCount: 29,
+    maxJsRawBytes: 1305 * 1024,
+    maxJsGzipBytes: 420 * 1024,
     maxCssFileCount: 7,
     maxCssRawBytes: 635 * 1024,
     maxCssGzipBytes: 102 * 1024,
@@ -110,9 +113,9 @@ export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
     route: "/sign-in",
     kind: "client-manifest",
     relPaths: ["server/app/(auth)/sign-in/page_client-reference-manifest.js"],
-    maxJsChunkCount: 22,
-    maxJsRawBytes: 780 * 1024,
-    maxJsGzipBytes: 260 * 1024,
+    maxJsChunkCount: 20,
+    maxJsRawBytes: 625 * 1024,
+    maxJsGzipBytes: 210 * 1024,
     maxCssFileCount: 5,
     maxCssRawBytes: 475 * 1024,
     maxCssGzipBytes: 70 * 1024,

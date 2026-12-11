@@ -5,11 +5,12 @@
 import { lazy, Suspense, useEffect, useRef, type ReactNode, type RefObject } from "react"
 import { useSearchParams } from "next/navigation"
 import { useQuery } from "@tanstack/react-query"
-import { PublicPricingSchema, type PublicPricing, type BillingOffer } from "@alook/shared/billing"
+import type { PublicPricing, BillingOffer } from "@alook/shared/billing"
+import { parsePublicPricing } from "@/lib/billing/public-billing-parsers"
 import { useSession } from "@/lib/auth-client"
 import { apiFetch } from "@/lib/api/client"
 import { usePublicBilling } from "@/hooks/billing/use-public-billing"
-import { PublicQueryProvider, useApplicationOwner } from "@/lib/application-owner"
+import { ApplicationPublicQueryProvider, useApplicationOwner } from "@/lib/application-owner-core"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { trackLandingCtaClicked, toAnalyticsCurrentPlan, toAnalyticsPlanId, trackPricingCtaClick, trackPricingView, type PricingCtaAction } from "@/lib/analytics"
 import { PricingDetails, PricingFrame } from "./pricing-view"
@@ -37,7 +38,7 @@ function PricingContent({ signedIn, sessionPending, sessionError, viewTrackedRef
 }) {
   const catalog = useQuery({
     queryKey: ["public-pricing"],
-    queryFn: async ({ signal }) => ({ ...PublicPricingSchema.parse(await apiFetch<unknown>("/api/pricing", { signal })), observed: true }),
+    queryFn: async ({ signal }) => ({ ...parsePublicPricing(await apiFetch<unknown>("/api/pricing", { signal })), observed: true }),
     staleTime: 30_000,
     retry: false,
   })
@@ -151,7 +152,7 @@ function PricingSession({ signedIn, sessionPending, sessionError, viewTrackedRef
   sessionError: boolean
   viewTrackedRef: RefObject<boolean>
 }) {
-  return <PublicQueryProvider><PricingContent signedIn={signedIn} sessionPending={sessionPending} sessionError={sessionError} viewTrackedRef={viewTrackedRef} /></PublicQueryProvider>
+  return <ApplicationPublicQueryProvider><PricingContent signedIn={signedIn} sessionPending={sessionPending} sessionError={sessionError} viewTrackedRef={viewTrackedRef} /></ApplicationPublicQueryProvider>
 }
 
 export default function PricingClient() {

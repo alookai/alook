@@ -1,5 +1,6 @@
 import { notifyManager, QueryClient } from "@tanstack/react-query"
-import { PERSIST_MAX_AGE_MS } from "@/lib/query-persister"
+
+export const PERSIST_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
 let microtaskSchedulerConfigured = false
 

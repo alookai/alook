@@ -1,12 +1,53 @@
 import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "@/lib/session-account"
 import { BusinessSchemaMismatch, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
-import { CommunityReadErrorSchema } from "@alook/shared/community-resources"
-import { LOCAL_MACHINE_ID_HEADER } from "@alook/shared/community-cli-contract"
-import { communityReadTarget, decodeCommunityReadResponse } from "@/lib/community/read-response"
-import { getLocalBridgeHeader, pushLocalWakesBestEffort } from "@/lib/community/notifications/desktop-local-bridge"
+import { communityReadTarget } from "@/lib/community/read-response-target"
 import { createStore } from "@tanstack/store";
 import { ApiError, CommunityApiError, CommunityResourceError, type CommunityApiErrorPayload, UnauthorizedError, isAbortError } from "@/lib/errors";
+
+const COMMUNITY_READ_ERROR_CODES = new Set<string>([
+  "invalid_input",
+  "invalid_reply_target",
+  "unauthenticated",
+  "not_found",
+  "not_allowed",
+  "blocked",
+  "idempotency_conflict",
+  "rate_limited",
+  "temporarily_unavailable",
+]);
+
+function parseCommunityReadError(body: unknown, contractVersion: number): CommunityApiErrorPayload {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw new Error("Invalid community error response");
+  }
+  const top = body as Record<string, unknown>;
+  const topKeys = Object.keys(top);
+  if (topKeys.length !== 2 || top.contractVersion !== contractVersion || typeof top.error !== "object" || top.error === null || Array.isArray(top.error)) {
+    throw new Error("Invalid community error response");
+  }
+  const err = top.error as Record<string, unknown>;
+  for (const key of Object.keys(err)) {
+    if (key !== "code" && key !== "message" && key !== "retryable" && key !== "details") {
+      throw new Error(`Unexpected key "${key}" in community error response`);
+    }
+  }
+  if (typeof err.code !== "string" || !COMMUNITY_READ_ERROR_CODES.has(err.code)) {
+    throw new Error("Invalid community error code");
+  }
+  if (typeof err.message !== "string" || typeof err.retryable !== "boolean") {
+    throw new Error("Invalid community error payload");
+  }
+  if (err.details !== undefined && (!Array.isArray(err.details) || !err.details.every((item) => typeof item === "string"))) {
+    throw new Error("Invalid community error details");
+  }
+  return {
+    code: err.code as CommunityApiErrorPayload["code"],
+    message: err.message,
+    retryable: err.retryable,
+    ...(err.details !== undefined ? { details: err.details as string[] } : {}),
+  };
+}
 
 const API_BASE = "";
 export const ACCOUNT_DELETED_SIGN_IN_PATH = "/sign-in?account_deleted=1";
@@ -172,11 +213,10 @@ async function fetchQualifiedResponse(path: string, options?: ApiRequestOptions)
           && Number.isSafeInteger(body.contractVersion) && Number(body.contractVersion) > 0 && body.contractVersion !== COMMUNITY_CONTRACT_VERSION) {
           throw new BusinessSchemaMismatch(Number(body.contractVersion));
         }
-        const parsed = CommunityReadErrorSchema.safeParse(body);
-        if (!parsed.success) throw parsed.error;
-        communityError = parsed.data.error;
-        serverError = parsed.data.error.message;
-        details = parsed.data.error.details;
+        const parsedError = parseCommunityReadError(body, COMMUNITY_CONTRACT_VERSION);
+        communityError = parsedError;
+        serverError = parsedError.message;
+        details = parsedError.details;
       } else if (typeof body === "object" && body !== null) {
         if ("error" in body && typeof body.error === "string") serverError = body.error;
         if ("details" in body && Array.isArray(body.details) && body.details.every(detail => typeof detail === "string")) details = body.details;
@@ -219,15 +259,22 @@ export async function apiFetch<T>(path: string, options?: ApiRequestOptions): Pr
     options?.assertActive?.();
     if (options?.signal?.aborted) throw new DOMException("Cancelled request", "AbortError");
   };
+  const target = communityReadTarget(path, options?.method);
   let requestOptions = options;
   let localBridgeMachineId: string | undefined;
-  if (communityReadTarget(path, options?.method)?.resource === "posted") {
-    const localHeader = getLocalBridgeHeader();
-    localBridgeMachineId = localHeader[LOCAL_MACHINE_ID_HEADER];
-    if (localBridgeMachineId) {
+  let localBridgeModule: typeof import("@/lib/community/notifications/desktop-local-bridge") | undefined;
+  if (target?.resource === "posted") {
+    qualify();
+    localBridgeModule = await import("@/lib/community/notifications/desktop-local-bridge");
+    qualify();
+    const localHeader = localBridgeModule.getLocalBridgeHeader();
+    const firstEntry = Object.entries(localHeader)[0];
+    if (firstEntry) {
+      const [headerName, machineId] = firstEntry;
+      localBridgeMachineId = machineId;
       const mergedHeaders = new Headers(options?.headers);
-      if (!mergedHeaders.has(LOCAL_MACHINE_ID_HEADER)) {
-        mergedHeaders.set(LOCAL_MACHINE_ID_HEADER, localBridgeMachineId);
+      if (!mergedHeaders.has(headerName)) {
+        mergedHeaders.set(headerName, machineId);
       }
       requestOptions = { ...options, headers: mergedHeaders };
     }
@@ -241,17 +288,23 @@ export async function apiFetch<T>(path: string, options?: ApiRequestOptions): Pr
   try {
     const body: unknown = JSON.parse(text);
     qualify();
-    const decoded = decodeCommunityReadResponse(path, options?.method, res, body, COMMUNITY_CONTRACT_VERSION);
+    let decoded: unknown = body;
+    if (target) {
+      const { decodeCommunityReadResponse } = await import("@/lib/community/read-response");
+      qualify();
+      decoded = decodeCommunityReadResponse(path, options?.method, res, body, COMMUNITY_CONTRACT_VERSION);
+    }
     if (
       res.status === 201
       && localBridgeMachineId
+      && localBridgeModule
       && decoded
       && typeof decoded === "object"
       && "localWakes" in decoded
       && Array.isArray((decoded as { localWakes?: unknown }).localWakes)
       && (decoded as { localWakes: unknown[] }).localWakes.length > 0
     ) {
-      void pushLocalWakesBestEffort(
+      void localBridgeModule.pushLocalWakesBestEffort(
         localBridgeMachineId,
         (decoded as { localWakes: unknown[] }).localWakes,
       );

@@ -1,6 +1,8 @@
 import { MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES } from "@alook/shared/constants/community"
 import { promisifyRequest } from "idb-keyval"
 import { cacheTransaction } from "@/lib/query-cache-store"
+import { isVideoPreviewCacheKey } from "@/lib/persisted-account-store"
+export { isVideoPreviewCacheKey }
 import {
   channelFenceKey,
   isPersistedChannelFences,
@@ -68,11 +70,6 @@ function channelFor(url: string): string | undefined {
 }
 
 function keyFor(id: string, url: string) { return `${PREFIX}${encodeURIComponent(id)}:${encodeURIComponent(url)}` }
-export function isVideoPreviewCacheKey(key: IDBValidKey, accountId?: string | null): key is string {
-  if (typeof key !== "string") return false
-  const match = /^alook:video-preview:v\d+:([^:]+):(.+)$/.exec(key)
-  return Boolean(match && (accountId === undefined || accountId !== null && match[1] === encodeURIComponent(accountId)))
-}
 function sameOwner(a: VideoPreviewOwner, b: VideoPreviewOwner) {
   return a.id === b.id && a.version === b.version && a.device === b.device && a.account === b.account
     && a.scope === b.scope && a.channelId === b.channelId && a.channelEpoch === b.channelEpoch

@@ -2,6 +2,8 @@ import type { QueryClient } from "@tanstack/react-query"
 import { promisifyRequest } from "idb-keyval"
 import { channelFenceKey, isPersistedChannelFences } from "@/lib/persisted-account-identity"
 import { cacheTransaction } from "@/lib/query-cache-store"
+import { isHtmlPreviewHeightCacheKey } from "@/lib/persisted-account-store"
+export { isHtmlPreviewHeightCacheKey }
 
 const CACHE_PREFIX = "alook:html-preview-height:"
 const PREFIX = `${CACHE_PREFIX}v1:`
@@ -39,12 +41,6 @@ function channelFor(url: string): string | undefined {
 function keyFor(accountId: string, url: string, attachmentId: string) {
   const channel = channelFor(url) ?? ""
   return `${PREFIX}${encodeURIComponent(accountId)}:${encodeURIComponent(channel)}:${encodeURIComponent(attachmentId)}`
-}
-
-export function isHtmlPreviewHeightCacheKey(key: IDBValidKey, accountId?: string | null): key is string {
-  if (typeof key !== "string") return false
-  const match = /^alook:html-preview-height:v\d+:([^:]+):([^:]*):(.+)$/.exec(key)
-  return Boolean(match && (accountId === undefined || accountId !== null && match[1] === encodeURIComponent(accountId)))
 }
 
 function channelFromKey(key: string): string | undefined {

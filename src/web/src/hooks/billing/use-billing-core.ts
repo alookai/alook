@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useCallback, useMemo } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { BillingSummarySchema, BillingRedirectResponseSchema } from "@alook/shared/billing"
+import { parseBillingRedirectResponse, parseBillingSummary } from "@/lib/billing/public-billing-parsers"
 import { isTauri } from "@alook/shared/mode"
 import { useCreateStore, useSelector } from "@tanstack/react-store"
 import { readTauriOpenUrl } from "@/lib/external-link"
@@ -94,7 +94,7 @@ export function useBillingCore(
     subscribed: enabled,
     queryFn: async ({ signal }) => {
       const original = capture()
-      const summary = BillingSummarySchema.parse(await original.request<unknown>("/api/community/billing", { signal }))
+      const summary = parseBillingSummary(await original.request<unknown>("/api/community/billing", { signal }))
       original.assert()
       return { ...summary, ...({ observed: true } satisfies DisplayReadProof) }
     },
@@ -104,7 +104,7 @@ export function useBillingCore(
     retry: false,
   })
   const queryData = query.data
-  const data = useMemo(() => (queryData ? BillingSummarySchema.parse(queryData) : undefined), [queryData])
+  const data = useMemo(() => (queryData ? parseBillingSummary(queryData) : undefined), [queryData])
   const isCurrentRead = useCallback(() => {
     const current = qc.getQueryState<typeof queryData>(key)
     return enabled && admitted && current?.status === "success" && !current.isInvalidated && current.data === queryData && current.data?.observed === true
@@ -188,7 +188,7 @@ export function useBillingCore(
     retry: false,
     mutationFn: async ({ action, original }: { action: BillingAction; original: Original }) => {
       original.assertView()
-      const result = BillingRedirectResponseSchema.parse(await original.request<unknown>(`/api/community/billing/${action.kind}`, {
+      const result = parseBillingRedirectResponse(await original.request<unknown>(`/api/community/billing/${action.kind}`, {
         method: "POST",
         assertActive: original.assertView,
         ...(action.priceId
@@ -255,7 +255,7 @@ export function useBillingCore(
       original.assertView()
       const resource = qc.getQueryCache().find({ queryKey: key, exact: true })
       const before = resource?.state.data
-      const summary = BillingSummarySchema.parse(await original.request<unknown>("/api/community/billing/cancel-change", { method: "POST", assertActive: original.assertView }))
+      const summary = parseBillingSummary(await original.request<unknown>("/api/community/billing/cancel-change", { method: "POST", assertActive: original.assertView }))
       original.assert()
       if (resource && qc.getQueryCache().find({ queryKey: key, exact: true }) === resource) {
         qc.setQueryData(key, (current: unknown) => (current === before ? { ...summary, observed: false } : current))
