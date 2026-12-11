@@ -672,6 +672,17 @@ function sendPrepared(child: ChildProcess, prepared: PreparedDaemon): Promise<vo
 
 function waitForReceipt(child: ChildProcess, prepared: PreparedDaemon): Promise<DaemonReadyReceipt> {
   return new Promise((resolve, reject) => {
+    const onTimeout = (): void => {
+      settle(new Error(`daemon start timed out; inspect ${path.join(prepared.daemonDir, "daemon.log")}`));
+    };
+    const configuredTestTimeout = process.env.NODE_ENV === "test"
+      ? Number(process.env.ALOOK_DAEMON_TEST_RECEIPT_TIMEOUT_MS)
+      : NaN;
+    const testReceiptTimeoutMs = Number.isFinite(configuredTestTimeout) && configuredTestTimeout > 0
+      ? configuredTestTimeout
+      : undefined;
+    let hasAccepted = false;
+    let timeout = setTimeout(onTimeout, START_RECEIPT_TIMEOUT_MS);
     const settle = (error?: Error, receipt?: DaemonReadyReceipt): void => {
       clearTimeout(timeout);
       child.removeAllListeners("message");
@@ -680,16 +691,6 @@ function waitForReceipt(child: ChildProcess, prepared: PreparedDaemon): Promise<
       if (error) reject(error);
       else resolve(receipt!);
     };
-    const configuredTestTimeout = process.env.NODE_ENV === "test"
-      ? Number(process.env.ALOOK_DAEMON_TEST_RECEIPT_TIMEOUT_MS)
-      : NaN;
-    const receiptTimeoutMs = Number.isFinite(configuredTestTimeout) && configuredTestTimeout > 0
-      ? configuredTestTimeout
-      : START_RECEIPT_TIMEOUT_MS;
-    const timeout = setTimeout(
-      () => settle(new Error(`daemon start timed out; inspect ${path.join(prepared.daemonDir, "daemon.log")}`)),
-      receiptTimeoutMs,
-    );
     child.on("message", (message: unknown) => {
       const accepted = message as { type?: string; pid?: number; machineId?: string };
       if (accepted.type === "daemon:accepted") {
@@ -698,6 +699,13 @@ function waitForReceipt(child: ChildProcess, prepared: PreparedDaemon): Promise<
           return;
         }
         testCheckpoint("after_ipc_send", child.pid!);
+        if (!hasAccepted) {
+          hasAccepted = true;
+          if (testReceiptTimeoutMs !== undefined) {
+            clearTimeout(timeout);
+            timeout = setTimeout(onTimeout, testReceiptTimeoutMs);
+          }
+        }
         return;
       }
       const receipt = message as DaemonReadyReceipt;
@@ -800,9 +808,11 @@ export async function daemonRunFromIpc(ipc: typeof process = process): Promise<n
         reject(new Error("daemon ownership validation failed"));
         return;
       }
-      sendIpcBestEffort(ipc, { type: "daemon:accepted", pid: ipc.pid, machineId: prepared.machineId });
       void runPreparedDaemon(prepared, {
         foreground: false,
+        onAccepted: () => {
+          sendIpcBestEffort(ipc, { type: "daemon:accepted", pid: ipc.pid, machineId: prepared.machineId });
+        },
         onReady: (receipt) => {
           if (process.env.NODE_ENV === "test" && process.env.ALOOK_DAEMON_TEST_SKIP_READY === "1") return;
           sendIpcBestEffort(ipc, receipt, true);

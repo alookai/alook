@@ -706,6 +706,7 @@ describe("daemon lifecycle ownership cleanup", () => {
       }),
     } as unknown as typeof process;
     mockRunPreparedDaemon.mockImplementation((_value, options) => {
+      options.onAccepted?.();
       options.onReady?.({
         pid: fakePid,
         machineId,

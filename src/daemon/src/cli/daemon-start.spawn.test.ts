@@ -9,12 +9,12 @@ const boundary = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", async (original) => ({ ...await original<typeof import("node:child_process")>(), spawn: boundary.spawn }));
 vi.mock("../discovery.js", async (original) => ({ ...await original<typeof import("../discovery.js")>(),
   detectRuntimes: vi.fn(async () => []), resolveAlookCliPathWithFallback: vi.fn(() => undefined) }));
-import { daemonResume } from "./daemon-start";
+import { daemonResume, daemonStart } from "./daemon-start";
 import { readDaemonVersion } from "../version";
 
 let baseDir: string;
 beforeEach(() => { baseDir = mkdtempSync(join(tmpdir(), "alook-resume-spawn-")); boundary.spawn.mockReset(); });
-afterEach(() => { vi.unstubAllEnvs(); rmSync(baseDir, { recursive: true, force: true }); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); rmSync(baseDir, { recursive: true, force: true }); });
 
 it.each(["0", "1"])("resumes with the current executable and an owned startup receipt, wrapper=%s", async (wrapper) => {
   const machineId = "cm_resume_spawn_fixture";
@@ -43,4 +43,69 @@ it.each(["0", "1"])("resumes with the current executable and an owned startup re
   expect(readFileSync(recordPath, "utf8")).toBe(record);
   expect(child.unref).toHaveBeenCalledOnce();
   expect(child.kill).not.toHaveBeenCalled();
+});
+
+it("arms ALOOK_DAEMON_TEST_RECEIPT_TIMEOUT_MS only after daemon:accepted arrives", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("NODE_ENV", "test");
+  vi.stubEnv("ALOOK_DAEMON_TEST_RECEIPT_TIMEOUT_MS", "200");
+
+  const machineId = "cm_coldstart_timeout_fixture";
+  const machineDir = join(baseDir, "daemons", machineId);
+  mkdirSync(machineDir, { recursive: true });
+  writeFileSync(join(baseDir, "daemons", `${machineId}.credential.json`), JSON.stringify({
+    schemaVersion: 1,
+    credential: "cmk_coldstart_timeout_fixture",
+    machineId,
+    serverUrl: "http://fixture.invalid",
+    wsUrl: "ws://fixture.invalid",
+    daemonVersion: readDaemonVersion(),
+  }), { mode: 0o600 });
+
+  const child = new EventEmitter() as ChildProcess;
+  const kill = vi.fn((signal?: NodeJS.Signals | number) => {
+    Object.assign(child, { signalCode: signal === "SIGKILL" ? "SIGKILL" : "SIGTERM" });
+    queueMicrotask(() => child.emit("exit", null, child.signalCode));
+    return true;
+  });
+  let preparedSent = false;
+  Object.assign(child, {
+    pid: 424243,
+    exitCode: null,
+    signalCode: null,
+    unref: vi.fn(),
+    kill,
+    send: vi.fn((_message, callback) => {
+      preparedSent = true;
+      callback();
+    }),
+  });
+  boundary.spawn.mockReturnValue(child);
+
+  const startPromise = daemonStart({
+    machineKey: "cmk_coldstart_timeout_fixture",
+    serverUrl: "http://fixture.invalid",
+    wsUrl: "ws://fixture.invalid",
+    baseDir,
+  });
+  const settled = startPromise.then(
+    () => ({ ok: true as const }),
+    (error: Error) => ({ ok: false as const, error }),
+  );
+
+  await vi.waitFor(() => expect(preparedSent).toBe(true));
+
+  // Slow cold-start (2500ms > 200ms test timeout) must not terminate before daemon:accepted.
+  await vi.advanceTimersByTimeAsync(2500);
+  expect(kill).not.toHaveBeenCalled();
+
+  child.emit("message", { type: "daemon:accepted", pid: child.pid, machineId });
+  await vi.advanceTimersByTimeAsync(199);
+  expect(kill).not.toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(1);
+  const outcome = await settled;
+  expect(outcome.ok).toBe(false);
+  if (!outcome.ok) expect(outcome.error.message).toContain("daemon start timed out");
+  expect(kill).toHaveBeenCalledWith("SIGTERM");
 });
