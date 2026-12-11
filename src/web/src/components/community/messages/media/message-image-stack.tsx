@@ -28,6 +28,7 @@ import {
   computeStackFanStepPx,
   getVisibleStackSlots,
   normalizeStackActiveIndex,
+  stableMessageAttachmentKey,
   type VisibleImageEntry,
 } from "./message-image-stack-layout"
 
@@ -238,6 +239,7 @@ export function MessageImageStack({
   )
 
   const firstItem = items[0]
+  const cardKeyPrefix = stableMessageAttachmentKey(message)
   const aspectRatio = clampStackAspectRatio(firstItem?.attachment.width, firstItem?.attachment.height)
   const visibleCount = Math.min(items.length, IMAGE_STACK_MAX_VISIBLE_CARDS)
   const touchOnlyMode = interactionMode === "touch" || (interactionMode === "auto" && !hoverCapable)
@@ -619,7 +621,7 @@ export function MessageImageStack({
           const isThrowing = thrownCard?.itemIndex === item.index
           return (
             <StackCard
-              key={`${message.id}:${item.index}`}
+              key={`${cardKeyPrefix}:${item.index}`}
               messageId={message.id}
               item={item}
               slot={slot}
@@ -652,7 +654,7 @@ export function MessageImageStack({
 
         {thrownExtraItem && thrownCard && (
           <StackCard
-            key={`${message.id}:${thrownExtraItem.index}`}
+            key={`${cardKeyPrefix}:${thrownExtraItem.index}`}
             messageId={message.id}
             item={thrownExtraItem}
             slot={visibleSlots.length}

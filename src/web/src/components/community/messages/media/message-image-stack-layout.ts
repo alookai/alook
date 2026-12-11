@@ -1,4 +1,14 @@
-import type { Attachment } from "@/lib/community/models/message"
+import type { Attachment, RenderMsg } from "@/lib/community/models/message"
+
+export function stableMessageAttachmentKey(
+  message: Pick<RenderMsg, "id" | "authorId" | "clientNonce">,
+): string {
+  const nonce = message.clientNonce
+  if (nonce && !nonce.startsWith("srv:")) {
+    return message.authorId ? `client:${message.authorId}:${nonce}` : `client:${nonce}`
+  }
+  return message.id
+}
 
 type ImageAttachment = Extract<Attachment, { kind: "image" }>
 
