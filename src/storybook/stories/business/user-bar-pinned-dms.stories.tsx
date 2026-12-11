@@ -145,15 +145,36 @@ function ShellPinnedDmPreview({
   items = BASE_PINNED_DMS,
   pack = "default",
   tnMode = "light",
+  resizable = false,
 }: {
   breakpoint?: "desktop" | "mobile"
   initialSnapState?: UserBarPinnedDmSnapState
   items?: readonly UserBarPinnedDmItem[]
   pack?: "default" | "technostalgia" | "shipmas"
   tnMode?: "light" | "dark"
+  resizable?: boolean
 }) {
-  const [snapState, setSnapState] = useState<UserBarPinnedDmSnapState>(initialSnapState)
+  const [persistedSnapState, setPersistedSnapState] = useState<UserBarPinnedDmSnapState>(initialSnapState)
+  const [routeMode, setRouteMode] = useState<"server" | "home">("server")
+  const [homeOverride, setHomeOverride] = useState<UserBarPinnedDmSnapState | null>(null)
   const [activeId, setActiveId] = useState<string>("grp-design")
+  const [frameWidthPx, setFrameWidthPx] = useState<number>(368)
+
+  const isHomeRoute = routeMode === "home"
+  const snapState: UserBarPinnedDmSnapState = isHomeRoute
+    ? homeOverride ?? "collapsed"
+    : persistedSnapState
+  const handleSnapStateChange = (next: UserBarPinnedDmSnapState) => {
+    if (isHomeRoute) {
+      setHomeOverride(next)
+      return
+    }
+    setPersistedSnapState(next)
+  }
+  const switchRouteMode = (next: "server" | "home") => {
+    setRouteMode(next)
+    setHomeOverride(null)
+  }
 
   const liveItems = items.map((item) => ({
     ...item,
@@ -170,22 +191,67 @@ function ShellPinnedDmPreview({
   const frameWidth = breakpoint === "mobile" ? "w-full max-w-88" : "w-full max-w-92"
 
   return (
+    <div className="flex flex-col gap-3">
+      {resizable && (
+        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+          <label className="flex items-center gap-2">
+            <span>Width ({frameWidthPx}px)</span>
+            <input
+              type="range"
+              min={224}
+              max={420}
+              value={frameWidthPx}
+              onChange={(event) => setFrameWidthPx(Number(event.target.value))}
+              aria-label="Preview UserBar width"
+              className="w-36 accent-primary"
+            />
+          </label>
+          <div className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/40 p-0.5">
+            <button
+              type="button"
+              data-testid="preview-route-server"
+              aria-pressed={!isHomeRoute}
+              onClick={() => switchRouteMode("server")}
+              className={!isHomeRoute
+                ? "rounded px-2 py-0.5 font-medium bg-background text-foreground shadow-xs"
+                : "rounded px-2 py-0.5 text-muted-foreground hover:text-foreground"}
+            >
+              Server
+            </button>
+            <button
+              type="button"
+              data-testid="preview-route-home"
+              aria-pressed={isHomeRoute}
+              onClick={() => switchRouteMode("home")}
+              className={isHomeRoute
+                ? "rounded px-2 py-0.5 font-medium bg-background text-foreground shadow-xs"
+                : "rounded px-2 py-0.5 text-muted-foreground hover:text-foreground"}
+            >
+              Home (/c/me)
+            </button>
+          </div>
+          <span data-testid="preview-saved-state">
+            Saved: {persistedSnapState}
+          </span>
+        </div>
+      )}
     <div
       data-alook="app-shell"
       data-slot="community-shell-root"
       {...outerThemeAttrs}
-      className={`${outerThemeClass} ${frameWidth} relative flex h-80 overflow-hidden rounded-xl border border-border/50 bg-(--app-frame) text-foreground`}
+      style={resizable ? { width: `${frameWidthPx}px`, maxWidth: "100%" } : undefined}
+      className={`${outerThemeClass} ${resizable ? "" : frameWidth} relative flex h-80 overflow-hidden rounded-xl border border-border/50 bg-(--app-frame) text-foreground`}
     >
       <div data-community-rail="" className="flex shrink-0">
         <ServerRail
           servers={DEMO_SERVERS.slice(0, 3).map((server, idx) => ({ ...server, active: idx === 0 }))}
           folders={[]}
           activeServerId={DEMO_SERVERS[0]!.id}
-          view="server"
+          view={isHomeRoute ? "dm" : "server"}
           bottomInset={clearancePx}
-          onHome={fn()}
-          onServer={fn()}
-          onServerNavigate={fn()}
+          onHome={() => switchRouteMode("home")}
+          onServer={() => switchRouteMode("server")}
+          onServerNavigate={() => switchRouteMode("server")}
         />
       </div>
       <div
@@ -200,21 +266,21 @@ function ShellPinnedDmPreview({
           style={{ paddingBottom: `${clearancePx}px` }}
         >
           <div className="mb-2 px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-            Studio Channels
+            {isHomeRoute ? "Direct Messages" : "Studio Channels"}
           </div>
           <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-hidden">
-            {SAMPLE_CHANNELS.map((name, idx) => (
+            {(isHomeRoute ? liveItems.map((item) => item.name) : SAMPLE_CHANNELS).map((name, idx) => (
               <div
                 key={name}
                 data-channel-tree-row=""
-                data-active={idx === 2 ? "true" : undefined}
+                data-active={idx === (isHomeRoute ? 1 : 2) ? "true" : undefined}
                 className={
-                  idx === 2
+                  idx === (isHomeRoute ? 1 : 2)
                     ? "flex h-8 shrink-0 items-center rounded-md bg-sidebar-accent px-2 text-sm font-medium text-sidebar-accent-foreground"
                     : "flex h-8 shrink-0 items-center rounded-md px-2 text-sm text-sidebar-foreground/80"
                 }
               >
-                # {name}
+                {isHomeRoute ? name : `# ${name}`}
               </div>
             ))}
           </div>
@@ -246,11 +312,12 @@ function ShellPinnedDmPreview({
           pinnedDms={{
             items: liveItems,
             snapState,
-            onSnapStateChange: setSnapState,
+            onSnapStateChange: handleSnapStateChange,
             onPickDm: setActiveId,
           }}
         />
       </div>
+    </div>
     </div>
   )
 }
@@ -274,7 +341,7 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const DesktopExpanded: Story = {
-  render: () => <ShellPinnedDmPreview breakpoint="desktop" initialSnapState="expanded" />,
+  render: () => <ShellPinnedDmPreview breakpoint="desktop" initialSnapState="expanded" resizable />,
   play: async ({ canvasElement }) => {
     const items = Array.from(
       canvasElement.querySelectorAll<HTMLElement>('[data-slot="community-user-bar-pinned-dm-item"]'),
@@ -286,6 +353,36 @@ export const DesktopExpanded: Story = {
       await expect(Math.abs(rect.top - first.top)).toBeLessThanOrEqual(0.5)
       await expect(Math.abs(rect.height - first.height)).toBeLessThanOrEqual(0.5)
     }
+
+    const base = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-base"]')
+    const panel = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-pinned-dms-panel"]')
+    const handle = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-pinned-dms-handle"]')
+    const stroke = handle?.querySelector<SVGPathElement>('[data-slot="community-user-bar-pinned-dms-grabber"] path') ?? null
+    const help = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-pinned-dms-help"]')
+    await expect(base).not.toBeNull()
+    await expect(panel).not.toBeNull()
+    await expect(handle).not.toBeNull()
+    await expect(stroke).not.toBeNull()
+    await expect(help).not.toBeNull()
+
+    const baseRect = base!.getBoundingClientRect()
+    const panelRect = panel!.getBoundingClientRect()
+    const handleRect = handle!.getBoundingClientRect()
+    const strokeRect = stroke!.getBoundingClientRect()
+    const strokeHalfWidth = Number.parseFloat(stroke!.getAttribute("stroke-width") ?? "0") / 2
+    const helpRect = help!.getBoundingClientRect()
+
+    // Normal-flow centered handle aligns with UserBar center.
+    await expect(Math.abs((handleRect.left + handleRect.width / 2) - (baseRect.left + baseRect.width / 2))).toBeLessThanOrEqual(0.5)
+    // 32px avatars sit vertically centered between visible handle stroke and UserBar divider.
+    const topGap = first.top - (strokeRect.bottom + strokeHalfWidth)
+    const bottomGap = baseRect.top - first.bottom
+    await expect(Math.abs(topGap - bottomGap)).toBeLessThanOrEqual(1.5)
+    // Top-right help trigger has equal top & right inset inside panel and stays clear of avatars.
+    const helpTopInset = helpRect.top - panelRect.top
+    const helpRightInset = panelRect.right - helpRect.right
+    await expect(Math.abs(helpTopInset - helpRightInset)).toBeLessThanOrEqual(0.5)
+    await expect(helpRect.bottom).toBeLessThanOrEqual(first.top + 0.5)
   },
 }
 
@@ -294,14 +391,17 @@ export const DesktopCollapsed: Story = {
   play: async ({ canvasElement }) => {
     const base = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-base"]')
     const handle = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-pinned-dms-handle"]')
+    const help = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-pinned-dms-help"]')
     await expect(base).not.toBeNull()
     await expect(handle).not.toBeNull()
+    await expect(help).toBeNull()
     const baseRect = base!.getBoundingClientRect()
     const handleRect = handle!.getBoundingClientRect()
     await expect(handleRect.top).toBeGreaterThanOrEqual(baseRect.top - 0.5)
     await expect(handleRect.bottom).toBeLessThanOrEqual(baseRect.bottom + 0.5)
     await expect(handleRect.left).toBeGreaterThanOrEqual(baseRect.left - 0.5)
     await expect(handleRect.right).toBeLessThanOrEqual(baseRect.right + 0.5)
+    await expect(Math.abs((handleRect.left + handleRect.width / 2) - (baseRect.left + baseRect.width / 2))).toBeLessThanOrEqual(0.5)
   },
 }
 

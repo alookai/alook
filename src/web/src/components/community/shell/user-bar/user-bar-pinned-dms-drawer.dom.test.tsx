@@ -140,6 +140,75 @@ describe("UserBarPinnedDmsDrawer", () => {
     expect(onPickDm).toHaveBeenCalledWith("dm-alice")
   })
 
+  it("does not flash tooltip on mouse click focus but shows tooltip on keyboard :focus-visible", () => {
+    const onPickDm = vi.fn()
+    const view = render(
+      <UserBarPinnedDmsDrawer
+        items={SAMPLE_ITEMS}
+        snapState="expanded"
+        onSnapStateChange={vi.fn()}
+        onPickDm={onPickDm}
+      />,
+    )
+
+    const aliceItem = view.getByTestId(tid.userBarPinnedDmItem("dm-alice"))
+    const originalMatches = aliceItem.matches.bind(aliceItem)
+    let focusVisible = false
+    vi.spyOn(aliceItem, "matches").mockImplementation((selector: string) => {
+      if (selector === ":focus-visible") return focusVisible
+      return originalMatches(selector)
+    })
+
+    // Mouse click sequence: pointerDown -> focus (not :focus-visible) -> click must never mount tooltip.
+    fireEvent.pointerDown(aliceItem, { pointerId: 1, button: 0, pointerType: "mouse" })
+    fireEvent.focus(aliceItem)
+    expect(screen.queryByText("Alice")).toBeNull()
+    fireEvent.click(aliceItem)
+    expect(screen.queryByText("Alice")).toBeNull()
+    expect(onPickDm).toHaveBeenCalledWith("dm-alice")
+
+    // Keyboard focus (:focus-visible) shows tooltip immediately and hides on Escape/blur.
+    focusVisible = true
+    fireEvent.focus(aliceItem)
+    expect(screen.getByText("Alice")).toBeInTheDocument()
+    fireEvent.keyDown(aliceItem, { key: "Escape" })
+    expect(screen.queryByText("Alice")).toBeNull()
+  })
+
+  it("renders a single uniform-stroke SVG grabber path across expanded and collapsed states", () => {
+    const view = render(
+      <UserBarPinnedDmsDrawer
+        items={SAMPLE_ITEMS}
+        snapState="expanded"
+        onSnapStateChange={vi.fn()}
+        onPickDm={vi.fn()}
+      />,
+    )
+
+    const expandedPath = view.container.querySelector<SVGPathElement>(
+      '[data-slot="community-user-bar-pinned-dms-grabber"] path',
+    )
+    expect(expandedPath).not.toBeNull()
+    const expandedStrokeWidth = expandedPath!.getAttribute("stroke-width")
+    const expandedD = expandedPath!.getAttribute("d")
+
+    view.rerender(
+      <UserBarPinnedDmsDrawer
+        items={SAMPLE_ITEMS}
+        snapState="collapsed"
+        onSnapStateChange={vi.fn()}
+        onPickDm={vi.fn()}
+      />,
+    )
+
+    const collapsedPath = view.container.querySelector<SVGPathElement>(
+      '[data-slot="community-user-bar-pinned-dms-grabber"] path',
+    )
+    expect(collapsedPath).toBe(expandedPath)
+    expect(collapsedPath!.getAttribute("stroke-width")).toBe(expandedStrokeWidth)
+    expect(collapsedPath!.getAttribute("d")).not.toBe(expandedD)
+  })
+
   it("does not mount hover tooltips on touch devices", () => {
     hoverMock.capable = false
     const view = render(
@@ -233,6 +302,53 @@ describe("UserBarPinnedDmsDrawer", () => {
     fireEvent.pointerUp(tab, { pointerId: 5, pointerType: "mouse", clientX: 80, clientY: 200 })
     fireEvent.click(tab)
     expect(onSnapStateChange).toHaveBeenCalledWith("expanded")
+
+    // Stale post-drag click suppression expires so a later programmatic/keyboard click still fires.
+    onSnapStateChange.mockClear()
+    fireEvent.pointerDown(tab, { pointerId: 6, button: 0, pointerType: "mouse", clientX: 80, clientY: 200 })
+    fireEvent.pointerMove(tab, { pointerId: 6, pointerType: "mouse", clientX: 80, clientY: 176 })
+    fireEvent.pointerUp(tab, { pointerId: 6, pointerType: "mouse", clientX: 80, clientY: 176 })
+    expect(onSnapStateChange).toHaveBeenCalledWith("expanded")
+    onSnapStateChange.mockClear()
+    act(() => {
+      vi.advanceTimersByTime(100)
+    })
+    fireEvent.click(tab)
+    expect(onSnapStateChange).toHaveBeenCalledWith("expanded")
+  })
+
+  it("renders the top-right help popover only when expanded with no PopoverTitle", () => {
+    const onSnapStateChange = vi.fn()
+    const view = render(
+      <UserBarPinnedDmsDrawer
+        items={SAMPLE_ITEMS}
+        snapState="expanded"
+        onSnapStateChange={onSnapStateChange}
+        onPickDm={vi.fn()}
+      />,
+    )
+
+    expect(view.container.querySelector('[data-slot="community-user-bar-pinned-dms-handle-track"]')).not.toBeNull()
+    const helpTrigger = view.getByTestId(tid.userBarPinnedDmsHelp)
+    expect(helpTrigger).toHaveAttribute("aria-label", "About pinned direct messages")
+
+    fireEvent.click(helpTrigger)
+    expect(onSnapStateChange).not.toHaveBeenCalled()
+    const helpContent = screen.getByTestId(tid.userBarPinnedDmsHelpContent)
+    expect(helpContent).toHaveTextContent(
+      "Shortcuts to your pinned Direct Messages. Pin or unpin conversations in Direct Messages to update this list.",
+    )
+    expect(helpContent.querySelector('[data-slot="popover-title"]')).toBeNull()
+
+    view.rerender(
+      <UserBarPinnedDmsDrawer
+        items={SAMPLE_ITEMS}
+        snapState="collapsed"
+        onSnapStateChange={onSnapStateChange}
+        onPickDm={vi.fn()}
+      />,
+    )
+    expect(view.queryByTestId(tid.userBarPinnedDmsHelp)).toBeNull()
   })
 
   it("maps vertical desktop wheel to horizontal strip scroll with overflow edge fades", () => {
@@ -325,17 +441,20 @@ describe("UserBarPinnedDmsDrawer", () => {
     const view = render(renderUserBar("none", "expanded"))
     expect(view.getByTestId(tid.userBarPinnedDms)).toHaveAttribute("data-state", "expanded")
     const base = view.container.querySelector('[data-slot="community-user-bar-base"]')
+    expect(base).toHaveAttribute("data-pinned-dock-mounted", "true")
     expect(base).toHaveAttribute("data-pinned-dock-joined", "true")
 
     for (const ext of ["inbox", "profile", "update"] as const) {
       view.rerender(renderUserBar(ext, "expanded"))
       expect(view.queryByTestId(tid.userBarPinnedDms)).toBeNull()
+      expect(base).not.toHaveAttribute("data-pinned-dock-mounted")
       expect(base).not.toHaveAttribute("data-pinned-dock-joined")
     }
 
     // Restores to expanded when extension closes.
     view.rerender(renderUserBar("none", "expanded"))
     expect(view.getByTestId(tid.userBarPinnedDms)).toHaveAttribute("data-state", "expanded")
+    expect(base).toHaveAttribute("data-pinned-dock-mounted", "true")
     expect(base).toHaveAttribute("data-pinned-dock-joined", "true")
 
     // Preserves collapsed state across open/close cycle with continuous dock & unjoined UserBar base.
@@ -344,6 +463,7 @@ describe("UserBarPinnedDmsDrawer", () => {
     view.rerender(renderUserBar("none", "collapsed"))
     const collapsedDock = view.getByTestId(tid.userBarPinnedDms)
     expect(collapsedDock).toHaveAttribute("data-state", "collapsed")
+    expect(base).toHaveAttribute("data-pinned-dock-mounted", "true")
     expect(base).not.toHaveAttribute("data-pinned-dock-joined")
   })
 })

@@ -1,5 +1,6 @@
 .dockRoot {
   --user-bar-surface: var(--muted);
+  --pinned-drawer-height: 64px;
   position: absolute;
   inset: 0;
   z-index: 2;
@@ -11,7 +12,7 @@
   right: 0;
   bottom: 100%;
   left: 0;
-  height: 60px;
+  height: var(--pinned-drawer-height);
   overflow: hidden;
   pointer-events: auto;
 }
@@ -20,39 +21,72 @@
   pointer-events: none;
 }
 
+/* Keep the sliding panel fully opaque throughout the slide so it emerges cleanly
+ * from behind the UserBar seam without ghosting or corner bleed. */
 .panel {
+  position: relative;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
   width: 100%;
-  height: 60px;
-  padding-top: 15px;
-  border-top-left-radius: 0.75rem;
-  border-top-right-radius: 0.75rem;
+  height: var(--pinned-drawer-height);
+  border-top-left-radius: var(--radius-xl, 0.75rem);
+  border-top-right-radius: var(--radius-xl, 0.75rem);
   border-width: 1px 1px 0;
   border-style: solid;
   border-color: color-mix(in oklab, var(--border) 40%, transparent);
   background: var(--user-bar-surface);
   overflow: hidden;
   transform: translateY(0);
-  opacity: 1;
   visibility: visible;
   transition:
     transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    opacity 180ms ease,
     visibility 0ms linear 0ms;
 }
 
 .dockRoot[data-state="collapsed"] .panel {
-  transform: translateY(60px);
-  opacity: 0;
+  transform: translateY(var(--pinned-drawer-height));
   visibility: hidden;
   transition:
     transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    opacity 160ms ease,
     visibility 0ms linear 240ms;
 }
 
+.helpButton {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--muted-foreground);
+  opacity: 0.6;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: color 150ms ease, opacity 150ms ease;
+}
+
+.helpButton::after {
+  position: absolute;
+  inset: -4px -4px -1px -4px;
+  content: "";
+}
+
+.helpButton:hover,
+.helpButton:focus-visible,
+.helpButton[data-popup-open] {
+  color: var(--foreground);
+  opacity: 1;
+}
+
+/* Strip fills the 63px inner panel (y = 1..64). With 20px top and 11px bottom
+ * padding, the 32px avatars sit at y = 21..53, centering evenly between the
+ * visible grabber stroke (bottom at y = 10) and the UserBar divider (y = 64)
+ * while staying clear of the top-right help icon (bottom at y = 21). */
 .strip {
   --pinned-strip-fade: 18px;
   display: flex;
@@ -60,8 +94,8 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 44px;
-  padding: 6px 10px;
+  height: 100%;
+  padding: 20px 10px 11px;
   touch-action: pan-x;
 }
 
@@ -150,15 +184,32 @@
   pointer-events: none;
 }
 
-.handleButton {
+/* Normal-flow centered full-width track owns only the vertical slide transform
+ * so the inner <button> stays transform-free, never drifts horizontally across
+ * live sidebar resizing, and cannot be displaced by theme :active rules. */
+.handleTrack {
   position: absolute;
+  inset-inline: 0;
   top: 0;
-  left: 50%;
-  z-index: 3;
+  z-index: 4;
+  display: flex;
+  width: 100%;
+  justify-content: center;
+  pointer-events: none;
+  transform: translateY(calc(-1 * var(--pinned-drawer-height) + 3px));
+  transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.dockRoot[data-state="collapsed"] .handleTrack {
+  transform: translateY(0);
+}
+
+.handleButton {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 52px;
+  width: 56px;
   height: 12px;
   border-radius: 9999px;
   background: transparent;
@@ -166,24 +217,27 @@
   pointer-events: auto;
   touch-action: none;
   cursor: grab;
-  transform: translate(-50%, -57px);
-  transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.dockRoot[data-state="collapsed"] .handleButton {
-  transform: translate(-50%, 0);
+/* Generous hit target across the expanded panel header without touching the
+ * top-right help trigger or avatars; omitted when collapsed so hit bounds stay
+ * strictly inside the UserBar base. */
+.dockRoot[data-state="expanded"] .handleButton::after {
+  position: absolute;
+  inset: -3px -8px -4px;
+  content: "";
 }
 
 .handleButton:active {
   cursor: grabbing;
 }
 
-/* Parent opacity flattens both overlapping round-capped halves into one uniform stroke. */
+/* Single SVG stroke keeps identical thickness in expanded flat bar and collapsed chevron. */
 .grabberGlyph {
-  position: relative;
   display: block;
   width: 30px;
-  height: 7px;
+  height: 8px;
+  overflow: visible;
   opacity: 0.44;
   transition: opacity 150ms ease, transform 150ms ease;
 }
@@ -198,45 +252,23 @@
   transform: translateY(-0.5px);
 }
 
-.grabberLeft,
-.grabberRight {
-  position: absolute;
-  top: 2px;
-  width: 16.25px;
-  height: 2.5px;
-  border-radius: 9999px;
-  background: currentColor;
-  transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+.grabberStroke {
+  d: path("M 2 3.75 L 15 3.75 L 28 3.75");
+  transition: d 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.grabberLeft {
-  left: 0;
-  transform-origin: 15px 1.25px;
-  transform: rotate(0deg);
-}
-
-.grabberRight {
-  left: 13.75px;
-  transform-origin: 1.25px 1.25px;
-  transform: rotate(0deg);
-}
-
-.dockRoot[data-state="collapsed"] .grabberLeft {
-  transform: translateY(-1px) rotate(-11deg);
-}
-
-.dockRoot[data-state="collapsed"] .grabberRight {
-  transform: translateY(-1px) rotate(11deg);
+.dockRoot[data-state="collapsed"] .grabberStroke {
+  d: path("M 2 5.25 L 15 2.5 L 28 5.25");
 }
 
 @media (prefers-reduced-motion: reduce) {
   .panel,
   .dockRoot[data-state="collapsed"] .panel,
+  .helpButton,
   .itemLink,
-  .handleButton,
+  .handleTrack,
   .grabberGlyph,
-  .grabberLeft,
-  .grabberRight {
+  .grabberStroke {
     transition: none;
   }
 

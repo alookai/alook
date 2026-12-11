@@ -562,6 +562,8 @@ export const tid = {
   userBarExtension: "community-user-bar-extension",
   userBarPinnedDms: "community-user-bar-pinned-dms",
   userBarPinnedDmsToggle: "community-user-bar-pinned-dms-toggle",
+  userBarPinnedDmsHelp: "community-user-bar-pinned-dms-help",
+  userBarPinnedDmsHelpContent: "community-user-bar-pinned-dms-help-content",
   userBarPinnedDmItem: (id: string) => `community-user-bar-pinned-dm-${id}`,
   inboxTrigger: "community-inbox-trigger",
   inboxMobileBackdrop: "community-inbox-mobile-backdrop",

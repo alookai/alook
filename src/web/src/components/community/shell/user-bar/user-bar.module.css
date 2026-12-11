@@ -4,8 +4,29 @@
   transition: border-radius 240ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
+/* Keep UserBar top corners square while the pinned-DM drawer covers the seam,
+ * rounding them smoothly only during the final retract phase and flattening
+ * immediately on expand so the seam never snaps or gaps mid-slide. */
+.base[data-pinned-dock-mounted="true"][data-pinned-dock-joined="true"] {
+  transition:
+    border-top-left-radius 90ms ease-out 0ms,
+    border-top-right-radius 90ms ease-out 0ms,
+    border-top-color 140ms ease-out 0ms;
+}
+
+.base[data-pinned-dock-mounted="true"]:not([data-pinned-dock-joined="true"]) {
+  transition:
+    border-top-left-radius 100ms ease-out 150ms,
+    border-top-right-radius 100ms ease-out 150ms,
+    border-top-color 120ms ease-out 140ms;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .base { transition: none; }
+  .base,
+  .base[data-pinned-dock-mounted="true"][data-pinned-dock-joined="true"],
+  .base[data-pinned-dock-mounted="true"]:not([data-pinned-dock-joined="true"]) {
+    transition: none;
+  }
 }
 
 .target {

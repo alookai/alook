@@ -7,7 +7,7 @@ export const COMMUNITY_SIDEBAR_DEFAULT_WIDTH = 317
 export const COMMUNITY_SIDEBAR_MIN_WIDTH = 152
 export const COMMUNITY_SIDEBAR_MAX_WIDTH = 360
 export const COMMUNITY_USER_BAR_BASE_HEIGHT = 60
-export const COMMUNITY_USER_BAR_PINNED_DM_EXPANDED_HEIGHT = 60
+export const COMMUNITY_USER_BAR_PINNED_DM_EXPANDED_HEIGHT = 64
 export type UserBarPinnedDmDockMode = "hidden" | "collapsed" | "expanded"
 
 export function userBarClearanceHeight(
