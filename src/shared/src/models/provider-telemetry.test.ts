@@ -7,7 +7,7 @@ import {
   ProviderQuotaObservationSchema,
   ProviderQuotaSnapshotSchema,
   tokenUsageCapability,
-} from "./provider-telemetry.js"
+} from "./provider-telemetry"
 
 function quotaLimit() {
   return {

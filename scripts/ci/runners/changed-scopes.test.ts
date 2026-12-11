@@ -1385,6 +1385,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       "scripts/ci/contracts/filename-convention-contract.test.ts",
       "scripts/ci/contracts/native-oauth-desktop.test.ts",
       "scripts/ci/contracts/native-oauth-mobile.test.ts",
+      "scripts/ci/contracts/worker-cron-contract.test.ts",
       "scripts/ci/contracts/workflow-contract.test.ts",
     ])
     expect(result.ui.specs).toEqual([])
@@ -1410,6 +1411,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       "scripts/ci/contracts/filename-convention-contract.test.ts",
       "scripts/ci/contracts/native-oauth-desktop.test.ts",
       "scripts/ci/contracts/native-oauth-mobile.test.ts",
+      "scripts/ci/contracts/worker-cron-contract.test.ts",
       "scripts/ci/contracts/workflow-contract.test.ts",
     ])
 
@@ -1431,6 +1433,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/native-webview-external-link-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
+        "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
     ],
     [
@@ -1441,6 +1444,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
+        "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
     ],
     [
@@ -1452,6 +1456,8 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/shared-extensionless-import-contract.test.ts",
+        "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
     ],
     [
@@ -1464,6 +1470,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
+        "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
     ],
     [
@@ -1477,6 +1484,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/native-webview-external-link-contract.test.ts",
+        "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
     ],
     [
@@ -1487,6 +1495,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
     ],
     [
@@ -1496,6 +1505,26 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/worker-cron-contract.test.ts",
+      ],
+    ],
+    [
+      "src/page-host/wrangler.jsonc",
+      [
+        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/contracts/file-line-limit-contract.test.ts",
+        "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/worker-cron-contract.test.ts",
+      ],
+    ],
+    [
+      "src/email-worker/wrangler.toml",
+      [
+        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/contracts/file-line-limit-contract.test.ts",
+        "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/worker-cron-contract.test.ts",
+        "scripts/ci/contracts/workflow-contract.test.ts",
       ],
     ],
     ["README.md", []],
