@@ -1,0 +1,357 @@
+import { randomUUID } from "node:crypto";
+import type { BuiltinBackendId } from "@alook/agent-driver";
+import type { ManagerEvent } from "./manager-policy.js";
+import type { ManagerRuntimeHost } from "./manager-context.js";
+import {
+  SESSION_STOP_GRACE_MS,
+  type ActiveSpawnState,
+  type ManagedEvent,
+} from "./manager-trace-types.js";
+import { extractToolAudit, truncateAuditText } from "./tool-audit-extractor.js";
+import type { TimelineTurnOwner } from "../timeline/recorder.js";
+
+export function handleAgentEvent(
+  host: ManagerRuntimeHost,
+  agentId: string,
+  event: ManagedEvent,
+  runtimeId: BuiltinBackendId,
+  owner: ActiveSpawnState,
+): void {
+  if (event.type === "session_closed") return;
+  if (!owner.sessionInstanceId || event.sessionInstanceId !== owner.sessionInstanceId) {
+    host.log.warn("ignored event from stale session epoch", {
+      agentId,
+      event: event.type,
+      expectedSessionInstanceId: owner.sessionInstanceId,
+    });
+    return;
+  }
+  if (
+    owner.superseded
+    && host.state.agents[agentId]?.execution.sessionInstanceId !== owner.sessionInstanceId
+  ) {
+    host.log.warn("ignored event from superseded session owner", { agentId, event: event.type });
+    return;
+  }
+  const sessionSuperseded = owner.superseded;
+  if (event.type === "session_activity" && !sessionSuperseded) {
+    host.dispatch({ type: "session_activity", agentId, sessionInstanceId: event.sessionInstanceId, observation: event.observation, nowMs: host.now() }, owner);
+    if (
+      host.pendingRuntimeConfigUpdates.has(agentId)
+      && host.sessions.get(agentId) === owner.session
+      && host.canConvergeRuntimeConfigNow(host.state.agents[agentId])
+    ) {
+      void host.convergeRuntimeConfig(agentId);
+    }
+  }
+  const runtimeError = event.type === "session_failed"
+    ? event.error
+    : event.type === "turn_completed" && event.result.outcome === "failed"
+      ? event.result.error
+      : undefined;
+  if (runtimeError !== undefined && !sessionSuperseded) {
+    host.emitErrorAudit(agentId, "runtime", runtimeError.code, runtimeError.message);
+    if (host.nonCleanEndMarker.get(agentId)?.cause !== "killed_stalled") {
+      host.nonCleanEndMarker.set(agentId, { cause: "runtime_error", detail: runtimeError.message });
+    }
+    const agent = host.state.agents[agentId];
+    if (
+      agent?.resetting &&
+      agent.resettingSince !== null &&
+      host.now() - agent.resettingSince >= host.state.resetStuckThresholdMs
+    ) {
+      host.log.warn("runtime error during a stuck reset window", {
+        agentId,
+        resettingForMs: host.now() - agent.resettingSince,
+        message: runtimeError.message,
+      });
+    }
+  }
+  if (host.opts.onBotAuditEvent) {
+    if ((event.type === "assistant_message_completed" || event.type === "activity" && event.kind === "assistant_message_completed") && event.text && event.text.length > 0) {
+      const { text, truncated, chars } = truncateAuditText(event.text);
+      try {
+        host.opts.onBotAuditEvent(agentId, {
+          kind: "text",
+          payload: { text, truncated: truncated || event.truncated === true, chars },
+        }, {
+          sessionId: host.liveSessions.get(agentId) ?? null,
+          launchId: host.launchIds.get(agentId) ?? null,
+        });
+      } catch (err) {
+        host.log.debug("audit emit failed (text)", { agentId, err: String(err) });
+      }
+    }
+    if (event.type === "tool_started") {
+      const audit = extractToolAudit(event.name, event.input);
+      if (!audit.suppressed) {
+        const payload = audit.target !== undefined
+          ? { name: audit.name, target: audit.target }
+          : { name: audit.name };
+        try {
+          host.opts.onBotAuditEvent(agentId, { kind: "tool_call", payload }, {
+            sessionId: host.liveSessions.get(agentId) ?? null,
+            launchId: host.launchIds.get(agentId) ?? null,
+          });
+        } catch (err) {
+          host.log.debug("audit emit failed (tool_call)", { agentId, err: String(err) });
+        }
+      }
+    }
+  }
+  if (event.type === "session_started") {
+    host.dispatch({
+      type: "backend_session",
+      agentId,
+      sessionId: event.backendSessionId,
+      stalledBefore: owner.stalledSessionIdAtLaunch === event.backendSessionId,
+      nowMs: host.now(),
+    }, owner);
+    host.liveSessions.set(agentId, event.backendSessionId);
+    host.opts.onAgentSession?.({
+      agentId,
+      sessionId: event.backendSessionId,
+      launchId: host.launchIds.get(agentId) ?? "",
+    });
+    host.log.info("agent session established", {
+      agentId,
+      sessionId: event.backendSessionId,
+      runtime: runtimeId,
+    });
+  }
+  if (event.type === "token_usage_status") host.opts.onTokenUsageStatus?.({ agentId, backendId: runtimeId, status: event.status });
+  if (event.type === "token_usage") {
+    host.opts.onTokenUsage?.({
+      agentId,
+      backendId: runtimeId,
+      usage: event.usage,
+      ...(event.model !== undefined ? { model: event.model } : {}),
+      ...(event.byModel && event.byModel.length > 0 ? { byModel: event.byModel } : {}),
+      ...(event.identity ? { identity: event.identity } : {}),
+    });
+  }
+  if (event.type === "rate_limits") {
+    host.opts.onProviderQuota?.({ agentId, backendId: runtimeId, quota: event.quota });
+  }
+  if (event.type === "turn_started") {
+    const timelineTurnOwner: TimelineTurnOwner = {
+      sessionInstanceId: event.sessionInstanceId,
+      rootTurnId: event.turnId,
+      barrierGeneration: host.opts.timeline?.barrierGeneration(agentId) ?? 0,
+    };
+    owner.timelineTurnOwner = timelineTurnOwner;
+    host.opts.timeline?.beginTurn(agentId, timelineTurnOwner);
+    for (const commandId of event.commandIds) {
+      host.notifyCommandAccepted(agentId, owner, commandId);
+      const pendingMsgs = owner.pendingTimelineInboxPulls.get(commandId);
+      if (pendingMsgs) {
+        owner.pendingTimelineInboxPulls.delete(commandId);
+        host.opts.timeline?.recordInboxPull?.(agentId, timelineTurnOwner, pendingMsgs);
+      }
+    }
+  }
+  if (event.type === "assistant_message_completed" && event.text.length > 0) {
+    const timelineTurnOwner = owner.timelineTurnOwner;
+    if (
+      timelineTurnOwner
+      && timelineTurnOwner.sessionInstanceId === event.sessionInstanceId
+      && timelineTurnOwner.rootTurnId === event.turnId
+    ) {
+      host.opts.timeline?.recordAssistantMessage(
+        agentId,
+        timelineTurnOwner,
+        event.text,
+        event.truncated,
+      );
+    }
+  }
+  if (event.type === "command_returned" && !sessionSuperseded) {
+    const original = owner.inputDeliveries.get(event.input.commandId);
+    const input = original?.preparedInput;
+    if (!original || !input || (input.attemptId ?? input.id) !== event.input.attemptId) return;
+    const unreadHook = owner.unreadHooks.get(event.input.commandId);
+    owner.inputDeliveries.delete(event.input.commandId);
+    host.clearCommandHooks(owner, event.input.commandId);
+    const retryable = event.evidence !== "unknown" && event.retryable;
+    if (unreadHook) {
+      // Hard Rule: manager-runtime never re-queues ephemeral unread deliveries.
+      try { unreadHook.onReturned?.(retryable); } catch {}
+      if (!retryable) {
+        host.emitErrorAudit(agentId, "runtime", "input_delivery_returned", `Input responsibility returned (${event.evidence}): ${event.reason}`);
+      }
+      return;
+    }
+    if (retryable) {
+      const retried = { ...original, preparedInput: { ...input, attemptId: randomUUID(), delivery: "next_turn" as const } };
+      host.dispatch({ type: "queue_delivery", agentId, messages: [retried] }, owner);
+    } else {
+      host.emitErrorAudit(agentId, "runtime", "input_delivery_returned", `Input responsibility returned (${event.evidence}): ${event.reason}`);
+    }
+    return;
+  }
+  if (event.type === "command_queued") host.acknowledgePendingDelivery(owner, event.commandId);
+  if (event.type === "command_accepted") {
+    host.settlePendingDelivery(owner, event.commandId, "accepted");
+    host.notifyCommandAccepted(agentId, owner, event.commandId);
+  }
+  if (event.type === "command_failed") {
+    const inputFailure = event.scope === "input" || (event.scope !== "turn" && owner.pendingDeliverySpans.get(event.commandId)?.mode === "busy");
+    host.handleFailedCommand({
+      agentId,
+      owner,
+      commandId: event.commandId,
+      inputFailure,
+      retryable: event.error?.retryable === true,
+      code: event.error?.code ?? "command_failed",
+      detail: event.error?.message ?? "Command failed",
+      shouldAbortRoot: (pending) => Boolean(pending && !sessionSuperseded && host.state.agents[agentId]?.status === "running"),
+      stopSession: () => { void owner.session?.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS }); },
+    });
+  }
+  const rootWork = (() => {
+    switch (event.type) {
+      case "turn_started":
+        return { type: "turn_started" as const, turnId: event.turnId, commandIds: event.commandIds };
+      case "work_heartbeat":
+      case "assistant_reasoning_completed":
+      case "assistant_message_completed":
+        return { type: "turn_work" as const, turnId: event.turnId };
+      case "tool_started":
+        return { type: "turn_tool_started" as const, turnId: event.turnId, callId: event.callId };
+      case "tool_finished":
+        return { type: "turn_tool_finished" as const, turnId: event.turnId, callId: event.callId };
+      case "compaction_started":
+      case "compaction_finished":
+      case "review_started":
+      case "review_finished":
+        return { type: "turn_work" as const, turnId: event.turnId };
+      case "internal_progress":
+        return event.turnId ? { type: "turn_work" as const, turnId: event.turnId } : null;
+      default:
+        return null;
+    }
+  })();
+  if (rootWork) {
+    const wasActive = host.state.agents[agentId]?.turnActive === true;
+    host.dispatch({
+      ...rootWork,
+      agentId,
+      sessionInstanceId: event.sessionInstanceId,
+      nowMs: host.now(),
+    }, owner);
+    if (!wasActive && host.state.agents[agentId]?.turnActive && !owner.activeSpan) host.openTurn(owner);
+  }
+  const nativeSignal = (() => {
+    switch (event.type) {
+      case "turn_started":
+        return { kind: "turn_started" as const, phase: "inference" as const, turnId: event.turnId };
+      case "backend_turn_started":
+        return {
+          kind: "backend_turn_started" as const,
+          phase: "inference" as const,
+          turnId: event.turnId,
+          backendTurnId: event.backendTurnId,
+        };
+      case "assistant_reasoning_completed":
+        return { kind: "thinking" as const, phase: "inference" as const, turnId: event.turnId };
+      case "assistant_message_completed":
+        return { kind: "text" as const, phase: "inference" as const, turnId: event.turnId };
+      case "work_heartbeat":
+        return { kind: "internal_progress" as const, phase: "inference" as const, turnId: event.turnId };
+      case "tool_started":
+        return { kind: "tool_call" as const, phase: "tool" as const, turnId: event.turnId };
+      case "tool_finished":
+        return { kind: "tool_output" as const, phase: "inference" as const, turnId: event.turnId };
+      case "compaction_started":
+      case "compaction_finished":
+      case "review_started":
+      case "review_finished":
+      case "internal_progress":
+        return event.turnId
+          ? { kind: "internal_progress" as const, phase: "inference" as const, turnId: event.turnId }
+          : null;
+      case "recovery":
+        return event.turnId
+          ? {
+              kind: "recovery" as const,
+              phase: event.stage === "retrying" ? "recovery" as const : "inference" as const,
+              recoveryStage: event.stage,
+              turnId: event.turnId,
+            }
+          : null;
+      case "turn_completed":
+        return { kind: "turn_end" as const, phase: "terminal" as const, turnId: event.turnId };
+      default:
+        return null;
+    }
+  })();
+  if (nativeSignal) {
+    host.dispatch({
+      type: "runtime_signal",
+      agentId,
+      sessionInstanceId: event.sessionInstanceId,
+      ...nativeSignal,
+      nowMs: host.now(),
+    }, owner);
+  }
+  if (event.type === "turn_completed") {
+    for (const commandId of event.commandIds) {
+      owner.inputDeliveries.delete(commandId);
+      host.clearCommandHooks(owner, commandId);
+    }
+    const marker = host.nonCleanEndMarker.get(agentId);
+    const ok = event.result.outcome !== "failed" && marker === undefined;
+    const sessionState = owner.session?.snapshot().state;
+    const sessionClosing = sessionState === "stopping" || sessionState === "closed"
+      || owner.superseded || owner.discardEvents || host.state.agents[agentId]?.resetting === true;
+    try {
+      host.opts.onTurnCompleted?.({ agentId, ok, sessionClosing });
+    } catch {
+      // Post-turn hook must never disrupt runtime event processing.
+    }
+    host.logSessionEnded(agentId, "turn_end");
+    host.nonCleanEndMarker.delete(agentId);
+    const completionEvent: Extract<ManagerEvent, { type: "turn_completed" }> = marker !== undefined
+      ? {
+          type: "turn_completed",
+          agentId,
+          sessionInstanceId: event.sessionInstanceId,
+          nowMs: host.now(),
+          turnId: event.turnId,
+          endReason: "errored",
+          terminationCause: marker.cause,
+          errorDetail: marker.detail,
+        }
+      : {
+          type: "turn_completed",
+          agentId,
+          sessionInstanceId: event.sessionInstanceId,
+          nowMs: host.now(),
+          turnId: event.turnId,
+        };
+    if (host.pendingRuntimeConfigUpdates.has(agentId) && host.sessions.get(agentId) === owner.session) {
+      const isCurrentOwner = () =>
+        !host.shuttingDown
+        && !owner.torndown
+        && !owner.superseded
+        && owner.session !== null
+        && host.sessions.get(agentId) === owner.session;
+      void host.convergeRuntimeConfig(agentId, false).then((result) => {
+        if (!isCurrentOwner()) return;
+        if (result === "saved_for_start") host.markResetting(agentId);
+        host.dispatch(completionEvent, owner);
+        if (result === "saved_for_start" && owner.session) {
+          void host.restartForRuntimeConfig(agentId, owner.session);
+        }
+      }).catch((error) => {
+        host.log.error("runtime config convergence failed", { agentId, error: String(error) });
+        if (!isCurrentOwner()) return;
+        host.markResetting(agentId);
+        host.dispatch(completionEvent, owner);
+        if (owner.session) void host.restartForRuntimeConfig(agentId, owner.session);
+      });
+      return;
+    }
+    host.dispatch(completionEvent, owner);
+  }
+}

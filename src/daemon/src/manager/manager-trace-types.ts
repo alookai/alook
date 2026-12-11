@@ -1,0 +1,370 @@
+import type { AgentActivityState } from "@alook/shared";
+import type {
+  AgentMsg,
+  AgentStatus,
+  ManagerEffect,
+  ManagerEvent,
+  NativeActivityKind,
+  RuntimePhase,
+} from "./manager-policy.js";
+import type {
+  AgentEvent,
+  AgentMessage,
+  AgentSession,
+  AgentSessionSnapshot,
+  BuiltinBackendId,
+  BuiltinBackendSpecs,
+  ProviderQuotaObservation,
+  TokenUsageDelta,
+  TokenUsageIdentity,
+  TokenUsageModelDelta,
+} from "@alook/agent-driver";
+import type { HostLaunchContext } from "./host-context.js";
+import type { RuntimeConfig } from "../runtime-config.js";
+import type { Logger } from "../logger.js";
+import type { ResumeSessionResolution } from "../timeline/timeline.js";
+import type { SystemEntryType } from "../timeline/types.js";
+import type { TimelineTurnOwner } from "../timeline/recorder.js";
+import type { Message } from "../server/contract.js";
+import type { TypingChannelScope } from "./typing-scope-tracker.js";
+
+export const SESSION_STOP_GRACE_MS = 2_000;
+
+export type { AgentActivityState } from "@alook/shared";
+export type DaemonAgentSession = AgentSession<BuiltinBackendSpecs, BuiltinBackendId>;
+export type RuntimeConfigUpdateResult =
+  | "applied"
+  | "acknowledged"
+  | "deferred"
+  | "saved_for_start"
+  | "stale"
+  | "idempotent";
+
+export type PreparedUnreadDelivery =
+  | { kind: "skip"; onSkipped?: () => void }
+  | {
+      kind: "deliver";
+      text: string;
+      includeWakeFooter: boolean;
+      inlinedMessages?: Message[];
+      typingChannels?: readonly TypingChannelScope[];
+      onAccepted?: () => void;
+      onReturned?: (retryable: boolean) => void;
+      onRejected?: (retryable: boolean) => void;
+    };
+
+export type ManagedEvent = AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>;
+export type TraceTerminationCause = "runtime_error" | "killed_stalled" | "other";
+export type TraceSpawnFailureReason =
+  | "ENOENT"
+  | "handshake_timeout"
+  | "pre_handshake_exit"
+  | "spawn_threw"
+  | "other";
+export type TraceTerminationSemantics = "killed_stalled" | "idle_stop" | "force_exit" | "other";
+export type TraceAbortCause =
+  | "start_threw"
+  | "start_rejected"
+  | "send_threw"
+  | "spawn_failure"
+  | "handshake_timeout"
+  | "reset"
+  | "nap"
+  | "model_switch"
+  | "requested_stop"
+  | "shutdown"
+  | "physical_exit"
+  | "terminate_stalled"
+  | "force_exit"
+  | "other";
+
+export interface ActiveTurnSpan {
+  traceTurnId: string;
+  daemonTurnOrdinal: number;
+  spawnOrdinal: number;
+  turnOrdinal: number;
+  launchIdSnapshot: string | null;
+}
+
+export interface PendingDeliveryTrace {
+  sessionInstanceId: string;
+  span: ActiveTurnSpan | null;
+  mode: "busy" | "idle";
+  driverObserved: boolean;
+}
+
+export interface ActiveSpawnState {
+  agentId: string;
+  session: DaemonAgentSession | null;
+  sessionInstanceId: string | null;
+  hasEstablished: boolean;
+  hasReportedSpawnFailure: boolean;
+  suppressExitLog: boolean;
+  handshakeTimer: ReturnType<typeof setTimeout> | null;
+  torndown: boolean;
+  superseded: boolean;
+  discardEvents: boolean;
+  stalledSessionIdAtLaunch: string | null;
+  spawnFailureReason: string | null;
+  terminationSemantics: string | null;
+  hadActiveTurnAtInterrupt: boolean;
+  spawnOrdinal: number;
+  launchIdSnapshot: string | null;
+  initialUnreadLaunchId: string | null;
+  nextTurnOrdinal: number;
+  activeSpan: ActiveTurnSpan | null;
+  timelineTurnOwner: TimelineTurnOwner | null;
+  pendingDeliverySpans: Map<string, PendingDeliveryTrace>;
+  inputDeliveries: Map<string, AgentMsg>;
+  pendingUnreadMessages: Map<string, AgentMsg>;
+  unreadHooks: Map<
+    string,
+    {
+      launchId?: string;
+      onReturned?: (retryable: boolean) => void;
+      onRejected?: (retryable: boolean) => void;
+    }
+  >;
+  acceptedCallbacks: Map<
+    string,
+    {
+      onAccepted?: () => void;
+      inlinedMessages?: Message[];
+      typingChannels?: readonly TypingChannelScope[];
+    }
+  >;
+  pendingTypingChannels: Map<string, readonly TypingChannelScope[]>;
+  pendingTimelineInboxPulls: Map<string, Message[]>;
+  retriedCommandIds: Set<string>;
+}
+
+export function isTurnBoundarySteeringCancellation(code: string): boolean {
+  return code === "turn_completed_before_command_acceptance"
+    || code === "turn_closed_before_command_acceptance";
+}
+
+export interface ManagedSessionLifecycle {
+  session: DaemonAgentSession;
+  done: Promise<void>;
+  stopping?: Promise<void>;
+}
+
+export interface TraceRecordBase {
+  agentId: string;
+  effects: ManagerEffect["type"][];
+  nowMs: number;
+  timeIso: string;
+}
+
+export type ManagerFsmTraceEvent = ManagerEvent["type"] | "root_work" | "turn_end";
+
+export interface FsmTraceRecord extends TraceRecordBase, Partial<ActiveTurnSpan> {
+  recordKind: "fsm";
+  event: ManagerFsmTraceEvent;
+  status: AgentStatus;
+  turnId: string | null;
+  turnActive: boolean;
+  inbox: number;
+  lastDeliverAt: number | null;
+  lastProgressAt: number;
+  lastNativeActivityAt: number;
+  lastNativeActivityKind: NativeActivityKind | null;
+  runtimePhase: RuntimePhase;
+  backendTurnId: string | null;
+  turnSilenceBudgetMs: number;
+  nativeDeadlineAt: number | null;
+  recoveryExtensionsUsed: number;
+  idleSince: number | null;
+  resetting: boolean;
+  resettingSince: number | null;
+  stoppingSince: number | null;
+  deliveryPhase: AgentSessionSnapshot["diagnostics"]["deliveryPhase"];
+  physicalOpenCount?: number;
+  turnCount?: number;
+  commandAdmissionCount?: number;
+  commandAdmissionLatencyTotalMs?: number;
+  queueDwellCount?: number;
+  queueDwellTotalMs?: number;
+  sseReconnectCount?: number;
+  outstandingToolUses?: number;
+  anonymousOutstandingToolUses?: number;
+  toolLifecycleMismatchCount?: number;
+  resumeOutcome?: "not_requested" | "pending" | "resumed" | "unverified" | "reset_required" | "failed";
+  terminalOwnerKind?: "transport_request" | "vendor_message" | "prompt_invocation" | "lane_generation";
+  sinceProgressMs: number;
+  sinceNativeActivityMs: number;
+  sinceDeliverMs: number | null;
+  sinceStoppingMs: number | null;
+  endReason?: "errored";
+  terminationCause?: TraceTerminationCause;
+  exitCode?: number | null;
+  exitSignal?: string | null;
+  abnormal?: boolean;
+  spawnFailureReason?: TraceSpawnFailureReason;
+  terminationSemantics?: TraceTerminationSemantics;
+}
+
+export type TurnSpanTraceRecord = TraceRecordBase &
+  ActiveTurnSpan &
+  (
+    | { recordKind: "turn_span"; event: "turn_begin" }
+    | {
+        recordKind: "turn_span";
+        event: "turn_end";
+        outcome: "clean" | "errored";
+        terminationCause?: TraceTerminationCause;
+      }
+    | { recordKind: "turn_span"; event: "turn_abort"; abortCause: TraceAbortCause }
+  );
+
+export type ManagerTraceRecord = FsmTraceRecord | TurnSpanTraceRecord;
+
+export function normalizeTerminationCause(value: unknown): TraceTerminationCause {
+  return value === "runtime_error" || value === "killed_stalled" ? value : "other";
+}
+
+export type DeliveryBatchPreparer = (
+  messages: readonly AgentMessage[],
+  context?: { readonly delivery: "prompt" | "steer" },
+) => Promise<readonly AgentMessage[]>;
+
+export type SessionFactory = (args: {
+  agentId: string;
+  ctx: HostLaunchContext;
+  runtimeConfig: RuntimeConfig;
+  prepareDeliveryBatch?: DeliveryBatchPreparer;
+}) => DaemonAgentSession | Promise<DaemonAgentSession>;
+
+export interface ManagerRuntimeOpts {
+  driverFor: (agentId: string, runtimeConfig?: RuntimeConfig) => { readonly id: BuiltinBackendId };
+  baseContextFor: (agentId: string) => Omit<HostLaunchContext, "prompt" | "config" | "standingPrompt"> & {
+    standingPrompt?: string;
+    config?: HostLaunchContext["config"];
+  };
+  sessionFactory?: SessionFactory;
+  credentialProxy?: HostLaunchContext["credentialProxy"];
+  staleThresholdMs?: number;
+  idleTimeoutMs?: number;
+  idleResetTimeoutMs?: number;
+  resetStuckThresholdMs?: number;
+  stoppingStuckThresholdMs?: number;
+  handshakeTimeoutMs?: number;
+  tickIntervalMs?: number;
+  now?: () => number;
+  onAgentSession?: (info: { agentId: string; sessionId: string; launchId: string }) => void;
+  onAgentActivity?: (info: { agentId: string; state: AgentActivityState }) => void;
+  onTypingChannelsActivated?: (info: { agentId: string; channels: readonly TypingChannelScope[] }) => void;
+  onTurnCompleted?: (info: { agentId: string; ok: boolean; sessionClosing?: boolean }) => void;
+  onTokenUsageStatus?: (info: { agentId: string; backendId: BuiltinBackendId; status: "available" | "unavailable" }) => void;
+  onTokenUsage?: (info: {
+    agentId: string;
+    backendId: BuiltinBackendId;
+    usage: TokenUsageDelta;
+    model?: string | null;
+    byModel?: readonly TokenUsageModelDelta[];
+    identity?: TokenUsageIdentity;
+  }) => void;
+  onProviderQuota?: (info: { agentId: string; backendId: BuiltinBackendId; quota: ProviderQuotaObservation }) => void;
+  onBotAuditEvent?: (
+    agentId: string,
+    event:
+      | { kind: "tool_call"; payload: { name: string; target?: string } }
+      | { kind: "text"; payload: { text: string; truncated: boolean; chars: number } }
+      | { kind: "turn_interrupt"; payload: { status: "accepted" } }
+      | { kind: "session_reset"; payload: { trigger: "idle_timeout" } }
+      | {
+          kind: "error";
+          payload: {
+            scope: "spawn" | "runtime" | "exit" | "handshake_timeout" | "model_switch" | "reset";
+            code: string;
+            message: string;
+            model: string | null;
+          };
+        },
+    context: {
+      sessionId: string | null;
+      launchId: string | null;
+      eventId?: string;
+      occurredAt?: string;
+    }
+  ) => void;
+  onAgentLocallyStopped?: (info: { agentId: string; reason: "stop" | "terminate_stalled" }) => void;
+  onRuntimeRawLine?: (agentId: string, line: string) => void;
+  onFsmTransition?: (rec: ManagerTraceRecord) => void;
+  timeline?: TimelineRecorder;
+  wakePromptFooter?: string;
+  stampWakePromptTime?: boolean;
+  /**
+   * Optional just-in-time hook invoked right before an unread-wake prompt
+   * (`includeWakeFooter === true`) enters the runtime lane. When
+   * `sessionSupportsBatchPreparation` is true (real `LogicalSession`), runs
+   * inside `LogicalSession` at actual dequeue time so multi-batch queued wakes
+   * and mixed `agent:event` (external IM / webhook) messages coalesce cleanly.
+   */
+  prepareUnreadDelivery?: (
+    agentId: string,
+    message: AgentMsg,
+    fallbackTypingChannels?: readonly TypingChannelScope[],
+  ) => Promise<PreparedUnreadDelivery>;
+  onUnreadDropped?: (agentId: string, launchId?: string, retryable?: boolean) => void;
+  onSessionBoundaryReset?: (agentId: string, options: { preservePending: boolean; dropLaunchId?: string }) => void;
+  onAgentIdleSettled?: (agentId: string) => void;
+  /**
+   * True when `sessionFactory` forwards `prepareDeliveryBatch` to
+   * `LogicalSession` (`AgentDriverHost.prepareDeliveryBatch`).
+   */
+  sessionSupportsBatchPreparation?: boolean;
+  onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
+  onRuntimeSessionEstablished?: (runtimeId: string) => void;
+  logger?: Logger;
+}
+
+type OptionalRuntimeOptKeys =
+  | "sessionFactory"
+  | "now"
+  | "credentialProxy"
+  | "onAgentSession"
+  | "onAgentActivity"
+  | "onTypingChannelsActivated"
+  | "onTurnCompleted"
+  | "onTokenUsageStatus"
+  | "onTokenUsage"
+  | "onProviderQuota"
+  | "onBotAuditEvent"
+  | "onAgentLocallyStopped"
+  | "onRuntimeRawLine"
+  | "onFsmTransition"
+  | "timeline"
+  | "wakePromptFooter"
+  | "prepareUnreadDelivery"
+  | "onUnreadDropped"
+  | "onSessionBoundaryReset"
+  | "onAgentIdleSettled"
+  | "sessionSupportsBatchPreparation"
+  | "onRuntimeSpawnFailed"
+  | "onRuntimeSessionEstablished"
+  | "logger";
+
+export type ResolvedManagerRuntimeOpts =
+  Required<Omit<ManagerRuntimeOpts, OptionalRuntimeOptKeys>> &
+  Pick<ManagerRuntimeOpts, OptionalRuntimeOptKeys>;
+
+export interface TimelineRecorder {
+  barrierGeneration(agentId: string): number;
+  beginTurn(agentId: string, owner: TimelineTurnOwner): void;
+  recordInboxPull?(agentId: string, owner: TimelineTurnOwner | null, messages: ReadonlyArray<Message>): void;
+  recordAssistantMessage(agentId: string, owner: TimelineTurnOwner, text: string, truncated?: boolean): void;
+  finalizeTurn(agentId: string, owner: TimelineTurnOwner): void;
+  fenceSession(agentId: string): void;
+  setSession(agentId: string, sessionId: string, sessionInstanceId?: string): boolean;
+  resumeSessionId(agentId: string, provider: string | null): string | null;
+  resolveResumeSession?(agentId: string, provider: string | null): ResumeSessionResolution;
+  recordSessionStall?(agentId: string, sessionId: string): boolean;
+  clearSessionStall?(agentId: string, sessionId: string): boolean;
+  forgetSession(
+    agentId: string,
+    barrierType?: SystemEntryType,
+    forgottenSessionId?: string,
+    pendingIdleResetEvent?: { eventId: string; occurredAt: string },
+  ): boolean;
+}

@@ -1,0 +1,297 @@
+import type { AgentMessage, AgentSessionResult, BuiltinBackendId } from "@alook/agent-driver";
+import type { AgentMsg } from "./manager-policy.js";
+import type { ManagerRuntimeHost } from "./manager-context.js";
+import {
+  SESSION_STOP_GRACE_MS,
+  type ActiveSpawnState,
+  type DeliveryBatchPreparer,
+  type ManagedEvent,
+} from "./manager-trace-types.js";
+import { mergeTypingChannelScopes } from "./typing-scope-tracker.js";
+
+export interface SessionLifecycleHandlers {
+  clearHandshakeTimer: () => void;
+  reportSpawnFailure: (reason: string, options?: { message?: string; scope?: "spawn" | "handshake_timeout" }) => void;
+  teardown: (result: AgentSessionResult) => void;
+  onEvent: (event: ManagedEvent) => void;
+  failedOpen: (error: unknown) => void;
+  prepareDeliveryBatch: DeliveryBatchPreparer | undefined;
+}
+
+export function createSessionLifecycleHandlers(
+  host: ManagerRuntimeHost,
+  params: {
+    agentId: string;
+    driverId: BuiltinBackendId;
+    state: ActiveSpawnState;
+    first: AgentMsg & { preparedInput: NonNullable<AgentMsg["preparedInput"]> };
+  },
+): SessionLifecycleHandlers {
+  const { agentId, driverId, state, first } = params;
+
+  const clearHandshakeTimer = () => {
+    if (state.handshakeTimer) clearTimeout(state.handshakeTimer);
+    state.handshakeTimer = null;
+  };
+
+  const reportSpawnFailure = (
+    reason: string,
+    options?: { message?: string; scope?: "spawn" | "handshake_timeout" },
+  ) => {
+    if (state.hasEstablished || state.hasReportedSpawnFailure) return;
+    state.hasReportedSpawnFailure = true;
+    state.spawnFailureReason = reason;
+    host.closeTurn(state, state.activeSpan, {
+      event: "turn_abort",
+      abortCause: options?.scope === "handshake_timeout" ? "handshake_timeout" : "spawn_failure",
+    });
+    host.log.warn("spawn failed", { agentId, runtime: driverId, reason });
+    if (host.activeSpawnState.get(agentId) !== state) return;
+    host.opts.onRuntimeSpawnFailed?.(driverId, reason);
+    host.emitErrorAudit(
+      agentId,
+      options?.scope ?? "spawn",
+      reason,
+      options?.message ?? `Launch failed (${reason})`,
+    );
+  };
+
+  const teardown = (result: AgentSessionResult) => {
+    clearHandshakeTimer();
+    if (state.torndown) return;
+    state.torndown = true;
+    if (host.activeSpawnState.get(agentId) !== state) {
+      if (state.session && host.sessions.get(agentId) === state.session) host.sessions.delete(agentId);
+      host.closeTurn(state, state.activeSpan, { event: "turn_abort", abortCause: "physical_exit" });
+      return;
+    }
+    const failedStart = result.outcome === "failed_to_start";
+    const requested = "requested" in result && result.requested === true;
+    const cleanStop = requested || host.shuttingDown || state.superseded
+      || state.terminationSemantics === "owner_request"
+      || state.terminationSemantics === "idle_stop";
+    if (failedStart) reportSpawnFailure(result.error.code || "failed_to_start");
+    if (!state.hasEstablished && !failedStart && !cleanStop) reportSpawnFailure("pre_handshake_exit");
+    host.closeTurn(state, state.activeSpan, {
+      event: "turn_abort",
+      abortCause: failedStart ? "spawn_failure" : "physical_exit",
+    });
+    const exitCode = "exitCode" in result ? result.exitCode ?? null : null;
+    const exitSignal = "signal" in result ? result.signal ?? null : null;
+    const abnormal = !requested && (exitSignal !== null || (exitCode !== null && exitCode !== 0));
+    const interrupted = !host.shuttingDown && state.hasEstablished && !state.superseded && !state.discardEvents
+      && (state.hadActiveTurnAtInterrupt || host.state.agents[agentId]?.turnActive === true)
+      && (state.terminationSemantics === "killed_stalled" || (result.outcome === "crashed" && state.terminationSemantics === null));
+    if (state.hasEstablished && !state.suppressExitLog) {
+      host.logSessionEnded(agentId, "exit");
+      if (abnormal) {
+        const detail = exitSignal ? `signal ${exitSignal}` : `code ${exitCode}`;
+        host.emitErrorAudit(agentId, "exit", "abnormal_exit", `Session ended unexpectedly (${detail})`);
+      }
+    }
+    const isAbnormalExit = !host.shuttingDown && !state.superseded
+      && state.terminationSemantics !== "owner_request"
+      && state.terminationSemantics !== "idle_stop";
+    const preserveBoundaryReset = result.outcome === "crashed"
+      || interrupted
+      || (isAbnormalExit && state.hasEstablished && (result.outcome === "forced" || state.discardEvents));
+    const preEstablishBoundaryReset = !preserveBoundaryReset
+      && isAbnormalExit
+      && !state.hasEstablished;
+    if (preserveBoundaryReset && state.hasEstablished) {
+      host.opts.onSessionBoundaryReset?.(agentId, { preservePending: true });
+    } else if (preserveBoundaryReset || preEstablishBoundaryReset) {
+      host.opts.onSessionBoundaryReset?.(agentId, {
+        preservePending: true,
+        ...(state.initialUnreadLaunchId ? { dropLaunchId: state.initialUnreadLaunchId } : {}),
+      });
+    }
+    if (state.sessionInstanceId) {
+      host.dispatch({ type: "session_closed", agentId, sessionInstanceId: state.sessionInstanceId }, state);
+    }
+    host.dropPendingUnreadForState(agentId, state);
+    state.pendingDeliverySpans.clear();
+    state.pendingUnreadMessages.clear();
+    state.unreadHooks.clear();
+    state.acceptedCallbacks.clear();
+    state.pendingTypingChannels.clear();
+    state.pendingTimelineInboxPulls.clear();
+    state.retriedCommandIds.clear();
+    if (state.session && host.sessions.get(agentId) === state.session) host.sessions.delete(agentId);
+    host.liveSessions.delete(agentId);
+    if (host.activeSpawnState.get(agentId) === state) host.liveBackendIds.delete(agentId);
+    if (host.activeSpawnState.get(agentId) === state) {
+      host.appliedRuntimeConfigs.delete(agentId);
+      host.activeSpawnState.delete(agentId);
+      host.nonCleanEndMarker.delete(agentId);
+    }
+    const stripInboxUnread = state.terminationSemantics === "owner_request"
+      || host.state.agents[agentId]?.resetting === true
+      || preserveBoundaryReset
+      || preEstablishBoundaryReset
+      || state.terminationSemantics === "killed_stalled";
+    const strippedInboxUnread = stripInboxUnread
+      ? (host.state.agents[agentId]?.inbox ?? [])
+          .filter((m) => m.includeWakeFooter && m.unreadLaunchId)
+          .map((m) => m.unreadLaunchId!)
+      : [];
+    try {
+      host.dispatch({
+        type: "exit",
+        agentId,
+        exitCode,
+        exitSignal,
+        abnormal,
+        spawnFailureReason: state.spawnFailureReason,
+        terminationSemantics: state.terminationSemantics,
+        interrupted,
+        stripInboxUnread,
+        nowMs: host.now(),
+      }, state);
+    } finally {
+      for (const launchId of strippedInboxUnread) host.notifyUnreadDropped(agentId, launchId, true);
+    }
+  };
+
+  const onEvent = (event: ManagedEvent) => {
+    if (state.torndown) return;
+    if (state.discardEvents) {
+      host.log.warn("ignored event from discarded backend session owner", { agentId, event: event.type });
+      return;
+    }
+    if (event.sessionInstanceId !== state.sessionInstanceId
+      || (state.superseded && host.state.agents[agentId]?.execution.sessionInstanceId !== state.sessionInstanceId)) {
+      host.onAgentEvent(agentId, event, driverId, state);
+      return;
+    }
+    if (event.type === "session_failed") {
+      if (host.state.agents[agentId]?.turnActive) state.hadActiveTurnAtInterrupt = true;
+      if (!state.hasEstablished) {
+        reportSpawnFailure(event.error.code || "failed_to_start", { message: event.error.message });
+      }
+    }
+    if (event.type === "session_started") {
+      const persisted = host.opts.timeline?.setSession(
+        agentId,
+        event.backendSessionId,
+        event.sessionInstanceId,
+      );
+      if (persisted === false) {
+        state.discardEvents = true;
+        reportSpawnFailure("resume_control_update_failed", {
+          message: "Backend session rejected because resume control could not be persisted",
+        });
+        void state.session?.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
+        return;
+      }
+      state.hasEstablished = true;
+      clearHandshakeTimer();
+      host.opts.onRuntimeSessionEstablished?.(driverId);
+    }
+    host.onAgentEvent(agentId, event, driverId, state);
+  };
+
+  const failedOpen = (error: unknown) => {
+    if (first.includeWakeFooter) host.notifyUnreadDropped(agentId, first.unreadLaunchId);
+    reportSpawnFailure(
+      (error as { code?: string } | undefined)?.code ?? "open_failed",
+      { message: String(error) },
+    );
+    if (state.session) {
+      const leakedSession = state.session;
+      state.torndown = true;
+      if (host.sessions.get(agentId) === leakedSession) host.sessions.delete(agentId);
+      host.liveSessions.delete(agentId);
+      const lifecycle = host.sessionLifecycles.get(leakedSession);
+      if (lifecycle) void host.stopManagedSession(lifecycle);
+      else void leakedSession.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
+    }
+    if (host.activeSpawnState.get(agentId) === state) {
+      host.appliedRuntimeConfigs.delete(agentId);
+      host.liveBackendIds.delete(agentId);
+      host.activeSpawnState.delete(agentId);
+      host.dispatch({ type: "exit", agentId, spawnFailureReason: state.spawnFailureReason }, state);
+    }
+  };
+
+  const prepareDeliveryBatch: DeliveryBatchPreparer | undefined = host.opts.prepareUnreadDelivery
+    ? async (batch) => {
+        const unreadIndices: number[] = [];
+        for (let i = 0; i < batch.length; i += 1) {
+          if (state.pendingUnreadMessages.has(batch[i]!.id)) {
+            unreadIndices.push(i);
+          }
+        }
+        if (unreadIndices.length === 0) return batch;
+        const firstUnreadIdx = unreadIndices[0]!;
+        const keptId = batch[firstUnreadIdx]!.id;
+        const lastUnreadId = batch[unreadIndices[unreadIndices.length - 1]!]!.id;
+        const representativeMsg = state.pendingUnreadMessages.get(lastUnreadId)!;
+        const fallbackTypingChannels = mergeTypingChannelScopes(
+          ...unreadIndices.map((idx) => state.pendingUnreadMessages.get(batch[idx]!.id)?.typingChannels),
+        );
+        state.pendingUnreadMessages.set(keptId, {
+          ...representativeMsg,
+          id: keptId,
+          ...(fallbackTypingChannels.length > 0 ? { typingChannels: fallbackTypingChannels } : {}),
+        });
+        for (const dupIdx of unreadIndices.slice(1)) {
+          host.skipPendingDelivery(state, batch[dupIdx]!.id);
+        }
+        const prepared = await host.runUnreadPreparation(agentId, representativeMsg, fallbackTypingChannels);
+        if (
+          host.shuttingDown
+          || state.torndown
+          || state.superseded
+          || host.activeSpawnState.get(agentId) !== state
+          || !state.pendingDeliverySpans.has(keptId)
+        ) {
+          if (state.pendingDeliverySpans.has(keptId)) {
+            host.notifyUnreadDropped(agentId, representativeMsg.unreadLaunchId);
+          }
+          return [];
+        }
+        if (prepared.kind === "skip") {
+          host.skipPendingDelivery(state, keptId);
+          try { prepared.onSkipped?.(); } catch {}
+          const dropSet = new Set(unreadIndices);
+          const remaining = batch.filter((_, idx) => !dropSet.has(idx));
+          if (remaining.length > 0 && state.activeSpan == null) {
+            const opened = host.openTurn(state);
+            const pending = state.pendingDeliverySpans.get(remaining[0]!.id);
+            if (pending) pending.span = opened;
+          }
+          return remaining;
+        }
+        const resolvedTypingChannels = prepared.typingChannels ?? fallbackTypingChannels;
+        const keptAttemptId = batch[firstUnreadIdx]?.attemptId;
+        const preparedFormattedMsg = host.prepareDelivery({
+          ...representativeMsg,
+          id: keptId,
+          text: prepared.text,
+          includeWakeFooter: prepared.includeWakeFooter,
+          typingChannels: resolvedTypingChannels,
+          preparedInput: undefined,
+        });
+        const formattedMsg = keptAttemptId
+          ? { ...preparedFormattedMsg, preparedInput: { ...preparedFormattedMsg.preparedInput, attemptId: keptAttemptId } }
+          : preparedFormattedMsg;
+        state.inputDeliveries.set(keptId, formattedMsg);
+        host.registerPreparedUnreadHooks(state, keptId, representativeMsg.unreadLaunchId, prepared, fallbackTypingChannels);
+        if (state.activeSpan == null) {
+          const opened = host.openTurn(state);
+          const pending = state.pendingDeliverySpans.get(keptId);
+          if (pending) pending.span = opened;
+        }
+        const dupSet = new Set(unreadIndices.slice(1));
+        const resolved: AgentMessage[] = [];
+        for (let i = 0; i < batch.length; i += 1) {
+          if (dupSet.has(i)) continue;
+          resolved.push(i === firstUnreadIdx ? formattedMsg.preparedInput : batch[i]!);
+        }
+        return resolved;
+      }
+    : undefined;
+
+  return { clearHandshakeTimer, reportSpawnFailure, teardown, onEvent, failedOpen, prepareDeliveryBatch };
+}
