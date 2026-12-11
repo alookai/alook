@@ -315,7 +315,7 @@ export function useComposerController(
           if (files.length > 0) {
             event.preventDefault()
             if (!latestRef.current.hideAttach) {
-              void latestRef.current.addPendingFiles(files)
+              void latestRef.current.addPendingFiles(files, { materialize: true })
             }
             return true
           }

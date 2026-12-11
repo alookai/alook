@@ -7,6 +7,7 @@ import {
   getComposerAttachmentSessionStats,
   readComposerAttachmentSession,
   removeComposerAttachmentSessionFiles,
+  replaceComposerAttachmentSessionFile,
   resetComposerAttachmentSessionsForTest,
   transferComposerAttachmentSession,
 } from "./composer-attachment-session"
@@ -125,5 +126,22 @@ describe("composer attachment same-tab session", () => {
     expect(readComposerAttachmentSession("inactive", 3)).toEqual([
       { draftId: "keep", file: existing },
     ])
+  })
+
+  it("replaces a materialized File by draftId without disturbing order or other drafts", () => {
+    const raw = file("wechat.pdf", 12, "application/pdf")
+    const other = file("other.txt", 4, "text/plain")
+    const materialized = file("wechat.pdf", 12, "application/pdf")
+    appendComposerAttachmentSession("scope", [
+      { draftId: "d1", file: raw },
+      { draftId: "d2", file: other },
+    ], 1)
+
+    replaceComposerAttachmentSessionFile("scope", "d1", materialized, 2)
+    const entries = readComposerAttachmentSession("scope", 3)
+    expect(entries).toHaveLength(2)
+    expect(entries[0]).toEqual({ draftId: "d1", file: materialized })
+    expect(entries[0].file).toBe(materialized)
+    expect(entries[1].file).toBe(other)
   })
 })

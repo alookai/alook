@@ -186,7 +186,21 @@ async function readFile(req: NextRequest): Promise<ParsedUpload | UploadErr> {
   try {
     formData = await readUploadFormData(req)
   } catch (error) {
-    return { ok: false, response: writeError("invalid or oversized upload request", error instanceof UploadTooLargeError ? 413 : 400) }
+    if (error instanceof UploadTooLargeError) {
+      return { ok: false, response: writeError("upload request too large", 413) }
+    }
+    log.warn("attachment_multipart_parse_failed", {
+      contentType: req.headers.get("content-type"),
+      contentLength: req.headers.get("content-length"),
+      cause: error instanceof Error ? error.message : String(error),
+    })
+    return {
+      ok: false,
+      response: writeError(
+        "could not read uploaded file — try saving it locally and uploading again",
+        400,
+      ),
+    }
   }
   const fields = new Set<string>()
   for (const key of formData.keys()) {

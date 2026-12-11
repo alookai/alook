@@ -171,6 +171,98 @@ describe("useFileAttachments — DOM drop ownership", () => {
     await expect(hook.current.awaitPendingFiles()).resolves.toEqual([])
     expect(readComposerAttachmentSession("server/channel")).toEqual([])
   })
+
+  it("materializes dropped files synchronously during handleDrop so ephemeral source handles survive after drop", async () => {
+    prepareCommunityImageMock.mockResolvedValue(null)
+    const hook = await renderCapture("server/channel")
+    const payload = new TextEncoder().encode("%PDF-1.4 wechat payload")
+    const dropped = new File([payload], "wechat.pdf", { type: "application/pdf", lastModified: 1_700_000_000_000 })
+    let reads = 0
+    const arrayBufferSpy = vi.spyOn(dropped, "arrayBuffer").mockImplementation(() => {
+      reads += 1
+      if (reads > 1) return Promise.reject(new DOMException("Temporary drag file expired", "NotReadableError"))
+      return Promise.resolve(payload.slice().buffer)
+    })
+
+    act(() => {
+      hook.current.handleDrop({
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+        dataTransfer: { files: [dropped] },
+      } as unknown as React.DragEvent)
+    })
+    // Must start reading synchronously inside the drop turn before OS temp handles expire.
+    expect(arrayBufferSpy).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      await hook.current.awaitPendingFiles()
+    })
+
+    const settled = hook.current.pendingFiles[0]?.file
+    expect(settled).toBeDefined()
+    expect(settled).not.toBe(dropped)
+    expect(settled?.name).toBe("wechat.pdf")
+    expect(settled?.type).toBe("application/pdf")
+    expect(settled?.size).toBe(payload.byteLength)
+    expect(settled?.lastModified).toBe(1_700_000_000_000)
+    expect(new TextDecoder().decode(await settled!.arrayBuffer())).toBe("%PDF-1.4 wechat payload")
+
+    const sessionEntries = readComposerAttachmentSession("server/channel")
+    expect(sessionEntries).toHaveLength(1)
+    expect(sessionEntries[0]?.file).toBe(settled)
+  })
+
+  it("removes unreadable dropped files and shows an actionable local-save toast", async () => {
+    prepareCommunityImageMock.mockResolvedValue(null)
+    const hook = await renderCapture("server/channel")
+    const dropped = new File(["pdf"], "locked.pdf", { type: "application/pdf" })
+    vi.spyOn(dropped, "arrayBuffer").mockRejectedValue(new DOMException("Permission denied", "NotReadableError"))
+
+    await dropFiles(hook, [dropped])
+
+    expect(hook.current.pendingFiles).toEqual([])
+    expect(readComposerAttachmentSession("server/channel")).toEqual([])
+    expect(toastErrorMock).toHaveBeenCalledWith('Could not read "locked.pdf" — save it locally and try again')
+    expect(prepareCommunityImageMock).not.toHaveBeenCalled()
+  })
+
+  it("rejects dropped files whose handle yields 0 bytes despite non-zero size", async () => {
+    prepareCommunityImageMock.mockResolvedValue(null)
+    const hook = await renderCapture("server/channel")
+    const dropped = new File(["123456"], "ghost.pdf", { type: "application/pdf" })
+    vi.spyOn(dropped, "arrayBuffer").mockResolvedValue(new ArrayBuffer(0))
+
+    await dropFiles(hook, [dropped])
+
+    expect(hook.current.pendingFiles).toEqual([])
+    expect(readComposerAttachmentSession("server/channel")).toEqual([])
+    expect(toastErrorMock).toHaveBeenCalledWith('Could not read "ghost.pdf" — save it locally and try again')
+  })
+
+  it("blocks dropped directories while still accepting sibling files in the same drop", async () => {
+    prepareCommunityImageMock.mockResolvedValue(null)
+    const hook = await renderCapture("server/channel")
+    const file = new File(["hello"], "notes.pdf", { type: "application/pdf" })
+    const items = [
+      { kind: "file", webkitGetAsEntry: () => ({ isDirectory: true, name: "Screenshots" }), getAsFile: () => null },
+      { kind: "file", webkitGetAsEntry: () => ({ isDirectory: false, name: "notes.pdf" }), getAsFile: () => file },
+    ]
+
+    act(() => {
+      hook.current.handleDrop({
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+        dataTransfer: { types: ["Files"], files: [file], items },
+      } as unknown as React.DragEvent)
+    })
+    await act(async () => {
+      await hook.current.awaitPendingFiles()
+    })
+
+    expect(toastErrorMock).toHaveBeenCalledWith('Cannot upload folder "Screenshots"')
+    expect(hook.current.pendingFiles).toHaveLength(1)
+    expect(hook.current.pendingFiles[0]?.file.name).toBe("notes.pdf")
+  })
 })
 
 describe("useFileAttachments — PendingFile width/height", () => {

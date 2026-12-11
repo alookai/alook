@@ -812,13 +812,26 @@ it("rejects a string thumbnail before writing storage", async () => {
 })
 
 import { UploadTooLargeError } from "../media/upload-body"
-it.each([[new UploadTooLargeError(), 413], [new Error("malformed"), 400]] as const)("maps multipart reader failure to status %s %s without R2 writes", async (error, status) => {
+it.each([
+  [new UploadTooLargeError(), 413, "upload request too large"],
+  [new Error("malformed"), 400, "could not read uploaded file — try saving it locally and uploading again"],
+] as const)("maps multipart reader failure to status %s %s without R2 writes", async (error, status, expectedError) => {
   const request = new NextRequest("http://localhost/upload", { method: "POST" })
   request.formData = async () => { throw error }
   const put = vi.fn()
   const result = await handleAttachmentUpload(request, envWithR2(put))
   expect(result.ok).toBe(false)
-  if (!result.ok) expect(result.response.status).toBe(status)
+  if (!result.ok) {
+    expect(result.response.status).toBe(status)
+    expect(await result.response.json()).toEqual({ error: expectedError })
+  }
+  if (status === 400) {
+    expect(mockLogWarn).toHaveBeenCalledWith("attachment_multipart_parse_failed", expect.objectContaining({
+      cause: "malformed",
+    }))
+  } else {
+    expect(mockLogWarn).not.toHaveBeenCalled()
+  }
   expect(put).not.toHaveBeenCalled()
 })
 

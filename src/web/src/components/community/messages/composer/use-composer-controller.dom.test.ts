@@ -518,7 +518,7 @@ describe("useComposerController", () => {
       } as unknown as ClipboardEvent),
     ).toBe(true)
     expect(preventDefault).toHaveBeenCalledOnce()
-    expect(mocks.addPendingFiles).toHaveBeenCalledWith([file])
+    expect(mocks.addPendingFiles).toHaveBeenCalledWith([file], { materialize: true })
     const pasteView = { state: {} }
     const pasteSlice = { content: "parsed clipboard" }
     expect(
