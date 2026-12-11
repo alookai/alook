@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { fn } from "storybook/test"
+import { expect, fn } from "storybook/test"
 import { useState } from "react"
 import { BusinessFixtures } from "../../preview/business-fixtures"
 import { UserBar } from "@/components/community/shell/user-bar/user-bar"
@@ -189,30 +189,35 @@ function ShellPinnedDmPreview({
         />
       </div>
       <div
-        data-alook="channel-sidebar"
+        data-alook="app-surface"
         data-slot="community-app-surface"
         {...sidebarThemeAttrs}
-        className={`${sidebarThemeClass} flex min-w-0 flex-1 flex-col bg-sidebar px-2 pt-3`}
-        style={{ paddingBottom: `${clearancePx}px` }}
+        className={`${sidebarThemeClass} flex min-w-0 flex-1 flex-col bg-sidebar`}
       >
-        <div className="mb-2 px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          Studio Channels
-        </div>
-        <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-hidden">
-          {SAMPLE_CHANNELS.map((name, idx) => (
-            <div
-              key={name}
-              data-channel-tree-row=""
-              data-active={idx === 2 ? "true" : undefined}
-              className={
-                idx === 2
-                  ? "flex h-8 shrink-0 items-center rounded-md bg-sidebar-accent px-2 text-sm font-medium text-sidebar-accent-foreground"
-                  : "flex h-8 shrink-0 items-center rounded-md px-2 text-sm text-sidebar-foreground/80"
-              }
-            >
-              # {name}
-            </div>
-          ))}
+        <div
+          data-alook="channel-sidebar"
+          className="flex min-w-0 flex-1 flex-col px-2 pt-3"
+          style={{ paddingBottom: `${clearancePx}px` }}
+        >
+          <div className="mb-2 px-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+            Studio Channels
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-hidden">
+            {SAMPLE_CHANNELS.map((name, idx) => (
+              <div
+                key={name}
+                data-channel-tree-row=""
+                data-active={idx === 2 ? "true" : undefined}
+                className={
+                  idx === 2
+                    ? "flex h-8 shrink-0 items-center rounded-md bg-sidebar-accent px-2 text-sm font-medium text-sidebar-accent-foreground"
+                    : "flex h-8 shrink-0 items-center rounded-md px-2 text-sm text-sidebar-foreground/80"
+                }
+              >
+                # {name}
+              </div>
+            ))}
+          </div>
         </div>
       </div>
       <div
@@ -270,10 +275,34 @@ type Story = StoryObj<typeof meta>
 
 export const DesktopExpanded: Story = {
   render: () => <ShellPinnedDmPreview breakpoint="desktop" initialSnapState="expanded" />,
+  play: async ({ canvasElement }) => {
+    const items = Array.from(
+      canvasElement.querySelectorAll<HTMLElement>('[data-slot="community-user-bar-pinned-dm-item"]'),
+    )
+    await expect(items.length).toBeGreaterThanOrEqual(2)
+    const first = items[0]!.getBoundingClientRect()
+    for (const item of items.slice(1)) {
+      const rect = item.getBoundingClientRect()
+      await expect(Math.abs(rect.top - first.top)).toBeLessThanOrEqual(0.5)
+      await expect(Math.abs(rect.height - first.height)).toBeLessThanOrEqual(0.5)
+    }
+  },
 }
 
 export const DesktopCollapsed: Story = {
   render: () => <ShellPinnedDmPreview breakpoint="desktop" initialSnapState="collapsed" />,
+  play: async ({ canvasElement }) => {
+    const base = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-base"]')
+    const handle = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-pinned-dms-handle"]')
+    await expect(base).not.toBeNull()
+    await expect(handle).not.toBeNull()
+    const baseRect = base!.getBoundingClientRect()
+    const handleRect = handle!.getBoundingClientRect()
+    await expect(handleRect.top).toBeGreaterThanOrEqual(baseRect.top - 0.5)
+    await expect(handleRect.bottom).toBeLessThanOrEqual(baseRect.bottom + 0.5)
+    await expect(handleRect.left).toBeGreaterThanOrEqual(baseRect.left - 0.5)
+    await expect(handleRect.right).toBeLessThanOrEqual(baseRect.right + 0.5)
+  },
 }
 
 export const DesktopOverflow: Story = {
@@ -292,6 +321,16 @@ export const MobileExpanded: Story = {
 
 export const MobileCollapsed: Story = {
   render: () => <ShellPinnedDmPreview breakpoint="mobile" initialSnapState="collapsed" />,
+  play: async ({ canvasElement }) => {
+    const base = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-base"]')
+    const handle = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-pinned-dms-handle"]')
+    await expect(base).not.toBeNull()
+    await expect(handle).not.toBeNull()
+    const baseRect = base!.getBoundingClientRect()
+    const handleRect = handle!.getBoundingClientRect()
+    await expect(handleRect.top).toBeGreaterThanOrEqual(baseRect.top - 0.5)
+    await expect(handleRect.bottom).toBeLessThanOrEqual(baseRect.bottom + 0.5)
+  },
 }
 
 export const TechnostalgiaLightExpanded: Story = {

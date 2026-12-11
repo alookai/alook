@@ -8,7 +8,6 @@ import { apiFetch } from "@/lib/api/client"
 import { CommunityShellLayout } from "../community-shell-layout"
 import {
   COMMUNITY_USER_BAR_BASE_HEIGHT,
-  COMMUNITY_USER_BAR_PINNED_DM_COLLAPSED_HEIGHT,
   COMMUNITY_USER_BAR_PINNED_DM_EXPANDED_HEIGHT,
   userBarClearanceHeight,
 } from "../shell-frame-geometry"
@@ -194,9 +193,7 @@ describe("useShellPinnedDmsController & clearance geometry", () => {
 
   it("computes clearance heights and propagates them to sidebar padding and underlay height", () => {
     expect(userBarClearanceHeight("hidden")).toBe(COMMUNITY_USER_BAR_BASE_HEIGHT)
-    expect(userBarClearanceHeight("collapsed")).toBe(
-      COMMUNITY_USER_BAR_BASE_HEIGHT + COMMUNITY_USER_BAR_PINNED_DM_COLLAPSED_HEIGHT,
-    )
+    expect(userBarClearanceHeight("collapsed")).toBe(COMMUNITY_USER_BAR_BASE_HEIGHT)
     expect(userBarClearanceHeight("expanded")).toBe(
       COMMUNITY_USER_BAR_BASE_HEIGHT + COMMUNITY_USER_BAR_PINNED_DM_EXPANDED_HEIGHT,
     )
@@ -229,7 +226,7 @@ describe("useShellPinnedDmsController & clearance geometry", () => {
         userBarClearancePx={userBarClearanceHeight("collapsed")}
       />,
     )
-    expect(sidebar.style.paddingBottom).toBe("78px")
-    expect(underlay?.style.height).toBe("78px")
+    expect(sidebar.style.paddingBottom).toBe("")
+    expect(underlay?.style.height).toBe("60px")
   })
 })

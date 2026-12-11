@@ -255,11 +255,13 @@ describe("UserBarPinnedDmsDrawer", () => {
     expect(view.getByTestId(tid.userBarPinnedDms)).toHaveAttribute("data-state", "expanded")
     expect(base).toHaveAttribute("data-pinned-dock-joined", "true")
 
-    // Preserves collapsed state across open/close cycle too.
+    // Preserves collapsed state across open/close cycle and renders grabber inside UserBar base.
     view.rerender(renderUserBar("profile", "collapsed"))
     expect(view.queryByTestId(tid.userBarPinnedDms)).toBeNull()
     view.rerender(renderUserBar("none", "collapsed"))
-    expect(view.getByTestId(tid.userBarPinnedDms)).toHaveAttribute("data-state", "collapsed")
+    const collapsedDock = view.getByTestId(tid.userBarPinnedDms)
+    expect(collapsedDock).toHaveAttribute("data-state", "collapsed")
+    expect(base?.contains(collapsedDock)).toBe(true)
     expect(base).not.toHaveAttribute("data-pinned-dock-joined")
   })
 })

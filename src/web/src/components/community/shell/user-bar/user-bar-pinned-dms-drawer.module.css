@@ -60,7 +60,7 @@
 
 .itemLink {
   position: relative;
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: center;
   width: 32px;
@@ -96,59 +96,44 @@
   pointer-events: none;
 }
 
-.collapsedShell {
+.collapsedInset {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 2;
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   justify-content: center;
-  width: 100%;
-  height: 18px;
-  margin-bottom: -1px;
-  z-index: 1;
+  transform: translateX(-50%);
 }
 
-.collapsedTab {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
+.collapsedHandle {
+  display: flex;
+  align-items: flex-start;
   justify-content: center;
-  width: 56px;
-  height: 15px;
-  border-top-left-radius: 9999px;
-  border-top-right-radius: 9999px;
-  border-width: 1px 1px 0;
-  border-style: solid;
-  border-color: color-mix(in oklab, var(--border) 40%, transparent);
-  background: var(--user-bar-surface);
+  width: 52px;
+  height: 11px;
+  padding-top: 3px;
+  border-radius: 9999px;
+  background: transparent;
   touch-action: none;
   cursor: grab;
-  transition: background-color 150ms ease, height 150ms ease;
 }
 
-.collapsedTab::after {
-  position: absolute;
-  inset: -20px -14px 0;
-  content: "";
-}
-
-.collapsedTab:hover,
-.collapsedTab:focus-visible {
-  height: 17px;
-}
-
-.collapsedTab:active {
+.collapsedHandle:active {
   cursor: grabbing;
 }
 
 .collapsedBar {
   width: 28px;
-  height: 3.5px;
+  height: 3px;
   border-radius: 9999px;
-  background: color-mix(in oklab, var(--muted-foreground) 45%, transparent);
+  background: color-mix(in oklab, var(--muted-foreground) 42%, transparent);
   transition: background-color 150ms ease, width 150ms ease;
 }
 
-.collapsedTab:hover .collapsedBar,
-.collapsedTab:focus-visible .collapsedBar {
+.collapsedHandle:hover .collapsedBar,
+.collapsedHandle:focus-visible .collapsedBar {
   width: 34px;
   background: color-mix(in oklab, var(--muted-foreground) 72%, transparent);
 }
@@ -156,7 +141,6 @@
 @media (prefers-reduced-motion: reduce) {
   .handleBar,
   .itemLink,
-  .collapsedTab,
   .collapsedBar {
     transition: none;
   }

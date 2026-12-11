@@ -77,7 +77,7 @@ const PinnedDmAvatarItem = memo(function PinnedDmAvatarItem({
     <div
       ref={itemRef}
       role="listitem"
-      className="relative shrink-0"
+      className="relative flex shrink-0 items-center justify-center"
       onPointerEnter={(event) => {
         if (event.pointerType === "touch") return
         scheduleTooltip()
@@ -142,12 +142,14 @@ export const UserBarPinnedDmsDrawer = memo(function UserBarPinnedDmsDrawer({
   onSnapStateChange,
   onPickDm,
   yielded = false,
+  variant = "all",
 }: {
   items: readonly UserBarPinnedDmItem[]
   snapState: UserBarPinnedDmSnapState
   onSnapStateChange: (next: UserBarPinnedDmSnapState) => void
   onPickDm: (dmId: string) => void
   yielded?: boolean
+  variant?: "all" | "expanded" | "collapsed"
 }) {
   const stripId = useId()
   const dragOriginRef = useRef<DragOrigin | null>(null)
@@ -234,6 +236,8 @@ export const UserBarPinnedDmsDrawer = memo(function UserBarPinnedDmsDrawer({
   }, [])
 
   if (items.length === 0 || yielded) return null
+  if (variant === "expanded" && snapState !== "expanded") return null
+  if (variant === "collapsed" && snapState !== "collapsed") return null
 
   if (snapState === "collapsed") {
     return (
@@ -241,23 +245,27 @@ export const UserBarPinnedDmsDrawer = memo(function UserBarPinnedDmsDrawer({
         data-testid={tid.userBarPinnedDms}
         data-slot="community-user-bar-pinned-dms"
         data-state="collapsed"
-        className={cn(styles.dock, styles.collapsedShell)}
+        className={styles.collapsedInset}
       >
         <button
           type="button"
           data-testid={tid.userBarPinnedDmsToggle}
-          data-slot="community-user-bar-pinned-dms-tab"
+          data-slot="community-user-bar-pinned-dms-handle"
           aria-expanded={false}
           aria-label={`Expand pinned messages (${items.length})`}
           className={cn(
-            styles.collapsedTab,
+            styles.collapsedHandle,
             "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
           )}
-          onPointerDown={beginDrag("tab")}
+          onPointerDown={(event) => {
+            event.stopPropagation()
+            beginDrag("tab")(event)
+          }}
           onPointerMove={moveDrag}
           onPointerUp={endDrag}
           onPointerCancel={cancelDrag}
-          onClick={() => {
+          onClick={(event) => {
+            event.stopPropagation()
             if (shouldSuppressClick()) return
             onSnapStateChange("expanded")
           }}

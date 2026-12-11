@@ -3641,7 +3641,7 @@
       },
       {
         "story": "web-business-user-bar-pinned-dms--desktop-collapsed",
-        "region": "Collapsed centered grabber pill directly above UserBar top-center"
+        "region": "Collapsed centered grabber pill inset inside top of UserBar"
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."

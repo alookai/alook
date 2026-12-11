@@ -197,6 +197,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
           onSnapStateChange={pinnedDms.onSnapStateChange}
           onPickDm={pinnedDms.onPickDm}
           yielded={hasOpenExtension}
+          variant="expanded"
         />
       )}
       <div
@@ -237,6 +238,16 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
           onRequestExtensionFocus={setPendingExtensionFocus}
           extension={extension}
         />
+        {pinnedDms && (
+          <UserBarPinnedDmsDrawer
+            items={pinnedDms.items}
+            snapState={pinnedDms.snapState}
+            onSnapStateChange={pinnedDms.onSnapStateChange}
+            onPickDm={pinnedDms.onPickDm}
+            yielded={hasOpenExtension}
+            variant="collapsed"
+          />
+        )}
       </div>
     </div>
   )
