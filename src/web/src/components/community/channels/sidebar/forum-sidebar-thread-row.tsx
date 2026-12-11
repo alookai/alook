@@ -58,7 +58,11 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
       : undefined,
     className: [
       "relative ml-4 flex w-[calc(100%-1rem)] min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-xs font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-      onTogglePinThread ? "group-hover/thread-row:pr-8 group-focus-within/thread-row:pr-8" : "",
+      onTogglePinThread
+        ? isPinned
+          ? "pr-9"
+          : "group-hover/thread-row:pr-9 group-focus-within/thread-row:pr-9"
+        : "",
       active
         ? "bg-sidebar-accent text-foreground"
         : muted
@@ -71,17 +75,16 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
   const content = (
     <>
       <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-      {isPinned && (
-        <Pin
-          data-testid={tid.threadPinnedBadge(thread.id)}
-          aria-label="Pinned"
-          className={[
-            "size-3 shrink-0 text-primary/80",
-            onTogglePinThread ? "group-hover/thread-row:hidden group-focus-within/thread-row:hidden" : "",
-          ].join(" ")}
-        />
-      )}
       <ChannelRowFollowingBots channelId={thread.id} active={active} />
+      {isPinned && !onTogglePinThread && (
+        <span data-slot="forum-sidebar-pinned-indicator" className="inline-flex size-6 shrink-0 items-center justify-center">
+          <Pin
+            data-testid={tid.threadPinnedBadge(thread.id)}
+            aria-label="Pinned"
+            className="size-3 shrink-0 text-primary/80"
+          />
+        </span>
+      )}
       <ChannelUnreadIndicator visible={unread.showDot} dot />
     </>
   )
@@ -101,26 +104,46 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
         <button {...rowProps} type="button" onClick={handleSelect}>{content}</button>
       )}
       {onTogglePinThread && (
-        <IconButton
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          data-testid={tid.threadPinToggle(thread.id)}
-          aria-pressed={isPinned}
-          tooltip={isPinned ? "Unpin from top" : "Pin to top"}
-          className={[
-            "pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 size-5 rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-sidebar-accent hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/thread-row:pointer-events-auto group-hover/thread-row:opacity-100 group-focus-within/thread-row:pointer-events-auto group-focus-within/thread-row:opacity-100",
-            isPinned ? "text-primary" : "",
-          ].join(" ")}
-          onClick={(event) => {
-            event.preventDefault()
-            event.stopPropagation()
-            if (event.detail > 0) event.currentTarget.blur()
-            handleTogglePin()
-          }}
-        >
-          {isPinned ? <PinOff className="size-3" /> : <Pin className="size-3" />}
-        </IconButton>
+        <div className="pointer-events-none absolute inset-y-0 right-2 flex items-center">
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            data-testid={tid.threadPinToggle(thread.id)}
+            aria-pressed={isPinned}
+            tooltip={isPinned ? "Unpin from top" : "Pin to top"}
+            className={[
+              "size-6 rounded-md transition-opacity hover:bg-sidebar-accent hover:text-foreground active:transform-none!",
+              isPinned
+                ? "pointer-events-auto text-primary/80 opacity-100 hover:text-primary group-hover/thread-row:text-primary group-focus-within/thread-row:text-primary"
+                : "pointer-events-none text-muted-foreground opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/thread-row:pointer-events-auto group-hover/thread-row:opacity-100 group-focus-within/thread-row:pointer-events-auto group-focus-within/thread-row:opacity-100",
+            ].join(" ")}
+            onClick={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              if (event.detail > 0) event.currentTarget.blur()
+              handleTogglePin()
+            }}
+          >
+            <span className="inline-flex items-center justify-center transition-transform duration-75 group-active/button:scale-90 motion-reduce:transition-none">
+              {isPinned ? (
+                <>
+                  <Pin
+                    data-testid={tid.threadPinnedBadge(thread.id)}
+                    aria-hidden="true"
+                    className="size-3 group-hover/thread-row:hidden group-focus-within/thread-row:hidden"
+                  />
+                  <PinOff
+                    aria-hidden="true"
+                    className="hidden size-3 group-hover/thread-row:block group-focus-within/thread-row:block"
+                  />
+                </>
+              ) : (
+                <Pin aria-hidden="true" className="size-3" />
+              )}
+            </span>
+          </IconButton>
+        </div>
       )}
     </div>
   )

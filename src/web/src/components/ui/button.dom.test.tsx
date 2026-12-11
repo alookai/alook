@@ -58,4 +58,19 @@ describe("Button", () => {
     expect(pinned).toHaveClass("fixed", "max-sm:after:absolute", "max-sm:after:-inset-y-1.5")
     expect(pinned).not.toHaveClass("relative")
   })
+
+  it("uses transform-based active press on ghost and link variants so Tailwind translate utilities are never overwritten", () => {
+    render(
+      <div>
+        <Button variant="ghost" className="absolute top-1/2 -translate-y-1/2">Ghost centered</Button>
+        <Button variant="link" className="absolute top-1/2 -translate-y-1/2">Link centered</Button>
+      </div>,
+    )
+
+    for (const name of ["Ghost centered", "Link centered"]) {
+      const button = screen.getByRole("button", { name })
+      expect(button).toHaveClass("-translate-y-1/2", "active:not-aria-[haspopup]:transform-[translateY(1px)]")
+      expect(button.className).not.toContain("translate-y-px")
+    }
+  })
 })

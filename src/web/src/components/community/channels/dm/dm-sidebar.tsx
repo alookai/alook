@@ -75,7 +75,11 @@ const DmSidebarRow = memo(function DmSidebarRow({
         onActivate={handleActivate}
         className={[
           "flex w-full items-center gap-3 rounded-md px-2 py-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-          onTogglePinDm ? "group-hover/dm-row:pr-9 group-focus-within/dm-row:pr-9" : "",
+          onTogglePinDm
+            ? isPinned
+              ? "pr-10 sm:pr-9"
+              : "group-hover/dm-row:pr-10 sm:group-hover/dm-row:pr-9 group-focus-within/dm-row:pr-10 sm:group-focus-within/dm-row:pr-9"
+            : "",
           active
             ? "bg-sidebar-accent text-foreground"
             : "text-muted-foreground hover:bg-sidebar-accent/60 group-hover/dm-row:bg-sidebar-accent/60 hover:text-foreground group-hover/dm-row:text-foreground",
@@ -94,13 +98,6 @@ const DmSidebarRow = memo(function DmSidebarRow({
                 {dm.memberCount}
               </Badge>
             )}
-            {isPinned && (
-              <Pin
-                data-testid={tid.dmPinnedBadge(dm.id)}
-                aria-label="Pinned"
-                className="size-3 shrink-0 text-primary/80"
-              />
-            )}
           </div>
           <div className="truncate text-xs leading-tight text-muted-foreground">{previewText}</div>
         </div>
@@ -108,7 +105,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
           channelId={dm.id}
           active={active}
           showAvatars={isGroup}
-          className={isGroup || unread.showDot || isBlocked ? undefined : "w-7 justify-center sm:w-6"}
+          className={isGroup || unread.showDot || isBlocked || isPinned ? undefined : "w-7 justify-center sm:w-6"}
         />
         {!isGroup && isBlocked && (
           <span data-slot="dm-sidebar-blocked-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
@@ -120,27 +117,57 @@ const DmSidebarRow = memo(function DmSidebarRow({
             <span className="size-2 shrink-0 rounded-full bg-primary" />
           </span>
         )}
+        {isPinned && !onTogglePinDm && (
+          <span data-slot="dm-sidebar-pinned-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
+            <Pin
+              data-testid={tid.dmPinnedBadge(dm.id)}
+              aria-label="Pinned"
+              className="size-3.5 shrink-0 text-primary/80"
+            />
+          </span>
+        )}
       </CommunityNavigationLink>
       {onTogglePinDm && (
-        <IconButton
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          data-testid={tid.dmPinToggle(dm.id)}
-          tooltip={isPinned ? "Unpin from top" : "Pin to top"}
-          className={[
-            "pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 size-6 rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-sidebar-accent hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/dm-row:pointer-events-auto group-hover/dm-row:opacity-100 group-focus-within/dm-row:pointer-events-auto group-focus-within/dm-row:opacity-100",
-            isPinned ? "text-primary" : "",
-          ].join(" ")}
-          onClick={(event) => {
-            event.preventDefault()
-            event.stopPropagation()
-            if (event.detail > 0) event.currentTarget.blur()
-            handleTogglePin()
-          }}
-        >
-          {isPinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
-        </IconButton>
+        <div className="pointer-events-none absolute inset-y-0 right-2 flex items-center">
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            data-testid={tid.dmPinToggle(dm.id)}
+            aria-pressed={isPinned}
+            tooltip={isPinned ? "Unpin from top" : "Pin to top"}
+            className={[
+              "size-7 rounded-md transition-opacity hover:bg-sidebar-accent hover:text-foreground active:transform-none! sm:size-6",
+              isPinned
+                ? "pointer-events-auto text-primary/80 opacity-100 hover:text-primary group-hover/dm-row:text-primary group-focus-within/dm-row:text-primary"
+                : "pointer-events-none text-muted-foreground opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/dm-row:pointer-events-auto group-hover/dm-row:opacity-100 group-focus-within/dm-row:pointer-events-auto group-focus-within/dm-row:opacity-100",
+            ].join(" ")}
+            onClick={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              if (event.detail > 0) event.currentTarget.blur()
+              handleTogglePin()
+            }}
+          >
+            <span className="inline-flex items-center justify-center transition-transform duration-75 group-active/button:scale-90 motion-reduce:transition-none">
+              {isPinned ? (
+                <>
+                  <Pin
+                    data-testid={tid.dmPinnedBadge(dm.id)}
+                    aria-hidden="true"
+                    className="size-3.5 group-hover/dm-row:hidden group-focus-within/dm-row:hidden"
+                  />
+                  <PinOff
+                    aria-hidden="true"
+                    className="hidden size-3.5 group-hover/dm-row:block group-focus-within/dm-row:block"
+                  />
+                </>
+              ) : (
+                <Pin aria-hidden="true" className="size-3.5" />
+              )}
+            </span>
+          </IconButton>
+        </div>
       )}
     </div>
   )

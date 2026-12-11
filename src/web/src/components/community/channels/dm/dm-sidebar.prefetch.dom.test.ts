@@ -328,7 +328,7 @@ describe("DmSidebar navigation intent", () => {
     expect(dmList.querySelector('[data-slot="separator"]')).toBeNull()
   })
 
-  it("reserves trailing clearance on hover/focus so the pin button never overlaps unread indicators", () => {
+  it("renders single-slot right-aligned pin controls with resting clearance on pinned rows and hover clearance on unpinned rows", () => {
     const renderer = render(createElement(DmSidebar, {
       dms: [
         {
@@ -358,13 +358,29 @@ describe("DmSidebar navigation intent", () => {
       onTogglePinDm: vi.fn(),
     }))
 
+    const pinnedRow = renderer.getByTestId(tid.dmRow("dm_pinned"))
+    expect(pinnedRow).toHaveClass("pr-10", "sm:pr-9")
+    expect(pinnedRow.querySelector('[data-slot="dm-sidebar-unread-indicator"]')).not.toBeNull()
+
+    const pinnedBadge = renderer.getByTestId(tid.dmPinnedBadge("dm_pinned"))
+    const pinnedButton = renderer.getByTestId(tid.dmPinToggle("dm_pinned"))
+    expect(pinnedRow.contains(pinnedBadge)).toBe(false)
+    expect(pinnedButton.contains(pinnedBadge)).toBe(true)
+    expect(pinnedBadge).toHaveClass("group-hover/dm-row:hidden", "group-focus-within/dm-row:hidden")
+    expect(pinnedButton).toHaveAttribute("aria-pressed", "true")
+    expect(pinnedButton).toHaveClass("pointer-events-auto", "opacity-100", "active:transform-none!")
+    expect(pinnedButton.parentElement).toHaveClass("inset-y-0", "right-2", "flex", "items-center")
+    expect(pinnedButton.parentElement?.parentElement).toHaveClass("group/dm-row")
+
     const regularRow = renderer.getByTestId(tid.dmRow("dm_regular"))
-    expect(regularRow).toHaveClass("group-hover/dm-row:pr-9", "group-focus-within/dm-row:pr-9")
+    expect(regularRow).toHaveClass("group-hover/dm-row:pr-10", "sm:group-hover/dm-row:pr-9", "group-focus-within/dm-row:pr-10", "sm:group-focus-within/dm-row:pr-9")
     expect(regularRow.querySelector('[data-slot="dm-sidebar-unread-indicator"]')).not.toBeNull()
 
     const pinButton = renderer.getByTestId(tid.dmPinToggle("dm_regular"))
-    expect(pinButton).toHaveClass("pointer-events-none", "right-2", "group-hover/dm-row:pointer-events-auto")
-    expect(pinButton.parentElement).toHaveClass("group/dm-row")
+    expect(pinButton).toHaveAttribute("aria-pressed", "false")
+    expect(pinButton).toHaveClass("pointer-events-none", "opacity-0", "group-hover/dm-row:pointer-events-auto", "active:transform-none!")
+    expect(pinButton.parentElement).toHaveClass("inset-y-0", "right-2", "flex", "items-center")
+    expect(pinButton.parentElement?.parentElement).toHaveClass("group/dm-row")
   })
 
   it("recomputes row positions cleanly when pinning reorders DMs", () => {
