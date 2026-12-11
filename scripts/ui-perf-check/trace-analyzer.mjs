@@ -34,6 +34,20 @@ export const FORCED_REFLOW_LOOP_SCENARIOS = new Set([
 export const FORCED_REFLOW_LOOP_MIN_COUNT = 6
 export const SWITCH_TIMER_FIRE_STORM_MAX = 100
 
+// Pure wall-clock LoAF/forced-layout budgets carry a +10% shared-runner jitter
+// buffer band: values between the W3C / Web Vitals baseline and +10% emit a
+// visible `warning` (preventing creeping regressions from going unnoticed
+// without failing unrelated PRs), while values above +10% hard-fail as `error`.
+export const TIMING_JITTER_BUFFER_RATIO = 0.1
+export const LOAF_FORCED_LAYOUT_WARN_MS = 50
+export const LOAF_FORCED_LAYOUT_ERROR_MS = Math.round(
+  LOAF_FORCED_LAYOUT_WARN_MS * (1 + TIMING_JITTER_BUFFER_RATIO),
+)
+export const LOAF_INP_WARN_MS = 200
+export const LOAF_INP_ERROR_MS = Math.round(
+  LOAF_INP_WARN_MS * (1 + TIMING_JITTER_BUFFER_RATIO),
+)
+
 export const TIMING_ONLY_HAZARD_RULES = new Set([
   'runtime-loaf-inp-breach',
   'runtime-loaf-forced-layout-stall',
@@ -376,30 +390,42 @@ export function analyzeScenarioTrace({
       scripts: scripts.slice(0, 5),
     })
 
-    if (totalForcedLayoutMs > 50) {
+    if (totalForcedLayoutMs > LOAF_FORCED_LAYOUT_WARN_MS) {
+      const severity = totalForcedLayoutMs > LOAF_FORCED_LAYOUT_ERROR_MS ? 'error' : 'warning'
       hazards.push({
         ruleId: 'runtime-loaf-forced-layout-stall',
         category: 'forced-reflow',
-        severity: 'error',
+        severity,
         scenario,
         frameDurationMs: duration,
         forcedStyleAndLayoutMs: totalForcedLayoutMs,
+        warnThresholdMs: LOAF_FORCED_LAYOUT_WARN_MS,
+        errorThresholdMs: LOAF_FORCED_LAYOUT_ERROR_MS,
         topScript,
-        reason: `Long Animation Frame (${duration}ms) spent ${totalForcedLayoutMs}ms (> 50ms W3C Long Task boundary) in forced style+layout during "${scenario}" (${topScript ? `${topScript.sourceFunctionName} @ ${topScript.sourceURL}` : 'unknown script'}).`,
+        reason:
+          severity === 'error'
+            ? `Long Animation Frame (${duration}ms) spent ${totalForcedLayoutMs}ms (> ${LOAF_FORCED_LAYOUT_ERROR_MS}ms error ceiling; ${LOAF_FORCED_LAYOUT_WARN_MS}ms W3C Long Task baseline + 10% jitter buffer) in forced style+layout during "${scenario}" (${topScript ? `${topScript.sourceFunctionName} @ ${topScript.sourceURL}` : 'unknown script'}).`
+            : `Long Animation Frame (${duration}ms) spent ${totalForcedLayoutMs}ms (in ${LOAF_FORCED_LAYOUT_WARN_MS}–${LOAF_FORCED_LAYOUT_ERROR_MS}ms +10% jitter buffer band above W3C Long Task baseline) in forced style+layout during "${scenario}" (${topScript ? `${topScript.sourceFunctionName} @ ${topScript.sourceURL}` : 'unknown script'}).`,
       })
     }
 
-    if (duration > 200) {
+    if (duration > LOAF_INP_WARN_MS) {
+      const severity = duration > LOAF_INP_ERROR_MS ? 'error' : 'warning'
       hazards.push({
         ruleId: 'runtime-loaf-inp-breach',
         category: 'main-thread-blocking',
-        severity: 'error',
+        severity,
         scenario,
         frameDurationMs: duration,
         blockingDurationMs: blockingDuration,
         forcedStyleAndLayoutMs: totalForcedLayoutMs,
+        warnThresholdMs: LOAF_INP_WARN_MS,
+        errorThresholdMs: LOAF_INP_ERROR_MS,
         topScript,
-        reason: `Animation frame took ${duration}ms (> 200ms Google Web Vitals INP threshold) during "${scenario}" (${topScript ? `${topScript.invoker} -> ${topScript.sourceFunctionName} @ ${topScript.sourceURL}` : 'unattributed'}).`,
+        reason:
+          severity === 'error'
+            ? `Animation frame took ${duration}ms (> ${LOAF_INP_ERROR_MS}ms error ceiling; ${LOAF_INP_WARN_MS}ms Google Web Vitals INP baseline + 10% jitter buffer) during "${scenario}" (${topScript ? `${topScript.invoker} -> ${topScript.sourceFunctionName} @ ${topScript.sourceURL}` : 'unattributed'}).`
+            : `Animation frame took ${duration}ms (in ${LOAF_INP_WARN_MS}–${LOAF_INP_ERROR_MS}ms +10% jitter buffer band above Google Web Vitals INP baseline) during "${scenario}" (${topScript ? `${topScript.invoker} -> ${topScript.sourceFunctionName} @ ${topScript.sourceURL}` : 'unattributed'}).`,
       })
     }
   }

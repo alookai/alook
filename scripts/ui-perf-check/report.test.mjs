@@ -230,3 +230,46 @@ test('fails run and renders markdown section when docsSheetProbe reports latency
   assert.match(md, /runtime-docs-open-budget/)
   assert.match(md, /runtime-docs-read-micromark-leak/)
 })
+
+test('passes run while surfacing warning-band timing hazards in summary and markdown attribution', () => {
+  const report = buildReport({
+    head: 'abc1234',
+    css: { filesScanned: 1, totalRules: 1, hasSelectors: [], containerQueries: [], containerDeclarations: [], hazards: [] },
+    source: { filesScanned: 1, mutationObservers: [], resizeObservers: [], layoutReadSites: [], hazards: [] },
+    runtime: {
+      webUrl: 'http://localhost:3160',
+      runtimeErrors: [],
+      cssomAnalysis: { route: '/c', rootHasCount: 0, leakedContainerCount: 0, hazards: [] },
+      scalingProbes: [],
+      leakProbes: [],
+      resizeGeometry: { sidebarBounceMaxPx: 0, shellTopDriftPx: 0, userBarDesyncMaxPx: 0, hazards: [] },
+      scenarioTraces: [
+        {
+          scenario: 'docs_sheet_open_50kb',
+          metrics: { totalDomNodes: 640, recalcMaxElements: 100, layoutMaxDirtyObjects: 100, forcedReflowSites: 1, timerFireCount: 5, maxLoafMs: 170, clsScore: 0 },
+          forcedReflowDiagnostics: [],
+          hazards: [
+            {
+              ruleId: 'runtime-loaf-forced-layout-stall',
+              severity: 'warning',
+              scenario: 'docs_sheet_open_50kb',
+              reason: 'Long Animation Frame (170ms) spent 54.9ms (in 50–55ms +10% jitter buffer band above W3C Long Task baseline).',
+            },
+          ],
+        },
+      ],
+      surfaceCoverage: {
+        declared: ALL_DECLARED_SURFACES.length,
+        covered: [...ALL_DECLARED_SURFACES],
+        uncovered: [],
+        coveragePercent: 100,
+      },
+    },
+  })
+  assert.equal(report.outcome, 'passed')
+  assert.equal(report.summary.errorHazards, 0)
+  assert.equal(report.summary.warningHazards, 1)
+  const md = markdownReport(report)
+  assert.match(md, /\*\*0 errors\*\*, 1 warnings/)
+  assert.match(md, /\*\*\[WARNING\] `runtime-loaf-forced-layout-stall`\*\*/)
+})

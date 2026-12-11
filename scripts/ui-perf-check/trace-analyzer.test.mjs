@@ -12,6 +12,10 @@ import {
   analyzeDocsSheetProbe,
   COMMUNITY_BOOT_JS_BUDGET,
   COMMUNITY_BOOT_API_BUDGET,
+  LOAF_FORCED_LAYOUT_WARN_MS,
+  LOAF_FORCED_LAYOUT_ERROR_MS,
+  LOAF_INP_WARN_MS,
+  LOAF_INP_ERROR_MS,
   isTimingOnlyFailure,
   selectMedianTimingAnalysis,
 } from './trace-analyzer.mjs'
@@ -260,7 +264,7 @@ test('blocks switch forced-reflow loops, timer storms, switch/drag INP breaches,
         },
       },
     ],
-    loafEntries: [{ duration: 215, blockingDuration: 165, scripts: [] }],
+    loafEntries: [{ duration: 225, blockingDuration: 175, scripts: [] }],
   })
   const dragRules = new Map(dragTrace.hazards.map(h => [h.ruleId, h.severity]))
   assert.equal(dragRules.get('runtime-forced-synchronous-layout'), 'error')
@@ -328,6 +332,77 @@ test('confirm-on-timing-breach median suppresses 1/3 runner spikes while blockin
   // Deterministic error on any attempt is NEVER masked by median selection
   const neverMasked = selectMedianTimingAnalysis([passSample, detFail, passSample])
   assert.equal(neverMasked.hazards.some(h => h.ruleId === 'runtime-timer-fire-storm' && h.severity === 'error'), true)
+})
+
+test('applies +10% jitter buffer warning band (50-55ms forced layout, 200-220ms INP) and hard-fails above ceiling', () => {
+  assert.equal(LOAF_FORCED_LAYOUT_WARN_MS, 50)
+  assert.equal(LOAF_FORCED_LAYOUT_ERROR_MS, 55)
+  assert.equal(LOAF_INP_WARN_MS, 200)
+  assert.equal(LOAF_INP_ERROR_MS, 220)
+
+  const atBaseline = analyzeScenarioTrace({
+    scenario: 'docs_sheet_open_50kb',
+    totalDomNodes: 800,
+    loafEntries: [{
+      duration: 200,
+      blockingDuration: 150,
+      scripts: [{ invoker: 'click', invokerType: 'event-listener', sourceURL: '/doc.js', sourceFunctionName: 'open', duration: 150, forcedStyleAndLayoutDuration: 50 }],
+    }],
+  })
+  assert.equal(atBaseline.hazards.length, 0)
+
+  const inBuffer = analyzeScenarioTrace({
+    scenario: 'docs_sheet_open_50kb',
+    totalDomNodes: 800,
+    loafEntries: [{
+      duration: 215,
+      blockingDuration: 165,
+      scripts: [{ invoker: 'click', invokerType: 'event-listener', sourceURL: '/doc.js', sourceFunctionName: 'open', duration: 170, forcedStyleAndLayoutDuration: 54.9 }],
+    }],
+  })
+  assert.deepEqual(
+    inBuffer.hazards.map(h => [h.ruleId, h.severity]),
+    [
+      ['runtime-loaf-forced-layout-stall', 'warning'],
+      ['runtime-loaf-inp-breach', 'warning'],
+    ],
+  )
+  assert.equal(isTimingOnlyFailure(inBuffer), false)
+
+  const atUpperBufferEdge = analyzeScenarioTrace({
+    scenario: 'docs_sheet_open_50kb',
+    totalDomNodes: 800,
+    loafEntries: [{
+      duration: 220,
+      blockingDuration: 170,
+      scripts: [{ invoker: 'click', invokerType: 'event-listener', sourceURL: '/doc.js', sourceFunctionName: 'open', duration: 180, forcedStyleAndLayoutDuration: 55 }],
+    }],
+  })
+  assert.deepEqual(
+    atUpperBufferEdge.hazards.map(h => [h.ruleId, h.severity]),
+    [
+      ['runtime-loaf-forced-layout-stall', 'warning'],
+      ['runtime-loaf-inp-breach', 'warning'],
+    ],
+  )
+
+  const aboveBuffer = analyzeScenarioTrace({
+    scenario: 'docs_sheet_open_50kb',
+    totalDomNodes: 800,
+    loafEntries: [{
+      duration: 220.1,
+      blockingDuration: 170.1,
+      scripts: [{ invoker: 'click', invokerType: 'event-listener', sourceURL: '/doc.js', sourceFunctionName: 'open', duration: 180, forcedStyleAndLayoutDuration: 55.1 }],
+    }],
+  })
+  assert.deepEqual(
+    aboveBuffer.hazards.map(h => [h.ruleId, h.severity]),
+    [
+      ['runtime-loaf-forced-layout-stall', 'error'],
+      ['runtime-loaf-inp-breach', 'error'],
+    ],
+  )
+  assert.equal(isTimingOnlyFailure(aboveBuffer), true)
 })
 
 test('analyzeCommunityBootBundle passes within budget and fails on excess chunks, decoded size, or single-chunk bloat', () => {

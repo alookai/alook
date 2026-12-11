@@ -120,6 +120,13 @@
   caret-color: var(--primary);
 }
 
+/* Defer offscreen block style/layout work on long read-only Docs (e.g. 50KB+)
+   without touching Tiptap edit mode or above-the-fold first paint. */
+.readerProse > :nth-child(n + 20) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 4.5rem;
+}
+
 @media (min-width: 640px) {
   .prose {
     font-size: 1rem;

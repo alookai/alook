@@ -287,7 +287,7 @@ export function AlookDocReader({
             <h1 className={styles.docTitle}>{title}</h1>
             <p className={styles.byline}>{formatDocUpdatedMeta(updatedAt)}</p>
           </div>
-          <div className={styles.prose}>
+          <div className={`${styles.prose} ${styles.readerProse}`}>
             {markdown.trim() ? renderedBlocks : (
               <p className="text-muted-foreground">Empty document.</p>
             )}
