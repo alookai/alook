@@ -9,6 +9,7 @@ import {
   clearComposerAttachmentSession,
   readComposerAttachmentSession,
   removeComposerAttachmentSessionFiles,
+  replaceComposerAttachmentSessionFile,
   transferComposerAttachmentSession,
 } from "../lib/community/messages/composer-attachment-session";
 
@@ -24,10 +25,89 @@ export type PendingFile = {
   height?: number;
 };
 
-export type AttachmentDraftFile = {
+type AttachmentDraftFile = {
   draftId: string;
   file: File;
 };
+
+type AddPendingFilesOptions = {
+  materialize?: boolean;
+};
+
+type PreparationDraft = AttachmentDraftFile & {
+  materialized?: Promise<File>;
+};
+
+class UnreadableAttachmentError extends Error {}
+class OversizedAttachmentError extends Error {}
+
+function startFileMaterialization(file: File): Promise<File> | undefined {
+  if (typeof file.arrayBuffer !== "function") return undefined;
+  const expectedSize = file.size;
+  let reading: Promise<ArrayBuffer>;
+  try {
+    reading = file.arrayBuffer();
+  } catch (error) {
+    const failed = Promise.reject(new UnreadableAttachmentError("Could not read attachment", { cause: error }));
+    failed.catch(() => undefined);
+    return failed;
+  }
+  const materialized = reading.then(
+    (buffer) => {
+      if (expectedSize > 0 && buffer.byteLength === 0) {
+        throw new UnreadableAttachmentError("Attachment bytes were empty");
+      }
+      if (buffer.byteLength > MAX_ATTACHMENT_SIZE_BYTES) {
+        throw new OversizedAttachmentError("Attachment exceeds size limit");
+      }
+      return new File([buffer], file.name, {
+        type: file.type,
+        lastModified: file.lastModified,
+      });
+    },
+    (error) => {
+      throw new UnreadableAttachmentError("Could not read attachment", { cause: error });
+    },
+  );
+  materialized.catch(() => undefined);
+  return materialized;
+}
+
+function awaitMaterializedFile(materialized: Promise<File>, signal: AbortSignal): Promise<File> {
+  return new Promise<File>((resolve, reject) => {
+    const abort = () => { cleanup(); reject(new DOMException("Retired attachment preparation", "AbortError")); };
+    const timer = setTimeout(() => { cleanup(); reject(new UnreadableAttachmentError("Attachment read timed out")); }, 30_000);
+    const cleanup = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); };
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) { abort(); return; }
+    void materialized.then((value) => { cleanup(); resolve(value); }, (error) => { cleanup(); reject(error); });
+  });
+}
+
+function extractDroppedFiles(dataTransfer: DataTransfer): { files: File[]; directoryNames: string[] } {
+  const directoryNames: string[] = [];
+  const items = dataTransfer.items;
+  if (items && items.length > 0) {
+    const files: File[] = [];
+    for (let index = 0; index < items.length; index++) {
+      const item = items[index];
+      if (!item || item.kind !== "file") continue;
+      const entry = (
+        item as DataTransferItem & { webkitGetAsEntry?: () => { isDirectory?: boolean; name?: string } | null }
+      ).webkitGetAsEntry?.();
+      if (entry?.isDirectory) {
+        directoryNames.push(entry.name || "folder");
+        continue;
+      }
+      const file = item.getAsFile?.();
+      if (file) files.push(file);
+    }
+    if (files.length > 0 || directoryNames.length > 0) {
+      return { files, directoryNames };
+    }
+  }
+  return { files: Array.from(dataTransfer.files), directoryNames };
+}
 
 const draftIdentity = createStore(0);
 function createDraftId() {
@@ -60,18 +140,26 @@ export function useFileAttachments(draftSessionScope?: string) {
       protocol.setState((state) => ({ ...state, active: false, generation: state.generation + 1, queued: new Map(), files: state.files.filter((file) => !file.preparing).map((file) => ({ ...file, thumbnailUrl: null })), dragging: false, dragDepth: 0 }));
     };
   }, [protocol]);
-  type Preparation = { drafts: readonly AttachmentDraftFile[]; generation: number; signal: AbortSignal };
+  type Preparation = { drafts: readonly PreparationDraft[]; generation: number; signal: AbortSignal };
   const preparation = useMutation({ mutationKey: key, scope: { id }, gcTime: 0,
     mutationFn: async ({ drafts, generation, signal }: Preparation) => {
       const eligible = () => protocol.get().active && protocol.get().generation === generation && !signal.aborted;
       if (!eligible()) return;
-      for (const { draftId, file } of drafts) {
+      for (const { draftId, file, materialized } of drafts) {
         const lease = protocol.get().queued.get(draftId);
         const owns = () => eligible() && protocol.get().queued.get(draftId) === lease && !lease?.controller.signal.aborted;
         if (!lease || lease.generation !== generation || !owns()) continue;
         const fileSignal = lease.controller.signal;
+        let effectiveFile = file;
         let prepared: PendingFile | null = null;
+        let removeUnreadable = false;
         try {
+          if (materialized) {
+            effectiveFile = await awaitMaterializedFile(materialized, fileSignal);
+            if (!owns()) continue;
+            const activeScope = protocol.get().scope;
+            if (activeScope) replaceComposerAttachmentSessionFile(activeScope, draftId, effectiveFile);
+          }
           const thumbnail = await new Promise<Awaited<ReturnType<typeof prepareCommunityImage>>>((resolve, reject) => {
             const decoding = new AbortController();
             const abort = () => { decoding.abort(); cleanup(); reject(new DOMException("Retired attachment preparation", "AbortError")); };
@@ -79,26 +167,48 @@ export function useFileAttachments(draftSessionScope?: string) {
             const cleanup = () => { clearTimeout(timer); fileSignal.removeEventListener("abort", abort); };
             fileSignal.addEventListener("abort", abort, { once: true });
             if (fileSignal.aborted) { abort(); return; }
-            void prepareCommunityImage(file, decoding.signal).then((value) => { cleanup(); resolve(value); }, (error) => { cleanup(); reject(error); });
+            void prepareCommunityImage(effectiveFile, decoding.signal).then((value) => { cleanup(); resolve(value); }, (error) => { cleanup(); reject(error); });
           });
           if (!owns()) continue;
           const blob = thumbnail?.blob ?? null;
-          const preview = blob ?? (thumbnail ? file : null);
-          prepared = { draftId, file, thumbnailUrl: preview ? URL.createObjectURL(preview) : null, thumbnailBlob: blob, width: thumbnail?.width, height: thumbnail?.height };
-        } catch {
-          if (owns()) { toast.error(`Could not prepare "${file.name}" for upload`); prepared = { draftId, file, thumbnailUrl: null, thumbnailBlob: null, preparationFailed: true }; }
+          const preview = blob ?? (thumbnail ? effectiveFile : null);
+          prepared = { draftId, file: effectiveFile, thumbnailUrl: preview ? URL.createObjectURL(preview) : null, thumbnailBlob: blob, width: thumbnail?.width, height: thumbnail?.height };
+        } catch (error) {
+          if (owns()) {
+            if (error instanceof UnreadableAttachmentError || error instanceof OversizedAttachmentError) {
+              removeUnreadable = true;
+              const activeScope = protocol.get().scope;
+              if (activeScope) removeComposerAttachmentSessionFiles(activeScope, [draftId]);
+              toast.error(
+                error instanceof OversizedAttachmentError
+                  ? `"${file.name}" exceeds ${Math.floor(MAX_ATTACHMENT_SIZE_BYTES / 1024 / 1024)} MB limit`
+                  : `Could not read "${file.name}" — save it locally and try again`,
+              );
+            } else {
+              toast.error(`Could not prepare "${effectiveFile.name}" for upload`);
+              prepared = { draftId, file: effectiveFile, thumbnailUrl: null, thumbnailBlob: null, preparationFailed: true };
+            }
+          }
         }
         if (!owns()) { if (prepared) revokeThumbnailUrls([prepared]); continue; }
         protocol.setState((state) => {
           const queued = new Map(state.queued);
           queued.delete(draftId);
-          return { ...state, queued, files: state.files.flatMap((pending) => pending.draftId !== draftId ? [pending] : prepared ? [prepared] : []) };
+          return {
+            ...state,
+            queued,
+            files: state.files.flatMap((pending) => {
+              if (pending.draftId !== draftId) return [pending];
+              if (removeUnreadable) return [];
+              return prepared ? [prepared] : [];
+            }),
+          };
         });
       }
     },
   });
   const mutatePreparation = preparation.mutateAsync;
-  const queuePreparation = useCallback((drafts: readonly AttachmentDraftFile[], generation: number) => mutatePreparation({ drafts, generation, signal: protocol.get().controller.signal }), [mutatePreparation, protocol]);
+  const queuePreparation = useCallback((drafts: readonly PreparationDraft[], generation: number) => mutatePreparation({ drafts, generation, signal: protocol.get().controller.signal }), [mutatePreparation, protocol]);
   const clearPendingFiles = useCallback(() => {
     const state = protocol.get();
     state.controller.abort();
@@ -115,7 +225,7 @@ export function useFileAttachments(draftSessionScope?: string) {
     protocol.setState((current) => ({ ...current, files: [], generation: current.generation + 1, queued: new Map(), controller: new AbortController() }));
     return state.files;
   }, [protocol]);
-  const addPendingFiles = useCallback(async (files: File[]) => {
+  const addPendingFiles = useCallback(async (files: File[], options?: AddPendingFilesOptions) => {
     const state = protocol.get();
     if (!state.active) return;
     const { scope } = state;
@@ -131,8 +241,12 @@ export function useFileAttachments(draftSessionScope?: string) {
       if (result.evictedScopes > 0) toast.info("Older attachment drafts were cleared to free memory");
       if (!result.accepted) { toast.error("These files exceed the attachment draft memory limit"); return; }
     }
+    const preparedDrafts: PreparationDraft[] = drafts.map((draft) => ({
+      ...draft,
+      ...(options?.materialize ? { materialized: startFileMaterialization(draft.file) } : {}),
+    }));
     protocol.setState((current) => ({ ...current, files: [...current.files, ...drafts.map(pendingDraft)], queued: new Map([...current.queued, ...drafts.map((draft) => [draft.draftId, { generation: state.generation, controller: new AbortController() }] as const)]) }));
-    await queuePreparation(drafts, state.generation);
+    await queuePreparation(preparedDrafts, state.generation);
   }, [protocol, queuePreparation]);
   useLayoutEffect(() => {
     if (protocol.get().scope !== draftSessionScope) {
@@ -184,6 +298,16 @@ export function useFileAttachments(draftSessionScope?: string) {
   const handleDragEnter = useCallback((event: React.DragEvent) => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); event.stopPropagation(); protocol.setState((state) => ({ ...state, dragDepth: state.dragDepth + 1, dragging: true })); }, [protocol]);
   const handleDragLeave = useCallback((event: React.DragEvent) => { if (!protocol.get().dragging) return; event.preventDefault(); event.stopPropagation(); protocol.setState((state) => ({ ...state, dragDepth: Math.max(0, state.dragDepth - 1), dragging: state.dragDepth > 1 })); }, [protocol]);
   const handleDragOver = useCallback((event: React.DragEvent) => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = "copy"; }, []);
-  const handleDrop = useCallback((event: React.DragEvent) => { if (!event.dataTransfer.files.length && !event.dataTransfer.types?.includes("Files")) return; event.preventDefault(); event.stopPropagation(); protocol.setState((state) => ({ ...state, dragging: false, dragDepth: 0 })); void addPendingFiles(Array.from(event.dataTransfer.files)).catch(() => undefined); }, [addPendingFiles, protocol]);
+  const handleDrop = useCallback((event: React.DragEvent) => {
+    if (!event.dataTransfer.files.length && !event.dataTransfer.types?.includes("Files")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    protocol.setState((state) => ({ ...state, dragging: false, dragDepth: 0 }));
+    const { files, directoryNames } = extractDroppedFiles(event.dataTransfer);
+    for (const name of directoryNames) {
+      toast.error(`Cannot upload folder "${name}"`);
+    }
+    if (files.length) void addPendingFiles(files, { materialize: true }).catch(() => undefined);
+  }, [addPendingFiles, protocol]);
   return { pendingFiles, readPendingFiles: () => protocol.get().files, clearPendingFiles, transferPendingFiles, awaitPendingFiles, fileInputRef, addPendingFiles, handleFileSelect, removePendingFile, dragging, handleDragEnter, handleDragLeave, handleDragOver, handleDrop };
 }

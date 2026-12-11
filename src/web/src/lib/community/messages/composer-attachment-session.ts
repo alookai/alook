@@ -140,6 +140,23 @@ export function appendComposerAttachmentSession(
   return { accepted: true, evictedScopes }
 }
 
+export function replaceComposerAttachmentSessionFile(
+  scope: string,
+  draftId: string,
+  file: File,
+  now = Date.now(),
+) {
+  const entries = attachmentSessions.get().get(scope)
+  if (!entries) return
+  let changed = false
+  const next = entries.map((entry) => {
+    if (entry.draftId !== draftId) return entry
+    changed = true
+    return { ...entry, file }
+  })
+  if (changed) touchScope(scope, next, now)
+}
+
 export function removeComposerAttachmentSessionFiles(
   scope: string,
   draftIds: readonly string[],
