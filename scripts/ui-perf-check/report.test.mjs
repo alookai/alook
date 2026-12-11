@@ -175,3 +175,58 @@ test('fails run and renders AST surface inventory and /c boot JS bundle sections
   assert.match(md, /Community \(`\/c\/channels\/\*`\) Authenticated Boot API Requests/)
   assert.match(md, /ts-uncovered-interactive-surface/)
 })
+
+test('fails run and renders markdown section when docsSheetProbe reports latency or Read-mode isolation hazards', () => {
+  const report = buildReport({
+    head: 'deadbeef',
+    css: { filesScanned: 1, totalRules: 1, hasSelectors: [], containerQueries: [], containerDeclarations: [], hazards: [] },
+    source: { filesScanned: 1, mutationObservers: [], resizeObservers: [], layoutReadSites: [], hazards: [] },
+    runtime: {
+      webUrl: 'http://localhost:3160',
+      runtimeErrors: [],
+      cssomAnalysis: { route: '/c', rootHasCount: 0, leakedContainerCount: 0, hazards: [] },
+      scalingProbes: [],
+      leakProbes: [],
+      resizeGeometry: { sidebarBounceMaxPx: 0, shellTopDriftPx: 0, userBarDesyncMaxPx: 0, hazards: [] },
+      docsSheetProbe: {
+        surface: 'docs_sheet',
+        docBytes: 51 * 1024,
+        openToPaintMs: 4334.3,
+        sheetMountMs: 324.1,
+        readerDomMs: 4278.7,
+        coverRequestCount: 0,
+        iframeCount: 0,
+        tiptapReadChunkCount: 0,
+        micromarkReadChunkCount: 1,
+        budget: { maxOpenToPaintMs: 500, maxCoverRequests: 0, maxIframeCount: 0, maxTiptapReadChunks: 0, maxMicromarkReadChunks: 0 },
+        hazards: [
+          {
+            ruleId: 'runtime-docs-open-budget',
+            severity: 'error',
+            surface: 'docs_sheet',
+            reason: 'Opening 51KB Doc took 4334.3ms to paint (budget: ≤ 500ms).',
+          },
+          {
+            ruleId: 'runtime-docs-read-micromark-leak',
+            severity: 'error',
+            surface: 'docs_sheet',
+            reason: 'Docs Read mode loaded 1 browser-side micromark/remark parser chunk(s).',
+          },
+        ],
+      },
+      scenarioTraces: [],
+      surfaceCoverage: {
+        declared: ALL_DECLARED_SURFACES.length,
+        covered: [...ALL_DECLARED_SURFACES],
+        uncovered: [],
+        coveragePercent: 100,
+      },
+    },
+  })
+  assert.equal(report.outcome, 'failed')
+  assert.equal(report.summary.errorHazards, 2)
+  const md = markdownReport(report)
+  assert.match(md, /Alook Docs 50KB Sheet Open & Read Isolation/)
+  assert.match(md, /runtime-docs-open-budget/)
+  assert.match(md, /runtime-docs-read-micromark-leak/)
+})

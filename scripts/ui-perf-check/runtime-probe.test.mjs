@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { HOME_MODULE_ROUTE_PATHS, runHomeModuleRoutesProbe, runMobileViewportNavigation, runOfflineMachineAlertProbe, runQuickSwitcherProbe } from './runtime-probe.mjs'
+import { HOME_MODULE_ROUTE_PATHS, runDocsSheetProbe, runHomeModuleRoutesProbe, runMobileViewportNavigation, runOfflineMachineAlertProbe, runQuickSwitcherProbe } from './runtime-probe.mjs'
 
 function createFakePage(events, { backCount = 1 } = {}) {
   const makeLocator = selector => ({
@@ -290,4 +290,99 @@ test('runHomeModuleRoutesProbe warms all five /c/me/* module routes before traci
   for (const href of HOME_MODULE_ROUTE_PATHS) {
     assert.ok(traced.includes(`path:${href}`))
   }
+})
+
+test('runDocsSheetProbe opens 50KB Doc card, verifies 0 cover/iframe/Tiptap/micromark leaks, and returns to largeCh', async () => {
+  const events = []
+  const listeners = { request: new Set(), response: new Set() }
+  let sheetOpen = false
+
+  const makeLoc = selector => ({
+    first() { return this },
+    async count() {
+      if (selector.includes('community-open-artifact-frame')) return 0
+      return 1
+    },
+    async isVisible() {
+      if (selector.includes('community-open-artifact-sheet')) return sheetOpen
+      return true
+    },
+    async click() {
+      events.push(`click:${selector}`)
+      if (selector.includes('community-open-artifact-card-')) sheetOpen = true
+    },
+    async waitFor({ state }) {
+      events.push(`waitFor:${selector}:${state}`)
+    },
+    async boundingBox() {
+      return { x: 100, y: 200, width: 320, height: 180 }
+    },
+  })
+
+  const page = {
+    locator: makeLoc,
+    on(event, fn) { listeners[event]?.add(fn) },
+    off(event, fn) { listeners[event]?.delete(fn) },
+    keyboard: {
+      async press(key) {
+        events.push(`press:${key}`)
+        if (key === 'Escape') sheetOpen = false
+      },
+    },
+    mouse: {
+      async click(x, y) {
+        events.push(`mouse.click:${x},${y}`)
+        sheetOpen = true
+        for (const fn of listeners.response) {
+          fn({
+            url: () => 'http://localhost:3000/_next/static/chunks/doc-reader.js',
+            status: () => 200,
+            text: async () => 'export function AlookDocReader() {}',
+          })
+        }
+      },
+    },
+    async evaluate() {
+      return { sheetMountMs: 36, readerDomMs: 88, openToPaintMs: 118 }
+    },
+  }
+
+  const coveredSurfaces = new Set()
+  const scenarioTraces = []
+  const probe = await runDocsSheetProbe({
+    page,
+    cdp: {},
+    dataset: {
+      serverA: {
+        id: 'srv-a',
+        largeCh: 'ch-large',
+        docsCh: 'ch-docs',
+        docsPageId: 'pg_doc_50kb',
+        docsBytes: 51 * 1024,
+      },
+    },
+    coveredSurfaces,
+    scenarioTraces,
+    waitForPaintedFn: async (_page, cid, min) => { events.push(`waitForPainted:${cid}:${min}`) },
+    settleFramesFn: async (_page, n) => { events.push(`settle:${n}`) },
+    withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
+      events.push(`trace:start:${scenario}`)
+      await fn()
+      events.push(`trace:end:${scenario}`)
+      return { result: undefined, analysis: { scenario, metrics: { clsScore: 0 }, hazards: [] } }
+    },
+  })
+
+  assert.equal(coveredSurfaces.has('docs_sheet'), true)
+  assert.equal(scenarioTraces.length, 1)
+  assert.equal(scenarioTraces[0].scenario, 'docs_sheet_open_50kb')
+  assert.equal(probe.hazards.length, 0)
+  assert.equal(probe.openToPaintMs, 118)
+  assert.equal(probe.coverRequestCount, 0)
+  assert.equal(probe.iframeCount, 0)
+  assert.equal(probe.tiptapReadChunkCount, 0)
+  assert.equal(probe.micromarkReadChunkCount, 0)
+  assert.ok(events.includes('click:[data-testid="community-channel-row-ch-docs"]'))
+  assert.ok(events.includes('click:[data-testid="community-channel-row-ch-large"]'))
+  assert.ok(events.includes('waitForPainted:ch-large:5'))
 })

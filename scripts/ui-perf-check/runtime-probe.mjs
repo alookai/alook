@@ -9,6 +9,7 @@ import {
   analyzeLiveCssom,
   analyzeCommunityBootBundle,
   analyzeCommunityBootApis,
+  analyzeDocsSheetProbe,
   isTimingOnlyFailure,
   selectMedianTimingAnalysis,
 } from './trace-analyzer.mjs'
@@ -36,6 +37,7 @@ export const ALL_DECLARED_SURFACES = [
   'window_resize',
   'sidebar_drag_resize',
   'forum_channel',
+  'docs_sheet',
   'member_sidebar',
   'home_module_routes',
   'mobile_viewport',
@@ -48,6 +50,43 @@ const RICH_BODIES = [
   i => `> Quoted review note #${i}: keep O(1) style recalc and zero forced synchronous layout on hover, click, typing, and resize.\n\nFollow-up paragraph with \`data-slot\` check.`,
   i => `Quick update #${i}: all clear on worker build, checking layout stability across desktop widths.`,
 ]
+
+const PERF_DOC_TITLE = 'PerfCheck 50KB Architecture Spec'
+const PERF_DOC_TARGET_BYTES = 50 * 1024
+
+function buildPerfDocMarkdown(title = PERF_DOC_TITLE, targetBytes = PERF_DOC_TARGET_BYTES) {
+  const blocks = [
+    `# ${title}`,
+    '',
+    '> [!NOTE]',
+    '> Plain Markdown stored directly in R2 with server-parsed AST and zero client micromark.',
+    '',
+  ]
+  let idx = 1
+  while (Buffer.byteLength(blocks.join('\n'), 'utf8') < targetBytes) {
+    blocks.push(
+      `## Section ${idx}: Architecture & Latency`,
+      '',
+      `Paragraph ${idx} verifies **Alook Docs** renders *50KB Markdown* from server-parsed AST with \`ETag\` locking and zero browser-side remark parsing.`,
+      '',
+      `### Subsection ${idx}.1 Checklist`,
+      '',
+      `- [x] Server-parsed AST for section ${idx}`,
+      `- [ ] Lazy Tiptap mount on Edit for section ${idx}`,
+      '',
+      '```ts',
+      `export const section${idx}BudgetMs = 500`,
+      '```',
+      '',
+      '| Metric | Target | Notes |',
+      '| --- | --- | --- |',
+      `| Section ${idx} | < 500ms | Zero client micromark |`,
+      '',
+    )
+    idx += 1
+  }
+  return blocks.join('\n')
+}
 
 function assertLocalUrl(urlString) {
   let parsed
@@ -179,7 +218,7 @@ async function seedDataset(baseUrl, root) {
       const code = inv.invite?.token ?? inv.token ?? inv.invite?.code ?? inv.code
       for (const p of missing) await p.client.req('POST', `/api/community/invites/${code}/join`, {})
     }
-    return { id: srv.id, name: srv.name, channels }
+    return { id: srv.id, name: srv.name, discriminator: srv.discriminator, channels }
   }
 
   const serverA = await ensureServer('PerfCheck Alpha', ['perf-small', 'perf-large', 'beta-dense', 'design-review', 'release-ops'])
@@ -238,6 +277,7 @@ async function seedDataset(baseUrl, root) {
   const smallCh = serverA.channels.find(c => c.name === 'perf-small')
   const largeCh = serverA.channels.find(c => c.name === 'perf-large')
   const betaCh = serverA.channels.find(c => c.name === 'beta-dense')
+  const designReviewCh = serverA.channels.find(c => c.name === 'design-review')
   const serverBCh = serverB.channels.find(c => c.name === 'perf-large')
 
   const smallMsgs = await seedMessages(smallCh.id, 25, [owner, peer1, peer2])
@@ -307,11 +347,25 @@ async function seedDataset(baseUrl, root) {
       }
     }
   }
+  let docsPageId = null
+  const docsMarkdown = buildPerfDocMarkdown()
+  const docsBytes = Buffer.byteLength(docsMarkdown, 'utf8')
+  if (designReviewCh) {
+    const existingDesign = (await owner.req('GET', `/api/community/channels/${designReviewCh.id}/messages?limit=50`).catch(() => ({ messages: [] }))).messages ?? []
+    for (const msg of existingDesign) {
+      const embed = (msg.embeds ?? []).find(e => e?.kind === 'alook_page' && e?.type === 'docs')
+      if (embed?.id) {
+        docsPageId = embed.id
+        break
+      }
+    }
+  }
+
   if (offlineMachineId && offlineMachineCredential && root) {
     const botsRes = await owner.req('GET', '/api/community/bots').catch(() => ({ bots: [] }))
     const existingBots = botsRes?.bots ?? []
-    const hasActiveBotOnMachine = existingBots.some(b => b.machineId === offlineMachineId && b.isActive !== false)
-    if (!hasActiveBotOnMachine) {
+    let botId = existingBots.find(b => b.machineId === offlineMachineId && b.isActive !== false)?.id ?? null
+    if (!botId || (!docsPageId && designReviewCh)) {
       const requireFromDaemon = createRequire(resolve(root, 'src/daemon/package.json'))
       const { WebSocket } = requireFromDaemon('ws')
       const wsUrl = `${owner.baseUrl.replace(/^http/, 'ws')}/api/ws/community-machine`
@@ -339,11 +393,90 @@ async function seedDataset(baseUrl, root) {
           if ((current?.machines ?? []).some(m => m.id === offlineMachineId && m.status === 'online')) break
           await new Promise(r => setTimeout(r, 100))
         }
-        await owner.req('POST', '/api/community/bots', {
-          name: 'PerfOfflineBot',
-          machineId: offlineMachineId,
-          runtime: 'codex-cli',
-        }).catch(() => {})
+        if (!botId) {
+          const createdBot = await owner.req('POST', '/api/community/bots', {
+            name: 'PerfOfflineBot',
+            machineId: offlineMachineId,
+            runtime: 'codex-cli',
+          }).catch(() => null)
+          botId = createdBot?.bot?.id ?? null
+        }
+        if (botId && !docsPageId && designReviewCh && serverA.discriminator) {
+          const enrollRes = await fetch(`${owner.baseUrl}/api/community/daemon/enroll-agent`, {
+            method: 'POST',
+            headers: {
+              authorization: `Bearer ${offlineMachineCredential}`,
+              'content-type': 'application/json',
+              origin: owner.baseUrl,
+            },
+            body: JSON.stringify({ agentId: botId }),
+          })
+          if (enrollRes.ok) {
+            const { runnerKey } = await enrollRes.json()
+            if (runnerKey) {
+              const inv = await owner.req('POST', `/api/community/servers/${serverA.id}/invites`, { maxUses: 5 })
+              const code = inv.invite?.token ?? inv.token ?? inv.invite?.code ?? inv.code
+              if (code) {
+                await fetch(`${owner.baseUrl}/api/community/invites/${code}/join`, {
+                  method: 'POST',
+                  headers: {
+                    authorization: `Bearer ${runnerKey}`,
+                    'content-type': 'application/json',
+                    origin: owner.baseUrl,
+                    'x-alook-community-contract': '11',
+                  },
+                  body: '{}',
+                }).catch(() => {})
+              }
+              const form = new FormData()
+              form.append('file', new Blob([docsMarkdown], { type: 'text/markdown' }), 'perf-50kb-doc.md')
+              const uploadRes = await fetch(`${owner.baseUrl}/api/community/channels/resolve/attachments`, {
+                method: 'POST',
+                headers: { authorization: `Bearer ${runnerKey}`, origin: owner.baseUrl },
+                body: form,
+              })
+              if (uploadRes.ok) {
+                const uploaded = await uploadRes.json()
+                const createDocRes = await fetch(`${owner.baseUrl}/api/community/pages`, {
+                  method: 'POST',
+                  headers: {
+                    authorization: `Bearer ${runnerKey}`,
+                    'content-type': 'application/json',
+                    origin: owner.baseUrl,
+                  },
+                  body: JSON.stringify({
+                    archiveAttachmentId: uploaded.id,
+                    type: 'docs',
+                    title: PERF_DOC_TITLE,
+                  }),
+                })
+                if (createDocRes.ok) {
+                  const createdDoc = await createDocRes.json()
+                  const channelRef = `/${serverA.name}#${serverA.discriminator}/design-review`
+                  const sendRes = await fetch(`${owner.baseUrl}/api/community/channels/resolve/messages`, {
+                    method: 'POST',
+                    headers: {
+                      authorization: `Bearer ${runnerKey}`,
+                      'content-type': 'application/json',
+                      origin: owner.baseUrl,
+                    },
+                    body: JSON.stringify({
+                      channel: channelRef,
+                      content: { text: 'PerfCheck 50KB Markdown Doc probe' },
+                      attachments: [],
+                      page: { id: createdDoc.id },
+                      seenUpToSeq: 0,
+                      nonce: `perfcheck-doc-${designReviewCh.id}`,
+                    }),
+                  })
+                  if (sendRes.ok) {
+                    docsPageId = createdDoc.id
+                  }
+                }
+              }
+            }
+          }
+        }
       } finally {
         const closed = new Promise(resolveClose => socket.once('close', resolveClose))
         socket.close()
@@ -366,6 +499,9 @@ async function seedDataset(baseUrl, root) {
       smallCh: smallCh.id,
       largeCh: largeCh.id,
       betaCh: betaCh.id,
+      docsCh: designReviewCh?.id ?? null,
+      docsPageId,
+      docsBytes,
       forumCh: forumCh.id,
       forumThreadId: forumThreadIds[0] ?? null,
       threadAnchorMsgId: anchor?.id ?? null,
@@ -806,6 +942,178 @@ export async function runHomeModuleRoutesProbe({
   scenarioTraces.push(analysis)
 }
 
+export async function runDocsSheetProbe({
+  page,
+  cdp,
+  dataset,
+  coveredSurfaces,
+  scenarioTraces,
+  waitForPaintedFn = waitForPainted,
+  settleFramesFn = settleFrames,
+  withCdpTraceFn = withCdpTrace,
+}) {
+  const docsCh = dataset?.serverA?.docsCh
+  const docsPageId = dataset?.serverA?.docsPageId
+  if (!docsCh || !docsPageId) return null
+
+  const docsRow = page.locator(`[data-testid="community-channel-row-${docsCh}"]`).first()
+  const largeRow = page.locator(`[data-testid="community-channel-row-${dataset.serverA.largeCh}"]`).first()
+  if (!(await docsRow.count())) return null
+
+  const coverRequests = []
+  const tiptapReadChunks = []
+  const micromarkReadChunks = []
+  const pendingReads = []
+
+  const onRequest = (req) => {
+    const url = req.url()
+    if (url.includes(`/api/community/pages/${docsPageId}/cover`) || url.includes('/cover')) {
+      coverRequests.push(url)
+    }
+  }
+  const onResponse = (res) => {
+    const url = res.url()
+    if (!url.endsWith('.js') || res.status() !== 200) return
+    pendingReads.push(
+      res.text().then((body) => {
+        if (body.includes('ProseMirror')) tiptapReadChunks.push(url)
+        if (body.includes('subtokenize') || body.includes('mdast-util-from-markdown')) {
+          micromarkReadChunks.push(url)
+        }
+      }).catch(() => {}),
+    )
+  }
+
+  page.on?.('request', onRequest)
+  page.on?.('response', onResponse)
+
+  const readerLoc = page.locator('[data-testid="community-doc-reader"]').first()
+  const sheetLoc = page.locator('[data-testid="community-open-artifact-sheet"]').first()
+  const ensureClosed = async () => {
+    if (await sheetLoc.isVisible().catch(() => false)) {
+      await page.keyboard.press('Escape')
+      await sheetLoc.waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {})
+      await settleFramesFn(page, 2)
+    }
+  }
+
+  let docsSheetProbe = null
+  try {
+    await docsRow.click()
+    const cardLoc = page.locator(`[data-testid="community-open-artifact-card-${docsPageId}"]`).first()
+    await cardLoc.waitFor({ state: 'visible', timeout: 20000 })
+    await settleFramesFn(page, 2)
+
+    const measureSingleOpen = async () => {
+      await ensureClosed()
+      const metricsPromise = page.evaluate(() => {
+        return new Promise((resolve) => {
+          let t0 = -1
+          let sheetAt = -1
+          let domAt = -1
+          const onPointerDown = () => {
+            t0 = performance.now()
+          }
+          window.addEventListener('pointerdown', onPointerDown, { capture: true, once: true })
+          const finish = () => {
+            const origin = t0 >= 0 ? t0 : performance.now()
+            resolve({
+              sheetMountMs: sheetAt >= 0 ? sheetAt : 0,
+              readerDomMs: domAt >= 0 ? domAt : 0,
+              openToPaintMs: performance.now() - origin,
+            })
+          }
+          const check = () => {
+            const origin = t0 >= 0 ? t0 : performance.now()
+            if (sheetAt < 0 && document.querySelector('[data-testid="community-open-artifact-sheet"]')) {
+              sheetAt = performance.now() - origin
+            }
+            if (domAt < 0 && document.querySelector('[data-testid="community-doc-reader"]')) {
+              domAt = performance.now() - origin
+              requestAnimationFrame(() => {
+                requestAnimationFrame(finish)
+              })
+              return true
+            }
+            return false
+          }
+          const obs = new MutationObserver(() => {
+            if (check()) obs.disconnect()
+          })
+          obs.observe(document.body, { childList: true, subtree: true })
+          setTimeout(() => {
+            obs.disconnect()
+            finish()
+          }, 15000)
+        })
+      })
+
+      const box = await cardLoc.boundingBox()
+      if (box) {
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+      } else {
+        await cardLoc.click()
+      }
+      const metrics = await metricsPromise
+      await readerLoc.waitFor({ state: 'visible', timeout: 10000 })
+      const iframeCount = await page.locator('[data-testid="community-open-artifact-frame"]').count()
+      await settleFramesFn(page, 2)
+      await ensureClosed()
+      return { ...metrics, iframeCount }
+    }
+
+    coveredSurfaces.add('docs_sheet')
+    let measured = null
+    const { analysis } = await withCdpTraceFn(
+      cdp,
+      page,
+      'docs_sheet_open_50kb',
+      async () => {
+        measured = await measureSingleOpen()
+      },
+      { beforeRetry: ensureClosed },
+    )
+    scenarioTraces.push(analysis)
+
+    await Promise.all(pendingReads)
+    const buildProbeResult = (sample) => analyzeDocsSheetProbe({
+      docBytes: dataset.serverA.docsBytes ?? PERF_DOC_TARGET_BYTES,
+      openToPaintMs: sample.openToPaintMs,
+      sheetMountMs: sample.sheetMountMs,
+      readerDomMs: sample.readerDomMs,
+      coverRequests,
+      iframeCount: sample.iframeCount,
+      tiptapReadChunks,
+      micromarkReadChunks,
+    })
+
+    docsSheetProbe = buildProbeResult(measured)
+    const isLatencyOnlyBreach =
+      docsSheetProbe.hazards.length > 0
+      && docsSheetProbe.hazards.every(h => h.ruleId === 'runtime-docs-open-budget')
+    if (isLatencyOnlyBreach) {
+      const samples = [measured]
+      for (let i = 0; i < 2; i++) {
+        samples.push(await measureSingleOpen())
+      }
+      await Promise.all(pendingReads)
+      samples.sort((a, b) => a.openToPaintMs - b.openToPaintMs)
+      docsSheetProbe = buildProbeResult(samples[Math.floor(samples.length / 2)])
+    }
+  } finally {
+    page.off?.('request', onRequest)
+    page.off?.('response', onResponse)
+    await ensureClosed()
+    if (await largeRow.count()) {
+      await largeRow.click()
+      await waitForPaintedFn(page, dataset.serverA.largeCh, 5)
+      await settleFramesFn(page, 2)
+    }
+  }
+
+  return docsSheetProbe
+}
+
 export async function runRuntimeProbe({ root, webUrl }) {
   const baseUrl = assertLocalUrl(webUrl)
   const requireFromWeb = createRequire(resolve(root, 'src/web/package.json'))
@@ -831,6 +1139,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
   let communityBootApis = null
   let resizeGeometry = null
   let sidebarDragGeometry = null
+  let docsSheetProbe = null
   const runtimeErrors = []
 
   page.on('pageerror', err => runtimeErrors.push(`pageerror: ${err.message}`))
@@ -1463,6 +1772,15 @@ export async function runRuntimeProbe({ root, webUrl }) {
       }
     }
 
+    // 15b. Traced docs_sheet_open_50kb (50KB Markdown Doc open latency + 0 cover / 0 iframe / 0 Tiptap / 0 micromark isolation)
+    docsSheetProbe = await runDocsSheetProbe({
+      page,
+      cdp,
+      dataset,
+      coveredSurfaces,
+      scenarioTraces,
+    })
+
     // 16. Traced warm_dm_switch
     {
       await page.locator('[data-testid="community-home-button"]').click()
@@ -1519,6 +1837,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
     leakProbes,
     resizeGeometry,
     sidebarDragGeometry,
+    docsSheetProbe,
     scenarioTraces,
     surfaceCoverage: {
       declared: ALL_DECLARED_SURFACES.length,

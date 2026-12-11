@@ -859,3 +859,93 @@ export function analyzeLiveCssom({ route, rootHasRules = [], leakedContainerRule
   }
   return { route, rootHasCount: rootHasRules.length, leakedContainerCount: leakedContainerRules.length, hazards }
 }
+
+export const DOCS_SHEET_BUDGET = {
+  maxOpenToPaintMs: 500,
+  maxCoverRequests: 0,
+  maxIframeCount: 0,
+  maxTiptapReadChunks: 0,
+  maxMicromarkReadChunks: 0,
+}
+
+/**
+ * Enforce Alook Docs (`type: "docs"`) 50KB open-path performance & Read-mode
+ * isolation invariants:
+ *   - 50KB cold/warm click -> Reader paint must stay <= 500ms
+ *   - 0 `/cover` requests (Docs cards render excerpt, never cover PNGs)
+ *   - 0 `<iframe>` mounts in Read mode (pure React AST rendering)
+ *   - 0 Tiptap (`ProseMirror`) chunks downloaded in Read mode
+ *   - 0 `micromark` / `remark-parse` parser chunks downloaded in Read mode
+ */
+export function analyzeDocsSheetProbe({
+  docBytes = 0,
+  openToPaintMs = 0,
+  sheetMountMs = 0,
+  readerDomMs = 0,
+  coverRequests = [],
+  iframeCount = 0,
+  tiptapReadChunks = [],
+  micromarkReadChunks = [],
+  budget = DOCS_SHEET_BUDGET,
+}) {
+  const hazards = []
+  if (openToPaintMs > budget.maxOpenToPaintMs) {
+    hazards.push({
+      ruleId: 'runtime-docs-open-budget',
+      category: 'docs-latency',
+      severity: 'error',
+      surface: 'docs_sheet',
+      reason: `Opening ${Math.round(docBytes / 1024)}KB Doc took ${round2(openToPaintMs)}ms to paint (budget: ≤ ${budget.maxOpenToPaintMs}ms; sheet=${round2(sheetMountMs)}ms, dom=${round2(readerDomMs)}ms).`,
+    })
+  }
+  if (coverRequests.length > budget.maxCoverRequests) {
+    hazards.push({
+      ruleId: 'runtime-docs-cover-fetch',
+      category: 'docs-isolation',
+      severity: 'error',
+      surface: 'docs_sheet',
+      reason: `Docs card/sheet fired ${coverRequests.length} /cover request(s) (${coverRequests[0]}), expected ${budget.maxCoverRequests}.`,
+    })
+  }
+  if (iframeCount > budget.maxIframeCount) {
+    hazards.push({
+      ruleId: 'runtime-docs-read-iframe',
+      category: 'docs-isolation',
+      severity: 'error',
+      surface: 'docs_sheet',
+      reason: `Docs Read mode mounted ${iframeCount} iframe(s), expected ${budget.maxIframeCount}.`,
+    })
+  }
+  if (tiptapReadChunks.length > budget.maxTiptapReadChunks) {
+    hazards.push({
+      ruleId: 'runtime-docs-read-tiptap-leak',
+      category: 'docs-isolation',
+      severity: 'error',
+      surface: 'docs_sheet',
+      reason: `Docs Read mode eagerly loaded ${tiptapReadChunks.length} Tiptap/ProseMirror chunk(s) (${tiptapReadChunks[0]}), expected ${budget.maxTiptapReadChunks}.`,
+    })
+  }
+  if (micromarkReadChunks.length > budget.maxMicromarkReadChunks) {
+    hazards.push({
+      ruleId: 'runtime-docs-read-micromark-leak',
+      category: 'docs-isolation',
+      severity: 'error',
+      surface: 'docs_sheet',
+      reason: `Docs Read mode loaded ${micromarkReadChunks.length} browser-side micromark/remark parser chunk(s) (${micromarkReadChunks[0]}), expected ${budget.maxMicromarkReadChunks}.`,
+    })
+  }
+
+  return {
+    surface: 'docs_sheet',
+    docBytes,
+    openToPaintMs: round2(openToPaintMs),
+    sheetMountMs: round2(sheetMountMs),
+    readerDomMs: round2(readerDomMs),
+    coverRequestCount: coverRequests.length,
+    iframeCount,
+    tiptapReadChunkCount: tiptapReadChunks.length,
+    micromarkReadChunkCount: micromarkReadChunks.length,
+    budget,
+    hazards,
+  }
+}
