@@ -1,9 +1,8 @@
+import { isTauri, tauriInvoke } from "@alook/shared"
 import {
-  isTauri,
-  nativeOauthProofSchema,
-  tauriInvoke,
-} from "@alook/shared"
-import { nativeOauthSnapshotSchema } from "@/lib/native-oauth-schema"
+  parseNullableNativeOauthProof,
+  parseNullableNativeOauthSnapshot,
+} from "@/lib/native-oauth-schema"
 
 const browserDeps = {
   isNativeTauri: () => isTauri(),
@@ -26,11 +25,11 @@ export async function cleanupAuthenticatedNativeOauthResidue(
   } = browserDeps,
 ): Promise<void> {
   if (!deps.isNativeTauri()) return
-  const snapshot = nativeOauthSnapshotSchema.nullable().parse(
+  const snapshot = parseNullableNativeOauthSnapshot(
     await deps.invoke("native_oauth_snapshot"),
   )
   if (!snapshot) return
-  const proof = nativeOauthProofSchema.nullable().parse(
+  const proof = parseNullableNativeOauthProof(
     await deps.invoke("native_oauth_cancel", { attemptId: snapshot.attemptId }),
   )
   if (!proof) return

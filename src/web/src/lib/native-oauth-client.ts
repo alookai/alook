@@ -1,22 +1,18 @@
 import { isSafeRedirectPath } from "@alook/shared/safe-redirect"
-import {
-  nativeOauthRegistrationSchema,
-  nativeOauthProofSchema,
-  nativeOauthExchangeSchema,
-  type NativeOauthProvider,
-} from "@alook/shared/native-oauth"
+import type { NativeOauthProvider } from "@alook/shared/native-oauth"
 import { tauriInvoke } from "@alook/shared/mode"
-import { z } from "zod"
-import { nativeOauthSnapshotSchema, type NativeOauthSnapshot } from "@/lib/native-oauth-schema"
-
-const exchangeSchema = nativeOauthProofSchema.extend({
-  candidateId: z.string(), code: z.string().nullable(), status: z.string().nullable(), wasDispatched: z.boolean(),
-}).strict()
-const statusResponseSchema = z.object({
-  status: z.enum(["pending", "opened", "ready", "exchanging", "consumed", "failed", "cancelled", "replaced", "expired", "unknown"]),
-  failure: z.string().optional(),
-}).strict()
-type NativeOauthStatusResponse = z.infer<typeof statusResponseSchema>
+import {
+  parseNativeOauthExchange,
+  parseNativeOauthProof,
+  parseNativeOauthRegistration,
+  parseNativeOauthStartResponse,
+  parseNativeOauthStatusResponse,
+  parseNullableNativeOauthPendingExchange,
+  parseNullableNativeOauthSnapshot,
+  safeParseNativeOauthStatusResponse,
+  type NativeOauthSnapshot,
+  type NativeOauthStatusResponse,
+} from "@/lib/native-oauth-schema"
 type NativeOauthStatusDigest = {
   attemptId: string
   stateHash: string
@@ -30,6 +26,31 @@ const TERMINAL_ATTEMPT_STATUSES = new Set<NativeOauthStatusResponse["status"]>([
   "unknown",
   "consumed",
 ])
+function parseExchangeSuccess(value: unknown): { redirectPath: string } | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  const keys = Object.keys(record)
+  if (keys.length !== 1 || keys[0] !== "redirectPath") return null
+  if (typeof record.redirectPath !== "string" || !isSafeRedirectPath(record.redirectPath)) return null
+  return { redirectPath: record.redirectPath }
+}
+
+function isInvalidHandoffFailure(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  const keys = Object.keys(record)
+  return keys.length === 1 && keys[0] === "error" && record.error === "invalid_handoff"
+}
+
+function parseBrowserSessionId(value: unknown): string | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null
+  const session = (value as Record<string, unknown>).session
+  if (session === null) return null
+  if (typeof session !== "object" || session === undefined || Array.isArray(session)) return null
+  const id = (session as Record<string, unknown>).id
+  return typeof id === "string" && id.length > 0 ? id : null
+}
+
 function isTerminalAttemptStatus(status: NativeOauthStatusResponse["status"]): boolean {
   return TERMINAL_ATTEMPT_STATUSES.has(status)
 }
@@ -86,15 +107,14 @@ export function createNativeOauthController(deps: NativeOauthDeps, changed: (vie
     }, Math.max(0, attempt.expiresAt - Date.now()))
   }
   const readSnapshot = async () => {
-    const result = nativeOauthSnapshotSchema.nullable().parse(await deps.invoke("native_oauth_snapshot"))
+    const result = parseNullableNativeOauthSnapshot(await deps.invoke("native_oauth_snapshot"))
     return result
   }
   const readAttemptStatus = async (body: unknown): Promise<NativeOauthStatusResponse | null> => {
     try {
       const response = await deps.post("status", body)
       if (!response.ok) return null
-      const parsed = statusResponseSchema.safeParse(response.data)
-      return parsed.success ? parsed.data : null
+      return safeParseNativeOauthStatusResponse(response.data)
     } catch {
       return null
     }
@@ -104,7 +124,7 @@ export function createNativeOauthController(deps: NativeOauthDeps, changed: (vie
   }
   const cancelOrphanedAttempt = async (attemptId: string) => {
     const proof = await deps.invoke("native_oauth_cancel", { attemptId }).catch(() => null)
-    if (proof) await deps.post("cancel", nativeOauthProofSchema.parse(proof)).catch(() => {})
+    if (proof) await deps.post("cancel", parseNativeOauthProof(proof)).catch(() => {})
   }
   const captureBaselineSession = async () => {
     if (!deps.readSessionId) {
@@ -153,7 +173,7 @@ export function createNativeOauthController(deps: NativeOauthDeps, changed: (vie
         activeReason = mergeWakeReason(activeReason, wakeReasonAgain)
         wakeReasonAgain = undefined
         wakeAgain = false
-        const candidate = exchangeSchema.nullable().parse(await deps.invoke("native_oauth_pending_exchange"))
+        const candidate = parseNullableNativeOauthPendingExchange(await deps.invoke("native_oauth_pending_exchange"))
         if (!current(version)) return
         if (!candidate) {
           const attempt = view.attempt
@@ -235,11 +255,11 @@ export function createNativeOauthController(deps: NativeOauthDeps, changed: (vie
         publish({ phase: candidate.code ? "exchanging" : "checking_status", attempt: snapshot })
         try {
           if (candidate.code) {
-            const body = nativeOauthExchangeSchema.parse({ ...proof, code: candidate.code })
+            const body = parseNativeOauthExchange({ ...proof, code: candidate.code })
             const response = await deps.post("exchange", body)
             if (!current(version)) return
-            const success = z.object({ redirectPath: z.string().refine(isSafeRedirectPath) }).strict().safeParse(response.data)
-            if (response.ok && success.success) {
+            const success = parseExchangeSuccess(response.data)
+            if (response.ok && success) {
               const signedIn = await confirmSession()
               if (!current(version)) return
               if (!signedIn) {
@@ -249,12 +269,11 @@ export function createNativeOauthController(deps: NativeOauthDeps, changed: (vie
               await finish(attemptId, candidateId)
               if (current(version)) {
                 setAttempt(null)
-                deps.navigate(success.data.redirectPath)
+                deps.navigate(success.redirectPath)
               }
               return
             }
-            const failure = z.object({ error: z.literal("invalid_handoff") }).strict().safeParse(response.data)
-            if (!failure.success) throw new Error("exchange_unconfirmed")
+            if (!isInvalidHandoffFailure(response.data)) throw new Error("exchange_unconfirmed")
             await deps.invoke("native_oauth_reject_candidate", { attemptId, candidateId })
             if (!current(version)) return
             const status = await readAttemptStatus(proof)
@@ -275,7 +294,7 @@ export function createNativeOauthController(deps: NativeOauthDeps, changed: (vie
           }
           const statusResponse = await deps.post("status", proof)
           if (!current(version)) return
-          const status = statusResponseSchema.parse(statusResponse.data)
+          const status = parseNativeOauthStatusResponse(statusResponse.data)
           if (!statusResponse.ok) throw new Error("status_unavailable")
           if (isTerminalAttemptStatus(status.status)) {
             const signedIn = status.status === "consumed" && await confirmSession()
@@ -363,7 +382,7 @@ export function createNativeOauthController(deps: NativeOauthDeps, changed: (vie
           }
           await captureBaselineSession()
           if (!current(version)) return
-          const registration = nativeOauthRegistrationSchema.parse(await deps.invoke("native_oauth_prepare", { provider, redirectPath }))
+          const registration = parseNativeOauthRegistration(await deps.invoke("native_oauth_prepare", { provider, redirectPath }))
           attemptId = registration.attemptId
           statusDigest = {
             attemptId: registration.attemptId,
@@ -385,7 +404,7 @@ export function createNativeOauthController(deps: NativeOauthDeps, changed: (vie
             await cancelOrphanedAttempt(attemptId)
             return
           }
-          const data = z.object({ startUrl: z.string() }).strict().parse(response.data)
+          const data = parseNativeOauthStartResponse(response.data)
           if (!response.ok) throw new Error("registration_failed")
           await deps.invoke("native_oauth_open_start", { attemptId, startUrl: data.startUrl })
           if (!current(version)) {
@@ -424,7 +443,7 @@ export function createNativeOauthController(deps: NativeOauthDeps, changed: (vie
       try {
         const proof = await deps.invoke("native_oauth_cancel")
         if (current(version)) { setAttempt(null); publish({ phase: "idle", attempt: null }) }
-        if (proof) await deps.post("cancel", nativeOauthProofSchema.parse(proof)).catch(() => {})
+        if (proof) await deps.post("cancel", parseNativeOauthProof(proof)).catch(() => {})
       } catch {
         if (current(version)) publish({ phase: "error", message: "unavailable", attempt })
       }
@@ -449,8 +468,7 @@ async function request(path: string, body?: unknown) {
 async function readBrowserSessionId(): Promise<string | null> {
   const response = await request("/api/auth/get-session?disableCookieCache=true")
   if (!response.ok) return null
-  const result = z.object({ session: z.object({ id: z.string().min(1) }).loose().nullable() }).loose().safeParse(await response.json())
-  return result.success ? result.data.session?.id ?? null : null
+  return parseBrowserSessionId(await response.json())
 }
 
 export const nativeOauthBrowserDeps: NativeOauthDeps = {
