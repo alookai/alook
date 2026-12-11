@@ -178,16 +178,16 @@ describe("UserBarPinnedDmsDrawer", () => {
     expect(handle).toHaveAttribute("aria-expanded", "true")
 
     // Horizontal drag on the strip must not collapse the drawer.
-    const drawer = view.getByTestId(tid.userBarPinnedDms)
-    fireEvent.pointerDown(drawer, { pointerId: 1, button: 0, pointerType: "touch", clientX: 20, clientY: 100 })
-    fireEvent.pointerMove(drawer, { pointerId: 1, pointerType: "touch", clientX: 90, clientY: 108 })
-    fireEvent.pointerUp(drawer, { pointerId: 1, pointerType: "touch", clientX: 90, clientY: 108 })
+    const panel = view.container.querySelector<HTMLElement>('[data-slot="community-user-bar-pinned-dms-panel"]')!
+    fireEvent.pointerDown(panel, { pointerId: 1, button: 0, pointerType: "touch", clientX: 20, clientY: 100 })
+    fireEvent.pointerMove(panel, { pointerId: 1, pointerType: "touch", clientX: 90, clientY: 108 })
+    fireEvent.pointerUp(panel, { pointerId: 1, pointerType: "touch", clientX: 90, clientY: 108 })
     expect(onSnapStateChange).not.toHaveBeenCalled()
 
     // Vertical swipe down on the strip collapses without triggering click on an avatar.
-    fireEvent.pointerDown(drawer, { pointerId: 2, button: 0, pointerType: "touch", clientX: 40, clientY: 100 })
-    fireEvent.pointerMove(drawer, { pointerId: 2, pointerType: "touch", clientX: 44, clientY: 132 })
-    fireEvent.pointerUp(drawer, { pointerId: 2, pointerType: "touch", clientX: 44, clientY: 132 })
+    fireEvent.pointerDown(panel, { pointerId: 2, button: 0, pointerType: "touch", clientX: 40, clientY: 100 })
+    fireEvent.pointerMove(panel, { pointerId: 2, pointerType: "touch", clientX: 44, clientY: 132 })
+    fireEvent.pointerUp(panel, { pointerId: 2, pointerType: "touch", clientX: 44, clientY: 132 })
     expect(onSnapStateChange).toHaveBeenCalledWith("collapsed")
 
     // Clicking handle toggles to collapsed.
@@ -197,7 +197,9 @@ describe("UserBarPinnedDmsDrawer", () => {
     fireEvent.click(handle)
     expect(onSnapStateChange).toHaveBeenCalledWith("collapsed")
 
-    // Re-render in collapsed state: centered grabber pill peeks above UserBar.
+    // Re-render in collapsed state: single continuous drawer & handle stay mounted while stage becomes inert.
+    const drawerBefore = view.getByTestId(tid.userBarPinnedDms)
+    const handleBefore = view.getByTestId(tid.userBarPinnedDmsToggle)
     onSnapStateChange.mockClear()
     view.rerender(
       <UserBarPinnedDmsDrawer
@@ -208,10 +210,16 @@ describe("UserBarPinnedDmsDrawer", () => {
       />,
     )
 
-    expect(view.getByTestId(tid.userBarPinnedDms)).toHaveAttribute("data-state", "collapsed")
+    const drawerAfter = view.getByTestId(tid.userBarPinnedDms)
     const tab = view.getByTestId(tid.userBarPinnedDmsToggle)
+    expect(drawerAfter).toBe(drawerBefore)
+    expect(tab).toBe(handleBefore)
+    expect(drawerAfter).toHaveAttribute("data-state", "collapsed")
     expect(tab).toHaveAttribute("aria-expanded", "false")
-    expect(view.queryByTestId(tid.userBarPinnedDmItem("dm-alice"))).toBeNull()
+    const stage = view.container.querySelector('[data-slot="community-user-bar-pinned-dms-stage"]')
+    expect(stage).toHaveAttribute("aria-hidden", "true")
+    expect(stage).toHaveAttribute("inert")
+    expect(view.getByTestId(tid.userBarPinnedDmItem("dm-alice"))).toHaveAttribute("tabindex", "-1")
 
     // Vertical swipe up on collapsed grabber snaps back to expanded.
     fireEvent.pointerDown(tab, { pointerId: 4, button: 0, pointerType: "touch", clientX: 80, clientY: 200 })
@@ -225,6 +233,56 @@ describe("UserBarPinnedDmsDrawer", () => {
     fireEvent.pointerUp(tab, { pointerId: 5, pointerType: "mouse", clientX: 80, clientY: 200 })
     fireEvent.click(tab)
     expect(onSnapStateChange).toHaveBeenCalledWith("expanded")
+  })
+
+  it("maps vertical desktop wheel to horizontal strip scroll with overflow edge fades", () => {
+    const view = render(
+      <UserBarPinnedDmsDrawer
+        items={SAMPLE_ITEMS}
+        snapState="expanded"
+        onSnapStateChange={vi.fn()}
+        onPickDm={vi.fn()}
+      />,
+    )
+
+    const strip = view.container.querySelector<HTMLElement>('[data-slot="community-user-bar-pinned-dms-strip"]')!
+    expect(strip).not.toBeNull()
+
+    // Non-overflowing strip passes vertical wheel through and shows no fade.
+    Object.defineProperty(strip, "clientWidth", { configurable: true, value: 240 })
+    Object.defineProperty(strip, "scrollWidth", { configurable: true, value: 240 })
+    strip.scrollLeft = 0
+    fireEvent.scroll(strip)
+    expect(strip).toHaveAttribute("data-scroll-fade-x", "none")
+
+    const passthrough = new WheelEvent("wheel", { deltaY: 40, deltaX: 0, cancelable: true })
+    strip.dispatchEvent(passthrough)
+    expect(passthrough.defaultPrevented).toBe(false)
+    expect(strip.scrollLeft).toBe(0)
+
+    // Overflowing strip maps vertical wheel (|deltaY| > |deltaX|) to horizontal scrollLeft and updates fades.
+    Object.defineProperty(strip, "scrollWidth", { configurable: true, value: 400 })
+    fireEvent.scroll(strip)
+    expect(strip).toHaveAttribute("data-scroll-fade-x", "right")
+
+    const scrollMid = new WheelEvent("wheel", { deltaY: 60, deltaX: 10, cancelable: true })
+    strip.dispatchEvent(scrollMid)
+    expect(scrollMid.defaultPrevented).toBe(true)
+    expect(strip.scrollLeft).toBe(60)
+    expect(strip).toHaveAttribute("data-scroll-fade-x", "both")
+
+    // Horizontal-dominant wheel is left to native horizontal scroll.
+    const horizontalDominant = new WheelEvent("wheel", { deltaY: 8, deltaX: 30, cancelable: true })
+    strip.dispatchEvent(horizontalDominant)
+    expect(horizontalDominant.defaultPrevented).toBe(false)
+    expect(strip.scrollLeft).toBe(60)
+
+    // Scrolling to the end shows only left fade.
+    const scrollEnd = new WheelEvent("wheel", { deltaY: 200, deltaX: 0, cancelable: true })
+    strip.dispatchEvent(scrollEnd)
+    expect(scrollEnd.defaultPrevented).toBe(true)
+    expect(strip.scrollLeft).toBe(160)
+    expect(strip).toHaveAttribute("data-scroll-fade-x", "left")
   })
 
   it("yields cleanly when Inbox, Profile, or Update extension opens and restores previous snap state on close", () => {
@@ -280,13 +338,12 @@ describe("UserBarPinnedDmsDrawer", () => {
     expect(view.getByTestId(tid.userBarPinnedDms)).toHaveAttribute("data-state", "expanded")
     expect(base).toHaveAttribute("data-pinned-dock-joined", "true")
 
-    // Preserves collapsed state across open/close cycle and renders grabber inside UserBar base.
+    // Preserves collapsed state across open/close cycle with continuous dock & unjoined UserBar base.
     view.rerender(renderUserBar("profile", "collapsed"))
     expect(view.queryByTestId(tid.userBarPinnedDms)).toBeNull()
     view.rerender(renderUserBar("none", "collapsed"))
     const collapsedDock = view.getByTestId(tid.userBarPinnedDms)
     expect(collapsedDock).toHaveAttribute("data-state", "collapsed")
-    expect(base?.contains(collapsedDock)).toBe(true)
     expect(base).not.toHaveAttribute("data-pinned-dock-joined")
   })
 })

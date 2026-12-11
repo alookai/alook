@@ -313,6 +313,12 @@ export const DesktopOverflow: Story = {
       items={OVERFLOW_PINNED_DMS}
     />
   ),
+  play: async ({ canvasElement }) => {
+    const strip = canvasElement.querySelector<HTMLElement>('[data-slot="community-user-bar-pinned-dms-strip"]')
+    await expect(strip).not.toBeNull()
+    await expect(strip!.scrollWidth).toBeGreaterThan(strip!.clientWidth)
+    await expect(strip!.getAttribute("data-scroll-fade-x")).toBe("right")
+  },
 }
 
 export const MobileExpanded: Story = {

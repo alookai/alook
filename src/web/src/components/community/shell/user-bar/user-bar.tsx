@@ -190,54 +190,46 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
             {extensionContent}
           </UserBarPopover>
         )}
-      {pinnedDms && (
-        <UserBarPinnedDmsDrawer
-          items={pinnedDms.items}
-          snapState={pinnedDms.snapState}
-          onSnapStateChange={pinnedDms.onSnapStateChange}
-          onPickDm={pinnedDms.onPickDm}
-          yielded={hasOpenExtension}
-          variant="expanded"
-        />
-      )}
-      <div
-        ref={baseRef}
-        data-slot="community-user-bar-base"
-        data-pinned-dock-joined={joinedPinnedDock ? "true" : undefined}
-        className={cn(
-          styles.base,
-          "flex items-center gap-3 border border-border/40 bg-muted px-2",
-          joinedMobileExtension || joinedPinnedDock
-            ? "rounded-b-xl"
-            : "rounded-xl",
-        )}
-      >
-        <Inner
-          extensionId={extensionId}
-          breakpoint={breakpoint}
-          user={user}
-          onOpenProfile={onOpenProfile}
-          onEditProfile={onEditProfile}
-          inbox={inbox}
-          hasUnread={hasUnread}
-          unreadCount={unreadCount}
-          unreadCountPartial={unreadCountPartial}
-          inboxOpen={inboxOpen}
-          inboxOpening={inboxOpening}
-          onInboxOpenChange={(nextOpen) => {
-            if (!nextOpen) setPopoverDismissNonce((count) => count + 1)
-            onInboxOpenChange?.(nextOpen)
-          }}
-          hasOpenExtension={hasOpenExtension}
-          dismissOpenSlot={dismissOpenSlot}
-          profileTriggerRef={profileTriggerRef}
-          profileNameTriggerRef={profileNameTriggerRef}
-          lastProfileTriggerRef={lastProfileTriggerRef}
-          inboxTriggerRef={inboxTriggerRef}
-          updateBadgeRef={updateBadgeRef}
-          onRequestExtensionFocus={setPendingExtensionFocus}
-          extension={extension}
-        />
+      <div className="relative">
+        <div
+          ref={baseRef}
+          data-slot="community-user-bar-base"
+          data-pinned-dock-joined={joinedPinnedDock ? "true" : undefined}
+          className={cn(
+            styles.base,
+            "flex items-center gap-3 border border-border/40 bg-muted px-2",
+            joinedMobileExtension || joinedPinnedDock
+              ? "rounded-b-xl"
+              : "rounded-xl",
+          )}
+        >
+          <Inner
+            extensionId={extensionId}
+            breakpoint={breakpoint}
+            user={user}
+            onOpenProfile={onOpenProfile}
+            onEditProfile={onEditProfile}
+            inbox={inbox}
+            hasUnread={hasUnread}
+            unreadCount={unreadCount}
+            unreadCountPartial={unreadCountPartial}
+            inboxOpen={inboxOpen}
+            inboxOpening={inboxOpening}
+            onInboxOpenChange={(nextOpen) => {
+              if (!nextOpen) setPopoverDismissNonce((count) => count + 1)
+              onInboxOpenChange?.(nextOpen)
+            }}
+            hasOpenExtension={hasOpenExtension}
+            dismissOpenSlot={dismissOpenSlot}
+            profileTriggerRef={profileTriggerRef}
+            profileNameTriggerRef={profileNameTriggerRef}
+            lastProfileTriggerRef={lastProfileTriggerRef}
+            inboxTriggerRef={inboxTriggerRef}
+            updateBadgeRef={updateBadgeRef}
+            onRequestExtensionFocus={setPendingExtensionFocus}
+            extension={extension}
+          />
+        </div>
         {pinnedDms && (
           <UserBarPinnedDmsDrawer
             items={pinnedDms.items}
@@ -245,7 +237,6 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
             onSnapStateChange={pinnedDms.onSnapStateChange}
             onPickDm={pinnedDms.onPickDm}
             yielded={hasOpenExtension}
-            variant="collapsed"
           />
         )}
       </div>

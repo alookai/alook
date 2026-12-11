@@ -904,7 +904,7 @@
 .theme [data-slot="community-user-bar-pinned-dms"] {
   --user-bar-surface: color-mix(in oklab, var(--tn-text) 4.5%, var(--tn-paper));
 }
-.theme [data-slot="community-user-bar-pinned-dms"][data-state="expanded"] {
+.theme [data-slot="community-user-bar-pinned-dms"] [data-slot="community-user-bar-pinned-dms-panel"] {
   border-color: transparent;
 }
 

@@ -1,14 +1,32 @@
-.dock {
+.dockRoot {
   --user-bar-surface: var(--muted);
-  position: relative;
-  width: 100%;
-  min-width: 0;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
 }
 
-.expandedSurface {
+.slideStage {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  height: 60px;
+  overflow: hidden;
+  pointer-events: auto;
+}
+
+.dockRoot[data-state="collapsed"] .slideStage {
+  pointer-events: none;
+}
+
+.panel {
   display: flex;
   flex-direction: column;
+  justify-content: flex-end;
+  width: 100%;
   height: 60px;
+  padding-top: 15px;
   border-top-left-radius: 0.75rem;
   border-top-right-radius: 0.75rem;
   border-width: 1px 1px 0;
@@ -16,46 +34,82 @@
   border-color: color-mix(in oklab, var(--border) 40%, transparent);
   background: var(--user-bar-surface);
   overflow: hidden;
+  transform: translateY(0);
+  opacity: 1;
+  visibility: visible;
+  transition:
+    transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 180ms ease,
+    visibility 0ms linear 0ms;
 }
 
-.handleButton {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 15px;
-  flex-shrink: 0;
-  touch-action: none;
-  cursor: grab;
-}
-
-.handleButton:active {
-  cursor: grabbing;
-}
-
-.handleBar {
-  width: 32px;
-  height: 3px;
-  border-radius: 9999px;
-  background: color-mix(in oklab, var(--muted-foreground) 35%, transparent);
-  transition: background-color 150ms ease, width 150ms ease;
-}
-
-.handleButton:hover .handleBar,
-.handleButton:focus-visible .handleBar {
-  width: 38px;
-  background: color-mix(in oklab, var(--muted-foreground) 65%, transparent);
+.dockRoot[data-state="collapsed"] .panel {
+  transform: translateY(60px);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 160ms ease,
+    visibility 0ms linear 240ms;
 }
 
 .strip {
+  --pinned-strip-fade: 18px;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
+  width: 100%;
   height: 44px;
   padding: 6px 10px;
   touch-action: pan-x;
+}
+
+.strip[data-scroll-fade-x="right"] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 0,
+    #000 calc(100% - var(--pinned-strip-fade)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    #000 0,
+    #000 calc(100% - var(--pinned-strip-fade)),
+    transparent 100%
+  );
+}
+
+.strip[data-scroll-fade-x="left"] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--pinned-strip-fade),
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--pinned-strip-fade),
+    #000 100%
+  );
+}
+
+.strip[data-scroll-fade-x="both"] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--pinned-strip-fade),
+    #000 calc(100% - var(--pinned-strip-fade)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--pinned-strip-fade),
+    #000 calc(100% - var(--pinned-strip-fade)),
+    transparent 100%
+  );
 }
 
 .itemLink {
@@ -96,64 +150,100 @@
   pointer-events: none;
 }
 
-.collapsedInset {
+.handleButton {
   position: absolute;
   top: 0;
   left: 50%;
-  z-index: 2;
+  z-index: 3;
   display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  transform: translateX(-50%);
-}
-
-.collapsedHandle {
-  display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
   width: 52px;
   height: 12px;
-  padding-top: 2px;
   border-radius: 9999px;
   background: transparent;
-  color: color-mix(in oklab, var(--muted-foreground) 44%, transparent);
+  color: var(--muted-foreground);
+  pointer-events: auto;
   touch-action: none;
   cursor: grab;
-  transition: color 150ms ease;
+  transform: translate(-50%, -57px);
+  transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.collapsedHandle:hover,
-.collapsedHandle:focus-visible {
-  color: color-mix(in oklab, var(--muted-foreground) 76%, transparent);
+.dockRoot[data-state="collapsed"] .handleButton {
+  transform: translate(-50%, 0);
 }
 
-.collapsedHandle:active {
+.handleButton:active {
   cursor: grabbing;
 }
 
-.collapsedChevron {
+/* Parent opacity flattens both overlapping round-capped halves into one uniform stroke. */
+.grabberGlyph {
+  position: relative;
   display: block;
-  flex-shrink: 0;
-  transition: transform 150ms ease;
+  width: 30px;
+  height: 7px;
+  opacity: 0.44;
+  transition: opacity 150ms ease, transform 150ms ease;
 }
 
-.collapsedHandle:hover .collapsedChevron,
-.collapsedHandle:focus-visible .collapsedChevron {
+.handleButton:hover .grabberGlyph,
+.handleButton:focus-visible .grabberGlyph {
+  opacity: 0.76;
+}
+
+.dockRoot[data-state="collapsed"] .handleButton:hover .grabberGlyph,
+.dockRoot[data-state="collapsed"] .handleButton:focus-visible .grabberGlyph {
   transform: translateY(-0.5px);
 }
 
+.grabberLeft,
+.grabberRight {
+  position: absolute;
+  top: 2px;
+  width: 16.25px;
+  height: 2.5px;
+  border-radius: 9999px;
+  background: currentColor;
+  transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.grabberLeft {
+  left: 0;
+  transform-origin: 15px 1.25px;
+  transform: rotate(0deg);
+}
+
+.grabberRight {
+  left: 13.75px;
+  transform-origin: 1.25px 1.25px;
+  transform: rotate(0deg);
+}
+
+.dockRoot[data-state="collapsed"] .grabberLeft {
+  transform: translateY(-1px) rotate(-11deg);
+}
+
+.dockRoot[data-state="collapsed"] .grabberRight {
+  transform: translateY(-1px) rotate(11deg);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .handleBar,
+  .panel,
+  .dockRoot[data-state="collapsed"] .panel,
   .itemLink,
-  .collapsedHandle,
-  .collapsedChevron {
+  .handleButton,
+  .grabberGlyph,
+  .grabberLeft,
+  .grabberRight {
     transition: none;
   }
 
   .itemLink:hover,
   .itemLink:active,
-  .collapsedHandle:hover .collapsedChevron,
-  .collapsedHandle:focus-visible .collapsedChevron {
+  .dockRoot[data-state="collapsed"] .handleButton:hover .grabberGlyph,
+  .dockRoot[data-state="collapsed"] .handleButton:focus-visible .grabberGlyph {
     transform: none;
   }
 }
