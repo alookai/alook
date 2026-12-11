@@ -112,6 +112,14 @@ describe("theme registry", () => {
     const categoryBlock = css.match(/\.theme \[data-slot="channel-category-header"\],[\s\S]*?\{[^}]*\}/)
     expect(categoryBlock?.[0]).toContain("color: var(--shipmas-teal) !important;")
     expect(categoryBlock?.[0]).toContain("font-size: 0.6875rem !important;")
+
+    // Frameless inputs and forum thread body composers must remain borderless in Shipmas.
+    expect(css).toContain('.theme [data-slot="input"]:not([data-variant="frameless"], [class~="border-0"])')
+    expect(css).toContain('.theme [data-slot="community-composer-base"]:not([class~="bg-transparent"])')
+    // Switch tabs must leave room for the active tab's 2px vermilion offset shadow without clipping.
+    const tabsListBlock = css.match(/\.theme \[data-slot="tabs-list"\]:not\(\[data-variant="line"\]\),[\s\S]*?\{[^}]*\}/)
+    expect(tabsListBlock?.[0]).toContain("height: auto !important;")
+    expect(tabsListBlock?.[0]).toContain("padding: 4px 6px 6px 4px !important;")
   })
 
   it("scopes technostalgia channel-row rules to data-channel-tree-row so row child badges are never clipped", () => {
