@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useRef } from "react";
-import tn from "@/components/brand/technostalgia.module.css";
+import tn from "@/components/brand/technostalgia";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Kbd } from "@/components/ui/kbd";

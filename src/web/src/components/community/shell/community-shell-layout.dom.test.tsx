@@ -2,7 +2,8 @@ import { createElement, useLayoutEffect, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import technostalgiaCssRaw from "@/components/brand/technostalgia.module.css?raw"
+import technostalgiaBaseCssRaw from "@/components/brand/technostalgia.css?raw"
+import technostalgiaCommunityCssRaw from "@/components/brand/technostalgia-community.css?raw"
 import shipmasCssRaw from "@/components/brand/shipmas.module.css?raw"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import { THEME_PORTAL_HOST_ATTR } from "@/lib/theme/pack-contract"
@@ -573,7 +574,7 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
         .replace(/\.theme\b/g, `.${themeClass}`)
 
     const styleEl = document.createElement("style")
-    styleEl.textContent = `${compileModuleCss(technostalgiaCssRaw, tnClass)}\n${compileModuleCss(shipmasCssRaw, shipmasClass)}`
+    styleEl.textContent = `${technostalgiaBaseCssRaw}\n${technostalgiaCommunityCssRaw}\n${compileModuleCss(shipmasCssRaw, shipmasClass)}`
     document.head.appendChild(styleEl)
 
     try {

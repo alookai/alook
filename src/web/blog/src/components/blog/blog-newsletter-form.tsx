@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Cassette } from "@/components/brand/retro-objects";
-import technostalgia from "@/components/brand/technostalgia.module.css";
+import technostalgia from "@/components/brand/technostalgia";
 import { trackBlogNewsletterSubscribed } from "@/lib/analytics";
 import type { BlogNewsletterPlacement } from "@/lib/product-analytics-contract";
 import { cn } from "@/lib/utils";

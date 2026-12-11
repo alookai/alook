@@ -1,7 +1,7 @@
 "use client";
 
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import technostalgia from "@/components/brand/technostalgia.module.css";
+import technostalgia from "@/components/brand/technostalgia";
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useMemo } from "react";
 import Image from "next/image";

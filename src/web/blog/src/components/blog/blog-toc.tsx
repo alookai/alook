@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { ArrowRight, Check, Copy } from "@/components/icons/lucide";
 import { GeneratedAvatar } from "@/components/avatar/generated-avatar";
 import { Button, buttonVariants } from "@/components/ui/button";
-import technostalgia from "@/components/brand/technostalgia.module.css";
+import technostalgia from "@/components/brand/technostalgia";
 import { cn } from "@/lib/utils";
 import type { BlogHeading } from "@blog/lib/blog/headings";
 import { buildBlogSignInHref } from "@blog/lib/blog/conversion-copy";

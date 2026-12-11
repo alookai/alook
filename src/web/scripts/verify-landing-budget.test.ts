@@ -129,5 +129,11 @@ describe("verify-landing-budget", () => {
 
     writeFileSync(join(nextDir, "static/chunks/sign-in.js"), "console.log('drizzle-orm')", "utf8")
     expect(() => verifyLandingBudget(webRoot)).toThrow(/\[\/sign-in\] Forbidden vendor marker "drizzle-orm"/)
+
+    writeFileSync(join(nextDir, "static/chunks/sign-in.js"), "console.log('sign-in')", "utf8")
+    writeFileSync(join(nextDir, "static/chunks/app.css"), ".alook-tn-grid{--tn-sticker-mask:none}html[data-tn-page-mode]{color:red}", "utf8")
+    expect(() => verifyLandingBudget(webRoot)).toThrow(
+      /\[\/\] Forbidden CSS marker "--tn-sticker-mask"[\s\S]*\[\/\] Forbidden CSS marker "alook-tn-grid"[\s\S]*\[\/pricing\] Forbidden CSS marker "data-tn-page-mode"[\s\S]*\[\/sign-in\] Forbidden CSS marker "--tn-sticker-mask"/,
+    )
   })
 })

@@ -16,6 +16,7 @@ export type LandingBuildBudget = {
   requiredPreloadHrefs: readonly string[]
   forbiddenPreloadSubstrings: readonly string[]
   forbiddenInitialJsSubstrings?: readonly string[]
+  forbiddenInitialCssSubstrings?: readonly string[]
 }
 
 export type PublicRouteAssetBudget = {
@@ -27,6 +28,7 @@ export type PublicRouteAssetBudget = {
   maxCssRawBytes?: number
   maxCssGzipBytes?: number
   forbiddenInitialJsSubstrings: readonly string[]
+  forbiddenInitialCssSubstrings?: readonly string[]
 }
 
 export const FORBIDDEN_PUBLIC_JS_SUBSTRINGS: readonly string[] = [
@@ -41,11 +43,22 @@ export const FORBIDDEN_PUBLIC_JS_SUBSTRINGS: readonly string[] = [
   "drizzle-orm",
 ]
 
+export const FORBIDDEN_PUBLIC_CSS_SUBSTRINGS: readonly string[] = [
+  "--tn-sticker-mask",
+  "alook-tn-grid",
+  "alook-tn-page",
+  "community-profile-running-bots-card",
+  "community-reaction-chip-",
+  "data-tn-page-mode",
+  "--shipmas-",
+  "consent-avatar-peek",
+]
+
 // Calibrated to the optimized baseline with ~15–20% headroom so routine copy edits
 // never flake while any real JS/CSS/preload leak immediately breaks the production build:
 //   HTML: 223.5 KiB raw / 34.3 KiB gz
 //   JS  : 24 chunks, 1,190.5 KiB raw / 386.6 KiB gz (pre-fix: 2,693 KiB raw / 817 KiB gz)
-//   CSS : 4–7 files, 600.7 KiB raw / 99.0 KiB gz
+//   CSS : 5 files, 554.1 KiB raw / 88.2 KiB gz (pre-split: 658.1 KiB raw / 102.6 KiB gz)
 //   Image preloads: 4 (Hero typewriter-workspace.webp + 3 tiny hero avatars; pre-fix: 10)
 export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
   maxHtmlRawBytes: 270 * 1024,
@@ -53,9 +66,9 @@ export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
   maxJsChunkCount: 30,
   maxJsRawBytes: 1350 * 1024,
   maxJsGzipBytes: 440 * 1024,
-  maxCssFileCount: 8,
-  maxCssRawBytes: 660 * 1024,
-  maxCssGzipBytes: 115 * 1024,
+  maxCssFileCount: 7,
+  maxCssRawBytes: 635 * 1024,
+  maxCssGzipBytes: 102 * 1024,
   maxImagePreloadCount: 5,
   requiredPreloadHrefs: ["/landing/typewriter-workspace.webp"],
   forbiddenPreloadSubstrings: [
@@ -67,13 +80,14 @@ export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
     "pbs.twimg.com",
   ],
   forbiddenInitialJsSubstrings: FORBIDDEN_PUBLIC_JS_SUBSTRINGS,
+  forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
 }
 
 // Budgets for other critical public routes that must stay decoupled from the `/c`
-// community runtime and lazy-only vendors:
-//   /pricing (prerendered HTML): ~1,400 KiB raw / ~440 KiB gz (pre-fix: 2,600+ KiB raw / 847 KiB transferred)
-//   /sign-in (dynamic client-reference manifest): ~634 KiB raw / ~209 KiB gz (pre-fix: 1,477 KiB transferred)
-//   /security (prerendered HTML when present): ~1,190 KiB raw / ~385 KiB gz
+// community runtime, community theme CSS, showcase CSS, and lazy-only vendors:
+//   /pricing (prerendered HTML): JS ~1,400 KiB raw / ~440 KiB gz | CSS 553.6 KiB raw / 87.7 KiB gz
+//   /sign-in (dynamic client-reference manifest): JS ~634 KiB raw / ~209 KiB gz | CSS 411.7 KiB raw / 60.5 KiB gz
+//   /security (prerendered HTML when present): JS ~1,190 KiB raw / ~385 KiB gz | CSS 541.6 KiB raw / 85.1 KiB gz
 export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
   kind: "html" | "client-manifest"
   relPaths: readonly string[]
@@ -86,10 +100,11 @@ export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
     maxJsChunkCount: 32,
     maxJsRawBytes: 1680 * 1024,
     maxJsGzipBytes: 530 * 1024,
-    maxCssFileCount: 8,
-    maxCssRawBytes: 660 * 1024,
-    maxCssGzipBytes: 115 * 1024,
+    maxCssFileCount: 7,
+    maxCssRawBytes: 635 * 1024,
+    maxCssGzipBytes: 102 * 1024,
     forbiddenInitialJsSubstrings: FORBIDDEN_PUBLIC_JS_SUBSTRINGS,
+    forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
   },
   {
     route: "/sign-in",
@@ -98,10 +113,11 @@ export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
     maxJsChunkCount: 22,
     maxJsRawBytes: 780 * 1024,
     maxJsGzipBytes: 260 * 1024,
-    maxCssFileCount: 8,
-    maxCssRawBytes: 560 * 1024,
-    maxCssGzipBytes: 95 * 1024,
+    maxCssFileCount: 5,
+    maxCssRawBytes: 475 * 1024,
+    maxCssGzipBytes: 70 * 1024,
     forbiddenInitialJsSubstrings: FORBIDDEN_PUBLIC_JS_SUBSTRINGS,
+    forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
   },
   {
     route: "/security",
@@ -111,10 +127,11 @@ export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
     maxJsChunkCount: 30,
     maxJsRawBytes: 1350 * 1024,
     maxJsGzipBytes: 440 * 1024,
-    maxCssFileCount: 8,
-    maxCssRawBytes: 660 * 1024,
-    maxCssGzipBytes: 115 * 1024,
+    maxCssFileCount: 7,
+    maxCssRawBytes: 625 * 1024,
+    maxCssGzipBytes: 98 * 1024,
     forbiddenInitialJsSubstrings: FORBIDDEN_PUBLIC_JS_SUBSTRINGS,
+    forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
   },
 ]
 
@@ -129,6 +146,8 @@ export type ForbiddenJsHit = {
   marker: string
 }
 
+export type ForbiddenCssHit = ForbiddenJsHit
+
 export type PublicRouteBuildMetrics = {
   route: string
   sourcePath: string
@@ -139,6 +158,7 @@ export type PublicRouteBuildMetrics = {
   cssRawBytes: number
   cssGzipBytes: number
   forbiddenJsHits: ForbiddenJsHit[]
+  forbiddenCssHits: ForbiddenCssHit[]
 }
 
 export type LandingBuildMetrics = {
@@ -154,6 +174,7 @@ export type LandingBuildMetrics = {
   preloads: LandingPreloadTag[]
   hasSsrDemoIframe: boolean
   forbiddenJsHits: ForbiddenJsHit[]
+  forbiddenCssHits: ForbiddenCssHit[]
   publicRoutes: PublicRouteBuildMetrics[]
 }
 
@@ -244,7 +265,7 @@ export function measurePublicRouteOutput(
   }
 
   const js = measureStaticAssets(nextDir, scriptUrls, entry.forbiddenInitialJsSubstrings)
-  const css = measureStaticAssets(nextDir, styleUrls)
+  const css = measureStaticAssets(nextDir, styleUrls, entry.forbiddenInitialCssSubstrings ?? FORBIDDEN_PUBLIC_CSS_SUBSTRINGS)
 
   return {
     route: entry.route,
@@ -256,6 +277,7 @@ export function measurePublicRouteOutput(
     cssRawBytes: css.rawBytes,
     cssGzipBytes: css.gzipBytes,
     forbiddenJsHits: js.forbiddenHits,
+    forbiddenCssHits: css.forbiddenHits,
   }
 }
 
@@ -284,7 +306,7 @@ export function measureLandingBuildOutput(
 
   const { scriptUrls, styleUrls } = extractHtmlAssets(html)
   const js = measureStaticAssets(nextDir, scriptUrls, FORBIDDEN_PUBLIC_JS_SUBSTRINGS)
-  const css = measureStaticAssets(nextDir, styleUrls)
+  const css = measureStaticAssets(nextDir, styleUrls, FORBIDDEN_PUBLIC_CSS_SUBSTRINGS)
   const hasSsrDemoIframe = /<iframe\b[^>]*\bsrc="\/demo(?:[?"#]|$)/i.test(html)
 
   const includePublicRoutes = options?.includePublicRoutes ?? false
@@ -309,6 +331,7 @@ export function measureLandingBuildOutput(
     preloads,
     hasSsrDemoIframe,
     forbiddenJsHits: js.forbiddenHits,
+    forbiddenCssHits: css.forbiddenHits,
     publicRoutes,
   }
 }
@@ -338,6 +361,9 @@ export function assertPublicRouteBudget(
   }
   for (const hit of metrics.forbiddenJsHits) {
     violations.push(`[${metrics.route}] Forbidden vendor marker "${hit.marker}" leaked into initial JS chunk ${hit.chunk}`)
+  }
+  for (const hit of metrics.forbiddenCssHits) {
+    violations.push(`[${metrics.route}] Forbidden CSS marker "${hit.marker}" leaked into initial CSS chunk ${hit.chunk}`)
   }
   return violations
 }
@@ -400,6 +426,9 @@ export function assertLandingBuildBudget(
   for (const hit of metrics.forbiddenJsHits) {
     violations.push(`[/] Forbidden vendor marker "${hit.marker}" leaked into initial JS chunk ${hit.chunk}`)
   }
+  for (const hit of metrics.forbiddenCssHits) {
+    violations.push(`[/] Forbidden CSS marker "${hit.marker}" leaked into initial CSS chunk ${hit.chunk}`)
+  }
 
   for (const routeMetrics of metrics.publicRoutes) {
     const routeBudget = PUBLIC_ROUTE_BUDGETS.find((entry) => entry.route === routeMetrics.route)
@@ -426,7 +455,7 @@ const scriptPath = fileURLToPath(import.meta.url)
 if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
   const metrics = verifyLandingBudget(resolve(import.meta.dirname, ".."))
   const extra = metrics.publicRoutes
-    .map((r) => `${r.route} JS ${r.jsChunkCount}ch ${formatKiB(r.jsGzipBytes)} gz`)
+    .map((r) => `${r.route} JS ${r.jsChunkCount}ch ${formatKiB(r.jsGzipBytes)} gz / CSS ${r.cssFileCount}f ${formatKiB(r.cssGzipBytes)} gz`)
     .join(" | ")
   console.log(
     `Verified public route build budgets: / HTML ${formatKiB(metrics.htmlGzipBytes)} gz | JS ${metrics.jsChunkCount}ch ${formatKiB(metrics.jsGzipBytes)} gz | CSS ${metrics.cssFileCount}f ${formatKiB(metrics.cssGzipBytes)} gz | ${metrics.preloads.filter((p) => p.as === "image").length} preloads` +

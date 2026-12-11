@@ -1,5 +1,5 @@
 import staticContractInput0 from "./composer-accessory-rail.tsx?raw"
-import technostalgiaCssSource from "@/components/brand/technostalgia.module.css?raw"
+import technostalgiaCssSource from "@/components/brand/technostalgia.css?raw"
 import React from "react"
 import { resolve } from "node:path"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -113,7 +113,7 @@ describe("ComposerAccessoryRail", () => {
       expect(pill).toHaveClass("bg-popover", "dark:bg-popover", "shadow-(--e2)")
     }
     const darkOutlineBlock = technostalgiaCssSource.match(
-      /\.theme\[data-tn-mode="dark"\][^{]*\[data-variant="outline"\][^{]*\{[^}]*\}/,
+      /\.alook-tn\[data-tn-mode="dark"\][^{]*\[data-variant="outline"\][^{]*\{[^}]*\}/,
     )?.[0]
     expect(darkOutlineBlock).toBeDefined()
     expect(darkOutlineBlock).not.toContain("background: transparent")

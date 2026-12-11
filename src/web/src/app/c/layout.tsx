@@ -1,3 +1,4 @@
+import "@/components/brand/technostalgia-community.css"
 import { Suspense } from "react"
 import type { Metadata } from "next"
 import { CommunityLayoutClient } from "./community-layout-client"

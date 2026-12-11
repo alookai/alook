@@ -1,5 +1,5 @@
 import { HandAccent } from "@/components/brand/hand-accent";
-import technostalgia from "@/components/brand/technostalgia.module.css";
+import technostalgia from "@/components/brand/technostalgia";
 import { buttonVariants } from "@/components/ui/button";
 import { ZoneLink } from "@/components/layout/public-layout";
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata";
