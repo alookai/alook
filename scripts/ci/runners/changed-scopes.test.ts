@@ -1424,6 +1424,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       [
         "scripts/ci/contracts/canonical-ref-contract.test.ts",
         "scripts/ci/contracts/community-architecture-contract.test.ts",
+        "scripts/ci/contracts/css-testid-prefix-collision-contract.test.ts",
         "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
@@ -1435,6 +1436,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     [
       "src/web/blog/src/app/page.tsx",
       [
+        "scripts/ci/contracts/css-testid-prefix-collision-contract.test.ts",
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
@@ -1455,6 +1457,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     [
       "src/web/src/app/api/community/channels/route.ts",
       [
+        "scripts/ci/contracts/css-testid-prefix-collision-contract.test.ts",
         "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
         "scripts/ci/contracts/d1-mutation-primary-session-contract.test.ts",
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",

@@ -39,6 +39,13 @@ export type HitTestOcclusion = {
   hitSlot: string | null
 }
 
+export type LucideIconBorderRadiusViolation = {
+  stage: string
+  iconClass: string
+  testId: string | null
+  borderRadius: string
+}
+
 export type GeometryAuditResult = {
   stagesChecked: string[]
   virtualRowOverlaps: VirtualRowOverlapViolation[]
@@ -47,6 +54,7 @@ export type GeometryAuditResult = {
   brokenImages: BrokenImageViolation[]
   hitTestOcclusions: HitTestOcclusion[]
   hitTestSampled: number
+  lucideIconBorderRadiusViolations: LucideIconBorderRadiusViolation[]
 }
 
 export type RuntimeHygieneResult = {
@@ -75,6 +83,7 @@ export type ThemeParityResult = {
   darkVirtualRowOverlaps: VirtualRowOverlapViolation[]
   darkActionBarViolations: ActionBarBoundsViolation[]
   darkHorizontalOverflows: HorizontalOverflowViolation[]
+  darkLucideIconBorderRadiusViolations: LucideIconBorderRadiusViolation[]
 }
 
 export type UniversalStoryAuditReport = {
@@ -102,6 +111,7 @@ export type UniversalAuditOptions = {
   skipViewportPerturbations?: boolean
   skipHorizontalOverflowCheck?: boolean
   skipBrokenImageCheck?: boolean
+  skipLucideIconBorderRadiusCheck?: boolean
   skipThemeParity?: boolean
   maxHitTestSamples?: number
   mountDurationMs?: number
@@ -150,7 +160,7 @@ export function waitAnimationFrames(count = 2): Promise<void> {
   })
 }
 
-function isElementVisible(el: HTMLElement): boolean {
+function isElementVisible(el: Element): boolean {
   if (!el.isConnected) return false
   const style = window.getComputedStyle(el)
   if (style.display === "none" || style.visibility === "hidden" || Number.parseFloat(style.opacity) === 0) {
@@ -430,6 +440,40 @@ export function checkInteractiveHitTest(
   return { sampled, occlusions }
 }
 
+function hasNonZeroRadiusValue(raw: string): boolean {
+  if (!raw) return false
+  for (const token of raw.trim().split(/\s+/)) {
+    const parsed = Number.parseFloat(token)
+    if (Number.isFinite(parsed) && parsed > 0.01) return true
+  }
+  return false
+}
+
+export function checkLucideIconBorderRadius(
+  root: AuditQueryRoot,
+  stage: string,
+): LucideIconBorderRadiusViolation[] {
+  const violations: LucideIconBorderRadiusViolation[] = []
+  for (const svg of root.querySelectorAll<SVGSVGElement>("svg.lucide")) {
+    if (!isElementVisible(svg)) continue
+    const style = window.getComputedStyle(svg)
+    const hasNonZeroCorner =
+      hasNonZeroRadiusValue(style.borderTopLeftRadius)
+      || hasNonZeroRadiusValue(style.borderTopRightRadius)
+      || hasNonZeroRadiusValue(style.borderBottomRightRadius)
+      || hasNonZeroRadiusValue(style.borderBottomLeftRadius)
+    if (!hasNonZeroCorner) continue
+    const iconNameClass = Array.from(svg.classList).find((cls) => cls.startsWith("lucide-"))
+    violations.push({
+      stage,
+      iconClass: iconNameClass ?? "lucide",
+      testId: svg.getAttribute("data-testid"),
+      borderRadius: style.borderRadius || `${style.borderTopLeftRadius} ${style.borderTopRightRadius} ${style.borderBottomRightRadius} ${style.borderBottomLeftRadius}`,
+    })
+  }
+  return violations
+}
+
 export type RuntimeHygieneCollector = {
   snapshot: () => RuntimeHygieneResult
   dispose: () => void
@@ -650,6 +694,7 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
   const horizontalOverflows: HorizontalOverflowViolation[] = []
   const brokenImages: BrokenImageViolation[] = []
   const hitTestOcclusions: HitTestOcclusion[] = []
+  const lucideIconBorderRadiusViolations: LucideIconBorderRadiusViolation[] = []
   let hitTestSampled = 0
 
   const inspectStage = async (stage: string, includeImagesAndHitTest: boolean) => {
@@ -663,6 +708,9 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
     if (includeImagesAndHitTest) {
       if (!options.skipBrokenImageCheck) {
         brokenImages.push(...(await checkBrokenImages(root, stage)))
+      }
+      if (!options.skipLucideIconBorderRadiusCheck) {
+        lucideIconBorderRadiusViolations.push(...checkLucideIconBorderRadius(root, stage))
       }
       const hit = checkInteractiveHitTest(root, stage, options.maxHitTestSamples ?? 24)
       hitTestSampled += hit.sampled
@@ -742,6 +790,7 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
     darkVirtualRowOverlaps: [],
     darkActionBarViolations: [],
     darkHorizontalOverflows: [],
+    darkLucideIconBorderRadiusViolations: [],
   }
 
   if (!options.skipThemeParity) {
@@ -764,6 +813,9 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
       themeParity.darkTokensResolved = themeParity.missingDarkTokens.length === 0
       themeParity.darkVirtualRowOverlaps = checkVirtualRowOverlaps(root, "theme:dark")
       themeParity.darkActionBarViolations = checkActionBarBounds(root, "theme:dark")
+      if (!options.skipLucideIconBorderRadiusCheck) {
+        themeParity.darkLucideIconBorderRadiusViolations = checkLucideIconBorderRadius(root, "theme:dark")
+      }
       if (!options.skipHorizontalOverflowCheck) {
         const darkOverflow = checkRootHorizontalOverflow("theme:dark", root)
         if (darkOverflow) themeParity.darkHorizontalOverflows.push(darkOverflow)
@@ -817,6 +869,7 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
       brokenImages,
       hitTestOcclusions,
       hitTestSampled,
+      lucideIconBorderRadiusViolations,
     },
     runtime,
     performance: performanceMetrics,

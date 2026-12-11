@@ -46,7 +46,9 @@ export default function ContactPage() {
                     <a href={href} className={styles.contact}>
                       <span className={styles.label}><Icon size={16} aria-hidden="true" />{label}</span>
                       <span className={styles.value}>{text}</span>
-                      <ArrowUpRight size={20} aria-hidden="true" />
+                      <span className={styles.arrowKeycap} aria-hidden="true">
+                        <ArrowUpRight size={16} />
+                      </span>
                     </a>
                   </li>
                 ))}
@@ -55,10 +57,16 @@ export default function ContactPage() {
             <section className={styles.community} aria-labelledby="community-heading">
               <h2 id="community-heading">Community</h2>
               <a href="https://alook.ai/c/invite/nC7ax53lwm" className={styles.communityLink}>
-                <Image src="/favicon.ico" alt="" width={20} height={20} /><span>Alook Support</span><ArrowUpRight size={20} aria-hidden="true" />
+                <Image src="/favicon.ico" alt="" width={20} height={20} /><span>Alook Support</span>
+                <span className={styles.arrowKeycap} aria-hidden="true">
+                  <ArrowUpRight size={16} />
+                </span>
               </a>
               <a href={DISCORD_INVITE_URL} className={styles.communityLink}>
-                <SiDiscord size={20} aria-hidden="true" /><span>Discord</span><ArrowUpRight size={20} aria-hidden="true" />
+                <SiDiscord size={20} aria-hidden="true" /><span>Discord</span>
+                <span className={styles.arrowKeycap} aria-hidden="true">
+                  <ArrowUpRight size={16} />
+                </span>
               </a>
             </section>
           </div>

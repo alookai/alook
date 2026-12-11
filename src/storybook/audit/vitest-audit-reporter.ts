@@ -105,6 +105,7 @@ export class StorybookAuditReporter implements Reporter {
       actionBarViolations: 0,
       horizontalOverflows: 0,
       brokenImages: 0,
+      lucideIconBorderRadiusViolations: 0,
       hitTestOcclusions: 0,
       hitTestSampled: 0,
     }
@@ -139,6 +140,7 @@ export class StorybookAuditReporter implements Reporter {
         geometryCounts.actionBarViolations += g.actionBarViolations.length
         geometryCounts.horizontalOverflows += g.horizontalOverflows.length
         geometryCounts.brokenImages += g.brokenImages.length
+        geometryCounts.lucideIconBorderRadiusViolations += g.lucideIconBorderRadiusViolations.length
         geometryCounts.hitTestOcclusions += g.hitTestOcclusions.length
         geometryCounts.hitTestSampled += g.hitTestSampled
 
@@ -164,7 +166,11 @@ export class StorybookAuditReporter implements Reporter {
         if (t.checked) {
           themeParityCounts.checked += 1
           if (!t.lightTokensResolved || !t.darkTokensResolved) themeParityCounts.tokenFailures += 1
-          if (t.darkVirtualRowOverlaps.length > 0 || t.darkActionBarViolations.length > 0) {
+          if (
+            t.darkVirtualRowOverlaps.length > 0
+            || t.darkActionBarViolations.length > 0
+            || t.darkLucideIconBorderRadiusViolations.length > 0
+          ) {
             themeParityCounts.darkLayoutFailures += 1
           }
         }
@@ -267,7 +273,7 @@ export class StorybookAuditReporter implements Reporter {
       "# Storybook Chromium 5-Dimension Audit Baseline",
       "",
       `- **Stories**: ${passed}/${total} passed (${failed} failed, ${skipped} skipped)`,
-      `- **Geometry**: ${geometryCounts.virtualRowOverlaps} virtual row overlaps, ${geometryCounts.actionBarViolations} action-bar bounds violations, ${geometryCounts.brokenImages} broken images, ${geometryCounts.horizontalOverflows} root horizontal overflows, ${geometryCounts.hitTestOcclusions}/${geometryCounts.hitTestSampled} hit-test occlusions`,
+      `- **Geometry**: ${geometryCounts.virtualRowOverlaps} virtual row overlaps, ${geometryCounts.actionBarViolations} action-bar bounds violations, ${geometryCounts.brokenImages} broken images, ${geometryCounts.lucideIconBorderRadiusViolations} lucide icon border-radius violations, ${geometryCounts.horizontalOverflows} root horizontal overflows, ${geometryCounts.hitTestOcclusions}/${geometryCounts.hitTestSampled} hit-test occlusions`,
       `- **Runtime Hygiene**: ${runtimeCounts.pageErrors} pageerrors, ${runtimeCounts.unhandledRejections} unhandled rejections, ${runtimeCounts.consoleErrors} console.error, ${runtimeCounts.failedAssetResponses} failed static/asset responses`,
       `- **Theme Parity**: ${themeParityCounts.checked} stories checked (${themeParityCounts.tokenFailures} missing token failures, ${themeParityCounts.darkLayoutFailures} dark layout failures)`,
       `- **Accessibility (axe-core)**: ${a11yCounts.storiesAudited} stories audited, ${a11yCounts.storiesWithViolations} with violations (${a11yCounts.critical} critical, ${a11yCounts.serious} serious, ${a11yCounts.moderate} moderate, ${a11yCounts.minor} minor)`,
@@ -329,7 +335,7 @@ export class StorybookAuditReporter implements Reporter {
     writeFileSync(resolve(this.outputDir, "storybook-audit-report.md"), mdLines.join("\n"))
 
     console.log(
-      `\n[storybook-audit] ${passed}/${total} stories passed | overlaps=${geometryCounts.virtualRowOverlaps} actionBars=${geometryCounts.actionBarViolations} brokenImgs=${geometryCounts.brokenImages} overflows=${geometryCounts.horizontalOverflows} runtimeErrs=${runtimeCounts.pageErrors + runtimeCounts.unhandledRejections + runtimeCounts.consoleErrors + runtimeCounts.failedAssetResponses} a11y(crit=${a11yCounts.critical},ser=${a11yCounts.serious},mod=${a11yCounts.moderate},min=${a11yCounts.minor})`,
+      `\n[storybook-audit] ${passed}/${total} stories passed | overlaps=${geometryCounts.virtualRowOverlaps} actionBars=${geometryCounts.actionBarViolations} brokenImgs=${geometryCounts.brokenImages} lucideRadius=${geometryCounts.lucideIconBorderRadiusViolations} overflows=${geometryCounts.horizontalOverflows} runtimeErrs=${runtimeCounts.pageErrors + runtimeCounts.unhandledRejections + runtimeCounts.consoleErrors + runtimeCounts.failedAssetResponses} a11y(crit=${a11yCounts.critical},ser=${a11yCounts.serious},mod=${a11yCounts.moderate},min=${a11yCounts.minor})`,
     )
   }
 }
