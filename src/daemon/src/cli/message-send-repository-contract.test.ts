@@ -40,10 +40,6 @@ const nonRunnableInvocationAllowlist = new Map<string, RegExp[]>([
     ],
   ],
   [
-    "src/daemon/src/daemon/create-daemon.ts",
-    [new RegExp(String.raw`Implicit typing\.stop on \`alook ${commandWordsPattern}\``)],
-  ],
-  [
     "src/storybook/stories/business/decision-card.stories.tsx",
     [new RegExp(String.raw`structured questions via \`alook ${commandWordsPattern} --ask\`\.`)],
   ],

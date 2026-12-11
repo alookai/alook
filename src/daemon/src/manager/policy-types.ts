@@ -1,5 +1,4 @@
 import type { AgentMessage, SessionActivityObservation } from "@alook/agent-driver";
-import type { TypingChannelScope } from "./typing-scope-tracker.js";
 
 export type AgentStatus = "idle" | "starting" | "running" | "stopping";
 
@@ -10,7 +9,6 @@ export interface AgentMsg {
   text: string;
   includeWakeFooter?: boolean;
   unreadLaunchId?: string;
-  typingChannels?: readonly TypingChannelScope[];
   readonly preparedInput?: AgentMessage;
 }
 

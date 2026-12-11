@@ -135,14 +135,12 @@ describe("Step 1.2: Composable JsonResponsePipeline", () => {
       );
     });
     const followSpy = vi.fn();
-    const sentSpy = vi.fn();
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url, voucherDir: path.join(dir, "vouchers") });
     const proxy = await startCredentialProxy(broker, {
       localServices: {
         pii: piiStore,
         follow: {
           applyMutation: followSpy,
-          onMessageSent: sentSpy,
         },
       },
     });
@@ -168,10 +166,6 @@ describe("Step 1.2: Composable JsonResponsePipeline", () => {
       state: "sent",
       message: { channel: "/team#1234/general", seq: "#42" },
       pii: { triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }] },
-    });
-    expect(sentSpy).toHaveBeenCalledExactlyOnceWith({
-      agentId: "bot-a",
-      channel: "/team#1234/general",
     });
 
     const markResponse = await fetch(`${proxy.url}/api/community/messages/resolve/properties`, {

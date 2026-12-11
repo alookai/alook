@@ -15,9 +15,11 @@ import {
   mockIsThreadParticipant,
   mockAreFriends,
   mockGetFriendUserIds,
+  mockGetBotPresenceStates,
   mockGetUserInternal,
   mockGetValidSessionWithIdentity,
   mockIsBotOnline,
+  mockListActiveBotIdsForOwner,
   mockListBotsForMachine,
   mockListChannelMemberUserIds,
   mockListGroupDmPeerUserIds,
@@ -343,7 +345,57 @@ describe("WebSocketDurableObject", () => {
       await sendPresenceSnapshot(context, ws as any, "user-1")
 
       expect(ws.send).toHaveBeenCalledWith(
-        JSON.stringify({ type: "community:presence.snapshot", onlineUserIds: ["friend-c"], schemaVersion: BUSINESS_SCHEMA_VERSION }),
+        JSON.stringify({
+          type: "community:presence.snapshot",
+          onlineUserIds: ["friend-c"],
+          scope: "direct",
+          scopeUserIds: [],
+          botStatuses: [],
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+        }),
+      )
+    })
+
+    it("direct PRESENCE_SNAPSHOT puts only botUserIds in scopeUserIds and fails open when D1 bot lookup rejects", async () => {
+      const { context } = createPresenceDomain()
+      mockGetFriendUserIds.mockResolvedValue(["human-friend-1", "human-friend-2"])
+      mockListActiveBotIdsForOwner.mockResolvedValueOnce(["bot-owned-1", "bot-owned-2"])
+      mockGetBotPresenceStates.mockResolvedValueOnce({
+        botUserIds: new Set(["bot-owned-1", "bot-owned-2"]),
+        onlineBotUserIds: new Set(["bot-owned-1"]),
+        botStatuses: [{ userId: "bot-owned-1", statusEmoji: "⚡", statusText: "Working on it" }],
+      })
+      mockStubFetch.mockResolvedValue(
+        new (globalThis.Response as any)(JSON.stringify({ online: true })),
+      )
+      const ws = createMockWebSocket()
+
+      await sendPresenceSnapshot(context, ws as any, "user-1")
+
+      const scopedFrame = JSON.parse(ws.send.mock.calls[0]![0] as string) as Record<string, unknown>
+      expect(scopedFrame).toMatchObject({
+        type: "community:presence.snapshot",
+        scope: "direct",
+        scopeUserIds: ["bot-owned-1", "bot-owned-2"],
+        botStatuses: [{ userId: "bot-owned-1", statusEmoji: "⚡", statusText: "Working on it" }],
+      })
+      expect(new Set(scopedFrame.onlineUserIds as string[])).toEqual(
+        new Set(["bot-owned-1", "human-friend-1", "human-friend-2"]),
+      )
+
+      // Transient D1 failure -> fail open with unscoped onlineUserIds only (no scope / scopeUserIds / botStatuses).
+      ws.send.mockClear()
+      mockListActiveBotIdsForOwner.mockResolvedValueOnce(["bot-owned-1"])
+      mockGetBotPresenceStates.mockRejectedValueOnce(new Error("D1_ERROR: transient"))
+      await sendPresenceSnapshot(context, ws as any, "user-1")
+
+      const degradedFrame = JSON.parse(ws.send.mock.calls[0]![0] as string) as Record<string, unknown>
+      expect(degradedFrame.type).toBe("community:presence.snapshot")
+      expect(degradedFrame).not.toHaveProperty("scope")
+      expect(degradedFrame).not.toHaveProperty("scopeUserIds")
+      expect(degradedFrame).not.toHaveProperty("botStatuses")
+      expect(new Set(degradedFrame.onlineUserIds as string[])).toEqual(
+        new Set(["human-friend-1", "human-friend-2", "bot-owned-1"]),
       )
     })
 
@@ -451,7 +503,14 @@ describe("WebSocketDurableObject", () => {
 
       expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: "auth.ok", communityContract: BUSINESS_SCHEMA_VERSION }))
       expect(ws.send).toHaveBeenCalledWith(
-        JSON.stringify({ type: "community:presence.snapshot", onlineUserIds: ["online"], schemaVersion: BUSINESS_SCHEMA_VERSION }),
+        JSON.stringify({
+          type: "community:presence.snapshot",
+          onlineUserIds: ["online"],
+          scope: "direct",
+          scopeUserIds: [],
+          botStatuses: [],
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+        }),
       )
       expect(ws.send).toHaveBeenCalledTimes(2)
     })
@@ -920,7 +979,7 @@ describe("WebSocketDurableObject", () => {
       )
       await flush()
 
-      expect((env.WS_DO as any).idFromName).toHaveBeenCalledWith("user:bob")
+      expect((env.WS_DO as any).idFromName).toHaveBeenCalledWith("room:channel:dm-1")
       expect((env.WS_DO as any).idFromName).not.toHaveBeenCalledWith("user:alice")
       expect(mockStubFetch).toHaveBeenCalledTimes(1)
     })
@@ -977,7 +1036,7 @@ describe("WebSocketDurableObject", () => {
         .mockRejectedValueOnce(new Error("SQLITE_BUSY"))
         .mockResolvedValueOnce({ id: "chan-1", serverId: "server-1" })
       mockWithD1Retry.mockImplementation(async (fn, opts) => {
-        if ((opts as { route?: string }).route !== "ws-do:agent-typing-membership") return fn()
+        if ((opts as { route?: string }).route !== "ws-do:client-typing-membership") return fn()
         try { return await fn() } catch { return fn() }
       })
       const ws = createMockWebSocket()
@@ -1000,6 +1059,27 @@ describe("WebSocketDurableObject", () => {
           userId: "sender-1",
         },
       })
+    })
+
+    it("rejects non-string channelId on typing.start and typing.stop before touching D1 or typingDedup", async () => {
+      const { durable } = createDO()
+      const ws = createMockWebSocket()
+      ws.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "sender-1", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
+
+      for (const badChannelId of [123, { id: "ch" }, ["ch"], ""]) {
+        await durable.webSocketMessage(
+          ws as any,
+          JSON.stringify({ type: "community:typing.start", channelId: badChannelId, schemaVersion: BUSINESS_SCHEMA_VERSION }),
+        )
+        await durable.webSocketMessage(
+          ws as any,
+          JSON.stringify({ type: "community:typing.stop", channelId: badChannelId, schemaVersion: BUSINESS_SCHEMA_VERSION }),
+        )
+      }
+      await flushAsyncWork()
+
+      expect(mockGetChannelForMember).not.toHaveBeenCalled()
+      expect(mockStubFetch).not.toHaveBeenCalled()
     })
 
     it("keeps room typing delivery concurrency bounded by the class-owned batch size of forty", async () => {

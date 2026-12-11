@@ -232,27 +232,6 @@ export const AgentActivityMessageSchema = z.object({
 export type AgentActivityMessage = z.infer<typeof AgentActivityMessageSchema>;
 
 /**
- * `agent_typing` / `agent_typing_stop` frames — daemon → server. Report
- * that a bot is (or is not) actively working on a specific channel (a DM is
- * a channel now). The daemon meters cadence (5s heartbeat while running;
- * one-shot stop on idle) so ws-do can fan out unconditionally without
- * traversing the 8s client-typing dedup gate.
- */
-export const AgentTypingMessageSchema = z.object({
-  type: z.literal("agent_typing"),
-  agentId: z.string(),
-  channelId: z.string().min(1),
-});
-export type AgentTypingMessage = z.infer<typeof AgentTypingMessageSchema>;
-
-export const AgentTypingStopMessageSchema = z.object({
-  type: z.literal("agent_typing_stop"),
-  agentId: z.string(),
-  channelId: z.string().min(1),
-});
-export type AgentTypingStopMessage = z.infer<typeof AgentTypingStopMessageSchema>;
-
-/**
  * `agent_session` frame — daemon → server. Emitted per live agent once it is
  * really up and has a session (reborn-ready), carrying the `launchId` of the
  * launch that produced it. This is the completion signal the reset/nap

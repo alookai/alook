@@ -23,7 +23,7 @@ import {
   handleInboxPullOrAckResponse,
   type InboxPullObservationFailure,
 } from "./proxy-inbox-observer.js";
-import type { CredentialProxyOptions, ProxySendTarget } from "./proxy-types.js";
+import type { CredentialProxyOptions } from "./proxy-types.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
 import type { MatchedProxyRoute } from "./route-policy.js";
 
@@ -46,7 +46,6 @@ export interface ForwardProxyRequestParams {
   shouldObserveInboxPull: boolean;
   shouldTrackInboxPullStart: boolean;
   inboxPullObservationToken: unknown;
-  sendTarget: ProxySendTarget | undefined;
   filteredBody: Buffer | undefined;
   piiTriggeredFilters: { id: string; name: string }[];
   requestHasAckCursors: boolean;
@@ -56,7 +55,6 @@ export interface ForwardProxyRequestParams {
   selfUploads: DaemonLocalServices["selfUploads"] | undefined;
   ackBeacons: InboxAckBeaconStore | undefined;
   applyFollowMutation: ((input: ChannelFollowMutation) => void) | undefined;
-  onFollowMessageSent: NonNullable<DaemonLocalServices["follow"]>["onMessageSent"] | undefined;
   wakeIngress: DaemonLocalServices["wakeIngress"] | undefined;
   recordLocalWakeError: DaemonLocalServices["recordLocalWakeError"] | undefined;
   pullSendAlignmentGuard: PullSendAlignmentGuard;
@@ -91,7 +89,6 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     shouldObserveInboxPull,
     shouldTrackInboxPullStart,
     inboxPullObservationToken,
-    sendTarget,
     filteredBody,
     piiTriggeredFilters,
     requestHasAckCursors,
@@ -101,7 +98,6 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     selfUploads,
     ackBeacons,
     applyFollowMutation,
-    onFollowMessageSent,
     wakeIngress,
     recordLocalWakeError,
     pullSendAlignmentGuard,
@@ -131,9 +127,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     responseTransforms.push(
       createSyncChannelFollowTransform({
         agentId: reg.agentId,
-        ...(sendTarget?.channelId ? { targetChannelId: sendTarget.channelId } : {}),
         applyFollowMutation,
-        onMessageSent: onFollowMessageSent,
       }),
     );
   }

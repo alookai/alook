@@ -118,10 +118,10 @@ async function hydrateScopeRoomOr503(
   }
 }
 
-async function persistScopeRoomMap(
+async function persistScopeRoomMap<T>(
   context: WsDurableContext,
   key: string,
-  map: Map<string, number>,
+  map: Map<string, T>,
 ): Promise<void> {
   const storage = context.ctx.storage
   if (!storage?.put) return
@@ -435,10 +435,11 @@ export async function handleScopeRoomFetch(
     if (onlinePruned) {
       await persistScopeRoomMap(context, SCOPE_ROOM_ONLINE_USERS_KEY, room.onlineUsers)
     }
-    const onlineUserIds = body.includeSnapshot === true
-      ? [...room.onlineUsers.keys()].filter((id) => id !== body.userId)
-      : undefined
-    return Response.json({ ok: true, ...(onlineUserIds ? { onlineUserIds } : {}) })
+    if (body.includeSnapshot !== true) {
+      return Response.json({ ok: true })
+    }
+    const onlineUserIds = [...room.onlineUsers.keys()].filter((id) => id !== body.userId)
+    return Response.json({ ok: true, onlineUserIds })
   }
 
   if (url.pathname === "/room/presence-change") {
@@ -529,8 +530,7 @@ export async function handleScopeRoomFetch(
     const hydrated = await hydrateScopeRoomOr503(context, url.pathname)
     if (!hydrated.ok) return hydrated.response
     const { room } = hydrated
-    const viewersPruned = pruneStale(room.activeViewers, now)
-    if (viewersPruned) {
+    if (pruneStale(room.activeViewers, now)) {
       await persistScopeRoomMap(context, SCOPE_ROOM_ACTIVE_VIEWERS_KEY, room.activeViewers)
     }
     const recipients = [...room.activeViewers.keys()].filter((id) => id !== body.senderUserId)

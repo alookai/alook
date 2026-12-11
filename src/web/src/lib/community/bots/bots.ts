@@ -39,6 +39,8 @@ export type BotSummary = {
   runtimeConfigRevision: number
   isActive?: boolean
   presence?: "online" | "offline"
+  statusEmoji?: string | null
+  statusText?: string | null
   // Context lifecycle (my-bots #516): when the agent last refreshed its context
   // (nap, session reset, or provider switch), ISO string, null if it never has. Rendered as the
   // awake-duration "Awake 17h" (Gus #672/#674 — how long the agent has been
@@ -60,18 +62,21 @@ export type ChannelFollowingBot = {
   lastActivityAt: string
 }
 
-type BotResource = Omit<BotSummary, "name" | "description" | "image" | "avatarVersion" | "presence">
+type BotResource = Omit<BotSummary, "name" | "description" | "image" | "avatarVersion" | "presence" | "statusEmoji" | "statusText">
 export type BotsResourceResponse = Partial<BotCapacitySummary> & { bots: BotResource[]; observed?: boolean; source?: "network" | "rsc" | "restored_idb" }
 
 export type BotsResponse = BotCapacitySummary & { bots: Array<BotSummary & CommunityBotsProfileRead["bots"][number]> }
 
-export function botProfilePatch(bot: Pick<BotSummary, "id" | "name" | "image" | "avatarVersion"> & { description?: string; runtime?: string }): CommunityProfilePatch {
+export function botProfilePatch(bot: Pick<BotSummary, "id" | "name" | "image" | "avatarVersion"> & { description?: string; runtime?: string; statusEmoji?: string | null; statusText?: string | null }): CommunityProfilePatch {
   const identity = CommunityBotProfileSummarySchema.parse(bot)
-  return { id: identity.id, identityAbout: { name: identity.name, kind: "bot", ...(identity.discriminator === undefined ? {} : { discriminator: identity.discriminator }), ...(identity.description === undefined ? {} : { aboutMe: identity.description }) }, avatar: { avatar: identity.image, avatarVersion: identity.avatarVersion }, ...(bot.runtime === undefined ? {} : { card: { botRuntime: bot.runtime } }), ...(identity.presence === undefined ? {} : { presence: identity.presence }) }
+  const status = identity.statusEmoji === undefined && identity.statusText === undefined
+    ? undefined
+    : { ...(identity.statusEmoji !== undefined ? { statusEmoji: identity.statusEmoji } : {}), ...(identity.statusText !== undefined ? { statusText: identity.statusText } : {}) }
+  return { id: identity.id, identityAbout: { name: identity.name, kind: "bot", ...(identity.discriminator === undefined ? {} : { discriminator: identity.discriminator }), ...(identity.description === undefined ? {} : { aboutMe: identity.description }) }, avatar: { avatar: identity.image, avatarVersion: identity.avatarVersion }, ...(bot.runtime === undefined ? {} : { card: { botRuntime: bot.runtime } }), ...(identity.presence === undefined ? {} : { presence: identity.presence }), ...(status ? { status } : {}) }
 }
 
 function botsResource(data: BotsResponse): BotsResourceResponse {
-  return { ...data, bots: data.bots.map(({ name: _name, description: _description, image: _image, avatarVersion: _avatarVersion, presence: _presence, discriminator: _discriminator, ownerUserId: _ownerUserId, ...resource }) => resource) }
+  return { ...data, bots: data.bots.map(({ name: _name, description: _description, image: _image, avatarVersion: _avatarVersion, presence: _presence, statusEmoji: _statusEmoji, statusText: _statusText, discriminator: _discriminator, ownerUserId: _ownerUserId, ...resource }) => resource) }
 }
 
 export const botsOptions = () => queryOptions({

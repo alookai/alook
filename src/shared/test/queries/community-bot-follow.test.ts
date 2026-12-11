@@ -218,11 +218,11 @@ describe("communityBotFollow queries (real migrations)", () => {
         id: "bot_1",
         name: "Elwira",
         discriminator: "8700",
-        statusEmoji: "⚡",
-        statusText: "Working on it",
         followUpdatedAt: "2026-12-04T06:01:00.000Z",
         lastActivityAt: "2026-12-04T06:05:30.000Z",
       })
+      expect(elwira).not.toHaveProperty("statusEmoji")
+      expect(elwira).not.toHaveProperty("statusText")
 
       // Older audit event falls back to newer follow updatedAt.
       const remote = pubBots.find((b) => b.id === "bot_other_machine")!
@@ -268,13 +268,14 @@ describe("communityBotFollow queries (real migrations)", () => {
       expect(dmRowsPeer.map((r) => `${r.channelId}:${r.id}`)).toEqual(["ch_dm:bot_1"])
 
       // Public bot summary lookup for zero-refetch WS fan-out.
-      expect(await q.getFollowingBotPublicProfile(db, "bot_1")).toMatchObject({
+      const publicProfile = await q.getFollowingBotPublicProfile(db, "bot_1")
+      expect(publicProfile).toMatchObject({
         id: "bot_1",
         name: "Elwira",
         discriminator: "8700",
-        statusEmoji: "⚡",
-        statusText: "Working on it",
       })
+      expect(publicProfile).not.toHaveProperty("statusEmoji")
+      expect(publicProfile).not.toHaveProperty("statusText")
       expect(await q.getFollowingBotPublicProfile(db, "owner_1")).toBeNull()
     } finally {
       sqlite.close()

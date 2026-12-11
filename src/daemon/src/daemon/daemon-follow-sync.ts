@@ -1,8 +1,7 @@
 import type { DaemonFollowedChannelEntry, DaemonFollowListResponse } from "@alook/shared";
 import type { Logger } from "../logger.js";
-import type { AgentProcessManager, TypingScopeTracker } from "../manager/index.js";
+import type { AgentProcessManager } from "../manager/index.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
-import type { WsControlChannel } from "../server/ws-control-channel.js";
 import {
   ChannelFollowWatchdog,
   type ChannelFollowMutation,
@@ -24,13 +23,9 @@ export interface DaemonFollowSyncDeps {
   >;
   stopSignal: AbortSignal;
   log: Logger;
-  typingTracker: TypingScopeTracker;
   isStopping: () => boolean;
   getRestoreEpoch: () => number;
   getManager: () => AgentProcessManager | null;
-  getChannel: () => WsControlChannel | null;
-  activateFollowedTypingChannels: (agentId: string) => void;
-  keepFollowedChannelTyping: (agentId: string, channelId: string, channelRefName?: string) => void;
   deliverLocalMessage: (agentId: string, message: AgentMsg) => Promise<boolean>;
 }
 
@@ -50,7 +45,7 @@ export interface DaemonFollowSyncController {
 }
 
 export function createDaemonFollowSync(deps: DaemonFollowSyncDeps): DaemonFollowSyncController {
-  const { log, typingTracker } = deps;
+  const { log } = deps;
   let followWatchdogRef: ChannelFollowWatchdog | null = null;
   let followMutationGeneration = 0;
   let followHydrationRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -112,11 +107,6 @@ export function createDaemonFollowSync(deps: DaemonFollowSyncDeps): DaemonFollow
       followWatchdogRef?.observeAgentActivity(agentId, isAgentBusy(agentsSnapshot[agentId]));
     }
     followWatchdogRef?.hydrateAll(filteredSnapshot);
-    for (const agentId of Object.keys(filteredSnapshot)) {
-      if (manager.agentActivity(agentId) === "running") {
-        deps.activateFollowedTypingChannels(agentId);
-      }
-    }
   }
 
   function scheduleAutoUnfollowRetry(botId: string, attempt: number): void {
@@ -275,26 +265,6 @@ export function createDaemonFollowSync(deps: DaemonFollowSyncDeps): DaemonFollow
         clearPendingAutoUnfollow(input.agentId, [input.channelId]);
       }
       followWatchdogRef?.applyMutation(input);
-      if (input.state === "following") {
-        if (input.channelId) {
-          deps.keepFollowedChannelTyping(input.agentId, input.channelId, input.channel);
-        }
-        return;
-      }
-      const channelId = input.channelId
-        || typingTracker.resolveChannelId(input.agentId, input.channel);
-      if (channelId && typingTracker.remove(input.agentId, channelId)) {
-        deps.getChannel()?.reportAgentTypingStop?.({ agentId: input.agentId, channelId });
-      }
-    },
-    onMessageSent: (input) => {
-      const followed = followWatchdogRef?.findFollowedChannel(input.agentId, {
-        channelId: input.channelId,
-        channel: input.channel,
-      });
-      if (followed?.channelId) {
-        deps.keepFollowedChannelTyping(input.agentId, followed.channelId, followed.channel);
-      }
     },
   };
 
@@ -318,16 +288,9 @@ export function createDaemonFollowSync(deps: DaemonFollowSyncDeps): DaemonFollow
         },
         onAutoUnfollow: async (agentId, entries) => {
           followMutationGeneration += 1;
-          const channelIds: string[] = [];
-          for (const entry of entries) {
-            const channelId = entry.channelId || typingTracker.resolveChannelId(agentId, entry.channel);
-            if (channelId) {
-              channelIds.push(channelId);
-              if (typingTracker.remove(agentId, channelId)) {
-                deps.getChannel()?.reportAgentTypingStop?.({ agentId, channelId });
-              }
-            }
-          }
+          const channelIds = entries
+            .map((entry) => entry.channelId)
+            .filter((channelId): channelId is string => Boolean(channelId));
           if (channelIds.length > 0) {
             await unfollowBotChannelsHttp(agentId, channelIds);
           }

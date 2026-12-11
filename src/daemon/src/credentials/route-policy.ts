@@ -286,7 +286,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: "send",
     auditOperation: "send",
     requestTransform: "piiSend",
-    responseTransform: ["syncChannelFollow", "annotatePii", "ingestLocalWakes"],
+    responseTransform: ["annotatePii", "ingestLocalWakes"],
     locality: { kind: "cloud_only" },
   },
   {

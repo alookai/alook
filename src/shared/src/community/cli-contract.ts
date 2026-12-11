@@ -912,9 +912,9 @@ export interface UnreadNotice {
   latestSeq: Seq;
   /**
    * The scope's channel id. Populated server-side
-   * (`buildUnreadWakeCommand`) so the daemon can emit `agent_typing` frames
-   * for the correct channel scope without parsing `channel: ChannelRef` (a
-   * peer-handle path for DMs). Present for every wake — a DM is a channel now.
+   * (`buildUnreadWakeCommand`) so `ws-do` can project short-TTL unfollowed
+   * wake-typing for the exact channel scope without parsing `channel: ChannelRef`
+   * (a peer-handle path for DMs). Present for every wake — a DM is a channel now.
    */
   channelId?: string;
 }
@@ -1223,18 +1223,6 @@ export interface HostControlChannel {
    * local mock channel can omit it.
    */
   reportAgentActivity?(info: HostAgentActivity): Promise<void>;
-  /**
-   * Emit an `agent_typing` frame for the given (agentId, channelId) scope —
-   * the daemon-metered heartbeat that keeps the "bot is typing…" pill lit for
-   * a working bot. Optional so LocalControlChannel can omit.
-   */
-  reportAgentTyping?(info: { agentId: AgentId; channelId: string }): void;
-  /**
-   * Emit an `agent_typing_stop` frame for the given scope — one-shot on turn
-   * end so the pill disappears immediately instead of dangling until the
-   * client's 8s auto-expire. Optional so LocalControlChannel can omit.
-   */
-  reportAgentTypingStop?(info: { agentId: AgentId; channelId: string }): void;
   /**
    * Report a bot audit event upward. Automatic idle-reset completions are
    * retained and replayed by the real WS channel until the server acknowledges

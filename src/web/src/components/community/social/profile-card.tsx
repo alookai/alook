@@ -4,7 +4,6 @@ import { Button } from "@/components/ui/button"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, type ComponentProps, type CSSProperties, type ReactNode } from "react"
 import { Bot, Check, LoaderCircle, MessagesSquare, Shield, UserPlus, UserRound } from "@/components/icons/lucide";
-import { BOT_ACTIVITY_PRESETS } from "@alook/shared"
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover"
 import { Sheet, SheetClose, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { Badge } from "@/components/ui/badge"
@@ -26,10 +25,7 @@ import { useOptionalCommunityDbRegistry, useCanonicalCommunityProfile } from "@/
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { tid } from "@/lib/community/testids"
 import { communityWsInterruptAgent } from "@/hooks/community/use-community-ws"
-import {
-  isBotActivityActive,
-  isBotActivityRunning,
-} from "@/lib/community/bots/bot-activity-status"
+import { deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
 import { BotMarkSticker } from "./bot-mark-sticker"
 import { ProfileRunningBotsCard } from "./profile-running-bots-card"
 import styles from "./profile-card.module.css"
@@ -150,10 +146,22 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
         statusText: globalProfile?.statusText,
       }
     : undefined
-  const { emoji: statusEmoji, text: statusText } = resolveCardStatus(liveStatus, initialStatusEmoji, initialStatusText)
+  const presence = data.userId ? (globalProfile?.presence ?? "offline") : data.presence
+  const botPresence = presence === "online" || presence === "offline" ? presence : "offline"
+  const botIdentity = data.identity?.kind === "bot" ? data.identity : null
+  const isBotProfile = Boolean(botIdentity) || (Boolean(data.userId) && globalProfile?.kind === "bot")
+  const rawCardStatus = resolveCardStatus(liveStatus, initialStatusEmoji, initialStatusText)
+  const cardBotState = isBotProfile
+    ? deriveBotRuntimeState({ statusEmoji: rawCardStatus.emoji, statusText: rawCardStatus.text }, botPresence)
+    : null
+  const statusEmoji = cardBotState ? cardBotState.statusEmoji : rawCardStatus.emoji
+  const statusText = cardBotState ? cardBotState.statusText : rawCardStatus.text
   const activityStatus = resolveCardStatus(liveStatus, activityStatusEmoji, activityStatusText)
-  const activityIdle = activityStatus.emoji === BOT_ACTIVITY_PRESETS.idle.emoji
-    && activityStatus.text === BOT_ACTIVITY_PRESETS.idle.text
+  const botRuntimeState = deriveBotRuntimeState(
+    { statusEmoji: activityStatus.emoji, statusText: activityStatus.text },
+    botPresence,
+  )
+  const activityIdle = !botRuntimeState.isWorking
   useEffect(() => {
     if (!interruptPending) return
     if (activityIdle) {
@@ -171,9 +179,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
     : (data.avatar ?? avatarInitial(name))
   const discriminator = data.userId ? globalProfile?.discriminator : data.discriminator
   const about = data.userId ? globalProfile?.aboutMe : data.about
-  const presence = data.userId ? (globalProfile?.presence ?? "offline") : data.presence
   const mutual = data.mutual ?? 0
-  const botIdentity = data.identity?.kind === "bot" ? data.identity : null
   const botRuntime = botIdentity
     ? (data.userId ? (globalProfile?.botRuntime ?? botIdentity.runtime ?? null) : (botIdentity.runtime ?? null))
     : null
@@ -476,8 +482,8 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
   ) : showOwnedBotCard && data.userId ? (
     <OwnedBotMarkSticker
       botId={data.userId}
-      active={isBotActivityActive(activityStatus.emoji, activityStatus.text)}
-      showStop={isBotActivityRunning(activityStatus.emoji, activityStatus.text)
+      active={botRuntimeState.isWorking}
+      showStop={botRuntimeState.canStop
         || (interruptPending && !activityIdle)}
       stopPending={interruptPending}
       onStop={interruptAgent}

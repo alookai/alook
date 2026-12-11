@@ -1,5 +1,5 @@
 import type * as http from "http";
-import type { Cursor, InboxPullResponse, Message } from "../server/contract.js";
+import type { Cursor, Message } from "../server/contract.js";
 import {
   accumulateMaxSeq,
   createMaxSeqIndex,
@@ -45,7 +45,6 @@ export interface HandleInboxPullOrAckResponseParams {
       agentId: string,
       messages: Message[],
       observationToken?: unknown,
-      ackCursors?: InboxPullResponse["ackCursors"],
     ) => void)
     | undefined;
   onPullSettled:
@@ -202,13 +201,8 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
         return;
       }
       if (shouldObserveInboxPull && obj.messages.length > 0) {
-        const ackCursors = parseValidChannelIdCursors(obj.ackCursors);
         try {
-          if (ackCursors && ackCursors.length > 0) {
-            onPull!(agentId, obj.messages as Message[], inboxPullObservationToken, ackCursors);
-          } else {
-            onPull!(agentId, obj.messages as Message[], inboxPullObservationToken);
-          }
+          onPull!(agentId, obj.messages as Message[], inboxPullObservationToken);
         } catch {
           reportPullErr("observer_failed");
         }

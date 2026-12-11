@@ -2,14 +2,29 @@ import { TYPING_INDICATOR_TIMEOUT_MS } from "@alook/shared"
 import type { QueryClient } from "@tanstack/react-query"
 import { getCommunityRuntime } from "@/stores/community/runtime-owner"
 
-/**
- * The conversation scope key an event belongs to. Every event carries a single
- * `channelId` now (a DM is a channel), so the `dm:` / `ch:` prefix — which the
- * DM page (`dm:<id>`) and channel page (`ch:<id>`) read via
- * `useTypingUsersForScope` — is derived from the subscription: if the event's
- * channelId is the focused DM channel, it's a `dm:` scope; otherwise `ch:`.
- * Threads collapse to `ch:<channelId>`.
- */
+const MAX_TYPING_TTL_MS = 30_000
+const timerKey = (scopeKey: string, userId: string) => `${scopeKey}|${userId}`
+
+const resolveTypingTtlMs = (ttlMs?: number) =>
+  typeof ttlMs === "number" && Number.isFinite(ttlMs) && ttlMs > 0
+    ? Math.min(Math.round(ttlMs), MAX_TYPING_TTL_MS)
+    : TYPING_INDICATOR_TIMEOUT_MS
+
+function armTypingTimer(
+  ui: ReturnType<typeof getCommunityRuntime>["ui"],
+  timers: Map<string, ReturnType<typeof setTimeout>>,
+  scopeKey: string,
+  userId: string,
+  ttlMs?: number,
+) {
+  const key = timerKey(scopeKey, userId)
+  const existing = timers.get(key)
+  if (existing) clearTimeout(existing)
+  timers.set(key, setTimeout(() => {
+    ui.setState((state) => ({ ...state, ...removeTypingUser(state, scopeKey, userId) }))
+  }, resolveTypingTtlMs(ttlMs)))
+}
+
 export function typingScopeKey(
   e: { channelId: string },
   sub: { channelId?: string; dmConversationId?: string },
@@ -17,32 +32,18 @@ export function typingScopeKey(
   return e.channelId === sub.dmConversationId ? `dm:${e.channelId}` : `ch:${e.channelId}`
 }
 
-// Timer map key: one auto-expire timer per (scope, user) pair.
-const timerKey = (scopeKey: string, userId: string) => `${scopeKey}|${userId}`
-
-/**
- * Add userId to a conversation scope's typing set and start (or extend) an
- * auto-expire timer. The timer removes the user from THAT scope after
- * `TYPING_INDICATOR_TIMEOUT_MS` if no follow-up typing event arrives.
- * No-ops the set write when the user is already typing in the scope (rule 2 —
- * typing.start re-fires every ~3s).
- */
-export function applyTypingIndicator(queryClient: QueryClient, scopeKey: string, userId: string, name: string | null) {
+export function applyTypingIndicator(
+  queryClient: QueryClient,
+  scopeKey: string,
+  userId: string,
+  name: string | null,
+  ttlMs?: number,
+) {
   const ui = getCommunityRuntime(queryClient).ui
   ui.setState((state) => {
-    const tKey = timerKey(scopeKey, userId)
-    const existing = state.typingTimers.get(tKey)
-    if (existing) clearTimeout(existing)
-    const timer = setTimeout(() => {
-      ui.setState((state) => ({ ...state, ...removeTypingUser(state, scopeKey, userId) }))
-    }, TYPING_INDICATOR_TIMEOUT_MS)
     const nextTimers = new Map(state.typingTimers)
-    nextTimers.set(tKey, timer)
-
+    armTypingTimer(ui, nextTimers, scopeKey, userId, ttlMs)
     const current = state.typingByScope.get(scopeKey)
-    // Already typing here with the same known name — only the timer refreshed,
-    // leave the name map alone (avoids a needless re-render). Otherwise (new
-    // typer, or a name we didn't have before) write the entry.
     if (current?.has(userId) && current.get(userId) === name) {
       return { ...state, typingTimers: nextTimers }
     }
@@ -52,12 +53,6 @@ export function applyTypingIndicator(queryClient: QueryClient, scopeKey: string,
   })
 }
 
-/**
- * Immediately remove userId from a scope's typing set and cancel its pending
- * timer. Called when the user sends a message — sending is an implicit
- * typing.stop, and waiting for the 8s timeout leaves a ghost indicator hanging
- * under the message that just arrived.
- */
 export function clearTypingIndicator(queryClient: QueryClient, scopeKey: string, userId: string) {
   const ui = getCommunityRuntime(queryClient).ui
   ui.setState((state) => {
@@ -67,6 +62,15 @@ export function clearTypingIndicator(queryClient: QueryClient, scopeKey: string,
     if (existing) clearTimeout(existing)
     return { ...state, ...removeTypingUser(state, scopeKey, userId) }
   })
+}
+
+export function clearTypingIndicatorForUser(queryClient: QueryClient, userId: string) {
+  const ui = getCommunityRuntime(queryClient).ui
+  const scopes: string[] = []
+  for (const [scopeKey, users] of ui.get().typingByScope) {
+    if (users.has(userId)) scopes.push(scopeKey)
+  }
+  for (const scopeKey of scopes) clearTypingIndicator(queryClient, scopeKey, userId)
 }
 
 export function clearTypingIndicatorForDmPeer(
@@ -80,33 +84,18 @@ export function clearTypingIndicatorForDmPeer(
     explicitScopes.add(`dm:${id}`)
     explicitScopes.add(`ch:${id}`)
   }
-  const currentScopes = ui.get().typingByScope
-  for (const [scopeKey, users] of currentScopes) {
-    if (scopeKey.startsWith("dm:") && users.has(peerUserId)) {
-      explicitScopes.add(scopeKey)
-    }
+  for (const [scopeKey, users] of ui.get().typingByScope) {
+    if (scopeKey.startsWith("dm:") && users.has(peerUserId)) explicitScopes.add(scopeKey)
   }
-  for (const scopeKey of explicitScopes) {
-    clearTypingIndicator(queryClient, scopeKey, peerUserId)
-  }
+  for (const scopeKey of explicitScopes) clearTypingIndicator(queryClient, scopeKey, peerUserId)
 }
 
 export function clearAllTypingIndicators(queryClient: QueryClient) {
   const ui = getCommunityRuntime(queryClient).ui
-  const state = ui.get()
-  state.typingTimers.forEach((timer) => clearTimeout(timer))
-  ui.setState((state) => ({
-    ...state,
-    typingByScope: new Map(),
-    typingTimers: new Map(),
-  }))
+  ui.get().typingTimers.forEach((timer) => clearTimeout(timer))
+  ui.setState((state) => ({ ...state, typingByScope: new Map(), typingTimers: new Map() }))
 }
 
-/**
- * Pure state patch: drop userId from `scopeKey`'s typing map (deleting the
- * scope key when it empties, to avoid unbounded Map growth) and its
- * `(scope, user)` timer. Shared by the auto-expire timer and the explicit clear.
- */
 function removeTypingUser(
   state: { typingByScope: Map<string, Map<string, string | null>>; typingTimers: Map<string, ReturnType<typeof setTimeout>> },
   scopeKey: string,

@@ -117,7 +117,6 @@ export function pipeJsonResponse(
 
 export function createSyncChannelFollowTransform(args: {
   agentId: string;
-  targetChannelId?: string;
   applyFollowMutation?: (input: {
     agentId: string;
     state: "following" | "unfollowed";
@@ -126,30 +125,8 @@ export function createSyncChannelFollowTransform(args: {
     resetBackoff?: boolean;
     markRefs?: string[];
   }) => void;
-  onMessageSent?: (input: {
-    agentId: string;
-    channel?: string;
-    channelId?: string;
-  }) => void;
 }): JsonResponseTransform {
   return (ctx) => {
-    if (ctx.body.state === "sent") {
-      const msg = ctx.body.message;
-      const msgChannel = msg && typeof msg === "object" && !Array.isArray(msg)
-        && typeof (msg as { channel?: unknown }).channel === "string"
-        && (msg as { channel: string }).channel.trim().length > 0
-        ? (msg as { channel: string }).channel.trim()
-        : undefined;
-      if (msgChannel || args.targetChannelId) {
-        args.onMessageSent?.({
-          agentId: args.agentId,
-          ...(msgChannel ? { channel: msgChannel } : {}),
-          ...(args.targetChannelId ? { channelId: args.targetChannelId } : {}),
-        });
-      }
-      return;
-    }
-
     if (
       ctx.body.type !== "mark"
       || !ctx.body.follow

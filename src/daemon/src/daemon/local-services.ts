@@ -21,11 +21,6 @@ export interface LocalMemoryService {
 
 export interface LocalChannelFollowService {
   applyMutation: (input: ChannelFollowMutation) => void;
-  onMessageSent?: (input: {
-    agentId: string;
-    channel?: string;
-    channelId?: string;
-  }) => void;
 }
 
 export interface LocalImService {

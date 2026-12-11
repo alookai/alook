@@ -6791,7 +6791,6 @@ describe("JIT pre-delivery unread preparation", () => {
   it("notifies onRejected(true) on turn_completed_before_command_acceptance without error audit or agent.inbox requeue", async () => {
     const session = b1Session([], "codex", "root-turn");
     const onBotAuditEvent = vi.fn();
-    const onTypingChannelsActivated = vi.fn();
     const onAcceptedRetry = vi.fn();
     const onRejected = vi.fn();
     let prepareCount = 0;
@@ -6799,7 +6798,6 @@ describe("JIT pre-delivery unread preparation", () => {
       driverFor: () => b1PersistentDriver(),
       sessionFactory: (hooks) => bindFactorySession(hooks, session),
       onBotAuditEvent,
-      onTypingChannelsActivated,
       sessionSupportsBatchPreparation: false,
       prepareUnreadDelivery: vi.fn(async () => {
         prepareCount += 1;
@@ -6807,7 +6805,6 @@ describe("JIT pre-delivery unread preparation", () => {
           kind: "deliver" as const,
           text: `unread batch ${prepareCount}`,
           includeWakeFooter: false,
-          typingChannels: [{ channelId: "ch-1" }],
           onAccepted: onAcceptedRetry,
           onRejected,
         };
@@ -6829,7 +6826,6 @@ describe("JIT pre-delivery unread preparation", () => {
       seq: 2,
       text: "You have 1 new unread message.",
       includeWakeFooter: true,
-      typingChannels: [{ channelId: "ch-1" }],
     });
     await vi.waitFor(() => expect(sentInputs).toHaveLength(1));
     expect(prepareCount).toBe(1);
@@ -6838,7 +6834,6 @@ describe("JIT pre-delivery unread preparation", () => {
     const internal = mgr as unknown as {
       activeSpawnState: Map<string, {
         pendingUnreadMessages: Map<string, unknown>;
-        pendingTypingChannels: Map<string, unknown>;
         acceptedCallbacks: Map<string, unknown>;
       }>;
       onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex-cli">, runtimeId: "codex", owner: object): void;
@@ -6861,14 +6856,12 @@ describe("JIT pre-delivery unread preparation", () => {
     } as never, "codex", owner);
 
     expect(owner.pendingUnreadMessages.has("steer-1")).toBe(false);
-    expect(owner.pendingTypingChannels.has("steer-1")).toBe(false);
     expect(owner.acceptedCallbacks.has("steer-1")).toBe(false);
     expect(mgr.snapshot().agents.a1.inbox).toHaveLength(0);
     expect(onRejected).toHaveBeenCalledWith(true);
     expect(session.stop).not.toHaveBeenCalled();
     expect(onBotAuditEvent).not.toHaveBeenCalled();
     expect(onAcceptedRetry).not.toHaveBeenCalled();
-    expect(onTypingChannelsActivated).not.toHaveBeenCalled();
 
     internal.onAgentEvent("a1", {
       type: "turn_completed",

@@ -5,16 +5,11 @@ import {
   withD1Retry,
   WS_EVENTS,
   encodeCommunityBrowserEvent,
-  validateCommunityWsEvent,
-  isCommunityEventCandidate,
-  visibilityIsDmParticipant,
   type CommunityWsEvent,
   type Database,
 } from "@alook/shared"
 import type { ConnectionState, UserConnectionState, WsDurableContext } from "./internal"
-import type { TypingFanOutRoute } from "./bot-typing-auth-cache"
 import { createInternalBrowserBroadcastRequest } from "../internal-user-broadcast"
-import { logCommunityBrowserEventRejected } from "../community-browser-event-ingress"
 import { settleInBatches } from "../settle-in-batches"
 import {
   channelRoomDoName,
@@ -22,145 +17,52 @@ import {
   fanOutToRecipientsWithRelay,
   serverRoomDoName,
 } from "./scope-room"
+import { createPrimaryDb, normalizeBrowserPayload } from "./typing-fanout"
+
+export {
+  handleClientTypingStart,
+  handleClientTypingStop,
+} from "./typing-fanout"
 
 const MAX_FOCUSED_CHANNELS_PER_SOCKET = 4
 const BOT_PRESENCE_D1_CHUNK_SIZE = 1000
 const FOCUS_RENEW_INTERVAL_MS = 8 * 60 * 1000
 
-function normalizeBrowserPayload(
+type PresenceSnapshotPayload = {
+  onlineUserIds: readonly string[]
+  scope?: "server" | "direct"
+  serverId?: string
+  scopeUserIds?: readonly string[]
+  botStatuses?: ReadonlyArray<{ userId: string; statusEmoji: string | null; statusText: string | null }>
+}
+
+function sendPresenceSnapshotFrame(
   context: WsDurableContext,
-  payload: unknown,
-): { ok: true; payload: unknown } | { ok: false } {
-  if (!isCommunityEventCandidate(payload)) return { ok: true, payload }
-  const normalized = validateCommunityWsEvent(payload)
-  if (!normalized.ok) {
-    logCommunityBrowserEventRejected(context.log, "ws-do-producer", normalized)
-    return { ok: false }
-  }
-  return { ok: true, payload: normalized.event }
-}
-
-function createPrimaryDb(d1: D1Database): Database {
-  const session = d1.withSession("first-primary")
-  return createDb(session as unknown as Parameters<typeof createDb>[0])
-}
-
-async function canCommunicateInTypingScope(
-  db: Database,
-  channelType: string,
-  channelId: string,
-  senderUserId: string,
-): Promise<{ ok: true; dmPeerUserId?: string } | { ok: false }> {
-  if (!visibilityIsDmParticipant(channelType)) return { ok: true }
-  const peer = await queries.communityDm.getDMPeer(db, channelId, senderUserId)
-  if (!peer) return { ok: false }
-  const blocked = await queries.communityFriendship.isBlocked(
-    db,
-    senderUserId,
-    peer.otherUserId,
-  )
-  if (blocked) return { ok: false }
-  const friends = await queries.communityFriendship.areFriends(db, senderUserId, peer.otherUserId)
-  return friends ? { ok: true, dmPeerUserId: peer.otherUserId } : { ok: false }
-}
-
-async function serializeTypingFanOut(
-  context: WsDurableContext,
-  userId: string,
-  channelId: string,
-  type: "start" | "stop",
-  operation: () => Promise<void>,
-): Promise<void> {
-  const key = `${channelId}\u0000${userId}`
-  const previous = context.typingFanoutChains.get(key) ?? Promise.resolve()
-  const delivery = previous.then(operation).catch((err) => {
-    context.log.warn(`community:typing.${type} fan-out failed`, { err: String(err) })
-  })
-  context.typingFanoutChains.set(key, delivery)
-  try {
-    await delivery
-  } finally {
-    if (context.typingFanoutChains.get(key) === delivery) context.typingFanoutChains.delete(key)
-  }
-}
-
-export function handleClientTypingStart(
-  context: WsDurableContext,
-  state: UserConnectionState,
-  parsed: unknown,
-): false | Promise<void> {
-  const msg = parsed as { type: string }
-  if (msg.type !== WS_EVENTS.TYPING_START) return false
-  const typingMsg = parsed as {
-    type: string
-    channelId?: string
-  }
-  const scopeKey = typingMsg.channelId
-  if (!scopeKey) return Promise.resolve()
-
-  const now = Date.now()
-  let scopeMap = context.typingDedup.get(scopeKey)
-  if (!scopeMap) {
-    scopeMap = new Map()
-    context.typingDedup.set(scopeKey, scopeMap)
-  }
-  const lastTs = scopeMap.get(state.userId) || 0
-  if (now - lastTs < context.typingDedupMs) return Promise.resolve()
-  scopeMap.set(state.userId, now)
-
-  if (context.typingDedup.size > 200) {
-    for (const [key, map] of context.typingDedup) {
-      let allStale = true
-      for (const ts of map.values()) {
-        if (now - ts < context.typingDedupMs * 4) {
-          allStale = false
-          break
-        }
-      }
-      if (allStale) context.typingDedup.delete(key)
-    }
-  }
-
-  const event = {
-    type: WS_EVENTS.TYPING_START,
-    channelId: typingMsg.channelId,
-    userId: state.userId,
-    name: state.name,
-    discriminator: state.discriminator,
-  }
-
-  return serializeTypingFanOut(context, state.userId, scopeKey, "start", async () => {
-    await fanOutTyping(context, state.userId, scopeKey, event)
-  })
-}
-
-export function handleClientTypingStop(
-  context: WsDurableContext,
-  state: UserConnectionState,
-  parsed: unknown,
-): false | Promise<void> {
-  const msg = parsed as { type: string; channelId?: string }
-  if (msg.type !== WS_EVENTS.TYPING_STOP) return false
-  const scopeKey = msg.channelId
-  if (!scopeKey) return Promise.resolve()
-
-  const scopeMap = context.typingDedup.get(scopeKey)
-  scopeMap?.delete(state.userId)
-  if (scopeMap?.size === 0) context.typingDedup.delete(scopeKey)
-
-  return serializeTypingFanOut(context, state.userId, scopeKey, "stop", () => (
-    fanOutTypingStop(context, state.userId, scopeKey)
-  ))
-}
-
-function sendPresenceSnapshotFrame(ws: WebSocket, onlineUserIds: readonly string[]): void {
-  const uniqueIds = [...new Set(onlineUserIds)]
-  if (uniqueIds.length === 0) return
+  ws: WebSocket,
+  snapshot: PresenceSnapshotPayload,
+): void {
+  const uniqueIds = [...new Set(snapshot.onlineUserIds)]
+  if (!snapshot.scope && uniqueIds.length === 0) return
   const encoded = encodeCommunityBrowserEvent({
     type: WS_EVENTS.PRESENCE_SNAPSHOT,
     onlineUserIds: uniqueIds,
+    ...(snapshot.scope ? { scope: snapshot.scope } : {}),
+    ...(snapshot.serverId ? { serverId: snapshot.serverId } : {}),
+    ...(snapshot.scopeUserIds ? { scopeUserIds: [...new Set(snapshot.scopeUserIds)] } : {}),
+    ...(snapshot.botStatuses ? { botStatuses: [...snapshot.botStatuses] } : {}),
   })
-  if (encoded.ok) ws.send(encoded.body)
+  if (encoded.ok) {
+    ws.send(encoded.body)
+  } else {
+    context.log.warn("presence_snapshot_encode_failed", {
+      reason: encoded.reason,
+      scope: snapshot.scope,
+      serverId: snapshot.serverId,
+      onlineCount: uniqueIds.length,
+      scopeUserCount: snapshot.scopeUserIds?.length ?? 0,
+      byteLength: encoded.byteLength,
+    })
+  }
 }
 
 async function postRoomFocus(
@@ -169,22 +71,19 @@ async function postRoomFocus(
   userId: string,
   active: boolean,
   includeSnapshot = false,
-): Promise<string[]> {
+): Promise<string[] | null> {
   try {
-    const doId = context.env.WS_DO.idFromName(roomName)
-    const stub = context.env.WS_DO.get(doId)
-    const resp = await stub.fetch(new Request("http://internal/room/focus", {
+    const resp = await context.env.WS_DO.get(context.env.WS_DO.idFromName(roomName)).fetch(new Request("http://internal/room/focus", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ userId, active, includeSnapshot }),
     }))
-    if (!resp.ok || !includeSnapshot) return []
+    if (!resp.ok) return null
+    if (!includeSnapshot) return []
     const data = await resp.json() as { onlineUserIds?: unknown }
-    return Array.isArray(data.onlineUserIds)
-      ? data.onlineUserIds.filter((id): id is string => typeof id === "string")
-      : []
+    return Array.isArray(data.onlineUserIds) ? data.onlineUserIds.filter((id): id is string => typeof id === "string") : []
   } catch {
-    return []
+    return null
   }
 }
 
@@ -316,22 +215,70 @@ export function handleClientFocusSet(
         }
       }
 
-      let serverOnlineIds: string[] = []
-      if (authorizedServerId && authorizedServerId !== previousServerId) {
+      let serverOnlineIds: string[] | null = null
+      let serverBotState: Awaited<ReturnType<typeof queries.communityMachine.listServerBotPresenceAndStatuses>> | null = null
+      const failedChannelIds = new Set<string>()
+      const focusingNewServer = Boolean(authorizedServerId && authorizedServerId !== previousServerId)
+
+      if (focusingNewServer && authorizedServerId) {
         operations.push(
           postRoomFocus(context, serverRoomDoName(authorizedServerId), state.userId, true, true)
             .then((ids) => { serverOnlineIds = ids }),
+          withD1Retry(
+            () => queries.communityMachine.listServerBotPresenceAndStatuses(
+              typeof context.env.DB.withSession === "function" ? createPrimaryDb(context.env.DB) : db,
+              authorizedServerId,
+            ),
+            { route: "ws-do:focus-server-bot-statuses" },
+          ).then((res) => { serverBotState = res }).catch(() => { }),
         )
       }
       for (const nextChannelId of authorizedChannelIds) {
         if (!previousChannelIds.has(nextChannelId)) {
-          operations.push(postRoomFocus(context, channelRoomDoName(nextChannelId), state.userId, true))
+          operations.push(
+            postRoomFocus(context, channelRoomDoName(nextChannelId), state.userId, true)
+              .then((res) => { if (!res) failedChannelIds.add(nextChannelId) }),
+          )
         }
       }
 
       await Promise.allSettled(operations)
-      if (!focusState.closed && serverOnlineIds.length > 0) {
-        sendPresenceSnapshotFrame(ws, serverOnlineIds)
+      if (!focusState.closed) {
+        const failedServerFocus = focusingNewServer && serverOnlineIds === null
+        if (failedServerFocus || failedChannelIds.size > 0) {
+          const latest = ws.deserializeAttachment() as ConnectionState
+          if (latest?.type === "user" && latest.authenticated && latest.userId === state.userId) {
+            ws.serializeAttachment({
+              ...latest,
+              ...(failedServerFocus && latest.focusedServerId === authorizedServerId ? { focusedServerId: null } : {}),
+              ...(failedChannelIds.size > 0
+                ? { focusedChannelIds: (latest.focusedChannelIds ?? []).filter((id) => !failedChannelIds.has(id)) }
+                : {}),
+            } as ConnectionState)
+          }
+        }
+        if (focusingNewServer && authorizedServerId && serverOnlineIds) {
+          const roomOnline: string[] = serverOnlineIds
+          const d1Bots = serverBotState as Awaited<ReturnType<typeof queries.communityMachine.listServerBotPresenceAndStatuses>> | null
+          if (d1Bots) {
+            const d1BotIdSet = new Set(d1Bots.botUserIds)
+            const onlineUserIds = [
+              ...roomOnline.filter((id) => id !== state.userId && !d1BotIdSet.has(id)),
+              ...d1Bots.onlineBotUserIds.filter((id) => id !== state.userId),
+            ]
+            sendPresenceSnapshotFrame(context, ws, {
+              onlineUserIds,
+              scope: "server",
+              serverId: authorizedServerId,
+              scopeUserIds: d1Bots.botUserIds.filter((id) => id !== state.userId),
+              botStatuses: d1Bots.botStatuses.filter((entry) => entry.userId !== state.userId),
+            })
+          } else {
+            sendPresenceSnapshotFrame(context, ws, {
+              onlineUserIds: roomOnline.filter((id) => id !== state.userId),
+            })
+          }
+        }
       }
     })
     focusState.chain = commit
@@ -659,116 +606,6 @@ export async function notifyUserDO(
   }
 }
 
-export async function dispatchTypingEvent(
-  context: WsDurableContext,
-  senderUserId: string,
-  channelId: string,
-  event: unknown,
-  route: TypingFanOutRoute,
-): Promise<boolean> {
-  const normalized = normalizeBrowserPayload(context, event)
-  if (!normalized.ok) return false
-  const outboundEvent = normalized.payload
-
-  if (route.kind === "dm") {
-    if (!route.dmPeerUserId || route.dmPeerUserId === senderUserId) return false
-    const doId = context.env.WS_DO.idFromName("user:" + route.dmPeerUserId)
-    const stub = context.env.WS_DO.get(doId)
-    await stub.fetch(createInternalBrowserBroadcastRequest(route.dmPeerUserId, outboundEvent)).catch(() => { })
-    return true
-  }
-
-  const roomDoId = context.env.WS_DO.idFromName(channelRoomDoName(channelId))
-  const roomStub = context.env.WS_DO.get(roomDoId)
-  await roomStub.fetch(new Request("http://internal/room/typing", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ senderUserId, event: outboundEvent }),
-  })).catch(() => { })
-  return true
-}
-
-export async function fanOutTyping(
-  context: WsDurableContext,
-  senderUserId: string,
-  channelId?: string,
-  event?: unknown,
-): Promise<TypingFanOutRoute | null> {
-  if (!event || !channelId) return null
-  const normalized = normalizeBrowserPayload(context, event)
-  if (!normalized.ok) return null
-  const db = createPrimaryDb(context.env.DB)
-
-  const membership = await withD1Retry(
-    () => queries.communityChannel.getChannelForMember(db, channelId, senderUserId),
-    { route: "ws-do:agent-typing-membership" },
-  )
-  if (!membership) {
-    context.log.warn("fanOutTyping: sender not a channel member", { senderUserId, channelId })
-    return null
-  }
-  if (!await withD1Retry(
-    () => queries.communityChannel.canUserWriteChannel(db, channelId, senderUserId),
-    { route: "ws-do:agent-typing-write-permission" },
-  )) {
-    context.log.warn("fanOutTyping: sender lacks channel write permission", { senderUserId, channelId })
-    return null
-  }
-  if (membership.type === "thread" && !await withD1Retry(
-    () => queries.communityThread.isThreadParticipant(db, channelId, senderUserId),
-    { route: "ws-do:agent-typing-participation" },
-  )) return null
-  const communication = await withD1Retry(
-    () => canCommunicateInTypingScope(db, membership.type, channelId, senderUserId),
-    { route: "ws-do:agent-typing-communication" },
-  )
-  if (!communication.ok) return null
-
-  const route: TypingFanOutRoute = membership.type === "dm"
-    ? { kind: "dm", dmPeerUserId: communication.dmPeerUserId ?? "" }
-    : { kind: "room" }
-  const sent = await dispatchTypingEvent(context, senderUserId, channelId, normalized.payload, route)
-  return sent ? route : null
-}
-
-export async function fanOutTypingStop(
-  context: WsDurableContext,
-  senderUserId: string,
-  channelId: string,
-): Promise<void> {
-  const db = createPrimaryDb(context.env.DB)
-  const membership = await withD1Retry(
-    () => queries.communityChannel.getChannelForMember(db, channelId, senderUserId),
-    { route: "ws-do:agent-typing-stop-membership" },
-  )
-  if (!membership) {
-    context.log.warn("fanOutTypingStop: sender not a channel member", { senderUserId, channelId })
-    return
-  }
-  if (!await withD1Retry(
-    () => queries.communityChannel.canUserWriteChannel(db, channelId, senderUserId),
-    { route: "ws-do:agent-typing-stop-write-permission" },
-  )) {
-    context.log.warn("fanOutTypingStop: sender lacks channel write permission", { senderUserId, channelId })
-    return
-  }
-  const communication = await withD1Retry(
-    () => canCommunicateInTypingScope(db, membership.type, channelId, senderUserId),
-    { route: "ws-do:agent-typing-stop-communication" },
-  )
-  if (!communication.ok) return
-  const route: TypingFanOutRoute = membership.type === "dm"
-    ? { kind: "dm", dmPeerUserId: communication.dmPeerUserId ?? "" }
-    : { kind: "room" }
-  await dispatchTypingEvent(
-    context,
-    senderUserId,
-    channelId,
-    { type: WS_EVENTS.TYPING_STOP, channelId, userId: senderUserId },
-    route,
-  )
-}
-
 export async function broadcastPresence(
   context: WsDurableContext,
   userId: string,
@@ -836,20 +673,60 @@ export async function sendPresenceSnapshot(
   ws: WebSocket,
   userId: string,
 ): Promise<void> {
-  const db = createDb(context.env.DB)
-  const peerIds = await listDirectPresencePeerIds(db, userId)
-  if (peerIds.length === 0) return
+  const db = createPrimaryDb(context.env.DB)
+  let d1BotStateFailed = false
+  const [peerIds, ownedBotIds] = await Promise.all([
+    listDirectPresencePeerIds(db, userId),
+    withD1Retry(
+      () => queries.communityMachine.listOwnedBotIds(db, userId),
+      { route: "ws-do:presence-snapshot-owned-bots" },
+    ).catch((err) => {
+      d1BotStateFailed = true
+      context.log.warn("direct presence snapshot owned-bot lookup failed; falling back to unscoped presence", {
+        userId,
+        err: String(err),
+      })
+      return [] as string[]
+    }),
+  ])
+  const directIds = [...new Set([...peerIds, ...ownedBotIds])].filter((id) => id !== userId)
+  if (directIds.length === 0) return
 
   const botUserIds = new Set<string>()
   const onlineBotUserIds = new Set<string>()
-  for (let i = 0; i < peerIds.length; i += BOT_PRESENCE_D1_CHUNK_SIZE) {
-    const chunk = peerIds.slice(i, i + BOT_PRESENCE_D1_CHUNK_SIZE)
-    const state = await queries.communityMachine.getBotPresenceStates(db, chunk)
-    for (const id of state.botUserIds) botUserIds.add(id)
-    for (const id of state.onlineBotUserIds) onlineBotUserIds.add(id)
+  const botStatuses: Array<{
+    userId: string
+    statusEmoji: string | null
+    statusText: string | null
+  }> = []
+  for (let i = 0; i < directIds.length; i += BOT_PRESENCE_D1_CHUNK_SIZE) {
+    const chunk = directIds.slice(i, i + BOT_PRESENCE_D1_CHUNK_SIZE)
+    try {
+      const state = await withD1Retry(
+        () => queries.communityMachine.getBotPresenceStates(db, chunk),
+        { route: "ws-do:presence-snapshot-bot-states" },
+      )
+      for (const id of state.botUserIds) botUserIds.add(id)
+      for (const id of state.onlineBotUserIds) onlineBotUserIds.add(id)
+      for (const status of state.botStatuses ?? []) botStatuses.push(status)
+    } catch (err) {
+      d1BotStateFailed = true
+      context.log.warn("direct presence snapshot bot-state lookup failed; falling back to unscoped presence", {
+        userId,
+        err: String(err),
+      })
+      break
+    }
   }
 
-  const humanPeerIds = peerIds.filter((id) => !botUserIds.has(id))
+  const humanPeerIds = directIds.filter((id) => !botUserIds.has(id))
   const onlineHumanIds = await checkHumansOnlineWithRelay(context, humanPeerIds)
-  sendPresenceSnapshotFrame(ws, [...onlineBotUserIds, ...onlineHumanIds])
+  sendPresenceSnapshotFrame(context, ws, d1BotStateFailed
+    ? { onlineUserIds: [...onlineBotUserIds, ...onlineHumanIds] }
+    : {
+        onlineUserIds: [...onlineBotUserIds, ...onlineHumanIds],
+        scope: "direct",
+        scopeUserIds: [...botUserIds],
+        botStatuses,
+      })
 }

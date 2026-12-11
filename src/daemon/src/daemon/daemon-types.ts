@@ -126,13 +126,8 @@ export interface CreateDaemonOptions {
    */
   agentCliPath?: string;
   tickIntervalMs?: number;
-  /** Override the typing heartbeat interval (primarily for tests; default 5_000ms). */
-  typingHeartbeatMs?: number;
-  /**
-   * Max duration an unfollowed channel keeps typing when the agent has
-   * concurrent active work in multiple channels during the same run (default 30_000ms).
-   */
-  concurrentUnfollowedTypingMaxMs?: number;
+  /** Override the non-idle `agent_activity` self-heal interval (primarily for tests; default 30_000ms). */
+  activityReassertMs?: number;
   /** Called when the server rejects our machine key (fatal — no reconnect). */
   onAuthRejected?: () => void;
   /** Optional machine metadata surfaced in the ready frame. */

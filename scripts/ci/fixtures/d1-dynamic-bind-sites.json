@@ -519,7 +519,7 @@
     "key": "src/shared/src/db/queries/community/machine.ts:getBotPresenceStates:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/machine.ts:reconcileBotActivityFromRunningAgents:inArray:1"
+    "key": "src/shared/src/db/queries/community/machine.ts:resetStaleBotActivityPresets:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/mark.ts:countMarksForUser:inArray:1"

@@ -38,6 +38,24 @@ export function isBotActivityStatus(emoji: string | null, text: string | null): 
   return BOT_ACTIVITY_STATUS_PAIRS.some((p) => p.emoji === emoji && p.text === text);
 }
 
+export function isBotActivityRunning(
+  emoji: string | null | undefined,
+  text: string | null | undefined,
+): boolean {
+  return RUNNING_PRESETS.some((p) => p.emoji === emoji && p.text === text);
+}
+
+export function isBotActivityActive(
+  emoji: string | null | undefined,
+  text: string | null | undefined,
+): boolean {
+  return (
+    (emoji === BOT_ACTIVITY_PRESETS.starting.emoji && text === BOT_ACTIVITY_PRESETS.starting.text)
+    || (emoji === BOT_ACTIVITY_PRESETS.stopping.emoji && text === BOT_ACTIVITY_PRESETS.stopping.text)
+    || isBotActivityRunning(emoji, text)
+  );
+}
+
 export function pickBotActivityPreset(
   state: AgentActivityState,
   seed: number

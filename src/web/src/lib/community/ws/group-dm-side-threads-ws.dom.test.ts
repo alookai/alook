@@ -204,7 +204,6 @@ describe("group_dm side threads WS sync, parent->child revocation cascade, and f
       name: "HelperBot",
       discriminator: "0042",
       avatar: "",
-      running: true,
       lastActivityAt: "2026-12-07T00:05:00.000Z",
     }
 

@@ -21,10 +21,6 @@ import {
   reconcileFocusedCommunityMessages,
 } from "@/lib/community/ws/reconnect"
 import {
-  hasCachedServerStatusQueries,
-  reconcileServerSwitchStatus,
-} from "@/lib/community/ws/server-switch-reconciliation"
-import {
   dispatchCommunityWsEvent,
   dispatchCommunityWsEvents,
 } from "@/lib/community/ws/registry"
@@ -302,10 +298,6 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
 
   const authenticatedRef = useRef(false)
   const lastSentFocusKeyRef = useRef<string | null>(null)
-  const lastObservedServerIdRef = useRef<string | null>(runtime.ui.get().currentServerId ?? null)
-  const visitedServerIdsRef = useRef<Set<string>>(
-    new Set(runtime.ui.get().currentServerId ? [runtime.ui.get().currentServerId!] : []),
-  )
   const sendRef = useRef<(msg: object) => void>(() => undefined)
 
   const publishFocus = useCallback((force = false) => {
@@ -385,23 +377,11 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
   useEffect(() => {
     const subscription = runtime.ui.subscribe(() => {
       publishFocus(false)
-      const nextServerId = runtime.ui.get().currentServerId ?? null
-      const prevServerId = lastObservedServerIdRef.current
-      if (nextServerId !== prevServerId) {
-        lastObservedServerIdRef.current = nextServerId
-        if (nextServerId && activeViewRef.current === viewToken && runtime.lifecycle.get().active) {
-          const alreadyVisited = visitedServerIdsRef.current.has(nextServerId)
-          visitedServerIdsRef.current.add(nextServerId)
-          if (alreadyVisited || hasCachedServerStatusQueries(queryClient, nextServerId)) {
-            void reconcileServerSwitchStatus(queryClient, nextServerId)
-          }
-        }
-      }
     })
     return () => {
       subscription.unsubscribe()
     }
-  }, [publishFocus, queryClient, runtime.lifecycle, runtime.ui, viewToken])
+  }, [publishFocus, runtime.ui])
   useEffect(() => {
     reconnectTransportRef.current = reconnectNow
   }, [reconnectNow])

@@ -171,8 +171,8 @@ export class AgentProcessManager {
         delivery.dropPendingUnreadForState(this.host, agentId, state),
       takeUnreadRejecter: (agentId: string, owner: ActiveSpawnState, commandId: string) =>
         delivery.takeUnreadRejecter(this.host, agentId, owner, commandId),
-      runUnreadPreparation: (agentId: string, message: AgentMsg, fallbackTypingChannels?: ManagerRuntimeHost["runUnreadPreparation"] extends (a: string, b: AgentMsg, c?: infer C) => unknown ? C : never) =>
-        delivery.runUnreadPreparation(this.host, agentId, message, fallbackTypingChannels),
+      runUnreadPreparation: (agentId: string, message: AgentMsg) =>
+        delivery.runUnreadPreparation(this.host, agentId, message),
       skipPendingDelivery: (owner: ActiveSpawnState, commandId: string) => delivery.skipPendingDelivery(this.host, owner, commandId),
       registerPreparedUnreadHooks: delivery.registerPreparedUnreadHooks,
       handleFailedCommand: (failedOpts: FailedCommandOpts) => this.handleFailedCommand(failedOpts),

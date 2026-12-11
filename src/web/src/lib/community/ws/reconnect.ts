@@ -1,6 +1,5 @@
 import { refreshForumPostCounts } from "@/hooks/community/use-forum-post-counts"
 import {
-  clearLiveBotActivity,
   isSidebarFollowingBotsKey,
 } from "@/hooks/community/use-channel-following-bots"
 import { reconcileCommunityServerRail } from "./server-rail-reconciliation"
@@ -96,7 +95,6 @@ function getForegroundReconcileState(queryClient: QueryClient, create = false): 
 }
 
 export function noteCommunityWsDisconnect(queryClient: QueryClient) {
-  clearLiveBotActivity(queryClient)
   const state = getForegroundReconcileState(queryClient)
   if (!state) return
   for (const [key, run] of state.runs) {
@@ -465,7 +463,6 @@ async function reconcileFocusedFollowingBots(
   queryClient: QueryClient,
   sub = getCommunityRuntime(queryClient).ui.get().subscription,
 ) {
-  clearLiveBotActivity(queryClient)
   const channelIds = [sub.channelId, sub.secondaryChannelId, sub.dmConversationId]
     .filter((channelId): channelId is string => !!channelId)
   const tasks = channelIds.map((channelId) =>

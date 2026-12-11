@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   cleanupHarness,
   createDO,
+  mockClearBotActivityPresetsOnDisconnect,
+  mockGetBotBinding,
   mockGetMachineByIdForUser,
+  mockGetProfile,
   mockListBotsForMachine,
   mockListServerIdsForUser,
   mockMarkMachineOffline,
@@ -12,6 +15,7 @@ import {
   mockTouchMachineHeartbeat,
   mockTimeoutPendingDiagnosticReportsForMachine,
   mockGetNextPendingDiagnosticDeadlineForMachine,
+  mockUpdateProfile,
   mockUpsertMachineByMachineId,
   resetHarness,
   createMachineDO,
@@ -1222,6 +1226,101 @@ describe("WebSocketDurableObject", () => {
         expect(store.has("community-machine-handle")).toBe(false)
         expect(await storage.getAlarm()).toBeNull()
         expect(mockStubFetch).toHaveBeenCalled()
+      })
+
+      it("skips disconnect preset cleanup and STATUS_UPDATE(null, null) when a fast replacement socket connects mid-transition", async () => {
+        // Case 1: replacement socket attaches while transitionMachineSessionEpoch is in flight -> D1 clear never called.
+        {
+          const { durable, getWebSockets } = createMachineDO({ credentialHash: "epoch-f403-before" })
+          const oldWs = createMachineSocket({ userId: "u_1", machineId: "cm_1" })
+          const newWs = createMachineSocket({ userId: "u_1", machineId: "cm_1" })
+          let liveSockets = [oldWs]
+          getWebSockets.mockImplementation(() => liveSockets)
+
+          let resolveOffline!: () => void
+          mockMarkMachineOffline.mockImplementationOnce(() => new Promise((resolve) => {
+            resolveOffline = () => resolve({
+              id: "cm_1", userId: "u_1", status: "offline", lastSeenAt: "2026-12-11T13:00:00.000Z",
+            })
+          }))
+          mockClearBotActivityPresetsOnDisconnect.mockClear()
+          mockStubFetch.mockClear()
+
+          const closePromise = durable.webSocketClose(oldWs as never, 1006, "dropped", false)
+          await Promise.resolve()
+          liveSockets = [newWs]
+          resolveOffline()
+          await closePromise
+
+          expect(mockClearBotActivityPresetsOnDisconnect).not.toHaveBeenCalled()
+        }
+
+        // Case 2: replacement socket attaches while clearBotActivityPresetsOnDisconnect is in flight ->
+        // no STATUS_UPDATE(null, null) broadcast, and telemetryCache is invalidated so immediate reconnect resync writes D1 + broadcasts.
+        {
+          const { durable, getWebSockets } = createMachineDO({ credentialHash: "epoch-f403-during" })
+          const oldWs = createMachineSocket({ userId: "u_1", machineId: "cm_1" })
+          const newWs = createMachineSocket({ userId: "u_1", machineId: "cm_1" })
+          let liveSockets = [oldWs]
+          getWebSockets.mockImplementation(() => liveSockets)
+          mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli" })
+          mockListServerIdsForUser.mockResolvedValue(["srv_1"])
+          mockGetProfile.mockResolvedValueOnce({ statusEmoji: null, statusText: null })
+
+          // Prime telemetryCache with running status on oldWs.
+          await durable.webSocketMessage(
+            oldWs as never,
+            JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "running" }),
+          )
+          expect(mockUpdateProfile).toHaveBeenCalledTimes(1)
+
+          mockMarkMachineOffline.mockResolvedValueOnce({
+            id: "cm_1", userId: "u_1", status: "offline", lastSeenAt: "2026-12-11T13:00:00.000Z",
+          })
+          let resolveClear!: () => void
+          mockClearBotActivityPresetsOnDisconnect.mockImplementationOnce(() => new Promise((resolve) => {
+            resolveClear = () => resolve([{ botUserId: "bot_1", statusEmoji: null, statusText: null }])
+          }))
+          mockUpdateProfile.mockClear()
+          mockStubFetch.mockClear()
+
+          const closePromise = durable.webSocketClose(oldWs as never, 1006, "dropped", false)
+          for (let i = 0; i < 4; i++) await Promise.resolve()
+          liveSockets = [newWs]
+          resolveClear()
+          await closePromise
+
+          const extractStatusEvents = async () => (await Promise.all(
+            mockStubFetch.mock.calls.map(async ([req]) => {
+              const r = req as Request
+              if (!r.url.endsWith("/room/server-broadcast") && !r.url.endsWith("/community-broadcast")) return null
+              const parsed = JSON.parse(await r.clone().text()) as { type?: string; event?: { type?: string } }
+              return parsed.event ?? parsed
+            }),
+          )).filter((ev) => ev?.type === "community:status.update")
+
+          expect(await extractStatusEvents()).toEqual([])
+
+          // Reconnected socket immediately resyncs running -> must miss invalidated cache, write D1, and broadcast STATUS_UPDATE.
+          mockGetProfile.mockResolvedValueOnce({ statusEmoji: null, statusText: null })
+          mockStubFetch.mockClear()
+          await durable.webSocketMessage(
+            newWs as never,
+            JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "running" }),
+          )
+          expect(mockUpdateProfile).toHaveBeenCalledWith(
+            expect.anything(),
+            "bot_1",
+            { statusEmoji: "⚡", statusText: "Working on it" },
+          )
+          expect(await extractStatusEvents()).toContainEqual(expect.objectContaining({
+            type: "community:status.update",
+            userId: "bot_1",
+            statusEmoji: "⚡",
+            statusText: "Working on it",
+            isBot: true,
+          }))
+        }
       })
     })
 })

@@ -43,7 +43,7 @@ describe("GET /api/community/channels/[id]/following-bots", () => {
     expect(mockListFollowingBotsForChannel).not.toHaveBeenCalled()
   })
 
-  it("returns only minimal public fields (identity, running state, and lastActivityAt) for all following bots", async () => {
+  it("returns only minimal public relation fields (identity and lastActivityAt, no shadow running) for all following bots", async () => {
     mockListFollowingBotsForChannel.mockResolvedValueOnce([
       {
         id: "bot_alli",
@@ -51,8 +51,6 @@ describe("GET /api/community/channels/[id]/following-bots", () => {
         discriminator: "6011",
         image: "/api/community/bots/bot_alli/avatar",
         avatarVersion: 2,
-        statusEmoji: "⚡",
-        statusText: "Working on it",
         followUpdatedAt: "2026-12-04T11:00:00.000Z",
         lastActivityAt: "2026-12-04T11:12:30.000Z",
       },
@@ -62,8 +60,6 @@ describe("GET /api/community/channels/[id]/following-bots", () => {
         discriminator: "9000",
         image: null,
         avatarVersion: 0,
-        statusEmoji: "💤",
-        statusText: "Idle",
         followUpdatedAt: "2026-12-04T10:30:00.000Z",
         lastActivityAt: "2026-12-04T10:30:00.000Z",
       },
@@ -79,7 +75,6 @@ describe("GET /api/community/channels/[id]/following-bots", () => {
         name: "Alli",
         discriminator: "6011",
         avatar: "/api/community/bots/bot_alli/avatar?v=2",
-        running: true,
         lastActivityAt: "2026-12-04T11:12:30.000Z",
       },
       {
@@ -87,7 +82,6 @@ describe("GET /api/community/channels/[id]/following-bots", () => {
         name: "RemoteBot",
         discriminator: "9000",
         avatar: null,
-        running: false,
         lastActivityAt: "2026-12-04T10:30:00.000Z",
       },
     ])
@@ -98,7 +92,6 @@ describe("GET /api/community/channels/[id]/following-bots", () => {
         "id",
         "lastActivityAt",
         "name",
-        "running",
       ])
     }
   })

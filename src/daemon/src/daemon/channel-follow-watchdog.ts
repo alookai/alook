@@ -1,5 +1,4 @@
 import type { DaemonFollowedChannelEntry } from "@alook/shared";
-import type { TypingChannelScope } from "../manager/index.js";
 
 export const FOLLOW_BACKOFF_SCHEDULE_MS = [
   60_000,
@@ -27,7 +26,7 @@ export interface ChannelFollowMutation {
 export interface ChannelFollowWatchdogOptions {
   deliver(
     agentId: string,
-    message: { id: string; text: string; typingChannels?: readonly TypingChannelScope[] },
+    message: { id: string; text: string },
   ): unknown;
   syncAgentFollow?: (agentId: string) => Promise<readonly DaemonFollowedChannelEntry[] | null>;
   onAutoUnfollow?: (agentId: string, entries: DaemonFollowedChannelEntry[]) => Promise<void> | void;
@@ -425,7 +424,6 @@ export class ChannelFollowWatchdog {
       }
 
       const autoUnfollowedEntries: DaemonFollowedChannelEntry[] = [];
-      const typingChannels: TypingChannelScope[] = [];
       for (const item of dueItems) {
         if (item.autoUnfollowed) {
           state.channels.delete(item.key);
@@ -435,9 +433,6 @@ export class ChannelFollowWatchdog {
           const nextDelayMs = this.stepDelayMs(item.slot.backoffStep);
           item.slot.nextDueAtMs = nowMs + nextDelayMs;
           item.slot.remainingMs = null;
-          if (item.entry.channelId) {
-            typingChannels.push({ channelId: item.entry.channelId, channel: item.entry.channel });
-          }
         }
       }
 
@@ -450,7 +445,6 @@ export class ChannelFollowWatchdog {
       const delivered = await this.options.deliver(agentId, {
         id: `${agentId}:follow:${nowMs}`,
         text: prompt,
-        ...(typingChannels.length > 0 ? { typingChannels } : {}),
       });
       if (delivered === false) {
         state.awaitingFollowTurnOutcome = false;
@@ -655,21 +649,6 @@ export class ChannelFollowWatchdog {
     state.syncing = false;
     state.channels.clear();
     this.agents.delete(agentId);
-  }
-
-  findFollowedChannel(
-    agentId: string,
-    target: { channelId?: string; channel?: string },
-  ): DaemonFollowedChannelEntry | undefined {
-    const state = this.agents.get(agentId);
-    if (!state || state.channels.size === 0) return undefined;
-    const key = findMatchingKey(state.channels, target);
-    return key ? state.channels.get(key)?.entry : undefined;
-  }
-
-  getFollowedChannels(agentId: string): DaemonFollowedChannelEntry[] {
-    const state = this.agents.get(agentId);
-    return state ? [...state.channels.values()].map((slot) => slot.entry) : [];
   }
 
   hasFollowedChannels(agentId: string): boolean {

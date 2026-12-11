@@ -124,7 +124,7 @@ class HttpClient {
       const headers = {
         'content-type': 'application/json',
         origin: this.baseUrl,
-        'x-alook-community-contract': '11',
+        'x-alook-community-contract': '12',
       }
       const ck = this.cookieHeader()
       if (ck) headers.cookie = ck
@@ -331,7 +331,7 @@ async function seedDataset(baseUrl, root) {
           authorization: `Bearer ${pair.tokenId}`,
           'content-type': 'application/json',
           origin: owner.baseUrl,
-          'x-alook-community-contract': '11',
+          'x-alook-community-contract': '12',
         },
         body: JSON.stringify({
           hostname: 'perf-offline-host',
@@ -423,7 +423,7 @@ async function seedDataset(baseUrl, root) {
                     authorization: `Bearer ${runnerKey}`,
                     'content-type': 'application/json',
                     origin: owner.baseUrl,
-                    'x-alook-community-contract': '11',
+                    'x-alook-community-contract': '12',
                   },
                   body: '{}',
                 }).catch(() => {})

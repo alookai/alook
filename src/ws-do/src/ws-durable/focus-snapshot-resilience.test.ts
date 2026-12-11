@@ -1,0 +1,128 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import {
+  cleanupHarness,
+  createDO,
+  createUserSocket,
+  mockGetMember,
+  mockListReadableChannelsForUser,
+  mockListServerBotPresenceAndStatuses,
+  mockStubFetch,
+  resetHarness,
+} from "./test-harness"
+import { ChannelAccessCache } from "./channel-access-cache"
+import { createScopeRoomState } from "./scope-room"
+import { handleClientFocusSet } from "./presence-typing"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_FOCUS_SET_EVENT, createLogger, WS_EVENTS } from "@alook/shared"
+
+function createFocusContext() {
+  const { ctx, env, getWebSockets } = createDO()
+  return {
+    getWebSockets,
+    context: {
+      ctx,
+      env,
+      log: createLogger({ service: "focus-resilience-test" }),
+      typingDedup: new Map(),
+      typingFanoutChains: new Map(),
+      typingDedupMs: 5_000,
+      subrequestBatchSize: 16,
+      channelAccessCache: new ChannelAccessCache(),
+      scopeRoom: createScopeRoomState(),
+    },
+  }
+}
+
+describe("handleClientFocusSet transient D1 / DO failure resilience", () => {
+  beforeEach(() => resetHarness())
+  afterEach(() => cleanupHarness())
+
+  function sentEvents(ws: ReturnType<typeof createUserSocket>): Array<Record<string, unknown>> {
+    return ws.send.mock.calls.map(([raw]) => JSON.parse(String(raw)) as Record<string, unknown>)
+  }
+
+  it("omits server scope and botStatuses when listServerBotPresenceAndStatuses rejects so running bots are never wiped", async () => {
+    const { context, getWebSockets } = createFocusContext()
+    const ws = createUserSocket("user_viewer", { communityContract: BUSINESS_SCHEMA_VERSION })
+    getWebSockets.mockReturnValue([ws])
+    mockGetMember.mockResolvedValue({ id: "mem_viewer" })
+    mockListReadableChannelsForUser.mockResolvedValue([{ id: "ch_1" }])
+    mockListServerBotPresenceAndStatuses.mockRejectedValueOnce(new Error("D1_ERROR: transient"))
+    mockStubFetch.mockImplementation(async (req: Request) => {
+      const body = await req.json() as { includeSnapshot?: boolean }
+      if (body.includeSnapshot) {
+        return Response.json({ ok: true, onlineUserIds: ["human_peer"] })
+      }
+      return Response.json({ ok: true })
+    })
+
+    const result = handleClientFocusSet(context, ws as never, ws.deserializeAttachment() as never, {
+      type: COMMUNITY_FOCUS_SET_EVENT,
+      serverId: "srv_1",
+      channelIds: ["ch_1"],
+    })
+    await result
+
+    const events = sentEvents(ws)
+    const presenceFrames = events.filter((e) => e.type === WS_EVENTS.PRESENCE_SNAPSHOT)
+    expect(presenceFrames).toHaveLength(1)
+    expect(presenceFrames[0]).toMatchObject({
+      type: WS_EVENTS.PRESENCE_SNAPSHOT,
+      onlineUserIds: ["human_peer"],
+    })
+    expect(presenceFrames[0]).not.toHaveProperty("scope")
+    expect(presenceFrames[0]).not.toHaveProperty("botStatuses")
+    expect(presenceFrames[0]).not.toHaveProperty("scopeUserIds")
+  })
+
+  it("skips PRESENCE_SNAPSHOT when /room/focus returns 503", async () => {
+    const { context, getWebSockets } = createFocusContext()
+    const ws = createUserSocket("user_viewer", { communityContract: BUSINESS_SCHEMA_VERSION })
+    getWebSockets.mockReturnValue([ws])
+    mockGetMember.mockResolvedValue({ id: "mem_viewer" })
+    mockListReadableChannelsForUser.mockResolvedValue([{ id: "ch_1" }])
+    mockListServerBotPresenceAndStatuses.mockResolvedValue({
+      botUserIds: ["bot_1"],
+      onlineBotUserIds: ["bot_1"],
+      botStatuses: [{ userId: "bot_1", statusEmoji: "⚡", statusText: "Working on it" }],
+    })
+    mockStubFetch.mockImplementation(async () => (
+      Response.json({ error: "scope room storage unavailable" }, { status: 503 })
+    ))
+
+    const result = handleClientFocusSet(context, ws as never, ws.deserializeAttachment() as never, {
+      type: COMMUNITY_FOCUS_SET_EVENT,
+      serverId: "srv_1",
+      channelIds: ["ch_1"],
+    })
+    await result
+
+    const events = sentEvents(ws)
+    expect(events.filter((e) => e.type === WS_EVENTS.PRESENCE_SNAPSHOT)).toEqual([])
+
+    // Failed focus IDs must roll back from socket attachment so an immediate retry succeeds without waiting 8m.
+    const afterFailure = ws.deserializeAttachment() as { focusedServerId?: string | null; focusedChannelIds?: string[] }
+    expect(afterFailure.focusedServerId).toBeNull()
+    expect(afterFailure.focusedChannelIds).toEqual([])
+
+    mockStubFetch.mockImplementation(async (req: Request) => {
+      const body = await req.json() as { includeSnapshot?: boolean }
+      return body.includeSnapshot
+        ? Response.json({ ok: true, onlineUserIds: ["human_peer"] })
+        : Response.json({ ok: true })
+    })
+    await handleClientFocusSet(context, ws as never, ws.deserializeAttachment() as never, {
+      type: COMMUNITY_FOCUS_SET_EVENT,
+      serverId: "srv_1",
+      channelIds: ["ch_1"],
+    })
+    const retryEvents = sentEvents(ws)
+    const serverSnap = retryEvents.find((e) => e.type === WS_EVENTS.PRESENCE_SNAPSHOT && e.scope === "server")
+    expect(serverSnap).toMatchObject({
+      onlineUserIds: ["human_peer", "bot_1"],
+      scope: "server",
+      serverId: "srv_1",
+      // Server scopeUserIds carries bot IDs only (not duplicating human onlineUserIds).
+      scopeUserIds: ["bot_1"],
+    })
+  })
+})

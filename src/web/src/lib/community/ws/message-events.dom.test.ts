@@ -1219,7 +1219,7 @@ describe("useCommunityWs — bot_follow.update", () => {
       botId: "bot_alli",
       state: "following",
       updatedAt: "2026-12-04T12:00:00.000Z",
-      bot: { name: "Alli", discriminator: "6011", avatar: null, running: true },
+      bot: { name: "Alli", discriminator: "6011", avatar: null },
     }))
     expect(spy).not.toHaveBeenCalled()
     expect(capturedQueryClient.getQueryData(key)).toEqual({
@@ -1228,12 +1228,11 @@ describe("useCommunityWs — bot_follow.update", () => {
         name: "Alli",
         discriminator: "6011",
         avatar: null,
-        running: true,
         lastActivityAt: "2026-12-04T12:00:00.000Z",
       }],
     })
 
-    // Live message.create from following bot advances lastActivityAt in place.
+    // Live message.create from following bot does not mutate relation caches.
     const msg = messageResourceFixture({
       id: "m_bot_follow_1",
       channelId: "ch_1",
@@ -1252,7 +1251,7 @@ describe("useCommunityWs — bot_follow.update", () => {
       message: msg,
     }))
     expect(capturedQueryClient.getQueryData<{ bots: Array<{ lastActivityAt: string }> }>(key)?.bots[0]?.lastActivityAt)
-      .toBe("2026-12-04T12:05:00.000Z")
+      .toBe("2026-12-04T12:00:00.000Z")
 
     // Unfollow removes the bot in place with zero HTTP refetch.
     capturedOnMessage!(currentCommunityEventFixture({

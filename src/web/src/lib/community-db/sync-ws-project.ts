@@ -422,6 +422,13 @@ export function projectCommunityWsEventToDb(
       )
       return
     case "community:status.update":
+      if (
+        event.isBot === true
+        || registry.collections.profiles.get(event.userId)?.kind === "bot"
+        || registry.runtime.ws.get().botActivityById.has(event.userId)
+      ) {
+        registry.runtime.ws.actions.setBotActivity(event.userId, event.statusEmoji, event.statusText)
+      }
       projectProfilePatch(registry, event.userId, {
         status: {
           statusEmoji: event.statusEmoji,

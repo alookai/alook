@@ -2,7 +2,7 @@ import type { ChannelFollowMutation } from "../daemon/channel-follow-watchdog.js
 import type { DaemonLocalServices } from "../daemon/local-services.js";
 import type { LocalCommitResult } from "../memory/proxy.js";
 import type { PiiProxy } from "../pii/proxy.js";
-import type { ExternalSendResponse, InboxPullResponse, Message } from "../server/contract.js";
+import type { ExternalSendResponse, Message } from "../server/contract.js";
 import type { Capability } from "./credential-broker.js";
 import type { InboxAckBeaconStore } from "./inbox-ack-beacon-store.js";
 import type { InboxPullObservationFailure } from "./proxy-inbox-observer.js";
@@ -18,11 +18,6 @@ export type CapabilityResolver = (method: string, pathname: string) => Capabilit
 
 export const DEFAULT_CAPABILITY_RESOLVER: CapabilityResolver = resolveProxyCapability;
 
-export interface ProxySendTarget {
-  channel?: string;
-  channelId?: string;
-}
-
 export interface CredentialProxyOptions {
   /** Shared daemon domain services (preferred over individual legacy callbacks). */
   localServices?: Partial<DaemonLocalServices>;
@@ -37,7 +32,6 @@ export interface CredentialProxyOptions {
     agentId: string,
     messages: Message[],
     observationToken?: unknown,
-    ackCursors?: InboxPullResponse["ackCursors"],
   ) => void;
   onInboxPullSettled?: (
     agentId: string,
@@ -51,7 +45,6 @@ export interface CredentialProxyOptions {
     pathname: string,
     metadata?: { propertyType: "emoji" | "tag" | "mark" },
     operation?: string | null,
-    sendTarget?: ProxySendTarget,
   ) => void;
   onChannelFollowMutation?: (input: ChannelFollowMutation) => void;
   onLocalExternalSend?: (input: {

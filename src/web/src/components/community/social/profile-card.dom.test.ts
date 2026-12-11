@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
     botRuntime?: string | null
     statusEmoji?: string | null
     statusText?: string | null
+    presence?: "online" | "offline"
+    kind?: "human" | "bot"
   } | undefined,
   interruptAgent: vi.fn(),
   bots: [{ id: "agent_1", runtime: "claude" }, { id: "user_1", runtime: "claude" }],
@@ -98,7 +100,7 @@ function renderProfile(
   isSelf = false,
 ) {
   mocks.profile = activityStatus
-    ? { statusEmoji: activityStatus.emoji, statusText: activityStatus.text }
+    ? { presence: "online", statusEmoji: activityStatus.emoji, statusText: activityStatus.text }
     : undefined
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -133,6 +135,7 @@ function interactiveProfile(
   bp: "mobile" | "desktop" = "desktop",
 ) {
   mocks.profile = {
+    presence: "online",
     statusEmoji: activityStatus.emoji,
     statusText: activityStatus.text,
   }
@@ -380,6 +383,70 @@ describe("ProfileCard contextual metadata", () => {
     expect(running).toContain(">Stop</button>")
     expect(starting).not.toContain(">Stop</button>")
     expect(nonowner).not.toContain(">Stop</button>")
+  })
+
+  it.each([undefined, "offline"] as const)("suppresses active bot preset and Stop button when presence is %s while preserving custom status", (presence) => {
+    const identity: Profile["identity"] = {
+      kind: "bot",
+      ownerProfile: { id: "owner_1", handle: "Owner#0042" },
+      ownedByViewer: true,
+    }
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    mocks.profile = { presence, statusEmoji: "⚡", statusText: "Working on it" }
+    const activeOffline = renderToStaticMarkup(createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      createElement(ProfileCard, {
+        embedded: true,
+        data: { name: "Ren", userId: "agent_1", avatar: "R", about: "", mutual: 0, identity },
+        x: 0,
+        y: 0,
+        bp: "desktop",
+        onClose: () => undefined,
+      }),
+    ))
+    expect(activeOffline).not.toContain("Working on it")
+    expect(activeOffline).not.toContain(">Stop</button>")
+
+    mocks.profile = { presence, statusEmoji: "🎨", statusText: "Designing" }
+    const customOffline = renderToStaticMarkup(createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      createElement(ProfileCard, {
+        embedded: true,
+        data: { name: "Ren", userId: "agent_1", avatar: "R", about: "", mutual: 0, identity },
+        x: 0,
+        y: 0,
+        bp: "desktop",
+        onClose: () => undefined,
+      }),
+    ))
+    expect(customOffline).toContain("Designing")
+    expect(customOffline).not.toContain(">Stop</button>")
+  })
+
+  it.each([undefined, "offline"] as const)("suppresses offline bot preset via globalProfile.kind='bot' before data.identity finishes loading (%s)", (presence) => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    mocks.profile = {
+      kind: "bot",
+      presence,
+      statusEmoji: "⚡",
+      statusText: "Working on it",
+    }
+    const html = renderToStaticMarkup(createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      createElement(ProfileCard, {
+        embedded: true,
+        data: { name: "Ren", userId: "agent_loading", avatar: "R", about: "", mutual: 0 },
+        x: 0,
+        y: 0,
+        bp: "desktop",
+        onClose: () => undefined,
+      }),
+    ))
+    expect(html).not.toContain("Working on it")
+    expect(html).not.toContain(">Stop</button>")
   })
 
   it("keeps an entered message when asynchronous bot ownership arrives", () => {

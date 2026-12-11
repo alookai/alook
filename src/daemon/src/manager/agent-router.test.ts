@@ -20,7 +20,6 @@ function fakeManager(
     text: string;
     seq?: number;
     includeWakeFooter?: boolean;
-    typingChannels?: ReadonlyArray<{ channelId: string; channel?: string }>;
   }> = [];
   const registers: Array<{ agentId: string; sessionId?: string; launchId?: string }> = [];
   const forgets: string[] = [];
@@ -41,7 +40,6 @@ function fakeManager(
         seq?: number;
         text: string;
         includeWakeFooter?: boolean;
-        typingChannels?: ReadonlyArray<{ channelId: string; channel?: string }>;
       },
     ) {
       delivers.push({
@@ -50,7 +48,6 @@ function fakeManager(
         text: m.text,
         seq: m.seq,
         ...(m.includeWakeFooter !== undefined ? { includeWakeFooter: m.includeWakeFooter } : {}),
-        ...(m.typingChannels !== undefined ? { typingChannels: m.typingChannels } : {}),
       });
       order.push(`deliver:${agentId}`);
       return deliverReturns;
@@ -85,7 +82,6 @@ function fakeChannel() {
   const wakeAcks: Array<{ agentId: string; launchId: string; status: string }> = [];
   const readys: Array<Parameters<HostControlChannel["reportReady"]>[0]> = [];
   const sessionErrors: SessionErrorFrame[] = [];
-  const typings: Array<{ agentId: string; channelId: string }> = [];
   const ch: HostControlChannel = {
     onCommand(cb) {
       handler = cb;
@@ -100,12 +96,9 @@ function fakeChannel() {
     async reportSessionError(frame) {
       sessionErrors.push(frame);
     },
-    reportAgentTyping(info) {
-      typings.push(info);
-    },
     onResync() {},
   };
-  return { ch, wakeAcks, readys, sessionErrors, typings, fire: (c: HostCommand) => handler?.(c) };
+  return { ch, wakeAcks, readys, sessionErrors, fire: (c: HostCommand) => handler?.(c) };
 }
 
 describe("AgentRouter — agent:interrupt", () => {
@@ -700,8 +693,8 @@ describe("AgentRouter — agent:runtime_config_update", () => {
 // restart-family command is handled (none silently missing an arm) AND handled
 // via the shared path (enroll → manager call → running-set add + ready resend).
 // SCOPE: restart family ONLY — `agent:wake` and `agent:stop` are deliberately
-// NOT in this set (they have materially different shapes: wake's typing/DM
-// tracking + bot_runtime_missing acks; stop's reportStoppedAck + no enroll), so
+// NOT in this set (they have materially different shapes: wake's unreadNotice
+// forwarding + bot_runtime_missing acks; stop's reportStoppedAck + no enroll), so
 // this is NOT an "all agent:* commands" completeness check. New restart-family
 // commands are O(1) (add a case delegating to runRestartCommand); a new
 // structurally-different command still writes its own arm.
@@ -1123,113 +1116,35 @@ describe("AgentRouter — logging", () => {
   });
 });
 
-describe("AgentRouter — bot typing indicator", () => {
-  it("first wake (unregistered → running): forwards typingChannels on deliver and emits NO premature typing frame", async () => {
-    const { mgr, delivers } = fakeManager();
-    const { ch, typings, fire } = fakeChannel();
-    const router = new AgentRouter({
-      manager: mgr,
-      channel: ch,
-      runtimeReport: [{ id: "mock" }],
-    });
-    await router.start();
-    await fire({
-      type: "agent:wake",
-      agentId: "bot_1",
-      config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
-      launchId: "l1",
-      unreadNotice: {
-        kind: "unread_notice",
-        channel: "/.dm/peer#0042",
-        latestSeq: 1,
-        channelId: "dm_1",
-      },
-    });
-    expect(typings).toEqual([]);
-    expect(delivers).toHaveLength(1);
-    expect(delivers[0]!.typingChannels).toEqual([
-      { channelId: "dm_1", channel: "/.dm/peer#0042" },
-    ]);
-  });
-
-  it("mid-turn wake on running agent: forwards typingChannels without emitting premature typing before admission", async () => {
-    const { mgr, statuses, delivers } = fakeManager({ bot_1: "running" });
-    const { ch, typings, fire } = fakeChannel();
-    const router = new AgentRouter({
-      manager: mgr,
-      channel: ch,
-      runtimeReport: [{ id: "mock" }],
-    });
-    await router.start();
-    expect(statuses.bot_1).toBe("running");
-    await fire({
-      type: "agent:wake",
-      agentId: "bot_1",
-      config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
-      launchId: "l2",
-      unreadNotice: {
-        kind: "unread_notice",
-        channel: "/.dm/peer2#0042",
-        latestSeq: 3,
-        channelId: "dm_2",
-      },
-    });
-    expect(typings).toEqual([]);
-    expect(delivers).toHaveLength(1);
-    expect(delivers[0]!.typingChannels).toEqual([
-      { channelId: "dm_2", channel: "/.dm/peer2#0042" },
-    ]);
-  });
-
-  it("wake during stopping (beforeStatus=stopping): forwards typingChannels and emits NO typing frame", async () => {
-    const { mgr, delivers } = fakeManager({ bot_1: "stopping" });
-    const { ch, typings, fire } = fakeChannel();
-    const router = new AgentRouter({
-      manager: mgr,
-      channel: ch,
-      runtimeReport: [{ id: "mock" }],
-    });
-    await router.start();
-    await fire({
-      type: "agent:wake",
-      agentId: "bot_1",
-      config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
-      launchId: "l3",
-      unreadNotice: {
-        kind: "unread_notice",
-        channel: "/.dm/peer#0042",
-        latestSeq: 4,
-        channelId: "dm_1",
-      },
-    });
-    expect(typings).toEqual([]);
-    expect(delivers[0]!.typingChannels).toEqual([
-      { channelId: "dm_1", channel: "/.dm/peer#0042" },
-    ]);
-  });
-
-  it("wake without channelId: omits typingChannels and emits NO typing frame", async () => {
-    const { mgr, delivers } = fakeManager();
-    const { ch, typings, fire } = fakeChannel();
-    const router = new AgentRouter({
-      manager: mgr,
-      channel: ch,
-      runtimeReport: [{ id: "mock" }],
-    });
-    await router.start();
-    await fire({
-      type: "agent:wake",
-      agentId: "bot_1",
-      config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
-      launchId: "l4",
-      unreadNotice: {
-        kind: "unread_notice",
-        channel: "/srv_1/general",
-        latestSeq: 5,
-      },
-    });
-    expect(typings).toEqual([]);
-    expect(delivers[0]!.typingChannels).toBeUndefined();
+describe("AgentRouter — wake emits no typing frames", () => {
+  it("delivers wake notices cleanly without emitting any typing frame across unregistered, running, and stopping states", async () => {
+    for (const initialStatuses of [
+      {} as Record<string, "idle" | "starting" | "running" | "stopping">,
+      { bot_1: "running" as const },
+      { bot_1: "stopping" as const },
+    ]) {
+      const { mgr, delivers } = fakeManager(initialStatuses);
+      const { ch, fire } = fakeChannel();
+      const router = new AgentRouter({
+        manager: mgr,
+        channel: ch,
+        runtimeReport: [{ id: "mock" }],
+      });
+      await router.start();
+      await fire({
+        type: "agent:wake",
+        agentId: "bot_1",
+        config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "l1",
+        unreadNotice: {
+          kind: "unread_notice",
+          channel: "/.dm/peer#0042",
+          latestSeq: 1,
+          channelId: "dm_1",
+        },
+      });
+      expect(delivers).toHaveLength(1);
+    }
   });
 });
 

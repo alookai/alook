@@ -11,7 +11,6 @@ import {
   type PreparedUnreadDelivery,
 } from "./manager-trace-types.js";
 import { nowLocalISO } from "../util/local-time.js";
-import type { TypingChannelScope } from "./typing-scope-tracker.js";
 
 export function withFooter(host: ManagerRuntimeHost, text: string, includeWakeFooter = false): string {
   return includeWakeFooter && host.opts.wakePromptFooter
@@ -61,9 +60,6 @@ export function beginPendingDelivery(
   const sessionInstanceId = owner.sessionInstanceId;
   if (!sessionInstanceId || owner.pendingDeliverySpans.has(commandId)) return false;
   owner.inputDeliveries.set(commandId, message);
-  if (message.typingChannels && message.typingChannels.length > 0) {
-    owner.pendingTypingChannels.set(commandId, message.typingChannels);
-  }
   owner.pendingDeliverySpans.set(commandId, {
     sessionInstanceId,
     span,
@@ -145,7 +141,6 @@ export function settlePendingDelivery(
 export function clearCommandHooks(owner: ActiveSpawnState, commandId: string): void {
   owner.pendingUnreadMessages.delete(commandId);
   owner.unreadHooks.delete(commandId);
-  owner.pendingTypingChannels.delete(commandId);
   owner.acceptedCallbacks.delete(commandId);
   owner.pendingTimelineInboxPulls.delete(commandId);
 }
@@ -195,10 +190,9 @@ export async function runUnreadPreparation(
   host: ManagerRuntimeHost,
   agentId: string,
   message: AgentMsg,
-  fallbackTypingChannels?: readonly TypingChannelScope[],
 ): Promise<PreparedUnreadDelivery> {
   try {
-    return await host.opts.prepareUnreadDelivery!(agentId, message, fallbackTypingChannels);
+    return await host.opts.prepareUnreadDelivery!(agentId, message);
   } catch {
     return { kind: "deliver", text: message.text, includeWakeFooter: true };
   }
@@ -221,20 +215,16 @@ export function registerPreparedUnreadHooks(
   commandId: string,
   launchId: string | undefined,
   prepared: Extract<PreparedUnreadDelivery, { kind: "deliver" }>,
-  fallbackTypingChannels?: readonly TypingChannelScope[],
 ): void {
   owner.unreadHooks.set(commandId, {
     launchId,
     onReturned: prepared.onReturned,
     onRejected: prepared.onRejected,
   });
-  const resolvedTypingChannels = prepared.typingChannels ?? fallbackTypingChannels;
-  owner.pendingTypingChannels.delete(commandId);
-  if (prepared.onAccepted || prepared.inlinedMessages?.length || resolvedTypingChannels?.length) {
+  if (prepared.onAccepted || prepared.inlinedMessages?.length) {
     owner.acceptedCallbacks.set(commandId, {
       onAccepted: prepared.onAccepted,
       inlinedMessages: prepared.inlinedMessages,
-      ...(resolvedTypingChannels?.length ? { typingChannels: resolvedTypingChannels } : {}),
     });
   } else {
     owner.acceptedCallbacks.delete(commandId);
@@ -373,16 +363,6 @@ export function notifyCommandAccepted(
   owner.pendingUnreadMessages.delete(commandId);
   const accepted = owner.acceptedCallbacks.get(commandId);
   if (accepted) owner.acceptedCallbacks.delete(commandId);
-  const pendingTyping = owner.pendingTypingChannels.get(commandId);
-  if (pendingTyping) owner.pendingTypingChannels.delete(commandId);
-  const typingChannels = accepted?.typingChannels ?? pendingTyping;
-  if (typingChannels && typingChannels.length > 0) {
-    try {
-      host.opts.onTypingChannelsActivated?.({ agentId, channels: typingChannels });
-    } catch {
-      // Post-acceptance hook must never disrupt runtime event processing.
-    }
-  }
   if (!accepted) return;
   try {
     accepted.onAccepted?.();

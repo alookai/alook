@@ -6,7 +6,7 @@ import { useInfiniteQuery, useMutationState, useQueryClient, replaceEqualDeep, t
 import { apiFetch, toastApiError } from "@/lib/api/client"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, publishCommunityMembersSnapshot } from "@/lib/community-db/sync"
-import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
+import { communityRequestOptions, seedBotActivityFromPatches } from "@/lib/community/account-cache-lifecycle"
 import { beginCommunityProfileSeed, writeCommunityProfilePatches, communityUserProfilePatch } from "@/lib/community/social/profile-seed"
 import { getMemberReadState, useCanonicalProfilesProjection, useServerMemberProjection } from "@/lib/community-db/projections"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
@@ -70,11 +70,14 @@ export const membersPageQueryFn = (serverId: string, search = "", limit?: number
     if (pageParam) params.set("cursor", pageParam)
     if (search) params.set("q", search)
     if (limit) params.set("limit", String(limit))
+    const overlaySnapshot = registry.runtime.ws.actions.beginPresenceSnapshot()
     const path = "/api/community/servers/" + serverId + "/members" + (search ? "/search" : "") + (params.size ? "?" + params : "")
     const data = parseCommunityServerMembersRead(await apiFetch<unknown>(path, communityRequestOptions(client, token, signal, assert)), serverId, registry.accountId!, !!search)
     assert()
     if (data.hasMore && !data.cursor) throw new Error("members page missing cursor")
-    await writeCommunityProfilePatches(data.members.map((member) => communityUserProfilePatch(member.userId, { ...member, ...(member.isBot ? { kind: "bot" as const } : {}) })), registry, { snapshot: profileSnapshot })
+    const patches = data.members.map((member) => communityUserProfilePatch(member.userId, { ...member, ...(member.isBot ? { kind: "bot" as const } : {}) }))
+    await writeCommunityProfilePatches(patches, registry, { snapshot: profileSnapshot })
+    seedBotActivityFromPatches(registry, overlaySnapshot, patches)
     await publishCommunityMembersSnapshot(client, serverId, data.members, { token, signal })
     assert()
     return { members: data.members.map(({ id, userId }) => ({ id, userId })), hasMore: data.hasMore, cursor: data.cursor, limit: data.limit, ...("total" in data ? { total: data.total } : {}), liveRevision: protocol.liveRevision, observed: true, ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}) }

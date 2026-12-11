@@ -172,8 +172,8 @@ async function startMockStagingServer({
 
     response.setHeader('Content-Type', 'application/json')
     if (url.pathname.startsWith('/api/community/')) {
-      assert.equal(request.headers['x-alook-community-contract'], '11')
-      response.setHeader('X-Alook-Community-Contract', '11')
+      assert.equal(request.headers['x-alook-community-contract'], '12')
+      response.setHeader('X-Alook-Community-Contract', '12')
     }
 
     if (request.method === 'POST' && url.pathname === '/api/auth/sign-up/email') {
@@ -266,7 +266,7 @@ async function startMockStagingServer({
     if (serverInvitesMatch) {
       const serverId = decodeURIComponent(serverInvitesMatch[1])
       if (request.method === 'GET') {
-        response.end(JSON.stringify({ contractVersion: 11, serverId, invites: invitesByServer.get(serverId) ?? [] }))
+        response.end(JSON.stringify({ contractVersion: 12, serverId, invites: invitesByServer.get(serverId) ?? [] }))
         return
       }
       if (request.method === 'POST') {
@@ -322,7 +322,7 @@ async function startMockStagingServer({
         const hasMore = loopAccessCursor || afterCursor.length > accessPageSize
         const nextCursor = hasMore ? (loopAccessCursor ? 'stuck-cursor' : slice[slice.length - 1]) : null
         response.end(JSON.stringify({
-          contractVersion: 11,
+          contractVersion: 12,
           channelId,
           relation: 'access',
           members: slice.map(userId => ({ userId })),
@@ -331,7 +331,7 @@ async function startMockStagingServer({
         return
       }
       const members = sortedIds.map(userId => ({ userId }))
-      response.end(JSON.stringify({ contractVersion: 11, channelId, relation: 'access', members }))
+      response.end(JSON.stringify({ contractVersion: 12, channelId, relation: 'access', members }))
       return
     }
 
@@ -364,7 +364,7 @@ async function startMockStagingServer({
       const channelId = decodeURIComponent(channelEnvelopeMatch[1])
       const ch = channels.get(channelId)
       response.end(JSON.stringify({
-        contractVersion: 11,
+        contractVersion: 12,
         channelId,
         channel: ch,
         access: { channelId, canRead: true, canSend: true, canCreateDiscussion: false },

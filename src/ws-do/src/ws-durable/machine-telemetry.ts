@@ -3,8 +3,6 @@ import {
   AgentModelReportSchema,
   DAILY_TOKEN_USAGE_WINDOW_DAYS,
   DailyUsageSnapshotSchema,
-  AgentTypingMessageSchema,
-  AgentTypingStopMessageSchema,
   createDb,
   HostBotAuditEventFrameSchema,
   isBotActivityStatus,
@@ -23,9 +21,6 @@ import { deliverBotErrorDmAlert, recordBotHealthyActivity } from "./bot-error-al
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import {
   broadcastToAudience,
-  dispatchTypingEvent,
-  fanOutTyping,
-  fanOutTypingStop,
   notifyUserDO,
 } from "./presence-typing"
 import {
@@ -240,6 +235,7 @@ export async function handleActivityFrame(
           userId: agentId,
           statusEmoji: preset.emoji,
           statusText: preset.text,
+          isBot: true,
         })
         return
       }
@@ -310,6 +306,7 @@ export async function handleActivityFrame(
           userId: agentId,
           statusEmoji: preset.emoji,
           statusText: preset.text,
+          isBot: true,
         })
       }
     },
@@ -321,105 +318,6 @@ export async function handleActivityFrame(
       context.telemetryCache?.recordModelObservation(identity.machineId, observedModel)
     } catch (err) { context.log.warn("agent model observation write failed", { agentId, err: String(err) }) }
   }
-  return true
-}
-
-/**
- * Daemon typing bypasses the client-inbound eight-second dedup gate. The
- * daemon already meters its heartbeat and the client owns stale-indicator
- * expiry; applying both gates here would make the typing pill flicker.
- * Channel membership and reach are resolved inside the shared typing fan-out,
- * keeping DM pairs, thread participants, and server/roster audiences aligned
- * with human typing frames.
- */
-export async function handleTypingFrame(
-  context: WsDurableContext,
-  parsed: unknown,
-  identity: CommunityMachineIdentity,
-): Promise<boolean> {
-  const typingParse = AgentTypingMessageSchema.safeParse(parsed)
-  if (!typingParse.success) return false
-
-  const { agentId, channelId } = typingParse.data
-  const cached = context.botTypingAuthCache?.get(identity.machineId, agentId, channelId)
-  if (cached) {
-    const event = {
-      type: WS_EVENTS.TYPING_START,
-      channelId,
-      userId: agentId,
-      name: cached.name,
-      discriminator: cached.discriminator,
-    }
-    await dispatchTypingEvent(context, agentId, channelId, event, cached.route)
-    return true
-  }
-
-  const db = createDb(context.env.DB)
-  await handleFrameForBoundBot(context, {
-    frameType: "agent_typing",
-    agentId,
-    machineId: identity.machineId,
-    resolveBinding: () => withD1Retry(
-      () => queries.communityBot.getBotBindingWithOwner(db, agentId),
-      { route: "ws-do:agent-typing-binding" },
-    ),
-    isMatch: (binding) => binding.isActive && binding.machineId === identity.machineId,
-    write: async (binding) => {
-      const event = {
-        type: WS_EVENTS.TYPING_START,
-        channelId,
-        userId: agentId,
-        name: binding.name,
-        discriminator: binding.discriminator,
-      }
-      const route = await fanOutTyping(context, agentId, channelId, event)
-      if (route) {
-        context.botTypingAuthCache?.set(identity.machineId, agentId, channelId, {
-          name: binding.name ?? null,
-          discriminator: binding.discriminator ?? null,
-          route,
-        })
-      }
-    },
-  })
-  return true
-}
-
-/**
- * A stop frame uses the same binding check and reach resolver as a start but
- * never traverses typing dedup. Stops must always land or the pill remains
- * until client-side expiry.
- */
-export async function handleTypingStopFrame(
-  context: WsDurableContext,
-  parsed: unknown,
-  identity: CommunityMachineIdentity,
-): Promise<boolean> {
-  const typingStopParse = AgentTypingStopMessageSchema.safeParse(parsed)
-  if (!typingStopParse.success) return false
-
-  const { agentId, channelId } = typingStopParse.data
-  const db = createDb(context.env.DB)
-  const nowMs = Date.now()
-  await handleFrameForBoundBot(context, {
-    frameType: "agent_typing_stop",
-    agentId,
-    machineId: identity.machineId,
-    resolveBinding: async () => {
-      const cached = context.telemetryCache?.getBotBindingWithOwner(identity.machineId, agentId, nowMs)
-      if (cached) return cached
-      const fetched = await withD1Retry(
-        () => queries.communityBot.getBotBindingWithOwner(db, agentId),
-        { route: "ws-do:agent-typing-stop-binding" },
-      )
-      if (fetched && fetched.machineId === identity.machineId) {
-        context.telemetryCache?.setBotBindingWithOwner(identity.machineId, agentId, fetched, nowMs)
-      }
-      return fetched
-    },
-    isMatch: (binding) => binding.machineId === identity.machineId,
-    write: () => fanOutTypingStop(context, agentId, channelId),
-  })
   return true
 }
 

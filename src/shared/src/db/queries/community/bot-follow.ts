@@ -7,7 +7,6 @@ import {
   communityMessage,
   communityMessageMark,
   communityServer,
-  communityUserProfile,
 } from "../../community-schema";
 import { communityBotBinding } from "../../community-machine-schema";
 import { user } from "../../schema";
@@ -440,8 +439,6 @@ export type ChannelFollowingBotRow = {
   discriminator: string;
   image: string | null;
   avatarVersion: number;
-  statusEmoji: string | null;
-  statusText: string | null;
   followUpdatedAt: string;
   lastActivityAt: string;
 };
@@ -473,8 +470,6 @@ export async function listFollowingBotsForChannel(
       discriminator: user.discriminator,
       image: user.image,
       avatarVersion: user.avatarVersion,
-      statusEmoji: communityUserProfile.statusEmoji,
-      statusText: communityUserProfile.statusText,
       followUpdatedAt: communityBotChannelFollow.updatedAt,
       latestEventAt: sql<string | null>`(SELECT ${communityBotActivityEvent.createdAt} FROM ${communityBotActivityEvent} WHERE ${communityBotActivityEvent.botId} = ${communityBotChannelFollow.botId} ORDER BY ${communityBotActivityEvent.createdAt} DESC, ${communityBotActivityEvent.id} DESC LIMIT 1)`,
     })
@@ -487,10 +482,6 @@ export async function listFollowingBotsForChannel(
     .innerJoin(
       communityBotBinding,
       eq(communityBotBinding.userId, communityBotChannelFollow.botId),
-    )
-    .leftJoin(
-      communityUserProfile,
-      eq(communityUserProfile.userId, communityBotChannelFollow.botId),
     )
     .where(
       and(
@@ -519,8 +510,6 @@ export interface FollowingBotPublicProfileRow {
   discriminator: string;
   image: string | null;
   avatarVersion: number;
-  statusEmoji: string | null;
-  statusText: string | null;
 }
 
 export interface ChannelScopedFollowingBotRow extends FollowingBotPublicProfileRow {
@@ -547,18 +536,12 @@ export async function listFollowingBotsForServer(
       discriminator: user.discriminator,
       image: user.image,
       avatarVersion: user.avatarVersion,
-      statusEmoji: communityUserProfile.statusEmoji,
-      statusText: communityUserProfile.statusText,
       followUpdatedAt: communityBotChannelFollow.updatedAt,
     })
     .from(communityBotChannelFollow)
     .crossJoin(communityChannel)
     .crossJoin(user)
     .crossJoin(communityBotBinding)
-    .leftJoin(
-      communityUserProfile,
-      eq(communityUserProfile.userId, communityBotChannelFollow.botId),
-    )
     .where(
       and(
         isNotNull(communityBotChannelFollow.serverId),
@@ -588,8 +571,6 @@ export async function listFollowingBotsForUserDms(
     discriminator: user.discriminator,
     image: user.image,
     avatarVersion: user.avatarVersion,
-    statusEmoji: communityUserProfile.statusEmoji,
-    statusText: communityUserProfile.statusText,
     followUpdatedAt: communityBotChannelFollow.updatedAt,
   };
   const parentChannel = aliasedTable(communityChannel, "dm_follow_parent");
@@ -609,10 +590,6 @@ export async function listFollowingBotsForUserDms(
       .innerJoin(
         communityBotBinding,
         eq(communityBotBinding.userId, communityBotChannelFollow.botId),
-      )
-      .leftJoin(
-        communityUserProfile,
-        eq(communityUserProfile.userId, communityBotChannelFollow.botId),
       )
       .where(
         and(
@@ -646,10 +623,6 @@ export async function listFollowingBotsForUserDms(
       .crossJoin(communityBotChannelFollow)
       .crossJoin(user)
       .crossJoin(communityBotBinding)
-      .leftJoin(
-        communityUserProfile,
-        eq(communityUserProfile.userId, communityBotChannelFollow.botId),
-      )
       .where(
         and(
           eq(communityChannelMember.userId, viewerUserId),
@@ -690,11 +663,8 @@ export async function getFollowingBotPublicProfile(
       discriminator: user.discriminator,
       image: user.image,
       avatarVersion: user.avatarVersion,
-      statusEmoji: communityUserProfile.statusEmoji,
-      statusText: communityUserProfile.statusText,
     })
     .from(user)
-    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
     .where(and(eq(user.id, botId), eq(user.isBot, true), isNull(user.deletedAt)))
     .limit(1);
 

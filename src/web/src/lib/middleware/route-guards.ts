@@ -1,7 +1,6 @@
 import type { NextRequest, NextResponse } from "next/server"
 import { isDmRef, NOTIFICATION_LEVEL_VALUES, WS_EVENTS, type queries } from "@alook/shared"
 import type { getDb } from "@/lib/db"
-import { isBotActivityActive } from "@/lib/community/bots/bot-activity-status"
 import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 import { resolveTargetForMember } from "@/lib/community/server/resolve-ref.server"
 import { canonicalUserImage } from "@/lib/community/storage"
@@ -55,7 +54,6 @@ export function writeFollowingBotsByChannel(rows: readonly FollowingBotChannelRo
     name: string
     discriminator: string
     avatar: string | null
-    running: boolean
     lastActivityAt: string
   }>> = {}
   for (const row of rows) {
@@ -65,7 +63,6 @@ export function writeFollowingBotsByChannel(rows: readonly FollowingBotChannelRo
       name: row.name,
       discriminator: row.discriminator,
       avatar: canonicalUserImage(row.id, row.image, row.avatarVersion),
-      running: isBotActivityActive(row.statusEmoji, row.statusText),
       lastActivityAt: row.followUpdatedAt,
     })
   }

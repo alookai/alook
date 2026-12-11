@@ -116,8 +116,6 @@ export {
   RuntimeModelDiscoveryResultSchema,
   SessionErrorFrameSchema,
   AgentActivityMessageSchema,
-  AgentTypingMessageSchema,
-  AgentTypingStopMessageSchema,
   AgentSessionMessageSchema,
   MachineHeartbeatAckMessageSchema,
   DiagnosticCommandAckMessageSchema,
@@ -281,6 +279,8 @@ export {
   RUNNING_PRESETS,
   BOT_ACTIVITY_STATUS_PAIRS,
   isBotActivityStatus,
+  isBotActivityRunning,
+  isBotActivityActive,
   pickBotActivityPreset,
 } from "./community/bot-activity-presets";
 

@@ -268,6 +268,7 @@ export async function handleReadyFrame(
           userId: botUserId,
           statusEmoji,
           statusText,
+          isBot: true,
         })
       )
     )

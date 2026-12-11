@@ -53,7 +53,6 @@ import {
   handleMachineUpdated,
   handlePresenceSnapshot,
   handlePresenceUpdate,
-  handleStatusUpdate,
   handleRuntimeModels,
 } from "@/lib/community/ws/presence-machine-events"
 import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
@@ -112,7 +111,7 @@ export const communityWsRegistry = {
   "community:inbox.changed": { handler: handleInboxChanged, reconnectPolicies: ["cached-read-state", "inbox-dms", "all-cached-servers"] },
   "community:presence.update": { handler: handlePresenceUpdate, reconnectPolicies: ["friends", "all-cached-servers", "focused-channel-roster"] },
   "community:presence.snapshot": { handler: handlePresenceSnapshot, reconnectPolicies: ["friends", "all-cached-servers", "focused-channel-roster"] },
-  "community:status.update": { handler: handleStatusUpdate, reconnectPolicies: ["status-overlay", "focused-following-bots", "friends", "all-cached-servers"] },
+  "community:status.update": { reconnectPolicies: ["status-overlay", "focused-following-bots", "friends", "all-cached-servers"] },
   "community:identity.update": { reconnectPolicies: ["identity-surfaces", "status-overlay"] },
   "community:profile.update": { reconnectPolicies: ["identity-surfaces", "status-overlay"] },
   "community:machine.created": { handler: handleMachineCreated, reconnectPolicies: ["machines"] },

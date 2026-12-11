@@ -86,7 +86,7 @@ const communityBotFollowBotSchema = z.strictObject({
   name: string,
   discriminator: string,
   avatar: nullableString,
-  running: z.boolean(),
+  running: z.boolean().optional(),
 })
 
 const communityBotFollowUpdateSchema = z.strictObject({
@@ -106,9 +106,13 @@ const typingFields = {
   discriminator: string.optional(),
 }
 
+const typingTtlMsSchema = z.number().int().min(0).max(60_000)
+
 const communityTypingStartSchema = z.strictObject({
   type: z.literal("community:typing.start"),
   ...typingFields,
+  isBot: z.boolean().optional(),
+  ttlMs: typingTtlMsSchema.optional(),
 })
 
 const communityTypingStopSchema = z.strictObject({
@@ -362,9 +366,19 @@ const communityPresenceUpdateSchema = z.strictObject({
   online: z.boolean(),
 })
 
+const communityBotStatusEntrySchema = z.strictObject({
+  userId: string,
+  statusEmoji: nullableString,
+  statusText: nullableString,
+})
+
 const communityPresenceSnapshotSchema = z.strictObject({
   type: z.literal("community:presence.snapshot"),
   onlineUserIds: z.array(string),
+  scope: z.enum(["server", "direct"]).optional(),
+  serverId: string.optional(),
+  scopeUserIds: z.array(string).optional(),
+  botStatuses: z.array(communityBotStatusEntrySchema).optional(),
 })
 
 const communityStatusUpdateSchema = z.strictObject({
@@ -372,6 +386,7 @@ const communityStatusUpdateSchema = z.strictObject({
   userId: string,
   statusEmoji: nullableString,
   statusText: nullableString,
+  isBot: z.literal(true).optional(),
 })
 
 const communityIdentityUpdateSchema = CommunityResourceProfileSchema.pick({ avatar: true, avatarVersion: true }).extend({

@@ -64,19 +64,29 @@ afterEach(() => {
 })
 
 describe("resolveRunningOwnedBots", () => {
-  it("uses the exact working status instead of online presence", () => {
+  it("includes active online working states (starting/running/stopping) and excludes offline, idle, and inactive bots", () => {
     const result = resolveRunningOwnedBots([
       bot("working-offline", { presence: "offline" }),
-      bot("idle-online"),
-      bot("inactive-working", { isActive: false }),
-      bot("online-without-status"),
+      bot("starting-online", { presence: "online" }),
+      bot("running-online", { presence: "online" }),
+      bot("stopping-online", { presence: "online" }),
+      bot("idle-online", { presence: "online" }),
+      bot("inactive-working", { isActive: false, presence: "online" }),
+      bot("online-without-status", { presence: "online" }),
     ], new Map([
       ["working-offline", { id: "working-offline", presence: "offline", statusEmoji: "⚡", statusText: "Working on it" }],
+      ["starting-online", { id: "starting-online", presence: "online", statusEmoji: "🌀", statusText: "Waking up" }],
+      ["running-online", { id: "running-online", presence: "online", statusEmoji: "⚡", statusText: "Working on it" }],
+      ["stopping-online", { id: "stopping-online", presence: "online", statusEmoji: "🌙", statusText: "Wrapping up" }],
       ["idle-online", { id: "idle-online", presence: "online", statusEmoji: "💤", statusText: "Idle" }],
       ["inactive-working", { id: "inactive-working", presence: "online", statusEmoji: "🛠️", statusText: "Cooking" }],
     ]))
 
-    expect(result.map((item) => item.id)).toEqual(["working-offline"])
+    expect(result.map((item) => item.id)).toEqual([
+      "starting-online",
+      "running-online",
+      "stopping-online",
+    ])
   })
 })
 
