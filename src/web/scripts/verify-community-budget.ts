@@ -20,7 +20,7 @@ export type CommunityBuildBudget = {
 // edits never flake while eager vendor leaks or shell chunk bloat fail builds:
 //   /c, /c/me, /c/me/bots, /c/me/machines initial SSR scripts:
 //     JS  : 19 chunks, 998.7 KiB raw / 322.5 KiB gz (max single chunk 228.3 KiB raw)
-//     CSS : 4 files, 581.7 KiB raw / 93.3 KiB gz
+//     CSS : 3 files, 486.2 KiB raw / 70.8 KiB gz (pre-split: 522.1 KiB raw / 76.0 KiB gz)
 //   /c & /c/[...path] client-reference-manifest JS:
 //     JS  : 14 chunks, 460.8 KiB raw / 157.4 KiB gz
 export const COMMUNITY_BUILD_BUDGET: CommunityBuildBudget = {
@@ -28,9 +28,9 @@ export const COMMUNITY_BUILD_BUDGET: CommunityBuildBudget = {
   maxJsRawBytes: 1180 * 1024,
   maxJsGzipBytes: 385 * 1024,
   maxSingleJsChunkRawBytes: 280 * 1024,
-  maxCssFileCount: 6,
-  maxCssRawBytes: 660 * 1024,
-  maxCssGzipBytes: 115 * 1024,
+  maxCssFileCount: 5,
+  maxCssRawBytes: 560 * 1024,
+  maxCssGzipBytes: 82 * 1024,
   maxClientManifestJsRawBytes: 560 * 1024,
   maxClientManifestJsGzipBytes: 190 * 1024,
   forbiddenInitialJsSubstrings: [

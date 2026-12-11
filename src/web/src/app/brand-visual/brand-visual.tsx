@@ -52,7 +52,7 @@ import {
 import { getLoadedThemePackBodyClasses } from "@/lib/theme/theme-styles"
 import { useEnsureThemePack } from "@/hooks/use-theme-pack-assets"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
-import tn from "@/components/brand/technostalgia.module.css"
+import tn from "@/components/brand/technostalgia-community"
 import { useTheme } from "next-themes"
 import { PaperStickerSpecimen } from "./paper-sticker-specimen"
 import { BlogReadingSpecimen } from "./blog-reading-specimen"

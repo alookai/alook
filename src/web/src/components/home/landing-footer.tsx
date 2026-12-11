@@ -1,7 +1,7 @@
 import { DISCORD_INVITE_URL } from "@/lib/discord-invite"
 import Image from "next/image"
 import { ZoneLink, type PublicZone } from "@/components/layout/public-layout"
-import technostalgia from "@/components/brand/technostalgia.module.css"
+import technostalgia from "@/components/brand/technostalgia"
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link"
 import { BRAND_SLOGAN } from "@/lib/brand-copy"
 import { HandAccent } from "@/components/brand/hand-accent"

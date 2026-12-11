@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import { caveat, dmMono, dmSans, instrumentSerif, literata, vt323 } from "@/app/fonts"
-import technostalgia from "@/components/brand/technostalgia.module.css"
+import technostalgia from "@/components/brand/technostalgia-community"
 import "./globals.css"
 
 export default function ReadmeCaptureLayout({ children }: { children: ReactNode }) {

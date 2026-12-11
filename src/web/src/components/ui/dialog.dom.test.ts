@@ -7,7 +7,7 @@ import { fireEvent, render, screen } from "@/test/react-dom-harness"
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }))
 
 import globalsCss from "../../app/globals.css?raw"
-import technostalgiaCss from "../brand/technostalgia.module.css?raw"
+import technostalgiaCss from "../brand/technostalgia-community.css?raw"
 import {
   AlertDialog,
   AlertDialogCancel,

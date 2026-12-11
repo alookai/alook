@@ -149,15 +149,24 @@ function parseTopLevelCssRules(css: string): ParsedCssRule[] {
 }
 
 const repoRoot = resolve(import.meta.dirname, "../../..")
-const PACK_CSS_PATHS: Readonly<Record<string, { path: string; strictServerPack: boolean }>> = {
+const PACK_CSS_PATHS: Readonly<Record<string, { paths: readonly string[]; themeSelector: string; strictServerPack: boolean }>> = {
   technostalgia: {
-    path: resolve(repoRoot, "src/web/src/components/brand/technostalgia.module.css"),
+    paths: [
+      resolve(repoRoot, "src/web/src/components/brand/technostalgia.css"),
+      resolve(repoRoot, "src/web/src/components/brand/technostalgia-community.css"),
+    ],
+    themeSelector: ".alook-tn",
     strictServerPack: false,
   },
   shipmas: {
-    path: resolve(repoRoot, "src/web/src/components/brand/shipmas.module.css"),
+    paths: [resolve(repoRoot, "src/web/src/components/brand/shipmas.module.css")],
+    themeSelector: ".theme",
     strictServerPack: true,
   },
+}
+
+function readPackRules(entry: { paths: readonly string[] }): ParsedCssRule[] {
+  return entry.paths.flatMap((filePath) => parseTopLevelCssRules(readFileSync(filePath, "utf8")))
 }
 
 describe("theme pack architecture contract", () => {
@@ -170,7 +179,7 @@ describe("theme pack architecture contract", () => {
   it("enforces complete light and dark required semantic tokens on every pack", () => {
     for (const pack of THEME_PACKS) {
       const entry = PACK_CSS_PATHS[pack.id]!
-      const rules = parseTopLevelCssRules(readFileSync(entry.path, "utf8"))
+      const rules = readPackRules(entry)
       const lightVars = new Set<string>()
       const darkVars = new Set<string>()
 
@@ -179,7 +188,7 @@ describe("theme pack architecture contract", () => {
         const hasDarkSelector = selectors.some(
           (sel) => sel.includes('data-theme-mode="dark"') || sel.includes('data-tn-mode="dark"') || sel.includes(".dark"),
         )
-        const hasBaseThemeSelector = selectors.some((sel) => sel === ".theme")
+        const hasBaseThemeSelector = selectors.some((sel) => sel === entry.themeSelector)
         if (hasBaseThemeSelector) {
           for (const key of rule.customProperties) lightVars.add(key)
         }
@@ -212,11 +221,11 @@ describe("theme pack architecture contract", () => {
 
   it("prevents body.theme lock-in and enforces strict selector isolation on server packs", () => {
     for (const [packId, entry] of Object.entries(PACK_CSS_PATHS)) {
-      const rules = parseTopLevelCssRules(readFileSync(entry.path, "utf8"))
+      const rules = readPackRules(entry)
       const bodyThemeSelectors = rules
         .map((r) => r.selector)
-        .filter((sel) => sel.includes(":global(body).theme"))
-      expect(bodyThemeSelectors, `${packId} must not bind rules to :global(body).theme`).toEqual([])
+        .filter((sel) => sel.includes(":global(body).theme") || sel.includes(`body${entry.themeSelector}`))
+      expect(bodyThemeSelectors, `${packId} must not bind rules to body${entry.themeSelector}`).toEqual([])
 
       if (entry.strictServerPack) {
         const forbidden = rules
@@ -275,8 +284,23 @@ describe("theme pack architecture contract", () => {
     }
   })
 
-  it("pairs descendant scoped-host selectors with self-matched .theme[...] selectors in technostalgia.module.css and keeps bare shell-active .theme free of background-color", () => {
-    const rules = parseTopLevelCssRules(readFileSync(PACK_CSS_PATHS.technostalgia!.path, "utf8"))
+  it("keeps technostalgia-community CSS isolated from global root layout and public-route runtime files", () => {
+    const publicRootFiles = [
+      "src/web/src/app/layout.tsx",
+      "src/web/src/lib/theme/pack-registry-runtime.ts",
+      "src/web/src/components/runtime/analytics-consent.tsx",
+      "src/web/src/components/home/landing-footer.tsx",
+      "src/web/src/components/layout/error-content.tsx",
+      "src/web/src/components/layout/not-found-content.tsx",
+    ]
+    for (const relPath of publicRootFiles) {
+      const source = readFileSync(resolve(repoRoot, relPath), "utf8")
+      expect(source, `${relPath} must not import technostalgia-community`).not.toContain("technostalgia-community")
+    }
+  })
+
+  it("pairs descendant scoped-host selectors with self-matched .alook-tn[...] selectors in technostalgia CSS and keeps bare shell-active .alook-tn free of background-color", () => {
+    const rules = readPackRules(PACK_CSS_PATHS.technostalgia!)
     const scopedHostAttrs = [
       "[data-community-rail]",
       '[data-slot="community-app-surface"]',
@@ -291,8 +315,8 @@ describe("theme pack architecture contract", () => {
 
       for (const attr of scopedHostAttrs) {
         const escaped = attr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-        const descendantRe = new RegExp(`\\.theme(?:\\[[^\\]]*\\]|:not\\([^)]*\\))*\\s+${escaped}(?![\\w-])`)
-        const selfMatchRe = new RegExp(`\\.theme(?:\\[[^\\]]*\\]|:not\\([^)]*\\))*${escaped}(?![\\w-])`)
+        const descendantRe = new RegExp(`\\.alook-tn(?:\\[[^\\]]*\\]|:not\\([^)]*\\))*\\s+${escaped}(?![\\w-])`)
+        const selfMatchRe = new RegExp(`\\.alook-tn(?:\\[[^\\]]*\\]|:not\\([^)]*\\))*${escaped}(?![\\w-])`)
         const hasDescendant = selectors.some((sel) => descendantRe.test(sel))
         if (hasDescendant && !selectors.some((sel) => selfMatchRe.test(sel))) {
           missingSelfMatch.push(`${attr} in: ${rule.selector}`)
@@ -301,17 +325,17 @@ describe("theme pack architecture contract", () => {
 
       const isBareShellActiveTheme = selectors.some(
         (sel) =>
-          /^:global\(html(?:\.dark)?\[data-community-(?:shell|startup)-active\]\)\s+\.theme(?:\[[^\]]*\]|:not\([^)]*\))*$/.test(sel),
+          /^html(?:\.dark)?\[data-community-(?:shell|startup)-active\]\s+\.alook-tn(?:\[[^\]]*\]|:not\([^)]*\))*$/.test(sel),
       )
       if (isBareShellActiveTheme && (rule.properties.has("background") || rule.properties.has("background-color"))) {
         bareShellThemeBackgrounds.push(rule.selector)
       }
     }
 
-    expect(missingSelfMatch, "descendant scoped-host rules must also self-match .theme[...]").toEqual([])
+    expect(missingSelfMatch, "descendant scoped-host rules must also self-match .alook-tn[...]").toEqual([])
     expect(
       bareShellThemeBackgrounds,
-      "bare html[data-community-shell-active] .theme must not paint background-color onto scoped overlays/hosts",
+      "bare html[data-community-shell-active] .alook-tn must not paint background-color onto scoped overlays/hosts",
     ).toEqual([])
   })
 })

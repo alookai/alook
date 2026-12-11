@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
-import technostalgia from "@/components/brand/technostalgia.module.css";
+import technostalgia from "@/components/brand/technostalgia";
 import { ArrowLeft, ArrowRight } from "@/components/icons/lucide";
 import { getAllPosts, getPostBySlug } from "@blog/lib/blog/posts";
 import { buildBlogPostingJsonLd } from "@blog/lib/blog/json-ld";

@@ -12,7 +12,7 @@ import { ChannelUnreadIndicator } from "@/components/community/channels/sidebar/
 import { RailIcon } from "@/components/community/shell/rail/rail-icon"
 import { ServerIcon } from "@/components/community/server-icon"
 import { AppSurface } from "@/components/ui/app-surface"
-import technostalgia from "@/components/brand/technostalgia.module.css"
+import technostalgia from "@/components/brand/technostalgia-community"
 import shipmas from "@/components/brand/shipmas.module.css"
 import { COMMUNITY_SIDEBAR_DEFAULT_WIDTH, COMMUNITY_SIDEBAR_MAX_WIDTH, COMMUNITY_SIDEBAR_MIN_WIDTH } from "@/components/community/shell/shell-frame-geometry"
 

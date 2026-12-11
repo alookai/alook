@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { GeneratedAvatar } from "@/components/avatar/generated-avatar";
-import technostalgia from "@/components/brand/technostalgia.module.css";
+import technostalgia from "@/components/brand/technostalgia";
 import { cn } from "@/lib/utils";
 import { BlogCtaLink } from "./blog-cta-link";
 import { buildBlogSignInHref, type BlogConversionCopy } from "@blog/lib/blog/conversion-copy";

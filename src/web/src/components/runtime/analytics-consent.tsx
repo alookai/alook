@@ -21,9 +21,8 @@ import {
 } from "@/lib/analytics-consent"
 import { Button } from "@/components/ui/button"
 import { useAfterWindowLoad } from "@/hooks/use-after-window-load"
-import technostalgia from "@/components/brand/technostalgia.module.css"
+import technostalgia from "@/components/brand/technostalgia"
 import { GeneratedAvatar } from "@/components/avatar/generated-avatar"
-import styles from "./analytics-consent.module.css"
 import { tid } from "@/lib/community/testids"
 
 import { ANALYTICS_ORIGIN } from "@/lib/product-analytics-contract"
@@ -148,6 +147,12 @@ function useAnalyticsConsentChoice() {
   return { choose, saving, error }
 }
 
+const CONSENT_AVATAR_SLOTS = [
+  "left-0 -rotate-7 delay-50",
+  "left-7.25 rotate-3 delay-110",
+  "left-14.5 rotate-8 delay-170",
+] as const
+
 function ConsentButtons({
   saving,
   onChoose,
@@ -168,33 +173,36 @@ function ConsentButtons({
   }, [setAvatarSeeds])
 
   return (
-    <div className={styles.actions}>
+    <div className="grid w-full shrink-0 grid-cols-2 items-end gap-2.25 sm:w-auto">
       <Button
         variant="outline"
         type="button"
-        className={styles.necessaryButton}
+        className="relative z-1 min-h-11 px-4"
         disabled={saving !== null}
         data-testid={tid.analyticsConsentNecessary}
         onClick={() => onChoose("denied")}
       >
         {saving === "denied" ? "Saving…" : "Only necessary"}
       </Button>
-      <span className={styles.allowWrap}>
+      <span className="group relative block pt-7.5">
         <span
-          className={styles.allowAvatars}
+          className="pointer-events-none absolute top-0 right-2 z-0 block h-8 w-22.5"
           aria-hidden="true"
           data-testid={tid.analyticsConsentAvatarCluster}
         >
-          {avatarSeeds.map((seed) => (
-            <span className={styles.allowAvatar} key={seed}>
-              <GeneratedAvatar seed={seed} size="100%" className={styles.generatedAvatar} />
+          {avatarSeeds.map((seed, index) => (
+            <span
+              className={`absolute bottom-0 block size-7.5 origin-bottom translate-y-px drop-shadow-sm transition-transform duration-300 ease-out group-focus-within:-translate-y-2 group-focus-within:-rotate-6 group-hover:-translate-y-2 group-hover:-rotate-6 motion-reduce:transition-none ${CONSENT_AVATAR_SLOTS[index] ?? ""}`}
+              key={seed}
+            >
+              <GeneratedAvatar seed={seed} size="100%" className="size-full rounded-lg" />
             </span>
           ))}
         </span>
         <Button
           type="button"
           variant="default"
-          className={styles.allowButton}
+          className="relative z-1 min-h-11 w-full px-4"
           disabled={saving !== null}
           data-testid={tid.analyticsConsentAllow}
           onClick={() => onChoose("granted")}
@@ -259,18 +267,22 @@ export function AnalyticsPreferenceControl() {
   return (
     <section
       id="analytics-choices"
-      className={`${technostalgia.theme} ${styles.preferenceControl}`}
+      className={`${technostalgia.theme} relative isolate mb-12 grid grid-cols-1 items-stretch gap-3.5 rounded-(--radius) border border-border bg-card p-5.5 text-foreground shadow-(--e1) sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-6`}
       data-testid={tid.analyticsPreferenceControl}
     >
-      <div className={styles.copy}>
-        <p className={styles.eyebrow}>PRIVACY · BROWSER PREFERENCE</p>
-        <h2 className={styles.preferenceHeading}>Measurement choices</h2>
-        <p className={styles.description}>
+      <div className="min-w-0 flex-1">
+        <p className="m-0 mb-1 font-sans text-xs leading-snug font-semibold tracking-widest text-muted-foreground">
+          PRIVACY · BROWSER PREFERENCE
+        </p>
+        <h2 className="m-0 font-sans text-3xl leading-tight font-semibold tracking-normal text-foreground">
+          Measurement choices
+        </h2>
+        <p className="m-0 mt-1.5 font-sans text-sm leading-relaxed text-muted-foreground">
           {ready ? status : "Reading this browser’s choice…"}. Google Ads measures whether an ad
           led to a new Alook account. Choose Only necessary to turn off optional measurement.
         </p>
         {error ? (
-          <p className={styles.error} role="alert">
+          <p className="m-0 mt-1.5 font-sans text-sm leading-relaxed text-destructive" role="alert">
             Couldn’t save this choice. Try again.
           </p>
         ) : null}

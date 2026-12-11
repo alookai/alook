@@ -1,7 +1,7 @@
 import { tutorialTask, tutorialModel } from "@blog/components/guides/example-data";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
-import technostalgia from "@/components/brand/technostalgia.module.css";
+import technostalgia from "@/components/brand/technostalgia";
 import { requiresExplicitModel } from "@alook/shared";
 import Image from "next/image";
 import { ProviderLogo } from "@/components/brand/provider-logo";

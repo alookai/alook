@@ -1,5 +1,5 @@
 import "./globals.css";
-import technostalgia from "@/components/brand/technostalgia.module.css";
+import technostalgia from "@/components/brand/technostalgia";
 import type { Metadata, Viewport } from "next";
 import { CSPProvider } from "@base-ui/react/csp-provider";
 import { AnalyticsConsent } from "@/components/runtime/analytics-consent";

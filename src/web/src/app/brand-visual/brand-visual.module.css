@@ -1,6 +1,6 @@
 /*
  * Layout for the brand visual board. Component styling comes from the real
- * shadcn components plus components/brand/technostalgia.module.css; this file
+ * shadcn components plus components/brand/technostalgia.css and technostalgia-community.css; this file
  * only arranges them and draws composition-only parts (mock app shell rows,
  * illustration stickers).
  */

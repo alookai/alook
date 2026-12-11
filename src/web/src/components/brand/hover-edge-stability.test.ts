@@ -27,12 +27,12 @@ describe("hover-edge stability CSS contracts", () => {
   })
 
   it("provides stationary bottom hit-aprons for self-translating hover targets", () => {
-    const technostalgiaCss = readCss("components/brand/technostalgia.module.css")
-    expect(technostalgiaCss).toMatch(/\.theme\s+\[data-shell\]\s*\{[^}]*overflow:\s*visible\s*!important/)
-    expect(technostalgiaCss).toMatch(/\.theme\s+\[data-shell\]:hover::after\s*\{[^}]*bottom:\s*-2px/)
+    const technostalgiaCss = readCss("components/brand/technostalgia-community.css")
+    expect(technostalgiaCss).toMatch(/\.alook-tn\s+\[data-shell\]\s*\{[^}]*overflow:\s*visible\s*!important/)
+    expect(technostalgiaCss).toMatch(/\.alook-tn\s+\[data-shell\]:hover::after\s*\{[^}]*bottom:\s*-2px/)
     expect(technostalgiaCss).toMatch(/data-channel-header-icon[^\n]*:hover::after\s*\{[^}]*bottom:\s*-2px/)
     expect(technostalgiaCss).toMatch(/data-slot="message-header-identity"[^\n]*:hover::before\s*\{[^}]*bottom:\s*-2px/)
-    expect(technostalgiaCss).toMatch(/\.theme\s+\[data-slot="empty-state-icon"\]:hover::after\s*\{[^}]*bottom:\s*-2px/)
+    expect(technostalgiaCss).toMatch(/\.alook-tn\s+\[data-slot="empty-state-icon"\]:hover::after\s*\{[^}]*bottom:\s*-2px/)
 
     const galleryCss = readCss("components/home/landing-feature-gallery.module.css")
     expect(galleryCss).toMatch(/\.runtimeBadgeLink:hover::after\s*\{[^}]*bottom:\s*-2px/)

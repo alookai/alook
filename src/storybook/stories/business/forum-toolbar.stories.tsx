@@ -1,7 +1,7 @@
 import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { expect, fn, userEvent, waitFor } from "storybook/test"
-import technostalgia from "@/components/brand/technostalgia.module.css"
+import technostalgia from "@/components/brand/technostalgia-community"
 import { ForumView, ForumViewSkeleton } from "@/components/community/channels/forum/forum-view"
 import type { ForumThread } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"

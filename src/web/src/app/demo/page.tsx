@@ -1,6 +1,6 @@
 import type { Metadata } from "next"
 import styles from "@/components/home/landing-interactive-shell.module.css"
-import tn from "@/components/brand/technostalgia.module.css"
+import tn from "@/components/brand/technostalgia-community"
 import LandingInteractiveShell from "@/components/home/landing-interactive-shell"
 import {
   DEFAULT_THEME_PACK_ID,

@@ -2,7 +2,7 @@ import { ZoneLink } from "@/components/layout/public-layout";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link";
 import { buttonVariants } from "@/components/ui/button";
-import technostalgia from "@/components/brand/technostalgia.module.css";
+import technostalgia from "@/components/brand/technostalgia";
 import { cn } from "@/lib/utils";
 import { BlogCtaLink } from "./blog-cta-link";
 import { buildBlogSignInHref } from "@blog/lib/blog/conversion-copy";

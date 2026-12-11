@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { isTauri } from "@alook/shared/mode";
-import technostalgia from "@/components/brand/technostalgia.module.css";
+import technostalgia from "@/components/brand/technostalgia";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { TypewriterVisual } from "@/components/brand/typewriter-visual";
 import { useHydratedClient } from "@/hooks/use-hydrated-client";

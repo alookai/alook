@@ -130,7 +130,7 @@ describe("theme registry", () => {
 
   it("scopes technostalgia channel-row rules to data-channel-tree-row so row child badges are never clipped", () => {
     const css = readFileSync(
-      resolve(__dirname, "../../components/brand/technostalgia.module.css"),
+      resolve(__dirname, "../../components/brand/technostalgia-community.css"),
       "utf8",
     )
     expect(css).toContain("[data-channel-tree-row]")

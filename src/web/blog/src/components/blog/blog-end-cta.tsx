@@ -4,7 +4,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { HandAccent } from "@/components/brand/hand-accent";
 import { CdPlayer, Mac } from "@/components/brand/retro-objects";
-import technostalgia from "@/components/brand/technostalgia.module.css";
+import technostalgia from "@/components/brand/technostalgia";
 import { cn } from "@/lib/utils";
 import { BlogCtaLink } from "./blog-cta-link";
 import { buildBlogSignInHref, type BlogConversionCopy } from "@blog/lib/blog/conversion-copy";

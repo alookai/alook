@@ -5,7 +5,7 @@ import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import technostalgiaCss from "@/components/brand/technostalgia.module.css?raw"
+import technostalgiaCss from "@/components/brand/technostalgia-community.css?raw"
 import { requestNativeBack } from "@/components/ui/native-back-layer"
 import {
   clearMermaidSvgCache,
@@ -218,7 +218,7 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
 
     // Exempt from Technostalgia paper-sticker dialog frame and reset as a frameless viewer
     expect(technostalgiaCss).toContain("[data-message-block-fullscreen],")
-    expect(technostalgiaCss).toContain('.theme [data-slot="dialog-content"][data-message-block-fullscreen],')
+    expect(technostalgiaCss).toContain('.alook-tn [data-slot="dialog-content"][data-message-block-fullscreen],')
 
     opaqueView.unmount()
 

@@ -13,7 +13,7 @@ import {
 } from "@/components/community/shell/shell-frame-geometry"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
 import { DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
-import technostalgia from "@/components/brand/technostalgia.module.css"
+import technostalgia from "@/components/brand/technostalgia-community"
 import shipmas from "@/components/brand/shipmas.module.css"
 
 const BASE_PINNED_DMS: readonly UserBarPinnedDmItem[] = [

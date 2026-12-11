@@ -597,21 +597,21 @@ describe("DecisionCard", () => {
     expect(targetsTab).toHaveAttribute("data-active")
 
     const technostalgiaCss = readFileSync(
-      resolve(dirname(fileURLToPath(import.meta.url)), "../../brand/technostalgia.module.css"),
+      resolve(dirname(fileURLToPath(import.meta.url)), "../../brand/technostalgia.css"),
       "utf8",
     )
-    const indicatorBlock = technostalgiaCss.match(/\.theme \[data-slot="tabs-indicator"\]\s*\{([^}]*)\}/)?.[1] ?? ""
+    const indicatorBlock = technostalgiaCss.match(/\.alook-tn \[data-slot="tabs-indicator"\]\s*\{([^}]*)\}/)?.[1] ?? ""
     expect(indicatorBlock).toMatch(/position:\s*absolute/)
     expect(indicatorBlock).toMatch(/z-index:\s*0/)
     expect(indicatorBlock).toMatch(/transform:\s*translate\(var\(--active-tab-left\),\s*var\(--active-tab-top\)\)/)
     expect(indicatorBlock).not.toMatch(/translate3d\(/)
 
-    const triggerStackBlock = technostalgiaCss.match(/\.theme \[data-slot="tabs-trigger"\]\s*\{([^}]*z-index:\s*1[^}]*)\}/)?.[1] ?? ""
+    const triggerStackBlock = technostalgiaCss.match(/\.alook-tn \[data-slot="tabs-trigger"\]\s*\{([^}]*z-index:\s*1[^}]*)\}/)?.[1] ?? ""
     expect(triggerStackBlock).toMatch(/position:\s*relative/)
     expect(triggerStackBlock).toMatch(/z-index:\s*1/)
 
     const darkActiveTriggerBlock = technostalgiaCss.match(
-      /\.theme\[data-tn-mode="dark"\] \[data-slot="tabs-trigger"\]\[data-active\],\s*\[data-tn-mode="dark"\] \.theme(?::not\(\[data-tn-mode="light"\]\))? \[data-slot="tabs-trigger"\]\[data-active\]\s*\{([^}]*color:[^}]*)\}/,
+      /\.alook-tn\[data-tn-mode="dark"\] \[data-slot="tabs-trigger"\]\[data-active\],\s*\[data-tn-mode="dark"\] \.alook-tn(?::not\(\[data-tn-mode="light"\]\))? \[data-slot="tabs-trigger"\]\[data-active\]\s*\{([^}]*color:[^}]*)\}/,
     )?.[1] ?? ""
     expect(darkActiveTriggerBlock).toMatch(/color:\s*#f2f5ff/)
 
