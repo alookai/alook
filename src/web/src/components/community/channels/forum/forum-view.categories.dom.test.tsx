@@ -22,6 +22,9 @@ const props = {
 it("keeps posts while unknown tags settle to the complete sorted vocabulary", () => {
   const view = render(<ForumView {...props} tagsKnown={false} availableTags={[]} />)
   const card = view.getByTestId(tid.forumThreadCard("post"))
+  expect(card).toHaveAttribute("data-slot", "community-forum-post")
+  expect(view.getByTestId(tid.forumPostList)).not.toHaveAttribute("data-slot", "community-forum-post")
+  expect(card.querySelectorAll('[data-slot="community-forum-post"]')).toHaveLength(0)
   expect(view.getByRole("status", { name: "Loading tag filters" })).toBeVisible()
   expect(view.getByRole("status", { name: "Loading tag filters" })).toHaveClass("h-7")
   expect(view.queryByTestId(tid.forumTagChip("partial"))).toBeNull()

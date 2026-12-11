@@ -71,6 +71,7 @@ async function setupForumRow(options?: {
   storedTag?: string
   type?: "forum" | "text"
   revoked?: boolean
+  postingPolicy?: "everyone" | "admins_only"
   botDefaultPermission?: "write" | "read" | "none"
 }) {
   const owner = await createCommunityQueryOwner()
@@ -145,6 +146,7 @@ async function setupForumRow(options?: {
           type,
           active: options?.active ?? false,
           unread: false,
+          ...(options?.postingPolicy ? { postingPolicy: options.postingPolicy } : {}),
           ...(options?.botDefaultPermission ? { botDefaultPermission: options.botDefaultPermission } : {}),
         },
       ],
@@ -240,8 +242,21 @@ describe("SortableChannel stale Forum row hover/focus prefetch", () => {
     expect(readRow.view.queryByTestId(tid.channelRowBotNone("forum_1"))).toBeNull()
     readRow.view.unmount()
 
-    const noneRow = await setupForumRow({ type: "text", warm: false, botDefaultPermission: "none" })
-    expect(noneRow.view.getByTestId(tid.channelRowBotNone("forum_1"))).toBeInTheDocument()
+    const noneRow = await setupForumRow({
+      type: "text",
+      warm: false,
+      postingPolicy: "admins_only",
+      botDefaultPermission: "none",
+    })
+    const channelRow = noneRow.view.getByTestId(tid.channelRow("forum_1"))
+    const readOnlyIcon = noneRow.view.getByTestId(tid.channelRowReadOnly("forum_1"))
+    const botNoneBadge = noneRow.view.getByTestId(tid.channelRowBotNone("forum_1"))
+    expect(channelRow).toHaveAttribute("data-channel-tree-row", "forum_1")
+    expect(readOnlyIcon).toBeInTheDocument()
+    expect(readOnlyIcon).not.toHaveAttribute("data-channel-tree-row")
+    expect(botNoneBadge).toBeInTheDocument()
+    expect(botNoneBadge).not.toHaveAttribute("data-channel-tree-row")
+    expect(channelRow.querySelectorAll("[data-channel-tree-row]")).toHaveLength(0)
     noneRow.view.unmount()
   })
 })
