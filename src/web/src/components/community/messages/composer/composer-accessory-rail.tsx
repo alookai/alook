@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useMemo } from "react"
+import { memo, useMemo, type ReactNode } from "react"
 import { useSelector } from "@tanstack/react-store"
 import { Forward } from "lucide-react"
 import { MAX_FORWARDED_MESSAGES } from "@alook/shared"
@@ -31,6 +31,7 @@ type ComposerAccessoryRailProps = {
   newVisible?: boolean
   newPending?: boolean
   onNew?: () => void
+  trailingAccessory?: ReactNode
 }
 
 function ScopedComposerAccessoryRail(props: ComposerAccessoryRailProps & { typingScope: string }) {
@@ -86,14 +87,16 @@ function ComposerAccessoryRailView({
   newVisible = false,
   newPending = false,
   onNew,
+  trailingAccessory,
 }: ComposerAccessoryRailProps & { resolvedTypingNames: string[] }) {
   const hasTyping = resolvedTypingNames.length > 0
   const hasScroll = scrollError || scrollMode === "jump" || (scrollCount ?? 0) > 0
   const hasNew = newVisible && !!onNew
+  const hasTrailing = Boolean(trailingAccessory)
   const layout = allocateComposerAccessoryRail({
     left: hasTyping,
     center: hasScroll,
-    right: hasNew,
+    right: hasNew || hasTrailing,
   })
 
   if (layout === "empty") return null
@@ -123,25 +126,36 @@ function ComposerAccessoryRailView({
             <ScrollControl count={scrollCount} mode={scrollMode} onClick={onScroll} error={scrollError} />
           </div>
         )}
-        {hasNew && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            data-testid={tid.scrollToNew}
-            aria-label="Jump to New"
-            aria-busy={newPending}
-            disabled={newPending}
-            onClick={onNew}
+        {(hasNew || hasTrailing) && (
+          <div
             className={cn(
-              "alook-fade-in pointer-events-auto h-full min-w-11 max-w-full gap-1.5 justify-self-end rounded-full border-destructive bg-popover px-2 text-xs font-medium text-destructive shadow-(--e2) hover:bg-muted hover:text-destructive dark:bg-popover dark:hover:bg-accent",
+              "flex h-full min-w-0 max-w-full items-center gap-1.5 justify-self-end",
               layout === "centered" ? "col-start-3" : "col-start-2",
             )}
           >
-            {newPending ? <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
-              : <ArrowUp aria-hidden="true" className="size-3.5 shrink-0" />}
-            <span>New</span>
-          </Button>
+            {hasTrailing && (
+              <div className="alook-fade-in pointer-events-auto flex h-full shrink-0 items-center">
+                {trailingAccessory}
+              </div>
+            )}
+            {hasNew && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid={tid.scrollToNew}
+                aria-label="Jump to New"
+                aria-busy={newPending}
+                disabled={newPending}
+                onClick={onNew}
+                className="alook-fade-in pointer-events-auto h-full min-w-11 max-w-full gap-1.5 rounded-full border-destructive bg-popover px-2 text-xs font-medium text-destructive shadow-(--e2) hover:bg-muted hover:text-destructive dark:bg-popover dark:hover:bg-accent"
+              >
+                {newPending ? <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
+                  : <ArrowUp aria-hidden="true" className="size-3.5 shrink-0" />}
+                <span>New</span>
+              </Button>
+            )}
+          </div>
         )}
       </div>
     </div>

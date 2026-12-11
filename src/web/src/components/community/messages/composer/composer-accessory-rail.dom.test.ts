@@ -118,6 +118,50 @@ describe("ComposerAccessoryRail", () => {
     expect(darkOutlineBlock).toBeDefined()
     expect(darkOutlineBlock).not.toContain("background: transparent")
   })
+
+  it("places a trailing accessory on the same horizontal row as typing (edges) and alongside Jump to New (centered)", () => {
+    const onManage = vi.fn()
+    const trailing = React.createElement(
+      "button",
+      {
+        type: "button",
+        "data-testid": tid.channelReadOnlyManagePosters,
+        onClick: onManage,
+      },
+      "Read-only",
+    )
+
+    const edges = render(React.createElement(ComposerAccessoryRail, {
+      ...baseProps,
+      typingNames: ["Alice"],
+      scrollCount: 0,
+      scrollMode: "scroll",
+      trailingAccessory: trailing,
+    }))
+    const edgesRail = edges.getByTestId(tid.composerAccessoryRail)
+    expect(edgesRail).toHaveAttribute("data-layout", "edges")
+    expect(slotClassName(edges, tid.typingIndicator)).toContain("col-start-1")
+    expect(slotClassName(edges, tid.channelReadOnlyManagePosters)).toContain("col-start-2")
+    fireEvent.click(edges.getByTestId(tid.channelReadOnlyManagePosters))
+    expect(onManage).toHaveBeenCalledOnce()
+    edges.unmount()
+
+    const centered = render(React.createElement(ComposerAccessoryRail, {
+      ...baseProps,
+      typingNames: ["Alice"],
+      scrollCount: 3,
+      scrollMode: "scroll",
+      newVisible: true,
+      onNew: vi.fn(),
+      trailingAccessory: trailing,
+    }))
+    expect(centered.getByTestId(tid.composerAccessoryRail)).toHaveAttribute("data-layout", "centered")
+    expect(slotClassName(centered, tid.typingIndicator)).toContain("col-start-1")
+    expect(slotClassName(centered, tid.scrollToPresent)).toContain("col-start-2")
+    expect(slotClassName(centered, tid.channelReadOnlyManagePosters)).toContain("col-start-3")
+    expect(slotClassName(centered, tid.scrollToNew)).toContain("col-start-3")
+    centered.unmount()
+  })
 })
 
 describe("MessageSelectionFooter", () => {

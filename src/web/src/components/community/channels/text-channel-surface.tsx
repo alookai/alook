@@ -203,6 +203,13 @@ export function TextChannelSurface({
             localSubmitVersion: controller.localSubmitVersion,
             typingScope: controller.typingScope,
             typingUsers: controller.typingUsers,
+            composerAccessoryEnd: canWrite && isReadOnly ? (
+              <ChannelReadOnlyWriterNotice
+                inline
+                canManagePosters={canManagePosters}
+                onManagePosters={canManagePosters ? () => setRightPanel("members") : undefined}
+              />
+            ) : undefined,
             embedded,
             secondary,
           }}
@@ -213,14 +220,7 @@ export function TextChannelSurface({
           }}
           inputActive={inputActive}
           footer={canWrite ? (
-            <>
-              {isReadOnly && (
-                <ChannelReadOnlyWriterNotice
-                  canManagePosters={canManagePosters}
-                  onManagePosters={canManagePosters ? () => setRightPanel("members") : undefined}
-                />
-              )}
-              <Composer
+            <Composer
                 ref={mentionInsertion.composerRef}
                 channel={channelName}
                 context="channel"
@@ -237,7 +237,6 @@ export function TextChannelSurface({
                 deferEditorMount={breakpoint === "mobile" || embedded || secondary}
                 draftKey={`${serverId}/${channelId}`}
               />
-            </>
           ) : (
             <ChannelReadOnlyBanner />
           )}

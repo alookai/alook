@@ -70,6 +70,7 @@ export function renderMessageListView(
             newEligible={controller.newJumpEligible}
             newPending={controller.newJumpPending}
             onNew={controller.jumpToNew}
+            trailingAccessory={props.composerAccessoryEnd}
           />
         ) : (
           <ComposerAccessoryRail
@@ -83,6 +84,7 @@ export function renderMessageListView(
             newVisible={controller.newJumpVisible}
             newPending={controller.newJumpPending}
             onNew={controller.jumpToNew}
+            trailingAccessory={props.composerAccessoryEnd}
           />
         ),
         accessoryFooterSlot,

@@ -347,5 +347,10 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
     expect(nonAdminNotice.getByTestId(tid.channelReadOnlyWriterNotice)).toHaveTextContent("Read-only")
     expect(nonAdminNotice.queryByTestId(tid.channelReadOnlyManagePosters)).toBeNull()
     nonAdminNotice.unmount()
+
+    const inlineAdmin = render(<ChannelReadOnlyWriterNotice inline canManagePosters onManagePosters={onManagePosters} />)
+    expect(inlineAdmin.getByTestId(tid.channelReadOnlyWriterNotice)).toHaveClass("h-full", "shrink-0")
+    expect(inlineAdmin.getByTestId(tid.channelReadOnlyManagePosters)).toHaveClass("h-full", "bg-popover")
+    inlineAdmin.unmount()
   })
 })
