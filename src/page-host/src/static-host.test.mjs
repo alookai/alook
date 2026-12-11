@@ -351,4 +351,18 @@ describe("static HTML page host", () => {
     );
     expect(afterRevoke.status).toBe(404);
   });
+
+  it("declares triggers.crons = [] in wrangler.jsonc when worker.mjs does not export scheduled()", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const workerModule = await import("./worker.mjs");
+    const wranglerConfig = JSON.parse(
+      fs.readFileSync(path.resolve(import.meta.dirname, "../wrangler.jsonc"), "utf8"),
+    );
+
+    expect(typeof workerModule.default?.scheduled).toBe("undefined");
+    // Omitting `triggers` leaves pre-existing Cloudflare Cron Triggers active on deploy
+    // and crashes every tick with "Handler does not export a scheduled() function".
+    expect(wranglerConfig.triggers).toEqual({ crons: [] });
+  });
 });

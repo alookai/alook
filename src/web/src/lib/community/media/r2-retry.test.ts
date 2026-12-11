@@ -67,4 +67,19 @@ describe("withR2Retry", () => {
     expect(fn).toHaveBeenCalledTimes(1)
     expect(sleep).not.toHaveBeenCalled()
   })
+
+  it("retries Network connection lost only when retryNetworkLoss is enabled", async () => {
+    const sleep = vi.fn(async () => {})
+    const err = new Error("Network connection lost.")
+    await expect(withR2Retry(async () => { throw err }, { op: "put", sleep })).rejects.toBe(err)
+    expect(sleep).not.toHaveBeenCalled()
+
+    const fn = vi.fn()
+      .mockRejectedValueOnce(err)
+      .mockResolvedValueOnce("recovered")
+    const result = await withR2Retry(fn, { op: "get", retryNetworkLoss: true, sleep })
+    expect(result).toBe("recovered")
+    expect(fn).toHaveBeenCalledTimes(2)
+    expect(sleep).toHaveBeenCalledTimes(1)
+  })
 })

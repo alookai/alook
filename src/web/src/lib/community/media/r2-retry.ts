@@ -6,15 +6,17 @@ export const R2_TRANSIENT_MAX_RETRIES = 2
 export const R2_TRANSIENT_BASE_DELAY_MS = 50
 
 const R2_INTERNAL_ERROR_PATTERN = /(?:\(\s*10001\s*\)|\bcode\s*[:=]\s*10001\b)/i
+const R2_NETWORK_LOSS_PATTERN = /\bnetwork connection lost\b/i
 
 export type R2RetryOptions = {
   op?: string
   maxRetries?: number
   baseDelayMs?: number
+  retryNetworkLoss?: boolean
   sleep?: (ms: number) => Promise<void>
 }
 
-export function isRetryableR2Error(error: unknown): boolean {
+export function isRetryableR2Error(error: unknown, options: { retryNetworkLoss?: boolean } = {}): boolean {
   const seen = new Set<unknown>()
   let cur: unknown = error
   for (let depth = 0; depth < 4 && cur !== undefined && cur !== null; depth++) {
@@ -25,6 +27,7 @@ export function isRetryableR2Error(error: unknown): boolean {
     }
     const message = cur instanceof Error ? cur.message : typeof cur === "string" ? cur : null
     if (message && R2_INTERNAL_ERROR_PATTERN.test(message)) return true
+    if (options.retryNetworkLoss && message && R2_NETWORK_LOSS_PATTERN.test(message)) return true
     cur = typeof cur === "object" && "cause" in cur ? (cur as { cause?: unknown }).cause : undefined
   }
   return false
@@ -38,6 +41,7 @@ export async function withR2Retry<T>(
 ): Promise<T> {
   const maxRetries = opts.maxRetries ?? R2_TRANSIENT_MAX_RETRIES
   const baseDelayMs = opts.baseDelayMs ?? R2_TRANSIENT_BASE_DELAY_MS
+  const retryNetworkLoss = opts.retryNetworkLoss === true
   const sleep = opts.sleep ?? defaultSleep
   const op = opts.op ?? "r2"
 
@@ -47,7 +51,7 @@ export async function withR2Retry<T>(
       return await fn()
     } catch (error) {
       lastError = error
-      if (!isRetryableR2Error(error)) throw error
+      if (!isRetryableR2Error(error, { retryNetworkLoss })) throw error
       if (attempt === maxRetries) break
       const delayMs = baseDelayMs * 2 ** attempt
       log.warn?.("r2_transient_retry", {

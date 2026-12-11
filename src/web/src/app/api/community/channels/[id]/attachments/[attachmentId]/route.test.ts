@@ -448,4 +448,63 @@ describe("HTML attachment preview mode", () => {
     expect(response.status).toBe(200)
     expect(mockR2Get).toHaveBeenCalledTimes(2)
   })
+
+  it("human (<= 8 MiB): retries transient R2 Network connection lost mid-read and returns 200", async () => {
+    const bytes = new Uint8Array([1, 2, 3, 4, 5])
+    allowPersistedHuman(persistedRow({ size: bytes.length }))
+    mockR2Get
+      .mockResolvedValueOnce(
+        r2Object({
+          size: bytes.length,
+          arrayBuffer: async () => { throw new Error("Network connection lost.") },
+        }),
+      )
+      .mockResolvedValueOnce(r2Object({ size: bytes.length }, bytes))
+
+    const response = await GET(req(), ctx())
+    expect(response.status).toBe(200)
+    expect(mockR2Get).toHaveBeenCalledTimes(2)
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes)
+  })
+
+  it("human (<= 8 MiB): non-retryable mid-read failure returns 500 JSON instead of leaking a broken stream", async () => {
+    allowPersistedHuman(persistedRow({ size: 1024 }))
+    mockR2Get.mockResolvedValue(
+      r2Object({
+        size: 1024,
+        arrayBuffer: async () => { throw new Error("stream corrupted") },
+      }),
+    )
+
+    const response = await GET(req(), ctx())
+    expect(response.status).toBe(500)
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store")
+    expect(await response.json()).toEqual({ error: "internal error", code: "internal" })
+  })
+
+  it("human (> 8 MiB): streams obj.body without buffering and cancels stream on request abort", async () => {
+    const largeSize = 9 * 1024 * 1024
+    const cancel = vi.fn()
+    const arrayBuffer = vi.fn(async () => new ArrayBuffer(0))
+    allowPersistedHuman(persistedRow({ filename: "movie.mp4", contentType: "video/mp4", size: largeSize }))
+    mockR2Get.mockResolvedValue(
+      r2Object({
+        size: largeSize,
+        body: new ReadableStream({ cancel }),
+        arrayBuffer,
+      }),
+    )
+
+    const ac = new AbortController()
+    const abortableReq = new NextRequest("http://localhost/api/community/channels/c1/attachments/att_1", {
+      method: "GET",
+      signal: ac.signal,
+    })
+    const response = await GET(abortableReq, ctx())
+    expect(response.status).toBe(200)
+    expect(arrayBuffer).not.toHaveBeenCalled()
+    ac.abort()
+    await Promise.resolve()
+    expect(cancel).toHaveBeenCalledOnce()
+  })
 })

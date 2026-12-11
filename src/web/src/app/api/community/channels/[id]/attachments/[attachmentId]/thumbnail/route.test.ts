@@ -38,9 +38,9 @@ describe("GET attachment thumbnail", () => {
   })
 
   it("serves private immutable JPEG bytes with nosniff", async () => {
-    const body = new ReadableStream()
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff])
     mockAuthorizeAttachment.mockResolvedValue({ ok: true, row: { thumbnailR2Key: "key.thumb" } })
-    mockR2Get.mockResolvedValue({ body })
+    mockR2Get.mockResolvedValue({ body: new Response(bytes).body, arrayBuffer: async () => bytes.slice().buffer })
     const response = await GET(request, ctx)
     expect(response.status).toBe(200)
     expect(response.headers.get("Vary")).toBe("Authorization")
@@ -49,16 +49,34 @@ describe("GET attachment thumbnail", () => {
     expect(response.headers.get("Content-Disposition")).toBe("inline")
     expect(response.headers.get("Cache-Control")).toBe("private, max-age=31536000, immutable")
     expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes)
   })
 
   it("retries thumbnail R2 get on transient internal error (10001)", async () => {
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff])
     mockAuthorizeAttachment.mockResolvedValue({ ok: true, row: { thumbnailR2Key: "key.thumb" } })
     mockR2Get
       .mockRejectedValueOnce(new Error("get: We encountered an internal error. Please try again. (10001)"))
-      .mockResolvedValueOnce({ body: new ReadableStream() })
+      .mockResolvedValueOnce({ body: new Response(bytes).body, arrayBuffer: async () => bytes.slice().buffer })
 
     const response = await GET(request, ctx)
     expect(response.status).toBe(200)
     expect(mockR2Get).toHaveBeenCalledTimes(2)
+  })
+
+  it("retries thumbnail R2 read when mid-read fails with Network connection lost", async () => {
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff])
+    mockAuthorizeAttachment.mockResolvedValue({ ok: true, row: { thumbnailR2Key: "key.thumb" } })
+    mockR2Get
+      .mockResolvedValueOnce({
+        body: new ReadableStream(),
+        arrayBuffer: async () => { throw new Error("Network connection lost.") },
+      })
+      .mockResolvedValueOnce({ body: new Response(bytes).body, arrayBuffer: async () => bytes.slice().buffer })
+
+    const response = await GET(request, ctx)
+    expect(response.status).toBe(200)
+    expect(mockR2Get).toHaveBeenCalledTimes(2)
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes)
   })
 })
