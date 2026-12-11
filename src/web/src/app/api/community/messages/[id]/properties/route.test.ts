@@ -511,14 +511,100 @@ describe("bot message property route", () => {
     expect(mockResolve).not.toHaveBeenCalled()
   })
 
-  it("blocks PUT and DELETE property mutations with 403 when bot lacks channel write permission", async () => {
+  it("allows emoji and mark set/remove on read-only channels while blocking tag mutations with 403", async () => {
     mockCanUserWriteChannel.mockResolvedValue(false)
-    const putRes = await PUT(mutationRequest("PUT", { type: "mark", value: true }), ctx)
-    expect(putRes.status).toBe(403)
-    const delRes = await DELETE(mutationRequest("DELETE", { type: "emoji", value: "👍" }), ctx)
-    expect(delRes.status).toBe(403)
-    expect(mockMarkMessage).not.toHaveBeenCalled()
+
+    // Forum tag mutations stay gated by channel write permission.
+    mockGetChannelType.mockResolvedValue("forum")
+    const putTag = await PUT(mutationRequest("PUT", { type: "tag", value: ["bug"] }), ctx)
+    expect(putTag.status).toBe(403)
+    expect(await putTag.json()).toEqual({ error: "This channel is read-only" })
+    const delTag = await DELETE(mutationRequest("DELETE", { type: "tag", value: ["bug"] }), ctx)
+    expect(delTag.status).toBe(403)
+    expect(await delTag.json()).toEqual({ error: "This channel is read-only" })
+    expect(mockMutateTags).not.toHaveBeenCalled()
+
+    // Emoji set/remove remain allowed on readable channels.
+    mockGetChannelType.mockResolvedValue("text")
+    const putEmoji = await PUT(mutationRequest("PUT", { type: "emoji", value: "👍" }), ctx)
+    expect(putEmoji.status).toBe(200)
+    expect(await putEmoji.json()).toEqual({ type: "emoji", value: "👍", changed: true })
+    expect(mockSetReaction).toHaveBeenCalledWith(primaryDb, {
+      messageId: "m1",
+      userId: "bot1",
+      emoji: "👍",
+    })
+
+    const delEmoji = await DELETE(mutationRequest("DELETE", { type: "emoji", value: "👍" }), ctx)
+    expect(delEmoji.status).toBe(200)
+    expect(await delEmoji.json()).toEqual({ type: "emoji", value: "👍", changed: false })
+    expect(mockRemoveReaction).toHaveBeenCalledWith(primaryDb, {
+      messageId: "m1",
+      userId: "bot1",
+      emoji: "👍",
+    })
+
+    // Mark set/remove remain allowed on readable channels with follow projection sync.
+    mockGetMessageMark
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "mark1", note: "track", following: true, updatedAt: null })
+    mockListFollowingMarks.mockResolvedValueOnce([
+      { messageId: "m1", channelId: "c1", seq: 7, createdAt: "2026-12-11T00:00:00.000Z" },
+    ])
+    const putMark = await PUT(mutationRequest("PUT", { type: "mark", value: true, note: "track" }), ctx)
+    expect(putMark.status).toBe(200)
+    expect(await putMark.json()).toMatchObject({
+      type: "mark",
+      value: true,
+      following: true,
+      changed: true,
+      follow: {
+        state: "following",
+        channelId: "c1",
+        markRefs: ["/demo#1234/forum#7"],
+      },
+    })
+    expect(mockMarkMessage).toHaveBeenCalledWith(primaryDb, {
+      userId: "bot1",
+      channelId: "c1",
+      messageId: "m1",
+      note: "track",
+    })
+
+    mockHasBotChannelFollow.mockResolvedValueOnce(true)
+    mockListFollowingMarks.mockResolvedValueOnce([])
+    const delMark = await DELETE(mutationRequest("DELETE", { type: "mark", value: true }), ctx)
+    expect(delMark.status).toBe(200)
+    expect(await delMark.json()).toMatchObject({
+      type: "mark",
+      value: true,
+      changed: true,
+      follow: { state: "unfollowed", channelId: "c1" },
+    })
+    expect(mockUnmarkMessage).toHaveBeenCalledWith(primaryDb, {
+      userId: "bot1",
+      messageId: "m1",
+    })
+  })
+
+  it("returns 404 for emoji, mark, and tag mutations when channel permission is none", async () => {
+    mockResolve.mockResolvedValue({ ok: false, status: 404, error: "channel not found" })
+    mockCanUserWriteChannel.mockResolvedValue(false)
+
+    for (const property of [
+      { type: "emoji", value: "👍" },
+      { type: "mark", value: true },
+      { type: "tag", value: ["bug"] },
+    ]) {
+      expect((await PUT(mutationRequest("PUT", property), ctx)).status).toBe(404)
+      expect((await DELETE(mutationRequest("DELETE", property), ctx)).status).toBe(404)
+    }
+    expect(mockCanUserWriteChannel).not.toHaveBeenCalled()
+    expect(mockSetReaction).not.toHaveBeenCalled()
     expect(mockRemoveReaction).not.toHaveBeenCalled()
+    expect(mockMarkMessage).not.toHaveBeenCalled()
+    expect(mockUnmarkMessage).not.toHaveBeenCalled()
+    expect(mockMutateTags).not.toHaveBeenCalled()
   })
 })
 

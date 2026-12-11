@@ -286,10 +286,8 @@ export function evaluateChannelCapability(
 
   switch (capability) {
     case "channel.read":
-      return permission !== "none"
     case "channel.react":
-      if (permission === "none") return false
-      return permission === "write" ? true : isHuman
+      return permission !== "none"
     case "channel.post":
     case "channel.reply_thread":
       return permission === "write"

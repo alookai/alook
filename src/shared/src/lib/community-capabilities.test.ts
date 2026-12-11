@@ -192,10 +192,10 @@ describe("community-capabilities", () => {
     expect(resolveChannelPermission({ postingPolicy: "everyone", botDefaultPermission: "write" }, member, "perm_none")).toBe("none")
     expect(resolveChannelPermission({ postingPolicy: "admins_only", botDefaultPermission: "write" }, member, "poster")).toBe("write")
 
-    // Capability enforcement: read blocks bot react/post while allowing human react; none blocks read/react/post.
+    // Capability enforcement: read allows react while blocking post; none blocks read/react/post.
     const botReadCtx = { isPrivate: false, isCreator: false, isChannelMember: false, postingPolicy: "everyone", botDefaultPermission: "read" }
     expect(evaluateChannelCapability(bot, "channel.read", botReadCtx)).toBe(true)
-    expect(evaluateChannelCapability(bot, "channel.react", botReadCtx)).toBe(false)
+    expect(evaluateChannelCapability(bot, "channel.react", botReadCtx)).toBe(true)
     expect(evaluateChannelCapability(bot, "channel.post", botReadCtx)).toBe(false)
     expect(evaluateChannelCapability(bot, "channel.reply_thread", botReadCtx)).toBe(false)
 
