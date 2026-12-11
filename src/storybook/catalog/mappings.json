@@ -2062,6 +2062,10 @@
       {
         "story": "web-business-product-compositions--channels-messages-and-composer",
         "region": "Forum specimen; loading has its own pending story"
+      },
+      {
+        "story": "web-business-forum-toolbar--responsive-panes",
+        "region": "Wide, Split View, and Mobile container-query toolbar layouts"
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."

@@ -1,4 +1,5 @@
 import rawContractInput0 from "../../../../app/globals.css?raw"
+import rawToolbarCss from "./forum-view.module.css?raw"
 import { beforeEach, describe, it, expect, vi } from "vitest"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -521,6 +522,19 @@ describe("ForumView filter bar / composer swap", () => {
     expect(all).toContain("bg-accent text-foreground")
     expect(all).toContain("h-7")
     expect(all).not.toContain("ring-inset")
+  })
+
+  it("switches toolbar layout by pane width via @container without viewport hidden classes", () => {
+    const html = renderWithAvailableTags([makePost()], ["design", "bug"])
+    expect(html).not.toContain("hidden w-36 sm:block")
+    expect(html).not.toContain("sm:inline-flex")
+    expect(html).toContain('aria-label="Filter forum posts"')
+    expect(html).toContain('aria-label="Sort posts: Recent activity"')
+    expect(rawToolbarCss).toMatch(/container:\s*forum-toolbar\s*\/\s*inline-size/)
+    expect(rawToolbarCss).toMatch(/@container\s+forum-toolbar\s*\(min-width:\s*560px\)/)
+    expect(rawToolbarCss).toMatch(/@container\s+forum-toolbar\s*\(min-width:\s*768px\)/)
+    expect(rawToolbarCss).toMatch(/\.controls\s*\{[^}]*order:\s*1/s)
+    expect(rawToolbarCss).toMatch(/\.tagRailWrap\s*\{[^}]*order:\s*2/s)
   })
 })
 

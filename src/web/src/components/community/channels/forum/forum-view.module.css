@@ -1,0 +1,65 @@
+.toolbarContainer {
+  container: forum-toolbar / inline-size;
+}
+
+.toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.5rem 1rem;
+}
+
+.controls {
+  order: 1;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.searchField {
+  position: relative;
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.tagRailWrap {
+  order: 2;
+  position: relative;
+  min-width: 0;
+  margin-inline: -1rem;
+  overflow-x: clip;
+}
+
+@container forum-toolbar (min-width: 560px) {
+  .toolbar {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .tagRailWrap {
+    order: 1;
+    flex: 1 1 0%;
+    margin-inline: 0;
+  }
+
+  .controls {
+    order: 2;
+    width: auto;
+    flex-shrink: 0;
+  }
+
+  .searchField {
+    flex: 0 0 auto;
+    width: 9rem;
+  }
+}
+
+@container forum-toolbar (min-width: 768px) {
+  .searchField {
+    width: 11rem;
+  }
+}

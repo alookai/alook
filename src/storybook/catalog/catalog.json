@@ -2859,6 +2859,10 @@
         {
           "story": "web-business-product-compositions--channels-messages-and-composer",
           "region": "Forum specimen; loading has its own pending story"
+        },
+        {
+          "story": "web-business-forum-toolbar--responsive-panes",
+          "region": "Wide, Split View, and Mobile container-query toolbar layouts"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -10479,6 +10483,24 @@
       "title": "Web/Business/Development diagnostic",
       "name": "Draggable",
       "source": "src/storybook/stories/business/diagnostic-pill.stories.tsx"
+    },
+    {
+      "id": "web-business-forum-toolbar--responsive-panes",
+      "title": "Web/Business/Forum toolbar",
+      "name": "Responsive Panes",
+      "source": "src/storybook/stories/business/forum-toolbar.stories.tsx"
+    },
+    {
+      "id": "web-business-forum-toolbar--technostalgia-panes",
+      "title": "Web/Business/Forum toolbar",
+      "name": "Technostalgia Panes",
+      "source": "src/storybook/stories/business/forum-toolbar.stories.tsx"
+    },
+    {
+      "id": "web-business-forum-toolbar--read-only-and-skeleton",
+      "title": "Web/Business/Forum toolbar",
+      "name": "Read Only And Skeleton",
+      "source": "src/storybook/stories/business/forum-toolbar.stories.tsx"
     },
     {
       "id": "web-business-forward-message--forward-picker-dialog",
