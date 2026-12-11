@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { tid } from "@/lib/community/testids"
@@ -8,9 +8,18 @@ import {
   ForumSidebarThreadRow,
 } from "./forum-sidebar-thread-row"
 
+const hoverMock = vi.hoisted(() => ({ capable: true }))
+vi.mock("@/hooks/use-hover-capable", () => ({
+  useHoverCapable: () => hoverMock.capable,
+}))
+
 vi.mock("../channel-following-bots", () => ({
   ChannelRowFollowingBots: () => null,
 }))
+
+afterEach(() => {
+  hoverMock.capable = true
+})
 
 function makeThread(overrides: Partial<ForumSidebarThread> = {}): ForumSidebarThread {
   return {
@@ -125,5 +134,53 @@ describe("ForumSidebarThreadRow personal pinning", () => {
     const menuItem = await screen.findByRole("menuitem", { name: "Pin to top" })
     fireEvent.click(menuItem)
     expect(onTogglePin).toHaveBeenCalledExactlyOnceWith(thread)
+  })
+
+  it("omits inline pin buttons on touch devices while keeping the static right-aligned pin indicator and context menu", async () => {
+    hoverMock.capable = false
+    const onSelect = vi.fn()
+    const onTogglePin = vi.fn()
+    const pinnedThread = makeThread({ id: "t-touch-pin", pinnedAt: "2026-10-02T00:00:00.000Z" })
+    const unpinnedThread = makeThread({ id: "t-touch-unpinned", pinnedAt: null })
+    const view = render(
+      <TooltipProvider>
+        <>
+          <ForumSidebarThreadRow
+            parentId="forum-1"
+            thread={pinnedThread}
+            active={false}
+            muted={false}
+            onSelectForumThread={onSelect}
+            onTogglePinThread={onTogglePin}
+          />
+          <ForumSidebarThreadRow
+            parentId="forum-1"
+            thread={unpinnedThread}
+            active={false}
+            muted={false}
+            onSelectForumThread={onSelect}
+            onTogglePinThread={onTogglePin}
+          />
+        </>
+      </TooltipProvider>,
+    )
+
+    expect(view.queryByTestId(tid.threadPinToggle("t-touch-pin"))).toBeNull()
+    expect(view.queryByTestId(tid.threadPinToggle("t-touch-unpinned"))).toBeNull()
+
+    const pinnedRow = view.getByTestId(tid.forumSidebarThread("t-touch-pin"))
+    const pinnedBadge = view.getByTestId(tid.threadPinnedBadge("t-touch-pin"))
+    expect(pinnedRow.contains(pinnedBadge)).toBe(true)
+    expect(pinnedRow.querySelector('[data-slot="forum-sidebar-pinned-indicator"]')).not.toBeNull()
+    expect(pinnedRow.className).not.toContain("pr-9")
+
+    fireEvent.click(pinnedBadge)
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("forum-1", "t-touch-pin")
+    expect(onTogglePin).not.toHaveBeenCalled()
+
+    fireEvent.contextMenu(pinnedRow)
+    const menuItem = await screen.findByRole("menuitem", { name: "Unpin from top" })
+    fireEvent.click(menuItem)
+    expect(onTogglePin).toHaveBeenCalledExactlyOnceWith(pinnedThread)
   })
 })

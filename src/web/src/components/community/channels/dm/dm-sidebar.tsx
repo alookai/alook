@@ -8,6 +8,7 @@ import { useVirtualizer } from "@tanstack/react-virtual"
 import { PinOff, type LucideIcon } from "lucide-react";
 import { Users, Ban, Monitor, Bot, Shield, CalendarDays, MessagesSquare, Pin, Plus } from "@/components/icons/lucide";
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { ConversationResolutionErrorFrame } from "../conversation-resolution-error-frame"
 import { Avatar } from "../../community-avatar"
 import { GroupDmAvatar } from "../../group-dm-avatar"
@@ -52,6 +53,8 @@ const DmSidebarRow = memo(function DmSidebarRow({
 }) {
   const isGroup = dm.kind === "group_dm"
   const isPinned = Boolean(dm.pinnedAt)
+  const hoverCapable = useHoverCapable()
+  const showInlinePinToggle = Boolean(onTogglePinDm) && hoverCapable
   const [menuActivated, setMenuActivated] = useState(false)
   const activateMenu = useCallback(() => {
     if (!menuActivated) setMenuActivated(true)
@@ -75,7 +78,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
         onActivate={handleActivate}
         className={[
           "flex w-full items-center gap-3 rounded-md px-2 py-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-          onTogglePinDm
+          showInlinePinToggle
             ? isPinned
               ? "pr-10 sm:pr-9"
               : "group-hover/dm-row:pr-10 sm:group-hover/dm-row:pr-9 group-focus-within/dm-row:pr-10 sm:group-focus-within/dm-row:pr-9"
@@ -117,7 +120,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
             <span className="size-2 shrink-0 rounded-full bg-primary" />
           </span>
         )}
-        {isPinned && !onTogglePinDm && (
+        {isPinned && !showInlinePinToggle && (
           <span data-slot="dm-sidebar-pinned-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
             <Pin
               data-testid={tid.dmPinnedBadge(dm.id)}
@@ -127,7 +130,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
           </span>
         )}
       </CommunityNavigationLink>
-      {onTogglePinDm && (
+      {showInlinePinToggle && (
         <div className="pointer-events-none absolute inset-y-0 right-2 flex items-center">
           <IconButton
             type="button"

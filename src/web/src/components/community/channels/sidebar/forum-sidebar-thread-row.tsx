@@ -12,6 +12,7 @@ import { selectUnreadPresentation } from "@/lib/community/navigation/unread-pres
 import { ChannelUnreadIndicator } from "./channel-unread-indicator"
 import { ChannelRowFollowingBots } from "../channel-following-bots"
 import { useChannelDragActive } from "./channel-dnd"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 
 export const FORUM_SIDEBAR_ROW_HEIGHT = 28
 
@@ -34,6 +35,8 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
 }) {
   const dragActive = useChannelDragActive()
   const isPinned = Boolean(thread.pinnedAt)
+  const hoverCapable = useHoverCapable()
+  const showInlinePinToggle = Boolean(onTogglePinThread) && hoverCapable
   const [menuActivated, setMenuActivated] = useState(false)
   const activateMenu = useCallback(() => {
     if (!menuActivated) setMenuActivated(true)
@@ -58,7 +61,7 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
       : undefined,
     className: [
       "relative ml-4 flex w-[calc(100%-1rem)] min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-xs font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-      onTogglePinThread
+      showInlinePinToggle
         ? isPinned
           ? "pr-9"
           : "group-hover/thread-row:pr-9 group-focus-within/thread-row:pr-9"
@@ -76,7 +79,7 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
     <>
       <span className="min-w-0 flex-1 truncate">{thread.title}</span>
       <ChannelRowFollowingBots channelId={thread.id} active={active} />
-      {isPinned && !onTogglePinThread && (
+      {isPinned && !showInlinePinToggle && (
         <span data-slot="forum-sidebar-pinned-indicator" className="inline-flex size-6 shrink-0 items-center justify-center">
           <Pin
             data-testid={tid.threadPinnedBadge(thread.id)}
@@ -103,7 +106,7 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
       ) : (
         <button {...rowProps} type="button" onClick={handleSelect}>{content}</button>
       )}
-      {onTogglePinThread && (
+      {showInlinePinToggle && (
         <div className="pointer-events-none absolute inset-y-0 right-2 flex items-center">
           <IconButton
             type="button"
