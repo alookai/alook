@@ -59,17 +59,42 @@ afterEach(() => {
 })
 
 describe("UserBarPinnedDmsDrawer", () => {
-  it("does not mount when there are zero pinned DMs", () => {
+  it("does not mount drawer or collapsed indicator when there are zero pinned DMs", () => {
     const view = render(
-      <UserBarPinnedDmsDrawer
-        items={[]}
-        snapState="expanded"
-        onSnapStateChange={vi.fn()}
-        onPickDm={vi.fn()}
+      <UserBar
+        breakpoint="desktop"
+        user={USER}
+        hasUnread={false}
+        inbox={<div>Inbox</div>}
+        pinnedDms={{
+          items: [],
+          snapState: "expanded",
+          onSnapStateChange: vi.fn(),
+          onPickDm: vi.fn(),
+        }}
       />,
     )
 
     expect(view.queryByTestId(tid.userBarPinnedDms)).toBeNull()
+    expect(view.queryByTestId(tid.userBarPinnedDmsToggle)).toBeNull()
+
+    view.rerender(
+      <UserBar
+        breakpoint="desktop"
+        user={USER}
+        hasUnread={false}
+        inbox={<div>Inbox</div>}
+        pinnedDms={{
+          items: [],
+          snapState: "collapsed",
+          onSnapStateChange: vi.fn(),
+          onPickDm: vi.fn(),
+        }}
+      />,
+    )
+
+    expect(view.queryByTestId(tid.userBarPinnedDms)).toBeNull()
+    expect(view.queryByTestId(tid.userBarPinnedDmsToggle)).toBeNull()
   })
 
   it("renders avatar-only pinned DMs with presence, unread dot, active ring, navigation, and desktop hover tooltip", () => {

@@ -4,7 +4,7 @@ import { memo, useCallback, useId, useRef, useState, type PointerEvent } from "r
 import { Avatar } from "../../community-avatar"
 import { GroupDmAvatar } from "../../group-dm-avatar"
 import { CommunityNavigationLink } from "../community-navigation-link"
-import { Tooltip, TooltipContent } from "@/components/ui/tooltip"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import {
   markHoverTooltipClosed,
@@ -240,6 +240,7 @@ export const UserBarPinnedDmsDrawer = memo(function UserBarPinnedDmsDrawer({
   if (variant === "collapsed" && snapState !== "collapsed") return null
 
   if (snapState === "collapsed") {
+    const expandLabel = `Expand pinned messages (${items.length})`
     return (
       <div
         data-testid={tid.userBarPinnedDms}
@@ -247,34 +248,58 @@ export const UserBarPinnedDmsDrawer = memo(function UserBarPinnedDmsDrawer({
         data-state="collapsed"
         className={styles.collapsedInset}
       >
-        <button
-          type="button"
-          data-testid={tid.userBarPinnedDmsToggle}
-          data-slot="community-user-bar-pinned-dms-handle"
-          aria-expanded={false}
-          aria-label={`Expand pinned messages (${items.length})`}
-          className={cn(
-            styles.collapsedHandle,
-            "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-          )}
-          onPointerDown={(event) => {
-            event.stopPropagation()
-            beginDrag("tab")(event)
-          }}
-          onPointerMove={moveDrag}
-          onPointerUp={endDrag}
-          onPointerCancel={cancelDrag}
-          onClick={(event) => {
-            event.stopPropagation()
-            if (shouldSuppressClick()) return
-            onSnapStateChange("expanded")
-          }}
-          onKeyDown={() => {
-            suppressNextClickRef.current = false
-          }}
-        >
-          <span aria-hidden="true" className={styles.collapsedBar} />
-        </button>
+        <Tooltip>
+          <TooltipTrigger
+            render={(
+              <button
+                type="button"
+                data-testid={tid.userBarPinnedDmsToggle}
+                data-slot="community-user-bar-pinned-dms-handle"
+                aria-expanded={false}
+                aria-label={expandLabel}
+                className={cn(
+                  styles.collapsedHandle,
+                  "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                )}
+                onPointerDown={(event) => {
+                  event.stopPropagation()
+                  beginDrag("tab")(event)
+                }}
+                onPointerMove={moveDrag}
+                onPointerUp={endDrag}
+                onPointerCancel={cancelDrag}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  if (shouldSuppressClick()) return
+                  onSnapStateChange("expanded")
+                }}
+                onKeyDown={() => {
+                  suppressNextClickRef.current = false
+                }}
+              >
+                <svg
+                  aria-hidden="true"
+                  width="30"
+                  height="7"
+                  viewBox="0 0 30 7"
+                  fill="none"
+                  className={styles.collapsedChevron}
+                >
+                  <path
+                    d="M 2.5 5 L 15 2.25 L 27.5 5"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
+            )}
+          />
+          <TooltipContent side="top" sideOffset={6}>
+            {expandLabel}
+          </TooltipContent>
+        </Tooltip>
       </div>
     )
   }

@@ -112,41 +112,48 @@
   align-items: flex-start;
   justify-content: center;
   width: 52px;
-  height: 11px;
-  padding-top: 3px;
+  height: 12px;
+  padding-top: 2px;
   border-radius: 9999px;
   background: transparent;
+  color: color-mix(in oklab, var(--muted-foreground) 44%, transparent);
   touch-action: none;
   cursor: grab;
+  transition: color 150ms ease;
+}
+
+.collapsedHandle:hover,
+.collapsedHandle:focus-visible {
+  color: color-mix(in oklab, var(--muted-foreground) 76%, transparent);
 }
 
 .collapsedHandle:active {
   cursor: grabbing;
 }
 
-.collapsedBar {
-  width: 28px;
-  height: 3px;
-  border-radius: 9999px;
-  background: color-mix(in oklab, var(--muted-foreground) 42%, transparent);
-  transition: background-color 150ms ease, width 150ms ease;
+.collapsedChevron {
+  display: block;
+  flex-shrink: 0;
+  transition: transform 150ms ease;
 }
 
-.collapsedHandle:hover .collapsedBar,
-.collapsedHandle:focus-visible .collapsedBar {
-  width: 34px;
-  background: color-mix(in oklab, var(--muted-foreground) 72%, transparent);
+.collapsedHandle:hover .collapsedChevron,
+.collapsedHandle:focus-visible .collapsedChevron {
+  transform: translateY(-0.5px);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .handleBar,
   .itemLink,
-  .collapsedBar {
+  .collapsedHandle,
+  .collapsedChevron {
     transition: none;
   }
 
   .itemLink:hover,
-  .itemLink:active {
+  .itemLink:active,
+  .collapsedHandle:hover .collapsedChevron,
+  .collapsedHandle:focus-visible .collapsedChevron {
     transform: none;
   }
 }
