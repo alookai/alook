@@ -11,9 +11,15 @@ export function isPublicWorkerCacheName(name: string) {
 
 export function publicWorkerRuntimeCacheNames() {
   const { cacheId } = publicWorkerCacheNames()
-  return { code: `${cacheId}-blog-code`, fonts: `${cacheId}-blog-fonts`, images: `${cacheId}-blog-images` }
+  return {
+    code: `${cacheId}-blog-code`,
+    fonts: `${cacheId}-blog-fonts`,
+    images: `${cacheId}-blog-images`,
+    assets: `${cacheId}-app-assets`,
+  }
 }
 
 export function isPublicWorkerRuntimeCacheName(name: string) {
-  return isPublicWorkerCacheName(name) && /^v\d+-blog-(?:code|fonts|images)$/.test(name.slice(publicCacheIdentity.namespace.length))
+  return isPublicWorkerCacheName(name)
+    && /^v\d+-(?:blog-(?:code|fonts|images)|app-assets)$/.test(name.slice(publicCacheIdentity.namespace.length))
 }

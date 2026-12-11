@@ -23,9 +23,10 @@ describe("current community resources", () => {
       const partial: Record<string, unknown> = { ...value }; delete partial[key]
       expect(CommunityChannelResourceSchema.safeParse(partial).success).toBe(false)
     }
-    for (const fields of [{ archived: 0 }, { topic: null }, { messageCount: -1 }, { position: Infinity }, { resourceComplete: true }]) {
+    for (const fields of [{ archived: 0 }, { topic: null }, { messageCount: -1 }, { position: Infinity }]) {
       expect(CommunityChannelResourceSchema.safeParse({ ...value, ...fields }).success).toBe(false)
     }
+    expect(CommunityChannelResourceSchema.parse({ ...value, resourceComplete: true })).toEqual(value)
   })
   it("rejects incomplete committed messages and old attachment formats", () => {
     const value = communityResourceMessageFixture.message
@@ -106,7 +107,10 @@ describe("conversation entry resource", () => {
   it("preserves a confirmed empty entry without inventing a read pointer", () => {
     const value = entry()
     expect(CommunityConversationEntryReadSchema.parse(value)).toEqual(value)
-    expect(communityReadSchemas().messages.safeParse(value).success).toBe(false)
+    const asOrdinaryMessages = communityReadSchemas().messages.parse(value)
+    expect(asOrdinaryMessages).not.toHaveProperty("selection")
+    expect(asOrdinaryMessages).not.toHaveProperty("readState")
+    expect(asOrdinaryMessages).not.toHaveProperty("viewerId")
   })
 
   it("qualifies the exact New boundary independently of a later read ACK", () => {
@@ -151,8 +155,8 @@ describe("conversation entry resource", () => {
       { ...value, contractVersion: 2 }, { ...value, viewerId: "" },
       { ...value, channel: { ...value.channel, archived: true } },
       { ...value, access: { ...value.access, canRead: false } },
-      { ...value, readProof: { restored: true } },
     ]) expect(CommunityConversationEntryReadSchema.safeParse(input).success).toBe(false)
+    expect(CommunityConversationEntryReadSchema.parse({ ...value, readProof: { restored: true } })).toEqual(value)
   })
 
   it("distinguishes an explicit anchor, a current read anchor and a missing read anchor", () => {

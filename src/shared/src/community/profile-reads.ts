@@ -19,7 +19,7 @@ const card = CommunitySelfProfileReadSchema.omit({ avatar: true }).extend({
 })
 export const CommunityUserCardReadSchema = z.discriminatedUnion("kind", [
   card.extend({ kind: z.literal("human") }),
-  card.extend({ kind: z.literal("bot"), runtime: CommunityResourceProfileSchema.shape.botRuntime, ownerProfile: z.strictObject({ id: CommunityResourceProfileSchema.shape.id, handle: CommunityResourceProfileSchema.shape.ownerHandle.unwrap().unwrap() }), ownedByViewer: CommunityResourceProfileSchema.shape.ownedByViewer.unwrap() }),
+  card.extend({ kind: z.literal("bot"), runtime: CommunityResourceProfileSchema.shape.botRuntime, ownerProfile: z.object({ id: CommunityResourceProfileSchema.shape.id, handle: CommunityResourceProfileSchema.shape.ownerHandle.unwrap().unwrap() }), ownedByViewer: CommunityResourceProfileSchema.shape.ownedByViewer.unwrap() }),
 ])
 
 export function parseCommunityUserCardRead(value: unknown, userId: string, viewerId: string) {
@@ -41,7 +41,7 @@ export const CommunityServerMemberReadSchema = CommunityResourceProfileSchema.pi
 }).superRefine((row, ctx) => {
   if ((row.isBot === true) !== (row.ownerUserId !== undefined)) ctx.addIssue({ code: "custom", message: "Member owner metadata mismatch" })
 })
-const page = z.strictObject({
+const page = z.object({
   viewerId: CommunityResourceProfileSchema.shape.id,
   serverId: CommunityServerMembershipResourceSchema.shape.serverId,
   members: z.array(CommunityServerMemberReadSchema),
@@ -61,20 +61,20 @@ export function parseCommunityServerMembersRead(value: unknown, serverId: string
   return result
 }
 
-export const CommunityUserSearchReadSchema = z.strictObject({ users: z.array(CommunityResourceProfileSchema.pick({ id: true, name: true, discriminator: true, avatarVersion: true }).extend({ image: CommunityResourceProfileSchema.shape.avatar })) })
+export const CommunityUserSearchReadSchema = z.object({ users: z.array(CommunityResourceProfileSchema.pick({ id: true, name: true, discriminator: true, avatarVersion: true }).extend({ image: CommunityResourceProfileSchema.shape.avatar })) })
 
 export type CommunityUserSearchRead = z.infer<typeof CommunityUserSearchReadSchema>
 
 export type CommunitySelfProfileRead = z.infer<typeof CommunitySelfProfileReadSchema>
 
 export const CommunityReactionActorProfileSchema = CommunityResourceProfileSchema.pick({ id: true, name: true, discriminator: true, avatar: true, avatarVersion: true })
-export const CommunityReactionDetailsReadSchema = z.strictObject({
+export const CommunityReactionDetailsReadSchema = z.object({
   messageId: CommunityResourceProfileSchema.shape.id,
   scope: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("server"), serverId: CommunityServerMembershipResourceSchema.shape.serverId, channelId: CommunityResourceProfileSchema.shape.id }),
-    z.strictObject({ kind: z.literal("dm"), channelId: CommunityResourceProfileSchema.shape.id }),
+    z.object({ kind: z.literal("server"), serverId: CommunityServerMembershipResourceSchema.shape.serverId, channelId: CommunityResourceProfileSchema.shape.id }),
+    z.object({ kind: z.literal("dm"), channelId: CommunityResourceProfileSchema.shape.id }),
   ]),
-  actors: z.array(z.strictObject({ userId: CommunityResourceProfileSchema.shape.id, profile: CommunityReactionActorProfileSchema.nullable() })),
+  actors: z.array(z.object({ userId: CommunityResourceProfileSchema.shape.id, profile: CommunityReactionActorProfileSchema.nullable() })),
   emoji: z.string().optional(),
   hasMore: z.boolean().optional(),
   cursor: z.string().nullable().optional(),

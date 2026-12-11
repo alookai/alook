@@ -80,7 +80,10 @@ describe("current conversation entry ingress", () => {
     expect(response.headers.get(COMMUNITY_CONTRACT_HEADER)).toBe(String(BUSINESS_SCHEMA_VERSION))
     const body = await response.json()
     expect(decodeCommunityReadResponse("/api/community/channels/channel/messages?entry=1", "GET", response, body, BUSINESS_SCHEMA_VERSION)).toEqual(value)
-    expect(() => decodeCommunityReadResponse("/api/community/channels/channel/messages", "GET", response, body, BUSINESS_SCHEMA_VERSION)).toThrow()
+    const ordinary = decodeCommunityReadResponse("/api/community/channels/channel/messages", "GET", response, body, BUSINESS_SCHEMA_VERSION)
+    expect(ordinary).not.toHaveProperty("selection")
+    expect(ordinary).not.toHaveProperty("readState")
+    expect(ordinary).not.toHaveProperty("viewerId")
     expect(() => decodeCommunityReadResponse("/api/community/channels/foreign/messages?entry=1", "GET", response, body, BUSINESS_SCHEMA_VERSION)).toThrow("scope mismatch")
   })
 

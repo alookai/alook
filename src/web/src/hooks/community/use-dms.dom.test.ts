@@ -404,7 +404,7 @@ describe("useDms / dmsQueryFn", () => {
 
 
 describe("complete DM read prepublication refusal", () => {
-  it.each(["missing-core", "wrong-peer", "wrong-channel", "wrong-viewer", "duplicate-identity", "missing-unread-seq", "foreign-parent", "foreign-category", "foreign-opener"])("keeps every canonical collection unchanged for a later %s row", async defect => {
+  it.each(["missing-core", "wrong-peer", "wrong-channel", "wrong-viewer", "missing-unread-seq", "foreign-parent", "foreign-category", "foreign-opener"])("keeps every canonical collection unchanged for a later %s row", async defect => {
     const { client, registry } = await createCommunityQueryOwner("viewer");
     const initial = [dm("first"), dm("second")];
     await act(async () => { ingestDms(registry, { conversations: initial }); });
@@ -419,7 +419,6 @@ describe("complete DM read prepublication refusal", () => {
     if (defect === "wrong-peer") second.profile.id = first.profile.id;
     if (defect === "wrong-channel") second.channel.id = "foreign-channel";
     if (defect === "wrong-viewer") second.memberships[0]!.userId = "foreign-viewer";
-    if (defect === "duplicate-identity") Object.assign(second, { name: "Second identity source" });
     if (defect === "foreign-parent") second.channel.parentChannelId = "foreign"
     if (defect === "foreign-category") second.channel.categoryId = "foreign"
     if (defect === "foreign-opener") second.channel.parentMessageId = "foreign"
@@ -432,5 +431,16 @@ describe("complete DM read prepublication refusal", () => {
     expect(beginCommunityProfileSeed(registry).revision).toBe(beforeRevision);
     expect(registry.collections.profiles.get(first.profile.id)?.name).not.toBe("Must not publish first");
     expect(registry.collections.profiles.get(initial[1]!.profile.id)?.name).not.toBe("Must not publish second");
+  });
+
+  it("strips additive or unknown fields from DM read rows before publishing to strict canonical collections", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer");
+    const row = Object.assign(dm("dm-extra"), { name: "Ignored top-level name", futurePinOrder: 1 });
+    apiFetchMock.mockResolvedValueOnce({ conversations: [row] });
+
+    const data = await client.query({ queryKey: communityKeys.dms(), queryFn: dmsProjectedQueryFn(client) });
+    expect(data).toEqual({ ids: ["dm-extra"] });
+    expect(registry.collections.channels.get("dm-extra")).not.toHaveProperty("futurePinOrder");
+    expect(registry.collections.profiles.get("dm-extra-peer")?.name).toBe("dm-extra");
   });
 });

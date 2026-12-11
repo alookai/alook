@@ -9,10 +9,12 @@ const origin = "https://alook.test"
 const code = "/blog-static/_next/static/chunks/article-a.js"
 const font = "/blog-static/_next/static/media/font-a.woff2"
 const image = "/blog/example-article/hero.webp"
+const appAsset = "/_next/static/chunks/main-lazy.js"
 const artificialLimits: PublicRuntimeLimits = {
   code: { maxEntries: 2, maxAgeSeconds: 60 },
   fonts: { maxEntries: 2, maxAgeSeconds: 60 },
   images: { maxEntries: 2, maxAgeSeconds: 60 },
+  assets: { maxEntries: 2, maxAgeSeconds: 60 },
 }
 
 class WorkerFetchEvent extends Event {
@@ -85,35 +87,39 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(
 
 describe("official public runtime strategies with artificial limits", () => {
   it.each([
-    ["code", "maxEntries", 0], ["fonts", "maxEntries", -1], ["images", "maxEntries", 1.5],
+    ["code", "maxEntries", 0], ["fonts", "maxEntries", -1], ["images", "maxEntries", 1.5], ["assets", "maxEntries", 0],
     ["code", "maxEntries", Number.POSITIVE_INFINITY], ["fonts", "maxEntries", Number.NaN], ["images", "maxEntries", Number.MAX_SAFE_INTEGER + 1],
-    ["code", "maxAgeSeconds", 0], ["fonts", "maxAgeSeconds", -1], ["images", "maxAgeSeconds", Number.POSITIVE_INFINITY], ["code", "maxAgeSeconds", Number.NaN],
+    ["code", "maxAgeSeconds", 0], ["fonts", "maxAgeSeconds", -1], ["images", "maxAgeSeconds", Number.POSITIVE_INFINITY], ["assets", "maxAgeSeconds", -1], ["code", "maxAgeSeconds", Number.NaN],
   ] as const)("requires a bounded positive runtime policy: %s %s %s", (kind, field, value) => {
     fixture()
     const limits = { ...artificialLimits, [kind]: { ...artificialLimits[kind], [field]: value } }
     expect(() => createPublicRuntimeCaching(origin, limits)).toThrow(RangeError)
   })
-  it("routes each public Blog type once while leaving Main assets to precache", () => {
+  it("routes each public Blog and Main asset type once while excluding documents and private requests", () => {
     const { routes, strategy } = fixture()
     expect(strategy("code")).toBeInstanceOf(CacheFirst)
     expect(strategy("fonts")).toBeInstanceOf(CacheFirst)
     expect(strategy("images")).toBeInstanceOf(NetworkFirst)
-    for (const path of [code, font, image]) expect(matches(routes, request(path))).toHaveLength(1)
-    for (const path of ["/_next/static/chunks/main.js", "/favicon.ico", "/blog", "/blog/example-article", "/blog/example-article/source/hero.png", "/api/auth/get-session", `${code}?_rsc=one`]) {
-      expect(matches(routes, request(path))).toHaveLength(0)
+    expect(strategy("assets")).toBeInstanceOf(CacheFirst)
+    for (const path of [code, font, image, appAsset, "/_next/static/media/pdf.worker.min.35m0adryw15hm.mjs", "/alook.svg", "/favicon.ico"]) {
+      expect(matches(routes, request(path)), path).toHaveLength(1)
+    }
+    for (const path of ["/c", "/blog", "/blog/example-article", "/blog/example-article/source/hero.png", "/api/auth/get-session", `${code}?_rsc=one`, `${appAsset}?_rsc=one`]) {
+      expect(matches(routes, request(path)), path).toHaveLength(0)
     }
     expect(matches(routes, request(`https://other.test${code}`))).toHaveLength(0)
     expect(matches(routes, request(code, { method: "POST" }))).toHaveLength(0)
     const sensitiveHeaders: HeadersInit[] = [{ Authorization: "fixture" }, { Cookie: "fixture" }, { RSC: "1" }, { "Next-Router-State-Tree": "[]" }, { Accept: "text/x-component" }]
     for (const headers of sensitiveHeaders) {
       expect(matches(routes, request(code, { headers }))).toHaveLength(0)
+      expect(matches(routes, request(appAsset, { headers }))).toHaveLength(0)
     }
     const navigation = request(code)
     Object.defineProperty(navigation, "mode", { value: "navigate" })
     expect(matches(routes, navigation)).toHaveLength(0)
   })
 
-  it.each([["code", code, "application/javascript"], ["fonts", font, "font/woff2"]] as const)("serves a warmed fingerprinted %s URL without another network request", async (kind, path, type) => {
+  it.each([["code", code, "application/javascript"], ["fonts", font, "font/woff2"], ["assets", appAsset, "application/javascript"]] as const)("serves a warmed fingerprinted %s URL without another network request", async (kind, path, type) => {
     const { strategy, network } = fixture()
     network.mockImplementation(async () => response("first", type))
     expect(await (await read(strategy(kind), path)).text()).toBe("first")

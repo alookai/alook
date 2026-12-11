@@ -55,9 +55,17 @@ describe("public service worker cache boundary", () => {
     ["/blog-static/_next/static/chunks/blog.css", "code"],
     ["/blog-static/_next/static/media/font.woff2", "fonts"],
     ["/blog/example-article/hero.webp", "images"],
-    [script, undefined],
+    [script, "assets"],
+    ["/_next/static/chunks/styles123.css", "assets"],
+    ["/_next/static/media/font123.woff2", "assets"],
+    ["/_next/static/media/pdf.worker.min.35m0adryw15hm.mjs", "assets"],
+    ["/alook.svg", "assets"],
+    ["/icon-192.png", "assets"],
+    ["/favicon.ico", "assets"],
+    ["/c", undefined],
     ["/blog/example-article", undefined],
-  ])("separates Blog runtime classes from Main precache and document paths: %s", (path, kind) => {
+    ["/api/auth/get-session", undefined],
+  ])("classifies Blog and Main public runtime assets while excluding document and API paths: %s", (path, kind) => {
     expect(publicRuntimeAssetKind(path!)).toBe(kind)
   })
   it.each([

@@ -320,7 +320,7 @@ describe("community DB sync", () => {
       ingestMessages(db, "c1", decoded.messages)
       expect(db.collections.messages.get(full.id)?.attachments).toEqual([])
     }
-    expect(() => ingestMessages(db, "c1", [{ ...full, resourceComplete: true }])).toThrow()
+    ingestMessages(db, "c1", [{ ...full, resourceComplete: true }])
     expect(db.collections.messages.get(full.id)).not.toHaveProperty("resourceComplete")
   })
 
@@ -375,8 +375,8 @@ describe("community DB sync", () => {
     expect(db.collections.channels.get(full.id)).toMatchObject({ name: "Renamed", topic: "Full topic", createdAt: "created", lastMessageAt: "last", messageCount: 7 })
     const before = db.collections.channels.get(full.id)
     expect(() => ingestServerDetail(db, { ...detail, channels: [{ id: full.id, name: "Weak" }] } as never)).toThrow()
-    expect(() => ingestServerDetail(db, { ...detail, channels: [{ ...full, resourceComplete: true }] } as never)).toThrow()
-    expect(db.collections.channels.get(full.id)).toEqual(before)
+    ingestServerDetail(db, { ...detail, channels: [{ ...full, resourceComplete: true }] } as never)
+    expect(db.collections.channels.get(full.id)).not.toHaveProperty("resourceComplete")
     ingestServerDetail(db, { ...detail, channels: [{ ...full, name: "Renamed", archived: true }] })
     expect(db.collections.channels.get(full.id)).toMatchObject({ archived: true, topic: "Full topic", createdAt: "created", lastMessageAt: "last", messageCount: 7 })
     expect(db.collections.channels.get(full.id)).not.toHaveProperty("resourceComplete")

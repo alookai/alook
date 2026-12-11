@@ -166,8 +166,8 @@ describe("projectCommunityMessageCreate", () => {
       replyTo,
       approval,
     }))
-    expect(() => projectCommunityMessageCreate(Object.assign({}, wire(), { storageMetadata: { legacy: true } }), "channel-1"))
-      .toThrow()
+    expect(projectCommunityMessageCreate(Object.assign({}, wire(), { storageMetadata: { legacy: true } }), "channel-1"))
+      .not.toHaveProperty("storageMetadata")
   })
 
   it("keeps valid embed fields and omits an entirely malformed field list", () => {

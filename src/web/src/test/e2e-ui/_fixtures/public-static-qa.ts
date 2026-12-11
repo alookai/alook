@@ -108,7 +108,7 @@ export function releaseAssets(name: ReleaseName): QaAsset[] {
   return requiredQaManifest().releases[name].assets
 }
 
-export function runtimeName(kind: "code" | "fonts" | "images") {
+export function runtimeName(kind: "code" | "fonts" | "images" | "assets") {
   return publicWorkerRuntimeCacheNames()[kind]
 }
 

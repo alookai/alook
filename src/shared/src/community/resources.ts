@@ -15,7 +15,7 @@ export const COMMUNITY_CONVERSATION_ANCHOR_MISSING = "conversation_anchor_missin
 export const COMMUNITY_INBOX_CONTEXT_HEADER = "x-alook-inbox-context"
 const storedArchivedSchema = z.union([z.boolean(), z.literal(0), z.literal(1)]).transform((value) => value === true || value === 1)
 
-export const CommunityServerResourceSchema = z.strictObject({
+export const CommunityServerResourceSchema = z.object({
   id: z.string().min(1),
   position: z.number().int().nonnegative(),
   name: z.string(),
@@ -31,7 +31,7 @@ export const CommunityServerResourceSchema = z.strictObject({
   theme: z.string().nullable().optional(),
 })
 
-export const CommunityCategoryResourceSchema = z.strictObject({
+export const CommunityCategoryResourceSchema = z.object({
   id: z.string().min(1),
   serverId: z.string().min(1),
   name: z.string(),
@@ -40,7 +40,7 @@ export const CommunityCategoryResourceSchema = z.strictObject({
   creatorId: z.string().nullable(),
 })
 
-export const CommunityChannelResourceSchema = z.strictObject({
+export const CommunityChannelResourceSchema = z.object({
   id,
   type: z.enum(["text", "forum", "thread", "dm", "group_dm"]),
   serverId: nullableId,
@@ -65,14 +65,14 @@ export const CommunityChannelIdentitySchema = CommunityChannelResourceSchema.pic
   parentMessageId: true, creatorId: true, archived: true, lastMessageAt: true, createdAt: true,
 }).strip()
 
-export const CommunityAccessDecisionSchema = z.strictObject({
+export const CommunityAccessDecisionSchema = z.object({
   channelId: id,
   canRead: z.boolean(),
   canSend: z.boolean(),
   canCreateDiscussion: z.boolean(),
 })
 
-export const CommunityMessageAttachmentSchema = z.strictObject({
+export const CommunityMessageAttachmentSchema = z.object({
   id,
   name: z.string(),
   url: z.string(),
@@ -86,7 +86,7 @@ export const CommunityMessageAttachmentSchema = z.strictObject({
 
 
 export const CommunityMessageThreadParticipantSchema = CommunityResourceProfileSchema.pick({ id: true, name: true, avatar: true, avatarVersion: true })
-const messageThreadSchema = z.strictObject({
+const messageThreadSchema = z.object({
   id,
   name: CommunityChannelResourceSchema.shape.name,
   messageCount: CommunityChannelResourceSchema.shape.messageCount,
@@ -97,7 +97,7 @@ const messageThreadSchema = z.strictObject({
   participantCount: z.number().int().nonnegative().optional(),
   pinnedAt: CommunityChannelResourceSchema.shape.pinnedAt,
 })
-export const CommunityMessageResourceSchema = z.strictObject({
+export const CommunityMessageResourceSchema = z.object({
   id,
   channelId: id,
   seq: z.number().int().nonnegative(),
@@ -114,14 +114,14 @@ export const CommunityMessageResourceSchema = z.strictObject({
   authorAvatar: z.string().nullable().optional(),
   authorAvatarVersion: z.number().int().nonnegative().optional(),
   mentionType: z.literal("everyone").nullable().optional(),
-  replyTo: z.strictObject({
+  replyTo: z.object({
     id,
     authorId: id.optional(),
     authorName: z.string(),
     deleted: z.boolean().optional(),
   }).refine(reply => reply.deleted === true || reply.authorId !== undefined, { error: "Live reply author identity missing" }).optional(),
   embeds: z.array(z.unknown()).optional(),
-  reactions: z.array(z.strictObject({
+  reactions: z.array(z.object({
     emoji: z.string(),
     count: z.number().int().nonnegative(),
     me: z.boolean(),
@@ -150,7 +150,7 @@ export function communityMessageProfileIds(messages: readonly Pick<CommunityMess
   ]))]
 }
 
-export const CommunityMessageResourcesSchema = z.strictObject({
+export const CommunityMessageResourcesSchema = z.object({
   messages: z.array(CommunityMessageResourceSchema),
   profiles: z.array(CommunityResourceProfileSchema),
 }).superRefine((resources, ctx) => {
@@ -169,18 +169,18 @@ function validateRelatedMessageGraph(read: { messages: CommunityMessageResource[
   if (!graph.success) for (const issue of graph.error.issues) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
 }
 
-export const CommunityReadStateResourceSchema = z.strictObject({
+export const CommunityReadStateResourceSchema = z.object({
   channelId: id,
   lastReadMessageId: nullableId,
   lastReadAt: z.string().nullable(),
   lastReadSeq: z.number().int().nonnegative(),
 })
 
-export const CommunityServerMembershipResourceSchema = z.strictObject({
+export const CommunityServerMembershipResourceSchema = z.object({
   serverId: id, userId: id, memberId: id, role: z.string(),
 })
 
-export const CommunityChannelMembershipResourceSchema = z.strictObject({
+export const CommunityChannelMembershipResourceSchema = z.object({
   channelId: id,
   userId: id,
   relation: z.enum(["access", "notify"]),
@@ -196,7 +196,7 @@ export const CommunityMemberRelationSchema = CommunityChannelMembershipResourceS
 })
 
 
-export const CommunityPageSchema = z.strictObject({
+export const CommunityPageSchema = z.object({
   olderCursor: z.string().nullable(),
   newerCursor: z.string().nullable(),
   hasMoreOlder: z.boolean(),
@@ -210,7 +210,7 @@ export const CommunityResourceBundleSchema = CommunityMessageResourcesSchema.saf
   servers: z.array(CommunityServerResourceSchema), serverMemberships: z.array(CommunityServerMembershipResourceSchema),
   channels: z.array(CommunityChannelResourceSchema), memberships: z.array(CommunityChannelMembershipResourceSchema),
   categories: z.array(CommunityCategoryResourceSchema).optional(),
-  dmPeers: z.array(z.strictObject({ channelId: id, userId: id })).optional(),
+  dmPeers: z.array(z.object({ channelId: id, userId: id })).optional(),
 }).superRefine((bundle, ctx) => {
   const channels = new Set(bundle.channels.map(row => row.id))
   const servers = new Set(bundle.servers.map(row => row.id))
@@ -238,19 +238,19 @@ export const CommunityResourceBundleSchema = CommunityMessageResourcesSchema.saf
 export type CommunityResourceBundle = z.infer<typeof CommunityResourceBundleSchema>
 
 export const CommunityResolvedChannelRefSchema = z.discriminatedUnion("status", [
-  z.strictObject({
+  z.object({
     ref: z.string().min(1),
     status: z.literal("ready"),
     serverId: nullableId,
     channelId: id,
   }),
-  z.strictObject({
+  z.object({
     ref: z.string().min(1),
     status: z.enum(["forbidden", "missing"]),
   }),
 ])
 
-export const CommunityMessageRefsSchema = z.strictObject({
+export const CommunityMessageRefsSchema = z.object({
   servers: z.array(CommunityServerResourceSchema),
   channels: z.array(CommunityChannelResourceSchema),
   resolvedRefs: z.array(CommunityResolvedChannelRefSchema),
@@ -289,11 +289,11 @@ export const CommunityMessageRefsSchema = z.strictObject({
   }
 })
 
-export const CommunityChannelReadSchema = z.strictObject({ ...envelope, channel: CommunityChannelResourceSchema, access: CommunityAccessDecisionSchema })
+export const CommunityChannelReadSchema = z.object({ ...envelope, channel: CommunityChannelResourceSchema, access: CommunityAccessDecisionSchema })
 export const CommunityMessagesReadSchema = CommunityMessageResourcesSchema.safeExtend({ ...envelope, page: CommunityPageSchema,
   relatedMessages: z.array(CommunityMessageResourceSchema).optional(),
   refs: CommunityMessageRefsSchema.optional(),
-  surfaceReceipt: z.strictObject({ channelId: id, surfaceKind: z.enum(["channel", "forum", "thread", "dm", "group_dm"]) }) }).superRefine(validateRelatedMessageGraph)
+  surfaceReceipt: z.object({ channelId: id, surfaceKind: z.enum(["channel", "forum", "thread", "dm", "group_dm"]) }) }).superRefine(validateRelatedMessageGraph)
 export const CommunityConversationEntryReadSchema = CommunityMessagesReadSchema.safeExtend({
   viewerId: id,
   peer: CommunityResourceProfileSchema.nullable(),
@@ -301,14 +301,14 @@ export const CommunityConversationEntryReadSchema = CommunityMessagesReadSchema.
   access: CommunityAccessDecisionSchema.extend({ canRead: z.literal(true) }),
   readState: CommunityReadStateResourceSchema,
   readStateRevision: z.number().int().nonnegative(),
-  newBoundary: z.strictObject({
+  newBoundary: z.object({
     afterSeq: CommunityReadStateResourceSchema.shape.lastReadSeq,
     target: CommunityMessagePositionSchema.nullable(),
   }),
   forumFeed: z.lazy(() => CommunityThreadsReadSchema).optional(),
   opener: CommunityMessageResourceSchema.optional(),
   parent: CommunityChannelResourceSchema.optional(),
-  selection: z.strictObject({
+  selection: z.object({
     reason: z.enum(["explicit_anchor", "read_pointer", "tail", "read_pointer_missing"]),
     anchorMessageId: nullableId,
   }),
@@ -354,29 +354,29 @@ export const CommunityConversationEntryReadSchema = CommunityMessagesReadSchema.
   if (entry.selection.reason === "read_pointer" && entry.selection.anchorMessageId !== entry.readState.lastReadMessageId) ctx.addIssue({ code: "custom", path: ["selection", "anchorMessageId"], message: "Conversation entry read pointer mismatch" })
   if (entry.selection.reason === "read_pointer_missing" && entry.readState.lastReadMessageId === null) ctx.addIssue({ code: "custom", path: ["selection", "reason"], message: "Conversation entry missing read pointer" })
 })
-export const CommunityMessageReadSchema = z.strictObject({ ...envelope,
+export const CommunityMessageReadSchema = z.object({ ...envelope,
   message: CommunityMessageResourceSchema, relatedMessages: z.array(CommunityMessageResourceSchema).optional(), profiles: CommunityMessageResourcesSchema.shape.profiles,
 }).superRefine((read, ctx) => {
   if (read.message.channelId !== read.channelId) ctx.addIssue({ code: "custom", path: ["message", "channelId"], message: "Message resource scope mismatch" })
   validateRelatedMessageGraph({ messages: [read.message], relatedMessages: read.relatedMessages, profiles: read.profiles }, ctx)
 })
 export const CommunityMessagePostedSchema = CommunityMessageReadSchema.safeExtend({ deduped: z.boolean(), threadId: id.optional(), localWakes: LocalWakesArraySchema.optional() })
-export const CommunityMembersReadSchema = z.strictObject({
+export const CommunityMembersReadSchema = z.object({
   ...envelope,
   relation: z.enum(["access", "notify"]),
   members: z.array(CommunityMemberRelationSchema),
   profiles: z.array(CommunityResourceProfileSchema),
-  page: z.strictObject({ nextCursor: z.string().nullable(), hasMore: z.boolean() }).optional(),
+  page: z.object({ nextCursor: z.string().nullable(), hasMore: z.boolean() }).optional(),
 })
-export const CommunityThreadsReadSchema = z.strictObject({ ...envelope, channel: CommunityChannelResourceSchema,
+export const CommunityThreadsReadSchema = z.object({ ...envelope, channel: CommunityChannelResourceSchema,
   threads: z.array(CommunityChannelResourceSchema),
   included: CommunityMessageResourcesSchema.safeExtend({ members: z.array(CommunityMemberRelationSchema),
-    tags: z.array(z.strictObject({ messageId: id, tag: z.string() })),
-    participantCounts: z.array(z.strictObject({ channelId: id, count: z.number().int().nonnegative() })) }),
-  page: z.strictObject({ nextCursor: z.string().nullable(), hasMore: z.boolean() }) })
-export const CommunityReadAdvanceSchema = z.strictObject({ ...envelope, changed: z.boolean(), targetSeq: z.number().int().nonnegative(), revision: z.number().int().nonnegative() })
+    tags: z.array(z.object({ messageId: id, tag: z.string() })),
+    participantCounts: z.array(z.object({ channelId: id, count: z.number().int().nonnegative() })) }),
+  page: z.object({ nextCursor: z.string().nullable(), hasMore: z.boolean() }) })
+export const CommunityReadAdvanceSchema = z.object({ ...envelope, changed: z.boolean(), targetSeq: z.number().int().nonnegative(), revision: z.number().int().nonnegative() })
 export const CommunityInviteJoinTargetSchema = z.object({ serverId: CommunityServerResourceSchema.shape.id }).strip()
-export const CommunityReadErrorSchema = z.strictObject({ contractVersion: z.literal(COMMUNITY_RESOURCE_CONTRACT_VERSION), error: z.strictObject({
+export const CommunityReadErrorSchema = z.object({ contractVersion: z.literal(COMMUNITY_RESOURCE_CONTRACT_VERSION), error: z.object({
   code: z.enum(["invalid_input", "invalid_reply_target", "unauthenticated", "not_found", "not_allowed", "blocked", "idempotency_conflict", "rate_limited", "temporarily_unavailable"]),
   message: z.string(), retryable: z.boolean(), details: z.array(z.string()).optional(),
 }) })

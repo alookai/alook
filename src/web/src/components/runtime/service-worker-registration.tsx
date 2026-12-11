@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect } from "react"
+import { useCallback, useEffect, useRef } from "react"
 import { usePathname } from "next/navigation"
 import { useSelector } from "@tanstack/react-store"
 import { businessSchemaLifecycle, rememberBusinessUpdateAttempt, requestBusinessSchemaUpdate, requestDocumentBuildUpdate, retryBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
@@ -10,12 +10,17 @@ import { WEB_BUILD_ID } from "@/lib/web-build"
 import { listenNativeWindowLifecycle } from "@/lib/native-window-lifecycle"
 import { AnimatedAlookLogo } from "@/components/brand/animated-alook-logo"
 import { Button } from "@/components/ui/button"
+import { useBlockingNativeBack } from "@/hooks/use-blocking-native-back"
 import { tid } from "@/lib/community/testids"
 
 export function ServiceWorkerRegistration() {
   const pathname = usePathname()
   const update = useSelector(businessSchemaLifecycle, state => state)
   const phase = update.phase
+  const overlayRef = useRef<HTMLDivElement | null>(null)
+  const overlayVisible = !(phase === "current" || phase === "updating" && update.preparing || !isCurrentBusinessDocument() || pathname !== null && !isBusinessDocumentPath(pathname))
+  const getOverlayElement = useCallback(() => (overlayVisible ? overlayRef.current : null), [overlayVisible])
+  useBlockingNativeBack(getOverlayElement, overlayVisible)
   useEffect(() => {
     rememberBusinessUpdateAttempt()
     if (!("serviceWorker" in navigator)) return
@@ -66,9 +71,10 @@ export function ServiceWorkerRegistration() {
     })
     return () => { disposed = true; cleanup() }
   }, [])
-  if (phase === "current" || phase === "updating" && update.preparing || !isCurrentBusinessDocument() || pathname !== null && !isBusinessDocumentPath(pathname)) return null
-  return <div className="fixed inset-0 z-100 flex flex-col items-center justify-center gap-4 bg-background p-8 text-foreground" data-testid={tid.businessSchemaUpdate} role={phase === "failed" ? "alert" : "status"} aria-busy={phase === "updating"}>
+  if (!overlayVisible) return null
+  return <div ref={overlayRef} className="fixed inset-0 z-100 flex flex-col items-center justify-center gap-4 bg-background p-8 text-foreground" data-testid={tid.businessSchemaUpdate} role={phase === "failed" ? "alert" : "status"} aria-busy={phase === "updating"}>
     <AnimatedAlookLogo className="size-16" />
+    {phase === "updating" && <p className="text-sm font-medium text-muted-foreground">Updating…</p>}
     {phase === "failed" && <><p>Couldn&apos;t update this page.</p><Button variant="outline" onClick={retryBusinessSchemaUpdate}>Retry</Button></>}
   </div>
 }

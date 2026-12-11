@@ -85,6 +85,9 @@ describe("public worker activation", () => {
       ["/blog-static/_next/static/media/font.woff2", "fonts", CacheFirst],
       ["/blog/_generated/0123456789abcdef-480.webp", "images", NetworkFirst],
       ["/blog/example-article/hero.webp", "images", NetworkFirst],
+      ["/_next/static/chunks/lazy-feature.js", "assets", CacheFirst],
+      ["/_next/static/media/pdf.worker.min.35m0adryw15hm.mjs", "assets", CacheFirst],
+      ["/alook.svg", "assets", CacheFirst],
     ] as const) {
       const handler = match(path)
       expect(handler, path).toBeInstanceOf(StrategyClass)
@@ -93,6 +96,7 @@ describe("public worker activation", () => {
       expect(match(`${path}?_rsc=fixture`), path).toBeUndefined()
     }
     expect(match("/icon-192.png")).toBe(serwist.precacheStrategy)
+    expect(match("/_next/static/chunks/example.js")).toBe(serwist.precacheStrategy)
     for (const path of ["/favicon.ico?favicon.227o87hfvs4zs.ico", "/favicon.ico?favicon.abc123.ico"]) {
       const result = matched(path)
       expect(result.route?.handler, path).toBe(serwist.precacheStrategy)
