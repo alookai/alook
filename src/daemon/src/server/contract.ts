@@ -93,11 +93,15 @@ export type {
 
 export { RUNTIME_MODEL_DISCOVERY_CAPABILITY, IM_CONNECTOR_CAPABILITY } from "@alook/shared/community-cli-contract";
 
+export { isLocalRef, isLocalClonesRef } from "@alook/shared";
 export {
   CONTROL_HEARTBEAT_CAPABILITY,
   MACHINE_STOP_CAPABILITY,
   DM_SERVER,
   GROUP_SERVER,
+  LOCAL_SERVER,
+  LOCAL_CLONES_CHANNEL,
+  LOCAL_CLONES_REF,
   parseRef,
   parseFullMessageRef,
   formatRef,

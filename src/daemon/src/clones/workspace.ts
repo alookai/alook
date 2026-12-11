@@ -1,0 +1,237 @@
+import { randomUUID } from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { formatHandle } from "@alook/shared/lib/discriminator";
+import type { AgentEvent, BuiltinBackendId, BuiltinBackendSpecs } from "@alook/agent-driver";
+import type { DaemonBot } from "../daemon/daemon-types.js";
+import type { HostLaunchContext } from "../manager/host-context.js";
+import type { DaemonAgentSession } from "../manager/index.js";
+
+export type CloneSessionEvent =
+  | { type: "turn_started" }
+  | { type: "turn_activity" }
+  | { type: "turn_completed" }
+  | { type: "turn_failed"; reason: string }
+  | { type: "session_closed"; reason: string };
+
+export interface CloneManagedSession {
+  onEvent(listener: (event: CloneSessionEvent) => void): () => void;
+  send(input: { text: string }): Promise<void>;
+  close(): Promise<void>;
+}
+
+const READONLY_SNAPSHOT_NAMES = new Set(["memory.md", "experiences", ".commits.jsonl"]);
+const SYMLINK_REFERENCE_NAMES = new Set([".context_timeline"]);
+
+function sanitizeSegment(value: string): string {
+  return value.replace(/[^A-Za-z0-9._-]/g, "_") || "_";
+}
+
+function copyReadOnlyTree(src: string, dest: string): void {
+  const stat = fs.lstatSync(src);
+  if (stat.isSymbolicLink()) return;
+  if (stat.isDirectory()) {
+    fs.mkdirSync(dest, { recursive: true, mode: 0o700 });
+    for (const item of fs.readdirSync(src, { withFileTypes: true })) {
+      copyReadOnlyTree(path.join(src, item.name), path.join(dest, item.name));
+    }
+    fs.chmodSync(dest, 0o555);
+    return;
+  }
+  if (stat.isFile()) {
+    fs.copyFileSync(src, dest);
+    fs.chmodSync(dest, 0o444);
+  }
+}
+
+function makeWritableRecursive(target: string): void {
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(target);
+  } catch {
+    return;
+  }
+  if (stat.isSymbolicLink()) return;
+  if (stat.isDirectory()) {
+    try { fs.chmodSync(target, 0o700); } catch { /* ignore */ }
+    try {
+      for (const name of fs.readdirSync(target)) {
+        makeWritableRecursive(path.join(target, name));
+      }
+    } catch { /* ignore */ }
+    return;
+  }
+  try { fs.chmodSync(target, 0o600); } catch { /* ignore */ }
+}
+
+export function prepareCloneWorkspace(
+  workspaceRootDir: string,
+  agentId: string,
+  cloneHandle: string,
+  mainWorkingDirectory: string,
+): string {
+  const cloneDir = path.join(workspaceRootDir, sanitizeSegment(agentId), sanitizeSegment(cloneHandle));
+  cleanupCloneWorkspace(cloneDir);
+  fs.mkdirSync(cloneDir, { recursive: true, mode: 0o700 });
+  if (!mainWorkingDirectory || !fs.existsSync(mainWorkingDirectory)) return cloneDir;
+
+  for (const name of READONLY_SNAPSHOT_NAMES) {
+    const src = path.join(mainWorkingDirectory, name);
+    if (!fs.existsSync(src)) continue;
+    try {
+      copyReadOnlyTree(src, path.join(cloneDir, name));
+    } catch {
+      // Best-effort read-only snapshot.
+    }
+  }
+  for (const name of SYMLINK_REFERENCE_NAMES) {
+    const src = path.resolve(mainWorkingDirectory, name);
+    if (!fs.existsSync(src)) continue;
+    try {
+      const stat = fs.statSync(src);
+      fs.symlinkSync(src, path.join(cloneDir, name), stat.isDirectory() ? "dir" : "file");
+    } catch {
+      // Best-effort symlink.
+    }
+  }
+  return cloneDir;
+}
+
+export function cleanupCloneWorkspace(cloneDir: string | null): void {
+  if (!cloneDir || !fs.existsSync(cloneDir)) return;
+  makeWritableRecursive(cloneDir);
+  try {
+    fs.rmSync(cloneDir, { recursive: true, force: true });
+  } catch {
+    // ignore
+  }
+}
+
+export function buildBotHostConfig(
+  botMeta: Omit<DaemonBot, "id"> | undefined,
+  overrideHandle?: string,
+): HostLaunchContext["config"] {
+  return {
+    ...(botMeta?.name ? { agentName: botMeta.name } : {}),
+    ...(botMeta?.discriminator ? { agentDiscriminator: botMeta.discriminator } : {}),
+    ...(overrideHandle
+      ? { agentHandle: overrideHandle }
+      : botMeta?.name && botMeta?.discriminator
+        ? { agentHandle: `@${formatHandle(botMeta.name, botMeta.discriminator)}` }
+        : {}),
+    ...(botMeta?.description ? { description: botMeta.description } : {}),
+    ...(botMeta?.ownerName && botMeta?.ownerDiscriminator
+      ? { ownerHandle: `@${formatHandle(botMeta.ownerName, botMeta.ownerDiscriminator)}` }
+      : {}),
+  };
+}
+
+export function adaptDaemonSessionForClone(session: DaemonAgentSession): CloneManagedSession {
+  const listeners = new Set<(event: CloneSessionEvent) => void>();
+  let started = false;
+  let startAttempted = false;
+  let closed = false;
+  let pumpStarted = false;
+
+  const emit = (event: CloneSessionEvent) => {
+    for (const listener of [...listeners]) {
+      try { listener(event); } catch { /* isolate listener errors */ }
+    }
+  };
+
+  const ensurePump = () => {
+    if (pumpStarted) return;
+    pumpStarted = true;
+    void (async () => {
+      try {
+        for await (const event of session.events as AsyncIterable<AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>>) {
+          switch (event.type) {
+            case "turn_started":
+              emit({ type: "turn_started" });
+              break;
+            case "backend_turn_started":
+            case "work_heartbeat":
+            case "assistant_reasoning_completed":
+            case "assistant_message_completed":
+            case "tool_started":
+            case "tool_finished":
+            case "compaction_started":
+            case "compaction_finished":
+            case "review_started":
+            case "review_finished":
+            case "internal_progress":
+              emit({ type: "turn_activity" });
+              break;
+            case "turn_completed":
+              if (event.result?.outcome === "failed") {
+                emit({
+                  type: "turn_failed",
+                  reason: event.result.error?.message ?? event.result.error?.code ?? "turn_failed",
+                });
+              } else {
+                emit({ type: "turn_completed" });
+              }
+              break;
+            case "command_failed":
+              emit({ type: "turn_failed", reason: event.error?.message ?? event.error?.code ?? "command_failed" });
+              break;
+            case "command_returned":
+              emit({ type: "turn_failed", reason: event.reason || "command_returned" });
+              break;
+            case "session_failed":
+              if (!closed) {
+                closed = true;
+                emit({ type: "session_closed", reason: event.error?.message ?? event.error?.code ?? "session_failed" });
+              }
+              break;
+            case "session_closed":
+              if (!closed) {
+                closed = true;
+                emit({ type: "session_closed", reason: event.result.outcome });
+              }
+              break;
+            default:
+              break;
+          }
+        }
+      } catch (err) {
+        if (!closed) {
+          closed = true;
+          emit({ type: "session_closed", reason: err instanceof Error ? err.message : "event_stream_error" });
+        }
+      } finally {
+        if (!closed) {
+          closed = true;
+          emit({ type: "session_closed", reason: "event_stream_ended" });
+        }
+      }
+    })();
+  };
+
+  return {
+    onEvent(listener) {
+      listeners.add(listener);
+      ensurePump();
+      return () => listeners.delete(listener);
+    },
+    async send(input) {
+      const msg = { id: randomUUID(), kind: "user" as const, text: input.text };
+      if (!started && startAttempted) {
+        throw Object.assign(new Error("clone session failed on initial start"), { fatal: true });
+      }
+      startAttempted = true;
+      const receipt = started ? await session.send(msg) : await session.start(msg);
+      if (receipt.status === "rejected" || receipt.status === "skipped") {
+        const reason = "reason" in receipt && typeof receipt.reason === "string" ? receipt.reason : undefined;
+        const msgText = ("error" in receipt && (receipt.error?.message || receipt.error?.code))
+          || reason
+          || `clone send ${receipt.status}`;
+        throw Object.assign(new Error(msgText), !started ? { fatal: true } : {});
+      }
+      started = true;
+    },
+    async close() {
+      await session.stop({ reason: "owner_request", forceAfterMs: 2_000 });
+    },
+  };
+}

@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 export const ALOOK_RICH_FORMAT_GUIDE_FILENAME = "alook-rich-format.md";
 export const ALOOK_DOC_GUIDE_FILENAME = "alook-doc.md";
+export const ALOOK_LOCAL_CLONES_GUIDE_FILENAME = "alook-local-clones.md";
 export const LEGACY_ALOOK_PAGE_GUIDE_FILENAME = "alook-page.md";
 
 export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
@@ -183,9 +184,64 @@ export const LEGACY_ALOOK_PAGE_GUIDE_CONTENT = [
   "",
 ].join("\n");
 
+export const ALOOK_LOCAL_CLONES_GUIDE_CONTENT = [
+  "# Alook Local Read-Only Clones",
+  "",
+  "Use `/.local/clones` — your private internal thinking space — to split concrete multi-channel, multi-task work onto local read-only clones while keeping your main context focused on memory, relationships, and context routing.",
+  "",
+  "## Principles",
+  "",
+  "- **Waking consciousness vs. working thought units**: your main session is your waking consciousness — always stay free for incoming messages, replies, steering, and context routing. Your clones are your subconscious and parallel working thought units that execute concrete coding, debugging, testing, reviewing, and multi-step investigations without locking up your main turn.",
+  "- **One self, one internal thinking space**: you and all your clones are one single self. Treat `/.local/clones` (and per-task threads `/.local/clones/#N`) as your shared internal thinking space; never leak its refs or internal clone handles (`@<handle>#XXXX`) into cloud channels.",
+  "- **Clones vs. subagents**: subagents are one-shot helpers within one turn; clones handle concrete task follow-through across turns and channels (keeping task state alive, taking mid-work steering, reading cloud channels directly, and collaborating with sibling clones).",
+  "- **Division of work**: you (main bot) own memory (`memory.md`, `experiences/`), relationships, context routing, steering, and all cloud replies/marks. Clones own execution on this machine and report back to you.",
+  "",
+  "## Boundaries",
+  "",
+  "- **Handle & concurrency**: unique local handle `<your-handle>#XXXX` (four digits, unique across active clones and retained history; up to 5 concurrent clones by default). Clones stop on their own idle/stuck-turn timeout, explicit bot stop/reset/commit/model-switch, or daemon shutdown (main-bot idle sleep does not kill working clones); `/.local/clones` history persists locally on disk (bounded rolling log).",
+  "- **Text-only local group chat**: `/.local/clones` follows the exact same group-chat model as `/.group/<id>` (`[ack:xxxx]`, `message send --ack <id>`, `inbox pull --ack <id>`, and `409 channel not aligned`), with no message body-size cap. Share full text directly or pass local file/worktree paths instead of attachments.",
+  "- **Read-only cloud & memory**: clones can read cloud channels, history, marks, members, docs, and attachments via `$ALOOK_CLI`, while all cloud writes, `commit`, and `clone create|delete` are rejected by the local proxy (`403 clone_read_only`). Clones receive read-only snapshots of `memory.md`, `experiences/`, and `.commits.jsonl` (plus a link to `.context_timeline/`); note clones run under the same OS user (guardrail, not an OS sandbox).",
+  "",
+  "## CLI workflow",
+  "",
+  "```bash",
+  "# 1. Create a clone for a concrete task",
+  '$ALOOK_CLI clone create --purpose "Fix API bug in /repo-wt-api (/team#1234/backend#42)"',
+  '# -> {"success":{"handle":"Elwira#8700#4829","purpose":"...","channel":"/.local/clones","status":"idle",...}}',
+  "",
+  "# 2. Check active clones and status (idle | working)",
+  "$ALOOK_CLI channel member --channel /.local/clones",
+  "",
+  "# 3. Open a per-task thread, hand off context, and end your turn",
+  "$ALOOK_CLI message send --target \"/.local/clones\" --stdin <<'EOF'",
+  "Task: API bug (/team#1234/backend#42)",
+  "EOF",
+  '# -> returns seq "#1"; thread ref is /.local/clones/#1',
+  "",
+  "$ALOOK_CLI message send --target \"/.local/clones/#1\" --stdin <<'EOF'",
+  "@Elwira#8700#4829 Read /team#1234/backend around #42, fix the bug in /repo-wt-api, run tests, and @Elwira#8700 here with the result or blockers.",
+  "EOF",
+  "",
+  "# 4. Read thread history or steer mid-work anytime",
+  '$ALOOK_CLI channel history --channel "/.local/clones/#1" --limit 20',
+  "",
+  "# 5. Delete the clone once its task is done",
+  "$ALOOK_CLI clone delete Elwira#8700#4829",
+  "```",
+  "",
+  "## Multi-channel coordination",
+  "",
+  "1. Claim ownership in each cloud channel (and mark each request), then create one clone and one local thread (`/.local/clones/#1`, `/.local/clones/#2`) per task.",
+  "2. Hand off the cloud ref, local paths, and gathered context to each clone, then end your turn so your main session stays responsive to DMs, other channels, and new steering.",
+  "3. Relay requirement changes into the clone's thread; consecutive clone-only turns per thread are capped at 6 (after which the daemon wakes you).",
+  "4. When a clone reports back to you, verify the result, delete the clone, update marks/memory if needed, and reply in the cloud channel.",
+  "",
+].join("\n");
+
 const MANAGED_GUIDES: ReadonlyArray<{ readonly filename: string; readonly content: string }> = [
   { filename: ALOOK_RICH_FORMAT_GUIDE_FILENAME, content: ALOOK_RICH_FORMAT_GUIDE_CONTENT },
   { filename: ALOOK_DOC_GUIDE_FILENAME, content: ALOOK_DOC_GUIDE_CONTENT },
+  { filename: ALOOK_LOCAL_CLONES_GUIDE_FILENAME, content: ALOOK_LOCAL_CLONES_GUIDE_CONTENT },
 ];
 
 function syncManagedFile(target: string, content: string): boolean {

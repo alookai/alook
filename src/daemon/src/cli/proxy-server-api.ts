@@ -1,4 +1,4 @@
-import { LOCAL_MEMORY_COMMIT_PATH } from "../credentials/local-paths.js";
+import { LOCAL_CLONES_PATH, LOCAL_MEMORY_COMMIT_PATH } from "../credentials/local-paths.js";
 import { communityProxyRoutes } from "../credentials/route-policy.js";
 import { normalizeProxyBaseUrl, resolveProxyEnv } from "./proxy-env.js";
 import { withTransientMutationRetry } from "./transient-mutation-retry.js";
@@ -69,7 +69,7 @@ import type {
   LeaveChannelResult,
   LeaveServerResult,
 } from "../server/contract.js";
-import { parseRef } from "../server/contract.js";
+import { isLocalRef, parseRef } from "../server/contract.js";
 import { formatHandle, parseNameAndTag } from "@alook/shared/lib/discriminator";
 
 export interface ProxyServerApiConfig {
@@ -212,12 +212,10 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
   }
 
   function callSend(req: SendRequest): Promise<SendResponse> {
-    return requestJson<SendResponse>(
-      communityProxyRoutes.channelMessages(REF_PLACEHOLDER_ID),
-      "POST",
-      "send",
-      omitAgentId(req),
-    );
+    const endpoint = isLocalRef(req.channel)
+      ? `${LOCAL_CLONES_PATH}/messages`
+      : communityProxyRoutes.channelMessages(REF_PLACEHOLDER_ID);
+    return requestJson<SendResponse>(endpoint, "POST", "send", omitAgentId(req));
   }
 
   function callExternalSend(
@@ -233,18 +231,20 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     if (req.after !== undefined) q.set("after", String(req.after));
     if (req.around !== undefined) q.set("around", String(req.around));
     if (req.limit !== undefined) q.set("limit", String(req.limit));
-    return requestJson<Page<Message>>(
-      `${communityProxyRoutes.channelMessages(REF_PLACEHOLDER_ID)}?${q.toString()}`,
-      "GET",
-      "read",
-    );
+    const basePath = isLocalRef(req.channel)
+      ? `${LOCAL_CLONES_PATH}/messages`
+      : communityProxyRoutes.channelMessages(REF_PLACEHOLDER_ID);
+    return requestJson<Page<Message>>(`${basePath}?${q.toString()}`, "GET", "read");
   }
 
   function callChannelMember(
     req: { agentId?: AgentId; channel: ChannelRef },
   ): Promise<ChannelMemberResult> {
+    const basePath = isLocalRef(req.channel)
+      ? `${LOCAL_CLONES_PATH}/members`
+      : `/api/community/channels/${REF_PLACEHOLDER_ID}/members`;
     return requestJson<ChannelMemberResult>(
-      `/api/community/channels/${REF_PLACEHOLDER_ID}/members?ref=${encodeURIComponent(req.channel)}`,
+      `${basePath}?ref=${encodeURIComponent(req.channel)}`,
       "GET",
       "channelMember",
     );

@@ -10,11 +10,13 @@ import {
 } from "../pii/proxy.js";
 import type { ExternalSendResponse } from "../server/contract.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
+import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
 import {
   fetchUpstreamAttachmentViaPool,
   type LocalExternalSendAttachment,
 } from "./proxy-attachment-transport.js";
 import { readBoundedJsonBody, writeJson } from "./proxy-body-helpers.js";
+import { handleClonesChatRoute, handleClonesManageRoute } from "./proxy-local-clones.js";
 import {
   DEFAULT_UPSTREAM_TIMEOUT_MS,
   type LocalityPredicateContext,
@@ -26,6 +28,8 @@ const LOCAL_MACHINE_DISCOVERY_BODY_MAX_BYTES = 4 * 1024;
 export interface LocalOnlyRouteContext {
   req: http.IncomingMessage;
   res: http.ServerResponse;
+  method: string;
+  requestUrl: URL;
   matched: MatchedProxyRoute;
   broker: CredentialBroker;
   memoryCommit:
@@ -33,10 +37,24 @@ export interface LocalOnlyRouteContext {
     | undefined;
   memoryCommitResetError: ((agentId: string, error: unknown) => void) | undefined;
   piiProxy: PiiProxy | undefined;
+  clonesService: DaemonLocalServices["clones"] | undefined;
+  pullSendAlignmentGuard: PullSendAlignmentGuard;
 }
 
 export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<void> {
-  const { req, res, matched, broker, memoryCommit, memoryCommitResetError, piiProxy } = ctx;
+  const {
+    req,
+    res,
+    method,
+    requestUrl,
+    matched,
+    broker,
+    memoryCommit,
+    memoryCommitResetError,
+    piiProxy,
+    clonesService,
+    pullSendAlignmentGuard,
+  } = ctx;
   if (matched.queryMismatchStatus) {
     writeJson(
       res,
@@ -66,9 +84,25 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     req.resume();
     return;
   }
-  const localVerdict = broker.check(req.headers["authorization"], matched.capability);
+  const localVerdict = broker.check(req.headers["authorization"]);
   if (!localVerdict.ok) {
     writeJson(res, localVerdict.status, { error: localVerdict.error, code: localVerdict.code });
+    req.resume();
+    return;
+  }
+  if (localVerdict.reg.clone && matched.spec.locality.handler !== "clonesChat") {
+    writeJson(res, 403, {
+      error: "read-only local clone cannot perform this action",
+      code: "clone_read_only",
+    });
+    req.resume();
+    return;
+  }
+  if (matched.capability && !localVerdict.reg.capabilities.has(matched.capability)) {
+    writeJson(res, 403, {
+      error: `capability '${matched.capability}' not granted to this voucher`,
+      code: "capability_denied",
+    });
     req.resume();
     return;
   }
@@ -78,6 +112,28 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
       return;
     case "piiLocal":
       await handleLocalPii(req, res, localVerdict.reg.agentId, piiProxy);
+      return;
+    case "clonesManage":
+      await handleClonesManageRoute({
+        req,
+        res,
+        method,
+        matched,
+        agentId: localVerdict.reg.agentId,
+        clonesService,
+      });
+      return;
+    case "clonesChat":
+      await handleClonesChatRoute({
+        req,
+        res,
+        method,
+        requestUrl,
+        matched,
+        reg: localVerdict.reg,
+        clonesService,
+        pullSendAlignmentGuard,
+      });
       return;
     default:
       writeJson(res, 404, { error: "unknown local route", code: "not_found" });
@@ -159,7 +215,7 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
   };
   if (!matched.spec.locality.shouldHandleLocally(predicateCtx)) return false;
 
-  emitProxyRequestObservation(reg.agentId, method, pathname, matched);
+  if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
   switch (matched.spec.locality.handler) {
     case "localExternalSend": {
       if (!extFiltered) {

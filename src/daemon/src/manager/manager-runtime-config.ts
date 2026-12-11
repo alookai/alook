@@ -157,6 +157,7 @@ export async function restartForRuntimeConfig(
   session: DaemonAgentSession,
 ): Promise<void> {
   if (host.sessions.get(agentId) !== session) return;
+  await Promise.resolve(host.opts.onAgentTeardown?.(agentId, "runtime_config")).catch(() => {});
   host.opts.onSessionBoundaryReset?.(agentId, { preservePending: true });
   host.opts.timeline?.fenceSession(agentId);
   host.markResetting(agentId);
@@ -227,6 +228,9 @@ async function restartAgent(
     throw new Error("Reset aborted because resume control could not be persisted");
   }
   if (opts.forgetSession) opts.onResetPersisted?.();
+  if (host.opts.onAgentTeardown) {
+    await Promise.resolve(host.opts.onAgentTeardown(agentId, opts.abortCause)).catch(() => {});
+  }
   host.opts.onSessionBoundaryReset?.(agentId, {
     preservePending: !opts.forgetSession || opts.rewakePrompt === undefined,
   });
@@ -291,6 +295,9 @@ export async function switchModel(
 }
 
 export async function stopAgent(host: ManagerRuntimeHost, agentId: string): Promise<void> {
+  if (host.opts.onAgentTeardown) {
+    await Promise.resolve(host.opts.onAgentTeardown(agentId, "stop")).catch(() => {});
+  }
   const session = host.sessions.get(agentId);
   const owner = host.activeSpawnState.get(agentId);
   if (!session) {

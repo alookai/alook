@@ -347,6 +347,9 @@ export class AgentProcessManager {
     return agent ? trace.deriveActivity(agent) : null;
   }
   agentBackendId(agentId: string): BuiltinBackendId | null { return this.liveBackendIds.get(agentId) ?? null; }
+  agentRuntimeConfig(agentId: string): RuntimeConfig | null {
+    return this.appliedRuntimeConfigs.get(agentId) ?? this.runtimeConfigs.get(agentId) ?? null;
+  }
   agentCurrentModel(agentId: string): string | null {
     return this.modelReportFor(agentId)?.model
       ?? runtimeModelName(this.appliedRuntimeConfigs.get(agentId))

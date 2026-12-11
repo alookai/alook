@@ -1,0 +1,216 @@
+import * as crypto from "node:crypto";
+import * as fs from "node:fs";
+
+export interface StoredLocalMessage {
+  seq: number;
+  threadSeq: number | null;
+  sender: string;
+  senderRole?: "main" | "clone" | "system";
+  text: string;
+  replyTo?: { seq: string; sender: string };
+  time: string;
+}
+
+export interface MsgIndexEntry {
+  seq: number;
+  threadSeq: number | null;
+  senderLower: string;
+  senderRole: "main" | "clone" | "system";
+  offset: number;
+  length: number;
+}
+
+export interface LoadedJsonlLog {
+  index: MsgIndexEntry[];
+  usedHandles: Set<string>;
+  nextSeq: number;
+  fileSize: number;
+  cursors: Map<string, number>;
+  deliveredSeqs: Map<string, number>;
+}
+
+export interface JsonlLogHelpers {
+  normalizeHandle: (raw: string) => string;
+  inferSenderRole: (parsed: StoredLocalMessage, senderNorm: string) => "main" | "clone" | "system";
+  mainCursorKey: (threadSeq: number | null) => string;
+}
+
+export function readEntriesFromFile(filePath: string, entries: readonly MsgIndexEntry[]): StoredLocalMessage[] {
+  if (entries.length === 0 || !fs.existsSync(filePath)) return [];
+  const fd = fs.openSync(filePath, "r");
+  try {
+    const out: StoredLocalMessage[] = [];
+    for (const entry of entries) {
+      const buf = Buffer.allocUnsafe(entry.length);
+      const bytesRead = fs.readSync(fd, buf, 0, entry.length, entry.offset);
+      if (bytesRead <= 0) continue;
+      try {
+        const parsed = JSON.parse(buf.subarray(0, bytesRead).toString("utf8")) as StoredLocalMessage;
+        if (parsed && typeof parsed.seq === "number" && typeof parsed.text === "string") {
+          out.push(parsed);
+        }
+      } catch {
+        // Skip corrupt line rather than breaking history reads.
+      }
+    }
+    return out;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export function loadJsonlIndex(filePath: string, helpers: JsonlLogHelpers): LoadedJsonlLog {
+  const index: MsgIndexEntry[] = [];
+  const usedHandles = new Set<string>();
+  const cursors = new Map<string, number>();
+  const deliveredSeqs = new Map<string, number>();
+  let nextSeq = 1;
+  let validFileSize = 0;
+
+  if (fs.existsSync(filePath)) {
+    const raw = fs.readFileSync(filePath);
+    let offset = 0;
+    let lastLineMissingNewline = false;
+    while (offset < raw.length) {
+      const nl = raw.indexOf(0x0a, offset);
+      const lineEnd = nl === -1 ? raw.length : nl;
+      const lineBytes = raw.subarray(offset, lineEnd);
+      const nextOffset = nl === -1 ? raw.length : nl + 1;
+      if (lineBytes.length > 0) {
+        try {
+          const parsed = JSON.parse(lineBytes.toString("utf8")) as StoredLocalMessage;
+          if (parsed && typeof parsed.seq === "number" && typeof parsed.sender === "string") {
+            const senderNorm = helpers.normalizeHandle(parsed.sender);
+            const senderRole = helpers.inferSenderRole(parsed, senderNorm);
+            const senderLower = senderRole === "system" ? "@system" : senderNorm.toLowerCase();
+            const threadSeq = parsed.threadSeq ?? null;
+            index.push({
+              seq: parsed.seq,
+              threadSeq,
+              senderLower,
+              senderRole,
+              offset,
+              length: lineBytes.length,
+            });
+            if (parsed.seq >= nextSeq) nextSeq = parsed.seq + 1;
+            if (senderRole === "clone") usedHandles.add(senderNorm.toLowerCase());
+            // Seed main bot waterlines to persisted history so restart does not
+            // replay ancient messages or trigger spurious 409s on historical notices.
+            const mainKey = helpers.mainCursorKey(threadSeq);
+            if (parsed.seq > (cursors.get(mainKey) ?? 0)) {
+              cursors.set(mainKey, parsed.seq);
+              deliveredSeqs.set(mainKey, parsed.seq);
+            }
+            validFileSize = nextOffset;
+            lastLineMissingNewline = nl === -1;
+          }
+        } catch {
+          // Stop at truncated trailing line from an unclean crash.
+          if (nl === -1) break;
+        }
+      } else {
+        validFileSize = nextOffset;
+        lastLineMissingNewline = false;
+      }
+      offset = nextOffset;
+    }
+    if (validFileSize < raw.length) {
+      try {
+        fs.truncateSync(filePath, validFileSize);
+      } catch {
+        // If truncate fails, track actual EOF so appended offsets never drift.
+        validFileSize = raw.length;
+        lastLineMissingNewline = raw.length > 0 && raw[raw.length - 1] !== 0x0a;
+      }
+    }
+    if (lastLineMissingNewline && validFileSize > 0) {
+      try {
+        fs.appendFileSync(filePath, "\n");
+        validFileSize += 1;
+      } catch {
+        // Best-effort newline normalization.
+      }
+    }
+  }
+
+  return { index, usedHandles, nextSeq, fileSize: validFileSize, cursors, deliveredSeqs };
+}
+
+export function appendJsonlRecord(
+  stateDir: string,
+  filePath: string,
+  currentFileSize: number,
+  record: StoredLocalMessage,
+  helpers: Pick<JsonlLogHelpers, "normalizeHandle" | "inferSenderRole">,
+): { entry: MsgIndexEntry; nextFileSize: number } {
+  fs.mkdirSync(stateDir, { recursive: true });
+  const lineBuf = Buffer.from(`${JSON.stringify(record)}\n`, "utf8");
+  fs.appendFileSync(filePath, lineBuf, { mode: 0o600 });
+  const senderNorm = helpers.normalizeHandle(record.sender);
+  const senderRole = helpers.inferSenderRole(record, senderNorm);
+  return {
+    entry: {
+      seq: record.seq,
+      threadSeq: record.threadSeq,
+      senderLower: senderRole === "system" ? "@system" : senderNorm.toLowerCase(),
+      senderRole,
+      offset: currentFileSize,
+      length: lineBuf.length - 1,
+    },
+    nextFileSize: currentFileSize + lineBuf.length,
+  };
+}
+
+export function compactJsonlFile(
+  stateDir: string,
+  filePath: string,
+  index: readonly MsgIndexEntry[],
+  limits: { maxMessagesPerAgent: number; maxFileBytes: number },
+  helpers: Pick<JsonlLogHelpers, "normalizeHandle" | "inferSenderRole">,
+): { index: MsgIndexEntry[]; fileSize: number } {
+  const keepCount = Math.max(1, Math.floor(limits.maxMessagesPerAgent * 0.8));
+  let keptMessages = readEntriesFromFile(filePath, index.slice(-keepCount));
+
+  // Trim to 80% byte headroom to avoid O(N^2) compaction on every append near maxFileBytes.
+  const targetBytes = Math.max(1024, Math.floor(limits.maxFileBytes * 0.8));
+  const serialized: Buffer[] = keptMessages.map((m) => Buffer.from(`${JSON.stringify(m)}\n`, "utf8"));
+  let totalBytes = serialized.reduce((sum, b) => sum + b.length, 0);
+  let dropPrefix = 0;
+  while (totalBytes > targetBytes && dropPrefix < serialized.length - 1) {
+    totalBytes -= serialized[dropPrefix]!.length;
+    dropPrefix += 1;
+  }
+  if (dropPrefix > 0) {
+    keptMessages = keptMessages.slice(dropPrefix);
+    serialized.splice(0, dropPrefix);
+  }
+
+  fs.mkdirSync(stateDir, { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, Buffer.concat(serialized), { mode: 0o600 });
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try { fs.rmSync(tmpPath, { force: true }); } catch { /* ignore cleanup errors */ }
+    throw err;
+  }
+
+  const nextIndex: MsgIndexEntry[] = [];
+  let offset = 0;
+  for (let i = 0; i < keptMessages.length; i += 1) {
+    const msg = keptMessages[i]!;
+    const buf = serialized[i]!;
+    const senderNorm = helpers.normalizeHandle(msg.sender);
+    const senderRole = helpers.inferSenderRole(msg, senderNorm);
+    nextIndex.push({
+      seq: msg.seq,
+      threadSeq: msg.threadSeq ?? null,
+      senderLower: senderRole === "system" ? "@system" : senderNorm.toLowerCase(),
+      senderRole,
+      offset,
+      length: buf.length - 1, // exclude trailing '\n'
+    });
+    offset += buf.length;
+  }
+  return { index: nextIndex, fileSize: offset };
+}

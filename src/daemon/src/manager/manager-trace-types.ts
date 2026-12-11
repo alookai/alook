@@ -308,6 +308,7 @@ export interface ManagerRuntimeOpts {
   ) => Promise<PreparedUnreadDelivery>;
   onUnreadDropped?: (agentId: string, launchId?: string, retryable?: boolean) => void;
   onSessionBoundaryReset?: (agentId: string, options: { preservePending: boolean; dropLaunchId?: string }) => void;
+  onAgentTeardown?: (agentId: string, reason: "stop" | "reset" | "nap" | "model_switch" | "runtime_config" | "idle_stop" | "stalled" | "force_exit" | "crash") => void | Promise<void>;
   onAgentIdleSettled?: (agentId: string) => void;
   /**
    * True when `sessionFactory` forwards `prepareDeliveryBatch` to
@@ -339,6 +340,7 @@ type OptionalRuntimeOptKeys =
   | "prepareUnreadDelivery"
   | "onUnreadDropped"
   | "onSessionBoundaryReset"
+  | "onAgentTeardown"
   | "onAgentIdleSettled"
   | "sessionSupportsBatchPreparation"
   | "onRuntimeSpawnFailed"

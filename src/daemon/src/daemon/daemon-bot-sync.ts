@@ -1,3 +1,4 @@
+import type { LocalCloneRuntime } from "../clones/runtime.js";
 import type { CredentialBroker } from "../credentials/index.js";
 import type { Logger } from "../logger.js";
 import type { AgentProcessManager } from "../manager/index.js";
@@ -19,6 +20,7 @@ export interface DaemonBotSyncDeps {
   timeline: ReturnType<typeof createTimelineRecorder>;
   isStopping: () => boolean;
   getBroker: () => CredentialBroker | null;
+  getLocalClones?: () => LocalCloneRuntime | null;
   getManager: () => AgentProcessManager | null;
   getChannel: () => WsControlChannel | null;
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
@@ -209,19 +211,21 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       case "bot:updated": {
         const prev = botsById.get(cmd.botId);
         botsById.set(cmd.botId, {
+          ...(prev?.runtime ? { runtime: prev.runtime } : {}),
+          ...(prev?.modelName !== undefined ? { modelName: prev.modelName } : {}),
+          ...(prev?.reasoningEffort !== undefined ? { reasoningEffort: prev.reasoningEffort } : {}),
+          ...(prev?.runtimeConfigRevision !== undefined ? { runtimeConfigRevision: prev.runtimeConfigRevision } : {}),
           name: cmd.name,
           discriminator: cmd.discriminator,
           description: cmd.description,
           ownerName: cmd.ownerName,
           ownerDiscriminator: cmd.ownerDiscriminator,
         });
-        // If a subprocess is running for this bot AND name/description changed,
-        // stop it so the next wake trigger spawns a fresh subprocess with the
-        // new system prompt. Rename is effective on next spawn, not mid-flight.
         const nameChanged = prev && prev.name !== cmd.name;
+        const discriminatorChanged = prev && prev.discriminator !== cmd.discriminator;
         const descChanged = prev && (prev.description ?? "") !== (cmd.description ?? "");
         log.debug("bot:updated", { botId: cmd.botId, name: cmd.name });
-        if ((nameChanged || descChanged) && manager) {
+        if ((nameChanged || discriminatorChanged || descChanged) && manager) {
           deps.invalidateAgentUnreadBoundary(cmd.botId, true);
           void manager.stop(cmd.botId).then(() => {
             const activity = manager.agentActivity(cmd.botId);
@@ -233,6 +237,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
         break;
       }
       case "bot:removed":
+        void deps.getLocalClones?.()?.wipeAgent(cmd.botId);
         botsById.delete(cmd.botId);
         enrolledKeys.delete(cmd.botId);
         inFlightEnrollments.delete(cmd.botId);

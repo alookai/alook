@@ -35,6 +35,9 @@ export type PreparedRequestBodyResult =
     extFiltered: ExternalSendFilterResult | undefined;
     requestHasAckCursors: boolean;
     requestAckPulled: boolean;
+    rawPullAck: string | undefined;
+    pullMax: number | undefined;
+    pullMaxInvalid: boolean;
     sentAckChannelIdByRef: Map<string, string | null>;
   };
 
@@ -64,6 +67,9 @@ export async function prepareRequestBodyAndAckState(params: {
 
   let requestHasAckCursors = false;
   let requestAckPulled = false;
+  let rawPullAck: string | undefined;
+  let pullMax: number | undefined;
+  let pullMaxInvalid = false;
   const sentAckChannelIdByRef = new Map<string, string | null>();
   const expandBeaconAck = (bodyObj: Record<string, unknown>, rawAck: unknown): void => {
     if (typeof rawAck !== "string" || !ackBeacons || !reg.capabilities.has("read")) return;
@@ -152,6 +158,16 @@ export async function prepareRequestBodyAndAckState(params: {
         if (isCommunityInboxPull && bodyObj.ackPulled === true) {
           requestAckPulled = true;
         }
+        if (isCommunityInboxPull) {
+          if (typeof bodyObj.ack === "string" && bodyObj.ack.trim()) rawPullAck = bodyObj.ack.trim();
+          if (bodyObj.max !== undefined) {
+            if (typeof bodyObj.max === "number" && Number.isSafeInteger(bodyObj.max) && bodyObj.max >= 1) {
+              pullMax = bodyObj.max;
+            } else {
+              pullMaxInvalid = true;
+            }
+          }
+        }
         if (isCommunitySend && !filteredSendChannel && typeof bodyObj.channel === "string" && bodyObj.channel.trim()) {
           filteredSendChannel = bodyObj.channel;
         }
@@ -182,6 +198,9 @@ export async function prepareRequestBodyAndAckState(params: {
     extFiltered,
     requestHasAckCursors,
     requestAckPulled,
+    rawPullAck,
+    pullMax,
+    pullMaxInvalid,
     sentAckChannelIdByRef,
   };
 }
