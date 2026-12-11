@@ -172,6 +172,9 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         if (!deps.isStopping()) channel.clearWaitingForPull(agentId);
       }
       if (!deps.isStopping()) {
+        if (ok) {
+          telemetry.observeSuccessfulTurn(deps.getManager()?.agentBackendId(agentId) ?? undefined);
+        }
         typing.emitTypingStopsForUnfollowedScopes(agentId);
         deps.getFollowWatchdog()?.observeTurnOutcome(agentId, ok);
       }

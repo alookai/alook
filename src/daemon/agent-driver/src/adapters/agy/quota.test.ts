@@ -198,7 +198,7 @@ describe("AGY native /usage quota", () => {
     expect(first).toBeNull();
   });
 
-  it.skipIf(process.platform === "win32")("invokes --print /usage --output-format json once, strips API-key env vars, preserves proxy, keeps stable epoch across steady/transient reads, and rotates epoch on unauthorized or gateway transitions", async () => {
+  it.skipIf(process.platform === "win32")("invokes usage --json (never --print) once, strips API-key env vars, preserves proxy, keeps stable epoch across steady/transient reads, and rotates epoch on unauthorized or gateway transitions", async () => {
     const root = mkdtempSync(join(tmpdir(), "alook-agy-quota-"));
     roots.push(root);
     const command = join(root, "agy");
@@ -282,12 +282,13 @@ console.log(${JSON.stringify(JSON.stringify(liveShapeUsage))});
     expect(recorded).toHaveLength(6);
     for (const call of recorded) {
       expect(call).toEqual({
-        argv: ["--print", "/usage", "--output-format", "json"],
+        argv: ["usage", "--json"],
         ci: "1",
         noAutoUpdate: "true",
         hasApiKey: false,
         httpsProxy: "http://127.0.0.1:7897",
       });
+      expect(call.argv).not.toContain("--print");
     }
   });
 
@@ -348,6 +349,27 @@ console.log(${JSON.stringify(JSON.stringify(liveShapeUsage))});
       stdout: JSON.stringify({ status: "ERROR", error: "Not authenticated. Sign in required." }),
       stderr: "",
       expected: { status: "error", code: "unauthorized", retryable: false },
+    },
+    {
+      name: "agy usage subcommand unauthenticated stderr on exit 1",
+      exitCode: 1,
+      stdout: "",
+      stderr: "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.",
+      expected: { status: "error", code: "unauthorized", retryable: false },
+    },
+    {
+      name: "agy not signed in stderr on exit 1",
+      exitCode: 1,
+      stdout: "",
+      stderr: "Error: not signed in; run 'agy login' to sign in",
+      expected: { status: "error", code: "unauthorized", retryable: false },
+    },
+    {
+      name: "unsupported older agy CLI missing usage subcommand on exit 1",
+      exitCode: 1,
+      stdout: "",
+      stderr: "Error: unknown command \"usage\" for \"agy\"",
+      expected: { status: "error", code: "unavailable", retryable: false },
     },
     {
       name: "auth failure in stdout alongside harmless stderr warning on exit 1",

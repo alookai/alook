@@ -2036,6 +2036,109 @@ for await (const line of createInterface({ input: process.stdin })) {
     } finally { wait.resolve({ status: "error", sourceEpoch: "A".repeat(22), code: "network", retryable: true }); await daemon.stop(); }
   });
 
+  it("pauses agy background quota polling on unauthorized across reconnects and failed turns until a successful turn", async () => {
+    const sockets: FakeSocket[] = [];
+    const sessions: DaemonFakeSession[] = [];
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-agy-auth-backoff-"));
+    startupSweepDirs.push(workingDirectoryBase);
+    mkdirSync(join(workingDirectoryBase, "bot_1"), { recursive: true });
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
+      if (url.includes("/daemon/bots")) {
+        return Response.json({ bots: [{ id: "bot_1", name: "Agy Bot", discriminator: "0001" }] });
+      }
+      return Response.json({ attempted: 0 });
+    }));
+    let agyObservation: import("@alook/shared").ProviderQuotaObservation = {
+      status: "error",
+      sourceEpoch: "U".repeat(22),
+      code: "unauthorized",
+      retryable: false,
+    };
+    const reader = vi.fn(async (_backend: string) => agyObservation);
+    let sendCount = 0;
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_agy_auth_backoff",
+      serverUrl: "http://server.invalid",
+      runtimeReport: [{ id: "agy", status: "healthy" }],
+      driverFor: () => fullFakeDriver("agy"),
+      sessionFactory: capturingSessionFactory(sessions, { onSend: () => { sendCount += 1; } }),
+      providerQuotaReader: reader,
+      workingDirectoryBase,
+    });
+    try {
+      sockets[0]!.emit("open");
+      await vi.waitFor(() => expect(reader).toHaveBeenCalledTimes(1));
+
+      // Reconnect must NOT re-poll agy while auth backoff is active.
+      sockets[0]!.emit("open");
+      await drainEventTasks();
+      expect(reader).toHaveBeenCalledTimes(1);
+
+      // Wake a turn that fails: idle transition must NOT re-poll agy.
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_1",
+        config: { version: 1, runtime: "agy", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_fail",
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
+      }));
+      await vi.waitFor(() => expect(sessions).toHaveLength(1));
+      await sessions[0]!.fire("agent_event", {
+        type: "turn_completed",
+        turnId: "daemon-test-turn",
+        commandIds: [],
+        result: {
+          outcome: "failed",
+          error: { category: "runtime", code: "turn_failed", message: "auth failed", retryable: false },
+        },
+      });
+      await vi.waitFor(() => expect(
+        sockets[0]!.sent
+          .map((frame) => JSON.parse(frame))
+          .some((frame) => frame.type === "agent_activity" && frame.state === "idle"),
+      ).toBe(true));
+      await drainEventTasks();
+      expect(reader).toHaveBeenCalledTimes(1);
+
+      // Once re-authenticated, a successful turn clears the backoff and the idle transition re-polls agy.
+      agyObservation = {
+        status: "available",
+        sourceEpoch: "A".repeat(22),
+        freshForSeconds: 300,
+        limits: [],
+      };
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_1",
+        config: { version: 1, runtime: "agy", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_ok",
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 2 },
+      }));
+      await vi.waitFor(() => expect(sendCount).toBe(1));
+      await sessions[0]!.fire("agent_event", {
+        type: "turn_started",
+        turnId: "daemon-test-turn-2",
+        commandIds: [],
+      });
+      await sessions[0]!.fire("agent_event", {
+        type: "turn_completed",
+        turnId: "daemon-test-turn-2",
+        commandIds: [],
+        result: { outcome: "success" },
+      });
+      await vi.waitFor(() => expect(reader).toHaveBeenCalledTimes(2));
+      const readyFrames = () => sockets[0]!.sent.map((frame) => JSON.parse(frame)).filter((frame) => frame.type === "ready" && frame.providerQuotas?.length);
+      await vi.waitFor(() => expect(readyFrames().at(-1)?.providerQuotas).toEqual([{
+        agentBackendId: "agy",
+        observation: expect.objectContaining({ status: "available", sourceEpoch: "A".repeat(22) }),
+      }]));
+    } finally {
+      await daemon.stop();
+    }
+  });
+
   it("includes hostname/os/arch/daemonVersion/deviceFingerprint in the ready frame", async () => {
     const sockets: FakeSocket[] = [];
     const deviceFingerprint = "c".repeat(64);
