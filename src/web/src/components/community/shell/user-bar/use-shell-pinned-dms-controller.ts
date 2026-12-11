@@ -1,15 +1,21 @@
 "use client"
 
 import { compareAsciiSqliteBinary } from "@alook/shared"
-import { useCallback, useMemo, useSyncExternalStore } from "react"
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react"
 import { useDms } from "@/hooks/community/use-dms"
 import { useFriends } from "@/hooks/community/use-friends"
+import {
+  POST_BOOT_HYDRATION_IDLE_MS,
+  usePostBootHydration,
+} from "@/hooks/community/use-post-boot-hydration"
 import type { DM, GroupDmMemberPreview, Presence } from "@/lib/community/models/people"
 import { selectUnreadPresentation } from "@/lib/community/navigation/unread-presentation"
+import { communityKeys } from "@/lib/query-keys"
 
 export type UserBarPinnedDmSnapState = "expanded" | "collapsed"
 
 export const USER_BAR_PINNED_DM_STORAGE_KEY = "alook:user-bar:pinned-dm-drawer-state"
+export const PINNED_DM_POST_BOOT_IDLE_MS = POST_BOOT_HYDRATION_IDLE_MS
 
 export type UserBarPinnedDmItem = {
   id: string
@@ -111,20 +117,46 @@ export function selectPinnedDmDockItems(
   })
 }
 
+const DMS_QUERY_KEY = communityKeys.dms()
+
 export function useShellPinnedDmsController({
   activeDmId,
   onPickDm,
+  isHomeRoute = false,
+  eagerFetch = true,
 }: {
   activeDmId: string | null
   onPickDm: (dmId: string) => void
+  isHomeRoute?: boolean
+  eagerFetch?: boolean
 }) {
-  const { dms } = useDms()
+  // Keep GET /api/community/users/me/dms off the /c/channels/* critical boot
+  // window: subscribe passively to cached/IDB-projected DMs immediately, and
+  // enable background hydration only after in-flight boot queries stay quiet.
+  const hydrateDms = usePostBootHydration({
+    eager: eagerFetch,
+    queryKey: DMS_QUERY_KEY,
+    idleMs: PINNED_DM_POST_BOOT_IDLE_MS,
+  })
+  const { dms } = useDms(hydrateDms, true)
   const { blocked } = useFriends({ enabled: false })
-  const snapState = useSyncExternalStore(
+  const persistedSnapState = useSyncExternalStore(
     subscribePinnedDmSnapState,
     readPinnedDmSnapState,
     getServerSnapState,
   )
+  const [homeOverride, setHomeOverride] = useState<{
+    active: boolean
+    snapState: UserBarPinnedDmSnapState | null
+  }>({ active: isHomeRoute, snapState: null })
+
+  if (homeOverride.active !== isHomeRoute) {
+    setHomeOverride({ active: isHomeRoute, snapState: null })
+  }
+
+  const snapState: UserBarPinnedDmSnapState = isHomeRoute
+    ? (homeOverride.active ? homeOverride.snapState : null) ?? "collapsed"
+    : persistedSnapState
 
   const blockedUserIds = useMemo(() => {
     if (blocked.length === 0) return undefined
@@ -137,12 +169,26 @@ export function useShellPinnedDmsController({
   )
 
   const setSnapState = useCallback((next: UserBarPinnedDmSnapState) => {
+    if (isHomeRoute) {
+      setHomeOverride({ active: true, snapState: next })
+      return
+    }
     writePinnedDmSnapState(next)
-  }, [])
+  }, [isHomeRoute])
 
   const toggleSnapState = useCallback(() => {
+    if (isHomeRoute) {
+      setHomeOverride((current) => {
+        const effective = (current.active ? current.snapState : null) ?? "collapsed"
+        return {
+          active: true,
+          snapState: effective === "expanded" ? "collapsed" : "expanded",
+        }
+      })
+      return
+    }
     writePinnedDmSnapState(readPinnedDmSnapState() === "expanded" ? "collapsed" : "expanded")
-  }, [])
+  }, [isHomeRoute])
 
   return useMemo(() => ({
     items,

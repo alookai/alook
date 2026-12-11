@@ -207,9 +207,12 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
   const onPickPinnedDm = useCallback((dmId: string) => {
     navigation.push(dmHref(dmId))
   }, [navigation])
+  const isHomeRoute = displayedModule.sidebar.kind === "me"
   const pinnedDms = useShellPinnedDmsController({
     activeDmId,
     onPickDm: onPickPinnedDm,
+    isHomeRoute,
+    eagerFetch: isHomeRoute,
   })
   const inboxOnOpenChange = inbox.onOpenChange
   const closeProfile = profile.closeProfile

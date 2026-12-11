@@ -35,6 +35,10 @@
     "overlay:src/web/src/components/community/shell/shell-frame-overlays.tsx": [
       "settings_modal"
     ],
+    "overlay:src/web/src/components/community/shell/user-bar/user-bar-pinned-dms-drawer.tsx": [
+      "dm_switch",
+      "inbox_popover"
+    ],
     "overlay:src/web/src/components/community/shell/user-bar/user-bar.tsx": [
       "inbox_popover",
       "mobile_viewport"

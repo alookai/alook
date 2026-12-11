@@ -1,9 +1,11 @@
 "use client"
 
 import { memo, useCallback, useId, useRef, useState, type PointerEvent } from "react"
+import { CircleHelp } from "@/components/icons/lucide"
 import { Avatar } from "../../community-avatar"
 import { GroupDmAvatar } from "../../group-dm-avatar"
 import { CommunityNavigationLink } from "../community-navigation-link"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHorizontalScrollStrip } from "@/hooks/use-horizontal-scroll-strip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
@@ -140,6 +142,16 @@ const PinnedDmAvatarItem = memo(function PinnedDmAvatarItem({
   )
 })
 
+function releaseCapture(target: HTMLElement, pointerId: number) {
+  try {
+    if (target.hasPointerCapture?.(pointerId)) {
+      target.releasePointerCapture(pointerId)
+    }
+  } catch {
+    // Synthetic test events may not have active pointer capture.
+  }
+}
+
 export const UserBarPinnedDmsDrawer = memo(function UserBarPinnedDmsDrawer({
   items,
   snapState,
@@ -156,7 +168,7 @@ export const UserBarPinnedDmsDrawer = memo(function UserBarPinnedDmsDrawer({
   const stripId = useId()
   const stripRef = useRef<HTMLDivElement | null>(null)
   const dragOriginRef = useRef<DragOrigin | null>(null)
-  const suppressNextClickRef = useRef(false)
+  const suppressClickUntilRef = useRef(0)
   const isMounted = items.length > 0 && !yielded
   const isCollapsed = snapState === "collapsed"
 
@@ -166,15 +178,23 @@ export const UserBarPinnedDmsDrawer = memo(function UserBarPinnedDmsDrawer({
   })
 
   const shouldSuppressClick = useCallback(() => {
-    if (!suppressNextClickRef.current) return false
-    suppressNextClickRef.current = false
-    return true
+    if (suppressClickUntilRef.current === 0) return false
+    const active = Date.now() <= suppressClickUntilRef.current
+    suppressClickUntilRef.current = 0
+    return active
   }, [])
 
   const beginDrag = useCallback(
-    (source: DragOrigin["source"]) => (event: PointerEvent<HTMLElement>) => {
-      suppressNextClickRef.current = false
+    (source: DragOrigin["source"], capture = false) => (event: PointerEvent<HTMLElement>) => {
+      suppressClickUntilRef.current = 0
       if (event.button !== 0 && event.pointerType === "mouse") return
+      if (capture) {
+        try {
+          event.currentTarget.setPointerCapture?.(event.pointerId)
+        } catch {
+          // Synthetic test events may not register an active pointer id.
+        }
+      }
       dragOriginRef.current = {
         pointerId: event.pointerId,
         startX: event.clientX,
@@ -193,12 +213,16 @@ export const UserBarPinnedDmsDrawer = memo(function UserBarPinnedDmsDrawer({
       const dy = event.clientY - origin.startY
       const absX = Math.abs(dx)
       const absY = Math.abs(dy)
-      if (finalize) dragOriginRef.current = null
+      if (finalize) {
+        dragOriginRef.current = null
+        releaseCapture(event.currentTarget, event.pointerId)
+      }
 
       if (origin.source === "handle-expand") {
         if (dy <= -HANDLE_SWIPE_EXPAND_PX && absY > absX * 1.25) {
           dragOriginRef.current = null
-          suppressNextClickRef.current = true
+          releaseCapture(event.currentTarget, event.pointerId)
+          suppressClickUntilRef.current = Date.now() + 80
           onSnapStateChange("expanded")
         }
         return
@@ -210,7 +234,8 @@ export const UserBarPinnedDmsDrawer = memo(function UserBarPinnedDmsDrawer({
       const ratio = origin.source === "handle-collapse" ? 1.25 : 1.5
       if (dy >= threshold && absY > absX * ratio) {
         dragOriginRef.current = null
-        suppressNextClickRef.current = true
+        releaseCapture(event.currentTarget, event.pointerId)
+        suppressClickUntilRef.current = Date.now() + 80
         onSnapStateChange("collapsed")
       }
     },
@@ -230,6 +255,7 @@ export const UserBarPinnedDmsDrawer = memo(function UserBarPinnedDmsDrawer({
   const cancelDrag = useCallback((event: PointerEvent<HTMLElement>) => {
     if (dragOriginRef.current?.pointerId === event.pointerId) {
       dragOriginRef.current = null
+      releaseCapture(event.currentTarget, event.pointerId)
     }
   }, [])
 
@@ -260,6 +286,37 @@ export const UserBarPinnedDmsDrawer = memo(function UserBarPinnedDmsDrawer({
           onPointerUp={endDrag}
           onPointerCancel={cancelDrag}
         >
+          <div className={styles.headerRow}>
+            {!isCollapsed && (
+              <Popover>
+                <PopoverTrigger
+                  openOnHover
+                  delay={150}
+                  data-testid={tid.userBarPinnedDmsHelp}
+                  data-slot="community-user-bar-pinned-dms-help"
+                  aria-label="About pinned direct messages"
+                  className={cn(
+                    styles.helpButton,
+                    "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                  )}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <CircleHelp className="size-3.5" aria-hidden="true" />
+                </PopoverTrigger>
+                <PopoverContent
+                  data-testid={tid.userBarPinnedDmsHelpContent}
+                  side="top"
+                  align="end"
+                  className="w-68 max-w-[calc(var(--app-safe-width)-2rem)] p-3 text-xs leading-relaxed"
+                >
+                  <p className="text-muted-foreground">
+                    Shortcuts to your pinned Direct Messages. Pin or unpin conversations in Direct Messages to update this list.
+                  </p>
+                </PopoverContent>
+              </Popover>
+            )}
+          </div>
           <div
             ref={stripRef}
             id={stripId}
@@ -282,47 +339,52 @@ export const UserBarPinnedDmsDrawer = memo(function UserBarPinnedDmsDrawer({
         </div>
       </div>
 
-      <Tooltip>
-        <TooltipTrigger
-          render={(
-            <button
-              type="button"
-              data-testid={tid.userBarPinnedDmsToggle}
-              data-slot="community-user-bar-pinned-dms-handle"
-              aria-expanded={!isCollapsed}
-              aria-controls={stripId}
-              aria-label={toggleLabel}
-              className={cn(
-                styles.handleButton,
-                "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-              )}
-              onPointerDown={(event) => {
-                event.stopPropagation()
-                beginDrag(isCollapsed ? "handle-expand" : "handle-collapse")(event)
-              }}
-              onPointerMove={moveDrag}
-              onPointerUp={endDrag}
-              onPointerCancel={cancelDrag}
-              onClick={(event) => {
-                event.stopPropagation()
-                if (shouldSuppressClick()) return
-                onSnapStateChange(isCollapsed ? "expanded" : "collapsed")
-              }}
-              onKeyDown={() => {
-                suppressNextClickRef.current = false
-              }}
-            >
-              <span aria-hidden="true" className={styles.grabberGlyph}>
-                <span className={styles.grabberLeft} />
-                <span className={styles.grabberRight} />
-              </span>
-            </button>
-          )}
-        />
-        <TooltipContent side="top" sideOffset={6}>
-          {toggleLabel}
-        </TooltipContent>
-      </Tooltip>
+      <div
+        data-slot="community-user-bar-pinned-dms-handle-track"
+        className={styles.handleTrack}
+      >
+        <Tooltip>
+          <TooltipTrigger
+            render={(
+              <button
+                type="button"
+                data-testid={tid.userBarPinnedDmsToggle}
+                data-slot="community-user-bar-pinned-dms-handle"
+                aria-expanded={!isCollapsed}
+                aria-controls={stripId}
+                aria-label={toggleLabel}
+                className={cn(
+                  styles.handleButton,
+                  "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                )}
+                onPointerDown={(event) => {
+                  event.stopPropagation()
+                  beginDrag(isCollapsed ? "handle-expand" : "handle-collapse", true)(event)
+                }}
+                onPointerMove={moveDrag}
+                onPointerUp={endDrag}
+                onPointerCancel={cancelDrag}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  if (shouldSuppressClick()) return
+                  onSnapStateChange(isCollapsed ? "expanded" : "collapsed")
+                }}
+                onKeyDown={() => {
+                  suppressClickUntilRef.current = 0
+                }}
+              >
+                <span aria-hidden="true" className={styles.grabberGlyph}>
+                  <span className={styles.grabberLeft} />
+                  <span className={styles.grabberRight} />
+                </span>
+              </button>
+            )}
+          />
+          <TooltipContent side="top" sideOffset={6}>
+            {toggleLabel}
+          </TooltipContent>
+        </Tooltip>
+      </div>
     </div>
   )
 })

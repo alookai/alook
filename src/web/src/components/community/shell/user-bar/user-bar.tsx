@@ -102,11 +102,14 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
     || inboxOpening
     || (extension && extension.active !== "none"),
   )
-  const joinedPinnedDock = Boolean(
+  const hasPinnedDock = Boolean(
     pinnedDms
     && pinnedDms.items.length > 0
-    && pinnedDms.snapState === "expanded"
     && !hasOpenExtension,
+  )
+  const joinedPinnedDock = Boolean(
+    hasPinnedDock
+    && pinnedDms?.snapState === "expanded",
   )
   const dismissOpenSlot = () => {
     setPendingExtensionFocus("none")
@@ -190,10 +193,11 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
             {extensionContent}
           </UserBarPopover>
         )}
-      <div className="relative">
+      <div className="relative w-full">
         <div
           ref={baseRef}
           data-slot="community-user-bar-base"
+          data-pinned-dock-mounted={hasPinnedDock ? "true" : undefined}
           data-pinned-dock-joined={joinedPinnedDock ? "true" : undefined}
           className={cn(
             styles.base,

@@ -12,6 +12,7 @@ import {
   userBarClearanceHeight,
 } from "../shell-frame-geometry"
 import {
+  PINNED_DM_POST_BOOT_IDLE_MS,
   USER_BAR_PINNED_DM_STORAGE_KEY,
   readPinnedDmSnapState,
   selectPinnedDmDockItems,
@@ -212,8 +213,9 @@ describe("useShellPinnedDmsController & clearance geometry", () => {
 
     const sidebar = view.getByTestId("sidebar")
     const underlay = view.container.querySelector<HTMLElement>('[data-slot="community-user-bar-underlay"]')
-    expect(sidebar.style.paddingBottom).toBe("120px")
-    expect(underlay?.style.height).toBe("120px")
+    const expectedExpanded = `${COMMUNITY_USER_BAR_BASE_HEIGHT + COMMUNITY_USER_BAR_PINNED_DM_EXPANDED_HEIGHT}px`
+    expect(sidebar.style.paddingBottom).toBe(expectedExpanded)
+    expect(underlay?.style.height).toBe(expectedExpanded)
 
     view.rerender(
       <CommunityShellLayout
@@ -228,5 +230,158 @@ describe("useShellPinnedDmsController & clearance geometry", () => {
     )
     expect(sidebar.style.paddingBottom).toBe("")
     expect(underlay?.style.height).toBe("60px")
+  })
+
+  it("keeps GET /api/community/users/me/dms off /c/channels/* boot until in-flight boot queries settle", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer")
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      vi.mocked(apiFetch).mockReset()
+      vi.mocked(apiFetch).mockResolvedValue({
+        conversations: [
+          dmListRowFixture({
+            id: "dm-boot-deferred",
+            userId: "peer-boot",
+            name: "Noah",
+            discriminator: "1002",
+            avatar: "N",
+            avatarVersion: 1,
+            status: "online",
+            preview: "hi",
+            activityAt: "2026-12-11T05:00:00.000Z",
+            pinnedAt: "2026-12-11T06:00:00.000Z",
+            unread: false,
+          }, "viewer"),
+        ],
+      })
+
+      let finishBootQuery!: () => void
+      const bootQueryPromise = client.query({
+        queryKey: ["boot-channel-messages"],
+        queryFn: () => new Promise<string>((resolve) => {
+          finishBootQuery = () => resolve("ok")
+        }),
+      })
+
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <CommunityTestProvider client={client} registry={registry}>
+          {children}
+        </CommunityTestProvider>
+      )
+
+      const hook = renderHook(
+        () => useShellPinnedDmsController({
+          activeDmId: null,
+          onPickDm: vi.fn(),
+          eagerFetch: false,
+        }),
+        { wrapper },
+      )
+
+      // While boot queries remain active, /users/me/dms must not fire even past the idle window.
+      await act(async () => {
+        vi.advanceTimersByTime(PINNED_DM_POST_BOOT_IDLE_MS * 2)
+      })
+      expect(apiFetch).not.toHaveBeenCalled()
+
+      // Finish the in-flight boot query; still stay quiet until the post-boot idle window elapses.
+      await act(async () => {
+        finishBootQuery()
+        await bootQueryPromise
+      })
+      await act(async () => {
+        vi.advanceTimersByTime(PINNED_DM_POST_BOOT_IDLE_MS - 100)
+      })
+      expect(apiFetch).not.toHaveBeenCalled()
+
+      // Once the post-boot idle window completes, hydrate pinned DMs in the background.
+      await act(async () => {
+        vi.advanceTimersByTime(150)
+      })
+      vi.useRealTimers()
+      await waitFor(() => {
+        expect(apiFetch).toHaveBeenCalledWith(
+          "/api/community/users/me/dms",
+          expect.anything(),
+        )
+        expect(hook.result.current.items.map((item) => item.id)).toEqual(["dm-boot-deferred"])
+      })
+      hook.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("auto-collapses on Home routes with temporary in-memory override without overwriting localStorage", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer")
+    localStorage.setItem(USER_BAR_PINNED_DM_STORAGE_KEY, "expanded")
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <CommunityTestProvider client={client} registry={registry}>
+        {children}
+      </CommunityTestProvider>
+    )
+
+    const hook = renderHook(
+      ({ isHomeRoute }: { isHomeRoute: boolean }) => useShellPinnedDmsController({
+        activeDmId: null,
+        onPickDm: vi.fn(),
+        isHomeRoute,
+        eagerFetch: false,
+      }),
+      { initialProps: { isHomeRoute: false }, wrapper },
+    )
+
+    // Server route respects persisted expanded state.
+    expect(hook.result.current.snapState).toBe("expanded")
+    expect(localStorage.getItem(USER_BAR_PINNED_DM_STORAGE_KEY)).toBe("expanded")
+
+    // Entering Home auto-collapses without mutating localStorage.
+    hook.rerender({ isHomeRoute: true })
+    expect(hook.result.current.snapState).toBe("collapsed")
+    expect(localStorage.getItem(USER_BAR_PINNED_DM_STORAGE_KEY)).toBe("expanded")
+
+    // Explicit expand on Home works in memory and still preserves localStorage.
+    act(() => {
+      hook.result.current.setSnapState("expanded")
+    })
+    expect(hook.result.current.snapState).toBe("expanded")
+    expect(localStorage.getItem(USER_BAR_PINNED_DM_STORAGE_KEY)).toBe("expanded")
+
+    // Explicit collapse on Home also stays in memory without writing "collapsed" to localStorage.
+    act(() => {
+      hook.result.current.toggleSnapState()
+    })
+    expect(hook.result.current.snapState).toBe("collapsed")
+    expect(localStorage.getItem(USER_BAR_PINNED_DM_STORAGE_KEY)).toBe("expanded")
+
+    // Leaving Home back to Server immediately restores untouched persisted "expanded" state.
+    hook.rerender({ isHomeRoute: false })
+    expect(hook.result.current.snapState).toBe("expanded")
+
+    // Re-entering Home resets any prior temporary override back to auto-collapsed.
+    hook.rerender({ isHomeRoute: true })
+    expect(hook.result.current.snapState).toBe("collapsed")
+
+    // Expanding on Home, leaving to Server (where user saves "collapsed"), and returning stays consistent.
+    act(() => {
+      hook.result.current.setSnapState("expanded")
+    })
+    expect(hook.result.current.snapState).toBe("expanded")
+    hook.rerender({ isHomeRoute: false })
+    expect(hook.result.current.snapState).toBe("expanded")
+    act(() => {
+      hook.result.current.setSnapState("collapsed")
+    })
+    expect(localStorage.getItem(USER_BAR_PINNED_DM_STORAGE_KEY)).toBe("collapsed")
+    hook.rerender({ isHomeRoute: true })
+    expect(hook.result.current.snapState).toBe("collapsed")
+    act(() => {
+      hook.result.current.setSnapState("expanded")
+    })
+    expect(hook.result.current.snapState).toBe("expanded")
+    expect(localStorage.getItem(USER_BAR_PINNED_DM_STORAGE_KEY)).toBe("collapsed")
+    hook.rerender({ isHomeRoute: false })
+    expect(hook.result.current.snapState).toBe("collapsed")
+    hook.unmount()
   })
 })
