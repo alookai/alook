@@ -1,0 +1,447 @@
+import * as fs from "node:fs";
+import * as http from "node:http";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { createProxyServerApi } from "../cli/proxy-server-api.js";
+import { CredentialBroker, startCredentialProxy, type RunningProxy } from "../credentials/credential-proxy.js";
+import { LocalCloneRuntime, type CloneManagedSession } from "./runtime.js";
+import { cleanupCloneWorkspace } from "./workspace.js";
+
+const cleanups: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    await cleanups.pop()!();
+  }
+});
+
+async function startHarness(options?: { cloudInboxStatus?: number }) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-clone-proxy-"));
+  const voucherDir = path.join(tmpDir, "vouchers");
+  const mainWorkdir = path.join(tmpDir, "main-wd");
+  fs.mkdirSync(mainWorkdir, { recursive: true });
+
+  const upstreamRequests: Array<{ method: string; url: string; body: string }> = [];
+  let cloudInboxStatus = options?.cloudInboxStatus ?? 200;
+
+  const upstream = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks).toString("utf8");
+      upstreamRequests.push({ method: req.method ?? "GET", url: req.url ?? "/", body });
+      if (req.url === "/api/community/users/me/inbox/pull") {
+        if (cloudInboxStatus === 599) {
+          res.writeHead(500, { "content-type": "application/json", "content-length": "999" });
+          res.write('{"error":"partial');
+          setTimeout(() => req.socket.destroy(), 15);
+          return;
+        }
+        if (cloudInboxStatus !== 200) {
+          res.writeHead(cloudInboxStatus, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "cloud down" }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          messages: [{ seq: "#9", channel: "/demo#1234/general", sender: "@gus#1813", content: { text: "cloud hi" }, time: "2026-01-01T00:00:00Z" }],
+          hasMore: false,
+          acked: 0,
+          pulledAt: "2026-01-01T00:00:00Z",
+          failed: [],
+        }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, method: req.method, url: req.url }));
+    });
+  });
+
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const upstreamPort = (upstream.address() as { port: number }).port;
+
+  const broker = new CredentialBroker({
+    upstreamBaseUrl: `http://127.0.0.1:${upstreamPort}`,
+    voucherDir,
+  });
+
+  const mainVch = broker.mint("bot-1", "main-launch", ["read", "send", "attach", "server", "friend", "profile"], "rk_main");
+  const mainWakes: string[] = [];
+  let capturedCloneVoucherFile = "";
+  let capturedCloneVoucher = "";
+
+  const clones = new LocalCloneRuntime({
+    stateDir: path.join(tmpDir, "clones-state"),
+    broker,
+    idleTimeoutMs: 0,
+    stuckTurnTimeoutMs: 0,
+    resolveMainAgent: () => ({
+      handle: "Elwira#8700",
+      name: "Elwira",
+      runnerKey: "rk_main",
+      capabilities: ["read", "send", "attach", "server", "friend", "profile"],
+      online: true,
+      workingDirectory: mainWorkdir,
+    }),
+    openSession: async ({ voucher }) => {
+      capturedCloneVoucherFile = voucher.voucherFile;
+      capturedCloneVoucher = voucher.voucher;
+      const session: CloneManagedSession = {
+        onEvent: () => () => {},
+        send: async () => {},
+        close: async () => {},
+      };
+      return session;
+    },
+    deliverToMain: (_agentId, msg) => mainWakes.push(msg.text),
+  });
+
+  const settledEvents: Array<{ hasMore: boolean; emptyPull: boolean; drained: boolean }> = [];
+  const proxy: RunningProxy = await startCredentialProxy(broker, {
+    localServices: {
+      machine: {} as never,
+      pii: {
+        filterWithResult: (_b, t) => ({ text: t, triggeredFilters: [] }),
+        filterBatchWithResult: (_b, ts) => ({ texts: [...ts], triggeredFilters: [] }),
+        local: () => ({ status: 200, body: { filters: [] } }),
+      },
+      im: { sendExternalReply: async () => ({ ok: false, status: 503, error: "off" }) },
+      follow: { applyMutation: () => {} },
+      memory: { commit: () => ({ no: 1, reset: false }) },
+      clones,
+      selfUploads: { get: () => null, put: () => {}, clear: () => {} } as never,
+      wakeIngress: async () => "rejected",
+    },
+    onInboxPullSettled: (_agentId, _token, meta) => { settledEvents.push(meta); },
+  });
+
+  cleanups.push(async () => {
+    await clones.closeAll();
+    await proxy.close();
+    await new Promise<void>((r) => upstream.close(() => r()));
+    cleanupCloneWorkspace(tmpDir);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  return {
+    proxy,
+    broker,
+    clones,
+    mainVch,
+    mainWakes,
+    upstreamRequests,
+    settledEvents,
+    setCloudInboxStatus: (s: number) => { cloudInboxStatus = s; },
+    getCloneVoucher: () => ({ voucher: capturedCloneVoucher, voucherFile: capturedCloneVoucherFile }),
+  };
+}
+
+describe("Local Clones Proxy Contract & Security Boundaries", () => {
+  it("isolates clone voucher file outside main voucher directory (P0-4) and enforces fail-closed clone read-only gate (P1-13)", async () => {
+    const h = await startHarness();
+    const createRes = await fetch(`${h.proxy.url}/__alook/local/clones`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${h.mainVch.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ purpose: "Audit security" }),
+    });
+    expect(createRes.status).toBe(200);
+    const created = (await createRes.json()) as { handle: string };
+    expect(created.handle).toMatch(/^Elwira#8700#\d{4}$/);
+
+    // P0-4: Clone voucher directory is completely separate from main voucher directory
+    const cloneVch = h.getCloneVoucher();
+    expect(path.dirname(cloneVch.voucherFile)).not.toBe(path.dirname(h.mainVch.voucherFile));
+    expect(fs.readdirSync(path.dirname(cloneVch.voucherFile))).toEqual(["voucher.token"]);
+
+    // Allowed cloud GET read passes
+    const allowedGet = await fetch(`${h.proxy.url}/api/community/channels/resolve/messages?ref=${encodeURIComponent("/demo#1234/general")}`, {
+      headers: { authorization: `Bearer ${cloneVch.voucher}` },
+    });
+    expect(allowedGet.status).toBe(200);
+
+    // P1-13 & fail-closed: local.pii, webhooks, commit, clone create, and cloud mutations are all 403 clone_read_only
+    const blocked: Array<[string, string, string?]> = [
+      ["GET", "/__alook/local/pii"],
+      ["POST", "/__alook/local/commit", JSON.stringify({ log: "x", reset: false })],
+      ["POST", "/__alook/local/clones", JSON.stringify({ purpose: "nested" })],
+      ["DELETE", `/__alook/local/clones/${encodeURIComponent(created.handle)}`],
+      ["GET", "/api/community/bots/me/webhooks"],
+      ["GET", "/api/community/bots/me/webhooks/wh1/deliveries"],
+      ["GET", "/api/community/bots/me/webhooks/wh1/im-qr"],
+      ["POST", "/api/community/channels/resolve/messages", JSON.stringify({ channel: "/demo#1234/general", content: { text: "nope" } })],
+      ["PUT", "/api/community/messages/m1/properties", JSON.stringify({})],
+      ["PATCH", "/api/community/users/me/profile", JSON.stringify({ bio: "nope" })],
+      ["POST", "/api/community/schedule/events", JSON.stringify({})],
+    ];
+    for (const [method, urlPath, body] of blocked) {
+      const r = await fetch(`${h.proxy.url}${urlPath}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${cloneVch.voucher}`,
+          ...(body ? { "content-type": "application/json" } : {}),
+        },
+        ...(body ? { body } : {}),
+      });
+      expect(r.status, `${method} ${urlPath}`).toBe(403);
+      const j = (await r.json()) as { code: string };
+      expect(j.code).toBe("clone_read_only");
+    }
+
+    // Revoking clone deletes its isolated voucher directory too
+    await h.clones.deleteClone("bot-1", created.handle);
+    expect(fs.existsSync(path.dirname(cloneVch.voucherFile))).toBe(false);
+  });
+
+  it("blocks ALL /.local/* variants (query ref/target/server & body properties/ack) from leaking to Alook cloud (P1-1)", async () => {
+    const h = await startHarness();
+    const cases: Array<[string, string, string?]> = [
+      ["GET", `/api/community/channels/resolve/messages?ref=${encodeURIComponent("/.local/other")}`],
+      ["GET", `/api/community/channels/resolve/messages?ref=${encodeURIComponent("/.local#1")}`],
+      ["GET", `/api/community/channels/resolve/messages?ref=${encodeURIComponent("//.local/clones")}`],
+      ["GET", `/api/community/channels/resolve/messages?ref=${encodeURIComponent("/.LOCAL/clones")}`],
+      ["GET", `/api/community/channels/resolve/messages?ref=/ok%231234/g&ref=${encodeURIComponent("/.local/clones")}`],
+      ["POST", `/api/community/channels/resolve/attachments?target=${encodeURIComponent("/.local/clones")}`, "{}"],
+      ["GET", "/api/community/servers/resolve/channels?server=.local"],
+      ["GET", "/api/community/servers/resolve/channels?server=.local/clones"],
+      ["GET", "/api/community/servers/resolve/channels?server=.local%231"],
+      ["GET", "/api/community/servers/resolve/members?server=.LOCAL"],
+      ["POST", "/api/community/channels/resolve/messages", JSON.stringify({ channel: "/.local/other", content: { text: "secret" } })],
+      ["POST", "/api/community/channels/resolve/messages", JSON.stringify({ channel: "/.local#1", content: { text: "secret" } })],
+      ["POST", "/api/community/channels/resolve/messages", JSON.stringify({ channel: "//.local/clones", content: { text: "secret" } })],
+      ["POST", "/api/community/channels/resolve/messages", JSON.stringify({ channel: "/.LOCAL/clones", content: { text: "secret" } })],
+      ["PUT", "/api/community/messages/resolve/properties", JSON.stringify({ channel: "/.local/clones", seq: 1, property: { type: "emoji", value: "👍" } })],
+      ["DELETE", "/api/community/messages/resolve/properties", JSON.stringify({ channel: "/.local/clones", seq: 1, property: { type: "emoji", value: "👍" } })],
+      ["POST", "/api/community/users/me/inbox/ack", JSON.stringify({ cursors: [{ channel: "/.local/clones", seq: 1 }] })],
+    ];
+    for (const [method, urlPath, body] of cases) {
+      const r = await fetch(`${h.proxy.url}${urlPath}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${h.mainVch.voucher}`,
+          ...(body ? { "content-type": "application/json" } : {}),
+        },
+        ...(body ? { body } : {}),
+      });
+      expect(r.status, `${method} ${urlPath}`).toBe(404);
+    }
+    expect(h.upstreamRequests).toHaveLength(0);
+  });
+
+  it("routes CLI /.local/clones calls to /__alook/local/clones/*, enforces 409 alignment + local beacon ack, and keeps cloud WakeCoordinator pure (P1-5 & P1-6)", async () => {
+    const h = await startHarness();
+    const createRes = await fetch(`${h.proxy.url}/__alook/local/clones`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${h.mainVch.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ purpose: "Work" }),
+    });
+    const { handle: cloneHandle } = (await createRes.json()) as { handle: string };
+    const cloneApi = createProxyServerApi({ proxyUrl: h.proxy.url, voucher: h.getCloneVoucher().voucher });
+    const mainApi = createProxyServerApi({ proxyUrl: h.proxy.url, voucher: h.mainVch.voucher });
+
+    // Main opens /.local/clones/#1 via standard ServerApi (routed locally -> 0 cloud hits)
+    const rootSent = await mainApi.send({ channel: "/.local/clones", content: { text: "Task 1" } });
+    expect(rootSent.state === "sent" && rootSent.message.seq).toBe("#1");
+    expect(h.upstreamRequests).toHaveLength(0);
+
+    // Clone replies in /.local/clones/#1 mentioning main (with replyToSeq wire field)
+    const cloneSent = await cloneApi.send({
+      channel: "/.local/clones/#1",
+      content: { text: "@Elwira#8700 status ready" },
+    });
+    expect(cloneSent.state).toBe("sent");
+    expect(h.mainWakes).toHaveLength(1);
+    const beaconMatch = /\[ack:(l[0-9a-f]{3})\]/.exec(h.mainWakes[0]!);
+    expect(beaconMatch).toBeTruthy();
+    const localBeacon = beaconMatch![1]!;
+
+    // Sending to /.local/clones/#1 without --ack hits 409 channel_not_aligned
+    await expect(
+      mainApi.send({ channel: "/.local/clones/#1", content: { text: "blind reply" } }),
+    ).rejects.toMatchObject({ status: 409, code: "channel_not_aligned" });
+
+    // Sending with --ack <localBeacon> + replyToSeq succeeds in one step (0 cloud hits)
+    const aligned = await mainApi.send({
+      channel: "/.local/clones/#1",
+      content: { text: `@${cloneHandle} thanks` },
+      replyToSeq: 2,
+      ack: localBeacon,
+    } as never);
+    expect(aligned.state).toBe("sent");
+    if (aligned.state === "sent") {
+      expect(aligned.message.content.replyTo?.seq).toBe("#2");
+    }
+    expect(h.upstreamRequests).toHaveLength(0);
+
+    // Clone inboxPull returns wire-compliant InboxPullResponse (with ackApplied array!) -> 0 cloud hits
+    const clonePull = await cloneApi.inboxPull({});
+    expect(Array.isArray(clonePull.ackApplied)).toBe(true);
+    expect(clonePull.ackApplied!.length).toBeGreaterThanOrEqual(1);
+    expect(h.upstreamRequests).toHaveLength(0);
+
+    // P1-6: Same-turn PullSendAlignmentGuard blocks clone's immediate send to /.local/clones/#1,
+    // while NOT blocking main bot (strictly partitioned by actor key!)
+    await expect(
+      cloneApi.send({ channel: "/.local/clones/#1", content: { text: "blind same-turn send" } }),
+    ).rejects.toMatchObject({ status: 409, code: "channel_not_aligned" });
+    const mainNotBlocked = await mainApi.send({ channel: "/.local/clones/#1", content: { text: "main unaffected" } });
+    expect(mainNotBlocked.state).toBe("sent");
+
+    // Wait past the 300ms parallel-turn window, ack main's new message, then clone sends normally
+    await new Promise((r) => setTimeout(r, 320));
+    const clonePull2 = await cloneApi.inboxPull({});
+    expect(clonePull2.messages.some((m) => m.content.text === "main unaffected")).toBe(true);
+    await new Promise((r) => setTimeout(r, 320));
+
+    // P2-2: Already-consumed/stale local lxxx beacon on main inboxPull resolves locally (0 cloud hits!)
+    const staleBeaconPull = await mainApi.inboxPull({ ack: localBeacon } as never);
+    expect(Array.isArray(staleBeaconPull.ackApplied)).toBe(true);
+    expect(h.upstreamRequests).toHaveLength(0);
+
+    // Clone replies again -> plain main inboxPull with max=1 respects max without over-consuming local
+    await cloneApi.send({ channel: "/.local/clones/#1", content: { text: "@Elwira#8700 follow up" } });
+    const cappedPull = await mainApi.inboxPull({ max: 1 });
+    expect(cappedPull.messages).toHaveLength(1);
+    expect(cappedPull.messages[0]!.channel).toBe("/demo#1234/general");
+    expect(cappedPull.hasMore).toBe(true);
+    expect(h.settledEvents.at(-1)?.hasMore).toBe(false);
+
+    // Full main inboxPull now returns the unconsumed local message alongside cloud
+    const mergedPull = await mainApi.inboxPull({});
+    expect(mergedPull.messages.some((m) => m.channel === "/demo#1234/general")).toBe(true);
+    expect(mergedPull.messages.some((m) => m.channel === "/.local/clones/#1")).toBe(true);
+
+    // Cloud 401 is NOT masked as 200 even when local unread exists; cloud 500 falls back with wire-compliant ackApplied
+    await cloneApi.send({ channel: "/.local/clones/#1", content: { text: "@Elwira#8700 offline update" } });
+    h.setCloudInboxStatus(401);
+    await expect(mainApi.inboxPull({})).rejects.toMatchObject({ status: 401 });
+
+    h.setCloudInboxStatus(500);
+    const offlinePull = await mainApi.inboxPull({});
+    expect(offlinePull.messages.map((m) => m.content.text)).toContain("@Elwira#8700 offline update");
+    expect(Array.isArray(offlinePull.ackApplied)).toBe(true);
+
+    // 5xx upstream mid-body socket reset (ECONNRESET) during local fallback must NOT throw uncaught error
+    await cloneApi.send({ channel: "/.local/clones/#1", content: { text: "@Elwira#8700 mid-body reset update" } });
+    h.setCloudInboxStatus(599);
+    const resetPull = await mainApi.inboxPull({});
+    expect(resetPull.messages.map((m) => m.content.text)).toContain("@Elwira#8700 mid-body reset update");
+    await new Promise((r) => setTimeout(r, 40));
+
+    // Invalid thread root seqs (#0, #-1, #1.5) are rejected with 400
+    for (const badRef of ["/.local/clones/#0", "/.local/clones/#-1", "/.local/clones/#1.5"]) {
+      const badRes = await fetch(`${h.proxy.url}/__alook/local/clones/messages?ref=${encodeURIComponent(badRef)}`, {
+        headers: { authorization: `Bearer ${h.mainVch.voucher}` },
+      });
+      expect(badRes.status, badRef).toBe(400);
+    }
+
+    // Large (>32 KiB) local group chat message succeeds with no artificial 1 KiB / 8 KiB cap
+    const largeLocal = await mainApi.send({
+      channel: "/.local/clones",
+      content: { text: `large-report:${"x".repeat(40_000)}` },
+    });
+    expect(largeLocal.state).toBe("sent");
+
+    // channel history & channel member work seamlessly via ServerApi
+    const hist = await mainApi.read({ channel: "/.local/clones/#1", limit: 10 });
+    expect(hist.items.length).toBeGreaterThanOrEqual(3);
+    const members = await mainApi.channelMember!({ channel: "/.local/clones" });
+    expect(members.visibility).toBe("private");
+    if (members.visibility === "private") {
+      expect(members.members.map((m) => m.handle)).toContain(cloneHandle);
+    }
+  });
+
+  it("distinguishes 415/413/400 invalid_json/400 purpose_required on /__alook/local/clones (P2 fixes)", async () => {
+    const h = await startHarness();
+    const r415 = await fetch(`${h.proxy.url}/__alook/local/clones`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${h.mainVch.voucher}`,
+        "content-type": "application/json",
+        "content-encoding": "gzip",
+      },
+      body: "{}",
+    });
+    expect(r415.status).toBe(415);
+
+    const rInvalidJson = await fetch(`${h.proxy.url}/__alook/local/clones`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${h.mainVch.voucher}`, "content-type": "application/json" },
+      body: "{bad json",
+    });
+    expect(rInvalidJson.status).toBe(400);
+    expect(((await rInvalidJson.json()) as { code: string }).code).toBe("invalid_json");
+
+    const r413 = await fetch(`${h.proxy.url}/__alook/local/clones`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${h.mainVch.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ purpose: "x".repeat(40_000) }),
+    });
+    expect(r413.status).toBe(413);
+
+    const rEmpty = await fetch(`${h.proxy.url}/__alook/local/clones`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${h.mainVch.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ purpose: "   " }),
+    });
+    expect(rEmpty.status).toBe(400);
+    expect(((await rEmpty.json()) as { code: string }).code).toBe("purpose_required");
+
+    // Empty/bare-hash replyToSeq is rejected with 400
+    for (const badReply of ["", "#"]) {
+      const rBadReply = await fetch(`${h.proxy.url}/__alook/local/clones/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${h.mainVch.voucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ channel: "/.local/clones", content: { text: "hi" }, replyToSeq: badReply }),
+      });
+      expect(rBadReply.status, `replyToSeq=${JSON.stringify(badReply)}`).toBe(400);
+    }
+
+    // P2-3: page, question, and invalid max are rejected with 400 on local endpoints
+    const rPage = await fetch(`${h.proxy.url}/__alook/local/clones/messages`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${h.mainVch.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ channel: "/.local/clones", content: { text: "hi" }, page: { id: "page_1" } }),
+    });
+    expect(rPage.status).toBe(400);
+    expect(((await rPage.json()) as { code: string }).code).toBe("pages_not_supported");
+
+    const rQuestion = await fetch(`${h.proxy.url}/__alook/local/clones/messages`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${h.mainVch.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ channel: "/.local/clones", content: { text: "hi" }, question: { summary: "q" } }),
+    });
+    expect(rQuestion.status).toBe(400);
+    expect(((await rQuestion.json()) as { code: string }).code).toBe("decision_cards_not_supported");
+
+    const rInvalidMax = await fetch(`${h.proxy.url}/api/community/users/me/inbox/pull`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${h.mainVch.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ ack: "l123", max: 0 }),
+    });
+    expect(rInvalidMax.status).toBe(400);
+    expect(((await rInvalidMax.json()) as { code: string }).code).toBe("invalid_max");
+
+    // UTF-8 BOM-prefixed JSON cannot bypass /.local/* body barrier, and schedule mutations block sourceMessageRef: "/.local/..."
+    const bomBody = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from(JSON.stringify({ channel: "/.local/clones", seq: 1, property: { type: "mark", value: true } }), "utf8"),
+    ]);
+    const rBom = await fetch(`${h.proxy.url}/api/community/messages/resolve/properties`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${h.mainVch.voucher}`, "content-type": "application/json" },
+      body: bomBody,
+    });
+    expect(rBom.status).toBe(404);
+
+    const rSched = await fetch(`${h.proxy.url}/api/community/schedule/events`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${h.mainVch.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ title: "Ping", sourceMessageRef: "/.local/clones#1" }),
+    });
+    expect(rSched.status).toBe(404);
+    expect(h.upstreamRequests.some((r) => r.url.includes("/schedule/events") || r.url.includes("/properties"))).toBe(false);
+  });
+});

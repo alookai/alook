@@ -1,3 +1,4 @@
+import type { LocalCloneRuntime } from "../clones/runtime.js";
 import type { CredentialProxyOptions, startCredentialProxy } from "../credentials/index.js";
 import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import type { ImConnectorManager } from "../im/im-connector-manager.js";
@@ -57,6 +58,7 @@ function resolveInlinedTypingChannels(
 export interface DaemonLocalServicesDeps {
   machineId?: string;
   localMachineService: LocalMachineService;
+  localClones?: LocalCloneRuntime;
   localPiiStore: PiiStore;
   imConnectorManager: ImConnectorManager;
   localFollowService: LocalChannelFollowService;
@@ -76,6 +78,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
   return {
     ...(deps.machineId ? { machineId: deps.machineId } : {}),
     machine: deps.localMachineService,
+    ...(deps.localClones ? { clones: deps.localClones } : {}),
     pii: {
       filterWithResult: (botId, text) => deps.localPiiStore.filterWithResult(botId, text),
       filterBatchWithResult: (botId, texts) => deps.localPiiStore.filterBatchWithResult(botId, texts),

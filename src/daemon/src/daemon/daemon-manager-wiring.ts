@@ -1,4 +1,5 @@
-import { formatHandle } from "@alook/shared/lib/discriminator";
+import type { LocalCloneRuntime } from "../clones/runtime.js";
+import { buildBotHostConfig } from "../clones/runtime.js";
 import type { CredentialBroker } from "../credentials/index.js";
 import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import type { Logger } from "../logger.js";
@@ -9,6 +10,7 @@ import {
   type AgentProcessManager,
   type ManagerRuntimeOpts,
   type PreparedUnreadDelivery,
+  type SessionFactory,
   type TypingChannelScope,
 } from "../manager/index.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
@@ -52,9 +54,11 @@ export interface DaemonManagerOptionsDeps {
   telemetry: DaemonTelemetryController;
   typing: DaemonTypingController;
   botSync: DaemonBotSyncController;
+  localClones?: LocalCloneRuntime;
   selfSleepScheduler: DaemonSelfSleepScheduler | null;
   diagnosticTrace: DiagnosticFsmTrace;
   onRuntimeRawLine?: (agentId: string, line: string) => void;
+  sessionFactory?: SessionFactory;
   prepareUnreadDelivery: (
     agentId: string,
     message: AgentMsg,
@@ -99,7 +103,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       }
       return opts.driverFor(agentId, runtimeConfig);
     },
-    sessionFactory: opts.sessionFactory ?? createBuiltinDaemonSessionFactory(deps.onRuntimeRawLine, (agentId, text) => {
+    sessionFactory: deps.sessionFactory ?? opts.sessionFactory ?? createBuiltinDaemonSessionFactory(deps.onRuntimeRawLine, (agentId, text) => {
       log.warn("runtime stderr", { agentId, message: scrubRuntimeErrorDiagnosticText(text).slice(0, 1_024) });
     }),
     onRuntimeSpawnFailed: (runtimeId, reason) => {
@@ -118,17 +122,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         workingDirectory: deps.workdirFor(agentId),
         credentialProxy: { broker, proxyUrl, runnerKey, capabilities: opts.capabilities },
         agentCliPath: deps.resolvedCliPath ?? opts.agentCliPath,
-        config: {
-          ...(botMeta?.name ? { agentName: botMeta.name } : {}),
-          ...(botMeta?.discriminator ? { agentDiscriminator: botMeta.discriminator } : {}),
-          ...(botMeta?.name && botMeta?.discriminator
-            ? { agentHandle: `@${formatHandle(botMeta.name, botMeta.discriminator)}` }
-            : {}),
-          ...(botMeta?.description ? { description: botMeta.description } : {}),
-          ...(botMeta?.ownerName && botMeta?.ownerDiscriminator
-            ? { ownerHandle: `@${formatHandle(botMeta.ownerName, botMeta.ownerDiscriminator)}` }
-            : {}),
-        } as HostLaunchContext["config"],
+        config: buildBotHostConfig(botMeta),
       } as Omit<HostLaunchContext, "prompt" | "standingPrompt"> & { config?: HostLaunchContext["config"] };
     },
     ...(opts.handshakeTimeoutMs !== undefined
@@ -204,10 +198,13 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     stampWakePromptTime: true,
     sessionSupportsBatchPreparation: opts.sessionSupportsBatchPreparation ?? !opts.sessionFactory,
     onUnreadDropped: (agentId, launchId, retryable) => {
-      if (!deps.isStopping()) channel.releaseInFlight(agentId, launchId, retryable === true);
+      if (!deps.isStopping() && launchId !== undefined) channel.releaseInFlight(agentId, launchId, retryable === true);
     },
     onSessionBoundaryReset: (agentId, { preservePending, dropLaunchId }) => {
       if (!deps.isStopping()) deps.invalidateAgentUnreadBoundary(agentId, preservePending, dropLaunchId);
+    },
+    onAgentTeardown: (agentId) => {
+      if (deps.localClones) return deps.localClones.deleteAllClones(agentId);
     },
     prepareUnreadDelivery: deps.prepareUnreadDelivery,
     logger: log.child("manager"),

@@ -64,6 +64,11 @@ export interface ForwardProxyRequestParams {
   onPullSettled: CredentialProxyOptions["onInboxPullSettled"];
   pendingPullObservations: Map<ReturnType<typeof setImmediate>, () => void>;
   reportInboxPullObservationError: (failure: InboxPullObservationFailure) => void;
+  appendLocalInboxPull?: (cloudCount: number) => {
+    messages: import("../server/contract.js").Message[];
+    hasMore: boolean;
+    ackApplied: import("../server/contract.js").Cursor[];
+  } | null;
 }
 
 export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
@@ -104,6 +109,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     onPullSettled,
     pendingPullObservations,
     reportInboxPullObservationError,
+    appendLocalInboxPull,
   } = params;
 
   // ── 7. Response transforms & self-upload cache capture setup ─────────────
@@ -216,8 +222,35 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
           onPullSettled,
           pendingPullObservations,
           reportInboxPullObservationError,
+          appendLocalInboxPull,
         });
         return;
+      }
+      if (
+        isInboxPull
+        && appendLocalInboxPull
+        && !requestHasAckCursors
+        && (res_.statusCode === undefined || res_.statusCode >= 500)
+        && !res.destroyed
+        && !res.writableEnded
+      ) {
+        const localFallback = appendLocalInboxPull(0);
+        if (localFallback && localFallback.messages.length > 0) {
+          pullSendAlignmentGuard.recordInboxPull(reg.agentId, { messages: localFallback.messages });
+          releaseInFlightPull?.();
+          res_.off("error", destroyResIfIncomplete);
+          res_.off("close", destroyResIfIncomplete);
+          res_.on("error", () => {});
+          res_.resume();
+          writeJson(res, 200, {
+            messages: localFallback.messages,
+            hasMore: true,
+            markedCount: 0,
+            ackApplied: localFallback.ackApplied,
+            ackFailed: [],
+          });
+          return;
+        }
       }
       releaseInFlightPull?.();
 
@@ -233,22 +266,62 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   );
 
   upstreamReq.on("error", (err) => {
-    releaseInFlightPull?.();
-    if (responded) return;
+    if (responded || res.destroyed || res.writableEnded) {
+      releaseInFlightPull?.();
+      return;
+    }
     responded = true;
+    if (isInboxPull && appendLocalInboxPull && !requestHasAckCursors) {
+      const localFallback = appendLocalInboxPull(0);
+      if (localFallback && localFallback.messages.length > 0) {
+        pullSendAlignmentGuard.recordInboxPull(reg.agentId, { messages: localFallback.messages });
+        releaseInFlightPull?.();
+        writeJson(res, 200, {
+          messages: localFallback.messages,
+          hasMore: true,
+          markedCount: 0,
+          ackApplied: localFallback.ackApplied,
+          ackFailed: [],
+        });
+        return;
+      }
+    }
+    releaseInFlightPull?.();
     writeJson(res, 502, { error: `upstream error: ${err.message}`, code: "upstream_error" });
   });
 
   const upstreamTimeoutMs = resolveUpstreamTimeoutMs(matched, requestUrl, explicitTimeoutMs);
   upstreamReq.setTimeout(upstreamTimeoutMs, () => {
-    releaseInFlightPull?.();
-    upstreamReq.destroy();
-    upstreamRes?.destroy();
     if (responded) {
+      releaseInFlightPull?.();
+      upstreamReq.destroy();
+      upstreamRes?.destroy();
       res.destroy();
       return;
     }
     responded = true;
+    upstreamReq.destroy();
+    upstreamRes?.destroy();
+    if (res.destroyed || res.writableEnded) {
+      releaseInFlightPull?.();
+      return;
+    }
+    if (isInboxPull && appendLocalInboxPull && !requestHasAckCursors) {
+      const localFallback = appendLocalInboxPull(0);
+      if (localFallback && localFallback.messages.length > 0) {
+        pullSendAlignmentGuard.recordInboxPull(reg.agentId, { messages: localFallback.messages });
+        releaseInFlightPull?.();
+        writeJson(res, 200, {
+          messages: localFallback.messages,
+          hasMore: true,
+          markedCount: 0,
+          ackApplied: localFallback.ackApplied,
+          ackFailed: [],
+        });
+        return;
+      }
+    }
+    releaseInFlightPull?.();
     writeJson(res, 504, {
       error: `upstream request timed out after ${upstreamTimeoutMs}ms`,
       code: "upstream_timeout",

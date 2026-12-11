@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseRef, formatRef, parseSeq, formatSeq, DM_SERVER, GROUP_SERVER } from "./contract";
+import { parseRef, formatRef, parseSeq, formatSeq, DM_SERVER, GROUP_SERVER, LOCAL_SERVER, LOCAL_CLONES_REF, isLocalRef, isLocalClonesRef } from "./contract";
 
 describe("parseSeq / formatSeq", () => {
   it("parses with and without a leading #", () => {
@@ -114,6 +114,21 @@ describe("parseRef", () => {
       threadRootSeq: 42,
       seq: 5,
     });
+  });
+  it("parses local clones refs (/.local/clones, #N, /#N, /#N#M)", () => {
+    expect(parseRef(LOCAL_CLONES_REF)).toEqual({ server: LOCAL_SERVER, channel: "clones" });
+    expect(parseRef("/.local/clones#12")).toEqual({ server: LOCAL_SERVER, channel: "clones", seq: 12 });
+    expect(parseRef("/.local/clones/#12")).toEqual({ server: LOCAL_SERVER, channel: "clones", threadRootSeq: 12 });
+    expect(parseRef("/.local/clones/#12#3")).toEqual({
+      server: LOCAL_SERVER,
+      channel: "clones",
+      threadRootSeq: 12,
+      seq: 3,
+    });
+    expect(isLocalRef("/.local/clones/#12")).toBe(true);
+    expect(isLocalClonesRef("/.local/clones/#12#3")).toBe(true);
+    expect(isLocalClonesRef("/.local/other")).toBe(false);
+    expect(isLocalRef("/.group/k7m3p9x2")).toBe(false);
   });
 });
 

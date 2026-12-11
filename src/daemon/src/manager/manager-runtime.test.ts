@@ -7668,5 +7668,50 @@ describe("JIT pre-delivery unread preparation", () => {
       error: { category: "process", code: "session_closed", message: "crashed", retryable: false },
     });
     expect(mgrEv.snapshot().agents["bot-ev-crash"]?.inbox.some((m) => m.id === "m_ev_steer")).toBe(true);
+
+    // 7. R3 P1-1: prepareDeliveryBatch preserves defined unreadLaunchId when coalescing
+    //    a cloud wake (with unreadLaunchId) with a trailing local-clone wake (unreadLaunchId: undefined).
+    const sBatch = b1Session([], "codex");
+    let capturedPrepareBatch:
+      | ((batch: Array<{ id: string; kind: "user"; text: string }>) => Promise<Array<{ id: string; kind: "user"; text: string }>>)
+      | undefined;
+    const preparedLaunchIds: Array<string | undefined> = [];
+    const mgrBatch = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionSupportsBatchPreparation: true,
+      prepareUnreadDelivery: async (_agentId, msg) => {
+        preparedLaunchIds.push(msg.unreadLaunchId);
+        return { kind: "deliver", text: msg.text, includeWakeFooter: false };
+      },
+      sessionFactory: (hooks) => {
+        capturedPrepareBatch = hooks.prepareDeliveryBatch as typeof capturedPrepareBatch;
+        return bindFactorySession(hooks, sBatch);
+      },
+    });
+    mgrBatch.register("bot-batch-launch", { launchId: "l_root" });
+    mgrBatch.deliver("bot-batch-launch", { id: "m_root", seq: 1, text: "root" });
+    await vi.waitFor(() => expect(capturedPrepareBatch).toBeDefined());
+    await sBatch.fire("runtime_event", { kind: "session_init", sessionId: "s_batch" });
+    sBatch.send = vi.fn(async (input: { id: string }) => ({ status: "queued" as const, reason: "unsafe_boundary" as const, commandId: input.id }));
+    mgrBatch.deliver("bot-batch-launch", {
+      id: "m_cloud_wake",
+      seq: 2,
+      text: "cloud wake",
+      includeWakeFooter: true,
+      unreadLaunchId: "launch-cloud-1",
+    });
+    mgrBatch.deliver("bot-batch-launch", {
+      id: "m_local_clone_wake",
+      seq: 3,
+      text: "local clone wake",
+      includeWakeFooter: true,
+    });
+    await Promise.resolve();
+    const prepared = await capturedPrepareBatch!([
+      { id: "m_cloud_wake", kind: "user", text: "cloud wake" },
+      { id: "m_local_clone_wake", kind: "user", text: "local clone wake" },
+    ]);
+    expect(prepared).toHaveLength(1);
+    expect(preparedLaunchIds).toEqual(["launch-cloud-1"]);
   });
 });

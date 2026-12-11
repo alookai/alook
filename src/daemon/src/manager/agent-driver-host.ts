@@ -71,13 +71,16 @@ export function createDaemonAgentDriverHost(
           },
         };
       }
-      handoff.broker.revokeAgent(ctx.agentId);
-      const registration = handoff.broker.mint(
-        ctx.agentId,
-        ctx.launchId ?? "default",
-        handoff.capabilities,
-        handoff.runnerKey,
-      );
+      const registration = handoff.preMintedVoucher ?? (() => {
+        handoff.broker.revokeAgent(ctx.agentId);
+        return handoff.broker.mint(
+          ctx.agentId,
+          ctx.launchId ?? "default",
+          handoff.capabilities,
+          handoff.runnerKey,
+        );
+      })();
+      const ownsVoucherLifecycle = !handoff.preMintedVoucher;
       const resource: PreparedExecutionResource = {
         executablePath: ctx.agentCliPath,
         environmentLayers: {
@@ -93,7 +96,7 @@ export function createDaemonAgentDriverHost(
             ALOOK_ID: ctx.agentId,
             ALOOK_CLI: ctx.agentCliPath,
             ALOOK_SERVER_URL: ctx.config.serverUrl,
-            ALOOK_ACTIVE_CAPABILITIES: handoff.capabilities.join(","),
+            ALOOK_ACTIVE_CAPABILITIES: registration.capabilities.join(","),
             ALOOK_LAUNCH_ID: ctx.launchId,
             ALOOK_TRACE_DIR: ctx.cliTransportTraceDir,
           },
@@ -108,7 +111,9 @@ export function createDaemonAgentDriverHost(
           },
         },
         async release() {
-          handoff.broker.revoke(registration.voucher);
+          if (ownsVoucherLifecycle) {
+            handoff.broker.revoke(registration.voucher);
+          }
         },
       };
       return { ok: true, resource };

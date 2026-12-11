@@ -8,7 +8,7 @@
     "scripts/db-query-check/hot-path-budgets.ts": 1104,
     "scripts/ui-perf-check/runtime-probe.mjs": 1849,
     "src/shared/src/community/bot-webhook.ts": 1494,
-    "src/shared/src/community/cli-contract.ts": 1819,
+    "src/shared/src/community/cli-contract.ts": 1811,
     "src/shared/src/db/queries/community/agent-inbox.ts": 1204,
     "src/shared/src/db/queries/community/bot.ts": 1435,
     "src/shared/src/db/queries/community/channel.ts": 2768,

@@ -105,6 +105,17 @@ export function createSessionLifecycleHandlers(
         ...(state.initialUnreadLaunchId ? { dropLaunchId: state.initialUnreadLaunchId } : {}),
       });
     }
+    // Single-point post-exit sweep: covers handleFailedCommand, unexpected clean exits,
+    // and any clone created during the 2s stop grace window (while preserving active clones
+    // when the main bot merely idles to sleep).
+    if (!host.shuttingDown && state.terminationSemantics !== "idle_stop") {
+      const teardownReason = state.terminationSemantics === "owner_request"
+        ? "stop"
+        : state.terminationSemantics === "killed_stalled"
+          ? "stalled"
+          : "crash";
+      void Promise.resolve(host.opts.onAgentTeardown?.(agentId, teardownReason)).catch(() => {});
+    }
     if (state.sessionInstanceId) {
       host.dispatch({ type: "session_closed", agentId, sessionInstanceId: state.sessionInstanceId }, state);
     }
@@ -225,7 +236,15 @@ export function createSessionLifecycleHandlers(
         const firstUnreadIdx = unreadIndices[0]!;
         const keptId = batch[firstUnreadIdx]!.id;
         const lastUnreadId = batch[unreadIndices[unreadIndices.length - 1]!]!.id;
-        const representativeMsg = state.pendingUnreadMessages.get(lastUnreadId)!;
+        const preservedLaunchId = unreadIndices
+          .map((idx) => state.pendingUnreadMessages.get(batch[idx]!.id)?.unreadLaunchId)
+          .filter((id): id is string => id !== undefined)
+          .at(-1);
+        const lastUnreadMsg = state.pendingUnreadMessages.get(lastUnreadId)!;
+        const representativeMsg: AgentMsg = {
+          ...lastUnreadMsg,
+          ...(preservedLaunchId !== undefined ? { unreadLaunchId: preservedLaunchId } : {}),
+        };
         const fallbackTypingChannels = mergeTypingChannelScopes(
           ...unreadIndices.map((idx) => state.pendingUnreadMessages.get(batch[idx]!.id)?.typingChannels),
         );

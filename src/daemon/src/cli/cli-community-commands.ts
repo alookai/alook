@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import type { AckFailure } from "../server/contract.js";
-import { DM_SERVER, formatRef, parseRef } from "../server/contract.js";
+import { DM_SERVER, formatRef, isLocalRef, parseRef } from "../server/contract.js";
 import { parseInviteToken } from "@alook/shared/lib/invite-link";
 import { nowLocalISO } from "../util/local-time.js";
 import { formatAgentMessages } from "../util/agent-message.js";
@@ -43,7 +43,12 @@ async function cmdInboxPull(opts: Record<string, unknown>): Promise<unknown> {
     failed = ackFailed ?? [];
   } else if (messages.length > 0) {
     const fallbackCursors = buildAckCursorsForMessages(messages, ackCursors);
-    if (pullElapsedMs >= INBOX_PULL_OUTPUT_DEADLINE_MS) {
+    const localCursorCount = fallbackCursors.filter((c) => isLocalRef(c.channel)).length;
+    const cloudCursors = fallbackCursors.filter((c) => !isLocalRef(c.channel));
+    if (cloudCursors.length === 0) {
+      acked = localCursorCount;
+    } else if (pullElapsedMs >= INBOX_PULL_OUTPUT_DEADLINE_MS) {
+      acked = localCursorCount;
       ackDeferred = {
         reason: "slow_pull",
         thresholdMs: INBOX_PULL_OUTPUT_DEADLINE_MS,
@@ -51,10 +56,11 @@ async function cmdInboxPull(opts: Record<string, unknown>): Promise<unknown> {
       };
     } else {
       try {
-        const result = await api.ack({ agentId: agent, cursors: fallbackCursors });
-        acked = result.applied.length;
+        const result = await api.ack({ agentId: agent, cursors: cloudCursors });
+        acked = localCursorCount + result.applied.length;
         failed = result.failed;
       } catch (err) {
+        acked = localCursorCount;
         // Keep the successfully pulled messages visible even when the
         // automatic acknowledgement fails.
         ackError = err instanceof Error ? err.message : String(err);

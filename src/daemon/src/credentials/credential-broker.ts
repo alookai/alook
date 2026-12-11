@@ -27,12 +27,18 @@ export interface CredentialBrokerConfig {
   voucherDir?: string;
 }
 
+export interface CloneVoucherIdentity {
+  parentAgentId: string;
+  cloneHandle: string;
+}
+
 export interface VoucherRegistration {
   voucher: string;
   agentId: string;
   launchId: string;
   capabilities: Capability[];
   voucherFile: string;
+  clone?: CloneVoucherIdentity;
 }
 
 export interface InternalRegistration {
@@ -41,6 +47,7 @@ export interface InternalRegistration {
   capabilities: Set<Capability>;
   voucherFile: string;
   runnerKey: string;
+  clone?: CloneVoucherIdentity;
 }
 
 export type VoucherCheck =
@@ -96,12 +103,48 @@ export class CredentialBroker {
     return { voucher, agentId, launchId, capabilities: [...capabilities], voucherFile };
   }
 
+  mintClone(
+    agentId: string,
+    cloneHandle: string,
+    runnerKey: string,
+    allowedCapabilities?: readonly Capability[],
+  ): VoucherRegistration {
+    if (!runnerKey) throw new Error("CredentialBroker.mintClone: runnerKey is required");
+    const voucher = randomVoucher(this.voucherPrefix);
+    const launchId = `clone-${sanitizeIdSegment(cloneHandle)}-${crypto.randomBytes(4).toString("hex")}`;
+    // Keep each clone voucher in its own isolated directory outside `<voucherDir>/<agentId>`
+    // so `dirname(ALOOK_PROXY_TOKEN_FILE)` never exposes the main bot's or other bots' vouchers.
+    const cloneRootDir = path.join(path.dirname(this.voucherDir), `${path.basename(this.voucherDir)}-clones`);
+    const dir = path.join(cloneRootDir, launchId);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const voucherFile = path.join(dir, "voucher.token");
+    fs.writeFileSync(voucherFile, voucher, { mode: 0o600 });
+    const defaultCloneCaps: Capability[] = ["read", "attach", "server", "friend", "profile"];
+    const allowedSet = allowedCapabilities ? new Set(allowedCapabilities) : null;
+    const capabilities: Capability[] = allowedSet
+      ? defaultCloneCaps.filter((cap) => allowedSet.has(cap))
+      : defaultCloneCaps;
+    const clone: CloneVoucherIdentity = { parentAgentId: agentId, cloneHandle };
+    this.registrations.set(voucher, {
+      agentId,
+      launchId,
+      capabilities: new Set(capabilities),
+      voucherFile,
+      runnerKey,
+      clone,
+    });
+    return { voucher, agentId, launchId, capabilities, voucherFile, clone };
+  }
+
   revoke(voucher: string): boolean {
     const reg = this.registrations.get(voucher);
     if (!reg) return false;
     this.registrations.delete(voucher);
     try {
       fs.rmSync(reg.voucherFile, { force: true });
+      if (reg.clone) {
+        fs.rmSync(path.dirname(reg.voucherFile), { recursive: true, force: true });
+      }
     } catch {
       // ignore
     }
@@ -111,7 +154,29 @@ export class CredentialBroker {
   revokeAgent(agentId: string): number {
     let n = 0;
     for (const [voucher, reg] of this.registrations) {
-      if (reg.agentId === agentId && this.revoke(voucher)) n++;
+      if (reg.agentId === agentId && !reg.clone && this.revoke(voucher)) n++;
+    }
+    return n;
+  }
+
+  revokeClone(agentId: string, cloneHandle: string): number {
+    let n = 0;
+    for (const [voucher, reg] of this.registrations) {
+      if (
+        reg.agentId === agentId
+        && reg.clone?.cloneHandle.toLowerCase() === cloneHandle.toLowerCase()
+        && this.revoke(voucher)
+      ) {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  revokeAllClones(agentId: string): number {
+    let n = 0;
+    for (const [voucher, reg] of this.registrations) {
+      if (reg.agentId === agentId && reg.clone && this.revoke(voucher)) n++;
     }
     return n;
   }

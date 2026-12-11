@@ -4,12 +4,19 @@ import { URL } from "url";
 import {
   CredentialBroker,
   type Capability,
+  type CloneVoucherIdentity,
   type CredentialBrokerConfig,
   type ProxyHeaderNames,
   type VoucherCheck,
   type VoucherRegistration,
 } from "./credential-broker.js";
+import { isLocalRef } from "../server/contract.js";
 import { prepareRequestBodyAndAckState } from "./proxy-ack-rewrite.js";
+import {
+  checkLocalRefBodyBarrier,
+  handleCloneOrLocalBeaconInboxPull,
+  hasLocalRefInQuery,
+} from "./proxy-local-clones.js";
 import {
   createUpstreamFetch,
   type LocalExternalSendAttachment,
@@ -43,6 +50,7 @@ export {
   DEFAULT_CAPABILITY_RESOLVER,
   type Capability,
   type CapabilityResolver,
+  type CloneVoucherIdentity,
   type CredentialBrokerConfig,
   type CredentialProxyOptions,
   type InboxPullContentEncoding,
@@ -82,6 +90,7 @@ export async function startCredentialProxy(
   const localServices = options.localServices;
   const memoryCommit = localServices?.memory?.commit ?? options.onMemoryCommit;
   const memoryCommitResetError = localServices?.memory?.onResetError ?? options.onMemoryCommitResetError;
+  const clonesService = localServices?.clones;
   const piiProxy = localServices?.pii ?? options.pii;
   const applyFollowMutation = localServices?.follow?.applyMutation ?? options.onChannelFollowMutation;
   const onFollowMessageSent = localServices?.follow?.onMessageSent;
@@ -150,24 +159,58 @@ export async function startCredentialProxy(
         await handleLocalOnlyRoute({
           req,
           res,
+          method,
+          requestUrl,
           matched,
           broker,
           memoryCommit,
           memoryCommitResetError,
           piiProxy,
+          clonesService,
+          pullSendAlignmentGuard,
         });
         return;
       }
 
       // ── 2. Voucher & capability validation ───────────────────────────────
-      const requiredCap = resolveCap ? resolveCap(method, pathname) : matched?.capability;
-      const verdict = broker.check(req.headers["authorization"], requiredCap);
-      if (!verdict.ok) {
-        writeJson(res, verdict.status, { error: verdict.error, code: verdict.code });
+      const rawAuth = broker.check(req.headers["authorization"]);
+      if (!rawAuth.ok) {
+        writeJson(res, rawAuth.status, { error: rawAuth.error, code: rawAuth.code });
         req.resume();
         return;
       }
-      const reg = verdict.reg;
+      const reg = rawAuth.reg;
+
+      // ── 2b. Local clone inbox pull + fail-closed cloud read-only gate ────
+      if (reg.clone) {
+        if (matched?.spec.id === "users.inbox.pull" && clonesService) {
+          const requiredCap = resolveCap ? resolveCap(method, pathname) : matched.capability;
+          if (requiredCap && !reg.capabilities.has(requiredCap)) {
+            writeJson(res, 403, { error: `capability '${requiredCap}' not granted to this voucher`, code: "capability_denied" });
+            req.resume();
+            return;
+          }
+          await handleCloneOrLocalBeaconInboxPull({ req, res, reg, clonesService, pullSendAlignmentGuard });
+          return;
+        }
+        if (!(matched?.spec.cloneReadAllowed === true && method === "GET")) {
+          writeJson(res, 403, {
+            error: "read-only local clone cannot perform this action",
+            code: "clone_read_only",
+          });
+          req.resume();
+          return;
+        }
+      }
+      const requiredCap = resolveCap ? resolveCap(method, pathname) : matched?.capability;
+      if (requiredCap && !reg.capabilities.has(requiredCap)) {
+        writeJson(res, 403, {
+          error: `capability '${requiredCap}' not granted to this voucher`,
+          code: "capability_denied",
+        });
+        req.resume();
+        return;
+      }
 
       // ── 3. Declarative denied routes (`403` / `404` / `410`) ─────────────
       if (matched && matched.spec.locality.kind === "denied") {
@@ -175,6 +218,13 @@ export async function startCredentialProxy(
           error: matched.spec.locality.error,
           code: matched.spec.locality.code,
         });
+        req.resume();
+        return;
+      }
+
+      // ── 3b. Fail-closed `/.local/*` query ref barrier (never forward to cloud) ─
+      if (hasLocalRefInQuery(requestUrl)) {
+        writeJson(res, 404, { error: "local refs cannot be forwarded to Alook cloud", code: "not_found" });
         req.resume();
         return;
       }
@@ -189,16 +239,48 @@ export async function startCredentialProxy(
         ackBeacons,
       });
       if (prepared.handled) return;
+      let { filteredBody } = prepared;
       const {
-        filteredBody,
         filteredSendChannel,
         piiTriggeredFilters,
         extFiltered,
         requestHasAckCursors,
         requestAckPulled,
+        rawPullAck,
+        pullMax,
+        pullMaxInvalid,
         sentAckChannelIdByRef,
       } = prepared;
       const isCommunitySend = matched?.spec.id === "channels.messages.send";
+
+      // Fail-closed `/.local/*` body target barrier (never forward to cloud).
+      if (filteredSendChannel && isLocalRef(filteredSendChannel)) {
+        writeJson(res, 404, { error: "local refs cannot be forwarded to Alook cloud", code: "not_found" });
+        return;
+      }
+      if (!filteredBody) {
+        const bodyBarrier = await checkLocalRefBodyBarrier({ req, res, method, matched });
+        if (bodyBarrier.handled) return;
+        if (bodyBarrier.bufferedBody) filteredBody = bodyBarrier.bufferedBody;
+      }
+
+      // Main-bot `inbox pull --ack <localBeacon>` is resolved 100% locally.
+      if (!reg.clone && matched?.spec.id === "users.inbox.pull" && clonesService && rawPullAck) {
+        const handledLocally = await handleCloneOrLocalBeaconInboxPull({
+          req,
+          res,
+          reg,
+          clonesService,
+          pullSendAlignmentGuard,
+          parsed: {
+            ack: rawPullAck,
+            max: pullMax,
+            maxInvalid: pullMaxInvalid,
+            hasCloudBeacon: requestHasAckCursors,
+          },
+        });
+        if (handledLocally) return;
+      }
 
       // ── 5. Declarative `local_first` dispatch (self-machine / `ext_wx_*`) ─
       if (matched && matched.spec.locality.kind === "local_first") {
@@ -243,8 +325,8 @@ export async function startCredentialProxy(
       const observer = matched?.spec.responseObserver;
       const isInboxPull = observer === "inboxPull";
       const isInboxAck = observer === "inboxAck";
-      const shouldObserveInboxPull = Boolean(isInboxPull && onPull);
-      const shouldTrackInboxPullStart = Boolean(isInboxPull && (onPull || onPullSettled));
+      const shouldObserveInboxPull = Boolean(isInboxPull && onPull && !reg.clone);
+      const shouldTrackInboxPullStart = Boolean(isInboxPull && (onPull || onPullSettled) && !reg.clone);
       let inboxPullObservationToken: unknown;
       if (shouldTrackInboxPullStart) {
         try {
@@ -257,7 +339,7 @@ export async function startCredentialProxy(
           });
         }
       }
-      emitProxyRequestObservation(reg.agentId, method, pathname, matched, sendTarget);
+      if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched, sendTarget);
 
       if (matched?.spec.id === "channels.messages.send") {
         await pullSendAlignmentGuard.waitForInFlightPulls(reg.agentId);
@@ -323,8 +405,36 @@ export async function startCredentialProxy(
         onPullSettled,
         pendingPullObservations,
         reportInboxPullObservationError,
+        ...(isInboxPull && !reg.clone && clonesService
+          ? {
+              appendLocalInboxPull: (cloudCount: number) => {
+                try {
+                  const remaining = pullMax !== undefined ? Math.max(0, pullMax - cloudCount) : undefined;
+                  if (remaining === 0) {
+                    return clonesService.hasUnreadForMain(reg.agentId)
+                      ? { messages: [], hasMore: true, ackApplied: [] }
+                      : null;
+                  }
+                  const pulled = clonesService.pullInbox(reg.agentId, { isMain: true }, { max: remaining });
+                  return pulled.messages.length > 0
+                    ? { messages: pulled.messages, hasMore: pulled.hasMore, ackApplied: pulled.ackApplied }
+                    : null;
+                } catch {
+                  return null;
+                }
+              },
+            }
+          : {}),
       });
-    })();
+    })().catch((err) => {
+      if (!res.destroyed && !res.writableEnded) {
+        writeJson(res, 500, {
+          error: err instanceof Error ? err.message : "internal proxy error",
+          code: "internal_error",
+        });
+      }
+      req.resume();
+    });
   });
 
   await new Promise<void>((resolve, reject) => {

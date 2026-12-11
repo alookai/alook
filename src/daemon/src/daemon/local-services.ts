@@ -1,4 +1,5 @@
 import type { LocalCommitResult } from "../memory/proxy.js";
+import type { LocalCloneRuntime } from "../clones/runtime.js";
 import type { PiiProxy } from "../pii/proxy.js";
 import type { ExternalSendResponse } from "../server/contract.js";
 import type {
@@ -51,6 +52,7 @@ export interface DaemonLocalServices {
   im: LocalImService;
   follow: LocalChannelFollowService;
   memory: LocalMemoryService;
+  clones?: LocalCloneRuntime;
   selfUploads: LocalSelfUploadCache;
   ackBeacons?: InboxAckBeaconStore;
   wakeIngress: (frame: unknown) => Promise<LocalWakeIngressOutcome>;

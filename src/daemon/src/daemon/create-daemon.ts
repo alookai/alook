@@ -5,10 +5,12 @@ import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { resolveLocalBridgePath } from "../credentials/local-paths.js";
 import { resolveAlookCliPathWithFallback } from "../discovery.js";
 import { createLogger } from "../logger.js";
-import { AgentProcessManager, type AgentRouter } from "../manager/index.js";
+import { AgentProcessManager, type AgentRouter, type SessionFactory } from "../manager/index.js";
 import { PiiStore } from "../pii/store.js";
+import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
 import { WsControlChannel } from "../server/ws-control-channel.js";
 import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.js";
+import { createDaemonLocalCloneRuntime } from "../clones/runtime.js";
 import { createDaemonBotSync } from "./daemon-bot-sync.js";
 import { createDaemonFollowSync } from "./daemon-follow-sync.js";
 import {
@@ -25,7 +27,12 @@ import {
 import { createDaemonRecovery } from "./daemon-recovery.js";
 import { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import { createDaemonTelemetry } from "./daemon-telemetry.js";
-import type { CreateDaemonOptions, EmitBotAuditEventFn, RunningDaemon } from "./daemon-types.js";
+import {
+  createBuiltinDaemonSessionFactory,
+  type CreateDaemonOptions,
+  type EmitBotAuditEventFn,
+  type RunningDaemon,
+} from "./daemon-types.js";
 import { createDaemonTypingController } from "./daemon-typing.js";
 import {
   createDaemonCredentialProxyOptions,
@@ -70,6 +77,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   let channelRef: WsControlChannel | null = null;
   let router: AgentRouter | null = null;
   let brokerRef: CredentialBroker | null = null;
+  let localClonesRef: ReturnType<typeof createDaemonLocalCloneRuntime> | null = null;
 
   const telemetry = createDaemonTelemetry({
     opts,
@@ -180,6 +188,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     timeline,
     isStopping: () => stopping,
     getBroker: () => brokerRef,
+    getLocalClones: () => localClonesRef?.runtime ?? null,
     getManager: () => managerRef,
     getChannel: () => channelRef,
     invalidateAgentUnreadBoundary,
@@ -201,9 +210,33 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     scheduleFollowHydrationRetry: followSync.scheduleFollowHydrationRetry,
   });
 
+  const broker = new CredentialBroker({ upstreamBaseUrl: opts.serverUrl });
+  brokerRef = broker;
+  const daemonSessionFactory: SessionFactory = opts.sessionFactory ?? createBuiltinDaemonSessionFactory(onRuntimeRawLine, (agentId, text) => {
+    log.warn("runtime stderr", { agentId, message: scrubRuntimeErrorDiagnosticText(text).slice(0, 1_024) });
+  });
+  const localClones = createDaemonLocalCloneRuntime({
+    stateRootDir: opts.fsmTraceDir ?? workingDirectoryBase,
+    broker,
+    capabilities: opts.capabilities,
+    agentCliPath: resolvedCliPath ?? opts.agentCliPath,
+    workdirFor,
+    daemonSessionFactory,
+    getBot: botSync.getBot,
+    getEnrolledKey: botSync.getEnrolledKey,
+    deliverLocalMessage: (agentId, message) => recovery.deliverLocalMessage(agentId, message),
+    getManager: () => managerRef,
+    onCloneActivityChange: (cloneKey, working) => {
+      selfSleepScheduler?.observeAgentActivity(cloneKey, working);
+    },
+    log,
+  });
+  localClonesRef = localClones;
+
   const localServices = createDaemonLocalServices({
     machineId: opts.machineId,
     localMachineService,
+    localClones: localClones.runtime,
     localPiiStore,
     imConnectorManager,
     localFollowService: followSync.localFollowService,
@@ -219,8 +252,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     emitBotAuditEvent,
   });
 
-  const broker = new CredentialBroker({ upstreamBaseUrl: opts.serverUrl });
-  brokerRef = broker;
   const proxy = await startCredentialProxy(
     broker,
     createDaemonCredentialProxyOptions({
@@ -238,6 +269,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       emitBotAuditEvent,
     }),
   );
+  localClones.setProxyUrl(proxy.url);
 
   const bridgePath = opts.machineId
     ? resolveLocalBridgePath({
@@ -290,9 +322,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     telemetry,
     typing,
     botSync,
+    localClones: localClones.runtime,
     selfSleepScheduler,
     diagnosticTrace,
     onRuntimeRawLine,
+    sessionFactory: daemonSessionFactory,
     prepareUnreadDelivery,
     emitBotAuditEvent,
     invalidateAgentUnreadBoundary,
@@ -372,8 +406,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
           try { imConnectorManager.stopAll(); } catch (error) { failures.push(error); }
           try { await localPiiStore.close(); } catch (error) { failures.push(error); }
           try { await localBridge?.close(); } catch (error) { failures.push(error); }
-          try { await proxy.close(); } catch (error) { failures.push(error); }
+          try { await localClones.runtime.closeAll(); } catch (error) { failures.push(error); }
           try { await manager.stopAll(); } catch (error) { failures.push(error); }
+          try { await proxy.close(); } catch (error) { failures.push(error); }
         } finally {
           // stopAll joins factories, closed results and the unique consumers.
           // No accepted source can append usage after this sealing point.

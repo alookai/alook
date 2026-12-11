@@ -1,7 +1,7 @@
 import type { Command } from "commander";
 import { randomUUID } from "node:crypto";
 import type { ServerApi } from "../server/contract.js";
-import { formatCanonicalMessageRef, formatRef, parseFullMessageRef, parseRef } from "../server/contract.js";
+import { formatCanonicalMessageRef, formatRef, isLocalClonesRef, parseFullMessageRef, parseRef } from "../server/contract.js";
 import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/system-prompt.js";
 import { withTransientMutationRetry } from "./transient-mutation-retry.js";
 import { silentCommand } from "./command-helpers.js";
@@ -18,6 +18,7 @@ import {
 
 const CLIENT_MAX_MESSAGE_BODY_BYTES = 1024;
 const CLIENT_MAX_STDIN_READ_BYTES = 64 * 1024;
+const CLIENT_MAX_LOCAL_CLONES_STDIN_READ_BYTES = 16 * 1024 * 1024;
 
 /**
  * Send with a bounded, same-nonce internal retry (mutation-idempotency plan,
@@ -190,16 +191,18 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     });
   }
 
+  const isLocalTarget = isLocalClonesRef(channel);
+  const stdinMaxBytes = isLocalTarget ? CLIENT_MAX_LOCAL_CLONES_STDIN_READ_BYTES : CLIENT_MAX_STDIN_READ_BYTES;
   let literalText: string | undefined;
   try {
     literalText = await readLiteralInput({
       command: "message send",
       stdinSelected: opts.stdin === true,
       stdin,
-      maxBytes: CLIENT_MAX_STDIN_READ_BYTES,
+      maxBytes: stdinMaxBytes,
     });
   } catch (err) {
-    if (err instanceof CliError && err.message.includes(`exceeds ${CLIENT_MAX_STDIN_READ_BYTES} UTF-8 bytes`)) {
+    if (!isLocalTarget && err instanceof CliError && err.message.includes(`exceeds ${CLIENT_MAX_STDIN_READ_BYTES} UTF-8 bytes`)) {
       throw new CliError(
         `message send: --stdin body exceeds ${CLIENT_MAX_MESSAGE_BODY_BYTES} bytes ` +
         `(read stopped at ${CLIENT_MAX_STDIN_READ_BYTES} bytes). Rewrite it before retrying.\n\n${MESSAGE_SEND_STDIN_POLICY}`,
@@ -208,12 +211,14 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     throw err;
   }
   const text = stripMalformedAlookHeredocTail(literalText ?? "");
-  const textBytes = Buffer.byteLength(text, "utf8");
-  if (textBytes > CLIENT_MAX_MESSAGE_BODY_BYTES) {
-    throw new CliError(
-      `message send: --stdin body is ${textBytes} bytes; max ${CLIENT_MAX_MESSAGE_BODY_BYTES}. ` +
-      `Rewrite it before retrying.\n\n${MESSAGE_SEND_STDIN_POLICY}`,
-    );
+  if (!isLocalTarget) {
+    const textBytes = Buffer.byteLength(text, "utf8");
+    if (textBytes > CLIENT_MAX_MESSAGE_BODY_BYTES) {
+      throw new CliError(
+        `message send: --stdin body is ${textBytes} bytes; max ${CLIENT_MAX_MESSAGE_BODY_BYTES}. ` +
+          `Rewrite it before retrying.\n\n${MESSAGE_SEND_STDIN_POLICY}`,
+      );
+    }
   }
 
   const hasText = text.trim().length > 0;

@@ -166,19 +166,11 @@ export interface Sender {
 /* Target — path-style, server-scoped addressing                      */
 /* ------------------------------------------------------------------ */
 
-/**
- * The DM pseudo-server segment. DMs are standalone and global (Discord-style) —
- * not under any real server. In a path ref the DM "server" segment is `.dm`.
- */
-export const DM_SERVER = ".dm";
-export const GROUP_SERVER = ".group";
-
-/** Pseudo-server segments reserved by the path-ref grammar (never valid server names). */
-export const RESERVED_SERVER_NAMES: ReadonlySet<string> = new Set([DM_SERVER, GROUP_SERVER]);
-
-export function isReservedServerName(name: string): boolean {
-  return RESERVED_SERVER_NAMES.has(name.trim().toLowerCase());
-}
+import { DM_SERVER, GROUP_SERVER, LOCAL_SERVER } from "./ref-constants";
+export {
+  DM_SERVER, GROUP_SERVER, LOCAL_CLONES_CHANNEL, LOCAL_CLONES_REF,
+  LOCAL_SERVER, RESERVED_SERVER_NAMES, isReservedServerName,
+} from "./ref-constants";
 
 /**
  * A path-style channel/target ref string — the ONE addressing grammar exposed
@@ -1434,7 +1426,7 @@ export function parseRef(ref: ChannelRef): ParsedRef {
   if (parts.length < 2) throw new Error(`ref needs /<server>/<channel>: ${ref}`);
   if (parts.length > 3) throw new Error(`ref has too many segments: ${ref}`);
   const server = parts[0];
-  if (server !== DM_SERVER && server !== GROUP_SERVER && !parseNameAndTag(server)) {
+  if (server !== DM_SERVER && server !== GROUP_SERVER && server !== LOCAL_SERVER && !parseNameAndTag(server)) {
     throw new Error(`server ref must use a name#discriminator handle: ${ref}`);
   }
   // Trailing "#N" on the last segment pins a message seq.

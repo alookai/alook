@@ -216,7 +216,9 @@ export function createBuiltinDaemonSessionFactory(
   onRuntimeStderr?: (agentId: string, text: string) => void,
 ): SessionFactory {
   return async ({ ctx, runtimeConfig, prepareDeliveryBatch }) => {
-    syncWorkspaceGuides(ctx.workingDirectory);
+    if (!ctx.credentialProxy?.preMintedVoucher?.clone) {
+      syncWorkspaceGuides(ctx.workingDirectory);
+    }
     const selected = toAgentBackendSelection(runtimeConfig);
     const sdk = createBuiltinAgentDriverSdk({
       host: createDaemonAgentDriverHost(

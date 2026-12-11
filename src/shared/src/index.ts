@@ -203,6 +203,10 @@ export {
   AgentInterruptRequestSchema,
   DM_SERVER,
   GROUP_SERVER,
+  LOCAL_SERVER,
+  LOCAL_CLONES_CHANNEL,
+  LOCAL_CLONES_REF,
+  RESERVED_SERVER_NAMES,
   isReservedServerName,
   parseRef,
   parseFullMessageRef,
@@ -213,6 +217,7 @@ export {
   parseSeq,
   formatSeq,
 } from "./community/cli-contract";
+export { isLocalRef, isLocalClonesRef } from "./community/local-clones-ref";
 
 export type {
   ReasoningEffort,

@@ -1,5 +1,5 @@
 import type * as http from "http";
-import type { InboxPullResponse, Message } from "../server/contract.js";
+import type { Cursor, InboxPullResponse, Message } from "../server/contract.js";
 import {
   accumulateMaxSeq,
   createMaxSeqIndex,
@@ -57,6 +57,7 @@ export interface HandleInboxPullOrAckResponseParams {
     | undefined;
   pendingPullObservations: Map<ReturnType<typeof setImmediate>, () => void>;
   reportInboxPullObservationError: (failure: InboxPullObservationFailure) => void;
+  appendLocalInboxPull?: (cloudCount: number) => { messages: Message[]; hasMore: boolean; ackApplied: Cursor[] } | null;
 }
 
 export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckResponseParams): void {
@@ -77,6 +78,7 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
     onPullSettled,
     pendingPullObservations,
     reportInboxPullObservationError,
+    appendLocalInboxPull,
   } = params;
 
   const chunks: Buffer[] = [];
@@ -94,6 +96,8 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
         jsonValid = false;
       }
     }
+    let responseBody = body;
+    const outHeaders: http.OutgoingHttpHeaders = { ...upstreamRes.headers };
     try {
       if (jsonValid && parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson)) {
         if (isInboxPull && Array.isArray((parsedJson as { messages?: unknown }).messages)) {
@@ -135,6 +139,37 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
               contentEncoding,
             });
           }
+          // Append local clones unread BEFORE releasing the in-flight pull gate so
+          // PullSendAlignmentGuard records local channels before any concurrent send proceeds.
+          if (appendLocalInboxPull && !res.destroyed && !res.writableEnded) {
+            const localPull = appendLocalInboxPull(pullObj.messages.length);
+            if (localPull && (localPull.messages.length > 0 || localPull.hasMore)) {
+              if (localPull.messages.length > 0) {
+                pullSendAlignmentGuard.recordInboxPull(agentId, { messages: localPull.messages });
+              }
+              const pullRecord = parsedJson as Record<string, unknown>;
+              const merged: Record<string, unknown> = {
+                ...pullRecord,
+                messages: localPull.messages.length > 0
+                  ? [...pullObj.messages, ...localPull.messages]
+                  : pullObj.messages,
+                hasMore: pullObj.hasMore === true || localPull.hasMore,
+              };
+              if (localPull.ackApplied.length > 0) {
+                if (Array.isArray(pullRecord.ackApplied)) {
+                  merged.ackApplied = [...pullRecord.ackApplied, ...localPull.ackApplied];
+                } else if (pullObj.messages.length === 0) {
+                  // Cloud returned 0 messages (e.g., inactive bot) without `ackApplied`;
+                  // all returned messages are local and already acknowledged locally.
+                  merged.ackApplied = localPull.ackApplied;
+                  merged.ackFailed = [];
+                }
+              }
+              responseBody = Buffer.from(JSON.stringify(merged), "utf8");
+              delete outHeaders["transfer-encoding"];
+              outHeaders["content-length"] = responseBody.byteLength;
+            }
+          }
         } else if (isInboxAck && Array.isArray((parsedJson as { applied?: unknown }).applied)) {
           const ackObj = parsedJson as { applied?: unknown; failed?: unknown };
           consumeAckState(ackObj.applied, ackObj.failed, true);
@@ -144,8 +179,8 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
       releaseInFlightPull?.();
     }
     if (!res.destroyed && !res.writableEnded) {
-      res.writeHead(upstreamRes.statusCode!, upstreamRes.headers);
-      res.end(body);
+      res.writeHead(upstreamRes.statusCode!, outHeaders);
+      res.end(responseBody);
     }
     if (!shouldTrackInboxPullStart) return;
     const runObservation = () => {

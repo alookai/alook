@@ -22,6 +22,7 @@ import { registerPlatformCommands } from "./platform.js";
 import { registerScheduleCommands } from "./schedule.js";
 import { registerUseCommands } from "./use.js";
 import { registerPiiCommands } from "./pii.js";
+import { registerCloneCommands } from "./clone.js";
 import {
   CliError,
   type CliInputStream,
@@ -74,6 +75,7 @@ function buildProgram(stdin: CliInputStream): Command {
   registerScheduleCommands(program, getApi, printEnvelope);
   registerUseCommands(program, printEnvelope);
   registerPiiCommands(program, printEnvelope);
+  registerCloneCommands(program, printEnvelope);
   registerMessageCommands(program, stdin);
   registerPageCommands(program, stdin);
   registerCommunityCommands(program);

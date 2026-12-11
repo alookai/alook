@@ -278,6 +278,9 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
         endedSessionId,
       );
       host.opts.onSessionBoundaryReset?.(effect.agentId, { preservePending: true });
+      if (effect.type === "terminate_stalled") {
+        void Promise.resolve(host.opts.onAgentTeardown?.(effect.agentId, "stalled")).catch(() => {});
+      }
       void session?.stop({
         reason: effect.type === "stop" ? "idle_timeout" : "stalled",
         forceAfterMs: SESSION_STOP_GRACE_MS,
@@ -314,6 +317,7 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
       const owner = host.activeSpawnState.get(effect.agentId);
       if (!owner || owner.sessionInstanceId !== effect.sessionInstanceId) break;
       host.opts.onSessionBoundaryReset?.(effect.agentId, { preservePending: true });
+      void Promise.resolve(host.opts.onAgentTeardown?.(effect.agentId, "stalled")).catch(() => {});
       for (const commandId of effect.commandIds) {
         owner.pendingDeliverySpans.delete(commandId);
         host.takeUnreadRejecter(effect.agentId, owner, commandId)?.(false);
@@ -363,6 +367,7 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
         });
       }
       host.opts.onSessionBoundaryReset?.(effect.agentId, { preservePending: true });
+      void Promise.resolve(host.opts.onAgentTeardown?.(effect.agentId, "force_exit")).catch(() => {});
       if (state) {
         state.torndown = true;
         host.dropPendingUnreadForState(effect.agentId, state);
