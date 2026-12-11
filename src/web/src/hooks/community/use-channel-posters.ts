@@ -339,7 +339,11 @@ export function useReadOnlyChannelPosters({
           permissionOverride: viewerOverrideRelation,
         },
       )
-  const canManagePermissions = viewerRole !== undefined
+  // Channel permissions are anchored on top-level channels only; threads and
+  // forum posts inherit them read-only so actions inside a post never silently
+  // mutate the entire parent channel.
+  const canManagePermissions = !isChildChannel
+    && viewerRole !== undefined
     && evaluateChannelCapability(
       { userId: viewerUserId, role: viewerRole },
       "channel.manage_posting_policy",
@@ -378,6 +382,7 @@ export function useReadOnlyChannelPosters({
   })
 
   const handleSetPermission = useCallback((member: Member, permission: ChannelPermission) => {
+    if (isChildChannel) return
     markPending(member.userId)
     setPermissionMut.mutate(
       { userId: member.userId, permission, member: memberPayload(member) },
@@ -386,9 +391,10 @@ export function useReadOnlyChannelPosters({
         onSettled: () => clearPending(member.userId),
       },
     )
-  }, [clearPending, markPending, setPermissionMut])
+  }, [clearPending, isChildChannel, markPending, setPermissionMut])
 
   const handleResetPermission = useCallback((member: Member) => {
+    if (isChildChannel) return
     markPending(member.userId)
     resetPermissionMut.mutate(
       { userId: member.userId, member: memberPayload(member) },
@@ -397,7 +403,7 @@ export function useReadOnlyChannelPosters({
         onSettled: () => clearPending(member.userId),
       },
     )
-  }, [clearPending, markPending, resetPermissionMut])
+  }, [clearPending, isChildChannel, markPending, resetPermissionMut])
 
   const handleTogglePoster = useCallback((member: Member, allow: boolean) => {
     if (allow) {
@@ -431,8 +437,8 @@ export function useReadOnlyChannelPosters({
       overridesByUserId: permissionsQuery.overridesByUserId,
       onSetPermission: canManagePermissions ? handleSetPermission : undefined,
       onResetPermission: canManagePermissions ? handleResetPermission : undefined,
-      onSetBotDefaultPermission: !isChildChannel && canManagePermissions ? onSetBotDefaultPermission : undefined,
-      botDefaultPermissionPending: !isChildChannel && canManagePermissions ? botDefaultPermissionPending : undefined,
+      onSetBotDefaultPermission: canManagePermissions ? onSetBotDefaultPermission : undefined,
+      botDefaultPermissionPending: canManagePermissions ? botDefaultPermissionPending : undefined,
     }
   }, [
     botDefaultPermission,
@@ -442,7 +448,6 @@ export function useReadOnlyChannelPosters({
     handleSetPermission,
     handleTogglePoster,
     hasPermissionLayer,
-    isChildChannel,
     isReadOnlyChannel,
     onSetBotDefaultPermission,
     pendingUserIds,
