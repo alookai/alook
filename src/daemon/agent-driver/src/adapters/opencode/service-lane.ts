@@ -341,6 +341,7 @@ export class OpenCodeServiceLane implements RuntimeLane {
       getIdentity: () => this.identity,
       setIdentity: (identity) => { this.identity = identity; },
       getSessionId: () => this.sessionId,
+      setSessionId: (sessionId) => { this.sessionId = sessionId; },
       getDurableGap: () => this.durableGap,
       setDurableGap: (gap) => { this.durableGap = gap; },
       getLastDurableSeq: () => this.lastDurableSeq,

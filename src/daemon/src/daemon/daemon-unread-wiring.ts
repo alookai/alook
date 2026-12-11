@@ -2,12 +2,14 @@ import type { CredentialProxyOptions, startCredentialProxy } from "../credential
 import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import type { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { Logger } from "../logger.js";
-import type {
-  AgentProcessManager,
-  AgentRouter,
-  PreparedUnreadDelivery,
-  TypingChannelScope,
-  TypingScopeTracker,
+import {
+  mergeTypingChannelScopes,
+  normalizeTypingChannelRefKey,
+  type AgentProcessManager,
+  type AgentRouter,
+  type PreparedUnreadDelivery,
+  type TypingChannelScope,
+  type TypingScopeTracker,
 } from "../manager/index.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
 import {
@@ -17,17 +19,40 @@ import {
 } from "../manager/unread-delivery.js";
 import { appendMemoryCommit } from "../memory/commit.js";
 import type { PiiStore } from "../pii/store.js";
-import type { InboxPullResponse } from "../server/contract.js";
+import type { Cursor, InboxPullResponse } from "../server/contract.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
 import type { createTimelineRecorder } from "../timeline/index.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
-import { emitImplicitTypingStopOnSend, resolveInlinedTypingChannels } from "./daemon-raw-trace.js";
+import { emitImplicitTypingStopOnSend } from "./daemon-typing.js";
 import type { EmitBotAuditEventFn } from "./daemon-types.js";
 import type { LocalMachineService } from "./local-machine-service.js";
 import type { LocalSelfUploadCache } from "./local-self-upload-cache.js";
 import type { DaemonLocalServices, LocalChannelFollowService } from "./local-services.js";
 
 export type RunningCredentialProxy = Awaited<ReturnType<typeof startCredentialProxy>>;
+
+function resolveInlinedTypingChannels(
+  ackCursors: ReadonlyArray<Cursor>,
+  fallbackTypingChannels?: readonly TypingChannelScope[],
+): TypingChannelScope[] {
+  const fallbackByRef = new Map<string, string>();
+  for (const scope of fallbackTypingChannels ?? []) {
+    if (!scope.channelId || !scope.channel) continue;
+    const key = normalizeTypingChannelRefKey(scope.channel);
+    if (key) fallbackByRef.set(key, scope.channelId);
+  }
+  const scopes: TypingChannelScope[] = [];
+  for (const cursor of ackCursors) {
+    const channelId = cursor.channelId ?? (() => {
+      const key = normalizeTypingChannelRefKey(cursor.channel);
+      return key ? fallbackByRef.get(key) : undefined;
+    })();
+    if (channelId) {
+      scopes.push({ channelId, channel: cursor.channel });
+    }
+  }
+  return mergeTypingChannelScopes(scopes);
+}
 
 export interface DaemonLocalServicesDeps {
   machineId?: string;

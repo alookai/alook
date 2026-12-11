@@ -21,7 +21,6 @@ export interface DaemonTypingDeps {
 export interface DaemonTypingController {
   readonly typingTracker: TypingScopeTracker;
   hasHeartbeat: (agentId: string) => boolean;
-  stopTypingHeartbeat: (agentId: string) => void;
   activateFollowedTypingChannels: (agentId: string) => void;
   startTypingHeartbeat: (agentId: string) => void;
   activateTypingChannels: (
@@ -179,7 +178,6 @@ export function createDaemonTypingController(deps: DaemonTypingDeps): DaemonTypi
   return {
     typingTracker,
     hasHeartbeat: (agentId) => typingHeartbeats.has(agentId),
-    stopTypingHeartbeat,
     activateFollowedTypingChannels,
     startTypingHeartbeat,
     activateTypingChannels,
@@ -196,4 +194,29 @@ export function createDaemonTypingController(deps: DaemonTypingDeps): DaemonTypi
       }
     },
   };
+}
+
+/**
+ * Implicit typing.stop on outbound send. Resolves the sent target ref
+ * (or direct channelId) to the agent's tracked channelId, removes ONLY that
+ * channel from `typingTracker` so the 5s heartbeat does not re-light the
+ * replied channel, and emits `agent_typing_stop` for that channel alone.
+ * Sibling active channels remain tracked until replied or cleared on turn end / idle.
+ */
+export function emitImplicitTypingStopOnSend(args: {
+  subcommand: string;
+  agentId: string;
+  targetChannel?: string;
+  targetChannelId?: string;
+  isFollowed?: boolean;
+  typingTracker: Pick<TypingScopeTracker, "remove" | "resolveChannelId">;
+  reportAgentTypingStop?: (info: { agentId: string; channelId: string }) => void;
+}): void {
+  if (args.subcommand !== "send") return;
+  if (args.isFollowed) return;
+  const channelId = args.targetChannelId
+    ?? (args.targetChannel ? args.typingTracker.resolveChannelId(args.agentId, args.targetChannel) : undefined);
+  if (!channelId) return;
+  if (!args.typingTracker.remove(args.agentId, channelId)) return;
+  args.reportAgentTypingStop?.({ agentId: args.agentId, channelId });
 }

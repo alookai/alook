@@ -78,7 +78,7 @@ export function deriveActivitySnapshot(state: ManagerState): Record<string, Agen
   return snapshot;
 }
 
-export function emitTrace(host: ManagerRuntimeHost, rec: ManagerTraceRecord): void {
+function emitTrace(host: ManagerRuntimeHost, rec: ManagerTraceRecord): void {
   if (!host.opts.onFsmTransition) return;
   try {
     host.opts.onFsmTransition(rec);
@@ -160,11 +160,11 @@ export function closeTurn(
 }
 
 export function abortCurrentTurn(host: ManagerRuntimeHost, agentId: string, cause: TraceAbortCause): void {
-  const owner = host.traceOwnerFor(agentId);
-  if (owner) host.closeTurn(owner, owner.activeSpan, { event: "turn_abort", abortCause: cause });
+  const owner = traceOwnerFor(host, agentId);
+  if (owner) closeTurn(host, owner, owner.activeSpan, { event: "turn_abort", abortCause: cause });
 }
 
-export function traceDiagnostics(
+function traceDiagnostics(
   host: ManagerRuntimeHost,
   agentId: string,
   capturedOwner?: ActiveSpawnState,

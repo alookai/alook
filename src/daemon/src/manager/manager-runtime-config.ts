@@ -34,7 +34,7 @@ export async function updateRuntimeConfig(
     return "saved_for_start";
   }
   const agent = host.state.agents[agentId];
-  if (!host.canConvergeRuntimeConfigNow(agent)) return "deferred";
+  if (!canConvergeRuntimeConfigNow(agent)) return "deferred";
   return host.convergeRuntimeConfig(agentId);
 }
 
@@ -121,7 +121,7 @@ export async function convergeRuntimeConfig(
             revision: desiredRevision,
             error: String(error),
           });
-          if (restartOnFailure) await host.restartForRuntimeConfig(agentId, session);
+          if (restartOnFailure) await restartForRuntimeConfig(host, agentId, session);
           return "saved_for_start";
         }
       }
@@ -206,7 +206,7 @@ export function prepareLocalReset(
   };
 }
 
-export async function restartAgent(
+async function restartAgent(
   host: ManagerRuntimeHost,
   agentId: string,
   opts: {

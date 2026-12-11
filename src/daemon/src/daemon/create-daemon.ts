@@ -45,7 +45,7 @@ export {
   RUNTIME_RAW_TRACE_AGENT_IDS_ENV,
 } from "./daemon-raw-trace.js";
 /** Implicit typing.stop on `alook message send`. */
-export { emitImplicitTypingStopOnSend } from "./daemon-raw-trace.js";
+export { emitImplicitTypingStopOnSend } from "./daemon-typing.js";
 export {
   createBuiltinDaemonSessionFactory,
   type CreateDaemonOptions,

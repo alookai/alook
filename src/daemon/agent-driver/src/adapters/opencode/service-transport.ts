@@ -45,6 +45,7 @@ export interface CompatibilityProbeHost {
 export interface SessionOpenHost {
   readonly workingDirectory: string;
   getSelectedModel(): JsonRecord | undefined;
+  setSessionId(sessionId: string): void;
   fetchJsonWithTimeout(
     path: string,
     init: RequestInit,
@@ -264,6 +265,7 @@ export async function openServiceSession(
     if (session?.id !== resumeId) {
       throw new OpenCodeResetRequiredError("OpenCode v2 returned a different resumed session; reset this agent before continuing");
     }
+    host.setSessionId(resumeId);
     if (model) {
       await host.requestNoContent(
         `/api/session/${encodeURIComponent(resumeId)}/model`,
@@ -289,5 +291,6 @@ export async function openServiceSession(
   if (typeof session?.id !== "string" || !/^ses/.test(session.id)) {
     throw new Error("OpenCode v2 did not return a valid session id");
   }
+  host.setSessionId(session.id);
   return session.id;
 }

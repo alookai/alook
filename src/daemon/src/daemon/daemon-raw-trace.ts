@@ -1,14 +1,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { resolveProxyAuditOperation } from "../credentials/route-policy.js";
 import type { Logger } from "../logger.js";
-import {
-  mergeTypingChannelScopes,
-  normalizeTypingChannelRefKey,
-  type ManagerTraceRecord,
-  type TypingChannelScope,
-  type TypingScopeTracker,
-} from "../manager/index.js";
-import type { Cursor } from "../server/contract.js";
+import type { ManagerTraceRecord } from "../manager/index.js";
 import { createRotatingFileSink, type RotatingFileSink } from "../util/rotating-file-sink.js";
 import { createTraceSampler, DEFAULT_TRACE_FILE_MAX_BYTES } from "../util/trace-sampler.js";
 
@@ -81,54 +74,6 @@ export function createRuntimeRawLineTap(args: {
 
 export function deriveAuditLogSubcommand(pathname: string, method?: string): string | null {
   return resolveProxyAuditOperation(pathname, method);
-}
-
-/**
- * Implicit typing.stop on outbound send. Resolves the sent target ref
- * (or direct channelId) to the agent's tracked channelId, removes ONLY that
- * channel from `typingTracker` so the 5s heartbeat does not re-light the
- * replied channel, and emits `agent_typing_stop` for that channel alone.
- * Sibling active channels remain tracked until replied or cleared on turn end / idle.
- */
-export function emitImplicitTypingStopOnSend(args: {
-  subcommand: string;
-  agentId: string;
-  targetChannel?: string;
-  targetChannelId?: string;
-  isFollowed?: boolean;
-  typingTracker: Pick<TypingScopeTracker, "remove" | "resolveChannelId">;
-  reportAgentTypingStop?: (info: { agentId: string; channelId: string }) => void;
-}): void {
-  if (args.subcommand !== "send") return;
-  if (args.isFollowed) return;
-  const channelId = args.targetChannelId
-    ?? (args.targetChannel ? args.typingTracker.resolveChannelId(args.agentId, args.targetChannel) : undefined);
-  if (!channelId) return;
-  if (!args.typingTracker.remove(args.agentId, channelId)) return;
-  args.reportAgentTypingStop?.({ agentId: args.agentId, channelId });
-}
-
-export function resolveInlinedTypingChannels(
-  ackCursors: ReadonlyArray<Cursor>,
-  fallbackTypingChannels?: readonly TypingChannelScope[],
-): TypingChannelScope[] {
-  const fallbackByRef = new Map<string, string>();
-  for (const scope of fallbackTypingChannels ?? []) {
-    if (!scope.channelId || !scope.channel) continue;
-    const key = normalizeTypingChannelRefKey(scope.channel);
-    if (key) fallbackByRef.set(key, scope.channelId);
-  }
-  const scopes: TypingChannelScope[] = [];
-  for (const cursor of ackCursors) {
-    const channelId = cursor.channelId ?? (() => {
-      const key = normalizeTypingChannelRefKey(cursor.channel);
-      return key ? fallbackByRef.get(key) : undefined;
-    })();
-    if (channelId) {
-      scopes.push({ channelId, channel: cursor.channel });
-    }
-  }
-  return mergeTypingChannelScopes(scopes);
 }
 
 export interface DiagnosticFsmTrace {

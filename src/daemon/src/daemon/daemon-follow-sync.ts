@@ -40,7 +40,6 @@ export interface DaemonFollowSyncController {
   initWatchdog: () => void;
   getMutationGeneration: () => number;
   cancelFollowHydrationRetry: () => void;
-  cancelAllAutoUnfollowRetries: () => void;
   applyFollowSnapshot: (followSnapshot: Record<string, DaemonFollowedChannelEntry[]>) => void;
   scheduleFollowHydrationRetry: (epoch: number, attempt: number) => void;
   fetchBotFollowsHttp: (botId?: string) => Promise<
@@ -338,7 +337,6 @@ export function createDaemonFollowSync(deps: DaemonFollowSyncDeps): DaemonFollow
     },
     getMutationGeneration: () => followMutationGeneration,
     cancelFollowHydrationRetry,
-    cancelAllAutoUnfollowRetries,
     applyFollowSnapshot,
     scheduleFollowHydrationRetry,
     fetchBotFollowsHttp,

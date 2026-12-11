@@ -224,7 +224,7 @@ export async function runWeChatPollLoop(
           await deliverInboundWithRetry(
             ctx,
             {
-              trigger: currentConfig,
+              trigger: ctx.getConfig(),
               ref,
               senderId,
               senderLabel: senderId,

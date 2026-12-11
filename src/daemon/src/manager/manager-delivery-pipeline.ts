@@ -32,7 +32,7 @@ export function prepareDelivery(
     preparedInput: message.preparedInput ?? {
       id: message.id!,
       kind: "user",
-      text: stampNow(host, host.withFooter(message.text, message.includeWakeFooter)),
+      text: stampNow(host, withFooter(host, message.text, message.includeWakeFooter)),
       sequence: message.seq,
     },
   };
@@ -170,7 +170,7 @@ export function dropPendingUnreadForState(
       ?? state.pendingUnreadMessages.get(commandId)?.unreadLaunchId;
     if (!launchId || seen.has(launchId)) continue;
     seen.add(launchId);
-    host.notifyUnreadDropped(agentId, launchId);
+    notifyUnreadDropped(host, agentId, launchId);
   }
 }
 
@@ -182,11 +182,11 @@ export function takeUnreadRejecter(
 ): ((retryable: boolean) => void) | null {
   const unreadHook = owner.unreadHooks.get(commandId);
   const pendingUnread = owner.pendingUnreadMessages.get(commandId);
-  host.clearCommandHooks(owner, commandId);
+  clearCommandHooks(owner, commandId);
   if (unreadHook?.onRejected) return (retryable) => { try { unreadHook.onRejected!(retryable); } catch {} };
   if (unreadHook || pendingUnread) {
     const launchId = unreadHook?.launchId ?? pendingUnread?.unreadLaunchId;
-    return (retryable) => host.notifyUnreadDropped(agentId, launchId, retryable);
+    return (retryable) => notifyUnreadDropped(host, agentId, launchId, retryable);
   }
   return null;
 }
@@ -209,9 +209,9 @@ export function skipPendingDelivery(
   owner: ActiveSpawnState,
   commandId: string,
 ): void {
-  host.clearCommandHooks(owner, commandId);
+  clearCommandHooks(owner, commandId);
   if (owner.pendingDeliverySpans.has(commandId)) {
-    host.settlePendingDelivery(owner, commandId, "skipped");
+    settlePendingDelivery(host, owner, commandId, "skipped");
     owner.inputDeliveries.delete(commandId);
   }
 }
@@ -244,7 +244,7 @@ export function registerPreparedUnreadHooks(
 export function handleFailedCommand(host: ManagerRuntimeHost, opts: FailedCommandOpts): void {
   const { agentId, owner, commandId, inputFailure, code, detail } = opts;
   if (opts.requirePending && !owner.pendingDeliverySpans.has(commandId)) return;
-  const rejectUnread = host.takeUnreadRejecter(agentId, owner, commandId);
+  const rejectUnread = takeUnreadRejecter(host, agentId, owner, commandId);
   const turnBoundarySteeringCancelled = inputFailure && isTurnBoundarySteeringCancellation(code);
   const isCloseCode = code === "session_stopping" || code === "session_stopped" || code === "session_closed" || code === "closed";
   const ownerOrCleanClose = host.shuttingDown
@@ -256,7 +256,8 @@ export function handleFailedCommand(host: ManagerRuntimeHost, opts: FailedComman
   if (!rejectUnread && turnBoundarySteeringCancelled) owner.retriedCommandIds.add(commandId);
   const requeueInputOnClose = nonOwnerAbortClose
     || (cleanStopCancel && !host.shuttingDown && host.state.agents[agentId]?.resetting === true);
-  const pending = host.settlePendingDelivery(
+  const pending = settlePendingDelivery(
+    host,
     owner,
     commandId,
     rejectUnread
@@ -330,7 +331,7 @@ export function submitSessionSend(
   let sent: ReturnType<DaemonAgentSession["send"]>;
   try {
     sent = session.send(input);
-    host.markPendingDeliveryObserved(owner, input.id);
+    markPendingDeliveryObserved(owner, input.id);
     host.log.info("steering message submitted to logical session", { agentId, mode });
   } catch (error) {
     rejectDelivery("send_failed", String(error));

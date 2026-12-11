@@ -31,11 +31,6 @@ export interface DaemonTelemetryDeps {
 export interface DaemonTelemetryController {
   readonly dailyTokenUsage: DailyTokenUsageStore;
   readonly activeRuntimeTracker: ActiveRuntimeTracker;
-  trackTelemetry: <T>(task: Promise<T>) => Promise<T>;
-  recordProviderQuota: (
-    backendId: ProviderQuotaSnapshot["agentBackendId"],
-    quota: ProviderQuotaObservation,
-  ) => void;
   providerQuotaSnapshots: () => ProviderQuotaSnapshot[];
   refreshMachineQuota: (backend: string | undefined) => void;
   refreshMachineQuotas: () => void;
@@ -259,12 +254,11 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
   return {
     dailyTokenUsage,
     activeRuntimeTracker,
-    trackTelemetry,
-    recordProviderQuota,
     providerQuotaSnapshots,
     refreshMachineQuota,
     refreshMachineQuotas,
     startQuotaRefreshTimer: () => {
+      if (quotaRefreshTimer) return;
       quotaRefreshTimer = setInterval(refreshMachineQuotas, 300_000);
       quotaRefreshTimer.unref?.();
     },
