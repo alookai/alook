@@ -1676,5 +1676,36 @@ describe("compatibility and CLI fail-closed behavior", () => {
       paths: manyWebPaths,
       changes: manyWebPaths.map((path) => ({ status: "M", path })),
     })).toBe(2)
+
+    const sharedFanOutPlan = {
+      ...base,
+      paths: ["src/shared/src/community-capabilities.ts"],
+      changes: [{ status: "M", path: "src/shared/src/community-capabilities.ts" }],
+      suites: { smoke: [], unit_tasks: ["@alook/shared#test", "@alook/web#test"], linux: [] },
+    }
+    expect(unitShardCount(sharedFanOutPlan)).toBe(5)
+    expect(createUnitMatrix(sharedFanOutPlan).include).toHaveLength(5)
+
+    // @alook/shared#test without @alook/web#test does not fan out into web coverage shards.
+    expect(unitShardCount({
+      ...sharedFanOutPlan,
+      suites: { smoke: [], unit_tasks: ["@alook/shared#test"], linux: [] },
+    })).toBe(1)
+  })
+
+  it("projects 5 unit shards end-to-end when M-only src/shared changes fan out to @alook/web#test while keeping narrow M-only web changes at 1 shard", () => {
+    const sharedPlan = plan(["src/shared/src/community-capabilities.ts"])
+    expect(sharedPlan.full).toBe(false)
+    expect(sharedPlan.suites.unit_tasks).toContain("@alook/shared#test")
+    expect(sharedPlan.suites.unit_tasks).toContain("@alook/web#test")
+    expect(unitShardCount(sharedPlan)).toBe(5)
+    expect(JSON.parse(projectPlan(sharedPlan).unit_matrix).include).toHaveLength(5)
+
+    const narrowWebPlan = plan(["src/web/src/app/page.tsx"])
+    expect(narrowWebPlan.full).toBe(false)
+    expect(narrowWebPlan.suites.unit_tasks).toContain("@alook/web#test")
+    expect(narrowWebPlan.suites.unit_tasks).not.toContain("@alook/shared#test")
+    expect(unitShardCount(narrowWebPlan)).toBe(1)
+    expect(JSON.parse(projectPlan(narrowWebPlan).unit_matrix).include).toHaveLength(1)
   })
 })

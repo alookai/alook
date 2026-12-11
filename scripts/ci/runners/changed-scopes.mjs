@@ -856,11 +856,11 @@ export function unitShardCount(plan) {
   if (plan.suites.smoke.length > 0) return 1
   if (plan.full) return 5
   const webSelected = plan.suites.unit_tasks.includes("@alook/web#test")
-  const webFull = webSelected && (
-    plan.changes.some((change) => !change.status.startsWith("M"))
+  if (webSelected && (
+    plan.suites.unit_tasks.includes("@alook/shared#test")
+    || plan.changes.some((change) => !change.status.startsWith("M"))
     || plan.paths.some((path) => !moduleUnitInput(path))
-  )
-  if (webFull) return 5
+  )) return 5
   if (webSelected && plan.paths.length >= 25) return 2
   return 1
 }
