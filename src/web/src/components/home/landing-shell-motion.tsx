@@ -924,7 +924,7 @@ function PrototypeShell({
         serverView={serverView}
       />
       <div className="relative flex min-w-0 flex-1 flex-col pt-2">
-        <AppSurface className="rounded-tl-xl rounded-tr-none rounded-br-none rounded-bl-none border-l border-t border-border/40 shadow-none ring-0">
+        <AppSurface className={`${serverView ? "rounded-tl-xl" : "rounded-tl-none"} rounded-tr-none rounded-br-none rounded-bl-none border-l border-t border-border/40 shadow-none ring-0`}>
           <div className="flex min-h-0 flex-1">
             <div
               key={`sidebar-${scene}-${room ?? "default"}`}

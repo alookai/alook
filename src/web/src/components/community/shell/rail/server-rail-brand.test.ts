@@ -27,12 +27,26 @@ describe("ServerRail Home brand mark", () => {
     expect(source).not.toContain("const [activeId, setActiveId]")
   })
 
-  it("layers an opaque app-frame shadow under the top-bridge edge to prevent seam darkening", () => {
-    const match = globalsCss.match(/^\.alook-rail-active-tab-top-bridge\s*\{([^}]*)\}/ms)
-    expect(match).not.toBeNull()
-    const block = match![1]!
-    expect(block).toMatch(
-      /box-shadow:\s*0\s+calc\(var\(--shell-edge-width,\s*1px\)\s*\*\s*-1\)\s+0\s+0\s+var\(--shell-active-sidebar-edge,\s*var\(--shell-edge-color,\s*var\(--border\)\)\),\s*0\s+calc\(var\(--shell-edge-width,\s*1px\)\s*\*\s*-1\)\s+0\s+0\s+var\(--app-frame\)/s,
+  it("keeps the active rail tab hairline, seam seal, and flush-top corner strictly out of x >= 0 without seam darkening", () => {
+    const tabMatch = globalsCss.match(/^\.alook-rail-active-tab\s*\{([^}]*)\}/ms)
+    expect(tabMatch).not.toBeNull()
+    expect(tabMatch![1]).not.toMatch(/\bbox-shadow\s*:/)
+
+    const beforeMatch = globalsCss.match(/^\.alook-rail-active-tab::before\s*\{([^}]*)\}/ms)
+    expect(beforeMatch).not.toBeNull()
+    expect(beforeMatch![1]).toMatch(
+      /box-shadow:\s*0\s+0\s+0\s+var\(--shell-edge-width,\s*1px\)\s+var\(--shell-active-sidebar-edge,\s*var\(--shell-edge-color,\s*var\(--border\)\)\),\s*0\s+0\s+0\s+var\(--shell-edge-width,\s*1px\)\s+var\(--app-frame\)/s,
+    )
+    expect(beforeMatch![1]).toMatch(/clip-path:\s*inset\([\s\S]+?\s+0\s+[\s\S]+?\);/)
+
+    const afterMatch = globalsCss.match(/^\.alook-rail-active-tab::after\s*\{([^}]*)\}/ms)
+    expect(afterMatch).not.toBeNull()
+    expect(afterMatch![1]).toMatch(/\bright:\s*0\s*;/)
+    expect(afterMatch![1]).not.toMatch(/\bright:\s*-/)
+
+    expect(globalsCss).not.toContain(".alook-rail-active-tab-top-bridge")
+    expect(globalsCss).toMatch(
+      /\[data-community-rail\]:has\(\.alook-rail-active-tab\[data-flush-top="true"\]\)\s*\+\s*\*\s*>\s*\[data-alook="app-surface"\]\s*\{[^}]*border-top-left-radius:\s*0\s*;/s,
     )
   })
 })

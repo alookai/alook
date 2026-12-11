@@ -11,6 +11,9 @@ import { DropLine } from "@/components/community/drop-line"
 import { ChannelUnreadIndicator } from "@/components/community/channels/sidebar/channel-unread-indicator"
 import { RailIcon } from "@/components/community/shell/rail/rail-icon"
 import { ServerIcon } from "@/components/community/server-icon"
+import { AppSurface } from "@/components/ui/app-surface"
+import technostalgia from "@/components/brand/technostalgia.module.css"
+import shipmas from "@/components/brand/shipmas.module.css"
 import { COMMUNITY_SIDEBAR_DEFAULT_WIDTH, COMMUNITY_SIDEBAR_MAX_WIDTH, COMMUNITY_SIDEBAR_MIN_WIDTH } from "@/components/community/shell/shell-frame-geometry"
 
 function NavigationExample({ admin = true, grouped = false }: { admin?: boolean; grouped?: boolean }) { const [server, setServer] = useState(DEMO_SERVERS[0]!.id); const [channel, setChannel] = useState("demo-general"); return <div className="flex h-160 overflow-hidden"><div className="w-14 shrink-0"><ServerRail servers={DEMO_SERVERS} folders={grouped ? [{ id: "storybook-folder", name: "Projects", servers: DEMO_SERVERS.slice(0, 2) }] : []} activeServerId={server} view="server" bottomInset={0} onHome={fn()} onServer={fn()} onServerNavigate={setServer} /></div><div className="w-72 max-w-full"><ChannelSidebarTreeOwner key={server} scopeKey={`storybook:${server}`} categories={DEMO_CHANNELS[server] ?? []} serverName={DEMO_SERVERS.find((item) => item.id === server)?.name ?? "Studio"} activeChannel={channel} setActiveChannel={setChannel} isAdmin={admin} currentUserId="demo-gus" serverId={server} onOpenSettings={fn()} onCreateChannel={fn()} onCreateCategory={fn()} onDeleteChannel={fn()} onDeleteCategory={fn()} onUpdateCategory={fn()} onRenameChannel={fn()} onReorderCategories={fn()} onReorderChannels={fn()} /></div></div> }
@@ -75,3 +78,97 @@ function ForumCountExample() {
   </div>
 }
 export const ForumCounts: Story = { render: () => <ForumCountExample /> }
+
+function RailSeamAndUnreadExample({
+  view = "server",
+  pack = "default",
+  dark = false,
+}: {
+  view?: "server" | "dm"
+  pack?: "default" | "technostalgia" | "shipmas"
+  dark?: boolean
+}) {
+  const [activeView, setActiveView] = useState<"server" | "dm">(view)
+  const [serverId, setServerId] = useState(DEMO_SERVERS[0]!.id)
+  const [activeChannel, setActiveChannel] = useState("seam-active")
+  const categories = [
+    {
+      id: "seam-cat",
+      name: "Channels",
+      channels: [
+        { id: "seam-unread-1", name: "general", type: "text" as const, active: false, unread: true },
+        { id: "seam-unread-2", name: "releases", type: "text" as const, active: false, unread: true },
+        { id: "seam-unread-3", name: "design-review", type: "text" as const, active: false, unread: true },
+        { id: "seam-active", name: "engineering", type: "text" as const, active: true, unread: false },
+      ],
+    },
+  ]
+  const themeClass = pack === "technostalgia" ? technostalgia.theme : pack === "shipmas" ? shipmas.theme : ""
+  const modeAttrs = pack === "technostalgia" ? { "data-tn-mode": dark ? "dark" : "light" } : {}
+  return (
+    <div
+      data-alook="app-shell"
+      data-slot="community-shell-root"
+      {...modeAttrs}
+      className={`${themeClass} flex h-120 w-full max-w-110 overflow-hidden bg-(--app-frame)`}
+    >
+      <div data-community-rail="" className="flex min-h-0">
+        <ServerRail
+          servers={DEMO_SERVERS.map((item) => ({ ...item, active: activeView === "server" && item.id === serverId }))}
+          folders={[]}
+          activeServerId={activeView === "server" ? serverId : ""}
+          view={activeView}
+          bottomInset={0}
+          onHome={() => setActiveView("dm")}
+          onServer={() => setActiveView("server")}
+          onServerNavigate={(id) => {
+            setServerId(id)
+            setActiveView("server")
+          }}
+        />
+      </div>
+      <div data-slot="community-shell-body" className="relative flex min-h-0 min-w-0 flex-1 flex-col pt-2">
+        <AppSurface
+          data-slot="community-app-surface"
+          data-alook="app-surface"
+          className="rounded-tl-xl rounded-tr-none rounded-br-none rounded-bl-none ring-0 border-l border-t border-border/40 shadow-none"
+        >
+          <div className="flex min-h-0 flex-1">
+            <div className="flex w-64 max-w-[calc(100%-3.5rem)] shrink-0 flex-col bg-sidebar">
+              <ChannelSidebarTreeOwner
+                scopeKey={`rail-seam:${serverId}:${activeView}`}
+                categories={categories}
+                serverName={activeView === "dm" ? "Home" : "Studio"}
+                activeChannel={activeChannel}
+                setActiveChannel={setActiveChannel}
+                isAdmin={false}
+                currentUserId="demo-viewer"
+              />
+            </div>
+            <div className="min-w-0 flex-1 bg-background" />
+          </div>
+        </AppSurface>
+      </div>
+    </div>
+  )
+}
+
+export const RailSeamAndUnread: Story = {
+  render: () => <RailSeamAndUnreadExample />,
+}
+
+export const RailSeamFlushTop: Story = {
+  render: () => <RailSeamAndUnreadExample view="dm" />,
+}
+
+export const RailSeamTechnostalgia: Story = {
+  render: () => <RailSeamAndUnreadExample pack="technostalgia" />,
+}
+
+export const RailSeamTechnostalgiaDark: Story = {
+  render: () => <RailSeamAndUnreadExample pack="technostalgia" dark />,
+}
+
+export const RailSeamShipmas: Story = {
+  render: () => <RailSeamAndUnreadExample pack="shipmas" dark />,
+}
