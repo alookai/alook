@@ -9,7 +9,11 @@ import { useCommunityMutationOrigin } from "../community-origin"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 
 import { communityKeys } from "@/lib/query-keys"
-import { beginCommunityCommandRevision } from "@/lib/community-db/sync"
+import {
+  beginCommunityCommandRevision,
+  completeCommunityPublication,
+  publishCommunityChannelFields,
+} from "@/lib/community-db/sync"
 
 export type CreateOrGetDmArgs = { userId: string; assertActive?: ActiveViewGuard }
 export type CreateOrGetDmResult = { conversation: { id: string } }
@@ -43,6 +47,10 @@ export function usePinDm() {
           assertActive: assert,
         })
         assert()
+        await completeCommunityPublication(
+          queryClient,
+          () => publishCommunityChannelFields(queryClient, result.channelId, { pinnedAt: result.pinnedAt }, { token, signal: assertActive?.signal }),
+        )
       }
       if (registry) {
         await registry.ready

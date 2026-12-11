@@ -5,7 +5,9 @@ import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
-import { useCreateOrGetDm } from "./dm"
+import { captureCommunityLiveSnapshotToken, publishCommunityCreatedChannel } from "@/lib/community-db/sync"
+import { channelResourceFixture } from "@/test/community-resource-fixtures"
+import { useCreateOrGetDm, usePinDm } from "./dm"
 
 const api = vi.fn()
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => api(...args), toastApiError: vi.fn() }))
@@ -46,5 +48,49 @@ describe("DM open completion", () => {
     await act(async () => { await expect(view.result.current.mutateAsync({ userId: "peer-a" })).rejects.toThrow("not allowed") })
     expect(invalidate).not.toHaveBeenCalled()
     view.unmount()
+  })
+})
+
+describe("DM pin optimistic publication", () => {
+  it("persists confirmed pinnedAt into canonical channels on commit without snapping back before WS or refetch", async () => {
+    const { client, registry } = await createCommunityQueryOwner()
+    const wrapper = ({ children }: PropsWithChildren) => createElement(CommunityTestProvider, { client, registry }, children)
+    await publishCommunityCreatedChannel(
+      client,
+      channelResourceFixture({ id: "dm_1", serverId: null, type: "dm", name: null, createdAt: "2026-12-10T00:00:00.000Z" }),
+      { token: captureCommunityLiveSnapshotToken(client) },
+    )
+
+    let resolvePin!: (value: { channelId: string; pinnedAt: string }) => void
+    api.mockImplementationOnce(() => new Promise((resolve) => { resolvePin = resolve }))
+
+    const view = renderHook(() => usePinDm(), { wrapper })
+    try {
+      let pending!: Promise<unknown>
+      act(() => {
+        pending = view.result.current.mutateAsync({ channelId: "dm_1", pinned: true })
+      })
+
+      // Optimistic state applies immediately before HTTP resolves.
+      await waitFor(() => {
+        expect(typeof registry.collections.channels.get("dm_1")?.pinnedAt).toBe("string")
+      })
+
+      // Confirm with server timestamp; after transaction.commit(), canonical collection must retain pinnedAt (no snap-back).
+      await act(async () => {
+        resolvePin({ channelId: "dm_1", pinnedAt: "2026-12-11T08:15:00.000Z" })
+        await pending
+      })
+      expect(registry.collections.channels.get("dm_1")?.pinnedAt).toBe("2026-12-11T08:15:00.000Z")
+
+      // Unpin clears canonical pinnedAt to null on commit as well.
+      api.mockResolvedValueOnce({ channelId: "dm_1", pinnedAt: null })
+      await act(async () => {
+        await view.result.current.mutateAsync({ channelId: "dm_1", pinned: false })
+      })
+      expect(registry.collections.channels.get("dm_1")?.pinnedAt).toBeNull()
+    } finally {
+      view.unmount()
+    }
   })
 })

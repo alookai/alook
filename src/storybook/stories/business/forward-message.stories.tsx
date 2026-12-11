@@ -556,7 +556,7 @@ function PinnedDmGroupsShowcase({
         {counts.map((count) => (
           <div key={count} className="flex w-64 max-w-full flex-col gap-1.5">
             <div className="px-1 text-xs font-medium text-muted-foreground">
-              {count === 1 ? "1 pinned (single)" : `${count} pinned (${count === 2 ? "top / bottom" : "top / middle / bottom"})`}
+              {`${count} pinned (normal row style)`}
             </div>
             <div className="flex h-112 w-full flex-col overflow-hidden rounded-xl border border-border bg-sidebar">
               <DmSidebar
@@ -596,18 +596,19 @@ async function assertPinnedGroupRadii(canvasElement: HTMLElement, expectedCorner
     }
     const corner = expectedCornerPx ?? getComputedStyle(unpinned!).borderTopLeftRadius
     await expect(Number.parseFloat(corner)).toBeGreaterThan(0)
-    await expect(radii(single!)).toEqual([corner, corner, corner, corner])
-    await expect(radii(pairTop!)).toEqual([corner, corner, "0px", "0px"])
-    await expect(radii(pairBottom!)).toEqual(["0px", "0px", corner, corner])
-    await expect(radii(trioTop!)).toEqual([corner, corner, "0px", "0px"])
-    await expect(radii(trioMid!)).toEqual(["0px", "0px", "0px", "0px"])
-    await expect(radii(trioBottom!)).toEqual(["0px", "0px", corner, corner])
-    await expect(radii(unpinned!)).toEqual([corner, corner, corner, corner])
+    const uniform = [corner, corner, corner, corner]
+    await expect(radii(single!)).toEqual(uniform)
+    await expect(radii(pairTop!)).toEqual(uniform)
+    await expect(radii(pairBottom!)).toEqual(uniform)
+    await expect(radii(trioTop!)).toEqual(uniform)
+    await expect(radii(trioMid!)).toEqual(uniform)
+    await expect(radii(trioBottom!)).toEqual(uniform)
+    await expect(radii(unpinned!)).toEqual(uniform)
 
     await userEvent.hover(trioTop!)
-    await expect(radii(trioTop!)).toEqual([corner, corner, "0px", "0px"])
+    await expect(radii(trioTop!)).toEqual(uniform)
     await userEvent.hover(trioBottom!)
-    await expect(radii(trioBottom!)).toEqual(["0px", "0px", corner, corner])
+    await expect(radii(trioBottom!)).toEqual(uniform)
   })
 }
 

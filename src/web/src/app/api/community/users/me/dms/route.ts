@@ -2,7 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON } from "@/lib/middleware/helpers"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import {
   queries,
   parseCommunityDmsRead,
@@ -15,7 +15,7 @@ import { canonicalUserImage } from "@/lib/community/storage"
 import { serializeGroupDmConversation } from "@/lib/community/server/group-dm.server"
 
 export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const [rows, unreadRows, groupRows, unreadGroupRows, pinnedRows] = await Promise.all([
     queries.communityDm.listDMs(db, ctx.userId),
     queries.communityInbox.listEligibleUnreadDms(db, ctx.userId),

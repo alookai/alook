@@ -3,7 +3,7 @@
 import { EmptyState } from "../../empty-state"
 import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import { dmHref } from "@/lib/community/navigation/community-route"
-import { memo, useCallback, useRef, useState } from "react"
+import { memo, useCallback, useMemo, useRef, useState } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { PinOff, type LucideIcon } from "lucide-react";
 import { Users, Ban, Monitor, Bot, Shield, CalendarDays, MessagesSquare, Pin, Plus } from "@/components/icons/lucide";
@@ -31,46 +31,22 @@ import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
   measureCommunityVirtualizerElement,
   observeCommunityVirtualizerRect,
+  useVirtualizerOrderMeasure,
 } from "@/hooks/community/virtualizer-react-options"
 
 const DM_ROW_ESTIMATE = 48
 const DM_SIDEBAR_TRAILING_SLOT_CLASS = "inline-flex w-7 shrink-0 items-center justify-center sm:w-6"
 
-type PinnedGroupPosition = "single" | "top" | "middle" | "bottom"
-
-const PINNED_GROUP_RADIUS_CLASS: Record<PinnedGroupPosition, string> = {
-  single: "rounded-md",
-  top: "rounded-t-md rounded-b-none",
-  middle: "rounded-none",
-  bottom: "rounded-t-none rounded-b-md",
-}
-
-function resolvePinnedGroupPosition(
-  isPinned: boolean,
-  prevPinned: boolean,
-  nextPinned: boolean,
-): PinnedGroupPosition | undefined {
-  if (!isPinned) return undefined
-  if (prevPinned && nextPinned) return "middle"
-  if (prevPinned) return "bottom"
-  if (nextPinned) return "top"
-  return "single"
-}
-
 const DmSidebarRow = memo(function DmSidebarRow({
   dm,
   active,
   isBlocked,
-  isFirstUnpinned,
-  pinnedGroup,
   onPickDm,
   onTogglePinDm,
 }: {
   dm: DM
   active: boolean
   isBlocked: boolean
-  isFirstUnpinned: boolean
-  pinnedGroup?: PinnedGroupPosition
   onPickDm: (id: string) => void
   onTogglePinDm?: (dm: DM) => void
 }) {
@@ -90,30 +66,19 @@ const DmSidebarRow = memo(function DmSidebarRow({
   const previewText = dm.preview || ""
 
   const rowBody = (
-    <div
-      className={[
-        "group/dm-row relative flex w-full items-center",
-        isFirstUnpinned ? "mt-1.5 pt-1.5" : "",
-      ].join(" ")}
-    >
-      {isFirstUnpinned && (
-        <Separator className="pointer-events-none absolute inset-x-2 top-0" />
-      )}
+    <div className="group/dm-row relative flex w-full items-center">
       <CommunityNavigationLink
         data-testid={tid.dmRow(dm.id)}
         data-pinned={isPinned ? "true" : undefined}
-        data-pinned-group={pinnedGroup}
         href={dmHref(dm.id)}
         active={active}
         onActivate={handleActivate}
         className={[
-          "flex w-full items-center gap-3 px-2 py-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-          pinnedGroup ? PINNED_GROUP_RADIUS_CLASS[pinnedGroup] : "rounded-md",
+          "flex w-full items-center gap-3 rounded-md px-2 py-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+          onTogglePinDm ? "group-hover/dm-row:pr-9 group-focus-within/dm-row:pr-9" : "",
           active
             ? "bg-sidebar-accent text-foreground"
-            : isPinned
-              ? "bg-sidebar-accent/35 text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground"
-              : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+            : "text-muted-foreground hover:bg-sidebar-accent/60 group-hover/dm-row:bg-sidebar-accent/60 hover:text-foreground group-hover/dm-row:text-foreground",
         ].join(" ")}
       >
         {isGroup ? (
@@ -164,12 +129,13 @@ const DmSidebarRow = memo(function DmSidebarRow({
           data-testid={tid.dmPinToggle(dm.id)}
           tooltip={isPinned ? "Unpin from top" : "Pin to top"}
           className={[
-            "absolute right-1.5 top-1/2 -translate-y-1/2 size-6 rounded-md bg-sidebar/90 text-muted-foreground opacity-0 transition-opacity hover:bg-sidebar-accent hover:text-foreground focus-visible:opacity-100 group-hover/dm-row:opacity-100",
+            "pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 size-6 rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-sidebar-accent hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/dm-row:pointer-events-auto group-hover/dm-row:opacity-100 group-focus-within/dm-row:pointer-events-auto group-focus-within/dm-row:opacity-100",
             isPinned ? "text-primary" : "",
           ].join(" ")}
           onClick={(event) => {
             event.preventDefault()
             event.stopPropagation()
+            if (event.detail > 0) event.currentTarget.blur()
             handleTogglePin()
           }}
         >
@@ -248,18 +214,25 @@ export const DmSidebar = memo(function DmSidebar({
     ...(onShowPrivacy ? [{ href: "/c/me/privacy", label: "Privacy", Icon: Shield, active: privacyActive, onActivate: onShowPrivacy }] : []),
   ]
   const activeShortcut = shortcuts.findIndex((shortcut) => shortcut.active)
+  const dmOrderKey = useMemo(
+    () => dms.map((d) => `${d.id}:${d.pinnedAt ? "1" : "0"}`).join(","),
+    [dms],
+  )
+  const getItemKey = useCallback((index: number) => dms[index]?.id ?? index, [dms])
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer({
     ...COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
     enabled: dms.length > 0,
     count: dms.length,
     getScrollElement: () => viewportRef.current,
+    getItemKey,
     estimateSize: () => DM_ROW_ESTIMATE,
     overscan: 10,
     initialRect: { width: 240, height: 600 },
     measureElement: measureCommunityVirtualizerElement,
     observeElementRect: observeCommunityVirtualizerRect,
   })
+  useVirtualizerOrderMeasure(virtualizer, dmOrderKey)
   const virtualItems = virtualizer.getVirtualItems()
   return (
     <aside className="@container/sidebar-list flex min-h-0 min-w-0 flex-1 flex-col">
@@ -337,14 +310,6 @@ export const DmSidebar = memo(function DmSidebar({
                 {virtualItems.map((virtualItem) => {
                   const d = dms[virtualItem.index]
                   if (!d) return null
-                  const prev = virtualItem.index > 0 ? dms[virtualItem.index - 1] : undefined
-                  const next = virtualItem.index + 1 < dms.length ? dms[virtualItem.index + 1] : undefined
-                  const isFirstUnpinned = !d.pinnedAt && Boolean(prev?.pinnedAt)
-                  const pinnedGroup = resolvePinnedGroupPosition(
-                    Boolean(d.pinnedAt),
-                    Boolean(prev?.pinnedAt),
-                    Boolean(next?.pinnedAt),
-                  )
                   return (
                     <div
                       key={d.id}
@@ -357,8 +322,6 @@ export const DmSidebar = memo(function DmSidebar({
                         dm={d}
                         active={d.id === activeDm}
                         isBlocked={d.kind !== "group_dm" && (blockedUserIds?.has(d.userId) ?? false)}
-                        isFirstUnpinned={isFirstUnpinned}
-                        pinnedGroup={pinnedGroup}
                         onPickDm={onPickDm}
                         onTogglePinDm={onTogglePinDm}
                       />
