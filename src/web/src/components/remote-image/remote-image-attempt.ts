@@ -10,21 +10,39 @@ import {
   type SyntheticEvent,
 } from "react"
 import { useCreateStore, useSelector } from "@tanstack/react-store"
+import { retainBlobUrl } from "@/lib/community/media/blob-url-lease"
 
 export type RemoteImageStatus = "pending" | "ready" | "error"
+
+function isImmediateLocalSource(source?: string): boolean {
+  return Boolean(source && source.startsWith("blob:"))
+}
 
 type AttemptState = {
   attempt: number
   status: RemoteImageStatus
   image?: HTMLImageElement
   source?: string
+  retainedSource?: string
+  settledWithoutFade?: boolean
 }
 
 type AttemptAction =
-  | { type: "ready"; attempt: number; image: HTMLImageElement; source?: string }
+  | { type: "ready"; attempt: number; image: HTMLImageElement; source?: string; synchronous?: boolean }
   | { type: "error"; attempt: number; source?: string }
   | { type: "retry" }
   | { type: "source"; source?: string }
+
+function nextRetainedSource(state: AttemptState, retainImage: boolean): string | undefined {
+  if (!retainImage) return undefined
+  if (
+    state.source
+    && (state.status === "ready" || (isImmediateLocalSource(state.source) && state.status !== "error"))
+  ) {
+    return state.source
+  }
+  return state.retainedSource
+}
 
 function reduceAttempt(state: AttemptState, action: AttemptAction, retainImage: boolean): AttemptState {
   if (action.type === "source" && action.source === state.source) return state
@@ -34,28 +52,80 @@ function reduceAttempt(state: AttemptState, action: AttemptAction, retainImage: 
       status: "pending",
       source: action.type === "source" ? action.source : state.source,
       image: retainImage ? state.image : undefined,
+      retainedSource: action.type === "source"
+        ? nextRetainedSource(state, retainImage)
+        : (retainImage ? state.retainedSource : undefined),
+      settledWithoutFade: false,
     }
   }
   if (state.attempt !== action.attempt || state.source !== action.source || state.status !== "pending") return state
   return action.type === "ready"
-    ? { attempt: state.attempt, source: state.source, status: "ready", image: action.image }
-    : { attempt: state.attempt, source: state.source, status: "error" }
+    ? {
+        attempt: state.attempt,
+        source: state.source,
+        status: "ready",
+        image: action.image,
+        retainedSource: undefined,
+        settledWithoutFade: Boolean(
+          action.synchronous || state.retainedSource || isImmediateLocalSource(state.source),
+        ),
+      }
+    : {
+        attempt: state.attempt,
+        source: state.source,
+        status: "error",
+        retainedSource: undefined,
+        settledWithoutFade: false,
+      }
 }
 
 export function useRemoteImageAttempt({ source, retainImage = false }: { source?: string; retainImage?: boolean }) {
-  const store = useCreateStore({ attempt: 0, status: "pending", source, active: true, generation: 0 } as AttemptState & { active: boolean; generation: number })
+  const store = useCreateStore({
+    attempt: 0,
+    status: "pending",
+    source,
+    retainedSource: undefined,
+    settledWithoutFade: false,
+    active: true,
+    generation: 0,
+  } as AttemptState & { active: boolean; generation: number })
   const node = useRef<HTMLImageElement | null>(null)
+  const blobLeases = useRef(new Map<string, () => void>())
   const state = useSelector(store, (value) => value)
+
+  const syncBlobLeases = useCallback((urls: readonly (string | undefined)[]) => {
+    const desired = new Set<string>()
+    for (const url of urls) {
+      if (url && isImmediateLocalSource(url)) desired.add(url)
+    }
+    for (const url of desired) {
+      if (!blobLeases.current.has(url)) blobLeases.current.set(url, retainBlobUrl(url))
+    }
+    for (const [url, release] of blobLeases.current) {
+      if (!desired.has(url)) {
+        blobLeases.current.delete(url)
+        release()
+      }
+    }
+  }, [])
+
+  const releaseAllBlobLeases = useCallback(() => {
+    for (const release of blobLeases.current.values()) release()
+    blobLeases.current.clear()
+  }, [])
+
   const dispatch = useCallback((action: AttemptAction, generation = store.get().generation) => store.setState((current) => {
     if (!current.active || current.generation !== generation) return current
     const next = reduceAttempt(current, action, retainImage)
     return next === current ? current : { ...next, active: current.active, generation: current.generation }
   }), [retainImage, store])
+
   const matchesSource = useCallback((image: HTMLImageElement) => source !== undefined && (
     image === node.current
     && image.getAttribute("src") === source
     && (!image.currentSrc || image.currentSrc === image.src)
   ), [source])
+
   const decode = useCallback(async (image: HTMLImageElement, attempt: number) => {
     const current = store.get()
     if (!matchesSource(image) || current.source !== source || current.attempt !== attempt || current.status !== "pending" || !current.active) return
@@ -74,16 +144,21 @@ export function useRemoteImageAttempt({ source, retainImage = false }: { source?
     dispatch({ type: "ready", attempt, image, source }, generation)
   }, [store, dispatch, matchesSource, source])
 
-  const imageRef = useCallback<RefCallback<HTMLImageElement>>((image) => {
-    node.current = image
-    if (!image?.complete || !matchesSource(image) || store.get().source !== source) return
-    if (store.get().status === "ready") return
+  const checkComplete = useCallback((image: HTMLImageElement) => {
+    const current = store.get()
+    if (!image.complete || !matchesSource(image) || current.source !== source) return
+    if (current.status === "ready") return
     if (image.naturalWidth <= 0 || image.naturalHeight <= 0) {
-      dispatch({ type: "error", attempt: state.attempt, source })
+      dispatch({ type: "error", attempt: current.attempt, source })
       return
     }
-    dispatch({ type: "ready", attempt: state.attempt, image, source })
-  }, [dispatch, matchesSource, source, state.attempt, store])
+    dispatch({ type: "ready", attempt: current.attempt, image, source, synchronous: true })
+  }, [dispatch, matchesSource, source, store])
+
+  const imageRef = useCallback<RefCallback<HTMLImageElement>>((image) => {
+    node.current = image
+    if (image) checkComplete(image)
+  }, [checkComplete])
 
   const retry = useCallback(() => {
     const current = store.get()
@@ -94,24 +169,40 @@ export function useRemoteImageAttempt({ source, retainImage = false }: { source?
   }, [dispatch, source, store])
 
   const recheckImage = useEffectEvent((resuming: boolean) => {
-    if (node.current) imageRef(node.current)
+    const current = store.get()
+    syncBlobLeases([current.source, current.retainedSource])
+    if (node.current) checkComplete(node.current)
     if (resuming && store.get().status === "error") retry()
   })
   useLayoutEffect(() => {
     const resuming = !store.get().active
     store.setState((current) => ({ ...current, active: true }))
     recheckImage(resuming)
-    return () => store.setState((current) => ({ ...current, active: false, generation: current.generation + 1 }))
-  }, [store])
-  useLayoutEffect(() => { dispatch({ type: "source", source }) }, [dispatch, source])
+    return () => {
+      store.setState((current) => ({ ...current, active: false, generation: current.generation + 1 }))
+      releaseAllBlobLeases()
+    }
+  }, [releaseAllBlobLeases, store])
+
+  const syncSourceAndLeases = useEffectEvent((nextSource: string | undefined) => {
+    dispatch({ type: "source", source: nextSource })
+    const current = store.get()
+    if (current.active) syncBlobLeases([current.source, current.retainedSource])
+    if (node.current) checkComplete(node.current)
+  })
+  useLayoutEffect(() => {
+    syncSourceAndLeases(source)
+  }, [source, state.retainedSource])
 
   const onLoad = useCallback((event: SyntheticEvent<HTMLImageElement>) => {
-    void decode(event.currentTarget, state.attempt)
-  }, [decode, state.attempt])
+    const current = store.get()
+    void decode(event.currentTarget, current.attempt)
+  }, [decode, store])
 
   const onImageError = useCallback((event: SyntheticEvent<HTMLImageElement>) => {
-    if (matchesSource(event.currentTarget)) dispatch({ type: "error", attempt: state.attempt, source })
-  }, [dispatch, matchesSource, source, state.attempt])
+    const current = store.get()
+    if (matchesSource(event.currentTarget)) dispatch({ type: "error", attempt: current.attempt, source })
+  }, [dispatch, matchesSource, source, store])
 
   const retryAfterReconnect = useEffectEvent(() => {
     if (store.get().status !== "ready") retry()
@@ -123,13 +214,26 @@ export function useRemoteImageAttempt({ source, retainImage = false }: { source?
     return () => window.removeEventListener("online", onOnline)
   }, [source])
 
+  const sourceChanged = state.source !== source
+  const effectiveStatus: RemoteImageStatus = sourceChanged ? "pending" : state.status
+  const effectiveAttempt = sourceChanged ? state.attempt + 1 : state.attempt
+  const effectiveRetainedSource = sourceChanged
+    ? nextRetainedSource(state, retainImage)
+    : state.retainedSource
+  const immediate = isImmediateLocalSource(source)
+    || (!sourceChanged && Boolean(state.settledWithoutFade))
+
   return [
-    state.source === source ? state.status : "pending",
-    state.attempt,
+    effectiveStatus,
+    effectiveAttempt,
     state.image,
     imageRef,
     onLoad,
     onImageError,
     retry,
+    {
+      retainedSource: effectiveRetainedSource,
+      immediate,
+    },
   ] as const
 }

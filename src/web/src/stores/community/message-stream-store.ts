@@ -1,4 +1,5 @@
 import { createStore } from "@tanstack/store"
+import { scheduleBlobUrlRevoke } from "@/lib/community/media/blob-url-lease"
 import {
   getOutboxRetryPayload,
   reduceMessageOverlay,
@@ -30,7 +31,7 @@ export function messageScopeKey(scope: Pick<MessageStreamScope, "kind" | "id">):
 }
 
 function executeEffects(effects: ReturnType<typeof reduceMessageOverlay>["effects"]): void {
-  for (const effect of effects) URL.revokeObjectURL(effect.url)
+  for (const effect of effects) scheduleBlobUrlRevoke(effect.url)
 }
 
 export function createMessageStreamStore(readMessages: () => Pick<ReadonlyMap<string, CanonicalMessage>, "get"> = () => new Map()) {

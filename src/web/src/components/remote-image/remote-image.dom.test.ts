@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { RemoteContentImage, RemoteIdentityImage } from "./remote-image"
+import { scheduleBlobUrlRevoke } from "@/lib/community/media/blob-url-lease"
 import { RemoteMarkdownImage } from "./remote-markdown-image"
 import { ShareImagePreparationContext, ShareImageResolvedAssetsContext } from "./share-image-context"
 import { ApplicationOwnerProvider, createApplicationOwner } from "@/lib/application-owner"
@@ -860,4 +861,116 @@ it("renders RemoteIdentityImage beamFallback as a block-level flex wrapper witho
   expect(tokens).toContain("[&>svg]:size-full")
   expect(fallback.querySelector("svg")).not.toBeNull()
   view.unmount()
+})
+
+describe("sent-image transition continuity (Stage 1 & Stage 2)", () => {
+  it("skips skeleton and opacity-0 flash on initial local blob mount and cached img.complete mount", async () => {
+    const onReady = vi.fn()
+    const blobView = renderCommunity(React.createElement(RemoteContentImage, {
+      src: "blob:https://alook.test/local-draft",
+      alt: "Draft photo",
+      onReady,
+    }))
+    const blobImg = contentImage(blobView.container)
+    expect(blobView.container.querySelector("[data-remote-image-placeholder]")).toBeNull()
+    expect(blobImg.className).toContain("opacity-100")
+    expect(blobImg.className).not.toContain("opacity-0")
+    expect(blobImg.className).toContain("transition-none")
+
+    setImageMetrics(blobImg)
+    fireEvent.load(blobImg)
+    await act(async () => { await Promise.resolve() })
+    expect(blobImg).toHaveAttribute("data-remote-image-state", "ready")
+    expect(blobImg.className).toContain("opacity-100")
+    expect(onReady).toHaveBeenCalledWith(blobImg)
+    blobView.unmount()
+
+    vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true)
+    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(120)
+    vi.spyOn(HTMLImageElement.prototype, "naturalHeight", "get").mockReturnValue(90)
+    const cachedView = renderCommunity(React.createElement(RemoteContentImage, {
+      src: "/cached-sync.png",
+      alt: "Cached photo",
+    }))
+    const cachedImg = contentImage(cachedView.container)
+    expect(cachedView.container.querySelector("[data-remote-image-placeholder]")).toBeNull()
+    expect(cachedImg).toHaveAttribute("data-remote-image-state", "ready")
+    expect(cachedImg.className).toContain("opacity-100")
+    expect(cachedImg.className).toContain("transition-none")
+    cachedView.unmount()
+  })
+
+  it("keeps the frame mounted and retains the blob underlay until replacement decode finishes, deferring revokeObjectURL", async () => {
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+    const blobUrl = "blob:https://alook.test/handoff-1"
+    const serverUrl = "/api/community/attachments/att-1?thumb=1"
+    const view = renderCommunity(React.createElement(RemoteContentImage, {
+      src: blobUrl,
+      alt: "Uploaded photo",
+    }))
+    const frame = view.container.querySelector<HTMLElement>("[data-remote-image-frame]")!
+    const initialImg = contentImage(view.container)
+    expect(view.container.querySelector("[data-remote-image-placeholder]")).toBeNull()
+    expect(initialImg.className).toContain("opacity-100")
+
+    // Transition to server URL even before blob onLoad fires (fast upload)
+    view.rerender(React.createElement(RemoteContentImage, {
+      src: serverUrl,
+      alt: "Uploaded photo",
+    }))
+    expect(view.container.querySelector<HTMLElement>("[data-remote-image-frame]")).toBe(frame)
+    expect(frame.isConnected).toBe(true)
+    expect(view.container.querySelector("[data-remote-image-placeholder]")).toBeNull()
+
+    const underlay = view.container.querySelector<HTMLImageElement>("[data-remote-image-retained]")!
+    expect(underlay).not.toBeNull()
+    expect(underlay).toHaveAttribute("src", blobUrl)
+    expect(underlay).toHaveAttribute("aria-hidden", "true")
+    expect(underlay.className).toContain("opacity-100")
+
+    const active = contentImage(view.container)
+    expect(active).toHaveAttribute("src", serverUrl)
+    expect(active).toHaveAttribute("loading", "eager")
+    expect(active).toHaveAttribute("data-remote-image-state", "pending")
+    expect(active.className).toContain("transition-none")
+
+    // Simulate postAck/wsMessage scheduling revoke while replacement decode is still pending
+    let finishDecode!: () => void
+    const pendingDecode = new Promise<void>((resolve) => { finishDecode = resolve })
+    setImageMetrics(active, () => pendingDecode)
+    fireEvent.load(active)
+    scheduleBlobUrlRevoke(blobUrl)
+    expect(revoke).not.toHaveBeenCalled()
+
+    await act(async () => { finishDecode(); await pendingDecode })
+
+    expect(view.container.querySelector<HTMLElement>("[data-remote-image-frame]")).toBe(frame)
+    expect(view.container.querySelector("[data-remote-image-retained]")).toBeNull()
+    expect(view.container.querySelector("[data-remote-image-placeholder]")).toBeNull()
+    expect(active).toHaveAttribute("data-remote-image-state", "ready")
+    expect(active.className).toContain("opacity-100")
+    expect(active.className).toContain("transition-none")
+    expect(revoke).toHaveBeenCalledTimes(1)
+    expect(revoke).toHaveBeenCalledWith(blobUrl)
+    view.unmount()
+  })
+
+  it("flushes a deferred blob revoke on unmount if handoff never finishes", () => {
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+    const blobUrl = "blob:https://alook.test/unmount-before-handoff"
+    const view = renderCommunity(React.createElement(RemoteContentImage, {
+      src: blobUrl,
+      alt: "Abandoned draft",
+    }))
+    view.rerender(React.createElement(RemoteContentImage, {
+      src: "/api/community/attachments/slow-server-url",
+      alt: "Abandoned draft",
+    }))
+    scheduleBlobUrlRevoke(blobUrl)
+    expect(revoke).not.toHaveBeenCalled()
+
+    view.unmount()
+    expect(revoke).toHaveBeenCalledTimes(1)
+    expect(revoke).toHaveBeenCalledWith(blobUrl)
+  })
 })

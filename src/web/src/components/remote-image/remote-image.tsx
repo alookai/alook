@@ -172,7 +172,10 @@ function ContentImageAttempt({
   ...imageProps
 }: ContentImageProps) {
   const sourceProps = useShareImageSource(src, "content")
-  const [status, attempt, readyImage, imageRef, onLoad, onError, retry] = useRemoteImageAttempt({ source: sourceProps.src })
+  const [status, attempt, readyImage, imageRef, onLoad, onError, retry, transition] = useRemoteImageAttempt({
+    source: sourceProps.src,
+    retainImage: true,
+  })
   const notifyReady = useEffectEvent((image: HTMLImageElement) => onReady?.(image))
 
   useEffect(() => onStateChange?.(status), [onStateChange, status])
@@ -180,19 +183,43 @@ function ContentImageAttempt({
     if (status === "ready" && readyImage) notifyReady(readyImage)
   }, [readyImage, status])
 
+  const hasRetainedUnderlay = Boolean(
+    transition.retainedSource
+    && transition.retainedSource !== sourceProps.src
+    && status === "pending",
+  )
+  const showPendingSkeleton = status === "pending" && !hasRetainedUnderlay && !transition.immediate
+  const showActiveImage = status === "ready" || (status === "pending" && transition.immediate && !hasRetainedUnderlay)
+  const skipFadeTransition = hasRetainedUnderlay || transition.immediate
+
   const media = (
     <Fragment>
-      {status === "pending" && (
+      {showPendingSkeleton && (
         <Skeleton
           data-remote-image-placeholder=""
           aria-hidden
           className="absolute inset-0 rounded-none bg-muted/70"
         />
       )}
-      {status === "pending" && loadingLabel && (
+      {showPendingSkeleton && loadingLabel && (
         <span className="absolute inset-0 flex items-center justify-center px-4 text-sm text-muted-foreground">
           {loadingLabel}
         </span>
+      )}
+      {hasRetainedUnderlay && transition.retainedSource && (
+        <img
+          data-remote-image-retained=""
+          aria-hidden="true"
+          src={transition.retainedSource}
+          alt=""
+          draggable={false}
+          decoding="async"
+          className={cn(
+            "pointer-events-none absolute inset-0 size-full opacity-100 transition-none",
+            imageClassName,
+          )}
+          style={imageStyle}
+        />
       )}
       <img
         {...imageProps}
@@ -203,11 +230,14 @@ function ContentImageAttempt({
         data-remote-image-state={status}
         {...sourceProps}
         alt={alt}
-        loading={loading}
+        loading={hasRetainedUnderlay ? "eager" : loading}
         decoding={decoding}
         className={cn(
-          "absolute inset-0 size-full transition-opacity duration-150 ease-out motion-reduce:transition-none",
-          status === "ready" ? "opacity-100" : "opacity-0",
+          "absolute inset-0 size-full",
+          skipFadeTransition
+            ? "transition-none"
+            : "transition-opacity duration-150 ease-out motion-reduce:transition-none",
+          showActiveImage ? "opacity-100" : "opacity-0",
           imageClassName,
         )}
         style={imageStyle}
@@ -256,5 +286,5 @@ function ContentImageAttempt({
 
 export function RemoteContentImage(props: ContentImageProps) {
   const sourceProps = useShareImageSource(props.src, "content")
-  return <ContentImageAttempt key={JSON.stringify([props.src, "src" in sourceProps])} {...props} />
+  return <ContentImageAttempt key={String("src" in sourceProps)} {...props} />
 }

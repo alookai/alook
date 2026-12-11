@@ -6,7 +6,7 @@ import { AttachmentCard } from "./media/attachment-card"
 import { MessageOpenArtifactCard } from "./media/open-artifact-card"
 import { MessageImageAttachment } from "./media/message-image-attachment"
 import { MessageImageStack } from "./media/message-image-stack"
-import { groupVisibleAttachments } from "./media/message-image-stack-layout"
+import { groupVisibleAttachments, stableMessageAttachmentKey } from "./media/message-image-stack-layout"
 import { RemoteContentImage, RemoteIdentityImage } from "@/components/remote-image/remote-image"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { tid } from "@/lib/community/testids"
@@ -32,6 +32,7 @@ export function MessageEmbedList({
   onImageLoad?: () => void
 }) {
   const attachmentGroups = groupVisibleAttachments(visibleAttachments)
+  const attachmentKeyPrefix = stableMessageAttachmentKey(message)
 
   return (
     <>
@@ -42,7 +43,7 @@ export function MessageEmbedList({
               const firstIndex = group.items[0]?.index ?? 0
               return (
                 <MessageImageStack
-                  key={`${message.id}:stack:${firstIndex}`}
+                  key={`${attachmentKeyPrefix}:stack:${firstIndex}`}
                   message={message}
                   items={group.items}
                   selectMode={selectMode}
@@ -55,7 +56,7 @@ export function MessageEmbedList({
             if (a.kind === "image") {
               return (
                 <MessageImageAttachment
-                  key={`${message.id}:${i}`}
+                  key={`${attachmentKeyPrefix}:${i}`}
                   sourceKey={`${message.id}:${i}`}
                   testId={tid.messageImage(message.id, i)}
                   attachment={a}
