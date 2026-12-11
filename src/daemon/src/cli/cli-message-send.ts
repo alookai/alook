@@ -1,0 +1,261 @@
+import type { Command } from "commander";
+import { randomUUID } from "node:crypto";
+import type { ServerApi } from "../server/contract.js";
+import { formatCanonicalMessageRef, formatRef, parseFullMessageRef, parseRef } from "../server/contract.js";
+import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/system-prompt.js";
+import { withTransientMutationRetry } from "./transient-mutation-retry.js";
+import { silentCommand } from "./command-helpers.js";
+import {
+  CliError,
+  type CliInputStream,
+  agentId,
+  createJsonAction,
+  getApi,
+  parseAckBeaconOption,
+  readLiteralInput,
+  stripMalformedAlookHeredocTail,
+} from "./cli-runtime.js";
+
+const CLIENT_MAX_MESSAGE_BODY_BYTES = 1024;
+
+/**
+ * Send with a bounded, same-nonce internal retry (mutation-idempotency plan,
+ * ② CLI). The `nonce` is generated ONCE by the caller and reused across every
+ * attempt, so a "committed-but-response-lost" send is absorbed here — the
+ * server dedupes on (author, nonce) and returns the canonical message — instead
+ * of surfacing as an error the agent would naively re-run (creating a
+ * duplicate). Only transient TRANSPORT errors are retried; business outcomes
+ * (blocked return / thrown 4xx) pass straight through. Bounded so a genuinely
+ * down gateway can't hang the agent: after the attempts are spent we throw the
+ * real error. A lost response can still hide a committed send; a fresh nonce
+ * would not preserve the same-send deduplication.
+ */
+async function sendWithRetry(
+  api: ServerApi,
+  req: Parameters<ServerApi["send"]>[0],
+): Promise<Awaited<ReturnType<ServerApi["send"]>>> {
+  return withTransientMutationRetry(() => api.send(req));
+}
+
+function parseReplySeqOption(command: string, replyFlag: unknown, targetChannel?: string): number | undefined {
+  if (replyFlag === undefined || replyFlag === "") return undefined;
+  const raw = String(replyFlag).trim();
+  if (raw.startsWith("/")) {
+    const parsed = parseFullMessageRef(raw);
+    if (!parsed) {
+      throw new CliError(`${command}: --reply must be a message seq like "#37" or a msg_ref in --target`);
+    }
+    if (targetChannel !== undefined && parsed.channelRef !== targetChannel) {
+      throw new CliError(`${command}: --reply ref "${raw}" belongs to ${parsed.channelRef}, not --target ${targetChannel}`);
+    }
+    return parsed.seq;
+  }
+  const stripped = raw.startsWith("#") ? raw.slice(1) : raw;
+  const n = Number(stripped);
+  if (!/^\d+$/.test(stripped) || !Number.isInteger(n) || n < 1) {
+    throw new CliError(`${command}: --reply must be a message seq like "#37" or a msg_ref in --target`);
+  }
+  return n;
+}
+
+async function dispatchSend(
+  api: ServerApi,
+  channel: string,
+  req: Parameters<ServerApi["send"]>[0],
+): Promise<unknown> {
+  let res: Awaited<ReturnType<ServerApi["send"]>>;
+  try {
+    res = await sendWithRetry(api, req);
+  } catch (err) {
+    if (err instanceof Error && "code" in err && err.code === "duplicate_message") {
+      (err as Error & { hint?: string }).hint = "If this message really needs to be sent, retry with --force. This only bypasses duplicate detection; channel alignment is still required.";
+    }
+    throw err;
+  }
+  if (res.state === "blocked") {
+    const pullCmd = req.ack ? `alook inbox pull --ack ${req.ack}` : "alook inbox pull";
+    throw new CliError(
+      `channel not aligned: ${res.unreadCount} unread message(s) in ${channel} (latest ${formatCanonicalMessageRef(channel, res.latestSeq)}). ` +
+        `Run \`${pullCmd}\` and READ the new messages before deciding whether to resend, ` +
+        `adjust, or skip your message.`,
+    );
+  }
+  const sent = `${res.message.channel}${res.message.seq}`;
+  const pii = { ...(res.pii?.triggeredFilters.length ? { pii: res.pii } : {}), ...(res.message.content.pages?.length ? { pages: res.message.content.pages } : {}) };
+  return { sent, ...pii };
+}
+
+async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStream): Promise<unknown> {
+  const api = getApi();
+  const agent = agentId(opts);
+  const channel = opts.target as string | undefined;
+  const externalRef = (opts.externalRef as string | undefined)?.trim();
+  const attachmentIds = Array.isArray(opts.attachment) ? (opts.attachment as string[]) : [];
+  const ack = parseAckBeaconOption(opts.ack, "message send");
+
+  if (externalRef && channel) {
+    throw new CliError("message send: --external-ref and --target are mutually exclusive");
+  }
+  if (externalRef) {
+    if (opts.ask === true) throw new CliError("message send: cannot combine --external-ref with --ask");
+    if (opts.page) throw new CliError("message send: cannot combine --external-ref with --page");
+    if (opts.reply !== undefined && opts.reply !== "") throw new CliError("message send: cannot combine --external-ref with --reply");
+    if (ack !== undefined) throw new CliError("message send: cannot combine --external-ref with --ack");
+    if (attachmentIds.length > 4) {
+      throw new CliError("message send --external-ref: at most 4 --attachment flags are allowed per send");
+    }
+    if (!api.externalSend) throw new CliError("message send: --external-ref is unavailable in this environment");
+    const literalText = await readLiteralInput({
+      command: "message send --external-ref",
+      stdinSelected: opts.stdin === true,
+      stdin,
+      maxBytes: 4096,
+    });
+    const text = stripMalformedAlookHeredocTail(literalText ?? "").trim();
+    if (!text && attachmentIds.length === 0) {
+      throw new CliError("message send --external-ref: --stdin must contain text unless --attachment <id> is present");
+    }
+    const res = await withTransientMutationRetry(() =>
+      api.externalSend!({
+        externalRef,
+        text,
+        ...(attachmentIds.length > 0 ? { attachments: attachmentIds } : {}),
+      }),
+    );
+    return {
+      sent: res.externalRef,
+      platform: res.platform,
+      ...(res.messageId ? { messageId: res.messageId } : {}),
+      ...(res.attachmentCount !== undefined ? { attachmentCount: res.attachmentCount } : {}),
+      ...(res.pii?.triggeredFilters.length ? { pii: res.pii } : {}),
+    };
+  }
+
+  if (!channel) throw new CliError("message send: --target <ref> or --external-ref <ref> is required (e.g. /demo-workspace#1234/general)");
+  const parsedTarget = parseRef(channel);
+  if (parsedTarget.seq !== undefined) {
+    const targetChannel = formatRef({
+      server: parsedTarget.server,
+      channel: parsedTarget.channel,
+      ...(parsedTarget.threadRootSeq !== undefined ? { threadRootSeq: parsedTarget.threadRootSeq } : {}),
+    });
+    throw new CliError(
+      `message send: --target must be a channel, thread, or DM ref without trailing #${parsedTarget.seq}`,
+      `strip the trailing #${parsedTarget.seq} from msg_ref: use --target "${targetChannel}" (and --reply "${channel}" to quote it)`,
+    );
+  }
+
+  const replyToSeq = parseReplySeqOption("message send", opts.reply, channel);
+
+  if (opts.ask === true) {
+    if (opts.page) throw new CliError("message send: cannot combine --ask with --page");
+    if (attachmentIds.length > 0) {
+      throw new CliError("message send --ask: cannot combine --ask with --attachment");
+    }
+    const { DECISION_CARD_MAX_BYTES, parseDecisionCardCliInput } = await import("@alook/shared");
+    const rawBody = await readLiteralInput({
+      command: "message send --ask",
+      stdinSelected: opts.stdin === true,
+      stdin,
+      maxBytes: DECISION_CARD_MAX_BYTES,
+      strictUtf8: true,
+    });
+    const cleaned = stripMalformedAlookHeredocTail(rawBody ?? "").trim();
+    if (!cleaned) {
+      throw new CliError("message send --ask: --stdin must contain a JSON decision card payload");
+    }
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(cleaned);
+    } catch {
+      throw new CliError("message send --ask: --stdin must be valid UTF-8 JSON");
+    }
+    const validated = parseDecisionCardCliInput(parsedJson);
+    if (!validated.success) {
+      const issue = validated.error.issues[0];
+      const path = issue?.path?.length ? `${issue.path.join(".")}: ` : "";
+      throw new CliError(`message send --ask: invalid decision card payload (${path}${issue?.message ?? "invalid schema"})`);
+    }
+    const nonce = randomUUID();
+    return dispatchSend(api, channel, {
+      agentId: agent,
+      channel,
+      content: { text: "" },
+      question: validated.data,
+      replyToSeq,
+      nonce,
+      ...(ack ? { ack } : {}),
+      ...(opts.force === true ? { force: true } : {}),
+    });
+  }
+
+  const literalText = await readLiteralInput({
+    command: "message send",
+    stdinSelected: opts.stdin === true,
+    stdin,
+  });
+  const text = stripMalformedAlookHeredocTail(literalText ?? "");
+  const textBytes = Buffer.byteLength(text, "utf8");
+  if (textBytes > CLIENT_MAX_MESSAGE_BODY_BYTES) {
+    throw new CliError(
+      `message send: --stdin body is ${textBytes} bytes; max ${CLIENT_MAX_MESSAGE_BODY_BYTES}. ` +
+      `Rewrite it before retrying.\n\n${MESSAGE_SEND_STDIN_POLICY}`,
+    );
+  }
+
+  const hasText = text.trim().length > 0;
+  if (!hasText && attachmentIds.length === 0) {
+    throw new CliError("message send: --stdin must contain text unless --attachment <id> is present");
+  }
+
+  let page: { id: string } | undefined;
+  if (opts.page) {
+    const value = String(opts.page);
+    if (!/^page_[A-Za-z0-9_-]{1,123}$/.test(value)) {
+      throw new CliError("message send: --page requires a Page id from page upload --dir <dir>");
+    }
+    page = { id: value };
+  }
+  const nonce = randomUUID();
+  return dispatchSend(api, channel, {
+    agentId: agent,
+    channel,
+    content: { text: text ?? "" },
+    ...(page ? { page } : {}),
+    attachments: attachmentIds.length > 0 ? attachmentIds : undefined,
+    replyToSeq,
+    nonce,
+    ...(ack ? { ack } : {}),
+    ...(opts.force === true ? { force: true } : {}),
+  });
+}
+
+export function registerMessageSendCommand(message: Command, program: Command, stdin: CliInputStream): void {
+  const jsonAction = createJsonAction(program);
+
+  silentCommand(message, "send", "send a message to a channel, DM, temporary group chat, thread, or external IM reply ref")
+    .option("--target <ref>", "destination (path-style ref, e.g. /demo-workspace#1234/general, /.dm/alice#0001, or /.group/<id>)")
+    .option(
+      "--external-ref <ref>",
+      "external IM reply ref from an inbound IM JSON line (mutually exclusive with --target; read inbound attachments via message attachment download or local path for WeChat)",
+    )
+    .requiredOption("--stdin", "read the required UTF-8 message body from non-TTY stdin (max 1 KiB, or 8 KiB JSON with --ask)")
+    .option(
+      "--page <id>",
+      "attach or forward an uploaded static HTML Page by id across channels without re-uploading",
+    )
+    .option(
+      "--ask",
+      'send a structured decision card from UTF-8 JSON on --stdin (max 8 KiB; required: summary 1-240 chars, questions with recommended: true option; optional: mentions, header), e.g. {"summary":"Pick next step","questions":[{"header":"Priority","question":"Where should we start?","options":[{"label":"Add dev bot","recommended":true},{"label":"Ship now"}]}]}',
+    )
+    .option(
+      "-a, --attachment <id>",
+      "attach an uploaded file by id (repeatable — order = message order)",
+      (v, prev: string[] = []) => [...prev, v],
+      [] as string[],
+    )
+    .option("--force", "bypass duplicate detection only; channel alignment and other send checks still apply")
+    .option("--reply <msg_ref|seq>", 'reply to a message in --target by msg_ref (e.g. "/demo#1234/general#37")')
+    .option("--ack <id>", "acknowledge an inline delivery beacon (e.g. a7f2) in the same request")
+    .action(jsonAction((opts) => cmdMessageSend(opts, stdin)));
+}

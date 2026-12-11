@@ -1,0 +1,181 @@
+import type {
+  AgentMsg,
+  ManagerEvent,
+  ManagerState,
+  ReduceResult,
+} from "./policy-types.js";
+import {
+  cloneAgent,
+  commit,
+  drainInbox,
+  enterStable,
+  interruptedTurnMessage,
+  leaseIsWorking,
+  mutate,
+  recoveryEffects,
+  syncExecutionProjection,
+} from "./policy-state-helpers.js";
+
+export function onWake(state: ManagerState, agentId: string, message: AgentMsg): ReduceResult {
+  const existing = state.agents[agentId];
+  const agent = existing ? cloneAgent(existing) : null;
+  if (!agent) {
+    return { state, effects: [] };
+  }
+  agent.recoveryAttempted = message.recovery === true;
+
+  if (agent.resetting && agent.status !== "idle") {
+    agent.inbox = [...agent.inbox, message];
+    agent.idleSince = null;
+    return commit(state, agent, []);
+  }
+
+  agent.inbox = [...agent.inbox, message];
+  agent.idleSince = null;
+
+  if (agent.status === "idle") {
+    agent.status = "starting";
+    const messages = drainInbox(agent);
+    return commit(state, agent, [
+      { type: "spawn", agentId, messages, resumeSessionId: agent.sessionId },
+    ]);
+  }
+
+  if (agent.status === "running") {
+    if (leaseIsWorking(agent.execution.lease) && agent.inbox.some((queued) => queued.preparedInput?.delivery === "next_turn")) return commit(state, agent, []);
+    const messages = drainInbox(agent);
+    const mode = leaseIsWorking(agent.execution.lease) || agent.pendingAdmissions.length > 0 ? "busy" : "idle";
+    return commit(state, agent, messages.map((queued) => ({ type: "send", agentId, message: queued, mode })));
+  }
+
+  return commit(state, agent, []);
+}
+
+export function onSpawned(
+  state: ManagerState,
+  event: Extract<ManagerEvent, { type: "spawned" }>,
+): ReduceResult {
+  const existing = state.agents[event.agentId];
+  if (!existing || existing.status !== "starting") return { state, effects: [] };
+  const agent = cloneAgent(existing);
+  enterStable(agent, "running");
+  syncExecutionProjection(agent);
+  const mode = leaseIsWorking(agent.execution.lease) || agent.pendingAdmissions.length > 0 ? "busy" : "idle";
+  const messages = drainInbox(agent);
+  return commit(state, agent, messages.map((message) => ({ type: "send", agentId: event.agentId, message, mode })));
+}
+
+export function onBackendSession(
+  state: ManagerState,
+  event: Extract<ManagerEvent, { type: "backend_session" }>,
+): ReduceResult {
+  return mutate(state, event.agentId, (a) => {
+    if (event.stalledBefore) {
+      a.stalledSessionId = event.sessionId;
+    } else if (a.stalledSessionId !== null && a.stalledSessionId !== event.sessionId) {
+      a.stalledSessionId = null;
+    }
+    if (a.sessionId === null && event.nowMs !== undefined) {
+      a.sessionStartedAtMs = event.nowMs;
+    }
+    a.sessionId = event.sessionId;
+  });
+}
+
+export function onResetSession(
+  state: ManagerState,
+  event: Extract<ManagerEvent, { type: "reset_session" }>,
+): ReduceResult {
+  if (!state.agents[event.agentId]) return { state, effects: [] };
+  const next = mutate(state, event.agentId, (a) => {
+    a.sessionId = null;
+    a.sessionStartedAtMs = null;
+    a.stalledSessionId = null;
+    a.idleSince = null;
+  });
+  return state.activeDailyReset?.agentId === event.agentId
+    ? { ...next, state: { ...next.state, activeDailyReset: null } }
+    : next;
+}
+
+export function onBeginReset(
+  state: ManagerState,
+  event: Extract<ManagerEvent, { type: "begin_reset" }>,
+): ReduceResult {
+  if (!state.agents[event.agentId]) return { state, effects: [] };
+  return mutate(state, event.agentId, (a) => {
+    a.resetting = true;
+    a.resettingSince = event.nowMs;
+    const lease = a.execution.lease;
+    if ((lease.state === "active" || lease.state === "suspect_active") && lease.outstandingToolUses !== undefined) {
+      const unblockedLease = { ...lease };
+      delete unblockedLease.outstandingToolUses;
+      delete unblockedLease.outstandingToolCallIds;
+      a.execution.lease = unblockedLease;
+    }
+  });
+}
+
+export function onRewakeAfterReset(
+  state: ManagerState,
+  event: Extract<ManagerEvent, { type: "rewake_after_reset" }>,
+): ReduceResult {
+  if (!state.agents[event.agentId]) return { state, effects: [] };
+  return mutate(state, event.agentId, (a) => {
+    a.inbox = [...a.inbox, event.message];
+    a.idleSince = null;
+  });
+}
+
+export function onStallControlFailed(
+  state: ManagerState,
+  event: Extract<ManagerEvent, { type: "stall_control_failed" }>,
+): ReduceResult {
+  return mutate(state, event.agentId, (a) => {
+    if (event.transition === "clear") {
+      if (a.sessionId === event.sessionId) a.stalledSessionId = event.sessionId;
+      return;
+    }
+    if (a.status !== "stopping") return;
+    const lease = a.execution.lease;
+    if (lease.state !== "active" && lease.state !== "suspect_active") return;
+    a.status = "running";
+    a.stoppingSince = null;
+    a.sessionId = event.sessionId;
+    a.stalledSessionId = event.transition === "fence" ? event.sessionId : null;
+  });
+}
+
+export function onExit(state: ManagerState, event: Extract<ManagerEvent, { type: "exit" }>): ReduceResult {
+  const { agentId } = event;
+  const existing = state.agents[agentId];
+  if (!existing) return { state, effects: [] };
+  const agent = cloneAgent(existing);
+  const effects = recoveryEffects(agent, agent.pendingAdmissions);
+  agent.pendingAdmissions = [];
+  agent.execution = { sessionInstanceId: null, lease: { state: "detached" } };
+  agent.runtimePhase = "idle";
+  agent.backendTurnId = null;
+  agent.stoppingSince = null;
+  syncExecutionProjection(agent);
+
+  if (event.stripInboxUnread || (event.terminationSemantics === "owner_request" && !agent.resetting)) {
+    agent.inbox = agent.inbox.filter((m) => !m.includeWakeFooter);
+  }
+
+  if (event.interrupted && !agent.recoveryAttempted && agent.inbox.length === 0) {
+    agent.recoveryAttempted = true;
+    agent.inbox.push(interruptedTurnMessage(agentId, event.terminationSemantics ?? "abnormal_exit", event.nowMs ?? 0));
+  }
+
+  if (agent.inbox.length > 0) {
+    agent.status = "starting";
+    const messages = drainInbox(agent);
+    return commit(state, agent, [
+      ...effects,
+      { type: "spawn", agentId, messages, resumeSessionId: agent.sessionId },
+    ]);
+  }
+  enterStable(agent, "idle");
+  return commit(state, agent, effects);
+}

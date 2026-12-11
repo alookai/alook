@@ -1,0 +1,178 @@
+import type { Command } from "commander";
+import type { ServerApi } from "../server/contract.js";
+import { normalizeAckBeaconId } from "../credentials/inbox-ack-beacon-store.js";
+import { proxyServerApiFromEnv } from "./proxy-server-api.js";
+
+/** The mandatory output envelope. Null/undefined fields are stripped on print. */
+export interface Envelope {
+  success?: unknown;
+  error?: string;
+  hint?: string;
+  /** Stable machine code carried up from an upstream error body (e.g.
+   *  `already_friends`, `blocked`). Present only on the error envelope. */
+  code?: string;
+  platformDetails?: Record<string, unknown>;
+}
+
+/** A command failure with a human-readable message destined for `error`. */
+export class CliError extends Error {
+  hint?: string;
+  constructor(message: string, hint?: string) {
+    super(message);
+    this.hint = hint;
+  }
+}
+
+export function printEnvelope(env: Envelope): void {
+  const out: Record<string, unknown> = {};
+  if (env.success !== undefined && env.success !== null) out.success = env.success;
+  if (env.error !== undefined && env.error !== null) out.error = env.error;
+  if (env.code !== undefined && env.code !== null) out.code = env.code;
+  if (env.hint !== undefined && env.hint !== null) out.hint = env.hint;
+  if (env.platformDetails) Object.assign(out, env.platformDetails);
+  process.stdout.write(JSON.stringify(out) + "\n");
+}
+
+let injectedApi: ServerApi | null = null;
+export function setApiForTesting(api: ServerApi | null): void {
+  injectedApi = api;
+}
+
+export function getApi(): ServerApi {
+  if (injectedApi) return injectedApi;
+  const fromEnv = proxyServerApiFromEnv();
+  if (fromEnv) return fromEnv;
+  throw new CliError("no ServerApi available — ALOOK_PROXY_URL + ALOOK_PROXY_TOKEN_FILE must be set");
+}
+
+export function agentId(opts: Record<string, unknown>): string {
+  const id = (opts.agent as string) || process.env.ALOOK_AGENT_ID || process.env.ALOOK_ID;
+  if (!id) throw new CliError("agent identity required — pass --agent <id> or set ALOOK_AGENT_ID");
+  return id;
+}
+
+const TEXT_ESCAPE_MAP: Record<string, string> = { n: "\n", t: "\t", r: "\r", "\\": "\\" };
+
+/**
+ * Decode the standard backslash escapes an agent types into `--text`
+ * (`\n`→newline, `\t`→tab, `\r`→CR, `\\`→one backslash). Single left-to-right
+ * pass via one regex so `\\` is consumed as a unit BEFORE its following char —
+ * sequential `.replace` calls would turn `\\n` (an escaped backslash + n) into
+ * a newline, which is wrong. Unknown escapes (`\q`) and a trailing lone `\`
+ * pass through unchanged (backslash kept) — conservative, never drops data.
+ * Only applied to `--text`; `--file` content stays byte-literal.
+ */
+export function decodeTextEscapes(s: string): string {
+  return s.replace(/\\(.)/g, (m, c: string) => TEXT_ESCAPE_MAP[c] ?? m);
+}
+
+export interface CliInputStream extends AsyncIterable<string | Uint8Array> {
+  isTTY?: boolean;
+}
+
+export interface CliIo {
+  stdin?: CliInputStream;
+}
+
+/**
+ * Read a free-form UTF-8 value without putting it in argv. `--stdin` is always
+ * explicit so an omitted body can never hang waiting for an interactive
+ * terminal. Both sources are byte-literal: validation may inspect `trim()`,
+ * but the value returned to the caller is never decoded, trimmed, or rewritten.
+ */
+export async function readLiteralInput(args: {
+  command: string;
+  stdinSelected: boolean;
+  stdin?: CliInputStream;
+  filePath?: string;
+  fileOption?: string;
+  maxBytes?: number;
+  strictUtf8?: boolean;
+}): Promise<string | undefined> {
+  const { command, stdinSelected, stdin, filePath, fileOption } = args;
+  if (stdinSelected && filePath !== undefined) {
+    throw new CliError(`${command}: --stdin and ${fileOption} are mutually exclusive`);
+  }
+
+  if (stdinSelected) {
+    if (!stdin) throw new CliError(`${command}: stdin is unavailable`);
+    if (stdin.isTTY === true) {
+      const suffix = fileOption ? `; use ${fileOption} in an interactive terminal` : "";
+      throw new CliError(`${command}: --stdin requires piped input${suffix}`);
+    }
+    try {
+      const chunks: Buffer[] = [];
+      let byteCount = 0;
+      for await (const chunk of stdin) {
+        const bytes = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : Buffer.from(chunk);
+        byteCount += bytes.byteLength;
+        if (args.maxBytes !== undefined && byteCount > args.maxBytes) throw new CliError(`${command}: input exceeds ${args.maxBytes} UTF-8 bytes`);
+        chunks.push(bytes);
+      }
+      const raw = Buffer.concat(chunks);
+      if (args.strictUtf8) {
+        try {
+          return new TextDecoder("utf-8", { fatal: true }).decode(raw);
+        } catch {
+          throw new CliError(`${command}: --stdin must be valid UTF-8 JSON`);
+        }
+      }
+      return raw.toString("utf8");
+    } catch (err) {
+      if (err instanceof CliError) throw err;
+      throw new CliError(`${command}: cannot read stdin: ${(err as Error).message}`);
+    }
+  }
+
+  if (filePath !== undefined) {
+    const fs = await import("fs/promises");
+    try {
+      if (args.maxBytes !== undefined && (await fs.stat(filePath)).size > args.maxBytes) throw new CliError(`${command}: input exceeds ${args.maxBytes} UTF-8 bytes`);
+      return await fs.readFile(filePath, "utf8");
+    } catch (err) {
+      throw new CliError(`${command}: cannot read file: ${(err as Error).message}`);
+    }
+  }
+
+  return undefined;
+}
+
+const MALFORMED_ALOOK_HEREDOC_TAIL =
+  /(^|\r?\n)(?:["']ALOOK_MESSAGE_[A-Z0-9_]+["']?|ALOOK_MESSAGE_[A-Z0-9_]+["'])(?:\r?\n)?$/;
+
+export function stripMalformedAlookHeredocTail(input: string): string {
+  return input.replace(MALFORMED_ALOOK_HEREDOC_TAIL, "$1");
+}
+
+export function contentTypeFromFilename(filename: string): string {
+  const ext = filename.slice(filename.lastIndexOf(".") + 1).toLowerCase();
+  switch (ext) {
+    case "png": return "image/png";
+    case "jpg": case "jpeg": return "image/jpeg";
+    case "gif": return "image/gif";
+    case "webp": return "image/webp";
+    case "svg": return "image/svg+xml";
+    case "pdf": return "application/pdf";
+    case "html": case "htm": return "text/html";
+    case "txt": case "md": case "log": return "text/plain";
+    case "json": return "application/json";
+    case "zip": return "application/zip";
+    default: return "application/octet-stream";
+  }
+}
+
+export function parseAckBeaconOption(raw: unknown, commandName: string): string | undefined {
+  if (raw === undefined) return undefined;
+  const normalized = normalizeAckBeaconId(String(raw));
+  if (!normalized) {
+    throw new CliError(`${commandName}: --ack <id> must be a short alphanumeric delivery beacon id (e.g. a7f2)`);
+  }
+  return normalized;
+}
+
+export function createJsonAction(program: Command) {
+  return (handler: (opts: Record<string, unknown>) => Promise<unknown>) =>
+    async function (this: Command) {
+      printEnvelope({ success: await handler({ ...program.opts(), ...this.opts() }) });
+    };
+}

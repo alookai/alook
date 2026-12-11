@@ -1,0 +1,184 @@
+import { mergeTypingChannelScopes } from "./typing-scope-tracker.js";
+import {
+  DEFAULT_TURN_SILENCE_POLICY,
+  type AgentMsg,
+  type AgentState,
+  type ExecutionEpoch,
+  type ManagerEffect,
+  type ManagerState,
+  type PendingAdmission,
+  type ReduceResult,
+  type RootLease,
+  type TurnIdentity,
+} from "./policy-types.js";
+
+export function isActivelyWorking(agent: AgentState): boolean {
+  return agent.status === "running"
+    && (agent.sessionActivity?.status === "running" || leaseIsWorking(agent.execution.lease) || agent.pendingAdmissions.length > 0 || agent.inbox.length > 0);
+}
+
+export function sessionBlocksIdleCleanup(agent: AgentState): boolean {
+  return agent.sessionActivity !== undefined && agent.sessionActivity.status !== "idle";
+}
+
+export function interruptedTurnMessage(agentId: string, reason: string, nowMs: number): AgentMsg {
+  return {
+    id: `${agentId}:recovery:${reason}:${nowMs}`,
+    recovery: true,
+    text: `[System Recovery] Your previous turn was interrupted (${reason}). Run alook message mark list and continue unfinished work or report what is blocked.`,
+  };
+}
+
+export function markedReconnectMessage(agentId: string, nowMs: number): AgentMsg {
+  return {
+    id: `${agentId}:recovery:reconnect_marked:${nowMs}`,
+    recovery: true,
+    text: "[System Recovery] Daemon reconnected while you still have marked work. Run alook message mark list and continue unfinished work or report what is blocked.",
+  };
+}
+
+export function freshAgent(agentId: string): AgentState {
+  return {
+    agentId,
+    status: "idle",
+    inbox: [],
+    sessionId: null,
+    sessionStartedAtMs: null,
+    lastDailyResetDayKey: null,
+    stalledSessionId: null,
+    execution: { sessionInstanceId: null, lease: { state: "detached" } },
+    pendingAdmissions: [],
+    turnId: null,
+    turnActive: false,
+    lastProgressAt: 0,
+    lastNativeActivityAt: 0,
+    lastNativeActivityKind: null,
+    runtimePhase: "idle",
+    backendTurnId: null,
+    turnSilence: DEFAULT_TURN_SILENCE_POLICY,
+    lastDeliverAt: null,
+    idleSince: null,
+    stoppingSince: null,
+    resetting: false,
+    resettingSince: null,
+  };
+}
+
+export function enterStable(agent: AgentState, status: "running" | "idle"): void {
+  agent.status = status;
+  if (status === "idle") agent.sessionActivity = undefined;
+  agent.resetting = false;
+  agent.resettingSince = null;
+  agent.stoppingSince = null;
+}
+
+export function drainInbox(agent: AgentState): AgentMsg[] {
+  const seenIds = new Set<string>();
+  const unique: AgentMsg[] = [];
+  let keptUnreadWakeIndex = -1;
+  for (const m of agent.inbox) {
+    if (m.id && seenIds.has(m.id)) continue;
+    if (m.id) seenIds.add(m.id);
+    if (m.includeWakeFooter) {
+      if (keptUnreadWakeIndex !== -1) {
+        const kept = unique[keptUnreadWakeIndex]!;
+        unique[keptUnreadWakeIndex] = {
+          ...kept,
+          ...(m.unreadLaunchId ? { unreadLaunchId: m.unreadLaunchId } : {}),
+          ...(m.typingChannels?.length
+            ? { typingChannels: mergeTypingChannelScopes(kept.typingChannels, m.typingChannels) }
+            : {}),
+        };
+        continue;
+      }
+      keptUnreadWakeIndex = unique.length;
+    }
+    unique.push(m);
+  }
+  agent.inbox = [];
+  return unique;
+}
+
+export function cloneAgent(a: AgentState): AgentState {
+  return {
+    ...a,
+    inbox: [...a.inbox],
+    pendingAdmissions: a.pendingAdmissions.map((entry) => ({ ...entry, exactAgentMsg: { ...entry.exactAgentMsg } })),
+    execution: cloneExecution(a.execution),
+  };
+}
+
+function cloneExecution(execution: ExecutionEpoch): ExecutionEpoch {
+  if (execution.sessionInstanceId === null) return { sessionInstanceId: null, lease: { state: "detached" } };
+  const lease = execution.lease;
+  return { sessionInstanceId: execution.sessionInstanceId, lease: { ...lease } };
+}
+
+export function matchesSession(agent: AgentState, sessionInstanceId: string): agent is AgentState & {
+  execution: { sessionInstanceId: string; lease: Exclude<RootLease, { state: "detached" }> };
+} {
+  return agent.execution.sessionInstanceId === sessionInstanceId;
+}
+
+export function identityOf(event: { sessionInstanceId: string; turnId: string }): TurnIdentity {
+  return { sessionInstanceId: event.sessionInstanceId, turnId: event.turnId };
+}
+
+export function sameIdentity(left: TurnIdentity, right: TurnIdentity): boolean {
+  return left.sessionInstanceId === right.sessionInstanceId && left.turnId === right.turnId;
+}
+
+export function normalizedToolCallId(rawCallId?: string): string | undefined {
+  const callId = rawCallId?.trim();
+  return callId && callId.length <= 1_024 ? callId : undefined;
+}
+
+export function leaseIsWorking(lease: RootLease): boolean {
+  return lease.state === "active" || lease.state === "suspect_active";
+}
+
+export function syncExecutionProjection(agent: AgentState): void {
+  const lease = agent.execution.lease;
+  agent.turnActive = leaseIsWorking(lease) || agent.pendingAdmissions.length > 0;
+  agent.turnId = lease.state === "active" || lease.state === "suspect_active"
+    ? lease.identity.turnId
+    : lease.state === "none"
+      ? lease.lastTerminal?.identity.turnId ?? null
+      : null;
+  agent.lastDeliverAt = agent.pendingAdmissions.length > 0
+    ? Math.max(...agent.pendingAdmissions.map((entry) => entry.admittedAt))
+    : null;
+}
+
+export function recoveryEffects(agent: AgentState, records: readonly PendingAdmission[]): ManagerEffect[] {
+  return records
+    .filter((record) => record.requeueOnFailure)
+    .map((record) => ({
+      type: "requeue_delivery" as const,
+      agentId: agent.agentId,
+      message: record.exactAgentMsg,
+      mode: record.mode,
+    }));
+}
+
+export function commit(state: ManagerState, agent: AgentState, effects: ManagerEffect[]): ReduceResult {
+  return { state: { ...state, agents: { ...state.agents, [agent.agentId]: agent } }, effects };
+}
+
+export function mutate(state: ManagerState, agentId: string, fn: (a: AgentState) => void): ReduceResult {
+  const existing = state.agents[agentId];
+  if (!existing) return { state, effects: [] };
+  const agent = cloneAgent(existing);
+  fn(agent);
+  return commit(state, agent, []);
+}
+
+export function withAgent(
+  state: ManagerState,
+  agentId: string,
+  make: (a: AgentState | undefined) => AgentState,
+  effects: ManagerEffect[],
+): ReduceResult {
+  const agent = make(state.agents[agentId]);
+  return { state: { ...state, agents: { ...state.agents, [agentId]: agent } }, effects };
+}

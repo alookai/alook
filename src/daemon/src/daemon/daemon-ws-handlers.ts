@@ -1,0 +1,261 @@
+import { randomUUID } from "node:crypto";
+import {
+  makeRuntimeConfig,
+  resolveModelConfig,
+  type DaemonImTriggerConfig,
+} from "@alook/shared";
+import { formatHandle } from "@alook/shared/lib/discriminator";
+import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
+import { ImConnectorManager } from "../im/im-connector-manager.js";
+import type { Logger } from "../logger.js";
+import type { AgentProcessManager, AgentRouter } from "../manager/index.js";
+import type { PiiStore } from "../pii/store.js";
+import { WS_CONTROL_COMMAND_CONSUMED, type WsControlChannel } from "../server/ws-control-channel.js";
+import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
+import type { DaemonBotSyncController } from "./daemon-bot-sync.js";
+import type { DaemonRecoveryController } from "./daemon-recovery.js";
+import type { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
+import type { CreateDaemonOptions } from "./daemon-types.js";
+import { createDiagnosticsCommandListener } from "./diagnostics-command.js";
+import { createMachineStopCommandListener } from "./machine-stop-command.js";
+import { createSelfUpdateCommandListener } from "./self-update-command.js";
+
+export interface DaemonImConnectorDeps {
+  stateRootDir: string;
+  serverUrl: string;
+  machineKey: string;
+  stopSignal: AbortSignal;
+  log: Logger;
+  isStopping: () => boolean;
+  getChannel: () => WsControlChannel | null;
+  getManager: () => AgentProcessManager | null;
+  getRouter: () => AgentRouter | null;
+  getBotSync: () => DaemonBotSyncController;
+}
+
+export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImConnectorManager {
+  return new ImConnectorManager({
+    stateRootDir: deps.stateRootDir,
+    logger: deps.log.child("im"),
+    onStatus: (frame) => {
+      deps.getChannel()?.reportImStatus?.(frame);
+    },
+    onDeliverImEvent: async (botId, promptLine) => {
+      const manager = deps.getManager();
+      if (!manager) {
+        throw new Error("Daemon manager not ready for external IM delivery");
+      }
+      const botSync = deps.getBotSync();
+      if (!botSync.hasBot(botId)) {
+        const bots = await botSync.listMyBotsHttp();
+        botSync.replaceBotCache(bots);
+      }
+      const botMeta = botSync.getBot(botId);
+      if (!botMeta) {
+        throw new Error(`Bot ${botId} is not bound to this machine`);
+      }
+      await botSync.enrollAgent(botId);
+      const existing = manager.snapshot().agents[botId];
+      if (!existing) {
+        if (!botMeta.runtime) {
+          throw new Error(`Bot ${botId} runtime unavailable for external IM delivery`);
+        }
+        manager.register(botId, {
+          runtimeConfig: makeRuntimeConfig({
+            runtime: botMeta.runtime,
+            model: resolveModelConfig(botMeta.modelName ?? null),
+            reasoningEffort: botMeta.reasoningEffort ?? undefined,
+            runtimeConfigRevision: botMeta.runtimeConfigRevision,
+            agentName: botMeta.name,
+            agentHandle: `@${formatHandle(botMeta.name, botMeta.discriminator)}`,
+          }),
+          launchId: `im_${randomUUID()}`,
+        });
+        deps.getRouter()?.markLocallyStarted(botId);
+      }
+      manager.deliver(botId, {
+        id: `${botId}:im:${randomUUID()}`,
+        text: promptLine,
+      });
+    },
+    onReportDelivery: async (report) => {
+      if (deps.isStopping()) return;
+      await fetch(`${deps.serverUrl}/api/community/daemon/im-deliveries`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${deps.machineKey}`,
+        },
+        body: JSON.stringify(report),
+        signal: deps.stopSignal,
+      });
+    },
+  });
+}
+
+export interface RegisterDaemonWsHandlersDeps {
+  opts: Pick<
+    CreateDaemonOptions,
+    | "serverUrl"
+    | "machineKey"
+    | "handleRefresh"
+    | "handleSelfUpdate"
+    | "onStopRequested"
+    | "handleDiagnosticCommand"
+    | "reportDiagnosticFailure"
+  >;
+  channel: WsControlChannel;
+  imConnectorManager: ImConnectorManager;
+  localPiiStore: PiiStore;
+  inboxAckBeacons: InboxAckBeaconStore;
+  selfSleepScheduler: DaemonSelfSleepScheduler | null;
+  botSync: DaemonBotSyncController;
+  recovery: DaemonRecoveryController;
+  stopSignal: AbortSignal;
+  log: Logger;
+  isStopping: () => boolean;
+  getFollowWatchdog: () => ChannelFollowWatchdog | null;
+  invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
+  refreshMachineQuotas: () => void;
+}
+
+export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): void {
+  const {
+    opts,
+    channel,
+    imConnectorManager,
+    localPiiStore,
+    inboxAckBeacons,
+    selfSleepScheduler,
+    botSync,
+    recovery,
+    log,
+  } = deps;
+
+  let imCommandGeneration = 0;
+  // Machine lifecycle commands are claimed before diagnostics, bot observers,
+  // and AgentRouter; updates never enter agent lifecycle routing.
+  channel.onCommand((command) => {
+    if (command.type !== "im:qr_start" && command.type !== "im:config_sync") return;
+    imCommandGeneration += 1;
+    void imConnectorManager.handleCommand(command).catch(() => {
+      log.warn("im command failed", { type: command.type });
+    });
+    return WS_CONTROL_COMMAND_CONSUMED;
+  });
+  channel.onCommand((command) => {
+    if (command.type !== "pii:manage") return;
+    void (async () => {
+      try {
+        const bots = await botSync.listMyBotsHttp(true);
+        const bound = bots.some((bot) => bot.id === command.botId);
+        channel.reportPiiResult({
+          type: "pii_result",
+          botId: command.botId,
+          requestId: command.requestId,
+          result: bound
+            ? await localPiiStore.manage(command.botId, command.operation)
+            : { status: "error", code: "PII_BOT_NOT_FOUND" },
+        });
+      } catch {
+        channel.reportPiiResult({
+          type: "pii_result",
+          botId: command.botId,
+          requestId: command.requestId,
+          result: { status: "error", code: "PII_UNAVAILABLE" },
+        });
+      }
+    })();
+    return WS_CONTROL_COMMAND_CONSUMED;
+  });
+  channel.onCommand((command) => {
+    if (command.type !== "machine:refresh") return;
+    void opts.handleRefresh?.().catch(() => { log.warn("machine refresh failed"); });
+    return WS_CONTROL_COMMAND_CONSUMED;
+  });
+  channel.onCommand(createSelfUpdateCommandListener(opts.handleSelfUpdate));
+  channel.onCommand(createMachineStopCommandListener(opts.onStopRequested));
+  // Diagnostics likewise claims its machine-level command before bot/router.
+  channel.onCommand(createDiagnosticsCommandListener({
+    handleDiagnosticCommand: opts.handleDiagnosticCommand,
+    reportDiagnosticFailure: opts.reportDiagnosticFailure,
+  }));
+  // Local reminder bookkeeping observes real desired-watermark advances even
+  // when an active agent coalesces the wake before AgentRouter. Replayed/old
+  // wakes do not create a second observation or enter agent routing.
+  channel.onWakeDesiredAdvance((cmd) => {
+    recovery.bumpServerWakeEpoch(cmd.agentId);
+    selfSleepScheduler?.observeMessage();
+    deps.getFollowWatchdog()?.observeIncomingChannelMessage(cmd.agentId, cmd.unreadNotice.channel);
+  });
+  channel.onCommand((cmd) => {
+    if (cmd.type === "machine:reset_all") {
+      for (const reset of cmd.resets) {
+        inboxAckBeacons.clearAgent(reset.agentId);
+      }
+      return;
+    }
+    if (cmd.type === "agent:reset") {
+      inboxAckBeacons.clearAgent(cmd.agentId);
+      recovery.bumpServerWakeEpoch(cmd.agentId);
+      return;
+    }
+    if (cmd.type === "agent:model_switch") {
+      deps.invalidateAgentUnreadBoundary(cmd.agentId, true);
+      recovery.bumpServerWakeEpoch(cmd.agentId);
+      return;
+    }
+    if (cmd.type === "agent:wake" || cmd.type === "agent:event") {
+      recovery.bumpServerWakeEpoch(cmd.agentId);
+      return;
+    }
+    if (cmd.type !== "agent:stop" && cmd.type !== "bot:removed") return;
+    const agentId = cmd.type === "agent:stop" ? cmd.agentId : cmd.botId;
+    inboxAckBeacons.clearAgent(agentId);
+    recovery.bumpLocalMessageEpoch(agentId);
+    recovery.clearInterruptedTurnBestEffort(agentId);
+    deps.getFollowWatchdog()?.clearAgent(agentId);
+  });
+  channel.onCommand((cmd) => {
+    botSync.handleBotFrame(cmd);
+  });
+
+  const syncImTriggers = async (): Promise<void> => {
+    if (deps.isStopping()) return;
+    const startGeneration = imCommandGeneration;
+    try {
+      const res = await fetch(`${opts.serverUrl}/api/community/daemon/im-triggers`, {
+        method: "GET",
+        headers: { authorization: `Bearer ${opts.machineKey}` },
+        signal: deps.stopSignal,
+      });
+      if (!res.ok || deps.isStopping()) {
+        if (!deps.isStopping()) {
+          log.warn("im trigger sync returned non-ok status", { status: res.status });
+        }
+        return;
+      }
+      const data = (await res.json()) as { triggers?: DaemonImTriggerConfig[] };
+      if (!deps.isStopping() && Array.isArray(data.triggers)) {
+        // Never let a stale in-flight GET /im-triggers wipe an adapter added by a
+        // newer im:config_sync / im:qr_start that arrived while the fetch was pending.
+        if (imCommandGeneration !== startGeneration) return;
+        imConnectorManager.syncTriggers(data.triggers);
+      }
+    } catch (error) {
+      if (!deps.isStopping()) {
+        log.warn("im trigger sync failed", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  };
+
+  channel.onOpen(() => {
+    if (deps.isStopping()) return;
+    void recovery.restoreLocalWork().catch((error) => log.warn("local work restore failed", { error: String(error) }));
+    void recovery.resyncPendingDiagnostics();
+    void syncImTriggers();
+    deps.refreshMachineQuotas();
+  });
+}
