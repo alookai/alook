@@ -1,8 +1,17 @@
 import { createElement } from "react"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
-import { fireEvent, render, setupUser } from "@/test/react-dom-harness"
+import { fireEvent, render, screen, setupUser } from "@/test/react-dom-harness"
 import { DmSidebar, DmSidebarSkeleton } from "./dm-sidebar"
+
+const hoverMock = vi.hoisted(() => ({ capable: true }))
+vi.mock("@/hooks/use-hover-capable", () => ({
+  useHoverCapable: () => hoverMock.capable,
+}))
+
+afterEach(() => {
+  hoverMock.capable = true
+})
 
 describe("DmSidebar navigation intent", () => {
   it.each([
@@ -328,7 +337,7 @@ describe("DmSidebar navigation intent", () => {
     expect(dmList.querySelector('[data-slot="separator"]')).toBeNull()
   })
 
-  it("reserves trailing clearance on hover/focus so the pin button never overlaps unread indicators", () => {
+  it("renders single-slot right-aligned pin controls with resting clearance on pinned rows and hover clearance on unpinned rows", () => {
     const renderer = render(createElement(DmSidebar, {
       dms: [
         {
@@ -358,13 +367,29 @@ describe("DmSidebar navigation intent", () => {
       onTogglePinDm: vi.fn(),
     }))
 
+    const pinnedRow = renderer.getByTestId(tid.dmRow("dm_pinned"))
+    expect(pinnedRow).toHaveClass("pr-10", "sm:pr-9")
+    expect(pinnedRow.querySelector('[data-slot="dm-sidebar-unread-indicator"]')).not.toBeNull()
+
+    const pinnedBadge = renderer.getByTestId(tid.dmPinnedBadge("dm_pinned"))
+    const pinnedButton = renderer.getByTestId(tid.dmPinToggle("dm_pinned"))
+    expect(pinnedRow.contains(pinnedBadge)).toBe(false)
+    expect(pinnedButton.contains(pinnedBadge)).toBe(true)
+    expect(pinnedBadge).toHaveClass("group-hover/dm-row:hidden", "group-focus-within/dm-row:hidden")
+    expect(pinnedButton).toHaveAttribute("aria-pressed", "true")
+    expect(pinnedButton).toHaveClass("pointer-events-auto", "opacity-100", "active:transform-none!")
+    expect(pinnedButton.parentElement).toHaveClass("inset-y-0", "right-2", "flex", "items-center")
+    expect(pinnedButton.parentElement?.parentElement).toHaveClass("group/dm-row")
+
     const regularRow = renderer.getByTestId(tid.dmRow("dm_regular"))
-    expect(regularRow).toHaveClass("group-hover/dm-row:pr-9", "group-focus-within/dm-row:pr-9")
+    expect(regularRow).toHaveClass("group-hover/dm-row:pr-10", "sm:group-hover/dm-row:pr-9", "group-focus-within/dm-row:pr-10", "sm:group-focus-within/dm-row:pr-9")
     expect(regularRow.querySelector('[data-slot="dm-sidebar-unread-indicator"]')).not.toBeNull()
 
     const pinButton = renderer.getByTestId(tid.dmPinToggle("dm_regular"))
-    expect(pinButton).toHaveClass("pointer-events-none", "right-2", "group-hover/dm-row:pointer-events-auto")
-    expect(pinButton.parentElement).toHaveClass("group/dm-row")
+    expect(pinButton).toHaveAttribute("aria-pressed", "false")
+    expect(pinButton).toHaveClass("pointer-events-none", "opacity-0", "group-hover/dm-row:pointer-events-auto", "active:transform-none!")
+    expect(pinButton.parentElement).toHaveClass("inset-y-0", "right-2", "flex", "items-center")
+    expect(pinButton.parentElement?.parentElement).toHaveClass("group/dm-row")
   })
 
   it("recomputes row positions cleanly when pinning reorders DMs", () => {
@@ -414,6 +439,57 @@ describe("DmSidebar navigation intent", () => {
     expect(rowWrapper("dm_c").style.transform).toContain("0px")
     expect(rowWrapper("dm_a").style.transform).toContain("48px")
     expect(view.getByTestId(tid.dmPinnedBadge("dm_c"))).toBeInTheDocument()
+  })
+
+  it("omits inline pin buttons on touch devices while keeping the right-aligned pin indicator and context menu", async () => {
+    hoverMock.capable = false
+    const onPickDm = vi.fn()
+    const onTogglePinDm = vi.fn()
+    const pinnedDm = {
+      id: "dm_touch_pinned",
+      userId: "user_1",
+      name: "Alice",
+      avatar: "A",
+      status: "online" as const,
+      preview: "Pinned conversation",
+      pinnedAt: "2026-12-09T10:00:00.000Z",
+    }
+    const unpinnedDm = {
+      id: "dm_touch_regular",
+      userId: "user_2",
+      name: "Bob",
+      avatar: "B",
+      status: "offline" as const,
+      preview: "Regular conversation",
+      pinnedAt: null,
+    }
+
+    const view = render(createElement(DmSidebar, {
+      dms: [pinnedDm, unpinnedDm],
+      activeDm: null,
+      onPickDm,
+      onShowFriends: vi.fn(),
+      onTogglePinDm,
+    }))
+
+    expect(view.queryByTestId(tid.dmPinToggle("dm_touch_pinned"))).toBeNull()
+    expect(view.queryByTestId(tid.dmPinToggle("dm_touch_regular"))).toBeNull()
+
+    const pinnedRow = view.getByTestId(tid.dmRow("dm_touch_pinned"))
+    const pinnedBadge = view.getByTestId(tid.dmPinnedBadge("dm_touch_pinned"))
+    expect(pinnedRow.contains(pinnedBadge)).toBe(true)
+    expect(pinnedRow.querySelector('[data-slot="dm-sidebar-pinned-indicator"]')).not.toBeNull()
+    expect(pinnedRow.className).not.toContain("pr-10")
+    expect(pinnedRow.className).not.toContain("sm:pr-9")
+
+    fireEvent.click(pinnedBadge)
+    expect(onPickDm).toHaveBeenCalledWith("dm_touch_pinned")
+    expect(onTogglePinDm).not.toHaveBeenCalled()
+
+    fireEvent.contextMenu(pinnedRow)
+    const menuItem = await screen.findByRole("menuitem", { name: "Unpin from top" })
+    fireEvent.click(menuItem)
+    expect(onTogglePinDm).toHaveBeenCalledWith(expect.objectContaining({ id: "dm_touch_pinned" }))
   })
 })
 

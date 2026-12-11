@@ -385,6 +385,7 @@ function PinnedDmSidebarShowcase() {
             onShowMachines={() => {}}
             onShowBots={() => {}}
             onTogglePinDm={togglePin}
+            onCreateGroupDm={() => {}}
           />
         </div>
         <div className="flex min-w-0 flex-1 flex-col bg-background">
@@ -472,6 +473,29 @@ export const ForwardedMessageCards: Story = {
 
 export const PinnedDmSidebar: Story = {
   render: () => <PinnedDmSidebarShowcase />,
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => {
+      const plusButton = canvasElement.querySelector<HTMLButtonElement>('[data-testid="community-group-dm-create-open"]')
+      const pinnedRow = canvasElement.querySelector<HTMLElement>('[data-testid="community-dm-row-dm-claire"]')
+      const pinnedToggle = canvasElement.querySelector<HTMLButtonElement>('[data-testid="community-dm-pin-toggle-dm-claire"]')
+      const pinnedBadge = canvasElement.querySelector<SVGSVGElement>('[data-testid="community-dm-pinned-dm-claire"]')
+      const unpinnedToggle = canvasElement.querySelector<HTMLButtonElement>('[data-testid="community-dm-pin-toggle-dm-maya"]')
+
+      await expect(plusButton).not.toBeNull()
+      await expect(pinnedRow).not.toBeNull()
+      await expect(pinnedToggle).not.toBeNull()
+      await expect(pinnedBadge).not.toBeNull()
+      await expect(unpinnedToggle).not.toBeNull()
+
+      // Pin button aligns with header "+" button right edge and contains the single Pin indicator (not inside the row link)
+      await expect(pinnedRow!.contains(pinnedBadge!)).toBe(false)
+      await expect(pinnedToggle!.contains(pinnedBadge!)).toBe(true)
+      await expect(Math.abs(pinnedToggle!.getBoundingClientRect().right - plusButton!.getBoundingClientRect().right)).toBeLessThanOrEqual(1)
+      await expect(getComputedStyle(pinnedToggle!).pointerEvents).toBe("auto")
+      await expect(getComputedStyle(pinnedBadge!).display).not.toBe("none")
+      await expect(getComputedStyle(unpinnedToggle!).opacity).toBe("0")
+    })
+  },
 }
 
 function makePinnedGroupDms(pinnedCount: 1 | 2 | 3): DM[] {
