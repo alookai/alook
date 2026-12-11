@@ -71,8 +71,11 @@ function classifyAgyQuotaError(
 ): ProviderQuotaObservation | null {
   const text = message.trim();
   if (!text) return null;
-  if (/(?:not authenticated|authentication (?:required|failed)|sign[ -]?in required|unauthenticated|unauthorized|invalid credentials|token expired|permission denied|\b401\b|\b403\b)/i.test(text)) {
+  if (/(?:not authenticated|not (?:currently )?signed[ -]?in|please sign[ -]?in|authentication (?:required|failed)|sign[ -]?in (?:required|to view|again)|re-?authenticate|unauthenticated|unauthorized|invalid credentials|invalid_grant|token expired|permission denied|\b401\b|\b403\b)/i.test(text)) {
     return { status: "error", sourceEpoch, code: "unauthorized", retryable: false };
+  }
+  if (/(?:unknown (?:command|subcommand)|unrecognized (?:command|subcommand)|flag provided but not defined)/i.test(text)) {
+    return { status: "error", sourceEpoch, code: "unavailable", retryable: false };
   }
   if (/(?:eligibility check failed|not eligible|not (?:currently )?available in your (?:location|region|country)|unsupported (?:location|region|country))/i.test(text)) {
     return { status: "error", sourceEpoch, code: "provider_error", retryable: false };
@@ -269,9 +272,12 @@ export async function readAgyQuota(
   const spec = agySpawnSpec(options.command, { homeDir: home }, options.platform);
 
   try {
+    // Use the dedicated non-interactive `agy usage --json` subcommand rather than
+    // `--print /usage`: `--print` falls back to browser OAuth login when stored
+    // credentials are missing or cannot be refreshed (e.g. locked macOS Keychain).
     const child = (options.spawn ?? spawnAgentProcess)(
       spec.command,
-      ["--print", "/usage", "--output-format", "json"],
+      ["usage", "--json"],
       {
         cwd,
         env: buildAgyQuotaEnv(env),

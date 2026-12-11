@@ -4,6 +4,7 @@ import {
   createBuiltinProviderQuotaReader,
   readBuiltinProviderQuota,
   supportsBuiltinQuotaPolling,
+  UNAUTHORIZED_QUOTA_BACKOFF_MS,
 } from "./provider-quota.js";
 
 afterEach(() => {
@@ -126,5 +127,95 @@ describe("readBuiltinProviderQuota", () => {
     vi.advanceTimersByTime(1_001);
     await expect(readQuota("agy")).resolves.toEqual(available);
     expect(agyReader).toHaveBeenCalledTimes(3);
+  });
+
+  it("backs off unauthorized reads on escalating cooldowns per backend and resets on clearAuthBackoff", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T00:00:00.000Z"));
+
+    const unauth: ProviderQuotaObservation = {
+      status: "error",
+      sourceEpoch: "U".repeat(22),
+      code: "unauthorized",
+      retryable: false,
+    };
+    const available: ProviderQuotaObservation = {
+      status: "available",
+      sourceEpoch: "A".repeat(22),
+      freshForSeconds: 300,
+      limits: [],
+    };
+
+    const agyReader = vi.fn()
+      .mockResolvedValueOnce(unauth)
+      .mockResolvedValueOnce(unauth)
+      .mockResolvedValueOnce(available);
+    const claudeReader = vi.fn().mockResolvedValue(available);
+    const readQuota = createBuiltinProviderQuotaReader({ agy: agyReader, claude: claudeReader });
+
+    // First unauthorized arms step 1 cooldown (30m).
+    await expect(readQuota("agy")).resolves.toEqual(unauth);
+    expect(agyReader).toHaveBeenCalledTimes(1);
+
+    // Repeated 5-min ticks stay cached and do not invoke agy again; claude is unaffected.
+    vi.advanceTimersByTime(5 * 60_000);
+    await expect(readQuota("agy")).resolves.toEqual(unauth);
+    await expect(readQuota("claude")).resolves.toEqual(available);
+    expect(agyReader).toHaveBeenCalledTimes(1);
+    expect(claudeReader).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(UNAUTHORIZED_QUOTA_BACKOFF_MS[0] - 5 * 60_000 - 1);
+    await expect(readQuota("agy")).resolves.toEqual(unauth);
+    expect(agyReader).toHaveBeenCalledTimes(1);
+
+    // After first cooldown elapses, second unauthorized escalates to step 2 (60m).
+    vi.advanceTimersByTime(2);
+    await expect(readQuota("agy")).resolves.toEqual(unauth);
+    expect(agyReader).toHaveBeenCalledTimes(2);
+
+    vi.advanceTimersByTime(UNAUTHORIZED_QUOTA_BACKOFF_MS[0]);
+    await expect(readQuota("agy")).resolves.toEqual(unauth);
+    expect(agyReader).toHaveBeenCalledTimes(2);
+
+    // Clearing auth backoff (e.g. after a successful turn) forces an immediate re-probe
+    // without disturbing healthy caches of other backends.
+    readQuota.clearAuthBackoff("agy");
+    await expect(readQuota("agy")).resolves.toEqual(available);
+    expect(agyReader).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not re-arm auth backoff when clearAuthBackoff runs while an unauthorized probe is in flight", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T00:00:00.000Z"));
+
+    let resolveFirst!: (value: ProviderQuotaObservation | null) => void;
+    const inFlight = new Promise<ProviderQuotaObservation | null>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const unauth: ProviderQuotaObservation = {
+      status: "error",
+      sourceEpoch: "U".repeat(22),
+      code: "unauthorized",
+      retryable: false,
+    };
+    const available: ProviderQuotaObservation = {
+      status: "available",
+      sourceEpoch: "A".repeat(22),
+      freshForSeconds: 300,
+      limits: [],
+    };
+    const agyReader = vi.fn()
+      .mockReturnValueOnce(inFlight)
+      .mockResolvedValueOnce(available);
+    const readQuota = createBuiltinProviderQuotaReader({ agy: agyReader });
+
+    const pending = readQuota("agy");
+    readQuota.clearAuthBackoff("agy");
+    resolveFirst(unauth);
+    await expect(pending).resolves.toEqual(unauth);
+
+    // Next read must re-probe immediately rather than sitting in 30m backoff.
+    await expect(readQuota("agy")).resolves.toEqual(available);
+    expect(agyReader).toHaveBeenCalledTimes(2);
   });
 });

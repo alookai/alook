@@ -168,20 +168,53 @@ const quotaReaders = {
 const DEFAULT_QUOTA_CACHE_TTL_MS = 30_000;
 const AGY_QUOTA_SUCCESS_CACHE_TTL_MS = 240_000;
 const AGY_QUOTA_FAILURE_CACHE_TTL_MS = 20_000;
+export const UNAUTHORIZED_QUOTA_BACKOFF_MS = [30 * 60_000, 60 * 60_000, 120 * 60_000] as const;
 
 export function supportsBuiltinQuotaPolling(backend: string | undefined): backend is keyof typeof quotaReaders {
   return backend !== undefined && Object.hasOwn(quotaReaders, backend);
 }
 
-function quotaCacheTtlMs(backend: BuiltinBackendId, observation: ProviderQuotaObservation | null): number {
+function isUnauthorizedObservation(observation: ProviderQuotaObservation | null): boolean {
+  return observation?.status === "error" && observation.code === "unauthorized";
+}
+
+function unauthorizedBackoffMs(consecutiveFailures: number): number {
+  const index = Math.min(Math.max(consecutiveFailures - 1, 0), UNAUTHORIZED_QUOTA_BACKOFF_MS.length - 1);
+  return UNAUTHORIZED_QUOTA_BACKOFF_MS[index]!;
+}
+
+function quotaCacheTtlMs(
+  backend: BuiltinBackendId,
+  observation: ProviderQuotaObservation | null,
+  consecutiveUnauthorized: number,
+): number {
+  if (isUnauthorizedObservation(observation)) {
+    return unauthorizedBackoffMs(consecutiveUnauthorized);
+  }
   if (backend !== "agy") return DEFAULT_QUOTA_CACHE_TTL_MS;
   return observation?.status === "available" ? AGY_QUOTA_SUCCESS_CACHE_TTL_MS : AGY_QUOTA_FAILURE_CACHE_TTL_MS;
 }
 
-export function createBuiltinProviderQuotaReader(readers: QuotaReaderMap = quotaReaders) {
-  const quotaReads = new Map<BuiltinBackendId, { read: Promise<ProviderQuotaObservation | null>; expiresAt: number; readAt: number }>();
+export type BuiltinProviderQuotaReader = ((
+  backend: BuiltinBackendId,
+  options?: QuotaReaderOptions,
+) => Promise<ProviderQuotaObservation | null>) & {
+  clearAuthBackoff: (backend?: BuiltinBackendId) => void;
+};
 
-  return async function readProviderQuota(
+type CachedQuotaRead = {
+  read: Promise<ProviderQuotaObservation | null>;
+  expiresAt: number;
+  readAt: number;
+  unauthorized: boolean;
+};
+
+export function createBuiltinProviderQuotaReader(readers: QuotaReaderMap = quotaReaders): BuiltinProviderQuotaReader {
+  const quotaReads = new Map<BuiltinBackendId, CachedQuotaRead>();
+  const unauthorizedFailures = new Map<BuiltinBackendId, number>();
+  const authResetGeneration = new Map<BuiltinBackendId, number>();
+
+  const readProviderQuota = async function readProviderQuota(
     backend: BuiltinBackendId,
     options?: QuotaReaderOptions,
   ): Promise<ProviderQuotaObservation | null> {
@@ -196,22 +229,63 @@ export function createBuiltinProviderQuotaReader(readers: QuotaReaderMap = quota
         ? { ...observation, freshForSeconds: Math.max(1, observation.freshForSeconds - Math.floor((Date.now() - previous.readAt) / 1_000)) }
         : observation;
     }
-    const current = { read: Promise.resolve(null) as Promise<ProviderQuotaObservation | null>, expiresAt: Number.POSITIVE_INFINITY, readAt: 0 };
+    const startedGen = authResetGeneration.get(backend) ?? 0;
+    const current: CachedQuotaRead = {
+      read: Promise.resolve(null),
+      expiresAt: Number.POSITIVE_INFINITY,
+      readAt: 0,
+      unauthorized: false,
+    };
     current.read = reader({}).then(
       (observation) => {
         current.readAt = Date.now();
-        current.expiresAt = current.readAt + quotaCacheTtlMs(backend, observation);
+        if (isUnauthorizedObservation(observation)) {
+          if ((authResetGeneration.get(backend) ?? 0) !== startedGen) {
+            if (quotaReads.get(backend) === current) quotaReads.delete(backend);
+            return observation;
+          }
+          const failures = (unauthorizedFailures.get(backend) ?? 0) + 1;
+          unauthorizedFailures.set(backend, failures);
+          current.unauthorized = true;
+          current.expiresAt = current.readAt + quotaCacheTtlMs(backend, observation, failures);
+        } else {
+          unauthorizedFailures.delete(backend);
+          current.unauthorized = false;
+          current.expiresAt = current.readAt + quotaCacheTtlMs(backend, observation, 0);
+        }
         return observation;
       },
       (error) => {
+        unauthorizedFailures.delete(backend);
         current.readAt = Date.now();
-        current.expiresAt = current.readAt + quotaCacheTtlMs(backend, null);
+        current.unauthorized = false;
+        current.expiresAt = current.readAt + quotaCacheTtlMs(backend, null, 0);
         throw error;
       },
     );
     quotaReads.set(backend, current);
     return current.read;
+  } as BuiltinProviderQuotaReader;
+
+  readProviderQuota.clearAuthBackoff = (backend?: BuiltinBackendId) => {
+    if (backend !== undefined) {
+      authResetGeneration.set(backend, (authResetGeneration.get(backend) ?? 0) + 1);
+      unauthorizedFailures.delete(backend);
+      if (quotaReads.get(backend)?.unauthorized) {
+        quotaReads.delete(backend);
+      }
+      return;
+    }
+    for (const key of new Set([...unauthorizedFailures.keys(), ...quotaReads.keys()])) {
+      authResetGeneration.set(key, (authResetGeneration.get(key) ?? 0) + 1);
+    }
+    unauthorizedFailures.clear();
+    for (const [key, entry] of quotaReads) {
+      if (entry.unauthorized) quotaReads.delete(key);
+    }
   };
+
+  return readProviderQuota;
 }
 
 export const readBuiltinProviderQuota = createBuiltinProviderQuotaReader(quotaReaders);

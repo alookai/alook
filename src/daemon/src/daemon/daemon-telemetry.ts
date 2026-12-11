@@ -1,4 +1,8 @@
-import { readBuiltinProviderQuota, supportsBuiltinQuotaPolling } from "@alook/agent-driver/host";
+import {
+  readBuiltinProviderQuota,
+  supportsBuiltinQuotaPolling,
+  UNAUTHORIZED_QUOTA_BACKOFF_MS,
+} from "@alook/agent-driver/host";
 import type {
   BuiltinBackendId,
   ProviderQuotaObservation,
@@ -34,6 +38,7 @@ export interface DaemonTelemetryController {
   providerQuotaSnapshots: () => ProviderQuotaSnapshot[];
   refreshMachineQuota: (backend: string | undefined) => void;
   refreshMachineQuotas: () => void;
+  observeSuccessfulTurn: (backend: string | undefined) => void;
   startQuotaRefreshTimer: () => void;
   stopQuotaRefreshTimer: () => void;
   clearTokenUsageAvailability: (agentId: string) => void;
@@ -77,6 +82,41 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     ProviderQuotaSnapshot["agentBackendId"],
     { snapshot: ProviderQuotaSnapshot; readAt: number }
   >();
+  const authFailureBackoffByBackend = new Map<
+    BuiltinBackendId,
+    { failures: number; retryAfterMs: number }
+  >();
+  const authRecoveryGenByBackend = new Map<BuiltinBackendId, number>();
+
+  const clearReaderAuthBackoff = (backend: BuiltinBackendId): void => {
+    const reader = providerQuotaReader as { clearAuthBackoff?: (backend?: BuiltinBackendId) => void };
+    reader.clearAuthBackoff?.(backend);
+  };
+  const clearAuthFailureBackoff = (backend: BuiltinBackendId): void => {
+    authRecoveryGenByBackend.set(backend, (authRecoveryGenByBackend.get(backend) ?? 0) + 1);
+    authFailureBackoffByBackend.delete(backend);
+    clearReaderAuthBackoff(backend);
+  };
+  const updateAuthFailureBackoff = (
+    backend: BuiltinBackendId,
+    observation: ProviderQuotaObservation,
+    startedAtGen?: number,
+  ): void => {
+    if (observation.status === "error" && observation.code === "unauthorized") {
+      if (startedAtGen !== undefined && (authRecoveryGenByBackend.get(backend) ?? 0) !== startedAtGen) {
+        return;
+      }
+      const failures = (authFailureBackoffByBackend.get(backend)?.failures ?? 0) + 1;
+      const delayIndex = Math.min(failures - 1, UNAUTHORIZED_QUOTA_BACKOFF_MS.length - 1);
+      const delayMs = UNAUTHORIZED_QUOTA_BACKOFF_MS[delayIndex]!;
+      authFailureBackoffByBackend.set(backend, {
+        failures,
+        retryAfterMs: Date.now() + delayMs,
+      });
+      return;
+    }
+    authFailureBackoffByBackend.delete(backend);
+  };
   const requestReadyQuotaResend = (quotas?: ProviderQuotaSnapshot[]): void => {
     if (deps.isStopping()) return;
     const router = deps.getRouter();
@@ -133,14 +173,22 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     });
   const refreshMachineQuota = (backend: string | undefined): void => {
     if (deps.isStopping() || !supportsBuiltinQuotaPolling(backend)) return;
+    const authBackoff = authFailureBackoffByBackend.get(backend);
+    if (authBackoff && Date.now() < authBackoff.retryAfterMs) return;
+    const startedAtGen = authRecoveryGenByBackend.get(backend) ?? 0;
     // Best-effort read-only background quota poll: results are discarded once
     // stopping is true, so never register in telemetryTasks or block stop().
     void providerQuotaReader(backend).then((observed) => {
       if (deps.isStopping() || !observed) return;
+      updateAuthFailureBackoff(backend, observed, startedAtGen);
       recordProviderQuota(backend, observed);
       const snapshot = providerQuotaSnapshot(backend);
       if (snapshot) requestReadyQuotaResend([snapshot]);
     }).catch(() => { log.warn("machine quota read failed", { backend }); });
+  };
+  const observeSuccessfulTurn = (backend: string | undefined): void => {
+    if (!supportsBuiltinQuotaPolling(backend)) return;
+    clearAuthFailureBackoff(backend);
   };
 
   const tokenUsageAvailability = new Map<
@@ -257,6 +305,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     providerQuotaSnapshots,
     refreshMachineQuota,
     refreshMachineQuotas,
+    observeSuccessfulTurn,
     startQuotaRefreshTimer: () => {
       if (quotaRefreshTimer) return;
       quotaRefreshTimer = setInterval(refreshMachineQuotas, 300_000);
@@ -290,6 +339,13 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     },
     handleProviderQuota: ({ agentId, backendId, quota }) => {
       if (!isProviderQuotaBackend(backendId)) return;
+      if (supportsBuiltinQuotaPolling(backendId)) {
+        if (quota.status === "error" && quota.code === "unauthorized") {
+          updateAuthFailureBackoff(backendId, quota);
+        } else {
+          clearAuthFailureBackoff(backendId);
+        }
+      }
       recordProviderQuota(backendId, quota);
       reportTelemetryForIdleAgent(agentId);
     },
