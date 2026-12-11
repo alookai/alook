@@ -1,5 +1,4 @@
 import rawContractInput0 from "../../../../app/globals.css?raw"
-import rawToolbarCss from "./forum-view.module.css?raw"
 import { beforeEach, describe, it, expect, vi } from "vitest"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -528,13 +527,13 @@ describe("ForumView filter bar / composer swap", () => {
     const html = renderWithAvailableTags([makePost()], ["design", "bug"])
     expect(html).not.toContain("hidden w-36 sm:block")
     expect(html).not.toContain("sm:inline-flex")
+    expect(html).toContain("@container/forum-toolbar")
+    expect(html).toContain("@min-[560px]/forum-toolbar:flex-row")
+    expect(html).toContain("@min-[560px]/forum-toolbar:order-1")
+    expect(html).toContain("@min-[560px]/forum-toolbar:order-2")
+    expect(html).toContain("@min-[768px]/forum-toolbar:w-44")
     expect(html).toContain('aria-label="Filter forum posts"')
     expect(html).toContain('aria-label="Sort posts: Recent activity"')
-    expect(rawToolbarCss).toMatch(/container:\s*forum-toolbar\s*\/\s*inline-size/)
-    expect(rawToolbarCss).toMatch(/@container\s+forum-toolbar\s*\(min-width:\s*560px\)/)
-    expect(rawToolbarCss).toMatch(/@container\s+forum-toolbar\s*\(min-width:\s*768px\)/)
-    expect(rawToolbarCss).toMatch(/\.controls\s*\{[^}]*order:\s*1/s)
-    expect(rawToolbarCss).toMatch(/\.tagRailWrap\s*\{[^}]*order:\s*2/s)
   })
 })
 

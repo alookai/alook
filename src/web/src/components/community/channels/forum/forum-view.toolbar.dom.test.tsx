@@ -69,6 +69,7 @@ describe("ForumView toolbar controls", () => {
     const newPostButton = screen.getByTestId(tid.forumNewPost)
     const tagScroller = screen.getByTestId(tid.forumTagScroller)
 
+    expect(filterBar).toHaveClass("@container/forum-toolbar")
     expect(filterBar).toContainElement(searchInput)
     expect(filterBar).toContainElement(sortButton)
     expect(filterBar).toContainElement(newPostButton)

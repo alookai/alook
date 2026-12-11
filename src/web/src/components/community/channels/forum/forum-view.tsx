@@ -24,7 +24,12 @@ import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import type { ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
 import { useCanonicalIdentitiesByUserId } from "@/lib/community-db/projections"
 import { useHorizontalOverflowRail } from "@/components/layout/horizontal-overflow-rail"
-import styles from "./forum-view.module.css"
+
+const FORUM_TOOLBAR_CONTAINER_CLASS = "@container/forum-toolbar min-w-0 shrink-0 overflow-hidden border-b border-border"
+const FORUM_TOOLBAR_CLASS = "flex min-w-0 flex-col gap-2 px-4 py-2 @min-[560px]/forum-toolbar:flex-row @min-[560px]/forum-toolbar:items-center"
+const FORUM_TAG_RAIL_WRAP_CLASS = "relative order-2 -mx-4 min-w-0 overflow-x-clip @min-[560px]/forum-toolbar:order-1 @min-[560px]/forum-toolbar:mx-0 @min-[560px]/forum-toolbar:flex-1"
+const FORUM_CONTROLS_CLASS = "order-1 flex w-full min-w-0 items-center gap-1.5 @min-[560px]/forum-toolbar:order-2 @min-[560px]/forum-toolbar:w-auto @min-[560px]/forum-toolbar:shrink-0"
+const FORUM_SEARCH_FIELD_CLASS = "relative min-w-0 flex-1 @min-[560px]/forum-toolbar:w-36 @min-[560px]/forum-toolbar:flex-none @min-[768px]/forum-toolbar:w-44"
 
 const POST_ACTION_CLASS = "grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
 const POST_ROW_CLASS = "px-4 py-0"
@@ -296,10 +301,10 @@ export function ForumView({
       ) : (
         <div
           data-testid={tid.forumFilterBar}
-          className={cn(styles.toolbarContainer, "min-w-0 shrink-0 overflow-hidden border-b border-border")}
+          className={FORUM_TOOLBAR_CONTAINER_CLASS}
         >
-          <div className={styles.toolbar}>
-            <div className={styles.tagRailWrap}>
+          <div className={FORUM_TOOLBAR_CLASS}>
+            <div className={FORUM_TAG_RAIL_WRAP_CLASS}>
               <div
                 ref={tagScrollerRef}
                 data-testid={tid.forumTagScroller}
@@ -352,8 +357,8 @@ export function ForumView({
                 )}
               </div>
             </div>
-            <div className={styles.controls}>
-              <div className={styles.searchField}>
+            <div className={FORUM_CONTROLS_CLASS}>
+              <div className={FORUM_SEARCH_FIELD_CLASS}>
                 <Search aria-hidden="true" className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   value={searchQuery}
@@ -508,10 +513,10 @@ export function ForumViewSkeleton() {
     <>
       <div
         data-testid={tid.forumFilterBar}
-        className={cn(styles.toolbarContainer, "min-w-0 shrink-0 overflow-hidden border-b border-border")}
+        className={FORUM_TOOLBAR_CONTAINER_CLASS}
       >
-        <div className={styles.toolbar}>
-          <div className={styles.tagRailWrap}>
+        <div className={FORUM_TOOLBAR_CLASS}>
+          <div className={FORUM_TAG_RAIL_WRAP_CLASS}>
             <div
               aria-hidden
               className="pointer-events-none flex w-full min-w-0 flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain scroll-fade-x scroll-fade-4 scroll-px-4 px-4 thin-scrollbar scrollbar-none"
@@ -522,8 +527,8 @@ export function ForumViewSkeleton() {
               <Skeleton className="h-7 w-20 shrink-0 rounded-lg" />
             </div>
           </div>
-          <div className={styles.controls}>
-            <Skeleton className={cn(styles.searchField, "h-8 rounded-md")} />
+          <div className={FORUM_CONTROLS_CLASS}>
+            <Skeleton className={cn(FORUM_SEARCH_FIELD_CLASS, "h-8 rounded-md")} />
             <Skeleton className="h-8 w-18 shrink-0 rounded-md" />
             <Skeleton className="h-8 w-25 shrink-0 rounded-md" />
           </div>
