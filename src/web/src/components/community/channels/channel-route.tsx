@@ -30,7 +30,7 @@ import { useCurrentUser } from "@/contexts/community/current-user"
 import { useChannelRouteModel } from "@/hooks/community/use-channel-route-model"
 import { useForumOpenerHint } from "@/hooks/community/use-forum-opener-hint"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
-import { useSetChannelNotif } from "@/hooks/community/mutations"
+import { useRenameChannel, useSetChannelNotif } from "@/hooks/community/mutations"
 import { channelHref, normalizeCommunityHref, serverRootHref } from "@/lib/community/navigation/community-route"
 import { parsePositiveSeqParam } from "@/lib/community/messages/messages"
 import { useCommunityRouteFrame } from "@/components/community/shell/community-route-context"
@@ -523,6 +523,13 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
   const posterAnchorChannelId = isChildChannel
     ? (currentChannelMeta?.parentChannelId ?? channelId)
     : channelId
+  const renameChannel = useRenameChannel()
+  const handleSetBotDefaultPermission = useCallback((permission: ChannelBotDefaultPermission) => {
+    if (isChildChannel) return
+    void renameChannel
+      .mutateAsync({ serverId, channelId, botDefaultPermission: permission })
+      .catch((error) => toastApiError(error, "Failed to update bot permissions"))
+  }, [channelId, isChildChannel, renameChannel, serverId])
   const {
     isReadOnlyChannel,
     canPost: canPostInChannel,
@@ -541,6 +548,8 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
     enabled: isSplitParent
       ? active && splitParentCanRead
       : presented && !resolvingParent && routeModel.routeLifecycle === "ready",
+    onSetBotDefaultPermission: isChildChannel ? undefined : handleSetBotDefaultPermission,
+    botDefaultPermissionPending: Boolean(renameChannel.isPending),
   })
   const composerMembers = useMemo(
     () => (noAccessUserIds.size === 0

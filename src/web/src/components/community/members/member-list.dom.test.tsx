@@ -264,4 +264,197 @@ describe("MemberList deferred scroll-element attachment", () => {
     expect(await adminView.findByTestId(tid.memberPermissionMenuTrigger("b-none"))).toBeInTheDocument()
     adminView.unmount()
   })
+
+  it("renders admin Bot permissions dropdown in header, switches permissions without duplicate calls, and switches icon to BotOff on none", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    })
+    const onSetBotDefaultPermission = vi.fn()
+    const onAddMember = vi.fn()
+    const roster: Member[] = [
+      { id: "m-owner", userId: "u-owner", name: "Alice", discriminator: "0001", avatar: "A", avatarVersion: 1, role: "owner", status: "online", sub: "" },
+      { id: "m-bot", userId: "b-1", name: "OpsBot", discriminator: "0002", avatar: "O", avatarVersion: 1, role: "member", status: "online", sub: "", kind: "bot" },
+    ]
+
+    const renderView = (opts: {
+      botDefaultPermission?: "write" | "read" | "none"
+      botDefaultPermissionPending?: boolean
+      actionsEnabled?: boolean
+      withAddMember?: boolean
+    }) =>
+      render(
+        <CommunityTestProvider client={client} registry={registry} retainOwner>
+          <CurrentUserProvider initialUser={VIEWER_USER}>
+            <MemberList
+              scopeId="bot-perm-admin"
+              members={roster}
+              myRole="admin"
+              currentUserId="u-owner"
+              actionsEnabled={opts.actionsEnabled ?? true}
+              onSearch={vi.fn()}
+              onAddMember={opts.withAddMember ? onAddMember : undefined}
+              readOnlyPosters={{
+                allowedUserIds: new Set(),
+                canManage: true,
+                isReadOnlyChannel: false,
+                botDefaultPermission: opts.botDefaultPermission ?? "write",
+                readOnlyUserIds: opts.botDefaultPermission === "read" ? new Set(["b-1"]) : new Set(),
+                noAccessUserIds: opts.botDefaultPermission === "none" ? new Set(["b-1"]) : new Set(),
+                overridesByUserId: new Map(),
+                onSetBotDefaultPermission,
+                botDefaultPermissionPending: opts.botDefaultPermissionPending ?? false,
+              }}
+            />
+          </CurrentUserProvider>
+        </CommunityTestProvider>,
+      )
+
+    const view = renderView({ botDefaultPermission: "write", withAddMember: true })
+    const trigger = view.getByTestId(tid.memberListBotPermissionsTrigger)
+    expect(trigger).toHaveAttribute("aria-label", "Bot permissions")
+    expect(trigger).toHaveAttribute("data-bot-permission", "write")
+    expect(trigger).toBeEnabled()
+    expect(view.getByRole("button", { name: "Add members" })).toBeInTheDocument()
+
+    // Open dropdown menu and inspect shared CreateChannelDialog options.
+    fireEvent.click(trigger)
+    const writeOpt = await view.findByTestId(tid.memberListBotPermissionOption("write"))
+    const readOpt = await view.findByTestId(tid.memberListBotPermissionOption("read"))
+    const noneOpt = await view.findByTestId(tid.memberListBotPermissionOption("none"))
+    expect(writeOpt).toHaveTextContent("Can read & write")
+    expect(writeOpt).toHaveTextContent("Server bots can read and post here")
+    expect(readOpt).toHaveTextContent("Read-only")
+    expect(readOpt).toHaveTextContent("Bots can read and wake on @mention")
+    expect(noneOpt).toHaveTextContent("No access")
+    expect(noneOpt).toHaveTextContent("Hidden from bots unless granted access")
+
+    // Clicking the already-selected option does not invoke the mutation.
+    fireEvent.click(writeOpt)
+    expect(onSetBotDefaultPermission).not.toHaveBeenCalled()
+
+    // Reopen and pick No access -> fires onSetBotDefaultPermission("none").
+    fireEvent.click(trigger)
+    fireEvent.click(await view.findByTestId(tid.memberListBotPermissionOption("none")))
+    expect(onSetBotDefaultPermission).toHaveBeenCalledTimes(1)
+    expect(onSetBotDefaultPermission).toHaveBeenCalledWith("none")
+    view.unmount()
+
+    // Re-render with botDefaultPermission="none" -> reflects BotOff state and No access tab.
+    const noneView = renderView({ botDefaultPermission: "none" })
+    const noneTrigger = noneView.getByTestId(tid.memberListBotPermissionsTrigger)
+    expect(noneTrigger).toHaveAttribute("data-bot-permission", "none")
+    expect(noneView.getByTestId(tid.memberListTabNoAccess)).toHaveTextContent("No access1")
+    noneView.unmount()
+
+    // Pending mutation or disabled actions disables the trigger.
+    const pendingView = renderView({ botDefaultPermission: "read", botDefaultPermissionPending: true })
+    expect(pendingView.getByTestId(tid.memberListBotPermissionsTrigger)).toBeDisabled()
+    pendingView.unmount()
+
+    const disabledActionsView = renderView({ botDefaultPermission: "write", actionsEnabled: false })
+    expect(disabledActionsView.getByTestId(tid.memberListBotPermissionsTrigger)).toBeDisabled()
+    disabledActionsView.unmount()
+  })
+
+  it("hides Bot permissions dropdown for non-admins, threads without handler, and DMs/Group DMs", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    })
+    const roster: Member[] = [
+      { id: "m-1", userId: "u-1", name: "Alice", discriminator: "0001", avatar: "A", avatarVersion: 1, role: "owner", status: "online", sub: "" },
+    ]
+
+    // Non-admin viewer (even if a callback is accidentally passed).
+    const nonAdminView = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="bot-perm-non-admin"
+            members={roster}
+            myRole="member"
+            currentUserId="u-2"
+            onSearch={vi.fn()}
+            readOnlyPosters={{
+              allowedUserIds: new Set(),
+              canManage: false,
+              botDefaultPermission: "write",
+              onSetBotDefaultPermission: vi.fn(),
+            }}
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    expect(nonAdminView.queryByTestId(tid.memberListBotPermissionsTrigger)).toBeNull()
+    nonAdminView.unmount()
+
+    // Thread/child channel (canManage true for per-member context menu, but no channel-level handler).
+    const threadView = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="bot-perm-thread"
+            members={roster}
+            myRole="admin"
+            currentUserId="u-1"
+            onSearch={vi.fn()}
+            readOnlyPosters={{
+              allowedUserIds: new Set(),
+              canManage: true,
+              botDefaultPermission: "write",
+            }}
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    expect(threadView.queryByTestId(tid.memberListBotPermissionsTrigger)).toBeNull()
+    threadView.unmount()
+
+    // DM / Group DM (no readOnlyPosters at all).
+    const dmView = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="bot-perm-dm"
+            members={roster}
+            onSearch={vi.fn()}
+            onAddMember={vi.fn()}
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    expect(dmView.queryByTestId(tid.memberListBotPermissionsTrigger)).toBeNull()
+    dmView.unmount()
+  })
+
+  it("renders matching toolbar skeleton slots and scroll-fade viewport while loading", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    })
+    const loadingView = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="loading-toolbar"
+            members={[]}
+            loading
+            onSearch={vi.fn()}
+            onAddMember={vi.fn()}
+            readOnlyPosters={{
+              allowedUserIds: new Set(),
+              canManage: true,
+              botDefaultPermission: "write",
+              onSetBotDefaultPermission: vi.fn(),
+            }}
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    const aside = loadingView.container.querySelector("aside")
+    expect(aside).not.toBeNull()
+    const toolbar = aside?.firstElementChild
+    expect(toolbar?.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(3)
+    const viewport = loadingView.container.querySelector('[data-slot="scroll-area-viewport"]')
+    expect(viewport).toHaveClass("scroll-fade-y", "scroll-fade-4")
+    loadingView.unmount()
+  })
 })

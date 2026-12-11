@@ -28,6 +28,8 @@ export type ReadOnlyPostersConfig = {
   overridesByUserId?: ReadonlyMap<string, ChannelPermission>
   onSetPermission?: (member: Member, permission: ChannelPermission) => void
   onResetPermission?: (member: Member) => void
+  onSetBotDefaultPermission?: (permission: ChannelBotDefaultPermission) => void
+  botDefaultPermissionPending?: boolean
 }
 
 type ChannelPermissionOverrideItem = {
@@ -301,6 +303,8 @@ export function useReadOnlyChannelPosters({
   viewerUserId,
   viewerRole,
   enabled,
+  onSetBotDefaultPermission,
+  botDefaultPermissionPending = false,
 }: {
   anchorChannelId: string | null
   postingPolicy: ChannelPostingPolicy
@@ -310,6 +314,8 @@ export function useReadOnlyChannelPosters({
   viewerUserId: string
   viewerRole: CommunityRole | undefined
   enabled: boolean
+  onSetBotDefaultPermission?: (permission: ChannelBotDefaultPermission) => void
+  botDefaultPermissionPending?: boolean
 }) {
   const isReadOnlyChannel = postingPolicy === "admins_only"
   const permissionsQuery = useChannelPermissionsQuery(anchorChannelId, enabled)
@@ -425,15 +431,20 @@ export function useReadOnlyChannelPosters({
       overridesByUserId: permissionsQuery.overridesByUserId,
       onSetPermission: canManagePermissions ? handleSetPermission : undefined,
       onResetPermission: canManagePermissions ? handleResetPermission : undefined,
+      onSetBotDefaultPermission: !isChildChannel && canManagePermissions ? onSetBotDefaultPermission : undefined,
+      botDefaultPermissionPending: !isChildChannel && canManagePermissions ? botDefaultPermissionPending : undefined,
     }
   }, [
     botDefaultPermission,
+    botDefaultPermissionPending,
     canManagePermissions,
     handleResetPermission,
     handleSetPermission,
     handleTogglePoster,
     hasPermissionLayer,
+    isChildChannel,
     isReadOnlyChannel,
+    onSetBotDefaultPermission,
     pendingUserIds,
     permissionsQuery.allowedUserIds,
     permissionsQuery.noAccessUserIds,

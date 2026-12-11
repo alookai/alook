@@ -3489,6 +3489,14 @@
       "kind": "composition",
       "examples": [
         {
+          "story": "web-business-member-list--resting",
+          "region": "Member list search header with admin Bot permissions dropdown"
+        },
+        {
+          "story": "web-business-member-list--bot-off-with-tabs",
+          "region": "Member list header with BotOff state and 3-tier permission tabs"
+        },
+        {
           "story": "web-business-product-compositions--channels-messages-and-composer",
           "region": "Member list: hover/click actual rows"
         }
@@ -10566,6 +10574,30 @@
       "title": "Web/Business/Loading and errors",
       "name": "Friends",
       "source": "src/storybook/stories/business/loading-and-errors.stories.tsx"
+    },
+    {
+      "id": "web-business-member-list--resting",
+      "title": "Web/Business/Member list",
+      "name": "Resting",
+      "source": "src/storybook/stories/business/member-list.stories.tsx"
+    },
+    {
+      "id": "web-business-member-list--open-menu",
+      "title": "Web/Business/Member list",
+      "name": "Open Menu",
+      "source": "src/storybook/stories/business/member-list.stories.tsx"
+    },
+    {
+      "id": "web-business-member-list--private-with-add-members",
+      "title": "Web/Business/Member list",
+      "name": "Private With Add Members",
+      "source": "src/storybook/stories/business/member-list.stories.tsx"
+    },
+    {
+      "id": "web-business-member-list--bot-off-with-tabs",
+      "title": "Web/Business/Member list",
+      "name": "Bot Off With Tabs",
+      "source": "src/storybook/stories/business/member-list.stories.tsx"
     },
     {
       "id": "web-business-embedded-message-blocks--html-preview",

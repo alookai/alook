@@ -1274,6 +1274,14 @@
     "kind": "composition",
     "examples": [
       {
+        "story": "web-business-member-list--resting",
+        "region": "Member list search header with admin Bot permissions dropdown"
+      },
+      {
+        "story": "web-business-member-list--bot-off-with-tabs",
+        "region": "Member list header with BotOff state and 3-tier permission tabs"
+      },
+      {
         "story": "web-business-product-compositions--channels-messages-and-composer",
         "region": "Member list: hover/click actual rows"
       }

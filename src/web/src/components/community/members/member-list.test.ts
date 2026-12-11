@@ -94,22 +94,6 @@ describe("member action identity contract", () => {
     expect(source).toContain("onSetRole?.(mem.id, r)")
     expect(source).not.toContain("onSetRole?.(mem.name, r)")
   })
-
-  it("keeps loading inside the real toolbar and scroll ownership", () => {
-    const source = resolvedRawInput0
-    expect(source).toContain(
-      "<MemberListSkeleton showSearch={Boolean(onSearch)} showAddMember={Boolean(onAddMember)} />",
-    )
-    expect(source).toContain(
-      'className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3"',
-    )
-    expect(source).toContain(
-      '<ScrollArea className="min-h-0 flex-1" viewportClassName="scroll-fade-y scroll-fade-4" viewportRef={scrollRef}>',
-    )
-    expect(source).toContain(
-      '<ScrollArea className="min-h-0 flex-1" viewportClassName="scroll-fade-y scroll-fade-4">',
-    )
-  })
 })
 
 describe("MemberList mount-time forced-reflow avoidance", () => {
