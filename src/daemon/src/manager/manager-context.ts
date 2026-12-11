@@ -63,7 +63,6 @@ export interface ManagerRuntimeHost {
   shuttingDown: boolean;
   nextSpawnOrdinal(): number;
   nextDaemonTurnOrdinal(): number;
-  nextDeliveryOrdinal(): number;
 
   dispatch(event: ManagerEvent, capturedOwner?: ActiveSpawnState): ManagerEffect[];
   applyEffect(effect: ManagerEffect): void;

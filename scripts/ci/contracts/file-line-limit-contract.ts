@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { basename, relative, resolve } from "node:path"
 
 export const MAX_PRODUCTION_FILE_LINES = 1_000
@@ -7,6 +7,7 @@ export const GUARDED_PRODUCTION_ROOTS = [
   "src/web",
   "src/shared",
   "src/daemon",
+  "src/desktop",
   "src/ws-do",
   "src/queue-worker",
   "src/email-worker",
@@ -44,10 +45,14 @@ const SKIPPED_DIRS = new Set([
   ".git",
 ])
 
-const INCLUDED_EXT_RE = /\.(?:js|mjs|cjs|ts|tsx|mts|cts)$/
+const INCLUDED_EXT_RE = /\.(?:js|jsx|mjs|cjs|ts|tsx|mts|cts)$/
 const DECLARATION_FILE_RE = /\.d\.(?:ts|mts|cts)$/
 const TEST_FILE_RE = /\.(?:test|spec|harness)\.[^/]+$/
 const TEST_DIR_RE = /(?:^|\/)(?:__tests__|test|tests|test-fixtures|test-utils|fixtures)(?:\/|$)/
+
+function compareCodePoint(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
 
 function isInGuardedRoot(relPath: string): boolean {
   return GUARDED_PRODUCTION_ROOTS.some(
@@ -68,7 +73,7 @@ export function isGuardedProductionSourceFile(relPath: string): boolean {
 
 export function countSourceLines(content: string): number {
   if (content.length === 0) return 0
-  const normalized = content.replaceAll("\r\n", "\n")
+  const normalized = content.replace(/\r\n?/g, "\n")
   const trimmed = normalized.endsWith("\n") ? normalized.slice(0, -1) : normalized
   return trimmed.length === 0 ? 0 : trimmed.split("\n").length
 }
@@ -76,13 +81,17 @@ export function countSourceLines(content: string): number {
 function collectProductionFiles(root: string, directory: string, out: string[] = []): string[] {
   if (!existsSync(directory)) return out
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const fullPath = resolve(directory, entry.name)
     if (entry.isDirectory()) {
       if (SKIPPED_DIRS.has(entry.name)) continue
-      collectProductionFiles(root, resolve(directory, entry.name), out)
+      collectProductionFiles(root, fullPath, out)
       continue
     }
-    if (!entry.isFile()) continue
-    const fullPath = resolve(directory, entry.name)
+    if (!entry.isFile()) {
+      if (!entry.isSymbolicLink()) continue
+      const targetStat = statSync(fullPath, { throwIfNoEntry: false })
+      if (!targetStat?.isFile()) continue
+    }
     const relPath = relative(root, fullPath).replaceAll("\\", "/")
     if (!isGuardedProductionSourceFile(relPath)) continue
     out.push(relPath)
@@ -96,7 +105,7 @@ export function scanProductionFileLineCounts(
 ): Map<string, number> {
   const counts = new Map<string, number>()
   if (lineCountsOverride) {
-    for (const [rawPath, lines] of Object.entries(lineCountsOverride).sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [rawPath, lines] of Object.entries(lineCountsOverride).sort(([a], [b]) => compareCodePoint(a, b))) {
       const relPath = rawPath.replaceAll("\\", "/")
       if (!isGuardedProductionSourceFile(relPath)) continue
       counts.set(relPath, lines)
@@ -108,7 +117,7 @@ export function scanProductionFileLineCounts(
   for (const guardedRoot of GUARDED_PRODUCTION_ROOTS) {
     collectProductionFiles(root, resolve(root, guardedRoot), files)
   }
-  files.sort((a, b) => a.localeCompare(b))
+  files.sort(compareCodePoint)
   for (const relPath of files) {
     counts.set(relPath, countSourceLines(readFileSync(resolve(root, relPath), "utf8")))
   }
@@ -132,7 +141,7 @@ export function validateFileLineLimits(
   }
 
   const ratchetKeys = Object.keys(ratchet.maxLinesByFile)
-  const sortedRatchetKeys = [...ratchetKeys].sort((a, b) => a.localeCompare(b))
+  const sortedRatchetKeys = [...ratchetKeys].sort(compareCodePoint)
   if (JSON.stringify(ratchetKeys) !== JSON.stringify(sortedRatchetKeys)) {
     violations.push("file-line-limit-ratchet.json keys must remain sorted lexicographically.")
   }
@@ -152,7 +161,7 @@ export function validateFileLineLimits(
     }
   }
 
-  for (const [relPath, allowed] of Object.entries(ratchet.maxLinesByFile).sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [relPath, allowed] of Object.entries(ratchet.maxLinesByFile).sort(([a], [b]) => compareCodePoint(a, b))) {
     if (!Number.isInteger(allowed) || allowed <= maxLines) {
       violations.push(
         `Invalid ratchet cap for "${relPath}": expected integer > ${maxLines}, received ${String(allowed)}.`,

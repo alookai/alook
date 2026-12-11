@@ -23,14 +23,15 @@ describe("production file line-limit ratchet contract", () => {
     expect(Object.keys(report.overLimitFiles).sort()).toEqual(Object.keys(ratchet.maxLinesByFile).sort())
   })
 
-  it("counts LF, CRLF, and no-trailing-newline source lines accurately", () => {
+  it("counts LF, CRLF, CR-only, and no-trailing-newline source lines accurately", () => {
     expect(countSourceLines("")).toBe(0)
     expect(countSourceLines("\n")).toBe(0)
     expect(countSourceLines("a\nb\nc\n")).toBe(3)
     expect(countSourceLines("a\r\nb\r\nc")).toBe(3)
+    expect(countSourceLines("a\rb\rc\r")).toBe(3)
   })
 
-  it("rejects new >1,000-line production files and growth above ratchet caps while ignoring tests and declarations", () => {
+  it("rejects new >1,000-line production files (including .jsx and src/desktop) and growth above ratchet caps while ignoring tests and declarations", () => {
     const fixtureRatchet: FileLineLimitRatchet = {
       schemaVersion: 1,
       policy: "test",
@@ -44,6 +45,8 @@ describe("production file line-limit ratchet contract", () => {
         "src/daemon/src/new-monster.ts": 1001,
         "src/daemon/src/new-monster.test.ts": 2500,
         "src/daemon/src/types.d.ts": 1500,
+        "src/desktop/scripts/big.mjs": 1002,
+        "src/web/src/components/big.jsx": 1003,
         "src/web/src/test/fixture-helper.ts": 1400,
         "src/web/src/legacy.ts": 1201,
         "src/web/src/ok.ts": 1000,
@@ -51,6 +54,8 @@ describe("production file line-limit ratchet contract", () => {
     })
     expect(report.violations).toEqual([
       'Production file "src/daemon/src/new-monster.ts" has 1001 lines (limit 1000). Split it into cohesive modules instead of adding it to file-line-limit-ratchet.json.',
+      'Production file "src/desktop/scripts/big.mjs" has 1002 lines (limit 1000). Split it into cohesive modules instead of adding it to file-line-limit-ratchet.json.',
+      'Production file "src/web/src/components/big.jsx" has 1003 lines (limit 1000). Split it into cohesive modules instead of adding it to file-line-limit-ratchet.json.',
       'Ratcheted file "src/web/src/legacy.ts" grew beyond its cap: actual=1201, allowed=1200. Reduce or split it instead of raising the cap.',
     ])
   })

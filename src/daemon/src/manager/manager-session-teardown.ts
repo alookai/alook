@@ -10,7 +10,6 @@ import {
 import { mergeTypingChannelScopes } from "./typing-scope-tracker.js";
 
 export interface SessionLifecycleHandlers {
-  clearHandshakeTimer: () => void;
   reportSpawnFailure: (reason: string, options?: { message?: string; scope?: "spawn" | "handshake_timeout" }) => void;
   teardown: (result: AgentSessionResult) => void;
   onEvent: (event: ManagedEvent) => void;
@@ -293,5 +292,5 @@ export function createSessionLifecycleHandlers(
       }
     : undefined;
 
-  return { clearHandshakeTimer, reportSpawnFailure, teardown, onEvent, failedOpen, prepareDeliveryBatch };
+  return { reportSpawnFailure, teardown, onEvent, failedOpen, prepareDeliveryBatch };
 }

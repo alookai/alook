@@ -8,6 +8,7 @@ import {
   driverError,
   emptySemanticAssembler,
   metricNow,
+  QUEUED_BATCH_SEPARATOR,
   StructuredLaneAdmissionError,
   takeBatch,
 } from "./logical-session-types.js";
@@ -227,7 +228,7 @@ async function startSessionTurn<Specs, Id extends BackendId<Specs>>(
   ctx.toolBoundaryFlushDisabled = false;
   ctx.state = "starting";
   const generation = ctx.lifecycleGeneration;
-  const text = messages.map((message) => message.text).join("\n\n");
+  const text = messages.map((message) => message.text).join(QUEUED_BATCH_SEPARATOR);
   const admission: TurnAdmission = {
     messages,
     turnId,

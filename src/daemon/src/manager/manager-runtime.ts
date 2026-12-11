@@ -110,7 +110,7 @@ export class AgentProcessManager {
       this.opts.stoppingStuckThresholdMs,
       this.opts.idleResetTimeoutMs,
     );
-    const hostBase = {
+    const hostBase: Omit<ManagerRuntimeHost, "state" | "shuttingDown"> = {
       sessions: this.sessions,
       runtimeConfigs: this.runtimeConfigs,
       appliedRuntimeConfigs: this.appliedRuntimeConfigs,
@@ -132,7 +132,6 @@ export class AgentProcessManager {
       log: this.log,
       nextSpawnOrdinal: () => this.nextSpawnOrdinal++,
       nextDaemonTurnOrdinal: () => this.nextDaemonTurnOrdinal++,
-      nextDeliveryOrdinal: () => this.nextDeliveryOrdinal++,
       dispatch: (event: ManagerEvent, capturedOwner?: ActiveSpawnState) => this.dispatch(event, capturedOwner),
       applyEffect: (effect: ManagerEffect) => this.applyEffect(effect),
       traceOwnerFor: (agentId: string, captured?: ActiveSpawnState) => this.traceOwnerFor(agentId, captured),
@@ -201,7 +200,7 @@ export class AgentProcessManager {
     this.host = Object.defineProperties(hostBase, {
       state: { get: () => this.state, set: (next: ManagerState) => { this.state = next; }, enumerable: true },
       shuttingDown: { get: () => this.shuttingDown, set: (next: boolean) => { this.shuttingDown = next; }, enumerable: true },
-    }) as unknown as ManagerRuntimeHost;
+    }) as ManagerRuntimeHost;
   }
 
   register(agentId: string, launch?: {
