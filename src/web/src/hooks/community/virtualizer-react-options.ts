@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type RefObject } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { measureElement, observeElementRect, type Rect, type Virtualizer } from "@tanstack/react-virtual"
 
 export const COMMUNITY_VIRTUALIZER_REACT_OPTIONS = {
@@ -85,4 +85,22 @@ export function useDeferredVirtualizerScrollElement<T extends Element>(
     return () => cancelAnimationFrame(id)
   }, [])
   return useCallback(() => (ready ? scrollRef.current : null), [ready, scrollRef])
+}
+
+/**
+ * Re-measures a virtualizer after an in-place item reorder (e.g. pinning or
+ * unpinning a DM) so cached item positions update immediately without forcing
+ * an extra measure pass on initial mount.
+ */
+export function useVirtualizerOrderMeasure<TScrollElement extends Element, TItemElement extends Element>(
+  virtualizer: Virtualizer<TScrollElement, TItemElement>,
+  orderKey: string,
+): void {
+  const prevOrderKeyRef = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    if (prevOrderKeyRef.current !== null && prevOrderKeyRef.current !== orderKey) {
+      virtualizer.measure()
+    }
+    prevOrderKeyRef.current = orderKey
+  }, [orderKey, virtualizer])
 }

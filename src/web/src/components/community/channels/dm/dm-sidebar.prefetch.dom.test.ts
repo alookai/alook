@@ -288,7 +288,7 @@ describe("DmSidebar navigation intent", () => {
     expect(onTogglePinDm).toHaveBeenCalledWith(expect.objectContaining({ id: "dm_regular", pinnedAt: null }))
   })
 
-  it("flattens touching inner corners across 1, 2, and 3+ consecutive pinned rows and preserves group radii when active or unpinned", () => {
+  it("renders pinned DMs as normal rows sorted first without resting highlight or a divider before unpinned rows", () => {
     const makeDm = (id: string, name: string, pinnedAt: string | null) => ({
       id,
       userId: `user_${id}`,
@@ -299,33 +299,7 @@ describe("DmSidebar navigation intent", () => {
       pinnedAt,
     })
 
-    // 0 pinned rows: no data-pinned-group, standard rounded-md.
     const view = render(createElement(DmSidebar, {
-      dms: [makeDm("a", "Alice", null), makeDm("b", "Bob", null)],
-      activeDm: null,
-      onPickDm: vi.fn(),
-      onShowFriends: vi.fn(),
-    }))
-    const rowA0 = view.getByTestId(tid.dmRow("a"))
-    expect(rowA0).not.toHaveAttribute("data-pinned-group")
-    expect(rowA0).toHaveClass("rounded-md")
-
-    // 1 pinned row: single -> rounded-md, unpinned sibling below keeps rounded-md without data-pinned-group.
-    view.rerender(createElement(DmSidebar, {
-      dms: [makeDm("a", "Alice", "2026-12-09T12:00:00.000Z"), makeDm("b", "Bob", null)],
-      activeDm: "a",
-      onPickDm: vi.fn(),
-      onShowFriends: vi.fn(),
-    }))
-    const rowA1 = view.getByTestId(tid.dmRow("a"))
-    const rowB1 = view.getByTestId(tid.dmRow("b"))
-    expect(rowA1).toHaveAttribute("data-pinned-group", "single")
-    expect(rowA1).toHaveClass("rounded-md", "bg-sidebar-accent")
-    expect(rowB1).not.toHaveAttribute("data-pinned-group")
-    expect(rowB1).toHaveClass("rounded-md")
-
-    // 2 consecutive pinned rows: top (rounded-t-md rounded-b-none) + bottom (rounded-t-none rounded-b-md).
-    view.rerender(createElement(DmSidebar, {
       dms: [
         makeDm("a", "Alice", "2026-12-09T12:00:00.000Z"),
         makeDm("b", "Bob", "2026-12-09T11:00:00.000Z"),
@@ -335,36 +309,111 @@ describe("DmSidebar navigation intent", () => {
       onPickDm: vi.fn(),
       onShowFriends: vi.fn(),
     }))
-    const rowA2 = view.getByTestId(tid.dmRow("a"))
-    const rowB2 = view.getByTestId(tid.dmRow("b"))
-    const rowC2 = view.getByTestId(tid.dmRow("c"))
-    expect(rowA2).toHaveAttribute("data-pinned-group", "top")
-    expect(rowA2).toHaveClass("rounded-t-md", "rounded-b-none")
-    expect(rowB2).toHaveAttribute("data-pinned-group", "bottom")
-    expect(rowB2).toHaveClass("rounded-t-none", "rounded-b-md", "bg-sidebar-accent")
-    expect(rowC2).not.toHaveAttribute("data-pinned-group")
-    expect(rowC2).toHaveClass("rounded-md")
 
-    // 3 consecutive pinned rows (with middle active): top + middle (rounded-none) + bottom.
-    view.rerender(createElement(DmSidebar, {
+    const rowA = view.getByTestId(tid.dmRow("a"))
+    expect(rowA).toHaveAttribute("data-pinned", "true")
+    expect(rowA).not.toHaveAttribute("data-pinned-group")
+    expect(rowA).toHaveClass("rounded-md")
+    expect(rowA).not.toHaveClass("bg-sidebar-accent/35")
+
+    const rowB = view.getByTestId(tid.dmRow("b"))
+    expect(rowB).toHaveAttribute("data-pinned", "true")
+    expect(rowB).toHaveClass("rounded-md", "bg-sidebar-accent")
+
+    const rowC = view.getByTestId(tid.dmRow("c"))
+    expect(rowC).not.toHaveAttribute("data-pinned")
+    expect(rowC).toHaveClass("rounded-md")
+
+    const dmList = view.container.querySelector('[data-slot="dm-sidebar-list"]')!
+    expect(dmList.querySelector('[data-slot="separator"]')).toBeNull()
+  })
+
+  it("reserves trailing clearance on hover/focus so the pin button never overlaps unread indicators", () => {
+    const renderer = render(createElement(DmSidebar, {
       dms: [
-        makeDm("a", "Alice", "2026-12-09T12:00:00.000Z"),
-        makeDm("b", "Bob", "2026-12-09T11:00:00.000Z"),
-        makeDm("c", "Carol", "2026-12-09T10:00:00.000Z"),
-        makeDm("d", "Devon", null),
+        {
+          id: "dm_pinned",
+          userId: "user_1",
+          name: "Alice",
+          avatar: "A",
+          status: "online" as const,
+          preview: "Pinned thread",
+          pinnedAt: "2026-12-09T10:00:00.000Z",
+          unread: true,
+        },
+        {
+          id: "dm_regular",
+          userId: "user_2",
+          name: "Claudette",
+          avatar: "C",
+          status: "online" as const,
+          preview: "Unread reply",
+          pinnedAt: null,
+          unread: true,
+        },
       ],
-      activeDm: "b",
+      activeDm: null,
       onPickDm: vi.fn(),
       onShowFriends: vi.fn(),
+      onTogglePinDm: vi.fn(),
     }))
-    expect(view.getByTestId(tid.dmRow("a"))).toHaveAttribute("data-pinned-group", "top")
-    expect(view.getByTestId(tid.dmRow("a"))).toHaveClass("rounded-t-md", "rounded-b-none")
-    expect(view.getByTestId(tid.dmRow("b"))).toHaveAttribute("data-pinned-group", "middle")
-    expect(view.getByTestId(tid.dmRow("b"))).toHaveClass("rounded-none", "bg-sidebar-accent")
-    expect(view.getByTestId(tid.dmRow("c"))).toHaveAttribute("data-pinned-group", "bottom")
-    expect(view.getByTestId(tid.dmRow("c"))).toHaveClass("rounded-t-none", "rounded-b-md")
-    expect(view.getByTestId(tid.dmRow("d"))).not.toHaveAttribute("data-pinned-group")
-    expect(view.getByTestId(tid.dmRow("d"))).toHaveClass("rounded-md")
+
+    const regularRow = renderer.getByTestId(tid.dmRow("dm_regular"))
+    expect(regularRow).toHaveClass("group-hover/dm-row:pr-9", "group-focus-within/dm-row:pr-9")
+    expect(regularRow.querySelector('[data-slot="dm-sidebar-unread-indicator"]')).not.toBeNull()
+
+    const pinButton = renderer.getByTestId(tid.dmPinToggle("dm_regular"))
+    expect(pinButton).toHaveClass("pointer-events-none", "right-2", "group-hover/dm-row:pointer-events-auto")
+    expect(pinButton.parentElement).toHaveClass("group/dm-row")
+  })
+
+  it("recomputes row positions cleanly when pinning reorders DMs", () => {
+    const alice = {
+      id: "dm_a",
+      userId: "user_a",
+      name: "Alice",
+      avatar: "A",
+      status: "online" as const,
+      preview: "Latest",
+      pinnedAt: null as string | null,
+    }
+    const claudette = {
+      id: "dm_c",
+      userId: "user_c",
+      name: "Claudette",
+      avatar: "C",
+      status: "online" as const,
+      preview: "Earlier",
+      pinnedAt: null as string | null,
+    }
+    const view = render(createElement(DmSidebar, {
+      dms: [alice, claudette],
+      activeDm: null,
+      onPickDm: vi.fn(),
+      onShowFriends: vi.fn(),
+      onTogglePinDm: vi.fn(),
+    }))
+
+    const rowWrapper = (id: string) => view.getByTestId(tid.dmRow(id)).closest<HTMLElement>("[data-index]")!
+    expect(rowWrapper("dm_a")).toHaveAttribute("data-index", "0")
+    expect(rowWrapper("dm_c")).toHaveAttribute("data-index", "1")
+    expect(rowWrapper("dm_a").style.transform).toContain("0px")
+    expect(rowWrapper("dm_c").style.transform).toContain("48px")
+
+    // Pin Claudette -> moves to index 0 and Alice shifts cleanly to index 1.
+    view.rerender(createElement(DmSidebar, {
+      dms: [{ ...claudette, pinnedAt: "2026-12-11T08:00:00.000Z" }, alice],
+      activeDm: null,
+      onPickDm: vi.fn(),
+      onShowFriends: vi.fn(),
+      onTogglePinDm: vi.fn(),
+    }))
+
+    expect(rowWrapper("dm_c")).toHaveAttribute("data-index", "0")
+    expect(rowWrapper("dm_a")).toHaveAttribute("data-index", "1")
+    expect(rowWrapper("dm_c").style.transform).toContain("0px")
+    expect(rowWrapper("dm_a").style.transform).toContain("48px")
+    expect(view.getByTestId(tid.dmPinnedBadge("dm_c"))).toBeInTheDocument()
   })
 })
 
