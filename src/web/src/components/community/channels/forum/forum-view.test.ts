@@ -522,6 +522,19 @@ describe("ForumView filter bar / composer swap", () => {
     expect(all).toContain("h-7")
     expect(all).not.toContain("ring-inset")
   })
+
+  it("switches toolbar layout by pane width via @container without viewport hidden classes", () => {
+    const html = renderWithAvailableTags([makePost()], ["design", "bug"])
+    expect(html).not.toContain("hidden w-36 sm:block")
+    expect(html).not.toContain("sm:inline-flex")
+    expect(html).toContain("@container/forum-toolbar")
+    expect(html).toContain("@min-[560px]/forum-toolbar:flex-row")
+    expect(html).toContain("@min-[560px]/forum-toolbar:order-1")
+    expect(html).toContain("@min-[560px]/forum-toolbar:order-2")
+    expect(html).toContain("@min-[768px]/forum-toolbar:w-44")
+    expect(html).toContain('aria-label="Filter forum posts"')
+    expect(html).toContain('aria-label="Sort posts: Recent activity"')
+  })
 })
 
 describe("ForumView post card messageCount guard", () => {
