@@ -1485,7 +1485,8 @@
 }
 
 /* Forum: frameless rows and filter bar; neutral hover */
-.theme [data-testid^="community-forum-post-"],
+.theme [data-slot="community-forum-post"],
+.theme [data-slot="community-forum-post-skeleton"],
 .theme [data-testid="community-forum-tag-scroller"],
 .theme [data-testid="community-forum-filter-bar"] {
   border-bottom-color: transparent !important;
@@ -1493,7 +1494,7 @@
 .theme [class~="hover:bg-accent/45"]:hover {
   background-color: color-mix(in oklab, var(--tn-text) 3.5%, transparent) !important;
 }
-.theme [data-testid^="community-forum-post-"] {
+.theme :is([data-slot="community-forum-post"], [data-slot="community-forum-post-skeleton"]) {
   border-radius: 14px;
 }
 

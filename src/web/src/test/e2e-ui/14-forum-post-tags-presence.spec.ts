@@ -34,13 +34,18 @@ test.describe("forum post tags + participant avatars", () => {
 
     const card = page.getByTestId(tid.forumThreadCard(threadId))
     await expect(card).toBeVisible({ timeout: 20_000 })
+    await expect(card).toHaveAttribute("data-slot", "community-forum-post")
+    await expect(card).toHaveCSS("border-radius", "14px")
+    await expect(page.getByTestId(tid.forumPostList)).toHaveCSS("border-radius", "0px")
 
     // No tags yet → no filter-bar chip for the post's future tags.
     await expect(page.getByTestId(tid.forumTagChip("alpha"))).toHaveCount(0)
 
     // Hover reveals the tag-edit icon; open the dialog and add two tags.
     await card.hover()
-    await page.getByTestId(tid.forumThreadTagBtn(threadId)).click()
+    const tagBtn = page.getByTestId(tid.forumThreadTagBtn(threadId))
+    await expect(tagBtn).not.toHaveCSS("border-radius", "14px")
+    await tagBtn.click()
     await expect(page.getByTestId(tid.forumTagDialog)).toBeVisible({ timeout: 10_000 })
     for (const t of ["alpha", "beta"]) {
       await page.getByPlaceholder("Add a tag…").fill(t)

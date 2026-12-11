@@ -399,7 +399,13 @@ test.describe("channel & member admin", () => {
     const announcementsId = createdBody.channel.id
 
     // 2. Verify sidebar lock icon, non-clickable header badge, and right-aligned clickable Read-only chip above composer.
-    await expect(alicePage.getByTestId(tid.channelRowReadOnly(announcementsId))).toBeVisible({ timeout: 15_000 })
+    const announcementsRow = alicePage.getByTestId(tid.channelRow(announcementsId))
+    const announcementsLock = alicePage.getByTestId(tid.channelRowReadOnly(announcementsId))
+    await expect(announcementsLock).toBeVisible({ timeout: 15_000 })
+    await expect(announcementsRow).toHaveAttribute("data-channel-tree-row", announcementsId)
+    await expect(announcementsRow).toHaveCSS("border-radius", "10px")
+    await expect(announcementsLock).not.toHaveAttribute("data-channel-tree-row")
+    await expect(announcementsLock).toHaveCSS("border-radius", "0px")
     await expect(alicePage.getByTestId(tid.channelReadOnlyBadge)).toBeVisible({ timeout: 15_000 })
     await expect(alicePage.getByTestId(tid.channelReadOnlyWriterNotice)).toContainText("Read-only")
     await expect(alicePage.getByTestId(tid.composerInput)).toBeVisible()

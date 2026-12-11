@@ -209,6 +209,8 @@ test.describe("channel following bots live status card", () => {
     await expect(toggle).toContainText("1")
     await expect(rowIndicator).toBeVisible({ timeout: 15_000 })
     await expect(rowIndicator).toHaveAttribute("aria-label", `${bot1Name} is running`)
+    await expect(rowIndicator).not.toHaveAttribute("data-channel-tree-row")
+    await expect(rowIndicator).toHaveCSS("border-radius", "0px")
     expect(liveFollowingGets).toBe(0)
 
     // Open floating card -> Bot 1 visible as Running.

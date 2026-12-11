@@ -112,6 +112,7 @@ export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUs
     <div
       role="button"
       tabIndex={0}
+      data-slot="community-forum-post"
       data-page-swipe-navigation-row=""
       data-msg-id={p.openerMessageId || undefined}
       data-testid={tid.forumThreadCard(p.id)}
