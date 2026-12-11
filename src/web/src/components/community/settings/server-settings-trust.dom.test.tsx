@@ -307,6 +307,7 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
       />,
     )
     await user.type(createView.getByLabelText("Channel name"), "release-updates")
+    await user.click(createView.getByTestId(tid.createChannelAdvancedToggle))
     await user.click(createView.getByTestId(tid.channelReadOnlySwitch))
     await user.click(createView.getByTestId(tid.createChannelSubmit))
     expect(createOnSubmit).toHaveBeenCalledWith({

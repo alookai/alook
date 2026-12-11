@@ -1,8 +1,9 @@
 "use client"
 
+import { useId } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import { Bot, CircleHelp, Lock } from "@/components/icons/lucide"
+import { Bot, ChevronRight, CircleHelp, Lock } from "@/components/icons/lucide"
 import { EntityIcon } from "../entity-icon"
 import { CreateDialogShell } from "./create-dialog-shell"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -62,6 +63,9 @@ export function CreateChannelDialog({
   const [name, setName] = useAtom(useCreateAtom(initialName))
   const [postingPolicy, setPostingPolicy] = useAtom(useCreateAtom<ChannelPostingPolicy>(initialPostingPolicy))
   const [botDefaultPermission, setBotDefaultPermission] = useAtom(useCreateAtom<ChannelBotDefaultPermission>(initialBotDefaultPermission))
+  const [advancedOpen, setAdvancedOpen] = useAtom(useCreateAtom(false))
+  const advancedPanelId = useId()
+  const hasAdvancedOptions = canEditPostingPolicy || canEditBotDefaultPermission
   const trimmedName = name.trim()
   const dirty = editing
     ? trimmedName !== initialName.trim()
@@ -80,6 +84,12 @@ export function CreateChannelDialog({
     BOT_PERMISSION_OPTIONS.find((o) => o.value === botDefaultPermission) ?? BOT_PERMISSION_OPTIONS[0]!
   const showBotPermissionTightenHelp =
     editing && initialBotDefaultPermission === "write" && botDefaultPermission !== "write"
+  const advancedSummary = [
+    canEditPostingPolicy && postingPolicy === "admins_only" ? "Read-only" : null,
+    canEditBotDefaultPermission && botDefaultPermission !== "write"
+      ? `Bots: ${selectedBotPermissionOption.label}`
+      : null,
+  ].filter(Boolean).join(" · ")
 
   const namePreview = previewSlug(name)
   const submit = () => {
@@ -93,64 +103,10 @@ export function CreateChannelDialog({
     onClose()
   }
 
-  return (
-    <CreateDialogShell
-      dirty={dirty}
-      onClose={onClose}
-      title={`${editing ? "Edit channel" : "New channel"}${category ? ` in ${category}` : ""}`}
-      footer={(requestClose) => (
-        <>
-          <Button variant="ghost" size="sm" onClick={requestClose}>Cancel</Button>
-          <Button size="sm" data-testid={tid.createChannelSubmit} onClick={submit} disabled={!namePreview.slug || (editing && !dirty)}>{editing ? "Save" : "Create Channel"}</Button>
-        </>
-      )}
-    >
-        <div className="min-w-0 space-y-4 px-5 pb-5 pt-2">
-          {/* Channel name = hero: large inline title input, glyph in front. */}
-          <div>
-            <div className="flex items-center gap-2">
-              <EntityIcon kind={type} className="size-6 shrink-0 text-muted-foreground" />
-              <Input variant="frameless"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                onKeyDown={onEnterSubmit(submit)}
-                placeholder="new-channel"
-                autoFocus
-                aria-label="Channel name"
-                className="w-full rounded-none border-0 border-b border-transparent bg-transparent p-0 text-[30px] font-medium leading-tight tracking-tight shadow-none outline-none placeholder:font-normal placeholder:text-muted-foreground/40 focus-visible:border-ring focus-visible:ring-0"
-              />
-            </div>
-            <div className="mt-1 pl-8">
-              <SlugHint {...namePreview} />
-            </div>
-          </div>
-          {/* Channel type = secondary: quiet vertical list, selected row tinted + check. */}
-          {!editing && (
-            <div>
-              <div className="mb-1 text-xs text-muted-foreground">Type</div>
-              <RadioGroup value={type} onValueChange={(value) => setType(value as ChannelType)} aria-label="Channel type" className="gap-1">
-                {options.map((o) => (
-                  <FieldLabel
-                    key={o.value}
-                    data-selected={type === o.value || undefined}
-                    className={[
-                      "flex w-full items-center gap-3 rounded-lg border p-2 text-left cursor-pointer transition-colors",
-                      type === o.value ? "bg-accent" : "hover:bg-accent/40",
-                    ].join(" ")}
-                  >
-                    <RadioGroupItem value={o.value} />
-                    <EntityIcon kind={o.value} className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-medium">{o.label}</span>
-                      <span className="block text-xs text-muted-foreground">{o.desc}</span>
-                    </span>
-                  </FieldLabel>
-                ))}
-              </RadioGroup>
-            </div>
-          )}
+  const permissionFields = (
+    <>
           {canEditPostingPolicy && (
-            <div className="flex items-center gap-2.5 border-t border-border/60 pt-3">
+            <div className={cn("flex items-center gap-2.5", editing && "border-t border-border/60 pt-3")}>
               <Lock className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center justify-between gap-2">
@@ -169,7 +125,7 @@ export function CreateChannelDialog({
             </div>
           )}
           {canEditBotDefaultPermission && (
-            <div className="flex items-center gap-2.5 border-t border-border/60 pt-3">
+            <div className={cn("flex items-center gap-2.5", (editing || canEditPostingPolicy) && "border-t border-border/60 pt-3")}>
               <Bot className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -238,6 +194,105 @@ export function CreateChannelDialog({
                 </p>
               </div>
             </div>
+          )}
+    </>
+  )
+
+  return (
+    <CreateDialogShell
+      dirty={dirty}
+      onClose={onClose}
+      title={`${editing ? "Edit channel" : "New channel"}${category ? ` in ${category}` : ""}`}
+      footer={(requestClose) => (
+        <>
+          <Button variant="ghost" size="sm" onClick={requestClose}>Cancel</Button>
+          <Button size="sm" data-testid={tid.createChannelSubmit} onClick={submit} disabled={!namePreview.slug || (editing && !dirty)}>{editing ? "Save" : "Create Channel"}</Button>
+        </>
+      )}
+    >
+        <div className="min-w-0 space-y-4 px-5 pb-5 pt-2">
+          {/* Channel name = hero: large inline title input, glyph in front. */}
+          <div>
+            <div className="flex items-center gap-2">
+              <EntityIcon kind={type} className="size-6 shrink-0 text-muted-foreground" />
+              <Input variant="frameless"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                onKeyDown={onEnterSubmit(submit)}
+                placeholder="new-channel"
+                autoFocus
+                aria-label="Channel name"
+                className="w-full rounded-none border-0 border-b border-transparent bg-transparent p-0 text-[30px] font-medium leading-tight tracking-tight shadow-none outline-none placeholder:font-normal placeholder:text-muted-foreground/40 focus-visible:border-ring focus-visible:ring-0"
+              />
+            </div>
+            <div className="mt-1 pl-8">
+              <SlugHint {...namePreview} />
+            </div>
+          </div>
+          {/* Channel type = secondary: quiet vertical list, selected row tinted + check. */}
+          {!editing && (
+            <div>
+              <div className="mb-1 text-xs text-muted-foreground">Type</div>
+              <RadioGroup value={type} onValueChange={(value) => setType(value as ChannelType)} aria-label="Channel type" className="gap-1">
+                {options.map((o) => (
+                  <FieldLabel
+                    key={o.value}
+                    data-selected={type === o.value || undefined}
+                    className={[
+                      "flex w-full items-center gap-3 rounded-lg border p-2 text-left cursor-pointer transition-colors",
+                      type === o.value ? "bg-accent" : "hover:bg-accent/40",
+                    ].join(" ")}
+                  >
+                    <RadioGroupItem value={o.value} />
+                    <EntityIcon kind={o.value} className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium">{o.label}</span>
+                      <span className="block text-xs text-muted-foreground">{o.desc}</span>
+                    </span>
+                  </FieldLabel>
+                ))}
+              </RadioGroup>
+            </div>
+          )}
+          {hasAdvancedOptions && (
+            editing ? (
+              permissionFields
+            ) : (
+              <div className="border-t border-border/60 pt-2">
+                <button
+                  type="button"
+                  data-testid={tid.createChannelAdvancedToggle}
+                  aria-expanded={advancedOpen}
+                  aria-controls={advancedPanelId}
+                  onClick={() => setAdvancedOpen((open) => !open)}
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md py-1 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <ChevronRight
+                      className={cn(
+                        "size-3.5 shrink-0 transition-transform duration-150",
+                        advancedOpen && "rotate-90",
+                      )}
+                      aria-hidden="true"
+                    />
+                    <span>Advanced</span>
+                  </span>
+                  {!advancedOpen && advancedSummary && (
+                    <span className="min-w-0 truncate font-normal text-foreground/80">
+                      {advancedSummary}
+                    </span>
+                  )}
+                </button>
+                {advancedOpen && (
+                  <div
+                    id={advancedPanelId}
+                    className="mt-2.5 space-y-3 rounded-lg border border-border/60 bg-muted/25 p-3"
+                  >
+                    {permissionFields}
+                  </div>
+                )}
+              </div>
+            )
           )}
         </div>
     </CreateDialogShell>

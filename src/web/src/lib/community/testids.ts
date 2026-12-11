@@ -105,6 +105,7 @@ export const tid = {
   createServerSubmit: "community-create-server-submit",
   createServerName: "community-create-server-name",
   createChannelSubmit: "community-create-channel-submit",
+  createChannelAdvancedToggle: "community-create-channel-advanced-toggle",
   settingsShell: "community-settings-shell",
   settingsNav: "community-settings-nav",
   settingsContent: "community-settings-content",
