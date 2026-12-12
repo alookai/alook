@@ -11,6 +11,7 @@ import {
   findMessageRowsContainer,
   queryMessageBodyById,
   queryNewDivider,
+  queryRowByKey,
   rowMessageBody,
 } from "@/lib/community/navigation/conversation-dom-contract"
 import type { MessagePositionState } from "@/lib/community/messages/message-position"
@@ -23,6 +24,7 @@ export type ReadingAnchor = { anchorId: string; anchorKey: string | null; viewpo
 export type ReconcileTrigger = "layout-append" | "layout-prepend" | "viewport-resize" | "footer-resize" | "content-resize" | "keyboard-settle" | "resume" | "jump"
 
 export type VirtualizerItemBounds = {
+  index?: number
   start: number
   end: number
   size: number
@@ -143,6 +145,33 @@ export function computeLoadedBelowCount(
     }
   }
   return computeBelowCount(items, lastVisible)
+}
+
+export function resolveAnchorBounds(
+  root: HTMLDivElement,
+  props: { items: FlatItem[]; virtualizerBridge?: VirtualizerScrollBridge },
+  anchor: ReadingAnchor,
+) {
+  const el = queryMessageBodyById(root, anchor.anchorId) ?? (anchor.anchorKey ? queryRowByKey(root, anchor.anchorKey) : null)
+  if (el) return messageContentBounds(el)
+  if (props.virtualizerBridge) {
+    const idx = findMessageIndex(props.items, anchor.anchorId)
+      ?? (anchor.anchorKey ? props.items.findIndex((item) => item.key === anchor.anchorKey) : -1)
+    if (idx !== null && idx >= 0) {
+      const bounds = props.virtualizerBridge.getItemBounds(idx)
+      if (bounds && bounds.size > 0) {
+        const item = props.items[idx]
+        const padTop = item?.kind === "message" ? (item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX) : 0
+        const padBottom = item?.kind === "message" ? (item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX) : 0
+        const rootTop = root.getBoundingClientRect().top
+        const listTopOffset = props.virtualizerBridge.getListTopOffset()
+        const top = rootTop + listTopOffset + bounds.start + padTop - root.scrollTop
+        const height = Math.max(1, bounds.size - padTop - padBottom)
+        return { top, bottom: top + height, height }
+      }
+    }
+  }
+  return null
 }
 
 export function captureBridgeAnchor(

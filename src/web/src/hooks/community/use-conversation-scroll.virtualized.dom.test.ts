@@ -10,6 +10,7 @@ import {
   runFrames,
   scrollFixture,
 } from "@/test/message-scroll-fixture"
+import { useHtmlPreviewViewport } from "./use-html-preview-viewport"
 import { tid } from "@/lib/community/testids"
 import type { Msg } from "@/lib/community/models/message"
 import { clearMessageListHeightCache, getCachedItemSize } from "@/components/community/messages/list/message-list-height-cache"
@@ -100,7 +101,73 @@ afterEach(() => {
   clearMessageListHeightCache()
 })
 
+function PreviewViewport({ height, expanded = true }: { height: number; expanded?: boolean }) {
+  const rootRef = React.useRef<HTMLDivElement>(null)
+  const frameRef = React.useRef<HTMLIFrameElement>(null)
+  const { attachRoot, renderedHeight } = useHtmlPreviewViewport({ rootRef, frameRef, naturalHeight: height, expanded })
+  return React.createElement("div", { ref: attachRoot, tabIndex: 0, style: { height: renderedHeight } })
+}
+
 describe("MessageList virtualized scroll integration", () => {
+  it.each([
+    { cause: "tall document", delta: 713, expected: 0 },
+    { cause: "short document", delta: -79, expected: 0 },
+    { cause: "recent wheel", delta: 713, expected: 713 },
+    { cause: "held touch", delta: 713, expected: 713 },
+    { cause: "focused preview", delta: 713, expected: 713 },
+    { cause: "explicit collapse", delta: -79, expected: -79 },
+    { cause: "no following text", delta: 713, expected: 713 },
+    { cause: "text outside the viewport", delta: 713, expected: 713 },
+    { cause: "keyboard scroll", delta: 713, expected: 713 },
+    { cause: "unmounted preview", delta: 713, expected: 713 },
+  ])("uses visible text below clipped HTML only for an idle automatic resize: $cause", ({ cause, delta, expected }) => {
+    const view = render(React.createElement(MessageList, {
+      channelId: "chan-preview",
+      channel: "general",
+      messages: makeMessages(50),
+      positionDataState: "ready",
+      initialScrollReady: true,
+      onOpenThread: vi.fn(),
+    }))
+    resize()
+    const root = view.getByTestId(tid.messageScroller)
+    fireEvent.wheel(root, { deltaY: -400 })
+    act(() => root.scrollTo({ top: 1800 }))
+    runFrames()
+    const id = firstVisibleMessageId(root)
+    const nextId = `m${Number(id.slice(1)) + 1}`
+    scrollFixture.bodyHeights.set(id, 320)
+    resize()
+    const preview = root.querySelector<HTMLElement>(`[data-mock-row="${id}"]`)!
+    const next = root.querySelector<HTMLElement>(`[data-mock-row="${nextId}"]`)!
+    const frame = render(React.createElement(PreviewViewport, { height: 320 }), { container: preview })
+    if (cause !== "no following text") next.setAttribute("data-community-message-body", "")
+    const createRange = document.createRange.bind(document)
+    vi.spyOn(document, "createRange").mockImplementation(() => {
+      const range = createRange()
+      range.getBoundingClientRect = () => DOMRect.fromRect({
+        y: cause === "text outside the viewport" ? root.clientHeight : bodyTop(root, nextId),
+        height: 20,
+      })
+      return range
+    })
+    const before = bodyTop(root, nextId)
+    expect(before).toBeGreaterThan(0)
+    expect(before).toBeLessThan(root.clientHeight)
+    act(() => vi.advanceTimersByTime(300))
+    if (cause === "keyboard scroll") fireEvent.keyDown(root, { key: "PageUp" })
+    if (cause === "recent wheel") fireEvent.wheel(root, { deltaY: -100 })
+    if (cause === "held touch") fireEvent.touchStart(root, { touches: [{ clientY: 200 }] })
+    if (cause === "focused preview") preview.querySelector<HTMLElement>("[tabindex]")!.focus()
+    frame.rerender(React.createElement(PreviewViewport, { height: 320 + delta, expanded: cause !== "explicit collapse" }))
+    if (cause === "unmounted preview") frame.unmount()
+    scrollFixture.bodyHeights.set(id, 320 + delta)
+    resize()
+    expect(bodyTop(root, nextId) - before).toBe(expected)
+    expect(scrollState.current!.followingTail).toBe(false)
+    view.unmount()
+  })
+
   it("windows 250 messages in the DOM with sorted ascending indices and no tail spacer div", () => {
     const messages = makeMessages(250)
     const view = render(React.createElement(MessageList, {

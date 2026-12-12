@@ -111,13 +111,17 @@ describe("HTML attachment frame", () => {
     expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ dark: true }), "*")
     document.documentElement.style.removeProperty("--background")
   })
-  it("keeps an icon-only loading status until the current lazy frame reports ready", () => {
+  it("keeps a static placeholder with one loading spinner until the current lazy frame reports ready", () => {
     let intersect: IntersectionObserverCallback | undefined
     vi.stubGlobal("IntersectionObserver", class { constructor(callback: IntersectionObserverCallback) { intersect = callback } observe() {} disconnect() {} })
     const view = setup()
     const preview = view.getByTestId(tid.htmlPreview("a1"))
     const loading = view.getByRole("status", { name: "Loading preview" })
     expect(preview.querySelectorAll("button, a[download], [data-html-preview-actions]")).toHaveLength(0)
+    expect(loading).toHaveAttribute("data-slot", "skeleton")
+    expect(loading).toHaveClass("inset-0", "bg-muted", "animate-none", "rounded-none")
+    expect(loading).not.toHaveClass("animate-pulse")
+    expect(loading.querySelector("svg")).toHaveClass("motion-safe:animate-spin")
     expect(loading.textContent).toBe("")
     expect(loading.querySelector("svg")).toHaveAttribute("aria-hidden", "true")
     expect(preview.style.height).toBe("320px")
@@ -132,6 +136,9 @@ describe("HTML attachment frame", () => {
     expect(view.getByRole("status", { name: "Loading preview" })).toBe(loading)
     frameMessage(frame, { type: "alook-html-ready" })
     expect(view.queryByRole("status", { name: "Loading preview" })).toBeNull()
+    expect(preview.querySelector('[data-slot="skeleton"]')).toBeNull()
+    expect(preview).toHaveClass("bg-transparent")
+    expect(frame).toHaveClass("bg-transparent")
     expect(view.getByTestId(tid.htmlPreviewFrame("a1"))).toBe(frame)
     expect(preview).toHaveAttribute("data-html-preview-status", "ready")
     const toolbar = view.getByRole("toolbar", { name: "HTML preview actions" })
