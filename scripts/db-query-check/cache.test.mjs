@@ -94,8 +94,9 @@ test('computeInputFingerprint is deterministic and sensitive to every input clas
     writeFixtureFile(root, 'src/web/src/test/e2e-ui/foo.spec.ts', 'export const e2eSpec = true\n')
     assert.equal(computeInputFingerprint(baseArgs).inputHash, initial.inputHash)
 
-    // Changing sqliteVersion invalidates hash
+    // Changing sqliteVersion or sqliteCliVersion invalidates hash
     assert.notEqual(computeInputFingerprint({ ...baseArgs, sqliteVersion: '3.51.0' }).inputHash, initial.inputHash)
+    assert.notEqual(computeInputFingerprint({ ...baseArgs, sqliteCliVersion: '3.45.1' }).inputHash, initial.inputHash)
 
     // Changing dependency version invalidates hash
     assert.notEqual(

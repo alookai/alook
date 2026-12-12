@@ -38,6 +38,14 @@ function readSqliteVersion() {
   }
 }
 
+function readSqliteCliVersion() {
+  try {
+    return execFileSync('sqlite3', ['--version'], { encoding: 'utf8', timeout: 5_000 }).trim().split(/\s+/)[0] || null
+  } catch {
+    return null
+  }
+}
+
 if (printInputHash) {
   const workspaceDependencies = verifyWorkspaceDependencies(root)
   const inventory = inventoryQueries(root, undefined, { includeFixtures: true })
@@ -51,6 +59,7 @@ if (printInputHash) {
     fixtureFiles,
     workspaceDependencies,
     sqliteVersion: readSqliteVersion(),
+    sqliteCliVersion: readSqliteCliVersion(),
   })
   console.log(fingerprint.inputHash)
   process.exit(0)
@@ -129,6 +138,7 @@ try {
     fixtureFiles,
     workspaceDependencies,
     sqliteVersion: readSqliteVersion(),
+    sqliteCliVersion: readSqliteCliVersion(),
   })
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
   const cacheDir = process.env.ALOOK_DB_QUERY_CACHE_DIR?.trim() ? resolve(root, process.env.ALOOK_DB_QUERY_CACHE_DIR.trim()) : ''

@@ -182,6 +182,7 @@ export function computeInputFingerprint({
   fixtureFiles,
   workspaceDependencies = [],
   sqliteVersion,
+  sqliteCliVersion = null,
   dependencyVersions = resolveDependencyVersions(root),
 }) {
   const querySourceSha256 = hashFiles(root, queryFiles)
@@ -213,6 +214,7 @@ export function computeInputFingerprint({
     migrationsSha256,
     checkerSha256,
     sqliteVersion,
+    sqliteCliVersion,
     dependencyVersionsSha256,
   }
   const inputHash = createHash('sha256').update(JSON.stringify(components)).digest('hex')
@@ -250,6 +252,7 @@ export function fingerprintMatchesReport(report, fingerprint) {
     && source.migrationsSha256 === fingerprint.migrationsSha256
     && source.checkerSha256 === fingerprint.checkerSha256
     && source.sqliteVersion === fingerprint.sqliteVersion
+    && (source.sqliteCliVersion ?? null) === (fingerprint.sqliteCliVersion ?? null)
     && source.dependencyVersionsSha256 === fingerprint.dependencyVersionsSha256
   )
 }

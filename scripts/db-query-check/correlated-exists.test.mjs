@@ -144,6 +144,73 @@ test('PR #2005 R1 regression: flags correlated EXISTS inside grouped and non-gro
   )
   assert.equal(fullTableScan.correlatedExistsRisks.length, 1)
   assert.equal(fullTableScan.correlatedExistsRisks[0].accessKind, 'table-scan')
+
+  // 6. P1-1 regression: WHERE ... NOT EXISTS(...) LIMIT 1 and WHERE ... (a OR EXISTS(...)) LIMIT 20
+  //    skip DecrJumpZero when the correlated EXISTS filters out rows, so LIMIT does NOT bound probes.
+  const whereNotExistsLimit1 = analyzeQuery(
+    db,
+    `SELECT m.id
+     FROM community_message m
+     WHERE m.channel_id = ? AND m.seq > ?
+       AND NOT EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id)
+     LIMIT 1`,
+    ['c1', 0, 'u1'],
+  )
+  assert.equal(whereNotExistsLimit1.error, undefined)
+  assert.equal(whereNotExistsLimit1.correlatedExistsRisks.length, 1)
+  assert.equal(whereNotExistsLimit1.correlatedExistsRisks[0].accessKind, 'range-scan')
+
+  const whereOrExistsLimit20 = analyzeQuery(
+    db,
+    `SELECT m.id
+     FROM community_message m
+     WHERE m.channel_id = ? AND m.seq > ?
+       AND (m.author_id = ? OR EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id))
+     LIMIT 20`,
+    ['c1', 0, 'a1', 'u1'],
+  )
+  assert.equal(whereOrExistsLimit20.error, undefined)
+  assert.equal(whereOrExistsLimit20.correlatedExistsRisks.length, 1)
+  assert.equal(whereOrExistsLimit20.correlatedExistsRisks[0].accessKind, 'range-scan')
+
+  // 7. P1-2 regression: non-unique equality partition scan without GROUP BY (unbounded and LIMIT 500)
+  const partitionUnbounded = analyzeQuery(
+    db,
+    `SELECT m.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id)
+     FROM community_message m
+     WHERE m.channel_id = ? AND m.deleted_at IS NULL`,
+    ['u1', 'c1'],
+  )
+  assert.equal(partitionUnbounded.error, undefined)
+  assert.equal(partitionUnbounded.correlatedExistsRisks.length, 1)
+  assert.equal(partitionUnbounded.correlatedExistsRisks[0].accessKind, 'partition-scan')
+
+  const partitionLargeLimit = analyzeQuery(
+    db,
+    `SELECT m.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id)
+     FROM community_message m
+     WHERE m.channel_id = ? AND m.deleted_at IS NULL
+     ORDER BY m.seq DESC LIMIT 500`,
+    ['u1', 'c1'],
+  )
+  assert.equal(partitionLargeLimit.error, undefined)
+  assert.equal(partitionLargeLimit.correlatedExistsRisks.length, 1)
+  assert.equal(partitionLargeLimit.correlatedExistsRisks[0].accessKind, 'partition-scan')
+
+  // 8. P2-1 regression: materialized CTE fed by unbounded scan executes correlated EXISTS over ephemeral rows
+  const materializedCte = analyzeQuery(
+    db,
+    `WITH unread AS MATERIALIZED (
+       SELECT id FROM community_message WHERE channel_id = ? AND seq > ?
+     )
+     SELECT u.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = u.id)
+     FROM unread u`,
+    ['c1', 0, 'u1'],
+  )
+  assert.equal(materializedCte.error, undefined)
+  assert.equal(materializedCte.correlatedExistsRisks.length, 1)
+  assert.equal(materializedCte.correlatedExistsRisks[0].accessKind, 'materialized-scan')
+  assert.equal(materializedCte.correlatedExistsRisks[0].table, 'community_message')
 })
 
 test('safe queries with PK/unique lookups, small streaming LIMIT, non-correlated EXISTS, and WHERE semi-join do not false-positive', t => {
@@ -187,6 +254,31 @@ test('safe queries with PK/unique lookups, small streaming LIMIT, non-correlated
   const limit20 = analyzeQuery(db, `${R1_RANGE_NO_LIMIT_SQL} LIMIT ?`, [...R1_RANGE_PARAMS, 20])
   assert.equal(limit20.error, undefined)
   assert.deepEqual(limit20.correlatedExistsRisks, [])
+
+  // 4b. Non-unique partition equality scan bounded by small streaming LIMIT 20 (no bypassing WHERE filter after EXISTS)
+  const partitionLimit20 = analyzeQuery(
+    db,
+    `SELECT m.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id)
+     FROM community_message m
+     WHERE m.channel_id = ? AND m.deleted_at IS NULL
+     ORDER BY m.seq DESC LIMIT 20`,
+    ['u1', 'c1'],
+  )
+  assert.equal(partitionLimit20.error, undefined)
+  assert.deepEqual(partitionLimit20.correlatedExistsRisks, [])
+
+  // 4c. Materialized CTE whose feeder itself is bounded by small streaming LIMIT 10
+  const boundedMaterializedCte = analyzeQuery(
+    db,
+    `WITH top_unread AS MATERIALIZED (
+       SELECT id FROM community_message WHERE channel_id = ? AND seq > ? ORDER BY seq DESC LIMIT 10
+     )
+     SELECT u.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = u.id)
+     FROM top_unread u`,
+    ['c1', 0, 'u1'],
+  )
+  assert.equal(boundedMaterializedCte.error, undefined)
+  assert.deepEqual(boundedMaterializedCte.correlatedExistsRisks, [])
 
   // 5. Non-correlated EXISTS (Once-guarded) inside an unbounded range scan
   const nonCorrelated = analyzeQuery(
@@ -364,6 +456,20 @@ test('evaluateCorrelatedExistsRatchet validates schemaVersion, key sorting, cap 
   assert.equal(res.violations.some(v => /must remain sorted lexicographically/.test(v)), true)
   assert.equal(res.violations.some(v => /Invalid correlated-exists ratchet cap for "a:site"/.test(v)), true)
   assert.equal(res.violations.some(v => /Stale correlated-exists ratchet entry "z:site": site no longer exists/.test(v)), true)
+
+  // P2-2 regression: missing, null, or array maxSubqueriesBySite fails structural validation
+  for (const invalidMap of [undefined, null, [], 'bad']) {
+    const invalidRes = evaluateCorrelatedExistsRatchet([], {
+      schemaVersion: CORRELATED_EXISTS_RATCHET_SCHEMA_VERSION,
+      policy: 'test',
+      maxSubqueriesBySite: invalidMap,
+    })
+    assert.equal(
+      invalidRes.violations.some(v => /Invalid correlated-exists ratchet maxSubqueriesBySite: expected a non-null plain object/.test(v)),
+      true,
+      `expected structural violation for maxSubqueriesBySite=${JSON.stringify(invalidMap)}`,
+    )
+  }
 
   // Repo ratchet file itself is structurally valid and lexicographically sorted
   const repoRatchet = loadCorrelatedExistsRatchet(repoRatchetPath)

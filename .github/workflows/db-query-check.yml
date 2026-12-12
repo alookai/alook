@@ -20,6 +20,12 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Verify sqlite3 CLI
+        run: |
+          if ! command -v sqlite3 >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y sqlite3
+          fi
+          sqlite3 --version
       - run: pnpm --filter @alook/agent-driver build
       - name: Compute DB Query Check input hash
         id: input-hash

@@ -323,19 +323,46 @@ function resolvePositiveLimitRegister(bytecode, programStart, programEnd, loopOf
   return undefined
 }
 
-function loopHasBoundedStreamLimit(bytecode, loop, segments, ranges, programStart, programEnd, params) {
+const controlTransferOpcodes = new Set([
+  'Goto', 'Gosub', 'If', 'IfNot', 'IfNullRow', 'IfPos', 'IfNotZero', 'IfSizeBetween',
+  'Eq', 'Ne', 'Lt', 'Le', 'Gt', 'Ge', 'ElseEq',
+  'IsNull', 'NotNull', 'IsTrue',
+  'SeekGE', 'SeekGT', 'SeekLE', 'SeekLT', 'SeekRowid', 'SeekEnd',
+  'IdxGT', 'IdxGE', 'IdxLT', 'IdxLE',
+  'Rewind', 'Last', 'Next', 'Prev', 'SorterNext', 'VNext',
+  'NotExists', 'Found', 'NotFound', 'NoConflict',
+  'Filter', 'VFilter', 'Once', 'DecrJumpZero',
+])
+
+function offsetHasBoundedStreamLimit(bytecode, loop, seg, afterOffset, ranges, programStart, programEnd, params) {
   const stepAddr = bytecode[loop.stepOffset].addr
-  for (const seg of segments) {
-    for (let i = seg.start; i < seg.end; i++) {
-      if (insideNestedSubroutine(i, seg.outerStart, seg.outerEnd, ranges)) continue
-      const op = bytecode[i]
-      if (op.opcode === 'DecrJumpZero' && op.p2 > stepAddr) {
-        const limit = resolvePositiveLimitRegister(bytecode, programStart, programEnd, loop.offset, ranges, op.p1, params)
-        if (limit !== undefined) return true
+  let decrOffset = -1
+  for (let i = afterOffset + 1; i < seg.end; i++) {
+    if (insideNestedSubroutine(i, seg.outerStart, seg.outerEnd, ranges)) continue
+    const op = bytecode[i]
+    if (op.opcode === 'DecrJumpZero' && op.p2 > stepAddr) {
+      const limit = resolvePositiveLimitRegister(bytecode, programStart, programEnd, loop.offset, ranges, op.p1, params)
+      if (limit !== undefined) {
+        decrOffset = i
+        break
       }
     }
   }
-  return false
+  if (decrOffset < 0) return false
+  const decrAddr = bytecode[decrOffset].addr
+  for (let i = afterOffset + 1; i < decrOffset; i++) {
+    if (insideNestedSubroutine(i, seg.outerStart, seg.outerEnd, ranges)) continue
+    const op = bytecode[i]
+    if (op.opcode === 'Gosub' || op.opcode === 'Return' || op.opcode === 'Halt') return false
+    if (op.opcode === 'Jump') {
+      if (op.p1 > decrAddr || op.p2 > decrAddr || op.p3 > decrAddr) return false
+      continue
+    }
+    if (controlTransferOpcodes.has(op.opcode) && op.p2 > decrAddr) {
+      return false
+    }
+  }
+  return true
 }
 
 function loopHasEarlyExitExtremum(bytecode, loop) {
@@ -354,7 +381,7 @@ function collectCorrelatedExistsInSegments(bytecode, segments, ranges, rangeBySt
   const found = []
   const visitedRanges = new Set()
 
-  const walkRange = (start, end) => {
+  const walkRange = (start, end, seg, outerRangeEnd = null) => {
     for (let i = start; i < end; i++) {
       const op = bytecode[i]
       if (op.opcode !== 'BeginSubrtn') continue
@@ -366,17 +393,59 @@ function collectCorrelatedExistsInSegments(bytecode, segments, ranges, rangeBySt
       if (isOnceGuardedSubroutine(bytecode, subRange, programStart, programEnd)) continue
       const existsInfo = inspectExistsSubroutine(bytecode, subRange, roots, ranges)
       if (existsInfo) {
-        found.push({ range: subRange, tables: existsInfo.tables })
+        found.push({ range: subRange, tables: existsInfo.tables, segment: seg, afterOffset: outerRangeEnd ?? subRange.end })
       } else {
-        walkRange(subRange.start + 1, subRange.end)
+        walkRange(subRange.start + 1, subRange.end, seg, outerRangeEnd ?? subRange.end)
       }
     }
   }
 
   for (const seg of segments) {
-    walkRange(seg.start, seg.end)
+    walkRange(seg.start, seg.end, seg)
   }
   return found
+}
+
+function findEphemeralScanLoops(bytecode) {
+  const cursors = new Set()
+  const loops = []
+  for (let offset = 0; offset < bytecode.length; offset++) {
+    const row = bytecode[offset]
+    if (row.addr === 0) cursors.clear()
+    if (row.opcode === 'OpenEphemeral') {
+      cursors.add(row.p1)
+      continue
+    }
+    if (indexCursorOpens.includes(row.opcode) || cursorReplacements.includes(row.opcode)) {
+      cursors.delete(row.p1)
+      continue
+    }
+    if (!cursors.has(row.p1)) continue
+    if (!['Rewind', 'Last', 'SeekGE', 'SeekGT', 'SeekLE', 'SeekLT'].includes(row.opcode)) continue
+    const stepOpcode = ['Rewind', 'SeekGE', 'SeekGT'].includes(row.opcode) ? 'Next' : 'Prev'
+    let stepOffset = -1
+    for (let i = offset + 1; i < bytecode.length; i++) {
+      const candidate = bytecode[i]
+      if (candidate.addr === 0) break
+      if (candidate.p1 === row.p1 && (indexCursorOpens.includes(candidate.opcode) || cursorReplacements.includes(candidate.opcode))) break
+      if (candidate.opcode === stepOpcode && candidate.p1 === row.p1 && candidate.p2 > row.addr) {
+        stepOffset = i
+        break
+      }
+    }
+    if (stepOffset < 0) continue
+    const { start: programStart, end: programEnd } = programBoundsForOffset(bytecode, offset)
+    loops.push({
+      cursor: row.p1,
+      offset,
+      stepOffset,
+      opcode: row.opcode,
+      addr: row.addr,
+      programStart,
+      programEnd,
+    })
+  }
+  return loops
 }
 
 function findGroupBySorterLoops(bytecode, ranges) {
@@ -433,6 +502,14 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params) {
     groupBySorterLoops.map(sorter => [`${sorter.programStart}:${sorter.cursor}`, sorter]),
   )
   const sorterFeeders = new Map()
+  const ephemeralLoops = findEphemeralScanLoops(bytecode)
+  const ephemeralLoopsByProgramCursor = new Map()
+  for (const eph of ephemeralLoops) {
+    const key = `${eph.programStart}:${eph.cursor}`
+    if (!ephemeralLoopsByProgramCursor.has(key)) ephemeralLoopsByProgramCursor.set(key, [])
+    ephemeralLoopsByProgramCursor.get(key).push(eph)
+  }
+  const ephemeralFeeders = new Map()
 
   const risks = []
   const reportedSubroutines = new Set()
@@ -466,6 +543,7 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params) {
     const segments = collectLoopBodySegments(bytecode, loop, ranges, programStart, programEnd)
 
     let feedsAggregate = false
+    const ephemeralInsertSites = []
     for (const seg of segments) {
       for (let i = seg.start; i < seg.end; i++) {
         if (insideNestedSubroutine(i, seg.outerStart, seg.outerEnd, ranges)) continue
@@ -479,26 +557,73 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params) {
             if (!sorterFeeders.has(sorterKey)) sorterFeeders.set(sorterKey, [])
             sorterFeeders.get(sorterKey).push(loop)
           }
+        } else if (op.opcode === 'Insert' || op.opcode === 'IdxInsert') {
+          const ephKey = `${programStart}:${op.p1}`
+          if (ephemeralLoopsByProgramCursor.has(ephKey)) {
+            ephemeralInsertSites.push({ ephKey, seg, offset: i })
+          }
         }
       }
     }
 
-    const isRangeSearch = !loop.isFullScan && (['SeekGT', 'SeekLT'].includes(loop.opcode) || !loop.exactEquality)
-    if (!loop.isFullScan && !isRangeSearch && !feedsAggregate) continue
-
-    if (!loop.isFullScan && !feedsAggregate && !hasOffset && loopHasBoundedStreamLimit(bytecode, loop, segments, ranges, programStart, programEnd, params)) {
-      continue
+    for (const site of ephemeralInsertSites) {
+      const boundedInsert = !loop.isFullScan && !feedsAggregate && !hasOffset
+        && offsetHasBoundedStreamLimit(bytecode, loop, site.seg, site.offset, ranges, programStart, programEnd, params)
+      if (!boundedInsert) {
+        if (!ephemeralFeeders.has(site.ephKey)) ephemeralFeeders.set(site.ephKey, [])
+        ephemeralFeeders.get(site.ephKey).push(loop)
+      }
     }
 
+    const isRangeSearch = !loop.isFullScan && (['SeekGT', 'SeekLT'].includes(loop.opcode) || !loop.exactEquality)
     const accessKind = loop.isFullScan
       ? (feedsAggregate ? 'table-aggregate-scan' : 'table-scan')
       : isRangeSearch
         ? (feedsAggregate ? 'range-aggregate-scan' : 'range-scan')
-        : 'aggregate-scan'
+        : (feedsAggregate ? 'aggregate-scan' : 'partition-scan')
 
     const hits = collectCorrelatedExistsInSegments(bytecode, segments, ranges, rangeByStart, roots, programStart, programEnd)
     for (const hit of hits) {
+      if (!loop.isFullScan && !feedsAggregate && !hasOffset
+          && offsetHasBoundedStreamLimit(bytecode, loop, hit.segment, hit.afterOffset, ranges, programStart, programEnd, params)) {
+        continue
+      }
       pushHit(programStart, hit, loop, accessKind)
+    }
+  }
+
+  for (const eph of ephemeralLoops) {
+    const ephKey = `${eph.programStart}:${eph.cursor}`
+    const feeders = ephemeralFeeders.get(ephKey)
+    if (!feeders?.length) continue
+    const preferredFeeder = feeders.find(loop => loop.isFullScan || ['SeekGT', 'SeekLT'].includes(loop.opcode) || !loop.exactEquality) ?? feeders[0]
+    const hasOffset = bytecode.slice(eph.programStart, eph.programEnd).some(op => op.opcode === 'OffsetLimit')
+    const segments = collectLoopBodySegments(bytecode, eph, ranges, eph.programStart, eph.programEnd)
+    let ephFeedsAggregate = false
+    for (const seg of segments) {
+      for (let i = seg.start; i < seg.end; i++) {
+        if (insideNestedSubroutine(i, seg.outerStart, seg.outerEnd, ranges)) continue
+        const op = bytecode[i]
+        if (['AggStep', 'AggStep1'].includes(op.opcode)) {
+          ephFeedsAggregate = true
+        } else if (op.opcode === 'SorterInsert') {
+          const sorterKey = `${eph.programStart}:${op.p1}`
+          if (groupBySorterByProgramCursor.has(sorterKey)) {
+            ephFeedsAggregate = true
+            if (!sorterFeeders.has(sorterKey)) sorterFeeders.set(sorterKey, [])
+            sorterFeeders.get(sorterKey).push(preferredFeeder)
+          }
+        }
+      }
+    }
+    const accessKind = ephFeedsAggregate ? 'materialized-aggregate-scan' : 'materialized-scan'
+    const hits = collectCorrelatedExistsInSegments(bytecode, segments, ranges, rangeByStart, roots, eph.programStart, eph.programEnd)
+    for (const hit of hits) {
+      if (!ephFeedsAggregate && !hasOffset
+          && offsetHasBoundedStreamLimit(bytecode, eph, hit.segment, hit.afterOffset, ranges, eph.programStart, eph.programEnd, params)) {
+        continue
+      }
+      pushHit(eph.programStart, hit, preferredFeeder, accessKind)
     }
   }
 
@@ -536,7 +661,11 @@ export function evaluateCorrelatedExistsRatchet(queries, ratchet, options = {}) 
     enforceTightening = false,
   } = options
   const violations = []
-  const allowedBySite = ratchet?.maxSubqueriesBySite ?? {}
+  const hasValidRatchetMap = !ratchet
+    || (typeof ratchet.maxSubqueriesBySite === 'object'
+      && ratchet.maxSubqueriesBySite !== null
+      && !Array.isArray(ratchet.maxSubqueriesBySite))
+  const allowedBySite = hasValidRatchetMap ? (ratchet?.maxSubqueriesBySite ?? {}) : {}
 
   if (ratchet) {
     if (ratchet.schemaVersion !== CORRELATED_EXISTS_RATCHET_SCHEMA_VERSION) {
@@ -544,18 +673,24 @@ export function evaluateCorrelatedExistsRatchet(queries, ratchet, options = {}) 
         `Invalid correlated-exists ratchet schemaVersion: expected ${CORRELATED_EXISTS_RATCHET_SCHEMA_VERSION}, received ${String(ratchet.schemaVersion)}.`,
       )
     }
-    const keys = Object.keys(allowedBySite)
-    const sortedKeys = [...keys].sort(compareCodePoint)
-    if (JSON.stringify(keys) !== JSON.stringify(sortedKeys)) {
-      violations.push('correlated-exists-ratchet.json maxSubqueriesBySite keys must remain sorted lexicographically.')
-    }
-    for (const key of sortedKeys) {
-      const cap = allowedBySite[key]
-      if (!Number.isInteger(cap) || cap < 1) {
-        violations.push(`Invalid correlated-exists ratchet cap for "${key}": expected integer >= 1, received ${String(cap)}.`)
+    if (!hasValidRatchetMap) {
+      violations.push(
+        `Invalid correlated-exists ratchet maxSubqueriesBySite: expected a non-null plain object, received ${Array.isArray(ratchet.maxSubqueriesBySite) ? 'array' : String(ratchet.maxSubqueriesBySite)}.`,
+      )
+    } else {
+      const keys = Object.keys(allowedBySite)
+      const sortedKeys = [...keys].sort(compareCodePoint)
+      if (JSON.stringify(keys) !== JSON.stringify(sortedKeys)) {
+        violations.push('correlated-exists-ratchet.json maxSubqueriesBySite keys must remain sorted lexicographically.')
       }
-      if (inventorySiteKeys && !inventorySiteKeys.has(key)) {
-        violations.push(`Stale correlated-exists ratchet entry "${key}": site no longer exists in DB query inventory; remove it from correlated-exists-ratchet.json.`)
+      for (const key of sortedKeys) {
+        const cap = allowedBySite[key]
+        if (!Number.isInteger(cap) || cap < 1) {
+          violations.push(`Invalid correlated-exists ratchet cap for "${key}": expected integer >= 1, received ${String(cap)}.`)
+        }
+        if (inventorySiteKeys && !inventorySiteKeys.has(key)) {
+          violations.push(`Stale correlated-exists ratchet entry "${key}": site no longer exists in DB query inventory; remove it from correlated-exists-ratchet.json.`)
+        }
       }
     }
   }

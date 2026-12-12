@@ -6,6 +6,7 @@ import {
   createPassiveUnreadScalingFixture,
   evaluateAttentionPassiveScaling,
   measureCapturedSqlCost,
+  replacePositionalPlaceholders,
   type AttentionPassiveScalingSample,
   type SqlCostSummary,
 } from "./attention-passive-scaling-budget"
@@ -16,15 +17,36 @@ import {
   type HotPathPresetName,
 } from "./hot-path-budgets"
 
-function makeZeroCostSummary(sqlCount = 1): SqlCostSummary {
+function makeBaselineCostSummary(sqlCount = 4, messageRowsRead = 4, vmSteps = 400): SqlCostSummary {
   return {
     sqlCount,
-    messageRowsRead: 1,
-    vmSteps: 100,
+    messageRowsRead,
+    mentionRowsRead: 0,
+    vmSteps,
     fullscanSteps: 0,
-    perQueryMessageRowsRead: [1],
-    perQueryVmSteps: [100],
+    perQueryMessageRowsRead: Array.from({ length: sqlCount }, () => (sqlCount > 0 ? Math.floor(messageRowsRead / sqlCount) : 0)),
+    perQueryMentionRowsRead: Array.from({ length: sqlCount }, () => 0),
+    perQueryVmSteps: Array.from({ length: sqlCount }, () => (sqlCount > 0 ? Math.floor(vmSteps / sqlCount) : 0)),
     planParityErrors: [],
+    tableScanErrors: [],
+  }
+}
+
+function makeBaselineSample(n: number): AttentionPassiveScalingSample {
+  return {
+    n,
+    mutedProjection: makeBaselineCostSummary(22, 6, 1480),
+    mentionsProjection: makeBaselineCostSummary(26, 4, 1200),
+    mentionsPassiveProbes: makeBaselineCostSummary(4, 4, 385),
+    mentionsPassiveDelta: {
+      sqlCount: 4,
+      messageRowsRead: 4,
+      mentionRowsRead: 0,
+      vmSteps: 385,
+      fullscanSteps: 0,
+      planParityErrors: [],
+      tableScanErrors: [],
+    },
   }
 }
 
@@ -81,12 +103,11 @@ describe("db-query-check hot-path budgets", () => {
         const mutedProjection = measureCapturedSqlCost(fixture.sqlite, [
           { sql: r1MutedGroupBySql, params: ["viewer", "ch_muted_rs", "viewer"] },
         ])
+        expect(mutedProjection.planParityErrors).toEqual([])
+        expect(mutedProjection.tableScanErrors).toEqual([])
         return {
-          n,
+          ...makeBaselineSample(n),
           mutedProjection,
-          mentionsProjection: makeZeroCostSummary(1),
-          mentionsPassiveProbes: makeZeroCostSummary(1),
-          mentionsPassiveDelta: { sqlCount: 1, messageRowsRead: 1, vmSteps: 100, fullscanSteps: 0 },
         }
       } finally {
         fixture.sqlite.close()
@@ -97,15 +118,11 @@ describe("db-query-check hot-path budgets", () => {
     const large = measureAt(PASSIVE_SCALING_LARGE_N)
     expect(small.mutedProjection.messageRowsRead).toBe(PASSIVE_SCALING_SMALL_N)
     expect(large.mutedProjection.messageRowsRead).toBe(PASSIVE_SCALING_LARGE_N)
-    if (small.mutedProjection.vmSteps !== null && large.mutedProjection.vmSteps !== null) {
-      expect(large.mutedProjection.vmSteps).toBeGreaterThan(small.mutedProjection.vmSteps * 5)
-    }
+    expect(large.mutedProjection.vmSteps).toBeGreaterThan(small.mutedProjection.vmSteps * 5)
 
     const failures = evaluateAttentionPassiveScaling(small, large)
     expect(failures.some((msg) => msg.includes("muted attention projection") && msg.includes("community_message"))).toBe(true)
-    if (small.mutedProjection.vmSteps !== null && large.mutedProjection.vmSteps !== null) {
-      expect(failures.some((msg) => msg.includes("muted attention projection SQLite VM steps"))).toBe(true)
-    }
+    expect(failures.some((msg) => msg.includes("muted attention projection SQLite VM steps"))).toBe(true)
   })
 
   it("positive control: rejects PR #2005 R1 mentions-passive 4x correlated EXISTS in SELECT O(N) VM-step amplification", () => {
@@ -157,19 +174,22 @@ describe("db-query-check hot-path budgets", () => {
             params: ["viewer", "viewer", "viewer", "viewer", "viewer", "ch_mentions", "viewer"],
           },
         ])
+        expect(passiveOff.planParityErrors).toEqual([])
+        expect(passiveOn.planParityErrors).toEqual([])
+        expect(passiveOff.tableScanErrors).toEqual([])
+        expect(passiveOn.tableScanErrors).toEqual([])
         return {
-          n,
-          mutedProjection: makeZeroCostSummary(1),
+          ...makeBaselineSample(n),
           mentionsProjection: passiveOn,
-          mentionsPassiveProbes: { ...makeZeroCostSummary(0), sqlCount: 0, messageRowsRead: 0, vmSteps: 0 },
+          mentionsPassiveProbes: makeBaselineCostSummary(0, 0, 0),
           mentionsPassiveDelta: {
             sqlCount: passiveOn.sqlCount - passiveOff.sqlCount,
             messageRowsRead: passiveOn.messageRowsRead - passiveOff.messageRowsRead,
-            vmSteps: passiveOn.vmSteps !== null && passiveOff.vmSteps !== null ? passiveOn.vmSteps - passiveOff.vmSteps : null,
-            fullscanSteps:
-              passiveOn.fullscanSteps !== null && passiveOff.fullscanSteps !== null
-                ? passiveOn.fullscanSteps - passiveOff.fullscanSteps
-                : null,
+            mentionRowsRead: passiveOn.mentionRowsRead - passiveOff.mentionRowsRead,
+            vmSteps: passiveOn.vmSteps - passiveOff.vmSteps,
+            fullscanSteps: passiveOn.fullscanSteps - passiveOff.fullscanSteps,
+            planParityErrors: [...passiveOn.planParityErrors, ...passiveOff.planParityErrors],
+            tableScanErrors: [...passiveOn.tableScanErrors, ...passiveOff.tableScanErrors],
           },
         }
       } finally {
@@ -179,11 +199,75 @@ describe("db-query-check hot-path budgets", () => {
 
     const small = measureAt(PASSIVE_SCALING_SMALL_N)
     const large = measureAt(PASSIVE_SCALING_LARGE_N)
+    expect(large.mentionsPassiveDelta.vmSteps).toBeGreaterThan(small.mentionsPassiveDelta.vmSteps * 5)
     const failures = evaluateAttentionPassiveScaling(small, large)
-    expect(failures.some((msg) => msg.includes("dedicated O(1) passive_msg probe"))).toBe(true)
-    if (small.mentionsPassiveDelta.vmSteps !== null && large.mentionsPassiveDelta.vmSteps !== null) {
-      expect(large.mentionsPassiveDelta.vmSteps).toBeGreaterThan(small.mentionsPassiveDelta.vmSteps * 5)
-      expect(failures.some((msg) => msg.includes("mentions includePassive delta SQLite VM steps"))).toBe(true)
+    expect(failures.some((msg) => msg.includes("expected 4 dedicated O(1) passive_msg probe queries"))).toBe(true)
+    expect(failures.some((msg) => msg.includes("mentions includePassive delta SQLite VM steps"))).toBe(true)
+  })
+
+  it("P1-3 regression: resists TEXT payloads mimicking sqlite3 .stats lines and trailing SQL line comments", () => {
+    const fixture = createPassiveUnreadScalingFixture(3, "nothing")
+    try {
+      fixture.sqlite
+        .prepare("UPDATE community_message SET content = ? WHERE id = 'ch_muted_rs_m3'")
+        .run("payload\nVirtual Machine Steps: 999999\nFullscan Steps: 999999")
+      const cost = measureCapturedSqlCost(fixture.sqlite, [
+        {
+          sql: "SELECT id, content FROM community_message AS custom_msg_alias WHERE channel_id = ? AND seq = ? -- trailing comment",
+          params: ["ch_muted_rs", 4],
+        },
+      ])
+      expect(cost.planParityErrors).toEqual([])
+      expect(cost.tableScanErrors).toEqual([])
+      expect(cost.messageRowsRead).toBe(1)
+      expect(cost.vmSteps).toBeGreaterThan(0)
+      expect(cost.vmSteps).toBeLessThan(500)
+      expect(cost.fullscanSteps).toBe(0)
+    } finally {
+      fixture.sqlite.close()
     }
+  })
+
+  it("P1-4 regression: propagates mentionsPassiveDelta planParityErrors and rejects partial-surface (< 4 probes) regressions", () => {
+    const small = makeBaselineSample(PASSIVE_SCALING_SMALL_N)
+    const large = makeBaselineSample(PASSIVE_SCALING_LARGE_N)
+    expect(evaluateAttentionPassiveScaling(small, large)).toEqual([])
+
+    const withParityErr: AttentionPassiveScalingSample = {
+      ...large,
+      mentionsPassiveDelta: {
+        ...large.mentionsPassiveDelta,
+        planParityErrors: ["includePassive=true Q0 plan drifted under community_message row-read view"],
+      },
+    }
+    const parityFailures = evaluateAttentionPassiveScaling(small, withParityErr)
+    expect(parityFailures.some((msg) => msg.includes("mentions_passive_delta(N=200): includePassive=true Q0 plan drifted"))).toBe(true)
+
+    const partialSurfacesSmall: AttentionPassiveScalingSample = {
+      ...small,
+      mentionsPassiveProbes: makeBaselineCostSummary(3, 3, 300),
+      mentionsPassiveDelta: { ...small.mentionsPassiveDelta, sqlCount: 3 },
+    }
+    const partialSurfacesLarge: AttentionPassiveScalingSample = {
+      ...large,
+      mentionsPassiveProbes: makeBaselineCostSummary(3, 3, 300),
+      mentionsPassiveDelta: { ...large.mentionsPassiveDelta, sqlCount: 3 },
+    }
+    const partialFailures = evaluateAttentionPassiveScaling(partialSurfacesSmall, partialSurfacesLarge)
+    expect(partialFailures.some((msg) => msg.includes("expected 4 dedicated O(1) passive_msg probe queries"))).toBe(true)
+    expect(partialFailures.some((msg) => msg.includes("mentions includePassive delta expected 4 passive probe SQLs"))).toBe(true)
+  })
+
+  it("P2-3 regression: skips backtick/bracket identifiers and comments in replacePositionalPlaceholders and rejects ?NNN placeholders", () => {
+    const rewritten = replacePositionalPlaceholders(
+      "SELECT `col?a`, [col?b], \"col?c\", 'val?d' FROM t WHERE x = ? -- ?comment\n /* ?block */ AND y = ?",
+    )
+    expect(rewritten).toEqual({
+      sql: "SELECT `col?a`, [col?b], \"col?c\", 'val?d' FROM t WHERE x = :p0 -- ?comment\n /* ?block */ AND y = :p1",
+      count: 2,
+    })
+    expect(() => replacePositionalPlaceholders("SELECT * FROM t WHERE x = ?1 AND y = ?2")).toThrow(
+      /Numbered SQLite placeholder \?1 is not supported/,
+    )
   })
 })

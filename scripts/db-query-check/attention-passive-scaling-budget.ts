@@ -25,11 +25,14 @@ export interface CapturedQuery {
 export interface SqlCostSummary {
   readonly sqlCount: number
   readonly messageRowsRead: number
-  readonly vmSteps: number | null
-  readonly fullscanSteps: number | null
+  readonly mentionRowsRead: number
+  readonly vmSteps: number
+  readonly fullscanSteps: number
   readonly perQueryMessageRowsRead: number[]
-  readonly perQueryVmSteps: number[] | null
+  readonly perQueryMentionRowsRead: number[]
+  readonly perQueryVmSteps: number[]
   readonly planParityErrors: string[]
+  readonly tableScanErrors: string[]
 }
 
 export interface AttentionPassiveScalingSample {
@@ -40,8 +43,11 @@ export interface AttentionPassiveScalingSample {
   readonly mentionsPassiveDelta: {
     readonly sqlCount: number
     readonly messageRowsRead: number
-    readonly vmSteps: number | null
-    readonly fullscanSteps: number | null
+    readonly mentionRowsRead: number
+    readonly vmSteps: number
+    readonly fullscanSteps: number
+    readonly planParityErrors: string[]
+    readonly tableScanErrors: string[]
   }
 }
 
@@ -57,12 +63,41 @@ const MUTED_SCOPE_IDS = ["ch_muted_rs", "ch_muted_no_rs", "dm_muted", "grp_muted
 // 1 passive LIMIT 1 row per muted scope + 1 thread opener lookup for grp_th_muted.
 const MAX_MUTED_PROJECTION_MESSAGE_ROWS = MUTED_SCOPE_IDS.length + 1
 const MENTIONS_SCOPE_IDS = ["ch_mentions", "dm_mentions", "grp_mentions", "grp_th_mentions"] as const
+const SQLITE_CLI_TIMEOUT_MS = 30_000
 
-function normalizePlanDetail(detail: string): string {
-  return detail
-    .replace(/\bSEARCH\s+main\.community_message\b/g, "SEARCH community_message")
-    .replace(/\bSEARCH\s+(?:passive_msg|question_viewer_reply)\b/g, "SEARCH community_message")
-    .replace(/\bSCAN\s+main\.community_message\b/g, "SCAN community_message")
+const SQL_ALIAS_STOP_WORDS = new Set([
+  "as", "where", "on", "inner", "left", "right", "full", "outer", "cross", "natural",
+  "join", "group", "order", "limit", "offset", "having", "union", "except", "intersect",
+  "set", "using", "and", "or", "values", "select", "from", "when", "then", "else", "end",
+])
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+export function extractTableAliases(sql: string, tableName: string): string[] {
+  const aliases = new Set<string>()
+  const escaped = escapeRegExp(tableName)
+  const pattern = new RegExp(
+    `\\b(?:from|join)\\s+(?:(?:"main"|main)\\.)?(?:"${escaped}"|\`${escaped}\`|\\[${escaped}\\]|${escaped})(?:\\s+as)?\\s+(?:"([^"]+)"|\`([^\`]+)\`|\\[([^\\]]+)\\]|([a-zA-Z_][a-zA-Z0-9_]*))`,
+    "gi",
+  )
+  for (const match of sql.matchAll(pattern)) {
+    const candidate = match[1] ?? match[2] ?? match[3] ?? match[4]
+    if (!candidate) continue
+    if (SQL_ALIAS_STOP_WORDS.has(candidate.toLowerCase())) continue
+    aliases.add(candidate)
+  }
+  return [...aliases]
+}
+
+function normalizePlanDetail(detail: string, tableName: string, aliases: readonly string[]): string {
+  const names = [tableName, ...aliases].map(escapeRegExp)
+  const nameAlternation = names.join("|")
+  return detail.replace(
+    new RegExp(`\\b(SEARCH|SCAN)\\s+(?:main\\.)?(?:${nameAlternation})\\b`, "g"),
+    `$1 ${tableName}`,
+  )
 }
 
 function explainPlan(sqlite: Sqlite.Database, query: CapturedQuery): string[] {
@@ -70,13 +105,13 @@ function explainPlan(sqlite: Sqlite.Database, query: CapturedQuery): string[] {
   return rows.map((row) => row.detail)
 }
 
-function replacePositionalPlaceholders(sql: string): { sql: string; count: number } {
+export function replacePositionalPlaceholders(sql: string): { sql: string; count: number } {
   let out = ""
   let count = 0
   let i = 0
   while (i < sql.length) {
     const ch = sql[i]!
-    if (ch === "'" || ch === '"') {
+    if (ch === "'" || ch === '"' || ch === "`") {
       const quote = ch
       out += ch
       i++
@@ -92,6 +127,17 @@ function replacePositionalPlaceholders(sql: string): { sql: string; count: numbe
             break
           }
         }
+      }
+      continue
+    }
+    if (ch === "[") {
+      out += ch
+      i++
+      while (i < sql.length) {
+        const next = sql[i]!
+        out += next
+        i++
+        if (next === "]") break
       }
       continue
     }
@@ -116,6 +162,16 @@ function replacePositionalPlaceholders(sql: string): { sql: string; count: numbe
       continue
     }
     if (ch === "?") {
+      const next = sql[i + 1]
+      if (next !== undefined && next >= "0" && next <= "9") {
+        let digits = ""
+        let j = i + 1
+        while (j < sql.length && sql[j]! >= "0" && sql[j]! <= "9") {
+          digits += sql[j]!
+          j++
+        }
+        throw new Error(`Numbered SQLite placeholder ?${digits} is not supported by positional parameter binding`)
+      }
       out += `:p${count}`
       count++
       i++
@@ -142,13 +198,15 @@ function sqliteParamExpr(value: unknown): string {
 function measureVmStepsViaSqliteCli(
   sqliteBuffer: Buffer,
   queries: readonly CapturedQuery[],
-): { vmSteps: number[]; fullscanSteps: number[] } | null {
+): { vmSteps: number[]; fullscanSteps: number[] } {
   if (queries.length === 0) return { vmSteps: [], fullscanSteps: [] }
   const dir = mkdtempSync(join(tmpdir(), "alook-hot-path-vm-"))
   const dbPath = join(dir, "snapshot.sqlite")
   try {
     writeFileSync(dbPath, sqliteBuffer)
-    const lines: string[] = [".bail on", ".mode quote", ".parameter init"]
+    // `.mode json` escapes embedded newlines in TEXT cells on a single `[...]` line so
+    // no row payload can ever start a line with `Virtual Machine Steps:` or `Fullscan Steps:`.
+    const lines: string[] = [".bail on", ".mode json", ".parameter init"]
     for (const query of queries) {
       const rewritten = replacePositionalPlaceholders(query.sql)
       if (rewritten.count !== query.params.length) {
@@ -160,19 +218,21 @@ function measureVmStepsViaSqliteCli(
         lines.push(`INSERT INTO temp.sqlite_parameters(key, value) VALUES (':p${i}', ${sqliteParamExpr(query.params[i])});`)
       }
       lines.push(".stats on")
-      lines.push(`${rewritten.sql.trim().replace(/;+\s*$/, "")};`)
+      // Place `;` on its own line so a trailing `-- comment` in SQL cannot swallow it.
+      lines.push(`${rewritten.sql.trim().replace(/;+\s*$/, "")}\n;`)
     }
     let stdout: string
     try {
       stdout = execFileSync("sqlite3", [dbPath], {
         input: lines.join("\n") + "\n",
         encoding: "utf8",
+        timeout: SQLITE_CLI_TIMEOUT_MS,
         maxBuffer: 50 * 1024 * 1024,
       })
     } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code
-      if (code === "ENOENT" && !process.env.CI) {
-        return null
+      if (code === "ENOENT") {
+        throw new Error("sqlite3 CLI is required to measure SQLite VM steps for attention passive scaling budgets")
       }
       throw error
     }
@@ -190,9 +250,10 @@ function measureVmStepsViaSqliteCli(
 }
 
 /**
- * Measures real `community_message` row reads (on the exact `better-sqlite3` engine
- * via a rowid-bound TEMP VIEW with index-plan parity verification) and exact SQLite
- * VM steps (via `sqlite3` CLI `.stats on` with bound `temp.sqlite_parameters`).
+ * Measures real `community_message` and `community_mention` row reads on the pinned
+ * `better-sqlite3` engine (via rowid-bound TEMP VIEWs with dynamic alias plan-parity
+ * verification) plus exact SQLite VM steps via `sqlite3` CLI `.stats on` with bound
+ * `temp.sqlite_parameters`.
  */
 export function measureCapturedSqlCost(
   sqlite: Sqlite.Database,
@@ -200,46 +261,86 @@ export function measureCapturedSqlCost(
 ): SqlCostSummary {
   const snapshot = sqlite.serialize()
   const SqliteCtor = sqlite.constructor as unknown as new (buf: Buffer) => Sqlite.Database
-  const clone = new SqliteCtor(snapshot)
   const perQueryMessageRowsRead: number[] = []
+  const perQueryMentionRowsRead: number[] = []
   const planParityErrors: string[] = []
+  const tableScanErrors: string[] = []
+
+  // Pass 1: community_message row reads + strict EXPLAIN QUERY PLAN parity + zero full-table scan check
+  const msgClone = new SqliteCtor(snapshot)
   try {
     let msgCount = 0
-    clone.function("_alook_count_msg_row", { deterministic: false }, (_rowid: unknown) => {
+    msgClone.function("_alook_count_msg_row", { deterministic: false }, (_rowid: unknown) => {
       msgCount++
       return 1
     })
-    clone.exec(
+    msgClone.exec(
       'CREATE TEMP VIEW "community_message" AS SELECT * FROM main."community_message" WHERE _alook_count_msg_row(rowid) = 1',
     )
     for (let idx = 0; idx < queries.length; idx++) {
       const query = queries[idx]!
-      const origPlan = explainPlan(sqlite, query).map(normalizePlanDetail)
-      const viewPlan = explainPlan(clone, query).map(normalizePlanDetail)
+      const msgAliases = extractTableAliases(query.sql, "community_message")
+      const mentionAliases = extractTableAliases(query.sql, "community_mention")
+      const origRawPlan = explainPlan(sqlite, query)
+      const origPlan = origRawPlan.map((line) => normalizePlanDetail(line, "community_message", msgAliases))
+      const viewPlan = explainPlan(msgClone, query).map((line) => normalizePlanDetail(line, "community_message", msgAliases))
       if (JSON.stringify(origPlan) !== JSON.stringify(viewPlan)) {
-        planParityErrors.push(`Q${idx} plan drifted under row-read view: orig=${origPlan.join(" | ")} vs view=${viewPlan.join(" | ")}`)
+        planParityErrors.push(`Q${idx} plan drifted under community_message row-read view: orig=${origPlan.join(" | ")} vs view=${viewPlan.join(" | ")}`)
+      }
+      for (const rawLine of origRawPlan) {
+        const normalizedMsg = normalizePlanDetail(rawLine, "community_message", msgAliases)
+        const normalizedMention = normalizePlanDetail(rawLine, "community_mention", mentionAliases)
+        if (/^SCAN\s+community_message\b/.test(normalizedMsg) || /^SCAN\s+community_mention\b/.test(normalizedMention)) {
+          tableScanErrors.push(`Q${idx} performed full table/index SCAN on message/mention table: ${rawLine}`)
+        }
       }
       msgCount = 0
-      const stmt = clone.prepare(query.sql)
+      const stmt = msgClone.prepare(query.sql)
       if (stmt.reader) {
         stmt.all(...query.params)
       }
       perQueryMessageRowsRead.push(msgCount)
     }
   } finally {
-    clone.close()
+    msgClone.close()
+  }
+
+  // Pass 2: community_mention row reads on pinned better-sqlite3 (independent clone so
+  // semi-join EXISTS de-flattening never perturbs Pass 1's strict plan-parity check)
+  const mentionClone = new SqliteCtor(snapshot)
+  try {
+    let mentionCount = 0
+    mentionClone.function("_alook_count_mention_row", { deterministic: false }, (_rowid: unknown) => {
+      mentionCount++
+      return 1
+    })
+    mentionClone.exec(
+      'CREATE TEMP VIEW "community_mention" AS SELECT * FROM main."community_mention" WHERE _alook_count_mention_row(rowid) = 1',
+    )
+    for (const query of queries) {
+      mentionCount = 0
+      const stmt = mentionClone.prepare(query.sql)
+      if (stmt.reader) {
+        stmt.all(...query.params)
+      }
+      perQueryMentionRowsRead.push(mentionCount)
+    }
+  } finally {
+    mentionClone.close()
   }
 
   const cliStats = measureVmStepsViaSqliteCli(snapshot, queries)
-  const messageRowsRead = perQueryMessageRowsRead.reduce((sum, count) => sum + count, 0)
   return {
     sqlCount: queries.length,
-    messageRowsRead,
-    vmSteps: cliStats ? cliStats.vmSteps.reduce((sum, count) => sum + count, 0) : null,
-    fullscanSteps: cliStats ? cliStats.fullscanSteps.reduce((sum, count) => sum + count, 0) : null,
+    messageRowsRead: perQueryMessageRowsRead.reduce((sum, count) => sum + count, 0),
+    mentionRowsRead: perQueryMentionRowsRead.reduce((sum, count) => sum + count, 0),
+    vmSteps: cliStats.vmSteps.reduce((sum, count) => sum + count, 0),
+    fullscanSteps: cliStats.fullscanSteps.reduce((sum, count) => sum + count, 0),
     perQueryMessageRowsRead,
-    perQueryVmSteps: cliStats ? cliStats.vmSteps : null,
+    perQueryMentionRowsRead,
+    perQueryVmSteps: cliStats.vmSteps,
     planParityErrors,
+    tableScanErrors,
   }
 }
 
@@ -285,6 +386,9 @@ export function createPassiveUnreadScalingFixture(n: number, level: "nothing" | 
     const insRead = sqlite.prepare(
       "INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES (?, 'viewer', ?, ?, ?, ?)",
     )
+    const insMention = sqlite.prepare(
+      "INSERT INTO community_mention (id, message_id, user_id, kind, read, created_at) VALUES (?, ?, ?, 'mention', 0, ?)",
+    )
 
     const seedUnreadBacklog = (channelId: string, withReadState: boolean) => {
       insMsg.run(`${channelId}_m0`, "baseline message", channelId, 1, "2026-12-01T01:00:00.000Z")
@@ -304,6 +408,7 @@ export function createPassiveUnreadScalingFixture(n: number, level: "nothing" | 
       insCh.run("ch_muted_rs", "srv_1", "muted-rs", "text", 0, null, null, startIso, lastIso)
       insNotif.run("ns_ch_muted_rs", "ch_muted_rs", "nothing")
       seedUnreadBacklog("ch_muted_rs", true)
+      insMention.run("mnt_unrelated_muted", "ch_muted_rs_m0", "author", startIso)
 
       insCh.run("ch_muted_no_rs", "srv_1", "muted-no-rs", "text", 1, null, null, startIso, lastIso)
       insNotif.run("ns_ch_muted_no_rs", "ch_muted_no_rs", "nothing")
@@ -329,6 +434,7 @@ export function createPassiveUnreadScalingFixture(n: number, level: "nothing" | 
       insCh.run("ch_mentions", "srv_1", "mentions-only", "text", 0, null, null, startIso, lastIso)
       insNotif.run("ns_ch_mentions", "ch_mentions", "mentions")
       seedUnreadBacklog("ch_mentions", true)
+      insMention.run("mnt_unrelated_mentions", "ch_mentions_m0", "author", startIso)
 
       insCh.run("dm_mentions", null, null, "dm", 0, null, null, startIso, lastIso)
       insMem.run("cm_dm_v", "dm_mentions", "viewer", "access", startIso)
@@ -401,7 +507,6 @@ export function evaluateAttentionPassiveScaling(
   large: AttentionPassiveScalingSample,
 ): string[] {
   const failures: string[] = []
-  const expectedMutedScopes = MUTED_SCOPE_IDS.length
   const expectedMentionsScopes = MENTIONS_SCOPE_IDS.length
 
   for (const [label, summary] of [
@@ -411,8 +516,13 @@ export function evaluateAttentionPassiveScaling(
     [`mentions(N=${large.n})`, large.mentionsProjection],
     [`mentions_passive_probes(N=${small.n})`, small.mentionsPassiveProbes],
     [`mentions_passive_probes(N=${large.n})`, large.mentionsPassiveProbes],
+    [`mentions_passive_delta(N=${small.n})`, small.mentionsPassiveDelta],
+    [`mentions_passive_delta(N=${large.n})`, large.mentionsPassiveDelta],
   ] as const) {
     for (const err of summary.planParityErrors) {
+      failures.push(`${label}: ${err}`)
+    }
+    for (const err of summary.tableScanErrors) {
       failures.push(`${label}: ${err}`)
     }
   }
@@ -430,26 +540,27 @@ export function evaluateAttentionPassiveScaling(
   if (large.mutedProjection.messageRowsRead !== small.mutedProjection.messageRowsRead) {
     failures.push(`muted attention projection community_message row reads grew with backlog: N=${small.n} -> ${small.mutedProjection.messageRowsRead}, N=${large.n} -> ${large.mutedProjection.messageRowsRead}`)
   }
-  if (small.mutedProjection.vmSteps !== null && large.mutedProjection.vmSteps !== null) {
-    const vmDelta = large.mutedProjection.vmSteps - small.mutedProjection.vmSteps
-    const vmBudget = Math.max(Math.ceil(small.mutedProjection.vmSteps * 1.15), small.mutedProjection.vmSteps + 200)
-    if (large.mutedProjection.vmSteps > vmBudget) {
-      failures.push(`muted attention projection SQLite VM steps scaled super-constantly: N=${small.n} -> ${small.mutedProjection.vmSteps}, N=${large.n} -> ${large.mutedProjection.vmSteps} (delta=${vmDelta}, budget<=${vmBudget})`)
-    }
-    if ((small.mutedProjection.fullscanSteps ?? 0) > 0 || (large.mutedProjection.fullscanSteps ?? 0) > 0) {
-      failures.push(`muted attention projection triggered SQLite fullscan steps: N=${small.n} -> ${small.mutedProjection.fullscanSteps}, N=${large.n} -> ${large.mutedProjection.fullscanSteps}`)
-    }
+  if (small.mutedProjection.mentionRowsRead > 0 || large.mutedProjection.mentionRowsRead > 0) {
+    failures.push(`muted attention projection read community_mention rows unexpectedly: N=${small.n} -> ${small.mutedProjection.mentionRowsRead}, N=${large.n} -> ${large.mutedProjection.mentionRowsRead}`)
+  }
+  const vmDelta = large.mutedProjection.vmSteps - small.mutedProjection.vmSteps
+  const vmBudget = Math.max(Math.ceil(small.mutedProjection.vmSteps * 1.15), small.mutedProjection.vmSteps + 200)
+  if (large.mutedProjection.vmSteps > vmBudget) {
+    failures.push(`muted attention projection SQLite VM steps scaled super-constantly: N=${small.n} -> ${small.mutedProjection.vmSteps}, N=${large.n} -> ${large.mutedProjection.vmSteps} (delta=${vmDelta}, budget<=${vmBudget})`)
+  }
+  if (large.mutedProjection.fullscanSteps > small.mutedProjection.fullscanSteps) {
+    failures.push(`muted attention projection SQLite fullscan steps grew with backlog: N=${small.n} -> ${small.mutedProjection.fullscanSteps}, N=${large.n} -> ${large.mutedProjection.fullscanSteps}`)
   }
 
-  // 2. Mentions-only passive probes inside getAccountAttentionProjection must be O(1) across N=20 -> N=200.
+  // 2. Mentions-only passive probes inside getAccountAttentionProjection must cover all 4 surfaces in O(1).
   if (small.mentionsProjection.sqlCount > 28 || large.mentionsProjection.sqlCount > 28) {
     failures.push(`mentions attention projection SQL count exceeded 28: N=${small.n} -> ${small.mentionsProjection.sqlCount}, N=${large.n} -> ${large.mentionsProjection.sqlCount}`)
   }
   if (large.mentionsProjection.sqlCount !== small.mentionsProjection.sqlCount) {
     failures.push(`mentions attention projection SQL count grew with backlog: N=${small.n} -> ${small.mentionsProjection.sqlCount}, N=${large.n} -> ${large.mentionsProjection.sqlCount}`)
   }
-  if (small.mentionsPassiveProbes.sqlCount === 0 || large.mentionsPassiveProbes.sqlCount === 0) {
-    failures.push(`mentions attention projection did not emit dedicated O(1) passive_msg probe queries: N=${small.n} -> ${small.mentionsPassiveProbes.sqlCount}, N=${large.n} -> ${large.mentionsPassiveProbes.sqlCount}`)
+  if (small.mentionsPassiveProbes.sqlCount !== expectedMentionsScopes || large.mentionsPassiveProbes.sqlCount !== expectedMentionsScopes) {
+    failures.push(`mentions attention projection expected ${expectedMentionsScopes} dedicated O(1) passive_msg probe queries (one per surface), got N=${small.n} -> ${small.mentionsPassiveProbes.sqlCount}, N=${large.n} -> ${large.mentionsPassiveProbes.sqlCount}`)
   }
   if (small.mentionsPassiveProbes.messageRowsRead > expectedMentionsScopes || large.mentionsPassiveProbes.messageRowsRead > expectedMentionsScopes) {
     failures.push(`mentions passive probes read > ${expectedMentionsScopes} community_message rows: N=${small.n} -> ${small.mentionsPassiveProbes.messageRowsRead}, N=${large.n} -> ${large.mentionsPassiveProbes.messageRowsRead}`)
@@ -457,32 +568,42 @@ export function evaluateAttentionPassiveScaling(
   if (large.mentionsPassiveProbes.messageRowsRead !== small.mentionsPassiveProbes.messageRowsRead) {
     failures.push(`mentions passive probes community_message row reads grew with backlog: N=${small.n} -> ${small.mentionsPassiveProbes.messageRowsRead}, N=${large.n} -> ${large.mentionsPassiveProbes.messageRowsRead}`)
   }
-  if (small.mentionsPassiveProbes.vmSteps !== null && large.mentionsPassiveProbes.vmSteps !== null) {
-    const probeVmBudget = Math.max(Math.ceil(small.mentionsPassiveProbes.vmSteps * 1.2), small.mentionsPassiveProbes.vmSteps + 100)
-    if (large.mentionsPassiveProbes.vmSteps > probeVmBudget) {
-      failures.push(`mentions passive probes SQLite VM steps scaled super-constantly: N=${small.n} -> ${small.mentionsPassiveProbes.vmSteps}, N=${large.n} -> ${large.mentionsPassiveProbes.vmSteps} (budget<=${probeVmBudget})`)
-    }
+  if (small.mentionsPassiveProbes.mentionRowsRead > 0 || large.mentionsPassiveProbes.mentionRowsRead > 0) {
+    failures.push(`mentions passive probes read community_mention rows unexpectedly: N=${small.n} -> ${small.mentionsPassiveProbes.mentionRowsRead}, N=${large.n} -> ${large.mentionsPassiveProbes.mentionRowsRead}`)
+  }
+  const probeVmBudget = Math.max(Math.ceil(small.mentionsPassiveProbes.vmSteps * 1.2), small.mentionsPassiveProbes.vmSteps + 100)
+  if (large.mentionsPassiveProbes.vmSteps > probeVmBudget) {
+    failures.push(`mentions passive probes SQLite VM steps scaled super-constantly: N=${small.n} -> ${small.mentionsPassiveProbes.vmSteps}, N=${large.n} -> ${large.mentionsPassiveProbes.vmSteps} (budget<=${probeVmBudget})`)
+  }
+  if (large.mentionsPassiveProbes.fullscanSteps > small.mentionsPassiveProbes.fullscanSteps) {
+    failures.push(`mentions passive probes SQLite fullscan steps grew with backlog: N=${small.n} -> ${small.mentionsPassiveProbes.fullscanSteps}, N=${large.n} -> ${large.mentionsPassiveProbes.fullscanSteps}`)
   }
 
-  // 3. Mentions-only includePassive: true minus includePassive: false overhead delta must be O(1) across N=20 -> N=200.
+  // 3. Mentions-only includePassive: true minus includePassive: false overhead delta must cover all 4 surfaces in O(1).
+  if (small.mentionsPassiveDelta.sqlCount !== expectedMentionsScopes || large.mentionsPassiveDelta.sqlCount !== expectedMentionsScopes) {
+    failures.push(`mentions includePassive delta expected ${expectedMentionsScopes} passive probe SQLs (one per surface), got N=${small.n} -> +${small.mentionsPassiveDelta.sqlCount}, N=${large.n} -> +${large.mentionsPassiveDelta.sqlCount}`)
+  }
   if (small.mentionsPassiveDelta.messageRowsRead > expectedMentionsScopes || large.mentionsPassiveDelta.messageRowsRead > expectedMentionsScopes) {
     failures.push(`mentions includePassive delta read > ${expectedMentionsScopes} extra community_message rows: N=${small.n} -> +${small.mentionsPassiveDelta.messageRowsRead}, N=${large.n} -> +${large.mentionsPassiveDelta.messageRowsRead}`)
   }
   if (large.mentionsPassiveDelta.messageRowsRead > small.mentionsPassiveDelta.messageRowsRead + 2) {
     failures.push(`mentions includePassive delta community_message row reads grew with backlog: N=${small.n} -> +${small.mentionsPassiveDelta.messageRowsRead}, N=${large.n} -> +${large.mentionsPassiveDelta.messageRowsRead}`)
   }
-  if (small.mentionsPassiveDelta.vmSteps !== null && large.mentionsPassiveDelta.vmSteps !== null) {
-    const deltaVmBudget = Math.max(Math.ceil(small.mentionsPassiveDelta.vmSteps * 1.25), small.mentionsPassiveDelta.vmSteps + 150)
-    if (large.mentionsPassiveDelta.vmSteps > deltaVmBudget) {
-      failures.push(`mentions includePassive delta SQLite VM steps scaled super-constantly: N=${small.n} -> +${small.mentionsPassiveDelta.vmSteps}, N=${large.n} -> +${large.mentionsPassiveDelta.vmSteps} (budget<=${deltaVmBudget})`)
-    }
+  if (small.mentionsPassiveDelta.mentionRowsRead > 0 || large.mentionsPassiveDelta.mentionRowsRead > 0) {
+    failures.push(`mentions includePassive delta read extra community_mention rows: N=${small.n} -> +${small.mentionsPassiveDelta.mentionRowsRead}, N=${large.n} -> +${large.mentionsPassiveDelta.mentionRowsRead}`)
+  }
+  const deltaVmBudget = Math.max(Math.ceil(small.mentionsPassiveDelta.vmSteps * 1.25), small.mentionsPassiveDelta.vmSteps + 150)
+  if (large.mentionsPassiveDelta.vmSteps > deltaVmBudget) {
+    failures.push(`mentions includePassive delta SQLite VM steps scaled super-constantly: N=${small.n} -> +${small.mentionsPassiveDelta.vmSteps}, N=${large.n} -> +${large.mentionsPassiveDelta.vmSteps} (budget<=${deltaVmBudget})`)
+  }
+  if (large.mentionsPassiveDelta.fullscanSteps > small.mentionsPassiveDelta.fullscanSteps) {
+    failures.push(`mentions includePassive delta SQLite fullscan steps grew with backlog: N=${small.n} -> +${small.mentionsPassiveDelta.fullscanSteps}, N=${large.n} -> +${large.mentionsPassiveDelta.fullscanSteps}`)
   }
 
   return failures
 }
 
 async function sampleAtBacklog(n: number, failures: string[]): Promise<AttentionPassiveScalingSample> {
-  // Muted (level='nothing') fixture
   let mutedProjection: SqlCostSummary
   {
     const fixture = createPassiveUnreadScalingFixture(n, "nothing")
@@ -495,7 +616,6 @@ async function sampleAtBacklog(n: number, failures: string[]): Promise<Attention
     }
   }
 
-  // Mentions-only passive fixture (0 mentions, N unread messages per surface)
   let mentionsProjection: SqlCostSummary
   let mentionsPassiveProbes: SqlCostSummary
   let mentionsPassiveDelta: AttentionPassiveScalingSample["mentionsPassiveDelta"]
@@ -528,11 +648,17 @@ async function sampleAtBacklog(n: number, failures: string[]): Promise<Attention
       mentionsPassiveDelta = {
         sqlCount: passiveOn.sqlCount - passiveOff.sqlCount,
         messageRowsRead: passiveOn.messageRowsRead - passiveOff.messageRowsRead,
-        vmSteps: passiveOn.vmSteps !== null && passiveOff.vmSteps !== null ? passiveOn.vmSteps - passiveOff.vmSteps : null,
-        fullscanSteps:
-          passiveOn.fullscanSteps !== null && passiveOff.fullscanSteps !== null
-            ? passiveOn.fullscanSteps - passiveOff.fullscanSteps
-            : null,
+        mentionRowsRead: passiveOn.mentionRowsRead - passiveOff.mentionRowsRead,
+        vmSteps: passiveOn.vmSteps - passiveOff.vmSteps,
+        fullscanSteps: passiveOn.fullscanSteps - passiveOff.fullscanSteps,
+        planParityErrors: [
+          ...passiveOn.planParityErrors.map((err) => `includePassive=true ${err}`),
+          ...passiveOff.planParityErrors.map((err) => `includePassive=false ${err}`),
+        ],
+        tableScanErrors: [
+          ...passiveOn.tableScanErrors.map((err) => `includePassive=true ${err}`),
+          ...passiveOff.tableScanErrors.map((err) => `includePassive=false ${err}`),
+        ],
       }
     } finally {
       fixture.sqlite.close()
@@ -555,14 +681,7 @@ export async function runAttentionPassiveScalingBudget(): Promise<AttentionPassi
   const large = await sampleAtBacklog(PASSIVE_SCALING_LARGE_N, failures)
   failures.push(...evaluateAttentionPassiveScaling(small, large))
   const totalMs = performance.now() - t0
-  const vmPart =
-    small.mutedProjection.vmSteps !== null &&
-    large.mutedProjection.vmSteps !== null &&
-    small.mentionsPassiveDelta.vmSteps !== null &&
-    large.mentionsPassiveDelta.vmSteps !== null
-      ? `, vm muted ${small.mutedProjection.vmSteps}->${large.mutedProjection.vmSteps} mentionsDelta +${small.mentionsPassiveDelta.vmSteps}->+${large.mentionsPassiveDelta.vmSteps}`
-      : ""
   const indexSummary =
-    `O(1) passive N=${small.n}->${large.n} (msg rows muted ${small.mutedProjection.messageRowsRead}->${large.mutedProjection.messageRowsRead}, mentionsDelta +${small.mentionsPassiveDelta.messageRowsRead}->+${large.mentionsPassiveDelta.messageRowsRead}${vmPart})`
+    `O(1) passive N=${small.n}->${large.n} (msg rows muted ${small.mutedProjection.messageRowsRead}->${large.mutedProjection.messageRowsRead}, mentionsDelta +${small.mentionsPassiveDelta.messageRowsRead}->+${large.mentionsPassiveDelta.messageRowsRead}, vm muted ${small.mutedProjection.vmSteps}->${large.mutedProjection.vmSteps} mentionsDelta +${small.mentionsPassiveDelta.vmSteps}->+${large.mentionsPassiveDelta.vmSteps})`
   return { small, large, failures, indexSummary, totalMs }
 }
