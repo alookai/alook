@@ -1,0 +1,158 @@
+import * as path from "node:path";
+import type { BuiltinBackendId } from "@alook/agent-driver";
+import { makeRuntimeConfig, resolveModelConfig } from "@alook/shared";
+import { formatHandle } from "@alook/shared/lib/discriminator";
+import type { CredentialBroker } from "../credentials/credential-broker.js";
+import type { DaemonBot } from "../daemon/daemon-types.js";
+import type { Logger } from "../logger.js";
+import type { HostLaunchContext } from "../manager/host-context.js";
+import {
+  isActivelyWorking,
+  type AgentProcessManager,
+  type SessionFactory,
+} from "../manager/index.js";
+import type { AgentMsg } from "../manager/manager-policy.js";
+import { runtimeModelName } from "../runtime-config.js";
+import {
+  LocalCloneRuntime,
+  type CloneActivityChangeEvent,
+  type CloneProviderQuotaEvent,
+  type CloneTokenUsageEvent,
+} from "./runtime.js";
+import { adaptDaemonSessionForClone, buildBotHostConfig } from "./workspace.js";
+
+export interface CreateDaemonLocalClonesRuntimeDeps {
+  stateRootDir: string;
+  broker: CredentialBroker;
+  capabilities: string[];
+  agentCliPath: string | undefined;
+  workdirFor: (agentId: string) => string;
+  daemonSessionFactory: SessionFactory;
+  getBot: (agentId: string) => Omit<DaemonBot, "id"> | undefined;
+  getEnrolledKey: (agentId: string) => string | undefined;
+  deliverLocalMessage: (agentId: string, message: AgentMsg) => Promise<boolean>;
+  getManager: () => AgentProcessManager | null;
+  onCloneActivityChange?: (clone: CloneActivityChangeEvent, working: boolean) => void;
+  onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
+  onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
+  log: Logger;
+}
+
+export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRuntimeDeps): {
+  runtime: LocalCloneRuntime;
+  setProxyUrl: (url: string) => void;
+} {
+  let proxyUrlRef = "";
+
+  const runtime = new LocalCloneRuntime({
+    stateDir: path.join(deps.stateRootDir, "local-clones"),
+    broker: deps.broker,
+    resolveMainAgent: (agentId) => {
+      const botMeta = deps.getBot(agentId);
+      const runnerKey = deps.getEnrolledKey(agentId);
+      if (!botMeta || !runnerKey) return null;
+      const agentState = deps.getManager()?.snapshot().agents[agentId];
+      const working = agentState ? isActivelyWorking(agentState) : false;
+      return {
+        handle: formatHandle(botMeta.name, botMeta.discriminator),
+        name: botMeta.name,
+        runnerKey,
+        capabilities: deps.capabilities,
+        online: true,
+        status: working ? { emoji: "🛠️", text: "Working" } : { emoji: "🧠", text: "Main" },
+        workingDirectory: deps.workdirFor(agentId),
+        hostConfig: buildBotHostConfig(botMeta),
+      };
+    },
+    openSession: async ({ agentId, clone, voucher, workingDirectory, standingPrompt }) => {
+      const botMeta = deps.getBot(agentId);
+      const runnerKey = deps.getEnrolledKey(agentId);
+      const manager = deps.getManager();
+      const liveRuntimeConfig = manager?.agentRuntimeConfig(agentId);
+      const fallbackBackend = manager?.agentBackendId(agentId);
+      const activeRuntime = liveRuntimeConfig
+        ?? (fallbackBackend
+          ? makeRuntimeConfig({
+              runtime: fallbackBackend,
+              model: resolveModelConfig(manager?.agentCurrentModel(agentId) ?? null),
+            })
+          : botMeta?.runtime
+            ? makeRuntimeConfig({
+                runtime: botMeta.runtime,
+                model: resolveModelConfig(botMeta.modelName ?? null),
+                reasoningEffort: botMeta.reasoningEffort ?? undefined,
+                runtimeConfigRevision: botMeta.runtimeConfigRevision,
+              })
+            : undefined);
+      if (!activeRuntime || !runnerKey) {
+        throw new Error(`runtime unavailable for local clone ${clone.handle}`);
+      }
+      const ctx: HostLaunchContext = {
+        agentId,
+        launchId: voucher.launchId,
+        workingDirectory,
+        standingPrompt,
+        prompt: "",
+        agentCliPath: deps.agentCliPath,
+        credentialProxy: {
+          broker: deps.broker,
+          proxyUrl: proxyUrlRef,
+          runnerKey,
+          capabilities: voucher.capabilities,
+          preMintedVoucher: voucher,
+        },
+        config: {
+          ...buildBotHostConfig(botMeta, `@${clone.handle}`),
+          runtimeConfig: activeRuntime,
+        },
+      };
+      const session = await deps.daemonSessionFactory({
+        agentId,
+        ctx,
+        runtimeConfig: activeRuntime,
+      });
+      const backendId = (fallbackBackend ?? activeRuntime.runtime) as BuiltinBackendId;
+      const configuredModel = runtimeModelName(activeRuntime) ?? manager?.agentCurrentModel(agentId) ?? botMeta?.modelName ?? null;
+      return adaptDaemonSessionForClone(session, { backendId, configuredModel });
+    },
+    deliverToMain: (agentId, message) => {
+      const manager = deps.getManager();
+      if (manager?.snapshot().agents[agentId]) {
+        try {
+          const dispatched = manager.deliver(agentId, message);
+          return dispatched || Boolean(manager.snapshot().agents[agentId]?.inbox.some((m) => m.id === message.id));
+        } catch (err) {
+          deps.log.warn("local clone main wake delivery failed", {
+            agentId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          return false;
+        }
+      }
+      return deps.deliverLocalMessage(agentId, message).then((delivered) => delivered === true, (err) => {
+        deps.log.warn("local clone main wake delivery failed", {
+          agentId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return false;
+      });
+    },
+    onCloneActivityChange: deps.onCloneActivityChange,
+    onCloneTokenUsage: deps.onCloneTokenUsage,
+    onCloneProviderQuota: deps.onCloneProviderQuota,
+    onError: (agentId, cloneHandle, error) => {
+      deps.log.warn("local clone error", {
+        agentId,
+        cloneHandle,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    },
+  });
+
+  return {
+    runtime,
+    setProxyUrl: (url: string) => {
+      proxyUrlRef = url;
+    },
+  };
+}

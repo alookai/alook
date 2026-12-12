@@ -2,7 +2,15 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { formatHandle } from "@alook/shared/lib/discriminator";
-import type { AgentEvent, BuiltinBackendId, BuiltinBackendSpecs } from "@alook/agent-driver";
+import type {
+  AgentEvent,
+  BuiltinBackendId,
+  BuiltinBackendSpecs,
+  ProviderQuotaObservation,
+  TokenUsageDelta,
+  TokenUsageIdentity,
+  TokenUsageModelDelta,
+} from "@alook/agent-driver";
 import type { DaemonBot } from "../daemon/daemon-types.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import type { DaemonAgentSession } from "../manager/index.js";
@@ -12,12 +20,32 @@ export type CloneSessionEvent =
   | { type: "turn_activity" }
   | { type: "turn_completed" }
   | { type: "turn_failed"; reason: string }
-  | { type: "session_closed"; reason: string };
+  | { type: "session_closed"; reason: string }
+  | {
+      type: "token_usage";
+      backendId?: BuiltinBackendId;
+      usage: TokenUsageDelta;
+      model?: string | null;
+      byModel?: readonly TokenUsageModelDelta[];
+      identity?: TokenUsageIdentity;
+    }
+  | {
+      type: "rate_limits";
+      backendId?: BuiltinBackendId;
+      quota: ProviderQuotaObservation;
+    };
 
 export interface CloneManagedSession {
+  readonly backendId?: BuiltinBackendId;
+  readonly configuredModel?: string | null;
   onEvent(listener: (event: CloneSessionEvent) => void): () => void;
   send(input: { text: string }): Promise<void>;
   close(): Promise<void>;
+}
+
+export interface CloneSessionAdapterMeta {
+  backendId?: BuiltinBackendId;
+  configuredModel?: string | null;
 }
 
 const READONLY_SNAPSHOT_NAMES = new Set(["memory.md", "experiences", ".commits.jsonl"]);
@@ -126,12 +154,16 @@ export function buildBotHostConfig(
   };
 }
 
-export function adaptDaemonSessionForClone(session: DaemonAgentSession): CloneManagedSession {
+export function adaptDaemonSessionForClone(
+  session: DaemonAgentSession,
+  meta?: CloneSessionAdapterMeta,
+): CloneManagedSession {
   const listeners = new Set<(event: CloneSessionEvent) => void>();
   let started = false;
   let startAttempted = false;
   let closed = false;
-  let pumpStarted = false;
+  let pumpPromise: Promise<void> | null = null;
+  let observedModel: string | null = null;
 
   const emit = (event: CloneSessionEvent) => {
     for (const listener of [...listeners]) {
@@ -140,12 +172,48 @@ export function adaptDaemonSessionForClone(session: DaemonAgentSession): CloneMa
   };
 
   const ensurePump = () => {
-    if (pumpStarted) return;
-    pumpStarted = true;
-    void (async () => {
+    if (pumpPromise) return;
+    pumpPromise = (async () => {
       try {
         for await (const event of session.events as AsyncIterable<AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>>) {
           switch (event.type) {
+            case "model_observed":
+              if (
+                event.observation?.model
+                && event.observation.source !== "aggregate"
+                && (!event.attribution || event.attribution.scope === "root")
+              ) {
+                observedModel = event.observation.model;
+              }
+              break;
+            case "token_usage": {
+              const resolvedModel =
+                event.model
+                ?? observedModel
+                ?? session.snapshot?.()?.observedModel?.model
+                ?? meta?.configuredModel
+                ?? null;
+              emit({
+                type: "token_usage",
+                ...(meta?.backendId ? { backendId: meta.backendId } : {}),
+                usage: event.usage,
+                ...(resolvedModel !== null
+                  ? { model: resolvedModel }
+                  : event.model !== undefined
+                    ? { model: event.model }
+                    : {}),
+                ...(event.byModel && event.byModel.length > 0 ? { byModel: event.byModel } : {}),
+                ...(event.identity ? { identity: event.identity } : {}),
+              });
+              break;
+            }
+            case "rate_limits":
+              emit({
+                type: "rate_limits",
+                ...(meta?.backendId ? { backendId: meta.backendId } : {}),
+                quota: event.quota,
+              });
+              break;
             case "turn_started":
               emit({ type: "turn_started" });
               break;
@@ -209,6 +277,8 @@ export function adaptDaemonSessionForClone(session: DaemonAgentSession): CloneMa
   };
 
   return {
+    ...(meta?.backendId ? { backendId: meta.backendId } : {}),
+    ...(meta?.configuredModel !== undefined ? { configuredModel: meta.configuredModel } : {}),
     onEvent(listener) {
       listeners.add(listener);
       ensurePump();
@@ -231,7 +301,13 @@ export function adaptDaemonSessionForClone(session: DaemonAgentSession): CloneMa
       started = true;
     },
     async close() {
-      await session.stop({ reason: "owner_request", forceAfterMs: 2_000 });
+      try {
+        await session.stop({ reason: "owner_request", forceAfterMs: 2_000 });
+      } finally {
+        if (pumpPromise) {
+          await pumpPromise.catch(() => {});
+        }
+      }
     },
   };
 }

@@ -8,8 +8,10 @@ import { buildCloneSystemPrompt } from "./prompt.js";
 import {
   LocalCloneRuntime,
   adaptDaemonSessionForClone,
+  type CloneActivityChangeEvent,
   type CloneManagedSession,
   type CloneSessionEvent,
+  type CloneTokenUsageEvent,
 } from "./runtime.js";
 import { cleanupCloneWorkspace, prepareCloneWorkspace } from "./workspace.js";
 
@@ -32,8 +34,11 @@ afterEach(() => {
 class FakeCloneSession implements CloneManagedSession {
   readonly sent: string[] = [];
   closed = false;
+  backendId?: CloneManagedSession["backendId"];
+  configuredModel?: string | null;
   private listeners = new Set<(e: CloneSessionEvent) => void>();
   sendImpl?: (text: string) => Promise<void>;
+  closeImpl?: () => Promise<void>;
 
   onEvent(listener: (event: CloneSessionEvent) => void): () => void {
     this.listeners.add(listener);
@@ -50,6 +55,7 @@ class FakeCloneSession implements CloneManagedSession {
   }
 
   async close(): Promise<void> {
+    if (this.closeImpl) await this.closeImpl();
     this.closed = true;
   }
 }
@@ -432,6 +438,202 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     await wipePromise;
     await new Promise((r) => setTimeout(r, 20));
     expect(fs.existsSync(jsonlPath)).toBe(false);
+
+    await runtime.closeAll();
+  });
+
+  it("adaptDaemonSessionForClone forwards token_usage with model_observed/configuredModel fallback, rate_limits, and drains terminal usage on close", async () => {
+    const queue: Array<Record<string, unknown>> = [];
+    let notify: (() => void) | null = null;
+    let done = false;
+    const pushEvent = (e: Record<string, unknown>) => {
+      queue.push(e);
+      notify?.();
+      notify = null;
+    };
+    const fakeDaemonSession = {
+      events: {
+        async *[Symbol.asyncIterator]() {
+          while (!done || queue.length > 0) {
+            if (queue.length === 0) {
+              await new Promise<void>((r) => { notify = r; });
+              continue;
+            }
+            yield queue.shift()!;
+          }
+        },
+      },
+      start: vi.fn(async () => ({ status: "accepted" })),
+      send: vi.fn(async () => ({ status: "accepted" })),
+      stop: vi.fn(async () => {
+        pushEvent({
+          type: "token_usage",
+          source: "terminal",
+          usage: { input: 9, output: 4, cache: 1 },
+        });
+        done = true;
+        notify?.();
+        return { status: "stopped" };
+      }),
+    } as unknown as DaemonAgentSession;
+
+    const adapted = adaptDaemonSessionForClone(fakeDaemonSession, {
+      backendId: "codex-cli",
+      configuredModel: "gpt-5",
+    });
+    const seen: CloneSessionEvent[] = [];
+    adapted.onEvent((e) => seen.push(e));
+
+    await adapted.send({ text: "hello" });
+    pushEvent({
+      type: "token_usage",
+      source: "before-observed",
+      usage: { input: 10, output: 2, cache: 0 },
+    });
+    pushEvent({
+      type: "model_observed",
+      observation: { model: "gpt-5.4", source: "response" },
+      attribution: { scope: "root" },
+    });
+    pushEvent({
+      type: "token_usage",
+      source: "after-observed",
+      usage: { input: 20, output: 5, cache: 3 },
+      byModel: [{ model: "gpt-5.4", usage: { input: 20, output: 5, cache: 3 } }],
+      identity: { source: "codex:clone-1", index: 0, occurredAt: "2026-12-12T00:00:00.000Z" },
+    });
+    pushEvent({
+      type: "rate_limits",
+      source: "codex",
+      quota: { status: "available", sourceEpoch: "E".repeat(22), freshForSeconds: 300, limits: [] },
+    });
+
+    await adapted.close();
+
+    const usages = seen.filter((e) => e.type === "token_usage");
+    expect(usages).toEqual([
+      {
+        type: "token_usage",
+        backendId: "codex-cli",
+        usage: { input: 10, output: 2, cache: 0 },
+        model: "gpt-5",
+      },
+      {
+        type: "token_usage",
+        backendId: "codex-cli",
+        usage: { input: 20, output: 5, cache: 3 },
+        model: "gpt-5.4",
+        byModel: [{ model: "gpt-5.4", usage: { input: 20, output: 5, cache: 3 } }],
+        identity: { source: "codex:clone-1", index: 0, occurredAt: "2026-12-12T00:00:00.000Z" },
+      },
+      {
+        type: "token_usage",
+        backendId: "codex-cli",
+        usage: { input: 9, output: 4, cache: 1 },
+        model: "gpt-5.4",
+      },
+    ]);
+    expect(seen.some((e) => e.type === "rate_limits" && e.backendId === "codex-cli")).toBe(true);
+  });
+
+  it("LocalCloneRuntime avoids dirty-queue idle flicker, tracks multi-clone working state, and preserves terminal usage on delete", async () => {
+    const stateDir = makeTmpDir("alook-clones-usage-state-");
+    const mainDir = makeTmpDir("alook-clones-usage-main-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const sessions: FakeCloneSession[] = [];
+    const activityEvents: Array<{ clone: CloneActivityChangeEvent; working: boolean }> = [];
+    const usageEvents: CloneTokenUsageEvent[] = [];
+
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "HelperBot#0001",
+        name: "HelperBot",
+        runnerKey: "rk_test",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async () => {
+        const s = new FakeCloneSession();
+        s.backendId = "codex-cli";
+        s.configuredModel = "gpt-5";
+        sessions.push(s);
+        return s;
+      },
+      deliverToMain: () => true,
+      onCloneActivityChange: (clone, working) => {
+        activityEvents.push({ clone, working });
+      },
+      onCloneTokenUsage: (info) => {
+        usageEvents.push(info);
+      },
+    });
+
+    const c1 = await runtime.createClone("bot-1", "Task 1");
+    const c2 = await runtime.createClone("bot-1", "Task 2");
+    expect(runtime.hasWorkingClones("bot-1")).toBe(false);
+    expect(runtime.workingCloneAgentIds()).toEqual([]);
+
+    const root = runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: "Thread" });
+    const rootSeq = Number(root.state === "sent" ? root.message.seq.slice(1) : 1);
+
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: rootSeq, text: `@${c1.handle} step 1` });
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
+    expect(runtime.hasWorkingClones("bot-1")).toBe(true);
+    expect(runtime.workingCloneAgentIds()).toEqual(["bot-1"]);
+
+    // Queue a second message for c1 while it is busy; completing turn 1 must roll straight into turn 2 without an idle flicker.
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: rootSeq, text: `@${c1.handle} step 2` });
+    sessions[0]!.emit({ type: "turn_started" });
+    sessions[0]!.emit({ type: "turn_completed" });
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(2));
+    expect(activityEvents.filter((e) => e.clone.cloneHandle === c1.handle)).toEqual([
+      {
+        clone: {
+          agentId: "bot-1",
+          cloneHandle: c1.handle,
+          cloneKey: `clone:bot-1:${c1.handle}`,
+          backendId: "codex-cli",
+        },
+        working: true,
+      },
+    ]);
+
+    // Start c2 while c1 is working, then finish c1 -> bot-1 still has working clones until c2 stops.
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: rootSeq, text: `@${c2.handle} parallel` });
+    await vi.waitFor(() => expect(sessions[1]!.sent).toHaveLength(1));
+    sessions[0]!.emit({ type: "turn_started" });
+    sessions[0]!.emit({ type: "turn_completed" });
+    expect(runtime.hasWorkingClones("bot-1")).toBe(true);
+
+    // Deleting working c2 emits false immediately AND still captures terminal token_usage emitted during session.close().
+    sessions[1]!.closeImpl = async () => {
+      sessions[1]!.emit({
+        type: "token_usage",
+        usage: { input: 33, output: 11, cache: 4 },
+        model: "gpt-5.4",
+      });
+    };
+    await runtime.deleteClone("bot-1", c2.handle);
+    expect(runtime.hasWorkingClones("bot-1")).toBe(false);
+    expect(runtime.workingCloneAgentIds()).toEqual([]);
+    expect(usageEvents).toEqual([
+      {
+        agentId: "bot-1",
+        cloneHandle: c2.handle,
+        backendId: "codex-cli",
+        usage: { input: 33, output: 11, cache: 4 },
+        model: "gpt-5.4",
+      },
+    ]);
+
+    // Deleting an already-idle clone must not emit a duplicate working=false transition.
+    const countBeforeIdleDelete = activityEvents.length;
+    await runtime.deleteClone("bot-1", c1.handle);
+    expect(activityEvents.length).toBe(countBeforeIdleDelete);
 
     await runtime.closeAll();
   });

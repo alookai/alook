@@ -329,6 +329,7 @@ export class AgentProcessManager {
   snapshot(): ManagerState { return this.state; }
   interruptedTurns(): Array<{ agentId: string; sessionId: string | null }> { return trace.getInterruptedTurns(this.host); }
   runningAgentCount(): number { return this.sessions.size; }
+  hasLiveSession(agentId: string): boolean { return this.sessions.has(agentId); }
   auditContext(agentId: string): { sessionId: string | null; launchId: string | null } {
     return { sessionId: this.liveSessions.get(agentId) ?? null, launchId: this.launchIds.get(agentId) ?? null };
   }
