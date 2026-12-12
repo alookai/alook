@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useCallback, useMemo, useState } from "react"
+import { lazy, memo, Suspense, useCallback, useMemo, useState } from "react"
 import { isPresenceOnline, type WorkProjectSummary, type WorkThreadSummary } from "@alook/shared"
 import { ChevronDown, ChevronRight, Folder, FolderPlus, Plus, Trash2 } from "lucide-react"
 import { ProviderLogo } from "@/components/brand/provider-logo"
@@ -14,8 +14,11 @@ import { pickDefaultWorkRuntime, useCreateWorkThread, useDeleteWorkProject, useD
 import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { toastApiError } from "@/lib/api/client"
 import { cn } from "@/lib/utils"
-import { AddWorkProjectDialog } from "./add-work-project-dialog"
 import { formatRelativeWorkTime, WorkMachineLabel, WorkRunningBars } from "./work-running-bars"
+
+const AddWorkProjectDialog = lazy(() =>
+  import("./add-work-project-dialog").then((mod) => ({ default: mod.AddWorkProjectDialog })),
+)
 
 const ThreadRow = memo(function ThreadRow({ thread, active, machine, showMachine, onSelect, onDelete }: {
   thread: WorkThreadSummary; active: boolean; machine?: MachineSummary; showMachine?: boolean; onSelect: (id: string) => void; onDelete: (id: string) => void
@@ -219,7 +222,11 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
         </ScrollAreaViewport>
         <ScrollBar orientation="vertical" />
       </ScrollAreaRoot>
-      <AddWorkProjectDialog open={addProjectOpen} onOpenChange={setAddProjectOpen} machines={machines} onCreated={(p) => { void handleNewThread(p) }} />
+      {addProjectOpen && (
+        <Suspense fallback={null}>
+          <AddWorkProjectDialog open onOpenChange={setAddProjectOpen} machines={machines} onCreated={(p) => { void handleNewThread(p) }} />
+        </Suspense>
+      )}
     </aside>
   )
 }

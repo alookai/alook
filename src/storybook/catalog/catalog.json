@@ -4713,7 +4713,9 @@
         "Message",
         "MessageHoverToolbar",
         "MessageImpl",
-        "StandaloneMessageRow"
+        "ProviderLogo",
+        "StandaloneMessageRow",
+        "WorkTurnBlocks"
       ],
       "kind": "direct",
       "examples": [
@@ -5833,7 +5835,8 @@
       "application": "Web",
       "candidates": [
         "DmSidebarSlot",
-        "MeSidebar"
+        "MeSidebar",
+        "WorkThreadsSidebar"
       ],
       "kind": "composition",
       "examples": [
@@ -6657,6 +6660,7 @@
       "source": "src/web/src/components/community/work/me-work-threads-route.tsx",
       "application": "Web",
       "candidates": [
+        "AddWorkProjectDialog",
         "MeWorkThreadsRoute"
       ],
       "kind": "environment",
@@ -6709,6 +6713,7 @@
       "source": "src/web/src/components/community/work/work-threads-sidebar.tsx",
       "application": "Web",
       "candidates": [
+        "AddWorkProjectDialog",
         "ThreadRow",
         "WorkThreadsSidebar"
       ],

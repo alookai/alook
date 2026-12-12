@@ -26,7 +26,7 @@ function pickStr(obj: Record<string, unknown>, keys: readonly string[], allowEmp
 function relPath(raw: string, cwd?: string): string {
   if (!cwd) return raw;
   const rel = path.relative(cwd, path.isAbsolute(raw) ? raw : path.resolve(cwd, raw));
-  return rel && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel) ? rel : raw;
+  return rel && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel) ? rel.replaceAll("\\", "/") : raw;
 }
 
 export function classifyToolCategory(name: string): WorkToolCategory {

@@ -2,13 +2,16 @@
 import { useCommunityRuntime } from "@/stores/community/runtime"
 
 import { dmHref, normalizeCommunityHref, resolveCommunityModulePlan, workThreadHref, workThreadsHref } from "@/lib/community/navigation/community-route"
-import { Activity, useCallback, useMemo, useState } from "react"
+import { Activity, lazy, Suspense, useCallback, useMemo, useState } from "react"
 import { useCommunityRouteFrame } from "./community-route-context"
 import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
 import { DmFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
 import { CreateGroupDmDialog } from "@/components/community/channels/dm/create-group-dm-dialog"
-import { WorkThreadsSidebar } from "@/components/community/work/work-threads-sidebar"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+
+const WorkThreadsSidebar = lazy(() =>
+  import("@/components/community/work/work-threads-sidebar").then((mod) => ({ default: mod.WorkThreadsSidebar })),
+)
 import { useDms } from "@/hooks/community/use-dms"
 import { usePinDm } from "@/hooks/community/mutations/dm"
 import { useFriends, useFriendsPresence } from "@/hooks/community/use-friends"
@@ -166,11 +169,13 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
         </Tabs>
       </div>
       {homeTab === "threads" ? (
-        <WorkThreadsSidebar
-          activeChannelId={routeThreadId}
-          onSelectThread={enterWorkThread}
-          onDeletedActiveThread={handleDeletedActiveThread}
-        />
+        <Suspense fallback={null}>
+          <WorkThreadsSidebar
+            activeChannelId={routeThreadId}
+            onSelectThread={enterWorkThread}
+            onDeletedActiveThread={handleDeletedActiveThread}
+          />
+        </Suspense>
       ) : (
         <DmFollowingBotsProvider enabled={routeCommitted && isDisplayReady && dms.length > 0}>
           <DmSidebar

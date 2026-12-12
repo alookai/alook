@@ -64,13 +64,15 @@ const ReasoningBlock = memo(function ReasoningBlock({ text, streaming }: { text:
   const [collapsed, setCollapsed] = useState(false)
 
   return (
-    <div data-slot="work-reasoning" className="min-w-0">
+    <div data-slot="work-reasoning" className="flex min-w-0 flex-col items-start">
       <button
         type="button"
         onClick={() => setCollapsed((v) => !v)}
-        className="inline-flex min-h-7 items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+        className="-mx-1.5 inline-flex min-h-7 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
       >
-        {streaming ? <WorkRunningBars size="sm" /> : <Sparkles className="size-3 shrink-0 text-primary/70" />}
+        <span className="flex size-3.5 shrink-0 items-center justify-center">
+          {streaming ? <WorkRunningBars size="sm" /> : <Sparkles className="size-3 text-primary/70" />}
+        </span>
         <span>{streaming ? "Thinking" : "Thought"}</span>
         {collapsed ? <ChevronRight className="size-3 opacity-60" /> : <ChevronDown className="size-3 opacity-60" />}
       </button>
@@ -94,7 +96,7 @@ const ReasoningBlock = memo(function ReasoningBlock({ text, streaming }: { text:
   )
 })
 
-const ToolCallRow = memo(function ToolCallRow({ block }: { block: WorkToolCallBlock }) {
+const ToolCallRow = memo(function ToolCallRow({ block, nested = false }: { block: WorkToolCallBlock; nested?: boolean }) {
   const [open, setOpen] = useState(false)
   const isRunning = block.status === "running"
   const isError = block.status === "error"
@@ -116,13 +118,14 @@ const ToolCallRow = memo(function ToolCallRow({ block }: { block: WorkToolCallBl
   const diffLines = block.diff?.preview ? block.diff.preview.split("\n") : null
 
   return (
-    <div data-testid={`work-tool-call-${block.callId}`} className="min-w-0">
+    <div data-testid={`work-tool-call-${block.callId}`} className="flex min-w-0 flex-col">
       <button
         type="button"
         disabled={!hasDetail}
         onClick={() => { if (hasDetail) setOpen((v) => !v) }}
         className={cn(
-          "flex min-h-7 w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-xs text-muted-foreground transition-colors",
+          "flex min-h-7 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-xs text-muted-foreground transition-colors",
+          !nested && "-mx-1.5",
           hasDetail ? "hover:bg-muted/60 hover:text-foreground" : "cursor-default",
         )}
       >
@@ -221,9 +224,11 @@ const ToolCallGroup = memo(function ToolCallGroup({ calls }: { calls: readonly W
             <button
               type="button"
               onClick={() => setExpanded((v) => !v)}
-              className="flex min-h-7 w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+              className="-mx-1.5 flex min-h-7 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
             >
-              {expanded ? <ChevronDown className="size-3 shrink-0 opacity-70" /> : <ChevronRight className="size-3 shrink-0 opacity-70" />}
+              <span className="flex size-3.5 shrink-0 items-center justify-center">
+                {expanded ? <ChevronDown className="size-3 opacity-70" /> : <ChevronRight className="size-3 opacity-70" />}
+              </span>
               <span className="font-medium text-foreground/80">
                 {completedCalls.length} {completedCalls.length === 1 ? "step" : "steps"}
               </span>
@@ -236,8 +241,8 @@ const ToolCallGroup = memo(function ToolCallGroup({ calls }: { calls: readonly W
               ) : null}
             </button>
             {expanded && (
-              <div className="ml-2.5 flex flex-col gap-0.5 border-l border-border/60 pl-2">
-                {completedCalls.map((call) => <ToolCallRow key={call.callId} block={call} />)}
+              <div className="ml-1.5 flex flex-col gap-0.5 border-l border-border/60 pl-2">
+                {completedCalls.map((call) => <ToolCallRow key={call.callId} block={call} nested />)}
               </div>
             )}
           </>
@@ -249,18 +254,20 @@ const ToolCallGroup = memo(function ToolCallGroup({ calls }: { calls: readonly W
 
   const summary = summarizeToolCalls(calls)
   return (
-    <div data-slot="work-tool-group" className="min-w-0">
+    <div data-slot="work-tool-group" className="flex min-w-0 flex-col">
       <button
         type="button"
         data-testid="work-tool-group-toggle"
         onClick={() => setExpanded((v) => !v)}
-        className="flex min-h-7 w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+        className="-mx-1.5 flex min-h-7 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
       >
-        {summary.errorCount > 0 ? (
-          <AlertCircle className="size-3.5 shrink-0 text-destructive" />
-        ) : (
-          <Wrench className="size-3 shrink-0 text-muted-foreground/75" />
-        )}
+        <span className="flex size-3.5 shrink-0 items-center justify-center">
+          {summary.errorCount > 0 ? (
+            <AlertCircle className="size-3.5 text-destructive" />
+          ) : (
+            <Wrench className="size-3 text-muted-foreground/75" />
+          )}
+        </span>
         <span className={cn("shrink-0 font-medium", summary.errorCount > 0 ? "text-destructive" : "text-foreground/80")}>
           {calls.length} steps
         </span>
@@ -280,8 +287,8 @@ const ToolCallGroup = memo(function ToolCallGroup({ calls }: { calls: readonly W
         </span>
       </button>
       {expanded && (
-        <div className="mt-0.5 ml-2.5 flex flex-col gap-0.5 border-l border-border/60 pl-2">
-          {calls.map((call) => <ToolCallRow key={call.callId} block={call} />)}
+        <div className="mt-0.5 ml-1.5 flex flex-col gap-0.5 border-l border-border/60 pl-2">
+          {calls.map((call) => <ToolCallRow key={call.callId} block={call} nested />)}
         </div>
       )}
     </div>
@@ -306,9 +313,9 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
           return <div key={`x-${seg.index}`} className="min-w-0"><MessageBody text={seg.text} messageId={`${messageId}:${seg.index}`} /></div>
         })
       )}
-      {streaming && <div className="flex items-center gap-2 pt-0.5 text-xs text-muted-foreground"><WorkRunningBars size="sm" /><span>Streaming…</span></div>}
+      {streaming && <div className="flex items-center gap-1.5 pt-0.5 text-xs text-muted-foreground"><span className="flex size-3.5 shrink-0 items-center justify-center"><WorkRunningBars size="sm" /></span><span>Streaming…</span></div>}
       {status === "failed" && <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"><AlertCircle className="mt-0.5 size-3.5 shrink-0" /><span>{error || "Turn failed"}</span></div>}
-      {status === "interrupted" && <div className="inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground"><SquareSlash className="size-3.5" /><span>Stopped</span></div>}
+      {status === "interrupted" && <div className="inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground"><span className="flex size-3.5 shrink-0 items-center justify-center"><SquareSlash className="size-3.5" /></span><span>Stopped</span></div>}
     </div>
   )
 })

@@ -53,9 +53,30 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
 
     // Expanding the group reveals compact 1-line tool rows; clicking an individual row reveals its diff
     fireEvent.click(groupToggle)
+    const nestedRowBtn = view.getByTestId("work-tool-call-c2").querySelector("button")!
     expect(view.getByTestId("work-tool-call-c2")).toHaveTextContent("Edited")
+    // Top-level toggles optically bleed left (-mx-1.5 px-1.5) to align flush at x=0; nested rows inside border-l do not
+    expect(groupToggle.className).toContain("-mx-1.5")
+    expect(nestedRowBtn.className).not.toContain("-mx-1.5")
     expect(view.queryByText("+new")).toBeNull()
-    fireEvent.click(view.getByTestId("work-tool-call-c2").querySelector("button")!)
+    fireEvent.click(nestedRowBtn)
     expect(view.getByText("+new")).toBeInTheDocument()
+  })
+
+  it("aligns top-level single tool call and Stopped indicator flush on the same left column", () => {
+    const view = render(
+      <WorkTurnBlocks
+        messageId="m_stopped"
+        status="interrupted"
+        blocks={[
+          { kind: "tool_call", callId: "c_cmd", name: "Bash", category: "command", target: "sleep 20", status: "error" },
+        ]}
+      />,
+    )
+    const cmdBtn = view.getByTestId("work-tool-call-c_cmd").querySelector("button")!
+    expect(cmdBtn.className).toContain("-mx-1.5")
+    expect(cmdBtn.className).toContain("px-1.5")
+    expect(cmdBtn.className).not.toContain("w-full")
+    expect(view.getByText("Stopped")).toBeInTheDocument()
   })
 })

@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useRef, useState } from "react"
+import { lazy, memo, Suspense, useRef, useState } from "react"
 import { SmilePlus, MessagesSquare, Pin, Reply, MoreHorizontal, X, Share, ChevronRight, Copy } from "@/components/icons/lucide"
 import { MutedSystemEventRow } from "./muted-system-event"
 import { mutedSystemEventFromMessage } from "@/lib/community/private-events"
@@ -22,9 +22,14 @@ import { BotTriggerRequestCard } from "../social/bot-trigger-request-card"
 import { BotErrorCard } from "./bot-error-card"
 import { ForwardedMessageCard } from "./forwarded-message-card"
 import { DecisionCard } from "./decision-card"
-import { ProviderLogo } from "@/components/brand/provider-logo"
-import { WorkTurnBlocks } from "../work/work-turn-blocks"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
+
+const WorkTurnBlocks = lazy(() =>
+  import("../work/work-turn-blocks").then((mod) => ({ default: mod.WorkTurnBlocks })),
+)
+const ProviderLogo = lazy(() =>
+  import("@/components/brand/provider-logo").then((mod) => ({ default: mod.ProviderLogo })),
+)
 import { EmojiPickerPopover } from "./emoji-picker"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { hasMessageMenu } from "./message-menu"
@@ -489,7 +494,9 @@ function useMessageRowView({
               <div className={avatarSize === 32 ? "w-8 shrink-0" : "w-10 shrink-0"} style={avatarSize !== 40 && avatarSize !== 32 ? { width: avatarSize } : undefined} />
             ) : m.workTurn ? (
               <div className={`grid shrink-0 place-items-center self-start bg-secondary text-foreground ${avatarSize <= 32 ? "size-8 rounded-lg" : "size-10 rounded-xl"}`}>
-                <ProviderLogo provider={m.workTurn.runtime} className={avatarSize <= 32 ? "size-4" : "size-5"} />
+                <Suspense fallback={null}>
+                  <ProviderLogo provider={m.workTurn.runtime} className={avatarSize <= 32 ? "size-4" : "size-5"} />
+                </Suspense>
               </div>
             ) : readOnly ? (
               <div className="shrink-0 self-start"><Avatar label={authorAvatar} seed={m.authorId ?? m.avatarSeed} size={avatarSize} /></div>
@@ -569,13 +576,15 @@ function useMessageRowView({
             ) : m.botError ? (
               <BotErrorCard key={m.id} card={m.botError} readOnly={readOnly} />
             ) : m.workTurn ? (
-              <WorkTurnBlocks
-                messageId={m.id}
-                blocks={m.workTurn.blocks}
-                fallbackText={m.workTurn.status === "failed" ? undefined : visibleContent}
-                status={m.workTurn.status}
-                error={m.workTurn.error}
-              />
+              <Suspense fallback={null}>
+                <WorkTurnBlocks
+                  messageId={m.id}
+                  blocks={m.workTurn.blocks}
+                  fallbackText={m.workTurn.status === "failed" ? undefined : visibleContent}
+                  status={m.workTurn.status}
+                  error={m.workTurn.error}
+                />
+              </Suspense>
             ) : (
               <>
                 {visibleContent && (

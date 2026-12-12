@@ -66,7 +66,6 @@ test.describe("home work threads", () => {
 
     // Stranger (bob) gets opaque 404 on every work thread and generic channel surface.
     for (const url of [
-      `/api/work/threads/${t1.channelId}`,
       `/api/work/threads/${t1.channelId}/live`,
       `/api/community/channels/${t1.channelId}`,
       `/api/community/channels/${t1.channelId}/messages`,
@@ -74,6 +73,12 @@ test.describe("home work threads", () => {
       const res = await bob.page.request.get(url)
       expect(res.status(), `stranger GET ${url}`).toBe(404)
     }
+    const strangerPatch = await bob.page.request.patch(`/api/work/threads/${t1.channelId}`, {
+      data: { title: "hijacked" },
+    })
+    expect(strangerPatch.status()).toBe(404)
+    const strangerDelete = await bob.page.request.delete(`/api/work/threads/${t1.channelId}`)
+    expect(strangerDelete.status()).toBe(404)
     const strangerSend = await bob.page.request.post(`/api/work/threads/${t1.channelId}/send`, {
       data: { content: "intruder" },
     })

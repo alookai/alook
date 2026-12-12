@@ -9,6 +9,7 @@ import {
   type WorkTurnBlock,
   type WorkUplinkFrame,
 } from "@alook/shared/community-cli-contract";
+import { extractToolTarget } from "./tool-normalizer.js";
 import { TurnStreamBridge } from "./turn-bridge.js";
 
 describe("TurnStreamBridge & semantic tool normalization", () => {
@@ -192,5 +193,8 @@ describe("TurnStreamBridge & semantic tool normalization", () => {
       { kind: "text", text: "Checking..." },
       { kind: "text", text: "Done!" },
     ]);
+
+    // Windows backslash path separators normalize to POSIX slashes across platforms.
+    expect(extractToolTarget("edit", { file_path: "src\\nested\\app.ts" }, "/repo")).toBe("src/nested/app.ts");
   });
 });
