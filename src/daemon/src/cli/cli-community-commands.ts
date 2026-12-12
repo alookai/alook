@@ -239,6 +239,7 @@ export function registerCommunityCommands(program: Command): void {
         "  - Pass --ack <id> when staying silent on an inline delivery beacon (newer beacons ack older ones).",
         "  - Run on `channel not aligned` (with --ack <id> if unacked) and read new messages before deciding what to send.",
         "  - Never chain `inbox pull` or `channel history` with `message send` in one command or parallel tool call.",
+        "  - In Local Clone Mode, `inbox pull` advances only local `/.local/clones` waterlines and never affects cloud waterlines.",
         "",
         "Examples:",
         "  alook inbox pull --ack a7f2",
@@ -263,7 +264,7 @@ export function registerCommunityCommands(program: Command): void {
       [
         "",
         "Example:",
-        '  alook server member --server "Alook#5620" --limit 50',
+        '  alook server member --server "demo#1234" --limit 50',
       ].join("\n"),
     )
     .action(jsonAction(cmdServerMember));
@@ -301,7 +302,7 @@ export function registerCommunityCommands(program: Command): void {
       [
         "",
         "Examples:",
-        '  alook channel list --server "Alook#5620"',
+        '  alook channel list --server "demo#1234"',
         "  alook channel list --server .group",
       ].join("\n"),
     )
@@ -315,17 +316,18 @@ export function registerCommunityCommands(program: Command): void {
     .option("--channel <ref>", "conversation ref without trailing #N (e.g. /demo#1234/general, /demo#1234/general/#10, /.dm/alice#0001, /.group/<id>, or /.local/clones/#1)")
     .option("--before <seq>", "messages before this seq (fetch older unseen history)")
     .option("--after <seq>", "messages after this seq (fetch newer unseen history)")
-    .option("--around <seq>", "messages around this seq")
+    .option("--around <seq>", "messages around this seq (jump to a referenced message on initial lookup)")
     .option("--limit <n>", "max messages to return")
     .addHelpText(
       "after",
       [
         "",
         "Notes:",
-        "  - Seq numbers climb monotonically; fetch only unseen ranges with --after / --before.",
+        "  - Seq numbers climb monotonically; use --around <seq> for initial jump-to-message lookup and --after / --before for incremental unseen ranges.",
         "  - Never chain `channel history` with `message send` in one command or parallel tool call.",
         "",
         "Examples:",
+        '  alook channel history --channel "/demo#1234/general" --around 88 --limit 30',
         '  alook channel history --channel "/demo#1234/general" --after 40 --limit 30',
         '  alook channel history --channel "/demo#1234/general/#10" --limit 50',
       ].join("\n"),

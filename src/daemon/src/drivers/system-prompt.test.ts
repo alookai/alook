@@ -85,9 +85,9 @@ describe("buildCliSystemPrompt", () => {
   it("keeps rendered main and clone AGENTS.md comfortably under size budgets (well below 24 KiB CLI truncation)", () => {
     const realistic = {
       ...baseConfig,
-      agentName: "Cecilia",
-      agentHandle: "@Cecilia#7971",
-      ownerHandle: "@gus#1813",
+      agentName: "Nova",
+      agentHandle: "@Nova#7392",
+      ownerHandle: "@alice#0001",
       description:
         "Alook Agent CTO — Product guarantees first. One source of truth. Less code, clear boundaries. Design for real scale; tests prove behavior, never define it.",
     };
@@ -98,8 +98,8 @@ describe("buildCliSystemPrompt", () => {
 
     const cloneRendered = buildCliSystemPrompt(realistic, {
       clone: {
-        cloneHandle: "Cecilia#7971#0261",
-        parentHandle: "Cecilia#7971",
+        cloneHandle: "Nova#7392#0261",
+        parentHandle: "Nova#7392",
         purpose: "Verify AGENTS.md progressive-disclosure slimming",
       },
     });

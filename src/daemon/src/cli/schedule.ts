@@ -209,7 +209,7 @@ export function registerScheduleCommands(
       [
         "",
         "Example:",
-        '  alook schedule create --title "Daily CI check" --at "2026-12-14T09:00:00+08:00" --repeat daily --message "/Alook#5620/dev#42"',
+        '  alook schedule create --title "Daily CI check" --at "2026-12-14T09:00:00+08:00" --repeat daily --message "/demo#1234/dev#42"',
       ].join("\n"),
     )
     .action(async function (this: Command) {
@@ -261,7 +261,7 @@ export function registerScheduleCommands(
       [
         "",
         "Example:",
-        '  alook schedule update sch_123 --ack "All CI checks green; posted summary in /Alook#5620/dev#58"',
+        '  alook schedule update sch_123 --ack "All CI checks green; posted summary in /demo#1234/dev#58"',
       ].join("\n"),
     )
     .action(async function (this: Command, id: string) {

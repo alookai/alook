@@ -261,7 +261,7 @@ export function registerMessageSendCommand(message: Command, program: Command, s
       "--external-ref <ref>",
       "external IM reply ref from an inbound IM JSON line (mutually exclusive with --target; max 4 KiB UTF-8 and 4 attachments; read inbound attachments via message attachment download or local path for WeChat)",
     )
-    .requiredOption("--stdin", "read the required UTF-8 message body from non-TTY stdin (max 1 KiB, or 8 KiB JSON with --ask)")
+    .requiredOption("--stdin", "read the required UTF-8 message body from non-TTY stdin (max 1 KiB, 8 KiB JSON with --ask, or unlimited text-only in /.local/clones)")
     .option(
       "--page <id>",
       "attach or forward an uploaded Alook Page or Markdown Doc by id across channels without re-uploading",
@@ -278,7 +278,7 @@ export function registerMessageSendCommand(message: Command, program: Command, s
     )
     .option("--force", "bypass duplicate detection only; channel alignment and other send checks still apply")
     .option("--reply <msg_ref|seq>", 'quote a message in --target by msg_ref (e.g. "/demo#1234/general#37")')
-    .option("--ack <id>", "acknowledge an inline delivery beacon (e.g. a7f2) in the same request")
+    .option("--ack <id>", "acknowledge an inline delivery beacon (e.g. a7f2) in the same request (acknowledges the delivered batch)")
     .addHelpText(
       "after",
       [
