@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { HostReadyMessageSchema, CommunityDaemonActivateRequestSchema, CommunityBotCreateRequestSchema, CommunityBotPatchRequestSchema, CommunityServerOnboardRequestSchema, AgentActivityMessageSchema, AgentTypingMessageSchema, AgentTypingStopMessageSchema, BotAuditEventSchema, HostBotAuditEventFrameSchema, CommunityAgentNapRequestSchema, CommunityMachineRuntimeSchema, RuntimeReasoningCatalogSchema, COMMUNITY_REASONING_MODELS_MAX } from "./schemas"
+import { HostReadyMessageSchema, CommunityDaemonActivateRequestSchema, CommunityBotCreateRequestSchema, CommunityBotPatchRequestSchema, CommunityServerOnboardRequestSchema, AgentActivityMessageSchema, BotAuditEventSchema, HostBotAuditEventFrameSchema, CommunityAgentNapRequestSchema, CommunityMachineRuntimeSchema, RuntimeReasoningCatalogSchema, COMMUNITY_REASONING_MODELS_MAX } from "./schemas"
 
 describe("large runtime model catalogs", () => {
   const catalog = (count: number) => ({
@@ -187,75 +187,6 @@ describe("BotImageUrlSchema (via CommunityBotPatchRequestSchema)", () => {
 
   it("rejects an invalid image string", () => {
     const res = CommunityBotPatchRequestSchema.safeParse({ image: "ftp://nope" })
-    expect(res.success).toBe(false)
-  })
-})
-
-describe("AgentTypingMessageSchema", () => {
-  it("parses a well-formed frame", () => {
-    const res = AgentTypingMessageSchema.safeParse({
-      type: "agent_typing",
-      agentId: "bot_1",
-      channelId: "c_1",
-    })
-    expect(res.success).toBe(true)
-  })
-
-  it("rejects missing channelId", () => {
-    const res = AgentTypingMessageSchema.safeParse({ type: "agent_typing", agentId: "bot_1" })
-    expect(res.success).toBe(false)
-  })
-
-  it("rejects empty channelId (min length 1)", () => {
-    const res = AgentTypingMessageSchema.safeParse({
-      type: "agent_typing",
-      agentId: "bot_1",
-      channelId: "",
-    })
-    expect(res.success).toBe(false)
-  })
-
-  it("rejects missing agentId", () => {
-    const res = AgentTypingMessageSchema.safeParse({
-      type: "agent_typing",
-      channelId: "c_1",
-    })
-    expect(res.success).toBe(false)
-  })
-
-  it("rejects the wrong discriminant", () => {
-    const res = AgentTypingMessageSchema.safeParse({
-      type: "agent_activity",
-      agentId: "bot_1",
-      channelId: "c_1",
-    })
-    expect(res.success).toBe(false)
-  })
-})
-
-describe("AgentTypingStopMessageSchema", () => {
-  it("parses a well-formed frame", () => {
-    const res = AgentTypingStopMessageSchema.safeParse({
-      type: "agent_typing_stop",
-      agentId: "bot_1",
-      channelId: "c_1",
-    })
-    expect(res.success).toBe(true)
-  })
-
-  it("rejects missing channelId", () => {
-    const res = AgentTypingStopMessageSchema.safeParse({
-      type: "agent_typing_stop",
-      agentId: "bot_1",
-    })
-    expect(res.success).toBe(false)
-  })
-
-  it("rejects missing agentId", () => {
-    const res = AgentTypingStopMessageSchema.safeParse({
-      type: "agent_typing_stop",
-      channelId: "c_1",
-    })
     expect(res.success).toBe(false)
   })
 })

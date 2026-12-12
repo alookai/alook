@@ -1,4 +1,5 @@
 import type { Presence as CommunityPresence } from "@/lib/community/models/people"
+import { isBotActivityActive } from "@alook/shared"
 import { createStore } from "@tanstack/store"
 import type { CommunityApiError } from "@/lib/errors"
 
@@ -20,10 +21,16 @@ type PresenceRevisionState = {
   viewerId: string | null
   accountEpoch: number
   revision: number
+  botActivityRevision: number
 }
 export type CommunityWsConnectionStatus = "connected" | "reconnecting" | "failed"
 
 const NOOP_RECONNECT = () => undefined
+
+type LiveBotActivity = {
+  statusEmoji: string | null
+  statusText: string | null
+}
 
 type ChannelAccessScope = {
   serverId: string | null
@@ -53,6 +60,7 @@ export type CommunityWsStoreState = {
   presenceRevision: number
   presenceByUserId: Map<string, CommunityPresence>
   presenceRevisionsByUserId: Map<string, number>
+  botActivityById: Map<string, LiveBotActivity | null>
   seenMessageIds: Set<string>
   seenDeliveryOperations: Map<string, DeliveryOperationState>
 
@@ -67,6 +75,15 @@ export type CommunityWsStoreState = {
     patches: ReadonlyMap<string, CommunityPresence> | readonly [string, CommunityPresence][],
   ) => boolean
   forgetPresence: (userId: string) => void
+  setBotActivity: (userId: string, statusEmoji: string | null, statusText: string | null) => void
+  applyBotActivitySnapshot: (
+    coveredUserIds: Iterable<string>,
+    entries: ReadonlyArray<{ userId: string; statusEmoji: string | null; statusText: string | null }>,
+  ) => void
+  seedBotActivity: (
+    snapshot: PresenceRevisionState,
+    entries: ReadonlyArray<{ userId: string; statusEmoji: string | null; statusText: string | null }>,
+  ) => boolean
   hasSeenMessage: (id: string) => boolean
   markSeenMessage: (id: string) => void
   observeDeliveryOperation: (
@@ -84,7 +101,7 @@ export type CommunityWsStoreState = {
 const initialState = (): Pick<
   CommunityWsStoreState,
   "profileViewerId" | "profileAccountEpoch" | "presenceRevision"
-  | "presenceByUserId" | "presenceRevisionsByUserId"
+  | "presenceByUserId" | "presenceRevisionsByUserId" | "botActivityById"
   | "seenMessageIds" | "seenDeliveryOperations"
   | "accessEpoch" | "accessConnected" | "channelAccessScopes" | "revokedServerIds" | "serverAccessGenerations"
   | "connectionStatus" | "reconnectNow"
@@ -101,6 +118,7 @@ const initialState = (): Pick<
   presenceRevision: 0,
   presenceByUserId: new Map(),
   presenceRevisionsByUserId: new Map(),
+  botActivityById: new Map(),
   seenMessageIds: new Set(),
   seenDeliveryOperations: new Map(),
 })
@@ -120,6 +138,8 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
   let livePresenceByUserId = new Map<string, CommunityPresence>()
   let livePresenceRevisions = new Map<string, number>()
   let livePresenceRevision = 0
+  let liveBotActivityRevisions = new Map<string, number>()
+  let liveBotActivityRevision = 0
   let pendingChanged = new Map<string, CommunityPresence>()
   let presenceFlushScheduled = false
   let presenceFlushEpoch = 0
@@ -199,6 +219,8 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       livePresenceRevision = 0
       livePresenceByUserId = new Map()
       livePresenceRevisions = new Map()
+      liveBotActivityRevision = 0
+      liveBotActivityRevisions = new Map()
       pendingChanged = new Map()
       setState((state) => ({ ...state, ...{
         profileViewerId: viewerId,
@@ -210,6 +232,7 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
         presenceRevision: 0,
         presenceByUserId: livePresenceByUserId,
         presenceRevisionsByUserId: livePresenceRevisions,
+        botActivityById: new Map(),
       } }))
       return profileAccountEpoch
     },
@@ -218,35 +241,78 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       viewerId: get().profileViewerId,
       accountEpoch: get().profileAccountEpoch,
       revision: livePresenceRevision,
+      botActivityRevision: liveBotActivityRevision,
     }),
 
     seedPresence: (snapshot, patches) => writePresence(snapshot, patches, true, false),
-    setPresence: (userId, presence) => writePresence(
-      {
-        viewerId: get().profileViewerId,
-        accountEpoch: get().profileAccountEpoch,
-        revision: livePresenceRevision,
-      },
-      [[userId, presence]],
-      false,
-      true,
-    ),
-    setPresenceBatch: (patches) => writePresence(
-      {
-        viewerId: get().profileViewerId,
-        accountEpoch: get().profileAccountEpoch,
-        revision: livePresenceRevision,
-      },
-      patches,
-      false,
-      false,
-    ),
+    setPresence: (userId, presence) => writePresence(store.actions.beginPresenceSnapshot(), [[userId, presence]], false, true),
+    setPresenceBatch: (patches) => writePresence(store.actions.beginPresenceSnapshot(), patches, false, false),
     forgetPresence: (userId) => {
       livePresenceRevision += 1
       livePresenceByUserId.delete(userId)
       pendingChanged.delete(userId)
       livePresenceRevisions.set(userId, livePresenceRevision)
+      liveBotActivityRevision += 1
+      liveBotActivityRevisions.set(userId, liveBotActivityRevision)
+      if (get().botActivityById.has(userId)) {
+        const next = new Map(get().botActivityById)
+        next.delete(userId)
+        setState((state) => ({ ...state, botActivityById: next }))
+      }
       commitPresenceNow()
+    },
+
+    setBotActivity: (userId, statusEmoji, statusText) => {
+      store.actions.applyBotActivitySnapshot([], [{ userId, statusEmoji, statusText }])
+    },
+
+    applyBotActivitySnapshot: (coveredUserIds, entries) => {
+      const current = get().botActivityById
+      let next: Map<string, LiveBotActivity | null> | null = null
+      const activeIds = new Set<string>()
+      const nextRevision = liveBotActivityRevision + 1
+      let revisionTouched = false
+      for (const { userId, statusEmoji, statusText } of entries) {
+        liveBotActivityRevisions.set(userId, nextRevision)
+        revisionTouched = true
+        const active = isBotActivityActive(statusEmoji, statusText)
+        const prev = (next ?? current).get(userId)
+        if (active) {
+          activeIds.add(userId)
+          if (prev?.statusEmoji !== statusEmoji || prev.statusText !== statusText) (next ??= new Map(current)).set(userId, { statusEmoji, statusText })
+        } else if (prev !== null) {
+          (next ??= new Map(current)).set(userId, null)
+        }
+      }
+      for (const userId of coveredUserIds) {
+        liveBotActivityRevisions.set(userId, nextRevision)
+        revisionTouched = true
+        if (!activeIds.has(userId) && (next ?? current).get(userId) !== null) (next ??= new Map(current)).set(userId, null)
+      }
+      if (revisionTouched) liveBotActivityRevision = nextRevision
+      if (next) setState((state) => ({ ...state, botActivityById: next! }))
+    },
+
+    seedBotActivity: (snapshot, entries) => {
+      const state = get()
+      if (
+        !snapshot.viewerId
+        || snapshot.viewerId !== state.profileViewerId
+        || snapshot.accountEpoch !== state.profileAccountEpoch
+      ) return false
+      const current = state.botActivityById
+      let next: Map<string, LiveBotActivity | null> | null = null
+      for (const { userId, statusEmoji, statusText } of entries) {
+        if ((liveBotActivityRevisions.get(userId) ?? 0) > snapshot.botActivityRevision) continue
+        const prev = (next ?? current).get(userId)
+        if (isBotActivityActive(statusEmoji, statusText)) {
+          if (prev?.statusEmoji !== statusEmoji || prev.statusText !== statusText) (next ??= new Map(current)).set(userId, { statusEmoji, statusText })
+        } else if (prev !== null) {
+          (next ??= new Map(current)).set(userId, null)
+        }
+      }
+      if (next) setState((s) => ({ ...s, botActivityById: next! }))
+      return true
     },
 
   hasSeenMessage: (id) => get().seenMessageIds.has(id),
@@ -379,6 +445,8 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       livePresenceRevision = 0
       livePresenceByUserId = new Map()
       livePresenceRevisions = new Map()
+      liveBotActivityRevision = 0
+      liveBotActivityRevisions = new Map()
       pendingChanged = new Map()
       setState((state) => ({ ...state, ...{
         ...initialState(),

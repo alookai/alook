@@ -97,4 +97,17 @@ describe("community WS typing helpers", () => {
     vi.advanceTimersByTime(TYPING_INDICATOR_TIMEOUT_MS)
     expect(getCapturedRuntime().ui.get().typingByScope.size).toBe(0)
   })
+
+  it("honors explicit ttlMs up to 30s without expiring at the 8s human default", () => {
+    applyTypingIndicator(capturedQueryClient, "ch:ch_bot", "bot_1", "Alli", 30_000)
+
+    vi.advanceTimersByTime(TYPING_INDICATOR_TIMEOUT_MS + 1_000)
+    expect(getCapturedRuntime().ui.get().typingByScope.get("ch:ch_bot")?.get("bot_1")).toBe("Alli")
+
+    vi.advanceTimersByTime(20_999)
+    expect(getCapturedRuntime().ui.get().typingByScope.get("ch:ch_bot")?.get("bot_1")).toBe("Alli")
+
+    vi.advanceTimersByTime(1)
+    expect(getCapturedRuntime().ui.get().typingByScope.get("ch:ch_bot")).toBeUndefined()
+  })
 })

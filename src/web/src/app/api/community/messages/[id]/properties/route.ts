@@ -15,7 +15,6 @@ import { listReactionsForActor, removeReactionForActor, setReactionForActor } fr
 import { resolveMessageRefForBot } from "@/lib/community/server/resolve-message-ref.server"
 import { fanOutToChannel } from "@/lib/community/server/fanout.server"
 import { canonicalUserImage } from "@/lib/community/storage"
-import { isBotActivityActive } from "@/lib/community/bots/bot-activity-status"
 import { requireBot, communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { queries } from "@alook/shared"
@@ -30,7 +29,6 @@ function buildFollowingBotSnapshot(
     name: profile.name,
     discriminator: profile.discriminator,
     avatar: canonicalUserImage(profile.id, profile.image, profile.avatarVersion),
-    running: isBotActivityActive(profile.statusEmoji, profile.statusText),
   }
 }
 

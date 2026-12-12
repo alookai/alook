@@ -7,7 +7,6 @@ import {
   type DeliveryBatchPreparer,
   type ManagedEvent,
 } from "./manager-trace-types.js";
-import { mergeTypingChannelScopes } from "./typing-scope-tracker.js";
 
 export interface SessionLifecycleHandlers {
   reportSpawnFailure: (reason: string, options?: { message?: string; scope?: "spawn" | "handshake_timeout" }) => void;
@@ -124,7 +123,6 @@ export function createSessionLifecycleHandlers(
     state.pendingUnreadMessages.clear();
     state.unreadHooks.clear();
     state.acceptedCallbacks.clear();
-    state.pendingTypingChannels.clear();
     state.pendingTimelineInboxPulls.clear();
     state.retriedCommandIds.clear();
     if (state.session && host.sessions.get(agentId) === state.session) host.sessions.delete(agentId);
@@ -245,18 +243,14 @@ export function createSessionLifecycleHandlers(
           ...lastUnreadMsg,
           ...(preservedLaunchId !== undefined ? { unreadLaunchId: preservedLaunchId } : {}),
         };
-        const fallbackTypingChannels = mergeTypingChannelScopes(
-          ...unreadIndices.map((idx) => state.pendingUnreadMessages.get(batch[idx]!.id)?.typingChannels),
-        );
         state.pendingUnreadMessages.set(keptId, {
           ...representativeMsg,
           id: keptId,
-          ...(fallbackTypingChannels.length > 0 ? { typingChannels: fallbackTypingChannels } : {}),
         });
         for (const dupIdx of unreadIndices.slice(1)) {
           host.skipPendingDelivery(state, batch[dupIdx]!.id);
         }
-        const prepared = await host.runUnreadPreparation(agentId, representativeMsg, fallbackTypingChannels);
+        const prepared = await host.runUnreadPreparation(agentId, representativeMsg);
         if (
           host.shuttingDown
           || state.torndown
@@ -281,21 +275,19 @@ export function createSessionLifecycleHandlers(
           }
           return remaining;
         }
-        const resolvedTypingChannels = prepared.typingChannels ?? fallbackTypingChannels;
         const keptAttemptId = batch[firstUnreadIdx]?.attemptId;
         const preparedFormattedMsg = host.prepareDelivery({
           ...representativeMsg,
           id: keptId,
           text: prepared.text,
           includeWakeFooter: prepared.includeWakeFooter,
-          typingChannels: resolvedTypingChannels,
           preparedInput: undefined,
         });
         const formattedMsg = keptAttemptId
           ? { ...preparedFormattedMsg, preparedInput: { ...preparedFormattedMsg.preparedInput, attemptId: keptAttemptId } }
           : preparedFormattedMsg;
         state.inputDeliveries.set(keptId, formattedMsg);
-        host.registerPreparedUnreadHooks(state, keptId, representativeMsg.unreadLaunchId, prepared, fallbackTypingChannels);
+        host.registerPreparedUnreadHooks(state, keptId, representativeMsg.unreadLaunchId, prepared);
         if (state.activeSpan == null) {
           const opened = host.openTurn(state);
           const pending = state.pendingDeliverySpans.get(keptId);

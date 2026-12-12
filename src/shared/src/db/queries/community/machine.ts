@@ -9,10 +9,14 @@ import {
   communityMachineBackendQuota,
 } from "../../community-machine-schema";
 import { user } from "../../schema";
-import { communityUserProfile } from "../../community-schema";
+import { communityServerMember, communityUserProfile } from "../../community-schema";
 import { assertMachineCapacity } from "../product-plan";
 import type { Database } from "../..";
-import { BOT_ACTIVITY_PRESETS, isBotActivityStatus } from "../../../community/bot-activity-presets";
+import {
+  BOT_ACTIVITY_PRESETS,
+  isBotActivityActive,
+  isBotActivityStatus,
+} from "../../../community/bot-activity-presets";
 import { COMMUNITY_MACHINE_PAIR_TOKEN_TTL_MS } from "../../../constants";
 import { isPresenceOnline } from "../../../lib/status";
 import type {
@@ -287,11 +291,17 @@ export async function listMachineBackendQuotasForUser(
  * touched — the `isBotActivityStatus` check requires an exact match against
  * the known emoji+text pairs the WS DO writes.
  */
-export async function reconcileBotActivityFromRunningAgents(
+async function resetStaleBotActivityPresets<TEmoji extends string | null, TText extends string | null>(
   db: Database,
   machineId: string,
-  runningAgentIds: string[]
-): Promise<Array<{ botUserId: string; statusEmoji: string; statusText: string }>> {
+  opts: {
+    activeOnly: boolean;
+    requireOfflineMachine?: boolean;
+    skipUserIds?: ReadonlySet<string>;
+    targetEmoji: TEmoji;
+    targetText: TText;
+  },
+): Promise<Array<{ botUserId: string; statusEmoji: TEmoji; statusText: TText }>> {
   const rows = await db
     .select({
       userId: communityBotBinding.userId,
@@ -299,25 +309,15 @@ export async function reconcileBotActivityFromRunningAgents(
       statusText: communityUserProfile.statusText,
     })
     .from(communityBotBinding)
-    .innerJoin(
-      communityUserProfile,
-      eq(communityUserProfile.userId, communityBotBinding.userId)
-    )
-    .where(
-      and(
-        eq(communityBotBinding.machineId, machineId),
-        eq(communityBotBinding.isActive, true),
-      ),
-    );
-  if (rows.length === 0) return [];
-
-  const runningSet = new Set(runningAgentIds);
-  const idle = BOT_ACTIVITY_PRESETS.idle;
-  const stale = rows.filter((r) => {
-    if (runningSet.has(r.userId)) return false;
-    if (r.statusEmoji === idle.emoji && r.statusText === idle.text) return false;
-    return isBotActivityStatus(r.statusEmoji, r.statusText);
-  });
+    .innerJoin(communityUserProfile, eq(communityUserProfile.userId, communityBotBinding.userId))
+    .where(opts.activeOnly
+      ? and(eq(communityBotBinding.machineId, machineId), eq(communityBotBinding.isActive, true))
+      : eq(communityBotBinding.machineId, machineId));
+  const stale = rows.filter((r) => (
+    !opts.skipUserIds?.has(r.userId)
+    && !(r.statusEmoji === opts.targetEmoji && r.statusText === opts.targetText)
+    && isBotActivityStatus(r.statusEmoji, r.statusText)
+  ));
   if (stale.length === 0) return [];
 
   const staleStatuses = db.$with("stale_bot_statuses").as(
@@ -327,36 +327,69 @@ export async function reconcileBotActivityFromRunningAgents(
         statusEmoji: sql<string>`CAST(json_extract(value, '$[1]') AS TEXT)`.as("status_emoji"),
         statusText: sql<string>`CAST(json_extract(value, '$[2]') AS TEXT)`.as("status_text"),
       })
-      .from(sql`json_each(${JSON.stringify(
-        stale.map((row) => [row.userId, row.statusEmoji, row.statusText])
-      )})`)
+      .from(sql`json_each(${JSON.stringify(stale.map((row) => [row.userId, row.statusEmoji, row.statusText]))})`),
   );
   const updated = await db
     .with(staleStatuses)
     .update(communityUserProfile)
-    .set({ statusEmoji: idle.emoji, statusText: idle.text })
+    .set({ statusEmoji: opts.targetEmoji, statusText: opts.targetText })
     .where(and(
       inArray(communityUserProfile.userId, db.select({ userId: staleStatuses.userId }).from(staleStatuses)),
       exists(
         db
           .select({ one: sql<number>`1` })
           .from(staleStatuses)
-          .where(
-            and(
-              eq(staleStatuses.userId, communityUserProfile.userId),
-              eq(staleStatuses.statusEmoji, communityUserProfile.statusEmoji),
-              eq(staleStatuses.statusText, communityUserProfile.statusText)
-            )
-          )
-      )
+          .where(and(
+            eq(staleStatuses.userId, communityUserProfile.userId),
+            eq(staleStatuses.statusEmoji, communityUserProfile.statusEmoji),
+            eq(staleStatuses.statusText, communityUserProfile.statusText),
+          )),
+      ),
+      ...(opts.requireOfflineMachine
+        ? [exists(
+            db
+              .select({ one: sql<number>`1` })
+              .from(communityMachine)
+              .where(and(
+                eq(communityMachine.id, machineId),
+                eq(communityMachine.status, "offline"),
+              )),
+          )]
+        : []),
     ))
     .returning({ userId: communityUserProfile.userId });
 
   return updated.map((r) => ({
     botUserId: r.userId,
-    statusEmoji: idle.emoji,
-    statusText: idle.text,
+    statusEmoji: opts.targetEmoji,
+    statusText: opts.targetText,
   }));
+}
+
+export async function reconcileBotActivityFromRunningAgents(
+  db: Database,
+  machineId: string,
+  runningAgentIds: string[],
+): Promise<Array<{ botUserId: string; statusEmoji: string; statusText: string }>> {
+  const idle = BOT_ACTIVITY_PRESETS.idle;
+  return resetStaleBotActivityPresets(db, machineId, {
+    activeOnly: true,
+    skipUserIds: new Set(runningAgentIds),
+    targetEmoji: idle.emoji,
+    targetText: idle.text,
+  });
+}
+
+export async function clearBotActivityPresetsOnDisconnect(
+  db: Database,
+  machineId: string,
+): Promise<Array<{ botUserId: string; statusEmoji: null; statusText: null }>> {
+  return resetStaleBotActivityPresets(db, machineId, {
+    activeOnly: false,
+    requireOfflineMachine: true,
+    targetEmoji: null,
+    targetText: null,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -703,13 +736,35 @@ export async function isBotOnline(db: Database, botUserId: string): Promise<bool
   return rows.length > 0 && isPresenceOnline(rows[0]!.status);
 }
 
+export type BotSnapshotStatus = {
+  userId: string;
+  statusEmoji: string | null;
+  statusText: string | null;
+};
+
+function toActiveBotSnapshotStatus(
+  userId: string,
+  statusEmoji: string | null,
+  statusText: string | null,
+): BotSnapshotStatus | null {
+  const emoji = statusEmoji ?? null;
+  const text = statusText ? statusText : null;
+  return isBotActivityActive(emoji, text)
+    ? { userId, statusEmoji: emoji, statusText: text }
+    : null;
+}
+
 export async function getBotPresenceStates(
   db: Database,
   userIds: readonly string[],
-): Promise<{ botUserIds: Set<string>; onlineBotUserIds: Set<string> }> {
+): Promise<{
+  botUserIds: Set<string>;
+  onlineBotUserIds: Set<string>;
+  botStatuses: BotSnapshotStatus[];
+}> {
   const uniqueIds = [...new Set(userIds.filter(Boolean))];
   if (uniqueIds.length === 0) {
-    return { botUserIds: new Set(), onlineBotUserIds: new Set() };
+    return { botUserIds: new Set(), onlineBotUserIds: new Set(), botStatuses: [] };
   }
   const rows = await db
     .select({
@@ -717,6 +772,8 @@ export async function getBotPresenceStates(
       isBot: user.isBot,
       deletedAt: user.deletedAt,
       status: communityMachine.status,
+      statusEmoji: communityUserProfile.statusEmoji,
+      statusText: communityUserProfile.statusText,
     })
     .from(user)
     .leftJoin(
@@ -730,15 +787,94 @@ export async function getBotPresenceStates(
       communityMachine,
       eq(communityMachine.id, communityBotBinding.machineId),
     )
+    .leftJoin(
+      communityUserProfile,
+      eq(communityUserProfile.userId, user.id),
+    )
     .where(inArray(user.id, jsonTextSet(db, uniqueIds)));
   const botUserIds = new Set<string>();
   const onlineBotUserIds = new Set<string>();
+  const botStatuses: BotSnapshotStatus[] = [];
   for (const row of rows) {
     if (!row.isBot) continue;
     botUserIds.add(row.userId);
     if (row.deletedAt === null && row.status !== null && isPresenceOnline(row.status)) {
       onlineBotUserIds.add(row.userId);
+      const activeStatus = toActiveBotSnapshotStatus(row.userId, row.statusEmoji, row.statusText);
+      if (activeStatus) botStatuses.push(activeStatus);
     }
   }
-  return { botUserIds, onlineBotUserIds };
+  return { botUserIds, onlineBotUserIds, botStatuses };
+}
+
+export async function listServerBotPresenceAndStatuses(
+  db: Database,
+  serverId: string,
+): Promise<{
+  botUserIds: string[];
+  onlineBotUserIds: string[];
+  botStatuses: BotSnapshotStatus[];
+}> {
+  const rows = await db
+    .select({
+      userId: user.id,
+      deletedAt: user.deletedAt,
+      isActive: communityBotBinding.isActive,
+      status: communityMachine.status,
+      statusEmoji: communityUserProfile.statusEmoji,
+      statusText: communityUserProfile.statusText,
+    })
+    .from(communityServerMember)
+    .innerJoin(user, eq(user.id, communityServerMember.userId))
+    .leftJoin(
+      communityBotBinding,
+      eq(communityBotBinding.userId, user.id),
+    )
+    .leftJoin(
+      communityMachine,
+      eq(communityMachine.id, communityBotBinding.machineId),
+    )
+    .leftJoin(
+      communityUserProfile,
+      eq(communityUserProfile.userId, user.id),
+    )
+    .where(
+      and(
+        eq(communityServerMember.serverId, serverId),
+        // Unary `+` prevents SQLite from driving via the global `(isBot, ...)` index instead of `uq_server_member_server_user (server_id=?)`.
+        sql`+${user.isBot} = 1`,
+      ),
+    );
+  const botUserIds: string[] = [];
+  const onlineBotUserIds: string[] = [];
+  const botStatuses: BotSnapshotStatus[] = [];
+  for (const row of rows) {
+    botUserIds.push(row.userId);
+    if (
+      row.deletedAt === null
+      && row.isActive === true
+      && row.status !== null
+      && isPresenceOnline(row.status)
+    ) {
+      onlineBotUserIds.push(row.userId);
+      const activeStatus = toActiveBotSnapshotStatus(row.userId, row.statusEmoji, row.statusText);
+      if (activeStatus) botStatuses.push(activeStatus);
+    }
+  }
+  return { botUserIds, onlineBotUserIds, botStatuses };
+}
+
+export async function listOwnedBotIds(
+  db: Database,
+  ownerId: string,
+): Promise<string[]> {
+  const rows = await db
+    .select({ id: user.id })
+    .from(user)
+    .where(and(
+      eq(user.isBot, true),
+      eq(user.ownerUserId, ownerId),
+      isNull(user.deletedAt),
+    ));
+  return rows.map((row) => row.id);
 }

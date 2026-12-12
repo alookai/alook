@@ -17,8 +17,6 @@ import type { MachineRestartHooks } from "./machine-restart"
 import {
   handleActivityFrame,
   handleAuditFrame,
-  handleTypingFrame,
-  handleTypingStopFrame,
 } from "./machine-telemetry"
 
 export async function handleCommunityMachineMessage(
@@ -37,8 +35,8 @@ export async function handleCommunityMachineMessage(
   if (handleDiagnosticCommandAck(context, ws, parsed, identity)) return
 
   // The router is intentionally first-match. Keep identity before every
-  // frame and preserve ack → session error → activity → typing → typing stop
-  // → agent session → audit → strict ready. A recognized frame is consumed
+  // frame and preserve ack → session error → activity → agent session
+  // → audit → strict ready. A recognized frame is consumed
   // even when its handler drops it for binding, persistence, or payload state.
   if (await handleAgentCommandAck(
     context,
@@ -53,16 +51,6 @@ export async function handleCommunityMachineMessage(
     hooks,
   )) return
   if (await handleActivityFrame(
-    context,
-    parsed,
-    identity,
-  )) return
-  if (await handleTypingFrame(
-    context,
-    parsed,
-    identity,
-  )) return
-  if (await handleTypingStopFrame(
     context,
     parsed,
     identity,

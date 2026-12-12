@@ -90,7 +90,7 @@ export function parseCommunityReactionDetailsRead(value: unknown, messageId: str
   return result
 }
 
-export const CommunityBotProfileSummarySchema = CommunityResourceProfileSchema.pick({ id: true, name: true, avatarVersion: true }).extend({
+export const CommunityBotProfileSummarySchema = CommunityResourceProfileSchema.pick({ id: true, name: true, avatarVersion: true, statusEmoji: true, statusText: true }).extend({
   image: CommunityResourceProfileSchema.shape.avatar,
   discriminator: CommunityResourceProfileSchema.shape.discriminator.optional(),
   description: CommunityResourceProfileSchema.shape.aboutMe,

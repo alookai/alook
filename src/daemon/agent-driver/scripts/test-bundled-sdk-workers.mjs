@@ -97,7 +97,7 @@ try {
                 },
                 wakePromptFooter: 'Use alook inbox pull.',
             });
-            const channel = { onCommand: fn => { handler = fn; }, reportReady: async () => { }, reportAgentSession: async () => { }, reportWakeAck: async (ack) => acknowledgements.push(ack), reportSessionError: async (error) => { throw new Error(JSON.stringify(error)); }, reportAgentTyping() { }, onResync() { } };
+            const channel = { onCommand: fn => { handler = fn; }, reportReady: async () => { }, reportAgentSession: async () => { }, reportWakeAck: async (ack) => acknowledgements.push(ack), reportSessionError: async (error) => { throw new Error(JSON.stringify(error)); }, onResync() { } };
             const router = new daemon.AgentRouter({ manager, channel, logger, runtimeReport: [{ id, status: 'healthy' }], formatUnreadNoticeText: notice => 'hold WAKE ' + notice.latestSeq });
             try {
                 await router.start();

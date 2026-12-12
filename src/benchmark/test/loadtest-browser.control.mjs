@@ -128,11 +128,11 @@ const server = http.createServer(async (req, res) => {
     return
   }
   if (url.pathname === `/api/community/channels/${channelId}`) {
-    res.end(JSON.stringify({ contractVersion: 11, channelId, channel: { id: channelId, serverId, name: 'loadtest-broadcast', type: 'text', parentChannelId: null, categoryId: null }, access: { channelId, canRead: true, canSend: true, canCreateDiscussion: false } }))
+    res.end(JSON.stringify({ contractVersion: 12, channelId, channel: { id: channelId, serverId, name: 'loadtest-broadcast', type: 'text', parentChannelId: null, categoryId: null }, access: { channelId, canRead: true, canSend: true, canCreateDiscussion: false } }))
     return
   }
   if (url.pathname === `/api/community/channels/${channelId}/members`) {
-    res.end(JSON.stringify({ contractVersion: 11, channelId, relation: 'access', members: [...members].map(userId => ({ userId })) }))
+    res.end(JSON.stringify({ contractVersion: 12, channelId, relation: 'access', members: [...members].map(userId => ({ userId })) }))
     return
   }
   if (req.method === 'POST' && url.pathname === `/api/community/channels/${channelId}/messages`) {

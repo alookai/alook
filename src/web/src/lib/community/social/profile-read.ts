@@ -1,4 +1,5 @@
 import { avatarInitial } from "@/lib/community/media/avatar"
+import { deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
 import type { CommunityProfile } from "@/lib/community/models/people"
 
 export function readCommunityProfile(
@@ -6,6 +7,10 @@ export function readCommunityProfile(
   userId: string,
 ) {
   const name = profile?.name ?? "Deleted user"
+  const presence = profile?.presence ?? "offline" as const
+  const botRuntime = profile?.kind === "bot"
+    ? deriveBotRuntimeState(profile, presence)
+    : null
   return {
     id: userId,
     name,
@@ -13,8 +18,8 @@ export function readCommunityProfile(
     avatar: profile?.avatar ?? avatarInitial(name),
     avatarVersion: profile?.avatarVersion ?? 0,
     aboutMe: profile?.aboutMe ?? "",
-    statusEmoji: profile?.statusEmoji,
-    statusText: profile?.statusText,
-    presence: profile?.presence ?? "offline" as const,
+    statusEmoji: botRuntime ? botRuntime.statusEmoji : profile?.statusEmoji,
+    statusText: botRuntime ? botRuntime.statusText : profile?.statusText,
+    presence,
   }
 }

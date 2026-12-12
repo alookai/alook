@@ -111,30 +111,133 @@ describe("useCommunityWs — presence", () => {
     expect(getCapturedRuntime().ws.get().presenceByUserId.get("snap-3")).toBe("online")
   })
 
-  it("clears running flag across channel, server sidebar, and DM sidebar following-bots caches when a bot goes offline", async () => {
+  it("presence.snapshot applies botStatuses and clears stale bot activity strictly within its server scope without clobbering other servers or custom statuses", async () => {
     await mountHook()
-    const botA = {
-      id: "bot_offline_a",
-      name: "Alpha",
-      discriminator: "0001",
-      avatar: null,
-      running: true,
-      lastActivityAt: "2026-12-07T10:00:00.000Z",
-    }
-    const botB = {
-      id: "bot_online_b",
-      name: "Beta",
-      discriminator: "0002",
-      avatar: null,
-      running: true,
-      lastActivityAt: "2026-12-07T10:01:00.000Z",
-    }
-    const chKey = communityKeys.channelFollowingBots("ch_pres")
-    const srvKey = communityKeys.serverFollowingBots("srv_pres")
-    const dmKey = communityKeys.dmFollowingBots()
-    capturedQueryClient.setQueryData(chKey, { bots: [botA, botB] })
-    capturedQueryClient.setQueryData(srvKey, { channels: { ch_pres: [botA, botB] } })
-    capturedQueryClient.setQueryData(dmKey, { channels: { dm_pres: [botA] } })
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+    const { deriveBotRuntimeState } = await import("@/lib/community/bots/bot-activity-status")
+
+    writeCommunityProfilePatches([
+      communityUserProfilePatch("bot_srv_a", profileResourceFixture({
+        id: "bot_srv_a",
+        name: "AlphaA",
+        kind: "bot",
+        statusEmoji: "⚡",
+        statusText: "Working on it",
+      })),
+      communityUserProfilePatch("bot_srv_b_stale", profileResourceFixture({
+        id: "bot_srv_b_stale",
+        name: "BetaStale",
+        kind: "bot",
+        statusEmoji: "⚡",
+        statusText: "Working on it",
+      })),
+      communityUserProfilePatch("bot_srv_b_custom", profileResourceFixture({
+        id: "bot_srv_b_custom",
+        name: "BetaCustom",
+        kind: "bot",
+        statusEmoji: "🎨",
+        statusText: "Designing",
+      })),
+    ], registry)
+    getCapturedRuntime().ws.actions.setPresence("bot_srv_a", "online")
+    getCapturedRuntime().ws.actions.setBotActivity("bot_srv_a", "⚡", "Working on it")
+    getCapturedRuntime().ws.actions.setPresence("bot_srv_b_stale", "online")
+    getCapturedRuntime().ws.actions.setBotActivity("bot_srv_b_stale", "⚡", "Working on it")
+    getCapturedRuntime().ws.actions.setPresence("bot_srv_b_custom", "online")
+
+    capturedQueryClient.setQueryData(communityKeys.serverFollowingBots("srv_b"), {
+      channels: {
+        ch_b: [
+          { id: "bot_srv_b_stale", name: "BetaStale", discriminator: "0001", avatar: null, lastActivityAt: "2026-12-11T10:00:00.000Z" },
+          { id: "bot_srv_b_custom", name: "BetaCustom", discriminator: "0002", avatar: null, lastActivityAt: "2026-12-11T10:00:00.000Z" },
+          { id: "bot_srv_b_new", name: "BetaNew", discriminator: "0003", avatar: null, lastActivityAt: "2026-12-11T10:00:00.000Z" },
+        ],
+      },
+    })
+
+    // Switching back to srv_b: bot_srv_b_new started running, bot_srv_b_stale went offline/idle,
+    // bot_srv_b_custom has an owner custom status, and bot_srv_a belongs to srv_a (untouched).
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:presence.snapshot",
+      onlineUserIds: ["bot_srv_b_new", "bot_srv_b_custom"],
+      scope: "server",
+      serverId: "srv_b",
+      scopeUserIds: ["bot_srv_b_stale", "bot_srv_b_custom", "bot_srv_b_new"],
+      botStatuses: [
+        { userId: "bot_srv_b_new", statusEmoji: "⚡", statusText: "Working on it" },
+      ],
+    }))
+
+    // Server A bot is completely untouched.
+    expect(getCapturedRuntime().ws.get().presenceByUserId.get("bot_srv_a")).toBe("online")
+    expect(getCapturedRuntime().ws.get().botActivityById.get("bot_srv_a")).toEqual({
+      statusEmoji: "⚡",
+      statusText: "Working on it",
+    })
+
+    // Server B stale bot is cleared from live botActivityById and marked offline.
+    expect(getCapturedRuntime().ws.get().presenceByUserId.get("bot_srv_b_stale")).toBe("offline")
+    expect(getCapturedRuntime().ws.get().botActivityById.get("bot_srv_b_stale")).toBeNull()
+
+    // Server B custom status bot keeps its custom status intact in profiles (never touched by PRESENCE_SNAPSHOT).
+    expect(registry.collections.profiles.get("bot_srv_b_custom")?.statusEmoji).toBe("🎨")
+    expect(registry.collections.profiles.get("bot_srv_b_custom")?.statusText).toBe("Designing")
+
+    // Server B newly running bot is online and recorded in pure in-memory ws-store.botActivityById (even without ProfileRow).
+    expect(getCapturedRuntime().ws.get().presenceByUserId.get("bot_srv_b_new")).toBe("online")
+    expect(getCapturedRuntime().ws.get().botActivityById.get("bot_srv_b_new")).toEqual({
+      statusEmoji: "⚡",
+      statusText: "Working on it",
+    })
+  })
+
+  it("presence.snapshot with scope direct and empty onlineUserIds still clears stale owned/direct bot activity", async () => {
+    await mountHook()
+
+    getCapturedRuntime().ws.actions.setPresence("bot_dm_stale", "online")
+    getCapturedRuntime().ws.actions.setBotActivity("bot_dm_stale", "🛠️", "Cooking")
+    getCapturedRuntime().ws.actions.setPresence("bot_other_srv", "online")
+    getCapturedRuntime().ws.actions.setBotActivity("bot_other_srv", "⚡", "Working on it")
+
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:presence.snapshot",
+      onlineUserIds: [],
+      scope: "direct",
+      scopeUserIds: ["bot_dm_stale"],
+      botStatuses: [],
+    }))
+
+    expect(getCapturedRuntime().ws.get().presenceByUserId.get("bot_dm_stale")).toBe("offline")
+    expect(getCapturedRuntime().ws.get().botActivityById.get("bot_dm_stale")).toBeNull()
+    // Bot outside direct scopeUserIds stays untouched.
+    expect(getCapturedRuntime().ws.get().presenceByUserId.get("bot_other_srv")).toBe("online")
+    expect(getCapturedRuntime().ws.get().botActivityById.get("bot_other_srv")).toEqual({
+      statusEmoji: "⚡",
+      statusText: "Working on it",
+    })
+  })
+
+  it("derives running false across channel, server, and DM following-bots when a bot goes offline without mutating relation caches", async () => {
+    await mountHook()
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+    writeCommunityProfilePatches([
+      communityUserProfilePatch("bot_offline_a", profileResourceFixture({
+        id: "bot_offline_a",
+        name: "Alpha",
+        discriminator: "0001",
+        statusEmoji: "⚡",
+        statusText: "Working on it",
+      })),
+      communityUserProfilePatch("bot_online_b", profileResourceFixture({
+        id: "bot_online_b",
+        name: "Beta",
+        discriminator: "0002",
+        statusEmoji: "⚡",
+        statusText: "Working on it",
+      })),
+    ], registry)
+    getCapturedRuntime().ws.actions.setPresence("bot_offline_a", "online")
+    getCapturedRuntime().ws.actions.setPresence("bot_online_b", "online")
 
     capturedOnMessage!(currentCommunityEventFixture({
       type: "community:presence.update",
@@ -142,16 +245,251 @@ describe("useCommunityWs — presence", () => {
       online: false,
     } satisfies CommunityPresenceUpdate))
 
-    const chBots = capturedQueryClient.getQueryData<{ bots: Array<{ id: string; running: boolean }> }>(chKey)?.bots
-    expect(chBots?.find((b) => b.id === "bot_offline_a")?.running).toBe(false)
-    expect(chBots?.find((b) => b.id === "bot_online_b")?.running).toBe(true)
+    const { deriveBotRuntimeState } = await import("@/lib/community/bots/bot-activity-status")
+    expect(getCapturedRuntime().ws.get().presenceByUserId.get("bot_offline_a")).toBe("offline")
+    expect(deriveBotRuntimeState(
+      registry.collections.profiles.get("bot_offline_a"),
+      getCapturedRuntime().ws.get().presenceByUserId.get("bot_offline_a"),
+    )).toMatchObject({ state: "offline", isWorking: false, canStop: false })
+    expect(deriveBotRuntimeState(
+      registry.collections.profiles.get("bot_online_b"),
+      getCapturedRuntime().ws.get().presenceByUserId.get("bot_online_b"),
+    )).toMatchObject({ state: "running", isWorking: true, canStop: true })
+  })
 
-    const srvBots = capturedQueryClient.getQueryData<{ channels: Record<string, Array<{ id: string; running: boolean }>> }>(srvKey)?.channels.ch_pres
-    expect(srvBots?.find((b) => b.id === "bot_offline_a")?.running).toBe(false)
-    expect(srvBots?.find((b) => b.id === "bot_online_b")?.running).toBe(true)
+  it("clears IDB-restored ProfileRow presence='online' when PRESENCE_SNAPSHOT omits bot with empty presenceByUserId", async () => {
+    await mountHook()
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+    const { writeCommunityCollectionChanges } = await import("@/lib/community-db/write")
+    await writeCommunityCollectionChanges(registry, "profiles", [{
+      ...profileResourceFixture({
+        id: "bot_idb_stale",
+        name: "RestoredBot",
+        discriminator: "1234",
+        kind: "bot",
+        statusEmoji: "⚡",
+        statusText: "Working on it",
+      }),
+      presence: "online",
+    }])
+    // Simulate cold reload where IDB restored ProfileRow.presence="online" but live presenceByUserId is empty.
+    expect(getCapturedRuntime().ws.get().presenceByUserId.get("bot_idb_stale")).toBeUndefined()
 
-    const dmBots = capturedQueryClient.getQueryData<{ channels: Record<string, Array<{ id: string; running: boolean }>> }>(dmKey)?.channels.dm_pres
-    expect(dmBots?.find((b) => b.id === "bot_offline_a")?.running).toBe(false)
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:presence.snapshot",
+      onlineUserIds: [],
+      scope: "server",
+      serverId: "srv_idb",
+      scopeUserIds: ["bot_idb_stale"],
+      botStatuses: [],
+    }))
+
+    expect(getCapturedRuntime().ws.get().presenceByUserId.get("bot_idb_stale")).toBe("offline")
+    const { readCommunityProfile } = await import("@/lib/community/social/profile-read")
+    const { deriveBotRuntimeState } = await import("@/lib/community/bots/bot-activity-status")
+    const merged = {
+      ...registry.collections.profiles.get("bot_idb_stale")!,
+      presence: getCapturedRuntime().ws.get().presenceByUserId.get("bot_idb_stale"),
+    }
+    expect(readCommunityProfile(merged, "bot_idb_stale")).toMatchObject({
+      presence: "offline",
+      statusEmoji: null,
+      statusText: null,
+    })
+    expect(deriveBotRuntimeState(merged)).toMatchObject({ state: "offline", isWorking: false, canStop: false })
+  })
+
+  it("advances live presence revisions on WS PRESENCE_SNAPSHOT so stale in-flight HTTP seedPresence cannot clobber it", async () => {
+    await mountHook()
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+    writeCommunityProfilePatches([
+      communityUserProfilePatch("bot_race", profileResourceFixture({
+        id: "bot_race",
+        name: "RaceBot",
+        discriminator: "2026",
+        kind: "bot",
+        statusEmoji: "💤",
+        statusText: "Idle",
+      })),
+    ], registry)
+
+    // In-flight HTTP GET /bots starts BEFORE WS PRESENCE_SNAPSHOT arrives.
+    const staleHttpSnapshot = getCapturedRuntime().ws.actions.beginPresenceSnapshot()
+
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:presence.snapshot",
+      onlineUserIds: ["bot_race"],
+      scope: "direct",
+      scopeUserIds: ["bot_race"],
+      botStatuses: [{ userId: "bot_race", statusEmoji: "⚡", statusText: "Working on it" }],
+    }))
+
+    // Older HTTP response lands afterwards with stale offline presence.
+    getCapturedRuntime().ws.actions.seedPresence(staleHttpSnapshot, [["bot_race", "offline"]])
+
+    expect(getCapturedRuntime().ws.get().presenceByUserId.get("bot_race")).toBe("online")
+    const { deriveBotRuntimeState } = await import("@/lib/community/bots/bot-activity-status")
+    expect(deriveBotRuntimeState(
+      getCapturedRuntime().ws.get().botActivityById.get("bot_race"),
+      getCapturedRuntime().ws.get().presenceByUserId.get("bot_race"),
+    )).toMatchObject({ state: "running", isWorking: true, canStop: true })
+  })
+
+  it("never touches human profiles in collections.profiles during PRESENCE_SNAPSHOT cleanup while clearing live botActivityById", async () => {
+    await mountHook()
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+    writeCommunityProfilePatches([
+      communityUserProfilePatch("human_zone", profileResourceFixture({
+        id: "human_zone",
+        name: "Gus",
+        discriminator: "1813",
+        kind: undefined,
+        statusEmoji: "🔥",
+        statusText: "In the zone",
+      })),
+      communityUserProfilePatch("human_cook", profileResourceFixture({
+        id: "human_cook",
+        name: "Lin",
+        discriminator: "0901",
+        kind: undefined,
+        statusEmoji: "🛠️",
+        statusText: "Cooking",
+      })),
+    ], registry)
+
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:presence.snapshot",
+      onlineUserIds: ["bot_cold_known"],
+      scope: "server",
+      serverId: "srv_human_safe",
+      scopeUserIds: ["bot_cold_known"],
+      botStatuses: [{ userId: "bot_cold_known", statusEmoji: "⚡", statusText: "Working on it" }],
+    }))
+    expect(getCapturedRuntime().ws.get().botActivityById.get("bot_cold_known")).toEqual({
+      statusEmoji: "⚡",
+      statusText: "Working on it",
+    })
+
+    const { writeCommunityCollectionChanges } = await import("@/lib/community-db/write")
+    await writeCommunityCollectionChanges(registry, "serverMemberships", [
+      { id: "srv_human_safe:human_zone", serverId: "srv_human_safe", memberId: "m_hz", userId: "human_zone", role: "member", viewer: false },
+      { id: "srv_human_safe:human_cook", serverId: "srv_human_safe", memberId: "m_hc", userId: "human_cook", role: "member", viewer: false },
+    ])
+
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:presence.snapshot",
+      onlineUserIds: ["human_zone", "human_cook", "bot_cold_known"],
+      scope: "server",
+      serverId: "srv_human_safe",
+      scopeUserIds: ["bot_cold_known"],
+      botStatuses: [],
+    }))
+
+    expect(registry.collections.profiles.get("human_zone")).toMatchObject({
+      statusEmoji: "🔥",
+      statusText: "In the zone",
+    })
+    expect(registry.collections.profiles.get("human_cook")).toMatchObject({
+      statusEmoji: "🛠️",
+      statusText: "Cooking",
+    })
+    expect(getCapturedRuntime().ws.get().botActivityById.has("human_zone")).toBe(false)
+    expect(getCapturedRuntime().ws.get().botActivityById.has("human_cook")).toBe(false)
+    expect(getCapturedRuntime().ws.get().botActivityById.get("bot_cold_known")).toBeNull()
+  })
+
+  it("advances presenceRevisionsByUserId for offline bots already seeded offline so stale HTTP online cannot clobber WS snapshot", async () => {
+    await mountHook()
+    const olderHttpOnline = getCapturedRuntime().ws.actions.beginPresenceSnapshot()
+    const seededOffline = getCapturedRuntime().ws.actions.beginPresenceSnapshot()
+    getCapturedRuntime().ws.actions.seedPresence(seededOffline, [["bot_seeded_off", "offline"]])
+    expect(getCapturedRuntime().ws.get().presenceRevisionsByUserId.has("bot_seeded_off")).toBe(false)
+
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:presence.snapshot",
+      onlineUserIds: [],
+      scope: "direct",
+      scopeUserIds: ["bot_seeded_off"],
+      botStatuses: [],
+    }))
+
+    expect(getCapturedRuntime().ws.get().presenceRevisionsByUserId.has("bot_seeded_off")).toBe(true)
+    getCapturedRuntime().ws.actions.seedPresence(olderHttpOnline, [["bot_seeded_off", "online"]])
+    expect(getCapturedRuntime().ws.get().presenceByUserId.get("bot_seeded_off")).toBe("offline")
+  })
+
+  it("keeps in-flight HTTP profile hydration promoting cold bots cleanly while ws-store botActivityById stays authoritative", async () => {
+    await mountHook()
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+    const { beginCommunityProfileSeed } = await import("@/lib/community/social/profile-seed")
+    const { applyLiveBotRuntimeToProfile } = await import("@/lib/community/bots/bot-activity-status")
+
+    const inFlightSnapshot = beginCommunityProfileSeed(registry)
+
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:presence.snapshot",
+      onlineUserIds: ["bot_midflight"],
+      scope: "server",
+      serverId: "srv_midflight",
+      scopeUserIds: ["bot_midflight"],
+      botStatuses: [{ userId: "bot_midflight", statusEmoji: "⚡", statusText: "Working on it" }],
+    }))
+
+    await writeCommunityProfilePatches([
+      communityUserProfilePatch("bot_midflight", profileResourceFixture({
+        id: "bot_midflight",
+        name: "MidflightBot",
+        discriminator: "4242",
+        kind: "bot",
+        statusEmoji: "💤",
+        statusText: "Idle",
+      })),
+    ], registry, { snapshot: inFlightSnapshot })
+
+    const row = registry.collections.profiles.get("bot_midflight")
+    expect(row).toMatchObject({ id: "bot_midflight", name: "MidflightBot", discriminator: "4242", kind: "bot" })
+    const wsState = getCapturedRuntime().ws.get()
+    expect(applyLiveBotRuntimeToProfile(row, "bot_midflight", wsState.presenceByUserId.get("bot_midflight"), wsState.botActivityById.get("bot_midflight"))).toMatchObject({
+      name: "MidflightBot",
+      presence: "online",
+      statusEmoji: "⚡",
+      statusText: "Working on it",
+    })
+  })
+
+  it("clears direct-scope botActivityById cleanly without touching human profiles and advances presence revisions", async () => {
+    await mountHook()
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+
+    writeCommunityProfilePatches([
+      communityUserProfilePatch("human_dm_peer", profileResourceFixture({
+        id: "human_dm_peer",
+        name: "HumanPeer",
+        discriminator: "3333",
+        kind: undefined,
+        statusEmoji: "🔥",
+        statusText: "In the zone",
+      })),
+    ], registry)
+    const { writeCommunityCollectionChanges } = await import("@/lib/community-db/write")
+    await writeCommunityCollectionChanges(registry, "friendships", [
+      { id: "f_human_dm_peer", userId: "human_dm_peer", kind: "accepted" },
+    ])
+    getCapturedRuntime().ws.actions.setBotActivity("bot_dm_1", "⚡", "Working on it")
+
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:presence.snapshot",
+      onlineUserIds: [],
+      scope: "direct",
+      scopeUserIds: ["bot_dm_1"],
+      botStatuses: [],
+    }))
+
+    expect(getCapturedRuntime().ws.get().botActivityById.get("bot_dm_1")).toBeNull()
+    expect(getCapturedRuntime().ws.get().botActivityById.has("human_dm_peer")).toBe(false)
+    expect(registry.collections.profiles.get("human_dm_peer")).toMatchObject({ statusEmoji: "🔥", statusText: "In the zone" })
+    expect(getCapturedRuntime().ws.get().presenceRevisionsByUserId.has("bot_dm_1")).toBe(true)
+    expect(getCapturedRuntime().ws.get().presenceRevisionsByUserId.has("human_dm_peer")).toBe(true)
   })
 
 })
@@ -172,19 +510,21 @@ describe("useCommunityWs — status.update", () => {
     expect(spy).not.toHaveBeenCalled()
   })
 
-  it("flips cached following-bot running state on active, idle, and cleared (null) status updates", async () => {
+  it("projects active, idle, and cleared (null) bot status updates into canonical profiles without mutating relation caches", async () => {
     await mountHook()
-    const key = communityKeys.channelFollowingBots("ch_live")
-    capturedQueryClient.setQueryData(key, {
-      bots: [{
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+    writeCommunityProfilePatches([
+      communityUserProfilePatch("bot_live", profileResourceFixture({
         id: "bot_live",
         name: "Alli",
         discriminator: "6011",
-        avatar: null,
-        running: false,
-        lastActivityAt: "2026-12-04T10:00:00.000Z",
-      }],
-    })
+        statusEmoji: "💤",
+        statusText: "Idle",
+      })),
+    ], registry)
+    getCapturedRuntime().ws.actions.setPresence("bot_live", "online")
+
+    const { deriveBotRuntimeState } = await import("@/lib/community/bots/bot-activity-status")
 
     // Transition Idle -> Running
     capturedOnMessage!(currentCommunityEventFixture({
@@ -193,9 +533,10 @@ describe("useCommunityWs — status.update", () => {
       statusEmoji: "⚡",
       statusText: "Working on it",
     }))
-    const afterStart = capturedQueryClient.getQueryData<{ bots: Array<{ running: boolean; lastActivityAt: string }> }>(key)
-    expect(afterStart?.bots[0]?.running).toBe(true)
-    expect(afterStart?.bots[0]?.lastActivityAt).not.toBe("2026-12-04T10:00:00.000Z")
+    expect(deriveBotRuntimeState(
+      registry.collections.profiles.get("bot_live"),
+      getCapturedRuntime().ws.get().presenceByUserId.get("bot_live"),
+    )).toMatchObject({ state: "running", isWorking: true, canStop: true })
 
     // Transition Running -> null/null (cleared status must NOT stay stuck on running)
     capturedOnMessage!(currentCommunityEventFixture({
@@ -204,8 +545,10 @@ describe("useCommunityWs — status.update", () => {
       statusEmoji: null,
       statusText: null,
     }))
-    const afterClear = capturedQueryClient.getQueryData<{ bots: Array<{ running: boolean }> }>(key)
-    expect(afterClear?.bots[0]?.running).toBe(false)
+    expect(deriveBotRuntimeState(
+      registry.collections.profiles.get("bot_live"),
+      getCapturedRuntime().ws.get().presenceByUserId.get("bot_live"),
+    )).toMatchObject({ state: "idle", isWorking: false, canStop: false })
   })
 })
 

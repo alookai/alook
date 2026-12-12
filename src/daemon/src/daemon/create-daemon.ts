@@ -33,7 +33,6 @@ import {
   type EmitBotAuditEventFn,
   type RunningDaemon,
 } from "./daemon-types.js";
-import { createDaemonTypingController } from "./daemon-typing.js";
 import {
   createDaemonCredentialProxyOptions,
   createDaemonLocalServices,
@@ -51,8 +50,6 @@ export {
   parseRuntimeRawTraceAgentIds,
   RUNTIME_RAW_TRACE_AGENT_IDS_ENV,
 } from "./daemon-raw-trace.js";
-/** Implicit typing.stop on `alook message send`. */
-export { emitImplicitTypingStopOnSend } from "./daemon-typing.js";
 export {
   createBuiltinDaemonSessionFactory,
   type CreateDaemonOptions,
@@ -153,16 +150,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     channelRef?.invalidateAgentWakeCoverage(agentId, preservePending, hasUnackedWork, dropLaunchId);
   };
 
-  const typing = createDaemonTypingController({
-    typingHeartbeatMs: opts.typingHeartbeatMs,
-    concurrentUnfollowedTypingMaxMs: opts.concurrentUnfollowedTypingMaxMs,
-    isStopping: () => stopping,
-    getManager: () => managerRef,
-    getChannel: () => channelRef,
-    getFollowWatchdog: () => followSync.getWatchdog(),
-    reportAgentActivity: telemetry.reportAgentActivity,
-  });
-
   const followSync = createDaemonFollowSync({
     serverUrl: opts.serverUrl,
     machineKey: opts.machineKey,
@@ -170,13 +157,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     channelFollowClock: opts.channelFollowClock,
     stopSignal: stopAbort.signal,
     log,
-    typingTracker: typing.typingTracker,
     isStopping: () => stopping,
     getRestoreEpoch: () => recovery.getRestoreEpoch(),
     getManager: () => managerRef,
-    getChannel: () => channelRef,
-    activateFollowedTypingChannels: typing.activateFollowedTypingChannels,
-    keepFollowedChannelTyping: typing.keepFollowedChannelTyping,
     deliverLocalMessage: (agentId, message) => recovery.deliverLocalMessage(agentId, message),
   });
 
@@ -258,14 +241,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       localServices,
       timeline,
       inboxAckBeacons,
-      typingTracker: typing.typingTracker,
       log,
-      isStopping: () => stopping,
-      hasTypingHeartbeat: typing.hasHeartbeat,
-      activateTypingChannels: typing.activateTypingChannels,
       getManager: () => managerRef,
       getChannel: () => channelRef,
-      getFollowWatchdog: () => followSync.getWatchdog(),
       emitBotAuditEvent,
     }),
   );
@@ -320,7 +298,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     inboxAckBeacons,
     timeline,
     telemetry,
-    typing,
     botSync,
     localClones: localClones.runtime,
     selfSleepScheduler,
@@ -419,7 +396,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       manager.beginShutdown();
       selfSleepScheduler?.stop();
       followSync.stop();
-      typing.stopAll(failures);
+      telemetry.stopAllActivityReasserts();
       if (statusTimer) clearInterval(statusTimer);
       try { channel.close(); } catch (error) { failures.push(error); }
       return stopPromise;

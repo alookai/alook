@@ -26,7 +26,6 @@ import type { ResumeSessionResolution } from "../timeline/timeline.js";
 import type { SystemEntryType } from "../timeline/types.js";
 import type { TimelineTurnOwner } from "../timeline/recorder.js";
 import type { Message } from "../server/contract.js";
-import type { TypingChannelScope } from "./typing-scope-tracker.js";
 
 export const SESSION_STOP_GRACE_MS = 2_000;
 
@@ -47,7 +46,6 @@ export type PreparedUnreadDelivery =
       text: string;
       includeWakeFooter: boolean;
       inlinedMessages?: Message[];
-      typingChannels?: readonly TypingChannelScope[];
       onAccepted?: () => void;
       onReturned?: (retryable: boolean) => void;
       onRejected?: (retryable: boolean) => void;
@@ -130,10 +128,8 @@ export interface ActiveSpawnState {
     {
       onAccepted?: () => void;
       inlinedMessages?: Message[];
-      typingChannels?: readonly TypingChannelScope[];
     }
   >;
-  pendingTypingChannels: Map<string, readonly TypingChannelScope[]>;
   pendingTimelineInboxPulls: Map<string, Message[]>;
   retriedCommandIds: Set<string>;
 }
@@ -253,7 +249,6 @@ export interface ManagerRuntimeOpts {
   now?: () => number;
   onAgentSession?: (info: { agentId: string; sessionId: string; launchId: string }) => void;
   onAgentActivity?: (info: { agentId: string; state: AgentActivityState }) => void;
-  onTypingChannelsActivated?: (info: { agentId: string; channels: readonly TypingChannelScope[] }) => void;
   onTurnCompleted?: (info: { agentId: string; ok: boolean; sessionClosing?: boolean }) => void;
   onTokenUsageStatus?: (info: { agentId: string; backendId: BuiltinBackendId; status: "available" | "unavailable" }) => void;
   onTokenUsage?: (info: {
@@ -304,7 +299,6 @@ export interface ManagerRuntimeOpts {
   prepareUnreadDelivery?: (
     agentId: string,
     message: AgentMsg,
-    fallbackTypingChannels?: readonly TypingChannelScope[],
   ) => Promise<PreparedUnreadDelivery>;
   onUnreadDropped?: (agentId: string, launchId?: string, retryable?: boolean) => void;
   onSessionBoundaryReset?: (agentId: string, options: { preservePending: boolean; dropLaunchId?: string }) => void;
@@ -326,7 +320,6 @@ type OptionalRuntimeOptKeys =
   | "credentialProxy"
   | "onAgentSession"
   | "onAgentActivity"
-  | "onTypingChannelsActivated"
   | "onTurnCompleted"
   | "onTokenUsageStatus"
   | "onTokenUsage"

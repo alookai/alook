@@ -1,4 +1,3 @@
-import { mergeTypingChannelScopes } from "./typing-scope-tracker.js";
 import {
   DEFAULT_TURN_SILENCE_POLICY,
   type AgentMsg,
@@ -85,9 +84,6 @@ export function drainInbox(agent: AgentState): AgentMsg[] {
         unique[keptUnreadWakeIndex] = {
           ...kept,
           ...(m.unreadLaunchId ? { unreadLaunchId: m.unreadLaunchId } : {}),
-          ...(m.typingChannels?.length
-            ? { typingChannels: mergeTypingChannelScopes(kept.typingChannels, m.typingChannels) }
-            : {}),
         };
         continue;
       }

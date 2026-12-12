@@ -180,10 +180,6 @@ describe("ChannelFollowWatchdog", () => {
       markRefs: ["/Alook#5620/ch-a#1", "/Alook#5620/ch-a#2"],
     });
     expect(watchdog.getBackoffStep("bot_1", { channelId: "c1" })).toBe(1);
-    expect(watchdog.findFollowedChannel("bot_1", { channelId: "c1" })?.markRefs).toEqual([
-      "/Alook#5620/ch-a#1",
-      "/Alook#5620/ch-a#2",
-    ]);
 
     // Becoming busy pauses remainingMs without resetting backoff; returning to idle resumes remaining time.
     watchdog.observeAgentActivity("bot_1", true);
@@ -202,6 +198,11 @@ describe("ChannelFollowWatchdog", () => {
       resetBackoff: true,
     });
     expect(watchdog.getBackoffStep("bot_1", { channelId: "c1" })).toBe(0);
+    // Firing c1 after resetBackoff:true delivers the markRefs updated in-place by resetBackoff:false above.
+    await clock.advanceBy(60_000);
+    const latestReminder = delivered[delivered.length - 1] ?? "";
+    expect(latestReminder).toContain("/Alook#5620/ch-a#1");
+    expect(latestReminder).toContain("/Alook#5620/ch-a#2");
 
     // Unfollowing both clears state and timer.
     watchdog.applyMutation({ agentId: "bot_1", state: "unfollowed", channelId: "c1", channel: "/Alook#5620/ch-a" });
@@ -323,37 +324,32 @@ describe("ChannelFollowWatchdog", () => {
     });
 
     expect(expiredCalls).toEqual([{ agentId: "bot_1", channels: ["/Alook#5620/stale"] }]);
-    expect(watchdog.getFollowedChannels("bot_1").map((e) => e.channelId)).toEqual(["c_fresh"]);
+    expect(watchdog.hasFollowedChannels("bot_1")).toBe(true);
     watchdog.stop();
   });
 
-  it("includes followed typingChannels on watchdog wakes and matches channels by id or ref", async () => {
+  it("delivers watchdog wakes without typing metadata and matches followed channels by id or ref", async () => {
     const clock = createFakeClock();
-    const delivered: Array<{ agentId: string; typingChannels?: readonly { channelId: string; channel?: string }[] }> = [];
+    const delivered: Array<{ agentId: string; id: string; text: string }> = [];
     const watchdog = new ChannelFollowWatchdog({
       now: clock.now,
       setTimer: clock.setTimer,
       clearTimer: clock.clearTimer,
       deliver: (agentId, msg) => {
-        delivered.push({ agentId, typingChannels: msg.typingChannels });
+        delivered.push({ agentId, id: msg.id, text: msg.text });
         return true;
       },
     });
 
     watchdog.applyMutation({ agentId: "bot_1", state: "following", channelId: "c1", channel: "/Alook#5620/gus-infra" });
     watchdog.applyMutation({ agentId: "bot_1", state: "following", channel: "/Alook#5620/no-id" });
-
-    expect(watchdog.findFollowedChannel("bot_1", { channelId: "c1" })?.channel).toBe("/Alook#5620/gus-infra");
-    expect(watchdog.findFollowedChannel("bot_1", { channel: "/alook#5620/gus-infra" })?.channelId).toBe("c1");
-    expect(watchdog.findFollowedChannel("bot_1", { channel: "/Alook#5620/other" })).toBeUndefined();
+    watchdog.applyMutation({ agentId: "bot_1", state: "unfollowed", channel: "/alook#5620/no-id" });
 
     await clock.advanceBy(60_000);
-    expect(delivered).toEqual([
-      {
-        agentId: "bot_1",
-        typingChannels: [{ channelId: "c1", channel: "/Alook#5620/gus-infra" }],
-      },
-    ]);
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]!.agentId).toBe("bot_1");
+    expect(delivered[0]!.text).toContain("/Alook#5620/gus-infra");
+    expect(delivered[0]!.text).not.toContain("/Alook#5620/no-id");
 
     watchdog.stop();
   });

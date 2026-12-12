@@ -1,5 +1,7 @@
 import { appendBotAuditEvent, type AuditEvent } from "@/hooks/community/use-bot-audit-log"
+import { clearTypingIndicatorForUser } from "@/lib/community/messages/typing"
 import { getCommunityRuntime } from "@/stores/community/runtime"
+import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { replaceMachines, type MachinesResponse } from "@/lib/community/bots/machines"
 import { captureMachinesPublication, publishMachines } from "@/lib/community/bots/machines"
 import { assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
@@ -12,14 +14,9 @@ import type {
   CommunityMachineUpdated,
   CommunityPresenceSnapshot,
   CommunityPresenceUpdate,
-  CommunityStatusUpdate,
   CommunityWsEvent,
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
-import {
-  clearFollowingBotRunningInCache,
-  patchFollowingBotStatusInCache,
-} from "@/hooks/community/use-channel-following-bots"
 
 import type { PresenceMachineEventContext } from "@/lib/community/ws/handler-context"
 
@@ -32,12 +29,19 @@ export function handlePresenceUpdate(
   event: CommunityPresenceUpdate,
   { queryClient }: PresenceMachineEventContext,
 ) {
-  getCommunityRuntime(queryClient).ws.actions.setPresence(
+  const runtime = getCommunityRuntime(queryClient)
+  runtime.ws.actions.setPresence(
     event.userId,
     event.online ? "online" : "offline",
   )
   if (!event.online) {
-    clearFollowingBotRunningInCache(queryClient, event.userId)
+    clearTypingIndicatorForUser(queryClient, event.userId)
+    if (
+      runtime.ws.get().botActivityById.has(event.userId)
+      || getCommunityDbRegistry(queryClient)?.collections.profiles.get(event.userId)?.kind === "bot"
+    ) {
+      runtime.ws.actions.setBotActivity(event.userId, null, null)
+    }
   }
 }
 
@@ -45,25 +49,42 @@ export function handlePresenceSnapshot(
   event: CommunityPresenceSnapshot,
   { queryClient }: PresenceMachineEventContext,
 ) {
-  if (event.onlineUserIds.length === 0) return
-  const ws = getCommunityRuntime(queryClient).ws.actions
-  const snapshot = ws.beginPresenceSnapshot()
-  ws.seedPresence(
-    snapshot,
-    event.onlineUserIds.map((userId) => [userId, "online"] as [string, "online"]),
-  )
-}
-
-export function handleStatusUpdate(
-  event: CommunityStatusUpdate,
-  { queryClient }: PresenceMachineEventContext,
-) {
-  patchFollowingBotStatusInCache(
-    queryClient,
-    event.userId,
-    event.statusEmoji,
-    event.statusText,
-  )
+  const runtime = getCommunityRuntime(queryClient)
+  const registry = getCommunityDbRegistry(queryClient)
+  const viewerId = registry?.accountId ?? runtime.ws.get().profileViewerId
+  const onlineSet = new Set(event.onlineUserIds)
+  const presenceCoveredUserIds = new Set<string>([...(event.scopeUserIds ?? []), ...event.onlineUserIds])
+  if (event.scope === "server" && event.serverId && registry) {
+    for (const row of registry.collections.serverMemberships.values()) {
+      if (row.serverId === event.serverId) presenceCoveredUserIds.add(row.userId)
+    }
+  } else if (event.scope === "direct" && registry) {
+    for (const row of registry.collections.friendships.values()) {
+      if (row.kind === "accepted") presenceCoveredUserIds.add(row.userId)
+    }
+    const dmChannelIds = new Set<string>()
+    for (const row of registry.collections.channels.values()) {
+      if (row.type !== "dm" && row.type !== "group_dm") continue
+      dmChannelIds.add(row.id)
+      for (const id of row.memberPreviewIds ?? []) presenceCoveredUserIds.add(id)
+    }
+    if (dmChannelIds.size > 0) {
+      for (const row of registry.collections.channelMemberships.values()) {
+        if (dmChannelIds.has(row.channelId)) presenceCoveredUserIds.add(row.userId)
+      }
+    }
+  }
+  const presencePatches: Array<[string, "online" | "offline"]> = event.onlineUserIds.map((userId) => [userId, "online"])
+  for (const userId of presenceCoveredUserIds) {
+    if (userId !== viewerId && !onlineSet.has(userId)) {
+      presencePatches.push([userId, "offline"])
+      clearTypingIndicatorForUser(queryClient, userId)
+    }
+  }
+  if (presencePatches.length > 0) runtime.ws.actions.setPresenceBatch(presencePatches)
+  if (event.botStatuses !== undefined) {
+    runtime.ws.actions.applyBotActivitySnapshot(event.scopeUserIds ?? [], event.botStatuses)
+  }
 }
 
 export function handleBotAuditEvent(event: CommunityBotAuditEvent, { queryClient }: PresenceMachineEventContext) {

@@ -4,6 +4,7 @@ import {
   renewMachineBotsPresence,
 } from "./machine-presence"
 import { clearAllPendingRestarts, pruneExpiredPendingRestarts } from "./machine-restart"
+import { broadcastToAudience } from "./presence-typing"
 import {
   COMMUNITY_MACHINE_HEARTBEAT_MS,
   COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS,
@@ -147,7 +148,6 @@ export async function clearLocalMachineLifecycle(
   if (options?.deleteIdentity !== false) await context.ctx.storage.delete(IDENTITY_KEY)
   await clearAllPendingRestarts(context)
   if (options?.clearCaches) {
-    context.botTypingAuthCache?.clear()
     context.quotaPersistenceCache?.clear()
     context.telemetryCache?.clear()
   }
@@ -165,6 +165,45 @@ export async function markIdentityOffline(
     epoch: identity,
   })
   if (result.type === "stale_epoch") return false
+  if (!hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets)) {
+    try {
+      const clearedBots = await queries.communityMachine.clearBotActivityPresetsOnDisconnect(
+        db,
+        identity.machineId,
+      )
+      if (clearedBots.length > 0) {
+        if (!hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets)) {
+          const clearedAtMs = Date.now()
+          for (const { botUserId } of clearedBots) {
+            context.telemetryCache?.updateBotProfileStatus(botUserId, null, null, clearedAtMs)
+          }
+          await Promise.allSettled(
+            clearedBots.map(({ botUserId }) =>
+              broadcastToAudience(context, botUserId, {
+                type: WS_EVENTS.STATUS_UPDATE,
+                userId: botUserId,
+                statusEmoji: null,
+                statusText: null,
+                isBot: true,
+              }),
+            ),
+          )
+        } else {
+          // D1 was already cleared before the replacement socket arrived; invalidate
+          // telemetryCache so the reconnected daemon's resyncActivities() writes D1
+          // and broadcasts live status instead of hitting a stale cached preset.
+          for (const { botUserId } of clearedBots) {
+            context.telemetryCache?.invalidateAgent(botUserId)
+          }
+        }
+      }
+    } catch (err) {
+      context.log.warn("disconnect bot activity preset cleanup failed", {
+        machineId: identity.machineId,
+        err: String(err),
+      })
+    }
+  }
   await publishMachinePresence(context, identity.userId, {
     type: WS_EVENTS.MACHINE_STATUS,
     machineId: identity.machineId,

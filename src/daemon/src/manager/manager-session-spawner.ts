@@ -130,7 +130,6 @@ export function spawnAgentSession(
     pendingUnreadMessages: new Map(),
     unreadHooks: new Map(),
     acceptedCallbacks: new Map(),
-    pendingTypingChannels: new Map(),
     pendingTimelineInboxPulls: new Map(),
     retriedCommandIds: new Set(),
   };
@@ -296,7 +295,7 @@ export function spawnAgentSession(
         return;
       }
       host.enqueueDeliveryStep(agentId, async () => {
-        const prepared = await host.runUnreadPreparation(agentId, first, first.typingChannels);
+        const prepared = await host.runUnreadPreparation(agentId, first);
         if (
           state.torndown
           || state.superseded
@@ -317,17 +316,15 @@ export function spawnAgentSession(
           try { prepared.onSkipped?.(); } catch {}
           return;
         }
-        const resolvedTypingChannels = prepared.typingChannels ?? first.typingChannels;
         const finalFirst = host.prepareDelivery({
           ...first,
           id: first.id!,
           text: prepared.text,
           includeWakeFooter: prepared.includeWakeFooter,
-          typingChannels: resolvedTypingChannels,
           preparedInput: undefined,
         });
         try {
-          host.registerPreparedUnreadHooks(state, first.id!, first.unreadLaunchId, prepared, first.typingChannels);
+          host.registerPreparedUnreadHooks(state, first.id!, first.unreadLaunchId, prepared);
           startAttachedSession(finalFirst);
         } catch (error) {
           const code = (error as { code?: string } | undefined)?.code ?? "spawn_threw";

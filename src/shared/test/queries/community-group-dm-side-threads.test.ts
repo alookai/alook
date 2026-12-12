@@ -252,9 +252,12 @@ describe("group_dm side threads across attention, markAllDmsRead, and DM followi
         "th_gdm_1:bot_in",
       ]);
       expect(rows.find((r) => r.channelId === "th_gdm_1")).toMatchObject({
-        statusEmoji: "⚡",
-        statusText: "Running",
+        id: "bot_in",
+        name: "BotIn",
+        discriminator: "0010",
       });
+      expect(rows.find((r) => r.channelId === "th_gdm_1")).not.toHaveProperty("statusEmoji");
+      expect(rows.find((r) => r.channelId === "th_gdm_1")).not.toHaveProperty("statusText");
     } finally {
       sqlite.close();
     }

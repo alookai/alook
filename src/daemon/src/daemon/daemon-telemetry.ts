@@ -23,7 +23,7 @@ import { ActiveRuntimeTracker, DailyTokenUsageStore } from "../telemetry/index.j
 import type { CreateDaemonOptions } from "./daemon-types.js";
 
 export interface DaemonTelemetryDeps {
-  opts: Pick<CreateDaemonOptions, "providerQuotaReader" | "sessionFactory" | "runtimeReport">;
+  opts: Pick<CreateDaemonOptions, "providerQuotaReader" | "sessionFactory" | "runtimeReport" | "activityReassertMs">;
   workingDirectoryBase: string;
   log: Logger;
   isStopping: () => boolean;
@@ -61,6 +61,9 @@ export interface DaemonTelemetryController {
     quota: ProviderQuotaObservation;
   }) => void;
   reportAgentActivity: (info: { agentId: string; state: HostAgentActivity["state"] }) => void;
+  startActivityReassert: (agentId: string) => void;
+  stopActivityReassert: (agentId: string) => void;
+  stopAllActivityReasserts: () => void;
   resyncActivities: () => Promise<HostAgentActivity[]>;
   sealAndDrain: () => Promise<void>;
 }
@@ -298,6 +301,43 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     }
   };
   let quotaRefreshTimer: ReturnType<typeof setInterval> | null = null;
+  const activityReassertTimers = new Map<string, ReturnType<typeof setInterval>>();
+  const activityReassertMs = Math.max(1, opts.activityReassertMs ?? 30_000);
+
+  // Level-triggered activity self-heal (only active while an agent is starting
+  // or running — zero timers while idle). Re-sends the manager's current live
+  // activity every 30s so a dropped edge-triggered `agent_activity` frame
+  // cannot leave the server/UI stranded on a stale state.
+  const stopActivityReassert = (agentId: string): void => {
+    const timer = activityReassertTimers.get(agentId);
+    if (timer) {
+      clearInterval(timer);
+      activityReassertTimers.delete(agentId);
+    }
+  };
+  const startActivityReassert = (agentId: string): void => {
+    if (deps.isStopping() || activityReassertTimers.has(agentId)) return;
+    const timer = setInterval(() => {
+      if (deps.isStopping()) {
+        stopActivityReassert(agentId);
+        return;
+      }
+      const state = deps.getManager()?.agentActivity(agentId);
+      if (state === "starting" || state === "running") {
+        reportAgentActivity({ agentId, state });
+      } else {
+        stopActivityReassert(agentId);
+      }
+    }, activityReassertMs);
+    timer.unref?.();
+    activityReassertTimers.set(agentId, timer);
+  };
+  const stopAllActivityReasserts = (): void => {
+    for (const timer of activityReassertTimers.values()) {
+      clearInterval(timer);
+    }
+    activityReassertTimers.clear();
+  };
 
   return {
     dailyTokenUsage,
@@ -350,6 +390,9 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       reportTelemetryForIdleAgent(agentId);
     },
     reportAgentActivity,
+    startActivityReassert,
+    stopActivityReassert,
+    stopAllActivityReasserts,
     resyncActivities: () => {
       const manager = deps.getManager();
       if (deps.isStopping() || !manager) return Promise.resolve([]);

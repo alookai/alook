@@ -16,7 +16,7 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { getMemberReadState, useCanonicalProfilesProjection, useServerMemberProjection, useChannelRosterProjection } from "@/lib/community-db/projections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, publishCommunityChannelMembersSnapshot, publishCommunityMembersSnapshot, retireCommunityChannelReading, setCanonicalCommunityChannelMember } from "@/lib/community-db/sync"
 import { channelMembershipKey, type ChannelMembershipRow } from "@/lib/community-db/schema"
-import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
+import { communityRequestOptions, seedBotActivityFromPatches } from "@/lib/community/account-cache-lifecycle"
 import { beginCommunityProfileSeed, communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { useCommunityMutationOrigin } from "./community-origin"
@@ -200,6 +200,7 @@ async function fetchChannelMembersPage(
       ? channel.serverId
       : undefined
   if (scopeId === undefined) throw new DOMException("Missing channel roster scope", "AbortError")
+  const overlaySnapshot = registry.runtime.ws.actions.beginPresenceSnapshot()
   const response = await apiFetch<CommunityMembersRead>(
     buildChannelMembersPath(channelId, relation, { cursor: opts?.cursor, q: opts?.q }),
     communityRequestOptions(client, token, signal, assert),
@@ -217,6 +218,13 @@ async function fetchChannelMembersPage(
     opts?.append ? { append: true } : undefined,
   )
   assert()
+  if (resources.profiles?.length) {
+    seedBotActivityFromPatches(
+      registry,
+      overlaySnapshot,
+      resources.profiles.map((profile) => communityUserProfilePatch(profile.id, profile)),
+    )
+  }
   const hasMore = Boolean(resources.page?.hasMore && resources.page.nextCursor)
   return {
     serverId: scopeId,
@@ -261,6 +269,7 @@ async function fetchAddableMembersPage(
   const auxiliaryReadEpoch = await registry.captureAuxiliaryReadEpoch()
   assert()
   const profileSnapshot = beginCommunityProfileSeed(registry)
+  const overlaySnapshot = registry.runtime.ws.actions.beginPresenceSnapshot()
   const params = new URLSearchParams({ excludeChannelId: channelId, limit: String(MAX_MEMBERS_PAGE_SIZE) })
   if (opts?.cursor) params.set("cursor", opts.cursor)
   if (opts?.q) params.set("q", opts.q)
@@ -272,11 +281,9 @@ async function fetchAddableMembersPage(
     Boolean(opts?.q),
   )
   assert()
-  await writeCommunityProfilePatches(
-    data.members.map((member) => communityUserProfilePatch(member.userId, { ...member, ...(member.isBot ? { kind: "bot" as const } : {}) })),
-    registry,
-    { snapshot: profileSnapshot },
-  )
+  const patches = data.members.map((member) => communityUserProfilePatch(member.userId, { ...member, ...(member.isBot ? { kind: "bot" as const } : {}) }))
+  await writeCommunityProfilePatches(patches, registry, { snapshot: profileSnapshot })
+  seedBotActivityFromPatches(registry, overlaySnapshot, patches)
   await publishCommunityMembersSnapshot(client, serverId, data.members, { token: original, signal })
   assert()
   const hasMore = Boolean(data.hasMore && data.cursor)

@@ -723,6 +723,11 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     )), { timeout: 30_000 }).toBe(true)
     await expect.poll(ws.heldConnectionCount).toBe(1)
     expect(ws.releaseHeldConnections((frame) => frame.type === "auth.ok")).toBe(1)
+    await expect.poll(() => ws.frames.some((frame) => (
+      communityFrameEvents(frame).some((event) => (
+        event.type === "community:presence.snapshot" && event.serverId === emptyServerId
+      ))
+    ))).toBe(true)
     const writes = observeWrites(bob.page)
     const wsBefore = ws.frames.length
 

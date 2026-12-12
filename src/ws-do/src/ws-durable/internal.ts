@@ -1,5 +1,4 @@
 import type { CommunityContract, Logger } from "@alook/shared"
-import type { BotTypingAuthCache } from "./bot-typing-auth-cache"
 import type { ChannelAccessCache } from "./channel-access-cache"
 import type { QuotaPersistenceCache } from "./quota-persistence-cache"
 import type { MachineTelemetryCache } from "./telemetry-cache"
@@ -88,7 +87,6 @@ export interface WsDurableContext {
   readonly typingDedupMs: number
   readonly subrequestBatchSize: number
   readonly channelAccessCache: ChannelAccessCache
-  readonly botTypingAuthCache?: BotTypingAuthCache
   readonly quotaPersistenceCache?: QuotaPersistenceCache
   readonly telemetryCache?: MachineTelemetryCache
   readonly scopeRoom: ScopeRoomState

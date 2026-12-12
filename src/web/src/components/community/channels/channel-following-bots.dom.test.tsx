@@ -328,18 +328,24 @@ describe("FollowingBotsToggleButton + FollowingBotsTray", () => {
     qc.setQueryData(srvKey, { channels: {} })
     qc.setQueryData(dmKey, { channels: {} })
 
-    const runningBot = makeBot(1, { name: "Alli", running: true })
-    syncChannelFollowingBotsToSidebarCaches(qc, "ch_sync", [runningBot])
-    syncChannelFollowingBotsToSidebarCaches(qc, "dm_sync", [runningBot])
+    const relationBot = {
+      id: "bot_1",
+      name: "Alli",
+      discriminator: "1001",
+      avatar: null,
+      lastActivityAt: "2026-12-04T11:59:00.000Z",
+    }
+    syncChannelFollowingBotsToSidebarCaches(qc, "ch_sync", [relationBot])
+    syncChannelFollowingBotsToSidebarCaches(qc, "dm_sync", [relationBot])
 
     const srvSnap1 = qc.getQueryData(srvKey)
     const dmSnap1 = qc.getQueryData(dmKey)
-    expect(srvSnap1).toEqual({ channels: { ch_sync: [runningBot] } })
-    expect(dmSnap1).toEqual({ channels: { dm_sync: [runningBot] } })
+    expect(srvSnap1).toEqual({ channels: { ch_sync: [relationBot] } })
+    expect(dmSnap1).toEqual({ channels: { dm_sync: [relationBot] } })
 
     // Re-syncing identical data must be a reference-preserving no-op.
-    syncChannelFollowingBotsToSidebarCaches(qc, "ch_sync", [runningBot])
-    syncChannelFollowingBotsToSidebarCaches(qc, "dm_sync", [runningBot])
+    syncChannelFollowingBotsToSidebarCaches(qc, "ch_sync", [relationBot])
+    syncChannelFollowingBotsToSidebarCaches(qc, "dm_sync", [relationBot])
     expect(qc.getQueryData(srvKey)).toBe(srvSnap1)
     expect(qc.getQueryData(dmKey)).toBe(dmSnap1)
 
@@ -407,108 +413,112 @@ describe("FollowingBotsToggleButton + FollowingBotsTray", () => {
     qc.clear()
   })
 
-  it("preserves live running state when STATUS_UPDATE precedes a stale BOT_FOLLOW_UPDATE and respects offline presence", async () => {
+  it("derives running purely from canonical profiles + presence across channel, server, and DM caches regardless of BOT_FOLLOW_UPDATE order", async () => {
+    const { act, renderHook, waitFor } = await import("@/test/react-dom-harness")
     const { createCommunityQueryOwner } = await import("@/test/community-query-owner")
+    const { CommunityTestProvider } = await import("@/test/community-owner-fixture")
+    const { projectCommunityWsEventToDb } = await import("@/lib/community-db/sync")
     const { communityKeys } = await import("@/lib/query-keys")
     const {
       applyBotFollowUpdateToCache,
-      clearFollowingBotRunningInCache,
-      clearLiveBotActivity,
-      patchFollowingBotStatusInCache,
+      useChannelFollowingBots,
+      useDmFollowingBots,
+      useServerFollowingBots,
     } = await import("@/hooks/community/use-channel-following-bots")
 
-    const { client: qc, runtime } = await createCommunityQueryOwner("u_me")
-    const chKey = communityKeys.channelFollowingBots("ch_race")
-    const srvKey = communityKeys.serverFollowingBots("srv_race")
-    qc.setQueryData(chKey, { bots: [] })
-    qc.setQueryData(srvKey, { channels: {} })
+    const { client: qc, registry, runtime } = await createCommunityQueryOwner("u_me", {
+      defaultOptions: { queries: { retry: false } },
+    })
+    qc.setQueryData(communityKeys.channelFollowingBots("ch_race"), { bots: [] })
+    qc.setQueryData(communityKeys.serverFollowingBots("srv_race"), { channels: {} })
+    qc.setQueryData(communityKeys.dmFollowingBots(), { channels: {} })
 
-    // STATUS_UPDATE(running) arrives BEFORE the bot has marked/followed the channel.
-    patchFollowingBotStatusInCache(qc, "bot_race", "⚡", "Working on it")
+    const wrapper = ({ children }: { children?: React.ReactNode }) =>
+      createElement(CommunityTestProvider, { client: qc, registry, userId: "u_me", retainOwner: true }, children)
 
-    // BOT_FOLLOW_UPDATE arrives moments later carrying a stale running: false snapshot.
-    applyBotFollowUpdateToCache(qc, {
-      type: "community:bot_follow.update",
-      channelId: "ch_race",
-      serverId: "srv_race",
-      botId: "bot_race",
-      state: "following",
-      updatedAt: "2026-12-04T12:00:00.000Z",
-      bot: {
-        name: "Alli",
-        discriminator: "6011",
-        avatar: null,
-        running: false,
-      },
+    const view = renderHook(() => ({
+      channel: useChannelFollowingBots("ch_race"),
+      server: useServerFollowingBots("srv_race"),
+      dm: useDmFollowingBots(),
+    }), { wrapper })
+
+    // STATUS_UPDATE(running) arrives BEFORE BOT_FOLLOW_UPDATE.
+    act(() => {
+      projectCommunityWsEventToDb(qc, {
+        type: "community:status.update",
+        userId: "bot_race",
+        statusEmoji: "⚡",
+        statusText: "Working on it",
+        isBot: true,
+      })
+      runtime.ws.actions.setPresence("bot_race", "online")
+
+      // BOT_FOLLOW_UPDATE arrives later (even if an older server sends running: false).
+      applyBotFollowUpdateToCache(qc, {
+        type: "community:bot_follow.update",
+        channelId: "ch_race",
+        serverId: "srv_race",
+        botId: "bot_race",
+        state: "following",
+        updatedAt: "2026-12-04T12:00:00.000Z",
+        bot: {
+          name: "Alli",
+          discriminator: "6011",
+          avatar: null,
+          running: false,
+        },
+      })
     })
 
-    expect(qc.getQueryData<{ bots: ChannelFollowingBot[] }>(chKey)?.bots[0]?.running).toBe(true)
-    expect(qc.getQueryData<{ channels: Record<string, ChannelFollowingBot[]> }>(srvKey)?.channels.ch_race?.[0]?.running).toBe(true)
-
-    // Subsequent STATUS_UPDATE(Idle) flips both caches cleanly to false.
-    patchFollowingBotStatusInCache(qc, "bot_race", "💤", "Idle")
-    expect(qc.getQueryData<{ bots: ChannelFollowingBot[] }>(chKey)?.bots[0]?.running).toBe(false)
-    expect(qc.getQueryData<{ channels: Record<string, ChannelFollowingBot[]> }>(srvKey)?.channels.ch_race?.[0]?.running).toBe(false)
-
-    // Offline presence must force running: false even if a racing BOT_FOLLOW_UPDATE says running: true.
-    runtime.ws.actions.setPresence("bot_offline", "offline")
-    clearFollowingBotRunningInCache(qc, "bot_offline")
-    applyBotFollowUpdateToCache(qc, {
-      type: "community:bot_follow.update",
-      channelId: "ch_race",
-      serverId: "srv_race",
-      botId: "bot_offline",
-      state: "following",
-      updatedAt: "2026-12-04T12:01:00.000Z",
-      bot: {
-        name: "OfflineBot",
-        discriminator: "0002",
-        avatar: null,
-        running: true,
-      },
+    await waitFor(() => {
+      expect(view.result.current.channel.bots[0]?.running).toBe(true)
+      expect(view.result.current.channel.runningCount).toBe(1)
+      expect(view.result.current.server.ch_race?.[0]?.running).toBe(true)
     })
-    expect(
-      qc.getQueryData<{ bots: ChannelFollowingBot[] }>(chKey)?.bots.find((b) => b.id === "bot_offline")?.running,
-    ).toBe(false)
 
-    // After clearing live observations (e.g. on disconnect/foreground), stale running does not override a fresh false snapshot.
-    patchFollowingBotStatusInCache(qc, "bot_after_reset", "⚡", "Working on it")
-    clearLiveBotActivity(qc)
-    applyBotFollowUpdateToCache(qc, {
-      type: "community:bot_follow.update",
-      channelId: "ch_race",
-      serverId: "srv_race",
-      botId: "bot_after_reset",
-      state: "following",
-      updatedAt: "2026-12-04T12:02:00.000Z",
-      bot: {
-        name: "ResetBot",
-        discriminator: "0003",
-        avatar: null,
-        running: false,
-      },
+    // Offline presence forces running: false immediately even while status text is still Working.
+    act(() => {
+      runtime.ws.actions.setPresence("bot_race", "offline")
     })
-    expect(
-      qc.getQueryData<{ bots: ChannelFollowingBot[] }>(chKey)?.bots.find((b) => b.id === "bot_after_reset")?.running,
-    ).toBe(false)
+    await waitFor(() => {
+      expect(view.result.current.channel.bots[0]?.running).toBe(false)
+      expect(view.result.current.server.ch_race?.[0]?.running).toBe(false)
+    })
 
+    // Coming back online + STATUS_UPDATE(Idle) stays false.
+    act(() => {
+      runtime.ws.actions.setPresence("bot_race", "online")
+      projectCommunityWsEventToDb(qc, {
+        type: "community:status.update",
+        userId: "bot_race",
+        statusEmoji: "💤",
+        statusText: "Idle",
+        isBot: true,
+      })
+    })
+    await waitFor(() => {
+      expect(view.result.current.channel.bots[0]?.running).toBe(false)
+      expect(view.result.current.server.ch_race?.[0]?.running).toBe(false)
+    })
+
+    view.unmount()
     qc.clear()
   })
 
-  it("reconciles in-flight GET /following-bots responses against live WS STATUS_UPDATE events", async () => {
+  it("never lets an in-flight GET /following-bots response clobber live canonical STATUS_UPDATE", async () => {
     const { renderHook, waitFor } = await import("@/test/react-dom-harness")
     const { createCommunityQueryOwner } = await import("@/test/community-query-owner")
     const { CommunityTestProvider } = await import("@/test/community-owner-fixture")
-    const { ingestServerDetail } = await import("@/lib/community-db/sync")
+    const { ingestServerDetail, projectCommunityWsEventToDb } = await import("@/lib/community-db/sync")
     const { serverDirectoryFixture } = await import("@/test/community-resource-fixtures")
     const { communityKeys } = await import("@/lib/query-keys")
     const apiClient = await import("@/lib/api/client")
     const {
-      patchFollowingBotStatusInCache,
       useChannelFollowingBots,
+      useServerFollowingBots,
     } = await import("@/hooks/community/use-channel-following-bots")
 
-    const { client: qc, registry } = await createCommunityQueryOwner("u_me", {
+    const { client: qc, registry, runtime } = await createCommunityQueryOwner("u_me", {
       defaultOptions: { queries: { retry: false } },
     })
     ingestServerDetail(registry, serverDirectoryFixture({
@@ -522,7 +532,7 @@ describe("FollowingBotsToggleButton + FollowingBotsTray", () => {
     }))
     qc.setQueryData(communityKeys.serverFollowingBots("srv_inflight"), { channels: {} })
 
-    let resolveFetch!: (value: { bots: ChannelFollowingBot[] }) => void
+    let resolveFetch!: (value: { bots: Array<{ id: string; name: string; discriminator: string; avatar: string | null; lastActivityAt: string }> }) => void
     const apiSpy = vi.spyOn(apiClient, "apiFetch").mockImplementationOnce(
       () => new Promise((resolve) => { resolveFetch = resolve }) as Promise<unknown>,
     )
@@ -531,23 +541,37 @@ describe("FollowingBotsToggleButton + FollowingBotsTray", () => {
       const wrapper = ({ children }: { children?: React.ReactNode }) =>
         createElement(CommunityTestProvider, { client: qc, registry, userId: "u_me", retainOwner: true }, children)
 
-      const view = renderHook(() => useChannelFollowingBots("ch_inflight"), { wrapper })
+      const view = renderHook(() => ({
+        channel: useChannelFollowingBots("ch_inflight"),
+        server: useServerFollowingBots("srv_inflight"),
+      }), { wrapper })
       await waitFor(() => expect(apiSpy).toHaveBeenCalledTimes(1))
 
-      // Live STATUS_UPDATE(running) arrives while GET /following-bots is still in flight.
-      patchFollowingBotStatusInCache(qc, "bot_1", "⚡", "Working on it")
+      // Live STATUS_UPDATE(running) lands in canonical profiles while GET /following-bots is in flight.
+      runtime.ws.actions.setPresence("bot_1", "online")
+      projectCommunityWsEventToDb(qc, {
+        type: "community:status.update",
+        userId: "bot_1",
+        statusEmoji: "⚡",
+        statusText: "Working on it",
+        isBot: true,
+      })
 
-      // HTTP resolves with stale running: false.
-      resolveFetch({ bots: [makeBot(1, { name: "Alli", running: false })] })
+      // Pure relation HTTP response resolves without any running flag.
+      resolveFetch({
+        bots: [{
+          id: "bot_1",
+          name: "Alli",
+          discriminator: "6011",
+          avatar: null,
+          lastActivityAt: "2026-12-04T11:59:00.000Z",
+        }],
+      })
 
       await waitFor(() => {
-        expect(view.result.current.bots[0]?.running).toBe(true)
-        expect(view.result.current.runningCount).toBe(1)
-        expect(
-          qc.getQueryData<{ channels: Record<string, ChannelFollowingBot[]> }>(
-            communityKeys.serverFollowingBots("srv_inflight"),
-          )?.channels.ch_inflight?.[0]?.running,
-        ).toBe(true)
+        expect(view.result.current.channel.bots[0]?.running).toBe(true)
+        expect(view.result.current.channel.runningCount).toBe(1)
+        expect(view.result.current.server.ch_inflight?.[0]?.running).toBe(true)
       })
 
       view.unmount()

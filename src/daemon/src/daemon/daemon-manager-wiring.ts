@@ -11,7 +11,6 @@ import {
   type ManagerRuntimeOpts,
   type PreparedUnreadDelivery,
   type SessionFactory,
-  type TypingChannelScope,
 } from "../manager/index.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
 import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
@@ -28,7 +27,6 @@ import {
   type CreateDaemonOptions,
   type EmitBotAuditEventFn,
 } from "./daemon-types.js";
-import type { DaemonTypingController } from "./daemon-typing.js";
 
 /** How often the daemon rewrites the `daemon status` snapshot file (batch E2). */
 const STATUS_WRITE_INTERVAL_MS = 5_000;
@@ -52,7 +50,6 @@ export interface DaemonManagerOptionsDeps {
   inboxAckBeacons: InboxAckBeaconStore;
   timeline: ReturnType<typeof createTimelineRecorder>;
   telemetry: DaemonTelemetryController;
-  typing: DaemonTypingController;
   botSync: DaemonBotSyncController;
   localClones?: LocalCloneRuntime;
   selfSleepScheduler: DaemonSelfSleepScheduler | null;
@@ -62,7 +59,6 @@ export interface DaemonManagerOptionsDeps {
   prepareUnreadDelivery: (
     agentId: string,
     message: AgentMsg,
-    fallbackTypingChannels?: readonly TypingChannelScope[],
   ) => Promise<PreparedUnreadDelivery>;
   emitBotAuditEvent: EmitBotAuditEventFn;
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
@@ -82,7 +78,6 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     inboxAckBeacons,
     timeline,
     telemetry,
-    typing,
     botSync,
     selfSleepScheduler,
     diagnosticTrace,
@@ -150,22 +145,17 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       channel.recordAgentActivity(info.agentId, info.state);
       if (info.state === "starting" || info.state === "running") {
         deps.getRouter()?.markLocallyStarted(info.agentId);
-        if (info.state === "running") {
-          typing.activateFollowedTypingChannels(info.agentId);
-        }
-        if (!typing.hasHeartbeat(info.agentId)) {
-          typing.startTypingHeartbeat(info.agentId);
-        }
+        telemetry.startActivityReassert(info.agentId);
       } else {
-        typing.emitTypingStopsAndClear(info.agentId);
+        telemetry.stopActivityReassert(info.agentId);
       }
     },
     onAgentIdleSettled: (agentId) => {
       if (deps.isStopping()) return;
       inboxAckBeacons.clearActiveTurn(agentId);
+      telemetry.stopActivityReassert(agentId);
       channel.recordAgentActivity(agentId, "idle");
     },
-    onTypingChannelsActivated: ({ agentId, channels }) => typing.activateTypingChannels(agentId, channels),
     onTurnCompleted: ({ agentId, ok, sessionClosing }) => {
       if (!sessionClosing) {
         inboxAckBeacons.clearActiveTurn(agentId);
@@ -175,7 +165,6 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         if (ok) {
           telemetry.observeSuccessfulTurn(deps.getManager()?.agentBackendId(agentId) ?? undefined);
         }
-        typing.emitTypingStopsForUnfollowedScopes(agentId);
         deps.getFollowWatchdog()?.observeTurnOutcome(agentId, ok);
       }
     },

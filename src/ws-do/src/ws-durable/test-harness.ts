@@ -104,7 +104,7 @@ export const mockTimeoutPendingDiagnosticReportsForMachine = vi.fn().mockResolve
 export const mockGetNextPendingDiagnosticDeadlineForMachine = vi.fn().mockResolvedValue(null)
 export const mockGetCoMemberUserIds = vi.fn<(db: unknown, userId: string) => Promise<string[]>>().mockResolvedValue([])
 export const mockListServerIdsForUser = vi.fn<(db: unknown, userId: string) => Promise<string[]>>().mockResolvedValue([])
-const mockGetMember = vi.fn<(db: unknown, serverId: string, userId: string) => Promise<{ id: string } | null>>().mockResolvedValue({ id: "mem_1" })
+export const mockGetMember = vi.fn<(db: unknown, serverId: string, userId: string) => Promise<{ id: string } | null>>().mockResolvedValue({ id: "mem_1" })
 export const mockGetFriendUserIds = vi.fn<(db: unknown, userId: string) => Promise<string[]>>().mockResolvedValue([])
 export const mockListReadableChannelsForUser = vi.fn()
 const mockGetReadableMessageChannelId = vi.fn()
@@ -141,8 +141,11 @@ export const mockIsBlocked = vi.fn()
 export const mockAreFriends = vi.fn()
 export const mockListMembers = vi.fn()
 export const mockListBotsForMachine = vi.fn<(db: unknown, machineId: string) => Promise<Array<{ id: string; name: string; discriminator: string; description: string }>>>().mockResolvedValue([])
+export const mockListActiveBotIdsForOwner = vi.fn<(db: unknown, ownerId: string) => Promise<string[]>>().mockResolvedValue([])
 export const mockIsBotOnline = vi.fn<(db: unknown, botUserId: string) => Promise<boolean>>().mockResolvedValue(false)
-const mockGetBotPresenceStates = vi.fn<(db: unknown, userIds: string[]) => Promise<{ botUserIds: Set<string>; onlineBotUserIds: Set<string> }>>().mockResolvedValue({ botUserIds: new Set(), onlineBotUserIds: new Set() })
+export const mockGetBotPresenceStates = vi.fn<(db: unknown, userIds: string[]) => Promise<{ botUserIds: Set<string>; onlineBotUserIds: Set<string>; botStatuses: Array<{ userId: string; statusEmoji: string | null; statusText: string | null }> }>>().mockResolvedValue({ botUserIds: new Set(), onlineBotUserIds: new Set(), botStatuses: [] })
+export const mockListServerBotPresenceAndStatuses = vi.fn<(db: unknown, serverId: string) => Promise<{ botUserIds: string[]; onlineBotUserIds: string[]; botStatuses: Array<{ userId: string; statusEmoji: string | null; statusText: string | null }> }>>().mockResolvedValue({ botUserIds: [], onlineBotUserIds: [], botStatuses: [] })
+export const mockClearBotActivityPresetsOnDisconnect = vi.fn<(db: unknown, machineId: string) => Promise<Array<{ botUserId: string; statusEmoji: null; statusText: null }>>>().mockResolvedValue([])
 export const mockGetBotBinding = vi.fn<(db: unknown, botId: string) => Promise<{ machineId: string; runtime: string } | null>>().mockResolvedValue(null)
 export const mockGetBotBindingWithOwner = vi.fn<(db: unknown, botId: string) => Promise<{ machineId: string; runtime: string; ownerUserId: string; name: string; discriminator: string; isActive?: boolean } | null>>().mockResolvedValue(null)
 export const mockInsertBotActivityEventAndPrune = vi.fn<(db: unknown, data: any, extraStatements?: unknown[]) => Promise<{ id: string; createdAt: string } | null>>().mockResolvedValue(null)
@@ -264,6 +267,9 @@ vi.mock("@alook/shared", async () => {
         toSummary: (row: any) => mockToSummary(row),
         isBotOnline: (...a: [unknown, string]) => mockIsBotOnline(...a),
         getBotPresenceStates: (...a: [unknown, string[]]) => mockGetBotPresenceStates(...a),
+        listServerBotPresenceAndStatuses: (...a: [unknown, string]) => mockListServerBotPresenceAndStatuses(...a),
+        listOwnedBotIds: (...a: [unknown, string]) => mockListActiveBotIdsForOwner(...a),
+        clearBotActivityPresetsOnDisconnect: (...a: [unknown, string]) => mockClearBotActivityPresetsOnDisconnect(...a),
         reconcileBotActivityFromRunningAgents: (...a: any[]) =>
           mockReconcileBotActivityFromRunningAgents(...(a as [unknown, string, string[]])),
       },
@@ -446,8 +452,11 @@ export function resetHarness() {
     mockGetMember.mockResolvedValue({ id: "mem_1" })
     mockGetFriendUserIds.mockResolvedValue([])
     mockListBotsForMachine.mockResolvedValue([])
+    mockListActiveBotIdsForOwner.mockResolvedValue([])
     mockIsBotOnline.mockResolvedValue(false)
-    mockGetBotPresenceStates.mockResolvedValue({ botUserIds: new Set(), onlineBotUserIds: new Set() })
+    mockGetBotPresenceStates.mockResolvedValue({ botUserIds: new Set(), onlineBotUserIds: new Set(), botStatuses: [] })
+    mockListServerBotPresenceAndStatuses.mockResolvedValue({ botUserIds: [], onlineBotUserIds: [], botStatuses: [] })
+    mockClearBotActivityPresetsOnDisconnect.mockResolvedValue([])
     mockGetUserInternal.mockResolvedValue(null)
     // Non-thread default so typing uses the shared resolver path; the
     // thread-typing test overrides this.

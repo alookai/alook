@@ -425,9 +425,11 @@ describe("GET /api/community/bots — heatmap activity", () => {
     })
   })
 
-  it("omits daily token usage and internal timezone from the lightweight GET /api/community/bots payload", async () => {
+  it("omits daily token usage and internal timezone while returning statusEmoji/statusText on GET /api/community/bots", async () => {
     mockListBotsForOwner.mockResolvedValue([{
       ...catalogBot("bot_1", "codex-cli"),
+      statusEmoji: "⚡",
+      statusText: "Working on it",
       tokenUsageTimeZone: "Asia/Shanghai",
     }])
 
@@ -437,6 +439,11 @@ describe("GET /api/community/bots — heatmap activity", () => {
       bots: Array<Record<string, unknown>>
     }
     expect(body.bots).toHaveLength(1)
+    expect(body.bots[0]).toMatchObject({
+      id: "bot_1",
+      statusEmoji: "⚡",
+      statusText: "Working on it",
+    })
     expect(body.bots[0]).not.toHaveProperty("usage")
     expect(body.bots[0]).not.toHaveProperty("tokenUsageTimeZone")
     expect(mockGetBotDailyTokenUsageForOwner).not.toHaveBeenCalled()

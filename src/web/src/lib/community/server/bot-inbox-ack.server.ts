@@ -173,8 +173,11 @@ export async function applyBotAckCursors(
   const failed: InboxAckFailure[] = []
   for (const outcome of outcomes) {
     if (!outcome) continue
-    if (outcome.ok) applied.push({ channel: outcome.channel, channelId: outcome.channelId, seq: outcome.seq })
-    else failed.push(outcome.failure)
+    if (outcome.ok) {
+      applied.push({ channel: outcome.channel, channelId: outcome.channelId, seq: outcome.seq })
+    } else {
+      failed.push(outcome.failure)
+    }
   }
   return { ok: failed.length === 0, applied, failed }
 }

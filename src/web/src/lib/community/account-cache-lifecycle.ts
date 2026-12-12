@@ -68,6 +68,27 @@ export function apiFetchCommunity<T>(
   }), token, options?.signal ?? undefined, assertCurrent)
 }
 
+export function seedBotActivityFromPatches(
+  registry: CommunityDbRegistry,
+  overlaySnapshot: ReturnType<CommunityDbRegistry["runtime"]["ws"]["actions"]["beginPresenceSnapshot"]>,
+  projected: readonly CommunityProfilePatch[],
+) {
+  const wsState = registry.runtime.ws.get()
+  const botActivity = projected.flatMap((patch) => {
+    if (!patch.status || (patch.status.statusEmoji === undefined && patch.status.statusText === undefined)) return []
+    const isBot = patch.identityAbout?.kind === "bot"
+      || registry.collections.profiles.get(patch.id)?.kind === "bot"
+      || wsState.botActivityById.has(patch.id)
+    if (!isBot) return []
+    const offline = patch.presence === "offline"
+      || (patch.presence === undefined && wsState.presenceByUserId.get(patch.id) === "offline")
+    return [{ userId: patch.id, statusEmoji: offline ? null : (patch.status.statusEmoji ?? null), statusText: offline ? null : (patch.status.statusText ?? null) }]
+  })
+  if (botActivity.length > 0) {
+    registry.runtime.ws.actions.seedBotActivity(overlaySnapshot, botActivity)
+  }
+}
+
 export async function loadAndSeedProfiles<T>(
   load: (options: ApiRequestOptions) => Promise<T>,
   patches: (data: T) => readonly CommunityProfilePatch[],
@@ -99,6 +120,7 @@ export async function loadAndSeedProfiles<T>(
     ))
     assertCommunityLiveSnapshotTokenCurrent(registry.queryClient, token, signal)
   }
+  seedBotActivityFromPatches(registry, overlaySnapshot, projected)
   return data
 }
 

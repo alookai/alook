@@ -4,13 +4,9 @@ import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.
 import type { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { Logger } from "../logger.js";
 import {
-  mergeTypingChannelScopes,
-  normalizeTypingChannelRefKey,
   type AgentProcessManager,
   type AgentRouter,
   type PreparedUnreadDelivery,
-  type TypingChannelScope,
-  type TypingScopeTracker,
 } from "../manager/index.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
 import {
@@ -20,40 +16,16 @@ import {
 } from "../manager/unread-delivery.js";
 import { appendMemoryCommit } from "../memory/commit.js";
 import type { PiiStore } from "../pii/store.js";
-import type { Cursor, InboxPullResponse } from "../server/contract.js";
+import type { InboxPullResponse } from "../server/contract.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
 import type { createTimelineRecorder } from "../timeline/index.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
-import { emitImplicitTypingStopOnSend } from "./daemon-typing.js";
 import type { EmitBotAuditEventFn } from "./daemon-types.js";
 import type { LocalMachineService } from "./local-machine-service.js";
 import type { LocalSelfUploadCache } from "./local-self-upload-cache.js";
 import type { DaemonLocalServices, LocalChannelFollowService } from "./local-services.js";
 
 export type RunningCredentialProxy = Awaited<ReturnType<typeof startCredentialProxy>>;
-
-function resolveInlinedTypingChannels(
-  ackCursors: ReadonlyArray<Cursor>,
-  fallbackTypingChannels?: readonly TypingChannelScope[],
-): TypingChannelScope[] {
-  const fallbackByRef = new Map<string, string>();
-  for (const scope of fallbackTypingChannels ?? []) {
-    if (!scope.channelId || !scope.channel) continue;
-    const key = normalizeTypingChannelRefKey(scope.channel);
-    if (key) fallbackByRef.set(key, scope.channelId);
-  }
-  const scopes: TypingChannelScope[] = [];
-  for (const cursor of ackCursors) {
-    const channelId = cursor.channelId ?? (() => {
-      const key = normalizeTypingChannelRefKey(cursor.channel);
-      return key ? fallbackByRef.get(key) : undefined;
-    })();
-    if (channelId) {
-      scopes.push({ channelId, channel: cursor.channel });
-    }
-  }
-  return mergeTypingChannelScopes(scopes);
-}
 
 export interface DaemonLocalServicesDeps {
   machineId?: string;
@@ -138,14 +110,9 @@ export interface DaemonCredentialProxyCallbacksDeps {
   localServices: DaemonLocalServices;
   timeline: ReturnType<typeof createTimelineRecorder>;
   inboxAckBeacons: InboxAckBeaconStore;
-  typingTracker: TypingScopeTracker;
   log: Logger;
-  isStopping: () => boolean;
-  hasTypingHeartbeat: (agentId: string) => boolean;
-  activateTypingChannels: (agentId: string, channels: readonly TypingChannelScope[]) => void;
   getManager: () => AgentProcessManager | null;
   getChannel: () => WsControlChannel | null;
-  getFollowWatchdog: () => ChannelFollowWatchdog | null;
   emitBotAuditEvent: EmitBotAuditEventFn;
 }
 
@@ -158,19 +125,13 @@ export function createDaemonCredentialProxyOptions(
       owner: deps.getManager()?.timelineTurnOwner(agentId) ?? null,
       pullToken: deps.getChannel()?.beginInboxPull(agentId) ?? null,
     }),
-    onInboxPullResponse: (agentId, messages, observationToken, ackCursors) => {
+    onInboxPullResponse: (agentId, messages, observationToken) => {
       const token = observationToken && typeof observationToken === "object"
         ? observationToken as {
             owner?: ReturnType<AgentProcessManager["timelineTurnOwner"]>;
           }
         : null;
       deps.timeline.recordInboxPull(agentId, token?.owner ?? null, messages);
-      if (!deps.isStopping() && ackCursors && ackCursors.length > 0 && deps.hasTypingHeartbeat(agentId)) {
-        deps.activateTypingChannels(
-          agentId,
-          ackCursors.map(({ channelId, channel: channelRef }) => ({ channelId, channel: channelRef })),
-        );
-      }
     },
     onInboxPullSettled: (agentId, observationToken, { hasMore, emptyPull, drained }) => {
       const pullToken = observationToken && typeof observationToken === "object"
@@ -187,7 +148,7 @@ export function createDaemonCredentialProxyOptions(
     },
     // Bot audit log — Producer B (authoritative for `alook <sub>`). Fires
     // ONLY on `verdict.ok === true`, before the upstream request is written.
-    onProxyRequest: (agentId, _method, _pathname, metadata, subcommand, sendTarget) => {
+    onProxyRequest: (agentId, _method, _pathname, metadata, subcommand) => {
       if (!subcommand) return;
 
       const context = deps.getManager()?.auditContext(agentId);
@@ -195,24 +156,6 @@ export function createDaemonCredentialProxyOptions(
         kind: "cli_invocation",
         payload: { subcommand, ...(metadata ? { propertyType: metadata.propertyType } : {}) },
       }, context);
-
-      const isFollowed = Boolean(
-        sendTarget
-        && deps.getFollowWatchdog()?.findFollowedChannel(agentId, {
-          channelId: sendTarget.channelId,
-          channel: sendTarget.channel,
-        }),
-      );
-      const channel = deps.getChannel();
-      emitImplicitTypingStopOnSend({
-        subcommand,
-        agentId,
-        targetChannel: sendTarget?.channel,
-        targetChannelId: sendTarget?.channelId,
-        isFollowed,
-        typingTracker: deps.typingTracker,
-        reportAgentTypingStop: channel?.reportAgentTypingStop?.bind(channel),
-      });
     },
   };
 }
@@ -235,7 +178,6 @@ export function createPrepareUnreadDelivery(
 ): (
   agentId: string,
   message: AgentMsg,
-  fallbackTypingChannels?: readonly TypingChannelScope[],
 ) => Promise<PreparedUnreadDelivery> {
   const pullAgentInboxForDelivery = async (agentId: string): Promise<InboxPullResponse | null> => {
     const runnerKey = deps.getEnrolledKey(agentId);
@@ -281,7 +223,7 @@ export function createPrepareUnreadDelivery(
     }
   };
 
-  return async (agentId, message, fallbackTypingChannels) => {
+  return async (agentId, message) => {
     const channel = deps.getChannel();
     const epoch = channel?.modelSeenGeneration(agentId) ?? 0;
     const launchId = message.unreadLaunchId;
@@ -294,7 +236,6 @@ export function createPrepareUnreadDelivery(
       kind: "deliver" as const,
       text,
       includeWakeFooter: true,
-      ...(fallbackTypingChannels?.length ? { typingChannels: fallbackTypingChannels } : {}),
       onAccepted: () => {
         if (!isCurrentEpoch()) return;
         deps.getChannel()?.recordAccepted(agentId, epoch, { fallback: true, launchId });
@@ -323,13 +264,11 @@ export function createPrepareUnreadDelivery(
         };
       }
       if (formatted.kind === "fallback") return fallbackResult(formatted.text);
-      const typingChannels = resolveInlinedTypingChannels(formatted.ackCursors, fallbackTypingChannels);
       return {
         kind: "deliver",
         text: formatted.text,
         includeWakeFooter: false,
         inlinedMessages: formatted.inlinedMessages,
-        typingChannels,
         onAccepted: () => {
           if (!isCurrentEpoch()) return;
           const followWatchdog = deps.getFollowWatchdog();

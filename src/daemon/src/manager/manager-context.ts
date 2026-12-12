@@ -23,7 +23,6 @@ import type {
 import type { RuntimeConfig } from "../runtime-config.js";
 import type { Logger } from "../logger.js";
 import type { SystemEntryType } from "../timeline/types.js";
-import type { TypingChannelScope } from "./typing-scope-tracker.js";
 
 export interface FailedCommandOpts {
   agentId: string;
@@ -113,7 +112,6 @@ export interface ManagerRuntimeHost {
   runUnreadPreparation(
     agentId: string,
     message: AgentMsg,
-    fallbackTypingChannels?: readonly TypingChannelScope[],
   ): Promise<PreparedUnreadDelivery>;
   skipPendingDelivery(owner: ActiveSpawnState, commandId: string): void;
   registerPreparedUnreadHooks(
@@ -121,7 +119,6 @@ export interface ManagerRuntimeHost {
     commandId: string,
     launchId: string | undefined,
     prepared: Extract<PreparedUnreadDelivery, { kind: "deliver" }>,
-    fallbackTypingChannels?: readonly TypingChannelScope[],
   ): void;
   handleFailedCommand(opts: FailedCommandOpts): void;
   submitSessionSend(

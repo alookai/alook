@@ -400,22 +400,15 @@ export class AgentRouter {
             launchId: cmd.launchId,
           });
           this.running.add(cmd.agentId);
-          const channelScope = cmd.unreadNotice.channelId;
-          const typingChannels = channelScope
-            ? [{ channelId: channelScope, channel: cmd.unreadNotice.channel }]
-            : undefined;
           const text = (this.opts.formatUnreadNoticeText ?? defaultFormatUnreadNoticeText)(cmd.unreadNotice);
           // The manager (not this router) decides spawn vs. in-process notify
-          // vs. coalesce — see managerPolicy's `onWake`. Typing scopes travel
-          // on the delivered message and activate only when the command is
-          // actually admitted to the runtime (never while queued/coalesced).
+          // vs. coalesce — see managerPolicy's `onWake`.
           const producedEffect = this.opts.manager.deliver(cmd.agentId, {
             id: `${cmd.agentId}:wake:${cmd.unreadNotice.channel}:${cmd.unreadNotice.latestSeq}:admission:${this.nextWakeAdmissionOrdinal++}`,
             seq: cmd.unreadNotice.latestSeq,
             text,
             includeWakeFooter: true,
             unreadLaunchId: cmd.launchId,
-            ...(typingChannels ? { typingChannels } : {}),
           });
           // Honest-ack diagnostic: a wake that produced NO executable effect was only
           // coalesced into the inbox. Coalescing is BENIGN and routine for the

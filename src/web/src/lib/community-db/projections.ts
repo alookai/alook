@@ -13,6 +13,7 @@ import { DbProvider, and, eq, inArray, isNull, useLiveQuery } from "@tanstack/re
 import { createStore, useSelector } from "@tanstack/react-store"
 import { CommunityRuntimeProvider } from "@/stores/community/runtime"
 import { serverRailTopOrder, sortServerRailRows, notifLevelDisplay } from "@alook/shared"
+import { applyLiveBotRuntimeToProfile } from "@/lib/community/bots/bot-activity-status"
 import { projectForumSidebarStructure, applyForumSidebarAttention, projectCommunityAttention, supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
@@ -86,7 +87,7 @@ export function useOptionalCommunityDbRegistry() {
 
 
 
-const absentPresence = createStore({ presenceByUserId: new Map<string, "online" | "offline">() })
+const absentPresence = createStore({ presenceByUserId: new Map<string, "online" | "offline">(), botActivityById: new Map<string, { statusEmoji: string | null; statusText: string | null } | null>() })
 
 export function CommunityDbProvider({
   registry,
@@ -864,22 +865,19 @@ export function useCanonicalProfilesProjection(userIds?: readonly string[], enab
   )
   const { registry } = projection
   const resourceProfiles: ReadonlyMap<string, CommunityResourceProfile> = useMemo(() => new Map((projection.data ?? []).map(profile => [profile.id, profile])), [projection.data])
-  const livePresence = useSelector(active ? (registry?.runtime.ws ?? absentPresence) : absentPresence, (state) => !active || previewProfiles ? null : stableIds === undefined ? [...state.presenceByUserId] : stableIds.map((id) => [id, state.presenceByUserId.get(id)] as const), { compare: (left, right) => left === right || (!!left && !!right && left.length === right.length && left.every(([id, presence], index) => id === right[index]?.[0] && presence === right[index]?.[1])) })
+  const liveWs = useSelector(active ? (registry?.runtime.ws ?? absentPresence) : absentPresence, (state) => !active || previewProfiles ? null : (stableIds ?? [...new Set([...state.presenceByUserId.keys(), ...state.botActivityById.keys()])]).map((id) => [id, state.presenceByUserId.get(id), state.botActivityById.get(id)] as const), { compare: (l, r) => l === r || (!!l && !!r && l.length === r.length && l.every(([id, p, a], i) => id === r[i]?.[0] && p === r[i]?.[1] && a === r[i]?.[2])) })
   const data: ReadonlyMap<string, CommunityProfile> = useMemo(() => {
     if (previewProfiles) return previewProfiles
     if (!active) return new Map<string, CommunityProfile>()
     const merged = new Map<string, CommunityProfile>()
-    for (const profile of projection.data ?? []) {
-      merged.set(profile.id, { ...profile, id: profile.id })
-    }
-    for (const [userId, presence] of livePresence ?? []) {
-      if (presence === undefined) continue
-      const prior = merged.get(userId)
-      const value = { ...prior, id: userId, presence }
-      merged.set(userId, value)
+    for (const profile of projection.data ?? []) merged.set(profile.id, profile)
+    for (const [userId, presence, botActivity] of liveWs ?? []) {
+      if (presence === undefined && botActivity === undefined) continue
+      const value = applyLiveBotRuntimeToProfile(merged.get(userId), userId, presence, botActivity)
+      if (value) merged.set(userId, value)
     }
     return merged
-  }, [active, projection.data, livePresence, previewProfiles])
+  }, [active, projection.data, liveWs, previewProfiles])
   return { ...projection, data, resourceProfiles, isReady: !!previewProfiles || !active || projection.isReady, isError: !previewProfiles && active && projection.isError, isEnabled: !!previewProfiles || (!active && enabled) || projection.isEnabled }
 }
 
@@ -924,13 +922,8 @@ export function useCanonicalCommunityProfile(userId: string | null | undefined) 
   const preview = useCommunityPreviewProfiles()
   const { registry, data } = useCollectionQuery("profiles", ({ row }) => eq(row.id, userId), !!userId, ["by-id", userId ?? ""])
   const profile = data?.[0]
-  const presence = useSelector(registry?.runtime.ws ?? absentPresence, (state) => userId ? state.presenceByUserId.get(userId) : undefined)
-  return useMemo(() => {
-    if (!userId) return undefined
-    if (preview) return preview.get(userId)
-    if (!profile && !presence) return undefined
-    return { ...profile, id: userId, ...(presence ? { presence } : {}) }
-  }, [userId, preview, profile, presence])
+  const live = useSelector(registry?.runtime.ws ?? absentPresence, (state) => userId ? [state.presenceByUserId.get(userId), state.botActivityById.get(userId)] as const : undefined, { compare: (l, r) => l === r || (!!l && !!r && l[0] === r[0] && l[1] === r[1]) })
+  return useMemo(() => (!userId ? undefined : preview ? preview.get(userId) : applyLiveBotRuntimeToProfile(profile, userId, live?.[0], live?.[1])), [userId, preview, profile, live])
 }
 
 export function useAttentionScopes(): readonly AttentionScopeRow[] {

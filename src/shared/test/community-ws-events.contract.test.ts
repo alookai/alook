@@ -335,8 +335,8 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // Contract rule: any wire-schema change in CommunityWsEventSchema (including nested
 // resource/payload sub-schemas) MUST bump BUSINESS_SCHEMA_VERSION before updating this lock.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
-  version: 11,
-  fingerprint: "87a1477f0ad26f43882d938a958f814e4c099a45db5803c229d054096bb25277",
+  version: 12,
+  fingerprint: "ba1fcdc97167c8ce978233dcf84f0ab0a4d5806b06bc91676ecb3e5d000357ab",
 } as const
 
 function assertCommunityWsContractLock(
@@ -429,4 +429,59 @@ describe("Community WS schema fingerprint ↔ BUSINESS_SCHEMA_VERSION lock", () 
     expect(() => computeCommunityWsContractFingerprint(z.strictObject({ at: z.date() })))
       .toThrow()
   })
+})
+
+it("locks v12 bot typing, scoped presence snapshot, and status.update isBot contracts", () => {
+  expect(validateCommunityWsEvent({
+    type: WS_EVENTS.TYPING_START,
+    channelId: "ch-1",
+    userId: "bot-1",
+    name: "Coder",
+    discriminator: "3041",
+    isBot: true,
+    ttlMs: 30_000,
+  })).toMatchObject({ ok: true })
+  expect(validateCommunityWsEvent({
+    type: WS_EVENTS.TYPING_START,
+    channelId: "ch-1",
+    userId: "bot-1",
+    ttlMs: 60_001,
+  })).toMatchObject({ ok: false, reason: "invalid-payload" })
+
+  expect(validateCommunityWsEvent({
+    type: WS_EVENTS.PRESENCE_SNAPSHOT,
+    onlineUserIds: ["u-1", "bot-1"],
+    scope: "server",
+    serverId: "srv-1",
+    scopeUserIds: ["bot-1", "bot-2"],
+    botStatuses: [{ userId: "bot-1", statusEmoji: "⚡", statusText: "Working on it" }],
+  })).toMatchObject({ ok: true })
+  expect(validateCommunityWsEvent({
+    type: WS_EVENTS.PRESENCE_SNAPSHOT,
+    onlineUserIds: ["u-1"],
+    scope: "direct",
+    scopeUserIds: ["bot-1"],
+    botStatuses: [],
+  })).toMatchObject({ ok: true })
+
+  expect(validateCommunityWsEvent({
+    type: WS_EVENTS.STATUS_UPDATE,
+    userId: "bot-1",
+    statusEmoji: "⚡",
+    statusText: "Working on it",
+    isBot: true,
+  })).toMatchObject({ ok: true })
+  expect(validateCommunityWsEvent({
+    type: WS_EVENTS.STATUS_UPDATE,
+    userId: "human-1",
+    statusEmoji: "🔥",
+    statusText: "In the zone",
+  })).toMatchObject({ ok: true })
+  expect(validateCommunityWsEvent({
+    type: WS_EVENTS.STATUS_UPDATE,
+    userId: "human-1",
+    statusEmoji: "🔥",
+    statusText: "In the zone",
+    isBot: false,
+  })).toMatchObject({ ok: false, reason: "invalid-payload" })
 })

@@ -29,10 +29,10 @@ export async function handleBatchPresence({ request, env, url, traceId, log }: R
   const botLookup = env.DB
     ? await readOrStale(
         () => queries.communityMachine.getBotPresenceStates(createDb(env.DB), uniqueIds),
-        { botUserIds: new Set<string>(), onlineBotUserIds: new Set<string>() },
+        { botUserIds: new Set<string>(), onlineBotUserIds: new Set<string>(), botStatuses: [] },
         { route: "ws-do/batch-presence-bots" },
       )
-    : { value: { botUserIds: new Set<string>(), onlineBotUserIds: new Set<string>() }, stale: false }
+    : { value: { botUserIds: new Set<string>(), onlineBotUserIds: new Set<string>(), botStatuses: [] }, stale: false }
 
   const online: string[] = []
   const offline: string[] = []

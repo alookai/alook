@@ -4,6 +4,7 @@ import { parseAgentWakeBatchBody, readBoundedJsonRequest } from "../community-br
 import {
   AGENT_WAKE_BATCH_BODY_MAX_BYTES,
   ImCommandSchema,
+  isValidCommunityUserTarget,
   MachineRefreshCommandSchema,
   createDb,
   PII_REQUEST_MAX_BYTES,
@@ -12,7 +13,10 @@ import {
   RuntimeModelDiscoveryCommandSchema,
   RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER,
   queries,
+  WS_EVENTS,
 } from "@alook/shared"
+import { settleInBatches } from "../settle-in-batches"
+import { channelRoomDoName } from "./scope-room"
 import {
   HANDLE_KEY,
   IDENTITY_KEY,
@@ -28,6 +32,43 @@ import type {
 } from "./internal"
 import { registerDiagnosticDeadline, scheduleHeartbeatAlarm } from "./machine-lifecycle"
 import { clearAllPendingRestarts } from "./machine-restart"
+
+const BOT_WAKE_TYPING_TTL_MS = 30_000
+
+async function broadcastWakeTyping(context: WsDurableContext, commands: readonly unknown[]): Promise<void> {
+  const dedup = new Map<string, { agentId: string; channelId: string; name?: string; discriminator?: string }>()
+  for (const raw of commands) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue
+    const cmd = raw as Record<string, unknown>
+    const notice = cmd.unreadNotice as Record<string, unknown> | undefined
+    if (cmd.type !== "agent:wake" || !isValidCommunityUserTarget(cmd.agentId) || typeof notice?.channelId !== "string" || !notice.channelId) continue
+    const cfg = cmd.config && typeof cmd.config === "object" ? cmd.config as Record<string, unknown> : null
+    const name = typeof cfg?.agentName === "string" && cfg.agentName.trim() ? cfg.agentName.trim() : undefined
+    const handle = typeof cfg?.agentHandle === "string" ? cfg.agentHandle : ""
+    const hash = handle.lastIndexOf("#")
+    const discriminator = hash >= 0 && hash < handle.length - 1 ? handle.slice(hash + 1).trim() || undefined : undefined
+    dedup.set(`${cmd.agentId}\u0000${notice.channelId}`, { agentId: cmd.agentId, channelId: notice.channelId, ...(name ? { name } : {}), ...(discriminator ? { discriminator } : {}) })
+  }
+  if (dedup.size === 0) return
+  await settleInBatches([...dedup.values()], (t) => (
+    context.env.WS_DO.get(context.env.WS_DO.idFromName(channelRoomDoName(t.channelId))).fetch(new Request("http://internal/room/typing", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        senderUserId: t.agentId,
+        event: {
+          type: WS_EVENTS.TYPING_START,
+          channelId: t.channelId,
+          userId: t.agentId,
+          ...(t.name ? { name: t.name } : {}),
+          ...(t.discriminator ? { discriminator: t.discriminator } : {}),
+          isBot: true,
+          ttlMs: BOT_WAKE_TYPING_TTL_MS,
+        },
+      }),
+    })).then(() => { }, () => { })
+  ), context.subrequestBatchSize)
+}
 
 export type MachineControlHooks = Readonly<{
   recordPendingRestarts: (body: string) => Promise<void>
@@ -105,10 +146,8 @@ export async function handleMachineControlFetch(
             ? parsed.botId
             : null
         if (targetId) {
-          context.botTypingAuthCache?.invalidateAgent(targetId)
           context.telemetryCache?.invalidateAgent(targetId)
         } else {
-          context.botTypingAuthCache?.clear()
           context.telemetryCache?.clear()
         }
       }
@@ -198,6 +237,9 @@ export async function handleMachineControlFetch(
   if (url.pathname === "/forward-agent-wake" && request.method === "POST") {
     const body = await request.text()
     const attempted = forwardToCommunityMachine(context, body).sent
+    if (attempted > 0) {
+      try { await broadcastWakeTyping(context, [JSON.parse(body)]) } catch { }
+    }
     await hooks.clearRuntimeErrorOverlay().catch(() => { })
     return Response.json({ attempted, sent: attempted })
   }
@@ -210,6 +252,9 @@ export async function handleMachineControlFetch(
     }
     const frames = commands.map((command) => JSON.stringify(command))
     const attempted = forwardBatchToCommunityMachine(context, frames).sent
+    if (attempted > 0) {
+      await broadcastWakeTyping(context, commands).catch(() => { })
+    }
     await hooks.clearRuntimeErrorOverlay().catch(() => { })
     return Response.json({ attempted, sent: attempted })
   }

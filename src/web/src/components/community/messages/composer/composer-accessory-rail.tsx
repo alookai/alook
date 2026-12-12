@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils"
 import { COMPOSER_ACCESSORY_ROW_HEIGHT_PX } from "@/lib/community/navigation/conversation-layout"
 import type { ScrollIndicatorStore } from "@/hooks/community/use-conversation-scroll"
 import { useTypingNamesForScope, useTypingUsersForScope } from "@/stores/community"
+import { useFollowedWorkingBotsInChannel } from "@/hooks/community/use-channel-following-bots"
 import { allocateComposerAccessoryRail } from "./composer-accessory-rail-layout"
 import { TypingIndicator } from "../typing-indicator"
 
@@ -38,10 +39,17 @@ function ScopedComposerAccessoryRail(props: ComposerAccessoryRailProps & { typin
   const { typingScope, resolveUserName, ...rest } = props
   const subscribedIds = useTypingUsersForScope(typingScope)
   const subscribedNames = useTypingNamesForScope(typingScope)
+  const channelId = typingScope.startsWith("ch:") || typingScope.startsWith("dm:") ? typingScope.slice(3) || null : null
+  const followedWorkingBots = useFollowedWorkingBotsInChannel(channelId)
   const resolvedTypingNames = useMemo(() => {
-    if (subscribedIds.length === 0) return EMPTY_TYPING_NAMES
-    return subscribedIds.map((id) => subscribedNames[id] ?? resolveUserName?.(id) ?? id)
-  }, [resolveUserName, subscribedIds, subscribedNames])
+    if (subscribedIds.length === 0 && followedWorkingBots.length === 0) return EMPTY_TYPING_NAMES
+    const seen = new Set(subscribedIds)
+    const names = subscribedIds.map((id) => subscribedNames[id] ?? resolveUserName?.(id) ?? id)
+    for (const bot of followedWorkingBots) {
+      if (!seen.has(bot.id)) names.push(bot.name || resolveUserName?.(bot.id) || bot.id)
+    }
+    return names.length > 0 ? names : EMPTY_TYPING_NAMES
+  }, [followedWorkingBots, resolveUserName, subscribedIds, subscribedNames])
   return <ComposerAccessoryRailView {...rest} resolvedTypingNames={resolvedTypingNames} />
 }
 

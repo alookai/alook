@@ -93,19 +93,12 @@ export function isBotEntitlementLimitError(error: unknown): boolean {
   return error instanceof Error && error.message.includes(BOT_ENTITLEMENT_LIMIT_ERROR);
 }
 
-export async function listBotsForOwner(
-  db: Database,
-  ownerId: string
-): Promise<Array<BotRow & {
-  machineId: string;
-  runtime: string;
-  modelName: string | null;
-  reasoningEffort: ReasoningEffort | null;
-  runtimeConfigRevision: number;
-  isActive: boolean;
-  presence: "online" | "offline";
-  tokenUsageTimeZone: string | null;
-  modelObservation?: StoredModelObservation;
+export async function listBotsForOwner(db: Database, ownerId: string): Promise<Array<BotRow & {
+  machineId: string; runtime: string; modelName: string | null;
+  reasoningEffort: ReasoningEffort | null; runtimeConfigRevision: number;
+  isActive: boolean; presence: "online" | "offline";
+  statusEmoji: string | null; statusText: string | null;
+  tokenUsageTimeZone: string | null; modelObservation?: StoredModelObservation;
 }>> {
   const rows = await db
     .select({
@@ -119,6 +112,8 @@ export async function listBotsForOwner(
       updatedAt: user.updatedAt,
       lastRefreshContextAt: user.lastRefreshContextAt,
       description: communityUserProfile.aboutMe,
+      statusEmoji: communityUserProfile.statusEmoji,
+      statusText: communityUserProfile.statusText,
       machineId: communityBotBinding.machineId,
       runtime: communityBotBinding.runtime,
       modelName: communityBotBinding.modelName,
@@ -133,13 +128,7 @@ export async function listBotsForOwner(
     .innerJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
     .innerJoin(communityMachine, eq(communityMachine.id, communityBotBinding.machineId))
     .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-    .where(
-      and(
-        eq(user.isBot, true),
-        eq(user.ownerUserId, ownerId),
-        isNull(user.deletedAt)
-      )
-    );
+    .where(and(eq(user.isBot, true), eq(user.ownerUserId, ownerId), isNull(user.deletedAt)));
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
@@ -158,6 +147,8 @@ export async function listBotsForOwner(
     runtimeConfigRevision: r.runtimeConfigRevision ?? 0,
     isActive: r.isActive,
     presence: r.isActive && isPresenceOnline(r.machineStatus) ? "online" : "offline",
+    statusEmoji: r.statusEmoji ?? null,
+    statusText: r.statusText ? r.statusText : null,
     tokenUsageTimeZone: r.tokenUsageTimeZone ?? null,
     ...(r.modelObservation?.machineId === r.machineId && r.modelObservation.backendId === r.runtime
       ? { modelObservation: r.modelObservation } : {}),

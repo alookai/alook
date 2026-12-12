@@ -37,7 +37,6 @@ import {
   DEFAULT_CAPABILITY_RESOLVER,
   type CapabilityResolver,
   type CredentialProxyOptions,
-  type ProxySendTarget,
   type RunningProxy,
 } from "./proxy-types.js";
 import { forwardProxyRequest } from "./proxy-upstream-forward.js";
@@ -58,7 +57,6 @@ export {
   type InboxPullObservationFailureReason,
   type LocalExternalSendAttachment,
   type ProxyHeaderNames,
-  type ProxySendTarget,
   type RunningProxy,
   type UpstreamFetchInit,
   type UpstreamFetchResponse,
@@ -93,7 +91,6 @@ export async function startCredentialProxy(
   const clonesService = localServices?.clones;
   const piiProxy = localServices?.pii ?? options.pii;
   const applyFollowMutation = localServices?.follow?.applyMutation ?? options.onChannelFollowMutation;
-  const onFollowMessageSent = localServices?.follow?.onMessageSent;
   const localExternalSend = localServices?.im?.sendExternalReply ?? options.onLocalExternalSend;
   const machineService = localServices?.machine;
   const selfMachineId = localServices?.machineId ?? machineService?.machineId;
@@ -120,17 +117,12 @@ export async function startCredentialProxy(
     method: string,
     pathname: string,
     matched: MatchedProxyRoute | null,
-    sendTarget?: ProxySendTarget,
   ): void => {
     if (!onProxyRequest) return;
     try {
       const metadata = matched?.propertyMetadata;
       const operation = matched?.auditOperation ?? null;
-      if (sendTarget) {
-        onProxyRequest(agentId, method, pathname, metadata, operation, sendTarget);
-      } else {
-        onProxyRequest(agentId, method, pathname, metadata, operation);
-      }
+      onProxyRequest(agentId, method, pathname, metadata, operation);
     } catch {
       // Observational callback — never disrupt the proxy.
     }
@@ -309,7 +301,7 @@ export async function startCredentialProxy(
       }
 
       // ── 6. Cloud forwarding setup (send target, observers, pre-forward) ──
-      let sendTarget: ProxySendTarget | undefined;
+      let sendTarget: { channel?: string; channelId?: string } | undefined;
       if (matched?.spec.requestTransform === "piiSend") {
         const pathChannelId = matched.params.channelId && matched.params.channelId !== "resolve"
           ? matched.params.channelId
@@ -339,7 +331,7 @@ export async function startCredentialProxy(
           });
         }
       }
-      if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched, sendTarget);
+      if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
 
       if (matched?.spec.id === "channels.messages.send") {
         await pullSendAlignmentGuard.waitForInFlightPulls(reg.agentId);
@@ -387,7 +379,6 @@ export async function startCredentialProxy(
         shouldObserveInboxPull,
         shouldTrackInboxPullStart,
         inboxPullObservationToken,
-        sendTarget,
         filteredBody,
         piiTriggeredFilters,
         requestHasAckCursors,
@@ -397,7 +388,6 @@ export async function startCredentialProxy(
         selfUploads,
         ackBeacons,
         applyFollowMutation,
-        onFollowMessageSent,
         wakeIngress,
         recordLocalWakeError,
         pullSendAlignmentGuard,

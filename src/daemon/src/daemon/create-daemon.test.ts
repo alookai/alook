@@ -17,7 +17,6 @@ import {
   createBuiltinDaemonSessionFactory,
   createRuntimeRawLineTap,
   deriveAuditLogSubcommand,
-  emitImplicitTypingStopOnSend,
   parseRuntimeRawTraceAgentIds,
 } from "./create-daemon";
 import {
@@ -32,7 +31,6 @@ import type {
   BuiltinBackendSpecs,
 } from "@alook/agent-driver";
 import { AgentRouter } from "../manager/agent-router";
-import { createTypingScopeTracker } from "../manager/typing-scope-tracker";
 import { WsControlChannel } from "../server/ws-control-channel";
 import { CredentialBroker } from "../credentials/credential-proxy";
 import type { AgentBackend as Driver } from "../drivers/index.js";
@@ -2381,7 +2379,7 @@ describe("createDaemon — terminal usage shutdown contract", () => {
 
   it("piggybacks native model snapshots on existing heartbeat, idle and every resync state", async () => {
     const resync = vi.spyOn(WsControlChannel.prototype, "onResync");
-    const ctx = await setup({}, "codex");
+    const ctx = await setup({ activityReassertMs: 500 }, "codex");
     const frames = () => ctx.sockets[0]!.sent.map(frame => JSON.parse(frame));
     try {
       ctx.wake();
@@ -3655,7 +3653,13 @@ describe("createDaemon — level-triggered activity heartbeat (2b: live-connecti
 
   it("re-asserts a running agent's current activity every heartbeat with NO intervening transition — recovery path for a dropped frame on a live socket", async () => {
     vi.useFakeTimers();
-    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+    const setIntervalCalls: Array<Parameters<typeof setInterval>> = [];
+    const fakeSetInterval = globalThis.setInterval;
+    globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
+      setIntervalCalls.push(args);
+      return fakeSetInterval(...args);
+    }) as typeof setInterval;
+    try {
     global.fetch = vi.fn(async (url: string | URL) => {
       const href = String(url);
       if (href.includes("/enroll-agent")) return new Response(JSON.stringify({ runnerKey: "rk_1" }), { status: 200 });
@@ -3760,7 +3764,7 @@ describe("createDaemon — level-triggered activity heartbeat (2b: live-connecti
     // Calling
     // the registered callback directly keeps this test independent of the
     // platform-specific fake-timer handling for unref'ed intervals.
-    const heartbeatCalls = setIntervalSpy.mock.calls.filter(([, delay]) => delay === 5_000);
+    const heartbeatCalls = setIntervalCalls.filter(([, delay]) => delay === 30_000);
     expect(heartbeatCalls.length).toBeGreaterThan(0);
     const heartbeatInstallCount = heartbeatCalls.length;
     const heartbeat = heartbeatCalls.at(-1)![0];
@@ -3772,11 +3776,19 @@ describe("createDaemon — level-triggered activity heartbeat (2b: live-connecti
     heartbeat();
     await heartbeatFrame;
     const after = activityFrames();
-    expect(setIntervalSpy.mock.calls.filter(([, delay]) => delay === 5_000)).toHaveLength(heartbeatInstallCount);
+    expect(setIntervalCalls.filter(([, delay]) => delay === 30_000)).toHaveLength(heartbeatInstallCount);
     expect(after).toHaveLength(beforeCount + 1);
     expect(after.at(-1)).toMatchObject({ type: "agent_activity", agentId: "bot_1", state: "running" });
+    expect(
+      sockets[0].sent.map((s) => JSON.parse(s)).filter((f: { type?: string }) =>
+        f.type === "agent_typing" || f.type === "agent_typing_stop",
+      ),
+    ).toEqual([]);
 
     await daemon.stop();
+    } finally {
+      globalThis.setInterval = fakeSetInterval;
+    }
   });
 });
 
@@ -3860,111 +3872,6 @@ describe("deriveAuditLogSubcommand", () => {
     expect(deriveAuditLogSubcommand("/api/community/channels/resolve/attachments?target=%2Fs%2Fg", "POST")).toBe("attachmentUpload");
     expect(deriveAuditLogSubcommand("/api/community/channels/resolve/attachments/att_1", "GET")).toBe("attachmentDownload");
     expect(deriveAuditLogSubcommand("/api/community/channels/c1/attachments/att_1", "GET")).toBe("attachmentDownload");
-  });
-});
-
-describe("emitImplicitTypingStopOnSend", () => {
-  it("removes and stops ONLY the targeted channel resolved by ref, preserving sibling active scopes", () => {
-    const tracker = createTypingScopeTracker();
-    tracker.add("bot_1", "dm-a", "/.dm/alice#0001");
-    tracker.add("bot_1", "dm-b", "/.dm/bob#0002");
-
-    const emitted: Array<{ agentId: string; channelId: string }> = [];
-    emitImplicitTypingStopOnSend({
-      subcommand: "send",
-      agentId: "bot_1",
-      targetChannel: "/.dm/Alice#0001",
-      typingTracker: tracker,
-      reportAgentTypingStop: (info) => emitted.push(info),
-    });
-
-    expect(emitted).toEqual([{ agentId: "bot_1", channelId: "dm-a" }]);
-    expect(tracker.snapshot("bot_1")).toEqual(["dm-b"]);
-    expect(tracker.resolveChannelId("bot_1", "/.dm/alice#0001")).toBeUndefined();
-
-    // A second send to the already-cleared channel is a no-op and never touches dm-b.
-    emitImplicitTypingStopOnSend({
-      subcommand: "send",
-      agentId: "bot_1",
-      targetChannel: "/.dm/alice#0001",
-      typingTracker: tracker,
-      reportAgentTypingStop: (info) => emitted.push(info),
-    });
-    expect(emitted).toEqual([{ agentId: "bot_1", channelId: "dm-a" }]);
-    expect(tracker.snapshot("bot_1")).toEqual(["dm-b"]);
-  });
-
-  it("supports direct targetChannelId without touching sibling scopes", () => {
-    const tracker = createTypingScopeTracker();
-    tracker.add("bot_1", "dm-a", "/.dm/alice#0001");
-    tracker.add("bot_1", "dm-b", "/.dm/bob#0002");
-
-    const emitted: Array<{ agentId: string; channelId: string }> = [];
-    emitImplicitTypingStopOnSend({
-      subcommand: "send",
-      agentId: "bot_1",
-      targetChannelId: "dm-b",
-      typingTracker: tracker,
-      reportAgentTypingStop: (info) => emitted.push(info),
-    });
-
-    expect(emitted).toEqual([{ agentId: "bot_1", channelId: "dm-b" }]);
-    expect(tracker.snapshot("bot_1")).toEqual(["dm-a"]);
-  });
-
-  it("no-ops when targetChannel is untracked or omitted (proactive / external sends)", () => {
-    const tracker = createTypingScopeTracker();
-    tracker.add("bot_1", "dm-a", "/.dm/alice#0001");
-    const emitted: unknown[] = [];
-
-    emitImplicitTypingStopOnSend({
-      subcommand: "send",
-      agentId: "bot_1",
-      targetChannel: "/demo#1234/ops",
-      typingTracker: tracker,
-      reportAgentTypingStop: (info) => emitted.push(info),
-    });
-    emitImplicitTypingStopOnSend({
-      subcommand: "send",
-      agentId: "bot_1",
-      typingTracker: tracker,
-      reportAgentTypingStop: (info) => emitted.push(info),
-    });
-
-    expect(emitted).toEqual([]);
-    expect(tracker.snapshot("bot_1")).toEqual(["dm-a"]);
-  });
-
-  it("no-ops when the sub is not `send`", () => {
-    const tracker = createTypingScopeTracker();
-    tracker.add("bot_1", "dm-a", "/.dm/alice#0001");
-    const emitted: unknown[] = [];
-    for (const sub of ["inboxPull", "read", "listServers", "attachmentUpload"]) {
-      emitImplicitTypingStopOnSend({
-        subcommand: sub,
-        agentId: "bot_1",
-        targetChannel: "/.dm/alice#0001",
-        typingTracker: tracker,
-        reportAgentTypingStop: (info) => emitted.push(info),
-      });
-    }
-    expect(emitted).toEqual([]);
-    expect(tracker.snapshot("bot_1")).toEqual(["dm-a"]);
-  });
-
-  it("removes the replied scope without throwing when the channel isn't wired for typing", () => {
-    const tracker = createTypingScopeTracker();
-    tracker.add("bot_1", "dm-a", "/.dm/alice#0001");
-    expect(() =>
-      emitImplicitTypingStopOnSend({
-        subcommand: "send",
-        agentId: "bot_1",
-        targetChannel: "/.dm/alice#0001",
-        typingTracker: tracker,
-        reportAgentTypingStop: undefined,
-      }),
-    ).not.toThrow();
-    expect(tracker.snapshot("bot_1")).toEqual([]);
   });
 });
 
@@ -5541,1230 +5448,326 @@ describe("Track 2B unified read-only pre-pull & per-bot --ack beacon", () => {
   });
 });
 
-describe("createDaemon — scoped bot typing lifecycle", () => {
-  function typingFramesOf(socket: FakeSocket): Array<{ type: "agent_typing" | "agent_typing_stop"; agentId: string; channelId: string }> {
-    return socket.sent
-      .map((raw) => JSON.parse(raw) as { type?: string; agentId?: string; channelId?: string })
-      .filter((frame): frame is { type: "agent_typing" | "agent_typing_stop"; agentId: string; channelId: string } =>
-        frame.type === "agent_typing" || frame.type === "agent_typing_stop",
-      );
-  }
 
-  it("defers typing for queued/coalesced wakes until JIT admission and clears un-replied prior turn scopes on turn_completed", async () => {
-    const sockets: FakeSocket[] = [];
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-typing-queued-"));
+describe("createDaemon — Rule A activity-only sync (zero daemon typing frames)", () => {
+  const originalFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  it("emits zero agent_typing/agent_typing_stop frames across wake, proxy mark/send, and idle while self-healing running activity and stopping timers on idle", async () => {
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-rule-a-activity-"));
     startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_t"), { recursive: true });
+    mkdirSync(join(workingDirectoryBase, "bot_a2"));
 
-    type QueuedMsg = {
-      seq: string;
-      seqNum: number;
-      channel: string;
-      channelId: string;
-      sender: string;
-      content: { text: string };
-      time: string;
-    };
-    const serverMessages: QueuedMsg[] = [
-      {
-        seq: "#1",
-        seqNum: 1,
-        channel: "/.dm/alice#0001",
-        channelId: "dm_a",
-        sender: "@alice#0001",
-        content: { text: "turn 1 message" },
-        time: "2026-12-02T00:00:01.000Z",
+    global.fetch = vi.fn(async (url: string | URL) => {
+      const href = String(url);
+      if (href.includes("/enroll-agent")) {
+        return new Response(JSON.stringify({ runnerKey: "rk_a2" }), { status: 200 });
+      }
+      if (href.includes("/api/community/daemon/follow")) {
+        return new Response(
+          JSON.stringify({
+            follows: {
+              bot_a2: [{ channelId: "ch_followed", channel: "/Alook#5620/followed", markRefs: ["/Alook#5620/followed#1"] }],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (href.includes("/inbox/pull")) {
+        return new Response(
+          JSON.stringify({
+            messages: [
+              {
+                msg_ref: "/Alook#5620/unfollowed#9",
+                sender: "@gus#1813",
+                content: { text: "quick check" },
+                time: new Date().toISOString(),
+              },
+            ],
+            hasMore: false,
+            markedCount: 1,
+            ackCursors: [{ channelId: "ch_unfollowed", channel: "/Alook#5620/unfollowed", seq: 9 }],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ bots: [] }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const sessions: DaemonFakeSession[] = [];
+    let activeCommandId = "";
+    const persistentDriver = {
+      id: "codex",
+      lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
+      session: { recovery: "resume_or_fresh" } as never,
+      model: { detectedModelsVerifiedAs: "launchable", toLaunchSpec: () => ({ args: [] }) } as never,
+      supportsStdinNotification: true,
+      busyDeliveryMode: "direct",
+      probe: () => ({ status: "healthy" as const, version: "test" }),
+      spawn: async () => {
+        const proc = new EventEmitter() as unknown as { kill: () => void; stdin: unknown };
+        (proc as unknown as { kill: () => void }).kill = () => {};
+        return { process: proc as never };
       },
-    ];
-    const ackedByChannel = new Map<string, number>();
+      parseLine: () => [],
+      encodeStdinMessage: () => null,
+      buildSystemPrompt: () => "",
+    } as unknown as Driver;
 
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.includes("/daemon/bots")) {
-        return Response.json({ bots: [{ id: "bot_t", name: "tbot", discriminator: "0001", runtime: "codex" }] });
-      }
-      if (url.includes("/daemon/enroll-agent")) {
-        return Response.json({ runnerKey: "rk_t" });
-      }
-      if (url.includes("/api/community/users/me/inbox/pull")) {
-        const unread = serverMessages.filter((m) => m.seqNum > (ackedByChannel.get(m.channel) ?? 0));
-        const byChannel = new Map<string, { channel: string; channelId: string; seq: number }>();
-        for (const m of unread) {
-          const prev = byChannel.get(m.channelId);
-          if (!prev || m.seqNum > prev.seq) {
-            byChannel.set(m.channelId, { channel: m.channel, channelId: m.channelId, seq: m.seqNum });
-          }
-        }
-        return Response.json({
-          messages: unread.map(({ seqNum: _n, channelId: _id, ...msg }) => msg),
-          hasMore: false,
-          markedCount: 0,
-          ...(byChannel.size > 0 ? { ackCursors: [...byChannel.values()] } : {}),
-        });
-      }
-      if (url.includes("/api/community/users/me/inbox/ack")) {
-        const parsed = JSON.parse(String(init?.body ?? "{}")) as {
-          cursors: Array<{ channel: string; seq: number }>;
-        };
-        for (const c of parsed.cursors) {
-          ackedByChannel.set(c.channel, Math.max(ackedByChannel.get(c.channel) ?? 0, c.seq));
-        }
-        return Response.json({
-          ok: true,
-          applied: parsed.cursors.map((c) => ({ channel: c.channel, seq: c.seq })),
-          failed: [],
-        });
-      }
-      if (url.includes("/daemon/im-triggers")) {
-        return Response.json({ triggers: [] });
-      }
-      return Response.json({ attempted: 0 });
-    }));
-
-    let activeTurn = false;
-    let queuedMessages: Array<{ id: string; kind: "user"; text: string }> = [];
-    let emitEvent!: (evt: Record<string, unknown>) => void;
-    let flushQueued!: () => Promise<void>;
-    const deliveredBatches: Array<{ turnId: string; commandIds: string[] }> = [];
-
+    const sockets: FakeSocket[] = [];
     const daemon = await makeTestDaemon(sockets, {
-      machineKey: "cmk_t",
-      serverUrl: "http://server.invalid",
-      sessionSupportsBatchPreparation: true,
-      sessionFactory: ({ prepareDeliveryBatch }) => {
-        const base = daemonFakeSession();
-        let turnSeq = 0;
-        let established = false;
-        emitEvent = (evt) => { void base.fire("agent_event", evt); };
-        const deliverBatch = async (raw: Array<{ id: string; kind: "user"; text: string }>) => {
-          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch(raw as never)] : raw;
-          if (resolved.length === 0) return { status: "skipped" as const, commandId: raw.at(-1)!.id };
-          activeTurn = true;
-          const turnId = `turn_${++turnSeq}`;
-          deliveredBatches.push({ turnId, commandIds: resolved.map((m) => m.id) });
-          if (!established) {
-            established = true;
-            await base.fire("runtime_event", { kind: "session_init", sessionId: "session_t" });
-          }
-          for (const m of resolved) {
-            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId, delivery: "prompt" });
-          }
-          await base.fire("agent_event", { type: "turn_started", turnId, commandIds: resolved.map((m) => m.id) });
-          return { status: "accepted" as const, delivery: "prompt" as const, commandId: resolved.at(-1)!.id, turnId };
-        };
-        flushQueued = async () => {
-          activeTurn = false;
-          if (queuedMessages.length === 0) return;
-          const batch = queuedMessages;
-          queuedMessages = [];
-          await deliverBatch(batch);
-        };
-        base.start = (msg) => deliverBatch([msg as { id: string; kind: "user"; text: string }]);
-        base.send = async (msg) => {
-          if (activeTurn) {
-            queuedMessages.push(msg as { id: string; kind: "user"; text: string });
-            await base.fire("agent_event", { type: "command_queued", commandId: msg.id, reason: "runtime_busy" });
-            return { status: "queued" as const, reason: "runtime_busy" as const, commandId: msg.id };
-          }
-          return deliverBatch([msg as { id: string; kind: "user"; text: string }]);
-        };
-        return base;
-      },
-      providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
+      machineKey: "cmk_rule_a",
       workingDirectoryBase,
+      driverFor: () => persistentDriver,
+      activityReassertMs: 40,
+      tickIntervalMs: 1_000_000,
+      sessionFactory: () => {
+        const session = daemonFakeSession({
+          establish: false,
+          emitTurnStarted: false,
+          onStart: (input) => { activeCommandId = input.id; },
+        });
+        sessions.push(session);
+        return session;
+      },
     });
 
     try {
       const ws = sockets[0]!;
       ws.emit("open");
-
-      // Turn 1: DM A wakes bot and is admitted via JIT inbox delivery.
+      ws.emit("message", JSON.stringify({ type: "bot:added", botId: "bot_a2", name: "Bot A2", discriminator: "1234" }));
       ws.emit("message", JSON.stringify({
         type: "agent:wake",
-        agentId: "bot_t",
+        agentId: "bot_a2",
         config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_a",
-        unreadNotice: { kind: "unread_notice", channel: "/.dm/alice#0001", latestSeq: 1, channelId: "dm_a" },
+        launchId: "launch_a2",
+        unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/unfollowed", latestSeq: 9, channelId: "ch_unfollowed" },
       }));
 
-      await vi.waitFor(() => expect(deliveredBatches).toHaveLength(1), { timeout: 3000 });
-      ackedByChannel.set("/.dm/alice#0001", 1);
-      expect(typingFramesOf(ws)).toEqual([{ type: "agent_typing", agentId: "bot_t", channelId: "dm_a" }]);
+      const parsedFrames = () => ws.sent.map((raw) => JSON.parse(raw) as { type?: string; agentId?: string; state?: string });
+      await vi.waitFor(() => expect(sessions).toHaveLength(1));
+      await sessions[0]!.fire("runtime_event", { kind: "session_init", sessionId: "s_a2" });
+      await vi.waitFor(() => {
+        const states = parsedFrames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_a2").map((f) => f.state);
+        expect(states.at(-1)).toBe("idle");
+      });
 
-      // While Turn 1 is still active, DM B wakes bot (queued behind Turn 1) and DM C coalesces.
-      serverMessages.push(
-        {
-          seq: "#2",
-          seqNum: 2,
-          channel: "/.dm/bob#0002",
-          channelId: "dm_b",
-          sender: "@bob#0002",
-          content: { text: "queued dm b" },
-          time: "2026-12-02T00:00:02.000Z",
-        },
-        {
-          seq: "#1",
-          seqNum: 1,
-          channel: "/.dm/carol#0003",
-          channelId: "dm_c",
-          sender: "@carol#0003",
-          content: { text: "coalesced dm c" },
-          time: "2026-12-02T00:00:03.000Z",
-        },
-      );
-      ws.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_t",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_b",
-        unreadNotice: { kind: "unread_notice", channel: "/.dm/bob#0002", latestSeq: 2, channelId: "dm_b" },
-      }));
-      await vi.waitFor(() => expect(queuedMessages).toHaveLength(1), { timeout: 3000 });
-      ws.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_t",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_c",
-        unreadNotice: { kind: "unread_notice", channel: "/.dm/carol#0003", latestSeq: 1, channelId: "dm_c" },
-      }));
-      await drainEventTasks();
+      await sessions[0]!.fire("agent_event", {
+        type: "turn_started",
+        turnId: "turn_a2_1",
+        commandIds: [activeCommandId],
+      });
 
-      // Neither dm_b nor dm_c may emit typing while queued/coalesced behind Turn 1.
-      expect(typingFramesOf(ws).filter((f) => f.channelId !== "dm_a")).toEqual([]);
+      // Wait for at least two `running` activity frames (initial transition + 40ms self-heal tick).
+      await vi.waitFor(() => {
+        const runningFrames = parsedFrames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_a2" && f.state === "running");
+        expect(runningFrames.length).toBeGreaterThanOrEqual(2);
+      }, { timeout: 2_000 });
 
-      // Turn 1 ends without replying to DM A -> dm_a stops before Turn 2 runs.
-      emitEvent({
+      // Complete turn -> idle stops the activity self-heal timer cleanly.
+      await sessions[0]!.fire("agent_event", {
         type: "turn_completed",
-        turnId: "turn_1",
-        commandIds: deliveredBatches[0]!.commandIds,
+        turnId: "turn_a2_1",
+        commandIds: [activeCommandId],
         result: { outcome: "completed" },
       });
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws)).toContainEqual({ type: "agent_typing_stop", agentId: "bot_t", channelId: "dm_a" }),
-      { timeout: 3000 });
+      await vi.waitFor(() => {
+        const activityStates = parsedFrames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_a2").map((f) => f.state);
+        expect(activityStates.at(-1)).toBe("idle");
+      });
 
-      // Turn 2 dequeues and JIT pulls DM B + DM C -> both activate on admission, dm_a does not re-activate.
-      const beforeTurn2Count = typingFramesOf(ws).length;
-      await flushQueued();
-      await vi.waitFor(() => expect(deliveredBatches).toHaveLength(2), { timeout: 3000 });
+      const countAtIdle = parsedFrames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_a2").length;
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      expect(parsedFrames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_a2")).toHaveLength(countAtIdle);
 
-      expect(typingFramesOf(ws).slice(beforeTurn2Count)).toEqual([
-        { type: "agent_typing", agentId: "bot_t", channelId: "dm_b" },
-        { type: "agent_typing", agentId: "bot_t", channelId: "dm_c" },
-      ]);
+      // Daemon MUST NEVER emit any agent_typing or agent_typing_stop frames.
+      expect(parsedFrames().filter((f) => f.type === "agent_typing" || f.type === "agent_typing_stop")).toEqual([]);
     } finally {
       await daemon.stop();
     }
   });
 
-  it("clears only the replied channel on message send so 5s heartbeat never re-lights it while sibling stays active until idle", async () => {
-    const sockets: FakeSocket[] = [];
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-typing-send-"));
+  it("emits zero typing frames across real proxy mark/send(--ack), isolates sibling bots, and stops reassert timer on daemon.stop()", async () => {
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-rule-a-proxy-"));
     startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_s"), { recursive: true });
-
-    // Real upstream HTTP server so `POST ${daemon.proxyUrl}/api/community/channels/resolve/messages`
-    // exercises the full proxy + PII parser + onProxyRequest -> emitImplicitTypingStopOnSend path.
+    mkdirSync(join(workingDirectoryBase, "bot_alpha"), { recursive: true });
+    mkdirSync(join(workingDirectoryBase, "bot_beta"), { recursive: true });
     const realFetch = globalThis.fetch;
+    const vouchers = new Map<string, string>();
+    const sessionsByBot = new Map<string, DaemonFakeSession>();
+    const commandIdByBot = new Map<string, string>();
+
+    const seenUpstreamSendBodies: Array<Record<string, unknown>> = [];
+    const seenStartPrompts = new Map<string, string>();
     const upstream = http.createServer((req, res) => {
-      req.resume();
+      let body = "";
+      req.on("data", (c) => { body += c; });
       req.on("end", () => {
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ state: "sent", message: { channel: "/.dm/alice#0001", seq: "#2" } }));
-      });
-    });
-    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
-    const upstreamPort = (upstream.address() as { port: number }).port;
-    const serverUrl = `http://127.0.0.1:${upstreamPort}`;
-
-    const heartbeatCallbacks: Array<() => void> = [];
-    const realSetInterval = globalThis.setInterval;
-    vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: (...args: unknown[]) => void, ms?: number, ...rest: unknown[]) => {
-      if (ms === 5_000) {
-        heartbeatCallbacks.push(() => fn(...rest));
-      }
-      return realSetInterval(fn, ms, ...rest);
-    }) as typeof setInterval);
-
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.includes("/daemon/bots")) {
-        return Response.json({ bots: [{ id: "bot_s", name: "sbot", discriminator: "0001", runtime: "codex" }] });
-      }
-      if (url.includes("/daemon/enroll-agent")) {
-        return Response.json({ runnerKey: "rk_s" });
-      }
-      if (url.includes("/api/community/users/me/inbox/pull")) {
-        return Response.json({
-          messages: [
-            {
-              seq: "#1",
-              channel: "/.dm/alice#0001",
-              sender: "@alice#0001",
-              content: { text: "msg a" },
-              time: "2026-12-02T00:00:01.000Z",
-            },
-            {
-              seq: "#1",
-              channel: "/.dm/bob#0002",
-              sender: "@bob#0002",
-              content: { text: "msg b" },
-              time: "2026-12-02T00:00:02.000Z",
-            },
-          ],
-          hasMore: false,
-          markedCount: 0,
-          ackCursors: [
-            { channel: "/.dm/alice#0001", channelId: "dm_a", seq: 1 },
-            { channel: "/.dm/bob#0002", channelId: "dm_b", seq: 1 },
-          ],
-        });
-      }
-      if (url.includes("/api/community/users/me/inbox/ack")) {
-        return Response.json({
-          ok: true,
-          applied: [
-            { channel: "/.dm/alice#0001", seq: 1 },
-            { channel: "/.dm/bob#0002", seq: 1 },
-          ],
-          failed: [],
-        });
-      }
-      if (url.includes("/daemon/im-triggers")) {
-        return Response.json({ triggers: [] });
-      }
-      return Response.json({ attempted: 0 });
-    }));
-
-    let capturedVoucher = "";
-    let emitEvent!: (evt: Record<string, unknown>) => void;
-    let turnCommandIds: string[] = [];
-
-    const daemon = await makeTestDaemon(sockets, {
-      machineKey: "cmk_s",
-      serverUrl,
-      sessionSupportsBatchPreparation: true,
-      sessionFactory: ({ ctx, prepareDeliveryBatch }) => {
-        if (ctx.credentialProxy) {
-          capturedVoucher = ctx.credentialProxy.broker.mint(
-            ctx.agentId,
-            "launch_s_1",
-            ctx.credentialProxy.capabilities,
-            ctx.credentialProxy.runnerKey,
-          ).voucher;
-        }
-        const base = daemonFakeSession();
-        emitEvent = (evt) => { void base.fire("agent_event", evt); };
-        base.start = async (msg) => {
-          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch([msg] as never)] : [msg];
-          turnCommandIds = resolved.map((m) => m.id);
-          await base.fire("runtime_event", { kind: "session_init", sessionId: "session_s" });
-          for (const m of resolved) {
-            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId: "turn_1", delivery: "prompt" });
-          }
-          await base.fire("agent_event", { type: "turn_started", turnId: "turn_1", commandIds: turnCommandIds });
-          return { status: "accepted", delivery: "prompt", commandId: resolved.at(-1)!.id, turnId: "turn_1" };
-        };
-        return base;
-      },
-      providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
-      workingDirectoryBase,
-    });
-
-    try {
-      const ws = sockets[0]!;
-      ws.emit("open");
-      ws.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_s",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_s",
-        unreadNotice: { kind: "unread_notice", channel: "/.dm/alice#0001", latestSeq: 1, channelId: "dm_a" },
-      }));
-
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws)).toEqual([
-          { type: "agent_typing", agentId: "bot_s", channelId: "dm_a" },
-          { type: "agent_typing", agentId: "bot_s", channelId: "dm_b" },
-        ]),
-      { timeout: 3000 });
-      expect(capturedVoucher).toBeTruthy();
-      expect(heartbeatCallbacks.length).toBeGreaterThanOrEqual(1);
-
-      // Reply to DM A through the real local credential proxy.
-      const beforeSend = typingFramesOf(ws).length;
-      const sendRes = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${capturedVoucher}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ channel: "/.dm/alice#0001", content: { text: "reply to alice" } }),
-      });
-      expect(sendRes.status).toBe(200);
-
-      // Only dm_a receives agent_typing_stop; dm_b remains active.
-      expect(typingFramesOf(ws).slice(beforeSend)).toEqual([
-        { type: "agent_typing_stop", agentId: "bot_s", channelId: "dm_a" },
-      ]);
-
-      // Trigger the 5s typing heartbeat: dm_b re-emits, dm_a MUST NOT re-light.
-      const beforeHeartbeat = typingFramesOf(ws).length;
-      heartbeatCallbacks.at(-1)!();
-      expect(typingFramesOf(ws).slice(beforeHeartbeat)).toEqual([
-        { type: "agent_typing", agentId: "bot_s", channelId: "dm_b" },
-      ]);
-
-      // Turn finishes -> idle clears remaining dm_b.
-      const beforeIdle = typingFramesOf(ws).length;
-      emitEvent({
-        type: "turn_completed",
-        turnId: "turn_1",
-        commandIds: turnCommandIds,
-        result: { outcome: "completed" },
-      });
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws).slice(beforeIdle)).toEqual([
-          { type: "agent_typing_stop", agentId: "bot_s", channelId: "dm_b" },
-        ]),
-      { timeout: 3000 });
-    } finally {
-      await daemon.stop();
-      await new Promise<void>((resolve) => upstream.close(() => resolve()));
-    }
-  });
-
-  it("emits zero agent_typing frames when JIT inbox pull returns empty (skip)", async () => {
-    const sockets: FakeSocket[] = [];
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-typing-skip-"));
-    startupSweepDirs.push(workingDirectoryBase);
-
-    let skippedCount = 0;
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.includes("/daemon/bots")) {
-        return Response.json({ bots: [{ id: "bot_empty", name: "ebot", discriminator: "0001", runtime: "codex" }] });
-      }
-      if (url.includes("/daemon/enroll-agent")) {
-        return Response.json({ runnerKey: "rk_empty" });
-      }
-      if (url.includes("/api/community/users/me/inbox/pull")) {
-        return Response.json({ messages: [], hasMore: false, markedCount: 0 });
-      }
-      if (url.includes("/daemon/im-triggers")) {
-        return Response.json({ triggers: [] });
-      }
-      return Response.json({ attempted: 0 });
-    }));
-
-    const daemon = await makeTestDaemon(sockets, {
-      machineKey: "cmk_empty",
-      serverUrl: "http://server.invalid",
-      sessionSupportsBatchPreparation: true,
-      sessionFactory: ({ prepareDeliveryBatch }) => {
-        const base = daemonFakeSession();
-        base.start = async (msg) => {
-          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch([msg] as never)] : [msg];
-          if (resolved.length === 0) {
-            skippedCount += 1;
-            return { status: "skipped", commandId: msg.id };
-          }
-          return { status: "accepted", delivery: "prompt", commandId: msg.id, turnId: "turn_1" };
-        };
-        return base;
-      },
-      providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
-      workingDirectoryBase,
-    });
-
-    try {
-      const ws = sockets[0]!;
-      ws.emit("open");
-      ws.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_empty",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_empty",
-        unreadNotice: { kind: "unread_notice", channel: "/.dm/alice#0001", latestSeq: 1, channelId: "dm_empty" },
-      }));
-
-      await vi.waitFor(() => expect(skippedCount).toBe(1), { timeout: 3000 });
-      expect(typingFramesOf(ws)).toEqual([]);
-    } finally {
-      await daemon.stop();
-    }
-  });
-
-  it("keeps typing active across --follow ack and mid-progress sends, stops on --unfollow or idle, and keeps followed channels typing whenever running", async () => {
-    const sockets: FakeSocket[] = [];
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-typing-follow-"));
-    mkdirSync(join(workingDirectoryBase, "bot_f"), { recursive: true });
-    startupSweepDirs.push(workingDirectoryBase);
-
-    const realFetch = globalThis.fetch;
-    let capturedVoucher = "";
-    const turnCommandIds: string[] = [];
-    let emitEvent!: (event: Record<string, unknown>) => void;
-    let activeTurnId = "turn_1";
-    let turnOrdinal = 1;
-    const heartbeatCallbacks: Array<() => void> = [];
-    const realSetInterval = globalThis.setInterval;
-    vi.spyOn(globalThis, "setInterval").mockImplementation(((cb: () => void, ms?: number) => {
-      if (ms === 5_000) {
-        heartbeatCallbacks.push(cb);
-        return { unref() {} } as unknown as ReturnType<typeof setInterval>;
-      }
-      return realSetInterval(cb, ms);
-    }) as typeof setInterval);
-
-    let followClockTick!: () => void;
-    let hydratedFollows: Record<string, Array<{ channelId: string; channel: string; updatedAt: string }>> = {};
-
-    const upstream = http.createServer((req, res) => {
-      const url = req.url ?? "";
-      const chunks: Buffer[] = [];
-      req.on("data", (chunk: Buffer) => chunks.push(chunk));
-      req.on("end", () => {
-        const raw = Buffer.concat(chunks).toString("utf8");
-        const parsed = raw ? JSON.parse(raw) as {
-          channel?: string;
-          property?: { type?: string; follow?: boolean };
-        } : {};
-        res.writeHead(200, { "content-type": "application/json" });
-        if (url.includes("/properties") && (req.method === "PUT" || req.method === "DELETE")) {
-          const ch = parsed.channel ?? "/Alook#5620/gus-infra";
-          const channelId = ch.includes("gus-infra") ? "ch_infra" : "dm_quick";
-          const isUnfollow = req.method === "DELETE" || parsed.property?.follow === false;
+        if (req.url === "/api/community/messages/resolve/properties" && req.method === "PUT") {
+          const parsed = JSON.parse(body) as { channel: string };
           res.end(JSON.stringify({
             type: "mark",
             value: true,
-            following: !isUnfollow,
+            following: true,
             changed: true,
-            follow: isUnfollow
-              ? { state: "unfollowed", channelId, channel: ch }
-              : { state: "following", channelId, channel: ch, resetBackoff: true, markRefs: [`${ch}#1`] },
+            follow: { state: "following", channel: parsed.channel, channelId: "ch_alpha", resetBackoff: true },
           }));
           return;
         }
-        if (url.includes("/messages") && req.method === "POST") {
-          const ch = parsed.channel ?? "/Alook#5620/gus-infra";
+        if (req.url === "/api/community/channels/resolve/messages" && req.method === "POST") {
+          const parsed = JSON.parse(body) as Record<string, unknown>;
+          seenUpstreamSendBodies.push(parsed);
           res.end(JSON.stringify({
             state: "sent",
-            message: { seq: "#2", channel: ch, sender: "@fbot#0001", content: { text: "ok" }, time: "2026-12-04T12:00:00Z" },
+            message: { id: "msg_proxy_1", channel: parsed.channel, seq: "#10", createdAt: new Date().toISOString() },
+            ackApplied: [{ channel: parsed.channel, channelId: "ch_alpha", seq: 9 }],
+            ackFailed: [],
           }));
           return;
         }
         res.end(JSON.stringify({ ok: true }));
       });
     });
-    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
-    const upstreamPort = (upstream.address() as AddressInfo).port;
-    const serverUrl = `http://127.0.0.1:${upstreamPort}`;
-
-    let pendingPullChannel: { channelId: string; channel: string; seq: number } | null = {
-      channelId: "ch_infra",
-      channel: "/Alook#5620/gus-infra",
-      seq: 1,
-    };
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
+    const serverUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
 
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.startsWith("http://127.0.0.1:") && !url.startsWith(serverUrl)) {
-        return realFetch(input, init);
-      }
+      if (url.startsWith("http://127.0.0.1:") && !url.startsWith(serverUrl)) return realFetch(input, init);
       if (url.includes("/daemon/bots")) {
-        return Response.json({ bots: [{ id: "bot_f", name: "fbot", discriminator: "0001", runtime: "codex" }] });
-      }
-      if (url.includes("/daemon/enroll-agent")) {
-        return Response.json({ runnerKey: "rk_f" });
-      }
-      if (url.includes("/api/community/daemon/follow")) {
-        return Response.json({ follows: hydratedFollows });
-      }
-      if (url.includes("/api/community/users/me/inbox/pull")) {
-        const next = pendingPullChannel;
-        pendingPullChannel = null;
-        if (!next) return Response.json({ messages: [], hasMore: false, markedCount: 0 });
         return Response.json({
-          messages: [
-            { seq: `#${next.seq}`, channel: next.channel, sender: "@gus#1813", content: { text: "go" }, time: "2026-12-04T12:00:00Z" },
+          bots: [
+            { id: "bot_alpha", name: "Alpha", discriminator: "0001", runtime: "codex" },
+            { id: "bot_beta", name: "Beta", discriminator: "0002", runtime: "codex" },
           ],
-          ackCursors: [{ channelId: next.channelId, channel: next.channel, seq: next.seq }],
-          hasMore: false,
-          markedCount: 0,
         });
       }
-      if (url.includes("/api/community/users/me/inbox/ack")) {
-        return Response.json({ ok: true, applied: [], failed: [] });
-      }
-      if (url.includes("/daemon/im-triggers")) {
-        return Response.json({ triggers: [] });
-      }
-      return Response.json({ attempted: 0 });
-    }));
-
-    const daemon = await makeTestDaemon(sockets, {
-      machineKey: "cmk_f",
-      serverUrl,
-      sessionSupportsBatchPreparation: true,
-      channelFollowClock: {
-        scheduleMs: [60_000, 300_000],
-        setTimer: (cb) => {
-          followClockTick = cb;
-          return 1 as unknown as ReturnType<typeof setTimeout>;
-        },
-        clearTimer: () => {},
-      },
-      sessionFactory: ({ ctx, prepareDeliveryBatch }) => {
-        if (ctx.credentialProxy) {
-          capturedVoucher = ctx.credentialProxy.broker.mint(
-            ctx.agentId,
-            "launch_f_1",
-            ctx.credentialProxy.capabilities,
-            ctx.credentialProxy.runnerKey,
-          ).voucher;
-        }
-        const base = daemonFakeSession();
-        emitEvent = (evt) => { void base.fire("agent_event", evt); };
-        const acceptCommand = async (msg: { id: string }, delivery: "prompt" | "steer") => {
-          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch([msg] as never)] : [msg];
-          if (resolved.length === 0) return { status: "skipped", commandId: msg.id };
-          activeTurnId = `turn_${turnOrdinal++}`;
-          turnCommandIds.splice(0, turnCommandIds.length, ...resolved.map((m) => m.id));
-          if (delivery === "prompt") {
-            await base.fire("runtime_event", { kind: "session_init", sessionId: "sess_f" });
-          }
-          for (const m of resolved) {
-            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId: activeTurnId, delivery });
-          }
-          await base.fire("agent_event", { type: "turn_started", turnId: activeTurnId, commandIds: [...turnCommandIds] });
-          return { status: "accepted", delivery, commandId: resolved.at(-1)!.id, turnId: activeTurnId };
-        };
-        base.start = async (msg) => acceptCommand(msg, "prompt") as never;
-        base.send = async (msg) => acceptCommand(msg, "steer") as never;
-        return base;
-      },
-      providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
-      workingDirectoryBase,
-    });
-
-    try {
-      const ws = sockets[0]!;
-      ws.emit("open");
-      ws.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_f",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_f",
-        unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/gus-infra", latestSeq: 1, channelId: "ch_infra" },
-      }));
-
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws)).toEqual([
-          { type: "agent_typing", agentId: "bot_f", channelId: "ch_infra" },
-        ]),
-      { timeout: 3000 });
-      expect(capturedVoucher).toBeTruthy();
-
-      // 1. Mark source message (default follow:true): MUST NOT stop typing, and MUST immediately re-emit agent_typing on 200.
-      const beforeFollowAck = typingFramesOf(ws).length;
-      const followRes = await realFetch(`${daemon.proxyUrl}/api/community/messages/resolve/properties`, {
-        method: "PUT",
-        headers: { authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
-        body: JSON.stringify({ channel: "/Alook#5620/gus-infra", seq: 1, property: { type: "mark", value: true } }),
-      });
-      expect(followRes.status).toBe(200);
-      expect(typingFramesOf(ws).slice(beforeFollowAck)).toEqual([
-        { type: "agent_typing", agentId: "bot_f", channelId: "ch_infra" },
-      ]);
-
-      // 2. Mid-progress plain reply on followed channel: MUST NOT stop typing, MUST re-emit agent_typing on 200.
-      const beforeMid = typingFramesOf(ws).length;
-      const midRes = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
-        body: JSON.stringify({ channel: "/Alook#5620/gus-infra", content: { text: "halfway done" } }),
-      });
-      expect(midRes.status).toBe(200);
-      expect(typingFramesOf(ws).slice(beforeMid)).toEqual([
-        { type: "agent_typing", agentId: "bot_f", channelId: "ch_infra" },
-      ]);
-
-      // 3. Turn ends (waiting on CI, still following): idle immediately emits agent_typing_stop.
-      const beforeWaitIdle = typingFramesOf(ws).length;
-      emitEvent({ type: "turn_completed", turnId: activeTurnId, commandIds: [...turnCommandIds], result: { outcome: "completed" } });
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws).slice(beforeWaitIdle)).toEqual([
-          { type: "agent_typing_stop", agentId: "bot_f", channelId: "ch_infra" },
-        ]),
-      { timeout: 3000 });
-
-      // 4. Unrelated quick DM arrives while following ch_infra: BOTH dm_quick and followed ch_infra light up while running,
-      //    plain non-followed reply in dm_quick stops only dm_quick (followed ch_infra stays typing until idle),
-      //    and turn_completed -> idle immediately stops ch_infra.
-      pendingPullChannel = { channelId: "dm_quick", channel: "/.dm/gus#1813", seq: 1 };
-      const beforeDmWake = typingFramesOf(ws).length;
-      ws.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_f",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_f",
-        unreadNotice: { kind: "unread_notice", channel: "/.dm/gus#1813", latestSeq: 1, channelId: "dm_quick" },
-      }));
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws).slice(beforeDmWake)).toEqual([
-          { type: "agent_typing", agentId: "bot_f", channelId: "dm_quick" },
-          { type: "agent_typing", agentId: "bot_f", channelId: "ch_infra" },
-        ]),
-      { timeout: 3000 });
-
-      const beforeDmReply = typingFramesOf(ws).length;
-      const dmReply = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
-        body: JSON.stringify({ channel: "/.dm/gus#1813", content: { text: "409 means conflict" } }),
-      });
-      expect(dmReply.status).toBe(200);
-      expect(typingFramesOf(ws).slice(beforeDmReply)).toEqual([
-        { type: "agent_typing_stop", agentId: "bot_f", channelId: "dm_quick" },
-      ]);
-      const beforeDmHb = typingFramesOf(ws).length;
-      heartbeatCallbacks.at(-1)!();
-      expect(typingFramesOf(ws).slice(beforeDmHb)).toEqual([
-        { type: "agent_typing", agentId: "bot_f", channelId: "ch_infra" },
-      ]);
-      const beforeDmEnd = typingFramesOf(ws).length;
-      emitEvent({ type: "turn_completed", turnId: activeTurnId, commandIds: [...turnCommandIds], result: { outcome: "completed" } });
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws).slice(beforeDmEnd)).toEqual([
-          { type: "agent_typing_stop", agentId: "bot_f", channelId: "ch_infra" },
-        ]),
-      { timeout: 3000 });
-
-      // 4b. Autonomous continuation (e.g., background task callback triggers idle -> running without agent:wake):
-      //     typingTracker is empty while ch_infra is followed -> immediately lights up ch_infra, then stops on turn_completed.
-      const beforeAutoResume = typingFramesOf(ws).length;
-      emitEvent({ type: "turn_started", turnId: "turn_auto_bg", commandIds: [] });
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws).slice(beforeAutoResume)).toEqual([
-          { type: "agent_typing", agentId: "bot_f", channelId: "ch_infra" },
-        ]),
-      { timeout: 3000 });
-      const beforeAutoEnd = typingFramesOf(ws).length;
-      emitEvent({ type: "turn_completed", turnId: "turn_auto_bg", commandIds: [], result: { outcome: "completed" } });
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws).slice(beforeAutoEnd)).toEqual([
-          { type: "agent_typing_stop", agentId: "bot_f", channelId: "ch_infra" },
-        ]),
-      { timeout: 3000 });
-
-      // 5. Watchdog wake fires while following ch_infra -> lights up ch_infra typing -> --unfollow stops immediately.
-      hydratedFollows = {
-        bot_f: [{ channelId: "ch_infra", channel: "/Alook#5620/gus-infra", updatedAt: "2026-12-04T12:00:00Z" }],
-      };
-      const beforeWatchdog = typingFramesOf(ws).length;
-      followClockTick();
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws).slice(beforeWatchdog)).toEqual([
-          { type: "agent_typing", agentId: "bot_f", channelId: "ch_infra" },
-        ]),
-      { timeout: 3000 });
-
-      const beforeUnfollow = typingFramesOf(ws).length;
-      const unfollowRes = await realFetch(`${daemon.proxyUrl}/api/community/messages/resolve/properties`, {
-        method: "DELETE",
-        headers: { authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
-        body: JSON.stringify({ channel: "/Alook#5620/gus-infra", seq: 1, property: { type: "mark", value: true } }),
-      });
-      expect(unfollowRes.status).toBe(200);
-      expect(typingFramesOf(ws).slice(beforeUnfollow)).toEqual([
-        { type: "agent_typing_stop", agentId: "bot_f", channelId: "ch_infra" },
-      ]);
-
-      // Heartbeat after --unfollow MUST NOT re-light ch_infra.
-      const beforeHb = typingFramesOf(ws).length;
-      heartbeatCallbacks.at(-1)!();
-      expect(typingFramesOf(ws).slice(beforeHb)).toEqual([]);
-    } finally {
-      await daemon.stop();
-      await new Promise<void>((resolve) => upstream.close(() => resolve()));
-    }
-  });
-
-  it("caps typing on silent concurrent unfollowed channels while keeping followed and single-channel typing alive", async () => {
-    const sockets: FakeSocket[] = [];
-    const realSetInterval = globalThis.setInterval;
-    const heartbeatCallbacks: Array<() => void> = [];
-    vi.spyOn(globalThis, "setInterval").mockImplementation(((cb: TimerHandler, ms?: number, ...args: unknown[]) => {
-      if (ms === 5_000 && typeof cb === "function") {
-        heartbeatCallbacks.push(cb as () => void);
-      }
-      return realSetInterval(cb, ms, ...args);
-    }) as typeof setInterval);
-
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-concurrent-typing-cap-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_c"), { recursive: true });
-
-    let emitEvent!: (event: Record<string, unknown>) => void;
-    let activeTurnId = "turn_c_1";
-    let turnOrdinal = 1;
-    const turnCommandIds: string[] = [];
-    let capturedVoucher = "";
-    const realFetch = globalThis.fetch;
-
-    const upstream = http.createServer((req, res) => {
-      if (req.url === "/api/community/messages/resolve/properties" && req.method === "PUT") {
-        let raw = "";
-        req.on("data", (chunk) => { raw += String(chunk); });
-        req.on("end", () => {
-          const body = JSON.parse(raw) as { channel?: string };
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({
-            type: "mark",
-            value: true,
-            following: true,
-            changed: true,
-            follow: { state: "following", channel: body.channel, channelId: "ch_a", resetBackoff: true },
-          }));
-        });
-        return;
-      }
-      if (req.url === "/api/community/channels/resolve/messages" && req.method === "POST") {
-        let raw = "";
-        req.on("data", (chunk) => { raw += String(chunk); });
-        req.on("end", () => {
-          const body = JSON.parse(raw) as { channel?: string };
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ state: "sent", message: { seq: "#3", channel: body.channel } }));
-        });
-        return;
-      }
-      res.writeHead(404);
-      res.end();
-    });
-    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
-    const serverUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
-
-    let pendingPullChannels: Array<{ channelId: string; channel: string; seq: number }> = [
-      { channelId: "ch_single", channel: "/Alook#5620/single", seq: 1 },
-    ];
-
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.startsWith("http://127.0.0.1:") && !url.startsWith(serverUrl)) return realFetch(input, init);
-      if (url.includes("/daemon/bots")) return Response.json({ bots: [{ id: "bot_c", name: "cbot", discriminator: "0001", runtime: "codex" }] });
-      if (url.includes("/daemon/enroll-agent")) return Response.json({ runnerKey: "rk_c" });
+      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "rk_rule_a_proxy" });
       if (url.includes("/api/community/daemon/follow")) return Response.json({ follows: {} });
-      if (url.includes("/api/community/users/me/inbox/pull")) {
-        const batch = pendingPullChannels;
-        pendingPullChannels = [];
-        if (batch.length === 0) return Response.json({ messages: [], hasMore: false, markedCount: 0 });
+      if (url.includes("/inbox/pull")) {
         return Response.json({
-          messages: batch.map((next) => ({
-            seq: `#${next.seq}`,
-            channel: next.channel,
+          messages: [{
+            seq: "#9",
+            channel: "/Alook#5620/alpha",
             sender: "@gus#1813",
-            content: { text: "hi" },
-            time: "2026-12-05T02:00:00Z",
-          })),
-          ackCursors: batch.map((next) => ({ channelId: next.channelId, channel: next.channel, seq: next.seq })),
+            content: { text: "ping" },
+            time: new Date().toISOString(),
+          }],
+          ackCursors: [{ channelId: "ch_alpha", channel: "/Alook#5620/alpha", seq: 9 }],
           hasMore: false,
           markedCount: 0,
         });
       }
-      if (url.includes("/api/community/users/me/inbox/ack")) return Response.json({ ok: true, applied: [], failed: [] });
-      if (url.includes("/daemon/im-triggers")) return Response.json({ triggers: [] });
       return Response.json({ attempted: 0 });
     }));
 
-    const daemon = await makeTestDaemon(sockets, {
-      machineKey: "cmk_c",
-      serverUrl,
-      sessionSupportsBatchPreparation: true,
-      sessionFactory: ({ ctx, prepareDeliveryBatch }) => {
-        if (ctx.credentialProxy) {
-          capturedVoucher = ctx.credentialProxy.broker.mint(
-            ctx.agentId,
-            "launch_c",
-            ctx.credentialProxy.capabilities,
-            ctx.credentialProxy.runnerKey,
-          ).voucher;
-        }
-        const base = daemonFakeSession();
-        let turnActive = false;
-        emitEvent = (ev) => {
-          if (ev.type === "turn_completed") turnActive = false;
-          void base.fire("agent_event", ev);
-        };
-        const acceptCommand = async (msg: { id: string }, delivery: "prompt" | "steer") => {
-          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch([msg] as never)] : [msg];
-          if (resolved.length === 0) return { status: "skipped", commandId: msg.id };
-          const startingNewTurn = delivery === "prompt" || !turnActive;
-          if (startingNewTurn) {
-            activeTurnId = `turn_c_${turnOrdinal++}`;
-            turnCommandIds.splice(0, turnCommandIds.length, ...resolved.map((m) => m.id));
-            if (delivery === "prompt") {
-              await base.fire("runtime_event", { kind: "session_init", sessionId: "sess_c" });
-            }
-          } else {
-            turnCommandIds.push(...resolved.map((m) => m.id));
-          }
-          for (const m of resolved) {
-            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId: activeTurnId, delivery });
-          }
-          if (startingNewTurn) {
-            turnActive = true;
-            await base.fire("agent_event", { type: "turn_started", turnId: activeTurnId, commandIds: [...turnCommandIds] });
-          }
-          return { status: "accepted", delivery, commandId: resolved.at(-1)!.id, turnId: activeTurnId };
-        };
-        base.start = async (msg) => acceptCommand(msg, "prompt") as never;
-        base.send = async (msg) => acceptCommand(msg, "steer") as never;
-        return base;
-      },
-      providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
-      workingDirectoryBase,
-      concurrentUnfollowedTypingMaxMs: 40,
-    });
-
-    try {
-      const ws = sockets[0]!;
-      ws.emit("open");
-      await vi.waitFor(() => expect(ws.sent.some((m) => m.includes('"type":"ready"'))).toBe(true));
-
-      const typingFramesOf = (sock: FakeSocket) =>
-        sock.sent
-          .map((m) => JSON.parse(m) as { type: string; agentId?: string; channelId?: string })
-          .filter((f) => f.type === "agent_typing" || f.type === "agent_typing_stop");
-
-      // 1. Single unfollowed channel: does NOT expire even after >40ms + heartbeat.
-      ws.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_c",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_c",
-        unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/single", latestSeq: 1, channelId: "ch_single" },
-      }));
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws)).toContainEqual({ type: "agent_typing", agentId: "bot_c", channelId: "ch_single" }),
-      { timeout: 3000 });
-      await new Promise((r) => setTimeout(r, 60));
-      const beforeSingleHb = typingFramesOf(ws).length;
-      heartbeatCallbacks.at(-1)!();
-      expect(typingFramesOf(ws).slice(beforeSingleHb)).toEqual([
-        { type: "agent_typing", agentId: "bot_c", channelId: "ch_single" },
-      ]);
-
-      // Finish turn 1 cleanly.
-      emitEvent({ type: "turn_completed", turnId: activeTurnId, commandIds: [...turnCommandIds], result: { outcome: "completed" } });
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws)).toContainEqual({ type: "agent_typing_stop", agentId: "bot_c", channelId: "ch_single" }),
-      { timeout: 3000 });
-
-      // 2. Agent receives concurrent wakes for Channel A and Channel B in one turn,
-      //    commits --follow on Channel A, and stays silent on unfollowed Channel B.
-      pendingPullChannels = [
-        { channelId: "ch_a", channel: "/Alook#5620/ch-a", seq: 1 },
-        { channelId: "ch_b", channel: "/Alook#5620/ch-b", seq: 1 },
-      ];
-      const beforeTurn2 = typingFramesOf(ws).length;
-      ws.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_c",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_c",
-        unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/ch-a", latestSeq: 1, channelId: "ch_a" },
-      }));
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws).slice(beforeTurn2)).toEqual([
-          { type: "agent_typing", agentId: "bot_c", channelId: "ch_a" },
-          { type: "agent_typing", agentId: "bot_c", channelId: "ch_b" },
-        ]),
-      { timeout: 3000 });
-
-      const followA = await realFetch(`${daemon.proxyUrl}/api/community/messages/resolve/properties`, {
-        method: "PUT",
-        headers: { authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
-        body: JSON.stringify({ channel: "/Alook#5620/ch-a", seq: 1, property: { type: "mark", value: true } }),
-      });
-      expect(followA.status).toBe(200);
-
-      // After >40ms without replying/following B, heartbeat stops B while keeping followed A alive.
-      await new Promise((r) => setTimeout(r, 60));
-      const beforeConcurrentHb = typingFramesOf(ws).length;
-      heartbeatCallbacks.at(-1)!();
-      expect(typingFramesOf(ws).slice(beforeConcurrentHb)).toEqual([
-        { type: "agent_typing", agentId: "bot_c", channelId: "ch_a" },
-        { type: "agent_typing_stop", agentId: "bot_c", channelId: "ch_b" },
-      ]);
-
-      // Subsequent heartbeat emits ONLY ch_a.
-      const beforeNextHb = typingFramesOf(ws).length;
-      heartbeatCallbacks.at(-1)!();
-      expect(typingFramesOf(ws).slice(beforeNextHb)).toEqual([
-        { type: "agent_typing", agentId: "bot_c", channelId: "ch_a" },
-      ]);
-    } finally {
-      await daemon.stop();
-      await new Promise<void>((resolve) => upstream.close(() => resolve()));
-    }
-  });
-
-  it("preserves followed typing across turn_completed while running, syncs multi-follow and reconnect hydration, and stops unfollowed scopes", async () => {
     const sockets: FakeSocket[] = [];
-    const realSetInterval = globalThis.setInterval;
-    const heartbeatCallbacks: Array<() => void> = [];
-    vi.spyOn(globalThis, "setInterval").mockImplementation(((cb: TimerHandler, ms?: number, ...args: unknown[]) => {
-      if (ms === 5_000 && typeof cb === "function") {
-        heartbeatCallbacks.push(cb as () => void);
-        return { unref() {} } as unknown as ReturnType<typeof setInterval>;
-      }
-      return realSetInterval(cb, ms, ...args);
-    }) as typeof setInterval);
-
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-followed-running-invariant-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_r"), { recursive: true });
-
-    let emitAgentEvent!: (event: Record<string, unknown>) => void;
-    let activeTurnId = "turn_r_1";
-    let turnOrdinal = 1;
-    const turnCommandIds: string[] = [];
-    let capturedVoucher = "";
-    const realFetch = globalThis.fetch;
-
-    const upstream = http.createServer((req, res) => {
-      if (req.url === "/api/community/messages/resolve/properties" && req.method === "PUT") {
-        let raw = "";
-        req.on("data", (chunk) => { raw += String(chunk); });
-        req.on("end", () => {
-          const body = JSON.parse(raw) as { channel?: string };
-          const channelId = body.channel === "/Alook#5620/ch-a"
-            ? "ch_a"
-            : body.channel === "/Alook#5620/ch-c"
-              ? "ch_c"
-              : "ch_b";
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({
-            type: "mark",
-            value: true,
-            following: true,
-            changed: true,
-            follow: {
-              state: "following",
-              channel: body.channel,
-              channelId,
-              resetBackoff: true,
-            },
-          }));
-        });
-        return;
-      }
-      if (req.url === "/api/community/channels/resolve/messages" && req.method === "POST") {
-        let raw = "";
-        req.on("data", (chunk) => { raw += String(chunk); });
-        req.on("end", () => {
-          const body = JSON.parse(raw) as { channel?: string };
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({
-            state: "sent",
-            message: { seq: "#2", channel: body.channel },
-          }));
-        });
-        return;
-      }
-      res.writeHead(404);
-      res.end();
-    });
-    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
-    const serverUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
-
-    let pendingPullChannels: Array<{ channelId: string; channel: string; seq: number }> = [
-      { channelId: "ch_a", channel: "/Alook#5620/ch-a", seq: 1 },
-      { channelId: "ch_b", channel: "/Alook#5620/ch-b", seq: 1 },
-    ];
-    let hydratedFollows: Record<string, Array<{ channelId: string; channel: string; updatedAt: string }>> = {};
-
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.startsWith("http://127.0.0.1:") && !url.startsWith(serverUrl)) return realFetch(input, init);
-      if (url.includes("/daemon/bots")) return Response.json({ bots: [{ id: "bot_r", name: "rbot", discriminator: "0001", runtime: "codex" }] });
-      if (url.includes("/daemon/enroll-agent")) return Response.json({ runnerKey: "rk_r" });
-      if (url.includes("/api/community/daemon/follow")) return Response.json({ follows: hydratedFollows });
-      if (url.includes("/api/community/users/me/inbox/pull")) {
-        const batch = pendingPullChannels;
-        pendingPullChannels = [];
-        if (batch.length === 0) return Response.json({ messages: [], hasMore: false, markedCount: 0 });
-        return Response.json({
-          messages: batch.map((next) => ({
-            seq: `#${next.seq}`,
-            channel: next.channel,
-            sender: "@gus#1813",
-            content: { text: "hi" },
-            time: "2026-12-05T04:30:00Z",
-          })),
-          ackCursors: batch.map((next) => ({ channelId: next.channelId, channel: next.channel, seq: next.seq })),
-          hasMore: false,
-          markedCount: 0,
-        });
-      }
-      if (url.includes("/api/community/users/me/inbox/ack")) return Response.json({ ok: true, applied: [], failed: [] });
-      if (url.includes("/daemon/im-triggers")) return Response.json({ triggers: [] });
-      return Response.json({ attempted: 0 });
-    }));
-
     const daemon = await makeTestDaemon(sockets, {
-      machineKey: "cmk_r",
+      machineKey: "cmk_rule_a_proxy",
       serverUrl,
-      sessionSupportsBatchPreparation: true,
-      sessionFactory: ({ ctx, prepareDeliveryBatch }) => {
-        if (ctx.credentialProxy) {
-          capturedVoucher = ctx.credentialProxy.broker.mint(
-            ctx.agentId,
-            "launch_r",
-            ctx.credentialProxy.capabilities,
-            ctx.credentialProxy.runnerKey,
-          ).voucher;
-        }
-        const base = daemonFakeSession();
-        emitAgentEvent = (ev) => { void base.fire("agent_event", ev); };
-        const acceptCommand = async (msg: { id: string }, delivery: "prompt" | "steer") => {
-          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch([msg] as never)] : [msg];
-          if (resolved.length === 0) return { status: "skipped", commandId: msg.id };
-          activeTurnId = `turn_r_${turnOrdinal++}`;
-          turnCommandIds.splice(0, turnCommandIds.length, ...resolved.map((m) => m.id));
-          if (delivery === "prompt") {
-            await base.fire("runtime_event", { kind: "session_init", sessionId: "sess_r" });
-          }
-          for (const m of resolved) {
-            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId: activeTurnId, delivery });
-          }
-          await base.fire("agent_event", { type: "turn_started", turnId: activeTurnId, commandIds: [...turnCommandIds] });
-          return { status: "accepted", delivery, commandId: resolved.at(-1)!.id, turnId: activeTurnId };
-        };
-        base.start = async (msg) => acceptCommand(msg, "prompt") as never;
-        base.send = async (msg) => acceptCommand(msg, "steer") as never;
-        return base;
-      },
-      providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
       workingDirectoryBase,
+      driverFor: () => fullFakeDriver("codex"),
+      activityReassertMs: 40,
+      tickIntervalMs: 1_000_000,
+      capabilities: ["send", "read"],
+      sessionFactory: ({ ctx }) => {
+        if (ctx.credentialProxy) {
+          vouchers.set(
+            ctx.agentId,
+            ctx.credentialProxy.broker.mint(ctx.agentId, `launch_${ctx.agentId}`, ctx.credentialProxy.capabilities, ctx.credentialProxy.runnerKey).voucher,
+          );
+        }
+        const session = daemonFakeSession({
+          establish: false,
+          emitTurnStarted: false,
+          onStart: (input) => {
+            commandIdByBot.set(ctx.agentId, input.id);
+            seenStartPrompts.set(ctx.agentId, input.text);
+          },
+        });
+        sessionsByBot.set(ctx.agentId, session);
+        return session;
+      },
     });
 
     try {
       const ws = sockets[0]!;
       ws.emit("open");
-      await vi.waitFor(() => expect(ws.sent.some((m) => m.includes('"type":"ready"'))).toBe(true));
+      const parsedFrames = () => ws.sent.map((raw) => JSON.parse(raw) as { type?: string; agentId?: string; state?: string });
 
-      const typingFramesOf = (sock: FakeSocket) =>
-        sock.sent
-          .map((m) => JSON.parse(m) as { type: string; agentId?: string; channelId?: string })
-          .filter((f) => f.type === "agent_typing" || f.type === "agent_typing_stop");
-
-      // 1. Wake on ch_a and unfollowed ch_b, follow ch_a, and keep sessionActivity running across turn_completed.
+      // Wake both bots; only bot_alpha enters running while bot_beta stays idle.
       ws.emit("message", JSON.stringify({
         type: "agent:wake",
-        agentId: "bot_r",
+        agentId: "bot_alpha",
         config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_r",
-        unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/ch-a", latestSeq: 1, channelId: "ch_a" },
+        launchId: "launch_bot_alpha",
+        unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/alpha", latestSeq: 9, channelId: "ch_alpha" },
       }));
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws)).toEqual([
-          { type: "agent_typing", agentId: "bot_r", channelId: "ch_a" },
-          { type: "agent_typing", agentId: "bot_r", channelId: "ch_b" },
-        ]),
-      { timeout: 3000 });
+      ws.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_beta",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_bot_beta",
+        unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/beta", latestSeq: 2, channelId: "ch_beta" },
+      }));
 
-      const followA = await realFetch(`${daemon.proxyUrl}/api/community/messages/resolve/properties`, {
-        method: "PUT",
-        headers: { authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
-        body: JSON.stringify({ channel: "/Alook#5620/ch-a", seq: 1, property: { type: "mark", value: true } }),
+      await vi.waitFor(() => expect(sessionsByBot.size).toBe(2), { timeout: 3_000 });
+      await sessionsByBot.get("bot_alpha")!.fire("runtime_event", { kind: "session_init", sessionId: "s_alpha" });
+      await sessionsByBot.get("bot_beta")!.fire("runtime_event", { kind: "session_init", sessionId: "s_beta" });
+      await sessionsByBot.get("bot_alpha")!.fire("agent_event", {
+        type: "turn_started",
+        turnId: "turn_alpha_1",
+        commandIds: [commandIdByBot.get("bot_alpha")!],
       });
-      expect(followA.status).toBe(200);
 
-      emitAgentEvent({ type: "session_activity", observation: { status: "running", source: "agy.native" } });
-      await new Promise((r) => setTimeout(r, 20));
+      await vi.waitFor(() => {
+        const alphaRunning = parsedFrames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_alpha" && f.state === "running");
+        expect(alphaRunning.length).toBeGreaterThanOrEqual(2);
+      }, { timeout: 2_000 });
+      expect(parsedFrames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_beta" && f.state === "running")).toEqual([]);
 
-      // Foreground turn_completed stops unfollowed ch_b while keeping followed ch_a typing.
-      const beforeTurnEnd = typingFramesOf(ws).length;
-      emitAgentEvent({ type: "turn_completed", turnId: activeTurnId, commandIds: [...turnCommandIds], result: { outcome: "completed" } });
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws).slice(beforeTurnEnd)).toEqual([
-          { type: "agent_typing_stop", agentId: "bot_r", channelId: "ch_b" },
-        ]),
-      { timeout: 3000 });
-
-      // Heartbeat keeps followed ch_a alive while sessionActivity remains running.
-      const beforeBgHb = typingFramesOf(ws).length;
-      heartbeatCallbacks.at(-1)!();
-      expect(typingFramesOf(ws).slice(beforeBgHb)).toEqual([
-        { type: "agent_typing", agentId: "bot_r", channelId: "ch_a" },
-      ]);
-
-      // 2. Reconnect hydration while ALREADY running immediately lights up newly hydrated followed ch_c.
-      hydratedFollows = {
-        bot_r: [
-          { channelId: "ch_a", channel: "/Alook#5620/ch-a", updatedAt: "2026-12-05T04:30:00Z" },
-          { channelId: "ch_c", channel: "/Alook#5620/ch-c", updatedAt: "2026-12-05T04:31:00Z" },
-        ],
-      };
-      const beforeReconnect = typingFramesOf(ws).length;
-      ws.emit("open");
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws).slice(beforeReconnect)).toContainEqual({
-          type: "agent_typing",
-          agentId: "bot_r",
-          channelId: "ch_c",
+      // Drive real proxy mark + message send with real --ack beacon expansion while running.
+      const voucher = vouchers.get("bot_alpha")!;
+      const beaconMatch = seenStartPrompts.get("bot_alpha")?.match(/\[ack:([a-z0-9]{4})\]/);
+      expect(beaconMatch).not.toBeNull();
+      const markRes = await realFetch(`${daemon.proxyUrl}/api/community/messages/resolve/properties`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${voucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ channel: "/Alook#5620/alpha", seq: 9, property: { type: "mark", value: true } }),
+      });
+      expect(markRes.status).toBe(200);
+      const sendRes = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${voucher}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          channel: "/Alook#5620/alpha",
+          content: { text: "working on it" },
+          ack: beaconMatch![1],
         }),
-      { timeout: 3000 });
-
-      // Heartbeat emits BOTH followed channels ch_a and ch_c while still running.
-      const beforeMultiHb = typingFramesOf(ws).length;
-      heartbeatCallbacks.at(-1)!();
-      expect(typingFramesOf(ws).slice(beforeMultiHb)).toEqual([
-        { type: "agent_typing", agentId: "bot_r", channelId: "ch_a" },
-        { type: "agent_typing", agentId: "bot_r", channelId: "ch_c" },
+      });
+      expect(sendRes.status).toBe(200);
+      expect(seenUpstreamSendBodies.at(-1)?.ackCursors).toEqual([
+        { channelId: "ch_alpha", channel: "/Alook#5620/alpha", seq: 9 },
       ]);
+      expect(parsedFrames().filter((f) => f.type === "agent_typing" || f.type === "agent_typing_stop")).toEqual([]);
 
-      // 3. Background work completes (session_activity -> idle): BOTH followed channels stop immediately.
-      const beforeIdle = typingFramesOf(ws).length;
-      emitAgentEvent({ type: "session_activity", observation: { status: "idle", source: "agy.native" } });
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws).slice(beforeIdle)).toEqual([
-          { type: "agent_typing_stop", agentId: "bot_r", channelId: "ch_a" },
-          { type: "agent_typing_stop", agentId: "bot_r", channelId: "ch_c" },
-        ]),
-      { timeout: 3000 });
-
-      // 4. Subsequent wake on ONLY ch_a still lights up BOTH followed ch_a and ch_c while running.
-      pendingPullChannels = [{ channelId: "ch_a", channel: "/Alook#5620/ch-a", seq: 2 }];
-      const beforeSecondWake = typingFramesOf(ws).length;
-      ws.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_r",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_r",
-        unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/ch-a", latestSeq: 2, channelId: "ch_a" },
-      }));
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws).slice(beforeSecondWake)).toEqual([
-          { type: "agent_typing", agentId: "bot_r", channelId: "ch_a" },
-          { type: "agent_typing", agentId: "bot_r", channelId: "ch_c" },
-        ]),
-      { timeout: 3000 });
-    } finally {
+      // Stopping the daemon while bot_alpha is still running must clear its 40ms reassert timer cleanly.
       await daemon.stop();
+      const countAfterStop = parsedFrames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_alpha").length;
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      expect(parsedFrames().filter((f) => f.type === "agent_activity" && f.agentId === "bot_alpha")).toHaveLength(countAfterStop);
+      expect(parsedFrames().filter((f) => f.type === "agent_typing" || f.type === "agent_typing_stop")).toEqual([]);
+    } finally {
+      await daemon.stop().catch(() => {});
       await new Promise<void>((resolve) => upstream.close(() => resolve()));
     }
   });
+});
 
+describe("createDaemon — enrollAgent concurrency", () => {
   it("coalesces concurrent enrollAgent calls on startup so mintAgentRunnerKey never hard-deletes an active session's key", async () => {
     const root = mkdtempSync(join(tmpdir(), "daemon-enroll-dedupe-"));
     startupSweepDirs.push(root);
@@ -6801,10 +5804,9 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       },
     });
     try {
-      sockets[0].emit("open");
+      sockets[0]!.emit("open");
       await vi.waitFor(() => expect(enrollCount).toBe(1));
-      // Fire a concurrent server agent:wake while restoreLocalWork's enrollAgent is still in flight.
-      sockets[0].emit("message", JSON.stringify({
+      sockets[0]!.emit("message", JSON.stringify({
         type: "agent:wake",
         agentId: "bot_race",
         config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
@@ -6855,9 +5857,9 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       },
     });
     try {
-      sockets[0].emit("open");
+      sockets[0]!.emit("open");
       await drainEventTasks();
-      sockets[0].emit("message", JSON.stringify({
+      sockets[0]!.emit("message", JSON.stringify({
         type: "agent:wake",
         agentId: "bot_retry",
         config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
@@ -6868,7 +5870,7 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       await drainEventTasks();
       expect(capturedRunnerKeys).toEqual([]);
 
-      sockets[0].emit("message", JSON.stringify({
+      sockets[0]!.emit("message", JSON.stringify({
         type: "agent:wake",
         agentId: "bot_retry",
         config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
@@ -6919,9 +5921,9 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       },
     });
     try {
-      sockets[0].emit("open");
+      sockets[0]!.emit("open");
       await drainEventTasks();
-      sockets[0].emit("message", JSON.stringify({
+      sockets[0]!.emit("message", JSON.stringify({
         type: "agent:wake",
         agentId: "bot_rem",
         config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
@@ -6929,12 +5931,11 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
         unreadNotice: { channel: "/demo#1234/general", latestSeq: 1 },
       }));
       await vi.waitFor(() => expect(enrollCount).toBe(1));
-      sockets[0].emit("message", JSON.stringify({ type: "bot:removed", botId: "bot_rem" }));
+      sockets[0]!.emit("message", JSON.stringify({ type: "bot:removed", botId: "bot_rem" }));
       releaseFirst();
       await drainEventTasks();
 
-      // Re-add / wake the bot later: must mint a fresh key, not reuse rk_stale_before_remove.
-      sockets[0].emit("message", JSON.stringify({
+      sockets[0]!.emit("message", JSON.stringify({
         type: "agent:wake",
         agentId: "bot_rem",
         config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
@@ -6948,45 +5949,24 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       await daemon.stop();
     }
   });
+});
 
-  it("retries transient startup follow-hydration failures, immediately restores running-bot typing, and preserves typing across plain replies", async () => {
+describe("createDaemon — follow hydration", () => {
+  it("retries transient startup follow-hydration failures and hydrates the follow watchdog without emitting typing frames", async () => {
     const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-follow-retry-"));
     startupSweepDirs.push(workingDirectoryBase);
     mkdirSync(join(workingDirectoryBase, "bot_evan"), { recursive: true });
     const sockets: FakeSocket[] = [];
     const realFetch = globalThis.fetch;
-    let capturedVoucher = "";
     let followAttempts = 0;
-
-    const upstream = http.createServer((req, res) => {
-      if (req.url === "/api/community/channels/resolve/messages" && req.method === "POST") {
-        let body = "";
-        req.on("data", (c) => { body += c; });
-        req.on("end", () => {
-          const parsed = JSON.parse(body) as { channel: string };
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({
-            state: "sent",
-            message: { id: "msg_plain", channel: parsed.channel, seq: "#6220", createdAt: "2026-12-09T17:27:47Z" },
-          }));
-        });
-        return;
-      }
-      res.writeHead(404);
-      res.end();
-    });
-    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
-    const serverUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
-
-    let pendingPullChannels: Array<{ channelId: string; channel: string; seq: number }> = [
-      { channelId: "ch_other", channel: "/Alook#5620/gus-board", seq: 2160 },
-    ];
+    let followClockTick: (() => void) | null = null;
+    const deliveredPrompts: string[] = [];
 
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.startsWith("http://127.0.0.1:") && !url.startsWith(serverUrl)) return realFetch(input, init);
+      if (url.startsWith("http://127.0.0.1:")) return realFetch(input, init);
       if (url.includes("/daemon/bots")) {
-        return Response.json({ bots: [{ id: "bot_evan", name: "Evan", discriminator: "6524", runtime: "codex" }] });
+        return Response.json({ bots: [{ id: "bot_evan", name: "Evan", discriminator: "6524", runtime: "mock" }] });
       }
       if (url.includes("/daemon/enroll-agent")) return Response.json({ runnerKey: "rk_evan" });
       if (url.includes("/api/community/daemon/follow")) {
@@ -7001,60 +5981,27 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
           },
         });
       }
-      if (url.includes("/api/community/users/me/inbox/pull")) {
-        const batch = pendingPullChannels;
-        pendingPullChannels = [];
-        if (batch.length === 0) return Response.json({ messages: [], hasMore: false, markedCount: 0 });
-        return Response.json({
-          messages: batch.map((next) => ({
-            seq: `#${next.seq}`,
-            channel: next.channel,
-            sender: "@gus#1813",
-            content: { text: "fix theme" },
-            time: "2026-12-09T17:10:03Z",
-          })),
-          ackCursors: batch.map((next) => ({ channelId: next.channelId, channel: next.channel, seq: next.seq })),
-          hasMore: false,
-          markedCount: 0,
-        });
-      }
-      if (url.includes("/api/community/users/me/inbox/ack")) return Response.json({ ok: true, applied: [], failed: [] });
       if (url.includes("/daemon/im-triggers")) return Response.json({ triggers: [] });
       return Response.json({ attempted: 0 });
     }));
 
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_follow_retry",
-      serverUrl,
-      followHydrationRetryDelaysMs: [40, 40],
-      sessionSupportsBatchPreparation: true,
-      sessionFactory: ({ ctx, prepareDeliveryBatch }) => {
-        if (ctx.credentialProxy) {
-          capturedVoucher = ctx.credentialProxy.broker.mint(
-            ctx.agentId,
-            "launch_evan",
-            ctx.credentialProxy.capabilities,
-            ctx.credentialProxy.runnerKey,
-          ).voucher;
-        }
-        const base = daemonFakeSession();
-        const acceptCommand = async (msg: { id: string }, delivery: "prompt" | "steer") => {
-          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch([msg] as never)] : [msg];
-          if (resolved.length === 0) return { status: "skipped", commandId: msg.id };
-          if (delivery === "prompt") {
-            await base.fire("runtime_event", { kind: "session_init", sessionId: "sess_evan" });
-          }
-          const ids = resolved.map((m) => m.id);
-          for (const m of resolved) {
-            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId: "turn_evan_1", delivery });
-          }
-          await base.fire("agent_event", { type: "turn_started", turnId: "turn_evan_1", commandIds: ids });
-          return { status: "accepted", delivery, commandId: resolved.at(-1)!.id, turnId: "turn_evan_1" };
-        };
-        base.start = async (msg) => acceptCommand(msg, "prompt") as never;
-        base.send = async (msg) => acceptCommand(msg, "steer") as never;
-        return base;
+      serverUrl: "http://server.invalid",
+      runtimeReport: [{ id: "mock" }],
+      driverFor: () => fullFakeDriver("mock"),
+      followHydrationRetryDelaysMs: [20, 20],
+      channelFollowClock: {
+        scheduleMs: [60_000],
+        setTimer: (cb) => {
+          followClockTick = cb;
+          return 1 as unknown as ReturnType<typeof setTimeout>;
+        },
+        clearTimer: () => {},
       },
+      sessionFactory: () => daemonFakeSession({
+        onStart: (input) => { deliveredPrompts.push(input.text); },
+      }),
       providerQuotaReader: async () => null,
       capabilities: ["send", "read"],
       workingDirectoryBase,
@@ -7062,52 +6009,15 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
 
     try {
       const ws = sockets[0]!;
-      const typingFramesOf = (sock: FakeSocket) =>
-        sock.sent
-          .map((m) => JSON.parse(m) as { type: string; agentId?: string; channelId?: string })
-          .filter((f) => f.type === "agent_typing" || f.type === "agent_typing_stop");
-
       ws.emit("open");
-      await vi.waitFor(() => expect(ws.sent.some((m) => m.includes('"type":"ready"'))).toBe(true));
-      await vi.waitFor(() => expect(followAttempts).toBeGreaterThanOrEqual(1));
-
-      // Wake the bot on an unrelated channel while follow hydration has not yet succeeded.
-      ws.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_evan",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_evan",
-        unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/gus-board", latestSeq: 2160, channelId: "ch_other" },
-      }));
-
-      await vi.waitFor(() => expect(capturedVoucher.length).toBeGreaterThan(0), { timeout: 3000 });
       await vi.waitFor(() => expect(followAttempts).toBe(3), { timeout: 3000 });
-      // Retry #3 hydrates followed ch_uiux and immediately emits agent_typing for the already-running bot.
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws)).toContainEqual({
-          type: "agent_typing",
-          agentId: "bot_evan",
-          channelId: "ch_uiux",
-        }),
-      { timeout: 3000 });
+      await vi.waitFor(() => expect(followClockTick).not.toBeNull(), { timeout: 3000 });
 
-      // Once follow hydration recovers, a plain mid-progress reply (without --follow) MUST NOT stop typing
-      // and MUST immediately re-emit agent_typing on 200.
-      const beforePlainSend = typingFramesOf(ws).length;
-      const plainReply = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
-        body: JSON.stringify({ channel: "/Alook#5620/gus-uiux", content: { text: "progress update" } }),
-      });
-      expect(plainReply.status).toBe(200);
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws).slice(beforePlainSend)).toEqual([
-          { type: "agent_typing", agentId: "bot_evan", channelId: "ch_uiux" },
-        ]),
-      { timeout: 3000 });
+      followClockTick!();
+      await vi.waitFor(() => expect(deliveredPrompts.some((text) => text.includes("/Alook#5620/gus-uiux"))).toBe(true), { timeout: 3000 });
+      expect(ws.sent.some((m) => m.includes('"type":"agent_typing"') || m.includes('"type":"agent_typing_stop"'))).toBe(false);
     } finally {
       await daemon.stop();
-      await new Promise<void>((resolve) => upstream.close(() => resolve()));
     }
   });
 
@@ -7160,7 +6070,6 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
         if (followAttempts === 2) {
           secondFetchStarted();
           await secondFetchGate;
-          // Stale snapshot taken before local --follow on ch_new.
           return Response.json({ follows: {} });
         }
         return Response.json({
@@ -7201,7 +6110,6 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       ws.emit("open");
       await vi.waitFor(() => expect(ws.sent.some((m) => m.includes('"type":"ready"'))).toBe(true));
 
-      // Trigger enrollment so we have a valid voucher for a local --follow mutation while retry #2 is in flight.
       ws.emit("message", JSON.stringify({
         type: "agent:wake",
         agentId: "bot_stale",
@@ -7219,7 +6127,6 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       });
       expect(followStart.status).toBe(200);
 
-      // Release the stale empty snapshot: daemon must discard it and re-fetch attempt #3 with ch_new.
       releaseSecondFetch();
       await vi.waitFor(() => expect(followAttempts).toBe(3), { timeout: 3000 });
     } finally {
@@ -7298,17 +6205,14 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       ws.emit("open");
       await vi.waitFor(() => expect(followClockTick).not.toBeNull(), { timeout: 3000 });
 
-      // Trigger final step -> auto-unfollow sends DELETE (attempt #1 gated before returning 503).
       const tick = followClockTick!;
       followClockTick = null;
       tick();
       await firstDeleteSeenPromise;
       expect(deleteAttempts).toBe(1);
-      // Reconnect while DELETE is in-flight/pending retry must NOT resurrect ch_auto.
       ws.emit("open");
       await new Promise((r) => setTimeout(r, 30));
       expect(followClockTick).toBeNull();
-      // Release 503 -> bounded retry fires attempt #2 and clears pending entry.
       releaseFirstDelete();
       await vi.waitFor(() => expect(deleteAttempts).toBe(2), { timeout: 3000 });
       expect(followClockTick).toBeNull();
@@ -7347,219 +6251,6 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       await vi.waitFor(() => expect(followAttempts).toBe(1), { timeout: 2000 });
       await new Promise((r) => setTimeout(r, 80));
       expect(followAttempts).toBe(1);
-    } finally {
-      await daemon.stop();
-    }
-  });
-
-  it("keeps single-channel unfollowed typing alive past 30s despite a quiet pre-existing follow, and applies the default 30s cap only on true multi-channel concurrency", async () => {
-    const sockets: FakeSocket[] = [];
-    const realSetInterval = globalThis.setInterval;
-    const heartbeatCallbacks: Array<() => void> = [];
-    vi.spyOn(globalThis, "setInterval").mockImplementation(((cb: TimerHandler, ms?: number, ...args: unknown[]) => {
-      if (ms === 5_000 && typeof cb === "function") {
-        heartbeatCallbacks.push(cb as () => void);
-        return { unref() {} } as unknown as ReturnType<typeof setInterval>;
-      }
-      return realSetInterval(cb, ms, ...args);
-    }) as typeof setInterval);
-
-    let fakeNow = Date.now();
-    vi.spyOn(Date, "now").mockImplementation(() => fakeNow);
-
-    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-typing-30s-default-"));
-    startupSweepDirs.push(workingDirectoryBase);
-    mkdirSync(join(workingDirectoryBase, "bot_30s"), { recursive: true });
-
-    let activeTurnId = "turn_30s_1";
-    let turnOrdinal = 1;
-    const turnCommandIds: string[] = [];
-    let emitEvent!: (event: Record<string, unknown>) => void;
-    let pullChannels: Array<{ channelId: string; channel: string; seq: number }> = [
-      { channelId: "ch_unfollowed", channel: "/Alook#5620/unfollowed", seq: 1 },
-    ];
-
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.includes("/daemon/bots")) return Response.json({ bots: [{ id: "bot_30s", name: "tbot", discriminator: "0001", runtime: "codex" }] });
-      if (url.includes("/daemon/enroll-agent")) return Response.json({ runnerKey: "rk_30s" });
-      if (url.includes("/api/community/daemon/follow")) {
-        return Response.json({
-          follows: {
-            bot_30s: [{ channelId: "ch_followed", channel: "/Alook#5620/followed", updatedAt: "2026-12-10T00:00:00.000Z" }],
-          },
-        });
-      }
-      if (url.includes("/api/community/users/me/inbox/pull")) {
-        return Response.json({
-          messages: pullChannels.map((c, idx) => ({
-            id: `msg_${c.channelId}_${c.seq}_${idx}`,
-            channel: c.channel,
-            seq: `#${c.seq}`,
-            sender: "@gus#1813",
-            content: { text: "ping" },
-            time: new Date(fakeNow).toISOString(),
-          })),
-          hasMore: false,
-          markedCount: 0,
-          ackCursors: pullChannels.map((c) => ({ channel: c.channel, channelId: c.channelId, seq: c.seq })),
-        });
-      }
-      if (url.includes("/api/community/users/me/inbox/ack")) {
-        return Response.json({
-          ok: true,
-          applied: pullChannels.map((c) => ({ channel: c.channel, seq: c.seq })),
-          failed: [],
-        });
-      }
-      if (url.includes("/daemon/im-triggers")) return Response.json({ triggers: [] });
-      return Response.json({ attempted: 0 });
-    }));
-
-    const daemon = await makeTestDaemon(sockets, {
-      machineKey: "cmk_30s",
-      serverUrl: "http://server.invalid",
-      sessionSupportsBatchPreparation: true,
-      sessionFactory: ({ prepareDeliveryBatch }) => {
-        const base = daemonFakeSession();
-        let turnActive = false;
-        emitEvent = (ev) => {
-          if (ev.type === "turn_completed") turnActive = false;
-          void base.fire("agent_event", ev);
-        };
-        const acceptCommand = async (msg: { id: string }, isStart: boolean) => {
-          const delivery: "prompt" | "steer" = isStart || !turnActive ? "prompt" : "steer";
-          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch([msg] as never, { delivery })] : [msg];
-          if (resolved.length === 0) return { status: "skipped", commandId: msg.id };
-          const startingNewTurn = delivery === "prompt";
-          if (startingNewTurn) {
-            activeTurnId = `turn_30s_${turnOrdinal++}`;
-            turnCommandIds.splice(0, turnCommandIds.length, ...resolved.map((m) => m.id));
-            if (isStart) {
-              await base.fire("runtime_event", { kind: "session_init", sessionId: "sess_30s" });
-            }
-          } else {
-            turnCommandIds.push(...resolved.map((m) => m.id));
-          }
-          for (const m of resolved) {
-            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId: activeTurnId, delivery });
-          }
-          if (startingNewTurn) {
-            turnActive = true;
-            await base.fire("agent_event", { type: "turn_started", turnId: activeTurnId, commandIds: [...turnCommandIds] });
-          }
-          return { status: "accepted", delivery, commandId: resolved.at(-1)!.id, turnId: activeTurnId };
-        };
-        base.start = async (msg) => acceptCommand(msg, true) as never;
-        base.send = async (msg) => acceptCommand(msg, false) as never;
-        return base;
-      },
-      providerQuotaReader: async () => null,
-      capabilities: ["send", "read"],
-      workingDirectoryBase,
-    });
-
-    try {
-      const ws = sockets[0]!;
-      ws.emit("open");
-      await vi.waitFor(() => expect(ws.sent.some((m) => m.includes('"type":"ready"'))).toBe(true));
-
-      const typingFramesOf = (sock: FakeSocket) =>
-        sock.sent
-          .map((m) => JSON.parse(m) as { type: string; agentId?: string; channelId?: string })
-          .filter((f) => f.type === "agent_typing" || f.type === "agent_typing_stop");
-
-      // 1. Single-channel wake on ch_unfollowed while holding a quiet pre-existing follow (ch_followed):
-      //    must NOT expire even after +40s because no other channel had active work in this run.
-      ws.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_30s",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_30s",
-        unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/unfollowed", latestSeq: 1, channelId: "ch_unfollowed" },
-      }));
-
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws)).toContainEqual({ type: "agent_typing", agentId: "bot_30s", channelId: "ch_unfollowed" }),
-      { timeout: 3000 });
-
-      fakeNow += 40_000;
-      const before40s = typingFramesOf(ws).length;
-      heartbeatCallbacks.at(-1)!();
-      expect(typingFramesOf(ws).slice(before40s)).toEqual(expect.arrayContaining([
-        { type: "agent_typing", agentId: "bot_30s", channelId: "ch_unfollowed" },
-        { type: "agent_typing", agentId: "bot_30s", channelId: "ch_followed" },
-      ]));
-      expect(typingFramesOf(ws).slice(before40s).some((f) => f.type === "agent_typing_stop")).toBe(false);
-
-      // Finish Turn 1 cleanly -> ch_unfollowed stops on turn_completed.
-      emitEvent({ type: "turn_completed", turnId: activeTurnId, commandIds: [...turnCommandIds], result: { outcome: "completed" } });
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws)).toContainEqual({ type: "agent_typing_stop", agentId: "bot_30s", channelId: "ch_unfollowed" }),
-      { timeout: 3000 });
-
-      // 2. Turn 2 wakes BOTH ch_followed and ch_unfollowed -> true multi-channel concurrency.
-      //    Default 30s cap applies: ch_unfollowed stays active at +20s, stops cleanly at +30s while ch_followed stays active.
-      pullChannels = [
-        { channelId: "ch_followed", channel: "/Alook#5620/followed", seq: 2 },
-        { channelId: "ch_unfollowed", channel: "/Alook#5620/unfollowed", seq: 2 },
-      ];
-      const beforeTurn2 = typingFramesOf(ws).length;
-      ws.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_30s",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_30s_turn2",
-        unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/followed", latestSeq: 2, channelId: "ch_followed" },
-      }));
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws).slice(beforeTurn2)).toContainEqual({ type: "agent_typing", agentId: "bot_30s", channelId: "ch_unfollowed" }),
-      { timeout: 3000 });
-
-      // At +20s (past old 15s cap, under new 30s cap): ch_unfollowed must stay typing.
-      fakeNow += 20_000;
-      const before20s = typingFramesOf(ws).length;
-      heartbeatCallbacks.at(-1)!();
-      expect(typingFramesOf(ws).slice(before20s)).toEqual(expect.arrayContaining([
-        { type: "agent_typing", agentId: "bot_30s", channelId: "ch_unfollowed" },
-        { type: "agent_typing", agentId: "bot_30s", channelId: "ch_followed" },
-      ]));
-      expect(typingFramesOf(ws).slice(before20s).some((f) => f.type === "agent_typing_stop")).toBe(false);
-
-      // At +30s: ch_unfollowed expires cleanly while ch_followed keeps typing.
-      fakeNow += 10_000;
-      const before30s = typingFramesOf(ws).length;
-      heartbeatCallbacks.at(-1)!();
-      expect(typingFramesOf(ws).slice(before30s)).toEqual(expect.arrayContaining([
-        { type: "agent_typing_stop", agentId: "bot_30s", channelId: "ch_unfollowed" },
-        { type: "agent_typing", agentId: "bot_30s", channelId: "ch_followed" },
-      ]));
-
-      // Follow-up steer on ch_unfollowed immediately re-lights it for a fresh 30s window.
-      pullChannels = [
-        { channelId: "ch_followed", channel: "/Alook#5620/followed", seq: 2 },
-        { channelId: "ch_unfollowed", channel: "/Alook#5620/unfollowed", seq: 3 },
-      ];
-      const beforeFollowUp = typingFramesOf(ws).length;
-      ws.emit("message", JSON.stringify({
-        type: "agent:wake",
-        agentId: "bot_30s",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
-        launchId: "launch_30s_followup",
-        unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/unfollowed", latestSeq: 3, channelId: "ch_unfollowed" },
-      }));
-      await vi.waitFor(() =>
-        expect(typingFramesOf(ws).slice(beforeFollowUp)).toContainEqual({ type: "agent_typing", agentId: "bot_30s", channelId: "ch_unfollowed" }),
-      { timeout: 3000 });
-
-      fakeNow += 20_000;
-      const beforeFollowUp20s = typingFramesOf(ws).length;
-      heartbeatCallbacks.at(-1)!();
-      expect(typingFramesOf(ws).slice(beforeFollowUp20s)).toEqual(expect.arrayContaining([
-        { type: "agent_typing", agentId: "bot_30s", channelId: "ch_unfollowed" },
-        { type: "agent_typing", agentId: "bot_30s", channelId: "ch_followed" },
-      ]));
-      expect(typingFramesOf(ws).slice(beforeFollowUp20s).some((f) => f.type === "agent_typing_stop")).toBe(false);
     } finally {
       await daemon.stop();
     }
