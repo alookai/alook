@@ -5,6 +5,7 @@ import { toast } from "sonner"
 import {
   isPresenceOnline,
   WORK_THREAD_TITLE_MAX_LENGTH,
+  type WorkAttachmentRef,
   type WorkSubagentProgress,
   type WorkThreadSummary,
 } from "@alook/shared"
@@ -54,6 +55,10 @@ import {
   useWorkThreads,
   useWorkWsConnectionStatus,
 } from "@/hooks/community/use-work-threads"
+import {
+  useClearPersistedLocalTerminalTurn,
+  useLocalWorkBridgeSubscription,
+} from "@/hooks/community/use-work-local-win"
 import { useWorkUndoAction } from "@/hooks/community/use-work-threads-prefs"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-selected-messages"
@@ -62,7 +67,12 @@ import type { ReplyTarget } from "@/lib/community/models/message"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 import { toastApiError } from "@/lib/api/client"
 import { useUiHandlers } from "@/stores/community"
-import { useWorkLiveTurn, useWorkLiveTurnId } from "@/stores/community/work-stream"
+import {
+  useWorkLiveTurn,
+  useWorkLiveTurnId,
+  useWorkPendingTerminalTurns,
+  type WorkLiveTurnState,
+} from "@/stores/community/work-stream"
 import { cn } from "@/lib/utils"
 import { WorkPendingInputCard, type WorkPendingInputResponse } from "./work-pending-input-card"
 import { WorkQueuedPromptsStrip } from "./work-queued-prompts-strip"
@@ -114,25 +124,71 @@ const WorkSubagentsStrip = memo(function WorkSubagentsStrip({
   )
 })
 
+function renderPendingTerminalTurnRow(
+  turn: WorkLiveTurnState,
+  thread: WorkThreadSummary,
+  isMobile: boolean,
+) {
+  if (!turn.terminal) return null
+  return (
+    <div
+      key={turn.turnId}
+      data-testid={`work-pending-terminal-${turn.turnId}`}
+      data-terminal={turn.terminal.status}
+      className="py-2"
+    >
+      <MessageCellLayout
+        renderer="current"
+        slots={{
+          actions: null, reply: null, selection: null, footer: null, header: null, content: null,
+          avatar: (
+            <div className={cn("grid shrink-0 place-items-center self-start bg-secondary text-foreground", isMobile ? "size-8 rounded-lg" : "size-10 rounded-xl")}>
+              <ProviderLogo provider={thread.runtime} className={isMobile ? "size-4" : "size-5"} />
+            </div>
+          ),
+        }}
+      >
+        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+          <MessageAuthorLine
+            authorName={runtimeLabel(thread.runtime)}
+            timestamp={`${thread.model ?? "default"}${thread.effort ? ` · ${thread.effort}` : ""}`}
+            variant={isMobile ? "compact" : "message"}
+          />
+        </div>
+        <WorkTurnBlocks
+          messageId={`live:${turn.turnId}`}
+          blocks={turn.blocks}
+          fallbackText={turn.terminal.finalText}
+          status={turn.terminal.status}
+          error={turn.terminal.error}
+          streaming={false}
+        />
+      </MessageCellLayout>
+    </div>
+  )
+}
+
 const WorkLiveTurnRow = memo(function WorkLiveTurnRow({ channelId, thread, isMobile }: {
   channelId: string; thread: WorkThreadSummary; isMobile: boolean
 }) {
   const liveTurn = useWorkLiveTurn(channelId)
   const isActive = isWorkThreadActiveStatus(thread.status)
   const isWaitingInput = thread.status === "waiting_input"
-  const nowMs = useWorkElapsedNow(isActive || Boolean(liveTurn))
   const matching = liveTurn && (!thread.activeTurnId || liveTurn.turnId === thread.activeTurnId) ? liveTurn : null
+  const terminal = matching?.terminal ?? null
+  const isLiveRunning = Boolean(!terminal && (isActive || matching))
+  const nowMs = useWorkElapsedNow(isLiveRunning)
   const fallbackStartedMs = Date.parse(thread.updatedAt)
   const startedAtMs = matching?.startedAtMs ?? (Number.isFinite(fallbackStartedMs) ? fallbackStartedMs : nowMs)
   if (!isActive && !matching) return null
   const effectivePhase = matching?.sessionPhase ?? thread.sessionPhase
   const phaseLabel = formatWorkSessionPhase(effectivePhase, thread.status)
-  const subagents = matching?.subagents ?? thread.subagents ?? []
+  const subagents = terminal ? [] : (matching?.subagents ?? thread.subagents ?? [])
   const streamingFooterLabel =
     effectivePhase === "starting" || effectivePhase === "compacting" ? phaseLabel : undefined
 
   return (
-    <div data-testid="work-live-turn" className="py-2">
+    <div data-testid="work-live-turn" data-terminal={terminal ? terminal.status : undefined} className="py-2">
       <MessageCellLayout
         renderer="current"
         slots={{
@@ -146,27 +202,32 @@ const WorkLiveTurnRow = memo(function WorkLiveTurnRow({ channelId, thread, isMob
       >
         <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
           <MessageAuthorLine authorName={runtimeLabel(thread.runtime)} timestamp={`${thread.model ?? "default"}${thread.effort ? ` · ${thread.effort}` : ""}`} variant={isMobile ? "compact" : "message"} />
-          <span
-            data-testid="work-live-status"
-            className={cn(
-              "inline-flex items-center gap-1.5 font-mono text-xs font-medium",
-              isWaitingInput ? "text-warning" : "text-(--status-online)",
-            )}
-          >
-            {isWaitingInput ? (
-              <CircleHelp className="size-3.5 shrink-0" aria-hidden="true" />
-            ) : (
-              <WorkRunningBars size="sm" />
-            )}
-            <span>{phaseLabel} · {formatElapsedWorkDuration(startedAtMs, nowMs)}</span>
-          </span>
+          {!terminal && (
+            <span
+              data-testid="work-live-status"
+              className={cn(
+                "inline-flex items-center gap-1.5 font-mono text-xs font-medium",
+                isWaitingInput ? "text-warning" : "text-(--status-online)",
+              )}
+            >
+              {isWaitingInput ? (
+                <CircleHelp className="size-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <WorkRunningBars size="sm" />
+              )}
+              <span>{phaseLabel} · {formatElapsedWorkDuration(startedAtMs, nowMs)}</span>
+            </span>
+          )}
         </div>
         <WorkSubagentsStrip subagents={subagents} />
         <WorkTurnBlocks
           messageId={`live:${matching?.turnId ?? thread.activeTurnId ?? "turn"}`}
           blocks={matching?.blocks ?? []}
-          streaming={thread.status === "running"}
-          phaseLabel={streamingFooterLabel}
+          fallbackText={terminal?.finalText}
+          status={terminal?.status}
+          error={terminal?.error}
+          streaming={!terminal && thread.status === "running"}
+          phaseLabel={!terminal ? streamingFooterLabel : undefined}
         />
       </MessageCellLayout>
     </div>
@@ -187,13 +248,14 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   const dmFeed = useDmMessages(channelId)
   const liveTurn = useWorkLiveTurn(channelId)
   const liveTurnId = useWorkLiveTurnId(channelId)
+  const pendingTerminalTurns = useWorkPendingTerminalTurns(channelId)
   const wsConnectionStatus = useWorkWsConnectionStatus()
   const uploadFile = useUploadFile()
   const deleteMessage = useDeleteMessage()
-  const sendTurn = useSendWorkTurn()
+  const sendTurn = useSendWorkTurn(currentUser.id)
   const dequeuePrompt = useDequeueWorkPrompt()
-  const respondInput = useRespondWorkInput()
-  const stopThread = useStopWorkThread()
+  const respondInput = useRespondWorkInput(currentUser.id)
+  const stopThread = useStopWorkThread(currentUser.id)
   const updateThread = useUpdateWorkThread()
   const deleteThread = useDeleteWorkThread()
   const { scheduleUndo } = useWorkUndoAction()
@@ -201,8 +263,9 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   const activeMachine = useMemo(() => (thread?.machineId ? machines.find((m) => m.id === thread.machineId) : undefined), [machines, thread?.machineId])
   const machineOnline = activeMachine ? isPresenceOnline(activeMachine.status) : true
 
-  useWorkLiveSnapshot(channelId, thread, machineOnline)
+  useWorkLiveSnapshot(channelId, thread, machineOnline, currentUser.id)
   useWorkThreadChannelSubscription(channelId, Boolean(thread) && routeCommitted && conversationActive)
+  useLocalWorkBridgeSubscription(Boolean(thread) && routeCommitted && conversationActive, currentUser.id)
   useWorkThreadDeletedSync({
     hasThread: Boolean(thread),
     hasListData: Boolean(threadsQuery.data),
@@ -230,6 +293,19 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     }
     return ids
   }, [dmFeed.messages])
+  const visiblePendingTerminals = useMemo(
+    () => pendingTerminalTurns.filter((turn) => !persistedTurnIds.has(turn.turnId)),
+    [pendingTerminalTurns, persistedTurnIds],
+  )
+  const persistedLocalTerminalKey = useMemo(() => {
+    const ids: string[] = []
+    if (liveTurn?.terminal && persistedTurnIds.has(liveTurn.turnId)) ids.push(liveTurn.turnId)
+    for (const turn of pendingTerminalTurns) {
+      if (persistedTurnIds.has(turn.turnId)) ids.push(turn.turnId)
+    }
+    return ids.join("\0")
+  }, [liveTurn?.terminal, liveTurn?.turnId, pendingTerminalTurns, persistedTurnIds])
+  useClearPersistedLocalTerminalTurn(channelId, persistedLocalTerminalKey)
 
   const handleQuote = useCallback((messageId: string, quotedText: string) => {
     const quote = buildTextSelectionQuote(messageId, quotedText)
@@ -352,6 +428,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     if (!thread) return
     const trimmed = markdown.trim()
     let attachmentIds: string[] | undefined
+    let attachmentRefs: WorkAttachmentRef[] | undefined
     if (attachments && attachments.length > 0) {
       if (attachments.length > MAX_WORK_ATTACHMENTS) {
         const message = `You can attach at most ${MAX_WORK_ATTACHMENTS} files per turn.`
@@ -359,13 +436,19 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
         throw new Error(message)
       }
       try {
-        attachmentIds = await Promise.all(attachments.map(async (att) => {
+        const uploaded = await Promise.all(attachments.map(async (att) => {
           const cached = uploadedIdsRef.current.get(att.file)
-          if (cached) return cached
-          const res = await uploadFile.mutateAsync({ target: { dmId: channelId }, file: att.file, thumbnailBlob: att.thumbnailBlob, width: att.width, height: att.height })
-          uploadedIdsRef.current.set(att.file, res.id)
-          return res.id
+          const id = cached ?? (await uploadFile.mutateAsync({ target: { dmId: channelId }, file: att.file, thumbnailBlob: att.thumbnailBlob, width: att.width, height: att.height })).id
+          if (!cached) uploadedIdsRef.current.set(att.file, id)
+          return {
+            id,
+            filename: att.file.name || "attachment",
+            contentType: att.file.type || "application/octet-stream",
+            size: att.file.size,
+          } satisfies WorkAttachmentRef
         }))
+        attachmentIds = uploaded.map((u) => u.id)
+        attachmentRefs = uploaded
       } catch (err) {
         toastApiError(err, "Failed to upload attachment")
         throw err
@@ -383,6 +466,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
         clientNonce,
         ...(effectiveSendMode !== "send" ? { mode: effectiveSendMode } : {}),
         ...(attachmentIds?.length ? { attachments: attachmentIds } : {}),
+        ...(attachmentRefs?.length ? { attachmentRefs } : {}),
         ...(effectiveReplyToId ? { replyToId: effectiveReplyToId } : {}),
       })
       pendingNonceRef.current = null
@@ -434,6 +518,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     thread.status === "failed"
     && thread.lastError
     && !showLiveTurn
+    && visiblePendingTerminals.length === 0
     && !(lastMsg?.workTurn?.status === "failed" && lastMsg.workTurn.error === thread.lastError),
   )
 
@@ -549,7 +634,13 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
         viewerUserId: currentUser.id,
         active: routeCommitted,
         positioningActive: true,
-        trailingContent: showLiveTurn ? <WorkLiveTurnRow channelId={channelId} thread={thread} isMobile={isMobile} /> : undefined,
+        trailingContent:
+          visiblePendingTerminals.length > 0 || showLiveTurn ? (
+            <>
+              {visiblePendingTerminals.map((turn) => renderPendingTerminalTurnRow(turn, thread, isMobile))}
+              {showLiveTurn && <WorkLiveTurnRow channelId={channelId} thread={thread} isMobile={isMobile} />}
+            </>
+          ) : undefined,
         hero: (
           <div className="flex flex-col items-start gap-2 py-4">
             <div className="grid size-12 place-items-center rounded-xl bg-secondary text-foreground"><ProviderLogo provider={thread.runtime} className="size-6" /></div>

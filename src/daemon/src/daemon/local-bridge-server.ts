@@ -10,6 +10,11 @@ import {
 } from "@alook/shared";
 import type { Logger } from "../logger.js";
 import type { DaemonLocalServices, LocalWakeCounters } from "./local-services.js";
+import {
+  handleLocalBridgeWorkRequest,
+  LOCAL_BRIDGE_WORK_TIMEOUT_MS,
+  LocalBridgeWorkSseRegistry,
+} from "./local-bridge-work.js";
 
 export const LOCAL_BRIDGE_PROTOCOL_VERSION = 1;
 const DEFAULT_SOCKET_TIMEOUT_MS = 1_000;
@@ -19,11 +24,13 @@ export interface LocalBridgeServerOptions {
   socketPath: string;
   localServices: Pick<
     DaemonLocalServices,
-    "machineId" | "wakeIngress" | "getWakeCounters" | "recordLocalWakeError"
+    "machineId" | "ownerUserId" | "wakeIngress" | "getWakeCounters" | "recordLocalWakeError" | "getWorkThreads"
   >;
   logger?: Pick<Logger, "info" | "warn" | "debug">;
   socketTimeoutMs?: number;
   maxBodyBytes?: number;
+  sseKeepaliveMs?: number;
+  maxSseSubscribers?: number;
 }
 
 export interface RunningLocalBridge {
@@ -143,6 +150,7 @@ const MAX_OVERSIZE_DRAIN_BYTES = 256 * 1024;
 const OVERSIZE_DRAIN_TIMEOUT_MS = 100;
 
 function readBoundedBody(req: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
+  const oversizeDrainLimit = Math.max(MAX_OVERSIZE_DRAIN_BYTES, maxBytes + 64 * 1024);
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
@@ -176,7 +184,7 @@ function readBoundedBody(req: http.IncomingMessage, maxBytes: number): Promise<B
       if (settled) return;
       total += chunk.byteLength;
       if (oversized) {
-        if (total > MAX_OVERSIZE_DRAIN_BYTES) {
+        if (total > oversizeDrainLimit) {
           finishError(new PayloadTooLargeError("payload too large"));
         }
         return;
@@ -229,21 +237,26 @@ export async function startLocalBridgeServer(
     return null;
   }
 
+  const sseRegistry = new LocalBridgeWorkSseRegistry();
+
   const server = http.createServer((req, res) => {
-    req.socket.setTimeout(socketTimeoutMs, () => {
-      req.socket.destroy();
-    });
+    const method = (req.method ?? "GET").toUpperCase();
+    const pathname = (req.url ?? "/").split("?")[0] ?? "/";
+    const isWorkRoute = pathname.startsWith("/v1/work/");
+
+    if (!isWorkRoute) {
+      req.socket.setTimeout(socketTimeoutMs, () => {
+        req.socket.destroy();
+      });
+    }
 
     void (async () => {
       if (isRemoteCallerDisallowed(req)) {
-        localServices.recordLocalWakeError?.();
+        if (!isWorkRoute) localServices.recordLocalWakeError?.();
         writeJson(res, 403, { error: "local callers only" });
         req.resume();
         return;
       }
-
-      const method = (req.method ?? "GET").toUpperCase();
-      const pathname = (req.url ?? "/").split("?")[0] ?? "/";
 
       if (method === "GET" && pathname === "/v1/health") {
         req.resume();
@@ -251,9 +264,25 @@ export async function startLocalBridgeServer(
           ok: true,
           protocolVersion: LOCAL_BRIDGE_PROTOCOL_VERSION,
           machineId: localServices.machineId ?? null,
+          ownerUserId: localServices.ownerUserId ?? null,
           counters: readCounters(localServices),
         });
         return;
+      }
+
+      if (isWorkRoute) {
+        const handled = await handleLocalBridgeWorkRequest(req, res, {
+          method,
+          pathname,
+          localServices,
+          sseRegistry,
+          sseKeepaliveMs: options.sseKeepaliveMs,
+          maxSseSubscribers: options.maxSseSubscribers,
+          readBody: readBoundedBody,
+          isPayloadTooLarge: (err) => err instanceof PayloadTooLargeError,
+          writeJson,
+        });
+        if (handled) return;
       }
 
       if (method === "POST" && pathname === "/v1/wake") {
@@ -336,7 +365,7 @@ export async function startLocalBridgeServer(
       req.resume();
       writeJson(res, 404, { error: "not found" });
     })().catch((err) => {
-      localServices.recordLocalWakeError?.();
+      if (!isWorkRoute) localServices.recordLocalWakeError?.();
       logger?.warn("local bridge request failed", {
         err: err instanceof Error ? err.message : String(err),
       });
@@ -344,7 +373,7 @@ export async function startLocalBridgeServer(
     });
   });
 
-  server.requestTimeout = socketTimeoutMs;
+  server.requestTimeout = Math.max(socketTimeoutMs, LOCAL_BRIDGE_WORK_TIMEOUT_MS);
   server.headersTimeout = socketTimeoutMs;
   server.keepAliveTimeout = 0;
 
@@ -392,6 +421,7 @@ export async function startLocalBridgeServer(
     close: async () => {
       if (closed) return;
       closed = true;
+      sseRegistry.closeAll();
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
         server.closeAllConnections?.();

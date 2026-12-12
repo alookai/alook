@@ -214,14 +214,17 @@ describe("TurnStreamBridge & semantic tool normalization", () => {
 
     bridge.onMessageDelta("Hello");
     expect(frames).toHaveLength(1);
+    expect(frames[0]).toMatchObject({ type: "work:stream", streamSeq: 0 });
     bridge.onMessageDelta(" world");
     // Second delta is still buffered; snapshot must exclude it so later flush applies without duplicating.
     expect(frames).toHaveLength(1);
     const snap = bridge.snapshot();
-    expect(snap).toEqual({ streamSeq: 1, blocks: [{ kind: "text", text: "Hello" }] });
+    expect(snap).toEqual({ streamSeq: 0, blocks: [{ kind: "text", text: "Hello" }] });
 
     await new Promise((r) => setTimeout(r, 60));
     expect(frames).toHaveLength(2);
+    expect(frames[1]).toMatchObject({ type: "work:stream", streamSeq: 1 });
+    expect(bridge.snapshot().streamSeq).toBe(1);
 
     let replayed = snap.blocks;
     for (const f of frames) {
@@ -365,7 +368,7 @@ describe("TurnStreamBridge & semantic tool normalization", () => {
       });
     }
     const hugeSnap = hugeBridge.snapshot();
-    expect(hugeSnap.streamSeq).toBe(200);
+    expect(hugeSnap.streamSeq).toBe(199);
     expect(hugeSnap.blocks).toEqual([]);
   });
 });

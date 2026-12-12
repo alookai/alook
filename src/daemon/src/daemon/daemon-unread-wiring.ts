@@ -19,6 +19,7 @@ import type { PiiStore } from "../pii/store.js";
 import type { InboxPullResponse } from "../server/contract.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
 import type { createTimelineRecorder } from "../timeline/index.js";
+import type { WorkThreadManager } from "../work-threads/index.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
 import type { EmitBotAuditEventFn } from "./daemon-types.js";
 import type { LocalMachineService } from "./local-machine-service.js";
@@ -29,6 +30,7 @@ export type RunningCredentialProxy = Awaited<ReturnType<typeof startCredentialPr
 
 export interface DaemonLocalServicesDeps {
   machineId?: string;
+  ownerUserId?: string;
   localMachineService: LocalMachineService;
   localClones?: LocalCloneRuntime;
   localPiiStore: PiiStore;
@@ -43,12 +45,14 @@ export interface DaemonLocalServicesDeps {
   getManager: () => AgentProcessManager | null;
   getRouter: () => AgentRouter | null;
   getChannel: () => WsControlChannel | null;
+  getWorkThreads?: () => WorkThreadManager | null;
   emitBotAuditEvent: EmitBotAuditEventFn;
 }
 
 export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): DaemonLocalServices {
   return {
     ...(deps.machineId ? { machineId: deps.machineId } : {}),
+    ...(deps.ownerUserId ? { ownerUserId: deps.ownerUserId } : {}),
     machine: deps.localMachineService,
     ...(deps.localClones ? { clones: deps.localClones } : {}),
     pii: {
@@ -103,6 +107,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
     },
     getWakeCounters: () => deps.getChannel()?.getLocalWakeCounters() ?? { localWin: 0, wsWin: 0, localErr: 0 },
     recordLocalWakeError: () => deps.getChannel()?.recordLocalWakeError(),
+    ...(deps.getWorkThreads ? { getWorkThreads: deps.getWorkThreads } : {}),
   };
 }
 

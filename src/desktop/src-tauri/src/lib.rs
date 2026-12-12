@@ -6,6 +6,8 @@ mod daemon_commands;
 mod desktop_clipboard;
 #[cfg(desktop)]
 mod local_bridge;
+#[cfg(desktop)]
+mod local_bridge_work;
 mod file_save;
 #[cfg(desktop)]
 mod file_save_journal;
@@ -79,6 +81,7 @@ pub fn run() {
         let builder = builder
             .manage(zoom::ZoomState::default())
             .manage(updater::UpdatePromptState::default())
+            .manage(local_bridge_work::LocalBridgeWorkState::default())
             .append_invoke_initialization_script(zoom::shortcut_script(std::env::consts::OS))
             .plugin(tauri_plugin_notification::init())
             .plugin(tauri_plugin_updater::Builder::new().build())
@@ -201,6 +204,9 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         daemon_commands::daemon_pair,
         local_bridge::daemon_local_bridge_status,
         local_bridge::daemon_local_bridge_push_wakes,
+        local_bridge::daemon_local_bridge_work_command,
+        local_bridge::daemon_local_bridge_work_subscribe,
+        local_bridge::daemon_local_bridge_work_unsubscribe,
         commands::set_window_theme,
         native_geometry::native_geometry_snapshot,
         commands::close_splashscreen,
@@ -307,6 +313,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
             native_oauth_runtime::retire_listener(webview.app_handle());
             file_save_runtime::retire(webview.app_handle());
             system_notifications::retire_listener(webview.app_handle());
+            local_bridge_work::retire_work_subscription(webview.app_handle());
         }
         #[cfg(target_os = "windows")]
         if zoom::should_reapply_on_page_load(
@@ -336,6 +343,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
             native_oauth_runtime::retire_listener(window.app_handle());
             file_save_runtime::retire(window.app_handle());
             system_notifications::retire_listener(window.app_handle());
+            local_bridge_work::retire_work_subscription(window.app_handle());
         }
         if window.label() == "main"
             && matches!(
@@ -405,6 +413,8 @@ fn run_app(builder: tauri::Builder<tauri::Wry>) {
             windows_startup::cancel();
         }
         if matches!(event, tauri::RunEvent::Exit) {
+            #[cfg(desktop)]
+            local_bridge_work::retire_work_subscription(app);
             startup_log::mark(startup_log::Phase::ProcessExit);
             startup_log::publish();
         }

@@ -280,6 +280,7 @@ export type CommunityDaemonActivateRequest = z.infer<typeof CommunityDaemonActiv
 export const CommunityDaemonActivateResponseSchema = z.object({
   credential: z.string(),
   machineId: z.string(),
+  ownerUserId: z.string().optional(),
   expiresAt: z.string().nullable(),
   sessionOutcome: z.literal("committed"),
 });

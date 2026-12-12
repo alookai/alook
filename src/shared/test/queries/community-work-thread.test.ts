@@ -131,6 +131,11 @@ describe("work threads on migrated SQLite", () => {
     expect(first?.thread.title).toBe("Check failing tests");
     expect(first?.thread.status).toBe("idle");
     expect(first?.thread.externalSessionId).toBe("sess-1");
+    const summary = workThread.toWorkThreadSummary(first!.thread);
+    expect(summary.externalSessionId).toBe("sess-1");
+    expect("ownerUserId" in summary).toBe(false);
+    const listed = await workThread.listWorkThreadsForOwner(db, "owner");
+    expect(listed[0]?.externalSessionId).toBe("sess-1");
 
     const retry = await workThread.completeWorkTurn(db, {
       channelId: thread.channelId,

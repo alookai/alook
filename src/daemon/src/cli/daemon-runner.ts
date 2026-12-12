@@ -33,6 +33,7 @@ const DIAGNOSTIC_MAX_STATUS_BYTES = 1024 * 1024;
 
 export interface PreparedDaemon {
   machineId: string;
+  ownerUserId?: string;
   machineKey: string;
   serverUrl: string;
   wsUrl: string;
@@ -344,6 +345,7 @@ export async function runPreparedDaemon(
     }, { logger: log });
     daemon = await createDaemon({
       machineId: prepared.machineId,
+      ...(prepared.ownerUserId ? { ownerUserId: prepared.ownerUserId } : {}),
       daemonDir: prepared.daemonDir,
       daemonDataDir: prepared.baseDir,
       machineKey: prepared.machineKey,

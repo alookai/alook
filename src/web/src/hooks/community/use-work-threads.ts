@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
-import type { WorkLiveTurnSnapshot, WorkProjectSummary, WorkQueuedPrompt, WorkThreadSummary } from "@alook/shared"
+import type { WorkLiveTurnSnapshot, WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
@@ -13,11 +13,12 @@ import { reconcileFocusedMessageQueries } from "@/lib/community/messages/message
 import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { commitLastCommunityRoute } from "@/lib/community/navigation/last-community-route"
 import {
+  guardIncomingCloudWorkThreadSummary,
   hasPersistedWorkTurnMessage,
   isWorkThreadActiveStatus,
-  mergeWorkThreadSummary,
+  patchWorkThreadCacheSafe,
   pruneWorkThreadFromCache,
-  upsertWorkThreadSummary,
+  reconcileCloudWorkThreadSummary,
   type WorkThreadsListData,
 } from "@/lib/community/ws/work-events"
 import { useCommunityRuntime } from "@/stores/community/runtime"
@@ -27,12 +28,22 @@ import {
   flushBufferedWorkLiveTurn,
   getWorkLiveTurn,
   hydrateWorkLiveTurn,
-  isWorkTurnFinalized,
+  isEmptyLocalTerminalTurn,
+  isWorkTurnEnded,
   useWorkLiveTurn,
   useWorkLiveTurnId,
   useWorkLiveTurnNeedsHydration,
 } from "@/stores/community/work-stream"
 import { communityWsSubscribe, communityWsUnsubscribe } from "./use-community-ws"
+import {
+  checkWorkProjectCwdLocalFirst,
+  respondWorkInputLocalFirst,
+  sendWorkTurnLocalFirst,
+  stopWorkThreadLocalFirst,
+  useLocalWorkSnapshotHydration,
+  type RespondWorkInputPayload,
+  type SendWorkTurnInput,
+} from "./use-work-local-win"
 
 const inFlightReconciles = new Set<string>()
 
@@ -41,6 +52,8 @@ function reconcileAndClearLiveTurn(queryClient: QueryClient, channelId: string, 
     clearWorkLiveTurn(channelId, turnId)
     return
   }
+  const currentLive = getWorkLiveTurn(channelId)
+  const isNonEmptyLocalTerminal = Boolean(currentLive?.terminal && !isEmptyLocalTerminalTurn(currentLive))
   const key = `${channelId}:${turnId ?? ""}`
   if (inFlightReconciles.has(key)) return
   inFlightReconciles.add(key)
@@ -48,7 +61,11 @@ function reconcileAndClearLiveTurn(queryClient: QueryClient, channelId: string, 
     .catch(() => {})
     .finally(() => {
       inFlightReconciles.delete(key)
-      if (turnId) clearWorkLiveTurn(channelId, turnId)
+      if (turnId) {
+        if (!isNonEmptyLocalTerminal || hasPersistedWorkTurnMessage(queryClient, channelId, turnId)) {
+          clearWorkLiveTurn(channelId, turnId)
+        }
+      }
     })
 }
 
@@ -58,11 +75,7 @@ export function pickDefaultWorkRuntime(machine: MachineSummary | undefined): str
 }
 
 function patchThreadCache(queryClient: QueryClient, thread: WorkThreadSummary) {
-  queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) =>
-    prev
-      ? { ...prev, threads: upsertWorkThreadSummary(prev.threads, thread) }
-      : { projects: [], threads: [thread] },
-  )
+  patchWorkThreadCacheSafe(queryClient, thread, { source: "server" })
 }
 
 export function useWorkElapsedNow(active: boolean): number {
@@ -182,11 +195,12 @@ export function useWorkThreads(options?: { enabled?: boolean }) {
     queryFn: async ({ signal }) => {
       const incoming = await apiFetch<WorkThreadsListData>("/api/work/threads?includeArchived=1", { signal })
       const prev = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())
-      if (!prev || prev.threads.length === 0) return incoming
-      const prevById = new Map(prev.threads.map((t) => [t.channelId, t]))
+      const prevById = new Map((prev?.threads ?? []).map((t) => [t.channelId, t]))
       return {
         ...incoming,
-        threads: incoming.threads.map((thread) => mergeWorkThreadSummary(prevById.get(thread.channelId), thread)),
+        threads: incoming.threads.map((thread) =>
+          reconcileCloudWorkThreadSummary(prevById.get(thread.channelId), thread, queryClient),
+        ),
       }
     },
     enabled: options?.enabled ?? true,
@@ -198,14 +212,18 @@ export function useWorkLiveSnapshot(
   channelId: string | null,
   thread: WorkThreadSummary | null,
   machineOnline = true,
+  currentUserId?: string | null,
 ): void {
   const queryClient = useQueryClient()
+  useLocalWorkSnapshotHydration(channelId, thread, currentUserId)
   const threadStatus = thread?.status ?? null
   const threadUpdatedAt = thread?.updatedAt ?? null
   const isActive = isWorkThreadActiveStatus(threadStatus)
   const liveTurn = useWorkLiveTurn(channelId)
   const liveTurnId = useWorkLiveTurnId(channelId)
   const needsHydration = useWorkLiveTurnNeedsHydration(channelId)
+  const localPendingSync = Boolean(liveTurn && !liveTurn.terminal && liveTurn.localPendingSync)
+  const cloudLiveEnabled = Boolean(channelId && (isActive || needsHydration) && !(localPendingSync && !needsHydration))
   const threadRef = useRef(thread)
   useEffect(() => { threadRef.current = thread }, [thread])
 
@@ -216,7 +234,7 @@ export function useWorkLiveSnapshot(
         `/api/work/threads/${encodeURIComponent(channelId!)}/live`,
         { signal },
       ),
-    enabled: Boolean(channelId && (isActive || needsHydration)),
+    enabled: cloudLiveEnabled,
     retry: (failureCount, error) => !isHttpNotFoundError(error) && failureCount < 2,
     structuralSharing: false,
     staleTime: 0,
@@ -253,7 +271,7 @@ export function useWorkLiveSnapshot(
       clearTimerRef(reconnectTimerRef)
       return
     }
-    if (!machineOnline || !isActive) {
+    if (!machineOnline || !isActive || !cloudLiveEnabled) {
       reconnectPendingRef.current = false
       reconnectRetriesRef.current = 0
       clearTimerRef(reconnectTimerRef)
@@ -268,18 +286,18 @@ export function useWorkLiveSnapshot(
       }
       void refetch()
     }
-  }, [activeTurnId, channelId, hasPendingInput, isActive, machineOnline, refetch, threadStatus])
+  }, [activeTurnId, channelId, cloudLiveEnabled, hasPendingInput, isActive, machineOnline, refetch, threadStatus])
 
   // Self-heal missing pendingInput if a waiting_input thread loaded from D1 without DO ephemeral payload yet.
   useEffect(() => {
-    if (!channelId || threadStatus !== "waiting_input" || !activeTurnId || hasPendingInput) {
+    if (!channelId || !cloudLiveEnabled || threadStatus !== "waiting_input" || !activeTurnId || hasPendingInput) {
       if (threadStatus !== "waiting_input") pendingInputRetryTurnRef.current = null
       return
     }
     if (!machineOnline || query.isFetching || pendingInputRetryTurnRef.current === activeTurnId) return
     pendingInputRetryTurnRef.current = activeTurnId
     void refetch()
-  }, [activeTurnId, channelId, hasPendingInput, machineOnline, query.isFetching, refetch, threadStatus])
+  }, [activeTurnId, channelId, cloudLiveEnabled, hasPendingInput, machineOnline, query.isFetching, refetch, threadStatus])
 
   // Handle /live 404 by clearing stale live turn state and invalidating the work threads list.
   const handledErrorRef = useRef<{ channelId: string | null; error: unknown; updatedAt: number } | null>(null)
@@ -312,24 +330,32 @@ export function useWorkLiveSnapshot(
     const currentThread = threadRef.current
     const incomingThread = query.data.thread
     const liveSnapshot = query.data.live
+    const currentLive = getWorkLiveTurn(channelId)
+    const isProtectedLocal = Boolean(currentLive && !currentLive.terminal && currentLive.localPendingSync)
     const staleFinalizedActive = Boolean(
       incomingThread
       && isWorkThreadActiveStatus(incomingThread.status)
       && incomingThread.activeTurnId
-      && isWorkTurnFinalized(incomingThread.activeTurnId),
+      && isWorkTurnEnded(incomingThread.activeTurnId),
     )
     const olderThanCurrent = Boolean(incomingThread && currentThread && incomingThread.updatedAt < currentThread.updatedAt)
-    const incomingUsable = Boolean(incomingThread) && !staleFinalizedActive && !olderThanCurrent
-    if (incomingUsable && incomingThread) {
+    const guardedIncoming = incomingThread
+      ? guardIncomingCloudWorkThreadSummary(currentThread ?? undefined, incomingThread, {
+          allowNullWhenUnresolvable: true,
+          queryClient,
+        })
+      : null
+    const incomingUsable = Boolean(guardedIncoming) && !staleFinalizedActive && !olderThanCurrent
+    if (incomingUsable && guardedIncoming) {
       const enriched: WorkThreadSummary = liveSnapshot
         ? {
-            ...incomingThread,
+            ...guardedIncoming,
             ...(liveSnapshot.pendingInput !== undefined ? { pendingInput: liveSnapshot.pendingInput } : {}),
             ...(liveSnapshot.sessionPhase !== undefined ? { sessionPhase: liveSnapshot.sessionPhase } : {}),
             ...(liveSnapshot.usage !== undefined ? { lastUsage: liveSnapshot.usage } : {}),
             ...(liveSnapshot.subagents !== undefined ? { subagents: liveSnapshot.subagents } : {}),
           }
-        : incomingThread
+        : guardedIncoming
       patchThreadCache(queryClient, enriched)
     }
     if (liveSnapshot) {
@@ -339,7 +365,8 @@ export function useWorkLiveSnapshot(
       hydrateWorkLiveTurn(channelId, liveSnapshot)
       return
     }
-    if (incomingUsable && incomingThread && !isWorkThreadActiveStatus(incomingThread.status)) {
+    if (incomingUsable && guardedIncoming && !isWorkThreadActiveStatus(guardedIncoming.status)) {
+      if (isProtectedLocal) return
       reconnectPendingRef.current = false
       reconnectRetriesRef.current = 0
       clearTimerRef(reconnectTimerRef)
@@ -348,7 +375,7 @@ export function useWorkLiveSnapshot(
       return
     }
     const stillActive = isWorkThreadActiveStatus(
-      incomingUsable && incomingThread ? incomingThread.status : currentThread?.status,
+      incomingUsable && guardedIncoming ? guardedIncoming.status : currentThread?.status,
     )
     if (!stillActive) return
     if (reconnectPendingRef.current && machineOnline) {
@@ -405,15 +432,24 @@ export function useWorkLiveSnapshot(
   // Clear stale live turns if REST/reconnect updates thread.status to non-active while WS was disconnected.
   useEffect(() => {
     if (!channelId || !liveTurnId || threadStatus === null || isWorkThreadActiveStatus(threadStatus)) return
+    const currentLive = getWorkLiveTurn(channelId)
+    if (currentLive && !currentLive.terminal && currentLive.localPendingSync) return
+    if (currentLive?.terminal) {
+      if (isEmptyLocalTerminalTurn(currentLive) || hasPersistedWorkTurnMessage(queryClient, channelId, liveTurnId)) {
+        clearWorkLiveTurn(channelId, liveTurnId)
+      }
+      return
+    }
     reconcileAndClearLiveTurn(queryClient, channelId, liveTurnId)
   }, [channelId, liveTurnId, queryClient, threadStatus])
 }
 
-export async function checkWorkProjectCwd(machineId: string, cwd: string) {
-  return apiFetch<{ ok: boolean; exists: boolean; isGitRepo: boolean; gitBranch?: string | null; error?: string }>(
-    "/api/work/projects/check-cwd",
-    { method: "POST", body: JSON.stringify({ machineId, cwd }) },
-  )
+export async function checkWorkProjectCwd(
+  machineId: string,
+  cwd: string,
+  currentUserId?: string | null,
+) {
+  return checkWorkProjectCwdLocalFirst(machineId, cwd, currentUserId)
 }
 
 export function useCreateWorkProject() {
@@ -463,7 +499,13 @@ export function useUpdateWorkThread() {
   return useMutation({
     mutationFn: ({ channelId, ...body }: { channelId: string; title?: string; runtime?: string; model?: string | null; effort?: string | null; pinned?: boolean; archived?: boolean }) =>
       apiFetch<{ thread: WorkThreadSummary }>(`/api/work/threads/${encodeURIComponent(channelId)}`, { method: "PATCH", body: JSON.stringify(body) }),
-    onSuccess: ({ thread }) => patchThreadCache(queryClient, thread),
+    onSuccess: ({ thread }, variables) => {
+      const prev = queryClient
+        .getQueryData<WorkThreadsListData>(communityKeys.workThreads())
+        ?.threads.find((t) => t.channelId === thread.channelId)
+      const runtimeChanged = Boolean(variables.runtime !== undefined && prev && prev.runtime !== variables.runtime)
+      patchThreadCache(queryClient, runtimeChanged ? { ...thread, externalSessionId: null } : thread)
+    },
   })
 }
 
@@ -482,25 +524,13 @@ export function useDeleteWorkThread() {
   })
 }
 
-export function useSendWorkTurn() {
+export function useSendWorkTurn(currentUserId?: string | null) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ channelId, ...body }: {
-      channelId: string
-      content: string
-      attachments?: string[]
-      replyToId?: string
-      clientNonce?: string
-      runtime?: string
-      model?: string | null
-      effort?: string | null
-      mode?: "send" | "steer" | "queue"
-    }) =>
-      apiFetch<{ mode?: "send" | "steer" | "queue"; thread?: WorkThreadSummary; turnId?: string; queuedPrompt?: WorkQueuedPrompt }>(
-        `/api/work/threads/${encodeURIComponent(channelId)}/send`,
-        { method: "POST", body: JSON.stringify(body) },
-      ),
-    onSuccess: (res) => { if (res.thread) patchThreadCache(queryClient, res.thread) },
+    mutationFn: (input: SendWorkTurnInput) => sendWorkTurnLocalFirst(queryClient, input, currentUserId),
+    onSuccess: (res) => {
+      if (res.thread && !res.localDispatched) patchThreadCache(queryClient, res.thread)
+    },
   })
 }
 
@@ -516,32 +546,28 @@ export function useDequeueWorkPrompt() {
   })
 }
 
-export function useRespondWorkInput() {
+export function useRespondWorkInput(currentUserId?: string | null) {
+  const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ channelId, ...body }: {
-      channelId: string
-      requestId: string
-      turnId: string
-      optionId?: string
-      text?: string
-      approved?: boolean
-    }) =>
-      apiFetch<{ ok: boolean }>(
-        `/api/work/threads/${encodeURIComponent(channelId)}/respond`,
-        { method: "POST", body: JSON.stringify(body) },
-      ),
+    mutationFn: (input: RespondWorkInputPayload) => respondWorkInputLocalFirst(queryClient, input, currentUserId),
   })
 }
 
-export function useStopWorkThread() {
+export function useStopWorkThread(currentUserId?: string | null) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (channelId: string) =>
-      apiFetch<{ thread?: WorkThreadSummary }>(`/api/work/threads/${encodeURIComponent(channelId)}/stop`, { method: "POST" }),
+    mutationFn: (channelId: string) => stopWorkThreadLocalFirst(queryClient, channelId, currentUserId),
     onSuccess: (res, channelId) => {
       if (res.thread) patchThreadCache(queryClient, res.thread)
-      if (res.thread && !isWorkThreadActiveStatus(res.thread.status)) {
-        clearWorkLiveTurn(channelId)
+      if (res.stopped !== false && res.thread && !isWorkThreadActiveStatus(res.thread.status)) {
+        const live = getWorkLiveTurn(channelId)
+        if (
+          live?.turnId
+          && !live.localPendingSync
+          && (!live.terminal || isEmptyLocalTerminalTurn(live) || hasPersistedWorkTurnMessage(queryClient, channelId, live.turnId))
+        ) {
+          clearWorkLiveTurn(channelId, live.turnId)
+        }
       }
     },
   })

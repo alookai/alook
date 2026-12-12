@@ -319,7 +319,10 @@ describe("work thread actor auth and /api/work/* routes", () => {
       { params: Promise.resolve({ id: "wt-1" }) },
     )
     expect(liveRes.status).toBe(200)
-    expect(await liveRes.json()).toMatchObject({ live: { turnId: "turn-9", streamSeq: 2 } })
+    expect(await liveRes.json()).toMatchObject({
+      thread: { externalSessionId: null },
+      live: { turnId: "turn-9", streamSeq: 2 },
+    })
 
     mocks.deleteChannelWithMedia.mockResolvedValueOnce({ deleted: true, readStateRevisions: [] })
     const delRes = await deleteThread(
@@ -402,7 +405,7 @@ describe("work thread actor auth and /api/work/* routes", () => {
     })
 
     // 5. Archiving closes live daemon session while preserving history
-    mocks.updateWorkThreadMeta.mockResolvedValueOnce({ ...sampleThread, archivedAt: "2026-01-01T00:00:05.000Z" })
+    mocks.updateWorkThreadMeta.mockResolvedValueOnce({ ...sampleThread, externalSessionId: "ext-sess-1", archivedAt: "2026-01-01T00:00:05.000Z" })
     const archiveRes = await patchThread(
       new NextRequest("https://alook.test/api/work/threads/wt-1", {
         method: "PATCH",
@@ -412,6 +415,7 @@ describe("work thread actor auth and /api/work/* routes", () => {
       { params: Promise.resolve({ id: "wt-1" }) },
     )
     expect(archiveRes.status).toBe(200)
+    expect(await archiveRes.json()).toMatchObject({ thread: { externalSessionId: "ext-sess-1" } })
     expect(mocks.scheduleWorkSessionClose).toHaveBeenCalledWith(expect.anything(), "mach-1", "wt-1")
   })
 

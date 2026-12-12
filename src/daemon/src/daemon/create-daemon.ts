@@ -76,6 +76,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   let router: AgentRouter | null = null;
   let brokerRef: CredentialBroker | null = null;
   let localClonesRef: ReturnType<typeof createDaemonLocalCloneRuntime> | null = null;
+  let workThreadsRef: WorkThreadManager | null = null;
 
   const telemetry = createDaemonTelemetry({
     opts,
@@ -219,6 +220,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
 
   const localServices = createDaemonLocalServices({
     machineId: opts.machineId,
+    ownerUserId: opts.ownerUserId,
     localMachineService,
     localClones: localClones.runtime,
     localPiiStore,
@@ -233,6 +235,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getManager: () => managerRef,
     getRouter: () => router,
     getChannel: () => channelRef,
+    getWorkThreads: () => workThreadsRef,
     emitBotAuditEvent,
   });
 
@@ -345,6 +348,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
     logger: log.child("work-threads"),
   });
+  workThreadsRef = workThreads;
   channel.onWorkReconcile(() => workThreads.buildReconcileFrame());
 
   router = createDaemonRouter({

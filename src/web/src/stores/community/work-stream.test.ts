@@ -1,10 +1,18 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import {
+  applyLocalWorkTurnDone,
   applyWorkStreamEvent,
   clearWorkLiveTurn,
+  getWorkPendingTerminalTurns,
   hydrateWorkLiveTurn,
+  isWorkTurnEnded,
+  isWorkTurnFinalized,
+  isWorkTurnLocallyTerminal,
+  markWorkLiveTurnCloudSynced,
   patchWorkLiveTurnMeta,
   resetWorkStreamStore,
+  startOptimisticWorkLiveTurn,
+  waitForWorkTurnFinalized,
   workStreamStore,
 } from "./work-stream"
 
@@ -315,5 +323,105 @@ describe("workStreamStore (Route B)", () => {
       sessionPhase: "waiting_input",
       subagents,
     })
+  })
+
+  it("supports optimistic local start, O(1) dedup against late cloud frames, and terminal lock until finalized", () => {
+    startOptimisticWorkLiveTurn("ch_local", "wt_local_turn_1")
+    expect(workStreamStore.state.get("ch_local")).toMatchObject({
+      turnId: "wt_local_turn_1",
+      streamSeq: -1,
+      blocks: [],
+      sessionPhase: "starting",
+    })
+
+    // Local SSE seq 0 applies contiguously
+    applyWorkStreamEvent({
+      type: "community:work.stream",
+      channelId: "ch_local",
+      turnId: "wt_local_turn_1",
+      streamSeq: 0,
+      patch: { op: "text_delta", blockIndex: 0, text: "Fast local token" },
+    })
+    // Duplicate late cloud WS seq 0 is ignored O(1)
+    applyWorkStreamEvent({
+      type: "community:work.stream",
+      channelId: "ch_local",
+      turnId: "wt_local_turn_1",
+      streamSeq: 0,
+      patch: { op: "text_delta", blockIndex: 0, text: "DUPLICATE" },
+    })
+    expect(workStreamStore.state.get("ch_local")?.blocks).toEqual([{ kind: "text", text: "Fast local token" }])
+
+    // Local work:turn_done locks terminal snapshot immediately
+    applyLocalWorkTurnDone("ch_local", {
+      turnId: "wt_local_turn_1",
+      status: "completed",
+      blocks: [{ kind: "text", text: "Fast local token — done." }],
+      finalText: "Fast local token — done.",
+      usage: { inputTokens: 100, outputTokens: 20 },
+    })
+    expect(isWorkTurnLocallyTerminal("wt_local_turn_1")).toBe(true)
+    expect(isWorkTurnEnded("wt_local_turn_1")).toBe(true)
+    expect(isWorkTurnFinalized("wt_local_turn_1")).toBe(false)
+    expect(workStreamStore.state.get("ch_local")?.terminal).toMatchObject({
+      status: "completed",
+      finalText: "Fast local token — done.",
+    })
+
+    // Late stream frames, metadata patches, or /live snapshots must not regress terminal state
+    applyWorkStreamEvent({
+      type: "community:work.stream",
+      channelId: "ch_local",
+      turnId: "wt_local_turn_1",
+      streamSeq: 1,
+      patch: { op: "text_delta", blockIndex: 0, text: " late" },
+    })
+    hydrateWorkLiveTurn("ch_local", {
+      channelId: "ch_local",
+      turnId: "wt_local_turn_1",
+      runtime: "codex",
+      streamSeq: 5,
+      blocks: [{ kind: "text", text: "stale snapshot" }],
+      startedAt: "2026-12-12T08:00:00.000Z",
+    })
+    patchWorkLiveTurnMeta("ch_local", "wt_local_turn_1", { sessionPhase: "running" })
+    expect(workStreamStore.state.get("ch_local")?.blocks).toEqual([{ kind: "text", text: "Fast local token — done." }])
+    expect(workStreamStore.state.get("ch_local")?.terminal?.status).toBe("completed")
+
+    // Cloud persistence clears live turn and promotes turnId to finalized
+    clearWorkLiveTurn("ch_local", "wt_local_turn_1")
+    expect(workStreamStore.state.get("ch_local")).toBeUndefined()
+    expect(isWorkTurnFinalized("wt_local_turn_1")).toBe(true)
+    expect(isWorkTurnLocallyTerminal("wt_local_turn_1")).toBe(false)
+  })
+
+  it("retains unpersisted local terminal turns when a follow-up turn starts, preserves early sessionPhase, and resolves finalization waiters", async () => {
+    applyLocalWorkTurnDone("ch_chain", {
+      turnId: "wt_1",
+      status: "completed",
+      blocks: [{ kind: "text", text: "Turn 1 answer" }],
+      finalText: "Turn 1 answer",
+    })
+
+    // Early SSE metadata arrives for wt_2 before optimistic start -> archives wt_1 and sets waiting_input
+    patchWorkLiveTurnMeta("ch_chain", "wt_2", { sessionPhase: "waiting_input" })
+    expect(getWorkPendingTerminalTurns("ch_chain").map((t) => t.turnId)).toEqual(["wt_1"])
+
+    // Optimistic start must NOT downgrade waiting_input back to starting, and must set localPendingSync
+    startOptimisticWorkLiveTurn("ch_chain", "wt_2", { sessionPhase: "starting", localPendingSync: true })
+    expect(workStreamStore.state.get("ch_chain")).toMatchObject({
+      turnId: "wt_2",
+      sessionPhase: "waiting_input",
+      localPendingSync: true,
+    })
+
+    markWorkLiveTurnCloudSynced("ch_chain", "wt_2")
+    expect(workStreamStore.state.get("ch_chain")?.localPendingSync).toBe(false)
+
+    const waitPromise = waitForWorkTurnFinalized("wt_1", 1000)
+    clearWorkLiveTurn("ch_chain", "wt_1")
+    await expect(waitPromise).resolves.toBe(true)
+    expect(getWorkPendingTerminalTurns("ch_chain")).toEqual([])
+    expect(workStreamStore.state.get("ch_chain")?.turnId).toBe("wt_2")
   })
 })

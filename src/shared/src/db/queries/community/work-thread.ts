@@ -112,8 +112,11 @@ function toWorkThreadRecord(
 }
 
 export function toWorkThreadSummary(record: WorkThreadRecord): WorkThreadSummary {
-  const { ownerUserId: _owner, externalSessionId: _session, ...summary } = record;
-  return summary;
+  const { ownerUserId: _owner, ...summary } = record;
+  return {
+    ...summary,
+    externalSessionId: record.externalSessionId ?? null,
+  };
 }
 
 export async function listWorkProjectsForOwner(db: Database, ownerUserId: string): Promise<WorkProjectSummary[]> {

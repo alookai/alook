@@ -67,6 +67,8 @@ export type DaemonWebSocketFactory = (url: string, headers: Record<string, strin
 export interface CreateDaemonOptions {
   /** Machine id for this daemon; enables `<5ms` self-machine local proxy routes when set. */
   machineId?: string;
+  /** Optional owner user id exposed on the local bridge health endpoint for multi-account guard. */
+  ownerUserId?: string;
   daemonDir?: string;
   /** Shared daemon data root (`~/.alook/daemon`) used for the OS-private local IPC bridge. */
   daemonDataDir?: string;

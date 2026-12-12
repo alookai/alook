@@ -1,6 +1,7 @@
 "use client"
 
-import { useState, type SyntheticEvent } from "react"
+import { useContext, useState, type SyntheticEvent } from "react"
+import { QueryClientContext } from "@tanstack/react-query"
 import { isPresenceOnline, WORK_CWD_MAX_LENGTH, WORK_PROJECT_NAME_MAX_LENGTH, type WorkProjectSummary } from "@alook/shared"
 import { FolderPlus } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -10,6 +11,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { PresenceStatus } from "@/components/community/presence-status"
 import { checkWorkProjectCwd, useCreateWorkProject } from "@/hooks/community/use-work-threads"
+import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 
 function inferProjectName(cwd: string): string {
@@ -17,9 +19,11 @@ function inferProjectName(cwd: string): string {
   return !cleaned || cleaned === "~" ? "workspace" : cleaned.split(/[\\/]/).at(-1) || "workspace"
 }
 
-export function AddWorkProjectDialog({ open, onOpenChange, machines, onCreated }: {
-  open: boolean; onOpenChange: (open: boolean) => void; machines: readonly MachineSummary[]; onCreated?: (project: WorkProjectSummary) => void
+export function AddWorkProjectDialog({ open, onOpenChange, machines, currentUserId, onCreated }: {
+  open: boolean; onOpenChange: (open: boolean) => void; machines: readonly MachineSummary[]; currentUserId?: string | null; onCreated?: (project: WorkProjectSummary) => void
 }) {
+  const queryClient = useContext(QueryClientContext)
+  const resolvedUserId = currentUserId ?? (queryClient ? getCommunityDbRegistry(queryClient)?.accountId : null) ?? null
   const [machineId, setMachineId] = useState(() => machines.find((m) => isPresenceOnline(m.status))?.id ?? machines[0]?.id ?? "")
   const [cwd, setCwd] = useState("")
   const [name, setName] = useState("")
@@ -39,7 +43,7 @@ export function AddWorkProjectDialog({ open, onOpenChange, machines, onCreated }
     try {
       let gitBranch: string | null | undefined
       if (selectedMachine && isPresenceOnline(selectedMachine.status)) {
-        const check = await checkWorkProjectCwd(effectiveMachineId, trimmedCwd).catch(() => null)
+        const check = await checkWorkProjectCwd(effectiveMachineId, trimmedCwd, resolvedUserId).catch(() => null)
         if (check && !check.exists) {
           setError(check.error || "Directory does not exist on the target machine.")
           return

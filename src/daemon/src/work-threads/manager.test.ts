@@ -871,7 +871,7 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
         bigFakes[i]!.emit({ type: "tool_started", turnId: "d", callId: `tc_${i}_${j}`, name: "Edit", input: { file_path: `/repo/f${j}.ts` } });
       }
     }
-    await vi.waitFor(() => expect(mgrBig.buildReconcileFrame().activeTurns.every((t) => t.streamSeq === 200)).toBe(true));
+    await vi.waitFor(() => expect(mgrBig.buildReconcileFrame().activeTurns.every((t) => t.streamSeq === 199)).toBe(true));
     const bigReconcile = mgrBig.buildReconcileFrame();
     expect(WorkUplinkFrameSchema.safeParse(bigReconcile).success).toBe(true);
     expect(bigReconcile.activeTurns).toHaveLength(32);

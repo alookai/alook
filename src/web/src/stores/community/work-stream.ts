@@ -9,6 +9,7 @@ import {
   type WorkStreamPatch,
   type WorkSubagentProgress,
   type WorkTurnBlock,
+  type WorkTurnTerminalStatus,
 } from "@alook/shared"
 
 type BufferedStreamPatch = {
@@ -23,6 +24,13 @@ export type WorkLiveTurnMeta = {
   subagents?: WorkSubagentProgress[]
 }
 
+type WorkLocalTerminalState = {
+  status: WorkTurnTerminalStatus
+  finalText: string
+  error?: string | null
+  finishedAtMs: number
+}
+
 export type WorkLiveTurnState = {
   channelId: string
   turnId: string
@@ -35,29 +43,134 @@ export type WorkLiveTurnState = {
   sessionPhase?: WorkSessionPhase
   usage?: WorkSessionUsage
   subagents?: WorkSubagentProgress[]
+  localPendingSync?: boolean
+  terminal?: WorkLocalTerminalState
 }
 
 const MAX_FINALIZED_TURN_IDS = 128
 const MAX_BUFFERED_PATCHES = 256
+const MAX_PENDING_TERMINAL_TURNS_PER_CHANNEL = 8
+const EMPTY_PENDING_TERMINAL_TURNS: readonly WorkLiveTurnState[] = Object.freeze([])
 const finalizedTurnIds = new Set<string>()
+const locallyTerminalTurnIds = new Set<string>()
+const turnFinalizedWaiters = new Map<string, Set<(finalized: boolean) => void>>()
 
 export const workStreamStore = new Store<ReadonlyMap<string, WorkLiveTurnState>>(new Map())
+const workPendingTerminalStore = new Store<ReadonlyMap<string, readonly WorkLiveTurnState[]>>(new Map())
 
 export function isWorkTurnFinalized(turnId: string): boolean {
   return finalizedTurnIds.has(turnId)
 }
 
-function markWorkTurnFinalized(turnId: string): void {
-  if (!turnId || finalizedTurnIds.has(turnId)) return
-  finalizedTurnIds.add(turnId)
-  if (finalizedTurnIds.size > MAX_FINALIZED_TURN_IDS) {
-    const oldest = finalizedTurnIds.values().next().value
-    if (oldest) finalizedTurnIds.delete(oldest)
+export function isWorkTurnLocallyTerminal(turnId: string): boolean {
+  return locallyTerminalTurnIds.has(turnId)
+}
+
+export function isWorkTurnEnded(turnId: string): boolean {
+  return finalizedTurnIds.has(turnId) || locallyTerminalTurnIds.has(turnId)
+}
+
+export function isEmptyLocalTerminalTurn(turn: WorkLiveTurnState | null | undefined): boolean {
+  return Boolean(
+    turn?.terminal
+      && turn.blocks.length === 0
+      && turn.terminal.finalText.trim().length === 0
+      && !turn.terminal.error?.trim(),
+  )
+}
+
+function addBoundedTurnId(set: Set<string>, turnId: string): void {
+  if (!turnId || set.has(turnId)) return
+  set.add(turnId)
+  if (set.size > MAX_FINALIZED_TURN_IDS) {
+    const oldest = set.values().next().value
+    if (oldest) set.delete(oldest)
   }
+}
+
+function notifyWorkTurnFinalized(turnId: string, finalized: boolean): void {
+  const waiters = turnFinalizedWaiters.get(turnId)
+  if (!waiters) return
+  turnFinalizedWaiters.delete(turnId)
+  for (const finish of waiters) {
+    finish(finalized)
+  }
+}
+
+function markWorkTurnFinalized(turnId: string): void {
+  if (!turnId) return
+  locallyTerminalTurnIds.delete(turnId)
+  addBoundedTurnId(finalizedTurnIds, turnId)
+  notifyWorkTurnFinalized(turnId, true)
+}
+
+function markWorkTurnLocallyTerminal(turnId: string): void {
+  if (!turnId || finalizedTurnIds.has(turnId)) return
+  addBoundedTurnId(locallyTerminalTurnIds, turnId)
+}
+
+export function waitForWorkTurnFinalized(turnId: string, timeoutMs: number): Promise<boolean> {
+  if (!turnId || finalizedTurnIds.has(turnId)) return Promise.resolve(true)
+  return new Promise<boolean>((resolve) => {
+    let settled = false
+    const finish = (finalized: boolean) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      const set = turnFinalizedWaiters.get(turnId)
+      set?.delete(finish)
+      if (set && set.size === 0) turnFinalizedWaiters.delete(turnId)
+      resolve(finalized)
+    }
+    let set = turnFinalizedWaiters.get(turnId)
+    if (!set) {
+      set = new Set()
+      turnFinalizedWaiters.set(turnId, set)
+    }
+    set.add(finish)
+    const timer = setTimeout(() => finish(false), timeoutMs)
+  })
+}
+
+function archivePendingTerminalTurn(channelId: string, entry: WorkLiveTurnState | undefined): void {
+  if (!entry?.terminal || isWorkTurnFinalized(entry.turnId)) return
+  workPendingTerminalStore.setState((current) => {
+    const existing = current.get(channelId) ?? EMPTY_PENDING_TERMINAL_TURNS
+    if (existing.some((item) => item.turnId === entry.turnId)) return current
+    const nextList = [...existing, entry]
+    const bounded = nextList.length > MAX_PENDING_TERMINAL_TURNS_PER_CHANNEL
+      ? nextList.slice(nextList.length - MAX_PENDING_TERMINAL_TURNS_PER_CHANNEL)
+      : nextList
+    const next = new Map(current)
+    next.set(channelId, bounded)
+    return next
+  })
+}
+
+function removePendingTerminalTurn(channelId: string, turnId?: string): void {
+  workPendingTerminalStore.setState((current) => {
+    const existing = current.get(channelId)
+    if (!existing || existing.length === 0) return current
+    if (!turnId) {
+      const next = new Map(current)
+      next.delete(channelId)
+      return next
+    }
+    const filtered = existing.filter((item) => item.turnId !== turnId)
+    if (filtered.length === existing.length) return current
+    const next = new Map(current)
+    if (filtered.length === 0) next.delete(channelId)
+    else next.set(channelId, filtered)
+    return next
+  })
 }
 
 export function getWorkLiveTurn(channelId: string): WorkLiveTurnState | null {
   return workStreamStore.state.get(channelId) ?? null
+}
+
+export function getWorkPendingTerminalTurns(channelId: string): readonly WorkLiveTurnState[] {
+  return workPendingTerminalStore.state.get(channelId) ?? EMPTY_PENDING_TERMINAL_TURNS
 }
 
 function appendBufferedPatch(
@@ -114,16 +227,21 @@ export function hydrateWorkLiveTurn(
   snapshot: WorkLiveTurnSnapshot | null,
 ): void {
   // Never wipe an active live stream when a REST response returns null.
-  if (!snapshot || isWorkTurnFinalized(snapshot.turnId)) return
+  if (!snapshot || isWorkTurnEnded(snapshot.turnId)) return
   const snapshotMeta: WorkLiveTurnMeta = {
     ...(snapshot.pendingInput !== undefined ? { pendingInput: snapshot.pendingInput } : {}),
     ...(snapshot.sessionPhase !== undefined ? { sessionPhase: snapshot.sessionPhase } : {}),
     ...(snapshot.usage !== undefined ? { usage: snapshot.usage } : {}),
     ...(snapshot.subagents !== undefined ? { subagents: snapshot.subagents } : {}),
   }
+  const currentExisting = workStreamStore.state.get(channelId)
+  if (currentExisting && currentExisting.turnId !== snapshot.turnId && currentExisting.terminal) {
+    archivePendingTerminalTurn(channelId, currentExisting)
+  }
   workStreamStore.setState((current) => {
     const existing = current.get(channelId)
     const sameTurn = existing?.turnId === snapshot.turnId
+    if (sameTurn && existing?.terminal) return current
     const mergedMeta = mergeLiveMeta(existing, snapshotMeta, sameTurn)
     if (sameTurn && existing && existing.streamSeq >= snapshot.streamSeq) {
       if (!hasMetaChanges(existing, mergedMeta)) return current
@@ -158,6 +276,7 @@ export function hydrateWorkLiveTurn(
         : Number.isFinite(parsedStarted) ? parsedStarted : Date.now(),
       needsHydration: remainingBuffered.length > 0,
       bufferedPatches: remainingBuffered,
+      ...(sameTurn && existing?.localPendingSync ? { localPendingSync: true } : {}),
       ...mergedMeta,
     })
     return next
@@ -173,15 +292,130 @@ function hasUpsertableLiveMeta(meta: WorkLiveTurnMeta): boolean {
   )
 }
 
+export function startOptimisticWorkLiveTurn(
+  channelId: string,
+  turnId: string,
+  options?: WorkLiveTurnMeta & { localPendingSync?: boolean },
+): void {
+  if (!turnId || isWorkTurnEnded(turnId)) return
+  const currentExisting = workStreamStore.state.get(channelId)
+  if (currentExisting && currentExisting.turnId !== turnId && currentExisting.terminal) {
+    archivePendingTerminalTurn(channelId, currentExisting)
+  }
+  const { localPendingSync, ...meta } = options ?? {}
+  workStreamStore.setState((current) => {
+    const existing = current.get(channelId)
+    if (existing?.turnId === turnId) {
+      if (existing.terminal) return current
+      const safeMeta: WorkLiveTurnMeta = {
+        ...(meta.pendingInput !== undefined ? { pendingInput: meta.pendingInput } : {}),
+        ...(meta.sessionPhase !== undefined && existing.sessionPhase === undefined
+          ? { sessionPhase: meta.sessionPhase }
+          : {}),
+        ...(meta.usage !== undefined ? { usage: meta.usage } : {}),
+        ...(meta.subagents !== undefined ? { subagents: meta.subagents } : {}),
+      }
+      const mergedMeta = mergeLiveMeta(existing, safeMeta, true)
+      const nextLocalPendingSync = localPendingSync !== undefined ? localPendingSync : existing.localPendingSync
+      if (!hasMetaChanges(existing, mergedMeta) && nextLocalPendingSync === existing.localPendingSync) {
+        return current
+      }
+      const next = new Map(current)
+      next.set(channelId, {
+        ...existing,
+        ...mergedMeta,
+        ...(nextLocalPendingSync !== undefined ? { localPendingSync: nextLocalPendingSync } : {}),
+      })
+      return next
+    }
+    const next = new Map(current)
+    next.set(channelId, {
+      channelId,
+      turnId,
+      streamSeq: -1,
+      blocks: [],
+      startedAtMs: Date.now(),
+      needsHydration: false,
+      bufferedPatches: [],
+      sessionPhase: "starting",
+      ...meta,
+      ...(localPendingSync !== undefined ? { localPendingSync } : {}),
+    })
+    return next
+  })
+}
+
+export function markWorkLiveTurnCloudSynced(channelId: string, turnId: string): void {
+  if (!turnId) return
+  workStreamStore.setState((current) => {
+    const existing = current.get(channelId)
+    if (!existing || existing.turnId !== turnId || !existing.localPendingSync) return current
+    const next = new Map(current)
+    next.set(channelId, { ...existing, localPendingSync: false })
+    return next
+  })
+}
+
+export function applyLocalWorkTurnDone(
+  channelId: string,
+  frame: {
+    turnId: string
+    status: WorkTurnTerminalStatus
+    blocks: WorkTurnBlock[]
+    finalText: string
+    usage?: WorkSessionUsage
+    error?: string
+  },
+): void {
+  if (!frame.turnId || isWorkTurnFinalized(frame.turnId)) return
+  markWorkTurnLocallyTerminal(frame.turnId)
+  const currentExisting = workStreamStore.state.get(channelId)
+  if (currentExisting && currentExisting.turnId !== frame.turnId && currentExisting.terminal) {
+    archivePendingTerminalTurn(channelId, currentExisting)
+  }
+  workStreamStore.setState((current) => {
+    const existing = current.get(channelId)
+    const sameTurn = existing?.turnId === frame.turnId
+    const next = new Map(current)
+    next.set(channelId, {
+      channelId,
+      turnId: frame.turnId,
+      streamSeq: sameTurn && existing ? existing.streamSeq : -1,
+      blocks: frame.blocks,
+      startedAtMs: sameTurn && existing ? existing.startedAtMs : Date.now(),
+      needsHydration: false,
+      bufferedPatches: [],
+      pendingInput: null,
+      localPendingSync: false,
+      ...(frame.usage !== undefined
+        ? { usage: frame.usage }
+        : sameTurn && existing?.usage !== undefined
+          ? { usage: existing.usage }
+          : {}),
+      terminal: {
+        status: frame.status,
+        finalText: frame.finalText,
+        error: frame.error ?? null,
+        finishedAtMs: Date.now(),
+      },
+    })
+    return next
+  })
+}
+
 export function patchWorkLiveTurnMeta(
   channelId: string,
   turnId: string,
   meta: WorkLiveTurnMeta,
 ): void {
-  if (!turnId || isWorkTurnFinalized(turnId)) return
+  if (!turnId || isWorkTurnEnded(turnId)) return
+  const currentExisting = workStreamStore.state.get(channelId)
+  if (currentExisting && currentExisting.turnId !== turnId && currentExisting.terminal && hasUpsertableLiveMeta(meta)) {
+    archivePendingTerminalTurn(channelId, currentExisting)
+  }
   workStreamStore.setState((current) => {
     const existing = current.get(channelId)
-    if (!existing) {
+    if (!existing || (existing.turnId !== turnId && existing.terminal)) {
       if (!hasUpsertableLiveMeta(meta)) return current
       const mergedMeta = mergeLiveMeta(undefined, meta, false)
       const next = new Map(current)
@@ -197,7 +431,7 @@ export function patchWorkLiveTurnMeta(
       })
       return next
     }
-    if (existing.turnId !== turnId) return current
+    if (existing.turnId !== turnId || existing.terminal) return current
     const mergedMeta = mergeLiveMeta(existing, meta, true)
     if (!hasMetaChanges(existing, mergedMeta)) return current
     const next = new Map(current)
@@ -207,10 +441,15 @@ export function patchWorkLiveTurnMeta(
 }
 
 export function applyWorkStreamEvent(event: CommunityWorkStream): void {
-  if (isWorkTurnFinalized(event.turnId)) return
+  if (isWorkTurnEnded(event.turnId)) return
+  const currentExisting = workStreamStore.state.get(event.channelId)
+  if (currentExisting && currentExisting.turnId !== event.turnId && currentExisting.terminal) {
+    archivePendingTerminalTurn(event.channelId, currentExisting)
+  }
   workStreamStore.setState((current) => {
     const existing = current.get(event.channelId)
     const sameTurn = existing?.turnId === event.turnId
+    if (sameTurn && existing?.terminal) return current
     const next = new Map(current)
 
     if (!sameTurn || !existing) {
@@ -300,7 +539,15 @@ export function flushBufferedWorkLiveTurn(channelId: string, turnId?: string): v
 }
 
 export function clearWorkLiveTurn(channelId: string, turnId?: string): void {
-  if (turnId) markWorkTurnFinalized(turnId)
+  if (turnId) {
+    markWorkTurnFinalized(turnId)
+    removePendingTerminalTurn(channelId, turnId)
+  } else {
+    for (const item of getWorkPendingTerminalTurns(channelId)) {
+      markWorkTurnFinalized(item.turnId)
+    }
+    removePendingTerminalTurn(channelId)
+  }
   workStreamStore.setState((current) => {
     const existing = current.get(channelId)
     if (!existing) return current
@@ -313,12 +560,24 @@ export function clearWorkLiveTurn(channelId: string, turnId?: string): void {
 }
 
 export function resetWorkStreamStore(): void {
+  for (const turnId of [...turnFinalizedWaiters.keys()]) {
+    notifyWorkTurnFinalized(turnId, false)
+  }
+  turnFinalizedWaiters.clear()
   finalizedTurnIds.clear()
+  locallyTerminalTurnIds.clear()
   workStreamStore.setState(() => new Map())
+  workPendingTerminalStore.setState(() => new Map())
 }
 
 export function useWorkLiveTurn(channelId: string | null): WorkLiveTurnState | null {
   return useSelector(workStreamStore, (state) => (channelId ? state.get(channelId) ?? null : null))
+}
+
+export function useWorkPendingTerminalTurns(channelId: string | null): readonly WorkLiveTurnState[] {
+  return useSelector(workPendingTerminalStore, (state) =>
+    channelId ? state.get(channelId) ?? EMPTY_PENDING_TERMINAL_TURNS : EMPTY_PENDING_TERMINAL_TURNS,
+  )
 }
 
 export function useWorkLiveTurnId(channelId: string | null): string | null {

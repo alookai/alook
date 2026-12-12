@@ -191,6 +191,7 @@ export const WorkThreadSummarySchema = z.object({
   runtime: z.string(),
   model: z.string().nullable(),
   effort: z.string().nullable(),
+  externalSessionId: z.string().nullable().optional(),
   status: WorkThreadStatusSchema,
   activeTurnId: z.string().nullable(),
   lastError: z.string().nullable(),

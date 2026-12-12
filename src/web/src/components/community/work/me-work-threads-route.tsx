@@ -9,6 +9,7 @@ import { MessageHeader, MessageHeaderMobileBack } from "@/components/community/c
 import { Button } from "@/components/ui/button"
 import { useMachines } from "@/hooks/community/use-machines"
 import { pickDefaultWorkRuntime, useCreateWorkThread, useWorkThreadRouteSync, useWorkThreads } from "@/hooks/community/use-work-threads"
+import { useLocalWorkBridgeSubscription } from "@/hooks/community/use-work-local-win"
 import { workThreadHref, workThreadsHref } from "@/lib/community/navigation/community-route"
 import { COMMUNITY_COLD_ENTRY_FALLBACK, consumeCommunityColdEntryFailure } from "@/lib/community/navigation/last-community-route"
 import { toastApiError } from "@/lib/api/client"
@@ -38,6 +39,7 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
   )
 
   const handleReplaceRoute = useCallback((href: string) => { router.replace(href) }, [router])
+  useLocalWorkBridgeSubscription(routeCommitted, currentUser.id)
   useWorkThreadRouteSync({
     userId: currentUser.id,
     channelId,
@@ -112,7 +114,7 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
       </div>
       {addProjectOpen && (
         <Suspense fallback={null}>
-          <AddWorkProjectDialog open onOpenChange={setAddProjectOpen} machines={machines} onCreated={(p) => { void openThread({ projectId: p.id, machineId: p.machineId, cwd: p.cwd, runtime: p.defaultRuntime }) }} />
+          <AddWorkProjectDialog open onOpenChange={setAddProjectOpen} machines={machines} currentUserId={currentUser.id} onCreated={(p) => { void openThread({ projectId: p.id, machineId: p.machineId, cwd: p.cwd, runtime: p.defaultRuntime }) }} />
         </Suspense>
       )}
     </main>

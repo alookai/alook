@@ -1,7 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 import type { WorkThreadSummary } from "@alook/shared"
-import { applyWorkStreamEvent, resetWorkStreamStore } from "@/stores/community/work-stream"
+import {
+  applyLocalWorkTurnDone,
+  applyWorkStreamEvent,
+  getWorkPendingTerminalTurns,
+  resetWorkStreamStore,
+  startOptimisticWorkLiveTurn,
+  workStreamStore,
+} from "@/stores/community/work-stream"
 import { WorkThreadView } from "./work-thread-view"
 
 const mocks = vi.hoisted(() => ({
@@ -208,6 +215,7 @@ describe("WorkThreadView (Route B)", () => {
       clientNonce: firstNonce,
       mode: "steer",
       attachments: ["att_1"],
+      attachmentRefs: [{ id: "att_1", filename: "shot.png", contentType: "image/png", size: 3 }],
       replyToId: "m_prev",
     })
 
@@ -571,5 +579,66 @@ describe("WorkThreadView (Route B)", () => {
     expect(mocks.updateThreadAsync).toHaveBeenLastCalledWith({ channelId: "ch_wt_1", archived: false })
     expect(mocks.toastDismiss).toHaveBeenCalledWith("toast_undo_2")
     expect(mocks.toastError).toHaveBeenCalled()
+  })
+
+  it("renders local terminal work:turn_done immediately with unlocked composer and atomically hides it when cloud message lands", () => {
+    mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
+    applyLocalWorkTurnDone("ch_wt_1", {
+      turnId: "wt_local_done_1",
+      status: "completed",
+      blocks: [{ kind: "text", text: "Instant local terminal answer" }],
+      finalText: "Instant local terminal answer",
+    })
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const liveRow = view.getByTestId("work-live-turn")
+    expect(liveRow).toHaveAttribute("data-terminal", "completed")
+    expect(view.getByText("Instant local terminal answer")).toBeInTheDocument()
+    // No running status pill while locally terminal, and composer is unlocked back to normal prompt mode
+    expect(view.queryByTestId("work-live-status")).not.toBeInTheDocument()
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Ask Codex (automatic) in ~/work/alook…")
+
+    // Once cloud message (srv:work-turn:<turnId>) lands in dmFeed.messages, live terminal row disappears atomically with zero duplicate
+    mocks.messages = [{ id: "m_persisted_1", workTurn: { turnId: "wt_local_done_1", runtime: "codex" } }]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.queryByTestId("work-live-turn")).not.toBeInTheDocument()
+    expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
+  })
+
+  it("keeps unpersisted Turn 1 visible above active Turn 2 until Turn 1 persists on cloud", () => {
+    mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
+    applyLocalWorkTurnDone("ch_wt_1", {
+      turnId: "wt_turn_1",
+      status: "completed",
+      blocks: [{ kind: "text", text: "Turn 1 unpersisted reply" }],
+      finalText: "Turn 1 unpersisted reply",
+    })
+
+    // Immediately start Turn 2 before Turn 1 persists
+    startOptimisticWorkLiveTurn("ch_wt_1", "wt_turn_2", { sessionPhase: "running", localPendingSync: true })
+    applyWorkStreamEvent({
+      type: "community:work.stream",
+      channelId: "ch_wt_1",
+      turnId: "wt_turn_2",
+      streamSeq: 0,
+      patch: { op: "text_delta", blockIndex: 0, text: "Turn 2 streaming reply" },
+    })
+    mocks.threads = [runningThread({ status: "running", activeTurnId: "wt_turn_2" })]
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const pendingRow = view.getByTestId("work-pending-terminal-wt_turn_1")
+    const liveRow = view.getByTestId("work-live-turn")
+    expect(pendingRow).toHaveAttribute("data-terminal", "completed")
+    expect(pendingRow).toHaveTextContent("Turn 1 unpersisted reply")
+    expect(liveRow).toHaveTextContent("Turn 2 streaming reply")
+    // Turn 1 renders ABOVE Turn 2 in document order
+    expect(pendingRow.compareDocumentPosition(liveRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    // When cloud message for Turn 1 lands, pending row disappears while Turn 2 stays streaming
+    mocks.messages = [{ id: "m_persisted_t1", workTurn: { turnId: "wt_turn_1", runtime: "codex" } }]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.queryByTestId("work-pending-terminal-wt_turn_1")).not.toBeInTheDocument()
+    expect(getWorkPendingTerminalTurns("ch_wt_1")).toEqual([])
+    expect(view.getByTestId("work-live-turn")).toHaveTextContent("Turn 2 streaming reply")
   })
 })

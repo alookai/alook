@@ -119,7 +119,7 @@ export class TurnStreamBridge {
   private pendingDelta: { op: DeltaOp; blockIndex: number; text: string } | null = null;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private syntheticCallSeq = 0;
-  private streamSeq = 0;
+  private streamSeq = -1;
 
   constructor(private readonly opts: TurnStreamBridgeOpts) {
     this.flushIntervalMs = opts.flushIntervalMs ?? 60;
@@ -198,7 +198,7 @@ export class TurnStreamBridge {
     }
     const clamped = clampBlocksPreservingIndices(cloned, WORK_TURN_EMBED_MAX_BYTES);
     return {
-      streamSeq: this.streamSeq > 0 ? this.streamSeq : -1,
+      streamSeq: this.streamSeq,
       blocks: Buffer.byteLength(JSON.stringify(clamped), "utf8") <= 65_536 ? clamped : [],
     };
   }

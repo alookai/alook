@@ -1,20 +1,29 @@
 import { randomUUID } from "node:crypto";
 import {
-  BUILTIN_BACKEND_IDS, getBuiltinBackendCapabilities, type AgentEvent, type AgentSession,
+  type AgentEvent, type AgentSession,
   type BuiltinBackendId, type BuiltinBackendSpecs, type OpenSessionInput, type OpenSessionResult,
 } from "@alook/agent-driver";
-import { createBuiltinAgentDriverSdk, createDefaultAgentDriverHost, type AgentDriverHost } from "@alook/agent-driver/host";
-import { makeRuntimeConfig, resolveModelConfig } from "@alook/shared";
 import {
-  WORK_ERROR_MAX_LENGTH, buildWorkThreadSystemPromptAppend, truncateUtf8,
-  type WorkAttachmentRef, type WorkHostCommand, type WorkPendingInput, type WorkReconcileActiveTurn,
+  buildWorkThreadSystemPromptAppend,
+  type LocalBridgeWorkFrame, type LocalBridgeWorkRespondRequest, type LocalBridgeWorkSendRequest,
+  type LocalBridgeWorkSnapshotResponse, type LocalBridgeWorkSteerRequest, type LocalBridgeWorkStopRequest,
+  type WorkHostCommand, type WorkReconcileActiveTurn,
   type WorkSessionPhase, type WorkSessionUsage, type WorkTurnTerminalStatus, type WorkUplinkFrame,
 } from "@alook/shared/community-cli-contract";
-import type { CredentialBroker } from "../credentials/index.js";
 import type { Logger } from "../logger.js";
-import { withoutNpmExecPackage } from "../npm-environment.js";
-import { toAgentBackendSelection } from "../runtime-config.js";
-import { checkWorkCwd, resolveScratchDir } from "./cwd-check.js";
+import { checkWorkCwd, resolveScratchDir, type WorkCwdCheckResult } from "./cwd-check.js";
+import { LocalWinCoordinator } from "./local-win-coordinator.js";
+import {
+  buildLocalWorkSnapshot, executeCancelUnsyncedLocalTurn, executeLocalWorkRespond,
+  executeLocalWorkSend, executeLocalWorkSteer, executeLocalWorkStop, type LocalWinWorkHost,
+} from "./local-win-handlers.js";
+import {
+  addMapSet, buildEmptyWorkDoneFrame, buildWorkLiveSnapshot, buildWorkPendingSnapshot,
+  buildWorkSessionMetaFrame, cancelAllWorkPendingInputs, clampModelId, deleteMapSet,
+  enqueueWorkPendingInput, formatWorkPrompt, isBuiltinBackendId, normalizeEffort,
+  openWorkDriverSession, removeWorkPendingInput, validSessionId,
+  type PendingWorkInputState, type PendingWorkStartMeta, type WorkSessionSpec, type WorkThreadCliCredential,
+} from "./session-helpers.js";
 import { TurnStreamBridge } from "./turn-bridge.js";
 import {
   SubagentTracker,
@@ -28,26 +37,21 @@ import {
 const FORCE_STOP_MS = 3_000;
 const SUBAGENT_DETAIL_FLUSH_MS = 500;
 const MAX_PENDING_STEERS_PER_TURN = 16;
-const MAX_PENDING_INPUTS_PER_TURN = 32;
-const CLAUDE_WORK_DISALLOWED_TOOLS = "ScheduleWakeup,CronCreate,CronList,CronDelete";
 
 export type WorkSession = AgentSession<BuiltinBackendSpecs, BuiltinBackendId>;
 export type OpenWorkSessionFn = (input: OpenSessionInput<BuiltinBackendSpecs, BuiltinBackendId>) => Promise<OpenSessionResult<BuiltinBackendSpecs, BuiltinBackendId>>;
-export interface WorkThreadCliCredential { broker: CredentialBroker; proxyUrl: string; machineKey: string; agentCliPath?: string }
+export type { WorkThreadCliCredential } from "./session-helpers.js";
 
-interface SessionSpec { runtime: BuiltinBackendId; cwd: string; model: string | null; effort: string | null; systemPromptAppend: string }
-interface PendingInputState { payload: WorkPendingInput; source: "driver" | "tool"; callId?: string; toolName?: string }
-interface PendingStartMeta { turnId: string; runtime: string; model: string | null; effort: string | null; startedAt: string }
 interface ActiveTurn {
   turnId: string; startedAt: string; bridge: TurnStreamBridge; admitting: boolean; drainingSteers: boolean; stopRequested: boolean; settled: boolean;
   pendingSettlement: { status: WorkTurnTerminalStatus; error?: string } | null;
   stopTimer: ReturnType<typeof setTimeout> | null;
   sessionPhase: WorkSessionPhase; compacting: boolean;
-  pendingInputs: PendingInputState[]; usage: WorkSessionUsage | null;
+  pendingInputs: PendingWorkInputState[]; usage: WorkSessionUsage | null;
   subagents: SubagentTracker; subagentTimer: ReturnType<typeof setTimeout> | null;
 }
 interface ManagedThread {
-  readonly channelId: string; readonly session: WorkSession; spec: SessionSpec; started: boolean; closing: boolean;
+  readonly channelId: string; readonly session: WorkSession; spec: WorkSessionSpec; started: boolean; closing: boolean;
   externalSessionId: string | null; resolvedModel: string | null; gitBranch: string | null;
   activeTurn: ActiveTurn | null; lastActivityAt: number; idleTimer: ReturnType<typeof setTimeout> | null;
 }
@@ -58,60 +62,8 @@ export interface WorkThreadManagerOpts {
   isRuntimeHealthy?: (backend: BuiltinBackendId) => boolean; openSession?: OpenWorkSessionFn;
   onActivityChange?: (channelId: string, active: boolean) => void;
   maxSessions?: number; idleTimeoutMs?: number; stopGraceMs?: number; streamFlushMs?: number;
+  cloudSyncFallbackMs?: number; terminalCacheTtlMs?: number;
   now?: () => number; logger?: Logger;
-}
-
-const isBuiltinBackendId = (v: string): v is BuiltinBackendId => (BUILTIN_BACKEND_IDS as readonly string[]).includes(v);
-const normalizeEffort = (b: BuiltinBackendId, raw: string | null): string | null =>
-  raw?.trim() && getBuiltinBackendCapabilities(b).reasoningEffort ? raw.trim().slice(0, 32) : null;
-const clampModelId = (raw: string | null | undefined): string | null => raw?.trim().slice(0, 128) || null;
-const validSessionId = (raw: string | null | undefined): string | null => {
-  const t = raw?.trim();
-  return t && t.length <= 256 ? t : null;
-};
-
-function formatPrompt(prompt: string, attachments?: readonly WorkAttachmentRef[]): string {
-  if (!attachments?.length) return prompt;
-  const block = `[Attached files]\n${attachments.map((a) => `- id=${a.id} filename=${JSON.stringify(a.filename)} (${a.contentType}, ${a.size} bytes) — download: \`$ALOOK_CLI message attachment download --id ${a.id} --out <path>\``).join("\n")}`;
-  return prompt.trim() ? `${prompt}\n\n${block}` : block;
-}
-
-function createDriverHost(channelId: string, cli?: WorkThreadCliCredential): AgentDriverHost {
-  const baseEnv = withoutNpmExecPackage(process.env);
-  if (!cli) return createDefaultAgentDriverHost({ environment: baseEnv });
-  return {
-    async prepareExecution() {
-      const reg = cli.broker.mintWorkThread(channelId, cli.machineKey);
-      return {
-        ok: true,
-        resource: {
-          ...(cli.agentCliPath ? { executablePath: cli.agentCliPath } : {}),
-          environmentLayers: {
-            base: baseEnv, hostStatic: {}, identityProtected: {}, runtimeProtected: {},
-            platformProtected: { ...(cli.agentCliPath ? { ALOOK_CLI: cli.agentCliPath } : {}), ALOOK_WORK_THREAD_ID: channelId },
-            networkProtected: { NO_PROXY: ["127.0.0.1", "localhost", process.env.NO_PROXY].filter(Boolean).join(","), PATH: process.env.PATH },
-            credentialSensitive: { ALOOK_PROXY_URL: cli.proxyUrl, ALOOK_PROXY_TOKEN_FILE: reg.voucherFile },
-          },
-          async release() { cli.broker.revoke(reg.voucher); },
-        },
-      };
-    },
-    onRawOutput() {}, now: () => Date.now(), createId: () => randomUUID(),
-  };
-}
-
-function addMapSet(map: Map<string, Set<string>>, key: string, val: string): void {
-  let set = map.get(key);
-  if (!set) { set = new Set(); map.set(key, set); }
-  set.add(val);
-}
-
-function deleteMapSet(map: Map<string, Set<string>>, key: string, val: string): boolean {
-  const set = map.get(key);
-  if (!set) return false;
-  const removed = set.delete(val);
-  if (set.size === 0) map.delete(key);
-  return removed;
 }
 
 export class WorkThreadManager {
@@ -120,10 +72,11 @@ export class WorkThreadManager {
   private readonly idleTimeoutMs: number;
   private readonly stopGraceMs: number;
   private readonly now: () => number;
+  private readonly localWin: LocalWinCoordinator;
   private readonly sessions = new Map<string, ManagedThread>();
   private readonly locks = new Map<string, Promise<void>>();
   private readonly pendingStartTurns = new Map<string, Set<string>>();
-  private readonly pendingStartMeta = new Map<string, PendingStartMeta[]>();
+  private readonly pendingStartMeta = new Map<string, PendingWorkStartMeta[]>();
   private readonly pendingStops = new Map<string, Set<string>>();
   private readonly pendingSteers = new Map<string, Array<Extract<WorkHostCommand, { type: "work:steer" }>>>();
   private readonly inFlightOpens = new Set<Promise<void>>();
@@ -137,6 +90,77 @@ export class WorkThreadManager {
     this.idleTimeoutMs = opts.idleTimeoutMs ?? 30 * 60_000;
     this.stopGraceMs = opts.stopGraceMs ?? 5_000;
     this.now = opts.now ?? (() => Date.now());
+    this.localWin = new LocalWinCoordinator({
+      sendCloudFrame: opts.sendFrame,
+      cloudSyncFallbackMs: opts.cloudSyncFallbackMs,
+      terminalCacheTtlMs: opts.terminalCacheTtlMs,
+      now: this.now,
+    });
+  }
+
+  subscribeLocalEvents(listener: (frame: LocalBridgeWorkFrame) => void): () => void {
+    return this.localWin.subscribe(listener);
+  }
+
+  checkCwd(cwd: string): WorkCwdCheckResult { return checkWorkCwd(cwd); }
+
+  handleLocalSend(req: LocalBridgeWorkSendRequest) {
+    return executeLocalWorkSend(this.localHost(), this.localWin, req);
+  }
+
+  handleLocalSteer(req: LocalBridgeWorkSteerRequest) {
+    return executeLocalWorkSteer(this.localHost(), this.localWin, req);
+  }
+
+  handleLocalRespond(req: LocalBridgeWorkRespondRequest) {
+    return executeLocalWorkRespond(this.localHost(), this.localWin, req);
+  }
+
+  handleLocalStop(req: LocalBridgeWorkStopRequest) {
+    return executeLocalWorkStop(this.localHost(), req);
+  }
+
+  ackLocalTurnSync(channelId: string, turnId: string): boolean {
+    return this.localWin.ackSync(channelId, turnId);
+  }
+
+  cancelUnsyncedLocalTurn(channelId: string, turnId: string): boolean {
+    return executeCancelUnsyncedLocalTurn(this.localHost(), this.localWin, channelId, turnId);
+  }
+
+  getLocalSnapshot(channelId: string): LocalBridgeWorkSnapshotResponse {
+    return buildLocalWorkSnapshot(this.localHost(), this.localWin, channelId);
+  }
+
+  private localHost(): LocalWinWorkHost {
+    return {
+      isClosing: () => this.closing,
+      isRuntimeHealthy: (backend) => this.isRuntimeHealthy(backend),
+      now: () => this.now(),
+      getActiveTurnState: (channelId) => {
+        const turn = this.sessions.get(channelId)?.activeTurn;
+        return turn ? { turnId: turn.turnId, settled: turn.settled, stopRequested: turn.stopRequested, hasPendingInput: (id) => turn.pendingInputs.some((i) => i.payload.requestId === id) } : null;
+      },
+      getPendingStartTurnIds: (channelId) => this.pendingStartTurns.get(channelId),
+      hasPendingStop: (channelId, turnId) => Boolean(this.pendingStops.get(channelId)?.has(turnId)),
+      getLiveSnapshot: (channelId) => {
+        const entry = this.sessions.get(channelId);
+        const turn = entry?.activeTurn;
+        if (entry && turn && !turn.settled && !this.localWin.isCancelledUnsynced(channelId, turn.turnId)) return buildWorkLiveSnapshot(entry, turn);
+        const meta = this.pendingStartMeta.get(channelId)?.find((m) => !this.localWin.isCancelledUnsynced(channelId, m.turnId));
+        if (meta) return buildWorkPendingSnapshot(channelId, meta);
+        return null;
+      },
+      startLocalSend: (cmd) => {
+        const startMeta = this.registerPendingStart(cmd);
+        void this.runPendingSend(cmd, startMeta).catch((err) => {
+          this.opts.logger?.warn("local work send failed", { channelId: cmd.channelId, turnId: cmd.turnId, error: err instanceof Error ? err.message : String(err) });
+        });
+      },
+      dispatchLocalSteer: (cmd) => { void this.dispatchSteer(cmd); },
+      dispatchLocalRespond: (cmd) => { void this.dispatchRespond(cmd); },
+      dispatchStop: (channelId, turnId) => { void this.handleStop(channelId, turnId); },
+    };
   }
 
   async handleCommand(cmd: WorkHostCommand): Promise<void> {
@@ -150,7 +174,17 @@ export class WorkThreadManager {
     if (cmd.type === "work:stop") return this.handleStop(cmd.channelId, cmd.turnId);
     if (cmd.type === "work:steer") return this.handleSteer(cmd);
     if (cmd.type === "work:respond") return this.handleRespond(cmd);
-    const startMeta: PendingStartMeta = {
+    if (this.localWin.isKnownLocalTurn(cmd.channelId, cmd.turnId)) {
+      this.localWin.ackSync(cmd.channelId, cmd.turnId);
+      return;
+    }
+    this.localWin.clearTerminalForChannel(cmd.channelId);
+    const startMeta = this.registerPendingStart(cmd);
+    await this.runPendingSend(cmd, startMeta);
+  }
+
+  private registerPendingStart(cmd: Extract<WorkHostCommand, { type: "work:send" }>): PendingWorkStartMeta {
+    const startMeta: PendingWorkStartMeta = {
       turnId: cmd.turnId,
       runtime: cmd.runtime,
       model: clampModelId(cmd.model),
@@ -159,6 +193,10 @@ export class WorkThreadManager {
     };
     addMapSet(this.pendingStartTurns, cmd.channelId, cmd.turnId);
     this.pushPendingStartMeta(cmd.channelId, startMeta);
+    return startMeta;
+  }
+
+  private async runPendingSend(cmd: Extract<WorkHostCommand, { type: "work:send" }>, startMeta: PendingWorkStartMeta): Promise<void> {
     try {
       await this.serialize(cmd.channelId, () => this.handleSend(cmd, startMeta));
     } finally {
@@ -172,7 +210,11 @@ export class WorkThreadManager {
     }
   }
 
-  private pushPendingStartMeta(channelId: string, meta: PendingStartMeta, toFront = false): void {
+  private emitWorkFrame(frame: LocalBridgeWorkFrame): void {
+    this.localWin.emitFrame(frame);
+  }
+
+  private pushPendingStartMeta(channelId: string, meta: PendingWorkStartMeta, toFront = false): void {
     const queue = this.pendingStartMeta.get(channelId) ?? [];
     if (queue.includes(meta)) return;
     if (toFront) queue.unshift(meta);
@@ -180,7 +222,7 @@ export class WorkThreadManager {
     this.pendingStartMeta.set(channelId, queue);
   }
 
-  private removePendingStartMeta(channelId: string, meta: PendingStartMeta): void {
+  private removePendingStartMeta(channelId: string, meta: PendingWorkStartMeta): void {
     const queue = this.pendingStartMeta.get(channelId);
     if (!queue) return;
     const idx = queue.indexOf(meta);
@@ -192,49 +234,31 @@ export class WorkThreadManager {
     const activeTurns: WorkReconcileActiveTurn[] = [];
     const warmChannelIds: string[] = [];
     const coveredChannels = new Set<string>();
+    const pendingDoneTurns = this.localWin.getPendingDoneTurns();
+    const pendingDoneChannels = new Set(pendingDoneTurns.map((t) => t.channelId));
     for (const entry of this.sessions.values()) {
       const turn = entry.activeTurn;
       if (turn && !turn.settled) {
-        coveredChannels.add(entry.channelId);
-        if (activeTurns.length < 64) {
-          const snap = turn.bridge.snapshot();
-          const subagents = turn.subagents.list();
-          const model = clampModelId(entry.resolvedModel ?? entry.spec.model);
-          const effort = entry.spec.effort?.slice(0, 32) || null;
-          activeTurns.push({
-            channelId: entry.channelId.slice(0, 128),
-            turnId: turn.turnId.slice(0, 128),
-            runtime: entry.spec.runtime.slice(0, 64),
-            model,
-            effort,
-            streamSeq: snap.streamSeq,
-            blocks: snap.blocks,
-            startedAt: turn.startedAt,
-            pendingInput: turn.pendingInputs[0]?.payload ?? null,
-            sessionPhase: turn.sessionPhase,
-            ...(turn.usage ? { usage: turn.usage } : {}),
-            ...(subagents.length > 0 ? { subagents } : {}),
-          });
+        if (!this.localWin.isCancelledUnsynced(entry.channelId, turn.turnId)) {
+          coveredChannels.add(entry.channelId);
+          if (activeTurns.length < 64) {
+            activeTurns.push(buildWorkLiveSnapshot(entry, turn));
+          }
         }
-      } else if (!entry.closing && entry.started && !this.pendingStartMeta.has(entry.channelId) && warmChannelIds.length < 64) {
+      } else if (!entry.closing && entry.started && !this.pendingStartMeta.has(entry.channelId) && !pendingDoneChannels.has(entry.channelId) && warmChannelIds.length < 64) {
         warmChannelIds.push(entry.channelId.slice(0, 128));
       }
     }
     for (const [channelId, queue] of this.pendingStartMeta) {
-      const meta = queue[0];
+      const meta = queue.find((m) => !this.localWin.isCancelledUnsynced(channelId, m.turnId));
       if (!meta || coveredChannels.has(channelId) || activeTurns.length >= 64) continue;
-      activeTurns.push({
-        channelId: channelId.slice(0, 128),
-        turnId: meta.turnId.slice(0, 128),
-        runtime: meta.runtime.slice(0, 64),
-        model: meta.model,
-        effort: meta.effort,
-        streamSeq: -1,
-        blocks: [],
-        startedAt: meta.startedAt,
-        pendingInput: null,
-        sessionPhase: "starting",
-      });
+      coveredChannels.add(channelId);
+      activeTurns.push(buildWorkPendingSnapshot(channelId, meta));
+    }
+    for (const pending of pendingDoneTurns) {
+      if (coveredChannels.has(pending.channelId) || activeTurns.length >= 64) continue;
+      coveredChannels.add(pending.channelId);
+      activeTurns.push(pending);
     }
     return shrinkReconcileFrame({
       type: "work:reconcile",
@@ -264,6 +288,7 @@ export class WorkThreadManager {
     this.pendingStartTurns.clear();
     this.pendingStartMeta.clear();
     this.pendingSteers.clear();
+    this.localWin.clearOnShutdown();
   }
 
   async closeAll(): Promise<void> {
@@ -283,21 +308,10 @@ export class WorkThreadManager {
   }
 
   private sendEmptyDone(channelId: string, turnId: string, status: WorkTurnTerminalStatus, extra?: { error?: string; entry?: ManagedThread }): void {
-    const e = extra?.entry;
-    const sid = validSessionId(e?.externalSessionId);
-    const model = clampModelId(e?.resolvedModel);
-    const effort = e?.spec.effort?.slice(0, 32) || null;
-    this.opts.sendFrame({
-      type: "work:turn_done", channelId, turnId, status, blocks: [], finalText: "",
-      ...(sid ? { externalSessionId: sid } : {}),
-      ...(model ? { resolvedModel: model } : {}),
-      ...(effort ? { resolvedEffort: effort } : {}),
-      ...(e ? { gitBranch: e.gitBranch } : {}),
-      ...(extra?.error ? { error: truncateUtf8(extra.error, WORK_ERROR_MAX_LENGTH) } : {}),
-    });
+    this.emitWorkFrame(buildEmptyWorkDoneFrame(channelId, turnId, status, extra));
   }
 
-  private async handleSend(cmd: Extract<WorkHostCommand, { type: "work:send" }>, startMeta: PendingStartMeta): Promise<void> {
+  private async handleSend(cmd: Extract<WorkHostCommand, { type: "work:send" }>, startMeta: PendingWorkStartMeta): Promise<void> {
     if (this.closing) return;
     const fail = (error: string) => this.sendEmptyDone(cmd.channelId, cmd.turnId, "failed", { error });
     if (!isBuiltinBackendId(cmd.runtime) || !this.isRuntimeHealthy(cmd.runtime)) return fail(`Runtime "${cmd.runtime}" is not available on this machine`);
@@ -310,7 +324,7 @@ export class WorkThreadManager {
       try { resolvedCwd = resolveScratchDir(cmd.channelId, this.opts.scratchRootDir); }
       catch (err) { return fail(err instanceof Error ? err.message : "Failed to prepare scratch directory"); }
     }
-    const spec: SessionSpec = {
+    const spec: WorkSessionSpec = {
       runtime: cmd.runtime, cwd: resolvedCwd, model: clampModelId(cmd.model),
       effort: normalizeEffort(cmd.runtime, cmd.effort), systemPromptAppend: cmd.systemPromptAppend?.trim() || buildWorkThreadSystemPromptAppend(),
     };
@@ -320,6 +334,9 @@ export class WorkThreadManager {
     if (entry?.activeTurn && !entry.activeTurn.settled) return entry.activeTurn.turnId === cmd.turnId ? undefined : fail("Thread already has an active turn");
     if (entry) this.clearIdleTimer(entry);
     let resumeSessionId = cmd.externalSessionId?.trim() || undefined;
+    if (!entry && !resumeSessionId) {
+      resumeSessionId = this.localWin.getCachedExternalSession(cmd.channelId, spec.runtime, spec.cwd) ?? undefined;
+    }
     if (entry) {
       const sameModel = entry.spec.model === spec.model || (spec.model !== null && entry.resolvedModel === spec.model);
       const sameBase = entry.spec.runtime === spec.runtime && entry.spec.cwd === spec.cwd && sameModel && entry.spec.systemPromptAppend === spec.systemPromptAppend;
@@ -349,7 +366,7 @@ export class WorkThreadManager {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         if (this.closing) return;
         if (!entry) {
-          this.opts.sendFrame({
+          this.emitWorkFrame({
             type: "work:session",
             channelId: cmd.channelId.slice(0, 128),
             turnId: cmd.turnId.slice(0, 128),
@@ -381,20 +398,21 @@ export class WorkThreadManager {
         entry.lastActivityAt = this.now();
         if (deleteMapSet(this.pendingStops, cmd.channelId, cmd.turnId)) {
           this.sendEmptyDone(cmd.channelId, cmd.turnId, "interrupted", { entry });
-          this.scheduleIdleClose(entry);
+          if (!entry.started) await this.closeSession(cmd.channelId, "owner_request");
+          else this.scheduleIdleClose(entry);
           return;
         }
         const activeTurn: ActiveTurn = {
           turnId: cmd.turnId, startedAt, admitting: true, drainingSteers: false, pendingSettlement: null, stopRequested: false, stopTimer: null, settled: false,
           sessionPhase: entry.started ? "running" : "starting", compacting: false, pendingInputs: [], usage: null,
           subagents: new SubagentTracker(), subagentTimer: null,
-          bridge: new TurnStreamBridge({ channelId: cmd.channelId, turnId: cmd.turnId, runtime: spec.runtime, cwd: resolvedCwd, emitStream: (f) => this.opts.sendFrame(f), flushIntervalMs: this.opts.streamFlushMs, now: this.now }),
+          bridge: new TurnStreamBridge({ channelId: cmd.channelId, turnId: cmd.turnId, runtime: spec.runtime, cwd: resolvedCwd, emitStream: (f) => this.emitWorkFrame(f), flushIntervalMs: this.opts.streamFlushMs, now: this.now }),
         };
         entry.activeTurn = activeTurn;
         this.removePendingStartMeta(cmd.channelId, startMeta);
         this.opts.onActivityChange?.(cmd.channelId, true);
         this.emitSessionMeta(entry, cmd.turnId);
-        const msg = { id: cmd.turnId, kind: "user" as const, text: formatPrompt(cmd.prompt, cmd.attachments) };
+        const msg = { id: cmd.turnId, kind: "user" as const, text: formatWorkPrompt(cmd.prompt, cmd.attachments) };
         let receipt: Awaited<ReturnType<WorkSession["start"]>>;
         try { receipt = entry.started ? await entry.session.send(msg) : await entry.session.start(msg); }
         catch (err) {
@@ -410,6 +428,7 @@ export class WorkThreadManager {
         if (receipt.status !== "accepted" && receipt.status !== "queued") {
           const errCode = "error" in receipt && receipt.error ? receipt.error.code : undefined;
           if (attempt === 0 && !entry.started && resumeSessionId && errCode === "reset_required" && !activeTurn.stopRequested) {
+            this.localWin.forgetExternalSession(cmd.channelId);
             this.pushPendingStartMeta(cmd.channelId, startMeta, true);
             this.clearTurn(entry, activeTurn, true, true);
             await this.closeSession(cmd.channelId, "reset");
@@ -450,7 +469,13 @@ export class WorkThreadManager {
 
   private async handleSteer(cmd: Extract<WorkHostCommand, { type: "work:steer" }>): Promise<void> {
     if (this.closing) return;
-    if (!formatPrompt(cmd.prompt, cmd.attachments).trim()) return;
+    if (!formatWorkPrompt(cmd.prompt, cmd.attachments).trim()) return;
+    if (!this.localWin.markSteerFirstSeen(cmd.channelId, cmd.turnId, cmd.steerId)) return;
+    await this.dispatchSteer(cmd);
+  }
+
+  private async dispatchSteer(cmd: Extract<WorkHostCommand, { type: "work:steer" }>): Promise<void> {
+    if (this.closing) return;
     const entry = this.sessions.get(cmd.channelId);
     const activeTurn = entry?.activeTurn;
     const key = `${cmd.channelId}:${cmd.turnId}`;
@@ -482,7 +507,7 @@ export class WorkThreadManager {
         if (!queue || queue.length === 0) break;
         const next = queue.shift()!;
         if (queue.length === 0) this.pendingSteers.delete(key);
-        const text = formatPrompt(next.prompt, next.attachments);
+        const text = formatWorkPrompt(next.prompt, next.attachments);
         if (text.trim()) await this.deliverSteer(entry, activeTurn, next, text);
       }
     } finally {
@@ -520,12 +545,18 @@ export class WorkThreadManager {
   }
 
   private async handleRespond(cmd: Extract<WorkHostCommand, { type: "work:respond" }>): Promise<void> {
+    if (this.closing || this.localWin.hasSeenRespond(cmd.channelId, cmd.turnId, cmd.requestId)) return;
+    await this.dispatchRespond(cmd);
+  }
+
+  private async dispatchRespond(cmd: Extract<WorkHostCommand, { type: "work:respond" }>): Promise<void> {
     if (this.closing) return;
     const entry = this.sessions.get(cmd.channelId);
     const activeTurn = entry?.activeTurn;
     if (!entry || !activeTurn || activeTurn.settled || activeTurn.turnId !== cmd.turnId) return;
     const pending = this.removePendingInput(entry, activeTurn, (item) => item.payload.requestId === cmd.requestId, true);
     if (!pending) return;
+    this.localWin.markRespondFirstSeen(cmd.channelId, cmd.turnId, cmd.requestId);
     if (pending.source === "driver") {
       try {
         await entry.session.respondToInput?.({
@@ -560,6 +591,7 @@ export class WorkThreadManager {
     const activeTurn = entry?.activeTurn;
     if (!entry || !activeTurn || activeTurn.settled) {
       if (this.pendingStartTurns.get(channelId)?.has(turnId)) { addMapSet(this.pendingStops, channelId, turnId); return; }
+      if (this.localWin.hasSettledTurn(channelId, turnId)) return;
       this.sendEmptyDone(channelId, turnId, "interrupted", entry ? { entry } : undefined);
       return;
     }
@@ -603,27 +635,9 @@ export class WorkThreadManager {
     void combined.finally(() => { if (this.stoppingSessions.get(channelId) === combined) this.stoppingSessions.delete(channelId); });
   }
 
-  private async openSession(channelId: string, spec: SessionSpec, gitBranch: string | null, resumeSessionId?: string): Promise<{ ok: true; entry: ManagedThread } | { ok: false; error: string }> {
-    const selected = toAgentBackendSelection(makeRuntimeConfig({
-      runtime: spec.runtime, model: resolveModelConfig(spec.model), reasoningEffort: spec.effort ?? undefined,
-      ...(spec.runtime === "claude" ? { disallowedTools: CLAUDE_WORK_DISALLOWED_TOOLS } : {}),
-    }));
-    const openInput: OpenSessionInput<BuiltinBackendSpecs, BuiltinBackendId> = {
-      backend: selected.backend,
-      launch: {
-        workingDirectory: spec.cwd,
-        instructions: { format: "markdown", content: spec.systemPromptAppend, delivery: "append_only" },
-        resumeSessionId,
-        launchId: `work_${channelId}_${randomUUID().slice(0, 8)}`,
-        streamDeltas: true,
-        interactivePermissions: true,
-      },
-      config: selected.config as never,
-    };
+  private async openSession(channelId: string, spec: WorkSessionSpec, gitBranch: string | null, resumeSessionId?: string): Promise<{ ok: true; entry: ManagedThread } | { ok: false; error: string }> {
     try {
-      const opened = this.opts.openSession
-        ? await this.opts.openSession(openInput)
-        : (await createBuiltinAgentDriverSdk({ host: createDriverHost(channelId, this.opts.cliCredential) }).open(openInput as never)) as OpenSessionResult<BuiltinBackendSpecs, BuiltinBackendId>;
+      const opened = await openWorkDriverSession({ channelId, spec, resumeSessionId, cliCredential: this.opts.cliCredential, openSession: this.opts.openSession });
       if (!opened.ok) return { ok: false, error: opened.error.message };
       return { ok: true, entry: { channelId, session: opened.session, spec, started: false, externalSessionId: resumeSessionId ?? null, resolvedModel: spec.model, gitBranch, activeTurn: null, lastActivityAt: this.now(), idleTimer: null, closing: false } };
     } catch (err) {
@@ -657,7 +671,11 @@ export class WorkThreadManager {
     switch (event.type) {
       case "session_started": {
         const sid = validSessionId(event.backendSessionId);
-        if (sid && sid !== entry.externalSessionId) { entry.externalSessionId = sid; if (entry.activeTurn) this.emitSessionMeta(entry, entry.activeTurn.turnId); }
+        if (sid && sid !== entry.externalSessionId) {
+          entry.externalSessionId = sid;
+          this.localWin.rememberExternalSession(entry.channelId, entry.spec.runtime, entry.spec.cwd, sid);
+          if (entry.activeTurn) this.emitSessionMeta(entry, entry.activeTurn.turnId);
+        }
         return;
       }
       case "turn_started": {
@@ -777,7 +795,10 @@ export class WorkThreadManager {
         const turn = entry.activeTurn;
         if (!turn || turn.settled) return;
         const sid = validSessionId(event.result.backendSessionId);
-        if (sid) entry.externalSessionId = sid;
+        if (sid) {
+          entry.externalSessionId = sid;
+          this.localWin.rememberExternalSession(entry.channelId, entry.spec.runtime, entry.spec.cwd, sid);
+        }
         const status: WorkTurnTerminalStatus = turn.stopRequested || event.result.outcome === "interrupted" ? "interrupted" : event.result.outcome === "failed" ? "failed" : "completed";
         this.settleOrDefer(entry, turn, status, event.result.outcome === "failed" ? event.result.error.message : undefined);
         if (!turn.admitting) this.scheduleIdleClose(entry);
@@ -796,68 +817,21 @@ export class WorkThreadManager {
     }
   }
 
-  private enqueuePendingInput(entry: ManagedThread, turn: ActiveTurn, item: PendingInputState): void {
-    if (turn.pendingInputs.some((existing) => existing.payload.requestId === item.payload.requestId)) return;
-    if (turn.pendingInputs.length >= MAX_PENDING_INPUTS_PER_TURN) {
-      if (item.source === "driver") {
-        void entry.session.respondToInput?.({ requestId: item.payload.requestId }).catch(() => {});
-      }
-      return;
-    }
-    turn.pendingInputs.push(item);
-    if (turn.pendingInputs.length === 1) {
-      turn.sessionPhase = "waiting_input";
-      this.opts.sendFrame({
-        type: "work:waiting_input",
-        channelId: entry.channelId.slice(0, 128),
-        turnId: turn.turnId.slice(0, 128),
-        pendingInput: item.payload,
-      });
-    }
+  private enqueuePendingInput(entry: ManagedThread, turn: ActiveTurn, item: PendingWorkInputState): void {
+    enqueueWorkPendingInput(entry, turn, item, (frame) => this.emitWorkFrame(frame));
   }
 
   private removePendingInput(
     entry: ManagedThread,
     turn: ActiveTurn,
-    predicate: (item: PendingInputState) => boolean,
+    predicate: (item: PendingWorkInputState) => boolean,
     emitFrame: boolean,
-  ): PendingInputState | null {
-    const idx = turn.pendingInputs.findIndex(predicate);
-    if (idx < 0) return null;
-    const [removed] = turn.pendingInputs.splice(idx, 1);
-    if (idx === 0) {
-      const nextHead = turn.pendingInputs[0]?.payload ?? null;
-      turn.sessionPhase = nextHead ? "waiting_input" : turn.compacting ? "compacting" : "running";
-      if (emitFrame) {
-        this.opts.sendFrame({
-          type: "work:waiting_input",
-          channelId: entry.channelId.slice(0, 128),
-          turnId: turn.turnId.slice(0, 128),
-          pendingInput: nextHead,
-        });
-        if (!nextHead && turn.compacting) this.emitSessionMeta(entry, turn.turnId);
-      }
-    }
-    return removed ?? null;
+  ): PendingWorkInputState | null {
+    return removeWorkPendingInput(entry, turn, predicate, emitFrame, (frame) => this.emitWorkFrame(frame), () => this.emitSessionMeta(entry, turn.turnId));
   }
 
   private cancelAllPendingInputs(entry: ManagedThread, turn: ActiveTurn, emitClear: boolean): void {
-    if (turn.pendingInputs.length === 0) return;
-    const items = turn.pendingInputs.splice(0);
-    turn.sessionPhase = turn.compacting ? "compacting" : "running";
-    for (const item of items) {
-      if (item.source === "driver") {
-        void entry.session.respondToInput?.({ requestId: item.payload.requestId }).catch(() => {});
-      }
-    }
-    if (emitClear) {
-      this.opts.sendFrame({
-        type: "work:waiting_input",
-        channelId: entry.channelId.slice(0, 128),
-        turnId: turn.turnId.slice(0, 128),
-        pendingInput: null,
-      });
-    }
+    cancelAllWorkPendingInputs(entry, turn, emitClear, (frame) => this.emitWorkFrame(frame));
   }
 
   private emitSubagents(entry: ManagedThread, turn: ActiveTurn, immediate: boolean): void {
@@ -875,24 +849,8 @@ export class WorkThreadManager {
   }
 
   private emitSessionMeta(entry: ManagedThread, turnId: string): void {
-    const sid = validSessionId(entry.externalSessionId);
-    const model = clampModelId(entry.resolvedModel);
-    const effort = entry.spec.effort?.slice(0, 32) || null;
-    const turn = entry.activeTurn?.turnId === turnId ? entry.activeTurn : null;
-    const subagents = turn ? turn.subagents.list() : [];
-    if (!sid && !model && !effort && entry.gitBranch === null && !turn?.sessionPhase && !turn?.usage && subagents.length === 0) return;
-    this.opts.sendFrame({
-      type: "work:session",
-      channelId: entry.channelId.slice(0, 128),
-      turnId: turnId.slice(0, 128),
-      gitBranch: entry.gitBranch,
-      ...(sid ? { externalSessionId: sid } : {}),
-      ...(model ? { resolvedModel: model } : {}),
-      ...(effort ? { resolvedEffort: effort } : {}),
-      ...(turn?.sessionPhase ? { sessionPhase: turn.sessionPhase } : {}),
-      ...(turn?.usage ? { usage: turn.usage } : {}),
-      ...(subagents.length > 0 ? { subagents } : {}),
-    });
+    const frame = buildWorkSessionMetaFrame(entry, turnId);
+    if (frame) this.emitWorkFrame(frame);
   }
 
   private settleOrDefer(entry: ManagedThread, turn: ActiveTurn, status: WorkTurnTerminalStatus, error?: string): void {
@@ -922,12 +880,20 @@ export class WorkThreadManager {
     this.clearTurn(entry, turn, false);
     deleteMapSet(this.pendingStartTurns, entry.channelId, turn.turnId);
     deleteMapSet(this.pendingStops, entry.channelId, turn.turnId);
-    this.opts.sendFrame(done);
+    this.emitWorkFrame(done);
   }
 
   private async closeSession(channelId: string, reason: "owner_request" | "idle_timeout" | "reset"): Promise<void> {
     const entry = this.sessions.get(channelId);
-    if (!entry) return;
+    if (!entry) {
+      if (reason === "owner_request" || reason === "reset") this.localWin.forgetExternalSession(channelId);
+      return;
+    }
+    if (reason === "owner_request" || reason === "reset") {
+      this.localWin.forgetExternalSession(channelId);
+    } else if (entry.externalSessionId) {
+      this.localWin.rememberExternalSession(channelId, entry.spec.runtime, entry.spec.cwd, entry.externalSessionId);
+    }
     this.sessions.delete(channelId); this.clearIdleTimer(entry); entry.closing = true;
     if (entry.activeTurn && !entry.activeTurn.settled && !entry.activeTurn.admitting) this.settleTurn(entry, entry.activeTurn, "interrupted");
     else if (entry.activeTurn && !entry.activeTurn.settled) this.cancelAllPendingInputs(entry, entry.activeTurn, false);
