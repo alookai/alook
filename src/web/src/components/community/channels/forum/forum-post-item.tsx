@@ -196,6 +196,7 @@ export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUs
         onFocusCapture={activateMenu}
         onContextMenuCapture={activateMenu}
         onPointerDownCapture={activateMenu}
+        onTouchStartCapture={activateMenu}
         onKeyDownCapture={activateMenu}
         render={<div className="w-full" />}
       >
