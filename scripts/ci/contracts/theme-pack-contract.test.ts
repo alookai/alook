@@ -50,6 +50,7 @@ interface ParsedCssRule {
   selector: string
   customProperties: Set<string>
   properties: Set<string>
+  importantProperties: Set<string>
 }
 
 function stripCssComments(css: string): string {
@@ -126,23 +127,27 @@ function parseTopLevelCssRules(css: string): ParsedCssRule[] {
 
     const body = cleaned.slice(bodyStart, index - 1)
     if (header.startsWith("@")) {
-      rules.push(...parseTopLevelCssRules(body))
+      if (!header.startsWith("@keyframes")) rules.push(...parseTopLevelCssRules(body))
       continue
     }
 
     const customProperties = new Set<string>()
     const properties = new Set<string>()
+    const importantProperties = new Set<string>()
     for (const statement of body.split(";")) {
       const colonIdx = statement.indexOf(":")
       if (colonIdx === -1) continue
       const prop = statement.slice(0, colonIdx).trim()
       if (!prop) continue
       properties.add(prop)
+      if (/!important\s*$/i.test(statement.slice(colonIdx + 1))) {
+        importantProperties.add(prop)
+      }
       if (prop.startsWith("--")) {
         customProperties.add(prop.slice(2))
       }
     }
-    rules.push({ selector: header, customProperties, properties })
+    rules.push({ selector: header, customProperties, properties, importantProperties })
   }
 
   return rules
@@ -163,6 +168,87 @@ const PACK_CSS_PATHS: Readonly<Record<string, { paths: readonly string[]; themeS
     themeSelector: ".theme",
     strictServerPack: true,
   },
+}
+
+function splitCssSelectorList(selectorList: string): string[] {
+  const selectors: string[] = []
+  let start = 0
+  let parenDepth = 0
+  let bracketDepth = 0
+  let quote: string | null = null
+  for (let i = 0; i < selectorList.length; i += 1) {
+    const ch = selectorList[i]!
+    if (quote) {
+      if (ch === "\\") { i += 1; continue }
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === "'") quote = ch
+    else if (ch === "(") parenDepth += 1
+    else if (ch === ")" && parenDepth > 0) parenDepth -= 1
+    else if (ch === "[") bracketDepth += 1
+    else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1
+    else if (ch === "," && parenDepth === 0 && bracketDepth === 0) {
+      const part = selectorList.slice(start, i).replace(/\s+/g, " ").trim()
+      if (part) selectors.push(part)
+      start = i + 1
+    }
+  }
+  const tail = selectorList.slice(start).replace(/\s+/g, " ").trim()
+  if (tail) selectors.push(tail)
+  return selectors
+}
+
+function extractPseudoSelectorArgs(selector: string): string[] {
+  const inner: string[] = []
+  const re = /:(?:is|where)\(/g
+  let match: RegExpExecArray | null
+  while ((match = re.exec(selector)) !== null) {
+    let i = match.index + match[0].length
+    let depth = 1
+    let quote: string | null = null
+    while (i < selector.length && depth > 0) {
+      const ch = selector[i]!
+      if (quote) {
+        if (ch === "\\") { i += 2; continue }
+        if (ch === quote) quote = null
+      } else if (ch === '"' || ch === "'") quote = ch
+      else if (ch === "(") depth += 1
+      else if (ch === ")") depth -= 1
+      i += 1
+    }
+    if (depth === 0) {
+      inner.push(...splitCssSelectorList(selector.slice(match.index + match[0].length, i - 1)))
+    }
+  }
+  return inner
+}
+
+function stripBalancedParens(selector: string): string {
+  let out = ""
+  let depth = 0
+  let quote: string | null = null
+  for (let i = 0; i < selector.length; i += 1) {
+    const ch = selector[i]!
+    if (quote) {
+      if (ch === "\\") { i += 1; continue }
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      if (depth === 0) out += ch
+    } else if (ch === "(") {
+      if (depth === 0) out += "("
+      depth += 1
+    } else if (ch === ")" && depth > 0) {
+      depth -= 1
+      if (depth === 0) out += ")"
+    } else if (depth === 0) {
+      out += ch
+    }
+  }
+  return out
 }
 
 function readPackRules(entry: { paths: readonly string[] }): ParsedCssRule[] {
@@ -337,5 +423,39 @@ describe("theme pack architecture contract", () => {
       bareShellThemeBackgrounds,
       "bare html[data-community-shell-active] .alook-tn must not paint background-color onto scoped overlays/hosts",
     ).toEqual([])
+  })
+
+  it("blocks broad descendant svg/span/* overrides and bare span slot-child traps across all theme packs", () => {
+    const broadDescendantRe = /(?<!>)\s+(?:svg|span|\*)(?=\s|$|[:.[,)])/
+    const barePresenceSpanRe = /\[data-slot="presence-status"\][^,{]*?(?:>\s*|\s+)span(?=\s|$|[:.[,)])/
+    const bareDirectSpanOrStarRe = />\s*(?:span|\*)\s*$/
+    const violations: string[] = []
+
+    for (const [packId, entry] of Object.entries(PACK_CSS_PATHS)) {
+      for (const rule of readPackRules(entry)) {
+        const topSelectors = splitCssSelectorList(rule.selector)
+        for (const sel of topSelectors) {
+          const clausesToCheck = [stripBalancedParens(sel), ...extractPseudoSelectorArgs(sel)]
+          for (const clause of clausesToCheck) {
+            if (broadDescendantRe.test(clause)) {
+              violations.push(`${packId} broad descendant svg/span/*: ${sel}`)
+            }
+          }
+          if (barePresenceSpanRe.test(sel)) {
+            violations.push(`${packId} presence-status must target [data-slot="presence-status-dot"]: ${sel}`)
+          }
+        }
+
+        if (rule.importantProperties.has("width") && rule.importantProperties.has("height")) {
+          for (const sel of topSelectors) {
+            if (bareDirectSpanOrStarRe.test(sel)) {
+              violations.push(`${packId} !important width+height on bare > span/*: ${sel}`)
+            }
+          }
+        }
+      }
+    }
+
+    expect(violations).toEqual([])
   })
 })

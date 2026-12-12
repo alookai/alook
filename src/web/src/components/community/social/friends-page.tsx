@@ -524,7 +524,7 @@ export function FriendsPage({
                   render={
                     <div
                       ref={friendsVirtualizer.containerRef}
-                      className="relative w-full"
+                      className="relative w-full shrink-0"
                       style={{ height: friendsTotalSize }}
                     />
                   }
@@ -570,7 +570,7 @@ export function FriendsPage({
           ) : blocked.length > 0 ? (
             <div className="mt-8">
               <div className="mb-2 text-xs font-semibold tabular-nums text-muted-foreground">Blocked — {blocked.length}</div>
-              <div ref={blockedVirtualizer.containerRef} className="relative w-full" style={{ height: blockedVirtualizer.getTotalSize() }}>
+              <div ref={blockedVirtualizer.containerRef} className="relative w-full shrink-0" style={{ height: blockedVirtualizer.getTotalSize() }}>
                 {blockedVirtualItems.map((virtualItem) => {
                   const b = blocked[virtualItem.index]
                   if (!b) return null
@@ -665,7 +665,7 @@ export function FriendsPage({
               {incomingActions.items.length > 0 && (
                 <div>
                   <div className="mb-2 text-xs font-semibold tabular-nums text-muted-foreground">Incoming — {incomingActions.items.length}</div>
-                  <div ref={incomingVirtualizer.containerRef} className="relative w-full" style={{ height: incomingTotalSize }}>
+                  <div ref={incomingVirtualizer.containerRef} className="relative w-full shrink-0" style={{ height: incomingTotalSize }}>
                     {incomingVirtualItems.map((virtualItem) => {
                       const item = incomingActions.items[virtualItem.index]
                       if (!item) return null
@@ -717,7 +717,7 @@ export function FriendsPage({
               {outgoing.length > 0 && (
                 <div className={incomingActions.items.length > 0 ? "mt-8" : ""}>
                   <div className="mb-2 text-xs font-semibold tabular-nums text-muted-foreground">Outgoing — {outgoing.length}</div>
-                  <div ref={outgoingVirtualizer.containerRef} className="relative w-full" style={{ height: outgoingVirtualizer.getTotalSize() }}>
+                  <div ref={outgoingVirtualizer.containerRef} className="relative w-full shrink-0" style={{ height: outgoingVirtualizer.getTotalSize() }}>
                     {outgoingVirtualItems.map((virtualItem) => {
                       const p = outgoing[virtualItem.index]
                       if (!p) return null

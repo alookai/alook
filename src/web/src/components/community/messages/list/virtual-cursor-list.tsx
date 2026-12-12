@@ -31,6 +31,7 @@ export function VirtualRows<T>({
       role={rowRole === "listitem" ? "list" : undefined}
       {...containerAttributes}
       ref={bindContainer}
+      className="shrink-0"
       style={{
         position: "relative",
         width: "100%",
