@@ -6,6 +6,7 @@ import { spawnSync, execFileSync } from 'node:child_process'
 import { isDbQueryCheckPath } from '../ci/runners/changed-scopes.mjs'
 import { inventoryQueries } from './inventory.mjs'
 import { Sqlite, migratedDatabase } from './analyze.mjs'
+import { loadCorrelatedExistsRatchet } from './correlated-exists.mjs'
 import {
   computeInputFingerprint,
   isStrictPassingReport,
@@ -17,6 +18,7 @@ import { buildReport, markdownReport } from './report.mjs'
 import { verifyWorkspaceDependencies } from './workspace.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
+const correlatedExistsRatchetPath = fileURLToPath(new URL('./correlated-exists-ratchet.json', import.meta.url))
 const args = process.argv.slice(2)
 if (args.includes('--help')) {
   console.log('Usage: pnpm check:db-queries [--require-complete] [--print-input-hash] [--bench] [Vitest filters/options]\nRuns checker self-tests, backend native SQL capture, migrated SQLite plan checks, hot-path deterministic budgets, and source coverage inventory. Reports: .ci/db-query-check/report.{json,md}. --require-complete also fails on unobserved source sites or unattributed SQL. --print-input-hash prints the exact cache key after verifying workspace dependencies, inventory, and excluded-path guard. --bench runs the 50k-row hot-path benchmark suite and writes .ci/db-query-check/bench.json.')
@@ -82,16 +84,21 @@ if (runBench) {
       },
     )
     benchDb = migratedDatabase(root)
-    const report = buildReport(benchDb, inventory, capture, child.status ?? 1)
+    const correlatedExistsRatchet = loadCorrelatedExistsRatchet(correlatedExistsRatchetPath)
+    const report = buildReport(benchDb, inventory, capture, child.status ?? 1, {
+      correlatedExistsRatchet,
+      enforceRatchetTightening: false,
+    })
     report.workspaceDependencies = workspaceDependencies
     console.log(JSON.stringify({
       mode: 'bench',
       outcome: report.outcome,
       hazards: report.summary.hazards,
+      correlatedExistsRatchetViolations: report.summary.correlatedExistsRatchetViolations,
       unattributedStatements: report.summary.unattributedStatements,
       benchReport: benchOut,
     }))
-    process.exitCode = (child.status ?? 1) !== 0 || report.summary.hazards > 0 || report.summary.unattributedStatements > 0 ? 1 : 0
+    process.exitCode = (child.status ?? 1) !== 0 || report.summary.hazards > 0 || report.summary.correlatedExistsRatchetViolations > 0 || report.summary.unattributedStatements > 0 ? 1 : 0
   } finally {
     benchDb?.close()
     rmSync(capture, { recursive: true, force: true })
@@ -151,7 +158,11 @@ try {
     const filterWeb = filters.length === 0 && process.env.ALOOK_DB_QUERY_DISABLE_FILTER !== '1' ? '1' : '0'
     const child = spawnSync(process.execPath, [resolve(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', 'scripts/db-query-check/vitest.config.mjs', ...ciVitestFlags, ...filters], { cwd: root, env: { ...process.env, ALOOK_DB_QUERY_CAPTURE_DIR: capture, ALOOK_DB_QUERY_ROOT: root, ALOOK_DB_QUERY_INVENTORY: join(capture, 'inventory.data'), ALOOK_DB_QUERY_FILTER_WEB: filterWeb }, stdio: 'inherit' })
     db = migratedDatabase(root)
-    const report = buildReport(db, inventory, capture, child.status ?? 1)
+    const correlatedExistsRatchet = loadCorrelatedExistsRatchet(correlatedExistsRatchetPath)
+    const report = buildReport(db, inventory, capture, child.status ?? 1, {
+      correlatedExistsRatchet,
+      enforceRatchetTightening: requireComplete || filters.length === 0,
+    })
     report.source = { head, ...fingerprint }
     report.cache = { hit: false, inputHash: fingerprint.inputHash, forcedFull: forceFull }
     report.command = [process.execPath, ...process.argv.slice(1)]

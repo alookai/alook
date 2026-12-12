@@ -1,0 +1,374 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { analyzeQuery, migratedDatabase } from './analyze.mjs'
+import {
+  CORRELATED_EXISTS_RATCHET_SCHEMA_VERSION,
+  evaluateCorrelatedExistsRatchet,
+  loadCorrelatedExistsRatchet,
+} from './correlated-exists.mjs'
+import { buildReport, markdownReport } from './report.mjs'
+
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
+const repoRatchetPath = fileURLToPath(new URL('./correlated-exists-ratchet.json', import.meta.url))
+
+const R1_GROUPED_MENTIONS_PASSIVE_SQL = `
+  SELECT c.id,
+    COALESCE(MAX(CASE WHEN EXISTS(SELECT 1 FROM community_mention WHERE user_id = ? AND message_id = m.id) THEN m.created_at ELSE NULL END), MAX(m.created_at)),
+    MAX(m.seq),
+    COALESCE(SUM(CASE WHEN EXISTS(SELECT 1 FROM community_mention WHERE user_id = ? AND message_id = m.id) THEN 1 ELSE 0 END), 0)
+  FROM community_channel c
+  LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+  CROSS JOIN community_message m
+  WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+    AND m.channel_id = c.id AND m.deleted_at IS NULL AND m.author_id <> ?
+    AND m.seq > COALESCE(rs.last_read_seq, 0)
+  GROUP BY c.id
+`
+const R1_GROUPED_PARAMS = ['u1', 'u1', 'u1', '["c1"]', 'u1']
+
+const R1_RANGE_NO_LIMIT_SQL = `
+  SELECT m.id, CASE WHEN EXISTS(SELECT 1 FROM community_mention WHERE user_id = ? AND message_id = m.id) THEN 1 ELSE 0 END
+  FROM community_message m
+  WHERE m.channel_id = ? AND m.seq > ?
+`
+const R1_RANGE_PARAMS = ['u1', 'c1', 0]
+
+const SAFE_PK_EXISTS_SQL = `
+  SELECT m.id, EXISTS(SELECT 1 FROM community_mention WHERE user_id = ? AND message_id = m.id)
+  FROM community_message m
+  WHERE m.id = ?
+`
+const SAFE_PK_PARAMS = ['u1', 'm1']
+
+test('PR #2005 R1 regression: flags correlated EXISTS inside grouped and non-grouped unbounded range/aggregate/table scans', t => {
+  const db = migratedDatabase(repoRoot)
+  t.after(() => db.close())
+
+  // 1. PR #2005 R1 grouped mentions-passive (2 correlated EXISTS projections inside GROUP BY over seq > ?)
+  const grouped = analyzeQuery(db, R1_GROUPED_MENTIONS_PASSIVE_SQL, R1_GROUPED_PARAMS)
+  assert.equal(grouped.error, undefined)
+  assert.deepEqual(grouped.scans, [])
+  assert.deepEqual(grouped.unscopedSearches, [])
+  assert.equal(grouped.correlatedExistsRisks.length, 2)
+  assert.equal(grouped.correlatedExistsRisks.every(r =>
+    r.kind === 'correlated-exists-in-scan'
+    && r.table === 'community_message'
+    && r.accessKind === 'range-aggregate-scan'
+    && r.subqueryTables.includes('community_mention'),
+  ), true)
+
+  // 2. Non-grouped range scan without LIMIT, with LIMIT -1, with large LIMIT 500, and with BETWEEN
+  const rangeNoLimit = analyzeQuery(db, R1_RANGE_NO_LIMIT_SQL, R1_RANGE_PARAMS)
+  assert.equal(rangeNoLimit.error, undefined)
+  assert.equal(rangeNoLimit.correlatedExistsRisks.length, 1)
+  assert.equal(rangeNoLimit.correlatedExistsRisks[0].accessKind, 'range-scan')
+
+  const rangeNegLimit = analyzeQuery(db, `${R1_RANGE_NO_LIMIT_SQL} LIMIT -1`, R1_RANGE_PARAMS)
+  assert.equal(rangeNegLimit.correlatedExistsRisks.length, 1)
+
+  const rangeLargeLimit = analyzeQuery(db, `${R1_RANGE_NO_LIMIT_SQL} LIMIT ?`, [...R1_RANGE_PARAMS, 500])
+  assert.equal(rangeLargeLimit.correlatedExistsRisks.length, 1)
+
+  const rangeBetween = analyzeQuery(
+    db,
+    `SELECT m.id, EXISTS(SELECT 1 FROM community_mention WHERE user_id = ? AND message_id = m.id)
+     FROM community_message m WHERE m.channel_id = ? AND m.seq BETWEEN ? AND ?`,
+    ['u1', 'c1', 10, 500],
+  )
+  assert.equal(rangeBetween.correlatedExistsRisks.length, 1)
+  assert.equal(rangeBetween.correlatedExistsRisks[0].accessKind, 'range-scan')
+
+  // 3. GROUP BY with outer LIMIT 1 still aggregates all unread rows before LIMIT applies
+  const groupedLimit1 = analyzeQuery(
+    db,
+    `SELECT m.channel_id, SUM(CASE WHEN EXISTS(SELECT 1 FROM community_mention WHERE user_id = ? AND message_id = m.id) THEN 1 ELSE 0 END)
+     FROM community_message m WHERE m.channel_id = ? AND m.seq > ? GROUP BY m.channel_id LIMIT 1`,
+    ['u1', 'c1', 0],
+  )
+  assert.equal(groupedLimit1.correlatedExistsRisks.length, 1)
+  assert.equal(groupedLimit1.correlatedExistsRisks[0].accessKind, 'range-aggregate-scan')
+
+  // 4. USE TEMP B-TREE FOR GROUP BY (both pre-sorter WHERE EXISTS and post-sorter SELECT SUM CASE EXISTS)
+  const tempGroupPostSorter = analyzeQuery(
+    db,
+    `SELECT m.channel_id, COUNT(*),
+       SUM(CASE WHEN EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id AND cm.kind = ?) THEN 1 ELSE 0 END)
+     FROM community_channel c
+     LEFT JOIN community_read_state rs ON rs.user_id = ? AND rs.channel_id = c.id
+     LEFT JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
+     CROSS JOIN community_message m
+     WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+       AND m.author_id <> ?
+       AND (
+         (rs.id IS NOT NULL AND m.channel_id = c.id AND m.seq > COALESCE(rs.last_read_seq, 0))
+         OR (rs.id IS NULL AND m.channel_id = c.id AND m.created_at > COALESCE(sm.joined_at, ?))
+       )
+     GROUP BY m.channel_id`,
+    ['u1', 'mention', 'u1', 'u1', '["c1"]', 'u1', ''],
+  )
+  assert.equal(tempGroupPostSorter.correlatedExistsRisks.length, 1)
+  assert.equal(tempGroupPostSorter.correlatedExistsRisks[0].accessKind, 'range-aggregate-scan')
+
+  const tempGroupPreSorter = analyzeQuery(
+    db,
+    `SELECT c.server_id, c.id, COUNT(*), MAX(m.seq)
+     FROM community_mention cm
+     INNER JOIN community_message m ON m.id = cm.message_id
+     INNER JOIN community_channel c ON c.id = m.channel_id
+     WHERE cm.user_id = ? AND cm.read = 0 AND cm.kind = ?
+       AND (CASE WHEN c.type = ? THEN EXISTS (SELECT 1 FROM community_channel_member mem WHERE mem.channel_id = c.id AND mem.user_id = ? AND mem.relation = ?) ELSE 1 END)
+     GROUP BY c.server_id, c.id`,
+    ['u1', 'mention', 'dm', 'u1', 'access'],
+  )
+  assert.equal(tempGroupPreSorter.correlatedExistsRisks.length, 1)
+  assert.equal(tempGroupPreSorter.correlatedExistsRisks[0].accessKind, 'aggregate-scan')
+
+  // 5. Ungrouped aggregate scan and full table SCAN
+  const ungroupedAgg = analyzeQuery(
+    db,
+    `SELECT SUM(CASE WHEN EXISTS(SELECT 1 FROM community_mention WHERE user_id = ? AND message_id = m.id) THEN 1 ELSE 0 END)
+     FROM community_message m WHERE m.channel_id = ?`,
+    ['u1', 'c1'],
+  )
+  assert.equal(ungroupedAgg.correlatedExistsRisks.length, 1)
+  assert.equal(ungroupedAgg.correlatedExistsRisks[0].accessKind, 'aggregate-scan')
+
+  const fullTableScan = analyzeQuery(
+    db,
+    `SELECT m.id, EXISTS(SELECT 1 FROM community_mention WHERE user_id = ? AND message_id = m.id) FROM community_message m`,
+    ['u1'],
+  )
+  assert.equal(fullTableScan.correlatedExistsRisks.length, 1)
+  assert.equal(fullTableScan.correlatedExistsRisks[0].accessKind, 'table-scan')
+})
+
+test('safe queries with PK/unique lookups, small streaming LIMIT, non-correlated EXISTS, and WHERE semi-join do not false-positive', t => {
+  const db = migratedDatabase(repoRoot)
+  t.after(() => db.close())
+
+  // 1. Single-row PK point lookup
+  const pkLookup = analyzeQuery(db, SAFE_PK_EXISTS_SQL, SAFE_PK_PARAMS)
+  assert.equal(pkLookup.error, undefined)
+  assert.deepEqual(pkLookup.correlatedExistsRisks, [])
+
+  // 2. Composite unique-index point lookup
+  const uniqueLookup = analyzeQuery(
+    db,
+    `SELECT rs.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = rs.user_id AND cm.message_id = rs.last_read_message_id)
+     FROM community_read_state rs WHERE rs.user_id = ? AND rs.channel_id = ?`,
+    ['u1', 'c1'],
+  )
+  assert.equal(uniqueLookup.error, undefined)
+  assert.deepEqual(uniqueLookup.correlatedExistsRisks, [])
+
+  // 3. json_each -> PK point-lookup batch (resolveNotificationEligibilityForUsers pattern)
+  const batchPkLookup = analyzeQuery(
+    db,
+    `SELECT u.id, EXISTS(SELECT 1 FROM community_mention WHERE user_id = u.id AND message_id = m.id)
+     FROM user u
+     INNER JOIN community_message m ON m.id = ?
+     INNER JOIN community_channel c ON c.id = m.channel_id
+     LEFT JOIN community_read_state rs ON rs.user_id = u.id AND rs.channel_id = m.channel_id
+     WHERE u.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))`,
+    ['m1', '["u1","u2"]'],
+  )
+  assert.equal(batchPkLookup.error, undefined)
+  assert.deepEqual(batchPkLookup.correlatedExistsRisks, [])
+
+  // 4. Range scan bounded by small positive streaming LIMIT (LIMIT 1 and LIMIT 20)
+  const limit1 = analyzeQuery(db, `${R1_RANGE_NO_LIMIT_SQL} LIMIT 1`, R1_RANGE_PARAMS)
+  assert.equal(limit1.error, undefined)
+  assert.deepEqual(limit1.correlatedExistsRisks, [])
+
+  const limit20 = analyzeQuery(db, `${R1_RANGE_NO_LIMIT_SQL} LIMIT ?`, [...R1_RANGE_PARAMS, 20])
+  assert.equal(limit20.error, undefined)
+  assert.deepEqual(limit20.correlatedExistsRisks, [])
+
+  // 5. Non-correlated EXISTS (Once-guarded) inside an unbounded range scan
+  const nonCorrelated = analyzeQuery(
+    db,
+    `SELECT m.id, CASE WHEN EXISTS(SELECT 1 FROM community_mention WHERE user_id = ?) THEN 1 ELSE 0 END
+     FROM community_message m WHERE m.channel_id = ? AND m.seq > ?`,
+    ['u1', 'c1', 0],
+  )
+  assert.equal(nonCorrelated.error, undefined)
+  assert.deepEqual(nonCorrelated.correlatedExistsRisks, [])
+
+  // 6. WHERE ... AND EXISTS(...) compiled as indexed semi-join (SEARCH ... EXISTS)
+  const whereSemiJoin = analyzeQuery(
+    db,
+    `SELECT c.id, MAX(m.seq), COUNT(*)
+     FROM community_channel c
+     LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+     CROSS JOIN community_message m
+     WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+       AND m.channel_id = c.id AND m.seq > COALESCE(rs.last_read_seq, 0)
+       AND EXISTS(SELECT 1 FROM community_mention WHERE user_id = ? AND message_id = m.id)
+     GROUP BY c.id`,
+    ['u1', '["c1"]', 'u1'],
+  )
+  assert.equal(whereSemiJoin.error, undefined)
+  assert.deepEqual(whereSemiJoin.correlatedExistsRisks, [])
+})
+
+test('correlated-EXISTS ratchet allows exact baseline entries, rejects new or grown entries, and enforces monotonic shrinking', t => {
+  const db = migratedDatabase(repoRoot)
+  t.after(() => db.close())
+
+  const makeCapture = (records) => {
+    const dir = mkdtempSync(join(tmpdir(), 'alook-corr-exists-ratchet-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    writeFileSync(join(dir, 'capture.json'), JSON.stringify({ records }))
+    return dir
+  }
+
+  const legacySite = { key: 'src/shared/src/db/queries/legacy.ts:legacyAgg:select:1', file: 'src/shared/src/db/queries/legacy.ts', line: 10, resolution: 'database-type' }
+  const newSite = { key: 'src/shared/src/db/queries/new.ts:newPassive:select:1', file: 'src/shared/src/db/queries/new.ts', line: 20, resolution: 'database-type' }
+  const inventory = { filesScanned: 2, sites: [legacySite, newSite], fixtureSites: [] }
+
+  const legacyRecord = {
+    siteKey: legacySite.key,
+    composedSiteKeys: [],
+    sql: R1_GROUPED_MENTIONS_PASSIVE_SQL,
+    params: R1_GROUPED_PARAMS,
+    frames: [{ file: legacySite.file, line: legacySite.line }],
+  }
+  const safeNewRecord = {
+    siteKey: newSite.key,
+    composedSiteKeys: [],
+    sql: SAFE_PK_EXISTS_SQL,
+    params: SAFE_PK_PARAMS,
+    frames: [{ file: newSite.file, line: newSite.line }],
+  }
+  const badNewRecord = {
+    siteKey: newSite.key,
+    composedSiteKeys: [],
+    sql: R1_RANGE_NO_LIMIT_SQL,
+    params: R1_RANGE_PARAMS,
+    frames: [{ file: newSite.file, line: newSite.line }],
+  }
+
+  const exactRatchet = {
+    schemaVersion: CORRELATED_EXISTS_RATCHET_SCHEMA_VERSION,
+    policy: 'monotonic_correlated_exists_in_scan_ratchet',
+    maxSubqueriesBySite: {
+      [legacySite.key]: 2,
+    },
+  }
+
+  // 1. Exact baseline match passes with 0 hazards and 0 violations
+  const passDir = makeCapture([legacyRecord, safeNewRecord])
+  const passReport = buildReport(db, inventory, passDir, 0, {
+    correlatedExistsRatchet: exactRatchet,
+    enforceRatchetTightening: true,
+  })
+  assert.equal(passReport.outcome, 'passed')
+  assert.equal(passReport.summary.hazards, 0)
+  assert.equal(passReport.summary.correlatedExistsRatchetedSites, 1)
+  assert.equal(passReport.summary.correlatedExistsRatchetViolations, 0)
+
+  // 2. New unratcheted site with correlated EXISTS fails immediately
+  const newHitDir = makeCapture([legacyRecord, badNewRecord])
+  const newHitReport = buildReport(db, inventory, newHitDir, 0, {
+    correlatedExistsRatchet: exactRatchet,
+    enforceRatchetTightening: false,
+  })
+  assert.equal(newHitReport.outcome, 'failed')
+  assert.equal(newHitReport.summary.hazards, 1)
+  assert.equal(newHitReport.summary.correlatedExistsRatchetViolations, 1)
+  assert.match(newHitReport.correlatedExistsRatchet.violations[0], /Unratcheted correlated EXISTS/)
+  assert.match(markdownReport(newHitReport), /## Correlated-EXISTS ratchet violations/)
+
+  // 3. Existing ratcheted site growing beyond cap fails immediately
+  const tighterCapRatchet = {
+    ...exactRatchet,
+    maxSubqueriesBySite: { [legacySite.key]: 1 },
+  }
+  const grownReport = buildReport(db, inventory, passDir, 0, {
+    correlatedExistsRatchet: tighterCapRatchet,
+    enforceRatchetTightening: false,
+  })
+  assert.equal(grownReport.outcome, 'failed')
+  assert.equal(grownReport.summary.hazards, 1)
+  assert.match(grownReport.correlatedExistsRatchet.violations[0], /grew beyond its correlated EXISTS cap: actual=2, allowed=1/)
+
+  // 4. Fixing or shrinking a ratcheted site enforces monotonic ratchet tightening on complete runs
+  const shrunkRecord = {
+    ...legacyRecord,
+    sql: R1_RANGE_NO_LIMIT_SQL,
+    params: R1_RANGE_PARAMS,
+  }
+  const shrunkDir = makeCapture([shrunkRecord, safeNewRecord])
+  const shrunkComplete = buildReport(db, inventory, shrunkDir, 0, {
+    correlatedExistsRatchet: exactRatchet,
+    enforceRatchetTightening: true,
+  })
+  assert.equal(shrunkComplete.outcome, 'failed')
+  assert.match(shrunkComplete.correlatedExistsRatchet.violations[0], /can be tightened: actual=1, allowed=2/)
+
+  const fixedDir = makeCapture([{ ...legacyRecord, sql: SAFE_PK_EXISTS_SQL, params: SAFE_PK_PARAMS }, safeNewRecord])
+  const fixedComplete = buildReport(db, inventory, fixedDir, 0, {
+    correlatedExistsRatchet: exactRatchet,
+    enforceRatchetTightening: true,
+  })
+  assert.equal(fixedComplete.outcome, 'failed')
+  assert.match(fixedComplete.correlatedExistsRatchet.violations[0], /Stale correlated-exists ratchet entry.*0 correlated EXISTS/)
+
+  // Filtered partial run (enforceRatchetTightening: false) does not falsely fail on unexecuted ratcheted sites
+  const partialDir = makeCapture([safeNewRecord])
+  const partialReport = buildReport(db, inventory, partialDir, 0, {
+    correlatedExistsRatchet: exactRatchet,
+    enforceRatchetTightening: false,
+  })
+  assert.equal(partialReport.summary.hazards, 0)
+  assert.equal(partialReport.summary.correlatedExistsRatchetViolations, 0)
+
+  // 5. Unattributed correlated EXISTS always fails
+  const unattributedDir = makeCapture([
+    legacyRecord,
+    {
+      siteKey: 'unmapped',
+      composedSiteKeys: [],
+      sql: R1_RANGE_NO_LIMIT_SQL,
+      params: R1_RANGE_PARAMS,
+      frames: [{ file: 'src/web/src/unknown.ts', line: 42 }],
+    },
+  ])
+  const unattributedReport = buildReport(db, inventory, unattributedDir, 0, {
+    correlatedExistsRatchet: exactRatchet,
+    enforceRatchetTightening: false,
+  })
+  assert.equal(unattributedReport.outcome, 'failed')
+  assert.equal(unattributedReport.summary.hazards, 1)
+  assert.match(unattributedReport.correlatedExistsRatchet.violations[0], /Unattributed correlated EXISTS/)
+})
+
+test('evaluateCorrelatedExistsRatchet validates schemaVersion, key sorting, cap integrity, stale inventory entries, and repo ratchet file', () => {
+  const badRatchet = {
+    schemaVersion: 2,
+    policy: 'test',
+    maxSubqueriesBySite: {
+      'z:site': 1,
+      'a:site': 0,
+    },
+  }
+  const res = evaluateCorrelatedExistsRatchet([], badRatchet, {
+    inventorySiteKeys: new Set(['a:site']),
+    enforceTightening: true,
+  })
+  assert.equal(res.violations.some(v => /Invalid correlated-exists ratchet schemaVersion/.test(v)), true)
+  assert.equal(res.violations.some(v => /must remain sorted lexicographically/.test(v)), true)
+  assert.equal(res.violations.some(v => /Invalid correlated-exists ratchet cap for "a:site"/.test(v)), true)
+  assert.equal(res.violations.some(v => /Stale correlated-exists ratchet entry "z:site": site no longer exists/.test(v)), true)
+
+  // Repo ratchet file itself is structurally valid and lexicographically sorted
+  const repoRatchet = loadCorrelatedExistsRatchet(repoRatchetPath)
+  assert.equal(repoRatchet.schemaVersion, CORRELATED_EXISTS_RATCHET_SCHEMA_VERSION)
+  const keys = Object.keys(repoRatchet.maxSubqueriesBySite)
+  assert.deepEqual(keys, [...keys].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)))
+  assert.equal(keys.every(k => Number.isInteger(repoRatchet.maxSubqueriesBySite[k]) && repoRatchet.maxSubqueriesBySite[k] >= 1), true)
+})

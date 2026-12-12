@@ -342,6 +342,7 @@ test('historical regression: detects origin/main unread partition scans and corr
   assert.equal(fixedAttentionRes.error, undefined)
   assert.deepEqual(fixedAttentionRes.scans, [])
   assert.deepEqual(fixedAttentionRes.unscopedSearches, [])
+  assert.equal(fixedAttentionRes.correlatedExistsRisks.length, 2)
 
   // 3. origin/main listEligibleUnreadDms
   const oldDmUnread = `
