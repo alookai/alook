@@ -7,7 +7,7 @@ import { writeJSON } from "@/lib/middleware/helpers"
 import { createBotForUser } from "@/lib/community/server/create-bot.server"
 import { readCommunityBots } from "@/lib/community/server/bots.server"
 
-export const GET = withAuth(communityActorPolicy(), async (_req, ctx) => {
+export const GET = withAuth(communityActorPolicy({ allowWorkThreadMachine: true }), async (_req, ctx) => {
   if (ctx.actor.kind === "human") return writeJSON(await readCommunityBots(getPrimaryDb(ctx.env.DB), ctx.actor.userId))
   const bots = await queries.communityBot.listBotsForOwner(getDb(ctx.env.DB), ctx.actor.ownerUserId)
   return writeJSON({ bots: bots.map((bot) => ({ id: bot.id, handle: `${bot.name}#${bot.discriminator}`, name: bot.name,

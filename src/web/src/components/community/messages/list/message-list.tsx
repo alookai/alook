@@ -1,6 +1,7 @@
 "use client"
 
 import { messagePreviewText } from "@alook/shared"
+import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import type { ImagePreview } from "@/lib/community/models/message"
 import { withImageGallery } from "../media/image-preview-gallery"
 import { isConversationAccessError } from "@/lib/community/navigation/conversation-read"
@@ -269,12 +270,14 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
   const resolveQuotableMessage = useCallback((messageId: string) => {
     const message = visibleMessages.find((item) => item.id === messageId)
     if (!message || message.failed) return null
-    const authorName = message.authorName
-      || (message.authorId ? resolveUserName?.(message.authorId) : undefined)
-      || "Deleted user"
+    const authorName = message.workTurn
+      ? runtimeLabel(message.workTurn.runtime)
+      : message.authorName
+        || (message.authorId ? resolveUserName?.(message.authorId) : undefined)
+        || "Deleted user"
     return {
       id: message.id,
-      ...(message.authorId ? { authorId: message.authorId } : {}),
+      ...(!message.workTurn && message.authorId ? { authorId: message.authorId } : {}),
       authorName,
       text: messagePreviewText(message),
       failed: message.failed,

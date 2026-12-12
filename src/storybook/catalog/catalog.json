@@ -9,8 +9,8 @@
   "summary": {
     "server-output": 7,
     "composition": 394,
-    "environment": 15,
-    "direct": 178,
+    "environment": 17,
+    "direct": 183,
     "nonvisual": 33
   },
   "entries": [
@@ -5648,7 +5648,8 @@
         "CommunityRouteRedirect",
         "PrivacyRoute",
         "ScheduleRoute",
-        "ServerSettingsRoute"
+        "ServerSettingsRoute",
+        "WorkThreadsRoute"
       ],
       "kind": "composition",
       "examples": [
@@ -6636,6 +6637,107 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/work/add-work-project-dialog.tsx",
+      "application": "Web",
+      "candidates": [
+        "AddWorkProjectDialog"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-work-threads--runtime-bar-and-dialog",
+          "region": "AddWorkProjectDialog modal trigger and folder validation form"
+        }
+      ],
+      "reason": "The authored story mounts AddWorkProjectDialog directly inside AccountFixtures."
+    },
+    {
+      "source": "src/web/src/components/community/work/me-work-threads-route.tsx",
+      "application": "Web",
+      "candidates": [
+        "MeWorkThreadsRoute"
+      ],
+      "kind": "environment",
+      "examples": [],
+      "reason": "Community route host wiring /c/me/threads and /c/me/threads/:id to live route sync, cold-entry recovery, and WorkThreadView."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-running-bars.tsx",
+      "application": "Web",
+      "candidates": [
+        "WorkRunningBars"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-work-threads--turn-blocks-and-indicators",
+          "region": "WorkRunningBars sm and md live activity indicators"
+        }
+      ],
+      "reason": "The authored story mounts WorkRunningBars directly in sm and md sizes."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-thread-runtime-bar.tsx",
+      "application": "Web",
+      "candidates": [
+        "WorkThreadRuntimeBar"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-work-threads--runtime-bar-and-dialog",
+          "region": "WorkThreadRuntimeBar runtime, model, effort, and stop controls"
+        }
+      ],
+      "reason": "The authored story mounts WorkThreadRuntimeBar directly inside AccountFixtures."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-thread-view.tsx",
+      "application": "Web",
+      "candidates": [
+        "WorkLiveTurnRow",
+        "WorkThreadView"
+      ],
+      "kind": "environment",
+      "examples": [],
+      "reason": "Conversation host wiring /c/me/threads/:id to ConversationSurface, live WebSocket streaming, message queries, and work-turn send mutations; its blocks, runtime bar, and running indicator render directly in Work Threads stories."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-threads-sidebar.tsx",
+      "application": "Web",
+      "candidates": [
+        "ThreadRow",
+        "WorkThreadsSidebar"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-work-threads--threads-sidebar",
+          "region": "WorkThreadsSidebar grouped project folders, scratch section, and running thread rows"
+        }
+      ],
+      "reason": "The authored story mounts WorkThreadsSidebar directly inside AccountFixtures with mocked projects and threads."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-turn-blocks.tsx",
+      "application": "Web",
+      "candidates": [
+        "Icon",
+        "ReasoningBlock",
+        "ToolCallGroup",
+        "ToolCallRow",
+        "WorkTurnBlocks"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-work-threads--turn-blocks-and-indicators",
+          "region": "WorkTurnBlocks reasoning, compact tool-call group, and final text"
+        }
+      ],
+      "reason": "The authored story mounts WorkTurnBlocks directly with reasoning, grouped tool calls, diff preview, command output, and final text."
     },
     {
       "source": "src/web/src/components/compare/compare-detail-view.tsx",
@@ -11390,6 +11492,24 @@
       "title": "Web/Business/User bar machine update",
       "name": "Retry",
       "source": "src/storybook/stories/business/user-bar-update.stories.tsx"
+    },
+    {
+      "id": "web-business-work-threads--turn-blocks-and-indicators",
+      "title": "Web/Business/Work Threads",
+      "name": "Turn Blocks And Indicators",
+      "source": "src/storybook/stories/business/work-threads.stories.tsx"
+    },
+    {
+      "id": "web-business-work-threads--runtime-bar-and-dialog",
+      "title": "Web/Business/Work Threads",
+      "name": "Runtime Bar And Dialog",
+      "source": "src/storybook/stories/business/work-threads.stories.tsx"
+    },
+    {
+      "id": "web-business-work-threads--threads-sidebar",
+      "title": "Web/Business/Work Threads",
+      "name": "Threads Sidebar",
+      "source": "src/storybook/stories/business/work-threads.stories.tsx"
     },
     {
       "id": "catalog-source-catalog--browse",

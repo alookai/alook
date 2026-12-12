@@ -1,6 +1,7 @@
 import { handleBotPii } from "./pii-events"
 import { handleBotImStatus } from "./im-status-events"
 import { handleScheduleChanged } from "./schedule-events"
+import { handleWorkStream, handleWorkThreadUpdated } from "./work-events"
 import { handleServerRailChanged } from "./server-rail-reconciliation"
 
 import { getCommunityRuntime } from "@/stores/community/runtime"
@@ -125,8 +126,8 @@ export const communityWsRegistry = {
   "community:bot.model_changed": { handler: handleBotModelChanged, reconnectPolicies: ["identity-surfaces"] },
   "community:bot.audit_event": { handler: handleBotAuditEvent, reconnectPolicies: ["bot-audits"] },
   "community:schedule.changed": { handler: handleScheduleChanged, reconnectPolicies: ["schedule"] },
-  "community:work.stream": { reconnectPolicies: ["machines"] },
-  "community:work_thread.updated": { reconnectPolicies: ["machines"] },
+  "community:work.stream": { handler: handleWorkStream, reconnectPolicies: ["work-threads"] },
+  "community:work_thread.updated": { handler: handleWorkThreadUpdated, reconnectPolicies: ["work-threads"] },
 } satisfies CommunityWsRegistry
 
 export function dispatchCommunityWsEvent(

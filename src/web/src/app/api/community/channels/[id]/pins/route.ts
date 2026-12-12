@@ -31,7 +31,9 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const db = getPrimaryDb(ctx.env.DB)
 
   const channel = await queries.communityChannel.getChannel(db, channelId)
-  if (!channel) return writeError("channel not found", 404)
+  if (!channel || (channel.type === "work_thread" && channel.creatorId !== ctx.userId)) {
+    return writeError("channel not found", 404)
+  }
 
   const pinnable = requirePinnableSurface(channel.type)
   if (!pinnable.ok) return writeError(pinnable.error, pinnable.status)

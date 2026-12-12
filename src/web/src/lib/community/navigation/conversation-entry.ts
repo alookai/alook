@@ -69,7 +69,7 @@ export function assessConversationScope(client: QueryClient, target: Conversatio
   if (!channel) return { reason: "metadata_missing" as const }
   if (channel.pending) return { reason: "metadata_incomplete" as const }
   if (channel.archived && !verifiedArchivedForumEntry(client, channel)) return { reason: "archived" as const }
-  const isDirectType = channel.type === "dm" || channel.type === "group_dm"
+  const isDirectType = channel.type === "dm" || channel.type === "group_dm" || channel.type === "work_thread"
   const isGroupDmThread = channel.type === "thread" && channel.serverId === null && Boolean(channel.parentChannelId)
   if (channel.serverId !== target.serverId || (target.serverId === null ? (!isDirectType && !isGroupDmThread) : isDirectType)) return { reason: "scope_mismatch" as const }
   const parent = channel.parentChannelId
@@ -114,7 +114,7 @@ function publishConversationEntryResult(
   assertCommunityLiveSnapshotTokenCurrent(client, proof.token, proof.signal)
   const entry = CommunityConversationEntryReadSchema.parse(value)
   const channel = entry.channel
-  const isDirectType = channel.type === "dm" || channel.type === "group_dm"
+  const isDirectType = channel.type === "dm" || channel.type === "group_dm" || channel.type === "work_thread"
   const isGroupDmThread = channel.type === "thread"
     && channel.serverId === null
     && Boolean(channel.parentChannelId)
@@ -148,6 +148,9 @@ function publishConversationEntryResult(
     if (entry.peer) void publishCommunityChannelMembersSnapshot(client, null, channel.id, "access", [entry.viewerId, entry.peer.id].map((userId) => ({
       channelId: channel.id, userId, relation: "access", source: "added", isCreator: channel.creatorId === userId, role: null, memberId: null,
     })), proof, [entry.peer])
+    else if (channel.type === "work_thread") void publishCommunityChannelMembersSnapshot(client, null, channel.id, "access", [{
+      channelId: channel.id, userId: entry.viewerId, relation: "access", source: "added", isCreator: channel.creatorId === entry.viewerId, role: null, memberId: null,
+    }], proof, [])
     void publishCommunityMessages(client, { channelId: channel.id, messages: entry.messages, relatedMessages: entry.relatedMessages?.filter(message => message.channelId === channel.id), profiles: entry.profiles, refs: entry.refs, proof })
     if (entry.opener) {
       void publishCommunityMessages(client, { channelId: entry.opener.channelId, messages: [entry.opener], relatedMessages: entry.relatedMessages?.filter(message => message.channelId === entry.opener!.channelId), profiles: entry.profiles, proof })

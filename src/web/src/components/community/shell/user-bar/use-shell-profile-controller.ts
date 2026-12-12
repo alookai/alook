@@ -4,6 +4,7 @@ import { searchCommunityUsers } from "@/lib/community/social/user-search"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { useCommunityRuntime } from "@/stores/community/runtime"
+import { resetWorkStreamStore } from "@/stores/community/work-stream"
 
 
 import { useCallback, useLayoutEffect, useMemo, useRef, type ComponentProps } from "react"
@@ -383,6 +384,7 @@ export function useShellProfileController({
     communityRuntime.ui.actions.reset()
     communityRuntime.ws.actions.reset()
     communityRuntime.messageStream.actions.resetAll()
+    resetWorkStreamStore()
     disposeReadCoordinator(queryClient)
     disposeAccountReadStateReconciliation(queryClient)
     queryClient.clear()

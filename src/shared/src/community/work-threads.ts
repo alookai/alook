@@ -7,13 +7,14 @@ export const WORK_STREAM_PATCH_MAX_BYTES = 16_384;
 export const WORK_TOOL_DIFF_PREVIEW_MAX_BYTES = 2_048;
 export const WORK_TOOL_OUTPUT_PREVIEW_MAX_BYTES = 4_096;
 export const WORK_TOOL_TARGET_MAX_BYTES = 512;
-export const WORK_TURN_EMBED_MAX_BYTES = 65_536;
+export const WORK_TURN_EMBED_MAX_BYTES = 44_000;
+export const WORK_TURN_PROMPT_MAX_LENGTH = 16_000;
+export const WORK_TURN_FINAL_TEXT_MAX_LENGTH = 60_000;
 export const WORK_PROJECT_NAME_MAX_LENGTH = 80;
 export const WORK_THREAD_TITLE_MAX_LENGTH = 120;
 export const WORK_CWD_MAX_LENGTH = 1_024;
 export const WORK_BRANCH_MAX_LENGTH = 256;
 export const WORK_ERROR_MAX_LENGTH = 2_000;
-export const WORK_SYSTEM_PROMPT_APPEND_MAX_BYTES = 4_096;
 export const WORK_TURN_MAX_BLOCKS = 200;
 
 export const WorkThreadStatusSchema = z.enum(["idle", "running", "failed"]);
@@ -49,8 +50,8 @@ export type WorkTextBlock = z.infer<typeof WorkTextBlockSchema>;
 
 export const WorkToolCallBlockSchema = z.object({
   kind: z.literal("tool_call"),
-  callId: z.string().min(1),
-  name: z.string().min(1),
+  callId: z.string().min(1).max(128),
+  name: z.string().min(1).max(128),
   category: WorkToolCategorySchema,
   target: z.string().optional(),
   diff: WorkToolDiffSchema.optional(),
@@ -145,7 +146,7 @@ export const WorkLiveTurnSnapshotSchema = z.object({
   runtime: z.string().min(1),
   model: z.string().nullable().optional(),
   effort: z.string().nullable().optional(),
-  streamSeq: z.number().int().nonnegative(),
+  streamSeq: z.number().int().min(-1),
   blocks: z.array(WorkTurnBlockSchema),
   startedAt: z.string(),
 });
@@ -194,39 +195,39 @@ export type WorkHostCommand = z.infer<typeof WorkHostCommandSchema>;
 // Daemon -> Cloud uplink frames (carried on existing Machine WS)
 export const WorkSessionFrameSchema = z.object({
   type: z.literal("work:session"),
-  channelId: z.string().min(1),
-  turnId: z.string().min(1),
-  externalSessionId: z.string().min(1).optional(),
-  resolvedModel: z.string().min(1).optional(),
-  resolvedEffort: z.string().min(1).optional(),
+  channelId: z.string().min(1).max(128),
+  turnId: z.string().min(1).max(128),
+  externalSessionId: z.string().min(1).max(256).optional(),
+  resolvedModel: z.string().min(1).max(128).optional(),
+  resolvedEffort: z.string().min(1).max(32).optional(),
   gitBranch: z.string().max(WORK_BRANCH_MAX_LENGTH).nullable().optional(),
 });
 
 export const WorkStreamFrameSchema = z.object({
   type: z.literal("work:stream"),
-  channelId: z.string().min(1),
-  turnId: z.string().min(1),
+  channelId: z.string().min(1).max(128),
+  turnId: z.string().min(1).max(128),
   streamSeq: z.number().int().nonnegative(),
   patch: WorkStreamPatchSchema,
 });
 
 export const WorkTurnDoneFrameSchema = z.object({
   type: z.literal("work:turn_done"),
-  channelId: z.string().min(1),
-  turnId: z.string().min(1),
+  channelId: z.string().min(1).max(128),
+  turnId: z.string().min(1).max(128),
   status: WorkTurnTerminalStatusSchema,
-  blocks: z.array(WorkTurnBlockSchema),
-  finalText: z.string(),
-  resolvedModel: z.string().min(1).optional(),
-  resolvedEffort: z.string().min(1).optional(),
+  blocks: z.array(WorkTurnBlockSchema).max(WORK_TURN_MAX_BLOCKS),
+  finalText: z.string().max(WORK_TURN_FINAL_TEXT_MAX_LENGTH),
+  resolvedModel: z.string().min(1).max(128).optional(),
+  resolvedEffort: z.string().min(1).max(32).optional(),
   gitBranch: z.string().max(WORK_BRANCH_MAX_LENGTH).nullable().optional(),
-  externalSessionId: z.string().min(1).optional(),
+  externalSessionId: z.string().min(1).max(256).optional(),
   error: z.string().max(WORK_ERROR_MAX_LENGTH).optional(),
 });
 
 export const WorkCheckCwdResultFrameSchema = z.object({
   type: z.literal("work:check_cwd_result"),
-  requestId: z.string().min(1),
+  requestId: z.string().min(1).max(128),
   ok: z.boolean(),
   exists: z.boolean(),
   isGitRepo: z.boolean(),
@@ -284,17 +285,22 @@ export const UpdateWorkThreadSchema = z.object({
 });
 
 export const SendWorkTurnSchema = z.object({
-  content: z.string().max(100_000).default(""),
+  content: z.string().max(WORK_TURN_PROMPT_MAX_LENGTH).default(""),
   attachments: z.array(z.string().min(1)).max(10).optional(),
   replyToId: z.string().min(1).optional(),
-  clientNonce: z.string().min(1).max(128).optional(),
+  clientNonce: z
+    .string()
+    .min(1)
+    .max(128)
+    .refine((value) => !value.startsWith("srv:"), "Invalid clientNonce")
+    .optional(),
   runtime: z.string().trim().min(1).max(64).optional(),
   model: z.string().trim().min(1).max(128).nullable().optional(),
   effort: z.string().trim().min(1).max(32).nullable().optional(),
 });
 
-let cachedEncoder: TextEncoder | null = null;
-let cachedDecoder: TextDecoder | null = null;
+let cachedEncoder: InstanceType<typeof TextEncoder> | null = null;
+let cachedDecoder: InstanceType<typeof TextDecoder> | null = null;
 
 function encodeUtf8(value: string): Uint8Array {
   return (cachedEncoder ??= new TextEncoder()).encode(value);
@@ -381,8 +387,42 @@ export function clampWorkTurnEmbed(embed: WorkTurnEmbed, maxBytes = WORK_TURN_EM
     }
     out.blocks.shift();
   }
-  if (byteSize() > maxBytes && out.blocks.length === 1 && out.blocks[0]!.kind === "text") {
-    out.blocks[0] = { kind: "text", text: truncateUtf8(out.blocks[0]!.text, Math.max(256, maxBytes - 512)) };
+  while (out.blocks.length > 0 && byteSize() > maxBytes) {
+    const last = out.blocks[0]!;
+    if (out.blocks.length === 1) {
+      if (last.kind === "text" || last.kind === "reasoning") {
+        const curBytes = encodeUtf8(last.text).byteLength;
+        if (curBytes <= 32) {
+          out.blocks = [];
+          break;
+        }
+        out.blocks[0] = { kind: last.kind, text: truncateUtf8(last.text, Math.floor(curBytes / 2)) };
+        continue;
+      }
+      if (last.kind === "tool_call") {
+        if (last.outputPreview || last.diff?.preview || last.target) {
+          out.blocks[0] = {
+            kind: "tool_call",
+            callId: truncateUtf8(last.callId, 64),
+            name: truncateUtf8(last.name, 64),
+            category: last.category,
+            status: last.status,
+          };
+          continue;
+        }
+        out.blocks = [];
+        break;
+      }
+    }
+    break;
+  }
+  if (byteSize() > maxBytes && out.error) {
+    const originalError = out.error;
+    let limit = encodeUtf8(originalError).byteLength;
+    while (byteSize() > maxBytes && limit > 0) {
+      limit = Math.floor(limit / 2);
+      out.error = limit > 0 ? truncateUtf8(originalError, limit) : null;
+    }
   }
   return out;
 }

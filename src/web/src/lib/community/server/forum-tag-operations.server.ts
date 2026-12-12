@@ -10,7 +10,7 @@ import {
 import type { Database } from "@alook/shared"
 import type { CommunityOperationResult } from "@/lib/community/server/create-channels.server"
 import { fanOutToChannel } from "@/lib/community/server/fanout.server"
-import { requireChannelAccess } from "@/lib/community/server/permissions.server"
+import { requireChannelAccess, requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
 
 type OperationResult<T> = CommunityOperationResult<T, 400 | 401 | 403 | 404>
 
@@ -42,6 +42,12 @@ async function authorizeForumTagTarget(
 }>> {
   const message = await queries.communityMessage.getMessage(db, messageId)
   if (!message) return { ok: false, status: 404, error: "message not found" }
+
+  const surface = await requireMessageSurfaceAccess(db, message.channelId, userId)
+  if (!surface.ok) return surface.status === 404 ? { ok: false, status: 404, error: "message not found" } : surface
+  if (surface.value.surface !== "channel") {
+    return { ok: false, status: 400, error: "tags are only supported on forum opener messages" }
+  }
 
   const access = await requireChannelAccess(db, message.channelId, userId)
   if (!access.ok) return access

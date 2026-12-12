@@ -6,6 +6,7 @@ export type SdkWorkerEvent = AdapterEvent | { readonly kind: "worker_error"; rea
 export interface SdkWorkerInit {
   readonly moduleUrl: string;
   readonly cwd: string;
+  readonly storageDir?: string;
   readonly sessionId?: string;
   readonly instructions?: string;
   readonly config: {

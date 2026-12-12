@@ -39,7 +39,7 @@ export async function readCommunityMembers(
     && channel.type === "thread"
     && Boolean(channel.parentChannelId)
   const isGroupScoped = isGroupSurface || isGroupThread
-  const isAccessRosterSurface = access.value.surface === "dm" || isGroupScoped
+  const isAccessRosterSurface = access.value.surface === "dm" || access.value.surface === "work_thread" || isGroupScoped
   let rawRelations: Array<{ userId: string; source: string; addedBy?: string | null; addedAt?: string; name?: string | null }> = relation === "notify"
     ? (pageOpts
         ? await queries.communityThread.listThreadParticipants(db, channelId, pageOpts)
@@ -56,7 +56,7 @@ export async function readCommunityMembers(
           addedAt: row.addedAt,
           name: row.name,
         }))
-      : access.value.surface === "dm"
+      : access.value.surface === "dm" || access.value.surface === "work_thread"
         ? (await queries.communityChannel.listChannelMemberUserIds(db, channelId)).map((id) => ({ userId: id, source: "explicit" }))
         : pageOpts
           ? await queries.communityMembersResolver.resolveScopeMembers(db, channelId, pageOpts)

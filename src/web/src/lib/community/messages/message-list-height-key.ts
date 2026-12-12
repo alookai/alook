@@ -26,7 +26,8 @@ export function hasStructuredMessageCard(message: RenderMsg): boolean {
     || message.botTrigger
     || message.approval
     || message.decisionCard
-    || message.botError,
+    || message.botError
+    || message.workTurn,
   )
 }
 
@@ -154,6 +155,9 @@ function structuredCardSignature(message: RenderMsg): string {
     const hasScope = message.botError.scope ? 1 : 0
     const hasModel = message.botError.model ? 1 : 0
     return `be:${codeLen}:${msgLen}:${hasScope}:${hasModel}`
+  }
+  if (message.workTurn) {
+    return `wt:${message.workTurn.status}:${message.workTurn.blocks.length}`
   }
   return ""
 }

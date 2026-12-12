@@ -111,6 +111,12 @@ export async function handleHumanSend(
   if (!resolved.ok) return NextResponse.json({ error: resolved.error }, { status: resolved.status })
 
   const target = resolved.value.target
+  if (target.kind === "work_thread") {
+    return NextResponse.json({ error: "use /api/work/threads/[id]/send for work threads" }, { status: 400 })
+  }
+  if (clientNonce?.startsWith("srv:")) {
+    return NextResponse.json({ error: "invalid clientNonce" }, { status: 400 })
+  }
 
   let attachmentIds = Array.isArray(body.attachments)
     ? (body.attachments as unknown[]).filter((x): x is string => typeof x === "string")
@@ -251,6 +257,12 @@ export async function handleBotSend(
     )
   }
   const target = resolved.value.target
+  if (target.kind === "work_thread") {
+    return NextResponse.json({ error: "use /api/work/threads/[id]/send for work threads" }, { status: 400 })
+  }
+  if (body.nonce?.startsWith("srv:")) {
+    return NextResponse.json({ error: "invalid nonce" }, { status: 400 })
+  }
   const channelId = target.channelId
   const normalizedBodyChannel = body.channel.trim().toLowerCase()
   const requestAckCursors = body.ackCursors ?? []
@@ -543,6 +555,9 @@ export async function sendHumanForwardedMessage(params: {
   clientNonce?: string
   contract: CommunityContract
 }): Promise<NextResponse> {
+  if (params.clientNonce?.startsWith("srv:")) {
+    return NextResponse.json({ error: "invalid clientNonce" }, { status: 400 })
+  }
   const created = await createCommunityMessage({
     db: params.db,
     authorId: params.authorId,

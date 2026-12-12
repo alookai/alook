@@ -42,6 +42,7 @@ const VISIBLE_LIST_POLICIES = new Set<CommunityWsReconcilePolicy>([
   "inbox-dms",
   "server-rail",
   "all-cached-servers",
+  "work-threads",
 ])
 
 const BACKGROUND_RECONCILE_CONCURRENCY = 3
@@ -170,6 +171,10 @@ function hasActiveInboxDmsQuery(queryClient: QueryClient) {
   return hasActiveQuery(queryClient, communityKeys.accountAttention())
     || hasActiveQuery(queryClient, communityKeys.inboxMarked(), true)
     || hasActiveQuery(queryClient, communityKeys.dms(), true)
+}
+
+function hasActiveWorkThreadsQuery(queryClient: QueryClient) {
+  return hasActiveQuery(queryClient, communityKeys.workThreads(), false)
 }
 
 function hasActiveServerRailQuery(queryClient: QueryClient) {
@@ -441,6 +446,19 @@ async function reconcileForegroundCoreLists(queryClient: QueryClient) {
       existing && existing.completedAt === null
         ? existing.promise
         : recordForegroundRun(queryClient, "server-rail", "server-rail", () => reconcileCommunityServerRail(queryClient)),
+    )
+  }
+  if (hasActiveWorkThreadsQuery(queryClient)) {
+    const existing = findReusableForegroundRun(queryClient, "work-threads", "work-threads")
+    tasks.push(
+      existing && existing.completedAt === null
+        ? existing.promise
+        : recordForegroundRun(queryClient, "work-threads", "work-threads", async () => {
+            await queryClient.invalidateQueries({
+              queryKey: communityKeys.workThreads(),
+              refetchType: "active",
+            })
+          }),
     )
   }
   const activeServerId = resolveActiveServerId(queryClient)
@@ -835,6 +853,12 @@ function policyExecutors(
     "schedule": async () => {
       await queryClient.invalidateQueries({
         queryKey: communityKeys.schedule(),
+        refetchType: "active",
+      })
+    },
+    "work-threads": async () => {
+      await queryClient.invalidateQueries({
+        queryKey: communityKeys.workThreads(),
         refetchType: "active",
       })
     },

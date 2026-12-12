@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { HOME_MODULE_ROUTE_PATHS, runDocsSheetProbe, runHomeModuleRoutesProbe, runMobileViewportNavigation, runOfflineMachineAlertProbe, runQuickSwitcherProbe } from './runtime-probe.mjs'
+import { HOME_MODULE_ROUTE_PATHS, runDocsSheetProbe, runHomeModuleRoutesProbe, runMobileViewportNavigation, runOfflineMachineAlertProbe, runQuickSwitcherProbe, runWorkThreadsProbe } from './runtime-probe.mjs'
 
 function createFakePage(events, { backCount = 1 } = {}) {
   const makeLocator = selector => ({
@@ -290,6 +290,50 @@ test('runHomeModuleRoutesProbe warms all five /c/me/* module routes before traci
   for (const href of HOME_MODULE_ROUTE_PATHS) {
     assert.ok(traced.includes(`path:${href}`))
   }
+})
+
+test('runWorkThreadsProbe warms and traces Threads tab, AddWorkProjectDialog, and thread selection', async () => {
+  const events = []
+  const page = {
+    locator(selector) {
+      return {
+        first() { return this },
+        async count() { return 1 },
+        async click() { events.push(`click:${selector}`) },
+      }
+    },
+    keyboard: {
+      async press(key) { events.push(`press:${key}`) },
+    },
+    async waitForFunction() {
+      events.push('wait:threads')
+    },
+  }
+  const coveredSurfaces = new Set()
+  const scenarioTraces = []
+
+  await runWorkThreadsProbe({
+    page,
+    cdp: {},
+    coveredSurfaces,
+    scenarioTraces,
+    settleFramesFn: async (_page, frames) => { events.push(`settle:${frames}`) },
+    withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
+      events.push(`trace:start:${scenario}`)
+      await fn()
+      events.push(`trace:end:${scenario}`)
+      return { result: undefined, analysis: { scenario, metrics: { clsScore: 0 }, hazards: [] } }
+    },
+  })
+
+  assert.equal(coveredSurfaces.has('work_threads'), true)
+  assert.equal(scenarioTraces.length, 1)
+  assert.equal(scenarioTraces[0].scenario, 'work_threads')
+  const startIdx = events.indexOf('trace:start:work_threads')
+  const traced = events.slice(startIdx + 1, events.indexOf('trace:end:work_threads'))
+  assert.ok(traced.includes('click:[data-testid="work-add-project-button"]'))
+  assert.ok(traced.includes('press:Escape'))
+  assert.ok(traced.includes('click:[data-testid^="work-thread-row-"]'))
 })
 
 test('runDocsSheetProbe opens 50KB Doc card, verifies 0 cover/iframe/Tiptap/micromark leaks, and returns to largeCh', async () => {

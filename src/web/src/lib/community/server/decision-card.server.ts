@@ -50,6 +50,13 @@ export async function prepareBotDecisionCard(
       error: "decision cards cannot open a forum post; send inside the post thread instead",
     }
   }
+  if (target.kind === "work_thread") {
+    return {
+      ok: false,
+      status: 400,
+      error: "decision cards are not supported in work threads",
+    }
+  }
 
   let assignees: DecisionCardAssignee[] = []
   let explicitMentionedUserIds: string[] = []

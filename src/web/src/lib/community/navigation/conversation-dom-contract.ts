@@ -3,6 +3,7 @@ export const READ_POSITION_READY_ATTR = "data-read-position-ready"
 
 export const MESSAGE_ROWS_ATTR = "data-message-rows"
 export const MESSAGE_ROWS_SELECTOR = "[data-message-rows]"
+export const MESSAGE_TRAILING_CONTENT_SELECTOR = "[data-message-trailing-content]"
 export const MESSAGE_ROW_INDEX_ATTR = "data-index"
 export const MESSAGE_ROW_INDEX_SELECTOR = "[data-index]"
 export const MESSAGE_ID_ATTR = "data-msg-id"

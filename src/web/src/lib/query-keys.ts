@@ -183,6 +183,10 @@ export const communityKeys = {
   // ── Profile / user cards ────────────────────────────────────────────────
   profile: (userId: string) =>
     [...communityKeys.all, "profile", userId] as const,
+
+  // ── Work Threads (Home DMs | Threads) ───────────────────────────────────
+  workThreads: () =>
+    [...communityKeys.all, "work-threads"] as const,
 } as const
 
 const reservedServerIdSegments = new Set<string>([

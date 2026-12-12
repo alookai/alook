@@ -130,9 +130,9 @@ export const DELETE = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) =>
   return new NextResponse(null, { status: 204 })
 })
 
-export const GET = withAuth(communityActorPolicy(), async (_req, ctx) => {
+export const GET = withAuth(communityActorPolicy({ allowWorkThreadMachine: true }), async (_req, ctx) => {
   const db = getPrimaryDb(ctx.env.DB)
-  const ownerId = ctx.actor.kind === "bot" ? ctx.actor.ownerUserId : ctx.actor.userId
+  const ownerId = ctx.actor.kind === "human" ? ctx.actor.userId : ctx.actor.ownerUserId
   const machine = await queries.communityBot.getMachineForOwner(db, ctx.params?.id as string, ownerId)
   if (!machine) return writeJSON({ error: "machine not found", code: "MACHINE_NOT_FOUND", machineId: ctx.params?.id }, 404)
   if (machine.status !== "online") return writeJSON({ error: "Target machine is offline", code: "MACHINE_OFFLINE", machineId: machine.id }, 409)

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createMigratedDb } from "../helpers/migrated-db";
 import { user } from "../../src/db/schema";
-import { communityChannel, communityMessage } from "../../src/db/community-schema";
+import { communityAttachment, communityChannel, communityMessage, communityMessageAttachment } from "../../src/db/community-schema";
 import { communityMachine } from "../../src/db/community-machine-schema";
 import { workThreadMeta } from "../../src/db/work-threads-schema";
 import {
@@ -95,7 +95,9 @@ describe("work threads on migrated SQLite", () => {
       channelId: thread.channelId,
       ownerUserId: "owner",
       turnId: "turn-1",
-      autoTitle: "Check failing tests",
+    });
+    await workThread.updateWorkThreadMeta(db, "owner", thread.channelId, {
+      title: "Check failing tests",
     });
 
     const hugeDiff = "x".repeat(WORK_TOOL_DIFF_PREVIEW_MAX_BYTES * 3);
@@ -280,8 +282,25 @@ describe("work threads on migrated SQLite", () => {
       title: "Initial",
     });
     expect(await workThread.listWorkThreadsForOwner(db, "owner")).toHaveLength(1);
-    expect(await workThread.listWorkThreadAttachmentCheck(db, thread.channelId, "owner")).toBe(true);
-    expect(await workThread.listWorkThreadAttachmentCheck(db, thread.channelId, "stranger")).toBe(false);
+    await db.insert(communityAttachment).values({
+      id: "att-wt-1",
+      uploaderId: "owner",
+      r2Key: "community/att-wt-1.png",
+      filename: "shot.png",
+      contentType: "image/png",
+      size: 128,
+    }).run();
+    const otherThread = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude" });
+    await db.insert(communityMessage).values({
+      id: "msg-att-1",
+      authorId: "owner",
+      channelId: thread.channelId,
+      content: "",
+      seq: 99,
+    }).run();
+    await db.insert(communityMessageAttachment).values({ messageId: "msg-att-1", attachmentId: "att-wt-1", position: 0 }).run();
+    expect((await workThread.getWorkThreadAttachmentById(db, thread.channelId, "att-wt-1"))?.id).toBe("att-wt-1");
+    expect(await workThread.getWorkThreadAttachmentById(db, otherThread.channelId, "att-wt-1")).toBeNull();
 
     const renamed = await workThread.updateWorkThreadMeta(db, "owner", thread.channelId, {
       title: "Updated title",
@@ -324,10 +343,38 @@ describe("work threads on migrated SQLite", () => {
     expect(failed?.status).toBe("failed");
 
     await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "t-int" });
+    await db.update(communityMachine).set({ status: "offline" }).where(eq(communityMachine.id, "mach-1")).run();
     const interrupted = await workThread.interruptRunningWorkThreadsForMachine(db, "mach-1", "Disconnected");
     expect(interrupted).toHaveLength(1);
     expect(interrupted[0]?.channelId).toBe(thread.channelId);
 
     expect(await workThread.deleteWorkProject(db, "owner", p1.id)).toBe(true);
+  });
+
+  it("enforces maxBytes even with JSON-escaped control characters in error and rejects srv: forward nonces", async () => {
+    const { clampWorkTurnEmbed, ForwardMessagesRequestSchema } = await import("../../src");
+    const ansiError = "\u0000".repeat(2000);
+    const clamped = clampWorkTurnEmbed(
+      {
+        kind: "work_turn",
+        turnId: "t-err",
+        runtime: "claude",
+        model: null,
+        effort: null,
+        status: "failed",
+        error: ansiError,
+        blocks: [{ kind: "text", text: "x".repeat(500) }],
+      },
+      512,
+    );
+    expect(new TextEncoder().encode(JSON.stringify(clamped)).byteLength).toBeLessThanOrEqual(512);
+    expect(
+      ForwardMessagesRequestSchema.safeParse({
+        sourceChannelId: "c1",
+        messageIds: ["m1"],
+        targetChannelId: "c2",
+        nonce: "srv:work-turn:spoof",
+      }).success,
+    ).toBe(false);
   });
 });

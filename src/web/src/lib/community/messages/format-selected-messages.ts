@@ -1,5 +1,19 @@
+import type { WorkTurnEmbed } from "@alook/shared"
+import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { formatMessageTime } from "@/lib/community/format-time"
 import type { Attachment, RenderMsg } from "@/lib/community/models/message"
+
+export function formatWorkTurnFallbackText(workTurn: WorkTurnEmbed): string {
+  const texts = workTurn.blocks
+    .filter((b): b is Extract<WorkTurnEmbed["blocks"][number], { kind: "text" }> => b.kind === "text" && b.text.trim().length > 0)
+    .map((b) => b.text.trim())
+  if (texts.length > 0) return texts.join("\n\n")
+  if (workTurn.error?.trim()) return workTurn.error.trim()
+  const toolCount = workTurn.blocks.filter((b) => b.kind === "tool_call").length
+  if (toolCount > 0) return toolCount === 1 ? "1 tool call" : `${toolCount} tool calls`
+  if (workTurn.status === "interrupted") return "Stopped"
+  return workTurn.status === "failed" ? "Turn failed" : ""
+}
 
 function formatAttachmentSummary(attachment: Attachment): string {
   const label = attachment.kind === "image" ? "Image" : "File"
@@ -8,7 +22,8 @@ function formatAttachmentSummary(attachment: Attachment): string {
 }
 
 function formatMessageBody(message: RenderMsg): string {
-  const text = (message.content ?? "").trim()
+  const rawText = (message.content ?? "").trim()
+  const text = rawText || (message.workTurn ? formatWorkTurnFallbackText(message.workTurn) : "")
   const attachmentLines = (message.attachments ?? [])
     .map(formatAttachmentSummary)
     .filter(Boolean)
@@ -25,6 +40,9 @@ function resolveMessageAuthor(
   message: RenderMsg,
   resolveAuthorName?: (userId: string) => string,
 ): string {
+  if (message.workTurn) {
+    return runtimeLabel(message.workTurn.runtime)
+  }
   if (message.authorId) {
     const resolved = resolveAuthorName?.(message.authorId)?.trim()
     if (resolved) return resolved

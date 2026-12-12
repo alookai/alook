@@ -46,6 +46,7 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
   constructor(readonly id: Id = "codex-cli" as Id) {}
   readonly modelCatalogOrigin = "native_report" as const;
   readonly instructionDelivery = { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] } as const;
+  readonly nativeAppendPrompt = true;
   readonly execution = {
     lifetime: "session",
     transport: { kind: "stdio_rpc", protocol: "codex.app-server.v1" },
@@ -295,6 +296,8 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
       if (f.model) freshParams.model = f.model;
       if (f.reasoningEffort) freshParams.config = { model_reasoning_effort: f.reasoningEffort };
       if (f.fastMode) freshParams.serviceTier = "fast";
+      const trimmedAppend = ctx.instructionDelivery === "append_only" ? ctx.standingPrompt.trim() : "";
+      if (trimmedAppend) freshParams.developerInstructions = trimmedAppend;
 
       if (resuming) {
         proc.stdin?.write(

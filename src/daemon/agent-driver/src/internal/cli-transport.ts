@@ -4,6 +4,7 @@
  * not enter the child environment or require a credential-broker dependency.
  */
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import type { AdapterLaunchContext } from "./adapter.js";
 import { resolveLaunchFieldsOrDefault } from "./config.js";
@@ -62,13 +63,24 @@ const DEFAULT_CLI_CONFIG: CliTransportConfig = {
  * @param cli        CLI transport config (defaults to the Alook mock config)
  * @param platform   override for testing; defaults to process.platform
  */
+export function resolveTransportStateDir(
+  ctx: AdapterLaunchContext,
+  cli: CliTransportConfig = DEFAULT_CLI_CONFIG,
+): string {
+  const tokenFilePath = ctx.prepared.environmentLayers.credentialSensitive[`${cli.envPrefix}_PROXY_TOKEN_FILE`];
+  if (ctx.instructionDelivery !== "append_only") return path.join(ctx.workingDirectory, cli.stateDirName);
+  return tokenFilePath
+    ? path.join(path.dirname(tokenFilePath), cli.stateDirName)
+    : path.join(os.tmpdir(), `alook-work-cli-${ctx.launchId}`);
+}
+
 export async function prepareCliTransport(
   ctx: AdapterLaunchContext,
   extraEnv: NodeJS.ProcessEnv = {},
   cli: CliTransportConfig = DEFAULT_CLI_CONFIG,
   platform: NodeJS.Platform = process.platform,
 ): Promise<PreparedCliTransport> {
-  const stateDir = path.join(ctx.workingDirectory, cli.stateDirName);
+  const stateDir = resolveTransportStateDir(ctx, cli);
   await fs.promises.mkdir(stateDir, { recursive: true });
   const hostCliPath = cli.hostCliPath ?? ctx.prepared.executablePath;
   const binDir = writeCliLink(stateDir, cli.cliName, hostCliPath, platform);

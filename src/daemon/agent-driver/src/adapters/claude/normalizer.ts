@@ -75,11 +75,15 @@ export class ClaudeEventNormalizer {
   private claudeUsageSession: string | null = null;
   private claudeModelUsageHighWater = new Map<string, ClaudeModelUsageSnapshot>();
   private claudeUsageMode: "unknown" | "legacy" | "model_usage" | "invalid" = "unknown";
+  private suppressPendingContent = false;
+  private emittedAssistantBlocks = new Map<string, string>();
 
   constructor(private readonly turnProtocol?: ClaudeTurnProtocol) {}
 
   beginTurn(): void {
     this.usageProjector.reset();
+    this.suppressPendingContent = false;
+    this.emittedAssistantBlocks.clear();
   }
 
   get currentSessionId(): string | null {
@@ -112,6 +116,9 @@ export class ClaudeEventNormalizer {
         break;
       case "assistant":
         if (this.acceptsTurnWork()) this.handleAssistant(event, out);
+        break;
+      case "stream_event":
+        if (this.acceptsTurnWork()) this.handleStreamEvent(event, out);
         break;
       case "user":
         this.handleUser(event, out);
@@ -152,22 +159,47 @@ export class ClaudeEventNormalizer {
     if (model) out.push(model);
     const content = event?.message?.content;
     if (!Array.isArray(content)) return;
+    const msgId = typeof event?.message?.id === "string" && event.message.id ? event.message.id : null;
     const completedText: string[] = [];
-    for (const block of content) {
+    for (let i = 0; i < content.length; i += 1) {
+      const block = content[i];
       if (block?.type === "thinking") {
-        out.push({ kind: "assistant_reasoning_completed", text: block.thinking ?? "" });
+        const thinking: string = block.thinking ?? "";
+        const key = msgId ? `${msgId}:${i}:thinking` : null;
+        if (key && this.emittedAssistantBlocks.get(key) === thinking) continue;
+        if (key) this.emittedAssistantBlocks.set(key, thinking);
+        out.push({ kind: "assistant_reasoning_completed", text: thinking });
       } else if (block?.type === "text") {
         const text: string = block.text ?? "";
+        const key = msgId ? `${msgId}:${i}:text` : null;
+        if (key && this.emittedAssistantBlocks.get(key) === text) continue;
+        if (key) this.emittedAssistantBlocks.set(key, text);
         if (API_ERROR_RE.test(text)) {
+          this.suppressPendingContent = true;
           out.push({ kind: "error", code: "claude.api_error", message: text });
         }
         else completedText.push(text);
       } else if (block?.type === "tool_use") {
-        out.push({ kind: "tool_call", ...(typeof block.id === "string" ? { callId: block.id } : {}), name: block.name ?? "unknown_tool", input: block.input });
+        const callId = typeof block.id === "string" ? block.id : "";
+        const key = msgId && callId ? `${msgId}:tool_use:${callId}` : null;
+        if (key && this.emittedAssistantBlocks.has(key)) continue;
+        if (key) this.emittedAssistantBlocks.set(key, callId);
+        out.push({ kind: "tool_call", ...(callId ? { callId } : {}), name: block.name ?? "unknown_tool", input: block.input });
       }
     }
     if (completedText.length > 0) {
       out.push({ kind: "assistant_message_completed", text: completedText.join("") });
+    }
+  }
+
+  private handleStreamEvent(event: any, out: AdapterEvent[]): void {
+    const inner = event?.event;
+    if (inner?.type !== "content_block_delta") return;
+    const delta = inner.delta;
+    if (delta?.type === "text_delta" && typeof delta.text === "string" && delta.text.length > 0) {
+      out.push({ kind: "assistant_message_delta", text: delta.text });
+    } else if (delta?.type === "thinking_delta" && typeof delta.thinking === "string" && delta.thinking.length > 0) {
+      out.push({ kind: "assistant_reasoning_delta", text: delta.thinking });
     }
   }
 
@@ -210,10 +242,13 @@ export class ClaudeEventNormalizer {
         message: String(event.result ?? "Claude runtime error"),
       });
     }
+    const discardPending = this.suppressPendingContent;
+    this.suppressPendingContent = false;
     out.push({
       kind: "turn_end",
       sessionId: event.session_id ?? this.currentSession ?? undefined,
       ...(turnOwner ? { turnOwner } : {}),
+      ...(discardPending ? { pendingContent: "discard" as const } : {}),
       outcome: interruptedTerminal ? "interrupted" : event.is_error || CLAUDE_RESULT_ERROR_CODES.has(event.subtype) ? "failed" : event.subtype === "success" ? "success" : "unknown",
     });
   }

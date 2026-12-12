@@ -10,6 +10,7 @@ import {
   requireDMCommunicationAccess,
 } from "@/lib/community/server/permissions.server"
 import { handleAttachmentUpload, runAttachmentUpload } from "@/lib/community/server/upload.server"
+import { dispatchCommittedMessage } from "@/lib/community/server/message-dispatcher.server"
 import { checkRateLimit } from "@/lib/rate-limit"
 
 const log = createLogger({ service: "community-attachments-upload" })
@@ -19,14 +20,17 @@ const log = createLogger({ service: "community-attachments-upload" })
 // which the bot arm ignores — it resolves the ref itself. A human/web caller
 // puts the real channelId in the path. Mirrors the channels/[id]/members
 // dual-actor door.
-export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ctx) => {
-  const ownerId = ctx.actor.kind === "bot" ? ctx.actor.ownerUserId : ctx.actor.userId
+export const POST = withAuth(communityActorPolicy({ allowWorkThreadMachine: true }), async (req: NextRequest, ctx) => {
+  const ownerId = ctx.actor.kind === "human" ? ctx.actor.userId : ctx.actor.ownerUserId
   const rate = await checkRateLimit(ctx.env, "community:upload", ownerId)
   if (!rate.allowed) return NextResponse.json({ error: "Upload limit reached. Try again shortly." }, {
     status: 429, headers: { "Retry-After": String(rate.retryAfterSec) },
   })
   if (ctx.actor.kind === "bot") {
     return handleBotAttachmentUpload(req, ctx)
+  }
+  if (ctx.actor.kind === "work_thread_machine") {
+    return handleWorkThreadAttachmentUpload(req, ctx.env, ctx.actor)
   }
   // Human arm — id-in-path, shared upload trunk (surface dispatch +
   // per-surface guard + DM accepted-friend communication gate live inside
@@ -96,6 +100,55 @@ async function handleBotAttachmentUpload(
     log.error("attachment_route_failure", {
       route: "channels/[id]/attachments",
       botUserId,
+      cause: err instanceof Error ? err.stack ?? err.message : String(err),
+    })
+    return NextResponse.json({ error: "internal error", code: "internal" }, { status: 500 })
+  }
+}
+
+async function handleWorkThreadAttachmentUpload(
+  req: NextRequest,
+  env: Env,
+  actor: Extract<CommunityActor, { kind: "work_thread_machine" }>,
+): Promise<NextResponse | Response> {
+  try {
+    const db = getPrimaryDb(env.DB)
+    const result = await handleAttachmentUpload(req, env)
+    if (!result.ok) return result.response
+
+    const row = await queries.communityAttachment.createAttachment(db, {
+      uploaderId: actor.ownerUserId,
+      r2Key: result.r2Key,
+      thumbnailR2Key: result.thumbnailR2Key,
+      filename: result.filename,
+      contentType: result.contentType,
+      size: result.size,
+      width: result.width,
+      height: result.height,
+    })
+
+    const msg = await queries.communityMessage.createMessage(db, {
+      authorId: actor.ownerUserId,
+      authorKind: "bot",
+      channelId: actor.workThreadId,
+      content: "",
+      type: "default",
+      attachmentIds: [row.id],
+    })
+    if (msg) await dispatchCommittedMessage(db, msg.id)
+
+    return NextResponse.json({
+      id: row.id,
+      filename: row.filename,
+      contentType: result.contentType || "application/octet-stream",
+      size: result.size,
+      hasThumbnail: result.thumbnailR2Key !== null,
+      ...(msg ? { messageId: msg.id } : {}),
+    })
+  } catch (err) {
+    log.error("attachment_route_failure", {
+      route: "channels/[id]/attachments",
+      workThreadId: actor.workThreadId,
       cause: err instanceof Error ? err.stack ?? err.message : String(err),
     })
     return NextResponse.json({ error: "internal error", code: "internal" }, { status: 500 })

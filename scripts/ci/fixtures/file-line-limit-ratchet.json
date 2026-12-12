@@ -6,7 +6,7 @@
     "scripts/ci/runners/changed-scopes.mjs": 1087,
     "scripts/db-query-check/analyze.mjs": 1422,
     "scripts/db-query-check/hot-path-budgets.ts": 1104,
-    "scripts/ui-perf-check/runtime-probe.mjs": 1846,
+    "scripts/ui-perf-check/runtime-probe.mjs": 1845,
     "src/shared/src/community/bot-webhook.ts": 1494,
     "src/shared/src/community/cli-contract.ts": 1796,
     "src/shared/src/db/queries/community/agent-inbox.ts": 1204,

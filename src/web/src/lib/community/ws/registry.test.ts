@@ -110,8 +110,8 @@ describe("community WebSocket registry", () => {
   })
 
   it("deduplicates the complete policy set", () => {
-    expect(communityWsReconnectPolicies).toHaveLength(17)
-    expect(new Set(communityWsReconnectPolicies).size).toBe(17)
+    expect(communityWsReconnectPolicies).toHaveLength(18)
+    expect(new Set(communityWsReconnectPolicies).size).toBe(18)
   })
 
   it.each([

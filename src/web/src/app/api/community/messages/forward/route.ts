@@ -66,8 +66,8 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   if (!targetResolved.ok) {
     return NextResponse.json({ error: targetResolved.error }, { status: targetResolved.status })
   }
-  if (targetResolved.value.target.kind === "forum") {
-    return writeError("cannot forward directly into a forum; choose a channel, thread, or direct message", 400)
+  if (targetResolved.value.target.kind === "forum" || targetResolved.value.target.kind === "work_thread") {
+    return writeError("cannot forward directly into a forum or work thread; choose a channel, thread, or direct message", 400)
   }
 
   const sourceMessages = await queries.communityMessage.getMessagesByIdsInScope(

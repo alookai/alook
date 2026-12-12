@@ -35,7 +35,7 @@ export async function cursorSdkWorker(init: SdkWorkerInit, emit: (event: Adapter
   }
   const options = {
     ...(model ? { model } : {}),
-    local: { cwd: init.cwd, store: new sdk.JsonlLocalAgentStore(join(init.cwd, ".alook", "cursor-sdk")), settingSources: ["project"], sandboxOptions: { enabled: false } },
+    local: { cwd: init.cwd, store: new sdk.JsonlLocalAgentStore(join(init.storageDir ?? join(init.cwd, ".alook"), "cursor-sdk")), settingSources: ["project"], sandboxOptions: { enabled: false } },
   };
   let agent: any;
   try { agent = init.sessionId ? await sdk.Agent.resume(init.sessionId, options) : await sdk.Agent.create(options); }

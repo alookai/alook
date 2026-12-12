@@ -1,14 +1,16 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { queries, BotCreationSubmitSchema, BOT_CREATION_BODY_MAX_BYTES, readBoundedJsonRequest, formatHandle } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
-import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
+import { communityActorPolicy, requireBotOrWorkThread } from "@/lib/middleware/community-actor"
 import { writeJSON } from "@/lib/middleware/helpers"
 import { botCreationFailure } from "@/lib/community/server/bot-creation.server"
 import { dispatchCommittedMessage } from "@/lib/community/server/message-dispatcher.server"
 
-export const POST = withAuth(communityActorPolicy(), async (req, ctx) => {
-  const gate = requireBot(ctx.actor)
+export const POST = withAuth(communityActorPolicy({ allowWorkThreadMachine: true }), async (req, ctx) => {
+  const gate = requireBotOrWorkThread(ctx.actor)
   if (!gate.ok) return gate.response
+  const actor = gate.actor
+  const workThreadId = actor.kind === "work_thread_machine" ? actor.workThreadId : undefined
   const raw = await readBoundedJsonRequest(req, BOT_CREATION_BODY_MAX_BYTES)
   if (!raw.ok && raw.reason === "oversized") return writeJSON({ error: "Creation request is too large", code: "REQUEST_TOO_LARGE" }, 413)
   const parsed = BotCreationSubmitSchema.safeParse(raw.ok ? raw.value : null)
@@ -19,11 +21,15 @@ export const POST = withAuth(communityActorPolicy(), async (req, ctx) => {
   }
   const db = getPrimaryDb(ctx.env.DB)
   try {
-    const result = await queries.communityBotCreation.submitCreationRequest(db, gate.bot.ownerUserId, gate.bot.userId, parsed.data)
+    const result = workThreadId
+      ? await queries.communityBotCreation.submitCreationRequest(db, actor.ownerUserId, actor.userId, parsed.data, { targetChannelId: workThreadId })
+      : await queries.communityBotCreation.submitCreationRequest(db, actor.ownerUserId, actor.userId, parsed.data)
     if (result.isNew) await dispatchCommittedMessage(db, result.row.messageId)
-    const owner = await queries.user.getUserPublic(db, gate.bot.ownerUserId)
+    const owner = workThreadId ? null : await queries.user.getUserPublic(db, actor.ownerUserId)
     return writeJSON({ kind: "bot_creation_request", requestId: result.row.id, status: result.row.status, count: result.row.bots.length,
       cardMessageId: result.row.messageId, dmRef: owner ? `/.dm/${formatHandle(owner.name, owner.discriminator)}` : null,
-      hint: "Your owner must approve this request in DM before any bots are created." }, result.isNew ? 201 : 200)
+      hint: workThreadId
+        ? "Your owner must approve this request in the work thread before any bots are created."
+        : "Your owner must approve this request in DM before any bots are created." }, result.isNew ? 201 : 200)
   } catch (error) { return botCreationFailure(error) }
 })

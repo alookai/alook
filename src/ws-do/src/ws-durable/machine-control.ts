@@ -1,5 +1,6 @@
 import { waitForModelDiscovery } from "./model-discovery-wait"
 import { getCachedImQrStatus, waitForImQrStart } from "./machine-im"
+import { handleMachineWorkFetch, clearWorkStateOnMachineOffline } from "./machine-work"
 import { parseAgentWakeBatchBody, readBoundedJsonRequest } from "../community-browser-event-ingress"
 import {
   AGENT_WAKE_BATCH_BODY_MAX_BYTES,
@@ -105,6 +106,11 @@ export async function handleMachineControlFetch(
     if (!command.success) return Response.json({ error: "invalid request" }, { status: 400 })
     return Response.json(forwardToCommunityMachine(context, JSON.stringify(command.data), "pii"))
   }
+
+  const workResponse = await handleMachineWorkFetch(context, request, url, (frame) =>
+    forwardToCommunityMachine(context, frame),
+  )
+  if (workResponse) return workResponse
 
   if (url.pathname === "/im" && request.method === "POST") {
     const input = await readBoundedJsonRequest(request, 16 * 1024)
@@ -374,6 +380,9 @@ async function forceCloseCommunityMachine(
         closed++
       } catch { /* ok */ }
     }
+  }
+  if (identity) {
+    await clearWorkStateOnMachineOffline(context, identity)
   }
   await context.ctx.storage.delete(IDENTITY_KEY)
   await context.ctx.storage.delete(HANDLE_KEY)

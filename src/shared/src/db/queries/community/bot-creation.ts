@@ -70,7 +70,12 @@ export async function submitCreationRequest(
   options?: { targetChannelId?: string },
 ) {
   const existing = await getCreationRequest(db, input.requestId, { requesterId })
-  if (existing) return { row: existing, isNew: false }
+  if (existing) {
+    if (options?.targetChannelId && existing.channelId !== options.targetChannelId) {
+      throw new BotCreationError("REQUEST_ID_CONFLICT", "requestId already used in another channel", 409)
+    }
+    return { row: existing, isNew: false }
+  }
   await assertRequester(db, ownerId, requesterId)
   await assertCapacity(db, ownerId, input.bots.length)
   const configured = await validateBotConfigurations(db, ownerId, input.bots)
@@ -93,7 +98,12 @@ export async function submitCreationRequest(
     await createMessage(db, { id: messageId, authorId: requesterId, authorKind: "bot", channelId: targetChannelId, content: `Request to create ${bots.length} bot${bots.length === 1 ? "" : "s"}`, type: "bot_creation_request", clientNonce: `bot-creation:${input.requestId}`, extraStatements: [db.insert(requests).values(row)] })
   } catch (error) {
     const winner = await getCreationRequest(db, input.requestId, { requesterId })
-    if (winner) return { row: winner, isNew: false }
+    if (winner) {
+      if (options?.targetChannelId && winner.channelId !== options.targetChannelId) {
+        throw new BotCreationError("REQUEST_ID_CONFLICT", "requestId already used in another channel", 409)
+      }
+      return { row: winner, isNew: false }
+    }
     throw error
   }
   return { row: (await getCreationRequest(db, input.requestId, { requesterId }))!, isNew: true }

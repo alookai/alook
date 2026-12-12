@@ -1,7 +1,8 @@
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, exists, isNull, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import type { Database } from "../..";
-import { communityChannel, communityChannelMember } from "../../community-schema";
+import { communityAttachment, communityChannel, communityChannelMember, communityMessage, communityMessageAttachment } from "../../community-schema";
+import { communityMachine } from "../../community-machine-schema";
 import { workProject, workThreadMeta, type WorkProjectRow, type WorkThreadMetaRow } from "../../work-threads-schema";
 import {
   WORK_ERROR_MAX_LENGTH,
@@ -115,33 +116,7 @@ export async function upsertWorkProject(
   },
 ): Promise<WorkProjectSummary> {
   const now = new Date().toISOString();
-  const existing = await db
-    .select()
-    .from(workProject)
-    .where(
-      and(
-        eq(workProject.ownerUserId, ownerUserId),
-        eq(workProject.machineId, input.machineId),
-        eq(workProject.cwd, input.cwd),
-      ),
-    )
-    .limit(1);
-  if (existing[0]) {
-    const [updated] = await db
-      .update(workProject)
-      .set({
-        name: input.name,
-        ...(input.gitBranch !== undefined ? { gitBranch: input.gitBranch } : {}),
-        ...(input.defaultRuntime !== undefined ? { defaultRuntime: input.defaultRuntime } : {}),
-        ...(input.defaultModel !== undefined ? { defaultModel: input.defaultModel } : {}),
-        ...(input.defaultEffort !== undefined ? { defaultEffort: input.defaultEffort } : {}),
-        updatedAt: now,
-      })
-      .where(eq(workProject.id, existing[0].id))
-      .returning();
-    return toWorkProjectSummary(updated!);
-  }
-  const [inserted] = await db
+  const [row] = await db
     .insert(workProject)
     .values({
       id: nanoid(),
@@ -156,8 +131,20 @@ export async function upsertWorkProject(
       createdAt: now,
       updatedAt: now,
     })
+    .onConflictDoUpdate({
+      target: [workProject.ownerUserId, workProject.machineId, workProject.cwd],
+      targetWhere: sql`${workProject.machineId} IS NOT NULL`,
+      set: {
+        name: input.name,
+        ...(input.gitBranch !== undefined ? { gitBranch: input.gitBranch } : {}),
+        ...(input.defaultRuntime !== undefined ? { defaultRuntime: input.defaultRuntime } : {}),
+        ...(input.defaultModel !== undefined ? { defaultModel: input.defaultModel } : {}),
+        ...(input.defaultEffort !== undefined ? { defaultEffort: input.defaultEffort } : {}),
+        updatedAt: now,
+      },
+    })
     .returning();
-  return toWorkProjectSummary(inserted!);
+  return toWorkProjectSummary(row!);
 }
 
 export async function updateWorkProject(
@@ -343,16 +330,19 @@ export async function updateWorkThreadMeta(
   const existing = await getWorkThreadForOwner(db, ownerUserId, channelId);
   if (!existing) return null;
   const now = new Date().toISOString();
-  const runtimeChanged = patch.runtime !== undefined && patch.runtime !== existing.runtime;
   const stmts = [
     db
       .update(workThreadMeta)
       .set({
-        ...(patch.runtime !== undefined ? { runtime: patch.runtime } : {}),
+        ...(patch.runtime !== undefined
+          ? {
+              runtime: patch.runtime,
+              // Switching runtime invalidates the previous backend's native session id atomically in SQL.
+              externalSessionId: sql`CASE WHEN ${workThreadMeta.runtime} != ${patch.runtime} THEN NULL ELSE ${workThreadMeta.externalSessionId} END`,
+            }
+          : {}),
         ...(patch.model !== undefined ? { model: patch.model } : {}),
         ...(patch.effort !== undefined ? { effort: patch.effort } : {}),
-        // Switching runtime invalidates the previous backend's native session id.
-        ...(runtimeChanged ? { externalSessionId: null } : {}),
         updatedAt: now,
       })
       .where(and(eq(workThreadMeta.channelId, channelId), eq(workThreadMeta.ownerUserId, ownerUserId))),
@@ -369,6 +359,20 @@ export async function updateWorkThreadMeta(
   return getWorkThreadForOwner(db, ownerUserId, channelId);
 }
 
+export interface StartWorkTurnPrevious {
+  status: "idle" | "failed";
+  lastError: string | null;
+  runtime: string;
+  model: string | null;
+  effort: string | null;
+  externalSessionId: string | null;
+}
+
+export interface StartWorkTurnResult {
+  thread: WorkThreadRecord;
+  previous: StartWorkTurnPrevious;
+}
+
 export async function startWorkTurn(
   db: Database,
   input: {
@@ -378,44 +382,62 @@ export async function startWorkTurn(
     runtime?: string;
     model?: string | null;
     effort?: string | null;
-    autoTitle?: string;
   },
-): Promise<WorkThreadRecord | null> {
-  const existing = await getWorkThreadForOwner(db, input.ownerUserId, input.channelId);
-  if (!existing) return null;
+): Promise<StartWorkTurnResult | null> {
   const now = new Date().toISOString();
-  const runtimeChanged = input.runtime !== undefined && input.runtime !== existing.runtime;
-  const shouldAutoTitle = !existing.title.trim() && Boolean(input.autoTitle?.trim());
-  const stmts = [
+  const [prevRows, claimed] = await db.batch([
+    db
+      .select({
+        status: workThreadMeta.status,
+        lastError: workThreadMeta.lastError,
+        runtime: workThreadMeta.runtime,
+        model: workThreadMeta.model,
+        effort: workThreadMeta.effort,
+        externalSessionId: workThreadMeta.externalSessionId,
+      })
+      .from(workThreadMeta)
+      .where(and(eq(workThreadMeta.channelId, input.channelId), eq(workThreadMeta.ownerUserId, input.ownerUserId)))
+      .limit(1),
     db
       .update(workThreadMeta)
       .set({
         status: "running",
         activeTurnId: input.turnId,
         lastError: null,
-        ...(input.runtime !== undefined ? { runtime: input.runtime } : {}),
+        ...(input.runtime !== undefined
+          ? {
+              runtime: input.runtime,
+              externalSessionId: sql`CASE WHEN ${workThreadMeta.runtime} != ${input.runtime} THEN NULL ELSE ${workThreadMeta.externalSessionId} END`,
+            }
+          : {}),
         ...(input.model !== undefined ? { model: input.model } : {}),
         ...(input.effort !== undefined ? { effort: input.effort } : {}),
-        ...(runtimeChanged ? { externalSessionId: null } : {}),
         updatedAt: now,
       })
-      .where(and(eq(workThreadMeta.channelId, input.channelId), eq(workThreadMeta.ownerUserId, input.ownerUserId))),
-    ...(shouldAutoTitle
-      ? [
-          db
-            .update(communityChannel)
-            .set({ name: input.autoTitle!.trim() })
-            .where(
-              and(
-                eq(communityChannel.id, input.channelId),
-                eq(communityChannel.type, "work_thread"),
-              ),
-            ),
-        ]
-      : []),
-  ];
-  await db.batch(stmts as never);
-  return getWorkThreadForOwner(db, input.ownerUserId, input.channelId);
+      .where(
+        and(
+          eq(workThreadMeta.channelId, input.channelId),
+          eq(workThreadMeta.ownerUserId, input.ownerUserId),
+          sql`${workThreadMeta.status} != 'running'`,
+        ),
+      )
+      .returning({ channelId: workThreadMeta.channelId }),
+  ]);
+  const prev = prevRows[0];
+  if (!prev || claimed.length === 0) return null;
+  const thread = await getWorkThreadForOwner(db, input.ownerUserId, input.channelId);
+  if (!thread) return null;
+  return {
+    thread,
+    previous: {
+      status: prev.status === "failed" ? "failed" : "idle",
+      lastError: prev.lastError,
+      runtime: prev.runtime,
+      model: prev.model,
+      effort: prev.effort,
+      externalSessionId: prev.externalSessionId,
+    },
+  };
 }
 
 export async function recordWorkSession(
@@ -431,8 +453,20 @@ export async function recordWorkSession(
   },
 ): Promise<WorkThreadRecord | null> {
   const existing = await getWorkThreadByChannelId(db, input.channelId);
-  if (!existing || existing.machineId !== input.machineId) return null;
+  if (!existing || existing.machineId !== input.machineId || existing.activeTurnId !== input.turnId) return null;
   const now = new Date().toISOString();
+  const activeTurnMatches = exists(
+    db
+      .select({ channelId: workThreadMeta.channelId })
+      .from(workThreadMeta)
+      .where(
+        and(
+          eq(workThreadMeta.channelId, input.channelId),
+          eq(workThreadMeta.machineId, input.machineId),
+          eq(workThreadMeta.activeTurnId, input.turnId),
+        ),
+      ),
+  );
   const stmts = [
     db
       .update(workThreadMeta)
@@ -443,17 +477,25 @@ export async function recordWorkSession(
         ...(input.gitBranch !== undefined ? { gitBranch: input.gitBranch } : {}),
         updatedAt: now,
       })
-      .where(and(eq(workThreadMeta.channelId, input.channelId), eq(workThreadMeta.machineId, input.machineId))),
+      .where(
+        and(
+          eq(workThreadMeta.channelId, input.channelId),
+          eq(workThreadMeta.machineId, input.machineId),
+          eq(workThreadMeta.activeTurnId, input.turnId),
+        ),
+      )
+      .returning({ channelId: workThreadMeta.channelId }),
     ...(existing.projectId && input.gitBranch !== undefined
       ? [
           db
             .update(workProject)
             .set({ gitBranch: input.gitBranch, updatedAt: now })
-            .where(eq(workProject.id, existing.projectId)),
+            .where(and(eq(workProject.id, existing.projectId), activeTurnMatches)),
         ]
       : []),
   ];
-  await db.batch(stmts as never);
+  const results = (await db.batch(stmts as never)) as unknown as Array<Array<{ channelId: string }>>;
+  if (!results[0] || results[0].length === 0) return null;
   return getWorkThreadByChannelId(db, input.channelId);
 }
 
@@ -500,11 +542,19 @@ export async function completeWorkTurn(
   const metaUpdate = db
     .update(workThreadMeta)
     .set({
-      ...(input.externalSessionId !== undefined ? { externalSessionId: input.externalSessionId } : {}),
-      ...(input.resolvedModel !== undefined ? { model: input.resolvedModel } : {}),
-      ...(input.resolvedEffort !== undefined ? { effort: input.resolvedEffort } : {}),
-      ...(input.gitBranch !== undefined ? { gitBranch: input.gitBranch } : {}),
-      // Only clear running status when this turn is still the active turn.
+      ...(input.externalSessionId !== undefined
+        ? { externalSessionId: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${input.externalSessionId} ELSE ${workThreadMeta.externalSessionId} END` }
+        : {}),
+      ...(input.resolvedModel !== undefined
+        ? { model: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${input.resolvedModel} ELSE ${workThreadMeta.model} END` }
+        : {}),
+      ...(input.resolvedEffort !== undefined
+        ? { effort: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${input.resolvedEffort} ELSE ${workThreadMeta.effort} END` }
+        : {}),
+      ...(input.gitBranch !== undefined
+        ? { gitBranch: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${input.gitBranch} ELSE ${workThreadMeta.gitBranch} END` }
+        : {}),
+      // Only transition active state when this turn is still the active turn.
       status: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${input.status === "failed" ? "failed" : "idle"} ELSE ${workThreadMeta.status} END`,
       activeTurnId: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN NULL ELSE ${workThreadMeta.activeTurnId} END`,
       lastError: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${clampedError} ELSE ${workThreadMeta.lastError} END`,
@@ -512,7 +562,7 @@ export async function completeWorkTurn(
     })
     .where(and(eq(workThreadMeta.channelId, input.channelId), eq(workThreadMeta.machineId, input.machineId)));
 
-  const projectUpdate = existing.projectId && input.gitBranch !== undefined
+  const projectUpdate = existing.projectId && existing.activeTurnId === input.turnId && input.gitBranch !== undefined
     ? [
         db
           .update(workProject)
@@ -547,16 +597,36 @@ export async function completeWorkTurn(
 
 export async function failWorkTurn(
   db: Database,
-  input: { channelId: string; ownerUserId: string; turnId: string; error: string },
+  input: {
+    channelId: string;
+    ownerUserId: string;
+    turnId: string;
+    error: string | null;
+    status?: "idle" | "failed";
+    restore?: {
+      runtime: string;
+      model: string | null;
+      effort: string | null;
+      externalSessionId: string | null;
+    };
+  },
 ): Promise<WorkThreadRecord | null> {
   const now = new Date().toISOString();
-  const clamped = truncateUtf8(input.error, WORK_ERROR_MAX_LENGTH);
+  const clamped = input.error ? truncateUtf8(input.error, WORK_ERROR_MAX_LENGTH) : null;
   await db
     .update(workThreadMeta)
     .set({
-      status: "failed",
+      status: input.status ?? "failed",
       activeTurnId: null,
       lastError: clamped,
+      ...(input.restore
+        ? {
+            runtime: input.restore.runtime,
+            model: input.restore.model,
+            effort: input.restore.effort,
+            externalSessionId: input.restore.externalSessionId,
+          }
+        : {}),
       updatedAt: now,
     })
     .where(
@@ -576,6 +646,12 @@ export async function interruptRunningWorkThreadsForMachine(
 ): Promise<Array<{ channelId: string; ownerUserId: string; activeTurnId: string | null }>> {
   const now = new Date().toISOString();
   const clamped = truncateUtf8(reason, WORK_ERROR_MAX_LENGTH);
+  const machineOffline = exists(
+    db
+      .select({ id: communityMachine.id })
+      .from(communityMachine)
+      .where(and(eq(communityMachine.id, machineId), eq(communityMachine.status, "offline"))),
+  );
   const running = await db
     .select({
       channelId: workThreadMeta.channelId,
@@ -583,36 +659,51 @@ export async function interruptRunningWorkThreadsForMachine(
       activeTurnId: workThreadMeta.activeTurnId,
     })
     .from(workThreadMeta)
-    .where(and(eq(workThreadMeta.machineId, machineId), sql`${workThreadMeta.status} = 'running'`));
+    .where(and(eq(workThreadMeta.machineId, machineId), sql`${workThreadMeta.status} = 'running'`, machineOffline));
   if (running.length === 0) return [];
-  await db
-    .update(workThreadMeta)
-    .set({
-      status: "failed",
-      activeTurnId: null,
-      lastError: clamped,
-      updatedAt: now,
-    })
-    .where(and(eq(workThreadMeta.machineId, machineId), sql`${workThreadMeta.status} = 'running'`));
-  return running;
+  const interrupted: Array<{ channelId: string; ownerUserId: string; activeTurnId: string | null }> = [];
+  for (const row of running) {
+    if (!row.activeTurnId) continue;
+    const updated = await db
+      .update(workThreadMeta)
+      .set({
+        status: "failed",
+        activeTurnId: null,
+        lastError: clamped,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(workThreadMeta.channelId, row.channelId),
+          eq(workThreadMeta.machineId, machineId),
+          eq(workThreadMeta.activeTurnId, row.activeTurnId),
+          sql`${workThreadMeta.status} = 'running'`,
+          machineOffline,
+        ),
+      )
+      .returning({ channelId: workThreadMeta.channelId });
+    if (updated.length > 0) interrupted.push(row);
+  }
+  return interrupted;
 }
 
-export async function listWorkThreadAttachmentCheck(
+export async function getWorkThreadAttachmentById(
   db: Database,
   channelId: string,
-  ownerUserId: string,
-): Promise<boolean> {
+  attachmentId: string,
+) {
   const rows = await db
-    .select({ id: communityChannel.id })
-    .from(communityChannel)
+    .select({ attachment: communityAttachment })
+    .from(communityAttachment)
+    .innerJoin(communityMessageAttachment, eq(communityMessageAttachment.attachmentId, communityAttachment.id))
+    .innerJoin(communityMessage, eq(communityMessage.id, communityMessageAttachment.messageId))
     .where(
       and(
-        eq(communityChannel.id, channelId),
-        eq(communityChannel.type, "work_thread"),
-        eq(communityChannel.creatorId, ownerUserId),
-        isNull(communityChannel.serverId),
+        eq(communityAttachment.id, attachmentId),
+        eq(communityMessage.channelId, channelId),
+        isNull(communityMessage.deletedAt),
       ),
     )
     .limit(1);
-  return rows.length > 0;
+  return rows[0]?.attachment ?? null;
 }

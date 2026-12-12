@@ -17,7 +17,7 @@ export async function readCommunityMessageWindow(db: Database, input: {
 }): Promise<{ ok: true; page: MessagePage; resolvedAnchorId?: string } | { ok: false; status: 404; error: string; details: string[] }> {
   const { viewerId, target, window: { anchorId, anchorSeq, since, cursor, pageSize }, contract, tag, includeRefs } = input
   const channelId = target.target.channelId
-  const scope = { channelId, isDm: target.isDm, isForum: target.target.kind === "forum", contract }
+  const scope = { channelId, isDm: target.isDm, isWorkThread: target.target.kind === "work_thread", isForum: target.target.kind === "forum", contract }
   const surfaceReceipt = { channelId, surfaceKind: target.target.kind }
 
   if (anchorId || anchorSeq !== undefined) {

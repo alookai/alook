@@ -270,7 +270,12 @@ export async function submitServerSetupRequest(
   options?: { targetChannelId?: string },
 ) {
   const existing = await getServerSetupRequest(db, input.requestId, { requesterId })
-  if (existing) return { row: existing, isNew: false }
+  if (existing) {
+    if (options?.targetChannelId && existing.channelId !== options.targetChannelId) {
+      throw new ServerSetupError("REQUEST_ID_CONFLICT", "requestId already used in another channel", 409)
+    }
+    return { row: existing, isNew: false }
+  }
 
   const { requester, owner } = await assertRequesterAndOwner(db, ownerId, requesterId)
 
@@ -323,7 +328,12 @@ export async function submitServerSetupRequest(
     })
   } catch (error) {
     const winner = await getServerSetupRequest(db, input.requestId, { requesterId })
-    if (winner) return { row: winner, isNew: false }
+    if (winner) {
+      if (options?.targetChannelId && winner.channelId !== options.targetChannelId) {
+        throw new ServerSetupError("REQUEST_ID_CONFLICT", "requestId already used in another channel", 409)
+      }
+      return { row: winner, isNew: false }
+    }
     throw error
   }
 

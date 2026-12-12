@@ -1,4 +1,5 @@
-import { LOCAL_MACHINE_ID_HEADER } from "@alook/shared";
+import { COMMUNITY_BOT_ACTOR_HEADER, LOCAL_MACHINE_ID_HEADER } from "@alook/shared";
+import { WORK_THREAD_HEADER } from "@alook/shared/community-cli-contract";
 import type * as http from "http";
 import type * as https from "https";
 import type { URL } from "url";
@@ -144,7 +145,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     responseTransforms.push(createIngestLocalWakesTransform({ wakeIngress, recordLocalWakeError }));
   }
 
-  const uploadCapture = createSelfUploadCapture(req, observer, selfUploads);
+  const uploadCapture = createSelfUploadCapture(req, reg.workThread ? undefined : observer, selfUploads);
 
   // ── 8. Build upstream request headers & forward ──────────────────────────
   const outHeaders: http.OutgoingHttpHeaders = { ...req.headers };
@@ -154,8 +155,15 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   delete outHeaders["keep-alive"];
   delete outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()];
   delete outHeaders["x-alook-shell-ppid"];
+  delete outHeaders[WORK_THREAD_HEADER.toLowerCase()];
+  delete outHeaders[COMMUNITY_BOT_ACTOR_HEADER.toLowerCase()];
   outHeaders["authorization"] = `Bearer ${reg.runnerKey}`;
-  outHeaders[broker.headerNames.agentId.toLowerCase()] = reg.agentId;
+  if (reg.workThread) {
+    delete outHeaders[broker.headerNames.agentId.toLowerCase()];
+    outHeaders[WORK_THREAD_HEADER.toLowerCase()] = reg.workThread.channelId;
+  } else {
+    outHeaders[broker.headerNames.agentId.toLowerCase()] = reg.agentId;
+  }
   outHeaders[broker.headerNames.client.toLowerCase()] = broker.clientLabel;
   outHeaders[broker.headerNames.capabilities.toLowerCase()] = [...reg.capabilities].join(",");
   if (isCommunitySend && selfMachineId) {

@@ -540,8 +540,8 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     const summary = await reconcileCommunityWsReconnect(capturedQueryClient, 900, { jitterMs: 0 })
 
     expect(summary).toMatchObject({
-      policyCount: 17,
-      successCount: 16,
+      policyCount: 18,
+      successCount: 17,
       failureCount: 1,
       reconnectDurationMs: 900,
     })
@@ -598,7 +598,7 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     const summary = await reconcileCommunityWsReconnect(capturedQueryClient, 10)
     invalidate.mockRestore()
 
-    expect(summary).toMatchObject({ policyCount: 17, successCount: 16, failureCount: 1 })
+    expect(summary).toMatchObject({ policyCount: 18, successCount: 17, failureCount: 1 })
 
 
   })
@@ -616,7 +616,7 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     expect(keys).not.toContain(JSON.stringify(communityKeys.dms()))
     expect(keys).toContain(JSON.stringify(communityKeys.friends()))
     expect(keys).toContain(JSON.stringify(communityKeys.servers()))
-    expect(summary).toMatchObject({ policyCount: 16, successCount: 16, failureCount: 0 })
+    expect(summary).toMatchObject({ policyCount: 17, successCount: 17, failureCount: 0 })
   })
 
   it("actively refetches cached Friends and canonical attention after a socket gap", async () => {
@@ -745,6 +745,11 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     gates.get(JSON.stringify([...communityKeys.all, "bot"]))!.resolve()
     await vi.waitFor(() => {
       expect(started).toContain(JSON.stringify(communityKeys.schedule()))
+    })
+
+    gates.get(JSON.stringify(communityKeys.schedule()))!.resolve()
+    await vi.waitFor(() => {
+      expect(started).toContain(JSON.stringify(communityKeys.workThreads()))
     })
 
     for (const gate of gates.values()) gate.resolve()

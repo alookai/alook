@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import * as path from "node:path";
 import type { BuiltinBackendId, BuiltinBackendSpecs } from "../contract.js";
 import type { AdapterLaunchContext, BackendAdapter, ProbeResult } from "./adapter.js";
 import type { SdkWorkerFactory } from "./sdk-worker-api.js";
@@ -43,11 +45,19 @@ export class OptionalSdkDriver<Id extends BuiltinBackendId> implements BackendAd
   async openLane(ctx: AdapterLaunchContext<Id, BuiltinBackendSpecs[Id]["config"]>): Promise<SdkWorkerLane> {
     const installed = this.resolvePackage(this.packageName);
     if (!installed) throw new Error(`${this.packageName} is not installed`);
-    const { spawnEnv } = await prepareCliTransport(ctx);
+    const { spawnEnv, stateDir } = await prepareCliTransport(ctx);
     const fields = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig);
     const provider = ctx.config.runtimeConfig && "provider" in ctx.config.runtimeConfig ? ctx.config.runtimeConfig.provider : undefined;
+    const workThreadId = ctx.prepared.environmentLayers.platformProtected.ALOOK_WORK_THREAD_ID?.trim();
+    const safeThreadKey = workThreadId ? workThreadId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120) : "";
+    const storageDir = ctx.instructionDelivery === "append_only"
+      ? (safeThreadKey
+          ? path.join(homedir(), ".alook", "work-thread-state", safeThreadKey)
+          : stateDir)
+      : undefined;
     return new SdkWorkerLane(this.factory, {
       modulePath: installed.entry, cwd: ctx.workingDirectory, sessionId: ctx.config.sessionId,
+      ...(storageDir ? { storageDir } : {}),
       ...(this.instructionDelivery.kind === "native" ? { instructions: ctx.standingPrompt } : {}),
       config: { model: fields.model, command: fields.command, reasoningEffort: fields.reasoningEffort,
         ...(provider && "providerId" in provider ? { provider: { kind: provider.kind, providerId: provider.providerId, apiKey: provider.apiKey } } : {}),

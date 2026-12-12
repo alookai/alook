@@ -10,7 +10,7 @@ import type { CommunityResourceProfileReader } from "./resource-profiles.server"
 
 type Db = ReturnType<typeof getDb>
 
-export type EnrichMessageScope = { channelId: string; isDm?: boolean; isForum?: boolean; contract?: CommunityContract }
+export type EnrichMessageScope = { channelId: string; isDm?: boolean; isWorkThread?: boolean; isForum?: boolean; contract?: CommunityContract }
 
 export async function enrichMessages(
   db: Db,
@@ -20,6 +20,8 @@ export async function enrichMessages(
   readProfiles?: CommunityResourceProfileReader,
 ): Promise<{ messages: CommunityMessageResource[]; profiles: CommunityResourceProfile[]; relatedMessages: CommunityMessageResource[]; latestSeq: number }> {
   const isDm = scope.isDm === true
+  const isWorkThread = scope.isWorkThread === true
+  const hydrateApprovalCards = isDm || isWorkThread
   const messageIds = items.map((m) => m.id)
   const creationMessageIds = items.filter((message) => message.type === "bot_creation_request").map((message) => message.id)
   const serverSetupMessageIds = items.filter((message) => message.type === "server_setup_request").map((message) => message.id)
@@ -35,7 +37,7 @@ export async function enrichMessages(
       )
       : Promise.resolve([]), { skipEmpty: true }),
     // Thread indicators only exist for non-DM channel-scoped messages.
-    !isDm
+    !isDm && !isWorkThread
       ? scope.isForum
         ? queries.communityChannel.listChildChannelsByParentMessageIds(db, scope.channelId, messageIds)
         : queries.communityChannel.listChildChannelsByParentMessageIds(db, scope.channelId, messageIds, null)
@@ -46,10 +48,10 @@ export async function enrichMessages(
     isDm && messageIds.length > 0
       ? queries.communityFriendship.hydrateApprovalsForDmMessages(db, messageIds, userId)
       : Promise.resolve(new Map()),
-    isDm && creationMessageIds.length > 0
+    hydrateApprovalCards && creationMessageIds.length > 0
       ? queries.communityBotCreation.hydrateCreationRequestsForDmMessages(db, creationMessageIds, userId)
       : Promise.resolve(new Map()),
-    isDm && serverSetupMessageIds.length > 0
+    hydrateApprovalCards && serverSetupMessageIds.length > 0
       ? queries.communityServerSetup.hydrateServerSetupRequestsForDmMessages(db, serverSetupMessageIds, userId)
       : Promise.resolve(new Map()),
     isDm && botTriggerMessageIds.length > 0

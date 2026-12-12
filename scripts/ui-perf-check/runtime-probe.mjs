@@ -1,6 +1,8 @@
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { BUSINESS_SCHEMA_VERSION } from '../../src/shared/src/business-schema-version.ts'
+import { runWorkThreadsProbe } from './work-threads-probe.mjs'
+export { runWorkThreadsProbe }
 import {
   analyzeScenarioTrace,
   analyzeListScaling,
@@ -41,6 +43,7 @@ export const ALL_DECLARED_SURFACES = [
   'docs_sheet',
   'member_sidebar',
   'home_module_routes',
+  'work_threads',
   'mobile_viewport',
 ]
 
@@ -1801,13 +1804,9 @@ export async function runRuntimeProbe({ root, webUrl }) {
       scenarioTraces.push(analysis)
     }
 
-    // 16b. Traced home_module_routes (/c/me/friends, /c/me/machines, /c/me/bots, /c/me/schedule, /c/me/privacy)
-    await runHomeModuleRoutesProbe({
-      page,
-      cdp,
-      coveredSurfaces,
-      scenarioTraces,
-    })
+    // 16b. Traced home_module_routes & work_threads
+    await runHomeModuleRoutesProbe({ page, cdp, coveredSurfaces, scenarioTraces })
+    await runWorkThreadsProbe({ page, cdp, coveredSurfaces, scenarioTraces, settleFramesFn: settleFrames, withCdpTraceFn: withCdpTrace })
 
     // 17. Traced mobile_viewport_navigation (390x844 mobile viewport)
     await runMobileViewportNavigation({
