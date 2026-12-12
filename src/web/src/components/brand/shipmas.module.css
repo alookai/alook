@@ -214,9 +214,13 @@
   opacity: 1;
 }
 
+.theme [data-channel-tree-row][data-active="true"] > [data-slot="channel-row-following-bots"],
+.theme[data-server-theme="shipmas"] [data-alook="channel-sidebar"] [data-channel-tree-row][data-active="true"][class~="bg-sidebar-accent"] > [data-slot="channel-row-following-bots"] {
+  color: var(--foreground);
+}
+
 .theme [data-slot="forum-sidebar-thread-row"][data-active="true"],
 .theme[data-server-theme="shipmas"] [data-alook="channel-sidebar"] [data-slot="forum-sidebar-thread-row"][data-active="true"] {
-  border-radius: 3px !important;
   background: #241c13 !important;
   background-color: #241c13 !important;
   color: var(--shipmas-cream) !important;
