@@ -46,6 +46,7 @@ export interface CloneEventHost {
   setCloneWorking(entry: ActiveCloneEntry, working: boolean): void;
   wakeMainBot(agentId: string, mainHandle: string): void;
   hibernateEntry(entry: ActiveCloneEntry): Promise<void>;
+  onCloneIdle(entry: ActiveCloneEntry): void;
   fallbackFromStaleResume(entry: ActiveCloneEntry): void;
   terminateCloneWithNotice(agentId: string, handle: string, reasonText: string): Promise<void>;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
@@ -176,7 +177,6 @@ export function handleCloneSessionEvent(
       if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
       entry.consecutiveSendFailures = 0;
       commitPendingDelivery(entry);
-      host.store.touchCloneActivity(entry.agentId, entry.handle);
       entry.busy = false;
       entry.turnStartedForCurrentSend = false;
       if (entry.dirty) {
@@ -185,6 +185,7 @@ export function handleCloneSessionEvent(
       if (!entry.busy) {
         host.setCloneWorking(entry, false);
         armEntryIdleTimer(host, entry);
+        host.onCloneIdle(entry);
       }
       return;
     }
@@ -202,7 +203,6 @@ export function handleCloneSessionEvent(
         return;
       }
       entry.pendingCommit = null;
-      host.store.touchCloneActivity(entry.agentId, entry.handle);
       entry.busy = false;
       entry.turnStartedForCurrentSend = false;
       if (failedBeforeStart) {
@@ -239,6 +239,7 @@ export function handleCloneSessionEvent(
       if (!entry.busy) {
         host.setCloneWorking(entry, false);
         armEntryIdleTimer(host, entry);
+        host.onCloneIdle(entry);
       }
       return;
     }
@@ -270,6 +271,7 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
   if (pulled.messages.length === 0) {
     entry.dirty = false;
     armEntryIdleTimer(host, entry);
+    host.onCloneIdle(entry);
     return;
   }
 

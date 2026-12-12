@@ -276,11 +276,11 @@ describe("createDaemon local clones E2E + single-point teardown (P0-2)", () => {
     // No main guides synced into clone cwd
     expect(fs.existsSync(path.join(cloneSession.workingDirectory, "alook-doc.md"))).toBe(false);
 
-    // Main opens /.local/clones/#1 and mentions clone
+    // Main opens /.local/clones/#1 (wakes clone via root `all` parity) and mentions clone in #1
     await mainApi.send({ channel: "/.local/clones", content: { text: "E2E task" } });
     await mainApi.send({ channel: "/.local/clones/#1", content: { text: `@${cloneHandle} report back` } });
-    await vi.waitFor(() => expect(cloneSession.sentPrompts.length).toBe(1));
-    const cloneBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(cloneSession.sentPrompts[0]!)![1]!;
+    await vi.waitFor(() => expect(cloneSession.sentPrompts.some((p) => p.includes("report back"))).toBe(true));
+    const cloneBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(cloneSession.sentPrompts.at(-1)!)![1]!;
 
     // Clone replies mentioning main bot -> main receives direct local wake with 0 extra cloud inbox pulls
     const pullsBeforeCloneReply = cloudInboxPulls;
@@ -685,9 +685,10 @@ describe("createDaemon — merge local clones working status and token usage int
     await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("idle"));
 
     // 2. Parent idle + clone 1 working -> parent reported as running
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Task 1 root" } });
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Task 2 root" } });
     const c1 = await createClone("Worker 1");
     const c2 = await createClone("Worker 2");
-    await parentApi.send({ channel: "/.local/clones", content: { text: "Task root" } });
     await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} start task 1` } });
     await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(1));
     await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
@@ -707,7 +708,7 @@ describe("createDaemon — merge local clones working status and token usage int
     expect(latestReady?.runningAgents).toContain("bot-parent");
 
     // 3. Parent idle + clone 1 & clone 2 working -> clone 1 finishes -> STILL running -> clone 2 finishes -> idle
-    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c2.handle} start task 2` } });
+    await parentApi.send({ channel: "/.local/clones/#2", content: { text: `@${c2.handle} start task 2` } });
     await vi.waitFor(() => expect(c2.session.sentPrompts).toHaveLength(1));
 
     const framesBeforeC1Done = activityFrames(reconnectedWs).length;
@@ -817,11 +818,14 @@ describe("createDaemon — merge local clones working status and token usage int
       identity: sharedIdentity,
     });
 
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Usage root 1" } });
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Usage root 2" } });
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Usage root 3" } });
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Usage root 4" } });
     const c1 = await createClone("Usage worker 1");
     const c2 = await createClone("Usage worker 2");
-    await parentApi.send({ channel: "/.local/clones", content: { text: "Usage root" } });
     await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} compute A` } });
-    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c2.handle} compute B` } });
+    await parentApi.send({ channel: "/.local/clones/#2", content: { text: `@${c2.handle} compute B` } });
     await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(1));
     await vi.waitFor(() => expect(c2.session.sentPrompts).toHaveLength(1));
 
@@ -884,7 +888,7 @@ describe("createDaemon — merge local clones working status and token usage int
 
     // Clone 3 emits terminal token_usage during deleteClone -> attributed & uploaded to parent bot
     const c3 = await createClone("Terminal delete usage");
-    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c3.handle} delete usage` } });
+    await parentApi.send({ channel: "/.local/clones/#3", content: { text: `@${c3.handle} delete usage` } });
     await vi.waitFor(() => expect(c3.session.sentPrompts).toHaveLength(1));
     await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
     c3.session.onStopHook = () => {
@@ -907,7 +911,7 @@ describe("createDaemon — merge local clones working status and token usage int
 
     // Clone 4 emits terminal token_usage during daemon.stop() -> persisted cleanly before sealAndDrain()
     const c4 = await createClone("Terminal shutdown usage");
-    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c4.handle} shutdown usage` } });
+    await parentApi.send({ channel: "/.local/clones/#4", content: { text: `@${c4.handle} shutdown usage` } });
     await vi.waitFor(() => expect(c4.session.sentPrompts).toHaveLength(1));
     c4.session.onStopHook = () => {
       c4.session.push({
@@ -950,8 +954,8 @@ describe("createDaemon — merge local clones working status and token usage int
     });
 
     // Clone opens, runs a turn, and finishes -> must NOT clear parent's tokenUsageAvailability
-    const c1 = await createClone("Availability guard");
     await parentApi.send({ channel: "/.local/clones", content: { text: "Availability root" } });
+    const c1 = await createClone("Availability guard");
     await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} work` } });
     await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(1));
     await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
@@ -1013,8 +1017,8 @@ describe("createDaemon — merge local clones working status and token usage int
     await vi.waitFor(() => expect(activeTimers()).toHaveLength(1));
 
     // 2. Parent delegates work to a clone while parent remains idle -> watchdog pauses timer
-    const c1 = await createClone("Follow reconnect worker");
     await parentApi.send({ channel: "/.local/clones", content: { text: "Follow reconnect task" } });
+    const c1 = await createClone("Follow reconnect worker");
     await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} work on watched channel` } });
     await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(1));
     await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
@@ -1091,8 +1095,8 @@ describe("createDaemon — merge local clones working status and token usage int
     await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("idle"));
 
     // 1. Create clone and complete turn 1 -> externalSessionId (`bs-ms-2`) saved
-    const c1 = await createClone("Hibernate E2E worker");
     await parentApi.send({ channel: "/.local/clones", content: { text: "Hibernate E2E root" } });
+    const c1 = await createClone("Hibernate E2E worker");
     await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} first pass` } });
     await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(1));
     await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
@@ -1251,23 +1255,25 @@ describe("createDaemon — merge local clones working status and token usage int
     await vi.waitFor(() => expect(parentSessions[0]!.sentPrompts).toHaveLength(1));
     parentSessions[0]!.finishTurn();
 
-    // 2. Spawn Clone A -> run 1 turn -> let Clone A idle-hibernate with saved externalSessionId + .alook/ file
+    // 2. Spawn Clone A -> run 1 turn in thread #1 -> let Clone A idle-hibernate with saved externalSessionId + .alook/ file
+    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: null, text: "Thread A root" });
+    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: null, text: "Thread B root" });
     const cA = await localClones.createClone("bot-parent", "Hibernated clone");
     const cADir = cloneWorkspaceDir(path.join(tmpDir, "local-clones", "workspaces"), "bot-parent", cA.handle);
     const cAStateFile = path.join(cADir, ".alook", "pi-durable", "state.sqlite");
     fs.mkdirSync(path.dirname(cAStateFile), { recursive: true });
     fs.writeFileSync(cAStateFile, "persisted-clone-a", "utf8");
 
-    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: null, text: `@${cA.handle} task A1` });
+    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: 1, text: `@${cA.handle} task A1` });
     await vi.waitFor(() => expect(cloneSessions).toHaveLength(1));
     await vi.waitFor(() => expect(cloneSessions[0]!.sentPrompts).toHaveLength(1));
     const cASessionId = `bs-${cloneSessions[0]!.id}`;
     cloneSessions[0]!.finishTurn();
     await vi.waitFor(() => expect(cloneSessions[0]!.stopped).toBe(true));
 
-    // 3. Spawn Clone B and keep it LIVE & WORKING while parent bot hits idle_stop
+    // 3. Spawn Clone B in its own thread #2 and keep it LIVE & WORKING while parent bot hits idle_stop
     const cB = await localClones.createClone("bot-parent", "Live working clone");
-    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: null, text: `@${cB.handle} long task B` });
+    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: 2, text: `@${cB.handle} long task B` });
     await vi.waitFor(() => expect(cloneSessions).toHaveLength(2));
     await vi.waitFor(() => expect(cloneSessions[1]!.sentPrompts).toHaveLength(1));
     expect(localClones.hasWorkingClones("bot-parent")).toBe(true);
@@ -1284,20 +1290,20 @@ describe("createDaemon — merge local clones working status and token usage int
     expect(cloneSessions[1]!.stopped).toBe(false);
     expect(localClones.hasWorkingClones("bot-parent")).toBe(true);
 
-    // 5. While parent is asleep, waking hibernated Clone A still resumes with cASessionId
-    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: null, text: `@${cA.handle} task A2` });
+    // 5. While parent is asleep, waking hibernated Clone A in thread #1 still resumes with cASessionId
+    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: 1, text: `@${cA.handle} task A2` });
     await vi.waitFor(() => expect(cloneSessions).toHaveLength(3));
     expect(cloneSessions[2]!.requestedResumeSessionId).toBe(cASessionId);
     await vi.waitFor(() => expect(cloneSessions[2]!.sentPrompts).toHaveLength(1));
     cloneSessions[2]!.finishTurn();
 
-    // 6. Clone B reports back to parent -> wakes sleeping parent bot cleanly
+    // 6. Clone B reports back to parent in thread #2 -> wakes sleeping parent bot cleanly
     const pulledB = localClones.pullInbox("bot-parent", { isMain: false, cloneHandle: cB.handle });
     expect(pulledB.messages.length).toBeGreaterThanOrEqual(1);
     localClones.sendMessage(
       "bot-parent",
       { isMain: false, cloneHandle: cB.handle },
-      { threadSeq: null, text: "@HelperBot#0001 task B done" },
+      { threadSeq: 2, text: "@HelperBot#0001 task B done" },
     );
     cloneSessions[1]!.finishTurn();
     await vi.waitFor(() => expect(parentSessions).toHaveLength(2));

@@ -27,7 +27,7 @@ export interface LocalCloneRecord {
   purpose: string;
   status: LocalCloneStatus;
   createdAt: string;
-  lastActiveAt: number;
+  lastSpokeAt: number;
   externalSessionId?: string;
   backendId?: string;
 }
@@ -184,8 +184,8 @@ export interface LocalAlignmentCheck {
 
 const MAX_BEACONS_PER_MEMBER = 32;
 
-function parseLastActiveAt(lastActiveAt: number | undefined, createdAt: string): number {
-  if (typeof lastActiveAt === "number" && Number.isFinite(lastActiveAt)) return lastActiveAt;
+function parseLastSpokeAt(lastSpokeAt: number | undefined, createdAt: string): number {
+  if (typeof lastSpokeAt === "number" && Number.isFinite(lastSpokeAt)) return lastSpokeAt;
   const parsed = Date.parse(createdAt);
   return Number.isFinite(parsed) ? parsed : Date.now();
 }
@@ -232,7 +232,7 @@ export class LocalClonesStore {
         handle: clone.handle,
         purpose: clone.purpose,
         createdAt: clone.createdAt,
-        lastActiveAt: clone.lastActiveAt,
+        lastSpokeAt: clone.lastSpokeAt,
         ...(clone.externalSessionId ? { externalSessionId: clone.externalSessionId } : {}),
         ...(clone.backendId ? { backendId: clone.backendId } : {}),
       });
@@ -272,12 +272,12 @@ export class LocalClonesStore {
         purpose: persisted.purpose,
         status: "idle",
         createdAt: persisted.createdAt,
-        lastActiveAt: parseLastActiveAt(persisted.lastActiveAt, persisted.createdAt),
+        lastSpokeAt: parseLastSpokeAt(persisted.lastSpokeAt, persisted.createdAt),
         ...(persisted.externalSessionId ? { externalSessionId: persisted.externalSessionId } : {}),
         ...(persisted.backendId ? { backendId: persisted.backendId } : {}),
       });
       state.usedHandles.add(lower);
-      state.cloneThreads.set(lower, new Set());
+      state.cloneThreads.set(lower, new Set([null]));
       state.cloneBornAtSeq.set(lower, state.nextSeq - 1);
     }
     this.agents.set(agentId, state);
@@ -381,10 +381,10 @@ export class LocalClonesStore {
       purpose,
       status: "idle",
       createdAt: new Date(nowMs).toISOString(),
-      lastActiveAt: nowMs,
+      lastSpokeAt: nowMs,
     };
     state.clones.set(allocated.toLowerCase(), record);
-    state.cloneThreads.set(allocated.toLowerCase(), new Set());
+    state.cloneThreads.set(allocated.toLowerCase(), new Set([null]));
     state.cloneBornAtSeq.set(allocated.toLowerCase(), state.nextSeq - 1);
     this.persistClones(agentId, state);
     return { ...record };
@@ -407,14 +407,6 @@ export class LocalClonesStore {
     const state = this.agents.get(agentId);
     const clone = state?.clones.get(normalizeHandle(handle).toLowerCase());
     if (clone) clone.status = status;
-  }
-
-  touchCloneActivity(agentId: string, handle: string, nowMs = Date.now()): void {
-    const state = this.getLoadedOrPersistedAgent(agentId);
-    const clone = state?.clones.get(normalizeHandle(handle).toLowerCase());
-    if (!state || !clone || clone.lastActiveAt === nowMs) return;
-    clone.lastActiveAt = nowMs;
-    this.persistClones(agentId, state);
   }
 
   setCloneExternalSessionId(
@@ -574,39 +566,33 @@ export class LocalClonesStore {
       if (!input.isMain) {
         let threads = state.cloneThreads.get(senderLower);
         if (!threads) {
-          threads = new Set();
+          threads = new Set([null]);
           state.cloneThreads.set(senderLower, threads);
         }
         threads.add(threadSeq);
-      }
-    }
-
-    // Resolve @mentions and @everyone among main + active clones (never wake sender).
-    const { everyone, handlesLower } = extractMentionTargets(text);
-    let wakesMain = false;
-    const wakeClones: string[] = [];
-
-    if (everyone) {
-      if (senderLower !== mainLower) wakesMain = true;
-      for (const clone of state.clones.values()) {
-        if (clone.handle.toLowerCase() !== senderLower) wakeClones.push(clone.handle);
-      }
-    } else {
-      if (handlesLower.has(mainLower) && senderLower !== mainLower) {
-        wakesMain = true;
-      }
-      for (const clone of state.clones.values()) {
-        const lower = clone.handle.toLowerCase();
-        if (handlesLower.has(lower) && lower !== senderLower) {
-          wakeClones.push(clone.handle);
+        const senderClone = state.clones.get(senderLower);
+        if (senderClone) {
+          senderClone.lastSpokeAt = Date.now();
+          this.persistClones(agentId, state);
         }
       }
     }
 
-    // If a clone posts with no explicit @mentions, default to notifying the main bot
-    // (a clone reporting back in a task thread should never disappear into silence).
-    if (!input.isMain && senderLower !== "@system" && !wakesMain && wakeClones.length === 0) {
-      wakesMain = true;
+    // Resolve recipients under cloud `/.group/<id>` `all`-notification parity:
+    // - Root (`threadSeq === null`): all members (main + all clones, excluding sender).
+    // - Side thread (`threadSeq !== null`): main + existing thread participants + newly
+    //   `@handle` / `@everyone` mentioned clones (excluding sender).
+    const { everyone, handlesLower } = extractMentionTargets(text);
+    const wakesMain = senderLower !== mainLower;
+    const wakeClones: string[] = [];
+
+    for (const clone of state.clones.values()) {
+      const lower = clone.handle.toLowerCase();
+      if (lower === senderLower) continue;
+      const inThread = threadSeq === null || Boolean(state.cloneThreads.get(lower)?.has(threadSeq));
+      if (inThread || everyone || handlesLower.has(lower)) {
+        wakeClones.push(clone.handle);
+      }
     }
 
     // Circuit breaker: cap consecutive clone-only turns per thread (excluding @system; applies even on @everyone).

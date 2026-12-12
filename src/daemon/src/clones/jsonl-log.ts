@@ -219,7 +219,7 @@ export interface PersistedCloneRecord {
   handle: string;
   purpose: string;
   createdAt: string;
-  lastActiveAt?: number;
+  lastSpokeAt?: number;
   externalSessionId?: string;
   backendId?: string;
 }
@@ -243,8 +243,8 @@ export function loadPersistedClones(filePath: string): PersistedCloneRecord[] {
       const handle = rec.handle.trim();
       const purpose = rec.purpose.trim();
       if (!handle || !purpose) continue;
-      const lastActiveAt = typeof rec.lastActiveAt === "number" && Number.isFinite(rec.lastActiveAt)
-        ? rec.lastActiveAt
+      const lastSpokeAt = typeof rec.lastSpokeAt === "number" && Number.isFinite(rec.lastSpokeAt)
+        ? rec.lastSpokeAt
         : undefined;
       const externalSessionId = typeof rec.externalSessionId === "string" && rec.externalSessionId.trim().length > 0
         ? rec.externalSessionId.trim()
@@ -256,7 +256,7 @@ export function loadPersistedClones(filePath: string): PersistedCloneRecord[] {
         handle,
         purpose,
         createdAt: rec.createdAt,
-        ...(lastActiveAt !== undefined ? { lastActiveAt } : {}),
+        ...(lastSpokeAt !== undefined ? { lastSpokeAt } : {}),
         ...(externalSessionId ? { externalSessionId } : {}),
         ...(backendId ? { backendId } : {}),
       });

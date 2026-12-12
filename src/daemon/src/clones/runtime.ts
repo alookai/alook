@@ -94,13 +94,15 @@ export interface LocalCloneRuntimeOptions {
   maxConsecutiveSendFailures?: number;
   idleTimeoutMs?: number;
   inactivityDeleteMs?: number;
+  maxLifetimeMs?: number;
   stuckTurnTimeoutMs?: number;
 }
 
 const DEFAULT_SEND_RETRY_BASE_MS = 250;
 const DEFAULT_MAX_CONSECUTIVE_SEND_FAILURES = 3;
 const DEFAULT_CLONE_IDLE_TIMEOUT_MS = 15 * 60_000;
-const DEFAULT_CLONE_INACTIVITY_DELETE_MS = 60 * 60_000;
+const DEFAULT_CLONE_INACTIVITY_DELETE_MS = 6 * 60 * 60_000;
+const DEFAULT_CLONE_MAX_LIFETIME_MS = 72 * 60 * 60_000;
 const DEFAULT_CLONE_STUCK_TURN_TIMEOUT_MS = 10 * 60_000;
 
 function entryKey(agentId: string, handle: string): string {
@@ -126,6 +128,7 @@ export class LocalCloneRuntime {
   private readonly maxConsecutiveSendFailures: number;
   private readonly idleTimeoutMs: number;
   private readonly inactivityDeleteMs: number;
+  private readonly maxLifetimeMs: number;
   private readonly stuckTurnTimeoutMs: number;
   private readonly eventHost: CloneEventHost;
   private closing = false;
@@ -136,6 +139,7 @@ export class LocalCloneRuntime {
     this.maxConsecutiveSendFailures = opts.maxConsecutiveSendFailures ?? DEFAULT_MAX_CONSECUTIVE_SEND_FAILURES;
     this.idleTimeoutMs = opts.idleTimeoutMs ?? DEFAULT_CLONE_IDLE_TIMEOUT_MS;
     this.inactivityDeleteMs = opts.inactivityDeleteMs ?? DEFAULT_CLONE_INACTIVITY_DELETE_MS;
+    this.maxLifetimeMs = opts.maxLifetimeMs ?? DEFAULT_CLONE_MAX_LIFETIME_MS;
     this.stuckTurnTimeoutMs = opts.stuckTurnTimeoutMs ?? DEFAULT_CLONE_STUCK_TURN_TIMEOUT_MS;
     // Intentionally 0-boot-IO: preserve per-clone `.alook/` runtime state across restarts
     // and prune orphaned workspace directories lazily when each agent is first loaded.
@@ -148,7 +152,7 @@ export class LocalCloneRuntime {
         opts.storeOptions?.onAgentLoaded?.(agentId, survivingHandles);
         pruneOrphanCloneWorkspaces(this.workspaceRootDir, agentId, survivingHandles);
         for (const clone of surviving) {
-          this.armGcTimer(agentId, clone.handle, clone.lastActiveAt);
+          this.armGcTimer(agentId, clone.handle);
         }
       },
     });
@@ -163,6 +167,7 @@ export class LocalCloneRuntime {
       setCloneWorking: (entry, working) => this.setCloneWorking(entry, working),
       wakeMainBot: (agentId, mainHandle) => this.wakeMainBot(agentId, mainHandle),
       hibernateEntry: (entry) => this.hibernateEntry(entry),
+      onCloneIdle: (entry) => this.handleCloneIdle(entry),
       fallbackFromStaleResume: (entry) => this.fallbackFromStaleResume(entry),
       terminateCloneWithNotice: (agentId, handle, reasonText) =>
         this.terminateCloneWithNotice(agentId, handle, reasonText),
@@ -418,6 +423,8 @@ export class LocalCloneRuntime {
 
       if (inFlight.pendingWake) {
         this.wakeClone(agentId, record.handle);
+      } else {
+        this.armGcTimer(agentId, record.handle);
       }
     } catch (err) {
       if (voucher && this.entries.get(key)?.voucher === voucher.voucher) this.entries.delete(key);
@@ -693,7 +700,6 @@ export class LocalCloneRuntime {
     if (this.closing) return;
     const key = entryKey(agentId, cloneHandle);
     this.clearGcTimer(key);
-    this.store.touchCloneActivity(agentId, cloneHandle);
     const entry = this.entries.get(key);
     if (!entry) {
       const inFlight = this.inFlightStarts.get(key);
@@ -789,8 +795,7 @@ export class LocalCloneRuntime {
     void stopPromise.finally(() => {
       if (!opts.deleteFromStore && this.inFlightHibernations.get(key) === stopPromise) {
         this.inFlightHibernations.delete(key);
-        const persisted = !this.closing ? this.store.getClone(entry.agentId, entry.handle) : null;
-        if (persisted) this.armGcTimer(entry.agentId, persisted.handle, persisted.lastActiveAt);
+        if (!this.closing) this.armGcTimer(entry.agentId, entry.handle);
       }
       const set = this.inFlightStops.get(entry.agentId);
       if (!set) return;
@@ -798,6 +803,32 @@ export class LocalCloneRuntime {
       if (set.size === 0) this.inFlightStops.delete(entry.agentId);
     });
     return stopPromise;
+  }
+
+  private cloneExpiryAt(clone: LocalCloneRecord): number | null {
+    let deadline = Number.POSITIVE_INFINITY;
+    if (this.inactivityDeleteMs > 0) {
+      deadline = Math.min(deadline, clone.lastSpokeAt + this.inactivityDeleteMs);
+    }
+    if (this.maxLifetimeMs > 0) {
+      const createdMs = Date.parse(clone.createdAt);
+      if (Number.isFinite(createdMs)) {
+        deadline = Math.min(deadline, createdMs + this.maxLifetimeMs);
+      }
+    }
+    return Number.isFinite(deadline) ? deadline : null;
+  }
+
+  private handleCloneIdle(entry: ActiveCloneEntry): void {
+    if (this.closing || entry.stopping || entry.busy) return;
+    const current = this.store.getClone(entry.agentId, entry.handle);
+    if (!current) return;
+    const expiryAt = this.cloneExpiryAt(current);
+    if (expiryAt !== null && Date.now() >= expiryAt) {
+      void this.deleteClone(entry.agentId, current.handle).catch(() => {});
+      return;
+    }
+    this.armGcTimer(entry.agentId, current.handle);
   }
 
   private clearGcTimer(key: string): void {
@@ -821,44 +852,57 @@ export class LocalCloneRuntime {
     this.gcTimers.clear();
   }
 
-  private armGcTimer(agentId: string, handle: string, lastActiveAt: number): void {
-    if (this.closing || this.inactivityDeleteMs <= 0) return;
+  private armGcTimer(agentId: string, handle: string): void {
+    if (this.closing) return;
     const key = entryKey(agentId, handle);
     this.clearGcTimer(key);
-    if (this.entries.has(key) || this.inFlightStarts.has(key) || this.inFlightHibernations.has(key)) return;
-    const delayMs = Math.max(0, lastActiveAt + this.inactivityDeleteMs - Date.now());
+    const entry = this.entries.get(key);
+    if (entry?.busy || this.inFlightStarts.has(key) || this.inFlightHibernations.has(key)) return;
+    const current = this.store.getClone(agentId, handle);
+    if (!current) return;
+    const expiryAt = this.cloneExpiryAt(current);
+    if (expiryAt === null) return;
+    const delayMs = Math.max(0, expiryAt - Date.now());
     const timer = setTimeout(() => {
       this.gcTimers.delete(key);
-      if (this.closing || this.entries.has(key) || this.inFlightStarts.has(key) || this.inFlightHibernations.has(key)) {
+      const live = this.entries.get(key);
+      if (this.closing || live?.busy || this.inFlightStarts.has(key) || this.inFlightHibernations.has(key)) {
         return;
       }
-      const current = this.store.getClone(agentId, handle);
-      if (!current) return;
-      const remaining = current.lastActiveAt + this.inactivityDeleteMs - Date.now();
-      if (remaining > 0) {
-        this.armGcTimer(agentId, current.handle, current.lastActiveAt);
+      const latest = this.store.getClone(agentId, handle);
+      if (!latest) return;
+      const latestExpiry = this.cloneExpiryAt(latest);
+      if (latestExpiry === null) return;
+      if (latestExpiry - Date.now() > 0) {
+        this.armGcTimer(agentId, latest.handle);
         return;
       }
-      void this.deleteClone(agentId, current.handle).catch(() => {});
+      void this.deleteClone(agentId, latest.handle).catch(() => {});
     }, delayMs);
     timer.unref?.();
     this.gcTimers.set(key, timer);
   }
 
   private expireInactiveClones(agentId: string): void {
-    if (this.closing || this.inactivityDeleteMs <= 0) return;
+    if (this.closing || (this.inactivityDeleteMs <= 0 && this.maxLifetimeMs <= 0)) return;
     const clones = this.store.listClones(agentId);
     if (clones.length === 0) return;
     const now = Date.now();
     let expiredAny = false;
     for (const clone of clones) {
       const key = entryKey(agentId, clone.handle);
-      if (this.entries.has(key) || this.inFlightStarts.has(key) || this.inFlightHibernations.has(key)) continue;
-      if (now - clone.lastActiveAt < this.inactivityDeleteMs) continue;
+      const entry = this.entries.get(key);
+      if (entry?.busy || this.inFlightStarts.has(key) || this.inFlightHibernations.has(key)) continue;
+      const expiryAt = this.cloneExpiryAt(clone);
+      if (expiryAt === null || now < expiryAt) continue;
       this.clearGcTimer(key);
-      this.store.deleteClone(agentId, clone.handle);
-      this.opts.broker.revokeClone(agentId, clone.handle);
-      cleanupCloneWorkspace(cloneWorkspaceDir(this.workspaceRootDir, agentId, clone.handle));
+      if (entry) {
+        void this.deleteClone(agentId, clone.handle).catch(() => {});
+      } else {
+        this.store.deleteClone(agentId, clone.handle);
+        this.opts.broker.revokeClone(agentId, clone.handle);
+        cleanupCloneWorkspace(cloneWorkspaceDir(this.workspaceRootDir, agentId, clone.handle));
+      }
       expiredAny = true;
     }
     if (expiredAny && this.store.listClones(agentId).length === 0) {
