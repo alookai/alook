@@ -20,3 +20,6 @@ head_sampling_rate = 0
 [observability.traces]
 enabled = false
 head_sampling_rate = 0
+
+[triggers]
+crons = []

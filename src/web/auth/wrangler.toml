@@ -20,3 +20,6 @@ head_sampling_rate = 0
 [[routes]]
 pattern = "auth.alook.ai"
 custom_domain = true
+
+[triggers]
+crons = []

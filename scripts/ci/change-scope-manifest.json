@@ -681,6 +681,12 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/shared-extensionless-import-contract.test.ts",
+      "prefixes": [
+        "src/shared/src/"
+      ]
+    },
+    {
       "file": "scripts/ci/release/sync-release-manifest.test.ts",
       "prefixes": [
         "src/web/src/lib/release-manifest.ts"
@@ -699,6 +705,12 @@
         "src/web/src/app/",
         "src/web/blog/src/app/",
         "src/web/blog/src/components/"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/worker-cron-contract.test.ts",
+      "prefixes": [
+        "src/"
       ]
     },
     {

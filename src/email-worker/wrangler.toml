@@ -36,3 +36,6 @@ class_name = "ImapPollerDO"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["ImapPollerDO"]
+
+[triggers]
+crons = []

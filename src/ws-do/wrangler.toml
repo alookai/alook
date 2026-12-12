@@ -57,6 +57,9 @@ new_sqlite_classes = ["RateLimitDurableObject"]
 tag = "v3"
 new_sqlite_classes = ["OwnerScheduleDurableObject"]
 
+[triggers]
+crons = []
+
 [env.staging]
 name = "alook-ws-do-staging"
 workers_dev = false

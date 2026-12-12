@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto"
 import { BUSINESS_SCHEMA_VERSION } from "../src/business-schema-version"
 import { describe, expect, it } from "vitest"
+import { z } from "zod"
 import {
   COMMUNITY_BROWSER_EVENT_MAX_BYTES,
   COMMUNITY_BULK_BODY_MAX_BYTES,
@@ -293,6 +295,71 @@ describe("current full-resource browser events", () => {
   })
 })
 
+const UNORDERED_SCHEMA_ARRAY_KEYS = new Set(["anyOf", "oneOf", "allOf", "required", "enum", "type"])
+
+function compareCodePoint(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+function canonicalizeSchemaValue(value: unknown, parentKey?: string): unknown {
+  if (Array.isArray(value)) {
+    const normalized = value.map((item) => canonicalizeSchemaValue(item))
+    if (parentKey && UNORDERED_SCHEMA_ARRAY_KEYS.has(parentKey)) {
+      return normalized.sort((left, right) => compareCodePoint(JSON.stringify(left), JSON.stringify(right)))
+    }
+    return normalized
+  }
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>
+    return Object.fromEntries(
+      Object.keys(record)
+        .sort(compareCodePoint)
+        .filter((key) => record[key] !== undefined)
+        .map((key) => [key, canonicalizeSchemaValue(record[key], key)]),
+    )
+  }
+  return value
+}
+
+function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
+  const jsonSchema = z.toJSONSchema(schema, {
+    target: "draft-2020-12",
+    io: "input",
+    reused: "inline",
+    unrepresentable: "throw",
+  })
+  const canonical = JSON.stringify(canonicalizeSchemaValue(jsonSchema))
+  return createHash("sha256").update(canonical).digest("hex")
+}
+
+// Contract rule: any wire-schema change in CommunityWsEventSchema (including nested
+// resource/payload sub-schemas) MUST bump BUSINESS_SCHEMA_VERSION before updating this lock.
+const LOCKED_COMMUNITY_WS_CONTRACT = {
+  version: 11,
+  fingerprint: "87a1477f0ad26f43882d938a958f814e4c099a45db5803c229d054096bb25277",
+} as const
+
+function assertCommunityWsContractLock(
+  actualVersion: number,
+  actualFingerprint: string,
+  locked: { readonly version: number; readonly fingerprint: string },
+): void {
+  if (actualVersion === locked.version && actualFingerprint === locked.fingerprint) return
+  if (actualVersion < locked.version) {
+    throw new Error(
+      `BUSINESS_SCHEMA_VERSION (${actualVersion}) regressed below LOCKED_COMMUNITY_WS_CONTRACT.version (${locked.version}). BUSINESS_SCHEMA_VERSION must increase monotonically.`,
+    )
+  }
+  if (actualVersion === locked.version) {
+    throw new Error(
+      `CommunityWsEventSchema fingerprint changed (${locked.fingerprint} -> ${actualFingerprint}) while BUSINESS_SCHEMA_VERSION is still ${actualVersion}. Bump BUSINESS_SCHEMA_VERSION in src/shared/src/business-schema-version.ts before updating LOCKED_COMMUNITY_WS_CONTRACT.`,
+    )
+  }
+  throw new Error(
+    `BUSINESS_SCHEMA_VERSION (${actualVersion}) does not match LOCKED_COMMUNITY_WS_CONTRACT.version (${locked.version}). Update LOCKED_COMMUNITY_WS_CONTRACT to { version: ${actualVersion}, fingerprint: "${actualFingerprint}" }.`,
+  )
+}
+
 it("current server rail hints carry no order or account payload; old versions reject", () => {
   const hint = { type: "community:server_rail.changed" }
   const encoded = encodeCommunityBrowserEvent(hint)
@@ -300,4 +367,66 @@ it("current server rail hints carry no order or account payload; old versions re
   expect(decodeCommunityBrowserEvent(encoded.envelope)).toEqual({ ok: true, event: hint })
   for (const version of [1, 2, 3, BUSINESS_SCHEMA_VERSION - 1]) expect(decodeCommunityBrowserEvent({ ...hint, schemaVersion: version }).ok).toBe(false)
   for (const extra of [{ entries: [] }, { userId: "other" }]) expect(validateCommunityWsEvent({ ...hint, ...extra }).ok).toBe(false)
+})
+
+describe("Community WS schema fingerprint ↔ BUSINESS_SCHEMA_VERSION lock", () => {
+  it("locks the runtime CommunityWsEventSchema fingerprint to BUSINESS_SCHEMA_VERSION", () => {
+    const fingerprint = computeCommunityWsContractFingerprint(CommunityWsEventSchema)
+    assertCommunityWsContractLock(BUSINESS_SCHEMA_VERSION, fingerprint, LOCKED_COMMUNITY_WS_CONTRACT)
+  })
+
+  it("changes fingerprint on wire-breaking or structural schema mutations and stays stable across key/arm reordering", () => {
+    const nestedBase = z.strictObject({ id: z.string().min(1), role: z.enum(["member", "admin"]) })
+    const eventA = z.strictObject({ type: z.literal("a"), item: nestedBase, count: z.number().int().positive() })
+    const eventB = z.strictObject({ type: z.literal("b"), note: z.string().nullable().optional() })
+    const baseUnion = z.discriminatedUnion("type", [eventA, eventB])
+    const baseFp = computeCommunityWsContractFingerprint(baseUnion)
+
+    const reorderedUnion = z.discriminatedUnion("type", [
+      z.strictObject({ note: z.union([z.null(), z.string()]).optional(), type: z.literal("b") }),
+      z.strictObject({ count: z.number().int().positive(), type: z.literal("a"), item: z.strictObject({ role: z.enum(["admin", "member"]), id: z.string().min(1) }) }),
+    ])
+    expect(computeCommunityWsContractFingerprint(reorderedUnion)).toBe(baseFp)
+
+    const addedOptionalField = z.discriminatedUnion("type", [
+      eventA.extend({ extraFlag: z.boolean().optional() }),
+      eventB,
+    ])
+    expect(computeCommunityWsContractFingerprint(addedOptionalField)).not.toBe(baseFp)
+
+    const nonStrictVariant = z.discriminatedUnion("type", [
+      z.object({ type: z.literal("a"), item: nestedBase, count: z.number().int().positive() }),
+      eventB,
+    ])
+    expect(computeCommunityWsContractFingerprint(nonStrictVariant)).not.toBe(baseFp)
+
+    const nestedFieldChanged = z.discriminatedUnion("type", [
+      z.strictObject({ type: z.literal("a"), item: z.strictObject({ id: z.string().min(1), role: z.enum(["member", "admin", "owner"]) }), count: z.number().int().positive() }),
+      eventB,
+    ])
+    expect(computeCommunityWsContractFingerprint(nestedFieldChanged)).not.toBe(baseFp)
+
+    const requiredVsOptionalChanged = z.discriminatedUnion("type", [
+      eventA,
+      z.strictObject({ type: z.literal("b"), note: z.string().nullable() }),
+    ])
+    expect(computeCommunityWsContractFingerprint(requiredVsOptionalChanged)).not.toBe(baseFp)
+
+    const boundChanged = z.discriminatedUnion("type", [
+      z.strictObject({ type: z.literal("a"), item: nestedBase, count: z.number().int().nonnegative() }),
+      eventB,
+    ])
+    expect(computeCommunityWsContractFingerprint(boundChanged)).not.toBe(baseFp)
+  })
+
+  it("reports actionable errors for drift, downgrade, and unrepresentable schema types", () => {
+    expect(() => assertCommunityWsContractLock(11, "deadbeef", { version: 11, fingerprint: "cafebabe" }))
+      .toThrow(/Bump BUSINESS_SCHEMA_VERSION/)
+    expect(() => assertCommunityWsContractLock(12, "deadbeef", { version: 11, fingerprint: "cafebabe" }))
+      .toThrow(/Update LOCKED_COMMUNITY_WS_CONTRACT/)
+    expect(() => assertCommunityWsContractLock(10, "cafebabe", { version: 11, fingerprint: "cafebabe" }))
+      .toThrow(/regressed below/)
+    expect(() => computeCommunityWsContractFingerprint(z.strictObject({ at: z.date() })))
+      .toThrow()
+  })
 })
