@@ -45,6 +45,15 @@ describe("syncWorkspaceGuides", () => {
     }
   });
 
+  it("P2-3: local clones CLI workflow opens the root task thread before creating a new clone", () => {
+    const openRootIdx = ALOOK_LOCAL_CLONES_GUIDE_CONTENT.indexOf('message send --target "/.local/clones"');
+    const createCloneIdx = ALOOK_LOCAL_CLONES_GUIDE_CONTENT.indexOf("$ALOOK_CLI clone create");
+    const handoffIdx = ALOOK_LOCAL_CLONES_GUIDE_CONTENT.indexOf('message send --target "/.local/clones/#1"');
+    expect(openRootIdx).toBeGreaterThan(-1);
+    expect(createCloneIdx).toBeGreaterThan(openRootIdx);
+    expect(handoffIdx).toBeGreaterThan(createCloneIdx);
+  });
+
   it("removes legacy alook-page.md only when it matches the previous managed content", () => {
     const dir = mkdtempSync(join(tmpdir(), "alook-workspace-guides-legacy-"));
     try {

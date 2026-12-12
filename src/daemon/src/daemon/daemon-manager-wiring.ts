@@ -245,9 +245,6 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     onSessionBoundaryReset: (agentId, { preservePending, dropLaunchId }) => {
       if (!deps.isStopping()) deps.invalidateAgentUnreadBoundary(agentId, preservePending, dropLaunchId);
     },
-    onAgentTeardown: (agentId) => {
-      if (deps.localClones) return deps.localClones.deleteAllClones(agentId);
-    },
     prepareUnreadDelivery: deps.prepareUnreadDelivery,
     logger: log.child("manager"),
   };
