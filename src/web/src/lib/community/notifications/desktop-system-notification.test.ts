@@ -659,4 +659,17 @@ describe("desktop system notification activation bridge", () => {
     expect(channelMetadataMocks.fetch).not.toHaveBeenCalled()
   })
 
+  it("suppresses desktop notification candidates for passive unread bumps", () => {
+    expect(buildDesktopSystemNotificationCandidate(
+      create,
+      { ...bump, passive: true },
+      "viewer_1",
+      {
+        conversationKind: "channel",
+        serverName: "Studio",
+        channelName: "general",
+      },
+    )).toBeNull()
+  })
+
 })

@@ -143,9 +143,11 @@ describe("group_dm side threads across attention, markAllDmsRead, and DM followi
       const projection = await getAccountAttentionProjection(db, "viewer", 1);
       AccountAttentionProjectionSchema.parse(projection);
 
-      // Ordinary unreads & mentions include live thread + explicitly overridden thread, NOT muted threads.
-      const scopeIds = projection.scopes.map((s) => s.scopeId).sort();
-      expect(scopeIds).toEqual(["gdm_live", "th_live", "th_override_all"]);
+      // Ordinary unreads & mentions include live thread + explicitly overridden thread; muted group/threads are passive-only.
+      const activeScopeIds = projection.scopes.filter((s) => s.ordinaryUnread || s.attentionCount > 0).map((s) => s.scopeId).sort();
+      expect(activeScopeIds).toEqual(["gdm_live", "th_live", "th_override_all"]);
+      const passiveScopeIds = projection.scopes.filter((s) => !s.ordinaryUnread && s.passiveUnread).map((s) => s.scopeId).sort();
+      expect(passiveScopeIds).toEqual(["gdm_muted", "th_child_muted", "th_parent_muted"]);
 
       const liveScope = projection.scopes.find((s) => s.scopeId === "th_live")!;
       expect(liveScope).toMatchObject({
@@ -187,11 +189,11 @@ describe("group_dm side threads across attention, markAllDmsRead, and DM followi
       });
       expect(projection.included.groupDms?.map((g) => g.id).sort()).toEqual(["gdm_live", "gdm_muted"]);
 
-      // markAllDmsRead advances read state for participating group_dm side threads too.
+      // markAllDmsRead advances read state for participating group_dm side threads (active & passive) too.
       const marked = await markAllDmsRead(db, "viewer");
       expect(marked.changed).toBe(true);
       const afterRead = await getAccountAttentionProjection(db, "viewer", 50);
-      expect(afterRead.scopes.filter((s) => s.ordinaryUnread)).toEqual([]);
+      expect(afterRead.scopes.filter((s) => s.ordinaryUnread || s.attentionCount === 0)).toEqual([]);
       // Assigned question_todo remains pending even after markAllDmsRead.
       expect(afterRead.items.some((i) => i.kind === "question" && i.sourceId === "m_cmuted_q")).toBe(true);
     } finally {

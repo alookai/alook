@@ -156,8 +156,10 @@ describe("ChannelSidebar header", () => {
     expect(html).toMatch(/data-slot="community-channel-unread-indicator" class="[^"]*rounded-full[^"]* h-1"/)
   })
 
-  it("suppresses the child unread dot when its parent forum is muted", () => {
-    expect(renderForum(true)).not.toMatch(/data-slot="community-channel-unread-indicator" class="[^"]* h-1"/)
+  it("keeps a passive child unread dot with muted text when its parent forum is muted", () => {
+    const html = renderForum(true)
+    expect(html).toMatch(/data-testid="community-forum-sidebar-thread-post_1" class="[^"]*text-muted-foreground[^"]*"/)
+    expect(html).toMatch(/data-slot="community-channel-unread-indicator" class="[^"]*rounded-full[^"]* h-1"/)
   })
 
   it("uses the active child shape without treating route activation as read", () => {

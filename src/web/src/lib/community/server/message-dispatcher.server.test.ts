@@ -575,6 +575,7 @@ describe("planCommittedMessage", () => {
     const plan = await planCommittedMessage({} as never, "msg_1")
     expect(plan.unreadPlainUserIds).toEqual([])
     expect(plan.unreadMentionUserIds).toEqual([])
+    expect(plan.unreadPassiveUserIds).toEqual(["u_all", "u_mentions"])
     expect(plan.mentionUserIds).toEqual([])
     expect(plan.wakeBotUserIds).toEqual([])
     expect(plan.pushUserIds).toEqual([])

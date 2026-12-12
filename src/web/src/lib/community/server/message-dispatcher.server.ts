@@ -101,6 +101,7 @@ type WakeCandidateRow = Awaited<ReturnType<typeof queries.communityBot.findWakeC
 type AudienceAndWakePlan = {
   unreadPlainUserIds: string[]
   unreadMentionUserIds: string[]
+  unreadPassiveUserIds: string[]
   mentionUserIds: string[]
   wakeBotUserIds: string[]
   eligibleWakeCandidates: WakeCandidateRow[]
@@ -313,6 +314,12 @@ async function resolveAudienceAndWake(
     : core.notificationUserIds.filter(
         (id) => allowed(id) && !unreadMentionSet.has(id),
       )
+  const unreadPassiveUserIds = isSystemMessage
+    ? []
+    : core.notificationUserIds.filter((id) => {
+        const state = eligibility.get(id)
+        return Boolean(state?.isReadable && state.isUnread && !allowed(id))
+      })
   const mentionUserIds = isSystemMessage
     ? []
     : core.attentionIds.filter((id) => {
@@ -343,6 +350,7 @@ async function resolveAudienceAndWake(
   return {
     unreadPlainUserIds,
     unreadMentionUserIds,
+    unreadPassiveUserIds,
     mentionUserIds,
     wakeBotUserIds,
     eligibleWakeCandidates,
@@ -454,6 +462,7 @@ function buildBrowserBatch(
       } as const
     : undefined
 
+  const browserUnreadPassiveUserIds = excludeBots(audience.unreadPassiveUserIds)
   return {
     communityContract: contract,
     messageId: message.id,
@@ -461,6 +470,7 @@ function buildBrowserBatch(
     contentUserIds: browserContentUserIds,
     unreadPlainUserIds: excludeBots(audience.unreadPlainUserIds),
     unreadMentionUserIds: excludeBots(audience.unreadMentionUserIds),
+    ...(browserUnreadPassiveUserIds.length > 0 ? { unreadPassiveUserIds: browserUnreadPassiveUserIds } : {}),
     mentionUserIds: excludeBots(audience.mentionUserIds),
     ...(joinedParticipantUserIds.length ? { joinedParticipantUserIds: browserJoinedParticipantUserIds, rosterRefreshUserId: joinedParticipantUserIds[0]! } : {}),
     ...(parentProjection

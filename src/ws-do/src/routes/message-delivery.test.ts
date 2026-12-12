@@ -671,4 +671,39 @@ describe("message delivery route", () => {
     await expect(response.json()).resolves.toEqual({ failedUserIds: ["author", "reader"] })
     expect(doMock.stubFetch).toHaveBeenCalledTimes(2)
   })
+
+  it("emits passive unread.bump events for unreadPassiveUserIds", async () => {
+    doMock.stubFetch.mockImplementation(successfulReceipt)
+    const passiveBatch: MessageDeliveryBatch = {
+      ...batch,
+      contentUserIds: ["author", "muted-reader"],
+      unreadPlainUserIds: [],
+      unreadMentionUserIds: [],
+      unreadPassiveUserIds: ["muted-reader"],
+      mentionUserIds: [],
+      parentProjection: undefined,
+      parentProjectionUserIds: undefined,
+    }
+    const response = await handler.fetch(await deliveryRequest(passiveBatch), env as never)
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ failedUserIds: [] })
+    const calls = await Promise.all(doMock.stubFetch.mock.calls.map(async ([request]) => {
+      const req = request as Request
+      return {
+        userId: decodeURIComponent(req.headers.get(INTERNAL_USER_TARGET_HEADER)!),
+        body: await req.clone().json() as InternalBundleBody,
+      }
+    }))
+    const muted = calls.find((call) => call.userId === "muted-reader")
+    expect(muted?.body.events).toEqual([
+      expect.objectContaining({ type: "community:message.create" }),
+      expect.objectContaining({
+        type: "community:unread.bump",
+        userId: "muted-reader",
+        channelId: batch.messageEvent.channelId,
+        isMention: false,
+        passive: true,
+      }),
+    ])
+  })
 })

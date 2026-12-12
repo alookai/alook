@@ -126,3 +126,28 @@ it("coalesces a rapid burst of unread.bump events without aborting in-flight att
   expect(aborts).toBe(0)
   expect(starts).toBeLessThanOrEqual(2)
 })
+
+it("reconciles passive unread.bump into passiveUnread scope without firing desktop notifications", async () => {
+  await mountHook({ viewerUserId: "u_me" })
+  const passiveSnapshot = attention(6, "text")
+  passiveSnapshot.scopes = [{
+    ...passiveSnapshot.scopes[0]!,
+    ordinaryUnread: false,
+    passiveUnread: true,
+    unreadCount: undefined,
+  }]
+  transport(() => Promise.resolve(passiveSnapshot))
+  await act(async () => {
+    await capturedOnMessage!(currentCommunityEventFixture({
+      ...unreadBump("c1", "u_me", { serverId: "s1", railChannelId: "c1" }),
+      passive: true,
+    }))
+  })
+  await waitFor(() => expect(canonicalRegistry!.collections.attentionScopes.get("c1")).toMatchObject({
+    ordinaryUnread: false,
+    passiveUnread: true,
+    lastUnreadSeq: 6,
+    attentionCount: 0,
+  }))
+  expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/users/me/attention")).toHaveLength(1)
+})

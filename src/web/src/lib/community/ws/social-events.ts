@@ -130,7 +130,7 @@ export function handleUnreadBump(
   if (event.userId === viewerId && viewerId) {
     const evidence = unreadBumpEvidence?.get(event)
     scheduleAccountAttentionReconcile(queryClient, { channelId: event.channelId, messageId: evidence?.messageId })
-    if (evidence && isDesktop()) {
+    if (!event.passive && evidence && isDesktop()) {
       void resolveDesktopSystemNotificationCandidate(
         evidence.messageEvent,
         event,

@@ -1675,6 +1675,39 @@ describe("community DB sync", () => {
     expect(db.collections.attentionScopes.get("c1")).toBeUndefined()
   })
 
+  it("retains passiveUnread until read state or Mark all read advances through lastUnreadSeq", async () => {
+    const db = await registry()
+    const at = "2026-10-08T00:00:00.000Z"
+    ingestAttentionSnapshot(db, {
+      included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
+      resources: resourceBundleFixture({ viewerId: db.accountId! }),
+      scopes: [
+        { scopeId: "c_muted", channelId: "c_muted", serverId: "s1", parentChannelId: null, ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 5, lastAttentionSeq: null, attentionCount: 0 },
+        { scopeId: "dm_muted", channelId: "dm_muted", serverId: null, parentChannelId: null, ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 3, lastAttentionSeq: null, attentionCount: 0 },
+      ],
+      items: [],
+      limit: 100,
+      truncated: false,
+    })
+    expect(db.collections.attentionScopes.get("c_muted")).toMatchObject({ ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 5 })
+
+    // Partial read (seq 2 < 5) retains passiveUnread.
+    ingestReadStateSnapshot(db, { revision: 1, readStates: [{ channelId: "c_muted", lastReadMessageId: "m2", lastReadAt: at, lastReadSeq: 2 }] })
+    await Promise.resolve()
+    expect(db.collections.attentionScopes.get("c_muted")).toMatchObject({ ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 5 })
+
+    // Confirmed read (seq 5 >= 5) clears passiveUnread scope completely.
+    ingestReadStateSnapshot(db, { revision: 2, readStates: [{ channelId: "c_muted", lastReadMessageId: "m5", lastReadAt: at, lastReadSeq: 5 }] })
+    await Promise.resolve()
+    expect(db.collections.attentionScopes.get("c_muted")).toBeUndefined()
+
+    // Optimistic Mark all read clears remaining passiveUnread scopes immediately.
+    const markAll = clearAttentionOptimistically(db)
+    expect(db.collections.attentionScopes.get("dm_muted")).toBeUndefined()
+    await commitAttentionOptimisticSnapshot(db, markAll)
+    expect(db.collections.attentionScopes.get("dm_muted")).toBeUndefined()
+  })
+
   it("hydrates new DMs while preserving richer existing channel state", async () => {
     const db = await registry()
     ingestDms(db, { conversations: ([{

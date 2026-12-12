@@ -43,6 +43,21 @@ import {
 
 const CHANNEL_SIDEBAR_VIRTUALIZE_THRESHOLD = 60
 
+function resolveEffectiveChannelMute({
+  channelId,
+  channelMuted,
+  mutedChannels,
+  serverMuted,
+}: {
+  channelId: string
+  channelMuted?: boolean
+  mutedChannels?: Readonly<Record<string, boolean>>
+  serverMuted?: boolean
+}): boolean {
+  if (mutedChannels && channelId in mutedChannels) return Boolean(mutedChannels[channelId])
+  return Boolean(serverMuted || channelMuted)
+}
+
 function resolveEffectiveThreadMute({
   threadId,
   parentId,
@@ -357,7 +372,12 @@ function ChannelSidebarContent({
                   const canManageChannel = entry.categoryId === noneCatId
                     ? isAdmin
                     : isAdmin || (entry.isPrivate && ch.creatorId === currentUserId)
-                  const resolvedMuted = mutedChannels && ch.id in mutedChannels ? mutedChannels[ch.id] : ch.muted
+                  const resolvedMuted = resolveEffectiveChannelMute({
+                    channelId: ch.id,
+                    channelMuted: ch.muted,
+                    mutedChannels,
+                    serverMuted,
+                  })
                   return (
                     <div className="pb-1">
                       <SortableChannel
@@ -393,7 +413,12 @@ function ChannelSidebarContent({
               <div className="space-y-1">
                 {order[noneCatId].map((ch) => {
                   if (ch.pending) return <PendingChannelRow key={ch.id} ch={ch} />
-                  const resolvedMuted = mutedChannels && ch.id in mutedChannels ? mutedChannels[ch.id] : ch.muted
+                  const resolvedMuted = resolveEffectiveChannelMute({
+                    channelId: ch.id,
+                    channelMuted: ch.muted,
+                    mutedChannels,
+                    serverMuted,
+                  })
                   const threads = forumThreadsByParent[ch.id]
                   return (
                     <Fragment key={ch.id}>
@@ -441,7 +466,12 @@ function ChannelSidebarContent({
                   //   - private category: the channel creator too
                   // Public-category channels are admin-managed only.
                   const canManageChannel = isAdmin || (!!catPrivate[id] && ch.creatorId === currentUserId)
-                  const resolvedMuted = mutedChannels && ch.id in mutedChannels ? mutedChannels[ch.id] : ch.muted
+                  const resolvedMuted = resolveEffectiveChannelMute({
+                    channelId: ch.id,
+                    channelMuted: ch.muted,
+                    mutedChannels,
+                    serverMuted,
+                  })
                   const threads = forumThreadsByParent[ch.id]
                   return (
                     <Fragment key={ch.id}>

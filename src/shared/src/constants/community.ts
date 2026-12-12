@@ -126,7 +126,7 @@ export type NotificationLevelValue = typeof NOTIFICATION_LEVEL_VALUES[number]
 export const NOTIF_LEVELS = [
   { value: "all", display: "All Messages", label: "Every message", hint: "Notify for every new message" },
   { value: "mentions", display: "Only @mentions", label: "Mentions only", hint: "Notify on @mentions and replies" },
-  { value: "nothing", display: "Nothing", label: "Muted", hint: "No notifications, no badges" },
+  { value: "nothing", display: "Nothing", label: "Muted", hint: "No inbox or push notifications" },
 ] as const satisfies readonly { value: NotificationLevelValue; display: string; label: string; hint: string }[]
 
 // A message notification level's DISPLAY string (the identity string carried by

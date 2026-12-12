@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { forumSidebarCandidates, projectForumSidebarStructure, resolveSidebarThreadTitle } from "./forum-sidebar"
+import { forumSidebarCandidates, projectCommunityAttention, projectDmAttention, projectForumSidebarStructure, resolveSidebarThreadTitle } from "./forum-sidebar"
 import {
   canonicalChannelMembershipRow,
   canonicalChannelRow,
@@ -165,5 +165,74 @@ describe("forumSidebarCandidates", () => {
       "pin-5", "pin-4", "pin-3", "pin-2", "pin-1",
       "active-6", "active-5", "active-4", "active-3", "active-2",
     ])
+  })
+})
+
+describe("passive unread picker projections", () => {
+  it("lights channel and thread pickers for passiveUnread while keeping ServerRail quiet", () => {
+    const projected = projectCommunityAttention([
+      {
+        scopeId: "ch-muted",
+        channelId: "ch-muted",
+        serverId: "srv-quiet",
+        parentChannelId: null,
+        ordinaryUnread: false,
+        passiveUnread: true,
+        lastUnreadSeq: 3,
+        lastAttentionSeq: null,
+        attentionCount: 0,
+      },
+      {
+        scopeId: "th-muted",
+        channelId: "th-muted",
+        serverId: "srv-quiet",
+        parentChannelId: "forum-quiet",
+        ordinaryUnread: false,
+        passiveUnread: true,
+        lastUnreadSeq: 2,
+        lastAttentionSeq: null,
+        attentionCount: 0,
+      },
+    ])
+
+    expect(projected.scopes.has("ch-muted")).toBe(true)
+    expect(projected.scopes.has("th-muted")).toBe(true)
+    expect(projected.channels.get("srv-quiet")?.has("ch-muted")).toBe(true)
+    expect(projected.channels.get("srv-quiet")?.has("th-muted")).toBe(true)
+    expect(projected.channels.get("srv-quiet")?.has("forum-quiet")).toBe(true)
+    expect(projected.parents.get("srv-quiet")?.has("forum-quiet")).toBe(true)
+    expect(projected.servers.get("srv-quiet")).toEqual({ unread: false, mentions: 0 })
+  })
+
+  it("projects passiveUnread DMs and rolls up passive group DM side threads to their parent group DM", () => {
+    const dmAttention = projectDmAttention([
+      {
+        scopeId: "dm-muted",
+        channelId: "dm-muted",
+        serverId: null,
+        parentChannelId: null,
+        ordinaryUnread: false,
+        passiveUnread: true,
+        lastUnreadSeq: 4,
+        lastAttentionSeq: null,
+        attentionCount: 0,
+      },
+      {
+        scopeId: "gdm-thread-muted",
+        channelId: "gdm-thread-muted",
+        serverId: null,
+        parentChannelId: "gdm-parent",
+        ordinaryUnread: false,
+        passiveUnread: true,
+        lastUnreadSeq: 2,
+        lastAttentionSeq: null,
+        attentionCount: 0,
+      },
+    ])
+
+    expect(dmAttention.unreadChannelIds.has("dm-muted")).toBe(true)
+    expect(dmAttention.unreadChannelIds.has("gdm-parent")).toBe(true)
+    expect(dmAttention.unreadChannelIds.has("gdm-thread-muted")).toBe(true)
+    expect(dmAttention.lastUnreadSeqByChannelId.get("dm-muted")).toBe(4)
   })
 })

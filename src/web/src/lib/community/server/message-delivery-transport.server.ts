@@ -26,6 +26,7 @@ function allTargetUserIds(batch: MessageDeliveryBatch): string[] {
     ...batch.contentUserIds,
     ...batch.unreadPlainUserIds,
     ...batch.unreadMentionUserIds,
+    ...(batch.unreadPassiveUserIds ?? []),
     ...batch.mentionUserIds,
     ...(batch.parentProjectionUserIds ?? []),
   ])]
@@ -33,6 +34,7 @@ function allTargetUserIds(batch: MessageDeliveryBatch): string[] {
 
 function selectTargets(batch: MessageDeliveryBatch, selected: ReadonlySet<string>): MessageDeliveryBatch {
   const keep = (ids: readonly string[]) => ids.filter((id) => selected.has(id))
+  const unreadPassiveUserIds = keep(batch.unreadPassiveUserIds ?? [])
   const parentProjectionUserIds = keep(batch.parentProjectionUserIds ?? [])
   return {
     communityContract: batch.communityContract,
@@ -41,6 +43,7 @@ function selectTargets(batch: MessageDeliveryBatch, selected: ReadonlySet<string
     contentUserIds: keep(batch.contentUserIds),
     unreadPlainUserIds: keep(batch.unreadPlainUserIds),
     unreadMentionUserIds: keep(batch.unreadMentionUserIds),
+    ...(unreadPassiveUserIds.length > 0 ? { unreadPassiveUserIds } : {}),
     mentionUserIds: keep(batch.mentionUserIds),
     ...(batch.joinedParticipantUserIds ? { joinedParticipantUserIds: keep(batch.joinedParticipantUserIds), rosterRefreshUserId: batch.rosterRefreshUserId } : {}),
     ...(batch.parentProjection && parentProjectionUserIds.length > 0

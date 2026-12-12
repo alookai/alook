@@ -215,7 +215,7 @@ export function handleMessageDelete(
   const registry = getCommunityDbRegistry(context.queryClient)
   const needsAttentionReconcile = !registry || (
     [...registry.collections.attentionScopes.values()].some(
-      (scope) => scope.channelId === event.channelId && ((scope.unreadCount ?? 0) > 0 || scope.attentionCount > 0),
+      (scope) => scope.channelId === event.channelId && (scope.ordinaryUnread || Boolean(scope.passiveUnread) || (scope.unreadCount ?? 0) > 0 || scope.attentionCount > 0),
     )
     || [...registry.collections.attentionItems.values()].some(
       (item) => item.messageId === event.messageId,

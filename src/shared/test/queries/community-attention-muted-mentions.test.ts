@@ -4,6 +4,7 @@ import {
   communityCategory,
   communityChannel,
   communityChannelMember,
+  communityFriendship,
   communityMention,
   communityMessage,
   communityNotificationSetting,
@@ -117,10 +118,29 @@ describe("HTTP account attention muted mention suppression", () => {
 
       const snapshot = await getAccountAttentionProjection(db, "viewer", 1);
 
-      expect(snapshot.scopes.map((scope) => scope.scopeId)).toEqual(["ch_pub_live"]);
-      expect(snapshot.scopes[0]).toMatchObject({ scopeId: "ch_pub_live", attentionCount: 1 });
+      const activeScopes = snapshot.scopes.filter((scope) => scope.ordinaryUnread || scope.attentionCount > 0);
+      expect(activeScopes.map((scope) => scope.scopeId)).toEqual(["ch_pub_live"]);
+      expect(activeScopes[0]).toMatchObject({ scopeId: "ch_pub_live", ordinaryUnread: true, passiveUnread: true, attentionCount: 1 });
+      const passiveScopes = snapshot.scopes.filter((scope) => !scope.ordinaryUnread && scope.attentionCount === 0);
+      expect(passiveScopes.map((scope) => scope.scopeId).sort()).toEqual([
+        "ch_forum_muted",
+        "ch_priv_muted",
+        "ch_pub_muted",
+        "ch_thread_muted",
+        "grp_muted",
+      ]);
+      for (const scope of passiveScopes) {
+        expect(scope).toMatchObject({
+          ordinaryUnread: false,
+          passiveUnread: true,
+          attentionCount: 0,
+          lastAttentionSeq: null,
+        });
+        expect(scope.unreadCount).toBeUndefined();
+      }
       expect(snapshot.items.map((item) => item.id)).toEqual(["mention:men_pub_live"]);
-      expect(snapshot.included.groupDms).toBeUndefined();
+      expect(snapshot.items.filter((item) => item.kind === "forum_post")).toEqual([]);
+      expect(snapshot.included.groupDms?.map((group) => group.id)).toEqual(["grp_muted"]);
       expect(snapshot.truncated).toBe(false);
 
       // Legacy visibleChannelIds and non-anchor scopes respect settings identically.
@@ -210,12 +230,18 @@ describe("HTTP account attention muted mention suppression", () => {
       }
 
       const exactFit = await getAccountAttentionProjection(db, "viewer", 2);
-      expect(exactFit.scopes.map((s) => s.scopeId).sort()).toEqual(["ch_parent_mentions", "th_unmuted_override"]);
+      expect(exactFit.scopes.filter((s) => s.ordinaryUnread || s.attentionCount > 0).map((s) => s.scopeId).sort()).toEqual(["ch_parent_mentions", "th_unmuted_override"]);
+      expect(exactFit.scopes.find((s) => s.scopeId === "ch_inherit_muted")).toMatchObject({
+        ordinaryUnread: false,
+        passiveUnread: true,
+        attentionCount: 0,
+        lastUnreadSeq: 4,
+      });
       expect(exactFit.items.map((item) => item.id)).toEqual(["mention:men_ok_2", "mention:men_ok_1"]);
       expect(exactFit.truncated).toBe(false);
 
       const truncated = await getAccountAttentionProjection(db, "viewer", 1);
-      expect(truncated.scopes.map((s) => s.scopeId).sort()).toEqual(["ch_parent_mentions", "th_unmuted_override"]);
+      expect(truncated.scopes.filter((s) => s.ordinaryUnread || s.attentionCount > 0).map((s) => s.scopeId).sort()).toEqual(["ch_parent_mentions", "th_unmuted_override"]);
       expect(truncated.items.map((item) => item.id)).toEqual(["mention:men_ok_2"]);
       expect(truncated.truncated).toBe(true);
     } finally {
@@ -288,7 +314,14 @@ describe("HTTP account attention muted mention suppression", () => {
 
       const snapshot = await getAccountAttentionProjection(db, "viewer", 50);
 
-      expect(snapshot.scopes).toEqual([]);
+      expect(snapshot.scopes).toEqual([expect.objectContaining({
+        scopeId: "ch_nothing",
+        ordinaryUnread: false,
+        passiveUnread: true,
+        lastUnreadSeq: 2,
+        attentionCount: 0,
+        lastAttentionSeq: null,
+      })]);
       expect(snapshot.items.filter((item) => item.kind === "mention" || item.kind === "reply")).toEqual([]);
       expect(snapshot.items).toEqual([
         expect.objectContaining({
@@ -305,6 +338,151 @@ describe("HTTP account attention muted mention suppression", () => {
         expect.objectContaining({ id: "m_question_card", channelId: "ch_nothing", type: "question" }),
       ]);
       expect(snapshot.truncated).toBe(false);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("emits passiveUnread for mentions-only unmentioned scopes, preserves mixed mentions lastUnreadSeq, excludes blocked 1:1 DMs, and clears on read", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await db.insert(user).values([
+        { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001" },
+        { id: "author", name: "Author", email: "author@example.test", discriminator: "0002" },
+        { id: "blocked_peer", name: "Blocked", email: "blocked@example.test", discriminator: "0003" },
+      ]).run();
+      await db.insert(communityServer).values({
+        id: "srv_1",
+        name: "Workspace",
+        discriminator: "0001",
+        ownerId: "viewer",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }).run();
+      await db.insert(communityServerMember).values([
+        { id: "sm_viewer", serverId: "srv_1", userId: "viewer", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
+        { id: "sm_author", serverId: "srv_1", userId: "author", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
+      ]).run();
+      await db.insert(communityFriendship).values({
+        id: "fr_block",
+        requesterId: "viewer",
+        addresseeId: "blocked_peer",
+        status: "blocked",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }).run();
+      await db.insert(communityChannel).values([
+        { id: "ch_mentions_plain", serverId: "srv_1", name: "mentions-plain", type: "text", createdAt: "2026-01-01T00:00:00.000Z" },
+        { id: "ch_mentions_mixed", serverId: "srv_1", name: "mentions-mixed", type: "text", createdAt: "2026-01-01T00:00:00.000Z" },
+        { id: "ch_forum_mentions", serverId: "srv_1", name: "forum-mentions", type: "forum", createdAt: "2026-01-01T00:00:00.000Z" },
+        { id: "dm_muted", serverId: null, name: null, type: "dm", createdAt: "2026-01-01T00:00:00.000Z" },
+        { id: "dm_blocked", serverId: null, name: null, type: "dm", createdAt: "2026-01-01T00:00:00.000Z" },
+      ]).run();
+      await db.insert(communityChannelMember).values([
+        { id: "cm_dm_v", channelId: "dm_muted", userId: "viewer", relation: "access", source: "added", addedAt: "2026-01-01T00:00:00.000Z" },
+        { id: "cm_dm_a", channelId: "dm_muted", userId: "author", relation: "access", source: "added", addedAt: "2026-01-01T00:00:00.000Z" },
+        { id: "cm_blk_v", channelId: "dm_blocked", userId: "viewer", relation: "access", source: "added", addedAt: "2026-01-01T00:00:00.000Z" },
+        { id: "cm_blk_b", channelId: "dm_blocked", userId: "blocked_peer", relation: "access", source: "added", addedAt: "2026-01-01T00:00:00.000Z" },
+      ]).run();
+      await db.insert(communityNotificationSetting).values([
+        { id: "ns_1", userId: "viewer", channelId: "ch_mentions_plain", level: "mentions" },
+        { id: "ns_2", userId: "viewer", channelId: "ch_mentions_mixed", level: "mentions" },
+        { id: "ns_3", userId: "viewer", channelId: "ch_forum_mentions", level: "mentions" },
+        { id: "ns_4", userId: "viewer", channelId: "dm_muted", level: "nothing" },
+      ]).run();
+      await db.insert(communityMessage).values([
+        { id: "m_plain_1", channelId: "ch_mentions_plain", authorId: "author", content: "plain update", seq: 1, createdAt: "2026-01-02T00:01:00.000Z" },
+        { id: "m_mix_1", channelId: "ch_mentions_mixed", authorId: "author", content: "before mention", seq: 1, createdAt: "2026-01-02T00:01:00.000Z" },
+        { id: "m_mix_2", channelId: "ch_mentions_mixed", authorId: "author", content: "ping @Viewer#0001", seq: 2, createdAt: "2026-01-02T00:02:00.000Z" },
+        { id: "m_mix_3", channelId: "ch_mentions_mixed", authorId: "author", content: "after mention", seq: 3, createdAt: "2026-01-02T00:03:00.000Z" },
+        { id: "m_mix_4", channelId: "ch_mentions_mixed", authorId: "author", content: "latest plain", seq: 4, createdAt: "2026-01-02T00:04:00.000Z" },
+        { id: "m_forum_1", channelId: "ch_forum_mentions", authorId: "author", content: "Unmentioned post", seq: 1, createdAt: "2026-01-02T00:02:00.000Z" },
+        { id: "m_dm_1", channelId: "dm_muted", authorId: "author", content: "quiet dm", seq: 1, createdAt: "2026-01-02T00:02:00.000Z" },
+        { id: "m_blk_1", channelId: "dm_blocked", authorId: "blocked_peer", content: "blocked msg", seq: 1, createdAt: "2026-01-02T00:02:00.000Z" },
+      ]).run();
+      await db.insert(communityChannel).values({
+        id: "th_forum_post_1",
+        serverId: "srv_1",
+        name: "Unmentioned post",
+        type: "thread",
+        parentChannelId: "ch_forum_mentions",
+        parentMessageId: "m_forum_1",
+        createdAt: "2026-01-02T00:02:00.000Z",
+      }).run();
+      await db.insert(communityMention).values({
+        id: "men_mix_2",
+        messageId: "m_mix_2",
+        userId: "viewer",
+        kind: "mention",
+        read: 0,
+        createdAt: "2026-01-02T00:02:00.000Z",
+      }).run();
+
+      const initial = await getAccountAttentionProjection(db, "viewer", 50);
+      expect(initial.scopes.map((s) => s.scopeId).sort()).toEqual([
+        "ch_forum_mentions",
+        "ch_mentions_mixed",
+        "ch_mentions_plain",
+        "dm_muted",
+      ]);
+      expect(initial.scopes.find((s) => s.scopeId === "dm_blocked")).toBeUndefined();
+      expect(initial.scopes.find((s) => s.scopeId === "ch_mentions_plain")).toMatchObject({
+        ordinaryUnread: false,
+        passiveUnread: true,
+        lastUnreadSeq: 1,
+        attentionCount: 0,
+      });
+      expect(initial.scopes.find((s) => s.scopeId === "ch_forum_mentions")).toMatchObject({
+        ordinaryUnread: false,
+        passiveUnread: true,
+        lastUnreadSeq: 1,
+        attentionCount: 0,
+      });
+      expect(initial.items.filter((i) => i.kind === "forum_post")).toEqual([]);
+      expect(initial.scopes.find((s) => s.scopeId === "ch_mentions_mixed")).toEqual({
+        scopeId: "ch_mentions_mixed",
+        channelId: "ch_mentions_mixed",
+        serverId: "srv_1",
+        parentChannelId: null,
+        ordinaryUnread: true,
+        passiveUnread: true,
+        lastUnreadSeq: 4,
+        unreadCount: 1,
+        lastAttentionSeq: 2,
+        attentionCount: 1,
+      });
+      expect(initial.scopes.find((s) => s.scopeId === "dm_muted")).toMatchObject({
+        ordinaryUnread: false,
+        passiveUnread: true,
+        lastUnreadSeq: 1,
+        attentionCount: 0,
+      });
+
+      // Reading through the mention (seq 2) clears active mention/ordinary unread but retains passiveUnread through seq 4.
+      await db.insert(communityReadState).values({
+        id: "rs_mix_2",
+        userId: "viewer",
+        channelId: "ch_mentions_mixed",
+        lastReadAt: "2026-01-02T00:02:00.000Z",
+        lastReadMessageId: "m_mix_2",
+        lastReadSeq: 2,
+      }).run();
+      sqlite.prepare("UPDATE community_mention SET read = 1 WHERE id = 'men_mix_2'").run();
+      const afterMentionRead = await getAccountAttentionProjection(db, "viewer", 50);
+      expect(afterMentionRead.scopes.find((s) => s.scopeId === "ch_mentions_mixed")).toEqual({
+        scopeId: "ch_mentions_mixed",
+        channelId: "ch_mentions_mixed",
+        serverId: "srv_1",
+        parentChannelId: null,
+        ordinaryUnread: false,
+        passiveUnread: true,
+        lastUnreadSeq: 4,
+        lastAttentionSeq: null,
+        attentionCount: 0,
+      });
+
+      // Reading past seq 4 clears passiveUnread completely.
+      sqlite.prepare("UPDATE community_read_state SET last_read_seq = 4, last_read_message_id = 'm_mix_4', last_read_at = '2026-01-02T00:04:00.000Z' WHERE id = 'rs_mix_2'").run();
+      const afterFullRead = await getAccountAttentionProjection(db, "viewer", 50);
+      expect(afterFullRead.scopes.find((s) => s.scopeId === "ch_mentions_mixed")).toBeUndefined();
     } finally {
       sqlite.close();
     }

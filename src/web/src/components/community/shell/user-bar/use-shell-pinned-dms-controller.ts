@@ -100,7 +100,7 @@ export function selectPinnedDmDockItems(
     const unread = selectUnreadPresentation({
       accountUnread: dm.unread === true,
       active,
-      muted: isBlocked,
+      suppressed: isBlocked,
     }).showDot
 
     return {

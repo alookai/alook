@@ -393,6 +393,53 @@ describe("DmSidebar navigation intent", () => {
     expect(rowWrapper("dm_a").style.transform).toContain("48px")
     expect(view.getByTestId(tid.dmPinnedBadge("dm_c"))).toBeInTheDocument()
   })
+
+  it("shows unread dots for unblocked DMs and group DMs while suppressing dots for blocked 1:1 DMs", () => {
+    const view = render(createElement(DmSidebar, {
+      dms: [
+        {
+          id: "dm_unblocked",
+          userId: "user_ok",
+          name: "Alice",
+          avatar: "A",
+          status: "online" as const,
+          preview: "Muted unread",
+          unread: true,
+        },
+        {
+          id: "dm_blocked",
+          userId: "user_blocked",
+          name: "Blocked",
+          avatar: "B",
+          status: "offline" as const,
+          preview: "Hidden unread",
+          unread: true,
+        },
+        {
+          id: "gdm_1",
+          userId: "",
+          kind: "group_dm" as const,
+          name: "Crew",
+          avatar: "C",
+          status: "offline" as const,
+          preview: "Muted group unread",
+          memberCount: 3,
+          memberPreviews: [],
+          unread: true,
+        },
+      ],
+      activeDm: null,
+      blockedUserIds: new Set(["user_blocked"]),
+      onPickDm: vi.fn(),
+      onShowFriends: vi.fn(),
+    }))
+
+    expect(view.getByTestId(tid.dmRow("dm_unblocked")).querySelector('[data-slot="dm-sidebar-unread-indicator"]')).not.toBeNull()
+    expect(view.getByTestId(tid.dmRow("gdm_1")).querySelector('[data-slot="dm-sidebar-unread-indicator"]')).not.toBeNull()
+    const blockedRow = view.getByTestId(tid.dmRow("dm_blocked"))
+    expect(blockedRow.querySelector('[data-slot="dm-sidebar-unread-indicator"]')).toBeNull()
+    expect(blockedRow.querySelector('[data-slot="dm-sidebar-blocked-indicator"]')).not.toBeNull()
+  })
 })
 
 vi.mock("next/link", async () => ({ default: (await import("@/test/community-link-mock")).CommunityLinkMock }))

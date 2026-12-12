@@ -21,6 +21,7 @@ export type MessageDeliveryBatch = {
   contentUserIds: string[];
   unreadPlainUserIds: string[];
   unreadMentionUserIds: string[];
+  unreadPassiveUserIds?: string[];
   mentionUserIds: string[];
   joinedParticipantUserIds?: string[];
   rosterRefreshUserId?: string;
@@ -39,6 +40,7 @@ const batchShape = z.strictObject({
   contentUserIds: targetList,
   unreadPlainUserIds: targetList,
   unreadMentionUserIds: targetList,
+  unreadPassiveUserIds: targetList.optional(),
   mentionUserIds: targetList,
   joinedParticipantUserIds: targetList.optional(),
   rosterRefreshUserId: target.optional(),
@@ -96,6 +98,7 @@ export function parseMessageDeliveryBatch(value: unknown): MessageDeliveryBatchP
     data.contentUserIds,
     data.unreadPlainUserIds,
     data.unreadMentionUserIds,
+    data.unreadPassiveUserIds ?? [],
     data.mentionUserIds,
     data.parentProjectionUserIds ?? [],
   ];
@@ -103,9 +106,18 @@ export function parseMessageDeliveryBatch(value: unknown): MessageDeliveryBatchP
   const content = new Set(data.contentUserIds);
   if (!isSubset(data.unreadPlainUserIds, content)) return { ok: false, reason: "invalid-payload" };
   if (!isSubset(data.unreadMentionUserIds, content)) return { ok: false, reason: "invalid-payload" };
+  if (data.unreadPassiveUserIds && !isSubset(data.unreadPassiveUserIds, content)) {
+    return { ok: false, reason: "invalid-payload" };
+  }
   const unreadMention = new Set(data.unreadMentionUserIds);
   if (data.unreadPlainUserIds.some((id) => unreadMention.has(id))) {
     return { ok: false, reason: "invalid-payload" };
+  }
+  if (data.unreadPassiveUserIds) {
+    const unreadPlain = new Set(data.unreadPlainUserIds);
+    if (data.unreadPassiveUserIds.some((id) => unreadPlain.has(id) || unreadMention.has(id))) {
+      return { ok: false, reason: "invalid-payload" };
+    }
   }
   if ((data.joinedParticipantUserIds === undefined) !== (data.rosterRefreshUserId === undefined)
     || (data.joinedParticipantUserIds && (hasDuplicates(data.joinedParticipantUserIds)
@@ -129,6 +141,7 @@ export function parseMessageDeliveryBatch(value: unknown): MessageDeliveryBatchP
       contentUserIds: data.contentUserIds,
       unreadPlainUserIds: data.unreadPlainUserIds,
       unreadMentionUserIds: data.unreadMentionUserIds,
+      ...(data.unreadPassiveUserIds ? { unreadPassiveUserIds: data.unreadPassiveUserIds } : {}),
       mentionUserIds: data.mentionUserIds,
       ...(data.joinedParticipantUserIds ? { joinedParticipantUserIds: data.joinedParticipantUserIds, rosterRefreshUserId: data.rosterRefreshUserId } : {}),
       ...(parentProjection ? { parentProjection } : {}),
