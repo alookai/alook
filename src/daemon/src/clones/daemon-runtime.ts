@@ -36,6 +36,7 @@ export interface CreateDaemonLocalClonesRuntimeDeps {
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
   idleTimeoutMs?: number;
+  inactivityDeleteMs?: number;
   log: Logger;
 }
 
@@ -49,6 +50,7 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
     stateDir: path.join(deps.stateRootDir, "local-clones"),
     broker: deps.broker,
     ...(deps.idleTimeoutMs !== undefined ? { idleTimeoutMs: deps.idleTimeoutMs } : {}),
+    ...(deps.inactivityDeleteMs !== undefined ? { inactivityDeleteMs: deps.inactivityDeleteMs } : {}),
     resolveMainAgent: (agentId) => {
       const botMeta = deps.getBot(agentId);
       const runnerKey = deps.getEnrolledKey(agentId);

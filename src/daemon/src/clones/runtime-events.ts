@@ -176,6 +176,7 @@ export function handleCloneSessionEvent(
       if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
       entry.consecutiveSendFailures = 0;
       commitPendingDelivery(entry);
+      host.store.touchCloneActivity(entry.agentId, entry.handle);
       entry.busy = false;
       entry.turnStartedForCurrentSend = false;
       if (entry.dirty) {
@@ -201,6 +202,7 @@ export function handleCloneSessionEvent(
         return;
       }
       entry.pendingCommit = null;
+      host.store.touchCloneActivity(entry.agentId, entry.handle);
       entry.busy = false;
       entry.turnStartedForCurrentSend = false;
       if (failedBeforeStart) {

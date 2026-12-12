@@ -27,6 +27,7 @@ export interface LocalCloneRecord {
   purpose: string;
   status: LocalCloneStatus;
   createdAt: string;
+  lastActiveAt: number;
   externalSessionId?: string;
   backendId?: string;
 }
@@ -183,6 +184,12 @@ export interface LocalAlignmentCheck {
 
 const MAX_BEACONS_PER_MEMBER = 32;
 
+function parseLastActiveAt(lastActiveAt: number | undefined, createdAt: string): number {
+  if (typeof lastActiveAt === "number" && Number.isFinite(lastActiveAt)) return lastActiveAt;
+  const parsed = Date.parse(createdAt);
+  return Number.isFinite(parsed) ? parsed : Date.now();
+}
+
 export class LocalClonesStore {
   private readonly agents = new Map<string, AgentLocalState>();
   private readonly maxMessagesPerAgent: number;
@@ -225,6 +232,7 @@ export class LocalClonesStore {
         handle: clone.handle,
         purpose: clone.purpose,
         createdAt: clone.createdAt,
+        lastActiveAt: clone.lastActiveAt,
         ...(clone.externalSessionId ? { externalSessionId: clone.externalSessionId } : {}),
         ...(clone.backendId ? { backendId: clone.backendId } : {}),
       });
@@ -264,6 +272,7 @@ export class LocalClonesStore {
         purpose: persisted.purpose,
         status: "idle",
         createdAt: persisted.createdAt,
+        lastActiveAt: parseLastActiveAt(persisted.lastActiveAt, persisted.createdAt),
         ...(persisted.externalSessionId ? { externalSessionId: persisted.externalSessionId } : {}),
         ...(persisted.backendId ? { backendId: persisted.backendId } : {}),
       });
@@ -279,6 +288,44 @@ export class LocalClonesStore {
     return state;
   }
 
+  private rebuildUsedHandles(state: AgentLocalState): void {
+    const used = new Set<string>(state.clones.keys());
+    for (const entry of state.index) {
+      if (entry.senderRole === "clone") used.add(entry.senderLower);
+    }
+    if (state.index.length > 0) {
+      for (const msg of readEntriesFromFile(state.filePath, state.index)) {
+        for (const handle of extractMentionTargets(msg.text).handlesLower) {
+          if (CLONE_HANDLE_RE.test(handle)) used.add(handle);
+        }
+      }
+    }
+    state.usedHandles = used;
+  }
+
+  private allocateCloneHandle(state: AgentLocalState, mainHandle: string): string | null {
+    const claim = (suffixNum: number): string | null => {
+      const candidate = `${mainHandle}#${String(suffixNum).padStart(4, "0")}`;
+      const lower = candidate.toLowerCase();
+      if (state.usedHandles.has(lower) || state.clones.has(lower)) return null;
+      state.usedHandles.add(lower);
+      return candidate;
+    };
+    for (let pass = 0; pass < 2; pass += 1) {
+      if (pass === 1) this.rebuildUsedHandles(state);
+      for (let attempt = 0; attempt < 256; attempt += 1) {
+        const hit = claim(crypto.randomInt(0, 10_000));
+        if (hit) return hit;
+      }
+    }
+    const start = crypto.randomInt(0, 10_000);
+    for (let i = 0; i < 10_000; i += 1) {
+      const hit = claim((start + i) % 10_000);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
   private compact(state: AgentLocalState): void {
     const compacted = compactJsonlFile(
       this.stateDir,
@@ -289,6 +336,7 @@ export class LocalClonesStore {
     );
     state.index = compacted.index;
     state.fileSize = compacted.fileSize;
+    this.rebuildUsedHandles(state);
   }
 
   private appendRawRecord(state: AgentLocalState, record: StoredLocalMessage): Message {
@@ -322,26 +370,18 @@ export class LocalClonesStore {
     }
 
     const mainHandle = normalizeHandle(mainHandleRaw);
-    let allocated: string | null = null;
-    for (let attempt = 0; attempt < 256; attempt += 1) {
-      const suffix = String(crypto.randomInt(0, 10_000)).padStart(4, "0");
-      const candidate = `${mainHandle}#${suffix}`;
-      const lower = candidate.toLowerCase();
-      if (!state.usedHandles.has(lower) && !state.clones.has(lower)) {
-        allocated = candidate;
-        state.usedHandles.add(lower);
-        break;
-      }
-    }
+    const allocated = this.allocateCloneHandle(state, mainHandle);
     if (!allocated) {
       throw new LocalClonesError(503, "clone_handle_exhausted", "unable to allocate a unique local clone handle");
     }
 
+    const nowMs = Date.now();
     const record: LocalCloneRecord = {
       handle: allocated,
       purpose,
       status: "idle",
-      createdAt: new Date().toISOString(),
+      createdAt: new Date(nowMs).toISOString(),
+      lastActiveAt: nowMs,
     };
     state.clones.set(allocated.toLowerCase(), record);
     state.cloneThreads.set(allocated.toLowerCase(), new Set());
@@ -367,6 +407,14 @@ export class LocalClonesStore {
     const state = this.agents.get(agentId);
     const clone = state?.clones.get(normalizeHandle(handle).toLowerCase());
     if (clone) clone.status = status;
+  }
+
+  touchCloneActivity(agentId: string, handle: string, nowMs = Date.now()): void {
+    const state = this.getLoadedOrPersistedAgent(agentId);
+    const clone = state?.clones.get(normalizeHandle(handle).toLowerCase());
+    if (!state || !clone || clone.lastActiveAt === nowMs) return;
+    clone.lastActiveAt = nowMs;
+    this.persistClones(agentId, state);
   }
 
   setCloneExternalSessionId(
@@ -405,6 +453,13 @@ export class LocalClonesStore {
     }
     for (const key of [...state.deliveredSeqs.keys()]) {
       if (key.startsWith(prefix)) state.deliveredSeqs.delete(key);
+    }
+    const referencedInLog = state.index.some((e) => e.senderLower === lower)
+      || (state.index.length > 0
+        && fs.existsSync(state.filePath)
+        && fs.readFileSync(state.filePath, "utf8").toLowerCase().includes(`@${lower}`));
+    if (!referencedInLog) {
+      state.usedHandles.delete(lower);
     }
     return { ...existing };
   }

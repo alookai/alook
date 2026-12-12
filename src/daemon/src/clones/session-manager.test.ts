@@ -1596,4 +1596,112 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     expect(openedSessions[2]).toEqual({ sessionId: "claude_sid_2", runtime: "claude" });
     await d2.runtime.closeAll();
   });
+
+  it("auto-deletes forgotten hibernated clones after inactivityDeleteMs, cancels GC on @handle wake, expires stale clones on restart, and never GCs busy clones", async () => {
+    const stateDir = makeTmpDir("alook-clones-gc-state-");
+    const mainDir = makeTmpDir("alook-clones-gc-main-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    let holdBusyTurn = false;
+    let releaseBusyTurn: (() => void) | null = null;
+    const opened: Array<{ handle: string; resumeSessionId?: string; workingDirectory: string }> = [];
+
+    const makeRuntime = (inactivityDeleteMs: number, idleTimeoutMs = 35) =>
+      new LocalCloneRuntime({
+        stateDir,
+        broker,
+        storeOptions: { maxClonesPerAgent: 1 },
+        idleTimeoutMs,
+        inactivityDeleteMs,
+        resolveMainAgent: () => ({
+          handle: "Elwira#8700",
+          name: "Elwira",
+          runnerKey: "rk_gc",
+          online: true,
+          workingDirectory: mainDir,
+        }),
+        openSession: async (input) => {
+          opened.push({
+            handle: input.clone.handle,
+            resumeSessionId: input.resumeSessionId,
+            workingDirectory: input.workingDirectory,
+          });
+          const s = new FakeCloneSession();
+          const idx = opened.length;
+          s.sendImpl = async () => {
+            s.emit({ type: "session_started", externalSessionId: `gc-sid-${idx}` });
+            s.emit({ type: "turn_started" });
+            if (holdBusyTurn) {
+              await new Promise<void>((r) => { releaseBusyTurn = r; });
+            }
+            s.emit({ type: "turn_completed" });
+          };
+          return s;
+        },
+        deliverToMain: () => true,
+      });
+
+    // 1. Hibernated clone auto-deletes after inactivityDeleteMs -> removed from members, <cloneDir> deleted, maxClones slot freed
+    const rt1 = makeRuntime(140, 30);
+    const c1 = await rt1.createClone("bot-1", "Forgotten clone");
+    const c1WorkDir = opened[0]!.workingDirectory;
+    fs.mkdirSync(path.join(c1WorkDir, ".alook"), { recursive: true });
+    fs.writeFileSync(path.join(c1WorkDir, ".alook", "state.json"), "ok", "utf8");
+
+    // Wait for hibernation (30ms) — still present in members and workspace preserved
+    await vi.waitFor(() => expect(rt1.activeCloneCount()).toBe(0));
+    expect(rt1.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(true);
+    expect(fs.existsSync(c1WorkDir)).toBe(true);
+
+    // Wait for inactivityDeleteMs (140ms) — auto-GC deletes clone, workspace, and frees maxClones=1 slot
+    await vi.waitFor(() => {
+      expect(rt1.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(false);
+    }, { timeout: 2_000 });
+    expect(fs.existsSync(c1WorkDir)).toBe(false);
+    const c2 = await rt1.createClone("bot-1", "Slot freed by GC");
+    expect(c2.handle).not.toBe(c1.handle);
+
+    // 2. Addressing @handle before inactivityDeleteMs resets lastActiveAt, cancels GC timer, and resumes
+    rt1.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c2.handle} turn 1` });
+    await vi.waitFor(() => expect(rt1.store.getClone("bot-1", c2.handle)?.externalSessionId).toBe("gc-sid-2"));
+    await vi.waitFor(() => expect(rt1.activeCloneCount()).toBe(0));
+    const beforeWakeActiveAt = rt1.store.getClone("bot-1", c2.handle)!.lastActiveAt;
+
+    // Wake right after hibernation (well before 140ms) -> resets lastActiveAt and resumes cleanly
+    await new Promise((r) => setTimeout(r, 25));
+    rt1.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c2.handle} keep alive` });
+    await vi.waitFor(() => expect(opened).toHaveLength(3));
+    expect(opened[2]!.resumeSessionId).toBe("gc-sid-2");
+    expect(rt1.store.getClone("bot-1", c2.handle)!.lastActiveAt).toBeGreaterThan(beforeWakeActiveAt);
+
+    // 3. Active/busy clone is NEVER auto-deleted even if turn runs past inactivityDeleteMs
+    holdBusyTurn = true;
+    await vi.waitFor(() => expect(rt1.activeCloneCount()).toBe(0));
+    rt1.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c2.handle} long busy turn` });
+    await vi.waitFor(() => expect(rt1.hasWorkingClones("bot-1")).toBe(true));
+    await new Promise((r) => setTimeout(r, 180));
+    expect(rt1.hasWorkingClones("bot-1")).toBe(true);
+    expect(rt1.listMembers("bot-1").members.some((m) => m.handle === c2.handle)).toBe(true);
+    holdBusyTurn = false;
+    releaseBusyTurn?.();
+    await vi.waitFor(() => expect(rt1.hasWorkingClones("bot-1")).toBe(false));
+    await rt1.closeAll();
+
+    // 4. Persisted clone older than inactivityDeleteMs across daemon restart is lazily expired on reload
+    const c2WorkDir = opened[1]!.workingDirectory;
+    expect(fs.existsSync(c2WorkDir)).toBe(true);
+    const clonesFile = path.join(stateDir, "bot-1.clones.json");
+    const saved = JSON.parse(fs.readFileSync(clonesFile, "utf8")) as Array<Record<string, unknown>>;
+    saved[0]!.lastActiveAt = Date.now() - 2 * 60 * 60_000;
+    fs.writeFileSync(clonesFile, JSON.stringify(saved), "utf8");
+
+    const rt2 = makeRuntime(60 * 60_000, 15 * 60_000);
+    // Still 0-boot-IO: workspace untouched until agent is first accessed
+    expect(fs.existsSync(c2WorkDir)).toBe(true);
+    // First access (listMembers / createClone) lazily expires stale clone, removes workspace, frees maxClones=1 slot
+    expect(rt2.listMembers("bot-1").members.some((m) => m.handle === c2.handle)).toBe(false);
+    expect(fs.existsSync(c2WorkDir)).toBe(false);
+    const c3 = await rt2.createClone("bot-1", "Fresh after restart GC");
+    expect(c3.handle).toMatch(/^Elwira#8700#\d{4}$/);
+    await rt2.closeAll();
+  });
 });

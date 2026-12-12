@@ -517,9 +517,67 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
         purpose: "Valid entry",
         status: "idle",
         createdAt: "2026-12-13T00:00:00.000Z",
+        lastActiveAt: Date.parse("2026-12-13T00:00:00.000Z"),
         externalSessionId: "claude-sid-5",
         backendId: "claude",
       },
     ]);
+  });
+
+  it("frees unreferenced deleted clone handles immediately, reclaims rolled-off handles on compaction, and persists lastActiveAt", () => {
+    const dir = makeStateDir();
+    const store = new LocalClonesStore(dir, {
+      maxClonesPerAgent: 2,
+      maxMessagesPerAgent: 4,
+    });
+
+    // 1. Delete clone with no retained messages -> immediately freed from clones AND usedHandles
+    const unused = store.createClone("bot-h", "Elwira#8700", "Never spoke");
+    store.touchCloneActivity("bot-h", unused.handle, 1_700_000_123_456);
+    expect(store.getClone("bot-h", unused.handle)?.lastActiveAt).toBe(1_700_000_123_456);
+    expect(store.deleteClone("bot-h", unused.handle)?.handle).toBe(unused.handle);
+    expect(store.listClones("bot-h")).toHaveLength(0);
+    const internals = (store as unknown as {
+      agents: Map<string, { usedHandles: Set<string> }>;
+    }).agents.get("bot-h")!;
+    expect(internals.usedHandles.has(unused.handle.toLowerCase())).toBe(false);
+
+    // 2. Delete clone WITH retained message -> kept in usedHandles until compaction rolls its message off
+    const spoken = store.createClone("bot-h", "Elwira#8700", "Spoke once");
+    store.appendMessage("bot-h", {
+      senderHandle: spoken.handle,
+      isMain: false,
+      mainHandle: "Elwira#8700",
+      threadSeq: null,
+      text: "Hello @Elwira#8700",
+    });
+    store.deleteClone("bot-h", spoken.handle);
+    expect(internals.usedHandles.has(spoken.handle.toLowerCase())).toBe(true);
+
+    // Push enough main messages to compact and evict spoken's message
+    for (let i = 0; i < 6; i += 1) {
+      store.appendMessage("bot-h", {
+        senderHandle: "Elwira#8700",
+        isMain: true,
+        mainHandle: "Elwira#8700",
+        threadSeq: null,
+        text: `Rolling filler ${i}`,
+      });
+    }
+    expect(internals.usedHandles.has(spoken.handle.toLowerCase())).toBe(false);
+
+    // 3. Saturated usedHandles fallback rebuilds from active clones + retained messages and succeeds
+    for (let i = 0; i < 10_000; i += 1) {
+      internals.usedHandles.add(`elwira#8700#${String(i).padStart(4, "0")}`);
+    }
+    const allocated = store.createClone("bot-h", "Elwira#8700", "After saturation");
+    expect(allocated.handle).toMatch(/^Elwira#8700#\d{4}$/);
+
+    // 4. lastActiveAt persists across store restart
+    store.touchCloneActivity("bot-h", allocated.handle, 1_700_000_999_000);
+    store.closeAll();
+    const store2 = new LocalClonesStore(dir, { maxClonesPerAgent: 2 });
+    expect(store2.getClone("bot-h", allocated.handle)?.lastActiveAt).toBe(1_700_000_999_000);
+    store2.closeAll();
   });
 });
