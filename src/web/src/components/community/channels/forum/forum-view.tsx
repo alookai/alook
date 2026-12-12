@@ -214,7 +214,7 @@ export function ForumView({
 }) {
   const desktopActions = useHydratedClient() && getClientPlatform() === "desktop"
   const postActionsClassName = cn(
-    "col-start-2 row-start-1 z-10 flex self-center items-center gap-1",
+    "col-start-2 row-start-1 z-10 flex self-center items-center gap-0.5",
     desktopActions && "opacity-0 group-focus-within/card:opacity-100 group-hover/card:opacity-100 has-data-popup-open:opacity-100",
   )
   const profileIds = useMemo(() => {

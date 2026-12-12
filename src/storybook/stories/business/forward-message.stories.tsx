@@ -1,10 +1,11 @@
 import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { expect, userEvent, waitFor } from "storybook/test"
+import { expect, userEvent, waitFor, within } from "storybook/test"
 import type { ForwardedMessageEmbed } from "@alook/shared"
 import shipmas from "@/components/brand/shipmas.module.css"
 import technostalgia from "@/components/brand/technostalgia-community"
 import { Button } from "@/components/ui/button"
+import { DmFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
 import { DmHeader } from "@/components/community/channels/dm/dm-header"
 import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
 import { ChannelSidebar } from "@/components/community/channels/sidebar/channel-sidebar"
@@ -14,6 +15,7 @@ import { ForwardedMessageCard } from "@/components/community/messages/forwarded-
 import { ForwardedMessagesSheet } from "@/components/community/messages/forwarded-messages-sheet"
 import type { ForwardedMessagesPreviewTarget } from "@/stores/community"
 import type { ForwardServerOption, ForwardTarget } from "@/hooks/community/use-forward-picker"
+import { tid } from "@/lib/community/testids"
 import { sortDmsByActivity } from "@/lib/community/channels/dm-order"
 import type { RenderMsg } from "@/lib/community/models/message"
 import type { Category } from "@/lib/community/models/navigation"
@@ -710,5 +712,80 @@ export const ShipmasDarkerSidebar: Story = {
       await expect(categoryStyle.color).toBe("rgb(111, 194, 176)")
       await expect(categoryStyle.fontSize).toBe("11px")
     })
+  },
+}
+
+function DmStatusRows() {
+  const [dms, setDms] = useState<DM[]>([
+    { ...PINNED_SIDEBAR_INITIAL[0]!, unread: true },
+    PINNED_SIDEBAR_INITIAL[1]!,
+    { ...PINNED_SIDEBAR_INITIAL[0]!, id: "pin", userId: "user-release", name: "Release", unread: false },
+    PINNED_SIDEBAR_INITIAL[2]!,
+    PINNED_SIDEBAR_INITIAL[3]!,
+    { ...PINNED_SIDEBAR_INITIAL[3]!, id: "blocked", userId: "blocked-user", name: "Archive" },
+  ])
+  const [active, setActive] = useState<string | null>(null)
+  const bot = { id: "assistant", name: "Robin", discriminator: "1001", avatar: null, running: true, lastActivityAt: "2026-12-09T12:00:00Z" }
+  return (
+    <AccountFixtures>
+      <div className="flex h-145 w-80 max-w-full flex-col bg-sidebar">
+        <DmFollowingBotsProvider enabled={false} previewChannels={{
+          "dm-claire": [bot],
+          "grp-launch": [bot, { ...bot, id: "editor", name: "Editor" }],
+          "dm-devon": [bot],
+        }}>
+          <DmSidebar
+            dms={dms}
+            activeDm={active}
+            blockedUserIds={new Set(["blocked-user"])}
+            onPickDm={setActive}
+            onShowFriends={() => {}}
+            onCreateGroupDm={() => {}}
+            onTogglePinDm={(dm) => setDms((rows) => rows.map((row) =>
+              row.id === dm.id ? { ...row, pinnedAt: row.pinnedAt ? null : new Date().toISOString() } : row,
+            ))}
+          />
+        </DmFollowingBotsProvider>
+      </div>
+    </AccountFixtures>
+  )
+}
+
+export const StatusRows: Story = {
+  render: () => <DmStatusRows />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const plus = canvas.getByTestId(tid.groupDmCreateOpen).getBoundingClientRect()
+    const center = plus.left + plus.width / 2
+    const checkRow = async (id: string, count: number) => {
+      const row = canvas.getByTestId(tid.dmRow(id))
+      const icons = Array.from(row.querySelectorAll(
+        '[data-slot="following-bots-working"], [data-slot="dm-sidebar-blocked-indicator"], [data-slot="dm-sidebar-unread-indicator"], [data-slot="dm-sidebar-pinned-indicator"]',
+      ))
+      const button = canvas.queryByTestId(tid.dmPinToggle(id))
+      if (button && getComputedStyle(button).pointerEvents === "auto") icons.push(button)
+      await expect(icons).toHaveLength(count)
+      for (const [index, icon] of icons.reverse().entries()) {
+        const rect = icon.getBoundingClientRect()
+        await expect(rect.width).toBe(plus.width)
+        await expect(rect.left + rect.width / 2).toBeCloseTo(center - index * (plus.width + 2))
+      }
+      await expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth)
+    }
+
+    await waitFor(async () => {
+      await checkRow("dm-claire", 3)
+      await checkRow("grp-launch", 3)
+      for (const id of ["pin", "dm-maya", "dm-devon", "blocked"]) await checkRow(id, 1)
+    })
+    const leading = canvas.getByText("Friends").getBoundingClientRect().left
+    await expect(canvas.getByText("Claire").getBoundingClientRect().left).toBeCloseTo(leading)
+    const pin = canvas.queryByTestId(tid.dmPinToggle("dm-maya"))
+    if (pin) {
+      pin.focus()
+      await checkRow("dm-maya", 2)
+      pin.blur()
+      await checkRow("dm-maya", 1)
+    }
   },
 }

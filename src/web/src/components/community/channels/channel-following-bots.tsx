@@ -85,9 +85,11 @@ export function DmFollowingBotsProvider({
 function FollowingBotsWorkingIndicator({
   active = true,
   size = "sm",
+  className,
 }: {
   active?: boolean
   size?: "sm" | "md"
+  className?: string
 }) {
   const barClass = cn(
     "w-0.5 rounded-full",
@@ -101,6 +103,7 @@ function FollowingBotsWorkingIndicator({
       className={cn(
         "inline-flex shrink-0 items-center gap-0.5",
         size === "md" ? "h-3.5" : "h-3",
+        className,
       )}
     >
       <span className={cn(barClass, size === "md" ? "h-2.5" : "h-2")} />
@@ -116,12 +119,14 @@ export function ChannelRowFollowingBots({
   showAvatars = true,
   previewBots,
   className,
+  indicatorClassName,
 }: {
   channelId: string
   active?: boolean
   showAvatars?: boolean
   previewBots?: readonly ChannelFollowingBot[]
   className?: string
+  indicatorClassName?: string
 }) {
   const map = useContext(SidebarFollowingBotsContext)
   const bots = previewBots ?? map?.[channelId]
@@ -177,7 +182,7 @@ export function ChannelRowFollowingBots({
           )}
         </span>
       )}
-      <FollowingBotsWorkingIndicator />
+      <FollowingBotsWorkingIndicator className={indicatorClassName} />
     </span>
   )
 }

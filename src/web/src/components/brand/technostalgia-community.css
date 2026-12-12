@@ -723,6 +723,10 @@ body[data-tn-page-mode="dark"] {
   box-shadow: var(--tn-recessed-shadow) !important;
 }
 
+.alook-tn [data-slot="field-label"]:has(> [data-slot="decision-answer"]:focus-visible) {
+  border-color: var(--muted-foreground) !important;
+}
+
 /* Conversation avatars, UserBar, Pinned DMs, Composer base */
 .alook-tn [data-slot="community-conversation-surface"] [data-slot="avatar"] {
   outline: 0;
@@ -1944,7 +1948,7 @@ body[data-tn-page-mode="dark"] {
 }
 
 /* Frameless inline edit fields (profile, bot, channel, server titles) */
-.alook-tn :is(input, textarea)[class~="border-0"][class~="bg-transparent"]:is([class~="px-0"], [class~="p-0"]) {
+.alook-tn :is(input, textarea)[class~="border-0"][class~="bg-transparent"]:is([class~="px-0"], [class~="p-0"]):where(:not([data-slot="decision-answer"])) {
   margin-inline: -10px;
   padding-inline: 10px !important;
   width: calc(100% + 20px) !important;
@@ -1954,19 +1958,19 @@ body[data-tn-page-mode="dark"] {
   --tw-ring-offset-shadow: 0 0 #0000 !important;
   box-shadow: none !important;
   transition: background-color 160ms ease-out, box-shadow 160ms ease-out;
+
+  &:hover:not(:focus, :disabled) {
+    background-color: color-mix(in oklab, var(--tn-text) 3%, transparent) !important;
+  }
+
+  &:focus {
+    background-color: color-mix(in oklab, var(--tn-text) 5%, var(--tn-paper)) !important;
+    box-shadow: inset 0 2px 4px -1px rgb(60 45 20 / 18%) !important;
+  }
 }
 
-.alook-tn :is(input, textarea)[class~="border-0"][class~="bg-transparent"]:is([class~="px-0"], [class~="p-0"]):hover:not(:focus, :disabled) {
-  background-color: color-mix(in oklab, var(--tn-text) 3%, transparent) !important;
-}
-
-.alook-tn :is(input, textarea)[class~="border-0"][class~="bg-transparent"]:is([class~="px-0"], [class~="p-0"]):focus {
-  background-color: color-mix(in oklab, var(--tn-text) 5%, var(--tn-paper)) !important;
-  box-shadow: inset 0 2px 4px -1px rgb(60 45 20 / 18%) !important;
-}
-
-.alook-tn[data-tn-mode="dark"] :is(input, textarea)[class~="border-0"][class~="bg-transparent"]:is([class~="px-0"], [class~="p-0"]):focus,
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(input, textarea)[class~="border-0"][class~="bg-transparent"]:is([class~="px-0"], [class~="p-0"]):focus {
+.alook-tn[data-tn-mode="dark"] :is(input, textarea)[class~="border-0"][class~="bg-transparent"]:is([class~="px-0"], [class~="p-0"]):where(:not([data-slot="decision-answer"])):focus,
+[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is(input, textarea)[class~="border-0"][class~="bg-transparent"]:is([class~="px-0"], [class~="p-0"]):where(:not([data-slot="decision-answer"])):focus {
   background-color: #0f0f11 !important;
   box-shadow: inset 0 2px 5px -1px rgb(0 0 0 / 85%) !important;
 }
