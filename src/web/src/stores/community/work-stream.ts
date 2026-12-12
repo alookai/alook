@@ -665,3 +665,7 @@ export function useWorkLiveTurnSessionPhase(channelId: string | null): WorkSessi
 export function useWorkLiveTurnUsage(channelId: string | null): WorkSessionUsage | null {
   return useSelector(workStreamStore, (state) => (channelId ? state.get(channelId)?.usage ?? null : null))
 }
+
+export function useWorkLiveTurnSubagents(channelId: string | null): readonly WorkSubagentProgress[] | undefined {
+  return useSelector(workStreamStore, (state) => (channelId ? state.get(channelId)?.subagents : undefined))
+}

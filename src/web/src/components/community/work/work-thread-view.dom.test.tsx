@@ -511,6 +511,13 @@ describe("WorkThreadView (Route B)", () => {
     const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
 
     expect(view.getByTestId("work-live-status")).toHaveTextContent("Compacting…")
+    const footerOverlay = view.container.querySelector('[data-slot="work-footer-overlay"]')!
+    expect(footerOverlay.className).toContain("absolute")
+    expect(footerOverlay.className).toContain("bottom-full")
+    expect(footerOverlay.className).toContain("h-0")
+    expect(footerOverlay.className).toContain("justify-end")
+    expect(footerOverlay.contains(view.getByTestId("work-live-subagents"))).toBe(true)
+    expect(footerOverlay.contains(view.getByTestId("work-queued-prompts"))).toBe(true)
     expect(view.getByTestId("work-live-subagents")).toBeInTheDocument()
     expect(view.getByTestId("work-subagent-sub_1")).toHaveTextContent("Researcher")
     expect(view.getByTestId("work-subagent-sub_2")).toHaveTextContent("Verifier")

@@ -25,17 +25,38 @@ function draggableRow(row: Locator): Locator {
   return row.locator("xpath=ancestor-or-self::*[@draggable='true'][1]")
 }
 
-async function dragThreadBefore(source: Locator, target: Locator): Promise<void> {
+async function dragWithLiveTarget(
+  page: Page,
+  source: Locator,
+  target: Locator,
+  getOffset: (box: { x: number; y: number; width: number; height: number }) => { x: number; y: number },
+): Promise<void> {
+  const sourceBox = await source.boundingBox()
+  expect(sourceBox, "drag source bounding box").not.toBeNull()
+  const sx = sourceBox!.x + sourceBox!.width / 2
+  const sy = sourceBox!.y + sourceBox!.height / 2
+  await page.mouse.move(sx, sy)
+  await page.mouse.down()
+  await page.mouse.move(sx, sy + 10, { steps: 3 })
+  await page.waitForTimeout(80)
+  const targetBox = await target.boundingBox()
+  expect(targetBox, "drag target bounding box").not.toBeNull()
+  const offset = getOffset(targetBox!)
+  await page.mouse.move(targetBox!.x + offset.x, targetBox!.y + offset.y, { steps: 8 })
+  await page.waitForTimeout(80)
+  await page.mouse.up()
+}
+
+async function dragThreadBefore(page: Page, source: Locator, target: Locator): Promise<void> {
   const sourceDraggable = draggableRow(source)
   const targetDraggable = draggableRow(target)
   await expect(sourceDraggable).toHaveCount(1)
   await expect(targetDraggable).toHaveCount(1)
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const targetBox = await targetDraggable.boundingBox()
-    expect(targetBox, "target thread row bounding box").not.toBeNull()
-    await sourceDraggable.dragTo(targetDraggable, {
-      targetPosition: { x: Math.max(16, Math.round((targetBox?.width ?? 120) / 2)), y: 4 },
-    })
+    await dragWithLiveTarget(page, sourceDraggable, targetDraggable, (box) => ({
+      x: Math.max(16, Math.round(box.width / 2)),
+      y: 4,
+    }))
     const reordered = await expect
       .poll(async () => {
         const nextSourceBox = await source.boundingBox()
@@ -59,8 +80,14 @@ async function dragThreadToDropZone(
   await expect(sourceDraggable).toHaveCount(1)
   await expect(dropZone).toBeVisible({ timeout: 10_000 })
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const patchPromise = waitForThreadPatch(page, channelId)
-    await sourceDraggable.dragTo(dropZone)
+    const patchPromise = page.waitForResponse(
+      (res) => res.request().method() === "PATCH" && res.url().includes(`/api/work/threads/${channelId}`),
+      { timeout: 5_000 },
+    )
+    await dragWithLiveTarget(page, sourceDraggable, dropZone, (box) => ({
+      x: Math.round(box.width / 2),
+      y: Math.round(box.height / 2),
+    }))
     const patched = await patchPromise
       .then((res) => {
         expect(res.status()).toBe(200)
@@ -95,7 +122,7 @@ test.describe("home work threads", () => {
         arch: "arm64",
         runtimeReport: [
           { id: "claude", status: "healthy" },
-          { id: "codex", status: "healthy" },
+          { id: "codex-cli", status: "healthy" },
         ],
       },
     })
@@ -120,7 +147,7 @@ test.describe("home work threads", () => {
     }
 
     const t1 = await createThread("Alpha Thread", "claude")
-    const t2 = await createThread("Beta Thread", "codex", LONG_CWD)
+    const t2 = await createThread("Beta Thread", "codex-cli", LONG_CWD)
 
     // 1. Navigate to /c/me/threads/:id, verify both threads appear, Browse… is hidden on Web, create a project via UI, and verify persistent collapse across reload.
     await alice.page.goto(`/c/me/threads/${t1.channelId}`)
@@ -218,7 +245,7 @@ test.describe("home work threads", () => {
     await expect(effortTrigger).toContainText(/high/i, { timeout: 10_000 })
 
     const renamePatch = waitForThreadPatch(alice.page, t1.channelId)
-    const threadHeader = alice.page.locator('[data-slot="community-conversation-surface"] header[role="banner"]').first()
+    const threadHeader = alice.page.getByRole("banner").first()
     await threadHeader.getByRole("button", { name: "Thread actions" }).click()
     await alice.page.getByRole("menuitem", { name: "Rename" }).click()
     const renameInput = threadHeader.getByRole("textbox")
@@ -338,7 +365,7 @@ test.describe("home work threads", () => {
     const topRow = alice.page.getByTestId(tid.workThreadRow(topId))
     const bottomRow = alice.page.getByTestId(tid.workThreadRow(bottomId))
 
-    await dragThreadBefore(bottomRow, topRow)
+    await dragThreadBefore(alice.page, bottomRow, topRow)
     const afterDragBottom = await bottomRow.boundingBox()
     const afterDragTop = await topRow.boundingBox()
     expect(afterDragBottom?.y ?? 0).toBeLessThan(afterDragTop?.y ?? 0)

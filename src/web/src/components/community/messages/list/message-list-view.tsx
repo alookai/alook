@@ -136,7 +136,11 @@ export function renderMessageListView(
             data-initial-position-phase={controller.initialPosition.phase}
             data-read-position-ready={controller.readPositionReady ? "true" : "false"}
             aria-hidden="false"
-            className={showError ? "flex min-h-full flex-col" : `flex min-h-full flex-col ${isEmpty ? "pt-8" : ""} pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)`}
+            className={
+              showError
+                ? "flex min-h-full flex-col"
+                : `${props.alignTop ? "min-h-full" : "flex min-h-full flex-col"} ${isEmpty ? "pt-8" : ""} pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)`
+            }
           >
           {showError ? (
             <ConversationResolutionErrorFrame as="div" retrying={!!props.retryingInitialLoad}

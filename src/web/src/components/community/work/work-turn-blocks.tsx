@@ -242,6 +242,7 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
   const segments = useMemo(() => groupTurnSegments(blocks), [blocks])
   return (
     <div className="flex min-w-0 flex-col gap-1.5 pt-0.5">
+      {streaming && <div data-slot="work-turn-streaming" className="flex min-h-7 items-center gap-1.5 text-xs text-muted-foreground sm:h-5 sm:min-h-0"><span className="flex size-3.5 shrink-0 items-center justify-center"><WorkRunningBars size="sm" /></span><span className="min-w-0 truncate">{phaseLabel ?? "Streaming…"}</span></div>}
       {segments.length === 0 && fallbackText ? (
         <MessageBody text={fallbackText} messageId={messageId} streaming={streaming} />
       ) : (
@@ -256,7 +257,6 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
           )
         })
       )}
-      {streaming && <div data-slot="work-turn-streaming" className="flex min-h-7 items-center gap-1.5 text-xs text-muted-foreground sm:h-5 sm:min-h-0"><span className="flex size-3.5 shrink-0 items-center justify-center"><WorkRunningBars size="sm" /></span><span className="min-w-0 truncate">{phaseLabel ?? "Streaming…"}</span></div>}
       {status === "failed" && <div data-slot="work-turn-failed" className="flex min-w-0 items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"><AlertCircle className="mt-0.5 size-3.5 shrink-0" /><span className="min-w-0 wrap-break-word">{error || "Turn failed"}</span></div>}
       {status === "interrupted" && <div data-slot="work-turn-interrupted" className="flex min-h-7 items-center gap-1.5 text-xs text-muted-foreground sm:h-5 sm:min-h-0"><SquareSlash className="size-3.5 shrink-0 text-muted-foreground/65" /><span>Stopped</span></div>}
     </div>

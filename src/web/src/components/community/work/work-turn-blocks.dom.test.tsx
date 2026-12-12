@@ -105,6 +105,8 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
       />,
     )
     const streamingRow = view.container.querySelector('[data-slot="work-turn-streaming"]')!
+    const reasoningRow = view.container.querySelector('[data-slot="work-reasoning"]')!
+    expect(streamingRow.compareDocumentPosition(reasoningRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(streamingRow.classList.contains("min-h-7")).toBe(true)
     expect(streamingRow.classList.contains("sm:h-5")).toBe(true)
     const failedRow = view.container.querySelector('[data-slot="work-turn-failed"]')!

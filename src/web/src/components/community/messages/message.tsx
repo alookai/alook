@@ -1,6 +1,6 @@
 "use client"
 
-import { lazy, memo, Suspense, useRef, useState } from "react"
+import { memo, useRef, useState } from "react"
 import { SmilePlus, MessagesSquare, Pin, Reply, MoreHorizontal, X, Share, ChevronRight, Copy } from "@/components/icons/lucide"
 import { MutedSystemEventRow } from "./muted-system-event"
 import { mutedSystemEventFromMessage } from "@/lib/community/private-events"
@@ -22,84 +22,9 @@ import { BotTriggerRequestCard } from "../social/bot-trigger-request-card"
 import { BotErrorCard } from "./bot-error-card"
 import { ForwardedMessageCard } from "./forwarded-message-card"
 import { DecisionCard } from "./decision-card"
+import { ProviderLogo } from "@/components/brand/provider-logo"
+import { WorkTurnBlocks } from "../work/work-turn-blocks"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
-
-type WorkTurnBlocksComponent = typeof import("../work/work-turn-blocks").WorkTurnBlocks
-type ProviderLogoComponent = typeof import("@/components/brand/provider-logo").ProviderLogo
-
-let loadedWorkTurnBlocks: WorkTurnBlocksComponent | null = null
-let loadedProviderLogo: ProviderLogoComponent | null = null
-
-export function primeWorkMessageRenderers(renderers: {
-  WorkTurnBlocks: WorkTurnBlocksComponent
-  ProviderLogo: ProviderLogoComponent
-}): void {
-  loadedWorkTurnBlocks = renderers.WorkTurnBlocks
-  loadedProviderLogo = renderers.ProviderLogo
-}
-
-const LazyWorkTurnBlocks = lazy(() =>
-  import("../work/work-turn-blocks").then((mod) => {
-    loadedWorkTurnBlocks = mod.WorkTurnBlocks
-    return { default: mod.WorkTurnBlocks }
-  }),
-)
-const LazyProviderLogo = lazy(() =>
-  import("@/components/brand/provider-logo").then((mod) => {
-    loadedProviderLogo = mod.ProviderLogo
-    return { default: mod.ProviderLogo }
-  }),
-)
-
-function WorkProviderLogoSlot({ provider, className }: { provider: string; className: string }) {
-  const SyncLogo = loadedProviderLogo
-  if (SyncLogo) return <SyncLogo provider={provider} className={className} />
-  return (
-    <Suspense fallback={null}>
-      <LazyProviderLogo provider={provider} className={className} />
-    </Suspense>
-  )
-}
-
-function WorkTurnBlocksSlot({
-  messageId,
-  blocks,
-  fallbackText,
-  status,
-  error,
-  fallback,
-}: {
-  messageId: string
-  blocks: NonNullable<RenderMsg["workTurn"]>["blocks"]
-  fallbackText?: string
-  status: NonNullable<RenderMsg["workTurn"]>["status"]
-  error?: string | null
-  fallback: React.ReactNode
-}) {
-  const SyncBlocks = loadedWorkTurnBlocks
-  if (SyncBlocks) {
-    return (
-      <SyncBlocks
-        messageId={messageId}
-        blocks={blocks}
-        fallbackText={fallbackText}
-        status={status}
-        error={error}
-      />
-    )
-  }
-  return (
-    <Suspense fallback={fallback}>
-      <LazyWorkTurnBlocks
-        messageId={messageId}
-        blocks={blocks}
-        fallbackText={fallbackText}
-        status={status}
-        error={error}
-      />
-    </Suspense>
-  )
-}
 import { EmojiPickerPopover } from "./emoji-picker"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { hasMessageMenu } from "./message-menu"
@@ -564,7 +489,7 @@ function useMessageRowView({
               <div className={avatarSize === 32 ? "w-8 shrink-0" : "w-10 shrink-0"} style={avatarSize !== 40 && avatarSize !== 32 ? { width: avatarSize } : undefined} />
             ) : m.workTurn ? (
               <div className={`grid shrink-0 place-items-center self-start bg-secondary text-foreground ${avatarSize <= 32 ? "size-8 rounded-lg" : "size-10 rounded-xl"}`}>
-                <WorkProviderLogoSlot provider={m.workTurn.runtime} className={avatarSize <= 32 ? "size-4" : "size-5"} />
+                <ProviderLogo provider={m.workTurn.runtime} className={avatarSize <= 32 ? "size-4" : "size-5"} />
               </div>
             ) : readOnly ? (
               <div className="shrink-0 self-start"><Avatar label={authorAvatar} seed={m.authorId ?? m.avatarSeed} size={avatarSize} /></div>
@@ -644,47 +569,12 @@ function useMessageRowView({
             ) : m.botError ? (
               <BotErrorCard key={m.id} card={m.botError} readOnly={readOnly} />
             ) : m.workTurn ? (
-              <WorkTurnBlocksSlot
+              <WorkTurnBlocks
                 messageId={m.id}
                 blocks={m.workTurn.blocks}
                 fallbackText={m.workTurn.status === "failed" ? undefined : visibleContent}
                 status={m.workTurn.status}
                 error={m.workTurn.error}
-                fallback={(() => {
-                  const fallbackText = visibleContent.trim()
-                    ? visibleContent
-                    : m.workTurn.blocks
-                        .filter((block) => block.kind === "text")
-                        .map((block) => block.text)
-                        .join("\n\n")
-                        .trim()
-                  if (fallbackText && m.workTurn.status !== "failed") {
-                    return (
-                      <div className="flex min-w-0 flex-col gap-1.5 pt-0.5">
-                        <MessageBody
-                          key={bodyKey ?? m.id}
-                          messageId={m.id}
-                          text={fallbackText}
-                          attachments={m.attachments}
-                          onOpenProfile={onOpenProfile}
-                          perspective={
-                            viewerUserId
-                              ? m.authorId === viewerUserId ? "sender" : "recipient"
-                              : "neutral"
-                          }
-                        />
-                      </div>
-                    )
-                  }
-                  if (m.workTurn.status === "failed") {
-                    return (
-                      <div className="pt-0.5 text-xs text-destructive">
-                        {m.workTurn.error || "Turn failed"}
-                      </div>
-                    )
-                  }
-                  return <div className="h-5 pt-0.5 text-xs text-muted-foreground">Loading turn…</div>
-                })()}
               />
             ) : (
               <>

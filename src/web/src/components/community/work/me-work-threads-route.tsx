@@ -1,6 +1,6 @@
 "use client"
 
-import { lazy, Suspense, useCallback, useMemo, useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 import { isPresenceOnline, type WorkThreadSummary } from "@alook/shared"
 import { FolderPlus } from "lucide-react"
 import { Plus, Terminal } from "@/components/icons/lucide"
@@ -15,11 +15,9 @@ import { workThreadHref, workThreadsHref } from "@/lib/community/navigation/comm
 import { COMMUNITY_COLD_ENTRY_FALLBACK, consumeCommunityColdEntryFailure } from "@/lib/community/navigation/last-community-route"
 import { toastApiError } from "@/lib/api/client"
 import { useUiHandlers } from "@/stores/community"
+import { AddWorkProjectDialog } from "./add-work-project-dialog"
 import { WorkThreadView } from "./work-thread-view"
 
-const AddWorkProjectDialog = lazy(() =>
-  import("./add-work-project-dialog").then((mod) => ({ default: mod.AddWorkProjectDialog })),
-)
 const EMPTY_THREADS: readonly WorkThreadSummary[] = []
 
 export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = true }: {
@@ -114,9 +112,7 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
         </div>
       </div>
       {addProjectOpen && (
-        <Suspense fallback={null}>
-          <AddWorkProjectDialog open onOpenChange={setAddProjectOpen} machines={machines} currentUserId={currentUser.id} onCreated={(p) => { void openThread({ projectId: p.id, machineId: p.machineId, cwd: p.cwd, runtime: p.defaultRuntime }) }} />
-        </Suspense>
+        <AddWorkProjectDialog open onOpenChange={setAddProjectOpen} machines={machines} currentUserId={currentUser.id} onCreated={(p) => { void openThread({ projectId: p.id, machineId: p.machineId, cwd: p.cwd, runtime: p.defaultRuntime }) }} />
       )}
     </main>
   )

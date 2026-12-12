@@ -130,7 +130,7 @@ export const WorkPendingInputCard = memo(function WorkPendingInputCard({
   const canSubmitQuestion = selectedOptionIds.length > 0 || trimmedText.length > 0
 
   return (
-    <div className="mb-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)">
+    <div className="pointer-events-auto mb-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)">
       <Card
         size="sm"
         data-testid="work-pending-input-card"

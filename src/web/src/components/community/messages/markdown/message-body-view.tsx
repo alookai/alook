@@ -187,7 +187,7 @@ export function MessageBodyView({
       data-share-pending={pendingPlugins ? "true" : undefined}
       className="markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-[15px] leading-snug text-foreground"
     >
-      <MessageMarkdownPluginsProvider plugins={plugins} messageId={messageId}>
+      <MessageMarkdownPluginsProvider plugins={plugins} messageId={messageId} streaming={streaming}>
         <HtmlPreviewAttachments.Provider value={selected}>
           <Streamdown
             className="message-markdown-blocks flex flex-col gap-2 space-y-0"

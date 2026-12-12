@@ -10,6 +10,7 @@ import { ServerConversationRoute } from "../channels/server-conversation-route"
 import FriendsRoute from "../social/friends-route"
 import BotsRoute from "../bots/me-bots-route"
 import MachinesRoute from "../machines/me-machines-route"
+import WorkThreadsRoute from "../work/me-work-threads-route"
 import CommunityRootRoute from "./community-root-route"
 import MeRootRoute from "./me-root-route"
 import ServerLandingRoute from "./server-landing-route"
@@ -18,7 +19,6 @@ import { MessageRoute } from "../messages/message-route"
 
 const PrivacyRoute = lazy(() => import("../bots/me-privacy-route"))
 const ScheduleRoute = lazy(() => import("../schedule/me-schedule-route"))
-const WorkThreadsRoute = lazy(() => import("../work/me-work-threads-route"))
 const ServerSettingsRoute = lazy(() => import("./server-settings-route"))
 
 export function CommunityModuleRoute({ href, routeCommitted }: { href: string; routeCommitted: boolean }) {

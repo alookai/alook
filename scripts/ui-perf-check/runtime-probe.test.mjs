@@ -424,6 +424,25 @@ test('scrollVirtualSidebarTo scrolls incrementally to locate offscreen virtualiz
     scrollVirtualSidebarTo(page, missing, { label: 'missing-row' }),
     /Failed to locate missing-row in virtualized sidebar/,
   )
+
+  let dynamicScrollTop = 0
+  let dynamicScrollHeight = 1000
+  const dynamicPage = {
+    async evaluate(_fn, top) {
+      if (typeof top === 'number') {
+        dynamicScrollTop = top
+        if (dynamicScrollTop >= 600) dynamicScrollHeight = 1800
+      }
+      return { scrollTop: dynamicScrollTop, scrollHeight: dynamicScrollHeight, clientHeight: 400 }
+    },
+  }
+  const lateTarget = {
+    async count() {
+      return dynamicScrollTop >= 1200 ? 1 : 0
+    },
+  }
+  await scrollVirtualSidebarTo(dynamicPage, lateTarget, { label: 'late-measured-row' })
+  assert.ok(dynamicScrollTop >= 1200)
 })
 
 test('runWorkThreadsProbe exercises virtualized scrolling, heavy 2-tier expand, 60fps streaming burst, O(1) scaling, real DM leak loop, and mobile viewport', async () => {

@@ -20,9 +20,9 @@ export const WorkQueuedPromptsStrip = memo(function WorkQueuedPromptsStrip({
   return (
     <div
       data-testid="work-queued-prompts"
-      className="mb-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)"
+      className="pointer-events-auto mb-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)"
     >
-      <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-border/70 bg-card/80 px-2.5 py-1.5">
+      <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-border/70 bg-card px-2.5 py-1.5 shadow-(--e1)">
         <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
           <ListOrdered className="size-3.5 shrink-0" aria-hidden="true" />
           <span>Queued ({prompts.length})</span>

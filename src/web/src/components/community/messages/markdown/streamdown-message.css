@@ -346,7 +346,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-[data-streamdown="table-wrapper"] [data-streamdown="table"]:not(.table-auto) {
+[data-streamdown="table-wrapper"] [data-streamdown="table"]:not(.table-auto):not(.table-fixed) {
   width: max-content !important;
   min-width: 100%;
 }
@@ -366,7 +366,7 @@
   overflow-wrap: break-word;
 }
 
-[data-streamdown="table-wrapper"] [data-streamdown="table"]:not(.table-auto) [data-streamdown="table-cell"] {
+[data-streamdown="table-wrapper"] [data-streamdown="table"]:not(.table-auto):not(.table-fixed) [data-streamdown="table-cell"] {
   max-width: 22rem;
 }
 

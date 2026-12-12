@@ -1,6 +1,6 @@
 "use client"
 
-import { lazy, Suspense, useCallback, useMemo, useRef, useState, type RefObject } from "react"
+import { useCallback, useMemo, useRef, useState, type RefObject } from "react"
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual"
 import { isPresenceOnline, type WorkProjectSummary, type WorkThreadSummary } from "@alook/shared"
 import { FolderPlus } from "lucide-react"
@@ -66,9 +66,7 @@ import {
   WorkingSectionHeaderRow,
 } from "./work-threads-sidebar-rows"
 
-const AddWorkProjectDialog = lazy(() =>
-  import("./add-work-project-dialog").then((mod) => ({ default: mod.AddWorkProjectDialog })),
-)
+import { AddWorkProjectDialog } from "./add-work-project-dialog"
 
 const AUTO_EXPAND_PROJECT_COUNT = 4
 const FILTER_BAR_PROJECT_THRESHOLD = 4
@@ -562,9 +560,9 @@ function WorkThreadsSidebarBody({
         <ScrollAreaViewport
           ref={scrollViewportRef}
           data-testid="work-threads-sidebar-scroll"
-          className="flex min-h-0 flex-1 flex-col overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 pt-1.5 pb-4"
+          className="min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 pt-1.5 pb-4"
         >
-          <ScrollAreaContent className="flex min-h-full flex-1 flex-col">
+          <ScrollAreaContent className="flex min-h-full flex-col">
             {isError ? (
               <div className="flex flex-col items-center gap-2 px-3 py-6 text-center text-xs text-muted-foreground">
                 <p>Couldn&apos;t load threads.</p>
@@ -631,9 +629,7 @@ function WorkThreadsSidebarBody({
       </ScrollAreaRoot>
 
       {addProjectOpen && (
-        <Suspense fallback={null}>
-          <AddWorkProjectDialog open onOpenChange={setAddProjectOpen} machines={machines} onCreated={handleNewThread} />
-        </Suspense>
+        <AddWorkProjectDialog open onOpenChange={setAddProjectOpen} machines={machines} onCreated={handleNewThread} />
       )}
     </aside>
   )
@@ -932,7 +928,7 @@ function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualListProps
     <div
       ref={virtualizer.containerRef}
       data-testid="work-threads-virtual-list"
-      className="relative w-full"
+      className="relative w-full shrink-0"
       style={{ height: virtualizer.getTotalSize() }}
     >
       {virtualItems.map((virtualItem) => {

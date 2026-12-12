@@ -1436,6 +1436,14 @@ describe("WorkThreadsSidebar (Route B)", () => {
     mocks.dataOverride = { projects, threads }
 
     const view = render(<WorkThreadsSidebar activeChannelId="ch_p0_0" onSelectThread={vi.fn()} />)
+    const viewportEl = view.getByTestId("work-threads-sidebar-scroll")
+    const contentEl = viewportEl.querySelector('[data-slot="scroll-area-content"]')
+    const virtualListEl = view.getByTestId("work-threads-virtual-list")
+    expect(viewportEl.className.split(/\s+/)).not.toContain("flex")
+    expect(contentEl?.className.split(/\s+/)).not.toContain("flex-1")
+    expect(virtualListEl.className.split(/\s+/)).toContain("shrink-0")
+    expect(Number.parseFloat(virtualListEl.style.height)).toBeGreaterThan(1000)
+
     const initialThreadRows = view.container.querySelectorAll('[data-slot="work-thread-row"]')
     const initialProjectHeaders = view.container.querySelectorAll('[data-slot="work-project-group"]')
     expect(initialThreadRows.length).toBeGreaterThan(0)

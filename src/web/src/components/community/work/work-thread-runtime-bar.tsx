@@ -192,19 +192,6 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
           </span>
         )}
 
-        {showPhasePill && (
-          <span
-            data-testid="work-session-phase"
-            className={cn(
-              "hidden h-7 shrink-0 items-center gap-1 px-1.5 font-mono text-xs sm:inline-flex",
-              isWaitingInput ? "font-medium text-warning" : "text-muted-foreground",
-            )}
-          >
-            {isWaitingInput && <CircleHelp className="size-3 shrink-0" aria-hidden="true" />}
-            <span>{formatWorkSessionPhase(effectivePhase, thread.status)}</span>
-          </span>
-        )}
-
         {usageSummary && (
           <Tooltip>
             <TooltipTrigger
@@ -229,6 +216,19 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
               </div>
             </TooltipContent>
           </Tooltip>
+        )}
+
+        {showPhasePill && (
+          <span
+            data-testid="work-session-phase"
+            className={cn(
+              "hidden h-7 shrink-0 items-center gap-1 px-1.5 font-mono text-xs sm:inline-flex",
+              isWaitingInput ? "font-medium text-warning" : "text-muted-foreground",
+            )}
+          >
+            {isWaitingInput && <CircleHelp className="size-3 shrink-0" aria-hidden="true" />}
+            <span>{formatWorkSessionPhase(effectivePhase, thread.status)}</span>
+          </span>
         )}
       </div>
 

@@ -31,7 +31,6 @@ import { ConversationSurface } from "@/components/community/channels/conversatio
 import { buildMessageListProps } from "@/components/community/channels/build-message-list-props"
 import { MessageHeader, MessageHeaderMobileBack } from "@/components/community/channels/message-header"
 import { Composer, type ComposerHandle, type ComposerSendMeta, type SendAttachment } from "@/components/community/messages/composer/composer"
-import { primeWorkMessageRenderers } from "@/components/community/messages/message"
 import { MessageCellLayout } from "@/components/community/messages/markdown/renderers/message-cell-layout"
 import { MessageAuthorLine } from "@/components/community/messages/message-author-line"
 import { Button } from "@/components/ui/button"
@@ -76,6 +75,7 @@ import {
   useWorkLiveTurn,
   useWorkLiveTurnId,
   useWorkLiveTurnPendingInput,
+  useWorkLiveTurnSubagents,
   useWorkLiveTurnTerminalId,
   useWorkPendingTerminalTurns,
   type WorkLiveTurnState,
@@ -99,8 +99,6 @@ const EMPTY_QUEUED_PROMPTS: readonly WorkQueuedPrompt[] = []
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set()
 const MAX_WORK_ATTACHMENTS = 10
 const ignoreOpenThread = () => {}
-
-primeWorkMessageRenderers({ WorkTurnBlocks, ProviderLogo })
 
 const WorkElapsedText = memo(function WorkElapsedText({
   startedAtMs,
@@ -187,6 +185,34 @@ const WorkPendingInputSection = memo(function WorkPendingInputSection({
   )
 })
 
+const WorkFooterSubagentsSection = memo(function WorkFooterSubagentsSection({
+  channelId,
+  isActive,
+  activeTurnId,
+  threadSubagents,
+}: {
+  channelId: string
+  isActive: boolean
+  activeTurnId: string | null
+  threadSubagents: readonly WorkSubagentProgress[] | undefined
+}) {
+  const liveTurnId = useWorkLiveTurnId(channelId)
+  const liveTerminalId = useWorkLiveTurnTerminalId(channelId)
+  const liveSubagents = useWorkLiveTurnSubagents(channelId)
+  const liveMatches = Boolean(liveTurnId && (!activeTurnId || liveTurnId === activeTurnId))
+  if (!isActive && !liveMatches) return null
+  if (liveMatches && liveTerminalId === liveTurnId) return null
+  const subagents = (liveMatches ? liveSubagents : undefined) ?? threadSubagents ?? EMPTY_SUBAGENTS
+  if (subagents.length === 0) return null
+  return (
+    <div className="pointer-events-auto mb-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)">
+      <div className="rounded-lg border border-border/70 bg-card px-2.5 py-1.5 shadow-(--e1)">
+        <WorkSubagentsStrip subagents={subagents} />
+      </div>
+    </div>
+  )
+})
+
 const WorkSubagentsStrip = memo(function WorkSubagentsStrip({
   subagents,
 }: {
@@ -194,7 +220,7 @@ const WorkSubagentsStrip = memo(function WorkSubagentsStrip({
 }) {
   if (subagents.length === 0) return null
   return (
-    <div data-testid="work-live-subagents" className="mt-1 flex min-w-0 flex-col gap-0.5">
+    <div data-testid="work-live-subagents" className="flex min-w-0 flex-col gap-0.5">
       {subagents.map((sub) => (
         <div
           key={sub.id}
@@ -280,9 +306,12 @@ const WorkLiveTurnRow = memo(function WorkLiveTurnRow({ channelId, thread, isMob
   if (!isActive && !matching) return null
   const effectivePhase = matching?.sessionPhase ?? thread.sessionPhase
   const phaseLabel = formatWorkSessionPhase(effectivePhase, thread.status)
-  const subagents = terminal ? EMPTY_SUBAGENTS : (matching?.subagents ?? thread.subagents ?? EMPTY_SUBAGENTS)
   const streamingFooterLabel =
-    effectivePhase === "starting" || effectivePhase === "compacting" ? phaseLabel : undefined
+    isWaitingInput
+      ? "Waiting for input"
+      : effectivePhase === "starting" || effectivePhase === "compacting"
+        ? phaseLabel
+        : undefined
 
   return (
     <div data-testid="work-live-turn" data-terminal={terminal ? terminal.status : undefined} className="py-2">
@@ -316,14 +345,13 @@ const WorkLiveTurnRow = memo(function WorkLiveTurnRow({ channelId, thread, isMob
             </span>
           )}
         </div>
-        <WorkSubagentsStrip subagents={subagents} />
         <WorkTurnBlocks
           messageId={`live:${matching?.turnId ?? thread.activeTurnId ?? "turn"}`}
           blocks={matching?.blocks ?? EMPTY_BLOCKS}
           fallbackText={terminal?.finalText}
           status={terminal?.status}
           error={terminal?.error}
-          streaming={!terminal && thread.status === "running"}
+          streaming={!terminal && isActive}
           phaseLabel={!terminal ? streamingFooterLabel : undefined}
         />
       </MessageCellLayout>
@@ -764,6 +792,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
         viewerUserId: currentUser.id,
         active: routeCommitted,
         positioningActive: true,
+        alignTop: true,
         trailingContent:
           visiblePendingTerminals.length > 0 || showLiveTurn ? (
             <>
@@ -784,47 +813,58 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
       footer={
         <>
           <WorkLiveSnapshotSync channelId={channelId} thread={thread} machineOnline={machineOnline} currentUserId={currentUser.id} />
-          {(showOfflineBanner || showReconnectingBanner) && (
-            <div
-              role="status"
-              data-testid="work-connection-banner"
-              className="mb-1.5 ml-(--community-composer-inline-start) mr-(--community-composer-inline-end) flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-1.5 text-xs text-warning sm:items-center"
-            >
-              {showOfflineBanner ? (
-                <>
-                  <WifiOff className="mt-0.5 size-3.5 shrink-0 sm:mt-0" aria-hidden="true" />
-                  <span className="min-w-0 wrap-break-word sm:truncate">
-                    {activeMachine?.displayName ?? "Machine"} is offline — live session preserved until reconnect
-                  </span>
-                </>
-              ) : (
-                <>
-                  <RefreshCw className="mt-0.5 size-3.5 shrink-0 animate-spin motion-reduce:animate-none sm:mt-0" aria-hidden="true" />
-                  <span className="min-w-0 wrap-break-word sm:truncate">Reconnecting to live session…</span>
-                </>
-              )}
-            </div>
-          )}
-          {showThreadError && (
-            <div role="alert" className="mx-(--community-composer-inline-start) mb-1.5 flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-              <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-              <span className="min-w-0 wrap-break-word">{thread.lastError}</span>
-            </div>
-          )}
-          <WorkPendingInputSection
-            channelId={channelId}
-            isWaitingInput={isWaitingInput}
-            activeTurnId={thread.activeTurnId}
-            threadPendingInput={thread.pendingInput}
-            submitting={respondInput.isPending}
-            machineOnline={machineOnline}
-            onRespond={handleRespondPendingInput}
-          />
-          <WorkQueuedPromptsStrip
-            prompts={queuedPrompts}
-            removingIds={removingQueueIds}
-            onRemove={handleRemoveQueuedPrompt}
-          />
+          <div
+            data-slot="work-footer-overlay"
+            className="pointer-events-none absolute inset-x-0 bottom-full z-20 flex h-0 flex-col justify-end overflow-visible"
+          >
+            {(showOfflineBanner || showReconnectingBanner) && (
+              <div
+                role="status"
+                data-testid="work-connection-banner"
+                className="pointer-events-auto mb-1.5 ml-(--community-composer-inline-start) mr-(--community-composer-inline-end) flex items-start gap-2 rounded-lg border border-warning/40 bg-card px-3 py-1.5 text-xs text-warning shadow-(--e1) sm:items-center"
+              >
+                {showOfflineBanner ? (
+                  <>
+                    <WifiOff className="mt-0.5 size-3.5 shrink-0 sm:mt-0" aria-hidden="true" />
+                    <span className="min-w-0 wrap-break-word sm:truncate">
+                      {activeMachine?.displayName ?? "Machine"} is offline — live session preserved until reconnect
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw className="mt-0.5 size-3.5 shrink-0 animate-spin motion-reduce:animate-none sm:mt-0" aria-hidden="true" />
+                    <span className="min-w-0 wrap-break-word sm:truncate">Reconnecting to live session…</span>
+                  </>
+                )}
+              </div>
+            )}
+            {showThreadError && (
+              <div role="alert" className="pointer-events-auto mx-(--community-composer-inline-start) mb-1.5 flex items-start gap-2 rounded-lg border border-destructive/40 bg-card px-3 py-2 text-xs text-destructive shadow-(--e1)">
+                <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                <span className="min-w-0 wrap-break-word">{thread.lastError}</span>
+              </div>
+            )}
+            <WorkQueuedPromptsStrip
+              prompts={queuedPrompts}
+              removingIds={removingQueueIds}
+              onRemove={handleRemoveQueuedPrompt}
+            />
+            <WorkPendingInputSection
+              channelId={channelId}
+              isWaitingInput={isWaitingInput}
+              activeTurnId={thread.activeTurnId}
+              threadPendingInput={thread.pendingInput}
+              submitting={respondInput.isPending}
+              machineOnline={machineOnline}
+              onRespond={handleRespondPendingInput}
+            />
+            <WorkFooterSubagentsSection
+              channelId={channelId}
+              isActive={isActive}
+              activeTurnId={thread.activeTurnId}
+              threadSubagents={thread.subagents}
+            />
+          </div>
           <WorkThreadRuntimeBar
             thread={thread}
             machines={machines}

@@ -4711,16 +4711,10 @@
         "DeletedMessageRow",
         "HostedMessageRow",
         "InlineReactionAddControl",
-        "LazyProviderLogo",
-        "LazyWorkTurnBlocks",
         "Message",
         "MessageHoverToolbar",
         "MessageImpl",
-        "StandaloneMessageRow",
-        "SyncBlocks",
-        "SyncLogo",
-        "WorkProviderLogoSlot",
-        "WorkTurnBlocksSlot"
+        "StandaloneMessageRow"
       ],
       "kind": "direct",
       "examples": [
@@ -5655,8 +5649,7 @@
         "CommunityRouteRedirect",
         "PrivacyRoute",
         "ScheduleRoute",
-        "ServerSettingsRoute",
-        "WorkThreadsRoute"
+        "ServerSettingsRoute"
       ],
       "kind": "composition",
       "examples": [
@@ -5840,9 +5833,7 @@
       "application": "Web",
       "candidates": [
         "DmSidebarSlot",
-        "MeSidebar",
-        "WorkThreadsSidebar",
-        "WorkThreadsSidebarSkeleton"
+        "MeSidebar"
       ],
       "kind": "composition",
       "examples": [
@@ -6666,7 +6657,6 @@
       "source": "src/web/src/components/community/work/me-work-threads-route.tsx",
       "application": "Web",
       "candidates": [
-        "AddWorkProjectDialog",
         "MeWorkThreadsRoute"
       ],
       "kind": "environment",
@@ -6739,6 +6729,7 @@
       "application": "Web",
       "candidates": [
         "WorkElapsedText",
+        "WorkFooterSubagentsSection",
         "WorkHeaderWaitingBadge",
         "WorkLiveSnapshotSync",
         "WorkLiveTurnRow",
@@ -6782,7 +6773,6 @@
       "source": "src/web/src/components/community/work/work-threads-sidebar.tsx",
       "application": "Web",
       "candidates": [
-        "AddWorkProjectDialog",
         "WorkThreadsSidebar",
         "WorkThreadsSidebarBody",
         "WorkThreadsSidebarVirtualList"

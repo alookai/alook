@@ -101,13 +101,25 @@ export async function scrollVirtualSidebarTo(page, locator, { label = 'sidebar t
     throw new Error(`[work-threads-probe] Virtualized sidebar viewport missing while locating ${label}`)
   }
   if (typeof settleFramesFn === 'function') await settleFramesFn(page, 2)
-  if ((await locator.count()) > 0) return locator
+  if ((await locator.count()) > 0) {
+    if (typeof locator.scrollIntoViewIfNeeded === 'function') {
+      await locator.scrollIntoViewIfNeeded().catch(() => {})
+    }
+    return locator
+  }
 
   const step = Math.max(160, Math.floor((start.clientHeight || 400) * 0.65))
-  const maxScroll = Math.max(0, (start.scrollHeight || 0) - (start.clientHeight || 0))
-  for (let pos = step; pos <= maxScroll + step; pos += step) {
+  let latest = start
+  let maxScroll = Math.max(0, (start.scrollHeight || 0) - (start.clientHeight || 0))
+  let pos = step
+  const maxIterations = 200
+  for (let i = 0; i < maxIterations; i++) {
     const clamped = Math.min(pos, maxScroll)
-    await readAndScroll(clamped)
+    const next = await readAndScroll(clamped)
+    if (next) {
+      latest = next
+      maxScroll = Math.max(maxScroll, Math.max(0, (next.scrollHeight || 0) - (next.clientHeight || 0)))
+    }
     if (typeof settleFramesFn === 'function') await settleFramesFn(page, 2)
     if ((await locator.count()) > 0) {
       if (typeof locator.scrollIntoViewIfNeeded === 'function') {
@@ -115,10 +127,16 @@ export async function scrollVirtualSidebarTo(page, locator, { label = 'sidebar t
       }
       return locator
     }
+    const postSettle = await readAndScroll(undefined)
+    if (postSettle) {
+      latest = postSettle
+      maxScroll = Math.max(maxScroll, Math.max(0, (postSettle.scrollHeight || 0) - (postSettle.clientHeight || 0)))
+    }
     if (clamped >= maxScroll) break
+    pos = clamped + step
   }
 
-  throw new Error(`[work-threads-probe] Failed to locate ${label} in virtualized sidebar (scrollHeight=${start.scrollHeight}, clientHeight=${start.clientHeight})`)
+  throw new Error(`[work-threads-probe] Failed to locate ${label} in virtualized sidebar (scrollHeight=${latest.scrollHeight}, clientHeight=${latest.clientHeight})`)
 }
 
 async function waitForThreadsSidebarReady(page, settleFramesFn) {
