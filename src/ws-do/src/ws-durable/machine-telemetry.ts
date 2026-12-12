@@ -313,9 +313,15 @@ export async function handleActivityFrame(
   })
   if (observedModel && !context.telemetryCache?.shouldSkipModelObservation(identity.machineId, observedModel)) {
     try {
-      await withD1Retry(() => queries.communityBot.recordBotModelObservation(db, identity.userId, identity.machineId, observedModel),
+      const written = await withD1Retry(() => queries.communityBot.recordBotModelObservation(db, identity.userId, identity.machineId, observedModel),
         { route: "ws-do:agent-activity-model" })
-      context.telemetryCache?.recordModelObservation(identity.machineId, observedModel)
+      if (written && (context.telemetryCache?.recordModelObservation(identity.machineId, observedModel) ?? true)) {
+        await notifyUserDO(context, identity.userId, {
+          type: WS_EVENTS.BOT_MODEL_CHANGED,
+          botId: agentId,
+          runtimeConfigRevision: observedModel.runtimeConfigRevision,
+        })
+      }
     } catch (err) { context.log.warn("agent model observation write failed", { agentId, err: String(err) }) }
   }
   return true

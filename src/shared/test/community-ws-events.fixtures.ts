@@ -300,6 +300,7 @@ export const communityWsEventFixtures = {
   "community:bot.im_status": { type: "community:bot.im_status", machineId: "machine-1", botId: "bot-1", triggerId: "bwh_1", provider: "wechat", status: "pending", sessionId: "qr_1", qrUrl: "https://ilinkai.weixin.qq.com/qr/1", expiresAt: "2026-01-01T00:05:00.000Z", botAccountLabel: null, error: null },
   "community:runtime.models": { type: "community:runtime.models", machineId: "machine-1", requestId: "request-1", runtimeId: "codex", result: { status: "complete", catalog: null } },
   "community:machine.removed": { type: "community:machine.removed", machineId: "machine-1" },
+  "community:bot.model_changed": { type: "community:bot.model_changed", botId: "bot-1", runtimeConfigRevision: 1 },
   "community:bot.audit_event": {
     type: "community:bot.audit_event",
     botId: "bot-1",
@@ -374,6 +375,7 @@ export const requiredFixturePaths = {
   "community:bot.pii": ["requestId"],
   "community:bot.im_status": ["triggerId"],
   "community:machine.removed": ["machineId"],
+  "community:bot.model_changed": ["runtimeConfigRevision"],
   "community:bot.audit_event": ["payload"],
   "community:schedule.changed": ["eventId"],
   "community:channel_pin.changed": ["channelId"],

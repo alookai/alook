@@ -8,7 +8,7 @@ retireCommunityProfile,
 } from "@/lib/community/social/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
 import type { CommunityProfilePatch } from "@/lib/community/models/people"
-import type { ReasoningEffort } from "@alook/shared"
+import { currentModelObservation, type ReasoningEffort } from "@alook/shared"
 import { useCallback,useMemo } from "react"
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
@@ -172,7 +172,27 @@ export function useUpdateBot() {
     const data = await context.request<UpdateBotResponse>("/api/community/bots/" + id, { method: "PATCH", body: JSON.stringify(input) })
     await context.publishProfile(botProfilePatch(data.bot))
     const key = communityKeys.bots(), resource = context.resources.find((resource) => context.client.getQueryCache().find({ queryKey: key, exact: true }) === resource)
-    if (resource) context.client.setQueryData<BotsResourceResponse>(key, (current) => current ? { ...current, bots: current.bots.map((bot) => bot.id === id && bot.runtimeConfigRevision <= data.bot.runtimeConfigRevision ? { ...bot, modelObservation: bot.runtime === data.bot.runtime ? bot.modelObservation : undefined, runtime: data.bot.runtime, modelName: data.bot.modelName, reasoningEffort: data.bot.reasoningEffort, runtimeConfigRevision: data.bot.runtimeConfigRevision } : bot) } : current)
+    context.assert()
+    if (resource) context.client.setQueryData<BotsResourceResponse>(key, current => current && ({
+      ...current,
+      bots: current.bots.map(bot => {
+        const saved = data.bot
+        if (bot.id !== id || saved.id !== id || bot.runtimeConfigRevision >= saved.runtimeConfigRevision) return bot
+        const changed = bot.runtime !== saved.runtime || bot.modelName !== saved.modelName
+        const prior = currentModelObservation(bot, bot.modelObservation)
+        const effortOnly = !changed && saved.runtimeConfigRevision === bot.runtimeConfigRevision + 1
+        const keep = effortOnly && prior
+        return {
+          ...bot,
+          runtime: saved.runtime,
+          modelName: saved.modelName,
+          reasoningEffort: saved.reasoningEffort,
+          runtimeConfigRevision: saved.runtimeConfigRevision,
+          modelPending: !effortOnly || bot.modelPending || (bot.modelObservation !== undefined && !prior),
+          modelObservation: keep ? { ...prior, validThroughRevision: saved.runtimeConfigRevision } : undefined,
+        }
+      }),
+    }))
     return data
   }, botIdSurfaceKeys)
 }

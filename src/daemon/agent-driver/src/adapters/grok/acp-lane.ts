@@ -176,9 +176,7 @@ export class GrokAcpLane extends AcpLaneBase<GrokPromptRequest, SpawnedProcess, 
       invalidResumeSessionIdMessage: "Grok ACP returned an invalid session id",
     });
     this.catalog = parseGrokModelCatalog(session.models) ?? this.catalog;
-    const observedModel = acpModelObservation(session);
-    if (observedModel) this.emitRuntimeEvent(observedModel);
-    await this.configureModel(ctx);
+    await this.configureModel(ctx, session);
   }
 
   private adoptCatalogFromInitialize(initialize: JsonRecord): void {
@@ -187,7 +185,7 @@ export class GrokAcpLane extends AcpLaneBase<GrokPromptRequest, SpawnedProcess, 
     this.currentModelId = this.catalog?.defaultModelId ?? this.currentModelId;
   }
 
-  private async configureModel(ctx: AdapterLaunchContext): Promise<void> {
+  private async configureModel(ctx: AdapterLaunchContext, session: JsonRecord): Promise<void> {
     const configured = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig);
     const requestedModel = configured.model;
     const modelId = requestedModel ?? this.catalog?.defaultModelId;
@@ -202,6 +200,9 @@ export class GrokAcpLane extends AcpLaneBase<GrokPromptRequest, SpawnedProcess, 
     if (requestedModel || configured.reasoningEffort) {
       if (!modelId) throw new AcpIncompatibleError("Grok did not publish a model catalog");
       await this.setModel(modelId, configured.reasoningEffort);
+    } else {
+      const observedModel = acpModelObservation(session);
+      if (observedModel) this.emitRuntimeEvent(observedModel);
     }
   }
 

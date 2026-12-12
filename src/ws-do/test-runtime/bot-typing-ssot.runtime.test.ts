@@ -552,11 +552,11 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
     }
   })
 
-  it("rejects legacy communityContract v11 user sockets with auth.error(communityContract: 12) and closes", async () => {
+  it.each([11, BUSINESS_SCHEMA_VERSION - 1])("rejects v%i user sockets with the current contract in auth.error and closes", async version => {
     const suffix = crypto.randomUUID().slice(0, 8)
-    const userId = `u_v11_${suffix}`
-    const token = `tok_v11_${suffix}`
-    await seedUserAndSession({ id: userId, name: "LegacyUser", discriminator: "1111", sessionToken: token })
+    const userId = `u_v${version}_${suffix}`
+    const token = `tok_v${version}_${suffix}`
+    await seedUserAndSession({ id: userId, name: `LegacyUser${version}`, discriminator: "1111", sessionToken: token })
 
     const res = await worker.fetch(new Request(`https://worker.test/ws?userId=${encodeURIComponent(userId)}`, {
       headers: { Upgrade: "websocket" },
@@ -576,14 +576,14 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
       ws.send(JSON.stringify({
         type: "auth",
         token,
-        communityContract: BUSINESS_SCHEMA_VERSION - 1,
+        communityContract: version,
       }))
       const errFrame = await collector.waitFor((f) => f.type === "auth.error")
       expect(errFrame).toMatchObject({
         type: "auth.error",
         communityContract: BUSINESS_SCHEMA_VERSION,
       })
-      expect(BUSINESS_SCHEMA_VERSION).toBe(12)
+      expect(errFrame.communityContract).toBeGreaterThan(version)
       await closed
       expect(closeCode).toBe(1008)
     } finally {

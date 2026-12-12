@@ -29,6 +29,40 @@ beforeEach(resetCommunityWsHarness)
 afterEach(cleanupCommunityWsHarness)
 
 describe("useCommunityWs — presence", () => {
+  it("refreshes only active owner bot lists, including a first read racing confirmation", async () => {
+    const { QueryClient, QueryObserver } = await import("@tanstack/react-query")
+    const { handleBotModelChanged } = await import("./presence-machine-events")
+    const queryKey = communityKeys.bots()
+    const createView = (initial: boolean) => {
+      const queryClient = new QueryClient()
+      const response = { bots: [{ id: "bot", runtimeConfigRevision: 2, modelName: "chosen" }] }
+      const read = vi.fn(async () => response)
+      if (initial) read.mockImplementationOnce(() => new Promise(() => {}))
+      else queryClient.setQueryData(queryKey, { bots: [{ id: "bot", runtimeConfigRevision: 1 }] })
+      queryClient.setQueryData(communityKeys.friends(), { friends: [] })
+      const observer = new QueryObserver(queryClient, { queryKey, queryFn: read, staleTime: Infinity })
+      const unsubscribe = observer.subscribe(() => {})
+      return { queryClient, read, response, unsubscribe }
+    }
+    const views = [createView(false), createView(true)]
+    try {
+      for (const view of views) {
+        const event = { type: "community:bot.model_changed", botId: "bot", runtimeConfigRevision: 2 } as const
+        const before = view.read.mock.calls.length
+        await handleBotModelChanged(event, view)
+        expect(view.queryClient.getQueryData(queryKey)).toEqual(view.response)
+        await handleBotModelChanged({ ...event, runtimeConfigRevision: 1 }, view)
+        expect(view.read).toHaveBeenCalledTimes(before + 1)
+        expect(view.queryClient.getQueryState(communityKeys.friends())?.isInvalidated).toBe(false)
+      }
+    } finally {
+      for (const view of views) {
+        view.unsubscribe()
+        view.queryClient.clear()
+      }
+    }
+  })
+
   it("presence.update persists the known user fact without rewriting transport snapshots", async () => {
     await mountHook()
     const registry = getCommunityDbRegistry(capturedQueryClient)!

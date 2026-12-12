@@ -23,6 +23,7 @@ vi.mock("@/lib/middleware/auth", () => ({
 vi.mock("@/lib/community/server/create-bot.server", () => ({ createBotForUser: vi.fn() }))
 vi.mock("@/lib/community/server/bots.server", () => ({ readCommunityBots: vi.fn(), tokenUsageDayWindow: vi.fn() }))
 
+import { notifyUserDO } from "../../../../../../ws-do/src/ws-durable/presence-typing"
 import { GET } from "./route"
 
 describe("authenticated frame → migrated SQLite → bot list HTTP response", () => {
@@ -54,8 +55,12 @@ describe("authenticated frame → migrated SQLite → bot list HTTP response", (
       identity = { userId: "other-owner", machineId: "machine", credentialHash: "fixture" }
       await receive(frame)
       expect((await read()).modelObservation).toBeUndefined()
+      expect(notifyUserDO).not.toHaveBeenCalled()
       identity = { userId: "owner", machineId: "machine", credentialHash: "fixture" }
       await receive(frame)
+      expect(notifyUserDO).toHaveBeenCalledExactlyOnceWith(context, "owner", {
+        type: "community:bot.model_changed", botId, runtimeConfigRevision: 0,
+      })
       const bot = await read()
       expect(bot).toMatchObject({ id: botId, model: "requested", backendId: "codex", modelObservation: { ...report, machineId: "machine" } })
       await receive({ ...frame, modelObservation: { ...report, model: "old", observedAt: "2020-01-01T00:00:00.000Z" } })
@@ -69,6 +74,7 @@ describe("authenticated frame → migrated SQLite → bot list HTTP response", (
       expect((await queries.communityUserProfile.getProfile(db, botId))?.statusEmoji).not.toBeNull()
       expect((await read()).modelObservation.model).toBe("served")
       expect(context.log.warn).toHaveBeenCalledWith("agent model observation write failed", expect.objectContaining({ agentId: botId }))
+      expect(notifyUserDO).toHaveBeenCalledOnce()
       sqlite.exec("DROP TRIGGER reject_model")
       identity = { ...identity, machineId: "foreign-machine" }
       await receive({ ...frame, modelObservation: { ...report, model: "foreign" } })

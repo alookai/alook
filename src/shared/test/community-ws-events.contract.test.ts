@@ -69,8 +69,8 @@ describe("Community browser event runtime contract", () => {
   const fixtures = Object.values(communityWsEventFixtures)
   const names = Object.values(WS_EVENTS).sort()
 
-  it("locks the exact 54-event inventory", () => {
-    expect(names).toHaveLength(54)
+  it("locks the exact 55-event inventory", () => {
+    expect(names).toHaveLength(55)
     expect(Object.keys(communityWsEventFixtures).sort()).toEqual(names)
     expect(Object.keys(requiredFixturePaths).sort()).toEqual(names)
   })
@@ -335,8 +335,8 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // Contract rule: any wire-schema change in CommunityWsEventSchema (including nested
 // resource/payload sub-schemas) MUST bump BUSINESS_SCHEMA_VERSION before updating this lock.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
-  version: 12,
-  fingerprint: "ba1fcdc97167c8ce978233dcf84f0ab0a4d5806b06bc91676ecb3e5d000357ab",
+  version: 13,
+  fingerprint: "c86533df30fd887fa9208dec44691f6f52b119c71c29367b1e6889355298b8a4",
 } as const
 
 function assertCommunityWsContractLock(
@@ -359,6 +359,17 @@ function assertCommunityWsContractLock(
     `BUSINESS_SCHEMA_VERSION (${actualVersion}) does not match LOCKED_COMMUNITY_WS_CONTRACT.version (${locked.version}). Update LOCKED_COMMUNITY_WS_CONTRACT to { version: ${actualVersion}, fingerprint: "${actualFingerprint}" }.`,
   )
 }
+
+it("model change hints exclude telemetry and require the current schema", () => {
+  const hint = communityWsEventFixtures["community:bot.model_changed"]
+  const encoded = encodeCommunityBrowserEvent(hint)
+  if (!encoded.ok) throw new Error("invalid current fixture")
+  expect(decodeCommunityBrowserEvent(encoded.envelope)).toEqual({ ok: true, event: hint })
+  expect(decodeCommunityBrowserEvent({ ...hint, schemaVersion: BUSINESS_SCHEMA_VERSION - 1 }).ok).toBe(false)
+  for (const extra of [{ model: "private" }, { sessionId: "session" }, { runtimeConfigRevision: -1 }]) {
+    expect(validateCommunityWsEvent({ ...hint, ...extra }).ok).toBe(false)
+  }
+})
 
 it("current server rail hints carry no order or account payload; old versions reject", () => {
   const hint = { type: "community:server_rail.changed" }

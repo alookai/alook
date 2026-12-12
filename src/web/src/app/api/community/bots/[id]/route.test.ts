@@ -18,6 +18,7 @@ const mockLogError = vi.fn()
 const mockListBotServerMemberships = vi.fn()
 const mockListBotChannelFollowTargets = vi.fn()
 const mockSoftDeleteBot = vi.fn()
+const mockNotifyOwner = vi.fn()
 const mockFanOutToChannel = vi.fn()
 const mockFanOutToServerMembers = vi.fn()
 const mockFanOutProfileUpdate = vi.fn()
@@ -80,6 +81,7 @@ vi.mock("@/lib/broadcast", () => ({
   broadcastToUser: vi.fn(),
 }))
 vi.mock("@/lib/community/server/fanout.server", () => ({
+  broadcastToUserSafe: (...args: unknown[]) => mockNotifyOwner(...args),
   fanOutToChannel: (...a: unknown[]) => mockFanOutToChannel(...a),
   fanOutToServerMembers: (...a: unknown[]) => mockFanOutToServerMembers(...a),
   fanOutProfileUpdate: (...a: unknown[]) => mockFanOutProfileUpdate(...a),
@@ -481,6 +483,7 @@ describe("PATCH /api/community/bots/[id]", () => {
       bot: { modelName: "claude-sonnet-4-6", runtimeConfigRevision: 1 },
     })
     expect(mockUpdateBotRuntimeConfig).toHaveBeenCalledOnce()
+    expect(mockNotifyOwner).toHaveBeenCalledWith("u1", { type: "community:bot.model_changed", botId: "b1", runtimeConfigRevision: 1 })
   })
 
   it("changed provider, push sent===0: keeps the saved desired config and reports deferred", async () => {

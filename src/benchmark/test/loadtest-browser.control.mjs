@@ -100,7 +100,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   res.setHeader('Content-Type', 'application/json')
-  if (url.pathname.startsWith('/api/community/')) res.setHeader('X-Alook-Community-Contract', '11')
+  if (url.pathname.startsWith('/api/community/')) res.setHeader('X-Alook-Community-Contract', String(COMMUNITY_CONTRACT_VERSION))
 
   const actor = resolveActor(req)
   if (req.method === 'GET' && url.pathname === '/api/auth/get-session') {
@@ -128,11 +128,11 @@ const server = http.createServer(async (req, res) => {
     return
   }
   if (url.pathname === `/api/community/channels/${channelId}`) {
-    res.end(JSON.stringify({ contractVersion: 12, channelId, channel: { id: channelId, serverId, name: 'loadtest-broadcast', type: 'text', parentChannelId: null, categoryId: null }, access: { channelId, canRead: true, canSend: true, canCreateDiscussion: false } }))
+    res.end(JSON.stringify({ contractVersion: COMMUNITY_CONTRACT_VERSION, channelId, channel: { id: channelId, serverId, name: 'loadtest-broadcast', type: 'text', parentChannelId: null, categoryId: null }, access: { channelId, canRead: true, canSend: true, canCreateDiscussion: false } }))
     return
   }
   if (url.pathname === `/api/community/channels/${channelId}/members`) {
-    res.end(JSON.stringify({ contractVersion: 12, channelId, relation: 'access', members: [...members].map(userId => ({ userId })) }))
+    res.end(JSON.stringify({ contractVersion: COMMUNITY_CONTRACT_VERSION, channelId, relation: 'access', members: [...members].map(userId => ({ userId })) }))
     return
   }
   if (req.method === 'POST' && url.pathname === `/api/community/channels/${channelId}/messages`) {

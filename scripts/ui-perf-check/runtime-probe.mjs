@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+import { BUSINESS_SCHEMA_VERSION } from '../../src/shared/src/business-schema-version.ts'
 import {
   analyzeScenarioTrace,
   analyzeListScaling,
@@ -102,6 +103,10 @@ function assertLocalUrl(urlString) {
   return parsed.origin
 }
 
+function communityHeaders(origin) {
+  return { 'content-type': 'application/json', origin, 'x-alook-community-contract': String(BUSINESS_SCHEMA_VERSION) }
+}
+
 class HttpClient {
   constructor(baseUrl) {
     this.baseUrl = baseUrl
@@ -121,11 +126,7 @@ class HttpClient {
   async req(method, pathname, body, { pace = false } = {}) {
     for (let attempt = 0; attempt < 8; attempt++) {
       if (pace) await new Promise(r => setTimeout(r, 25))
-      const headers = {
-        'content-type': 'application/json',
-        origin: this.baseUrl,
-        'x-alook-community-contract': '12',
-      }
+      const headers = communityHeaders(this.baseUrl)
       const ck = this.cookieHeader()
       if (ck) headers.cookie = ck
       const res = await fetch(`${this.baseUrl}${pathname}`, {
@@ -329,9 +330,7 @@ async function seedDataset(baseUrl, root) {
         method: 'POST',
         headers: {
           authorization: `Bearer ${pair.tokenId}`,
-          'content-type': 'application/json',
-          origin: owner.baseUrl,
-          'x-alook-community-contract': '12',
+          ...communityHeaders(owner.baseUrl),
         },
         body: JSON.stringify({
           hostname: 'perf-offline-host',
@@ -421,9 +420,7 @@ async function seedDataset(baseUrl, root) {
                   method: 'POST',
                   headers: {
                     authorization: `Bearer ${runnerKey}`,
-                    'content-type': 'application/json',
-                    origin: owner.baseUrl,
-                    'x-alook-community-contract': '12',
+                    ...communityHeaders(owner.baseUrl),
                   },
                   body: '{}',
                 }).catch(() => {})

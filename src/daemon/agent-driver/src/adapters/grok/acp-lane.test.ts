@@ -64,6 +64,7 @@ function installServer(options: {
   initializeResult?: RpcMessage;
   sessionResult?: unknown;
   setModelError?: string;
+  delayModel?: boolean;
   onSessionResponse?: () => void;
 } = {}) {
   const messages: RpcMessage[] = [];
@@ -130,6 +131,7 @@ function installServer(options: {
         });
         break;
       case "session/set_model":
+        if (options.delayModel) break;
         if (options.setModelError) fail(proc, message, options.setModelError);
         else respond(proc, message, {});
         break;
@@ -148,6 +150,49 @@ describe("Grok ACP persistent lane", () => {
   beforeEach(() => {
     killProcessTree.mockClear();
   });
+  it.each(["default", "named", "different", "failed"] as const)("reports only native model evidence after %s setup", async outcome => {
+    const server = installServer({ delayModel: true, sessionResult: {
+      sessionId: "session",
+      models: { ...modelState, availableModels: [...modelState.availableModels, { modelId: "chosen", name: "Chosen" }] },
+    } });
+    const openLane = vi.spyOn(GrokDriver.prototype, "openLane").mockImplementation(async ctx =>
+      new GrokAcpLane({ spawn: async () => ({ process: server.process }) }, ctx));
+    const workingDirectory = await mkdtemp(join(tmpdir(), "grok-observation-"));
+    try {
+      const opened = await createAgentDriverSdk({ host: createFakeAgentDriverHost() }).open({
+        backend: "grok",
+        config: { model: outcome === "default" ? { kind: "default" } : { kind: "named", name: "chosen" } },
+        launch: { workingDirectory, instructions: { format: "markdown", content: "" }, launchId: "configuration" },
+      });
+      if (!opened.ok) throw new Error(opened.error.message);
+      const session = opened.session;
+      try {
+        const start = session.start({ id: "first", kind: "user", text: "first" });
+        if (outcome !== "default") {
+          await vi.waitFor(() => expect(server.messages.some(m => m.method === "session/set_model")).toBe(true));
+          const request = server.messages.find(m => m.method === "session/set_model")!;
+          expect(session.snapshot().observedModel).toBeUndefined();
+          if (outcome === "failed") fail(server.process, request, "unavailable");
+          else respond(server.process, request, outcome === "different" ? { models: { currentModelId: "fallback" } } : {});
+        }
+        await start;
+        expect(server.prompts).toHaveLength(outcome === "failed" ? 0 : 1);
+        const expected = outcome === "default" ? "grok-4.6" : outcome === "different" ? "fallback" : undefined;
+        expect(session.snapshot().observedModel?.model).toBe(expected);
+        if (outcome === "named") {
+          send(server.process, { method: "session/update", params: { sessionId: "session", update: { sessionUpdate: "current_model_update", modelId: "chosen" } } });
+          await vi.waitFor(() => expect(session.snapshot().observedModel?.model).toBe("chosen"));
+        }
+      } finally {
+        await session.stop({ reason: "shutdown", forceAfterMs: 0 });
+        await session.closed;
+      }
+    } finally {
+      openLane.mockRestore();
+      await rm(workingDirectory, { recursive: true, force: true });
+    }
+  });
+
   it("creates one session, rejects busy input, maps events, and grants active allow-once", async () => {
     const server = installServer({ replayBeforeSessionResponse: true });
     const raw = vi.fn();

@@ -2,6 +2,7 @@ import { appendBotAuditEvent, type AuditEvent } from "@/hooks/community/use-bot-
 import { clearTypingIndicatorForUser } from "@/lib/community/messages/typing"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
+import type { BotsResourceResponse } from "@/lib/community/bots/bots"
 import { replaceMachines, type MachinesResponse } from "@/lib/community/bots/machines"
 import { captureMachinesPublication, publishMachines } from "@/lib/community/bots/machines"
 import { assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
@@ -85,6 +86,20 @@ export function handlePresenceSnapshot(
   if (event.botStatuses !== undefined) {
     runtime.ws.actions.applyBotActivitySnapshot(event.scopeUserIds ?? [], event.botStatuses)
   }
+}
+
+export function handleBotModelChanged(
+  event: Extract<CommunityWsEvent, { type: "community:bot.model_changed" }>,
+  { queryClient }: PresenceMachineEventContext,
+) {
+  const queryKey = communityKeys.bots()
+  const current = queryClient.getQueryData<BotsResourceResponse>(queryKey)?.bots.find(bot => bot.id === event.botId)
+  if (current && current.runtimeConfigRevision > event.runtimeConfigRevision) return
+  const filter = { queryKey, exact: true }
+  if (queryClient.getQueryState(queryKey)?.fetchStatus === "fetching" && !queryClient.getQueryData(queryKey)) {
+    void queryClient.cancelQueries(filter)
+  }
+  return queryClient.invalidateQueries({ ...filter, refetchType: "active" })
 }
 
 export function handleBotAuditEvent(event: CommunityBotAuditEvent, { queryClient }: PresenceMachineEventContext) {

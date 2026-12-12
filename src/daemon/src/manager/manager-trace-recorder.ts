@@ -349,6 +349,7 @@ export function buildModelReport(host: ManagerRuntimeHost, agentId: string): Age
     ...(host.launchIds.get(agentId) ? { launchId: host.launchIds.get(agentId)! } : {}),
     model: observed.model,
     source: observed.source,
+    ...(backendId === "grok" && observed.source === "session" ? { afterSetup: true as const } : {}),
     ...(observed.provider ? { provider: observed.provider } : {}),
     ...(observed.responseId ? { responseId: observed.responseId } : {}),
     observedAt: observedAt.toISOString(),
