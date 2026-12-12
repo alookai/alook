@@ -84,7 +84,7 @@ const ForumPostTitle = memo(function ForumPostTitle({ name, postId, seq, pinned 
           <Pin
             data-testid={tid.forumPostPinnedBadge(postId)}
             aria-label="Pinned"
-            className="mr-1.5 size-3.5 shrink-0 self-center text-primary/80"
+            className="mr-1.5 size-3.5 shrink-0 self-center text-primary"
           />
         )}
         <span data-testid={tid.forumThreadTitleText(postId)} className="min-w-0 truncate py-0.5 -my-0.5">{name}</span>

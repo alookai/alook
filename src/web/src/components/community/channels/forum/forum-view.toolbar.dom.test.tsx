@@ -1,18 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { fireEvent, mockElementGeometry, render, screen } from "@/test/react-dom-harness"
 import type { ForumThread } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { ForumView } from "./forum-view"
-
-const hoverMock = vi.hoisted(() => ({ capable: true }))
-vi.mock("@/hooks/use-hover-capable", () => ({
-  useHoverCapable: () => hoverMock.capable,
-}))
-
-afterEach(() => {
-  hoverMock.capable = true
-  vi.unstubAllGlobals()
-})
 
 vi.mock("@/lib/community-db/projections", () => ({
   useCanonicalProfilesByUserId: () => new Map(),
@@ -112,8 +102,7 @@ describe("ForumView toolbar controls", () => {
     expect(screen.queryByTestId(tid.forumNewPost)).toBeNull()
   })
 
-  it("shows desktop hover pin action for open posts only and omits inline pin button on touch devices while keeping context-menu pinning", async () => {
-    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)", platform: "MacIntel", maxTouchPoints: 0 })
+  it("pins open forum posts via context menu without rendering inline pin buttons", async () => {
     const onOpenPost = vi.fn()
     const onTogglePinPost = vi.fn()
     const archivedPost: ForumThread = {
@@ -123,7 +112,7 @@ describe("ForumView toolbar controls", () => {
       tags: ["archived"],
     }
 
-    const desktopView = render(
+    const view = render(
       <ForumView
         {...baseProps}
         posts={[posts[0]!, archivedPost]}
@@ -131,28 +120,14 @@ describe("ForumView toolbar controls", () => {
         onTogglePinPost={onTogglePinPost}
       />,
     )
-    const pinButton = desktopView.getByTestId(tid.forumPostPinToggle("p1"))
-    expect(pinButton).toHaveAttribute("aria-pressed", "false")
-    expect(desktopView.queryByTestId(tid.forumPostPinToggle("p3-archived"))).toBeNull()
-    fireEvent.click(pinButton, { detail: 1 })
+    expect(view.queryByRole("button", { name: /pin/i })).toBeNull()
+
+    fireEvent.contextMenu(view.getByTestId(tid.forumThreadCard("p1")))
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Pin to top" }))
     expect(onTogglePinPost).toHaveBeenCalledExactlyOnceWith(posts[0])
     expect(onOpenPost).not.toHaveBeenCalled()
-    desktopView.unmount()
 
-    hoverMock.capable = false
-    const touchView = render(
-      <ForumView
-        {...baseProps}
-        posts={[posts[0]!]}
-        onOpenPost={onOpenPost}
-        onTogglePinPost={onTogglePinPost}
-      />,
-    )
-    expect(touchView.queryByTestId(tid.forumPostPinToggle("p1"))).toBeNull()
-    fireEvent.contextMenu(touchView.getByTestId(tid.forumThreadCard("p1")))
-    const menuItem = await screen.findByRole("menuitem", { name: "Pin to top" })
-    fireEvent.click(menuItem)
-    expect(onTogglePinPost).toHaveBeenCalledTimes(2)
-    expect(onOpenPost).not.toHaveBeenCalled()
+    fireEvent.contextMenu(view.getByTestId(tid.forumThreadCard("p3-archived")))
+    expect(screen.queryByRole("menuitem", { name: /pin/i })).toBeNull()
   })
 })

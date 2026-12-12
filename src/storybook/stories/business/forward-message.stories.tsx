@@ -537,23 +537,20 @@ export const PinnedDmSidebar: Story = {
     await waitFor(async () => {
       const plusButton = canvasElement.querySelector<HTMLButtonElement>('[data-testid="community-group-dm-create-open"]')
       const pinnedRow = canvasElement.querySelector<HTMLElement>('[data-testid="community-dm-row-dm-claire"]')
-      const pinnedToggle = canvasElement.querySelector<HTMLButtonElement>('[data-testid="community-dm-pin-toggle-dm-claire"]')
+      const pinnedSlot = pinnedRow?.querySelector<HTMLElement>('[data-slot="dm-sidebar-pinned-indicator"]') ?? null
       const pinnedBadge = canvasElement.querySelector<SVGSVGElement>('[data-testid="community-dm-pinned-dm-claire"]')
-      const unpinnedToggle = canvasElement.querySelector<HTMLButtonElement>('[data-testid="community-dm-pin-toggle-dm-maya"]')
+      const unpinnedBadge = canvasElement.querySelector<SVGSVGElement>('[data-testid="community-dm-pinned-dm-maya"]')
 
       await expect(plusButton).not.toBeNull()
       await expect(pinnedRow).not.toBeNull()
-      await expect(pinnedToggle).not.toBeNull()
+      await expect(pinnedSlot).not.toBeNull()
       await expect(pinnedBadge).not.toBeNull()
-      await expect(unpinnedToggle).not.toBeNull()
+      await expect(unpinnedBadge).toBeNull()
 
-      // Pin button aligns with header "+" button right edge and contains the single Pin indicator (not inside the row link)
-      await expect(pinnedRow!.contains(pinnedBadge!)).toBe(false)
-      await expect(pinnedToggle!.contains(pinnedBadge!)).toBe(true)
-      await expect(Math.abs(pinnedToggle!.getBoundingClientRect().right - plusButton!.getBoundingClientRect().right)).toBeLessThanOrEqual(1)
-      await expect(getComputedStyle(pinnedToggle!).pointerEvents).toBe("auto")
-      await expect(getComputedStyle(pinnedBadge!).display).not.toBe("none")
-      await expect(getComputedStyle(unpinnedToggle!).opacity).toBe("0")
+      // Static pinned badge lives inside the row and aligns with the header "+" button right edge without inline pin toggles.
+      await expect(pinnedRow!.contains(pinnedBadge!)).toBe(true)
+      await expect(canvasElement.querySelector('[data-testid^="community-dm-pin-toggle-"]')).toBeNull()
+      await expect(Math.abs(pinnedSlot!.getBoundingClientRect().right - plusButton!.getBoundingClientRect().right)).toBeLessThanOrEqual(1)
     })
   },
 }
@@ -820,8 +817,6 @@ export const StatusRows: Story = {
       const icons = Array.from(row.querySelectorAll(
         '[data-slot="following-bots-working"], [data-slot="dm-sidebar-blocked-indicator"], [data-slot="dm-sidebar-unread-indicator"], [data-slot="dm-sidebar-pinned-indicator"]',
       ))
-      const button = canvas.queryByTestId(tid.dmPinToggle(id))
-      if (button && getComputedStyle(button).pointerEvents === "auto") icons.push(button)
       await expect(icons).toHaveLength(count)
       for (const [index, icon] of icons.reverse().entries()) {
         const rect = icon.getBoundingClientRect()
@@ -838,12 +833,5 @@ export const StatusRows: Story = {
     })
     const leading = canvas.getByText("Friends").getBoundingClientRect().left
     await expect(canvas.getByText("Claire").getBoundingClientRect().left).toBeCloseTo(leading)
-    const pin = canvas.queryByTestId(tid.dmPinToggle("dm-maya"))
-    if (pin) {
-      pin.focus()
-      await checkRow("dm-maya", 2)
-      pin.blur()
-      await checkRow("dm-maya", 1)
-    }
   },
 }

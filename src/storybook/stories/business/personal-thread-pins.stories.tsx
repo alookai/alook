@@ -382,7 +382,6 @@ async function assertPinnedThreadSidebarRadii(canvasElement: HTMLElement, expect
     const unpinned = canvasElement.querySelector<HTMLElement>('[data-testid="community-forum-sidebar-thread-post-active-1"]')
     const single = canvasElement.querySelector<HTMLElement>('[data-testid="community-forum-sidebar-thread-side-pin-1"]')
     const pinBadge = canvasElement.querySelector<SVGSVGElement>('[data-testid="community-thread-pinned-post-pin-1"]')
-    const pinToggle = canvasElement.querySelector<HTMLButtonElement>('[data-testid="community-thread-pin-toggle-post-pin-1"]')
     const capsulePinnedBadge = canvasElement.querySelector<SVGSVGElement>('[data-testid="community-message-thread-pinned-side-pin-1"]')
     const capsulePinnedPill = canvasElement.querySelector<HTMLButtonElement>('[data-testid="community-thread-indicator-msg-side-pin-1"]')
 
@@ -392,7 +391,8 @@ async function assertPinnedThreadSidebarRadii(canvasElement: HTMLElement, expect
     await expect(unpinned).not.toBeNull()
     await expect(single).not.toBeNull()
     await expect(pinBadge).not.toBeNull()
-    await expect(pinToggle).not.toBeNull()
+    await expect(trioTop!.contains(pinBadge!)).toBe(true)
+    await expect(canvasElement.querySelector('[data-testid^="community-thread-pin-toggle-"]')).toBeNull()
     await expect(capsulePinnedBadge).not.toBeNull()
     await expect(capsulePinnedPill).not.toBeNull()
 
@@ -417,9 +417,6 @@ async function assertPinnedThreadSidebarRadii(canvasElement: HTMLElement, expect
 
     await userEvent.hover(trioTop!)
     await expect(radii(trioTop!)).toEqual([corner, corner, corner, corner])
-    trioTop!.focus()
-    await expect(getComputedStyle(pinBadge!).display).toBe("none")
-    trioTop!.blur()
     await expect(getComputedStyle(pinBadge!).display).not.toBe("none")
   })
 }
