@@ -10,7 +10,7 @@ import { withR2Retry } from "@/lib/community/media/r2-retry"
 
 const log = createLogger({ service: "community-attachment-thumbnail-download" })
 
-export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async (_req: NextRequest, ctx) => {
+export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async (req: NextRequest, ctx) => {
   const attachmentId = ctx.params?.attachmentId
   if (!attachmentId) {
     return NextResponse.json({ error: "attachment not found" }, { status: 404 })
@@ -21,19 +21,29 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
     if (!authz.ok || authz.row.thumbnailR2Key === null) {
       return NextResponse.json({ error: "attachment not found" }, { status: 404 })
     }
+    if (req.signal?.aborted) {
+      return new Response(null, { status: 499 })
+    }
 
     const thumbnailR2Key = authz.row.thumbnailR2Key
     const fetched = await withR2Retry(async () => {
       const obj = await ctx.env.COMMUNITY_MEDIA.get(thumbnailR2Key)
       if (!obj) return null
+      if (req.signal?.aborted) {
+        await obj.body?.cancel?.().catch(() => {})
+        return { buffer: null as ArrayBuffer | null, aborted: true as const }
+      }
       const buffer = await obj.arrayBuffer()
-      return buffer
-    }, { op: "get", retryNetworkLoss: true })
+      return { buffer, aborted: false as const }
+    }, { op: "get", retryNetworkLoss: true, signal: req.signal })
     if (!fetched) {
       return NextResponse.json({ error: "attachment storage unavailable" }, { status: 502 })
     }
+    if (fetched.aborted || req.signal?.aborted || fetched.buffer === null) {
+      return new Response(null, { status: 499 })
+    }
 
-    return new Response(fetched, {
+    return new Response(fetched.buffer, {
       headers: {
         "Content-Type": "image/jpeg",
         "Content-Disposition": "inline",
@@ -42,6 +52,9 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
       },
     })
   } catch (err) {
+    if (req.signal?.aborted) {
+      return new Response(null, { status: 499 })
+    }
     log.error("attachment_thumbnail_route_failure", {
       route: "channels/[id]/attachments/[attachmentId]/thumbnail",
       actorKind: ctx.actor.kind,

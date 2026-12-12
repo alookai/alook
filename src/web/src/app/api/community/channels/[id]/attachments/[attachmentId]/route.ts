@@ -18,6 +18,11 @@ const log = createLogger({ service: "community-attachments-download" })
 // adapter hanging in workerd. Larger media/video slices remain streamed with
 // explicit request-abort stream cancellation.
 const BUFFERED_ATTACHMENT_MAX_BYTES = 8 * 1024 * 1024
+// Cap each 206 media Range response to 4 MiB per RFC 9110 §14.2 (covering Chrome
+// open-ended `bytes=0-`, Safari/iOS WebKit full-file `bytes=0-<size-1>`, and
+// oversized suffix ranges) so every media chunk stays within
+// BUFFERED_ATTACHMENT_MAX_BYTES and buffers cleanly inside withR2Retry.
+const MEDIA_RANGE_MAX_BYTES = 4 * 1024 * 1024
 
 type ParsedByteRange = { offset: number; length: number; end: number }
 
@@ -29,7 +34,7 @@ function parseByteRange(value: string, size: number): ParsedByteRange | null {
   if (!match[1]) {
     const suffix = Number(match[2])
     if (!Number.isSafeInteger(suffix) || suffix <= 0) return null
-    const length = Math.min(suffix, size)
+    const length = Math.min(suffix, size, MEDIA_RANGE_MAX_BYTES)
     const offset = size - length
     return { offset, length, end: size - 1 }
   }
@@ -38,8 +43,100 @@ function parseByteRange(value: string, size: number): ParsedByteRange | null {
   if (!Number.isSafeInteger(offset) || offset < 0 || offset >= size) return null
   const requestedEnd = match[2] ? Number(match[2]) : size - 1
   if (!Number.isSafeInteger(requestedEnd) || requestedEnd < offset) return null
-  const end = Math.min(requestedEnd, size - 1)
+  const end = Math.min(requestedEnd, size - 1, offset + MEDIA_RANGE_MAX_BYTES - 1)
   return { offset, length: end - offset + 1, end }
+}
+
+function createAbortableStream(
+  source: ReadableStream<Uint8Array>,
+  signal: AbortSignal | undefined,
+): ReadableStream<Uint8Array> {
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
+  let onAbort: (() => void) | null = null
+  const cleanup = () => {
+    if (signal && onAbort) {
+      signal.removeEventListener("abort", onAbort)
+      onAbort = null
+    }
+  }
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      reader = source.getReader()
+      if (signal) {
+        onAbort = () => {
+          cleanup()
+          void reader?.cancel().catch(() => {})
+          try {
+            controller.close()
+          } catch {
+            // Stream already closed or errored.
+          }
+        }
+        if (signal.aborted) {
+          onAbort()
+          return
+        }
+        signal.addEventListener("abort", onAbort, { once: true })
+      }
+    },
+    async pull(controller) {
+      const active = reader
+      if (!active) return
+      try {
+        const { done, value } = await active.read()
+        if (reader !== active || signal?.aborted) {
+          try {
+            active.releaseLock()
+          } catch {
+            // Reader already canceled or released.
+          }
+          return
+        }
+        if (done) {
+          cleanup()
+          reader = null
+          try {
+            active.releaseLock()
+          } catch {
+            // Reader already released.
+          }
+          try {
+            controller.close()
+          } catch {
+            // Already closed on abort.
+          }
+          return
+        }
+        try {
+          controller.enqueue(value)
+        } catch {
+          // Stream closed concurrently on abort.
+        }
+      } catch (err) {
+        cleanup()
+        if (reader === active) reader = null
+        if (signal?.aborted) {
+          try {
+            controller.close()
+          } catch {
+            // Already closed.
+          }
+          return
+        }
+        controller.error(err)
+      }
+    },
+    async cancel(reason) {
+      cleanup()
+      const active = reader
+      reader = null
+      if (active) {
+        await active.cancel(reason).catch(() => {})
+      } else {
+        await source.cancel(reason).catch(() => {})
+      }
+    },
+  })
 }
 
 /**
@@ -74,6 +171,9 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
       return NextResponse.json({ error: "attachment not found" }, { status: 404 })
     }
     const row = authz.row
+    if (req.signal?.aborted) {
+      return new Response(null, { status: 499 })
+    }
 
     if (ctx.actor.kind === "human" && req.nextUrl.searchParams.get("preview") === "html") {
       return await serveSandboxedHtmlPreview(req, ctx.env, row)
@@ -84,11 +184,13 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
     const requestedRange = ctx.actor.kind === "human" && isStoredMedia
       ? req.headers.get("range")
       : null
+
     let knownSize = row.size
     if (requestedRange && (!Number.isSafeInteger(knownSize) || (knownSize ?? -1) < 0)) {
       const metadata = await withR2Retry(() => ctx.env.COMMUNITY_MEDIA.head(row.r2Key), {
         op: "head",
         retryNetworkLoss: true,
+        signal: req.signal,
       })
       if (!metadata) {
         return NextResponse.json({ error: "attachment storage unavailable" }, { status: 502 })
@@ -109,6 +211,10 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
       })
     }
 
+    if (req.signal?.aborted) {
+      return new Response(null, { status: 499 })
+    }
+
     const loaded = await withR2Retry(
       async () => {
         const obj = parsedRange
@@ -117,22 +223,32 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
             })
           : await ctx.env.COMMUNITY_MEDIA.get(row.r2Key)
         if (!obj) return null
+        if (req.signal?.aborted) {
+          await obj.body?.cancel?.().catch(() => {})
+          return { obj, buffer: null as ArrayBuffer | null, aborted: true as const }
+        }
         const expectedLength = parsedRange?.length ?? knownSize ?? row.size ?? obj.size
         const shouldBuffer =
           ctx.actor.kind === "bot" ||
           (typeof expectedLength === "number" && expectedLength <= BUFFERED_ATTACHMENT_MAX_BYTES)
         if (shouldBuffer) {
           const buffer = await obj.arrayBuffer()
-          return { obj, buffer }
+          return { obj, buffer, aborted: false as const }
         }
-        return { obj, buffer: null as ArrayBuffer | null }
+        return { obj, buffer: null as ArrayBuffer | null, aborted: false as const }
       },
-      { op: "get", retryNetworkLoss: true },
+      { op: "get", retryNetworkLoss: true, signal: req.signal },
     )
     if (!loaded) {
       // Row exists but R2 has no object — infra fault, distinct from the
       // enumeration-safe 404 above.
       return NextResponse.json({ error: "attachment storage unavailable" }, { status: 502 })
+    }
+    if (loaded.aborted || req.signal?.aborted) {
+      if (!loaded.aborted && loaded.buffer === null) {
+        await loaded.obj.body?.cancel?.().catch(() => {})
+      }
+      return new Response(null, { status: 499 })
     }
     const { obj, buffer } = loaded
 
@@ -181,20 +297,15 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
       await obj.body?.cancel?.().catch(() => {})
       return new Response(null, { status: 499 })
     }
-    if (req.signal && obj.body) {
-      req.signal.addEventListener(
-        "abort",
-        () => {
-          void obj.body.cancel().catch(() => {})
-        },
-        { once: true },
-      )
-    }
-    return new Response(obj.body, {
+    const body = obj.body ? createAbortableStream(obj.body, req.signal) : null
+    return new Response(body, {
       status: parsedRange ? 206 : 200,
       headers,
     })
   } catch (err) {
+    if (req.signal?.aborted) {
+      return new Response(null, { status: 499 })
+    }
     log.error("attachment_route_failure", {
       route: "channels/[id]/attachments/[attachmentId]",
       actorKind: ctx.actor.kind,

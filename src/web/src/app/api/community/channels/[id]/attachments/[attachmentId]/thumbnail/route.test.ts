@@ -79,4 +79,56 @@ describe("GET attachment thumbnail", () => {
     expect(mockR2Get).toHaveBeenCalledTimes(2)
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes)
   })
+
+  it("short-circuits thumbnail R2 read with 499 when req.signal aborts without retrying", async () => {
+    mockAuthorizeAttachment.mockResolvedValue({ ok: true, row: { thumbnailR2Key: "key.thumb" } })
+
+    const preAborted = new AbortController()
+    preAborted.abort()
+    const res1 = await GET(
+      new NextRequest("http://localhost/api/community/channels/c1/attachments/a1/thumbnail", {
+        signal: preAborted.signal,
+      }),
+      ctx,
+    )
+    expect(res1.status).toBe(499)
+    expect(res1.headers.get("Cache-Control")).toBe("private, no-store")
+    expect(mockR2Get).not.toHaveBeenCalled()
+
+    const duringGet = new AbortController()
+    const bodyCancel = vi.fn(async () => {})
+    const arrayBufferSpy = vi.fn(async () => new ArrayBuffer(0))
+    mockR2Get.mockImplementationOnce(async () => {
+      duringGet.abort()
+      return { body: new ReadableStream({ cancel: bodyCancel }), arrayBuffer: arrayBufferSpy }
+    })
+    const resDuring = await GET(
+      new NextRequest("http://localhost/api/community/channels/c1/attachments/a1/thumbnail", {
+        signal: duringGet.signal,
+      }),
+      ctx,
+    )
+    expect(resDuring.status).toBe(499)
+    expect(bodyCancel).toHaveBeenCalledOnce()
+    expect(arrayBufferSpy).not.toHaveBeenCalled()
+
+    mockR2Get.mockClear()
+    const midAborted = new AbortController()
+    mockR2Get.mockResolvedValueOnce({
+      body: new ReadableStream(),
+      arrayBuffer: async () => {
+        midAborted.abort()
+        throw new Error("Network connection lost.")
+      },
+    })
+    const res2 = await GET(
+      new NextRequest("http://localhost/api/community/channels/c1/attachments/a1/thumbnail", {
+        signal: midAborted.signal,
+      }),
+      ctx,
+    )
+    expect(res2.status).toBe(499)
+    expect(res2.headers.get("Cache-Control")).toBe("private, no-store")
+    expect(mockR2Get).toHaveBeenCalledTimes(1)
+  })
 })

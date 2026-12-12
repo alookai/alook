@@ -482,7 +482,7 @@ describe("HTML attachment preview mode", () => {
     expect(await response.json()).toEqual({ error: "internal error", code: "internal" })
   })
 
-  it("human (> 8 MiB): streams obj.body without buffering and cancels stream on request abort", async () => {
+  it("human (> 8 MiB): streams obj.body without buffering and cancels locked R2 stream on request abort", async () => {
     const largeSize = 9 * 1024 * 1024
     const cancel = vi.fn()
     const arrayBuffer = vi.fn(async () => new ArrayBuffer(0))
@@ -490,7 +490,12 @@ describe("HTML attachment preview mode", () => {
     mockR2Get.mockResolvedValue(
       r2Object({
         size: largeSize,
-        body: new ReadableStream({ cancel }),
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array([1, 2, 3]))
+          },
+          cancel,
+        }),
         arrayBuffer,
       }),
     )
@@ -503,8 +508,154 @@ describe("HTML attachment preview mode", () => {
     const response = await GET(abortableReq, ctx())
     expect(response.status).toBe(200)
     expect(arrayBuffer).not.toHaveBeenCalled()
+
+    // Simulate OpenNext/workerd locking response.body via getReader() before the client disconnects.
+    const reader = response.body!.getReader()
+    const first = await reader.read()
+    expect(first.done).toBe(false)
+    expect(first.value).toEqual(new Uint8Array([1, 2, 3]))
+
     ac.abort()
-    await Promise.resolve()
+    const afterAbort = await reader.read()
+    expect(afterAbort.done).toBe(true)
     expect(cancel).toHaveBeenCalledOnce()
+  })
+
+  it("human (> 8 MiB media): caps open-ended, Safari full-file closed, and oversized suffix ranges to 4 MiB and preserves bytes=0-0", async () => {
+    const videoSize = 18_461_614
+    const fourMiB = 4 * 1024 * 1024
+    allowPersistedHuman(persistedRow({ filename: "demo.mp4", contentType: "video/mp4", size: videoSize }))
+
+    const chunk0 = new Uint8Array([10, 20, 30, 40])
+    mockR2Get
+      .mockResolvedValueOnce(
+        r2Object({
+          size: videoSize,
+          arrayBuffer: async () => { throw new Error("Network connection lost.") },
+        }),
+      )
+      .mockResolvedValueOnce(r2Object({ size: videoSize }, chunk0))
+
+    // Chrome/Firefox open-ended Range: bytes=0-
+    const res0 = await GET(req({ Range: "bytes=0-" }), ctx())
+    expect(res0.status).toBe(206)
+    expect(mockR2Get).toHaveBeenNthCalledWith(1, "channel/c_row/uuid/a.png", { range: { offset: 0, length: fourMiB } })
+    expect(mockR2Get).toHaveBeenNthCalledWith(2, "channel/c_row/uuid/a.png", { range: { offset: 0, length: fourMiB } })
+    expect(res0.headers.get("Content-Range")).toBe(`bytes 0-${fourMiB - 1}/${videoSize}`)
+    expect(res0.headers.get("Content-Length")).toBe(String(fourMiB))
+    expect(new Uint8Array(await res0.arrayBuffer())).toEqual(chunk0)
+
+    // Safari/iOS WebKit explicit closed full-file Range: bytes=0-<size-1>
+    mockR2Get.mockClear()
+    const safariChunk = new Uint8Array([55, 66])
+    mockR2Get.mockResolvedValueOnce(r2Object({ size: videoSize }, safariChunk))
+    const resSafari = await GET(req({ Range: `bytes=0-${videoSize - 1}` }), ctx())
+    expect(resSafari.status).toBe(206)
+    expect(mockR2Get).toHaveBeenCalledWith("channel/c_row/uuid/a.png", { range: { offset: 0, length: fourMiB } })
+    expect(resSafari.headers.get("Content-Range")).toBe(`bytes 0-${fourMiB - 1}/${videoSize}`)
+    expect(resSafari.headers.get("Content-Length")).toBe(String(fourMiB))
+    expect(new Uint8Array(await resSafari.arrayBuffer())).toEqual(safariChunk)
+
+    // Oversized suffix range capped to 4 MiB
+    mockR2Get.mockClear()
+    mockR2Get.mockResolvedValueOnce(r2Object({ size: videoSize }, new Uint8Array([77])))
+    const resSuffix = await GET(req({ Range: "bytes=-10000000" }), ctx())
+    expect(resSuffix.status).toBe(206)
+    expect(mockR2Get).toHaveBeenCalledWith("channel/c_row/uuid/a.png", {
+      range: { offset: videoSize - fourMiB, length: fourMiB },
+    })
+    expect(resSuffix.headers.get("Content-Range")).toBe(`bytes ${videoSize - fourMiB}-${videoSize - 1}/${videoSize}`)
+    expect(resSuffix.headers.get("Content-Length")).toBe(String(fourMiB))
+
+    // Single-byte closed range bytes=0-0 is exact length 1 (never treated as open-ended)
+    mockR2Get.mockClear()
+    mockR2Get.mockResolvedValueOnce(r2Object({ size: videoSize }, new Uint8Array([1])))
+    const resZero = await GET(req({ Range: "bytes=0-0" }), ctx())
+    expect(resZero.status).toBe(206)
+    expect(mockR2Get).toHaveBeenCalledWith("channel/c_row/uuid/a.png", { range: { offset: 0, length: 1 } })
+    expect(resZero.headers.get("Content-Range")).toBe(`bytes 0-0/${videoSize}`)
+    expect(resZero.headers.get("Content-Length")).toBe("1")
+
+    // Final open-ended tail slice (< 4 MiB remaining)
+    mockR2Get.mockClear()
+    const tailOffset = 16 * 1024 * 1024
+    const tailLen = videoSize - tailOffset
+    mockR2Get.mockResolvedValueOnce(r2Object({ size: videoSize }, new Uint8Array([99, 100])))
+    const resTail = await GET(req({ Range: `bytes=${tailOffset}-` }), ctx())
+    expect(resTail.status).toBe(206)
+    expect(mockR2Get).toHaveBeenCalledWith("channel/c_row/uuid/a.png", { range: { offset: tailOffset, length: tailLen } })
+    expect(resTail.headers.get("Content-Range")).toBe(`bytes ${tailOffset}-${videoSize - 1}/${videoSize}`)
+    expect(resTail.headers.get("Content-Length")).toBe(String(tailLen))
+  })
+
+  it("short-circuits with 499 before R2 read, during R2 get, on HTML preview, or mid-read when req.signal aborts", async () => {
+    allowPersistedHuman(persistedRow({ size: 2048 }))
+    const preAborted = new AbortController()
+    preAborted.abort()
+    const res1 = await GET(
+      new NextRequest("http://localhost/api/community/channels/c1/attachments/att_1", {
+        method: "GET",
+        signal: preAborted.signal,
+      }),
+      ctx(),
+    )
+    expect(res1.status).toBe(499)
+    expect(res1.headers.get("Cache-Control")).toBe("private, no-store")
+    expect(mockR2Get).not.toHaveBeenCalled()
+
+    // Pre-aborted HTML preview also skips R2
+    allowPersistedHuman(htmlRow())
+    const resPreview = await GET(
+      new NextRequest("http://localhost/api/community/channels/c1/attachments/att_1?preview=html", {
+        method: "GET",
+        signal: preAborted.signal,
+      }),
+      ctx(),
+    )
+    expect(resPreview.status).toBe(499)
+    expect(mockR2Get).not.toHaveBeenCalled()
+
+    // Abort during R2 get cancels obj.body and skips arrayBuffer()
+    allowPersistedHuman(persistedRow({ size: 2048 }))
+    const duringGet = new AbortController()
+    const bodyCancel = vi.fn(async () => {})
+    const arrayBufferSpy = vi.fn(async () => new ArrayBuffer(0))
+    mockR2Get.mockImplementationOnce(async () => {
+      duringGet.abort()
+      return r2Object({ size: 2048, body: new ReadableStream({ cancel: bodyCancel }), arrayBuffer: arrayBufferSpy })
+    })
+    const resDuring = await GET(
+      new NextRequest("http://localhost/api/community/channels/c1/attachments/att_1", {
+        method: "GET",
+        signal: duringGet.signal,
+      }),
+      ctx(),
+    )
+    expect(resDuring.status).toBe(499)
+    expect(bodyCancel).toHaveBeenCalledOnce()
+    expect(arrayBufferSpy).not.toHaveBeenCalled()
+
+    // Abort mid-arrayBuffer skips retries and returns 499
+    mockR2Get.mockClear()
+    const midAborted = new AbortController()
+    mockR2Get.mockResolvedValueOnce(
+      r2Object({
+        size: 2048,
+        arrayBuffer: async () => {
+          midAborted.abort()
+          throw new Error("Network connection lost.")
+        },
+      }),
+    )
+    const res2 = await GET(
+      new NextRequest("http://localhost/api/community/channels/c1/attachments/att_1", {
+        method: "GET",
+        signal: midAborted.signal,
+      }),
+      ctx(),
+    )
+    expect(res2.status).toBe(499)
+    expect(res2.headers.get("Cache-Control")).toBe("private, no-store")
+    expect(mockR2Get).toHaveBeenCalledTimes(1)
   })
 })
