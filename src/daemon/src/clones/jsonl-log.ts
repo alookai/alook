@@ -220,6 +220,7 @@ export interface PersistedCloneRecord {
   purpose: string;
   createdAt: string;
   externalSessionId?: string;
+  backendId?: string;
 }
 
 export function loadPersistedClones(filePath: string): PersistedCloneRecord[] {
@@ -244,11 +245,15 @@ export function loadPersistedClones(filePath: string): PersistedCloneRecord[] {
       const externalSessionId = typeof rec.externalSessionId === "string" && rec.externalSessionId.trim().length > 0
         ? rec.externalSessionId.trim()
         : undefined;
+      const backendId = typeof rec.backendId === "string" && rec.backendId.trim().length > 0
+        ? rec.backendId.trim()
+        : undefined;
       out.push({
         handle,
         purpose,
         createdAt: rec.createdAt,
         ...(externalSessionId ? { externalSessionId } : {}),
+        ...(backendId ? { backendId } : {}),
       });
     }
     return out;

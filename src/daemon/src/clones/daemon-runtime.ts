@@ -53,8 +53,12 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
       const botMeta = deps.getBot(agentId);
       const runnerKey = deps.getEnrolledKey(agentId);
       if (!botMeta || !runnerKey) return null;
-      const agentState = deps.getManager()?.snapshot().agents[agentId];
+      const manager = deps.getManager();
+      const agentState = manager?.snapshot().agents[agentId];
       const working = agentState ? isActivelyWorking(agentState) : false;
+      const activeBackend = manager?.agentRuntimeConfig(agentId)?.runtime
+        ?? manager?.agentBackendId(agentId)
+        ?? botMeta.runtime;
       return {
         handle: formatHandle(botMeta.name, botMeta.discriminator),
         name: botMeta.name,
@@ -63,6 +67,7 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
         online: true,
         status: working ? { emoji: "🛠️", text: "Working" } : { emoji: "🧠", text: "Main" },
         workingDirectory: deps.workdirFor(agentId),
+        ...(activeBackend ? { backendId: activeBackend } : {}),
         hostConfig: buildBotHostConfig(botMeta),
       };
     },
@@ -89,6 +94,9 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
       if (!activeRuntime || !runnerKey) {
         throw new Error(`runtime unavailable for local clone ${clone.handle}`);
       }
+      const effectiveResumeSessionId = resumeSessionId && clone.backendId === activeRuntime.runtime
+        ? resumeSessionId
+        : undefined;
       const ctx: HostLaunchContext = {
         agentId,
         launchId: voucher.launchId,
@@ -106,7 +114,7 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
         config: {
           ...buildBotHostConfig(botMeta, `@${clone.handle}`),
           runtimeConfig: activeRuntime,
-          ...(resumeSessionId ? { sessionId: resumeSessionId } : {}),
+          ...(effectiveResumeSessionId ? { sessionId: effectiveResumeSessionId } : {}),
         },
       };
       const session = await deps.daemonSessionFactory({
@@ -114,7 +122,7 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
         ctx,
         runtimeConfig: activeRuntime,
       });
-      const backendId = (fallbackBackend ?? activeRuntime.runtime) as BuiltinBackendId;
+      const backendId = activeRuntime.runtime as BuiltinBackendId;
       const configuredModel = runtimeModelName(activeRuntime) ?? manager?.agentCurrentModel(agentId) ?? botMeta?.modelName ?? null;
       return adaptDaemonSessionForClone(session, { backendId, configuredModel });
     },

@@ -458,4 +458,68 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     expect(fs.existsSync(path.join(dir, "bot-p.jsonl"))).toBe(false);
     expect(fs.existsSync(path.join(dir, "bot-p.clones.json"))).toBe(false);
   });
+
+  it("P2-3(a): recovers cleanly from corrupted, truncated, or malformed <agentId>.clones.json and persists backendId alongside externalSessionId", () => {
+    const dir = makeStateDir();
+    const clonesFile = path.join(dir, "bot-corrupt.clones.json");
+
+    // 1. Truncated JSON from an unclean crash -> gracefully yields 0 clones and recovers on next write
+    fs.writeFileSync(clonesFile, '[{"handle":"Elwira#8700#1234","purpose":', "utf8");
+    const store1 = new LocalClonesStore(dir);
+    expect(store1.listClones("bot-corrupt")).toEqual([]);
+    expect(store1.getClone("bot-corrupt", "Elwira#8700#1234")).toBeNull();
+    const recovered = store1.createClone("bot-corrupt", "Elwira#8700", "Recovered clone");
+    store1.setCloneExternalSessionId("bot-corrupt", recovered.handle, "th_codex_9", "codex-cli");
+    store1.closeAll();
+
+    // Verify atomic overwrite restored valid JSON with backendId persisted
+    const store2 = new LocalClonesStore(dir);
+    expect(store2.getClone("bot-corrupt", recovered.handle)).toMatchObject({
+      handle: recovered.handle,
+      purpose: "Recovered clone",
+      externalSessionId: "th_codex_9",
+      backendId: "codex-cli",
+    });
+    // Clearing externalSessionId also clears backendId
+    store2.setCloneExternalSessionId("bot-corrupt", recovered.handle, null);
+    const cleared = store2.getClone("bot-corrupt", recovered.handle);
+    expect(cleared?.externalSessionId).toBeUndefined();
+    expect(cleared?.backendId).toBeUndefined();
+    store2.closeAll();
+
+    // 2. Non-array JSON -> gracefully yields 0 clones
+    fs.writeFileSync(clonesFile, JSON.stringify({ unexpected: true }), "utf8");
+    const store3 = new LocalClonesStore(dir);
+    expect(store3.listClones("bot-corrupt")).toEqual([]);
+    store3.closeAll();
+
+    // 3. Partially valid array -> skips malformed entries while keeping valid records
+    fs.writeFileSync(
+      clonesFile,
+      JSON.stringify([
+        null,
+        { handle: "", purpose: "missing handle", createdAt: "2026-12-13T00:00:00.000Z" },
+        { handle: "Elwira#8700#4321", purpose: 42, createdAt: "2026-12-13T00:00:00.000Z" },
+        {
+          handle: "Elwira#8700#5678",
+          purpose: "Valid entry",
+          createdAt: "2026-12-13T00:00:00.000Z",
+          externalSessionId: "claude-sid-5",
+          backendId: "claude",
+        },
+      ]),
+      "utf8",
+    );
+    const store4 = new LocalClonesStore(dir);
+    expect(store4.listClones("bot-corrupt")).toEqual([
+      {
+        handle: "Elwira#8700#5678",
+        purpose: "Valid entry",
+        status: "idle",
+        createdAt: "2026-12-13T00:00:00.000Z",
+        externalSessionId: "claude-sid-5",
+        backendId: "claude",
+      },
+    ]);
+  });
 });

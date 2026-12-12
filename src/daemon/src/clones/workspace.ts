@@ -107,11 +107,89 @@ export function isResetRequiredError(errOrText: unknown): boolean {
   return false;
 }
 
+const NON_RESUME_ERROR_CODES = new Set(["authentication_required", "incompatible_configuration"]);
+const NON_RESUME_ERROR_RE = /\b(?:authentication_required|incompatible_configuration)\b/i;
+
+export function isNonResumeError(errOrText: unknown): boolean {
+  if (typeof errOrText === "string") {
+    return NON_RESUME_ERROR_CODES.has(errOrText) || NON_RESUME_ERROR_RE.test(errOrText);
+  }
+  if (!errOrText || typeof errOrText !== "object") return false;
+  const obj = errOrText as { code?: unknown; reason?: unknown; message?: unknown };
+  if (typeof obj.code === "string" && NON_RESUME_ERROR_CODES.has(obj.code)) return true;
+  if (typeof obj.reason === "string" && isNonResumeError(obj.reason)) return true;
+  if (typeof obj.message === "string" && isNonResumeError(obj.message)) return true;
+  return false;
+}
+
 const READONLY_SNAPSHOT_NAMES = new Set(["memory.md", "experiences", ".commits.jsonl"]);
 const SYMLINK_REFERENCE_NAMES = new Set([".context_timeline"]);
 
 function sanitizeSegment(value: string): string {
   return value.replace(/[^A-Za-z0-9._-]/g, "_") || "_";
+}
+
+export function cloneAgentWorkspaceDir(workspaceRootDir: string, agentId: string): string {
+  return path.join(workspaceRootDir, sanitizeSegment(agentId));
+}
+
+export function cloneWorkspaceDir(
+  workspaceRootDir: string,
+  agentId: string,
+  cloneHandle: string,
+): string {
+  return path.join(cloneAgentWorkspaceDir(workspaceRootDir, agentId), sanitizeSegment(cloneHandle));
+}
+
+export function listAgentWorkspaceDirNames(workspaceRootDir: string, agentId: string): string[] {
+  try {
+    return fs.readdirSync(cloneAgentWorkspaceDir(workspaceRootDir, agentId));
+  } catch {
+    return [];
+  }
+}
+
+export function pruneOrphanCloneWorkspaces(
+  workspaceRootDir: string,
+  agentId: string,
+  activeCloneHandles: readonly string[],
+): void {
+  const agentDir = cloneAgentWorkspaceDir(workspaceRootDir, agentId);
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(agentDir);
+  } catch {
+    return;
+  }
+  const activeSegments = new Set(activeCloneHandles.map((handle) => sanitizeSegment(handle)));
+  for (const name of entries) {
+    if (activeSegments.has(name)) continue;
+    cleanupCloneWorkspace(path.join(agentDir, name));
+  }
+  if (activeSegments.size === 0) {
+    try { fs.rmdirSync(agentDir); } catch { /* ignore */ }
+  }
+}
+
+export function cleanupRemovedCloneWorkspaces(
+  workspaceRootDir: string,
+  agentId: string,
+  candidateNames: ReadonlySet<string>,
+  keepCloneHandles: readonly string[],
+): void {
+  const agentDir = cloneAgentWorkspaceDir(workspaceRootDir, agentId);
+  const keepSegments = new Set(keepCloneHandles.map((handle) => sanitizeSegment(handle)));
+  for (const name of candidateNames) {
+    if (keepSegments.has(name)) continue;
+    cleanupCloneWorkspace(path.join(agentDir, name));
+  }
+  if (keepSegments.size === 0) {
+    try { fs.rmdirSync(agentDir); } catch { /* ignore */ }
+  }
+}
+
+export function cloneWorkspaceDirName(cloneHandle: string): string {
+  return sanitizeSegment(cloneHandle);
 }
 
 function copyReadOnlyTree(src: string, dest: string): void {
@@ -157,26 +235,32 @@ export function prepareCloneWorkspace(
   cloneHandle: string,
   mainWorkingDirectory: string,
 ): string {
-  const cloneDir = path.join(workspaceRootDir, sanitizeSegment(agentId), sanitizeSegment(cloneHandle));
-  cleanupCloneWorkspace(cloneDir);
+  const cloneDir = cloneWorkspaceDir(workspaceRootDir, agentId, cloneHandle);
   fs.mkdirSync(cloneDir, { recursive: true, mode: 0o700 });
-  if (!mainWorkingDirectory || !fs.existsSync(mainWorkingDirectory)) return cloneDir;
+  try { fs.chmodSync(cloneDir, 0o700); } catch { /* ignore */ }
 
+  const hasMainDir = Boolean(mainWorkingDirectory && fs.existsSync(mainWorkingDirectory));
   for (const name of READONLY_SNAPSHOT_NAMES) {
+    const dest = path.join(cloneDir, name);
+    cleanupCloneWorkspace(dest);
+    if (!hasMainDir) continue;
     const src = path.join(mainWorkingDirectory, name);
     if (!fs.existsSync(src)) continue;
     try {
-      copyReadOnlyTree(src, path.join(cloneDir, name));
+      copyReadOnlyTree(src, dest);
     } catch {
       // Best-effort read-only snapshot.
     }
   }
   for (const name of SYMLINK_REFERENCE_NAMES) {
+    const dest = path.join(cloneDir, name);
+    cleanupCloneWorkspace(dest);
+    if (!hasMainDir) continue;
     const src = path.resolve(mainWorkingDirectory, name);
     if (!fs.existsSync(src)) continue;
     try {
       const stat = fs.statSync(src);
-      fs.symlinkSync(src, path.join(cloneDir, name), stat.isDirectory() ? "dir" : "file");
+      fs.symlinkSync(src, dest, stat.isDirectory() ? "dir" : "file");
     } catch {
       // Best-effort symlink.
     }
@@ -185,7 +269,12 @@ export function prepareCloneWorkspace(
 }
 
 export function cleanupCloneWorkspace(cloneDir: string | null): void {
-  if (!cloneDir || !fs.existsSync(cloneDir)) return;
+  if (!cloneDir) return;
+  try {
+    fs.lstatSync(cloneDir);
+  } catch {
+    return;
+  }
   makeWritableRecursive(cloneDir);
   try {
     fs.rmSync(cloneDir, { recursive: true, force: true });

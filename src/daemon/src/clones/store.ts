@@ -28,6 +28,7 @@ export interface LocalCloneRecord {
   status: LocalCloneStatus;
   createdAt: string;
   externalSessionId?: string;
+  backendId?: string;
 }
 
 export interface LocalClonesStoreOptions {
@@ -35,6 +36,7 @@ export interface LocalClonesStoreOptions {
   maxFileBytes?: number;
   maxConsecutiveCloneTurns?: number;
   maxClonesPerAgent?: number;
+  onAgentLoaded?: (agentId: string, activeCloneHandles: readonly string[]) => void;
 }
 
 export class LocalClonesError extends Error {
@@ -186,6 +188,7 @@ export class LocalClonesStore {
   private readonly maxMessagesPerAgent: number;
   private readonly maxFileBytes: number;
   private readonly maxConsecutiveCloneTurns: number;
+  private readonly onAgentLoaded?: (agentId: string, activeCloneHandles: readonly string[]) => void;
   readonly maxClonesPerAgent: number;
 
   constructor(
@@ -196,6 +199,7 @@ export class LocalClonesStore {
     this.maxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
     this.maxConsecutiveCloneTurns = options.maxConsecutiveCloneTurns ?? DEFAULT_MAX_CONSECUTIVE_CLONE_TURNS;
     this.maxClonesPerAgent = options.maxClonesPerAgent ?? DEFAULT_MAX_CLONES_PER_AGENT;
+    this.onAgentLoaded = options.onAgentLoaded;
     // Intentionally lazy: do NOT read any per-bot JSONL files at startup (0 startup RAM).
   }
 
@@ -222,6 +226,7 @@ export class LocalClonesStore {
         purpose: clone.purpose,
         createdAt: clone.createdAt,
         ...(clone.externalSessionId ? { externalSessionId: clone.externalSessionId } : {}),
+        ...(clone.backendId ? { backendId: clone.backendId } : {}),
       });
     }
     savePersistedClones(this.stateDir, this.clonesFilePath(agentId), records);
@@ -260,6 +265,7 @@ export class LocalClonesStore {
         status: "idle",
         createdAt: persisted.createdAt,
         ...(persisted.externalSessionId ? { externalSessionId: persisted.externalSessionId } : {}),
+        ...(persisted.backendId ? { backendId: persisted.backendId } : {}),
       });
       state.usedHandles.add(lower);
       state.cloneThreads.set(lower, new Set());
@@ -269,6 +275,7 @@ export class LocalClonesStore {
     if (state.index.length > this.maxMessagesPerAgent || state.fileSize > this.maxFileBytes) {
       this.compact(state);
     }
+    this.onAgentLoaded?.(agentId, [...state.clones.values()].map((c) => c.handle));
     return state;
   }
 
@@ -362,16 +369,26 @@ export class LocalClonesStore {
     if (clone) clone.status = status;
   }
 
-  setCloneExternalSessionId(agentId: string, handle: string, externalSessionId: string | null | undefined): void {
+  setCloneExternalSessionId(
+    agentId: string,
+    handle: string,
+    externalSessionId: string | null | undefined,
+    backendId?: string | null,
+  ): void {
     const state = this.getLoadedOrPersistedAgent(agentId);
     const clone = state?.clones.get(normalizeHandle(handle).toLowerCase());
     if (!state || !clone) return;
     const normalized = typeof externalSessionId === "string" && externalSessionId.trim().length > 0
       ? externalSessionId.trim()
       : undefined;
-    if (clone.externalSessionId === normalized) return;
+    const nextBackendId = backendId !== undefined
+      ? (typeof backendId === "string" && backendId.trim().length > 0 ? backendId.trim() : undefined)
+      : (normalized ? clone.backendId : undefined);
+    if (clone.externalSessionId === normalized && clone.backendId === nextBackendId) return;
     if (normalized) clone.externalSessionId = normalized;
     else delete clone.externalSessionId;
+    if (nextBackendId) clone.backendId = nextBackendId;
+    else delete clone.backendId;
     this.persistClones(agentId, state);
   }
 

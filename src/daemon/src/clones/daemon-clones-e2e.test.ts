@@ -6,9 +6,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DaemonFollowedChannelEntry } from "@alook/shared";
 import { makeRuntimeConfig } from "@alook/shared";
 import { createProxyServerApi } from "../cli/proxy-server-api.js";
+import { CredentialBroker } from "../credentials/credential-broker.js";
 import { createDaemon, type CreateDaemonOptions } from "../daemon/create-daemon.js";
-import type { DaemonAgentSession, SessionFactory } from "../manager/index.js";
-import { cleanupCloneWorkspace } from "./workspace.js";
+import { AgentProcessManager, type DaemonAgentSession, type SessionFactory } from "../manager/index.js";
+import { createDaemonLocalCloneRuntime } from "./daemon-runtime.js";
+import { cleanupCloneWorkspace, cloneWorkspaceDir } from "./workspace.js";
 
 class FakeWs {
   readyState = 0;
@@ -1154,5 +1156,157 @@ describe("createDaemon — merge local clones working status and token usage int
       const afterReset = await parentApi.channelMember({ channel: "/.local/clones" });
       expect(afterReset.members.some((m) => m.handle === c2.handle)).toBe(false);
     });
+  });
+
+  it("P2-3(b): parent bot idle_stop hibernation preserves both hibernated and live clones (and their .alook/ state), while explicit parent stop sweeps them", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-parent-idle-stop-"));
+    cleanups.push(() => {
+      cleanupCloneWorkspace(tmpDir);
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    const mainDir = path.join(tmpDir, "main");
+    fs.mkdirSync(mainDir, { recursive: true });
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const parentSessions: ManualDaemonSession[] = [];
+    const cloneSessions: ManualDaemonSession[] = [];
+    const teardownCalls: Array<{ agentId: string; reason: string }> = [];
+    let seq = 0;
+
+    const sessionFactory: SessionFactory = async ({ ctx }) => {
+      fs.mkdirSync(ctx.workingDirectory, { recursive: true });
+      const preMinted = ctx.credentialProxy?.preMintedVoucher;
+      const voucherFile = preMinted
+        ? preMinted.voucherFile
+        : broker.mint(ctx.agentId, ctx.launchId ?? `l-${seq}`, ["read", "send"], "rk_parent").voucherFile;
+      const s = new ManualDaemonSession(
+        `idle-${++seq}`,
+        ctx.workingDirectory,
+        voucherFile,
+        Boolean(preMinted?.clone),
+        ctx.config.sessionId,
+      );
+      if (preMinted?.clone) cloneSessions.push(s);
+      else parentSessions.push(s);
+      return s as unknown as DaemonAgentSession;
+    };
+
+    let manager!: AgentProcessManager;
+    const noopLog = {
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+      debug: () => {},
+      child: () => noopLog,
+    };
+
+    const { runtime: localClones } = createDaemonLocalCloneRuntime({
+      stateRootDir: tmpDir,
+      broker,
+      capabilities: ["read", "send"],
+      agentCliPath: undefined,
+      workdirFor: () => mainDir,
+      daemonSessionFactory: sessionFactory,
+      getBot: () => ({
+        name: "HelperBot",
+        discriminator: "0001",
+        runtime: "codex-cli",
+        modelName: "gpt-5",
+      }),
+      getEnrolledKey: () => "rk_parent",
+      deliverLocalMessage: async (agentId, msg) => manager.deliver(agentId, msg),
+      getManager: () => manager,
+      idleTimeoutMs: 40,
+      log: noopLog as never,
+    });
+
+    manager = new AgentProcessManager({
+      sessionFactory,
+      driverFor: () => ({ id: "codex-cli" } as never),
+      baseContextFor: (agentId) => ({
+        agentId,
+        workingDirectory: mainDir,
+        standingPrompt: "Parent bot",
+        prompt: "",
+        config: { runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli" }) },
+      }),
+      idleTimeoutMs: 60,
+      tickIntervalMs: 15,
+      onAgentTeardown: (agentId, reason) => {
+        teardownCalls.push({ agentId, reason });
+        return localClones.deleteAllClones(agentId);
+      },
+      logger: noopLog as never,
+    });
+    manager.start();
+    cleanups.push(async () => {
+      await localClones.closeAll();
+      await manager.stopAll();
+    });
+
+    // 1. Register & wake parent bot and complete its turn so parent becomes idle-eligible
+    manager.register("bot-parent");
+    manager.deliver("bot-parent", { id: "m-parent-1", text: "boot parent" });
+    await vi.waitFor(() => expect(parentSessions).toHaveLength(1));
+    await vi.waitFor(() => expect(parentSessions[0]!.sentPrompts).toHaveLength(1));
+    parentSessions[0]!.finishTurn();
+
+    // 2. Spawn Clone A -> run 1 turn -> let Clone A idle-hibernate with saved externalSessionId + .alook/ file
+    const cA = await localClones.createClone("bot-parent", "Hibernated clone");
+    const cADir = cloneWorkspaceDir(path.join(tmpDir, "local-clones", "workspaces"), "bot-parent", cA.handle);
+    const cAStateFile = path.join(cADir, ".alook", "pi-durable", "state.sqlite");
+    fs.mkdirSync(path.dirname(cAStateFile), { recursive: true });
+    fs.writeFileSync(cAStateFile, "persisted-clone-a", "utf8");
+
+    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: null, text: `@${cA.handle} task A1` });
+    await vi.waitFor(() => expect(cloneSessions).toHaveLength(1));
+    await vi.waitFor(() => expect(cloneSessions[0]!.sentPrompts).toHaveLength(1));
+    const cASessionId = `bs-${cloneSessions[0]!.id}`;
+    cloneSessions[0]!.finishTurn();
+    await vi.waitFor(() => expect(cloneSessions[0]!.stopped).toBe(true));
+
+    // 3. Spawn Clone B and keep it LIVE & WORKING while parent bot hits idle_stop
+    const cB = await localClones.createClone("bot-parent", "Live working clone");
+    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: null, text: `@${cB.handle} long task B` });
+    await vi.waitFor(() => expect(cloneSessions).toHaveLength(2));
+    await vi.waitFor(() => expect(cloneSessions[1]!.sentPrompts).toHaveLength(1));
+    expect(localClones.hasWorkingClones("bot-parent")).toBe(true);
+
+    // 4. Parent bot voluntarily hibernates via idle_stop
+    await vi.waitFor(() => expect(parentSessions[0]!.stopped).toBe(true), { timeout: 3_000 });
+    await vi.waitFor(() => expect(manager.hasLiveSession("bot-parent")).toBe(false));
+
+    // Assert: idle_stop did NOT call onAgentTeardown and preserved BOTH hibernated Clone A and live Clone B
+    expect(teardownCalls).toEqual([]);
+    expect(localClones.store.getClone("bot-parent", cA.handle)?.externalSessionId).toBe(cASessionId);
+    expect(fs.readFileSync(cAStateFile, "utf8")).toBe("persisted-clone-a");
+    expect(localClones.store.getClone("bot-parent", cB.handle)).not.toBeNull();
+    expect(cloneSessions[1]!.stopped).toBe(false);
+    expect(localClones.hasWorkingClones("bot-parent")).toBe(true);
+
+    // 5. While parent is asleep, waking hibernated Clone A still resumes with cASessionId
+    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: null, text: `@${cA.handle} task A2` });
+    await vi.waitFor(() => expect(cloneSessions).toHaveLength(3));
+    expect(cloneSessions[2]!.requestedResumeSessionId).toBe(cASessionId);
+    await vi.waitFor(() => expect(cloneSessions[2]!.sentPrompts).toHaveLength(1));
+    cloneSessions[2]!.finishTurn();
+
+    // 6. Clone B reports back to parent -> wakes sleeping parent bot cleanly
+    const pulledB = localClones.pullInbox("bot-parent", { isMain: false, cloneHandle: cB.handle });
+    expect(pulledB.messages.length).toBeGreaterThanOrEqual(1);
+    localClones.sendMessage(
+      "bot-parent",
+      { isMain: false, cloneHandle: cB.handle },
+      { threadSeq: null, text: "@HelperBot#0001 task B done" },
+    );
+    cloneSessions[1]!.finishTurn();
+    await vi.waitFor(() => expect(parentSessions).toHaveLength(2));
+    await vi.waitFor(() => expect(parentSessions[1]!.sentPrompts[0]).toContain("task B done"));
+
+    // 7. Explicit parent stop (NOT idle_stop) DOES trigger onAgentTeardown and sweeps both clones + .alook/
+    await manager.stop("bot-parent");
+    expect(teardownCalls.some((c) => c.agentId === "bot-parent" && c.reason === "stop")).toBe(true);
+    expect(localClones.store.listClones("bot-parent")).toEqual([]);
+    expect(fs.existsSync(cADir)).toBe(false);
   });
 });
