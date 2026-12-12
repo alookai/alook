@@ -505,6 +505,7 @@ mod tests {
             "daemon_local_bridge_work_command",
             "daemon_local_bridge_work_subscribe",
             "daemon_local_bridge_work_unsubscribe",
+            "pick_work_directory",
         ];
 
         for cmd in commands {
@@ -516,11 +517,13 @@ mod tests {
             );
         }
 
-        // Streaming uses tauri::ipc::Channel through custom commands; raw core:event:* IPC stays disabled.
+        // Streaming uses tauri::ipc::Channel and folder picking uses pick_work_directory; raw core:event:* and dialog:* IPC stay disabled.
         assert!(!prod_cap.contains("core:event:"));
         assert!(!dev_conf.contains("core:event:"));
+        assert!(!prod_cap.contains("dialog:"));
+        assert!(!dev_conf.contains("dialog:"));
 
-        // Compiled Tauri v2 runtime authority must grant all 5 commands ONLY on main + https://alook.ai.
+        // Compiled Tauri v2 runtime authority must grant all 6 commands ONLY on main + https://alook.ai.
         let mut context: tauri::Context<tauri::Wry> = tauri::generate_context!();
         let authority = context.runtime_authority_mut();
         let production = Origin::Remote {

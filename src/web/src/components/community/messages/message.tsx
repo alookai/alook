@@ -576,7 +576,43 @@ function useMessageRowView({
             ) : m.botError ? (
               <BotErrorCard key={m.id} card={m.botError} readOnly={readOnly} />
             ) : m.workTurn ? (
-              <Suspense fallback={null}>
+              <Suspense
+                fallback={(() => {
+                  const fallbackText = visibleContent.trim()
+                    ? visibleContent
+                    : m.workTurn.blocks
+                        .filter((block) => block.kind === "text")
+                        .map((block) => block.text)
+                        .join("\n\n")
+                        .trim()
+                  if (fallbackText && m.workTurn.status !== "failed") {
+                    return (
+                      <div className="flex min-w-0 flex-col gap-1.5 pt-0.5">
+                        <MessageBody
+                          key={bodyKey ?? m.id}
+                          messageId={m.id}
+                          text={fallbackText}
+                          attachments={m.attachments}
+                          onOpenProfile={onOpenProfile}
+                          perspective={
+                            viewerUserId
+                              ? m.authorId === viewerUserId ? "sender" : "recipient"
+                              : "neutral"
+                          }
+                        />
+                      </div>
+                    )
+                  }
+                  if (m.workTurn.status === "failed") {
+                    return (
+                      <div className="pt-0.5 text-xs text-destructive">
+                        {m.workTurn.error || "Turn failed"}
+                      </div>
+                    )
+                  }
+                  return <div className="h-5 pt-0.5 text-xs text-muted-foreground">Loading turn…</div>
+                })()}
+              >
                 <WorkTurnBlocks
                   messageId={m.id}
                   blocks={m.workTurn.blocks}

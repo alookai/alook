@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useMemo } from "react"
+import { memo, useCallback, useMemo } from "react"
 import { isPresenceOnline, type WorkProjectSummary, type WorkThreadSummary } from "@alook/shared"
 import {
   AlertCircle,
@@ -14,7 +14,9 @@ import {
   Trash2,
 } from "lucide-react"
 import { ProviderLogo } from "@/components/brand/provider-logo"
+import { DropLine } from "@/components/community/drop-line"
 import { CommunityNavigationLink } from "@/components/community/shell/community-navigation-link"
+import { useDndContextMenu } from "@/components/community/use-dnd-context-menu"
 import {
   ContextMenu,
   ContextMenuContent,
@@ -24,13 +26,18 @@ import {
 } from "@/components/ui/context-menu"
 import { IconButton } from "@/components/ui/icon-button"
 import type { MachineSummary } from "@/hooks/community/use-machines"
+import {
+  useWorkSidebarDropZone,
+  useWorkSidebarSortableRow,
+} from "@/hooks/community/use-work-threads-dnd"
 import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { cn } from "@/lib/utils"
 import { formatRelativeWorkTime, WorkMachineLabel, WorkRunningBars } from "./work-running-bars"
+import type { WorkSidebarDragItem, WorkSidebarDropTarget, WorkSidebarRowVariant } from "@/lib/community/work/work-threads-sidebar-dnd"
 
 export const DEFAULT_VISIBLE_THREADS = 5
 
-type ThreadRowVariant = "canonical" | "working" | "pinned"
+type ThreadRowVariant = WorkSidebarRowVariant
 
 export function computeVisibleThreads(
   list: readonly WorkThreadSummary[],
@@ -91,27 +98,70 @@ export const ThreadRow = memo(function ThreadRow({
       : variant === "pinned"
         ? `work-pinned-row-${thread.channelId}`
         : `work-thread-row-${thread.channelId}`
-  const rowSlot =
-    variant === "working"
-      ? "work-working-row"
-      : variant === "pinned"
-        ? "work-pinned-row"
-        : "work-thread-row"
+
+  const dragItem = useMemo<WorkSidebarDragItem>(
+    () => ({
+      kind: "thread",
+      channelId: thread.channelId,
+      title: thread.title || "New thread",
+      projectId: thread.projectId,
+      sourceVariant: variant,
+      pinned: isPinned,
+      archived: isArchived,
+    }),
+    [isArchived, isPinned, thread.channelId, thread.projectId, thread.title, variant],
+  )
+  const resolveDropTarget = useCallback(
+    (placement: "before" | "after"): WorkSidebarDropTarget => ({
+      kind: "thread-row",
+      channelId: thread.channelId,
+      projectId: thread.projectId,
+      placement,
+    }),
+    [thread.channelId, thread.projectId],
+  )
+  const canDragRow = !isArchived
+  const rowDnd = useWorkSidebarSortableRow({
+    item: dragItem,
+    canDrag: canDragRow,
+    resolveDropTarget: variant === "canonical" && !isArchived ? resolveDropTarget : undefined,
+  })
+  const contextMenu = useDndContextMenu({
+    canOpen: true,
+    canDrag: () => canDragRow,
+    suppressOpen: rowDnd.suppressClick,
+  })
 
   return (
-    <ContextMenu>
-      <ContextMenuTrigger render={<div className="group/thread relative flex w-full items-center" />}>
+    <ContextMenu actionsRef={contextMenu.actionsRef} onOpenChange={contextMenu.onOpenChange}>
+      <ContextMenuTrigger
+        {...contextMenu.triggerProps}
+        render={
+          <div
+            ref={rowDnd.setNodeRef}
+            data-dragging={rowDnd.isDragging ? "true" : undefined}
+            onPointerDownCapture={rowDnd.resumeClick}
+            className={cn(
+              "group/thread relative flex w-full items-center",
+              rowDnd.isDragging && "opacity-40",
+            )}
+          />
+        }
+      >
+        {rowDnd.dropLineSide && <DropLine side={rowDnd.dropLineSide} />}
         <CommunityNavigationLink
           href={workThreadHref(thread.channelId)}
           active={active}
           prefetchMode="intent"
-          data-slot={rowSlot}
+          data-slot="work-thread-row"
           data-active={active ? "true" : undefined}
           data-pinned={isPinned ? "true" : undefined}
           data-archived={isArchived ? "true" : undefined}
           data-status={thread.status}
           data-testid={rowTestId}
-          onActivate={() => onSelect(thread.channelId)}
+          onActivate={() => {
+            if (!rowDnd.suppressClick()) onSelect(thread.channelId)
+          }}
           className={cn(
             "flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-1 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7.5",
             active
@@ -263,16 +313,74 @@ export const ProjectGroup = memo(function ProjectGroup({
     () => computeVisibleThreads(threads, activeChannelId, expandedCap || filtering),
     [activeChannelId, expandedCap, filtering, threads],
   )
+  const projectDragItem = useMemo<WorkSidebarDragItem>(
+    () => ({
+      kind: "project",
+      projectId: project.id,
+      title: project.name,
+    }),
+    [project.id, project.name],
+  )
+  const resolveProjectDropTarget = useCallback(
+    (placement: "before" | "after"): WorkSidebarDropTarget => ({
+      kind: "project-row",
+      projectId: project.id,
+      placement,
+    }),
+    [project.id],
+  )
+  const projectZoneTarget = useMemo(
+    () => ({ kind: "project-zone", projectId: project.id }) as const,
+    [project.id],
+  )
+  const canDragProject = !filtering
+  const projectRowDnd = useWorkSidebarSortableRow({
+    item: projectDragItem,
+    canDrag: canDragProject,
+    resolveDropTarget: resolveProjectDropTarget,
+  })
+  const { connectDropZone: connectProjectZone, isOver: isProjectZoneOver } = useWorkSidebarDropZone({
+    target: projectZoneTarget,
+  })
+  const projectContextMenu = useDndContextMenu({
+    canOpen: true,
+    canDrag: () => canDragProject,
+    suppressOpen: projectRowDnd.suppressClick,
+  })
 
   return (
-    <div data-slot="work-project-group" data-project-id={project.id} className="flex flex-col gap-0.5">
-      <ContextMenu>
-        <ContextMenuTrigger render={<div className="w-full" />}>
+    <div
+      ref={connectProjectZone}
+      data-slot="work-project-group"
+      data-project-id={project.id}
+      data-drop-zone={`project:${project.id}`}
+      data-drop-over={isProjectZoneOver ? "true" : undefined}
+      className={cn(
+        "flex flex-col gap-0.5 rounded-md transition-colors",
+        isProjectZoneOver && "bg-primary/5 ring-1 ring-primary/50",
+      )}
+    >
+      <ContextMenu actionsRef={projectContextMenu.actionsRef} onOpenChange={projectContextMenu.onOpenChange}>
+        <ContextMenuTrigger
+          {...projectContextMenu.triggerProps}
+          render={
+            <div
+              ref={projectRowDnd.setNodeRef}
+              data-dragging={projectRowDnd.isDragging ? "true" : undefined}
+              onPointerDownCapture={projectRowDnd.resumeClick}
+              className={cn("relative w-full", projectRowDnd.isDragging && "opacity-40")}
+            />
+          }
+        >
+          {projectRowDnd.dropLineSide && <DropLine side={projectRowDnd.dropLineSide} />}
           <div className="group flex min-h-9 min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent/60 hover:text-foreground sm:min-h-7.5">
             <button
               type="button"
+              data-dnd-drag-activator=""
               aria-expanded={!collapsed}
-              onClick={() => onToggleCollapse(project.id)}
+              onClick={() => {
+                if (!projectRowDnd.suppressClick()) onToggleCollapse(project.id)
+              }}
               className="flex min-w-0 flex-1 items-center gap-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               <ChevronRight

@@ -8,6 +8,7 @@ import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 const LOCAL_STORAGE_OWNER_KEY = "community:localStorageOwner"
 const COLLAPSE_STORAGE_PREFIX = "alook:work-threads:collapsed:"
 const UNREAD_STORAGE_PREFIX = "alook:work-threads:unread:"
+const ORDER_STORAGE_PREFIX = "alook:work-threads:order:"
 const UNDO_TIMEOUT_MS = 5_000
 
 type UnreadStoragePayload = {
@@ -15,11 +16,21 @@ type UnreadStoragePayload = {
   unread: Record<string, true>
 }
 
+export type WorkSidebarOrderPrefs = {
+  projectOrder: string[]
+  threadOrderByGroup: Record<string, string[]>
+}
+
 const EMPTY_COLLAPSE: Record<string, boolean> = {}
 const EMPTY_UNREAD_SET: ReadonlySet<string> = new Set()
+const EMPTY_ORDER_PREFS: WorkSidebarOrderPrefs = {
+  projectOrder: [],
+  threadOrderByGroup: {},
+}
 
 const collapseListeners = new Set<() => void>()
 const unreadListeners = new Set<() => void>()
+const orderListeners = new Set<() => void>()
 
 let cachedCollapseKey = ""
 let cachedCollapseRaw: string | null = null
@@ -29,6 +40,10 @@ let cachedUnreadKey = ""
 let cachedUnreadRaw: string | null = null
 let cachedUnreadPayload: UnreadStoragePayload = { seenAt: {}, unread: {} }
 let cachedUnreadSet: ReadonlySet<string> = EMPTY_UNREAD_SET
+
+let cachedOrderKey = ""
+let cachedOrderRaw: string | null = null
+let cachedOrderVal: WorkSidebarOrderPrefs = EMPTY_ORDER_PREFS
 
 function resolveStorageScope(): string {
   if (typeof window === "undefined") return "default"
@@ -163,6 +178,125 @@ function writeUnreadPayload(key: string, payload: UnreadStoragePayload): void {
   const keys = Object.keys(payload.unread)
   cachedUnreadSet = keys.length > 0 ? new Set(keys) : EMPTY_UNREAD_SET
   for (const listener of unreadListeners) listener()
+}
+
+function parseStringArray(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const entry of raw) {
+    if (typeof entry === "string" && entry.length > 0 && !seen.has(entry)) {
+      seen.add(entry)
+      out.push(entry)
+    }
+  }
+  return out
+}
+
+function parseOrderPrefs(raw: string | null): WorkSidebarOrderPrefs {
+  if (!raw) return EMPTY_ORDER_PREFS
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return EMPTY_ORDER_PREFS
+    const obj = parsed as Record<string, unknown>
+    const projectOrder = parseStringArray(obj.projectOrder)
+    const threadOrderByGroup: Record<string, string[]> = {}
+    if (obj.threadOrderByGroup && typeof obj.threadOrderByGroup === "object" && !Array.isArray(obj.threadOrderByGroup)) {
+      for (const [groupKey, list] of Object.entries(obj.threadOrderByGroup as Record<string, unknown>)) {
+        const cleaned = parseStringArray(list)
+        if (cleaned.length > 0) threadOrderByGroup[groupKey] = cleaned
+      }
+    }
+    if (projectOrder.length === 0 && Object.keys(threadOrderByGroup).length === 0) {
+      return EMPTY_ORDER_PREFS
+    }
+    return { projectOrder, threadOrderByGroup }
+  } catch {
+    return EMPTY_ORDER_PREFS
+  }
+}
+
+function getOrderPrefsSnapshot(): WorkSidebarOrderPrefs {
+  const key = `${ORDER_STORAGE_PREFIX}${resolveStorageScope()}`
+  const raw = readRawStorage(key)
+  if (key === cachedOrderKey && raw === cachedOrderRaw) {
+    return cachedOrderVal
+  }
+  cachedOrderKey = key
+  cachedOrderRaw = raw
+  cachedOrderVal = parseOrderPrefs(raw)
+  return cachedOrderVal
+}
+
+function subscribeOrderPrefs(notify: () => void): () => void {
+  orderListeners.add(notify)
+  const onStorage = (event: StorageEvent) => {
+    const key = `${ORDER_STORAGE_PREFIX}${resolveStorageScope()}`
+    if (event.key === null || event.key === key) notify()
+  }
+  window.addEventListener("storage", onStorage)
+  return () => {
+    orderListeners.delete(notify)
+    window.removeEventListener("storage", onStorage)
+  }
+}
+
+function writeOrderPrefs(next: WorkSidebarOrderPrefs): void {
+  const key = `${ORDER_STORAGE_PREFIX}${resolveStorageScope()}`
+  writeRawStorage(key, next)
+  cachedOrderKey = key
+  cachedOrderRaw = readRawStorage(key)
+  cachedOrderVal = next
+  for (const listener of orderListeners) listener()
+}
+
+export function useWorkSidebarOrderPrefs() {
+  const orderPrefs = useSyncExternalStore(
+    subscribeOrderPrefs,
+    getOrderPrefsSnapshot,
+    () => EMPTY_ORDER_PREFS,
+  )
+
+  const setProjectOrder = useCallback((projectIds: readonly string[]) => {
+    const current = getOrderPrefsSnapshot()
+    const nextProjectOrder = parseStringArray(projectIds)
+    if (
+      nextProjectOrder.length === current.projectOrder.length
+      && nextProjectOrder.every((id, index) => id === current.projectOrder[index])
+    ) {
+      return
+    }
+    writeOrderPrefs({
+      projectOrder: nextProjectOrder,
+      threadOrderByGroup: current.threadOrderByGroup,
+    })
+  }, [])
+
+  const setThreadGroupOrder = useCallback((groupKey: string, channelIds: readonly string[]) => {
+    const current = getOrderPrefsSnapshot()
+    const nextGroupOrder = parseStringArray(channelIds)
+    const prevGroupOrder = current.threadOrderByGroup[groupKey] ?? []
+    if (
+      nextGroupOrder.length === prevGroupOrder.length
+      && nextGroupOrder.every((id, index) => id === prevGroupOrder[index])
+    ) {
+      return
+    }
+    const nextThreadOrderByGroup = { ...current.threadOrderByGroup }
+    if (nextGroupOrder.length > 0) nextThreadOrderByGroup[groupKey] = nextGroupOrder
+    else delete nextThreadOrderByGroup[groupKey]
+    writeOrderPrefs({
+      projectOrder: current.projectOrder,
+      threadOrderByGroup: nextThreadOrderByGroup,
+    })
+  }, [])
+
+  return {
+    projectOrder: orderPrefs.projectOrder,
+    threadOrderByGroup: orderPrefs.threadOrderByGroup,
+    setProjectOrder,
+    setThreadGroupOrder,
+  }
 }
 
 export function useWorkProjectCollapseOverrides() {

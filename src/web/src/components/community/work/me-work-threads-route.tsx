@@ -20,6 +20,10 @@ const AddWorkProjectDialog = lazy(() =>
   import("./add-work-project-dialog").then((mod) => ({ default: mod.AddWorkProjectDialog })),
 )
 
+if (typeof window !== "undefined") {
+  void import("./work-turn-blocks")
+}
+
 export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = true }: {
   channelId?: string | null; routeCommitted?: boolean
 }) {

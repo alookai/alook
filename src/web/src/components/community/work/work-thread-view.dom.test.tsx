@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
   toastDismiss: vi.fn(),
   toastError: vi.fn(),
+  navigatePath: vi.fn(),
   machineStatus: "online" as "online" | "offline",
   wsStatus: "connected" as "connected" | "reconnecting" | "failed",
   messages: [] as Array<{ id: string; content?: string; workTurn?: { turnId: string; runtime: string } }>,
@@ -76,6 +77,7 @@ vi.mock("@/stores/community", () => ({
     previewAttachment: vi.fn(),
     openProfile: vi.fn(),
     goBackMobile: vi.fn(),
+    navigatePath: mocks.navigatePath,
   }),
 }))
 vi.mock("@/hooks/community/use-machines", () => ({
@@ -129,14 +131,16 @@ vi.mock("@/components/community/messages/markdown/message-body", () => ({
 }))
 vi.mock("@/components/community/messages/composer/composer", () => ({
   Composer: ({
+    channel,
     placeholder,
     onDeferredSubmit,
   }: {
+    channel: string
     placeholder?: string
     onDeferredSubmit: (md: string, atts?: unknown[], mentionType?: "everyone", meta?: { inferredReplyToId?: string }) => Promise<void>
   }) => {
     mocks.lastSubmit = onDeferredSubmit
-    return <div data-testid="mock-composer" data-placeholder={placeholder} />
+    return <div data-testid="mock-composer" data-channel={channel} data-placeholder={placeholder} />
   },
 }))
 vi.mock("@/hooks/community/use-work-threads", async () => {
@@ -556,10 +560,15 @@ describe("WorkThreadView (Route B)", () => {
     )
 
     view1.unmount()
-    fireEvent.keyDown(window, { key: "z", ctrlKey: true })
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "z", ctrlKey: true })
+      await Promise.resolve()
+    })
     expect(mocks.updateThreadAsync).toHaveBeenLastCalledWith({ channelId: "ch_wt_1", archived: false })
+    expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/threads/ch_wt_1")
 
-    // 2. Archive -> unmount -> toast Undo button click restores thread and surfaces errors via .catch
+    // 2. Archive -> unmount -> toast Undo button click restores thread and surfaces errors via .catch without navigating
+    mocks.navigatePath.mockClear()
     let lastUndoClick: (() => void) | undefined
     mocks.toast.mockImplementation((_label: string, opts?: { action?: { onClick?: () => void } }) => {
       lastUndoClick = opts?.action?.onClick
@@ -579,6 +588,18 @@ describe("WorkThreadView (Route B)", () => {
     expect(mocks.updateThreadAsync).toHaveBeenLastCalledWith({ channelId: "ch_wt_1", archived: false })
     expect(mocks.toastDismiss).toHaveBeenCalledWith("toast_undo_2")
     expect(mocks.toastError).toHaveBeenCalled()
+    expect(mocks.navigatePath).not.toHaveBeenCalled()
+  })
+
+  it("keeps Composer channel prop stable on channelId across Turn 1 auto-title rename", () => {
+    mocks.threads = [runningThread({ title: "New thread", status: "idle", activeTurnId: null })]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-channel", "ch_wt_1")
+
+    // Turn 1 auto-title arrives while composer is mounted
+    mocks.threads = [runningThread({ title: "Investigate mobile scroll jump", status: "running", activeTurnId: "turn_1" })]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-channel", "ch_wt_1")
   })
 
   it("renders local terminal work:turn_done immediately with unlocked composer and atomically hides it when cloud message lands", () => {

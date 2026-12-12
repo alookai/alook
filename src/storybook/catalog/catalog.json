@@ -6761,7 +6761,9 @@
       "application": "Web",
       "candidates": [
         "AddWorkProjectDialog",
-        "WorkThreadsSidebar"
+        "WorkThreadsSidebar",
+        "WorkThreadsSidebarBody",
+        "WorkThreadsSidebarSections"
       ],
       "kind": "direct",
       "examples": [

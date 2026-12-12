@@ -3,15 +3,18 @@
 import { useContext, useState, type SyntheticEvent } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
 import { isPresenceOnline, WORK_CWD_MAX_LENGTH, WORK_PROJECT_NAME_MAX_LENGTH, type WorkProjectSummary } from "@alook/shared"
-import { FolderPlus } from "lucide-react"
+import { isDesktop, isTauri } from "@alook/shared/mode"
+import { FolderOpen, FolderPlus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { PresenceStatus } from "@/components/community/presence-status"
+import { useLocalBridgeStatus, usePickWorkDirectorySupported } from "@/hooks/community/use-work-local-win"
 import { checkWorkProjectCwd, useCreateWorkProject } from "@/hooks/community/use-work-threads"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
+import { isLocalWorkThread, pickWorkDirectory } from "@/lib/community/notifications/desktop-local-work-bridge"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 
 function inferProjectName(cwd: string): string {
@@ -28,10 +31,35 @@ export function AddWorkProjectDialog({ open, onOpenChange, machines, currentUser
   const [cwd, setCwd] = useState("")
   const [name, setName] = useState("")
   const [submitting, setSubmitting] = useState(false)
+  const [pickingDirectory, setPickingDirectory] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const createProject = useCreateWorkProject()
+  const localBridge = useLocalBridgeStatus()
+  const pickDirectorySupported = usePickWorkDirectorySupported()
   const selectedMachine = machines.find((m) => m.id === machineId) ?? machines[0]
   const effectiveMachineId = selectedMachine?.id ?? ""
+  const showBrowseButton =
+    isTauri()
+    && isDesktop()
+    && pickDirectorySupported
+    && isLocalWorkThread(localBridge, effectiveMachineId, resolvedUserId)
+
+  const handleBrowseDirectory = async () => {
+    if (pickingDirectory || submitting || createProject.isPending) return
+    setPickingDirectory(true)
+    try {
+      const selected = await pickWorkDirectory({
+        defaultPath: cwd.trim() || undefined,
+        title: "Select project directory",
+      })
+      if (selected) {
+        setCwd(selected)
+        setError(null)
+      }
+    } finally {
+      setPickingDirectory(false)
+    }
+  }
 
   const handleSubmit = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -98,7 +126,22 @@ export function AddWorkProjectDialog({ open, onOpenChange, machines, currentUser
           )}
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="work-project-cwd">Directory path</Label>
-            <Input id="work-project-cwd" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="~/work/my-repo" maxLength={WORK_CWD_MAX_LENGTH} className="font-mono text-sm" autoFocus />
+            <div className="flex items-center gap-2">
+              <Input id="work-project-cwd" value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="~/work/my-repo" maxLength={WORK_CWD_MAX_LENGTH} className="min-w-0 flex-1 font-mono text-sm" autoFocus />
+              {showBrowseButton && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  data-testid="work-browse-directory-button"
+                  disabled={pickingDirectory || submitting || createProject.isPending}
+                  onClick={() => { void handleBrowseDirectory() }}
+                  className="shrink-0"
+                >
+                  <FolderOpen className="size-4" />
+                  <span>Browse…</span>
+                </Button>
+              )}
+            </div>
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="work-project-name">Display name (optional)</Label>

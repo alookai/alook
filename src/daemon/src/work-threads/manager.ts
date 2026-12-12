@@ -340,7 +340,6 @@ export class WorkThreadManager {
     if (entry) {
       const sameModel = entry.spec.model === spec.model || (spec.model !== null && entry.resolvedModel === spec.model);
       const sameBase = entry.spec.runtime === spec.runtime && entry.spec.cwd === spec.cwd && sameModel && entry.spec.systemPromptAppend === spec.systemPromptAppend;
-      if (sameBase && entry.spec.model !== spec.model) entry.spec = { ...entry.spec, model: spec.model };
       if (sameBase && entry.spec.effort !== spec.effort) {
         const res = await entry.session.updateSettings?.({ reasoningEffort: spec.effort }).catch(() => null);
         if (this.closing) return;
@@ -348,7 +347,7 @@ export class WorkThreadManager {
           resumeSessionId = entry.externalSessionId ?? resumeSessionId;
           entry = undefined;
         } else if (res && (res.status === "applied" || res.status === "acknowledged")) {
-          entry.spec = spec;
+          entry.spec = { ...entry.spec, effort: spec.effort };
         } else {
           resumeSessionId = entry.externalSessionId ?? resumeSessionId;
           await this.closeSession(cmd.channelId, "reset");

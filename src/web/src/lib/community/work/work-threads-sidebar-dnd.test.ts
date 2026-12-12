@@ -1,0 +1,289 @@
+import { describe, expect, it } from "vitest"
+import type { WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
+import {
+  canDropOnWorkSidebarTarget,
+  reorderListByPlacement,
+  resolveWorkSidebarDrop,
+  resolveWorkSidebarPlacement,
+  sortProjectsWithCustomOrder,
+  sortThreadsWithCustomOrder,
+  WORK_SCRATCH_GROUP_KEY,
+  workProjectGroupKey,
+  type WorkSidebarDragItem,
+  type WorkSidebarDropContext,
+} from "./work-threads-sidebar-dnd"
+
+function makeProject(id: string, name: string, createdAt: string): WorkProjectSummary {
+  return {
+    id,
+    machineId: "m_1",
+    name,
+    cwd: `~/work/${name}`,
+    gitBranch: "main",
+    defaultRuntime: "codex",
+    defaultModel: null,
+    defaultEffort: null,
+    createdAt,
+    updatedAt: createdAt,
+  }
+}
+
+function makeThread(channelId: string, projectId: string | null, updatedAt: string): WorkThreadSummary {
+  return {
+    channelId,
+    title: channelId,
+    projectId,
+    machineId: "m_1",
+    cwd: projectId ? `~/work/${projectId}` : null,
+    gitBranch: null,
+    runtime: "codex",
+    model: null,
+    effort: null,
+    status: "idle",
+    activeTurnId: null,
+    lastError: null,
+    pinnedAt: null,
+    archivedAt: null,
+    lastMessageAt: updatedAt,
+    createdAt: updatedAt,
+    updatedAt,
+  }
+}
+
+const baseContext: WorkSidebarDropContext = {
+  orderedProjectIds: ["proj_a", "proj_b", "proj_c"],
+  threadIdsByGroup: {
+    [workProjectGroupKey("proj_a")]: ["ch_a1", "ch_a2", "ch_a3"],
+    [workProjectGroupKey("proj_b")]: ["ch_b1", "ch_b2"],
+    [WORK_SCRATCH_GROUP_KEY]: ["ch_s1", "ch_s2"],
+  },
+  filtering: false,
+}
+
+describe("work-threads-sidebar-dnd", () => {
+  it("sorts projects and threads with persisted custom order while falling back stably for unseen IDs", () => {
+    const projects = [
+      makeProject("proj_old", "alpha", "2026-12-12T01:00:00.000Z"),
+      makeProject("proj_mid", "beta", "2026-12-12T05:00:00.000Z"),
+      makeProject("proj_new", "gamma", "2026-12-12T09:00:00.000Z"),
+    ]
+    expect(sortProjectsWithCustomOrder(projects, []).map((p) => p.id)).toEqual([
+      "proj_new",
+      "proj_mid",
+      "proj_old",
+    ])
+    expect(sortProjectsWithCustomOrder(projects, ["proj_old", "proj_deleted", "proj_mid"]).map((p) => p.id)).toEqual([
+      "proj_new",
+      "proj_old",
+      "proj_mid",
+    ])
+
+    const threads = [
+      makeThread("ch_3", "proj_a", "2026-12-12T09:00:00.000Z"),
+      makeThread("ch_2", "proj_a", "2026-12-12T08:00:00.000Z"),
+      makeThread("ch_1", "proj_a", "2026-12-12T07:00:00.000Z"),
+    ]
+    expect(sortThreadsWithCustomOrder(threads, undefined).map((t) => t.channelId)).toEqual(["ch_3", "ch_2", "ch_1"])
+    expect(sortThreadsWithCustomOrder(threads, ["ch_1", "ch_stale", "ch_2"]).map((t) => t.channelId)).toEqual([
+      "ch_3",
+      "ch_1",
+      "ch_2",
+    ])
+  })
+
+  it("reorders lists by placement and ignores no-op adjacent moves", () => {
+    expect(reorderListByPlacement(["a", "b", "c"], "c", "a", "before")).toEqual(["c", "a", "b"])
+    expect(reorderListByPlacement(["a", "b", "c"], "a", "c", "after")).toEqual(["b", "c", "a"])
+    expect(reorderListByPlacement(["a", "b", "c"], "a", "b", "before")).toBeNull()
+    expect(reorderListByPlacement(["a", "b", "c"], "b", "a", "after")).toBeNull()
+    expect(reorderListByPlacement(["a", "b", "c"], "a", "a", "before")).toBeNull()
+    expect(reorderListByPlacement(["a", "b", "c"], "z", "a", "before")).toBeNull()
+  })
+
+  it("computes row placement with midpoint deadband hysteresis", () => {
+    const rect = { top: 100, height: 40 }
+    expect(resolveWorkSidebarPlacement(110, rect, null)).toBe("before")
+    expect(resolveWorkSidebarPlacement(130, rect, null)).toBe("after")
+    // Within 6px of midpoint (120) preserves previous placement
+    expect(resolveWorkSidebarPlacement(123, rect, "before")).toBe("before")
+    expect(resolveWorkSidebarPlacement(117, rect, "after")).toBe("after")
+    expect(resolveWorkSidebarPlacement(128, rect, "before")).toBe("after")
+  })
+
+  it("resolves project reorder drops and rejects invalid project targets", () => {
+    const dragProject: WorkSidebarDragItem = { kind: "project", projectId: "proj_c", title: "C" }
+    expect(
+      resolveWorkSidebarDrop(dragProject, { kind: "project-row", projectId: "proj_a", placement: "before" }, baseContext),
+    ).toEqual({ type: "reorder-projects", projectOrder: ["proj_c", "proj_a", "proj_b"] })
+
+    // Filtering disables project reorder
+    expect(
+      resolveWorkSidebarDrop(
+        dragProject,
+        { kind: "project-row", projectId: "proj_a", placement: "before" },
+        { ...baseContext, filtering: true },
+      ),
+    ).toBeNull()
+
+    // Projects cannot drop on Pinned, Archived, Scratch, or thread rows
+    expect(canDropOnWorkSidebarTarget(dragProject, { kind: "pinned-zone" }, baseContext)).toBe(false)
+    expect(canDropOnWorkSidebarTarget(dragProject, { kind: "archived-zone" }, baseContext)).toBe(false)
+    expect(canDropOnWorkSidebarTarget(dragProject, { kind: "scratch-zone" }, baseContext)).toBe(false)
+    expect(
+      canDropOnWorkSidebarTarget(
+        dragProject,
+        { kind: "thread-row", channelId: "ch_a1", projectId: "proj_a", placement: "before" },
+        baseContext,
+      ),
+    ).toBe(false)
+  })
+
+  it("resolves intra-group thread reorder and blocks cross-project or project-scratch drops safely", () => {
+    const dragProjAThread: WorkSidebarDragItem = {
+      kind: "thread",
+      channelId: "ch_a3",
+      title: "A3",
+      projectId: "proj_a",
+      sourceVariant: "canonical",
+      pinned: false,
+      archived: false,
+    }
+    expect(
+      resolveWorkSidebarDrop(
+        dragProjAThread,
+        { kind: "thread-row", channelId: "ch_a1", projectId: "proj_a", placement: "before" },
+        baseContext,
+      ),
+    ).toEqual({
+      type: "reorder-threads",
+      groupKey: workProjectGroupKey("proj_a"),
+      threadOrder: ["ch_a3", "ch_a1", "ch_a2"],
+    })
+
+    // Cross-project drag is a safe no-op
+    expect(
+      resolveWorkSidebarDrop(
+        dragProjAThread,
+        { kind: "thread-row", channelId: "ch_b1", projectId: "proj_b", placement: "before" },
+        baseContext,
+      ),
+    ).toBeNull()
+
+    // Project -> Scratch drag is a safe no-op
+    expect(
+      resolveWorkSidebarDrop(
+        dragProjAThread,
+        { kind: "thread-row", channelId: "ch_s1", projectId: null, placement: "before" },
+        baseContext,
+      ),
+    ).toBeNull()
+    expect(resolveWorkSidebarDrop(dragProjAThread, { kind: "scratch-zone" }, baseContext)).toBeNull()
+    expect(resolveWorkSidebarDrop(dragProjAThread, { kind: "project-zone", projectId: "proj_b" }, baseContext)).toBeNull()
+
+    // Intra-Scratch reorder works cleanly
+    const dragScratchThread: WorkSidebarDragItem = {
+      kind: "thread",
+      channelId: "ch_s2",
+      title: "S2",
+      projectId: null,
+      sourceVariant: "canonical",
+      pinned: false,
+      archived: false,
+    }
+    expect(
+      resolveWorkSidebarDrop(
+        dragScratchThread,
+        { kind: "thread-row", channelId: "ch_s1", projectId: null, placement: "before" },
+        baseContext,
+      ),
+    ).toEqual({
+      type: "reorder-threads",
+      groupKey: WORK_SCRATCH_GROUP_KEY,
+      threadOrder: ["ch_s2", "ch_s1"],
+    })
+  })
+
+  it("resolves drag to Pinned, drag out of Pinned to Project/Scratch, drag to Archived, and rejects archived threads", () => {
+    const activeThread: WorkSidebarDragItem = {
+      kind: "thread",
+      channelId: "ch_a1",
+      title: "A1",
+      projectId: "proj_a",
+      sourceVariant: "canonical",
+      pinned: false,
+      archived: false,
+    }
+    expect(resolveWorkSidebarDrop(activeThread, { kind: "pinned-zone" }, baseContext)).toEqual({
+      type: "pin-thread",
+      channelId: "ch_a1",
+    })
+    expect(resolveWorkSidebarDrop(activeThread, { kind: "archived-zone" }, baseContext)).toEqual({
+      type: "archive-thread",
+      channelId: "ch_a1",
+    })
+
+    // Already-pinned thread dragged onto Pinned is a no-op
+    const pinnedRowItem: WorkSidebarDragItem = {
+      kind: "thread",
+      channelId: "ch_a1",
+      title: "A1",
+      projectId: "proj_a",
+      sourceVariant: "pinned",
+      pinned: true,
+      archived: false,
+    }
+    expect(resolveWorkSidebarDrop(pinnedRowItem, { kind: "pinned-zone" }, baseContext)).toBeNull()
+
+    // Dragging a pinned thread out of Pinned onto Project, Scratch, project header, or thread row unpins it
+    expect(resolveWorkSidebarDrop(pinnedRowItem, { kind: "project-zone", projectId: "proj_a" }, baseContext)).toEqual({
+      type: "unpin-thread",
+      channelId: "ch_a1",
+    })
+    expect(resolveWorkSidebarDrop(pinnedRowItem, { kind: "scratch-zone" }, baseContext)).toEqual({
+      type: "unpin-thread",
+      channelId: "ch_a1",
+    })
+    expect(
+      resolveWorkSidebarDrop(pinnedRowItem, { kind: "project-row", projectId: "proj_a", placement: "before" }, baseContext),
+    ).toEqual({
+      type: "unpin-thread",
+      channelId: "ch_a1",
+    })
+    expect(
+      resolveWorkSidebarDrop(
+        pinnedRowItem,
+        { kind: "thread-row", channelId: "ch_a2", projectId: "proj_a", placement: "after" },
+        baseContext,
+      ),
+    ).toEqual({
+      type: "unpin-thread",
+      channelId: "ch_a1",
+    })
+
+    // Dragging a pinned thread onto Archived archives it
+    expect(resolveWorkSidebarDrop(pinnedRowItem, { kind: "archived-zone" }, baseContext)).toEqual({
+      type: "archive-thread",
+      channelId: "ch_a1",
+    })
+
+    // Archived threads cannot be pinned, unpinned, reordered, or re-archived
+    const archivedItem: WorkSidebarDragItem = {
+      kind: "thread",
+      channelId: "ch_old",
+      title: "Old",
+      projectId: "proj_a",
+      sourceVariant: "canonical",
+      pinned: false,
+      archived: true,
+    }
+    expect(resolveWorkSidebarDrop(archivedItem, { kind: "pinned-zone" }, baseContext)).toBeNull()
+    expect(resolveWorkSidebarDrop(archivedItem, { kind: "archived-zone" }, baseContext)).toBeNull()
+    expect(
+      resolveWorkSidebarDrop(
+        archivedItem,
+        { kind: "thread-row", channelId: "ch_a1", projectId: "proj_a", placement: "before" },
+        baseContext,
+      ),
+    ).toBeNull()
+  })
+})

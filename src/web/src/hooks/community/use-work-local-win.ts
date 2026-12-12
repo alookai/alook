@@ -23,6 +23,7 @@ import {
 import {
   generateLocalWorkId,
   isLocalWorkThread,
+  isPickWorkDirectorySupported,
   localWorkAckSync,
   localWorkCancelUnsynced,
   localWorkCheckCwd,
@@ -32,6 +33,7 @@ import {
   localWorkSteer,
   localWorkStop,
   subscribeLocalWorkEvents,
+  subscribePickWorkDirectorySupport,
 } from "@/lib/community/notifications/desktop-local-work-bridge"
 import {
   handleLocalWorkFrame,
@@ -169,7 +171,7 @@ function findCachedThread(queryClient: QueryClient, channelId: string): WorkThre
     ?.threads.find((t) => t.channelId === channelId)
 }
 
-function useLocalBridgeStatus(): LocalBridgeStatus {
+export function useLocalBridgeStatus(): LocalBridgeStatus {
   const status = useSyncExternalStore(
     subscribeLocalBridgeStatus,
     getCachedLocalBridgeStatus,
@@ -180,6 +182,14 @@ function useLocalBridgeStatus(): LocalBridgeStatus {
     void ensureLocalBridgeStatus()
   }, [])
   return status
+}
+
+export function usePickWorkDirectorySupported(): boolean {
+  return useSyncExternalStore(
+    subscribePickWorkDirectorySupport,
+    isPickWorkDirectorySupported,
+    () => false,
+  )
 }
 
 export function useLocalWorkBridgeSubscription(

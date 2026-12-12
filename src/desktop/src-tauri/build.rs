@@ -21,6 +21,7 @@ fn main() {
             "daemon_local_bridge_work_command",
             "daemon_local_bridge_work_subscribe",
             "daemon_local_bridge_work_unsubscribe",
+            "pick_work_directory",
             "set_window_theme",
             "close_splashscreen",
             "desktop_clipboard_write_image",

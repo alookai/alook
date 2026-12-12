@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render } from "@/test/react-dom-harness"
+import { DndProvider } from "react-dnd"
+import { TestBackend, type TestBackendImpl } from "react-dnd-test-backend"
+import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { useWorkUndoAction } from "@/hooks/community/use-work-threads-prefs"
 import { WorkThreadsSidebar } from "./work-threads-sidebar"
 
 const mocks = vi.hoisted(() => ({
   createThread: vi.fn(),
   updateThread: vi.fn(),
+  updateThreadAsync: vi.fn(),
   deleteThread: vi.fn(),
   deleteProject: vi.fn(),
   dataOverride: null as null | { projects: unknown[]; threads: unknown[] },
@@ -75,7 +78,7 @@ vi.mock("@/hooks/community/use-work-threads", async () => {
     data: mocks.dataOverride ?? DEFAULT_DATA,
   }),
   useCreateWorkThread: () => ({ isPending: false, mutateAsync: mocks.createThread }),
-  useUpdateWorkThread: () => ({ mutate: mocks.updateThread }),
+  useUpdateWorkThread: () => ({ mutate: mocks.updateThread, mutateAsync: mocks.updateThreadAsync }),
   useDeleteWorkThread: () => ({ mutate: mocks.deleteThread }),
   useDeleteWorkProject: () => ({ mutate: mocks.deleteProject }),
   useCreateWorkProject: () => ({ isPending: false, mutateAsync: vi.fn() }),
@@ -103,6 +106,7 @@ vi.mock("@/hooks/community/use-machines", () => ({
 describe("WorkThreadsSidebar (Route B)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.updateThreadAsync.mockResolvedValue({})
     mocks.dataOverride = null
     window.localStorage.clear()
   })
@@ -219,7 +223,7 @@ describe("WorkThreadsSidebar (Route B)", () => {
     }
   })
 
-  it("surfaces Working shelf (waiting_input first with unique work-thread-row testids), Pinned, and collapsible Archived with Undo Ctrl+Z", () => {
+  it("surfaces Working shelf (waiting_input first with unique work-thread-row testids), Pinned, and collapsible Archived with Undo Ctrl+Z", async () => {
     mocks.updateThread.mockImplementation((_input: unknown, opts?: { onSuccess?: () => void }) => {
       opts?.onSuccess?.()
     })
@@ -311,43 +315,69 @@ describe("WorkThreadsSidebar (Route B)", () => {
       ],
     }
 
-    const view = render(<WorkThreadsSidebar activeChannelId="ch_run" onSelectThread={vi.fn()} />)
+    const onSelect = vi.fn()
+    const onDeletedActive = vi.fn()
+    const view = render(
+      <WorkThreadsSidebar
+        activeChannelId="ch_run"
+        onSelectThread={onSelect}
+        onDeletedActiveThread={onDeletedActive}
+      />,
+    )
 
-    // Working shelf appears with waiting_input ordered before running; canonical work-thread-row-* stays unique
+    // Working shelf appears with waiting_input ordered before running; all rows carry data-slot="work-thread-row" while keeping unique testids
     const workingShelf = view.getByTestId("work-working-shelf")
-    const workingRows = Array.from(workingShelf.querySelectorAll('[data-slot="work-working-row"]'))
+    const workingRows = Array.from(workingShelf.querySelectorAll('[data-slot="work-thread-row"]'))
     expect(workingRows.map((el) => el.getAttribute("data-testid"))).toEqual([
       "work-working-row-ch_wait",
       "work-working-row-ch_run",
     ])
+    expect(view.getByTestId("work-working-row-ch_run")).toHaveAttribute("data-slot", "work-thread-row")
+    expect(view.getByTestId("work-working-row-ch_run")).toHaveAttribute("data-active", "true")
     expect(view.getAllByTestId("work-thread-row-ch_run")).toHaveLength(1)
     expect(view.getAllByTestId("work-thread-row-ch_wait")).toHaveLength(1)
     expect(view.getByTestId("work-thread-waiting-badge-ch_wait")).toHaveTextContent("Input")
 
-    // Pinned section surfaces pinned threads
-    expect(view.getByTestId("work-pinned-section")).toBeInTheDocument()
-    expect(view.getByTestId("work-pinned-row-ch_run")).toBeInTheDocument()
+    // Pinned section surfaces pinned threads with consistent work-thread-row slot and active state
+    expect(view.getByTestId("work-pinned-section")).toHaveAttribute("data-drop-zone", "pinned")
+    const pinnedRow = view.getByTestId("work-pinned-row-ch_run")
+    expect(pinnedRow).toHaveAttribute("data-slot", "work-thread-row")
+    expect(pinnedRow).toHaveAttribute("data-active", "true")
 
     // Collapsing proj_b surfaces amber waiting count summary badge
     fireEvent.click(view.getByText("beta").closest("button")!)
     expect(view.getByTestId("work-project-waiting-proj_b")).toHaveTextContent("1")
 
     // Archived section starts collapsed and expands on click
+    expect(view.getByTestId("work-archived-section")).toHaveAttribute("data-drop-zone", "archived")
     expect(view.queryByTestId("work-thread-row-ch_arch")).toBeNull()
     fireEvent.click(view.getByTestId("work-archived-toggle"))
     expect(view.getByTestId("work-thread-row-ch_arch")).toBeInTheDocument()
 
-    // Archiving a thread triggers PATCH { archived: true } and 5s Undo via Ctrl+Z restores { archived: false }
+    // Archiving active thread triggers PATCH { archived: true } + navigates away; Undo Ctrl+Z restores { archived: false } AND re-selects it
     fireEvent.click(view.getByTestId("work-thread-archive-action-ch_run"))
     expect(mocks.updateThread).toHaveBeenCalledWith(
       { channelId: "ch_run", archived: true },
       expect.any(Object),
     )
-    fireEvent.keyDown(window, { key: "z", ctrlKey: true })
-    expect(mocks.updateThread).toHaveBeenLastCalledWith(
-      { channelId: "ch_run", archived: false },
-      expect.any(Object),
-    )
+    expect(onDeletedActive).toHaveBeenCalledWith("ch_wait")
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "z", ctrlKey: true })
+      await Promise.resolve()
+    })
+    expect(mocks.updateThreadAsync).toHaveBeenLastCalledWith({ channelId: "ch_run", archived: false })
+    expect(onSelect).toHaveBeenCalledWith("ch_run")
+
+    // Archiving a non-active thread + Undo restores it WITHOUT hijacking active navigation
+    onSelect.mockClear()
+    fireEvent.click(view.getByText("beta").closest("button")!)
+    fireEvent.click(view.getByTestId("work-thread-archive-action-ch_wait"))
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "z", ctrlKey: true })
+      await Promise.resolve()
+    })
+    expect(mocks.updateThreadAsync).toHaveBeenLastCalledWith({ channelId: "ch_wait", archived: false })
+    expect(onSelect).not.toHaveBeenCalled()
   })
 
   it("tracks background completion unread dots, persists collapse overrides, and keeps project order stable", () => {
@@ -482,11 +512,8 @@ describe("WorkThreadsSidebar (Route B)", () => {
     // Single Ctrl+Z on window fires ONLY the latest (Sidebar) undo
     fireEvent.keyDown(window, { key: "z", ctrlKey: true })
     expect(viewUndo).not.toHaveBeenCalled()
-    expect(mocks.updateThread).toHaveBeenCalledTimes(2)
-    expect(mocks.updateThread).toHaveBeenLastCalledWith(
-      { channelId: "ch_wt_1", archived: false },
-      expect.any(Object),
-    )
+    expect(mocks.updateThreadAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.updateThreadAsync).toHaveBeenLastCalledWith({ channelId: "ch_wt_1", archived: false })
   })
 
   it("avoids false unread dots on initial waiting_input load, metadata edits on empty threads, unarchiving, and active completions", () => {
@@ -656,5 +683,274 @@ describe("WorkThreadsSidebar (Route B)", () => {
     } finally {
       setItemSpy.mockRestore()
     }
+  })
+
+  it("applies persisted custom project/thread ordering and supports react-dnd reorder, pin, unpin, and archive drops", async () => {
+    mocks.updateThread.mockImplementation((_input: unknown, opts?: { onSuccess?: () => void }) => {
+      opts?.onSuccess?.()
+    })
+
+    window.localStorage.setItem(
+      "alook:work-threads:order:default",
+      JSON.stringify({
+        projectOrder: ["proj_b", "proj_a"],
+        threadOrderByGroup: {
+          "project:proj_a": ["ch_a2", "ch_a1"],
+          scratch: ["ch_s2", "ch_s1"],
+        },
+      }),
+    )
+
+    mocks.dataOverride = {
+      projects: [
+        {
+          id: "proj_a",
+          machineId: "m_1",
+          name: "alpha",
+          cwd: "~/work/alpha",
+          gitBranch: "main",
+          defaultRuntime: "codex",
+          defaultModel: null,
+          defaultEffort: null,
+          createdAt: "2026-12-12T09:00:00.000Z",
+          updatedAt: "2026-12-12T09:00:00.000Z",
+        },
+        {
+          id: "proj_b",
+          machineId: "m_1",
+          name: "beta",
+          cwd: "~/work/beta",
+          gitBranch: "main",
+          defaultRuntime: "claude",
+          defaultModel: null,
+          defaultEffort: null,
+          createdAt: "2026-12-12T07:00:00.000Z",
+          updatedAt: "2026-12-12T07:00:00.000Z",
+        },
+      ],
+      threads: [
+        {
+          channelId: "ch_a1",
+          title: "Alpha 1",
+          projectId: "proj_a",
+          machineId: "m_1",
+          cwd: "~/work/alpha",
+          gitBranch: "main",
+          runtime: "codex",
+          model: null,
+          effort: null,
+          status: "idle",
+          activeTurnId: null,
+          lastError: null,
+          pinnedAt: null,
+          archivedAt: null,
+          lastMessageAt: "2026-12-12T09:00:00.000Z",
+          createdAt: "2026-12-12T09:00:00.000Z",
+          updatedAt: "2026-12-12T09:00:00.000Z",
+        },
+        {
+          channelId: "ch_a2",
+          title: "Alpha 2",
+          projectId: "proj_a",
+          machineId: "m_1",
+          cwd: "~/work/alpha",
+          gitBranch: "main",
+          runtime: "codex",
+          model: null,
+          effort: null,
+          status: "idle",
+          activeTurnId: null,
+          lastError: null,
+          pinnedAt: null,
+          archivedAt: null,
+          lastMessageAt: "2026-12-12T08:00:00.000Z",
+          createdAt: "2026-12-12T08:00:00.000Z",
+          updatedAt: "2026-12-12T08:00:00.000Z",
+        },
+        {
+          channelId: "ch_s1",
+          title: "Scratch 1",
+          projectId: null,
+          machineId: "m_1",
+          cwd: null,
+          gitBranch: null,
+          runtime: "claude",
+          model: null,
+          effort: null,
+          status: "idle",
+          activeTurnId: null,
+          lastError: null,
+          pinnedAt: null,
+          archivedAt: null,
+          lastMessageAt: "2026-12-12T09:00:00.000Z",
+          createdAt: "2026-12-12T09:00:00.000Z",
+          updatedAt: "2026-12-12T09:00:00.000Z",
+        },
+        {
+          channelId: "ch_s2",
+          title: "Scratch 2",
+          projectId: null,
+          machineId: "m_1",
+          cwd: null,
+          gitBranch: null,
+          runtime: "claude",
+          model: null,
+          effort: null,
+          status: "idle",
+          activeTurnId: null,
+          lastError: null,
+          pinnedAt: null,
+          archivedAt: null,
+          lastMessageAt: "2026-12-12T08:00:00.000Z",
+          createdAt: "2026-12-12T08:00:00.000Z",
+          updatedAt: "2026-12-12T08:00:00.000Z",
+        },
+      ],
+    }
+
+    let backend!: TestBackendImpl
+    const sources = new Map<HTMLElement, string>()
+    const targets = new Map<HTMLElement, string>()
+    const view = render(
+      <DndProvider
+        context={{}}
+        backend={(manager, context) => {
+          backend = TestBackend(manager, context) as TestBackendImpl
+          Object.assign(backend, {
+            connectDragSource: (id: string, node: HTMLElement) => {
+              sources.set(node, id)
+              return () => { sources.delete(node) }
+            },
+            connectDropTarget: (id: string, node: HTMLElement) => {
+              targets.set(node, id)
+              return () => { targets.delete(node) }
+            },
+          })
+          return backend
+        }}
+      >
+        <WorkThreadsSidebar activeChannelId="ch_a1" onSelectThread={vi.fn()} />
+      </DndProvider>,
+    )
+
+    // Persisted custom order is applied on mount for Projects, project threads, and Scratch
+    const projectGroups = Array.from(view.container.querySelectorAll('[data-slot="work-project-group"]'))
+    expect(projectGroups.map((el) => el.getAttribute("data-project-id"))).toEqual(["proj_b", "proj_a"])
+    expect(projectGroups[0]).toHaveAttribute("data-drop-zone", "project:proj_b")
+    expect(projectGroups[1]).toHaveAttribute("data-drop-zone", "project:proj_a")
+
+    const alphaRows = Array.from(projectGroups[1]!.querySelectorAll('[data-slot="work-thread-row"]'))
+    expect(alphaRows.map((el) => el.getAttribute("data-testid"))).toEqual([
+      "work-thread-row-ch_a2",
+      "work-thread-row-ch_a1",
+    ])
+
+    const scratchSection = view.getByTestId("work-scratch-section")
+    expect(scratchSection).toHaveAttribute("data-drop-zone", "scratch")
+    const scratchRows = Array.from(scratchSection.querySelectorAll('[data-slot="work-thread-row"]'))
+    expect(scratchRows.map((el) => el.getAttribute("data-testid"))).toEqual([
+      "work-thread-row-ch_s2",
+      "work-thread-row-ch_s1",
+    ])
+
+    const sourceIdFor = (el: HTMLElement) => {
+      let cur: HTMLElement | null = el
+      while (cur) {
+        const id = sources.get(cur)
+        if (id) return id
+        cur = cur.parentElement
+      }
+      throw new Error("Missing drag source for element")
+    }
+    const targetIdFor = (el: HTMLElement) => {
+      let cur: HTMLElement | null = el
+      while (cur) {
+        const id = targets.get(cur)
+        if (id) return id
+        cur = cur.parentElement
+      }
+      throw new Error("Missing drop target for element")
+    }
+
+    // 1. Drag an active thread -> subtle Pinned and Archived drop zones appear even with 0 pinned / 0 archived; drop on Archived archives it
+    act(() => {
+      backend.simulateBeginDrag([sourceIdFor(view.getByTestId("work-thread-row-ch_a1"))], {
+        clientOffset: { x: 20, y: 20 },
+        getSourceClientOffset: () => ({ x: 0, y: 0 }),
+      })
+    })
+    const pinnedDropZone = view.getByTestId("work-pinned-drop-zone")
+    const archivedDropZone = view.getByTestId("work-archived-drop-zone")
+    expect(pinnedDropZone).toHaveAttribute("data-drop-zone", "pinned")
+    expect(archivedDropZone).toHaveAttribute("data-drop-zone", "archived")
+
+    act(() => {
+      backend.simulateHover([targetIdFor(archivedDropZone)], { clientOffset: { x: 20, y: 20 } })
+    })
+    expect(archivedDropZone).toHaveAttribute("data-drop-over", "true")
+    act(() => {
+      backend.simulateDrop()
+      backend.simulateEndDrag()
+    })
+    expect(mocks.updateThread).toHaveBeenLastCalledWith(
+      { channelId: "ch_a1", archived: true },
+      expect.any(Object),
+    )
+
+    // 2. Drag active thread onto Pinned drop zone -> triggers PATCH { pinned: true }
+    act(() => {
+      backend.simulateBeginDrag([sourceIdFor(view.getByTestId("work-thread-row-ch_a2"))], {
+        clientOffset: { x: 20, y: 20 },
+        getSourceClientOffset: () => ({ x: 0, y: 0 }),
+      })
+    })
+    const pinnedZone2 = view.getByTestId("work-pinned-drop-zone")
+    act(() => {
+      backend.simulateHover([targetIdFor(pinnedZone2)], { clientOffset: { x: 20, y: 20 } })
+    })
+    expect(pinnedZone2).toHaveAttribute("data-drop-over", "true")
+    act(() => {
+      backend.simulateDrop()
+      backend.simulateEndDrag()
+    })
+    expect(mocks.updateThread).toHaveBeenLastCalledWith(
+      { channelId: "ch_a2", pinned: true },
+      expect.any(Object),
+    )
+
+    // 3. Drag project proj_a before proj_b -> persists updated projectOrder in localStorage
+    const projAButton = view.getByText("alpha").closest("button")!
+    const projBButton = view.getByText("beta").closest("button")!
+    act(() => {
+      backend.simulateBeginDrag([sourceIdFor(projAButton)], {
+        clientOffset: { x: 20, y: 20 },
+        getSourceClientOffset: () => ({ x: 0, y: 0 }),
+      })
+      backend.simulateHover([targetIdFor(projBButton)], { clientOffset: { x: 20, y: 0 } })
+      backend.simulateDrop()
+      backend.simulateEndDrag()
+    })
+    const reorderedGroups = Array.from(view.container.querySelectorAll('[data-slot="work-project-group"]'))
+    expect(reorderedGroups.map((el) => el.getAttribute("data-project-id"))).toEqual(["proj_a", "proj_b"])
+    const storedOrder = JSON.parse(window.localStorage.getItem("alook:work-threads:order:default") ?? "{}") as {
+      projectOrder?: string[]
+      threadOrderByGroup?: Record<string, string[]>
+    }
+    expect(storedOrder.projectOrder).toEqual(["proj_a", "proj_b"])
+
+    // 4. Drag thread ch_a1 before ch_a2 within proj_a -> persists updated threadOrderByGroup
+    act(() => {
+      backend.simulateBeginDrag([sourceIdFor(view.getByTestId("work-thread-row-ch_a1"))], {
+        clientOffset: { x: 20, y: 20 },
+        getSourceClientOffset: () => ({ x: 0, y: 0 }),
+      })
+      backend.simulateHover([targetIdFor(view.getByTestId("work-thread-row-ch_a2"))], { clientOffset: { x: 20, y: 0 } })
+      backend.simulateDrop()
+      backend.simulateEndDrag()
+    })
+    const updatedStoredOrder = JSON.parse(window.localStorage.getItem("alook:work-threads:order:default") ?? "{}") as {
+      threadOrderByGroup?: Record<string, string[]>
+    }
+    expect(updatedStoredOrder.threadOrderByGroup?.["project:proj_a"]).toEqual(["ch_a1", "ch_a2"])
   })
 })

@@ -8,6 +8,8 @@ mod desktop_clipboard;
 mod local_bridge;
 #[cfg(desktop)]
 mod local_bridge_work;
+#[cfg(desktop)]
+mod work_directory;
 mod file_save;
 #[cfg(desktop)]
 mod file_save_journal;
@@ -207,6 +209,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         local_bridge::daemon_local_bridge_work_command,
         local_bridge::daemon_local_bridge_work_subscribe,
         local_bridge::daemon_local_bridge_work_unsubscribe,
+        work_directory::pick_work_directory,
         commands::set_window_theme,
         native_geometry::native_geometry_snapshot,
         commands::close_splashscreen,

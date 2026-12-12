@@ -1001,4 +1001,75 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
 
     await mgr.closeAll();
   });
+
+  it("preserves warm default-model sessions across null/observed-model transitions while resetting explicit switches", async () => {
+    const repo = makeTempDir("alook-wt-warm-model-");
+    const frames: WorkUplinkFrame[] = [];
+    const sessions: FakeSession[] = [];
+    const mgr = new WorkThreadManager({
+      sendFrame: (f) => frames.push(f),
+      streamFlushMs: 0,
+      openSession: async (input) => {
+        const fake = new FakeSession();
+        sessions.push(fake);
+        const session = fake.asWorkSession(input.backend);
+        session.updateSettings = async () => ({ status: "applied" as const });
+        return { ok: true, session, capabilities: {} as never };
+      },
+    });
+
+    const completeTurn = async (fake: FakeSession, turnId: string, backendSessionId: string) => {
+      fake.emit({ type: "turn_completed", turnId: `d_${turnId}`, commandIds: [turnId], result: { outcome: "success", backendSessionId } });
+      await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === turnId)).toBe(true), { interval: 5 });
+    };
+
+    try {
+      await mgr.handleCommand({
+        type: "work:send", channelId: "ch_m", turnId: "t1", cwd: repo,
+        runtime: "claude", model: null, effort: "low", externalSessionId: null, prompt: "turn 1",
+      });
+      sessions[0]!.emit({ type: "session_started", backendSessionId: "s_m1" });
+      sessions[0]!.emit({ type: "model_observed", observation: { model: "gemini-4-neon", source: "session" }, attribution: { scope: "root" } });
+      await completeTurn(sessions[0]!, "t1", "s_m1");
+      expect(sessions).toHaveLength(1);
+
+      await mgr.handleCommand({
+        type: "work:send", channelId: "ch_m", turnId: "t2", cwd: repo,
+        runtime: "claude", model: null, effort: "low", externalSessionId: "s_m1", prompt: "turn 2 null",
+      });
+      expect(sessions).toHaveLength(1);
+      await completeTurn(sessions[0]!, "t2", "s_m1");
+
+      await mgr.handleCommand({
+        type: "work:send", channelId: "ch_m", turnId: "t3", cwd: repo,
+        runtime: "claude", model: "gemini-4-neon", effort: "high", externalSessionId: "s_m1", prompt: "turn 3 hydrated",
+      });
+      expect(sessions).toHaveLength(1);
+      await completeTurn(sessions[0]!, "t3", "s_m1");
+
+      await mgr.handleCommand({
+        type: "work:send", channelId: "ch_m", turnId: "t4", cwd: repo,
+        runtime: "claude", model: null, effort: "high", externalSessionId: "s_m1", prompt: "turn 4 stale null",
+      });
+      expect(sessions).toHaveLength(1);
+      await completeTurn(sessions[0]!, "t4", "s_m1");
+
+      await mgr.handleCommand({
+        type: "work:send", channelId: "ch_m", turnId: "t5", cwd: repo,
+        runtime: "claude", model: "claude-sonnet", effort: "high", externalSessionId: "s_m1", prompt: "turn 5 explicit switch",
+      });
+      expect(sessions).toHaveLength(2);
+      sessions[1]!.emit({ type: "session_started", backendSessionId: "s_m1" });
+      await completeTurn(sessions[1]!, "t5", "s_m1");
+
+      await mgr.handleCommand({
+        type: "work:send", channelId: "ch_m", turnId: "t6", cwd: repo,
+        runtime: "claude", model: null, effort: "high", externalSessionId: "s_m1", prompt: "turn 6 explicit back to default",
+      });
+      expect(sessions).toHaveLength(3);
+      await completeTurn(sessions[2]!, "t6", "s_m1");
+    } finally {
+      await mgr.closeAll();
+    }
+  });
 });

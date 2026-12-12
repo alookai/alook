@@ -42,6 +42,7 @@ type TauriCoreWindow = Window & {
 }
 
 let workBridgeOutdated = false
+let pickDirectoryUnsupported = false
 let activeRefCount = 0
 let subscriptionGeneration = 0
 let bridgeEpoch = 0
@@ -50,6 +51,7 @@ let activeChannel: TauriChannel<LocalWorkBridgeChannelEvent> | null = null
 
 const frameListeners = new Set<(frame: LocalBridgeWorkFrame) => void>()
 const stateListeners = new Set<(state: LocalWorkBridgeState) => void>()
+const pickDirectorySupportListeners = new Set<() => void>()
 
 function isDesktopBridgeRuntime(): boolean {
   return isTauri() && isDesktop()
@@ -110,6 +112,55 @@ export async function invokeLocalWorkCommand<T = unknown>({
       workBridgeOutdated = true
     }
     return { ok: false, status: 0, body: null }
+  }
+}
+
+export type PickWorkDirectoryOptions = {
+  defaultPath?: string
+  title?: string
+}
+
+export function isPickWorkDirectorySupported(): boolean {
+  return isDesktopBridgeRuntime() && !pickDirectoryUnsupported
+}
+
+export function subscribePickWorkDirectorySupport(listener: () => void): () => void {
+  pickDirectorySupportListeners.add(listener)
+  return () => {
+    pickDirectorySupportListeners.delete(listener)
+  }
+}
+
+function markPickDirectoryUnsupported(): void {
+  if (pickDirectoryUnsupported) return
+  pickDirectoryUnsupported = true
+  for (const listener of pickDirectorySupportListeners) {
+    listener()
+  }
+}
+
+export async function pickWorkDirectory(
+  options?: PickWorkDirectoryOptions,
+): Promise<string | null> {
+  if (!isDesktopBridgeRuntime() || pickDirectoryUnsupported) {
+    return null
+  }
+  const args: { defaultPath?: string; title?: string } = {}
+  const defaultPath = options?.defaultPath?.trim()
+  if (defaultPath) args.defaultPath = defaultPath
+  const title = options?.title?.trim()
+  if (title) args.title = title
+  try {
+    const selected = await tauriInvoke<string | null>("pick_work_directory", args)
+    if (typeof selected === "string" && selected.trim().length > 0) {
+      return selected.trim()
+    }
+    return null
+  } catch (error) {
+    if (isOutdatedNativeError(error)) {
+      markPickDirectoryUnsupported()
+    }
+    return null
   }
 }
 
@@ -270,8 +321,10 @@ export function resetDesktopLocalWorkBridgeForTest(): void {
   activeRefCount = 0
   activeRegistrationId = null
   workBridgeOutdated = false
+  pickDirectoryUnsupported = false
   detachChannel(activeChannel)
   activeChannel = null
   frameListeners.clear()
   stateListeners.clear()
+  pickDirectorySupportListeners.clear()
 }

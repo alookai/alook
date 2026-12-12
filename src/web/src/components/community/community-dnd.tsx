@@ -1,6 +1,6 @@
 "use client"
 
-import { useContext, useEffect, useMemo, type ReactNode, type RefObject } from "react"
+import { useContext, useMemo, type ReactNode, type RefObject } from "react"
 import { DndContext, DndProvider, useDragDropManager } from "react-dnd"
 import { createVerticalStrength, useDndScrolling } from "react-dnd-scrolling"
 import { CommunityHTML5Backend } from "./community-html5-backend"
@@ -25,28 +25,7 @@ export function CommunityDndProvider({ children }: { children: ReactNode }) {
   return <DndProvider backend={MultiBackend} options={communityDndOptions} context={typeof window === "undefined" ? undefined : window}>{children}</DndProvider>
 }
 
-export function useDndCancellation(onCancel: () => void) {
-  const manager = useDragDropManager()
-  useEffect(() => {
-    const cancel = () => {
-      if (!manager.getMonitor().isDragging()) return
-      onCancel()
-      manager.getActions().endDrag()
-    }
-    const key = (event: KeyboardEvent) => { if (event.key === "Escape") cancel() }
-    const visibility = () => { if (document.hidden) cancel() }
-    window.addEventListener("keydown", key, true)
-    window.addEventListener("blur", cancel)
-    window.addEventListener("touchcancel", cancel)
-    document.addEventListener("visibilitychange", visibility)
-    return () => {
-      window.removeEventListener("keydown", key, true)
-      window.removeEventListener("blur", cancel)
-      window.removeEventListener("touchcancel", cancel)
-      document.removeEventListener("visibilitychange", visibility)
-    }
-  }, [manager, onCancel])
-}
+export { useDndCancellation } from "@/hooks/community/use-dnd-cancellation"
 
 export function useCommunityDndScrolling(ref: RefObject<HTMLElement | null>, itemType: string) {
   const manager = useDragDropManager()

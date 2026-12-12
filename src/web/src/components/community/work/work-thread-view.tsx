@@ -61,6 +61,7 @@ import {
 } from "@/hooks/community/use-work-local-win"
 import { useWorkUndoAction } from "@/hooks/community/use-work-threads-prefs"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
+import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-selected-messages"
 import { buildTextSelectionQuote, type BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
 import type { ReplyTarget } from "@/lib/community/models/message"
@@ -374,16 +375,20 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
         onSuccess: () => {
           if (nextArchived) {
             scheduleUndo("Thread archived", () => {
-              void updateThread.mutateAsync({ channelId, archived: false }).catch((err) => {
-                toastApiError(err, "Failed to restore thread")
-              })
+              void updateThread.mutateAsync({ channelId, archived: false })
+                .then(() => {
+                  uiHandlers.navigatePath(workThreadHref(channelId))
+                })
+                .catch((err) => {
+                  toastApiError(err, "Failed to restore thread")
+                })
             })
           }
         },
         onError: (err) => toastApiError(err, nextArchived ? "Failed to archive thread" : "Failed to unarchive thread"),
       },
     )
-  }, [channelId, scheduleUndo, thread, updateThread])
+  }, [channelId, scheduleUndo, thread, uiHandlers, updateThread])
 
   const handleRespondPendingInput = useCallback(async (payload: WorkPendingInputResponse) => {
     try {
@@ -708,7 +713,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
           />
           <Composer
             ref={composerRef}
-            channel={thread.title || "thread"}
+            channel={channelId}
             context="dm"
             members={EMPTY_MEMBERS}
             sendContract="deferred"

@@ -1,19 +1,28 @@
 "use client"
 
-import { lazy, Suspense, useCallback, useMemo, useState } from "react"
+import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react"
 import { isPresenceOnline, type WorkProjectSummary, type WorkThreadSummary } from "@alook/shared"
 import {
+  Archive,
   ChevronRight,
   CircleHelp,
   FolderPlus,
+  Pin,
   Plus,
   Search,
   X,
 } from "lucide-react"
+import { CommunityDndProvider, useCommunityDndScrolling } from "@/components/community/community-dnd"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useMachines } from "@/hooks/community/use-machines"
+import {
+  useWorkSidebarDndController,
+  useWorkSidebarDragState,
+  useWorkSidebarDropZone,
+  WorkSidebarDndContext,
+} from "@/hooks/community/use-work-threads-dnd"
 import {
   pickDefaultWorkRuntime,
   useCreateWorkThread,
@@ -24,6 +33,7 @@ import {
 } from "@/hooks/community/use-work-threads"
 import {
   useWorkProjectCollapseOverrides,
+  useWorkSidebarOrderPrefs,
   useWorkThreadUnread,
   useWorkUndoAction,
 } from "@/hooks/community/use-work-threads-prefs"
@@ -32,6 +42,15 @@ import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 import { toastApiError } from "@/lib/api/client"
 import { cn } from "@/lib/utils"
 import { WorkRunningBars } from "./work-running-bars"
+import {
+  sortProjectsWithCustomOrder,
+  sortThreadsWithCustomOrder,
+  WORK_SCRATCH_GROUP_KEY,
+  WORK_SIDEBAR_DND_ITEM_TYPE,
+  workProjectGroupKey,
+  type WorkSidebarDropAction,
+  type WorkSidebarDropContext,
+} from "@/lib/community/work/work-threads-sidebar-dnd"
 import {
   computeVisibleThreads,
   DEFAULT_VISIBLE_THREADS,
@@ -46,20 +65,21 @@ const AddWorkProjectDialog = lazy(() =>
 const AUTO_EXPAND_PROJECT_COUNT = 4
 const FILTER_BAR_PROJECT_THRESHOLD = 4
 const FILTER_BAR_THREAD_THRESHOLD = 8
+const PINNED_DROP_TARGET = { kind: "pinned-zone" } as const
+const SCRATCH_DROP_TARGET = { kind: "scratch-zone" } as const
+const ARCHIVED_DROP_TARGET = { kind: "archived-zone" } as const
 
-function compareProjectsStable(a: WorkProjectSummary, b: WorkProjectSummary): number {
-  return (
-    b.createdAt.localeCompare(a.createdAt)
-    || a.name.localeCompare(b.name)
-    || a.id.localeCompare(b.id)
-  )
-}
-
-export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedActiveThread }: {
+type WorkThreadsSidebarProps = {
   activeChannelId: string | null
   onSelectThread: (channelId: string) => void
   onDeletedActiveThread?: (nextChannelId: string | null) => void
-}) {
+}
+
+function WorkThreadsSidebarBody({
+  activeChannelId,
+  onSelectThread,
+  onDeletedActiveThread,
+}: WorkThreadsSidebarProps) {
   const threadsQuery = useWorkThreads()
   const { machines } = useMachines()
   const createThread = useCreateWorkThread()
@@ -67,7 +87,10 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
   const deleteThread = useDeleteWorkThread()
   const deleteProject = useDeleteWorkProject()
   const { collapseOverrides, setProjectCollapsed } = useWorkProjectCollapseOverrides()
+  const { projectOrder, threadOrderByGroup, setProjectOrder, setThreadGroupOrder } = useWorkSidebarOrderPrefs()
   const { scheduleUndo } = useWorkUndoAction()
+  const scrollViewportRef = useRef<HTMLDivElement | null>(null)
+  useCommunityDndScrolling(scrollViewportRef, WORK_SIDEBAR_DND_ITEM_TYPE)
   const [expandedCaps, setExpandedCaps] = useState<Record<string, boolean>>({})
   const [scratchExpanded, setScratchExpanded] = useState(false)
   const [archivedToggleOverride, setArchivedToggleOverride] = useState<{
@@ -174,7 +197,11 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
       }
     }
 
-    const sortedProjects = [...filteredProjects].sort(compareProjectsStable)
+    const sortedProjects = sortProjectsWithCustomOrder(filteredProjects, projectOrder)
+    for (const [projectId, list] of byProject.entries()) {
+      byProject.set(projectId, sortThreadsWithCustomOrder(list, threadOrderByGroup[workProjectGroupKey(projectId)]))
+    }
+    const orderedScratch = sortThreadsWithCustomOrder(scratch, threadOrderByGroup[WORK_SCRATCH_GROUP_KEY])
     const filteredArchived = archivedThreadsAll.filter((t) => {
       if (runningOnly && !isWorkThreadActiveStatus(t.status)) return false
       return matchesThreadQuery(t)
@@ -185,10 +212,10 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
       pinnedThreads: pinned,
       orderedProjects: sortedProjects,
       threadsByProject: byProject,
-      scratchThreads: scratch,
+      scratchThreads: orderedScratch,
       archivedThreads: filteredArchived,
     }
-  }, [activeThreadsAll, archivedThreadsAll, filtering, matchesThreadQuery, normalizedQuery, projects, runningOnly])
+  }, [activeThreadsAll, archivedThreadsAll, filtering, matchesThreadQuery, normalizedQuery, projectOrder, projects, runningOnly, threadOrderByGroup])
 
   const workingWaitingCount = useMemo(
     () => workingThreads.filter((t) => t.status === "waiting_input").length,
@@ -263,10 +290,9 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
         onSuccess: () => {
           if (!nextPinned) {
             scheduleUndo("Thread unpinned", () => {
-              updateThread.mutate(
-                { channelId: thread.channelId, pinned: true },
-                { onError: (err) => toastApiError(err, "Failed to restore pin") },
-              )
+              void updateThread.mutateAsync({ channelId: thread.channelId, pinned: true }).catch((err) => {
+                toastApiError(err, "Failed to restore pin")
+              })
             })
           }
         },
@@ -277,27 +303,75 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
 
   const handleToggleArchiveThread = useCallback((thread: WorkThreadSummary) => {
     const nextArchived = !thread.archivedAt
+    const wasActive = thread.channelId === activeChannelId
     const remainingActive = activeThreadsAll.filter((t) => t.channelId !== thread.channelId)
     updateThread.mutate(
       { channelId: thread.channelId, archived: nextArchived },
       {
         onSuccess: () => {
           if (nextArchived) {
-            if (thread.channelId === activeChannelId) {
+            if (wasActive) {
               onDeletedActiveThread?.(remainingActive[0]?.channelId ?? null)
             }
             scheduleUndo("Thread archived", () => {
-              updateThread.mutate(
-                { channelId: thread.channelId, archived: false },
-                { onError: (err) => toastApiError(err, "Failed to restore thread") },
-              )
+              void updateThread.mutateAsync({ channelId: thread.channelId, archived: false })
+                .then(() => {
+                  if (wasActive) onSelectThread(thread.channelId)
+                })
+                .catch((err) => {
+                  toastApiError(err, "Failed to restore thread")
+                })
             })
           }
         },
         onError: (error) => toastApiError(error, nextArchived ? "Failed to archive thread" : "Failed to unarchive thread"),
       },
     )
-  }, [activeChannelId, activeThreadsAll, onDeletedActiveThread, scheduleUndo, updateThread])
+  }, [activeChannelId, activeThreadsAll, onDeletedActiveThread, onSelectThread, scheduleUndo, updateThread])
+
+  const threadById = useMemo(() => new Map(threads.map((t) => [t.channelId, t])), [threads])
+  const dndContext = useMemo<WorkSidebarDropContext>(() => {
+    const threadIdsByGroup: Record<string, string[]> = {
+      [WORK_SCRATCH_GROUP_KEY]: scratchThreads.map((t) => t.channelId),
+    }
+    for (const [projectId, list] of threadsByProject.entries()) {
+      threadIdsByGroup[workProjectGroupKey(projectId)] = list.map((t) => t.channelId)
+    }
+    return {
+      orderedProjectIds: orderedProjects.map((p) => p.id),
+      threadIdsByGroup,
+      filtering,
+    }
+  }, [filtering, orderedProjects, scratchThreads, threadsByProject])
+
+  const handleDndAction = useCallback((action: WorkSidebarDropAction) => {
+    if (action.type === "reorder-projects") {
+      setProjectOrder(action.projectOrder)
+      return
+    }
+    if (action.type === "reorder-threads") {
+      setThreadGroupOrder(action.groupKey, action.threadOrder)
+      return
+    }
+    const targetThread = threadById.get(action.channelId)
+    if (!targetThread) return
+    if (action.type === "pin-thread") {
+      if (!targetThread.pinnedAt && !targetThread.archivedAt) handleTogglePinThread(targetThread)
+      return
+    }
+    if (action.type === "unpin-thread") {
+      if (targetThread.pinnedAt) handleTogglePinThread(targetThread)
+      return
+    }
+    if (action.type === "archive-thread") {
+      if (!targetThread.archivedAt) handleToggleArchiveThread(targetThread)
+    }
+  }, [handleToggleArchiveThread, handleTogglePinThread, setProjectOrder, setThreadGroupOrder, threadById])
+
+  const dndController = useWorkSidebarDndController({
+    context: dndContext,
+    onAction: handleDndAction,
+  })
 
   const handleDeleteThread = useCallback((channelId: string) => {
     const remaining = activeThreadsAll.filter((t) => t.channelId !== channelId)
@@ -392,7 +466,10 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
       )}
 
       <ScrollAreaRoot className="flex min-h-0 flex-1 flex-col">
-        <ScrollAreaViewport className="flex min-h-0 flex-1 flex-col overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 pt-1.5 pb-4">
+        <ScrollAreaViewport
+          ref={scrollViewportRef}
+          className="flex min-h-0 flex-1 flex-col overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 pt-1.5 pb-4"
+        >
           <ScrollAreaContent className="flex flex-col gap-3">
             {isError ? (
               <div className="flex flex-col items-center gap-2 px-3 py-6 text-center text-xs text-muted-foreground">
@@ -415,222 +492,47 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
                 </button>
               </div>
             ) : (
-              <>
-                {workingThreads.length > 0 && (
-                  <div data-testid="work-working-shelf" className="flex flex-col gap-0.5">
-                    <div data-slot="dm-sidebar-contacts-header" className="flex items-center justify-between px-2 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground/80 select-none">
-                      <span>Working</span>
-                      <span className="inline-flex items-center gap-1.5 font-mono text-xs tabular-nums">
-                        {workingWaitingCount > 0 && (
-                          <span
-                            data-testid="work-working-shelf-waiting-count"
-                            className="inline-flex items-center gap-0.5 text-warning"
-                            aria-label={`${workingWaitingCount} waiting for input`}
-                          >
-                            <CircleHelp className="size-3" aria-hidden="true" />
-                            <span>{workingWaitingCount}</span>
-                          </span>
-                        )}
-                        <span className="text-muted-foreground/65">{workingThreads.length}</span>
-                      </span>
-                    </div>
-                    {workingThreads.map((t) => (
-                      <ThreadRow
-                        key={`working-${t.channelId}`}
-                        thread={t}
-                        active={t.channelId === activeChannelId}
-                        contextLabel={resolveContextLabel(t)}
-                        variant="working"
-                        onSelect={handleSelectThread}
-                        onTogglePin={handleTogglePinThread}
-                        onToggleArchive={handleToggleArchiveThread}
-                        onDelete={handleDeleteThread}
-                      />
-                    ))}
-                  </div>
-                )}
-
-                {pinnedThreads.length > 0 && (
-                  <div data-testid="work-pinned-section" className="flex flex-col gap-0.5">
-                    <div data-slot="dm-sidebar-contacts-header" className="flex items-center justify-between px-2 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground/80 select-none">
-                      <span>Pinned</span>
-                      <span className="font-mono text-xs tabular-nums text-muted-foreground/65">{pinnedThreads.length}</span>
-                    </div>
-                    {pinnedThreads.map((t) => (
-                      <ThreadRow
-                        key={`pinned-${t.channelId}`}
-                        thread={t}
-                        active={t.channelId === activeChannelId}
-                        unread={unreadChannelIds.has(t.channelId)}
-                        contextLabel={resolveContextLabel(t)}
-                        variant="pinned"
-                        onSelect={handleSelectThread}
-                        onTogglePin={handleTogglePinThread}
-                        onToggleArchive={handleToggleArchiveThread}
-                        onDelete={handleDeleteThread}
-                      />
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex flex-col gap-0.5">
-                  <div data-slot="dm-sidebar-contacts-header" className="flex items-center justify-between px-2 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground/80 select-none">
-                    <span>Projects</span>
-                    <IconButton
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      data-testid="work-add-project-button"
-                      tooltip="Add project folder"
-                      className="-mr-1 size-6 rounded-md text-muted-foreground hover:text-foreground"
-                      onClick={() => setAddProjectOpen(true)}
-                    >
-                      <FolderPlus className="size-3.5" />
-                    </IconButton>
-                  </div>
-                  {orderedProjects.length === 0 && !filtering ? (
-                    <button
-                      type="button"
-                      onClick={() => setAddProjectOpen(true)}
-                      className="flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground"
-                    >
-                      <FolderPlus className="size-3.5 shrink-0 opacity-75" /><span>Add a repo folder…</span>
-                    </button>
-                  ) : orderedProjects.map((project) => (
-                    <ProjectGroup
-                      key={project.id}
-                      project={project}
-                      threads={threadsByProject.get(project.id) ?? []}
-                      activeChannelId={activeChannelId}
-                      unreadChannelIds={unreadChannelIds}
-                      machine={project.machineId ? machineMap.get(project.machineId) : undefined}
-                      multiMachine={multiMachine}
-                      collapsed={isProjectCollapsed(project.id)}
-                      expandedCap={Boolean(expandedCaps[project.id])}
-                      filtering={filtering}
-                      createDisabled={createThread.isPending}
-                      onToggleCollapse={handleToggleCollapse}
-                      onToggleCap={handleToggleCap}
-                      onNewThread={(p) => { void handleNewThread(p) }}
-                      onDeleteProject={handleDeleteProject}
-                      onSelectThread={handleSelectThread}
-                      onTogglePinThread={handleTogglePinThread}
-                      onToggleArchiveThread={handleToggleArchiveThread}
-                      onDeleteThread={handleDeleteThread}
-                    />
-                  ))}
-                </div>
-
-                {(!filtering || scratchThreads.length > 0) && (
-                  <div className="flex flex-col gap-0.5">
-                    <div data-slot="dm-sidebar-contacts-header" className="flex items-center justify-between px-2 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground/80 select-none">
-                      <span>Scratch</span>
-                      <IconButton
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        data-testid="work-new-scratch-button"
-                        tooltip={defaultMachine ? "New scratch thread" : "Connect a machine first"}
-                        tooltipWhenDisabled
-                        disabled={createThread.isPending || !defaultMachine}
-                        className="-mr-1 size-6 rounded-md text-muted-foreground hover:text-foreground"
-                        onClick={() => { void handleNewThread() }}
-                      >
-                        <Plus className="size-3.5" />
-                      </IconButton>
-                    </div>
-                    {scratchThreads.length === 0 && projects.length === 0 ? (
-                      <button
-                        type="button"
-                        disabled={createThread.isPending || !defaultMachine}
-                        onClick={() => { void handleNewThread() }}
-                        className="flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground disabled:opacity-50"
-                      >
-                        <Plus className="size-3.5 shrink-0 opacity-75" /><span>{defaultMachine ? "Start a quick thread…" : "Connect a machine first…"}</span>
-                      </button>
-                    ) : (
-                      <>
-                        {visibleScratch.visible.map((t) => (
-                          <ThreadRow
-                            key={t.channelId}
-                            thread={t}
-                            active={t.channelId === activeChannelId}
-                            unread={unreadChannelIds.has(t.channelId)}
-                            machine={t.machineId ? machineMap.get(t.machineId) : undefined}
-                            showMachine={multiMachine}
-                            onSelect={handleSelectThread}
-                            onTogglePin={handleTogglePinThread}
-                            onToggleArchive={handleToggleArchiveThread}
-                            onDelete={handleDeleteThread}
-                          />
-                        ))}
-                        {visibleScratch.hiddenCount > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setScratchExpanded(true)}
-                            className="flex h-7 items-center rounded-md px-2 text-left text-xs font-medium text-muted-foreground/80 transition-colors hover:bg-sidebar-accent/40 hover:text-foreground"
-                          >
-                            Show {visibleScratch.hiddenCount} more
-                          </button>
-                        )}
-                        {scratchExpanded && !filtering && scratchThreads.length > DEFAULT_VISIBLE_THREADS && (
-                          <button
-                            type="button"
-                            onClick={() => setScratchExpanded(false)}
-                            className="flex h-7 items-center rounded-md px-2 text-left text-xs font-medium text-muted-foreground/75 transition-colors hover:bg-sidebar-accent/40 hover:text-foreground"
-                          >
-                            Show less
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                )}
-
-                {archivedThreads.length > 0 && (
-                  <div data-testid="work-archived-section" className="flex flex-col gap-0.5">
-                    <button
-                      type="button"
-                      aria-expanded={showArchivedOpen}
-                      data-testid="work-archived-toggle"
-                      onClick={() => {
-                        setArchivedToggleOverride({
-                          forActiveChannelId: activeChannelId,
-                          open: !showArchivedOpen,
-                        })
-                      }}
-                      className="flex min-h-8 w-full items-center justify-between rounded-md px-2 py-1 text-left text-xs font-semibold text-muted-foreground/80 transition-colors hover:bg-sidebar-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7"
-                    >
-                      <span className="inline-flex items-center gap-1.5">
-                        <ChevronRight
-                          className={cn(
-                            "size-3.5 shrink-0 text-muted-foreground/70 transition-transform duration-150",
-                            showArchivedOpen && "rotate-90",
-                          )}
-                        />
-                        <span>Archived</span>
-                      </span>
-                      <span className="font-mono text-xs tabular-nums text-muted-foreground/65">{archivedThreads.length}</span>
-                    </button>
-                    {showArchivedOpen && (
-                      <div className="flex flex-col gap-0.5">
-                        {archivedThreads.map((t) => (
-                          <ThreadRow
-                            key={t.channelId}
-                            thread={t}
-                            active={t.channelId === activeChannelId}
-                            contextLabel={resolveContextLabel(t)}
-                            onSelect={handleSelectThread}
-                            onTogglePin={handleTogglePinThread}
-                            onToggleArchive={handleToggleArchiveThread}
-                            onDelete={handleDeleteThread}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </>
+              <WorkSidebarDndContext.Provider value={dndController}>
+                <WorkThreadsSidebarSections
+                  workingThreads={workingThreads}
+                  workingWaitingCount={workingWaitingCount}
+                  pinnedThreads={pinnedThreads}
+                  orderedProjects={orderedProjects}
+                  threadsByProject={threadsByProject}
+                  scratchThreads={scratchThreads}
+                  visibleScratch={visibleScratch}
+                  archivedThreads={archivedThreads}
+                  projectsCount={projects.length}
+                  activeChannelId={activeChannelId}
+                  unreadChannelIds={unreadChannelIds}
+                  machineMap={machineMap}
+                  defaultMachine={defaultMachine}
+                  multiMachine={multiMachine}
+                  filtering={filtering}
+                  createDisabled={createThread.isPending}
+                  scratchExpanded={scratchExpanded}
+                  showArchivedOpen={showArchivedOpen}
+                  expandedCaps={expandedCaps}
+                  isProjectCollapsed={isProjectCollapsed}
+                  resolveContextLabel={resolveContextLabel}
+                  onOpenAddProject={() => setAddProjectOpen(true)}
+                  onToggleCollapse={handleToggleCollapse}
+                  onToggleCap={handleToggleCap}
+                  onToggleScratchExpanded={setScratchExpanded}
+                  onToggleArchivedOpen={() => {
+                    setArchivedToggleOverride({
+                      forActiveChannelId: activeChannelId,
+                      open: !showArchivedOpen,
+                    })
+                  }}
+                  onNewThread={(p) => { void handleNewThread(p) }}
+                  onDeleteProject={handleDeleteProject}
+                  onSelectThread={handleSelectThread}
+                  onTogglePinThread={handleTogglePinThread}
+                  onToggleArchiveThread={handleToggleArchiveThread}
+                  onDeleteThread={handleDeleteThread}
+                />
+              </WorkSidebarDndContext.Provider>
             )}
           </ScrollAreaContent>
         </ScrollAreaViewport>
@@ -643,5 +545,362 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
         </Suspense>
       )}
     </aside>
+  )
+}
+
+function WorkThreadsSidebarSections({
+  workingThreads,
+  workingWaitingCount,
+  pinnedThreads,
+  orderedProjects,
+  threadsByProject,
+  scratchThreads,
+  visibleScratch,
+  archivedThreads,
+  projectsCount,
+  activeChannelId,
+  unreadChannelIds,
+  machineMap,
+  defaultMachine,
+  multiMachine,
+  filtering,
+  createDisabled,
+  scratchExpanded,
+  showArchivedOpen,
+  expandedCaps,
+  isProjectCollapsed,
+  resolveContextLabel,
+  onOpenAddProject,
+  onToggleCollapse,
+  onToggleCap,
+  onToggleScratchExpanded,
+  onToggleArchivedOpen,
+  onNewThread,
+  onDeleteProject,
+  onSelectThread,
+  onTogglePinThread,
+  onToggleArchiveThread,
+  onDeleteThread,
+}: {
+  workingThreads: readonly WorkThreadSummary[]
+  workingWaitingCount: number
+  pinnedThreads: readonly WorkThreadSummary[]
+  orderedProjects: readonly WorkProjectSummary[]
+  threadsByProject: ReadonlyMap<string, WorkThreadSummary[]>
+  scratchThreads: readonly WorkThreadSummary[]
+  visibleScratch: { visible: WorkThreadSummary[]; hiddenCount: number }
+  archivedThreads: readonly WorkThreadSummary[]
+  projectsCount: number
+  activeChannelId: string | null
+  unreadChannelIds: ReadonlySet<string>
+  machineMap: ReadonlyMap<string, ReturnType<typeof useMachines>["machines"][number]>
+  defaultMachine: ReturnType<typeof useMachines>["machines"][number] | undefined
+  multiMachine: boolean
+  filtering: boolean
+  createDisabled: boolean
+  scratchExpanded: boolean
+  showArchivedOpen: boolean
+  expandedCaps: Readonly<Record<string, boolean>>
+  isProjectCollapsed: (projectId: string) => boolean
+  resolveContextLabel: (thread: WorkThreadSummary) => string
+  onOpenAddProject: () => void
+  onToggleCollapse: (projectId: string) => void
+  onToggleCap: (projectId: string) => void
+  onToggleScratchExpanded: (expanded: boolean) => void
+  onToggleArchivedOpen: () => void
+  onNewThread: (project?: WorkProjectSummary) => void
+  onDeleteProject: (projectId: string) => void
+  onSelectThread: (channelId: string) => void
+  onTogglePinThread: (thread: WorkThreadSummary) => void
+  onToggleArchiveThread: (thread: WorkThreadSummary) => void
+  onDeleteThread: (channelId: string) => void
+}) {
+  const { activeItem } = useWorkSidebarDragState()
+  const { connectDropZone: connectPinnedDrop, isOver: isPinnedOver } = useWorkSidebarDropZone({ target: PINNED_DROP_TARGET })
+  const { connectDropZone: connectScratchDrop, isOver: isScratchOver } = useWorkSidebarDropZone({ target: SCRATCH_DROP_TARGET })
+  const { connectDropZone: connectArchivedDrop, isOver: isArchivedOver } = useWorkSidebarDropZone({ target: ARCHIVED_DROP_TARGET })
+
+  const isDraggingActiveThread = Boolean(activeItem?.kind === "thread" && !activeItem.archived)
+  const isDraggingUnpinnedActiveThread = Boolean(isDraggingActiveThread && activeItem?.kind === "thread" && !activeItem.pinned)
+
+  return (
+    <>
+      {workingThreads.length > 0 && (
+        <div data-testid="work-working-shelf" className="flex flex-col gap-0.5">
+          <div data-slot="dm-sidebar-contacts-header" className="flex items-center justify-between px-2 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground/80 select-none">
+            <span>Working</span>
+            <span className="inline-flex items-center gap-1.5 font-mono text-xs tabular-nums">
+              {workingWaitingCount > 0 && (
+                <span
+                  data-testid="work-working-shelf-waiting-count"
+                  className="inline-flex items-center gap-0.5 text-warning"
+                  aria-label={`${workingWaitingCount} waiting for input`}
+                >
+                  <CircleHelp className="size-3" aria-hidden="true" />
+                  <span>{workingWaitingCount}</span>
+                </span>
+              )}
+              <span className="text-muted-foreground/65">{workingThreads.length}</span>
+            </span>
+          </div>
+          {workingThreads.map((t) => (
+            <ThreadRow
+              key={`working-${t.channelId}`}
+              thread={t}
+              active={t.channelId === activeChannelId}
+              contextLabel={resolveContextLabel(t)}
+              variant="working"
+              onSelect={onSelectThread}
+              onTogglePin={onTogglePinThread}
+              onToggleArchive={onToggleArchiveThread}
+              onDelete={onDeleteThread}
+            />
+          ))}
+        </div>
+      )}
+
+      {(pinnedThreads.length > 0 || isDraggingUnpinnedActiveThread) && (
+        <div
+          ref={connectPinnedDrop}
+          data-testid={pinnedThreads.length > 0 ? "work-pinned-section" : "work-pinned-drop-zone"}
+          data-drop-zone="pinned"
+          data-drop-over={isPinnedOver ? "true" : undefined}
+          className={cn(
+            "flex flex-col gap-0.5 rounded-md transition-colors",
+            isPinnedOver && "bg-primary/5 ring-1 ring-primary/50",
+          )}
+        >
+          {pinnedThreads.length > 0 ? (
+            <>
+              <div data-slot="dm-sidebar-contacts-header" className="flex items-center justify-between px-2 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground/80 select-none">
+                <span>Pinned</span>
+                <span className="font-mono text-xs tabular-nums text-muted-foreground/65">{pinnedThreads.length}</span>
+              </div>
+              {pinnedThreads.map((t) => (
+                <ThreadRow
+                  key={`pinned-${t.channelId}`}
+                  thread={t}
+                  active={t.channelId === activeChannelId}
+                  unread={unreadChannelIds.has(t.channelId)}
+                  contextLabel={resolveContextLabel(t)}
+                  variant="pinned"
+                  onSelect={onSelectThread}
+                  onTogglePin={onTogglePinThread}
+                  onToggleArchive={onToggleArchiveThread}
+                  onDelete={onDeleteThread}
+                />
+              ))}
+            </>
+          ) : (
+            <div
+              className={cn(
+                "flex min-h-8 items-center gap-1.5 rounded-md border border-dashed px-2 py-1 text-xs transition-colors",
+                isPinnedOver
+                  ? "border-primary bg-primary/10 text-foreground"
+                  : "border-border/80 bg-muted/20 text-muted-foreground",
+              )}
+            >
+              <Pin className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>Drop to pin</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-col gap-0.5">
+        <div data-slot="dm-sidebar-contacts-header" className="flex items-center justify-between px-2 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground/80 select-none">
+          <span>Projects</span>
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            data-testid="work-add-project-button"
+            tooltip="Add project folder"
+            className="-mr-1 size-6 rounded-md text-muted-foreground hover:text-foreground"
+            onClick={onOpenAddProject}
+          >
+            <FolderPlus className="size-3.5" />
+          </IconButton>
+        </div>
+        {orderedProjects.length === 0 && !filtering ? (
+          <button
+            type="button"
+            onClick={onOpenAddProject}
+            className="flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground"
+          >
+            <FolderPlus className="size-3.5 shrink-0 opacity-75" /><span>Add a repo folder…</span>
+          </button>
+        ) : orderedProjects.map((project) => (
+          <ProjectGroup
+            key={project.id}
+            project={project}
+            threads={threadsByProject.get(project.id) ?? []}
+            activeChannelId={activeChannelId}
+            unreadChannelIds={unreadChannelIds}
+            machine={project.machineId ? machineMap.get(project.machineId) : undefined}
+            multiMachine={multiMachine}
+            collapsed={isProjectCollapsed(project.id)}
+            expandedCap={Boolean(expandedCaps[project.id])}
+            filtering={filtering}
+            createDisabled={createDisabled}
+            onToggleCollapse={onToggleCollapse}
+            onToggleCap={onToggleCap}
+            onNewThread={onNewThread}
+            onDeleteProject={onDeleteProject}
+            onSelectThread={onSelectThread}
+            onTogglePinThread={onTogglePinThread}
+            onToggleArchiveThread={onToggleArchiveThread}
+            onDeleteThread={onDeleteThread}
+          />
+        ))}
+      </div>
+
+      {(!filtering || scratchThreads.length > 0) && (
+        <div
+          ref={connectScratchDrop}
+          data-testid="work-scratch-section"
+          data-drop-zone="scratch"
+          data-drop-over={isScratchOver ? "true" : undefined}
+          className={cn(
+            "flex flex-col gap-0.5 rounded-md transition-colors",
+            isScratchOver && "bg-primary/5 ring-1 ring-primary/50",
+          )}
+        >
+          <div data-slot="dm-sidebar-contacts-header" className="flex items-center justify-between px-2 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground/80 select-none">
+            <span>Scratch</span>
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              data-testid="work-new-scratch-button"
+              tooltip={defaultMachine ? "New scratch thread" : "Connect a machine first"}
+              tooltipWhenDisabled
+              disabled={createDisabled || !defaultMachine}
+              className="-mr-1 size-6 rounded-md text-muted-foreground hover:text-foreground"
+              onClick={() => onNewThread()}
+            >
+              <Plus className="size-3.5" />
+            </IconButton>
+          </div>
+          {scratchThreads.length === 0 && projectsCount === 0 ? (
+            <button
+              type="button"
+              disabled={createDisabled || !defaultMachine}
+              onClick={() => onNewThread()}
+              className="flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground disabled:opacity-50"
+            >
+              <Plus className="size-3.5 shrink-0 opacity-75" /><span>{defaultMachine ? "Start a quick thread…" : "Connect a machine first…"}</span>
+            </button>
+          ) : (
+            <>
+              {visibleScratch.visible.map((t) => (
+                <ThreadRow
+                  key={t.channelId}
+                  thread={t}
+                  active={t.channelId === activeChannelId}
+                  unread={unreadChannelIds.has(t.channelId)}
+                  machine={t.machineId ? machineMap.get(t.machineId) : undefined}
+                  showMachine={multiMachine}
+                  onSelect={onSelectThread}
+                  onTogglePin={onTogglePinThread}
+                  onToggleArchive={onToggleArchiveThread}
+                  onDelete={onDeleteThread}
+                />
+              ))}
+              {visibleScratch.hiddenCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onToggleScratchExpanded(true)}
+                  className="flex h-7 items-center rounded-md px-2 text-left text-xs font-medium text-muted-foreground/80 transition-colors hover:bg-sidebar-accent/40 hover:text-foreground"
+                >
+                  Show {visibleScratch.hiddenCount} more
+                </button>
+              )}
+              {scratchExpanded && !filtering && scratchThreads.length > DEFAULT_VISIBLE_THREADS && (
+                <button
+                  type="button"
+                  onClick={() => onToggleScratchExpanded(false)}
+                  className="flex h-7 items-center rounded-md px-2 text-left text-xs font-medium text-muted-foreground/75 transition-colors hover:bg-sidebar-accent/40 hover:text-foreground"
+                >
+                  Show less
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {(archivedThreads.length > 0 || isDraggingActiveThread) && (
+        <div
+          ref={connectArchivedDrop}
+          data-testid={archivedThreads.length > 0 ? "work-archived-section" : "work-archived-drop-zone"}
+          data-drop-zone="archived"
+          data-drop-over={isArchivedOver ? "true" : undefined}
+          className={cn(
+            "flex flex-col gap-0.5 rounded-md transition-colors",
+            isArchivedOver && "bg-primary/5 ring-1 ring-primary/50",
+          )}
+        >
+          {archivedThreads.length > 0 ? (
+            <>
+              <button
+                type="button"
+                aria-expanded={showArchivedOpen}
+                data-testid="work-archived-toggle"
+                onClick={onToggleArchivedOpen}
+                className="flex min-h-8 w-full items-center justify-between rounded-md px-2 py-1 text-left text-xs font-semibold text-muted-foreground/80 transition-colors hover:bg-sidebar-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <ChevronRight
+                    className={cn(
+                      "size-3.5 shrink-0 text-muted-foreground/70 transition-transform duration-150",
+                      showArchivedOpen && "rotate-90",
+                    )}
+                  />
+                  <span>Archived</span>
+                </span>
+                <span className="font-mono text-xs tabular-nums text-muted-foreground/65">{archivedThreads.length}</span>
+              </button>
+              {showArchivedOpen && (
+                <div className="flex flex-col gap-0.5">
+                  {archivedThreads.map((t) => (
+                    <ThreadRow
+                      key={t.channelId}
+                      thread={t}
+                      active={t.channelId === activeChannelId}
+                      contextLabel={resolveContextLabel(t)}
+                      onSelect={onSelectThread}
+                      onTogglePin={onTogglePinThread}
+                      onToggleArchive={onToggleArchiveThread}
+                      onDelete={onDeleteThread}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
+          ) : (
+            <div
+              className={cn(
+                "flex min-h-8 items-center gap-1.5 rounded-md border border-dashed px-2 py-1 text-xs transition-colors",
+                isArchivedOver
+                  ? "border-primary bg-primary/10 text-foreground"
+                  : "border-border/80 bg-muted/20 text-muted-foreground",
+              )}
+            >
+              <Archive className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>Drop to archive</span>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+export function WorkThreadsSidebar(props: WorkThreadsSidebarProps) {
+  return (
+    <CommunityDndProvider>
+      <WorkThreadsSidebarBody {...props} />
+    </CommunityDndProvider>
   )
 }

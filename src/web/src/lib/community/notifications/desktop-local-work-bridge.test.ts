@@ -26,6 +26,7 @@ import {
   generateLocalWorkId,
   invokeLocalWorkCommand,
   isLocalWorkThread,
+  isPickWorkDirectorySupported,
   localWorkAckSync,
   localWorkCancelUnsynced,
   localWorkCheckCwd,
@@ -34,8 +35,10 @@ import {
   localWorkSnapshot,
   localWorkSteer,
   localWorkStop,
+  pickWorkDirectory,
   resetDesktopLocalWorkBridgeForTest,
   subscribeLocalWorkEvents,
+  subscribePickWorkDirectorySupport,
   type LocalWorkBridgeChannelEvent,
 } from "./desktop-local-work-bridge"
 
@@ -364,5 +367,52 @@ describe("desktop-local-work-bridge", () => {
 
     unsub2()
     expect(runtime.tauriInvoke).toHaveBeenCalledWith("daemon_local_bridge_work_unsubscribe", { registrationId: 2 })
+  })
+
+  it("handles pickWorkDirectory on browser/mobile, desktop selection/cancel, and caches outdated native errors", async () => {
+    // Non-Tauri browser -> unsupported, never invokes Tauri
+    expect(isPickWorkDirectorySupported()).toBe(false)
+    expect(await pickWorkDirectory({ defaultPath: "~/work" })).toBeNull()
+    expect(runtime.tauriInvoke).not.toHaveBeenCalled()
+
+    // Tauri mobile -> unsupported
+    runtime.tauri = true
+    runtime.desktop = false
+    expect(isPickWorkDirectorySupported()).toBe(false)
+    expect(await pickWorkDirectory()).toBeNull()
+    expect(runtime.tauriInvoke).not.toHaveBeenCalled()
+
+    // Tauri desktop -> invokes pick_work_directory and trims non-empty path
+    runtime.desktop = true
+    expect(isPickWorkDirectorySupported()).toBe(true)
+    runtime.tauriInvoke.mockResolvedValueOnce("  /Users/dev/alook  ")
+    expect(await pickWorkDirectory({ defaultPath: " ~/work ", title: "Select folder" })).toBe("/Users/dev/alook")
+    expect(runtime.tauriInvoke).toHaveBeenLastCalledWith("pick_work_directory", {
+      defaultPath: "~/work",
+      title: "Select folder",
+    })
+
+    // Cancel returns null cleanly
+    runtime.tauriInvoke.mockResolvedValueOnce(null)
+    expect(await pickWorkDirectory()).toBeNull()
+    expect(runtime.tauriInvoke).toHaveBeenLastCalledWith("pick_work_directory", {})
+
+    // Transient non-outdated error returns null without disabling support
+    runtime.tauriInvoke.mockRejectedValueOnce(new Error("dialog cancelled by os"))
+    expect(await pickWorkDirectory()).toBeNull()
+    expect(isPickWorkDirectorySupported()).toBe(true)
+
+    // Outdated native command caches pickDirectoryUnsupported and notifies subscribers
+    const listener = vi.fn()
+    const unsub = subscribePickWorkDirectorySupport(listener)
+    runtime.tauriInvoke.mockRejectedValueOnce(new Error("Command pick_work_directory not found"))
+    expect(await pickWorkDirectory()).toBeNull()
+    expect(isPickWorkDirectorySupported()).toBe(false)
+    expect(listener).toHaveBeenCalledTimes(1)
+
+    const callsAfterUnsupported = runtime.tauriInvoke.mock.calls.length
+    expect(await pickWorkDirectory()).toBeNull()
+    expect(runtime.tauriInvoke.mock.calls.length).toBe(callsAfterUnsupported)
+    unsub()
   })
 })
