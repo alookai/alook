@@ -346,7 +346,7 @@ it("enforces notification levels (all/mentions/nothing) for group_dm in GET /att
   })])
   expect(allSnapshot.resources.channels.map((ch) => ch.id)).toEqual(["grp12345"])
 
-  // 2) Notification level "nothing": plain message produces zero unread.
+  // 2) Notification level "nothing": plain message produces passive-only scope (no active unread/mentions).
   await queries.communityNotificationSetting.setChannelLevel(store.db, {
     userId: "viewer",
     channelId: "grp12345",
@@ -354,17 +354,30 @@ it("enforces notification levels (all/mentions/nothing) for group_dm in GET /att
     actorKind: "human",
   })
   const mutedSnapshot = await fetchAttention()
-  expect(mutedSnapshot.scopes).toEqual([])
-  expect(mutedSnapshot.included.groupDms).toBeUndefined()
+  expect(mutedSnapshot.scopes).toEqual([expect.objectContaining({
+    scopeId: "grp12345",
+    ordinaryUnread: false,
+    passiveUnread: true,
+    lastUnreadSeq: 1,
+    attentionCount: 0,
+    lastAttentionSeq: null,
+  })])
+  expect(mutedSnapshot.included.groupDms?.map((group) => group.id)).toEqual(["grp12345"])
 
-  // 3) Notification level "mentions": plain message produces zero unread; mention surfaces it.
+  // 3) Notification level "mentions": plain message produces passive-only scope; mention promotes it to active.
   await queries.communityNotificationSetting.setChannelLevel(store.db, {
     userId: "viewer",
     channelId: "grp12345",
     level: "mentions",
     actorKind: "human",
   })
-  expect((await fetchAttention()).scopes).toEqual([])
+  expect((await fetchAttention()).scopes).toEqual([expect.objectContaining({
+    scopeId: "grp12345",
+    ordinaryUnread: false,
+    passiveUnread: true,
+    lastUnreadSeq: 1,
+    attentionCount: 0,
+  })])
 
   store.sqlite.prepare(
     "INSERT INTO community_message (id,author_id,content,type,channel_id,seq,created_at) VALUES ('grp:m2','bob','ping @Viewer#0001','default','grp12345',2,?)",

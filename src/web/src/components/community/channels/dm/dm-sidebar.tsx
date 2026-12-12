@@ -59,7 +59,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
   const unread = selectUnreadPresentation({
     accountUnread: dm.unread === true,
     active,
-    muted: !isGroup && isBlocked,
+    suppressed: !isGroup && isBlocked,
   })
   const handleActivate = useCallback(() => onPickDm(dm.id), [dm.id, onPickDm])
   const handleTogglePin = useCallback(() => onTogglePinDm?.(dm), [dm, onTogglePinDm])

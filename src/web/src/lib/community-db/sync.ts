@@ -98,6 +98,7 @@ export {
   ingestReadStateSnapshot,
   publishCommunityConversationReadState,
   hasAttentionScopeOptimisticFence,
+  absorbPassiveUnreadBumpInMemory,
   ingestAttentionSnapshot,
   clearAttentionOptimistically,
   commitAttentionOptimisticSnapshot,

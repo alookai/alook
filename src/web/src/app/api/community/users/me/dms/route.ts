@@ -18,9 +18,9 @@ export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   const db = getPrimaryDb(ctx.env.DB)
   const [rows, unreadRows, groupRows, unreadGroupRows, pinnedRows] = await Promise.all([
     queries.communityDm.listDMs(db, ctx.userId),
-    queries.communityInbox.listEligibleUnreadDms(db, ctx.userId),
+    queries.communityInbox.listEligibleUnreadDms(db, ctx.userId, { includePassive: true }),
     queries.communityGroupDm.listGroupDMs(db, ctx.userId),
-    queries.communityInbox.listEligibleUnreadGroupDms(db, ctx.userId),
+    queries.communityInbox.listEligibleUnreadGroupDms(db, ctx.userId, { includePassive: true }),
     queries.communityDmPin.listPinnedDmChannels(db, ctx.userId),
   ])
   const unreadByChannelId = new Map(

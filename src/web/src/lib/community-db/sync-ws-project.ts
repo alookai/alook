@@ -37,7 +37,7 @@ export function applySoftDeletedMessageToDb(
     (row) => row.messageId === input.messageId,
   )
   const hasChannelUnread = collectionRows(registry, "attentionScopes").some(
-    (row) => row.channelId === input.channelId && ((row.unreadCount ?? 0) > 0 || row.attentionCount > 0),
+    (row) => row.channelId === input.channelId && (row.ordinaryUnread || Boolean(row.passiveUnread) || (row.unreadCount ?? 0) > 0 || row.attentionCount > 0),
   )
 
   void registry.retireAuxiliaryDisk([{ kind: "message", id: input.messageId }]).catch(

@@ -46,7 +46,7 @@ export function projectCommunityAttention(attention: readonly AttentionScopeRow[
   if (previous) return previous
   const result: AttentionProjection = { servers: new Map(), channels: new Map(), parents: new Map(), scopes: new Set() }
   for (const scope of attention) {
-    const unread = scope.ordinaryUnread || scope.attentionCount > 0
+    const unread = scope.ordinaryUnread || Boolean(scope.passiveUnread) || scope.attentionCount > 0
     if (unread) result.scopes.add(scope.scopeId)
     if (!scope.serverId) continue
     const server = result.servers.get(scope.serverId) ?? { unread: false, mentions: 0 }
@@ -64,6 +64,22 @@ export function projectCommunityAttention(attention: readonly AttentionScopeRow[
   }
   attentionProjections.set(attention, result)
   return result
+}
+
+export function projectDmAttention(attention: readonly AttentionScopeRow[]) {
+  const unreadChannelIds = new Set<string>()
+  const lastUnreadSeqByChannelId = new Map<string, number>()
+  for (const scope of attention) {
+    if (scope.serverId) continue
+    const unread = scope.ordinaryUnread || Boolean(scope.passiveUnread) || scope.attentionCount > 0
+    if (!lastUnreadSeqByChannelId.has(scope.channelId)) {
+      lastUnreadSeqByChannelId.set(scope.channelId, scope.lastUnreadSeq)
+    }
+    if (!unread) continue
+    unreadChannelIds.add(scope.channelId)
+    if (scope.parentChannelId) unreadChannelIds.add(scope.parentChannelId)
+  }
+  return { unreadChannelIds, lastUnreadSeqByChannelId }
 }
 
 export function viewerNotifyChannelIds(memberships: readonly ChannelMembershipRow[], viewerId: string | null) {

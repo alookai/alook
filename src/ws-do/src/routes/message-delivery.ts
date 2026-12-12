@@ -161,6 +161,19 @@ export async function handleMessageDelivery(
       isMention: true,
     })
   }
+  for (const userId of batch.unreadPassiveUserIds ?? []) {
+    addEvent(bundles, userId, {
+      type: WS_EVENTS.UNREAD_BUMP,
+      userId,
+      channelId: batch.messageEvent.channelId,
+      ...(batch.messageEvent.serverId ? { serverId: batch.messageEvent.serverId } : {}),
+      ...(batch.messageEvent.serverId
+        ? { railChannelId: batch.messageEvent.parentChannelId ?? batch.messageEvent.channelId }
+        : {}),
+      isMention: false,
+      passive: true,
+    })
+  }
   const unreadMentionUsers = new Set(batch.unreadMentionUserIds)
   for (const userId of batch.mentionUserIds) {
     if (!unreadMentionUsers.has(userId)) {

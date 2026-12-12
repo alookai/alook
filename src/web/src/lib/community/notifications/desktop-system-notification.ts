@@ -81,7 +81,7 @@ export function buildDesktopSystemNotificationCandidate(
   viewerUserId: string | null,
   conversation: DesktopSystemNotificationConversation | null = null,
 ): DesktopSystemNotificationCandidate | null {
-  if (!viewerUserId || bump.userId !== viewerUserId) return null
+  if (!viewerUserId || bump.userId !== viewerUserId || bump.passive) return null
   if (create.channelId !== bump.channelId || create.serverId !== bump.serverId) return null
   if (create.message.authorId === viewerUserId) return null
 

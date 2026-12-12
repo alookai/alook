@@ -56,6 +56,23 @@ describe("message delivery batch", () => {
     expect(parseMessageDeliveryBatch(valid)).toEqual({ ok: true, batch: valid });
   });
 
+  it("accepts passive unread targets that are in content and disjoint from active unread lists", () => {
+    const withPassive = {
+      ...valid,
+      contentUserIds: ["u1", "u2", "u3"],
+      unreadPassiveUserIds: ["u3"],
+    };
+    expect(parseMessageDeliveryBatch(withPassive)).toEqual({ ok: true, batch: withPassive });
+    for (const invalidBatch of [
+      { ...withPassive, unreadPassiveUserIds: ["outside"] },
+      { ...withPassive, unreadPassiveUserIds: ["u2"] },
+      { ...withPassive, unreadPlainUserIds: ["u1"], unreadPassiveUserIds: ["u1"] },
+      { ...withPassive, unreadPassiveUserIds: ["u3", "u3"] },
+    ]) {
+      expect(parseMessageDeliveryBatch(invalidBatch)).toEqual({ ok: false, reason: "invalid-payload" });
+    }
+  });
+
   it("accepts a thread mention-only nonparticipant", () => {
     const batch = {
       ...valid,

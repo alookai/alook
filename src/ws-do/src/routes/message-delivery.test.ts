@@ -206,6 +206,64 @@ describe("message delivery route", () => {
     expect(byUser.get("author")?.operationDigest).not.toBe(byUser.get("overlap")?.operationDigest)
   })
 
+  it("delivers passive unread.bump events for muted/mention-only server threads and DMs", async () => {
+    const inputs = new Map<string, InternalBundleBody>()
+    doMock.stubFetch.mockImplementation(async (request: Request) => {
+      const target = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
+      inputs.set(target, await request.clone().json() as InternalBundleBody)
+      return successfulReceipt(request)
+    })
+
+    const serverBatch: MessageDeliveryBatch = {
+      ...batch,
+      contentUserIds: ["passive-server"],
+      unreadPlainUserIds: [],
+      unreadMentionUserIds: [],
+      unreadPassiveUserIds: ["passive-server"],
+      mentionUserIds: [],
+      parentProjection: undefined,
+      parentProjectionUserIds: undefined,
+    }
+    expect((await handler.fetch(await deliveryRequest(serverBatch), env as never)).status).toBe(200)
+    expect(inputs.get("passive-server")?.events.find((e) => e.type === WS_EVENTS.UNREAD_BUMP)).toEqual({
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+      type: WS_EVENTS.UNREAD_BUMP,
+      userId: "passive-server",
+      channelId: "thread-1",
+      serverId: "server-1",
+      railChannelId: "forum-1",
+      isMention: false,
+      passive: true,
+    })
+
+    const dmMessageEvent = {
+      ...messageEvent,
+      channelId: "dm-1",
+      serverId: undefined,
+      parentChannelId: undefined,
+      message: { ...messageEvent.message, id: "message-dm-1", channelId: "dm-1" },
+    }
+    const dmBatch: MessageDeliveryBatch = {
+      communityContract: BUSINESS_SCHEMA_VERSION,
+      messageId: "message-dm-1",
+      messageEvent: dmMessageEvent,
+      contentUserIds: ["passive-dm"],
+      unreadPlainUserIds: [],
+      unreadMentionUserIds: [],
+      unreadPassiveUserIds: ["passive-dm"],
+      mentionUserIds: [],
+    }
+    expect((await handler.fetch(await deliveryRequest(dmBatch), env as never)).status).toBe(200)
+    expect(inputs.get("passive-dm")?.events.find((e) => e.type === WS_EVENTS.UNREAD_BUMP)).toEqual({
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+      type: WS_EVENTS.UNREAD_BUMP,
+      userId: "passive-dm",
+      channelId: "dm-1",
+      isMention: false,
+      passive: true,
+    })
+  })
+
   it("returns an exact failed subset while healthy siblings complete", async () => {
     doMock.stubFetch.mockImplementation(async (request: Request) => {
       const userId = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
@@ -670,5 +728,40 @@ describe("message delivery route", () => {
     expect(response.status).toBe(207)
     await expect(response.json()).resolves.toEqual({ failedUserIds: ["author", "reader"] })
     expect(doMock.stubFetch).toHaveBeenCalledTimes(2)
+  })
+
+  it("emits passive unread.bump events for unreadPassiveUserIds", async () => {
+    doMock.stubFetch.mockImplementation(successfulReceipt)
+    const passiveBatch: MessageDeliveryBatch = {
+      ...batch,
+      contentUserIds: ["author", "muted-reader"],
+      unreadPlainUserIds: [],
+      unreadMentionUserIds: [],
+      unreadPassiveUserIds: ["muted-reader"],
+      mentionUserIds: [],
+      parentProjection: undefined,
+      parentProjectionUserIds: undefined,
+    }
+    const response = await handler.fetch(await deliveryRequest(passiveBatch), env as never)
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ failedUserIds: [] })
+    const calls = await Promise.all(doMock.stubFetch.mock.calls.map(async ([request]) => {
+      const req = request as Request
+      return {
+        userId: decodeURIComponent(req.headers.get(INTERNAL_USER_TARGET_HEADER)!),
+        body: await req.clone().json() as InternalBundleBody,
+      }
+    }))
+    const muted = calls.find((call) => call.userId === "muted-reader")
+    expect(muted?.body.events).toEqual([
+      expect.objectContaining({ type: "community:message.create" }),
+      expect.objectContaining({
+        type: "community:unread.bump",
+        userId: "muted-reader",
+        channelId: batch.messageEvent.channelId,
+        isMention: false,
+        passive: true,
+      }),
+    ])
   })
 })

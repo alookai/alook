@@ -9,6 +9,7 @@ export const AttentionScopeSchema = z.strictObject({
   serverId: id.nullable().optional(),
   parentChannelId: id.nullable().optional(),
   ordinaryUnread: z.boolean(),
+  passiveUnread: z.boolean().optional(),
   lastUnreadSeq: z.number().int().nonnegative(),
   unreadCount: z.number().int().nonnegative().optional(),
   lastAttentionSeq: z.number().int().nonnegative().nullable().optional(),

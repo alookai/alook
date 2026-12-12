@@ -100,7 +100,7 @@ export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx
       .filter((id): id is string => !!id)
     const [rawResources, unreadRows] = await Promise.all([
       readCommunityResourceBundle(db, ctx.actor.userId, { channelIds: [...parentIds, ...rows.map(row => row.id)], messageIds: parentMessageIds, serverIds: [serverId] }),
-      queries.communityInbox.listEligibleUnreadChannels(db, ctx.actor.userId, rows.map((channel) => channel.id)),
+      queries.communityInbox.listEligibleUnreadChannels(db, ctx.actor.userId, rows.map((channel) => channel.id), { includePassive: true }),
     ])
     const resources = {
       ...rawResources,

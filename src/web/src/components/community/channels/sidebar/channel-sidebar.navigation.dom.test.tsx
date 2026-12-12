@@ -60,9 +60,12 @@ describe("real sortable channel navigation surface", () => {
     expect(row.querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("absolute", "-left-2", "rounded-r-full", "h-2.5")
   })
 
-  it("does not show an unread dot for a muted channel", () => {
+  it("shows a soft passive unread dot with muted label and BellOff for a muted channel", () => {
     const view = render(<Sidebar onPick={vi.fn()} unread muted />)
-    expect(view.getByTestId(tid.channelRow("two")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-0")
+    const row = view.getByTestId(tid.channelRow("two"))
+    expect(row).toHaveClass("text-muted-foreground")
+    expect(row.querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-2.5")
+    expect(row.querySelector("svg.lucide-bell-off")).not.toBeNull()
   })
 
   it("keeps href and drag attributes on the anchor and Enter activates once", async () => {
@@ -229,29 +232,38 @@ describe("ForumSidebarThreadRow effective mute precedence", () => {
     />
   }
 
-  it("applies thread > parent > server mute precedence on sidebar thread rows", () => {
-    // Muted parent with explicit unmute on th_unmuted: th_unmuted shows dot & emphasis; th_inherit inherits parent mute.
+  it("applies thread > parent > server mute precedence on sidebar thread rows and top-level channels", () => {
+    // Muted parent with explicit unmute on th_unmuted: th_unmuted shows dot & emphasis; th_inherit keeps passive dot with soft muted label.
     const view = render(<ThreadMuteSidebar mutedChannels={{ two: true, th_unmuted: false }} serverMuted={false} />)
     const unmutedRow = view.getByTestId(tid.forumSidebarThread("th_unmuted"))
     const inheritRow = view.getByTestId(tid.forumSidebarThread("th_inherit"))
     expect(unmutedRow).toHaveClass("text-foreground")
     expect(unmutedRow.querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
     expect(inheritRow).toHaveClass("text-muted-foreground")
-    expect(inheritRow.querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-0")
+    expect(inheritRow.querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
 
-    // Unmuted parent with explicit mute on th_muted: th_muted renders muted; th_inherit shows unread dot.
+    // Unmuted parent with explicit mute on th_muted: th_muted renders muted label with passive dot; th_inherit shows emphasized unread dot.
     view.rerender(<ThreadMuteSidebar mutedChannels={{ two: false, th_muted: true }} serverMuted={false} />)
-    expect(view.getByTestId(tid.forumSidebarThread("th_muted")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-0")
+    expect(view.getByTestId(tid.forumSidebarThread("th_muted")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
     expect(view.getByTestId(tid.forumSidebarThread("th_muted"))).toHaveClass("text-muted-foreground")
+    expect(view.getByTestId(tid.forumSidebarThread("th_inherit"))).toHaveClass("text-foreground")
     expect(view.getByTestId(tid.forumSidebarThread("th_inherit")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
 
-    // Server-level mute applies when neither thread nor parent overrides; explicit thread unmute still wins.
+    // Server-level mute applies to top-level channel and inheriting threads; explicit thread unmute still wins.
     view.rerender(<ThreadMuteSidebar mutedChannels={{ th_unmuted: false }} serverMuted />)
-    expect(view.getByTestId(tid.forumSidebarThread("th_inherit")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-0")
+    expect(view.getByTestId(tid.channelRow("two"))).toHaveClass("text-muted-foreground")
+    expect(view.getByTestId(tid.channelRow("two")).querySelector("svg.lucide-bell-off")).not.toBeNull()
+    expect(view.getByTestId(tid.channelRow("two")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-2.5")
+    expect(view.getByTestId(tid.forumSidebarThread("th_inherit"))).toHaveClass("text-muted-foreground")
+    expect(view.getByTestId(tid.forumSidebarThread("th_inherit")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
+    expect(view.getByTestId(tid.forumSidebarThread("th_unmuted"))).toHaveClass("text-foreground")
     expect(view.getByTestId(tid.forumSidebarThread("th_unmuted")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
 
-    // Explicit parent unmute overrides server-level mute for inheriting threads.
+    // Explicit parent unmute overrides server-level mute for top-level channel and inheriting threads.
     view.rerender(<ThreadMuteSidebar mutedChannels={{ two: false }} serverMuted />)
+    expect(view.getByTestId(tid.channelRow("two"))).toHaveClass("text-foreground")
+    expect(view.getByTestId(tid.channelRow("two")).querySelector("svg.lucide-bell-off")).toBeNull()
+    expect(view.getByTestId(tid.forumSidebarThread("th_inherit"))).toHaveClass("text-foreground")
     expect(view.getByTestId(tid.forumSidebarThread("th_inherit")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
   })
 })

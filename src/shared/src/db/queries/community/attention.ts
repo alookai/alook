@@ -62,10 +62,11 @@ export async function getAccountAttentionProjection(
     listEligibleUnreadChannels(db, userId, [], {
       settings: notificationSettings,
       visibleTopLevelChannels,
+      includePassive: true,
     }),
-    listEligibleUnreadDms(db, userId, { settings: notificationSettings, dmChannelIds: readableDmChannelIds }),
-    listEligibleUnreadGroupDms(db, userId, { settings: notificationSettings, groupDmChannelIds }),
-    listEligibleUnreadGroupDmThreads(db, userId, { settings: notificationSettings, groupDmChannelIds }),
+    listEligibleUnreadDms(db, userId, { settings: notificationSettings, dmChannelIds: readableDmChannelIds, includePassive: true }),
+    listEligibleUnreadGroupDms(db, userId, { settings: notificationSettings, groupDmChannelIds, includePassive: true }),
+    listEligibleUnreadGroupDmThreads(db, userId, { settings: notificationSettings, groupDmChannelIds, includePassive: true }),
     listActionableIncomingRequests(db, userId),
     listUnreadMentionScopes(db, userId, mentionAnchorChannelIds, {
       anchorScoped: true,
@@ -90,56 +91,64 @@ export async function getAccountAttentionProjection(
   const attentionByScope = new Map(mentionScopeRows.map((row) => [row.channelId, row]))
   const scopesById = new Map<string, AttentionScope>()
   for (const row of channelRows) {
-    const attention = attentionByScope.get(row.channelId)
+    const isOrdinaryUnread = row.ordinaryUnread !== false
+    const attention = isOrdinaryUnread ? attentionByScope.get(row.channelId) : undefined
     scopesById.set(row.channelId, {
       scopeId: row.channelId,
       channelId: row.channelId,
       serverId: row.serverId,
       parentChannelId: row.parentChannelId,
-      ordinaryUnread: true,
+      ordinaryUnread: isOrdinaryUnread,
+      passiveUnread: true,
       lastUnreadSeq: row.lastUnreadSeq,
-      unreadCount: row.unreadCount,
+      ...(isOrdinaryUnread ? { unreadCount: row.unreadCount } : {}),
       lastAttentionSeq: attention?.lastAttentionSeq ?? null,
       attentionCount: attention?.attentionCount ?? 0,
     })
   }
   for (const row of dmRows) {
+    const isOrdinaryUnread = row.ordinaryUnread !== false
     scopesById.set(row.channelId, {
       scopeId: row.channelId,
       channelId: row.channelId,
       serverId: null,
       parentChannelId: null,
-      ordinaryUnread: true,
+      ordinaryUnread: isOrdinaryUnread,
+      passiveUnread: true,
       lastUnreadSeq: row.lastUnreadSeq,
-      unreadCount: row.unreadCount,
+      ...(isOrdinaryUnread ? { unreadCount: row.unreadCount } : {}),
       lastAttentionSeq: null,
       attentionCount: 0,
     })
   }
   for (const row of groupDmRows) {
-    const attention = attentionByScope.get(row.channelId)
+    const isOrdinaryUnread = row.ordinaryUnread !== false
+    const attention = isOrdinaryUnread ? attentionByScope.get(row.channelId) : undefined
     scopesById.set(row.channelId, {
       scopeId: row.channelId,
       channelId: row.channelId,
       serverId: null,
       parentChannelId: null,
-      ordinaryUnread: true,
+      ordinaryUnread: isOrdinaryUnread,
+      passiveUnread: true,
       lastUnreadSeq: row.lastUnreadSeq,
-      unreadCount: row.unreadCount,
+      ...(isOrdinaryUnread ? { unreadCount: row.unreadCount } : {}),
       lastAttentionSeq: attention?.lastAttentionSeq ?? null,
       attentionCount: attention?.attentionCount ?? 0,
     })
   }
   for (const row of groupDmThreadRows) {
-    const attention = attentionByScope.get(row.channelId)
+    const isOrdinaryUnread = row.ordinaryUnread !== false
+    const attention = isOrdinaryUnread ? attentionByScope.get(row.channelId) : undefined
     scopesById.set(row.channelId, {
       scopeId: row.channelId,
       channelId: row.channelId,
       serverId: null,
       parentChannelId: row.parentChannelId,
-      ordinaryUnread: true,
+      ordinaryUnread: isOrdinaryUnread,
+      passiveUnread: true,
       lastUnreadSeq: row.lastUnreadSeq,
-      unreadCount: row.unreadCount,
+      ...(isOrdinaryUnread ? { unreadCount: row.unreadCount } : {}),
       lastAttentionSeq: attention?.lastAttentionSeq ?? null,
       attentionCount: attention?.attentionCount ?? 0,
     })
@@ -160,7 +169,7 @@ export async function getAccountAttentionProjection(
   const preliminaryScopes = [...scopesById.values()]
 
   const forumParentIds = [...new Set(channelRows.flatMap((row) => (
-    !row.parentChannelId && row.type === "forum" ? [row.channelId] : []
+    row.ordinaryUnread !== false && !row.parentChannelId && row.type === "forum" ? [row.channelId] : []
   )))]
   const unreadChildIds = [...new Set(preliminaryScopes.flatMap((scope) => (
     scope.parentChannelId ? [scope.channelId] : []
