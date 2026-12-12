@@ -7,7 +7,7 @@ import { COMMUNITY_BOT_ACTOR_HEADER, WORK_THREAD_HEADER, queries, withD1Retry } 
 import { resolveBotActor, resolveOwnedBotActor } from "./community-agent-runner-auth"
 import { protectCommunityJsonResponse, rejectUnknownCommunityContract, varyPrivateResponseByCredentials } from "./response-cache"
 
-export type CommunityStandardActor =
+type CommunityStandardActor =
   | {
       kind: "human"
       userId: string
@@ -34,7 +34,7 @@ export type CommunityStandardActor =
       delegatedByUserId?: string
     }
 
-export type CommunityWorkThreadMachineActor = {
+type CommunityWorkThreadMachineActor = {
   kind: "work_thread_machine"
   /** Owner's own human user id (work threads run with owner identity, no bot account). */
   userId: string

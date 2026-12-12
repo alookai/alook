@@ -315,6 +315,7 @@ test('runWorkThreadsProbe warms and traces Threads tab, AddWorkProjectDialog, an
   await runWorkThreadsProbe({
     page,
     cdp: {},
+    dataset: { workThreads: { wt1: 'wt-1', wt2: 'wt-2' } },
     coveredSurfaces,
     scenarioTraces,
     settleFramesFn: async (_page, frames) => { events.push(`settle:${frames}`) },
@@ -333,7 +334,8 @@ test('runWorkThreadsProbe warms and traces Threads tab, AddWorkProjectDialog, an
   const traced = events.slice(startIdx + 1, events.indexOf('trace:end:work_threads'))
   assert.ok(traced.includes('click:[data-testid="work-add-project-button"]'))
   assert.ok(traced.includes('press:Escape'))
-  assert.ok(traced.includes('click:[data-testid^="work-thread-row-"]'))
+  assert.ok(traced.includes('click:[data-testid="work-thread-row-wt-1"]'))
+  assert.ok(traced.includes('click:[data-testid="work-thread-row-wt-2"]'))
 })
 
 test('runDocsSheetProbe opens 50KB Doc card, verifies 0 cover/iframe/Tiptap/micromark leaks, and returns to largeCh', async () => {

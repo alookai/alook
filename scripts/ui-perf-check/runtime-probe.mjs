@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { BUSINESS_SCHEMA_VERSION } from '../../src/shared/src/business-schema-version.ts'
-import { runWorkThreadsProbe } from './work-threads-probe.mjs'
+import { runWorkThreadsProbe, seedWorkThreads } from './work-threads-probe.mjs'
 export { runWorkThreadsProbe }
 import {
   analyzeScenarioTrace,
@@ -510,6 +510,7 @@ async function seedDataset(baseUrl, root) {
     serverB: { id: serverB.id, largeCh: serverBCh.id },
     dm1: dm1.id,
     dm2: dm2.id,
+    workThreads: await seedWorkThreads(owner),
   }
 }
 
@@ -1804,9 +1805,8 @@ export async function runRuntimeProbe({ root, webUrl }) {
       scenarioTraces.push(analysis)
     }
 
-    // 16b. Traced home_module_routes & work_threads
     await runHomeModuleRoutesProbe({ page, cdp, coveredSurfaces, scenarioTraces })
-    await runWorkThreadsProbe({ page, cdp, coveredSurfaces, scenarioTraces, settleFramesFn: settleFrames, withCdpTraceFn: withCdpTrace })
+    await runWorkThreadsProbe({ page, cdp, dataset, coveredSurfaces, scenarioTraces, settleFramesFn: settleFrames, withCdpTraceFn: withCdpTrace })
 
     // 17. Traced mobile_viewport_navigation (390x844 mobile viewport)
     await runMobileViewportNavigation({

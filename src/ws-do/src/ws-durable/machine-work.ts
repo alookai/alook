@@ -22,7 +22,7 @@ import { notifyUserDO } from "./presence-typing"
 const MAX_LIVE_TURNS_PER_MACHINE = 64
 const CHECK_CWD_TIMEOUT_MS = 10_000
 
-export type CheckCwdResult = {
+type CheckCwdResult = {
   ok: boolean
   exists: boolean
   isGitRepo: boolean

@@ -32,7 +32,7 @@ export function isWorkTurnFinalized(turnId: string): boolean {
   return finalizedTurnIds.has(turnId)
 }
 
-export function markWorkTurnFinalized(turnId: string): void {
+function markWorkTurnFinalized(turnId: string): void {
   if (!turnId || finalizedTurnIds.has(turnId)) return
   finalizedTurnIds.add(turnId)
   if (finalizedTurnIds.size > MAX_FINALIZED_TURN_IDS) {
