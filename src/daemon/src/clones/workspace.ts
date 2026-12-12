@@ -95,31 +95,24 @@ export function prefixCloneUsageIdentity(
   return { ...identity, source };
 }
 
-export function isResetRequiredError(errOrText: unknown): boolean {
-  if (typeof errOrText === "string") {
-    return errOrText === "reset_required" || /\breset_required\b/i.test(errOrText);
-  }
-  if (!errOrText || typeof errOrText !== "object") return false;
-  const obj = errOrText as { code?: unknown; reason?: unknown; message?: unknown };
-  if (obj.code === "reset_required") return true;
-  if (typeof obj.reason === "string" && isResetRequiredError(obj.reason)) return true;
-  if (typeof obj.message === "string" && isResetRequiredError(obj.message)) return true;
-  return false;
-}
-
-const NON_RESUME_ERROR_CODES = new Set(["authentication_required", "incompatible_configuration"]);
+const RESET_REQUIRED_RE = /\breset_required\b/i;
 const NON_RESUME_ERROR_RE = /\b(?:authentication_required|incompatible_configuration)\b/i;
 
-export function isNonResumeError(errOrText: unknown): boolean {
-  if (typeof errOrText === "string") {
-    return NON_RESUME_ERROR_CODES.has(errOrText) || NON_RESUME_ERROR_RE.test(errOrText);
-  }
+function matchesErrorPattern(errOrText: unknown, pattern: RegExp): boolean {
+  if (typeof errOrText === "string") return pattern.test(errOrText);
   if (!errOrText || typeof errOrText !== "object") return false;
-  const obj = errOrText as { code?: unknown; reason?: unknown; message?: unknown };
-  if (typeof obj.code === "string" && NON_RESUME_ERROR_CODES.has(obj.code)) return true;
-  if (typeof obj.reason === "string" && isNonResumeError(obj.reason)) return true;
-  if (typeof obj.message === "string" && isNonResumeError(obj.message)) return true;
-  return false;
+  const { code, reason, message } = errOrText as { code?: unknown; reason?: unknown; message?: unknown };
+  return (typeof code === "string" && pattern.test(code))
+    || (typeof reason === "string" && pattern.test(reason))
+    || (typeof message === "string" && pattern.test(message));
+}
+
+export function isResetRequiredError(errOrText: unknown): boolean {
+  return matchesErrorPattern(errOrText, RESET_REQUIRED_RE);
+}
+
+export function isNonResumeError(errOrText: unknown): boolean {
+  return matchesErrorPattern(errOrText, NON_RESUME_ERROR_RE);
 }
 
 const READONLY_SNAPSHOT_NAMES = new Set(["memory.md", "experiences", ".commits.jsonl"]);
@@ -154,21 +147,9 @@ export function pruneOrphanCloneWorkspaces(
   agentId: string,
   activeCloneHandles: readonly string[],
 ): void {
-  const agentDir = cloneAgentWorkspaceDir(workspaceRootDir, agentId);
-  let entries: string[];
-  try {
-    entries = fs.readdirSync(agentDir);
-  } catch {
-    return;
-  }
-  const activeSegments = new Set(activeCloneHandles.map((handle) => sanitizeSegment(handle)));
-  for (const name of entries) {
-    if (activeSegments.has(name)) continue;
-    cleanupCloneWorkspace(path.join(agentDir, name));
-  }
-  if (activeSegments.size === 0) {
-    try { fs.rmdirSync(agentDir); } catch { /* ignore */ }
-  }
+  const entries = listAgentWorkspaceDirNames(workspaceRootDir, agentId);
+  if (entries.length === 0 && activeCloneHandles.length > 0) return;
+  cleanupRemovedCloneWorkspaces(workspaceRootDir, agentId, new Set(entries), activeCloneHandles);
 }
 
 export function cleanupRemovedCloneWorkspaces(
