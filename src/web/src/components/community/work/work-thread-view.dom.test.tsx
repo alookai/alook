@@ -30,6 +30,9 @@ const mocks = vi.hoisted(() => ({
   messages: [] as Array<{ id: string; content?: string; workTurn?: { turnId: string; runtime: string } }>,
   threads: [] as WorkThreadSummary[],
   lastSubmit: null as null | ((markdown: string, attachments?: unknown[], mentionType?: "everyone", meta?: { inferredReplyToId?: string }) => Promise<void>),
+  surfaceRenderCount: 0,
+  runtimeBarRenderCount: 0,
+  composerRenderCount: 0,
 }))
 
 vi.mock("sonner", () => {
@@ -86,7 +89,10 @@ vi.mock("@/hooks/community/use-machines", () => ({
   }),
 }))
 vi.mock("@/hooks/community/use-runtime-models", () => ({
-  useRuntimeModels: () => ({ isPending: false, error: null, onOpenChange: vi.fn(), retry: vi.fn() }),
+  useRuntimeModels: () => {
+    mocks.runtimeBarRenderCount += 1
+    return { isPending: false, error: null, onOpenChange: vi.fn(), retry: vi.fn() }
+  },
 }))
 vi.mock("@/hooks/community/use-messages", () => ({
   useDmMessages: () => ({
@@ -118,13 +124,16 @@ vi.mock("@/components/community/channels/conversation-surface", () => ({
     header: React.ReactNode
     messageListProps?: { trailingContent?: React.ReactNode }
     footer: React.ReactNode
-  }) => (
-    <div data-testid="mock-conversation-surface">
-      {header}
-      {messageListProps?.trailingContent}
-      {footer}
-    </div>
-  ),
+  }) => {
+    mocks.surfaceRenderCount += 1
+    return (
+      <div data-testid="mock-conversation-surface">
+        {header}
+        {messageListProps?.trailingContent}
+        {footer}
+      </div>
+    )
+  },
 }))
 vi.mock("@/components/community/messages/markdown/message-body", () => ({
   MessageBody: ({ text }: { text: string }) => <div>{text}</div>,
@@ -139,6 +148,7 @@ vi.mock("@/components/community/messages/composer/composer", () => ({
     placeholder?: string
     onDeferredSubmit: (md: string, atts?: unknown[], mentionType?: "everyone", meta?: { inferredReplyToId?: string }) => Promise<void>
   }) => {
+    mocks.composerRenderCount += 1
     mocks.lastSubmit = onDeferredSubmit
     return <div data-testid="mock-composer" data-channel={channel} data-placeholder={placeholder} />
   },
@@ -178,6 +188,9 @@ describe("WorkThreadView (Route B)", () => {
     mocks.wsStatus = "connected"
     mocks.messages = []
     mocks.threads = [runningThread()]
+    mocks.surfaceRenderCount = 0
+    mocks.runtimeBarRenderCount = 0
+    mocks.composerRenderCount = 0
   })
 
   it("mounts ConversationSurface, streams live turn, stops running turn, supports steer/queue, and uploads attachments via useUploadFile", async () => {
@@ -661,5 +674,44 @@ describe("WorkThreadView (Route B)", () => {
     expect(view.queryByTestId("work-pending-terminal-wt_turn_1")).not.toBeInTheDocument()
     expect(getWorkPendingTerminalTurns("ch_wt_1")).toEqual([])
     expect(view.getByTestId("work-live-turn")).toHaveTextContent("Turn 2 streaming reply")
+  })
+
+  it("streams 12 text_delta frames into WorkLiveTurnRow without re-rendering outer WorkThreadView, WorkThreadRuntimeBar, or Composer", () => {
+    applyWorkStreamEvent({
+      type: "community:work.stream",
+      channelId: "ch_wt_1",
+      turnId: "turn_live",
+      streamSeq: 0,
+      patch: { op: "text_delta", blockIndex: 0, text: "Token-0" },
+    })
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("work-live-turn")).toHaveTextContent("Token-0")
+
+    const initialSurfaceRenders = mocks.surfaceRenderCount
+    const initialRuntimeBarRenders = mocks.runtimeBarRenderCount
+    const initialComposerRenders = mocks.composerRenderCount
+    expect(initialSurfaceRenders).toBeGreaterThan(0)
+    expect(initialRuntimeBarRenders).toBeGreaterThan(0)
+    expect(initialComposerRenders).toBeGreaterThan(0)
+
+    for (let seq = 1; seq <= 12; seq += 1) {
+      act(() => {
+        applyWorkStreamEvent({
+          type: "community:work.stream",
+          channelId: "ch_wt_1",
+          turnId: "turn_live",
+          streamSeq: seq,
+          patch: { op: "text_delta", blockIndex: 0, text: ` ${seq}` },
+        })
+      })
+    }
+
+    expect(view.getByTestId("work-live-turn")).toHaveTextContent(
+      "Token-0 1 2 3 4 5 6 7 8 9 10 11 12",
+    )
+    expect(mocks.surfaceRenderCount).toBe(initialSurfaceRenders)
+    expect(mocks.runtimeBarRenderCount).toBe(initialRuntimeBarRenders)
+    expect(mocks.composerRenderCount).toBe(initialComposerRenders)
   })
 })

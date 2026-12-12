@@ -9,8 +9,9 @@ import { createAgentDriverRegistry } from "../registry.js";
 import { createDefaultAgentDriverHost } from "../host/default-host.js";
 import type { AdapterEvent, AdapterLaunchContext, BackendAdapter, LaneAdmission, RuntimeLane, RuntimeLaneEventMap, SpawnedProcessHandle } from "../internal/adapter.js";
 import { prepareCliTransport } from "../internal/cli-transport.js";
-import type { AgyCapabilities, AgyConfig, BuiltinBackendSpecs, ClaudeCapabilities, ClaudeConfig } from "../contract.js";
+import type { AgyCapabilities, AgyConfig, BuiltinBackendSpecs, ClaudeCapabilities, ClaudeConfig, CursorCapabilities, CursorConfig } from "../contract.js";
 import { AgyAcpLane } from "../adapters/agy/acp-lane.js";
+import { CursorAcpLane } from "../adapters/cursor/acp-lane.js";
 import { buildClaudeArgs } from "../adapters/claude/launch.js";
 import { ClaudeEventNormalizer } from "../adapters/claude/normalizer.js";
 import { buildClaudeProviderIsolationEnv } from "../adapters/claude/provider-isolation.js";
@@ -543,6 +544,519 @@ describe("Work Thread agent-driver extensions", () => {
 
     await edge.session.stop({ reason: "shutdown", forceAfterMs: 50 });
     await edge.drain;
+  });
+
+  it("handles ACP multi-prompt steer and interrupt interactive permission lifecycles on Agy and Cursor", async () => {
+    const agyCaps: AgyCapabilities = {
+      modelSelection: "launchable",
+      providerConfiguration: false,
+      reasoningEffort: true,
+      fastMode: false,
+      disallowedTools: false,
+      commandOverride: true,
+      resume: "by_id",
+      sessionLifetime: "persistent",
+      midTurnDelivery: "steer",
+      interrupt: true,
+    };
+    const cursorCaps: CursorCapabilities = {
+      modelSelection: "launchable",
+      providerConfiguration: false,
+      reasoningEffort: false,
+      fastMode: false,
+      disallowedTools: false,
+      commandOverride: true,
+      resume: "by_id",
+      sessionLifetime: "persistent",
+      midTurnDelivery: "steer",
+      interrupt: true,
+    };
+
+    const openAgy = async (launchId: string) => {
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      const sent: Array<Record<string, unknown>> = [];
+      const procEmitter = new EventEmitter();
+      const proc = Object.assign(procEmitter, {
+        stdout,
+        stderr,
+        stdin: {
+          destroyed: false,
+          writable: true,
+          writableEnded: false,
+          write(chunk: string) {
+            for (const line of chunk.split("\n")) {
+              if (!line.trim()) continue;
+              const msg = JSON.parse(line) as Record<string, unknown>;
+              sent.push(msg);
+              if (msg.method === "initialize") {
+                stdout.write(JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: msg.id,
+                  result: {
+                    protocolVersion: 1,
+                    agentInfo: { name: "Antigravity ACP Server", version: "1.5.20" },
+                    agentCapabilities: { loadSession: true, sessionCapabilities: { resume: true } },
+                  },
+                }) + "\n");
+              } else if (msg.method === "session/new") {
+                stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "agy_s_multi", configOptions: [] } }) + "\n");
+              }
+            }
+          },
+        },
+        exitCode: null as number | null,
+        signalCode: null as string | null,
+        kill() {
+          proc.exitCode = 0;
+          procEmitter.emit("exit", 0, null);
+          return true;
+        },
+      });
+      const sdk = createAgentDriverSdkWithRegistry({
+        host: createDefaultAgentDriverHost(),
+        registry: createAgentDriverRegistry<Pick<BuiltinBackendSpecs, "agy">>([{
+          id: "agy",
+          contractVersion: 2,
+          capabilities: agyCaps,
+          createAdapter: () => ({
+            id: "agy",
+            instructionDelivery: { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
+            execution: { lifetime: "session", transport: { kind: "stdio_rpc", protocol: "agy.acp.v1" }, wakeStart: "immediate", terminalOwnership: "transport_request" },
+            probe: () => ({ status: "healthy" }),
+            openLane: async (ctx: AdapterLaunchContext<"agy", AgyConfig>) => new AgyAcpLane(
+              { spawn: async () => ({ process: proc as unknown as SpawnedProcessHandle, stateHome: makeTempDir() }) },
+              ctx,
+              {
+                executionReader: {
+                  checkpoint: async () => ({ kind: "checkpoint" } as never),
+                  terminal: async () => ({ outcome: "success" as const }),
+                },
+                activityReader: { activity: async () => "idle" as const },
+              },
+            ),
+          } as unknown as BackendAdapter<"agy", AgyConfig>),
+        }]),
+      });
+      const opened = await sdk.open({
+        backend: "agy",
+        launch: {
+          workingDirectory: makeTempDir(),
+          instructions: { format: "markdown", content: "", delivery: "append_only" },
+          launchId,
+          streamDeltas: true,
+          interactivePermissions: true,
+        },
+        config: { model: { kind: "default" } },
+      });
+      expect(opened.ok).toBe(true);
+      if (!opened.ok) throw new Error("open agy failed");
+      const events: Array<{ type: string; request?: { requestId: string }; requestId?: string }> = [];
+      const drain = (async () => {
+        for await (const e of opened.session.events) events.push(e as never);
+      })();
+      await opened.session.start({ id: "root_1", kind: "user", text: "root task" });
+      return { session: opened.session, stdout, sent, events, drain };
+    };
+
+    // (a) Agy early steer return (end_turn and -32602) while root prompt continues -> subsequent approval succeeds.
+    const agyEarlySteer = await openAgy("wt-acp-agy-early-steer");
+    expect(await agyEarlySteer.session.send({ id: "st_1", kind: "user", text: "steer 1", delivery: "steer_only" }))
+      .toMatchObject({ status: "accepted", delivery: "steer" });
+    expect(await agyEarlySteer.session.send({ id: "st_2", kind: "user", text: "steer 2", delivery: "steer_only" }))
+      .toMatchObject({ status: "accepted", delivery: "steer" });
+    const agyPrompts = agyEarlySteer.sent.filter((m) => m.method === "session/prompt");
+    expect(agyPrompts).toHaveLength(3);
+    const [rootPrompt, steerEndTurn, steerRejected] = agyPrompts;
+
+    // Both steers settle early while root prompt is still running.
+    agyEarlySteer.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: steerEndTurn!.id, result: { stopReason: "end_turn" } }) + "\n");
+    agyEarlySteer.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: steerRejected!.id, error: { code: -32602, message: "Rejected steer" } }) + "\n");
+    await new Promise((r) => setTimeout(r, 15));
+
+    // Subsequent permission for the still-running root prompt MUST be forwarded and accepted.
+    agyEarlySteer.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "perm-after-early-steer",
+      method: "session/request_permission",
+      params: {
+        sessionId: "agy_s_multi",
+        toolCall: { title: "run_command", rawInput: { command: "pnpm test" } },
+        options: [{ optionId: "allow_once_id", name: "Allow once", kind: "allow_once" }],
+      },
+    }) + "\n");
+    await vi.waitFor(() => expect(agyEarlySteer.events.some((e) => e.type === "input_requested" && e.request?.requestId === "acp:perm-after-early-steer")).toBe(true));
+    expect(agyEarlySteer.sent.some((m) => m.id === "perm-after-early-steer")).toBe(false);
+    expect(await agyEarlySteer.session.respondToInput?.({ requestId: "acp:perm-after-early-steer", optionId: "allow_once_id" }))
+      .toEqual({ status: "accepted" });
+    expect(agyEarlySteer.sent).toContainEqual({
+      jsonrpc: "2.0",
+      id: "perm-after-early-steer",
+      result: { outcome: { outcome: "selected", optionId: "allow_once_id" } },
+    });
+
+    agyEarlySteer.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: rootPrompt!.id, result: { stopReason: "end_turn" } }) + "\n");
+    await vi.waitFor(() => expect(agyEarlySteer.session.snapshot().state).toBe("idle"));
+    await agyEarlySteer.session.stop({ reason: "shutdown", forceAfterMs: 50 });
+    await agyEarlySteer.drain;
+
+    // (b) Agy steer + interrupt() (early steer settles while root still cancelling) -> late permission replies cancelled.
+    const agySteerInt = await openAgy("wt-acp-agy-steer-interrupt");
+    expect(await agySteerInt.session.send({ id: "st_int", kind: "user", text: "steer before int", delivery: "steer_only" }))
+      .toMatchObject({ status: "accepted", delivery: "steer" });
+    const [rootIntPrompt, steerIntPrompt] = agySteerInt.sent.filter((m) => m.method === "session/prompt");
+    await agySteerInt.session.interrupt({ requestId: "int-multi", reason: "user_stop" });
+
+    // Early steer settles while root prompt is still cancelling.
+    agySteerInt.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: steerIntPrompt!.id, result: { stopReason: "cancelled" } }) + "\n");
+    await new Promise((r) => setTimeout(r, 15));
+
+    // Late permission arriving before root settles MUST be auto-cancelled.
+    agySteerInt.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "perm-late-after-steer-int",
+      method: "session/request_permission",
+      params: {
+        sessionId: "agy_s_multi",
+        options: [{ optionId: "allow_late", name: "Allow", kind: "allow_once" }],
+      },
+    }) + "\n");
+    await vi.waitFor(() => expect(agySteerInt.sent).toContainEqual({
+      jsonrpc: "2.0",
+      id: "perm-late-after-steer-int",
+      result: { outcome: { outcome: "cancelled" } },
+    }));
+    expect(agySteerInt.events.some((e) => e.type === "input_requested" && e.request?.requestId === "acp:perm-late-after-steer-int")).toBe(false);
+
+    // Once root settles, interruptedActiveTurn resets cleanly so the next turn allows approvals again.
+    agySteerInt.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: rootIntPrompt!.id, result: { stopReason: "cancelled" } }) + "\n");
+    await vi.waitFor(() => expect(agySteerInt.session.snapshot().state).toBe("idle"));
+    expect(await agySteerInt.session.send({ id: "root_2", kind: "user", text: "fresh turn" }))
+      .toMatchObject({ status: "accepted", delivery: "prompt" });
+    agySteerInt.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "perm-fresh-turn",
+      method: "session/request_permission",
+      params: {
+        sessionId: "agy_s_multi",
+        options: [{ optionId: "allow_fresh", name: "Allow", kind: "allow_once" }],
+      },
+    }) + "\n");
+    await vi.waitFor(() => expect(agySteerInt.events.some((e) => e.type === "input_requested" && e.request?.requestId === "acp:perm-fresh-turn")).toBe(true));
+    await agySteerInt.session.stop({ reason: "shutdown", forceAfterMs: 50 });
+    await agySteerInt.drain;
+
+    // (c) Cursor steer supersedes root prompt and completes before superseded root settles -> pending permission is cancelled immediately.
+    const curStdout = new PassThrough();
+    const curStderr = new PassThrough();
+    const curSent: Array<Record<string, unknown>> = [];
+    const curEmitter = new EventEmitter();
+    const curProc = Object.assign(curEmitter, {
+      stdout: curStdout,
+      stderr: curStderr,
+      stdin: {
+        destroyed: false,
+        writable: true,
+        writableEnded: false,
+        write(chunk: string) {
+          for (const line of chunk.split("\n")) {
+            if (!line.trim()) continue;
+            const msg = JSON.parse(line) as Record<string, unknown>;
+            curSent.push(msg);
+            if (msg.method === "initialize") {
+              curStdout.write(JSON.stringify({
+                jsonrpc: "2.0",
+                id: msg.id,
+                result: {
+                  protocolVersion: 1,
+                  agentCapabilities: { loadSession: true },
+                  authMethods: [{ id: "cursor_login" }],
+                },
+              }) + "\n");
+            } else if (msg.method === "authenticate") {
+              curStdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\n");
+            } else if (msg.method === "session/new") {
+              curStdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "cur_s_multi", configOptions: [] } }) + "\n");
+            }
+          }
+        },
+      },
+      exitCode: null as number | null,
+      signalCode: null as string | null,
+      kill() {
+        curProc.exitCode = 0;
+        curEmitter.emit("exit", 0, null);
+        return true;
+      },
+    });
+    const curSdk = createAgentDriverSdkWithRegistry({
+      host: createDefaultAgentDriverHost(),
+      registry: createAgentDriverRegistry<Pick<BuiltinBackendSpecs, "cursor">>([{
+        id: "cursor",
+        contractVersion: 2,
+        capabilities: cursorCaps,
+        createAdapter: () => ({
+          id: "cursor",
+          instructionDelivery: { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
+          execution: { lifetime: "session", transport: { kind: "stdio_rpc", protocol: "cursor.acp.v1" }, wakeStart: "immediate", terminalOwnership: "transport_request" },
+          probe: () => ({ status: "healthy" }),
+          openLane: async (ctx: AdapterLaunchContext<"cursor", CursorConfig>) => new CursorAcpLane(
+            { spawn: async () => ({ process: curProc as unknown as SpawnedProcessHandle }) },
+            ctx,
+          ),
+        } as unknown as BackendAdapter<"cursor", CursorConfig>),
+      }]),
+    });
+    const curOpened = await curSdk.open({
+      backend: "cursor",
+      launch: {
+        workingDirectory: makeTempDir(),
+        instructions: { format: "markdown", content: "", delivery: "append_only" },
+        launchId: "wt-acp-cursor-steer-cancel",
+        streamDeltas: true,
+        interactivePermissions: true,
+      },
+      config: { model: { kind: "default" } },
+    });
+    expect(curOpened.ok).toBe(true);
+    if (!curOpened.ok) throw new Error("open cursor failed");
+    const curEvents: Array<{ type: string; request?: { requestId: string }; requestId?: string }> = [];
+    const curDrain = (async () => {
+      for await (const e of curOpened.session.events) curEvents.push(e as never);
+    })();
+    await curOpened.session.start({ id: "cur_root", kind: "user", text: "cursor root" });
+    expect(await curOpened.session.send({ id: "cur_steer", kind: "user", text: "cursor steer", delivery: "steer_only" }))
+      .toMatchObject({ status: "accepted", delivery: "steer" });
+    const [curRootPrompt, curSteerPrompt] = curSent.filter((m) => m.method === "session/prompt");
+    expect(curRootPrompt).toBeDefined();
+    expect(curSteerPrompt).toBeDefined();
+
+    // Pending permission arrives during the active steer.
+    curStdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "perm-cur-pending",
+      method: "session/request_permission",
+      params: {
+        sessionId: "cur_s_multi",
+        toolCall: { title: "edit_file" },
+        options: [{ optionId: "allow_cur", name: "Allow", kind: "allow_once" }],
+      },
+    }) + "\n");
+    await vi.waitFor(() => expect(curEvents.some((e) => e.type === "input_requested" && e.request?.requestId === "acp:perm-cur-pending")).toBe(true));
+
+    // Steer completes BEFORE the superseded root prompt settles -> pending permission MUST cancel immediately!
+    curStdout.write(JSON.stringify({ jsonrpc: "2.0", id: curSteerPrompt!.id, result: { stopReason: "end_turn" } }) + "\n");
+    await vi.waitFor(() => expect(curSent).toContainEqual({
+      jsonrpc: "2.0",
+      id: "perm-cur-pending",
+      result: { outcome: { outcome: "cancelled" } },
+    }));
+    await vi.waitFor(() => expect(curEvents.some((e) => e.type === "input_resolved" && e.requestId === "acp:perm-cur-pending")).toBe(true));
+
+    // Late permission while only superseded root remains pending MUST also cancel.
+    curStdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "perm-cur-stale-root",
+      method: "session/request_permission",
+      params: {
+        sessionId: "cur_s_multi",
+        options: [{ optionId: "allow_cur", name: "Allow", kind: "allow_once" }],
+      },
+    }) + "\n");
+    await vi.waitFor(() => expect(curSent).toContainEqual({
+      jsonrpc: "2.0",
+      id: "perm-cur-stale-root",
+      result: { outcome: { outcome: "cancelled" } },
+    }));
+
+    // Superseded root finally settles cleanly.
+    curStdout.write(JSON.stringify({ jsonrpc: "2.0", id: curRootPrompt!.id, result: { stopReason: "cancelled" } }) + "\n");
+    await curOpened.session.stop({ reason: "shutdown", forceAfterMs: 50 });
+    await curDrain;
+  });
+
+  it("cancels permissions during Agy verifyLoop without letting interrupt() poison Turn 2 approvals", async () => {
+    const agyCaps: AgyCapabilities = {
+      modelSelection: "launchable",
+      providerConfiguration: false,
+      reasoningEffort: true,
+      fastMode: false,
+      disallowedTools: false,
+      commandOverride: true,
+      resume: "by_id",
+      sessionLifetime: "persistent",
+      midTurnDelivery: "steer",
+      interrupt: true,
+    };
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const sent: Array<Record<string, unknown>> = [];
+    const procEmitter = new EventEmitter();
+    const proc = Object.assign(procEmitter, {
+      stdout,
+      stderr,
+      stdin: {
+        destroyed: false,
+        writable: true,
+        writableEnded: false,
+        write(chunk: string) {
+          for (const line of chunk.split("\n")) {
+            if (!line.trim()) continue;
+            const msg = JSON.parse(line) as Record<string, unknown>;
+            sent.push(msg);
+            if (msg.method === "initialize") {
+              stdout.write(JSON.stringify({
+                jsonrpc: "2.0",
+                id: msg.id,
+                result: {
+                  protocolVersion: 1,
+                  agentInfo: { name: "Antigravity ACP Server", version: "1.5.20" },
+                  agentCapabilities: { loadSession: true, sessionCapabilities: { resume: true } },
+                },
+              }) + "\n");
+            } else if (msg.method === "session/new") {
+              stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "agy_s_verify", configOptions: [] } }) + "\n");
+            }
+          }
+        },
+      },
+      exitCode: null as number | null,
+      signalCode: null as string | null,
+      kill() {
+        proc.exitCode = 0;
+        procEmitter.emit("exit", 0, null);
+        return true;
+      },
+    });
+
+    let terminalCalls = 0;
+    let firstTerminalStarted!: () => void;
+    const firstTerminalStartedPromise = new Promise<void>((resolve) => {
+      firstTerminalStarted = resolve;
+    });
+    let resolveFirstTerminal!: (value: { outcome: "success" }) => void;
+
+    const sdk = createAgentDriverSdkWithRegistry({
+      host: createDefaultAgentDriverHost(),
+      registry: createAgentDriverRegistry<Pick<BuiltinBackendSpecs, "agy">>([{
+        id: "agy",
+        contractVersion: 2,
+        capabilities: agyCaps,
+        createAdapter: () => ({
+          id: "agy",
+          instructionDelivery: { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
+          execution: { lifetime: "session", transport: { kind: "stdio_rpc", protocol: "agy.acp.v1" }, wakeStart: "immediate", terminalOwnership: "transport_request" },
+          probe: () => ({ status: "healthy" }),
+          openLane: async (ctx: AdapterLaunchContext<"agy", AgyConfig>) => new AgyAcpLane(
+            { spawn: async () => ({ process: proc as unknown as SpawnedProcessHandle, stateHome: makeTempDir() }) },
+            ctx,
+            {
+              executionReader: {
+                checkpoint: async () => ({ kind: "checkpoint" } as never),
+                terminal: async () => {
+                  terminalCalls += 1;
+                  if (terminalCalls === 1) {
+                    firstTerminalStarted();
+                    return await new Promise<{ outcome: "success" }>((resolve) => {
+                      resolveFirstTerminal = resolve;
+                    });
+                  }
+                  return { outcome: "success" as const };
+                },
+              },
+              activityReader: { activity: async () => "idle" as const },
+            },
+          ),
+        } as unknown as BackendAdapter<"agy", AgyConfig>),
+      }]),
+    });
+
+    const opened = await sdk.open({
+      backend: "agy",
+      launch: {
+        workingDirectory: makeTempDir(),
+        instructions: { format: "markdown", content: "", delivery: "append_only" },
+        launchId: "wt-acp-agy-verify-loop",
+        streamDeltas: true,
+        interactivePermissions: true,
+      },
+      config: { model: { kind: "default" } },
+    });
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) throw new Error("open agy failed");
+
+    const events: Array<{ type: string; request?: { requestId: string }; requestId?: string }> = [];
+    const drain = (async () => {
+      for await (const e of opened.session.events) events.push(e as never);
+    })();
+
+    await opened.session.start({ id: "t1", kind: "user", text: "turn 1" });
+    const [turn1Prompt] = sent.filter((m) => m.method === "session/prompt");
+    expect(turn1Prompt).toBeDefined();
+
+    // Settle Turn 1 prompt RPC so hasPendingPrompt() is false while verifyLoop() keeps currentPromptRequestId non-null.
+    stdout.write(JSON.stringify({ jsonrpc: "2.0", id: turn1Prompt!.id, result: { stopReason: "end_turn" } }) + "\n");
+    await firstTerminalStartedPromise;
+    expect(opened.session.snapshot().state).toBe("working");
+
+    // 1. Permission arriving during verifyLoop() MUST be cancelled with zero input_requested events.
+    stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "perm-during-verify",
+      method: "session/request_permission",
+      params: {
+        sessionId: "agy_s_verify",
+        toolCall: { title: "run_command", rawInput: { command: "echo late" } },
+        options: [{ optionId: "allow_late", name: "Allow", kind: "allow_once" }],
+      },
+    }) + "\n");
+    await vi.waitFor(() => expect(sent).toContainEqual({
+      jsonrpc: "2.0",
+      id: "perm-during-verify",
+      result: { outcome: { outcome: "cancelled" } },
+    }));
+    expect(events.filter((e) => e.type === "input_requested")).toHaveLength(0);
+
+    // 2. interrupt() during verifyLoop() sends session/cancel without poisoning interruptedActiveTurn.
+    await opened.session.interrupt({ requestId: "int-during-verify", reason: "user_stop" });
+    expect(sent.some((m) => m.method === "session/cancel")).toBe(true);
+
+    // 3. Once verifyLoop() resolves and Turn 2 starts, Turn 2 permission emits input_requested and approves cleanly.
+    resolveFirstTerminal({ outcome: "success" });
+    await vi.waitFor(() => expect(opened.session.snapshot().state).toBe("idle"));
+
+    expect(await opened.session.send({ id: "t2", kind: "user", text: "turn 2" }))
+      .toMatchObject({ status: "accepted", delivery: "prompt" });
+    const promptsAfterTurn2 = sent.filter((m) => m.method === "session/prompt");
+    expect(promptsAfterTurn2).toHaveLength(2);
+    const turn2Prompt = promptsAfterTurn2[1]!;
+
+    stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "perm-turn-2",
+      method: "session/request_permission",
+      params: {
+        sessionId: "agy_s_verify",
+        toolCall: { title: "run_command", rawInput: { command: "pnpm test" } },
+        options: [{ optionId: "allow_turn_2", name: "Allow once", kind: "allow_once" }],
+      },
+    }) + "\n");
+    await vi.waitFor(() => expect(events.some((e) => e.type === "input_requested" && e.request?.requestId === "acp:perm-turn-2")).toBe(true));
+    expect(sent.some((m) => m.id === "perm-turn-2")).toBe(false);
+
+    expect(await opened.session.respondToInput?.({ requestId: "acp:perm-turn-2", optionId: "allow_turn_2" }))
+      .toEqual({ status: "accepted" });
+    expect(sent).toContainEqual({
+      jsonrpc: "2.0",
+      id: "perm-turn-2",
+      result: { outcome: { outcome: "selected", optionId: "allow_turn_2" } },
+    });
+    await vi.waitFor(() => expect(events.some((e) => e.type === "input_resolved" && e.requestId === "acp:perm-turn-2")).toBe(true));
+
+    stdout.write(JSON.stringify({ jsonrpc: "2.0", id: turn2Prompt.id, result: { stopReason: "end_turn" } }) + "\n");
+    await vi.waitFor(() => expect(opened.session.snapshot().state).toBe("idle"));
+    await opened.session.stop({ reason: "shutdown", forceAfterMs: 50 });
+    await drain;
   });
 
   it("rejects delivery:'steer_only' when idle, runtime_busy, next_turn_queue, or safe_boundary_queue turn ends without launching ghost turns", async () => {

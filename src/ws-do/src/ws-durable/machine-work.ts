@@ -15,6 +15,7 @@ import {
   type CommunityMessageCreate,
   type WorkAttachmentRef,
   type WorkLiveTurnSnapshot,
+  type WorkStreamPatch,
   type WorkTurnEmbed,
 } from "@alook/shared"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
@@ -22,7 +23,18 @@ import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import { notifyUserDO } from "./presence-typing"
 
 const MAX_LIVE_TURNS_PER_MACHINE = 64
+const MAX_PENDING_STREAM_FRAMES = 256
 const CHECK_CWD_TIMEOUT_MS = 10_000
+
+type PendingStreamFrame = {
+  streamSeq: number
+  patch: WorkStreamPatch
+}
+
+interface PendingStreamRecovery {
+  buffered: PendingStreamFrame[]
+  done: Promise<void>
+}
 
 type CheckCwdResult = {
   ok: boolean
@@ -47,11 +59,13 @@ export interface WorkMachineState {
   liveTurns: Map<string, WorkLiveTurnSnapshot>
   dispatchedTurns: Map<string, WorkDispatchedTurn>
   pendingCwdChecks: Map<string, PendingCwdCheck>
+  pendingStreamRecoveries: Map<string, PendingStreamRecovery>
+  channelCloseEpoch: Map<string, number>
   /** Monotonic counter bumped on every live-turn lifecycle transition (send/done/close/offline). */
   lifecycleEpoch: number
   /** Monotonic counter bumped only on machine offline/disconnect. */
   offlineEpoch: number
-  /** Per-machine FIFO serialization tail for lifecycle D1 mutations (turn_done/reconcile/waiting_input). */
+  /** Per-machine FIFO serialization tail for lifecycle D1 mutations (turn_done/reconcile/waiting_input/session). */
   lifecycleQueue: Promise<void>
 }
 
@@ -60,6 +74,8 @@ export function createWorkMachineState(): WorkMachineState {
     liveTurns: new Map(),
     dispatchedTurns: new Map(),
     pendingCwdChecks: new Map(),
+    pendingStreamRecoveries: new Map(),
+    channelCloseEpoch: new Map(),
     lifecycleEpoch: 0,
     offlineEpoch: 0,
     lifecycleQueue: Promise.resolve(),
@@ -187,6 +203,12 @@ export async function handleMachineWorkFetch(
       })
     } else if (cmd.type === "work:session_close" && state) {
       state.lifecycleEpoch += 1
+      const nextCloseEpoch = (state.channelCloseEpoch.get(cmd.channelId) ?? 0) + 1
+      if (!state.channelCloseEpoch.has(cmd.channelId) && state.channelCloseEpoch.size >= MAX_LIVE_TURNS_PER_MACHINE * 2) {
+        const oldestKey = state.channelCloseEpoch.keys().next().value
+        if (oldestKey !== undefined) state.channelCloseEpoch.delete(oldestKey)
+      }
+      state.channelCloseEpoch.set(cmd.channelId, nextCloseEpoch)
       state.liveTurns.delete(cmd.channelId)
       state.dispatchedTurns.delete(cmd.channelId)
     }
@@ -386,33 +408,76 @@ export async function handleWorkUplinkFrame(
       return true
     }
     if (!state) return true
-    let existing = state.liveTurns.get(frame.channelId)
+    const existing = state.liveTurns.get(frame.channelId)
     if (!existing || existing.turnId !== frame.turnId) {
-      const startEpoch = state.lifecycleEpoch
-      // Cold-start / DO-eviction recovery: verify against D1 that this machine owns the active turn.
-      const db = createDb(context.env.DB)
-      const row = await queries.communityWorkThread.getWorkThreadByChannelId(db, frame.channelId)
-      if (!row || row.ownerUserId !== identity.userId || row.machineId !== identity.machineId || row.activeTurnId !== frame.turnId) {
+      const recoveryKey = `${frame.channelId}:${frame.turnId}`
+      const inFlight = state.pendingStreamRecoveries.get(recoveryKey)
+      if (inFlight) {
+        if (inFlight.buffered.length < MAX_PENDING_STREAM_FRAMES) {
+          inFlight.buffered.push({ streamSeq: frame.streamSeq, patch: frame.patch })
+        }
+        await inFlight.done
         return true
       }
-      // Drop if any turn lifecycle event (send/done/close/offline) occurred while the D1 read was in flight.
-      if (state.lifecycleEpoch !== startEpoch) return true
-      const current = state.liveTurns.get(frame.channelId)
-      if (current && current.turnId === frame.turnId) {
-        existing = current
-      } else {
-        existing = {
-          channelId: frame.channelId,
-          turnId: frame.turnId,
-          runtime: row.runtime,
-          model: row.model,
-          effort: row.effort,
-          streamSeq: -1,
-          blocks: [],
-          startedAt: row.updatedAt,
+      const startEpoch = state.lifecycleEpoch
+      const buffered: PendingStreamFrame[] = [{ streamSeq: frame.streamSeq, patch: frame.patch }]
+      const entry: PendingStreamRecovery = { buffered, done: Promise.resolve() }
+      entry.done = (async () => {
+        const toEmit: PendingStreamFrame[] = []
+        try {
+          const db = createDb(context.env.DB)
+          const row = await queries.communityWorkThread.getWorkThreadByChannelId(db, frame.channelId)
+          if (
+            row
+            && row.ownerUserId === identity.userId
+            && row.machineId === identity.machineId
+            && row.activeTurnId === frame.turnId
+            && state.lifecycleEpoch === startEpoch
+          ) {
+            let recovered = state.liveTurns.get(frame.channelId)
+            if (!recovered || recovered.turnId !== frame.turnId) {
+              recovered = {
+                channelId: frame.channelId,
+                turnId: frame.turnId,
+                runtime: row.runtime,
+                model: row.model,
+                effort: row.effort,
+                streamSeq: -1,
+                blocks: [],
+                startedAt: row.updatedAt,
+              }
+              setLiveTurn(state, recovered)
+            }
+            buffered.sort((a, b) => a.streamSeq - b.streamSeq)
+            for (const item of buffered) {
+              if (item.streamSeq <= recovered.streamSeq) continue
+              recovered.streamSeq = item.streamSeq
+              const nextBlocks = applyWorkStreamPatch(recovered.blocks, item.patch)
+              if (utf8ByteLength(JSON.stringify(nextBlocks)) <= 65_536) {
+                recovered.blocks = nextBlocks
+              }
+              toEmit.push(item)
+            }
+          }
+        } finally {
+          if (state.pendingStreamRecoveries.get(recoveryKey) === entry) {
+            state.pendingStreamRecoveries.delete(recoveryKey)
+          }
         }
-        setLiveTurn(state, existing)
-      }
+        for (const item of toEmit) {
+          if (state.lifecycleEpoch !== startEpoch) break
+          await notifyUserDO(context, identity.userId, {
+            type: WS_EVENTS.WORK_STREAM,
+            channelId: frame.channelId,
+            turnId: frame.turnId,
+            streamSeq: item.streamSeq,
+            patch: item.patch,
+          })
+        }
+      })()
+      state.pendingStreamRecoveries.set(recoveryKey, entry)
+      await entry.done
+      return true
     }
     if (frame.streamSeq <= existing.streamSeq) return true
     existing.streamSeq = frame.streamSeq
@@ -434,39 +499,41 @@ export async function handleWorkUplinkFrame(
   const db = createDb(context.env.DB)
 
   if (frame.type === "work:session") {
-    if (state) {
-      const live = state.liveTurns.get(frame.channelId)
-      if (live && live.turnId === frame.turnId) {
-        if (frame.resolvedModel !== undefined) live.model = frame.resolvedModel
-        if (frame.resolvedEffort !== undefined) live.effort = frame.resolvedEffort
-        if (frame.sessionPhase !== undefined) live.sessionPhase = frame.sessionPhase
-        if (frame.usage !== undefined) live.usage = frame.usage
-        if (frame.subagents !== undefined) live.subagents = frame.subagents
+    return enqueueWorkLifecycle(state, async () => {
+      if (state) {
+        const live = state.liveTurns.get(frame.channelId)
+        if (live && live.turnId === frame.turnId) {
+          if (frame.resolvedModel !== undefined) live.model = frame.resolvedModel
+          if (frame.resolvedEffort !== undefined) live.effort = frame.resolvedEffort
+          if (frame.sessionPhase !== undefined) live.sessionPhase = frame.sessionPhase
+          if (frame.usage !== undefined) live.usage = frame.usage
+          if (frame.subagents !== undefined) live.subagents = frame.subagents
+        }
       }
-    }
-    const updated = await queries.communityWorkThread.recordWorkSession(db, {
-      channelId: frame.channelId,
-      machineId: identity.machineId,
-      turnId: frame.turnId,
-      externalSessionId: frame.externalSessionId,
-      resolvedModel: frame.resolvedModel,
-      resolvedEffort: frame.resolvedEffort,
-      gitBranch: frame.gitBranch,
-      usage: frame.usage,
-    })
-    if (updated) {
-      const summary = {
-        ...queries.communityWorkThread.toWorkThreadSummary(updated),
-        ...(frame.sessionPhase !== undefined ? { sessionPhase: frame.sessionPhase } : {}),
-        ...(frame.subagents !== undefined ? { subagents: frame.subagents } : {}),
-      }
-      await notifyUserDO(context, identity.userId, {
-        type: WS_EVENTS.WORK_THREAD_UPDATED,
-        channelId: updated.channelId,
-        thread: summary,
+      const updated = await queries.communityWorkThread.recordWorkSession(db, {
+        channelId: frame.channelId,
+        machineId: identity.machineId,
+        turnId: frame.turnId,
+        externalSessionId: frame.externalSessionId,
+        resolvedModel: frame.resolvedModel,
+        resolvedEffort: frame.resolvedEffort,
+        gitBranch: frame.gitBranch,
+        usage: frame.usage,
       })
-    }
-    return true
+      if (updated && updated.activeTurnId === frame.turnId) {
+        const summary = {
+          ...queries.communityWorkThread.toWorkThreadSummary(updated),
+          ...(frame.sessionPhase !== undefined ? { sessionPhase: frame.sessionPhase } : {}),
+          ...(frame.subagents !== undefined ? { subagents: frame.subagents } : {}),
+        }
+        await notifyUserDO(context, identity.userId, {
+          type: WS_EVENTS.WORK_THREAD_UPDATED,
+          channelId: updated.channelId,
+          thread: summary,
+        })
+      }
+      return true
+    })
   }
 
   if (frame.type === "work:waiting_input") {
@@ -517,6 +584,7 @@ export async function handleWorkUplinkFrame(
 
       const preservedDispatched = new Map<string, WorkDispatchedTurn>()
       const startOfflineEpoch = state?.offlineEpoch ?? 0
+      const startCloseEpochs = state ? new Map(state.channelCloseEpoch) : null
       if (state) {
         for (const [channelId, entry] of state.dispatchedTurns) {
           if (ws && entry.sockets && !entry.sockets.has(ws)) {
@@ -550,6 +618,13 @@ export async function handleWorkUplinkFrame(
       })
 
       for (const thread of reconciledActive) {
+        if (state && startCloseEpochs) {
+          const startClose = startCloseEpochs.get(thread.channelId) ?? 0
+          const currentClose = state.channelCloseEpoch.get(thread.channelId) ?? 0
+          if (currentClose !== startClose) {
+            continue
+          }
+        }
         const reported = activeByChannel.get(thread.channelId)
         const currentDispatched = state?.dispatchedTurns.get(thread.channelId)
         if (currentDispatched && thread.activeTurnId && currentDispatched.turnId !== thread.activeTurnId) {
@@ -778,10 +853,24 @@ export async function handleWorkUplinkFrame(
           }))
         } catch (err) {
           if (state) {
+            state.lifecycleEpoch += 1
             const live = state.liveTurns.get(popped.thread.channelId)
             if (live && live.turnId === nextTurnId) state.liveTurns.delete(popped.thread.channelId)
             const dispatched = state.dispatchedTurns.get(popped.thread.channelId)
             if (dispatched && dispatched.turnId === nextTurnId) state.dispatchedTurns.delete(popped.thread.channelId)
+          }
+          const failed = await queries.communityWorkThread.failWorkTurn(db, {
+            channelId: popped.thread.channelId,
+            ownerUserId: popped.thread.ownerUserId,
+            turnId: nextTurnId,
+            error: "Target machine is offline",
+          })
+          if (failed) {
+            await notifyUserDO(context, identity.userId, {
+              type: WS_EVENTS.WORK_THREAD_UPDATED,
+              channelId: failed.channelId,
+              thread: queries.communityWorkThread.toWorkThreadSummary(failed),
+            })
           }
           context.log.warn("failed to dispatch queued work turn", { channelId: popped.thread.channelId, err: String(err) })
         }
@@ -803,6 +892,7 @@ export async function clearWorkStateOnMachineOffline(
     state.offlineEpoch += 1
     state.liveTurns.clear()
     state.dispatchedTurns.clear()
+    state.pendingStreamRecoveries.clear()
     for (const [reqId, pending] of state.pendingCwdChecks) {
       clearTimeout(pending.timer)
       pending.resolve({ ok: false, exists: false, isGitRepo: false, error: "Machine disconnected" })

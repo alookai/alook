@@ -3,6 +3,7 @@ import { DndProvider } from "react-dnd"
 import { TestBackend, type TestBackendImpl } from "react-dnd-test-backend"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { useWorkUndoAction } from "@/hooks/community/use-work-threads-prefs"
+import { clearWorkUndoAction } from "@/lib/community/work/work-undo"
 import { WorkThreadsSidebar } from "./work-threads-sidebar"
 
 const mocks = vi.hoisted(() => ({
@@ -952,5 +953,275 @@ describe("WorkThreadsSidebar (Route B)", () => {
       threadOrderByGroup?: Record<string, string[]>
     }
     expect(updatedStoredOrder.threadOrderByGroup?.["project:proj_a"]).toEqual(["ch_a1", "ch_a2"])
+  })
+
+  it("allows keyboard Enter/Space activation after drag finish/cancel without trapping focus clicks", async () => {
+    let backend!: TestBackendImpl
+    const sources = new Map<HTMLElement, string>()
+    const onSelect = vi.fn()
+    const view = render(
+      <DndProvider
+        context={{}}
+        backend={(manager, context) => {
+          backend = TestBackend(manager, context) as TestBackendImpl
+          Object.assign(backend, {
+            connectDragSource: (id: string, node: HTMLElement) => {
+              sources.set(node, id)
+              return () => { sources.delete(node) }
+            },
+            connectDropTarget: () => () => {},
+          })
+          return backend
+        }}
+      >
+        <WorkThreadsSidebar activeChannelId="ch_wt_1" onSelectThread={onSelect} />
+      </DndProvider>,
+    )
+
+    const sourceIdFor = (el: HTMLElement) => {
+      let cur: HTMLElement | null = el
+      while (cur) {
+        const id = sources.get(cur)
+        if (id) return id
+        cur = cur.parentElement
+      }
+      throw new Error("Missing drag source for element")
+    }
+
+    // 1. Drag & cancel -> synchronous ghost click is suppressed, then 0ms timer clears suppression
+    act(() => {
+      backend.simulateBeginDrag([sourceIdFor(view.getByTestId("work-thread-row-ch_wt_1"))], {
+        clientOffset: { x: 20, y: 20 },
+        getSourceClientOffset: () => ({ x: 0, y: 0 }),
+      })
+      backend.simulateEndDrag()
+    })
+    const row2 = view.getByTestId("work-thread-row-ch_wt_2")
+    fireEvent.click(row2)
+    expect(onSelect).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 0))
+    })
+    fireEvent.click(row2)
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect).toHaveBeenLastCalledWith("ch_wt_2")
+
+    // 2. Drag & cancel -> immediate keyboard Enter (even before 0ms timer) clears suppression and activates row
+    onSelect.mockClear()
+    act(() => {
+      backend.simulateBeginDrag([sourceIdFor(view.getByTestId("work-thread-row-ch_wt_1"))], {
+        clientOffset: { x: 20, y: 20 },
+        getSourceClientOffset: () => ({ x: 0, y: 0 }),
+      })
+      backend.simulateEndDrag()
+    })
+    fireEvent.keyDown(row2, { key: "Enter" })
+    fireEvent.click(row2)
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect).toHaveBeenLastCalledWith("ch_wt_2")
+
+    // 3. Drag & cancel -> immediate keyboard Space on project toggle button collapses project normally
+    const projectButton = view.getByText("alook").closest("button")!
+    act(() => {
+      backend.simulateBeginDrag([sourceIdFor(projectButton)], {
+        clientOffset: { x: 20, y: 20 },
+        getSourceClientOffset: () => ({ x: 0, y: 0 }),
+      })
+      backend.simulateEndDrag()
+    })
+    expect(view.getByTestId("work-thread-row-ch_wt_1")).toBeInTheDocument()
+    fireEvent.keyDown(projectButton, { key: " " })
+    fireEvent.click(projectButton)
+    expect(view.queryByTestId("work-thread-row-ch_wt_1")).toBeNull()
+  })
+
+  it("keeps dragged threads in place (without teleporting behind Show more) when reordering around a promoted active thread in a capped (>5) group", () => {
+    mocks.dataOverride = {
+      projects: [
+        {
+          id: "proj_cap",
+          machineId: "m_1",
+          name: "capped-repo",
+          cwd: "~/work/capped",
+          gitBranch: "main",
+          defaultRuntime: "codex",
+          defaultModel: null,
+          defaultEffort: null,
+          createdAt: "2026-12-12T09:00:00.000Z",
+          updatedAt: "2026-12-12T09:00:00.000Z",
+        },
+      ],
+      threads: Array.from({ length: 7 }, (_, i) => ({
+        channelId: `ch_c${i}`,
+        title: `Thread ${i}`,
+        projectId: "proj_cap",
+        machineId: "m_1",
+        cwd: "~/work/capped",
+        gitBranch: "main",
+        runtime: "codex",
+        model: null,
+        effort: null,
+        status: "idle",
+        activeTurnId: null,
+        lastError: null,
+        pinnedAt: null,
+        archivedAt: null,
+        lastMessageAt: `2026-12-12T08:0${7 - i}:00.000Z`,
+        createdAt: `2026-12-12T08:0${7 - i}:00.000Z`,
+        updatedAt: `2026-12-12T08:0${7 - i}:00.000Z`,
+      })),
+    }
+
+    let backend!: TestBackendImpl
+    const sources = new Map<HTMLElement, string>()
+    const targets = new Map<HTMLElement, string>()
+    const view = render(
+      <DndProvider
+        context={{}}
+        backend={(manager, context) => {
+          backend = TestBackend(manager, context) as TestBackendImpl
+          Object.assign(backend, {
+            connectDragSource: (id: string, node: HTMLElement) => {
+              sources.set(node, id)
+              return () => { sources.delete(node) }
+            },
+            connectDropTarget: (id: string, node: HTMLElement) => {
+              targets.set(node, id)
+              return () => { targets.delete(node) }
+            },
+          })
+          return backend
+        }}
+      >
+        <WorkThreadsSidebar activeChannelId="ch_c6" onSelectThread={vi.fn()} />
+      </DndProvider>,
+    )
+
+    const sourceIdFor = (el: HTMLElement) => {
+      let cur: HTMLElement | null = el
+      while (cur) {
+        const id = sources.get(cur)
+        if (id) return id
+        cur = cur.parentElement
+      }
+      throw new Error("Missing drag source for element")
+    }
+    const targetIdFor = (el: HTMLElement) => {
+      let cur: HTMLElement | null = el
+      while (cur) {
+        const id = targets.get(cur)
+        if (id) return id
+        cur = cur.parentElement
+      }
+      throw new Error("Missing drop target for element")
+    }
+
+    const visibleRowIds = () =>
+      Array.from(view.container.querySelectorAll('[data-slot="work-thread-row"]')).map((el) =>
+        el.getAttribute("data-testid"),
+      )
+
+    // Initially ch_c6 is promoted into slot 5; ch_c4 and ch_c5 are hidden behind "Show 2 more"
+    expect(visibleRowIds()).toEqual([
+      "work-thread-row-ch_c0",
+      "work-thread-row-ch_c1",
+      "work-thread-row-ch_c2",
+      "work-thread-row-ch_c3",
+      "work-thread-row-ch_c6",
+    ])
+    expect(view.getByText("Show 2 more")).toBeInTheDocument()
+
+    // Mock bounding rect on promoted ch_c6 row wrapper so y=105 => "before" and y=130 => "after"
+    const ch6Wrapper = view.getByTestId("work-thread-row-ch_c6").parentElement!
+    vi.spyOn(ch6Wrapper, "getBoundingClientRect").mockReturnValue({
+      top: 100,
+      bottom: 132,
+      left: 0,
+      right: 200,
+      width: 200,
+      height: 32,
+      x: 0,
+      y: 100,
+      toJSON: () => ({}),
+    })
+
+    // 1. Drag ch_c0 BEFORE promoted ch_c6 -> stays visible right before ch_c6
+    act(() => {
+      backend.simulateBeginDrag([sourceIdFor(view.getByTestId("work-thread-row-ch_c0"))], {
+        clientOffset: { x: 20, y: 10 },
+        getSourceClientOffset: () => ({ x: 0, y: 0 }),
+      })
+      backend.simulateHover([targetIdFor(view.getByTestId("work-thread-row-ch_c6"))], {
+        clientOffset: { x: 20, y: 105 },
+      })
+      backend.simulateDrop()
+      backend.simulateEndDrag()
+    })
+    expect(visibleRowIds()).toEqual([
+      "work-thread-row-ch_c1",
+      "work-thread-row-ch_c2",
+      "work-thread-row-ch_c3",
+      "work-thread-row-ch_c0",
+      "work-thread-row-ch_c6",
+    ])
+
+    // 2. Drag ch_c1 AFTER promoted ch_c6 -> stays visible right after ch_c6 (slot 5)
+    act(() => {
+      backend.simulateBeginDrag([sourceIdFor(view.getByTestId("work-thread-row-ch_c1"))], {
+        clientOffset: { x: 20, y: 10 },
+        getSourceClientOffset: () => ({ x: 0, y: 0 }),
+      })
+      backend.simulateHover([targetIdFor(view.getByTestId("work-thread-row-ch_c6"))], {
+        clientOffset: { x: 20, y: 130 },
+      })
+      backend.simulateDrop()
+      backend.simulateEndDrag()
+    })
+    expect(visibleRowIds()).toEqual([
+      "work-thread-row-ch_c2",
+      "work-thread-row-ch_c3",
+      "work-thread-row-ch_c0",
+      "work-thread-row-ch_c6",
+      "work-thread-row-ch_c1",
+    ])
+  })
+
+  it("checks latest activeChannelId ref in archive onSuccess and clears pending undo on clearWorkUndoAction()", () => {
+    let triggerArchiveSuccess!: () => void
+    mocks.updateThread.mockImplementation((_input: unknown, opts?: { onSuccess?: () => void }) => {
+      triggerArchiveSuccess = () => opts?.onSuccess?.()
+    })
+    const onDeletedActive = vi.fn()
+    const onSelect = vi.fn()
+
+    const view = render(
+      <WorkThreadsSidebar
+        activeChannelId="ch_wt_1"
+        onSelectThread={onSelect}
+        onDeletedActiveThread={onDeletedActive}
+      />,
+    )
+
+    // Click archive on ch_wt_1 while active, then switch active thread to ch_wt_2 before PATCH resolves
+    fireEvent.click(view.getByTestId("work-thread-archive-action-ch_wt_1"))
+    view.rerender(
+      <WorkThreadsSidebar
+        activeChannelId="ch_wt_2"
+        onSelectThread={onSelect}
+        onDeletedActiveThread={onDeletedActive}
+      />,
+    )
+
+    act(() => {
+      triggerArchiveSuccess()
+    })
+    // Must NOT navigate away because activeChannelId is already ch_wt_2
+    expect(onDeletedActive).not.toHaveBeenCalled()
+
+    // Account logout cleanup clears pending undo so Ctrl+Z no longer triggers restore
+    clearWorkUndoAction()
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true })
+    expect(mocks.updateThreadAsync).not.toHaveBeenCalled()
   })
 })

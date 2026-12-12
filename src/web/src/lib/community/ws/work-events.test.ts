@@ -2,6 +2,7 @@ import { QueryClient } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { WorkThreadSummary } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
+import { clearWorkEventClientState } from "@/lib/community/work/work-event-state"
 import {
   getWorkPendingTerminalTurns,
   isWorkTurnFinalized,
@@ -14,6 +15,7 @@ import {
   handleLocalWorkFrame,
   handleWorkStream,
   handleWorkThreadUpdated,
+  hasPersistedWorkTurnMessage,
   markWorkThreadTurnPersisted,
   patchWorkThreadCacheSafe,
   pruneWorkThreadFromCache,
@@ -903,5 +905,134 @@ describe("work WS events (Route B)", () => {
     expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.externalSessionId).toBe(
       "ext_from_snap_2",
     )
+  })
+
+  it("does not rescan registry.collections.messages.values() on every streaming delta once a turn is admitted", () => {
+    const queryClient = new QueryClient()
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+      projects: [],
+      threads: [makeThread({ status: "running", activeTurnId: "turn_perf_1" })],
+    })
+    const valuesSpy = vi.spyOn(mocks.registry!.collections.messages, "values")
+
+    // Admission frame (seq 0) may check persistence once
+    handleWorkStream(
+      {
+        type: "community:work.stream",
+        channelId: "ch_wt_1",
+        turnId: "turn_perf_1",
+        streamSeq: 0,
+        patch: { op: "text_delta", blockIndex: 0, text: "start" },
+      },
+      { queryClient },
+    )
+    expect(valuesSpy).toHaveBeenCalledTimes(1)
+    valuesSpy.mockClear()
+
+    // 20 subsequent streaming deltas across both cloud WS and local SSE paths must NOT scan messages
+    for (let seq = 1; seq <= 10; seq += 1) {
+      handleWorkStream(
+        {
+          type: "community:work.stream",
+          channelId: "ch_wt_1",
+          turnId: "turn_perf_1",
+          streamSeq: seq,
+          patch: { op: "text_delta", blockIndex: 0, text: `-${seq}` },
+        },
+        { queryClient },
+      )
+    }
+    for (let seq = 11; seq <= 20; seq += 1) {
+      handleLocalWorkFrame(
+        {
+          type: "work:stream",
+          channelId: "ch_wt_1",
+          turnId: "turn_perf_1",
+          streamSeq: seq,
+          patch: { op: "text_delta", blockIndex: 0, text: `-${seq}` },
+        },
+        { queryClient },
+      )
+    }
+
+    expect(valuesSpy).not.toHaveBeenCalled()
+    expect(workStreamStore.state.get("ch_wt_1")?.streamSeq).toBe(20)
+    expect(workStreamStore.state.get("ch_wt_1")?.blocks).toEqual([
+      { kind: "text", text: "start-1-2-3-4-5-6-7-8-9-10-11-12-13-14-15-16-17-18-19-20" },
+    ])
+
+    // Already-persisted turn on admission scans once, finalizes/records it, and rejects subsequent frames without scanning
+    mocks.registry!.collections.messages.set("m_already_persisted", {
+      channelId: "ch_wt_1",
+      clientNonce: "srv:work-turn:turn_persisted_old",
+    })
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+      projects: [],
+      threads: [makeThread({ status: "running", activeTurnId: "turn_persisted_old" })],
+    })
+    handleWorkStream(
+      {
+        type: "community:work.stream",
+        channelId: "ch_wt_1",
+        turnId: "turn_persisted_old",
+        streamSeq: 0,
+        patch: { op: "text_delta", blockIndex: 0, text: "stale" },
+      },
+      { queryClient },
+    )
+    expect(valuesSpy).toHaveBeenCalledTimes(1)
+    valuesSpy.mockClear()
+
+    handleLocalWorkFrame(
+      {
+        type: "work:stream",
+        channelId: "ch_wt_1",
+        turnId: "turn_persisted_old",
+        streamSeq: 1,
+        patch: { op: "text_delta", blockIndex: 0, text: "stale2" },
+      },
+      { queryClient },
+    )
+    expect(valuesSpy).not.toHaveBeenCalled()
+    valuesSpy.mockRestore()
+  })
+
+  it("clears persistedTurnsByClient and lastServerUpdatedAtByClient via clearWorkEventClientState", () => {
+    const queryClient = new QueryClient()
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+      projects: [],
+      threads: [makeThread({ status: "running", activeTurnId: "turn_logout_2", updatedAt: "2026-12-12T09:00:00.000Z" })],
+    })
+
+    markWorkThreadTurnPersisted(queryClient, "ch_wt_1", "turn_logout_1")
+    patchWorkThreadCacheSafe(
+      queryClient,
+      makeThread({ status: "running", activeTurnId: "turn_logout_2", updatedAt: "2026-12-12T09:00:00.000Z" }),
+      { source: "server" },
+    )
+    expect(hasPersistedWorkTurnMessage(queryClient, "ch_wt_1", "turn_logout_1")).toBe(true)
+
+    handleWorkThreadUpdated(
+      {
+        type: "community:work_thread.updated",
+        channelId: "ch_wt_1",
+        thread: makeThread({ status: "idle", activeTurnId: null, updatedAt: "2026-12-12T08:00:00.000Z" }),
+      },
+      { queryClient },
+    )
+    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.status).toBe("running")
+
+    clearWorkEventClientState(queryClient)
+    expect(hasPersistedWorkTurnMessage(queryClient, "ch_wt_1", "turn_logout_1")).toBe(false)
+
+    handleWorkThreadUpdated(
+      {
+        type: "community:work_thread.updated",
+        channelId: "ch_wt_1",
+        thread: makeThread({ status: "idle", activeTurnId: null, updatedAt: "2026-12-12T08:00:00.000Z" }),
+      },
+      { queryClient },
+    )
+    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.status).toBe("idle")
   })
 })

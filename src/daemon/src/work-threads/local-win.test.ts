@@ -21,6 +21,7 @@ import {
 } from "@alook/shared/community-cli-contract";
 import { readCredentialFile, writeCredentialFile } from "../cli/daemon-state.js";
 import { createDaemon } from "../daemon/create-daemon.js";
+import { LocalWinCoordinator } from "./local-win-coordinator.js";
 import { WorkThreadManager, type WorkSession } from "./manager.js";
 
 const cleanups: Array<() => void | Promise<void>> = [];
@@ -807,5 +808,143 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
       machineId: "cm_owner_test01",
       ownerUserId: "u_owner_persisted_7",
     });
+  });
+
+  it("P2-1: deduplicates retried local send for already-settled cloud or cancelled-unsynced turns", async () => {
+    const cwd = makeTempDir();
+    const session = new FakeWorkSession();
+    const cloudFrames: WorkUplinkFrame[] = [];
+    const localFrames: LocalBridgeWorkFrame[] = [];
+
+    const manager = new WorkThreadManager({
+      sendFrame: (frame) => cloudFrames.push(frame),
+      streamFlushMs: 0,
+      cloudSyncFallbackMs: 5_000,
+      openSession: async () => ({ ok: true, session: session.asWorkSession("claude") }),
+    });
+    cleanups.push(() => manager.closeAll());
+    cleanups.push(manager.subscribeLocalEvents((f) => localFrames.push(f)));
+
+    // 1. Cloud-initiated turn completes (recorded in settledTurns, NOT knownLocalTurns).
+    await manager.handleCommand({
+      type: "work:send",
+      channelId: "ch_dedup_settled",
+      turnId: "turn_cloud_settled_1",
+      cwd,
+      runtime: "claude",
+      model: null,
+      effort: null,
+      externalSessionId: null,
+      prompt: "cloud prompt",
+    });
+    await waitFor(() => session.started.length === 1);
+    session.emit({ type: "assistant_message_delta", text: "done" });
+    session.emit({ type: "turn_completed", result: { outcome: "completed" } });
+    await waitFor(() => cloudFrames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_cloud_settled_1"));
+
+    // Retried local send for the same settled turnId MUST deduplicate without re-running!
+    expect(manager.handleLocalSend({
+      machineId: "cm_1",
+      channelId: "ch_dedup_settled",
+      turnId: "turn_cloud_settled_1",
+      prompt: "cloud prompt",
+      runtime: "claude",
+      cwd,
+    })).toEqual({ ok: true, turnId: "turn_cloud_settled_1", deduped: true });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(session.started).toHaveLength(1);
+    expect(session.sent).toHaveLength(0);
+
+    // 2. Local turn cancelled via cancel-unsynced (deleted from knownLocalTurns, added to settledTurns).
+    expect(manager.handleLocalSend({
+      machineId: "cm_1",
+      channelId: "ch_dedup_settled",
+      turnId: "turn_cancel_retry_2",
+      prompt: "will cancel",
+      runtime: "claude",
+      cwd,
+    })).toEqual({ ok: true, turnId: "turn_cancel_retry_2" });
+    await waitFor(() => session.sent.length === 1);
+    session.emit({ type: "turn_completed", result: { outcome: "completed" } });
+    await waitFor(() => localFrames.some((f) => f.type === "work:turn_done" && f.turnId === "turn_cancel_retry_2"));
+    expect(manager.cancelUnsyncedLocalTurn("ch_dedup_settled", "turn_cancel_retry_2")).toBe(true);
+
+    // Retried local send for the cancelled-unsynced turnId MUST deduplicate without re-running!
+    expect(manager.handleLocalSend({
+      machineId: "cm_1",
+      channelId: "ch_dedup_settled",
+      turnId: "turn_cancel_retry_2",
+      prompt: "will cancel",
+      runtime: "claude",
+      cwd,
+    })).toEqual({ ok: true, turnId: "turn_cancel_retry_2", deduped: true });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(session.sent).toHaveLength(1);
+  });
+
+  it("P2-2: stops buffering work:stream once byte or frame cap is hit so flushed streams form a contiguous 0..k prefix", () => {
+    const cloudFrames: WorkUplinkFrame[] = [];
+    const coord = new LocalWinCoordinator({
+      sendCloudFrame: (frame) => cloudFrames.push(frame),
+      cloudSyncFallbackMs: 5_000,
+    });
+    cleanups.push(() => coord.clearOnShutdown());
+
+    // 1. Byte-cap hit on seq 1 MUST drop seq 2 as well (no gap [0, 2]).
+    coord.registerLocalTurn(
+      "ch_trunc_bytes",
+      "turn_tb_1",
+      { prompt: "big stream" },
+      { runtime: "claude", model: null, effort: null, startedAt: new Date().toISOString() },
+    );
+    coord.emitFrame({
+      type: "work:stream",
+      channelId: "ch_trunc_bytes",
+      turnId: "turn_tb_1",
+      streamSeq: 0,
+      patch: { op: "text_delta", text: "first" },
+    });
+    coord.emitFrame({
+      type: "work:stream",
+      channelId: "ch_trunc_bytes",
+      turnId: "turn_tb_1",
+      streamSeq: 1,
+      patch: { op: "text_delta", text: "x".repeat(130 * 1024) },
+    });
+    coord.emitFrame({
+      type: "work:stream",
+      channelId: "ch_trunc_bytes",
+      turnId: "turn_tb_1",
+      streamSeq: 2,
+      patch: { op: "text_delta", text: "tiny tail after gap" },
+    });
+
+    expect(coord.ackSync("ch_trunc_bytes", "turn_tb_1")).toBe(true);
+    const byteCappedSeqs = cloudFrames
+      .filter((f): f is Extract<WorkUplinkFrame, { type: "work:stream" }> => f.type === "work:stream" && f.turnId === "turn_tb_1")
+      .map((f) => f.streamSeq);
+    expect(byteCappedSeqs).toEqual([0]);
+
+    // 2. Frame-count cap (128) keeps exact contiguous 0..127 prefix.
+    coord.registerLocalTurn(
+      "ch_trunc_count",
+      "turn_tc_1",
+      { prompt: "many frames" },
+      { runtime: "claude", model: null, effort: null, startedAt: new Date().toISOString() },
+    );
+    for (let seq = 0; seq < 130; seq += 1) {
+      coord.emitFrame({
+        type: "work:stream",
+        channelId: "ch_trunc_count",
+        turnId: "turn_tc_1",
+        streamSeq: seq,
+        patch: { op: "text_delta", text: "a" },
+      });
+    }
+    expect(coord.ackSync("ch_trunc_count", "turn_tc_1")).toBe(true);
+    const countCappedSeqs = cloudFrames
+      .filter((f): f is Extract<WorkUplinkFrame, { type: "work:stream" }> => f.type === "work:stream" && f.turnId === "turn_tc_1")
+      .map((f) => f.streamSeq);
+    expect(countCappedSeqs).toEqual(Array.from({ length: 128 }, (_, i) => i));
   });
 });

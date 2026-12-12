@@ -405,7 +405,12 @@ describe("work thread actor auth and /api/work/* routes", () => {
     })
 
     // 5. Archiving closes live daemon session while preserving history
-    mocks.updateWorkThreadMeta.mockResolvedValueOnce({ ...sampleThread, externalSessionId: "ext-sess-1", archivedAt: "2026-01-01T00:00:05.000Z" })
+    mocks.updateWorkThreadMeta.mockResolvedValueOnce({
+      ok: true,
+      thread: { ...sampleThread, externalSessionId: "ext-sess-1", archivedAt: "2026-01-01T00:00:05.000Z" },
+      runtimeChanged: false,
+      previousActiveTurnId: null,
+    })
     const archiveRes = await patchThread(
       new NextRequest("https://alook.test/api/work/threads/wt-1", {
         method: "PATCH",
@@ -592,5 +597,261 @@ describe("work thread actor auth and /api/work/* routes", () => {
       channelId: "wt-1",
       thread: expect.objectContaining({ status: "running", pendingInput: null, sessionPhase: "running" }),
     }))
+  })
+
+  it("enforces P1-1/P1-2/P1-3/P1-4/P1-6 route invariants: steer !isBusy, queue not_busy fallthrough, localDispatched ordering & replay, PATCH runtime/archive guards, and respond 409", async () => {
+    mocks.getMachineByIdForUser.mockResolvedValue({ id: "mach-1", status: "online" })
+
+    // P1-1a: mode === "steer" with localDispatched: true when !isBusy persists user message without startWorkTurn or dispatchWorkCommand
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce(sampleThread)
+    mocks.createCommunityMessage.mockResolvedValueOnce({
+      ok: true,
+      row: { id: "m-steer-late", seq: 10, channelId: "wt-1", content: "late steer", createdAt: "2026-01-01T00:00:10.000Z" },
+      attachments: [],
+    })
+    const lateLocalSteer = await sendTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/send", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [WORK_LOCAL_MACHINE_HEADER]: "mach-1",
+        },
+        body: JSON.stringify({
+          content: "late steer",
+          mode: "steer",
+          steerId: "steer_late_1234",
+          clientNonce: "cn-steer-1",
+          localDispatched: true,
+        }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(lateLocalSteer.status).toBe(201)
+    expect(await lateLocalSteer.json()).toMatchObject({ mode: "steer", localDispatched: true })
+    expect(mocks.startWorkTurn).not.toHaveBeenCalled()
+    expect(mocks.dispatchWorkCommand).not.toHaveBeenCalled()
+
+    // P1-1b: mode === "steer" when !isBusy and NOT verified local dispatch returns 409 without startWorkTurn
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce(sampleThread)
+    const cloudLateSteer = await sendTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content: "steer idle", mode: "steer" }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(cloudLateSteer.status).toBe(409)
+    expect(mocks.startWorkTurn).not.toHaveBeenCalled()
+
+    // P1-2: mode === "queue" falls through to start turn when enqueueWorkPrompt returns not_busy
+    const busyThread = { ...sampleThread, status: "running" as const, activeTurnId: "turn_old_1234" }
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce(busyThread).mockResolvedValueOnce(sampleThread)
+    mocks.enqueueWorkPrompt.mockResolvedValueOnce({ ok: false, reason: "not_busy" })
+    mocks.startWorkTurn.mockResolvedValueOnce({
+      thread: { ...sampleThread, status: "running", activeTurnId: "turn_fallthrough" },
+      previous: {
+        status: "idle",
+        lastError: null,
+        runtime: sampleThread.runtime,
+        model: sampleThread.model,
+        effort: sampleThread.effort,
+        externalSessionId: null,
+      },
+    })
+    mocks.createCommunityMessage.mockResolvedValueOnce({
+      ok: true,
+      row: { id: "m-q-fall", seq: 11, channelId: "wt-1", content: "follow up now", createdAt: "2026-01-01T00:00:11.000Z" },
+      attachments: [],
+    })
+    mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 1, unsupported: 0 } })
+    const queueFallthroughRes = await sendTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content: "follow up now", mode: "queue" }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(queueFallthroughRes.status).toBe(201)
+    expect(mocks.startWorkTurn).toHaveBeenCalledTimes(1)
+    expect(mocks.dispatchWorkCommand).toHaveBeenCalledWith(
+      expect.anything(),
+      "mach-1",
+      expect.objectContaining({ type: "work:send", prompt: "follow up now" }),
+    )
+
+    // P1-3a: localDispatched: true without turnId in send mode -> 400
+    const missingTurnIdRes = await sendTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/send", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [WORK_LOCAL_MACHINE_HEADER]: "mach-1",
+        },
+        body: JSON.stringify({ content: "missing turn id", localDispatched: true }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(missingTurnIdRes.status).toBe(400)
+
+    // P1-3b: verified localDispatched persists user message BEFORE startWorkTurn with default srv:work-local-user:${turnId},
+    // and returns idempotent 200 without broadcasting stale running if startWorkTurn is blocked by already-completed turnId
+    mocks.startWorkTurn.mockClear()
+    mocks.createCommunityMessage.mockClear()
+    mocks.broadcastToUserSafe.mockClear()
+    const callOrder: string[] = []
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce(sampleThread).mockResolvedValueOnce(sampleThread)
+    mocks.getCommunityMessageReplay
+      .mockResolvedValueOnce(null) // preflight user nonce
+      .mockResolvedValueOnce(null) // preflight priorTurnReplay
+      .mockResolvedValueOnce({
+        ok: true,
+        deduped: true,
+        row: { id: "m-asst-done", seq: 13, channelId: "wt-1", createdAt: "2026-01-01T00:00:13.000Z" },
+        attachments: [],
+      }) // post-claim completedTurn check
+    mocks.createCommunityMessage.mockImplementationOnce(async () => {
+      callOrder.push("createCommunityMessage")
+      return {
+        ok: true,
+        row: { id: "m-local-u", seq: 12, channelId: "wt-1", content: "fast local turn", createdAt: "2026-01-01T00:00:12.000Z" },
+        attachments: [],
+      }
+    })
+    mocks.startWorkTurn.mockImplementationOnce(async () => {
+      callOrder.push("startWorkTurn")
+      return null
+    })
+    const raceLocalRes = await sendTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/send", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [WORK_LOCAL_MACHINE_HEADER]: "mach-1",
+        },
+        body: JSON.stringify({
+          content: "fast local turn",
+          turnId: "turn_fast_9876",
+          localDispatched: true,
+        }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(raceLocalRes.status).toBe(200)
+    expect(await raceLocalRes.json()).toMatchObject({
+      turnId: "turn_fast_9876",
+      deduped: true,
+      localDispatched: true,
+    })
+    expect(callOrder).toEqual(["createCommunityMessage", "startWorkTurn"])
+    expect(mocks.createCommunityMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ clientNonce: "srv:work-local-user:turn_fast_9876" }),
+    )
+    expect(mocks.broadcastToUserSafe).not.toHaveBeenCalled()
+
+    // P1-4a: PATCH runtime while active -> 409
+    mocks.scheduleWorkSessionClose.mockClear()
+    mocks.broadcastToUserSafe.mockClear()
+    mocks.updateWorkThreadMeta.mockResolvedValueOnce({ ok: false, reason: "turn_active" })
+    const activeRuntimeRes = await patchThread(
+      new NextRequest("https://alook.test/api/work/threads/wt-1", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ runtime: "codex-app" }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(activeRuntimeRes.status).toBe(409)
+    expect(mocks.scheduleWorkSessionClose).not.toHaveBeenCalled()
+    expect(mocks.broadcastToUserSafe).not.toHaveBeenCalled()
+
+    // P1-4b: PATCH runtime while idle -> schedules work:session_close
+    mocks.updateWorkThreadMeta.mockResolvedValueOnce({
+      ok: true,
+      thread: { ...sampleThread, runtime: "codex-app", externalSessionId: null },
+      runtimeChanged: true,
+      previousActiveTurnId: null,
+    })
+    const idleRuntimeRes = await patchThread(
+      new NextRequest("https://alook.test/api/work/threads/wt-1", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ runtime: "codex-app" }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(idleRuntimeRes.status).toBe(200)
+    expect(mocks.scheduleWorkSessionClose).toHaveBeenCalledWith(expect.anything(), "mach-1", "wt-1")
+
+    // P1-4c: PATCH archived: true while active and machine offline (sent === 0) -> calls failWorkTurn before broadcast
+    mocks.failWorkTurn.mockClear()
+    mocks.broadcastToUserSafe.mockClear()
+    mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 0, unsupported: 0 } })
+    const archivedRunning = {
+      ...sampleThread,
+      status: "running" as const,
+      activeTurnId: "turn_arch_active",
+      archivedAt: "2026-01-01T00:01:00.000Z",
+    }
+    const archivedFailed = {
+      ...archivedRunning,
+      status: "failed" as const,
+      activeTurnId: null,
+      lastError: "Thread archived while machine was offline",
+    }
+    mocks.updateWorkThreadMeta.mockResolvedValueOnce({
+      ok: true,
+      thread: archivedRunning,
+      runtimeChanged: false,
+      previousActiveTurnId: "turn_arch_active",
+    })
+    mocks.failWorkTurn.mockResolvedValueOnce(archivedFailed)
+    const archiveOfflineRes = await patchThread(
+      new NextRequest("https://alook.test/api/work/threads/wt-1", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ archived: true }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(archiveOfflineRes.status).toBe(200)
+    expect(mocks.failWorkTurn).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ channelId: "wt-1", turnId: "turn_arch_active" }),
+    )
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(
+      "owner-1",
+      expect.objectContaining({
+        type: "community:work_thread.updated",
+        thread: expect.objectContaining({ status: "failed", activeTurnId: null }),
+      }),
+    )
+
+    // P1-6: POST /respond (localDispatched: true) returns 409 and never broadcasts when setWorkThreadWaitingInput returns null
+    mocks.dispatchWorkCommand.mockClear()
+    mocks.broadcastToUserSafe.mockClear()
+    const waitingThread = { ...sampleThread, status: "waiting_input" as const, activeTurnId: "turn_wait_gone" }
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce(waitingThread)
+    mocks.setWorkThreadWaitingInput.mockResolvedValueOnce(null)
+    const staleRespondRes = await respondInput(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/respond", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [WORK_LOCAL_MACHINE_HEADER]: "mach-1",
+        },
+        body: JSON.stringify({
+          requestId: "req-gone",
+          turnId: "turn_wait_gone",
+          approved: true,
+          localDispatched: true,
+        }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(staleRespondRes.status).toBe(409)
+    expect(mocks.dispatchWorkCommand).not.toHaveBeenCalled()
+    expect(mocks.broadcastToUserSafe).not.toHaveBeenCalled()
   })
 })

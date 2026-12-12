@@ -587,3 +587,31 @@ export function useWorkLiveTurnId(channelId: string | null): string | null {
 export function useWorkLiveTurnNeedsHydration(channelId: string | null): boolean {
   return useSelector(workStreamStore, (state) => Boolean(channelId && state.get(channelId)?.needsHydration))
 }
+
+export function useWorkLiveTurnLocalPendingSync(channelId: string | null): boolean {
+  return useSelector(workStreamStore, (state) => {
+    if (!channelId) return false
+    const turn = state.get(channelId)
+    return Boolean(turn && !turn.terminal && turn.localPendingSync)
+  })
+}
+
+export function useWorkLiveTurnTerminalId(channelId: string | null): string | null {
+  return useSelector(workStreamStore, (state) => {
+    if (!channelId) return null
+    const turn = state.get(channelId)
+    return turn?.terminal ? turn.turnId : null
+  })
+}
+
+export function useWorkLiveTurnPendingInput(channelId: string | null): WorkPendingInput | null {
+  return useSelector(workStreamStore, (state) => (channelId ? state.get(channelId)?.pendingInput ?? null : null))
+}
+
+export function useWorkLiveTurnSessionPhase(channelId: string | null): WorkSessionPhase | undefined {
+  return useSelector(workStreamStore, (state) => (channelId ? state.get(channelId)?.sessionPhase : undefined))
+}
+
+export function useWorkLiveTurnUsage(channelId: string | null): WorkSessionUsage | null {
+  return useSelector(workStreamStore, (state) => (channelId ? state.get(channelId)?.usage ?? null : null))
+}

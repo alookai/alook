@@ -1,15 +1,15 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react"
-import { toast } from "sonner"
 import type { WorkThreadStatus, WorkThreadSummary } from "@alook/shared"
+import { useLatestRef } from "@/hooks/use-latest-ref"
+import { scheduleWorkUndoAction } from "@/lib/community/work/work-undo"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 
 const LOCAL_STORAGE_OWNER_KEY = "community:localStorageOwner"
 const COLLAPSE_STORAGE_PREFIX = "alook:work-threads:collapsed:"
 const UNREAD_STORAGE_PREFIX = "alook:work-threads:unread:"
 const ORDER_STORAGE_PREFIX = "alook:work-threads:order:"
-const UNDO_TIMEOUT_MS = 5_000
 
 type UnreadStoragePayload = {
   seenAt: Record<string, string>
@@ -430,103 +430,20 @@ export function useWorkThreadUnread(
     }
   }, [activeChannelId, threads])
 
+  const threadsRef = useLatestRef(threads)
   const markThreadSeen = useCallback((channelId: string) => {
     const { key, payload } = readUnreadSnapshot()
-    const thread = threads.find((t) => t.channelId === channelId)
+    const thread = threadsRef.current.find((t) => t.channelId === channelId)
     const nextSeen = thread ? (thread.lastMessageAt ?? "") : (payload.seenAt[channelId] ?? "")
     const nextSeenAt = { ...payload.seenAt, [channelId]: nextSeen }
     const nextUnread = { ...payload.unread }
     delete nextUnread[channelId]
     writeUnreadPayload(key, { seenAt: nextSeenAt, unread: nextUnread })
-  }, [threads])
+  }, [threadsRef])
 
   return { unreadChannelIds, markThreadSeen }
 }
 
-function isEditableKeyboardTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false
-  if (target.isContentEditable) return true
-  const tag = target.tagName
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true
-  return Boolean(target.closest('[contenteditable]:not([contenteditable="false"]), .ProseMirror'))
-}
-
-type PendingUndoEntry = {
-  id: number
-  toastId: string | number
-  onUndo: () => void
-  timer: number
-}
-
-let activeUndoEntry: PendingUndoEntry | null = null
-let undoSeq = 0
-let undoKeydownAttached = false
-
-function handleUndoKeyDown(event: KeyboardEvent): void {
-  if (event.defaultPrevented) return
-  if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return
-  if (event.key.toLowerCase() !== "z") return
-  if (isEditableKeyboardTarget(event.target)) return
-  if (!activeUndoEntry) return
-  event.preventDefault()
-  executePendingUndo()
-}
-
-function attachUndoKeydown(): void {
-  if (typeof window === "undefined" || undoKeydownAttached) return
-  window.addEventListener("keydown", handleUndoKeyDown)
-  undoKeydownAttached = true
-}
-
-function detachUndoKeydown(): void {
-  if (typeof window === "undefined" || !undoKeydownAttached) return
-  window.removeEventListener("keydown", handleUndoKeyDown)
-  undoKeydownAttached = false
-}
-
-function clearPendingUndo(entryId?: number, dismissToast = false): void {
-  const current = activeUndoEntry
-  if (!current) return
-  if (entryId !== undefined && current.id !== entryId) return
-  window.clearTimeout(current.timer)
-  activeUndoEntry = null
-  detachUndoKeydown()
-  if (dismissToast) {
-    toast.dismiss(current.toastId)
-  }
-}
-
-function executePendingUndo(entryId?: number): void {
-  const current = activeUndoEntry
-  if (!current) return
-  if (entryId !== undefined && current.id !== entryId) return
-  window.clearTimeout(current.timer)
-  activeUndoEntry = null
-  detachUndoKeydown()
-  toast.dismiss(current.toastId)
-  current.onUndo()
-}
-
-function scheduleGlobalUndo(label: string, onUndo: () => void): void {
-  clearPendingUndo(undefined, true)
-  const id = undoSeq + 1
-  undoSeq = id
-  const timer = window.setTimeout(() => {
-    clearPendingUndo(id)
-  }, UNDO_TIMEOUT_MS)
-  const toastId = toast(label, {
-    duration: UNDO_TIMEOUT_MS,
-    action: {
-      label: "Undo",
-      onClick: () => executePendingUndo(id),
-    },
-    onDismiss: () => clearPendingUndo(id),
-    onAutoClose: () => clearPendingUndo(id),
-  })
-  activeUndoEntry = { id, toastId, onUndo, timer }
-  attachUndoKeydown()
-}
-
 export function useWorkUndoAction() {
-  return { scheduleUndo: scheduleGlobalUndo }
+  return { scheduleUndo: scheduleWorkUndoAction }
 }

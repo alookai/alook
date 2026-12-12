@@ -141,6 +141,7 @@ export const ThreadRow = memo(function ThreadRow({
             ref={rowDnd.setNodeRef}
             data-dragging={rowDnd.isDragging ? "true" : undefined}
             onPointerDownCapture={rowDnd.resumeClick}
+            onKeyDownCapture={rowDnd.resumeKeyDown}
             className={cn(
               "group/thread relative flex w-full items-center",
               rowDnd.isDragging && "opacity-40",
@@ -368,6 +369,7 @@ export const ProjectGroup = memo(function ProjectGroup({
               ref={projectRowDnd.setNodeRef}
               data-dragging={projectRowDnd.isDragging ? "true" : undefined}
               onPointerDownCapture={projectRowDnd.resumeClick}
+              onKeyDownCapture={projectRowDnd.resumeKeyDown}
               className={cn("relative w-full", projectRowDnd.isDragging && "opacity-40")}
             />
           }

@@ -30,9 +30,10 @@ import {
   hydrateWorkLiveTurn,
   isEmptyLocalTerminalTurn,
   isWorkTurnEnded,
-  useWorkLiveTurn,
   useWorkLiveTurnId,
+  useWorkLiveTurnLocalPendingSync,
   useWorkLiveTurnNeedsHydration,
+  useWorkLiveTurnPendingInput,
 } from "@/stores/community/work-stream"
 import { communityWsSubscribe, communityWsUnsubscribe } from "./use-community-ws"
 import {
@@ -219,10 +220,10 @@ export function useWorkLiveSnapshot(
   const threadStatus = thread?.status ?? null
   const threadUpdatedAt = thread?.updatedAt ?? null
   const isActive = isWorkThreadActiveStatus(threadStatus)
-  const liveTurn = useWorkLiveTurn(channelId)
   const liveTurnId = useWorkLiveTurnId(channelId)
   const needsHydration = useWorkLiveTurnNeedsHydration(channelId)
-  const localPendingSync = Boolean(liveTurn && !liveTurn.terminal && liveTurn.localPendingSync)
+  const localPendingSync = useWorkLiveTurnLocalPendingSync(channelId)
+  const liveTurnPendingInput = useWorkLiveTurnPendingInput(channelId)
   const cloudLiveEnabled = Boolean(channelId && (isActive || needsHydration) && !(localPendingSync && !needsHydration))
   const threadRef = useRef(thread)
   useEffect(() => { threadRef.current = thread }, [thread])
@@ -244,7 +245,7 @@ export function useWorkLiveSnapshot(
   const refetch = query.refetch
   const pendingInputRetryTurnRef = useRef<string | null>(null)
   const activeTurnId = thread?.activeTurnId ?? null
-  const hasPendingInput = Boolean(thread?.pendingInput || liveTurn?.pendingInput)
+  const hasPendingInput = Boolean(thread?.pendingInput || liveTurnPendingInput)
 
   const prevMachineOnlineRef = useRef<{ channelId: string | null; online: boolean }>({
     channelId,

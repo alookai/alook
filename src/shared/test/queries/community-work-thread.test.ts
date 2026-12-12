@@ -313,8 +313,12 @@ describe("work threads on migrated SQLite", () => {
       model: "gpt-5.4",
       effort: "high",
     });
-    expect(renamed?.title).toBe("Updated title");
-    expect(renamed?.runtime).toBe("codex-app");
+    expect(renamed.ok).toBe(true);
+    if (renamed.ok) {
+      expect(renamed.thread.title).toBe("Updated title");
+      expect(renamed.thread.runtime).toBe("codex-app");
+      expect(renamed.runtimeChanged).toBe(true);
+    }
 
     await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "t-sess" });
     const recorded = await workThread.recordWorkSession(db, {
@@ -346,12 +350,6 @@ describe("work threads on migrated SQLite", () => {
       error: "Machine offline",
     });
     expect(failed?.status).toBe("failed");
-
-    await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "t-int" });
-    await db.update(communityMachine).set({ status: "offline" }).where(eq(communityMachine.id, "mach-1")).run();
-    const interrupted = await workThread.interruptRunningWorkThreadsForMachine(db, "mach-1", "Disconnected");
-    expect(interrupted).toHaveLength(1);
-    expect(interrupted[0]?.channelId).toBe(thread.channelId);
 
     expect(await workThread.deleteWorkProject(db, "owner", p1.id)).toBe(true);
   });
@@ -390,9 +388,9 @@ describe("work threads on migrated SQLite", () => {
 
     // Pin & archive filtering
     const pinned = await workThread.updateWorkThreadMeta(db, "owner", tActive.channelId, { pinned: true });
-    expect(pinned?.pinnedAt).toBeTruthy();
+    expect(pinned.ok && pinned.thread.pinnedAt).toBeTruthy();
     const archived = await workThread.updateWorkThreadMeta(db, "owner", tOrphan.channelId, { archived: true });
-    expect(archived?.archivedAt).toBeTruthy();
+    expect(archived.ok && archived.thread.archivedAt).toBeTruthy();
     const activeOnly = await workThread.listWorkThreadsForOwner(db, "owner");
     expect(activeOnly.map((t) => t.channelId)).toEqual([tActive.channelId]);
     const withArchived = await workThread.listWorkThreadsForOwner(db, "owner", { includeArchived: true });
@@ -625,5 +623,253 @@ describe("work threads on migrated SQLite", () => {
       live: null,
       terminal: null,
     }).success).toBe(true);
+
+    // P1-3: localDispatched requires turnId for send mode, but NOT for steer mode
+    expect(shared.SendWorkTurnSchema.safeParse({
+      content: "hello",
+      localDispatched: true,
+    }).success).toBe(false);
+    expect(shared.SendWorkTurnSchema.safeParse({
+      content: "hello",
+      mode: "send",
+      localDispatched: true,
+    }).success).toBe(false);
+    expect(shared.SendWorkTurnSchema.safeParse({
+      content: "steer without turnId",
+      mode: "steer",
+      steerId: "steer_abc12345",
+      localDispatched: true,
+    }).success).toBe(true);
+
+    // P2-4: prompt cap consistency aligned to WORK_TURN_PROMPT_MAX_LENGTH (16,000)
+    const maxPrompt = "a".repeat(shared.WORK_TURN_PROMPT_MAX_LENGTH);
+    const overPrompt = "a".repeat(shared.WORK_TURN_PROMPT_MAX_LENGTH + 1);
+    expect(shared.WorkLocalOriginSchema.safeParse({ prompt: maxPrompt }).success).toBe(true);
+    expect(shared.WorkLocalOriginSchema.safeParse({ prompt: overPrompt }).success).toBe(false);
+    expect(shared.LocalBridgeWorkSendRequestSchema.safeParse({
+      machineId: "mach-1",
+      channelId: "wt-1",
+      turnId: "turn_abc12345",
+      prompt: maxPrompt,
+      runtime: "claude",
+    }).success).toBe(true);
+    expect(shared.LocalBridgeWorkSendRequestSchema.safeParse({
+      machineId: "mach-1",
+      channelId: "wt-1",
+      turnId: "turn_abc12345",
+      prompt: overPrompt,
+      runtime: "claude",
+    }).success).toBe(false);
+  });
+
+  it("enforces P1-2/P1-3/P1-4/P1-5/P2-1 DB invariants: queue CAS/gates, completed turnId NOT EXISTS, runtime/archive guards, waiting_input deleteMachine, and localOrigin attachment hydration", async () => {
+    const { db } = database;
+    const thread = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "claude",
+      title: "Original",
+    });
+
+    // P1-2: enqueueWorkPrompt rejects non-busy thread with not_busy
+    const notBusyRes = await workThread.enqueueWorkPrompt(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      item: { id: "q-idle", content: "too late", createdAt: new Date().toISOString() },
+    });
+    expect(notBusyRes).toEqual({ ok: false, reason: "not_busy" });
+
+    // Start a turn -> runtime change rejected atomically while running or waiting_input (P1-4)
+    await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "turn_guard_01" });
+    await workThread.recordWorkSession(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_guard_01",
+      externalSessionId: "ext-orig",
+    });
+    const busyRuntimePatch = await workThread.updateWorkThreadMeta(db, "owner", thread.channelId, {
+      runtime: "codex-app",
+      title: "Should not apply",
+    });
+    expect(busyRuntimePatch).toEqual({ ok: false, reason: "turn_active" });
+    const afterRejectedPatch = await workThread.getWorkThreadForOwner(db, "owner", thread.channelId);
+    expect(afterRejectedPatch?.runtime).toBe("claude");
+    expect(afterRejectedPatch?.title).toBe("Original");
+    expect(afterRejectedPatch?.externalSessionId).toBe("ext-orig");
+
+    // Transition to waiting_input -> runtime change still rejected
+    await workThread.setWorkThreadWaitingInput(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_guard_01",
+      waiting: true,
+    });
+    expect(
+      await workThread.updateWorkThreadMeta(db, "owner", thread.channelId, { runtime: "codex-app" }),
+    ).toEqual({ ok: false, reason: "turn_active" });
+
+    // P1-2: enqueue succeeds while waiting_input; concurrent enqueues via CAS preserve both items
+    const [enqA, enqB] = await Promise.all([
+      workThread.enqueueWorkPrompt(db, {
+        channelId: thread.channelId,
+        ownerUserId: "owner",
+        item: { id: "q-a", content: "first", createdAt: new Date().toISOString() },
+      }),
+      workThread.enqueueWorkPrompt(db, {
+        channelId: thread.channelId,
+        ownerUserId: "owner",
+        item: { id: "q-b", content: "second", createdAt: new Date().toISOString() },
+      }),
+    ]);
+    expect(enqA.ok).toBe(true);
+    expect(enqB.ok).toBe(true);
+    const queuedAfter = await workThread.getWorkThreadForOwner(db, "owner", thread.channelId);
+    expect(queuedAfter?.queuedPrompts?.map((q) => q.id).sort()).toEqual(["q-a", "q-b"]);
+
+    // Complete turn -> P1-3: startWorkTurn cannot re-claim already-completed turnId
+    await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_guard_01",
+      status: "completed",
+      finalText: "Done 1",
+      blocks: [{ kind: "text", text: "Done 1" }],
+    });
+    const reClaim = await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_guard_01",
+    });
+    expect(reClaim).toBeNull();
+
+    // P1-2: archived thread cannot pop queued prompt, and archive clears queued_json (P1-4)
+    const archivedThread = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude" });
+    await workThread.startWorkTurn(db, { channelId: archivedThread.channelId, ownerUserId: "owner", turnId: "turn_arch_01" });
+    await workThread.enqueueWorkPrompt(db, {
+      channelId: archivedThread.channelId,
+      ownerUserId: "owner",
+      item: { id: "q-arch", content: "queued before archive", createdAt: new Date().toISOString() },
+    });
+    const archPatch = await workThread.updateWorkThreadMeta(db, "owner", archivedThread.channelId, { archived: true });
+    expect(archPatch.ok).toBe(true);
+    if (archPatch.ok) {
+      expect(archPatch.thread.queuedPrompts).toEqual([]);
+      expect(archPatch.previousActiveTurnId).toBe("turn_arch_01");
+    }
+    await workThread.completeWorkTurn(db, {
+      channelId: archivedThread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_arch_01",
+      status: "completed",
+      finalText: "done",
+      blocks: [],
+    });
+    // Even if queuedJson were manually present on an archived idle thread, popAndStartQueuedWorkTurn skips it.
+    await db
+      .update(workThreadMeta)
+      .set({ queuedJson: JSON.stringify([{ id: "q-stale", content: "stale", createdAt: new Date().toISOString() }]) })
+      .where(eq(workThreadMeta.channelId, archivedThread.channelId))
+      .run();
+    expect(
+      await workThread.popAndStartQueuedWorkTurn(db, {
+        channelId: archivedThread.channelId,
+        machineId: "mach-1",
+        turnId: "turn_arch_pop",
+      }),
+    ).toBeNull();
+
+    // P1-2: popAndStartQueuedWorkTurn rolls back via failWorkTurn if createMessage fails (e.g. unowned attachment conflict)
+    const rollbackThread = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude" });
+    await workThread.startWorkTurn(db, { channelId: rollbackThread.channelId, ownerUserId: "owner", turnId: "turn_rb_01" });
+    await workThread.enqueueWorkPrompt(db, {
+      channelId: rollbackThread.channelId,
+      ownerUserId: "owner",
+      item: {
+        id: "q-bad-att",
+        content: "with deleted attachment",
+        attachments: [{ id: "att-nonexistent", filename: "gone.png", contentType: "image/png", size: 10 }],
+        createdAt: new Date().toISOString(),
+      },
+    });
+    await workThread.completeWorkTurn(db, {
+      channelId: rollbackThread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_rb_01",
+      status: "completed",
+      finalText: "ok",
+      blocks: [],
+    });
+    await expect(
+      workThread.popAndStartQueuedWorkTurn(db, {
+        channelId: rollbackThread.channelId,
+        machineId: "mach-1",
+        turnId: "turn_rb_02",
+      }),
+    ).rejects.toThrow();
+    const afterRollback = await workThread.getWorkThreadForOwner(db, "owner", rollbackThread.channelId);
+    expect(afterRollback?.status).toBe("failed");
+    expect(afterRollback?.activeTurnId).toBeNull();
+
+    // P2-1: reconcileUnsyncedLocalWorkTurn validates & hydrates attachments via getOwnedAttachmentById & deduplicates IDs
+    await db.insert(communityAttachment).values([
+      {
+        id: "att-owned-1",
+        uploaderId: "owner",
+        r2Key: "community/att-owned-1.png",
+        filename: "real-name.png",
+        contentType: "image/png",
+        size: 4096,
+      },
+      {
+        id: "att-stranger-1",
+        uploaderId: "stranger",
+        r2Key: "community/att-stranger-1.png",
+        filename: "secret.png",
+        contentType: "image/png",
+        size: 999,
+      },
+    ]).run();
+    const localSyncThread = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude" });
+    const synced = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: localSyncThread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_local_att",
+      status: "completed",
+      finalText: "Reviewed image",
+      blocks: [{ kind: "text", text: "Reviewed image" }],
+      localOrigin: {
+        prompt: "Check this image",
+        attachments: [
+          { id: "att-owned-1", filename: "spoofed.txt", contentType: "text/plain", size: 1 },
+          { id: "att-owned-1", filename: "dup.txt", contentType: "text/plain", size: 2 },
+          { id: "att-stranger-1", filename: "stolen.png", contentType: "image/png", size: 999 },
+        ],
+      },
+    });
+    expect(synced && !synced.alreadyPersisted).toBe(true);
+    if (synced && !synced.alreadyPersisted) {
+      expect(synced.userAttachments).toEqual([
+        { id: "att-owned-1", filename: "real-name.png", contentType: "image/png", size: 4096 },
+      ]);
+      const linked = await db
+        .select()
+        .from(communityMessageAttachment)
+        .where(eq(communityMessageAttachment.messageId, synced.userMessage!.id));
+      expect(linked.map((r) => r.attachmentId)).toEqual(["att-owned-1"]);
+    }
+
+    // P1-5: deleteMachineForUser also fails waiting_input work threads
+    const waitingThread = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude" });
+    await workThread.startWorkTurn(db, { channelId: waitingThread.channelId, ownerUserId: "owner", turnId: "turn_wait_del" });
+    await workThread.setWorkThreadWaitingInput(db, {
+      channelId: waitingThread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_wait_del",
+      waiting: true,
+    });
+    await machineQueries.deleteMachineForUser(db, "owner", "mach-1");
+    const afterWaitDel = await workThread.getWorkThreadForOwner(db, "owner", waitingThread.channelId);
+    expect(afterWaitDel?.machineId).toBeNull();
+    expect(afterWaitDel?.status).toBe("failed");
+    expect(afterWaitDel?.activeTurnId).toBeNull();
   });
 });

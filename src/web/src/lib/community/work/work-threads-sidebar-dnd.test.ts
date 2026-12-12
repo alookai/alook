@@ -286,4 +286,99 @@ describe("work-threads-sidebar-dnd", () => {
       ),
     ).toBeNull()
   })
+
+  it("reorders against visual order [...visibleIds, ...hiddenIds] around a promoted active thread in capped (>5) groups", () => {
+    const cappedContext: WorkSidebarDropContext = {
+      orderedProjectIds: ["proj_cap"],
+      threadIdsByGroup: {
+        [workProjectGroupKey("proj_cap")]: ["ch_0", "ch_1", "ch_2", "ch_3", "ch_4", "ch_5", "ch_6"],
+        [WORK_SCRATCH_GROUP_KEY]: ["s_0", "s_1", "s_2", "s_3", "s_4", "s_5"],
+      },
+      visibleThreadIdsByGroup: {
+        // Active thread ch_6 promoted into visible slot 5 (ch_4, ch_5 hidden behind "Show 2 more")
+        [workProjectGroupKey("proj_cap")]: ["ch_0", "ch_1", "ch_2", "ch_3", "ch_6"],
+        // Active thread s_5 promoted into visible slot 5 (s_4 hidden behind "Show 1 more")
+        [WORK_SCRATCH_GROUP_KEY]: ["s_0", "s_1", "s_2", "s_3", "s_5"],
+      },
+      filtering: false,
+    }
+
+    const dragCh0: WorkSidebarDragItem = {
+      kind: "thread",
+      channelId: "ch_0",
+      title: "T0",
+      projectId: "proj_cap",
+      sourceVariant: "canonical",
+      pinned: false,
+      archived: false,
+    }
+    // Dragging ch_0 before promoted ch_6 keeps ch_0 visible at slot 4 instead of teleporting behind hidden items
+    expect(
+      resolveWorkSidebarDrop(
+        dragCh0,
+        { kind: "thread-row", channelId: "ch_6", projectId: "proj_cap", placement: "before" },
+        cappedContext,
+      ),
+    ).toEqual({
+      type: "reorder-threads",
+      groupKey: workProjectGroupKey("proj_cap"),
+      threadOrder: ["ch_1", "ch_2", "ch_3", "ch_0", "ch_6", "ch_4", "ch_5"],
+    })
+
+    // Dragging ch_0 after promoted ch_6 keeps ch_0 visible at slot 5 right after ch_6
+    expect(
+      resolveWorkSidebarDrop(
+        dragCh0,
+        { kind: "thread-row", channelId: "ch_6", projectId: "proj_cap", placement: "after" },
+        cappedContext,
+      ),
+    ).toEqual({
+      type: "reorder-threads",
+      groupKey: workProjectGroupKey("proj_cap"),
+      threadOrder: ["ch_1", "ch_2", "ch_3", "ch_6", "ch_0", "ch_4", "ch_5"],
+    })
+
+    // Dragging ch_3 before promoted ch_6 is already visually adjacent -> no-op
+    expect(
+      resolveWorkSidebarDrop(
+        { ...dragCh0, channelId: "ch_3", title: "T3" },
+        { kind: "thread-row", channelId: "ch_6", projectId: "proj_cap", placement: "before" },
+        cappedContext,
+      ),
+    ).toBeNull()
+
+    // Dragging promoted ch_6 earlier moves it cleanly while preserving hidden items at the tail
+    expect(
+      resolveWorkSidebarDrop(
+        { ...dragCh0, channelId: "ch_6", title: "T6" },
+        { kind: "thread-row", channelId: "ch_1", projectId: "proj_cap", placement: "before" },
+        cappedContext,
+      ),
+    ).toEqual({
+      type: "reorder-threads",
+      groupKey: workProjectGroupKey("proj_cap"),
+      threadOrder: ["ch_0", "ch_6", "ch_1", "ch_2", "ch_3", "ch_4", "ch_5"],
+    })
+
+    // Same visual-order guarantee applies to capped Scratch groups
+    expect(
+      resolveWorkSidebarDrop(
+        {
+          kind: "thread",
+          channelId: "s_0",
+          title: "S0",
+          projectId: null,
+          sourceVariant: "canonical",
+          pinned: false,
+          archived: false,
+        },
+        { kind: "thread-row", channelId: "s_5", projectId: null, placement: "before" },
+        cappedContext,
+      ),
+    ).toEqual({
+      type: "reorder-threads",
+      groupKey: WORK_SCRATCH_GROUP_KEY,
+      threadOrder: ["s_1", "s_2", "s_3", "s_0", "s_5", "s_4"],
+    })
+  })
 })

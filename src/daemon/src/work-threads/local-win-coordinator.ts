@@ -39,6 +39,7 @@ interface PendingCloudSyncEntry {
   lastWaitingInput: WorkWaitingInputFrame | null;
   bufferedStreams: WorkStreamFrame[];
   bufferedStreamBytes: number;
+  streamBufferTruncated: boolean;
   bufferedDone: WorkTurnDoneFrame | null;
 }
 
@@ -148,6 +149,7 @@ export class LocalWinCoordinator {
       lastWaitingInput: null,
       bufferedStreams: [],
       bufferedStreamBytes: 0,
+      streamBufferTruncated: false,
       bufferedDone: null,
     };
 
@@ -370,9 +372,16 @@ export class LocalWinCoordinator {
         entry.lastWaitingInput = frame;
         return;
       case "work:stream": {
-        if (entry.bufferedStreams.length >= MAX_BUFFERED_STREAM_FRAMES) return;
+        if (entry.streamBufferTruncated) return;
+        if (entry.bufferedStreams.length >= MAX_BUFFERED_STREAM_FRAMES) {
+          entry.streamBufferTruncated = true;
+          return;
+        }
         const size = Buffer.byteLength(JSON.stringify(frame), "utf8");
-        if (entry.bufferedStreamBytes + size > MAX_BUFFERED_STREAM_BYTES) return;
+        if (entry.bufferedStreamBytes + size > MAX_BUFFERED_STREAM_BYTES) {
+          entry.streamBufferTruncated = true;
+          return;
+        }
         entry.bufferedStreams.push(frame);
         entry.bufferedStreamBytes += size;
         return;

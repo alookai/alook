@@ -6,8 +6,10 @@ import {
   isPresenceOnline,
   WORK_THREAD_TITLE_MAX_LENGTH,
   type WorkAttachmentRef,
+  type WorkQueuedPrompt,
   type WorkSubagentProgress,
   type WorkThreadSummary,
+  type WorkTurnBlock,
 } from "@alook/shared"
 import {
   AlertCircle,
@@ -71,6 +73,10 @@ import { useUiHandlers } from "@/stores/community"
 import {
   useWorkLiveTurn,
   useWorkLiveTurnId,
+  useWorkLiveTurnPendingInput,
+  useWorkLiveTurnSessionPhase,
+  useWorkLiveTurnTerminalId,
+  useWorkLiveTurnUsage,
   useWorkPendingTerminalTurns,
   type WorkLiveTurnState,
 } from "@/stores/community/work-stream"
@@ -87,6 +93,9 @@ import { WorkThreadRuntimeBar, type WorkActiveSendMode } from "./work-thread-run
 import { WorkTurnBlocks } from "./work-turn-blocks"
 
 const EMPTY_MEMBERS: never[] = []
+const EMPTY_BLOCKS: readonly WorkTurnBlock[] = []
+const EMPTY_SUBAGENTS: readonly WorkSubagentProgress[] = []
+const EMPTY_QUEUED_PROMPTS: readonly WorkQueuedPrompt[] = []
 const MAX_WORK_ATTACHMENTS = 10
 const ignoreOpenThread = () => {}
 
@@ -184,7 +193,7 @@ const WorkLiveTurnRow = memo(function WorkLiveTurnRow({ channelId, thread, isMob
   if (!isActive && !matching) return null
   const effectivePhase = matching?.sessionPhase ?? thread.sessionPhase
   const phaseLabel = formatWorkSessionPhase(effectivePhase, thread.status)
-  const subagents = terminal ? [] : (matching?.subagents ?? thread.subagents ?? [])
+  const subagents = terminal ? EMPTY_SUBAGENTS : (matching?.subagents ?? thread.subagents ?? EMPTY_SUBAGENTS)
   const streamingFooterLabel =
     effectivePhase === "starting" || effectivePhase === "compacting" ? phaseLabel : undefined
 
@@ -223,7 +232,7 @@ const WorkLiveTurnRow = memo(function WorkLiveTurnRow({ channelId, thread, isMob
         <WorkSubagentsStrip subagents={subagents} />
         <WorkTurnBlocks
           messageId={`live:${matching?.turnId ?? thread.activeTurnId ?? "turn"}`}
-          blocks={matching?.blocks ?? []}
+          blocks={matching?.blocks ?? EMPTY_BLOCKS}
           fallbackText={terminal?.finalText}
           status={terminal?.status}
           error={terminal?.error}
@@ -247,8 +256,11 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   const threadsQuery = useWorkThreads()
   const thread = useMemo(() => threadsQuery.data?.threads.find((t) => t.channelId === channelId) ?? null, [channelId, threadsQuery.data?.threads])
   const dmFeed = useDmMessages(channelId)
-  const liveTurn = useWorkLiveTurn(channelId)
   const liveTurnId = useWorkLiveTurnId(channelId)
+  const liveTurnTerminalId = useWorkLiveTurnTerminalId(channelId)
+  const liveTurnPendingInput = useWorkLiveTurnPendingInput(channelId)
+  const liveTurnSessionPhase = useWorkLiveTurnSessionPhase(channelId)
+  const liveTurnUsage = useWorkLiveTurnUsage(channelId)
   const pendingTerminalTurns = useWorkPendingTerminalTurns(channelId)
   const wsConnectionStatus = useWorkWsConnectionStatus()
   const uploadFile = useUploadFile()
@@ -300,12 +312,12 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   )
   const persistedLocalTerminalKey = useMemo(() => {
     const ids: string[] = []
-    if (liveTurn?.terminal && persistedTurnIds.has(liveTurn.turnId)) ids.push(liveTurn.turnId)
+    if (liveTurnTerminalId && persistedTurnIds.has(liveTurnTerminalId)) ids.push(liveTurnTerminalId)
     for (const turn of pendingTerminalTurns) {
       if (persistedTurnIds.has(turn.turnId)) ids.push(turn.turnId)
     }
     return ids.join("\0")
-  }, [liveTurn?.terminal, liveTurn?.turnId, pendingTerminalTurns, persistedTurnIds])
+  }, [liveTurnTerminalId, pendingTerminalTurns, persistedTurnIds])
   useClearPersistedLocalTerminalTurn(channelId, persistedLocalTerminalKey)
 
   const handleQuote = useCallback((messageId: string, quotedText: string) => {
@@ -509,13 +521,13 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   const activeTurnPersisted = Boolean(thread.activeTurnId && persistedTurnIds.has(thread.activeTurnId))
   const liveTurnPersisted = Boolean(liveTurnId && persistedTurnIds.has(liveTurnId))
   const showLiveTurn = (isActive && !activeTurnPersisted) || Boolean(liveTurnId && !liveTurnPersisted)
-  const matchingLiveTurn = liveTurn && (!thread.activeTurnId || liveTurn.turnId === thread.activeTurnId) ? liveTurn : null
+  const liveMatchesThread = Boolean(liveTurnId && (!thread.activeTurnId || liveTurnId === thread.activeTurnId))
   const activePendingInput = isWaitingInput
-    ? (matchingLiveTurn?.pendingInput ?? thread.pendingInput ?? null)
+    ? ((liveMatchesThread ? liveTurnPendingInput : null) ?? thread.pendingInput ?? null)
     : null
-  const liveSessionPhase = matchingLiveTurn?.sessionPhase ?? thread.sessionPhase
-  const liveUsage = matchingLiveTurn?.usage ?? thread.lastUsage ?? null
-  const queuedPrompts = thread.queuedPrompts ?? []
+  const liveSessionPhase = (liveMatchesThread ? liveTurnSessionPhase : undefined) ?? thread.sessionPhase
+  const liveUsage = (liveMatchesThread ? liveTurnUsage : null) ?? thread.lastUsage ?? null
+  const queuedPrompts = thread.queuedPrompts ?? EMPTY_QUEUED_PROMPTS
   const showOfflineBanner = isActive && activeMachine && !machineOnline
   const showReconnectingBanner = isActive && !showOfflineBanner && wsConnectionStatus !== "connected"
   const lastMsg = dmFeed.messages.at(-1)

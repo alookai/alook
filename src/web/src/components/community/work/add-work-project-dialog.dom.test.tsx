@@ -170,4 +170,120 @@ describe("AddWorkProjectDialog Browse directory picker", () => {
     expect(view.queryByTestId("work-browse-directory-button")).toBeNull()
     expect(view.queryByRole("alert")).toBeNull()
   })
+
+  it("disables machine select & submit while picking and discards stale pick results on machine switch, dialog close, and unmount", async () => {
+    runtime.tauri = true
+    runtime.desktop = true
+    runtime.tauriInvoke.mockResolvedValueOnce({
+      available: true,
+      machineId: "m_local",
+      ownerUserId: "u_owner",
+    })
+    await refreshLocalBridgeStatus()
+
+    let resolvePick1!: (value: string | null) => void
+    runtime.tauriInvoke.mockImplementationOnce(
+      () => new Promise<string | null>((resolve) => { resolvePick1 = resolve }),
+    )
+
+    const onOpenChange = vi.fn()
+    const view = render(
+      <AddWorkProjectDialog
+        open
+        onOpenChange={onOpenChange}
+        machines={MACHINES}
+        currentUserId="u_owner"
+      />,
+    )
+
+    const cwdInput = view.getByLabelText("Directory path") as HTMLInputElement
+    fireEvent.change(cwdInput, { target: { value: "/initial/path" } })
+
+    const browseBtn = view.getByTestId("work-browse-directory-button")
+    const submitBtn = view.getByRole("button", { name: "Add project" })
+    const machineTrigger = document.getElementById("work-project-machine") as HTMLButtonElement
+
+    // Start in-flight directory pick -> duplicate click ignored, machine select & submit disabled
+    fireEvent.click(browseBtn)
+    fireEvent.click(browseBtn)
+    expect(runtime.tauriInvoke).toHaveBeenCalledTimes(2) // 1 bridge status + 1 pick_work_directory
+    expect(browseBtn).toBeDisabled()
+    expect(submitBtn).toBeDisabled()
+    expect(machineTrigger).toBeDisabled()
+
+    // Form submit while picking must be blocked
+    await act(async () => {
+      fireEvent.submit(cwdInput.closest("form")!)
+    })
+    expect(runtime.createProject).not.toHaveBeenCalled()
+
+    // 1. Machine switches (e.g. local machine drops out, leaving only m_remote) while pick is in-flight
+    view.rerender(
+      <AddWorkProjectDialog
+        open
+        onOpenChange={onOpenChange}
+        machines={[MACHINES[1]!]}
+        currentUserId="u_owner"
+      />,
+    )
+    await act(async () => {
+      resolvePick1("/stale/local/path")
+      await Promise.resolve()
+    })
+    // Stale pick result must NOT overwrite cwd for the newly selected machine
+    expect(cwdInput.value).toBe("/initial/path")
+
+    // Restore both machines for dialog close race test
+    view.rerender(
+      <AddWorkProjectDialog
+        open
+        onOpenChange={onOpenChange}
+        machines={MACHINES}
+        currentUserId="u_owner"
+      />,
+    )
+
+    let resolvePick2!: (value: string | null) => void
+    runtime.tauriInvoke.mockImplementationOnce(
+      () => new Promise<string | null>((resolve) => { resolvePick2 = resolve }),
+    )
+    fireEvent.click(view.getByTestId("work-browse-directory-button"))
+
+    // 2. Dialog closes mid-pick (via Cancel -> open=false) -> stale result ignored on reopen
+    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    view.rerender(
+      <AddWorkProjectDialog
+        open={false}
+        onOpenChange={onOpenChange}
+        machines={MACHINES}
+        currentUserId="u_owner"
+      />,
+    )
+    await act(async () => {
+      resolvePick2("/stale/after/close")
+      await Promise.resolve()
+    })
+    view.rerender(
+      <AddWorkProjectDialog
+        open
+        onOpenChange={onOpenChange}
+        machines={MACHINES}
+        currentUserId="u_owner"
+      />,
+    )
+    expect((view.getByLabelText("Directory path") as HTMLInputElement).value).toBe("/initial/path")
+
+    // 3. Unmount mid-pick resolves cleanly without overwriting or throwing
+    let resolvePick3!: (value: string | null) => void
+    runtime.tauriInvoke.mockImplementationOnce(
+      () => new Promise<string | null>((resolve) => { resolvePick3 = resolve }),
+    )
+    fireEvent.click(view.getByTestId("work-browse-directory-button"))
+    view.unmount()
+    await act(async () => {
+      resolvePick3("/stale/after/unmount")
+      await Promise.resolve()
+    })
+  })
 })

@@ -1,7 +1,7 @@
 "use client"
 
 import { lazy, Suspense, useCallback, useMemo, useState } from "react"
-import { isPresenceOnline } from "@alook/shared"
+import { isPresenceOnline, type WorkThreadSummary } from "@alook/shared"
 import { FolderPlus, Plus, Terminal } from "lucide-react"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useCommunityRouter } from "@/contexts/community/module-route"
@@ -19,10 +19,7 @@ import { WorkThreadView } from "./work-thread-view"
 const AddWorkProjectDialog = lazy(() =>
   import("./add-work-project-dialog").then((mod) => ({ default: mod.AddWorkProjectDialog })),
 )
-
-if (typeof window !== "undefined") {
-  void import("./work-turn-blocks")
-}
+const EMPTY_THREADS: readonly WorkThreadSummary[] = []
 
 export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = true }: {
   channelId?: string | null; routeCommitted?: boolean
@@ -35,7 +32,7 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
   const createThread = useCreateWorkThread()
   const [addProjectOpen, setAddProjectOpen] = useState(false)
   const defaultMachine = useMemo(() => machines.find((m) => isPresenceOnline(m.status)) ?? machines[0], [machines])
-  const threads = useMemo(() => data?.threads ?? [], [data?.threads])
+  const threads = data?.threads ?? EMPTY_THREADS
   const activeThreads = useMemo(() => threads.filter((t) => !t.archivedAt), [threads])
   const hasActiveThread = useMemo(
     () => Boolean(channelId && threads.some((t) => t.channelId === channelId)),

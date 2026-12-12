@@ -11,6 +11,13 @@ import { useAccountReadState } from "../lib/community/ws/read-state-reconciliati
 import { attentionSnapshotScenarioFixture } from "@/test/community-resource-fixtures"
 import { useAccountSignOut } from "./community/use-account-sign-out"
 import { readPendingMobileSystemNotificationUnregistration } from "@/lib/community/notifications/mobile-system-notification"
+import {
+  getLastServerUpdatedAt,
+  hasRecordedPersistedTurn,
+  recordPersistedTurn,
+  recordServerUpdatedAt,
+} from "@/lib/community/work/work-event-state"
+import { scheduleWorkUndoAction } from "@/lib/community/work/work-undo"
 
 const sdk = vi.hoisted(() => vi.fn())
 const sessionCheck = vi.hoisted(() => vi.fn())
@@ -165,5 +172,22 @@ describe.each(["community"] as const)("Native %s sign-out facade", (domain) => {
     owner.changeViewer()
     await act(async () => { disk.resolve(); expect(await request).toBe(false) })
     expect(onSuccess).not.toHaveBeenCalled(); expect(onSettled).not.toHaveBeenCalled()
+  })
+  it("clears work-event client state and pending work undo action when retiring an account", async () => {
+    const owner = await setup(domain)
+    const onUndo = vi.fn()
+    recordPersistedTurn(owner.community.client, "ch_wt_1", "turn_1")
+    recordServerUpdatedAt(owner.community.client, "ch_wt_1", "2026-12-12T09:00:00.000Z")
+    scheduleWorkUndoAction("Thread archived", onUndo)
+
+    expect(hasRecordedPersistedTurn(owner.community.client, "ch_wt_1", "turn_1")).toBe(true)
+    expect(getLastServerUpdatedAt(owner.community.client, "ch_wt_1")).toBe("2026-12-12T09:00:00.000Z")
+
+    act(() => owner.retire())
+
+    expect(hasRecordedPersistedTurn(owner.community.client, "ch_wt_1", "turn_1")).toBe(false)
+    expect(getLastServerUpdatedAt(owner.community.client, "ch_wt_1")).toBeUndefined()
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, cancelable: true }))
+    expect(onUndo).not.toHaveBeenCalled()
   })
 })

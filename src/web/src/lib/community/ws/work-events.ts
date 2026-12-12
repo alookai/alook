@@ -11,6 +11,14 @@ import {
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { retireCommunityChannelReading } from "@/lib/community-db/sync"
 import { reconcileFocusedMessageQueries } from "@/lib/community/messages/message-reconcile"
+import {
+  deletePersistedTurnsForChannel,
+  deleteServerUpdatedAt,
+  getLastServerUpdatedAt,
+  hasRecordedPersistedTurn,
+  recordPersistedTurn,
+  recordServerUpdatedAt,
+} from "@/lib/community/work/work-event-state"
 import { communityKeys } from "@/lib/query-keys"
 import {
   applyLocalWorkTurnDone,
@@ -27,39 +35,6 @@ import {
 export type WorkThreadsListData = {
   projects: WorkProjectSummary[]
   threads: WorkThreadSummary[]
-}
-
-const MAX_TRACKED_SERVER_TIMESTAMPS = 512
-const lastServerUpdatedAtByClient = new WeakMap<QueryClient, Map<string, string>>()
-
-function getLastServerUpdatedAt(queryClient: QueryClient | undefined, channelId: string): string | undefined {
-  return queryClient ? lastServerUpdatedAtByClient.get(queryClient)?.get(channelId) : undefined
-}
-
-function recordServerUpdatedAt(
-  queryClient: QueryClient,
-  channelId: string,
-  updatedAt: string | null | undefined,
-): void {
-  if (!channelId || !updatedAt) return
-  let map = lastServerUpdatedAtByClient.get(queryClient)
-  if (!map) {
-    map = new Map<string, string>()
-    lastServerUpdatedAtByClient.set(queryClient, map)
-  }
-  const prev = map.get(channelId)
-  if (!prev || updatedAt > prev) {
-    map.delete(channelId)
-    map.set(channelId, updatedAt)
-    if (map.size > MAX_TRACKED_SERVER_TIMESTAMPS) {
-      const oldest = map.keys().next().value
-      if (oldest) map.delete(oldest)
-    }
-  }
-}
-
-function deleteServerUpdatedAt(queryClient: QueryClient, channelId: string): void {
-  lastServerUpdatedAtByClient.get(queryClient)?.delete(channelId)
 }
 
 function resolveExternalSessionId(
@@ -144,6 +119,7 @@ export function upsertWorkThreadSummary(
 
 export function pruneWorkThreadFromCache(queryClient: QueryClient, channelId: string): void {
   deleteServerUpdatedAt(queryClient, channelId)
+  deletePersistedTurnsForChannel(queryClient, channelId)
   clearWorkLiveTurn(channelId)
   queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) =>
     prev ? { ...prev, threads: prev.threads.filter((t) => t.channelId !== channelId) } : prev,
@@ -156,6 +132,7 @@ export function markWorkThreadTurnPersisted(
   turnId: string,
   createdAt?: string,
 ): void {
+  recordPersistedTurn(queryClient, channelId, turnId)
   clearWorkLiveTurn(channelId, turnId)
   queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) => {
     if (!prev) return prev
@@ -187,13 +164,20 @@ export function hasPersistedWorkTurnMessage(
   channelId: string,
   turnId: string,
 ): boolean {
+  if (hasRecordedPersistedTurn(queryClient, channelId, turnId)) {
+    return true
+  }
   const registry = getCommunityDbRegistry(queryClient)
   if (!registry) return false
   const expectedNonce = `${WORK_TURN_NONCE_PREFIX}${turnId}`
   for (const row of registry.collections.messages.values()) {
     if (row.channelId !== channelId) continue
-    if (row.clientNonce === expectedNonce) return true
+    if (row.clientNonce === expectedNonce) {
+      recordPersistedTurn(queryClient, channelId, turnId)
+      return true
+    }
     if (row.embeds?.some((e: unknown) => e && typeof e === "object" && (e as { kind?: unknown; turnId?: unknown }).kind === "work_turn" && (e as { turnId?: unknown }).turnId === turnId)) {
+      recordPersistedTurn(queryClient, channelId, turnId)
       return true
     }
   }
@@ -424,7 +408,8 @@ export function handleWorkStream(
   { queryClient }: { queryClient: QueryClient },
 ): void {
   if (isWorkTurnEnded(event.turnId)) return
-  if (hasPersistedWorkTurnMessage(queryClient, event.channelId, event.turnId)) {
+  const isAdmitted = getWorkLiveTurn(event.channelId)?.turnId === event.turnId
+  if (!isAdmitted && hasPersistedWorkTurnMessage(queryClient, event.channelId, event.turnId)) {
     clearWorkLiveTurn(event.channelId, event.turnId)
     return
   }
@@ -468,7 +453,8 @@ export function handleLocalWorkFrame(
 
   if (frame.type === "work:stream") {
     if (isWorkTurnEnded(frame.turnId)) return
-    if (hasPersistedWorkTurnMessage(queryClient, frame.channelId, frame.turnId)) {
+    const isAdmitted = getWorkLiveTurn(frame.channelId)?.turnId === frame.turnId
+    if (!isAdmitted && hasPersistedWorkTurnMessage(queryClient, frame.channelId, frame.turnId)) {
       clearWorkLiveTurn(frame.channelId, frame.turnId)
       return
     }
@@ -484,7 +470,8 @@ export function handleLocalWorkFrame(
 
   if (frame.type === "work:session") {
     if (isWorkTurnEnded(frame.turnId)) return
-    if (hasPersistedWorkTurnMessage(queryClient, frame.channelId, frame.turnId)) return
+    const isAdmitted = getWorkLiveTurn(frame.channelId)?.turnId === frame.turnId
+    if (!isAdmitted && hasPersistedWorkTurnMessage(queryClient, frame.channelId, frame.turnId)) return
     patchWorkLiveTurnMeta(frame.channelId, frame.turnId, {
       ...(frame.sessionPhase !== undefined ? { sessionPhase: frame.sessionPhase } : {}),
       ...(frame.usage !== undefined ? { usage: frame.usage } : {}),
@@ -505,7 +492,8 @@ export function handleLocalWorkFrame(
 
   if (frame.type === "work:waiting_input") {
     if (isWorkTurnEnded(frame.turnId)) return
-    if (hasPersistedWorkTurnMessage(queryClient, frame.channelId, frame.turnId)) return
+    const isAdmitted = getWorkLiveTurn(frame.channelId)?.turnId === frame.turnId
+    if (!isAdmitted && hasPersistedWorkTurnMessage(queryClient, frame.channelId, frame.turnId)) return
     const nextPhase = frame.pendingInput ? "waiting_input" : "running"
     patchWorkLiveTurnMeta(frame.channelId, frame.turnId, {
       pendingInput: frame.pendingInput,

@@ -904,12 +904,12 @@ export class WorkThreadManager {
   }
 
   private async evictIdleIfAtCapacity(excludeChannelId: string): Promise<void> {
-    if (this.sessions.size < this.maxSessions) return;
-    let oldest: ManagedThread | null = null;
-    for (const c of this.sessions.values()) {
-      if (c.channelId !== excludeChannelId && !this.locks.has(c.channelId) && (!c.activeTurn || c.activeTurn.settled) && (!oldest || c.lastActivityAt < oldest.lastActivityAt)) oldest = c;
-    }
-    if (oldest) {
+    while (!this.closing && this.sessions.size >= this.maxSessions) {
+      let oldest: ManagedThread | null = null;
+      for (const c of this.sessions.values()) {
+        if (c.channelId !== excludeChannelId && !this.locks.has(c.channelId) && (!c.activeTurn || c.activeTurn.settled) && (!oldest || c.lastActivityAt < oldest.lastActivityAt)) oldest = c;
+      }
+      if (!oldest) break;
       const target = oldest;
       await this.serialize(target.channelId, async () => {
         if (this.sessions.get(target.channelId) === target && (!target.activeTurn || target.activeTurn.settled)) {

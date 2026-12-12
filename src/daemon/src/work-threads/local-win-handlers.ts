@@ -46,6 +46,7 @@ export function executeLocalWorkSend(
     (existingActive && !existingActive.settled && existingActive.turnId === req.turnId)
     || pendingSet?.has(req.turnId)
     || localWin.isKnownLocalTurn(req.channelId, req.turnId)
+    || localWin.hasSettledTurn(req.channelId, req.turnId)
   ) {
     return { ok: true, turnId: req.turnId, deduped: true };
   }

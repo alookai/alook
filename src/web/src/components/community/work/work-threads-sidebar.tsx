@@ -17,6 +17,7 @@ import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useMachines } from "@/hooks/community/use-machines"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 import {
   useWorkSidebarDndController,
   useWorkSidebarDragState,
@@ -68,6 +69,8 @@ const FILTER_BAR_THREAD_THRESHOLD = 8
 const PINNED_DROP_TARGET = { kind: "pinned-zone" } as const
 const SCRATCH_DROP_TARGET = { kind: "scratch-zone" } as const
 const ARCHIVED_DROP_TARGET = { kind: "archived-zone" } as const
+const EMPTY_PROJECTS: readonly WorkProjectSummary[] = []
+const EMPTY_THREADS: readonly WorkThreadSummary[] = []
 
 type WorkThreadsSidebarProps = {
   activeChannelId: string | null
@@ -103,9 +106,9 @@ function WorkThreadsSidebarBody({
 
   const machineMap = useMemo(() => new Map(machines.map((m) => [m.id, m])), [machines])
   const defaultMachine = useMemo(() => machines.find((m) => isPresenceOnline(m.status)) ?? machines[0], [machines])
-  const projects = useMemo(() => threadsQuery.data?.projects ?? [], [threadsQuery.data?.projects])
+  const projects = threadsQuery.data?.projects ?? EMPTY_PROJECTS
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects])
-  const threads = useMemo(() => threadsQuery.data?.threads ?? [], [threadsQuery.data?.threads])
+  const threads = threadsQuery.data?.threads ?? EMPTY_THREADS
 
   const { unreadChannelIds, markThreadSeen } = useWorkThreadUnread(threads, activeChannelId)
 
@@ -182,14 +185,14 @@ function WorkThreadsSidebarBody({
 
     const filteredProjects: WorkProjectSummary[] = []
     for (const project of projects) {
-      const allProjectThreads = byProject.get(project.id) ?? []
+      const allProjectThreads = byProject.get(project.id) ?? EMPTY_THREADS
       if (!filtering) {
         filteredProjects.push(project)
         continue
       }
       const projectNameMatches = normalizedQuery.length > 0 && project.name.toLowerCase().includes(normalizedQuery)
       const matchedThreads = projectNameMatches
-        ? allProjectThreads
+        ? [...allProjectThreads]
         : allProjectThreads.filter((t) => !normalizedQuery || (t.title || "New thread").toLowerCase().includes(normalizedQuery))
       if (matchedThreads.length > 0 || (projectNameMatches && !runningOnly)) {
         byProject.set(project.id, matchedThreads)
@@ -226,7 +229,7 @@ function WorkThreadsSidebarBody({
     const set = new Set<string>()
     for (let i = 0; i < orderedProjects.length; i += 1) {
       const project = orderedProjects[i]!
-      const list = threadsByProject.get(project.id) ?? []
+      const list = threadsByProject.get(project.id) ?? EMPTY_THREADS
       if (
         i < AUTO_EXPAND_PROJECT_COUNT
         || list.some((t) => t.channelId === activeChannelId || isWorkThreadActiveStatus(t.status))
@@ -244,26 +247,47 @@ function WorkThreadsSidebarBody({
     return !autoExpandedProjectIds.has(projectId)
   }, [autoExpandedProjectIds, collapseOverrides, filtering, orderedProjects.length])
 
+  const collapseStateRef = useLatestRef({
+    autoExpandedProjectIds,
+    collapseOverrides,
+    orderedProjectsCount: orderedProjects.length,
+  })
   const handleToggleCollapse = useCallback((projectId: string) => {
-    const currentlyCollapsed = projectId in collapseOverrides
-      ? Boolean(collapseOverrides[projectId])
-      : orderedProjects.length > AUTO_EXPAND_PROJECT_COUNT && !autoExpandedProjectIds.has(projectId)
+    const {
+      autoExpandedProjectIds: autoExpanded,
+      collapseOverrides: overrides,
+      orderedProjectsCount,
+    } = collapseStateRef.current
+    const currentlyCollapsed = projectId in overrides
+      ? Boolean(overrides[projectId])
+      : orderedProjectsCount > AUTO_EXPAND_PROJECT_COUNT && !autoExpanded.has(projectId)
     setProjectCollapsed(projectId, !currentlyCollapsed)
-  }, [autoExpandedProjectIds, collapseOverrides, orderedProjects.length, setProjectCollapsed])
+  }, [collapseStateRef, setProjectCollapsed])
 
   const handleToggleCap = useCallback((projectId: string) => {
     setExpandedCaps((prev) => ({ ...prev, [projectId]: !prev[projectId] }))
   }, [])
 
+  const onSelectThreadRef = useLatestRef(onSelectThread)
+  const onDeletedActiveThreadRef = useLatestRef(onDeletedActiveThread)
+  const activeChannelIdRef = useLatestRef(activeChannelId)
+  const activeThreadsAllRef = useLatestRef(activeThreadsAll)
+  const createThreadRef = useLatestRef(createThread)
+  const updateThreadRef = useLatestRef(updateThread)
+  const deleteThreadRef = useLatestRef(deleteThread)
+  const deleteProjectRef = useLatestRef(deleteProject)
+  const newThreadTargetRef = useLatestRef({ defaultMachine, machineMap })
+
   const handleSelectThread = useCallback((channelId: string) => {
     markThreadSeen(channelId)
-    onSelectThread(channelId)
-  }, [markThreadSeen, onSelectThread])
+    onSelectThreadRef.current(channelId)
+  }, [markThreadSeen, onSelectThreadRef])
 
-  const handleNewThread = useCallback(async (project?: WorkProjectSummary) => {
-    const targetMachine = (project?.machineId ? machineMap.get(project.machineId) : undefined) ?? defaultMachine
-    try {
-      const { thread } = await createThread.mutateAsync({
+  const handleNewThread = useCallback((project?: WorkProjectSummary) => {
+    const { defaultMachine: fallbackMachine, machineMap: currentMachineMap } = newThreadTargetRef.current
+    const targetMachine = (project?.machineId ? currentMachineMap.get(project.machineId) : undefined) ?? fallbackMachine
+    void createThreadRef.current
+      .mutateAsync({
         projectId: project?.id ?? null,
         machineId: project?.machineId ?? targetMachine?.id ?? null,
         cwd: project?.cwd ?? null,
@@ -271,26 +295,28 @@ function WorkThreadsSidebarBody({
         model: project?.defaultModel ?? null,
         effort: project?.defaultEffort ?? null,
       })
-      if (project) setProjectCollapsed(project.id, false)
-      handleSelectThread(thread.channelId)
-    } catch (error) {
-      toastApiError(error, "Failed to create thread")
-    }
-  }, [createThread, defaultMachine, handleSelectThread, machineMap, setProjectCollapsed])
+      .then(({ thread }) => {
+        if (project) setProjectCollapsed(project.id, false)
+        handleSelectThread(thread.channelId)
+      })
+      .catch((error) => {
+        toastApiError(error, "Failed to create thread")
+      })
+  }, [createThreadRef, handleSelectThread, newThreadTargetRef, setProjectCollapsed])
 
   const handleDeleteProject = useCallback((projectId: string) => {
-    deleteProject.mutate(projectId, { onError: (e) => toastApiError(e, "Failed to remove project") })
-  }, [deleteProject])
+    deleteProjectRef.current.mutate(projectId, { onError: (e) => toastApiError(e, "Failed to remove project") })
+  }, [deleteProjectRef])
 
   const handleTogglePinThread = useCallback((thread: WorkThreadSummary) => {
     const nextPinned = !thread.pinnedAt
-    updateThread.mutate(
+    updateThreadRef.current.mutate(
       { channelId: thread.channelId, pinned: nextPinned },
       {
         onSuccess: () => {
           if (!nextPinned) {
             scheduleUndo("Thread unpinned", () => {
-              void updateThread.mutateAsync({ channelId: thread.channelId, pinned: true }).catch((err) => {
+              void updateThreadRef.current.mutateAsync({ channelId: thread.channelId, pinned: true }).catch((err) => {
                 toastApiError(err, "Failed to restore pin")
               })
             })
@@ -299,24 +325,24 @@ function WorkThreadsSidebarBody({
         onError: (error) => toastApiError(error, nextPinned ? "Failed to pin thread" : "Failed to unpin thread"),
       },
     )
-  }, [scheduleUndo, updateThread])
+  }, [scheduleUndo, updateThreadRef])
 
   const handleToggleArchiveThread = useCallback((thread: WorkThreadSummary) => {
     const nextArchived = !thread.archivedAt
-    const wasActive = thread.channelId === activeChannelId
-    const remainingActive = activeThreadsAll.filter((t) => t.channelId !== thread.channelId)
-    updateThread.mutate(
+    updateThreadRef.current.mutate(
       { channelId: thread.channelId, archived: nextArchived },
       {
         onSuccess: () => {
           if (nextArchived) {
-            if (wasActive) {
-              onDeletedActiveThread?.(remainingActive[0]?.channelId ?? null)
+            const isActiveNow = thread.channelId === activeChannelIdRef.current
+            if (isActiveNow) {
+              const remainingActive = activeThreadsAllRef.current.filter((t) => t.channelId !== thread.channelId)
+              onDeletedActiveThreadRef.current?.(remainingActive[0]?.channelId ?? null)
             }
             scheduleUndo("Thread archived", () => {
-              void updateThread.mutateAsync({ channelId: thread.channelId, archived: false })
+              void updateThreadRef.current.mutateAsync({ channelId: thread.channelId, archived: false })
                 .then(() => {
-                  if (wasActive) onSelectThread(thread.channelId)
+                  if (isActiveNow) onSelectThreadRef.current(thread.channelId)
                 })
                 .catch((err) => {
                   toastApiError(err, "Failed to restore thread")
@@ -327,22 +353,37 @@ function WorkThreadsSidebarBody({
         onError: (error) => toastApiError(error, nextArchived ? "Failed to archive thread" : "Failed to unarchive thread"),
       },
     )
-  }, [activeChannelId, activeThreadsAll, onDeletedActiveThread, onSelectThread, scheduleUndo, updateThread])
+  }, [activeChannelIdRef, activeThreadsAllRef, onDeletedActiveThreadRef, onSelectThreadRef, scheduleUndo, updateThreadRef])
+
+  const visibleScratch = useMemo(
+    () => computeVisibleThreads(scratchThreads, activeChannelId, scratchExpanded || filtering),
+    [activeChannelId, filtering, scratchExpanded, scratchThreads],
+  )
 
   const threadById = useMemo(() => new Map(threads.map((t) => [t.channelId, t])), [threads])
   const dndContext = useMemo<WorkSidebarDropContext>(() => {
     const threadIdsByGroup: Record<string, string[]> = {
       [WORK_SCRATCH_GROUP_KEY]: scratchThreads.map((t) => t.channelId),
     }
+    const visibleThreadIdsByGroup: Record<string, string[]> = {
+      [WORK_SCRATCH_GROUP_KEY]: visibleScratch.visible.map((t) => t.channelId),
+    }
     for (const [projectId, list] of threadsByProject.entries()) {
-      threadIdsByGroup[workProjectGroupKey(projectId)] = list.map((t) => t.channelId)
+      const groupKey = workProjectGroupKey(projectId)
+      threadIdsByGroup[groupKey] = list.map((t) => t.channelId)
+      visibleThreadIdsByGroup[groupKey] = computeVisibleThreads(
+        list,
+        activeChannelId,
+        Boolean(expandedCaps[projectId]) || filtering,
+      ).visible.map((t) => t.channelId)
     }
     return {
       orderedProjectIds: orderedProjects.map((p) => p.id),
       threadIdsByGroup,
+      visibleThreadIdsByGroup,
       filtering,
     }
-  }, [filtering, orderedProjects, scratchThreads, threadsByProject])
+  }, [activeChannelId, expandedCaps, filtering, orderedProjects, scratchThreads, threadsByProject, visibleScratch.visible])
 
   const handleDndAction = useCallback((action: WorkSidebarDropAction) => {
     if (action.type === "reorder-projects") {
@@ -374,17 +415,16 @@ function WorkThreadsSidebarBody({
   })
 
   const handleDeleteThread = useCallback((channelId: string) => {
-    const remaining = activeThreadsAll.filter((t) => t.channelId !== channelId)
-    deleteThread.mutate(channelId, {
-      onSuccess: () => { if (channelId === activeChannelId) onDeletedActiveThread?.(remaining[0]?.channelId ?? null) },
+    deleteThreadRef.current.mutate(channelId, {
+      onSuccess: () => {
+        if (channelId === activeChannelIdRef.current) {
+          const remaining = activeThreadsAllRef.current.filter((t) => t.channelId !== channelId)
+          onDeletedActiveThreadRef.current?.(remaining[0]?.channelId ?? null)
+        }
+      },
       onError: (error) => toastApiError(error, "Failed to delete thread"),
     })
-  }, [activeChannelId, activeThreadsAll, deleteThread, onDeletedActiveThread])
-
-  const visibleScratch = useMemo(
-    () => computeVisibleThreads(scratchThreads, activeChannelId, scratchExpanded || filtering),
-    [activeChannelId, filtering, scratchExpanded, scratchThreads],
-  )
+  }, [activeChannelIdRef, activeThreadsAllRef, deleteThreadRef, onDeletedActiveThreadRef])
 
   const activeThreadIsArchived = useMemo(
     () => Boolean(activeChannelId && archivedThreadsAll.some((t) => t.channelId === activeChannelId)),
@@ -395,6 +435,14 @@ function WorkThreadsSidebarBody({
       ? archivedToggleOverride.open
       : activeThreadIsArchived
   const showArchivedOpen = (filtering && archivedThreads.length > 0) || manualArchivedOpen
+  const showArchivedOpenRef = useLatestRef(showArchivedOpen)
+  const handleOpenAddProject = useCallback(() => setAddProjectOpen(true), [])
+  const handleToggleArchivedOpen = useCallback(() => {
+    setArchivedToggleOverride({
+      forActiveChannelId: activeChannelIdRef.current,
+      open: !showArchivedOpenRef.current,
+    })
+  }, [activeChannelIdRef, showArchivedOpenRef])
 
   const isError = threadsQuery.isError
   const isPending = threadsQuery.isPending && !threadsQuery.data
@@ -515,17 +563,12 @@ function WorkThreadsSidebarBody({
                   expandedCaps={expandedCaps}
                   isProjectCollapsed={isProjectCollapsed}
                   resolveContextLabel={resolveContextLabel}
-                  onOpenAddProject={() => setAddProjectOpen(true)}
+                  onOpenAddProject={handleOpenAddProject}
                   onToggleCollapse={handleToggleCollapse}
                   onToggleCap={handleToggleCap}
                   onToggleScratchExpanded={setScratchExpanded}
-                  onToggleArchivedOpen={() => {
-                    setArchivedToggleOverride({
-                      forActiveChannelId: activeChannelId,
-                      open: !showArchivedOpen,
-                    })
-                  }}
-                  onNewThread={(p) => { void handleNewThread(p) }}
+                  onToggleArchivedOpen={handleToggleArchivedOpen}
+                  onNewThread={handleNewThread}
                   onDeleteProject={handleDeleteProject}
                   onSelectThread={handleSelectThread}
                   onTogglePinThread={handleTogglePinThread}
@@ -541,7 +584,7 @@ function WorkThreadsSidebarBody({
 
       {addProjectOpen && (
         <Suspense fallback={null}>
-          <AddWorkProjectDialog open onOpenChange={setAddProjectOpen} machines={machines} onCreated={(p) => { void handleNewThread(p) }} />
+          <AddWorkProjectDialog open onOpenChange={setAddProjectOpen} machines={machines} onCreated={handleNewThread} />
         </Suspense>
       )}
     </aside>
@@ -730,29 +773,35 @@ function WorkThreadsSidebarSections({
           >
             <FolderPlus className="size-3.5 shrink-0 opacity-75" /><span>Add a repo folder…</span>
           </button>
-        ) : orderedProjects.map((project) => (
-          <ProjectGroup
-            key={project.id}
-            project={project}
-            threads={threadsByProject.get(project.id) ?? []}
-            activeChannelId={activeChannelId}
-            unreadChannelIds={unreadChannelIds}
-            machine={project.machineId ? machineMap.get(project.machineId) : undefined}
-            multiMachine={multiMachine}
-            collapsed={isProjectCollapsed(project.id)}
-            expandedCap={Boolean(expandedCaps[project.id])}
-            filtering={filtering}
-            createDisabled={createDisabled}
-            onToggleCollapse={onToggleCollapse}
-            onToggleCap={onToggleCap}
-            onNewThread={onNewThread}
-            onDeleteProject={onDeleteProject}
-            onSelectThread={onSelectThread}
-            onTogglePinThread={onTogglePinThread}
-            onToggleArchiveThread={onToggleArchiveThread}
-            onDeleteThread={onDeleteThread}
-          />
-        ))}
+        ) : orderedProjects.map((project) => {
+          const projectThreads = threadsByProject.get(project.id) ?? EMPTY_THREADS
+          const projectActiveChannelId = activeChannelId && projectThreads.some((t) => t.channelId === activeChannelId)
+            ? activeChannelId
+            : null
+          return (
+            <ProjectGroup
+              key={project.id}
+              project={project}
+              threads={projectThreads}
+              activeChannelId={projectActiveChannelId}
+              unreadChannelIds={unreadChannelIds}
+              machine={project.machineId ? machineMap.get(project.machineId) : undefined}
+              multiMachine={multiMachine}
+              collapsed={isProjectCollapsed(project.id)}
+              expandedCap={Boolean(expandedCaps[project.id])}
+              filtering={filtering}
+              createDisabled={createDisabled}
+              onToggleCollapse={onToggleCollapse}
+              onToggleCap={onToggleCap}
+              onNewThread={onNewThread}
+              onDeleteProject={onDeleteProject}
+              onSelectThread={onSelectThread}
+              onTogglePinThread={onTogglePinThread}
+              onToggleArchiveThread={onToggleArchiveThread}
+              onDeleteThread={onDeleteThread}
+            />
+          )
+        })}
       </div>
 
       {(!filtering || scratchThreads.length > 0) && (

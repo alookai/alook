@@ -173,6 +173,18 @@ const ToolCallRow = memo(function ToolCallRow({ block, nested = false }: { block
   )
 })
 
+function areToolCallGroupPropsEqual(
+  prev: { calls: readonly WorkToolCallBlock[] },
+  next: { calls: readonly WorkToolCallBlock[] },
+): boolean {
+  if (prev.calls === next.calls) return true
+  if (prev.calls.length !== next.calls.length) return false
+  for (let i = 0; i < prev.calls.length; i += 1) {
+    if (prev.calls[i] !== next.calls[i]) return false
+  }
+  return true
+}
+
 const ToolCallGroup = memo(function ToolCallGroup({ calls }: { calls: readonly WorkToolCallBlock[] }) {
   const [expanded, setExpanded] = useState(false)
   const runningCalls = useMemo(() => calls.filter((c) => c.status === "running"), [calls])
@@ -218,7 +230,7 @@ const ToolCallGroup = memo(function ToolCallGroup({ calls }: { calls: readonly W
       {runningCalls.map((call) => <ToolCallRow key={call.callId} block={call} />)}
     </div>
   )
-})
+}, areToolCallGroupPropsEqual)
 
 export const WorkTurnBlocks = memo(function WorkTurnBlocks({
   messageId, blocks, fallbackText, status, error, streaming = false, phaseLabel,

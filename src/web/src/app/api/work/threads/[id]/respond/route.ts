@@ -31,30 +31,30 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
     const machine = await queries.communityMachine.getMachineByIdForUser(db, ctx.userId, thread.machineId)
     if (!machine) return writeError("machine not found", 404)
     if (localMachineHeader === machine.id) {
-      const [updated] = await Promise.all([
-        queries.communityWorkThread.setWorkThreadWaitingInput(db, {
-          channelId,
-          machineId: machine.id,
-          turnId: parsed.data.turnId,
-          waiting: false,
-        }),
-        dispatchWorkCommand(ctx.env, machine.id, {
-          type: "work:respond",
-          channelId,
-          turnId: parsed.data.turnId,
-          requestId: parsed.data.requestId,
-          ...(parsed.data.optionId !== undefined ? { optionId: parsed.data.optionId } : {}),
-          ...(parsed.data.text !== undefined ? { text: parsed.data.text } : {}),
-          ...(parsed.data.approved !== undefined ? { approved: parsed.data.approved } : {}),
-          skipDaemonForward: true,
-        }),
-      ])
-      const nextThread = updated ?? { ...thread, status: "running" as const }
+      const updated = await queries.communityWorkThread.setWorkThreadWaitingInput(db, {
+        channelId,
+        machineId: machine.id,
+        turnId: parsed.data.turnId,
+        waiting: false,
+      })
+      if (!updated) {
+        return writeError("Turn is no longer active", 409)
+      }
+      await dispatchWorkCommand(ctx.env, machine.id, {
+        type: "work:respond",
+        channelId,
+        turnId: parsed.data.turnId,
+        requestId: parsed.data.requestId,
+        ...(parsed.data.optionId !== undefined ? { optionId: parsed.data.optionId } : {}),
+        ...(parsed.data.text !== undefined ? { text: parsed.data.text } : {}),
+        ...(parsed.data.approved !== undefined ? { approved: parsed.data.approved } : {}),
+        skipDaemonForward: true,
+      })
       await broadcastToUserSafe(ctx.userId, {
         type: WS_EVENTS.WORK_THREAD_UPDATED,
         channelId,
         thread: {
-          ...queries.communityWorkThread.toWorkThreadSummary(nextThread),
+          ...queries.communityWorkThread.toWorkThreadSummary(updated),
           pendingInput: null,
           sessionPhase: "running",
         },

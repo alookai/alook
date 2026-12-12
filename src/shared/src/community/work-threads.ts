@@ -338,7 +338,7 @@ export const WorkReconcileFrameSchema = z.object({
 });
 
 export const WorkLocalOriginSchema = z.object({
-  prompt: z.string().max(100_000),
+  prompt: z.string().max(WORK_TURN_PROMPT_MAX_LENGTH),
   clientNonce: z
     .string()
     .trim()
@@ -429,24 +429,34 @@ export const UpdateWorkThreadSchema = z.object({
   archived: z.boolean().optional(),
 });
 
-export const SendWorkTurnSchema = z.object({
-  content: z.string().max(WORK_TURN_PROMPT_MAX_LENGTH).default(""),
-  attachments: z.array(z.string().min(1)).max(10).optional(),
-  replyToId: z.string().min(1).optional(),
-  clientNonce: z
-    .string()
-    .min(1)
-    .max(128)
-    .refine((value) => !value.startsWith("srv:"), "Invalid clientNonce")
-    .optional(),
-  runtime: WorkRuntimeSchema.optional(),
-  model: z.string().trim().min(1).max(128).nullable().optional(),
-  effort: z.string().trim().min(1).max(32).nullable().optional(),
-  mode: z.enum(["send", "steer", "queue"]).optional(),
-  turnId: z.string().trim().regex(WORK_TURN_ID_REGEX).optional(),
-  steerId: z.string().trim().regex(WORK_TURN_ID_REGEX).optional(),
-  localDispatched: z.boolean().optional(),
-});
+export const SendWorkTurnSchema = z
+  .object({
+    content: z.string().max(WORK_TURN_PROMPT_MAX_LENGTH).default(""),
+    attachments: z.array(z.string().min(1)).max(10).optional(),
+    replyToId: z.string().min(1).optional(),
+    clientNonce: z
+      .string()
+      .min(1)
+      .max(128)
+      .refine((value) => !value.startsWith("srv:"), "Invalid clientNonce")
+      .optional(),
+    runtime: WorkRuntimeSchema.optional(),
+    model: z.string().trim().min(1).max(128).nullable().optional(),
+    effort: z.string().trim().min(1).max(32).nullable().optional(),
+    mode: z.enum(["send", "steer", "queue"]).optional(),
+    turnId: z.string().trim().regex(WORK_TURN_ID_REGEX).optional(),
+    steerId: z.string().trim().regex(WORK_TURN_ID_REGEX).optional(),
+    localDispatched: z.boolean().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.localDispatched === true && (data.mode ?? "send") === "send" && !data.turnId) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["turnId"],
+        message: "turnId is required when localDispatched is true",
+      });
+    }
+  });
 
 export const RespondWorkInputSchema = z.object({
   requestId: z.string().min(1).max(128),
@@ -462,7 +472,7 @@ export const LocalBridgeWorkSendRequestSchema = z.object({
   machineId: z.string().min(1).max(128),
   channelId: z.string().min(1).max(128),
   turnId: z.string().trim().regex(WORK_TURN_ID_REGEX),
-  prompt: z.string().max(100_000),
+  prompt: z.string().max(WORK_TURN_PROMPT_MAX_LENGTH),
   clientNonce: z
     .string()
     .trim()

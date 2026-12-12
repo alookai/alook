@@ -688,7 +688,7 @@ export async function deleteMachineForUser(
         and(
           eq(workThreadMeta.machineId, machineId),
           eq(workThreadMeta.ownerUserId, userId),
-          sql`${workThreadMeta.status} = 'running'`,
+          inArray(workThreadMeta.status, ["running", "waiting_input"]),
         ),
       ),
     db

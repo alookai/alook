@@ -17,10 +17,16 @@ import {
   type WorkSessionUsage,
   type WorkTurnBlock,
   type WorkTurnEmbed,
+  type WorkThreadSummary,
   type WorkTurnTerminalStatus,
 } from "../../../community/work-threads";
+import { getOwnedAttachmentById } from "./attachment";
 import { createMessage, getMessageByAuthorAndNonce, isMessageAttachmentConflict } from "./message";
-import type { WorkThreadRecord } from "./work-thread";
+
+export interface WorkThreadRecord extends WorkThreadSummary {
+  ownerUserId: string;
+  externalSessionId: string | null;
+}
 
 export interface ReconcileUnsyncedLocalWorkTurnInput {
   channelId: string;
@@ -53,7 +59,7 @@ export type ReconcileUnsyncedLocalWorkTurnResult =
       thread: WorkThreadRecord;
     };
 
-function parseQueuedPrompts(raw: string | null | undefined): WorkQueuedPrompt[] {
+export function parseQueuedPrompts(raw: string | null | undefined): WorkQueuedPrompt[] {
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -70,7 +76,7 @@ function parseQueuedPrompts(raw: string | null | undefined): WorkQueuedPrompt[] 
   }
 }
 
-function parseSessionUsage(raw: string | null | undefined): WorkSessionUsage | null {
+export function parseSessionUsage(raw: string | null | undefined): WorkSessionUsage | null {
   if (!raw) return null;
   try {
     const res = WorkSessionUsageSchema.safeParse(JSON.parse(raw));
@@ -80,7 +86,7 @@ function parseSessionUsage(raw: string | null | undefined): WorkSessionUsage | n
   }
 }
 
-function mapWorkThreadRecord(
+export function toWorkThreadRecord(
   meta: WorkThreadMetaRow,
   channel: { name: string | null; lastMessageAt: string | null },
 ): WorkThreadRecord {
@@ -125,7 +131,7 @@ async function getWorkThreadForMachine(
     .where(and(eq(workThreadMeta.channelId, channelId), eq(workThreadMeta.machineId, machineId)))
     .limit(1);
   const row = rows[0];
-  return row ? mapWorkThreadRecord(row.meta, { name: row.name, lastMessageAt: row.lastMessageAt }) : null;
+  return row ? toWorkThreadRecord(row.meta, { name: row.name, lastMessageAt: row.lastMessageAt }) : null;
 }
 
 export async function reconcileUnsyncedLocalWorkTurn(
@@ -154,52 +160,71 @@ export async function reconcileUnsyncedLocalWorkTurn(
   let userAttachments: WorkAttachmentRef[] = [];
 
   if (!priorUser && hasUserContent) {
-    const autoTitle = input.localOrigin.prompt.trim().split(/\r?\n/, 1)[0]?.slice(0, WORK_THREAD_TITLE_MAX_LENGTH);
-    const titleUpdate = !existing.title.trim() && autoTitle
-      ? [
-          db
-            .update(communityChannel)
-            .set({ name: autoTitle })
-            .where(
-              and(
-                eq(communityChannel.id, input.channelId),
-                eq(communityChannel.type, "work_thread"),
-                sql`trim(${communityChannel.name}) = ''`,
-              ),
-            ),
-        ]
-      : [];
     const requestedAttachments = input.localOrigin.attachments ?? [];
-    const attachmentIds = requestedAttachments.map((att) => att.id);
-
-    const insertUserMessage = (withAttachments: boolean) =>
-      createMessage(db, {
-        authorId: existing.ownerUserId,
-        authorKind: "human",
-        channelId: input.channelId,
-        content: input.localOrigin.prompt,
-        type: "default",
-        clientNonce: userNonce,
-        includeAuthorProfile: true,
-        ...(withAttachments && attachmentIds.length > 0 ? { attachmentIds } : {}),
-        ...(titleUpdate.length > 0 ? { extraStatements: titleUpdate } : {}),
+    const uniqueAttachmentIds = [...new Set(requestedAttachments.map((att) => att.id))];
+    const ownedRows = uniqueAttachmentIds.length > 0
+      ? await Promise.all(
+          uniqueAttachmentIds.map((attId) => getOwnedAttachmentById(db, attId, existing.ownerUserId)),
+        )
+      : [];
+    const hydratedAttachments: WorkAttachmentRef[] = [];
+    for (const row of ownedRows) {
+      if (!row) continue;
+      hydratedAttachments.push({
+        id: row.id,
+        filename: row.filename,
+        contentType: row.contentType ?? "application/octet-stream",
+        size: row.size ?? 0,
       });
+    }
+    const attachmentIds = hydratedAttachments.map((att) => att.id);
 
-    try {
-      userMessage = await insertUserMessage(true);
-      userAttachments = requestedAttachments;
-    } catch (error) {
-      if (attachmentIds.length > 0 && isMessageAttachmentConflict(error)) {
-        try {
-          userMessage = await insertUserMessage(false);
-          userAttachments = [];
-        } catch (retryError) {
+    if (input.localOrigin.prompt.trim().length > 0 || attachmentIds.length > 0) {
+      const autoTitle = input.localOrigin.prompt.trim().split(/\r?\n/, 1)[0]?.slice(0, WORK_THREAD_TITLE_MAX_LENGTH);
+      const titleUpdate = !existing.title.trim() && autoTitle
+        ? [
+            db
+              .update(communityChannel)
+              .set({ name: autoTitle })
+              .where(
+                and(
+                  eq(communityChannel.id, input.channelId),
+                  eq(communityChannel.type, "work_thread"),
+                  sql`trim(${communityChannel.name}) = ''`,
+                ),
+              ),
+          ]
+        : [];
+
+      const insertUserMessage = (withAttachments: boolean) =>
+        createMessage(db, {
+          authorId: existing.ownerUserId,
+          authorKind: "human",
+          channelId: input.channelId,
+          content: input.localOrigin.prompt,
+          type: "default",
+          clientNonce: userNonce,
+          includeAuthorProfile: true,
+          ...(withAttachments && attachmentIds.length > 0 ? { attachmentIds } : {}),
+          ...(titleUpdate.length > 0 ? { extraStatements: titleUpdate } : {}),
+        });
+
+      try {
+        userMessage = await insertUserMessage(true);
+        userAttachments = hydratedAttachments;
+      } catch (error) {
+        if (attachmentIds.length > 0 && isMessageAttachmentConflict(error)) {
+          try {
+            userMessage = await insertUserMessage(false);
+            userAttachments = [];
+          } catch (retryError) {
+            const winner = await getMessageByAuthorAndNonce(db, existing.ownerUserId, userNonce);
+            if (!winner) throw retryError;
+          }
+        } else {
           const winner = await getMessageByAuthorAndNonce(db, existing.ownerUserId, userNonce);
-          if (!winner) throw retryError;
+          if (!winner) throw error;
         }
-      } else {
-        const winner = await getMessageByAuthorAndNonce(db, existing.ownerUserId, userNonce);
-        if (!winner) throw error;
       }
     }
   }

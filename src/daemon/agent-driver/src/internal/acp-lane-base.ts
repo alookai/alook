@@ -150,7 +150,7 @@ export abstract class AcpLaneBase<
   protected ready = false;
   protected sessionId: string | null = null;
   protected currentPromptRequestId: number | null = null;
-  private interruptedPromptRequestId: number | null = null;
+  private interruptedActiveTurn = false;
   protected terminalOwner: string | null = null;
   protected requestedStopReason?: string;
   protected spawnPromise?: Promise<TSpawned>;
@@ -246,7 +246,7 @@ export abstract class AcpLaneBase<
   async interrupt(input: LaneInterruptInput): Promise<boolean> {
     void input;
     if (!this.ready || !this.sessionId || this.currentPromptRequestId === null || this.isClosed()) return false;
-    this.interruptedPromptRequestId = this.currentPromptRequestId;
+    if (this.hasPendingPrompt()) this.interruptedActiveTurn = true;
     this.cancelPendingPermissions(true);
     this.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: this.sessionId } });
     return true;
@@ -282,11 +282,18 @@ export abstract class AcpLaneBase<
     this.cancelPendingPermissions(true);
     this.ready = false;
     this.currentPromptRequestId = null;
-    this.interruptedPromptRequestId = null;
+    this.interruptedActiveTurn = false;
     this.terminalOwner = null;
     this.onStopReset();
     this.stopPromise ??= this.stopPhysicalOnce(input);
     return this.stopPromise;
+  }
+
+  private hasPendingPrompt(): boolean {
+    for (const item of this.pending.values()) {
+      if (item.kind === "prompt") return true;
+    }
+    return false;
   }
 
   private cancelPendingPermissions(writeCancelled: boolean): void {
@@ -555,7 +562,7 @@ export abstract class AcpLaneBase<
       this.processTerminal = true;
       this.ready = false;
       this.currentPromptRequestId = null;
-      this.interruptedPromptRequestId = null;
+      this.interruptedActiveTurn = false;
       this.terminalOwner = null;
       this.cancelPendingPermissions(false);
       this.onProcessTerminalCleanup(normalized);
@@ -574,7 +581,7 @@ export abstract class AcpLaneBase<
       this.processTerminal = true;
       this.ready = false;
       this.currentPromptRequestId = null;
-      this.interruptedPromptRequestId = null;
+      this.interruptedActiveTurn = false;
       this.terminalOwner = null;
       const exitError = new Error(`${this.config.label} process exited`);
       this.cancelPendingPermissions(false);
@@ -618,7 +625,6 @@ export abstract class AcpLaneBase<
     }
     if (pending.kind === "prompt") {
       this.pending.delete(id);
-      if (this.interruptedPromptRequestId === id) this.interruptedPromptRequestId = null;
       if (message.error !== undefined) {
         const payload = asRecord(message.error);
         const rpcCode = typeof payload?.code === "number" && Number.isSafeInteger(payload.code)
@@ -638,7 +644,9 @@ export abstract class AcpLaneBase<
       } else {
         this.completePrompt(pending.prompt, message.result);
       }
-      if (![...this.pending.values()].some((item) => item.kind === "prompt")) {
+      const hasPendingPrompt = this.hasPendingPrompt();
+      if (!hasPendingPrompt || this.currentPromptRequestId === null) {
+        this.interruptedActiveTurn = false;
         this.cancelPendingPermissions(true);
       }
       return;
@@ -694,8 +702,8 @@ export abstract class AcpLaneBase<
         && !this.requestedStopReason
         && !this.processTerminal
         && this.currentPromptRequestId !== null
-        && this.pending.get(this.currentPromptRequestId)?.kind === "prompt"
-        && this.interruptedPromptRequestId !== this.currentPromptRequestId
+        && this.hasPendingPrompt()
+        && !this.interruptedActiveTurn
         && sameSession
         && validOptions.length > 0;
       if (!allowed) {

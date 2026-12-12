@@ -42,6 +42,7 @@ export type WorkSidebarDropTarget =
 export type WorkSidebarDropContext = {
   orderedProjectIds: readonly string[]
   threadIdsByGroup: Readonly<Record<string, readonly string[]>>
+  visibleThreadIdsByGroup?: Readonly<Record<string, readonly string[]>>
   filtering?: boolean
 }
 
@@ -111,6 +112,27 @@ export function sortThreadsWithCustomOrder(
   }
   ordered.sort((a, b) => (rank.get(a.channelId) ?? 0) - (rank.get(b.channelId) ?? 0))
   return [...unseen, ...ordered]
+}
+
+function buildVisualThreadOrderIds(
+  allIds: readonly string[],
+  visibleIds: readonly string[] | undefined,
+): string[] {
+  if (!visibleIds || visibleIds.length === 0) return [...allIds]
+  const allSet = new Set(allIds)
+  const seen = new Set<string>()
+  const orderedVisible: string[] = []
+  for (const id of visibleIds) {
+    if (allSet.has(id) && !seen.has(id)) {
+      seen.add(id)
+      orderedVisible.push(id)
+    }
+  }
+  const hiddenIds: string[] = []
+  for (const id of allIds) {
+    if (!seen.has(id)) hiddenIds.push(id)
+  }
+  return [...orderedVisible, ...hiddenIds]
 }
 
 export function reorderListByPlacement(
@@ -192,7 +214,8 @@ export function resolveWorkSidebarDrop(
     if (context.filtering || item.sourceVariant !== "canonical") return null
     if (item.projectId !== target.projectId) return null
     const groupKey = workThreadGroupKey(item.projectId)
-    const groupIds = context.threadIdsByGroup[groupKey] ?? []
+    const rawGroupIds = context.threadIdsByGroup[groupKey] ?? []
+    const groupIds = buildVisualThreadOrderIds(rawGroupIds, context.visibleThreadIdsByGroup?.[groupKey])
     const nextOrder = reorderListByPlacement(
       groupIds,
       item.channelId,

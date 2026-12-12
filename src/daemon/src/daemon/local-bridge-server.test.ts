@@ -9,6 +9,7 @@ import {
   MAX_LOCAL_BRIDGE_BODY_BYTES,
   MAX_LOCAL_BRIDGE_WAKE_FRAMES,
   WORK_COMMAND_MAX_BYTES,
+  WORK_TURN_PROMPT_MAX_LENGTH,
   type LocalBridgeWorkFrame,
 } from "@alook/shared";
 import { resolveLocalBridgePath, LOCAL_BRIDGE_PATH_ENV } from "../credentials/local-paths.js";
@@ -474,18 +475,36 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     });
     expect(oversize.status).toBe(413);
 
-    // > 64 KiB (wake cap) but <= 100k prompt & <= 256 KiB work cap -> 200 OK!
-    const largePromptSend = await ipcRequest(socketPath, {
+    // Prompt exceeding WORK_TURN_PROMPT_MAX_LENGTH -> 400 validation error
+    const tooLongPromptSend = await ipcRequest(socketPath, {
       method: "POST",
       path: "/v1/work/send",
       body: JSON.stringify({
         machineId: "cm_work_1",
         channelId: "ch_large",
-        turnId: "turn_big_1234",
-        prompt: "p".repeat(80_000),
+        turnId: "turn_big_over",
+        prompt: "p".repeat(WORK_TURN_PROMPT_MAX_LENGTH + 1),
         runtime: "claude",
         cwd: dir,
       }),
+    });
+    expect(tooLongPromptSend.status).toBe(400);
+
+    // > 64 KiB (wake cap) body with <= WORK_TURN_PROMPT_MAX_LENGTH prompt & <= 256 KiB work cap -> 200 OK!
+    const largeValidBody = `${JSON.stringify({
+      machineId: "cm_work_1",
+      channelId: "ch_large",
+      turnId: "turn_big_1234",
+      prompt: "中".repeat(WORK_TURN_PROMPT_MAX_LENGTH),
+      runtime: "claude",
+      cwd: dir,
+    })}${" ".repeat(24_000)}`;
+    expect(Buffer.byteLength(largeValidBody, "utf8")).toBeGreaterThan(MAX_LOCAL_BRIDGE_BODY_BYTES);
+    expect(Buffer.byteLength(largeValidBody, "utf8")).toBeLessThanOrEqual(WORK_COMMAND_MAX_BYTES);
+    const largePromptSend = await ipcRequest(socketPath, {
+      method: "POST",
+      path: "/v1/work/send",
+      body: largeValidBody,
     });
     expect(largePromptSend.status).toBe(200);
     expect(largePromptSend.json).toEqual({ ok: true, turnId: "turn_big_1234" });

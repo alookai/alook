@@ -6,7 +6,7 @@ import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getPrimaryDb } from "@/lib/db"
 import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
-import { scheduleWorkSessionClose } from "@/lib/community/server/work-thread.server"
+import { dispatchWorkCommand, scheduleWorkSessionClose } from "@/lib/community/server/work-thread.server"
 
 export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const channelId = ctx.params?.id
@@ -18,9 +18,41 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
     return writeError(parsed.error.issues[0]?.message ?? "Invalid thread update", 400)
   }
   const db = getPrimaryDb(ctx.env.DB)
-  const updated = await queries.communityWorkThread.updateWorkThreadMeta(db, ctx.userId, channelId, parsed.data)
-  if (!updated) return writeError("work thread not found", 404)
+  const result = await queries.communityWorkThread.updateWorkThreadMeta(db, ctx.userId, channelId, parsed.data)
+  if (!result.ok) {
+    if (result.reason === "turn_active") {
+      return writeError("Cannot change runtime while a turn is active", 409)
+    }
+    return writeError("work thread not found", 404)
+  }
+  let updated = result.thread
   if (parsed.data.archived === true) {
+    const activeTurnId =
+      (updated.status === "running" || updated.status === "waiting_input") && updated.activeTurnId
+        ? updated.activeTurnId
+        : result.previousActiveTurnId
+    if (activeTurnId) {
+      let closedOnMachine = false
+      if (updated.machineId) {
+        const dispatched = await dispatchWorkCommand(ctx.env, updated.machineId, {
+          type: "work:session_close",
+          channelId,
+        })
+        closedOnMachine = dispatched.ok && dispatched.data.sent > 0
+      }
+      if (!closedOnMachine) {
+        const failed = await queries.communityWorkThread.failWorkTurn(db, {
+          channelId,
+          ownerUserId: ctx.userId,
+          turnId: activeTurnId,
+          error: "Thread archived while machine was offline",
+        })
+        if (failed) updated = failed
+      }
+    } else {
+      scheduleWorkSessionClose(ctx.env, updated.machineId, channelId)
+    }
+  } else if (result.runtimeChanged) {
     scheduleWorkSessionClose(ctx.env, updated.machineId, channelId)
   }
   const summary = queries.communityWorkThread.toWorkThreadSummary(updated)

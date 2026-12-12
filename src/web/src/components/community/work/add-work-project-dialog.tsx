@@ -11,10 +11,10 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { PresenceStatus } from "@/components/community/presence-status"
-import { useLocalBridgeStatus, usePickWorkDirectorySupported } from "@/hooks/community/use-work-local-win"
+import { useLocalBridgeStatus, usePickWorkDirectorySupported, useWorkDirectoryPicker } from "@/hooks/community/use-work-local-win"
 import { checkWorkProjectCwd, useCreateWorkProject } from "@/hooks/community/use-work-threads"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { isLocalWorkThread, pickWorkDirectory } from "@/lib/community/notifications/desktop-local-work-bridge"
+import { isLocalWorkThread } from "@/lib/community/notifications/desktop-local-work-bridge"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 
 function inferProjectName(cwd: string): string {
@@ -31,13 +31,13 @@ export function AddWorkProjectDialog({ open, onOpenChange, machines, currentUser
   const [cwd, setCwd] = useState("")
   const [name, setName] = useState("")
   const [submitting, setSubmitting] = useState(false)
-  const [pickingDirectory, setPickingDirectory] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const createProject = useCreateWorkProject()
   const localBridge = useLocalBridgeStatus()
   const pickDirectorySupported = usePickWorkDirectorySupported()
   const selectedMachine = machines.find((m) => m.id === machineId) ?? machines[0]
   const effectiveMachineId = selectedMachine?.id ?? ""
+  const { pickingDirectory, pickDirectory, invalidatePick } = useWorkDirectoryPicker(open, effectiveMachineId)
   const showBrowseButton =
     isTauri()
     && isDesktop()
@@ -46,23 +46,19 @@ export function AddWorkProjectDialog({ open, onOpenChange, machines, currentUser
 
   const handleBrowseDirectory = async () => {
     if (pickingDirectory || submitting || createProject.isPending) return
-    setPickingDirectory(true)
-    try {
-      const selected = await pickWorkDirectory({
-        defaultPath: cwd.trim() || undefined,
-        title: "Select project directory",
-      })
-      if (selected) {
-        setCwd(selected)
-        setError(null)
-      }
-    } finally {
-      setPickingDirectory(false)
+    const selected = await pickDirectory({
+      defaultPath: cwd.trim() || undefined,
+      title: "Select project directory",
+    })
+    if (selected) {
+      setCwd(selected)
+      setError(null)
     }
   }
 
   const handleSubmit = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (pickingDirectory || submitting || createProject.isPending) return
     const trimmedCwd = cwd.trim()
     if (!effectiveMachineId) { setError("Connect a machine before adding a project folder."); return }
     if (!trimmedCwd) { setError("Enter a directory path on the target machine."); return }
@@ -91,6 +87,7 @@ export function AddWorkProjectDialog({ open, onOpenChange, machines, currentUser
   }
 
   const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) invalidatePick()
     setError(null)
     onOpenChange(nextOpen)
   }
@@ -106,7 +103,16 @@ export function AddWorkProjectDialog({ open, onOpenChange, machines, currentUser
           {machines.length > 0 ? (
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="work-project-machine">Machine</Label>
-              <Select value={effectiveMachineId} onValueChange={(v) => { if (v) setMachineId(v) }}>
+              <Select
+                value={effectiveMachineId}
+                disabled={pickingDirectory || submitting || createProject.isPending}
+                onValueChange={(v) => {
+                  if (v) {
+                    invalidatePick()
+                    setMachineId(v)
+                  }
+                }}
+              >
                 <SelectTrigger id="work-project-machine" className="w-full">
                   <SelectValue placeholder="Select a machine">
                     {selectedMachine ? <PresenceStatus online={isPresenceOnline(selectedMachine.status)} label={selectedMachine.displayName} /> : null}
@@ -150,7 +156,7 @@ export function AddWorkProjectDialog({ open, onOpenChange, machines, currentUser
           {error && <p role="alert" className="text-xs font-medium text-destructive">{error}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>Cancel</Button>
-            <Button type="submit" disabled={submitting || createProject.isPending || !cwd.trim() || !effectiveMachineId}>{submitting || createProject.isPending ? "Checking…" : "Add project"}</Button>
+            <Button type="submit" disabled={pickingDirectory || submitting || createProject.isPending || !cwd.trim() || !effectiveMachineId}>{submitting || createProject.isPending ? "Checking…" : "Add project"}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

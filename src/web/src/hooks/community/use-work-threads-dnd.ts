@@ -9,6 +9,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent,
   type SyntheticEvent,
 } from "react"
 import { useDrag, useDragDropManager, useDragLayer, useDrop } from "react-dnd"
@@ -56,18 +57,32 @@ export function useWorkSidebarDndController({
   const owner = useMemo(() => ({}), [])
   const draggingRef = useRef(false)
   const suppressedRef = useRef(false)
+  const suppressTimerRef = useRef<number | null>(null)
+
+  const clearSuppressTimer = useCallback(() => {
+    if (suppressTimerRef.current !== null) {
+      window.clearTimeout(suppressTimerRef.current)
+      suppressTimerRef.current = null
+    }
+  }, [])
 
   const finish = useCallback(() => {
     if (!draggingRef.current) return
     draggingRef.current = false
     suppressedRef.current = true
-  }, [])
+    clearSuppressTimer()
+    suppressTimerRef.current = window.setTimeout(() => {
+      suppressTimerRef.current = null
+      suppressedRef.current = false
+    }, 0)
+  }, [clearSuppressTimer])
 
   useDndCancellation(useCallback(() => {
     finish()
   }, [finish]))
 
   useEffect(() => () => {
+    clearSuppressTimer()
     draggingRef.current = false
     suppressedRef.current = false
     const monitor = manager.getMonitor()
@@ -75,12 +90,13 @@ export function useWorkSidebarDndController({
     if (monitor.isDragging() && monitor.getItemType() === WORK_SIDEBAR_DND_ITEM_TYPE && item?.owner === owner) {
       manager.getActions().endDrag()
     }
-  }, [manager, owner])
+  }, [clearSuppressTimer, manager, owner])
 
   return useMemo<WorkSidebarDndController>(() => ({
     owner,
     getContext: () => latestRef.current.context,
     begin: (item) => {
+      clearSuppressTimer()
       draggingRef.current = true
       suppressedRef.current = false
       return { ...item, owner }
@@ -95,9 +111,12 @@ export function useWorkSidebarDndController({
     },
     suppressClick: () => draggingRef.current || suppressedRef.current,
     resumeClick: () => {
-      if (!draggingRef.current) suppressedRef.current = false
+      if (!draggingRef.current) {
+        clearSuppressTimer()
+        suppressedRef.current = false
+      }
     },
-  }), [finish, owner])
+  }), [clearSuppressTimer, finish, owner])
 }
 
 export function useWorkSidebarDragState(): { activeItem: WorkSidebarDragItem | null } {
@@ -177,6 +196,7 @@ export function useWorkSidebarSortableRow({
         setHoverPlacement((prev) => (prev === nextPlacement ? prev : nextPlacement))
       },
       drop: (dragged, monitor) => {
+        setHoverPlacement(null)
         if (!controller || !resolveDropTarget || monitor.didDrop()) return
         const placement = computePlacement(monitor.getClientOffset()?.y)
         controller.dispatchDrop(dragged, resolveDropTarget(placement))
@@ -191,6 +211,20 @@ export function useWorkSidebarSortableRow({
     }),
     [computePlacement, controller, resolveDropTarget],
   )
+
+  const [prevOverShallow, setPrevOverShallow] = useState(false)
+  if (prevOverShallow !== isOverShallow) {
+    setPrevOverShallow(isOverShallow)
+    if (!isOverShallow && hoverPlacement !== null) {
+      setHoverPlacement(null)
+    }
+  }
+
+  useEffect(() => {
+    if (!isOverShallow) {
+      lastPlacementRef.current = "before"
+    }
+  }, [isOverShallow])
 
   const dropLineSide: "top" | "bottom" | null = useMemo(() => {
     if (!isOverShallow || isDragging || !controller || !resolveDropTarget || !activeDragged) return null
@@ -228,12 +262,22 @@ export function useWorkSidebarSortableRow({
     [controller],
   )
 
+  const resumeKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLElement>) => {
+      if (event.key === "Enter" || event.key === " ") {
+        controller?.resumeClick()
+      }
+    },
+    [controller],
+  )
+
   return {
     setNodeRef,
     isDragging,
     dropLineSide,
     suppressClick,
     resumeClick,
+    resumeKeyDown,
   }
 }
 

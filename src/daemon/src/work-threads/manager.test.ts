@@ -1072,4 +1072,91 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
       await mgr.closeAll();
     }
   });
+
+  it("P2-3: loops idle eviction under concurrent opens so capacity stays bounded and breaks cleanly when no idle candidate exists", async () => {
+    const repo = makeTempDir("alook-wt-evict-loop-");
+    const frames: WorkUplinkFrame[] = [];
+    const fakesByChannel = new Map<string, FakeSession>();
+    let releaseFirstEvictStop!: () => void;
+    let firstEvictPaused = false;
+
+    const mgr = new WorkThreadManager({
+      maxSessions: 2,
+      streamFlushMs: 0,
+      sendFrame: (f) => frames.push(f),
+      openSession: async (input) => {
+        const fake = new FakeSession();
+        const channelId = input.launch.launchId.replace(/^work_/, "").replace(/_[^_]+$/, "");
+        fakesByChannel.set(channelId, fake);
+        const session = fake.asWorkSession(input.backend);
+        const origStop = session.stop.bind(session);
+        session.stop = async (stopInput) => {
+          if (channelId === "ch_cap_1" && stopInput.reason === "idle_timeout" && !firstEvictPaused) {
+            firstEvictPaused = true;
+            await new Promise<void>((r) => { releaseFirstEvictStop = r; });
+          }
+          return origStop(stopInput);
+        };
+        return { ok: true, session, capabilities: {} as never };
+      },
+    });
+
+    const settle = async (channelId: string, turnId: string) => {
+      fakesByChannel.get(channelId)!.emit({
+        type: "turn_completed",
+        turnId: `d_${turnId}`,
+        commandIds: [turnId],
+        result: { outcome: "success", backendSessionId: `s_${channelId}` },
+      });
+      await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === turnId)).toBe(true), { interval: 5 });
+    };
+
+    try {
+      // Fill capacity with 2 idle sessions (ch_cap_1 older than ch_cap_2).
+      await mgr.handleCommand({
+        type: "work:send", channelId: "ch_cap_1", turnId: "t_cap_1", cwd: repo,
+        runtime: "claude", model: null, effort: null, externalSessionId: null, prompt: "one",
+      });
+      await settle("ch_cap_1", "t_cap_1");
+      await new Promise((r) => setTimeout(r, 10));
+      await mgr.handleCommand({
+        type: "work:send", channelId: "ch_cap_2", turnId: "t_cap_2", cwd: repo,
+        runtime: "claude", model: null, effort: null, externalSessionId: null, prompt: "two",
+      });
+      await settle("ch_cap_2", "t_cap_2");
+
+      // ch_cap_3 starts evicting ch_cap_1 and pauses inside ch_cap_1.stop().
+      const openCh3 = mgr.handleCommand({
+        type: "work:send", channelId: "ch_cap_3", turnId: "t_cap_3", cwd: repo,
+        runtime: "claude", model: null, effort: null, externalSessionId: null, prompt: "three",
+      });
+      await vi.waitFor(() => expect(releaseFirstEvictStop).toBeDefined(), { interval: 5 });
+
+      // While ch_cap_1.stop() is awaiting, ch_cap_4 opens concurrently (sessions now {ch_cap_2, ch_cap_4}, size === maxSessions).
+      await mgr.handleCommand({
+        type: "work:send", channelId: "ch_cap_4", turnId: "t_cap_4", cwd: repo,
+        runtime: "claude", model: null, effort: null, externalSessionId: null, prompt: "four",
+      });
+      expect(fakesByChannel.has("ch_cap_4")).toBe(true);
+
+      // Release ch_cap_1.stop(): while-loop MUST re-check capacity and evict idle ch_cap_2 before opening ch_cap_3!
+      releaseFirstEvictStop();
+      await openCh3;
+
+      expect(fakesByChannel.get("ch_cap_1")!.stops).toContain("idle_timeout");
+      expect(fakesByChannel.get("ch_cap_2")!.stops).toContain("idle_timeout");
+      const reconcile = mgr.buildReconcileFrame();
+      expect(reconcile.activeTurns.map((t) => t.channelId).sort()).toEqual(["ch_cap_3", "ch_cap_4"]);
+      expect(reconcile.warmChannelIds ?? []).toEqual([]);
+
+      // When ALL sessions are active (no idle candidate), evictIdleIfAtCapacity breaks cleanly without hanging.
+      await mgr.handleCommand({
+        type: "work:send", channelId: "ch_cap_5", turnId: "t_cap_5", cwd: repo,
+        runtime: "claude", model: null, effort: null, externalSessionId: null, prompt: "five",
+      });
+      expect(fakesByChannel.has("ch_cap_5")).toBe(true);
+    } finally {
+      await mgr.closeAll();
+    }
+  });
 });

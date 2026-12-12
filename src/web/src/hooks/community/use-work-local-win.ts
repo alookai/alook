@@ -1,6 +1,6 @@
 "use client"
 
-import { useContext, useEffect, useRef, useSyncExternalStore } from "react"
+import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { QueryClientContext, type QueryClient } from "@tanstack/react-query"
 import {
   WORK_LOCAL_MACHINE_HEADER,
@@ -32,6 +32,7 @@ import {
   localWorkSnapshot,
   localWorkSteer,
   localWorkStop,
+  pickWorkDirectory,
   subscribeLocalWorkEvents,
   subscribePickWorkDirectorySupport,
 } from "@/lib/community/notifications/desktop-local-work-bridge"
@@ -190,6 +191,70 @@ export function usePickWorkDirectorySupported(): boolean {
     isPickWorkDirectorySupported,
     () => false,
   )
+}
+
+export function useWorkDirectoryPicker(open: boolean, machineId: string) {
+  const [pickingDirectory, setPickingDirectory] = useState(false)
+  const [prevScope, setPrevScope] = useState({ open, machineId })
+  const pickingRef = useRef(false)
+  const pickRequestIdRef = useRef(0)
+
+  if (prevScope.open !== open || prevScope.machineId !== machineId) {
+    setPrevScope({ open, machineId })
+    if (pickingDirectory) {
+      setPickingDirectory(false)
+    }
+  }
+
+  const invalidatePick = useCallback(() => {
+    pickRequestIdRef.current += 1
+    pickingRef.current = false
+    setPickingDirectory(false)
+  }, [])
+
+  useEffect(() => {
+    if (!open) {
+      pickRequestIdRef.current += 1
+      pickingRef.current = false
+    }
+  }, [open])
+
+  useEffect(() => {
+    pickRequestIdRef.current += 1
+    pickingRef.current = false
+  }, [machineId])
+
+  useEffect(() => () => {
+    pickRequestIdRef.current += 1
+    pickingRef.current = false
+  }, [])
+
+  const pickDirectory = useCallback(
+    async (options: { defaultPath?: string; title?: string }): Promise<string | null> => {
+      if (pickingRef.current) return null
+      const requestId = pickRequestIdRef.current + 1
+      pickRequestIdRef.current = requestId
+      pickingRef.current = true
+      setPickingDirectory(true)
+      try {
+        const selected = await pickWorkDirectory(options)
+        if (pickRequestIdRef.current !== requestId) return null
+        return selected
+      } finally {
+        if (pickRequestIdRef.current === requestId) {
+          pickingRef.current = false
+          setPickingDirectory(false)
+        }
+      }
+    },
+    [],
+  )
+
+  return {
+    pickingDirectory,
+    pickDirectory,
+    invalidatePick,
+  }
 }
 
 export function useLocalWorkBridgeSubscription(

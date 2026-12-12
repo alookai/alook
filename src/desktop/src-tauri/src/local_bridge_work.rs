@@ -11,6 +11,7 @@ use crate::local_bridge::{fetch_health_at, format_http_request, send_ipc_http_bo
 pub(crate) const WORK_COMMAND_TIMEOUT: Duration = Duration::from_secs(2);
 const WORK_SSE_HEALTH_TIMEOUT: Duration = Duration::from_millis(500);
 const WORK_SSE_HEADER_TIMEOUT: Duration = Duration::from_secs(2);
+const WORK_SSE_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(45);
 const WORK_MAX_REQUEST_BYTES: usize = 262_144;
 const WORK_MAX_RESPONSE_BYTES: usize = 1_048_576;
 const WORK_MAX_SSE_HEADER_BYTES: usize = 16_384;
@@ -440,6 +441,7 @@ fn percent_encode_query_component(raw: &str) -> String {
 async fn stream_sse_over_io<S, F>(
     mut stream: S,
     events_path: &str,
+    read_idle_timeout: Duration,
     cancel: &mut watch::Receiver<bool>,
     on_event: &mut F,
 ) -> Option<Duration>
@@ -534,11 +536,11 @@ where
         }
         let read_res = tokio::select! {
             _ = cancel.changed() => break,
-            res = stream.read(&mut buf) => res,
+            res = tokio::time::timeout(read_idle_timeout, stream.read(&mut buf)) => res,
         };
         match read_res {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
+            Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
+            Ok(Ok(n)) => {
                 match feed_body(&buf[..n], &mut chunked, &mut sse, &mut decoded_buf, on_event) {
                     Ok(true) | Err(()) => break,
                     Ok(false) => {}
@@ -551,6 +553,18 @@ where
 
 pub(crate) async fn run_sse_reader_loop<F>(
     endpoint: String,
+    cancel: watch::Receiver<bool>,
+    on_event: F,
+) where
+    F: FnMut(LocalBridgeWorkStreamEvent) -> bool,
+{
+    run_sse_reader_loop_with_idle_timeout(endpoint, WORK_SSE_READ_IDLE_TIMEOUT, cancel, on_event)
+        .await;
+}
+
+async fn run_sse_reader_loop_with_idle_timeout<F>(
+    endpoint: String,
+    read_idle_timeout: Duration,
     mut cancel: watch::Receiver<bool>,
     mut on_event: F,
 ) where
@@ -590,7 +604,14 @@ pub(crate) async fn run_sse_reader_loop<F>(
                     }
                     other => on_event(other),
                 };
-                stream_sse_over_io(stream, events_path, &mut cancel, &mut handle_event).await
+                stream_sse_over_io(
+                    stream,
+                    events_path,
+                    read_idle_timeout,
+                    &mut cancel,
+                    &mut handle_event,
+                )
+                .await
             } else {
                 None
             }
@@ -1317,6 +1338,125 @@ mod tests {
             captured_events[2],
             LocalBridgeWorkStreamEvent::State { connected: false }
         );
+
+        server.abort();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn sse_read_idle_timeout_triggers_disconnect_and_reconnect() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use tokio::net::UnixListener;
+
+        static NEXT_IDLE_SOCK: AtomicU64 = AtomicU64::new(1);
+        let seq = NEXT_IDLE_SOCK.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "alook-lbw-idle-{}-{seq}.sock",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+
+        let sse_attempt = Arc::new(AtomicU64::new(0));
+        let sse_attempt_srv = sse_attempt.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let attempts = sse_attempt_srv.clone();
+                tokio::spawn(async move {
+                    let mut tmp = [0u8; 1024];
+                    let Ok(n) = stream.read(&mut tmp).await else {
+                        return;
+                    };
+                    let req = String::from_utf8_lossy(&tmp[..n]);
+                    if req.starts_with("GET /v1/health ") {
+                        let body = r#"{"ok":true,"protocolVersion":1,"machineId":"cm_idle_1"}"#;
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                        let _ = stream.shutdown().await;
+                        return;
+                    }
+                    let attempt = attempts.fetch_add(1, Ordering::AcqRel) + 1;
+                    let headers =
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: keep-alive\r\n\r\n";
+                    let _ = stream.write_all(headers.as_bytes()).await;
+                    if attempt == 1 {
+                        // Emit one frame, then freeze silently (keep socket open with no keepalive).
+                        let _ = stream
+                            .write_all(
+                                b"data: {\"type\":\"work:stream\",\"turnId\":\"before_freeze\"}\n\n",
+                            )
+                            .await;
+                        let _ = stream.flush().await;
+                        tokio::time::sleep(Duration::from_secs(30)).await;
+                    } else {
+                        let _ = stream
+                            .write_all(
+                                b"data: {\"type\":\"work:stream\",\"turnId\":\"after_reconnect\"}\n\n",
+                            )
+                            .await;
+                        let _ = stream.flush().await;
+                        tokio::time::sleep(Duration::from_secs(30)).await;
+                    }
+                });
+            }
+        });
+
+        let endpoint = path.to_string_lossy().into_owned();
+        let (tx, rx) = watch::channel(false);
+        let events = Arc::new(Mutex::new(Vec::<LocalBridgeWorkStreamEvent>::new()));
+        let events_c = events.clone();
+        let reader = tokio::spawn(run_sse_reader_loop_with_idle_timeout(
+            endpoint,
+            Duration::from_millis(100),
+            rx,
+            move |ev| {
+                events_c.lock().unwrap().push(ev);
+                true
+            },
+        ));
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while events.lock().unwrap().len() < 5 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+
+        let _ = tx.send(true);
+        let _ = tokio::time::timeout(Duration::from_secs(1), reader).await;
+
+        assert!(sse_attempt.load(Ordering::Acquire) >= 2);
+        let captured = events.lock().unwrap().clone();
+        assert!(
+            captured.len() >= 5,
+            "expected connect -> frame -> disconnect -> reconnect -> frame, got: {captured:?}"
+        );
+        assert_eq!(
+            captured[0],
+            LocalBridgeWorkStreamEvent::State { connected: true }
+        );
+        assert!(matches!(
+            &captured[1],
+            LocalBridgeWorkStreamEvent::Frame { frame } if frame["turnId"] == "before_freeze"
+        ));
+        assert_eq!(
+            captured[2],
+            LocalBridgeWorkStreamEvent::State { connected: false }
+        );
+        assert_eq!(
+            captured[3],
+            LocalBridgeWorkStreamEvent::State { connected: true }
+        );
+        assert!(matches!(
+            &captured[4],
+            LocalBridgeWorkStreamEvent::Frame { frame } if frame["turnId"] == "after_reconnect"
+        ));
 
         server.abort();
         let _ = std::fs::remove_file(&path);
