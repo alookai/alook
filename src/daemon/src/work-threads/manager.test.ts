@@ -1159,4 +1159,82 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
       await mgr.closeAll();
     }
   });
+
+  it("forwards token_usage events with identity/attribution and passes runtime attribution on onActivityChange", async () => {
+    const repo = makeTempDir("alook-work-usage-hook-");
+    const frames: WorkUplinkFrame[] = [];
+    const activityEvents: Array<{ channelId: string; active: boolean; backendId?: string; model?: string | null }> = [];
+    const tokenUsageEvents: Array<{ channelId: string; backendId: string; model?: string | null; usage: unknown; identity?: unknown }> = [];
+    let fakeSession!: FakeSession;
+
+    const mgr = new WorkThreadManager({
+      sendFrame: (f) => frames.push(f),
+      streamFlushMs: 0,
+      onActivityChange: (channelId, active, attribution) => {
+        activityEvents.push({ channelId, active, backendId: attribution?.backendId, model: attribution?.model });
+      },
+      onTokenUsage: (info) => {
+        tokenUsageEvents.push({
+          channelId: info.channelId,
+          backendId: info.backendId,
+          model: info.model,
+          usage: info.usage,
+          identity: info.identity,
+        });
+      },
+      openSession: async (input) => {
+        fakeSession = new FakeSession();
+        return { ok: true, session: fakeSession.asWorkSession(input.backend) };
+      },
+    });
+
+    try {
+      await mgr.handleCommand({
+        type: "work:send",
+        channelId: "ch_usage_1",
+        turnId: "t_usage_1",
+        cwd: repo,
+        runtime: "claude",
+        model: "claude-sonnet-4-6",
+        effort: null,
+        externalSessionId: null,
+        prompt: "Run checks",
+      });
+
+      const identity = { source: "claude:sess-1", index: 0, occurredAt: "2026-12-13T01:00:00.000Z" };
+      fakeSession.emit({
+        type: "token_usage",
+        source: "pi_message_end",
+        model: "claude-opus-4-6",
+        usage: { input: 600, output: 150, cache: 100, cacheRead: 80, cacheWrite: 20 },
+        identity,
+      });
+      fakeSession.emit({
+        type: "turn_completed",
+        result: { outcome: "completed", backendSessionId: "sess-1" },
+      });
+
+      await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "t_usage_1")).toBe(true));
+
+      expect(activityEvents).toEqual([
+        { channelId: "ch_usage_1", active: true, backendId: "claude", model: "claude-sonnet-4-6" },
+        { channelId: "ch_usage_1", active: false, backendId: "claude", model: "claude-sonnet-4-6" },
+      ]);
+      expect(tokenUsageEvents).toEqual([
+        {
+          channelId: "ch_usage_1",
+          backendId: "claude",
+          model: "claude-opus-4-6",
+          usage: { input: 600, output: 150, cache: 100, cacheRead: 80, cacheWrite: 20 },
+          identity,
+        },
+      ]);
+      expect(mgr.getThreadRuntimeAttribution("ch_usage_1")).toEqual({
+        backendId: "claude",
+        model: "claude-sonnet-4-6",
+      });
+    } finally {
+      await mgr.closeAll();
+    }
+  });
 });

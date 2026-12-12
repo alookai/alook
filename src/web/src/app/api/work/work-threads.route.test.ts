@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   updateWorkThreadMeta: vi.fn(),
   enqueueWorkPrompt: vi.fn(),
   dequeueWorkPrompt: vi.fn(),
+  getWorkThreadDailyUsage: vi.fn(),
   getMachineByIdForUser: vi.fn(),
   deleteChannelWithMedia: vi.fn(),
   createCommunityMessage: vi.fn(),
@@ -73,6 +74,7 @@ vi.mock("@alook/shared", async (original) => {
         updateWorkThreadMeta: mocks.updateWorkThreadMeta,
         enqueueWorkPrompt: mocks.enqueueWorkPrompt,
         dequeueWorkPrompt: mocks.dequeueWorkPrompt,
+        getWorkThreadDailyUsage: mocks.getWorkThreadDailyUsage,
       },
       communityDeleteMedia: {
         ...mod.queries.communityDeleteMedia,
@@ -105,6 +107,7 @@ import { POST as respondInput } from "./threads/[id]/respond/route"
 import { DELETE as deleteQueueItem } from "./threads/[id]/queue/[queueId]/route"
 import { GET as getLive } from "./threads/[id]/live/route"
 import { PATCH as patchThread, DELETE as deleteThread } from "./threads/[id]/route"
+import { GET as getWorkUsage } from "./usage/route"
 
 const sampleThread = {
   channelId: "wt-1",
@@ -853,5 +856,45 @@ describe("work thread actor auth and /api/work/* routes", () => {
     expect(staleRespondRes.status).toBe(409)
     expect(mocks.dispatchWorkCommand).not.toHaveBeenCalled()
     expect(mocks.broadcastToUserSafe).not.toHaveBeenCalled()
+  })
+
+  it("GET /api/work/usage clamps days to 1..30 and returns pre-aggregated daily usage", async () => {
+    const sampleUsage = {
+      days: [
+        {
+          day: "2026-12-13",
+          metrics: { input: 1_200, output: 300, cache: 100, activeMs: 5_000 },
+          breakdowns: [
+            { backendId: "claude", model: "claude-sonnet-4-6", metrics: { input: 1_200, output: 300, cache: 100, activeMs: 5_000 } },
+          ],
+        },
+      ],
+      totals: { input: 1_200, output: 300, cache: 100, activeMs: 5_000 },
+      breakdowns: [
+        { backendId: "claude", model: "claude-sonnet-4-6", metrics: { input: 1_200, output: 300, cache: 100, activeMs: 5_000 } },
+      ],
+      windowDays: 30,
+    }
+    mocks.getWorkThreadDailyUsage.mockResolvedValue(sampleUsage)
+
+    const defaultRes = await getWorkUsage(new NextRequest("https://alook.test/api/work/usage"))
+    expect(defaultRes.status).toBe(200)
+    expect(await defaultRes.json()).toEqual(sampleUsage)
+    expect(mocks.getWorkThreadDailyUsage).toHaveBeenLastCalledWith(expect.anything(), "owner-1", { days: 30 })
+
+    await getWorkUsage(new NextRequest("https://alook.test/api/work/usage?days=7"))
+    expect(mocks.getWorkThreadDailyUsage).toHaveBeenLastCalledWith(expect.anything(), "owner-1", { days: 7 })
+
+    await getWorkUsage(new NextRequest("https://alook.test/api/work/usage?days=0"))
+    expect(mocks.getWorkThreadDailyUsage).toHaveBeenLastCalledWith(expect.anything(), "owner-1", { days: 1 })
+
+    await getWorkUsage(new NextRequest("https://alook.test/api/work/usage?days=-5"))
+    expect(mocks.getWorkThreadDailyUsage).toHaveBeenLastCalledWith(expect.anything(), "owner-1", { days: 1 })
+
+    await getWorkUsage(new NextRequest("https://alook.test/api/work/usage?days=999"))
+    expect(mocks.getWorkThreadDailyUsage).toHaveBeenLastCalledWith(expect.anything(), "owner-1", { days: 30 })
+
+    await getWorkUsage(new NextRequest("https://alook.test/api/work/usage?days=abc"))
+    expect(mocks.getWorkThreadDailyUsage).toHaveBeenLastCalledWith(expect.anything(), "owner-1", { days: 30 })
   })
 })

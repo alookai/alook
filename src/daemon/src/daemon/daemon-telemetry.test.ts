@@ -195,3 +195,190 @@ describe("daemon-telemetry quota auth-failure backoff", () => {
     expect(reader).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("daemon-telemetry Work Threads daily usage", () => {
+  it("keeps Work Threads usage separate from Bots, skips unchanged/idle frames, piggybacks onto agent_activity, and resyncs on reconnect", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-daemon-wt-telemetry-"));
+    dirs.push(dir);
+    const reportMachineTelemetry = vi.fn(() => true);
+    const reportAgentActivity = vi.fn(async () => {});
+    const telemetry = createDaemonTelemetry({
+      opts: {
+        providerQuotaReader: async () => null,
+        runtimeReport: [{ id: "claude", status: "healthy" as const }],
+      },
+      workingDirectoryBase: dir,
+      log: createLogger({ header: "test-wt-telemetry" }),
+      isStopping: () => false,
+      getManager: () => ({
+        agentBackendId: () => "claude",
+        agentCurrentModel: () => "claude-opus-4-6",
+        modelReportFor: () => undefined,
+        agentActivity: () => "idle",
+      } as never),
+      getChannel: () => ({
+        status: "open",
+        reportMachineTelemetry,
+        reportAgentActivity,
+      } as never),
+      getRouter: () => ({ buildReady: () => ({ type: "ready" }) } as never),
+    });
+
+    // Empty usage -> reportWorkThreadUsage is a no-op (zero frames when idle)
+    telemetry.reportWorkThreadUsage();
+    await telemetry.workThreadDailyUsage.usageWindow();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(reportMachineTelemetry).not.toHaveBeenCalled();
+
+    // While a Work Thread turn is running, token_usage writes locally without emitting WS frames per event
+    telemetry.observeWorkThreadActivity("wt_1", true, { backendId: "claude", model: "claude-sonnet-4-6" });
+    telemetry.recordWorkThreadTokenUsage({
+      channelId: "wt_1",
+      backendId: "claude",
+      model: "claude-sonnet-4-6",
+      usage: { input: 300, output: 100, cache: 50 },
+      identity: { source: "wt-session-1", index: 0, occurredAt: new Date().toISOString() },
+    });
+    await telemetry.workThreadDailyUsage.usageWindow();
+    expect(reportMachineTelemetry).not.toHaveBeenCalled();
+
+    // Bot daily token usage remains 100% isolated (zero entries)
+    expect(await telemetry.dailyTokenUsage.snapshots("bot_1")).toEqual([]);
+    expect(await telemetry.dailyTokenUsage.snapshots("wt_1")).toEqual([]);
+
+    // Settling the turn flushes activeMs and sends ONE machine_telemetry frame
+    telemetry.observeWorkThreadActivity("wt_1", false, { backendId: "claude", model: "claude-sonnet-4-6" });
+    await vi.waitFor(() => expect(reportMachineTelemetry).toHaveBeenCalledTimes(1));
+    const firstFrame = (reportMachineTelemetry.mock.calls[0] as unknown as [Record<string, unknown>])[0]!;
+    expect(firstFrame.workThreadUsage).toEqual([
+      expect.objectContaining({
+        metrics: expect.objectContaining({ input: 300, output: 100, cache: 50 }),
+      }),
+    ]);
+
+    // Calling reportWorkThreadUsage again without changes skips sending (zero redundant frames)
+    telemetry.reportWorkThreadUsage();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(reportMachineTelemetry).toHaveBeenCalledTimes(1);
+
+    // Reconnect resets sync state and resyncs persisted Work Threads usage once
+    telemetry.resetWorkThreadUsageSync();
+    telemetry.reportWorkThreadUsage();
+    await vi.waitFor(() => expect(reportMachineTelemetry).toHaveBeenCalledTimes(2));
+
+    // New usage recorded while idle piggybacks onto agent_activity(idle) when a bot reports idle
+    telemetry.observeWorkThreadActivity("wt_2", true, { backendId: "codex-app", model: "gpt-5.4" });
+    telemetry.recordWorkThreadTokenUsage({
+      channelId: "wt_2",
+      backendId: "codex-app",
+      model: "gpt-5.4",
+      usage: { input: 50, output: 20, cache: 0 },
+    });
+    await telemetry.workThreadDailyUsage.usageWindow();
+    telemetry.reportAgentActivity({ agentId: "bot_1", state: "idle" });
+    await vi.waitFor(() => expect(reportAgentActivity).toHaveBeenCalledTimes(1));
+    const activityFrame = (reportAgentActivity.mock.calls[0] as unknown as [Record<string, unknown>])[0]!;
+    expect(activityFrame.workThreadUsage).toEqual([
+      expect.objectContaining({
+        metrics: expect.objectContaining({ input: 350, output: 120, cache: 50 }),
+      }),
+    ]);
+    await telemetry.sealAndDrain();
+  });
+
+  it("P2-3: workThreadUsageSyncGen prevents an in-flight flush from swallowing a concurrent reconnect or newly recorded usage", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-daemon-wt-race-"));
+    dirs.push(dir);
+    let releaseActivitySend!: () => void;
+    let notifyActivityStarted!: () => void;
+    const waitForActivityStart = new Promise<void>((resolve) => { notifyActivityStarted = resolve; });
+    const reportMachineTelemetry = vi.fn(() => true);
+    const reportAgentActivity = vi.fn(async () => {
+      notifyActivityStarted();
+      await new Promise<void>((resolve) => { releaseActivitySend = resolve; });
+    });
+
+    const telemetry = createDaemonTelemetry({
+      opts: {
+        providerQuotaReader: async () => null,
+        runtimeReport: [{ id: "claude", status: "healthy" as const }],
+      },
+      workingDirectoryBase: dir,
+      log: createLogger({ header: "test-wt-race" }),
+      isStopping: () => false,
+      getManager: () => ({
+        agentBackendId: () => "claude",
+        agentCurrentModel: () => "claude-opus-4-6",
+        modelReportFor: () => undefined,
+        agentActivity: () => "idle",
+      } as never),
+      getChannel: () => ({
+        status: "open",
+        reportMachineTelemetry,
+        reportAgentActivity,
+      } as never),
+      getRouter: () => ({ buildReady: () => ({ type: "ready" }) } as never),
+    });
+
+    // Seed initial Work Thread usage while active, then start an idle bot activity piggyback that hangs in-flight
+    telemetry.observeWorkThreadActivity("wt_race", true, { backendId: "claude", model: "claude-sonnet-4-6" });
+    telemetry.recordWorkThreadTokenUsage({
+      channelId: "wt_race",
+      backendId: "claude",
+      model: "claude-sonnet-4-6",
+      usage: { input: 100, output: 40, cache: 10 },
+    });
+    await telemetry.workThreadDailyUsage.usageWindow();
+
+    telemetry.reportAgentActivity({ agentId: "bot_1", state: "idle" });
+    await waitForActivityStart;
+
+    // While reportAgentActivity is still in-flight, reconnect fires (resetWorkThreadUsageSync) AND new usage arrives
+    telemetry.resetWorkThreadUsageSync();
+    telemetry.recordWorkThreadTokenUsage({
+      channelId: "wt_race",
+      backendId: "claude",
+      model: "claude-sonnet-4-6",
+      usage: { input: 250, output: 60, cache: 20 },
+    });
+
+    // Now the stale in-flight reportAgentActivity finishes — it MUST NOT stamp the old fingerprint over the new generation!
+    releaseActivitySend();
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Settling the turn (or reconnect flush) MUST send the updated 350/100/30 snapshot
+    telemetry.observeWorkThreadActivity("wt_race", false, { backendId: "claude", model: "claude-sonnet-4-6" });
+    await vi.waitFor(() => {
+      const frames = reportMachineTelemetry.mock.calls.map((c) => (c as unknown as [Record<string, unknown>])[0]);
+      expect(frames.some((frame) => {
+        const list = frame.workThreadUsage as Array<{ metrics: { input: number; output: number; cache: number } }> | undefined;
+        return list?.some((s) => s.metrics.input === 350 && s.metrics.output === 100 && s.metrics.cache === 30);
+      })).toBe(true);
+    });
+
+    // Also test in-flight reportWorkThreadUsage + concurrent resetWorkThreadUsageSync during usageWindow()
+    const origUsageWindow = telemetry.workThreadDailyUsage.usageWindow.bind(telemetry.workThreadDailyUsage);
+    let releaseWindow!: () => void;
+    let notifyWindowStarted!: () => void;
+    const waitWindowStart = new Promise<void>((resolve) => { notifyWindowStarted = resolve; });
+    const spy = vi.spyOn(telemetry.workThreadDailyUsage, "usageWindow").mockImplementationOnce(async () => {
+      notifyWindowStarted();
+      await new Promise<void>((resolve) => { releaseWindow = resolve; });
+      return origUsageWindow();
+    });
+
+    const callsBefore = reportMachineTelemetry.mock.calls.length;
+    telemetry.resetWorkThreadUsageSync();
+    telemetry.reportWorkThreadUsage();
+    await waitWindowStart;
+
+    // A second reconnect occurs while usageWindow() is awaiting disk I/O
+    telemetry.resetWorkThreadUsageSync();
+    releaseWindow();
+
+    // Must execute the follow-up flush (callsBefore + 2 total sends) so the second reconnect is never swallowed!
+    await vi.waitFor(() => expect(reportMachineTelemetry.mock.calls.length).toBeGreaterThanOrEqual(callsBefore + 2));
+    spy.mockRestore();
+    await telemetry.sealAndDrain();
+  });
+});

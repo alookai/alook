@@ -5,7 +5,7 @@ import { usePathname, useSearchParams } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { getCommunityRuntime } from "@/stores/community/runtime"
-import { communityServerId } from "@/lib/community/navigation/community-route"
+import { communityServerId, resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
 import { createOwnerServerDeleteRouteToken } from "@/lib/community/channels/eject-server"
 import { ShellFrame } from "./shell-frame"
 
@@ -17,6 +17,12 @@ export function CommunityRouteFrame({ sidebar, children }: {
   const search = useSearchParams().toString()
   const frameHref = `${pathname}${search ? `?${search}` : ""}`
   const serverId = communityServerId(frameHref)
+  const routePlan = resolveCommunityModulePlan(frameHref)
+  const view = serverId
+    ? "server"
+    : routePlan.route === "me-threads" || routePlan.route === "me-thread-detail"
+      ? "threads"
+      : "dm"
   const queryClient = useQueryClient()
   const currentUser = useCurrentUser()
   const ownerDeleteRouteScope = useMemo(() => serverId ? {
@@ -32,7 +38,7 @@ export function CommunityRouteFrame({ sidebar, children }: {
   return (
     <ShellFrame
       key={currentUser.id}
-      view={serverId ? "server" : "dm"}
+      view={view}
       activeServerId={serverId ?? undefined}
       frameHref={frameHref}
       sidebar={renderSidebar}

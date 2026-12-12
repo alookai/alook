@@ -116,6 +116,7 @@ export {
   RuntimeModelDiscoveryResultSchema,
   SessionErrorFrameSchema,
   AgentActivityMessageSchema,
+  MachineTelemetryMessageSchema,
   AgentSessionMessageSchema,
   MachineHeartbeatAckMessageSchema,
   DiagnosticCommandAckMessageSchema,

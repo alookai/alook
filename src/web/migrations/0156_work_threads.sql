@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS work_thread_meta (
   archived_at TEXT,
   queued_json TEXT,
   last_usage_json TEXT,
+  total_usage_json TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -54,3 +55,23 @@ CREATE INDEX IF NOT EXISTS idx_work_thread_meta_project
 
 CREATE INDEX IF NOT EXISTS idx_work_thread_meta_machine_status
   ON work_thread_meta(machine_id, status);
+
+CREATE TABLE IF NOT EXISTS work_thread_daily_token_usage (
+  machine_id TEXT NOT NULL,
+  owner_user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  input_tokens INTEGER CHECK (input_tokens IS NULL OR (typeof(input_tokens) = 'integer' AND input_tokens >= 0)),
+  output_tokens INTEGER CHECK (output_tokens IS NULL OR (typeof(output_tokens) = 'integer' AND output_tokens >= 0)),
+  cache_tokens INTEGER CHECK (cache_tokens IS NULL OR (typeof(cache_tokens) = 'integer' AND cache_tokens >= 0)),
+  active_ms INTEGER CHECK (active_ms IS NULL OR (typeof(active_ms) = 'integer' AND active_ms >= 0)),
+  breakdowns TEXT CHECK (
+    breakdowns IS NULL
+    OR (json_valid(breakdowns) AND json_type(breakdowns) = 'array' AND json_array_length(breakdowns) BETWEEN 1 AND 32)
+  ),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (machine_id, day),
+  CHECK (day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')
+);
+
+CREATE INDEX IF NOT EXISTS idx_work_thread_daily_token_usage_owner_day
+  ON work_thread_daily_token_usage(owner_user_id, day);

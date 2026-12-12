@@ -7,12 +7,13 @@ import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { lastChannelKey, resolveCommunityLandingHref } from "@/lib/community/navigation/last-channel"
 import { lastMeLocationKey } from "@/lib/community/navigation/last-me-location"
+import { lastWorkThreadKey, resolveWorkThreadsLandingHref } from "@/lib/community/navigation/last-work-thread"
 import { readNavigationMemory, subscribeNavigationMemory } from "@/lib/community/navigation/navigation-memory"
 
-type RailHrefsSnapshot = { homeHref: string; serverHrefs: Record<string, string> }
+type RailHrefsSnapshot = { homeHref: string; threadsHref: string; serverHrefs: Record<string, string> }
 
 function sameRailHrefsSnapshot(left: RailHrefsSnapshot | null, right: RailHrefsSnapshot): boolean {
-  if (!left || left.homeHref !== right.homeHref) return false
+  if (!left || left.homeHref !== right.homeHref || left.threadsHref !== right.threadsHref) return false
   const leftKeys = Object.keys(left.serverHrefs)
   const rightKeys = Object.keys(right.serverHrefs)
   if (leftKeys.length !== rightKeys.length) return false
@@ -99,8 +100,18 @@ export function useCommunityRailHrefs(servers: readonly { id: string }[], breakp
       ids.push(channel.id)
       channelsByServer.set(channel.serverId, ids)
     }
+    const storedMeLeaf = readNavigationMemory(lastMeLocationKey())
+    const storedWorkThreadId = readNavigationMemory(lastWorkThreadKey())
     const next: RailHrefsSnapshot = {
-      homeHref: resolveCommunityLandingHref({ serverId: null, last: readNavigationMemory(lastMeLocationKey()), breakpoint }),
+      homeHref: resolveCommunityLandingHref({
+        serverId: null,
+        last: storedMeLeaf === "threads" ? null : storedMeLeaf,
+        breakpoint,
+      }),
+      threadsHref: resolveWorkThreadsLandingHref({
+        lastThreadId: storedWorkThreadId,
+        breakpoint,
+      }),
       serverHrefs: Object.fromEntries(servers.map(({ id }) => [id,
         communityServerLandingHref(registry, id, readNavigationMemory(lastChannelKey(id)), breakpoint, channelsByServer.get(id) ?? []),
       ])),
@@ -112,6 +123,7 @@ export function useCommunityRailHrefs(servers: readonly { id: string }[], breakp
   const getServerSnapshot = useCallback((): RailHrefsSnapshot => {
     const next: RailHrefsSnapshot = {
       homeHref: resolveCommunityLandingHref({ serverId: null, last: null, breakpoint }),
+      threadsHref: resolveWorkThreadsLandingHref({ lastThreadId: null, breakpoint }),
       serverHrefs: Object.fromEntries(servers.map(({ id }) => [id,
         resolveCommunityLandingHref({ serverId: id, last: null, breakpoint }),
       ])),

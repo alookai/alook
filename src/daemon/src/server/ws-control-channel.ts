@@ -1,5 +1,5 @@
 
-import { AgentWakeCommandSchema, type PiiResultFrame, BotAuditEventAckFrameSchema } from "@alook/shared";
+import { AgentWakeCommandSchema, type HostMachineTelemetry, type PiiResultFrame, BotAuditEventAckFrameSchema } from "@alook/shared";
 import type { WorkUplinkFrame } from "@alook/shared/community-cli-contract";
 import type {
   HostControlChannel,
@@ -113,6 +113,7 @@ type OutboundFrame =
   | ({ type: "ready" } & HostReady)
   | { type: "agent_session"; agentId: AgentId; sessionId: string; launchId: string }
   | ({ type: "agent_activity" } & HostAgentActivity)
+  | ({ type: "machine_telemetry" } & HostMachineTelemetry)
   | {
       type: "agent_wake_ack";
       agentId: AgentId;
@@ -377,6 +378,14 @@ export class WsControlChannel implements HostControlChannel {
       this.wakeCoordinator.recordAgentActivity(info.agentId, info.state);
     }
     this.sendFrame({ type: "agent_activity", ...info });
+  }
+
+  reportMachineTelemetry(info: HostMachineTelemetry): boolean {
+    if (this.closedByUser || this.authRejected || this.statusValue !== "open" || !this.ws) {
+      return false;
+    }
+    this.sendFrame({ type: "machine_telemetry", ...info });
+    return true;
   }
 
   /**

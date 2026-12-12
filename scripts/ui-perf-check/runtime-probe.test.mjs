@@ -625,6 +625,7 @@ test('runWorkThreadsProbe exercises virtualized scrolling, heavy 2-tier expand, 
 
   const startIdx = events.indexOf('trace:start:work_threads')
   const traced = events.slice(startIdx + 1, events.indexOf('trace:end:work_threads'))
+  assert.ok(traced.includes('click:[data-testid="community-server-rail-threads"]'))
   assert.ok(traced.includes('type:PerfNarrow'))
   assert.ok(traced.includes('click:[data-testid="work-archived-toggle"]'))
   assert.ok(traced.includes('click:[data-testid="work-add-project-button"]'))

@@ -1,5 +1,5 @@
 import { desc, sql } from "drizzle-orm";
-import { check, index, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { nanoid } from "nanoid";
 import { user } from "./schema";
 import { communityChannel } from "./community-schema";
@@ -63,6 +63,7 @@ export const workThreadMeta = sqliteTable(
     archivedAt: text("archived_at"),
     queuedJson: text("queued_json"),
     lastUsageJson: text("last_usage_json"),
+    totalUsageJson: text("total_usage_json"),
     createdAt: text("created_at").notNull().$defaultFn(() => new Date().toISOString()),
     updatedAt: text("updated_at").notNull().$defaultFn(() => new Date().toISOString()),
   },
@@ -73,6 +74,27 @@ export const workThreadMeta = sqliteTable(
       .on(t.projectId)
       .where(sql`${t.projectId} IS NOT NULL`),
     index("idx_work_thread_meta_machine_status").on(t.machineId, t.status),
+  ],
+);
+
+export const workThreadDailyTokenUsage = sqliteTable(
+  "work_thread_daily_token_usage",
+  {
+    machineId: text("machine_id").notNull(),
+    ownerUserId: text("owner_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    day: text("day").notNull(),
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
+    cacheTokens: integer("cache_tokens"),
+    activeMs: integer("active_ms"),
+    breakdowns: text("breakdowns"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.machineId, t.day] }),
+    index("idx_work_thread_daily_token_usage_owner_day").on(t.ownerUserId, t.day),
   ],
 );
 

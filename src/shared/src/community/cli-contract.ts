@@ -96,8 +96,8 @@ import { RuntimeModelDiscoveryCommandSchema } from "../models/runtime-models-con
 import type { RuntimeModelDiscoveryCommand, RuntimeModelDiscoveryError } from "../models/runtime-models-contract";
 export { RUNTIME_MODEL_DISCOVERY_CAPABILITY } from "../models/runtime-models-contract";
 import type {
-  DailyUsageSnapshot,
-  ProviderQuotaSnapshot,
+  DailyUsageSnapshot, HostMachineTelemetry,
+  ProviderQuotaSnapshot, WorkThreadDailyUsageSnapshot,
 } from "../models/provider-telemetry";
 
 /* ------------------------------------------------------------------ */
@@ -1136,7 +1136,7 @@ export interface HostAgentActivity {
   state: AgentActivityState;
   usageTimeZone?: string;
   usageDay?: string;
-  dailyUsage?: DailyUsageSnapshot[];
+  dailyUsage?: DailyUsageSnapshot[]; workThreadUsage?: WorkThreadDailyUsageSnapshot[];
   quota?: ProviderQuotaSnapshot;
   modelObservation?: import("../models/model-observation").AgentModelReport;
 }
@@ -1225,7 +1225,7 @@ export interface HostControlChannel {
    * Report a bot's derived activity state after it changes. Optional so the
    * local mock channel can omit it.
    */
-  reportAgentActivity?(info: HostAgentActivity): Promise<void>;
+  reportAgentActivity?(info: HostAgentActivity): Promise<void>; reportMachineTelemetry?(info: HostMachineTelemetry): boolean;
   /**
    * Report a bot audit event upward. Automatic idle-reset completions are
    * retained and replayed by the real WS channel until the server acknowledges

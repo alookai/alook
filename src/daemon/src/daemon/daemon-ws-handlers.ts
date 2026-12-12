@@ -119,6 +119,7 @@ export interface RegisterDaemonWsHandlersDeps {
   getFollowWatchdog: () => ChannelFollowWatchdog | null;
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
   refreshMachineQuotas: () => void;
+  onWorkThreadUsageResync?: () => void;
 }
 
 export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): void {
@@ -279,5 +280,6 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     void recovery.resyncPendingDiagnostics();
     void syncImTriggers();
     deps.refreshMachineQuotas();
+    deps.onWorkThreadUsageResync?.();
   });
 }

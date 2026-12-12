@@ -33,6 +33,8 @@ describe("community route", () => {
     ["/c/me/bots", "me-bots", "detail", "me", "bots"],
     ["/c/me/privacy", "me-privacy", "detail", "me", "privacy"],
     ["/c/me/schedule", "me-schedule", "detail", "me", "schedule"],
+    ["/c/me/threads", "me-threads", "list", "me", "work-threads"],
+    ["/c/me/threads/wt_1", "me-thread-detail", "detail", "me", "work-thread"],
     ["/c/me/dm_1", "dm-detail", "detail", "me", "dm"],
     ["/c/channels/s1", "server-root", "list", "server", "server-landing"],
     ["/c/channels/s1/c1", "server-detail", "detail", "server", "server-conversation"],
@@ -94,6 +96,8 @@ describe("community route", () => {
     ["/c/me/friends", "detail", "/c/me"],
     ["/c/me/machines", "detail", "/c/me"],
     ["/c/me/schedule", "detail", "/c/me"],
+    ["/c/me/threads", "list", null],
+    ["/c/me/threads/wt_1", "detail", "/c/me/threads"],
     ["/c/me/dm_1", "detail", "/c/me"],
     ["/c/channels/server_1", "list", null],
     ["/c/channels/server_1/channel_1", "detail", "/c/channels/server_1"],
@@ -236,6 +240,28 @@ describe("community route", () => {
       committedFrame: { ...normalizeCommunityHref("/c/me/dm1"), revision: 2 },
       targetHref: "/c/me/dm2", pending: true, targetReady: true,
     }).main).toEqual({ kind: "dm-route", href: "/c/me/dm2", dmId: "dm2" })
+  })
+
+  it("projects the ServerRail target view immediately when switching between Home, Threads, and Servers", () => {
+    expect(resolveCommunityCheckpointPlan({
+      committedFrame: { ...normalizeCommunityHref("/c/me/friends"), revision: 2 },
+      targetHref: "/c/me/threads", pending: true, targetReady: true,
+    }).rail).toEqual({ kind: "target", view: "threads" })
+
+    expect(resolveCommunityCheckpointPlan({
+      committedFrame: { ...normalizeCommunityHref("/c/me/threads/wt_1"), revision: 2 },
+      targetHref: "/c/me/friends", pending: true, targetReady: true,
+    }).rail).toEqual({ kind: "target", view: "dm" })
+
+    expect(resolveCommunityCheckpointPlan({
+      committedFrame: { ...normalizeCommunityHref("/c/channels/s1/c1"), revision: 2 },
+      targetHref: "/c/me/threads", pending: true, targetReady: false,
+    }).rail).toEqual({ kind: "target", view: "threads" })
+
+    expect(resolveCommunityCheckpointPlan({
+      committedFrame: { ...normalizeCommunityHref("/c/me/threads/wt_1"), revision: 2 },
+      targetHref: "/c/me/threads/wt_2", pending: true, targetReady: true,
+    }).rail).toEqual({ kind: "keep" })
   })
 
   it("keeps a public invite outside the authenticated target consumers", () => {

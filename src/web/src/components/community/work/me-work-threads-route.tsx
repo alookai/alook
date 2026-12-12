@@ -9,10 +9,12 @@ import { useCommunityRouter } from "@/contexts/community/module-route"
 import { MessageHeader, MessageHeaderMobileBack } from "@/components/community/channels/message-header"
 import { Button } from "@/components/ui/button"
 import { useMachines } from "@/hooks/community/use-machines"
+import { useBreakpoint } from "@/hooks/use-mobile"
 import { pickDefaultWorkRuntime, useCreateWorkThread, useWorkThreadRouteSync, useWorkThreads } from "@/hooks/community/use-work-threads"
 import { useLocalWorkBridgeSubscription } from "@/hooks/community/use-work-local-win"
 import { workThreadHref, workThreadsHref } from "@/lib/community/navigation/community-route"
 import { COMMUNITY_COLD_ENTRY_FALLBACK, consumeCommunityColdEntryFailure } from "@/lib/community/navigation/last-community-route"
+import { clearLastWorkThreadId, getLastWorkThreadId, setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
 import { toastApiError } from "@/lib/api/client"
 import { useUiHandlers } from "@/stores/community"
 import { AddWorkProjectDialog } from "./add-work-project-dialog"
@@ -26,6 +28,7 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
   const router = useCommunityRouter()
   const uiHandlers = useUiHandlers()
   const currentUser = useCurrentUser()
+  const breakpoint = useBreakpoint()
   const { data } = useWorkThreads()
   const { machines } = useMachines()
   const createThread = useCreateWorkThread()
@@ -38,29 +41,51 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
     [channelId, threads],
   )
 
+  const defaultDesktopChannelId = !channelId && breakpoint === "desktop"
+    ? (() => {
+        const remembered = getLastWorkThreadId()
+        if (remembered && activeThreads.some((t) => t.channelId === remembered)) {
+          return remembered
+        }
+        return activeThreads[0]?.channelId ?? null
+      })()
+    : null
+
   const handleReplaceRoute = useCallback((href: string) => { router.replace(href) }, [router])
   useLocalWorkBridgeSubscription(routeCommitted, currentUser.id)
   useWorkThreadRouteSync({
     userId: currentUser.id,
     channelId,
     hasActiveThread,
-    firstChannelId: activeThreads[0]?.channelId ?? null,
+    firstChannelId: defaultDesktopChannelId,
     routeCommitted,
     onReplace: handleReplaceRoute,
   })
 
-  const handleMobileBack = useCallback(() => { uiHandlers.goBackMobile("/c/me") }, [uiHandlers])
+  const handleMobileBack = useCallback(() => { uiHandlers.goBackMobile(workThreadsHref()) }, [uiHandlers])
   const handleColdEntryMissing = useCallback(() => {
+    const wasRemembered = Boolean(channelId && getLastWorkThreadId() === channelId)
+    if (channelId) clearLastWorkThreadId(channelId)
     if (channelId && consumeCommunityColdEntryFailure(currentUser.id, workThreadHref(channelId))) {
       router.replace(COMMUNITY_COLD_ENTRY_FALLBACK)
+      return
     }
-  }, [channelId, currentUser.id, router])
+    if (wasRemembered) {
+      const fallback = breakpoint === "desktop"
+        ? activeThreads.find((t) => t.channelId !== channelId)
+        : undefined
+      if (fallback) setLastWorkThreadId(fallback.channelId)
+      router.replace(fallback ? workThreadHref(fallback.channelId) : workThreadsHref())
+    }
+  }, [activeThreads, breakpoint, channelId, currentUser.id, router])
   const handleDeleted = useCallback(() => {
+    if (channelId) clearLastWorkThreadId(channelId)
     if (channelId && consumeCommunityColdEntryFailure(currentUser.id, workThreadHref(channelId))) {
       router.replace(COMMUNITY_COLD_ENTRY_FALLBACK)
       return
     }
     const fallback = activeThreads.find((t) => t.channelId !== channelId)
+    if (fallback) setLastWorkThreadId(fallback.channelId)
     router.replace(fallback ? workThreadHref(fallback.channelId) : workThreadsHref())
   }, [activeThreads, channelId, currentUser.id, router])
 

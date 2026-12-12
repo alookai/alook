@@ -138,6 +138,7 @@ export const WorkThreadSummarySchema = z.object({
   archivedAt: z.string().nullable().optional(),
   queuedPrompts: z.array(WorkQueuedPromptSchema).max(WORK_THREAD_MAX_QUEUED_PROMPTS).optional(),
   lastUsage: WorkSessionUsageSchema.nullable().optional(),
+  totalUsage: WorkSessionUsageSchema.nullable().optional(),
   pendingInput: WorkPendingInputSchema.nullable().optional(),
   sessionPhase: WorkSessionPhaseSchema.optional(),
   subagents: z.array(WorkSubagentProgressSchema).max(WORK_THREAD_MAX_SUBAGENTS).optional(),

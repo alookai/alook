@@ -18,6 +18,7 @@ import {
 } from "../../../community/work-threads";
 import { createMessage, getMessageByAuthorAndNonce } from "./message";
 import { parseQueuedPrompts, toWorkThreadRecord, type WorkThreadRecord } from "./work-thread-local-sync";
+import { buildAccumulateTotalUsageSql } from "./work-thread-usage";
 
 const MAX_QUEUE_CAS_ATTEMPTS = 3;
 
@@ -50,6 +51,11 @@ export {
   updateWorkProject,
   deleteWorkProject,
 } from "./work-project";
+export {
+  getWorkThreadDailyUsage,
+  type WorkThreadDailyUsageSummary,
+  type WorkThreadUsageDay,
+} from "./work-thread-usage";
 
 export async function listWorkThreadsForOwner(
   db: Database,
@@ -170,6 +176,7 @@ export async function createWorkThread(
       archivedAt: null,
       queuedJson: null,
       lastUsageJson: null,
+      totalUsageJson: null,
       createdAt: now,
       updatedAt: now,
     }),
@@ -194,6 +201,7 @@ export async function createWorkThread(
     archivedAt: null,
     queuedPrompts: [],
     lastUsage: null,
+    totalUsage: null,
     lastMessageAt: null,
     createdAt: now,
     updatedAt: now,
@@ -539,7 +547,10 @@ export async function completeWorkTurn(
         ? { gitBranch: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${input.gitBranch} ELSE ${workThreadMeta.gitBranch} END` }
         : {}),
       ...(input.usage !== undefined
-        ? { lastUsageJson: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${JSON.stringify(input.usage)} ELSE ${workThreadMeta.lastUsageJson} END` }
+        ? {
+            lastUsageJson: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${JSON.stringify(input.usage)} ELSE ${workThreadMeta.lastUsageJson} END`,
+            totalUsageJson: buildAccumulateTotalUsageSql(workThreadMeta.totalUsageJson, input.turnId, input.usage),
+          }
         : {}),
       // Only transition active state when this turn is still the active turn.
       status: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${input.status === "failed" ? "failed" : "idle"} ELSE ${workThreadMeta.status} END`,

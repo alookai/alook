@@ -4,7 +4,7 @@ import { createMigratedDb } from "../helpers/migrated-db";
 import { user } from "../../src/db/schema";
 import { communityAttachment, communityChannel, communityMessage, communityMessageAttachment } from "../../src/db/community-schema";
 import { communityMachine } from "../../src/db/community-machine-schema";
-import { workThreadMeta } from "../../src/db/work-threads-schema";
+import { workThreadDailyTokenUsage, workThreadMeta } from "../../src/db/work-threads-schema";
 import {
   WORK_TOOL_DIFF_PREVIEW_MAX_BYTES,
   WORK_TOOL_OUTPUT_PREVIEW_MAX_BYTES,
@@ -871,5 +871,491 @@ describe("work threads on migrated SQLite", () => {
     expect(afterWaitDel?.machineId).toBeNull();
     expect(afterWaitDel?.status).toBe("failed");
     expect(afterWaitDel?.activeTurnId).toBeNull();
+  });
+
+  it("accumulates thread totalUsage across turns idempotently by turnId while preserving lastUsage context", async () => {
+    const { db } = database;
+    const thread = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "claude",
+      model: "claude-sonnet-4-6",
+    });
+    expect(thread.totalUsage).toBeNull();
+
+    // Turn 1 via standard completeWorkTurn
+    await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_cum_1",
+    });
+    const t1 = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_cum_1",
+      status: "completed",
+      finalText: "First reply",
+      blocks: [{ kind: "text", text: "First reply" }],
+      usage: {
+        inputTokens: 1_000,
+        outputTokens: 250,
+        cacheReadTokens: 400,
+        contextTokens: 1_400,
+        contextWindow: 200_000,
+        contextPercent: 0.7,
+      },
+    });
+    expect(t1 && !t1.isDuplicate).toBe(true);
+    expect(t1?.thread.lastUsage).toEqual({
+      inputTokens: 1_000,
+      outputTokens: 250,
+      cacheReadTokens: 400,
+      contextTokens: 1_400,
+      contextWindow: 200_000,
+      contextPercent: 0.7,
+    });
+    expect(t1?.thread.totalUsage).toEqual({
+      inputTokens: 1_000,
+      outputTokens: 250,
+      cacheReadTokens: 400,
+    });
+
+    // Duplicate completeWorkTurn for turn_cum_1 MUST NOT double-count
+    const t1Dup = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_cum_1",
+      status: "completed",
+      finalText: "First reply",
+      blocks: [{ kind: "text", text: "First reply" }],
+      usage: {
+        inputTokens: 1_000,
+        outputTokens: 250,
+        cacheReadTokens: 400,
+      },
+    });
+    expect(t1Dup?.isDuplicate).toBe(true);
+    expect(t1Dup?.thread.totalUsage).toEqual({
+      inputTokens: 1_000,
+      outputTokens: 250,
+      cacheReadTokens: 400,
+    });
+
+    // Turn 2 via completeWorkTurn with cacheWriteTokens + new contextPercent
+    await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_cum_2",
+    });
+    const t2 = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_cum_2",
+      status: "completed",
+      finalText: "Second reply",
+      blocks: [{ kind: "text", text: "Second reply" }],
+      usage: {
+        inputTokens: 2_500,
+        outputTokens: 600,
+        cacheReadTokens: 1_100,
+        cacheWriteTokens: 300,
+        contextTokens: 3_900,
+        contextWindow: 200_000,
+        contextPercent: 2.0,
+      },
+    });
+    expect(t2?.thread.lastUsage).toEqual({
+      inputTokens: 2_500,
+      outputTokens: 600,
+      cacheReadTokens: 1_100,
+      cacheWriteTokens: 300,
+      contextTokens: 3_900,
+      contextWindow: 200_000,
+      contextPercent: 2.0,
+    });
+    expect(t2?.thread.totalUsage).toEqual({
+      inputTokens: 3_500,
+      outputTokens: 850,
+      cacheReadTokens: 1_500,
+      cacheWriteTokens: 300,
+    });
+
+    // Turn 3 via Local-Win reconcileUnsyncedLocalWorkTurn + duplicate retry
+    const t3 = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_cum_3",
+      status: "completed",
+      finalText: "Local-win reply",
+      blocks: [{ kind: "text", text: "Local-win reply" }],
+      usage: {
+        inputTokens: 500,
+        outputTokens: 150,
+        cacheWriteTokens: 50,
+        contextTokens: 4_500,
+        contextWindow: 200_000,
+        contextPercent: 2.3,
+      },
+      localOrigin: { prompt: "Local prompt", clientNonce: "local-nonce-cum-3" },
+    });
+    expect(t3 && !t3.alreadyPersisted).toBe(true);
+    expect(t3?.thread.lastUsage?.contextPercent).toBe(2.3);
+    expect(t3?.thread.totalUsage).toEqual({
+      inputTokens: 4_000,
+      outputTokens: 1_000,
+      cacheReadTokens: 1_500,
+      cacheWriteTokens: 350,
+    });
+
+    const t3Dup = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_cum_3",
+      status: "completed",
+      finalText: "Local-win reply",
+      blocks: [{ kind: "text", text: "Local-win reply" }],
+      usage: { inputTokens: 500, outputTokens: 150, cacheWriteTokens: 50 },
+      localOrigin: { prompt: "Local prompt", clientNonce: "local-nonce-cum-3" },
+    });
+    expect(t3Dup?.alreadyPersisted).toBe(true);
+    expect(t3Dup?.thread.totalUsage).toEqual({
+      inputTokens: 4_000,
+      outputTokens: 1_000,
+      cacheReadTokens: 1_500,
+      cacheWriteTokens: 350,
+    });
+
+    // Turn 4 via Local-Win with empty assistant payload (no assistant message nonce): retried twice, MUST NOT double-count
+    const t4First = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_cum_4_empty",
+      status: "interrupted",
+      finalText: "",
+      blocks: [],
+      usage: { inputTokens: 200, outputTokens: 50 },
+      localOrigin: { prompt: "Interrupted local prompt", clientNonce: "local-nonce-cum-4" },
+    });
+    expect(t4First?.thread.totalUsage).toEqual({
+      inputTokens: 4_200,
+      outputTokens: 1_050,
+      cacheReadTokens: 1_500,
+      cacheWriteTokens: 350,
+    });
+
+    const t4Retry = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_cum_4_empty",
+      status: "interrupted",
+      finalText: "",
+      blocks: [],
+      usage: { inputTokens: 200, outputTokens: 50 },
+      localOrigin: { prompt: "Interrupted local prompt", clientNonce: "local-nonce-cum-4" },
+    });
+    expect(t4Retry?.alreadyPersisted).toBe(true);
+    expect(t4Retry?.thread.totalUsage).toEqual({
+      inputTokens: 4_200,
+      outputTokens: 1_050,
+      cacheReadTokens: 1_500,
+      cacheWriteTokens: 350,
+    });
+
+    const listed = await workThread.listWorkThreadsForOwner(db, "owner");
+    const summary = listed.find((item) => item.channelId === thread.channelId);
+    expect(summary?.totalUsage).toEqual({
+      inputTokens: 4_200,
+      outputTokens: 1_050,
+      cacheReadTokens: 1_500,
+      cacheWriteTokens: 350,
+    });
+  });
+
+  it("aggregates pre-aggregated daily Work Threads usage across multiple machines with strict owner isolation", async () => {
+    const { db, sqlite } = database;
+    sqlite
+      .prepare("UPDATE product_plan_entitlement SET value_json = ? WHERE plan_id = ? AND entitlement_key = ?")
+      .run("5", "free", "machines.max");
+    await db.insert(communityMachine).values([
+      {
+        id: "mach-2",
+        userId: "owner",
+        displayName: "Linux Box",
+        status: "online",
+        availableRuntimes: [{ id: "codex-app", name: "Codex", models: ["gpt-5.4"] }],
+      },
+      {
+        id: "mach-stranger",
+        userId: "stranger",
+        displayName: "Stranger Mac",
+        status: "online",
+        availableRuntimes: [{ id: "claude", name: "Claude Code", models: ["claude-opus-4-6"] }],
+      },
+    ]).run();
+
+    const now = new Date("2026-12-13T12:00:00.000Z");
+    await db.insert(workThreadDailyTokenUsage).values([
+      {
+        machineId: "mach-1",
+        ownerUserId: "owner",
+        day: "2026-12-12",
+        inputTokens: 1_000,
+        outputTokens: 300,
+        cacheTokens: 200,
+        activeMs: 12_000,
+        breakdowns: JSON.stringify([
+          {
+            backendId: "claude",
+            model: "claude-sonnet-4-6",
+            metrics: { input: 1_000, output: 300, cache: 200, cacheRead: 150, cacheWrite: 50, activeMs: 12_000 },
+          },
+        ]),
+        updatedAt: "2026-12-12T20:00:00.000Z",
+      },
+      {
+        machineId: "mach-2",
+        ownerUserId: "owner",
+        day: "2026-12-12",
+        inputTokens: 2_500,
+        outputTokens: 700,
+        cacheTokens: 500,
+        activeMs: 8_000,
+        breakdowns: JSON.stringify([
+          {
+            backendId: "claude",
+            model: "claude-sonnet-4-6",
+            metrics: { input: 1_500, output: 400, cache: 500, cacheRead: 500, cacheWrite: 0, activeMs: 5_000 },
+          },
+          {
+            backendId: "codex-app",
+            model: "gpt-5.4",
+            metrics: { input: 1_000, output: 300, cache: 0, activeMs: 3_000 },
+          },
+        ]),
+        updatedAt: "2026-12-12T21:00:00.000Z",
+      },
+      {
+        machineId: "mach-1",
+        ownerUserId: "owner",
+        day: "2026-12-13",
+        inputTokens: 400,
+        outputTokens: 100,
+        cacheTokens: 50,
+        activeMs: 4_000,
+        breakdowns: JSON.stringify([
+          {
+            backendId: "claude",
+            model: "claude-sonnet-4-6",
+            metrics: { input: 400, output: 100, cache: 50, activeMs: 4_000 },
+          },
+        ]),
+        updatedAt: "2026-12-13T10:00:00.000Z",
+      },
+      // Old row outside 7-day window
+      {
+        machineId: "mach-1",
+        ownerUserId: "owner",
+        day: "2026-11-20",
+        inputTokens: 9_999,
+        outputTokens: 9_999,
+        cacheTokens: 0,
+        activeMs: 9_999,
+        breakdowns: null,
+        updatedAt: "2026-11-20T10:00:00.000Z",
+      },
+      // Stranger row MUST never leak to owner
+      {
+        machineId: "mach-stranger",
+        ownerUserId: "stranger",
+        day: "2026-12-13",
+        inputTokens: 88_888,
+        outputTokens: 77_777,
+        cacheTokens: 66_666,
+        activeMs: 55_555,
+        breakdowns: null,
+        updatedAt: "2026-12-13T11:00:00.000Z",
+      },
+    ]).run();
+
+    const week = await workThread.getWorkThreadDailyUsage(db, "owner", { days: 7, now });
+    expect(week.windowDays).toBe(7);
+    expect(week.days).toEqual([
+      {
+        day: "2026-12-12",
+        metrics: { input: 3_500, output: 1_000, cache: 700, activeMs: 20_000 },
+        breakdowns: [
+          {
+            backendId: "claude",
+            model: "claude-sonnet-4-6",
+            metrics: { input: 2_500, output: 700, cache: 700, cacheRead: 650, cacheWrite: 50, activeMs: 17_000 },
+          },
+          {
+            backendId: "codex-app",
+            model: "gpt-5.4",
+            metrics: { input: 1_000, output: 300, cache: 0, activeMs: 3_000 },
+          },
+        ],
+      },
+      {
+        day: "2026-12-13",
+        metrics: { input: 400, output: 100, cache: 50, activeMs: 4_000 },
+        breakdowns: [
+          {
+            backendId: "claude",
+            model: "claude-sonnet-4-6",
+            metrics: { input: 400, output: 100, cache: 50, activeMs: 4_000 },
+          },
+        ],
+      },
+    ]);
+    expect(week.totals).toEqual({
+      input: 3_900,
+      output: 1_100,
+      cache: 750,
+      activeMs: 24_000,
+    });
+    expect(week.breakdowns).toEqual([
+      {
+        backendId: "claude",
+        model: "claude-sonnet-4-6",
+        metrics: { input: 2_900, output: 800, cache: 750, cacheRead: 650, cacheWrite: 50, activeMs: 21_000 },
+      },
+      {
+        backendId: "codex-app",
+        model: "gpt-5.4",
+        metrics: { input: 1_000, output: 300, cache: 0, activeMs: 3_000 },
+      },
+    ]);
+
+    // Clamping days: 0 -> 1, 999 -> 30
+    const oneDay = await workThread.getWorkThreadDailyUsage(db, "owner", { days: 0, now });
+    expect(oneDay.windowDays).toBe(1);
+    expect(oneDay.days.map((d) => d.day)).toEqual(["2026-12-13"]);
+
+    const thirtyDays = await workThread.getWorkThreadDailyUsage(db, "owner", { days: 999, now });
+    expect(thirtyDays.windowDays).toBe(30);
+    expect(thirtyDays.days.map((d) => d.day)).toEqual(["2026-11-20", "2026-12-12", "2026-12-13"]);
+
+    // P1-2: deleting a community_machine MUST preserve historical work_thread_daily_token_usage rows
+    await machineQueries.deleteMachineForUser(db, "owner", "mach-1");
+    const afterMachineDelete = await workThread.getWorkThreadDailyUsage(db, "owner", { days: 7, now });
+    expect(afterMachineDelete.totals).toEqual({
+      input: 3_900,
+      output: 1_100,
+      cache: 750,
+      activeMs: 24_000,
+    });
+  });
+
+  it("P1-1: never double-counts totalUsage or clobbers lastUsage/status when replaying an earlier empty-assistant Local-Win turn after a later turn", async () => {
+    const { db } = database;
+    const thread = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "claude",
+      model: "claude-sonnet-4-6",
+    });
+
+    // t1: empty assistant payload with usage (status: failed)
+    const t1 = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_p1_empty_1",
+      status: "failed",
+      finalText: "",
+      blocks: [],
+      usage: { inputTokens: 200, outputTokens: 50, cacheReadTokens: 30 },
+      localOrigin: { prompt: "Silent turn 1", clientNonce: "local-p1-1" },
+    });
+    expect(t1?.alreadyPersisted).toBe(false);
+    expect(t1?.thread.status).toBe("failed");
+    expect(t1?.thread.totalUsage).toEqual({ inputTokens: 200, outputTokens: 50, cacheReadTokens: 30 });
+
+    // t2: normal completed turn with usage (moves status to idle, updates lastUsage & totalUsage)
+    await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_p1_normal_2",
+    });
+    const t2 = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_p1_normal_2",
+      status: "completed",
+      finalText: "Turn 2 done",
+      blocks: [{ kind: "text", text: "Turn 2 done" }],
+      usage: { inputTokens: 600, outputTokens: 150, contextTokens: 750, contextPercent: 0.4 },
+    });
+    expect(t2 && !t2.isDuplicate).toBe(true);
+    expect(t2?.thread.status).toBe("idle");
+    expect(t2?.thread.totalUsage).toEqual({ inputTokens: 800, outputTokens: 200, cacheReadTokens: 30 });
+
+    // Replay t1 after t2: MUST return alreadyPersisted=true without double-counting totalUsage or clobbering lastUsage/status
+    const replayT1 = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_p1_empty_1",
+      status: "failed",
+      finalText: "",
+      blocks: [],
+      usage: { inputTokens: 200, outputTokens: 50, cacheReadTokens: 30 },
+      localOrigin: { prompt: "Silent turn 1", clientNonce: "local-p1-1" },
+    });
+    expect(replayT1?.alreadyPersisted).toBe(true);
+    const persisted = await workThread.getWorkThreadForOwner(db, "owner", thread.channelId);
+    expect(persisted?.status).toBe("idle");
+    expect(persisted?.lastUsage).toEqual({ inputTokens: 600, outputTokens: 150, contextTokens: 750, contextPercent: 0.4 });
+    expect(persisted?.totalUsage).toEqual({ inputTokens: 800, outputTokens: 200, cacheReadTokens: 30 });
+  });
+
+  it("P2-4: enforces exact N-day cutoff on sparse work_thread_daily_token_usage rows without leaking day N+1", async () => {
+    const { db } = database;
+    const now = new Date("2026-12-13T12:00:00.000Z");
+    await db.insert(workThreadDailyTokenUsage).values([
+      // Day N+1 for days=7 (2026-12-06 is 8 days inclusive before 2026-12-13)
+      {
+        machineId: "mach-1",
+        ownerUserId: "owner",
+        day: "2026-12-06",
+        inputTokens: 999,
+        outputTokens: 111,
+        cacheTokens: 0,
+        activeMs: 1_000,
+        breakdowns: null,
+        updatedAt: "2026-12-06T12:00:00.000Z",
+      },
+      // Exact boundary day N for days=7 (2026-12-07)
+      {
+        machineId: "mach-1",
+        ownerUserId: "owner",
+        day: "2026-12-07",
+        inputTokens: 100,
+        outputTokens: 25,
+        cacheTokens: 10,
+        activeMs: 2_000,
+        breakdowns: null,
+        updatedAt: "2026-12-07T12:00:00.000Z",
+      },
+      // Today (2026-12-13)
+      {
+        machineId: "mach-1",
+        ownerUserId: "owner",
+        day: "2026-12-13",
+        inputTokens: 300,
+        outputTokens: 75,
+        cacheTokens: 20,
+        activeMs: 3_000,
+        breakdowns: null,
+        updatedAt: "2026-12-13T12:00:00.000Z",
+      },
+    ]).run();
+
+    const sevenDays = await workThread.getWorkThreadDailyUsage(db, "owner", { days: 7, now });
+    expect(sevenDays.days.map((d) => d.day)).toEqual(["2026-12-07", "2026-12-13"]);
+    expect(sevenDays.totals).toEqual({ input: 400, output: 100, cache: 30, activeMs: 5_000 });
+
+    // Sparse days=1 check: yesterday (2026-12-12) must not leak into days=1 on 2026-12-13
+    const nextDayNow = new Date("2026-12-14T12:00:00.000Z");
+    const emptyToday = await workThread.getWorkThreadDailyUsage(db, "owner", { days: 1, now: nextDayNow });
+    expect(emptyToday.days).toEqual([]);
+    expect(emptyToday.totals).toEqual({ input: 0, output: 0, cache: 0, activeMs: 0 });
   });
 });

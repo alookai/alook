@@ -22,6 +22,7 @@ import {
 } from "../../../community/work-threads";
 import { getOwnedAttachmentById } from "./attachment";
 import { createMessage, getMessageByAuthorAndNonce, isMessageAttachmentConflict } from "./message";
+import { buildAccumulateTotalUsageSql, parseTotalUsage } from "./work-thread-usage";
 
 export interface WorkThreadRecord extends WorkThreadSummary {
   ownerUserId: string;
@@ -109,6 +110,7 @@ export function toWorkThreadRecord(
     archivedAt: meta.archivedAt ?? null,
     queuedPrompts: parseQueuedPrompts(meta.queuedJson),
     lastUsage: parseSessionUsage(meta.lastUsageJson),
+    totalUsage: parseTotalUsage(meta.totalUsageJson),
     lastMessageAt: channel.lastMessageAt,
     createdAt: meta.createdAt,
     updatedAt: meta.updatedAt,
@@ -251,7 +253,10 @@ export async function reconcileUnsyncedLocalWorkTurn(
         ? { gitBranch: sql`CASE WHEN ${canUpdateActive} THEN ${input.gitBranch} ELSE ${workThreadMeta.gitBranch} END` }
         : {}),
       ...(input.usage !== undefined
-        ? { lastUsageJson: sql`CASE WHEN ${canUpdateActive} THEN ${JSON.stringify(input.usage)} ELSE ${workThreadMeta.lastUsageJson} END` }
+        ? {
+            lastUsageJson: sql`CASE WHEN ${canUpdateActive} THEN ${JSON.stringify(input.usage)} ELSE ${workThreadMeta.lastUsageJson} END`,
+            totalUsageJson: buildAccumulateTotalUsageSql(workThreadMeta.totalUsageJson, input.turnId, input.usage),
+          }
         : {}),
       status: sql`CASE WHEN ${canUpdateActive} THEN ${input.status === "failed" ? "failed" : "idle"} ELSE ${workThreadMeta.status} END`,
       activeTurnId: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN NULL ELSE ${workThreadMeta.activeTurnId} END`,
@@ -310,6 +315,14 @@ export async function reconcileUnsyncedLocalWorkTurn(
       throw error;
     }
   } else {
+    if (!userMessage && priorUser && existing.activeTurnId !== input.turnId) {
+      return {
+        alreadyPersisted: true,
+        assistantMessageId: null,
+        assistantSeq: null,
+        thread: existing,
+      };
+    }
     await db.batch([metaUpdate, ...projectUpdate] as never);
     if (!userMessage && priorUser) {
       const refreshed = (await getWorkThreadForMachine(db, input.channelId, input.machineId)) ?? existing;

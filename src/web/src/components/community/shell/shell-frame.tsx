@@ -208,6 +208,8 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
     navigation.push(dmHref(dmId))
   }, [navigation])
   const isHomeRoute = displayedModule.sidebar.kind === "me"
+    && displayedModule.route !== "me-threads"
+    && displayedModule.route !== "me-thread-detail"
   const pinnedDms = useShellPinnedDmsController({
     activeDmId,
     onPickDm: onPickPinnedDm,

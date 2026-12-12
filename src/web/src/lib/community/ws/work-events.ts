@@ -13,6 +13,7 @@ import {
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { retireCommunityChannelReading } from "@/lib/community-db/sync"
 import { reconcileFocusedMessageQueries } from "@/lib/community/messages/message-reconcile"
+import { clearLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
 import type { MessageWindowData } from "@/lib/community/models/message"
 import {
   clearWorkEventClientState,
@@ -263,6 +264,7 @@ export function patchCachedWorkThread(
 }
 
 export function pruneWorkThreadFromCache(queryClient: QueryClient, channelId: string): void {
+  clearLastWorkThreadId(channelId)
   deleteServerUpdatedAt(queryClient, channelId)
   deletePersistedTurnsForChannel(queryClient, channelId)
   clearWorkLiveTurn(channelId)

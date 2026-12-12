@@ -89,6 +89,26 @@ export const DailyUsageSnapshotSchema = z.object({
 }).strict();
 export type DailyUsageSnapshot = z.infer<typeof DailyUsageSnapshotSchema>;
 
+export const WorkThreadDailyUsageSnapshotSchema = z.object({
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  metrics: DailyUsageMetricsSchema,
+  breakdowns: DailyUsageBreakdownListSchema.optional(),
+}).strict();
+export type WorkThreadDailyUsageSnapshot = z.infer<typeof WorkThreadDailyUsageSnapshotSchema>;
+
+export const WorkThreadDailyUsageListSchema = z.array(WorkThreadDailyUsageSnapshotSchema)
+  .max(DAILY_TOKEN_USAGE_WINDOW_DAYS)
+  .refine(
+    (entries) => new Set(entries.map((entry) => entry.day)).size === entries.length,
+    { error: "duplicate work thread daily usage day" },
+  );
+
+export interface HostMachineTelemetry {
+  usageTimeZone?: string;
+  usageDay?: string;
+  workThreadUsage?: WorkThreadDailyUsageSnapshot[];
+}
+
 export const QuotaProductIdentitySchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("reported"), id: boundedText, displayName: boundedText }).strict(),
   z.object({ kind: z.literal("unknown"), displayName: boundedText }).strict(),

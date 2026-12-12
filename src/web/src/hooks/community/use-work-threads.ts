@@ -12,6 +12,7 @@ import { firstHealthyRuntimeId, normalizeRuntimes, type MachineSummary } from "@
 import { reconcileFocusedMessageQueries } from "@/lib/community/messages/message-reconcile"
 import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { commitLastCommunityRoute } from "@/lib/community/navigation/last-community-route"
+import { setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
 import {
   guardIncomingCloudWorkThreadSummary,
   hasPersistedWorkTurnMessage,
@@ -107,7 +108,10 @@ export function useWorkThreadRouteSync({
   useEffect(() => {
     if (!routeCommitted) return
     if (channelId) {
-      if (hasActiveThread) commitLastCommunityRoute(userId, workThreadHref(channelId))
+      if (hasActiveThread) {
+        setLastWorkThreadId(channelId)
+        commitLastCommunityRoute(userId, workThreadHref(channelId))
+      }
     } else if (firstChannelId) {
       onReplace(workThreadHref(firstChannelId))
     }

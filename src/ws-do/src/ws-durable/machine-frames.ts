@@ -18,6 +18,7 @@ import type { MachineRestartHooks } from "./machine-restart"
 import {
   handleActivityFrame,
   handleAuditFrame,
+  handleMachineTelemetryFrame,
 } from "./machine-telemetry"
 
 export async function handleCommunityMachineMessage(
@@ -52,6 +53,11 @@ export async function handleCommunityMachineMessage(
     hooks,
   )) return
   if (await handleActivityFrame(
+    context,
+    parsed,
+    identity,
+  )) return
+  if (await handleMachineTelemetryFrame(
     context,
     parsed,
     identity,

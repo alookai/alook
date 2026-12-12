@@ -32,6 +32,8 @@ import {
   formatInteractiveToolResponse,
   normalizeDriverInputRequest,
   shrinkReconcileFrame,
+  type WorkThreadRuntimeAttribution,
+  type WorkThreadTokenUsageEvent,
 } from "./turn-telemetry.js";
 
 const FORCE_STOP_MS = 3_000;
@@ -60,7 +62,8 @@ export interface WorkThreadManagerOpts {
   sendFrame: (frame: WorkUplinkFrame) => void;
   scratchRootDir?: string; cliCredential?: WorkThreadCliCredential;
   isRuntimeHealthy?: (backend: BuiltinBackendId) => boolean; openSession?: OpenWorkSessionFn;
-  onActivityChange?: (channelId: string, active: boolean) => void;
+  onActivityChange?: (channelId: string, active: boolean, attribution?: WorkThreadRuntimeAttribution) => void;
+  onTokenUsage?: (info: WorkThreadTokenUsageEvent) => void;
   maxSessions?: number; idleTimeoutMs?: number; stopGraceMs?: number; streamFlushMs?: number;
   cloudSyncFallbackMs?: number; terminalCacheTtlMs?: number;
   now?: () => number; logger?: Logger;
@@ -130,6 +133,11 @@ export class WorkThreadManager {
 
   getLocalSnapshot(channelId: string): LocalBridgeWorkSnapshotResponse {
     return buildLocalWorkSnapshot(this.localHost(), this.localWin, channelId);
+  }
+
+  getThreadRuntimeAttribution(channelId: string): WorkThreadRuntimeAttribution | null {
+    const entry = this.sessions.get(channelId);
+    return entry ? { backendId: entry.spec.runtime, model: entry.resolvedModel ?? entry.spec.model } : null;
   }
 
   private localHost(): LocalWinWorkHost {
@@ -409,7 +417,7 @@ export class WorkThreadManager {
         };
         entry.activeTurn = activeTurn;
         this.removePendingStartMeta(cmd.channelId, startMeta);
-        this.opts.onActivityChange?.(cmd.channelId, true);
+        this.opts.onActivityChange?.(cmd.channelId, true, { backendId: entry.spec.runtime, model: entry.resolvedModel ?? entry.spec.model });
         this.emitSessionMeta(entry, cmd.turnId);
         const msg = { id: cmd.turnId, kind: "user" as const, text: formatWorkPrompt(cmd.prompt, cmd.attachments) };
         let receipt: Awaited<ReturnType<WorkSession["start"]>>;
@@ -729,14 +737,18 @@ export class WorkThreadManager {
         return;
       }
       case "token_usage": {
+        const resolvedModel = event.model ?? entry.resolvedModel ?? entry.spec.model;
+        this.opts.onTokenUsage?.({
+          channelId: entry.channelId,
+          backendId: entry.spec.runtime,
+          usage: event.usage,
+          model: resolvedModel,
+          ...(event.byModel && event.byModel.length > 0 ? { byModel: event.byModel } : {}),
+          ...(event.identity ? { identity: event.identity } : {}),
+        });
         const turn = entry.activeTurn;
         if (!turn || turn.settled) return;
-        const nextUsage = accumulateWorkUsage(
-          turn.usage,
-          event.usage,
-          event.model ?? entry.resolvedModel ?? entry.spec.model,
-          event.source,
-        );
+        const nextUsage = accumulateWorkUsage(turn.usage, event.usage, resolvedModel, event.source);
         if (nextUsage) {
           turn.usage = nextUsage;
           this.emitSessionMeta(entry, turn.turnId);
@@ -865,7 +877,7 @@ export class WorkThreadManager {
     if (turn.subagentTimer) { clearTimeout(turn.subagentTimer); turn.subagentTimer = null; }
     if (!preservePendingSteers) this.pendingSteers.delete(`${entry.channelId}:${turn.turnId}`);
     if (disposeBridge) turn.bridge.dispose();
-    if (entry.activeTurn === turn) { entry.activeTurn = null; this.opts.onActivityChange?.(entry.channelId, false); }
+    if (entry.activeTurn === turn) { entry.activeTurn = null; this.opts.onActivityChange?.(entry.channelId, false, { backendId: entry.spec.runtime, model: entry.resolvedModel ?? entry.spec.model }); }
   }
 
   private settleTurn(entry: ManagedThread, turn: ActiveTurn, status: WorkTurnTerminalStatus, error?: string): void {

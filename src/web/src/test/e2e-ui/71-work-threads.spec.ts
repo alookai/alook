@@ -256,16 +256,34 @@ test.describe("home work threads", () => {
     await expect(threadHeader).toContainText("Alpha Renamed", { timeout: 10_000 })
     await expect(row1).toContainText("Alpha Renamed", { timeout: 10_000 })
 
-    // Warm reload preserves active Threads tab, header, composer, runtime, effort, and renamed title.
+    // Warm reload preserves active ServerRail Threads button (no DMs/Threads tabs), header, composer, runtime, effort, and renamed title.
     await alice.page.reload()
     await expect(sidebar).toBeVisible({ timeout: 20_000 })
-    await expect(alice.page.getByRole("tab", { name: "Threads" })).toHaveAttribute("aria-selected", "true")
+    const threadsRailBtn = alice.page.getByTestId(tid.serverRailThreads)
+    const homeRailBtn = alice.page.getByTestId(tid.homeButton)
+    await expect(threadsRailBtn).toBeVisible({ timeout: 15_000 })
+    await expect(threadsRailBtn).toHaveAttribute("data-active", "true")
+    await expect(threadsRailBtn).toHaveAttribute("aria-current", "page")
+    await expect(homeRailBtn).not.toHaveAttribute("aria-current", "page")
+    await expect(alice.page.getByRole("tab", { name: "Threads" })).toHaveCount(0)
+    await expect(alice.page.getByRole("tab", { name: "DMs" })).toHaveCount(0)
     await expect(row1).toHaveAttribute("data-active", "true", { timeout: 15_000 })
     await expect(row1).toContainText("Alpha Renamed")
     await expect(threadHeader).toContainText("Alpha Renamed")
     await expect(alice.page.getByTestId(tid.composerInput)).toBeVisible({ timeout: 15_000 })
     await expect(runtimeTrigger).toContainText(/Codex/i, { timeout: 10_000 })
     await expect(effortTrigger).toContainText(/high/i, { timeout: 10_000 })
+
+    // Switching Home <-> Threads via ServerRail toggles full-height sidebars cleanly and restores the last active thread on desktop.
+    await homeRailBtn.click()
+    await expect(homeRailBtn).toHaveAttribute("aria-current", "page", { timeout: 15_000 })
+    await expect(threadsRailBtn).not.toHaveAttribute("data-active", "true")
+    await expect(sidebar).toHaveCount(0, { timeout: 15_000 })
+    await threadsRailBtn.click()
+    await alice.page.waitForURL(new RegExp(`/c/me/threads/${t1.channelId}$`), { timeout: 15_000 })
+    await expect(threadsRailBtn).toHaveAttribute("data-active", "true", { timeout: 15_000 })
+    await expect(threadsRailBtn).toHaveAttribute("aria-current", "page")
+    await expect(sidebar).toBeVisible({ timeout: 15_000 })
 
     // 3. Sidebar Phase 2 management: pin/unpin, HTML5 DnD onto Pinned drop zone + reload persistence, archive active thread + Undo shortcut, Archived section toggle & Archived drop zone + reload persistence.
     const pinPatch = waitForThreadPatch(alice.page, t1.channelId)
@@ -458,10 +476,20 @@ test.describe("home work threads", () => {
       expect(mobileEffortBox?.height ?? 0).toBeGreaterThanOrEqual(32)
 
       await backBtn.click()
+      await alice.page.waitForURL(/\/c\/me\/threads$/, { timeout: 15_000 })
       await expect(sidebar).toBeVisible({ timeout: 15_000 })
       await expect(row2).toBeVisible({ timeout: 15_000 })
       const mobileRow2Box = await row2.boundingBox()
       expect(mobileRow2Box?.height ?? 0).toBeGreaterThanOrEqual(36)
+
+      // Mobile ServerRail switching Home <-> Threads returns cleanly to full-height sidebars.
+      await homeRailBtn.click()
+      await alice.page.waitForURL(/\/c\/me$/, { timeout: 15_000 })
+      await expect(sidebar).toHaveCount(0, { timeout: 15_000 })
+      await threadsRailBtn.click()
+      await alice.page.waitForURL(/\/c\/me\/threads$/, { timeout: 15_000 })
+      await expect(sidebar).toBeVisible({ timeout: 15_000 })
+      await expect(row2).toBeVisible({ timeout: 15_000 })
     } finally {
       await alice.page.setViewportSize({ width: 1280, height: 800 })
     }

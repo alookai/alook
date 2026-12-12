@@ -3,6 +3,8 @@ import {
   AgentModelReportSchema,
   DAILY_TOKEN_USAGE_WINDOW_DAYS,
   DailyUsageSnapshotSchema,
+  MachineTelemetryMessageSchema,
+  WorkThreadDailyUsageListSchema,
   createDb,
   HostBotAuditEventFrameSchema,
   isBotActivityStatus,
@@ -15,6 +17,7 @@ import {
   calendarDayKeyDaysAgo,
   dayKeyInTimeZone,
   utcDayKeyDaysAgo,
+  type WorkThreadDailyUsageSnapshot,
 } from "@alook/shared"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
 import { deliverBotErrorDmAlert, recordBotHealthyActivity } from "./bot-error-alert"
@@ -29,58 +32,38 @@ import {
   prepareUsagePrune,
   prepareMachineTimeZoneUpdate,
   prepareUsageUpsert,
+  prepareWorkThreadUsagePrune,
+  prepareWorkThreadUsageUpsert,
 } from "./provider-telemetry-persistence"
 
 const IDLE_RESET_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000
 const TOKEN_USAGE_RECOVERY_DAYS = 2
 const TOKEN_USAGE_RETENTION_DAYS = DAILY_TOKEN_USAGE_WINDOW_DAYS + TOKEN_USAGE_RECOVERY_DAYS
 
-/**
- * Telemetry handlers are deliberately independent first-match branches. Each
- * returns false only when its schema does not recognize the frame; once a
- * schema matches, binding mismatches and write failures consume the frame.
- * This keeps later schemas from observing a frame already owned by an earlier
- * protocol branch and preserves the original monolith's drop behavior.
- */
+interface ValidUsageCalendar {
+  timeZone: string
+  day: string
+}
 
-/**
- * Daemon activity is translated into the same status fields humans use, so
- * downstream consumers never branch on whether the user is a bot. Running
- * chooses one persisted preset per episode; repeated running frames reuse it.
- * The reporting machine must own the bot before any profile write occurs.
- * Empty status pairs remain writable, while a non-preset pair is treated as
- * a custom owner status. The resulting update uses the common presence
- * audience rather than a bot-specific delivery path.
- */
-export async function handleActivityFrame(
-  context: WsDurableContext,
-  parsed: unknown,
-  identity: CommunityMachineIdentity,
-): Promise<boolean> {
-  const activityParse = AgentActivityMessageSchema
-    .omit({ usageTimeZone: true, usageDay: true, dailyUsage: true, quota: true, modelObservation: true })
-    .loose()
-    .safeParse(parsed)
-  if (!activityParse.success) return false
-
-  const { agentId, state } = activityParse.data
-  const raw = parsed as Record<string, unknown>
-  const now = new Date()
+function resolveUsageCalendar(
+  now: Date,
+  rawUsageTimeZone: unknown,
+  rawUsageDay: unknown,
+  allowCalendar = true,
+): { validUsageCalendar?: ValidUsageCalendar; allowedUsageDays: Set<string> | null } {
   const legacyAllowedDays = new Set(Array.from(
     { length: DAILY_TOKEN_USAGE_WINDOW_DAYS },
     (_, offset) => utcDayKeyDaysAgo(now, offset),
   ))
-  const rawUsageTimeZone = raw.usageTimeZone
-  const rawUsageDay = raw.usageDay
   const hasUsageCalendarMetadata = rawUsageTimeZone !== undefined || rawUsageDay !== undefined
   const legalServerCalendarDays = new Set([
     dayKeyInTimeZone(now, "Etc/GMT+12"),
     utcDayKeyDaysAgo(now, 0),
     dayKeyInTimeZone(now, "Pacific/Kiritimati"),
   ])
-  let validUsageCalendar: { timeZone: string; day: string } | undefined
+  let validUsageCalendar: ValidUsageCalendar | undefined
   if (
-    state === "idle"
+    allowCalendar
     && typeof rawUsageTimeZone === "string"
     && rawUsageTimeZone.length >= 1
     && rawUsageTimeZone.length <= 128
@@ -107,6 +90,101 @@ export async function handleActivityFrame(
     : hasUsageCalendarMetadata
       ? null
       : legacyAllowedDays
+  return { validUsageCalendar, allowedUsageDays }
+}
+
+function parseValidWorkThreadUsage(
+  rawWorkThreadUsage: unknown,
+  allowedUsageDays: Set<string> | null,
+): WorkThreadDailyUsageSnapshot[] | undefined {
+  if (rawWorkThreadUsage === undefined || allowedUsageDays === null) return undefined
+  const parsed = WorkThreadDailyUsageListSchema.safeParse(rawWorkThreadUsage)
+  if (!parsed.success) return undefined
+  return parsed.data.every((snapshot) => allowedUsageDays.has(snapshot.day))
+    ? parsed.data
+    : undefined
+}
+
+function planWorkThreadUsagePersistence(
+  context: WsDurableContext,
+  identity: CommunityMachineIdentity,
+  validWorkThreadUsage: WorkThreadDailyUsageSnapshot[] | undefined,
+  validUsageCalendar: ValidUsageCalendar | undefined,
+  now: Date,
+  nowIso: string,
+): { statements: D1PreparedStatement[]; recordCommitted: () => void } {
+  if (validWorkThreadUsage === undefined) {
+    return { statements: [], recordCommitted: () => {} }
+  }
+  const toPersist = validWorkThreadUsage.filter(
+    (snapshot) => !context.telemetryCache?.shouldSkipWorkThreadUsage(identity.machineId, snapshot),
+  )
+  const pruneOldestDay = validUsageCalendar
+    ? calendarDayKeyDaysAgo(validUsageCalendar.day, TOKEN_USAGE_RETENTION_DAYS - 1)
+    : validWorkThreadUsage.length > 0
+      ? utcDayKeyDaysAgo(now, TOKEN_USAGE_RETENTION_DAYS - 1)
+      : undefined
+  const pruneDayToPersist = pruneOldestDay
+    && !context.telemetryCache?.shouldSkipWorkThreadUsagePrune(identity.userId, pruneOldestDay)
+    ? pruneOldestDay
+    : undefined
+  const statements: D1PreparedStatement[] = []
+  for (const snapshot of toPersist) {
+    statements.push(prepareWorkThreadUsageUpsert(context.env.DB, identity, snapshot, nowIso))
+  }
+  if (pruneDayToPersist) {
+    statements.push(prepareWorkThreadUsagePrune(context.env.DB, identity, pruneDayToPersist))
+  }
+  return {
+    statements,
+    recordCommitted: () => {
+      for (const snapshot of toPersist) {
+        context.telemetryCache?.recordWorkThreadUsage(identity.machineId, snapshot)
+      }
+      if (pruneDayToPersist) {
+        context.telemetryCache?.recordWorkThreadUsagePrune(identity.userId, pruneDayToPersist)
+      }
+    },
+  }
+}
+
+/**
+ * Telemetry handlers are deliberately independent first-match branches. Each
+ * returns false only when its schema does not recognize the frame; once a
+ * schema matches, binding mismatches and write failures consume the frame.
+ * This keeps later schemas from observing a frame already owned by an earlier
+ * protocol branch and preserves the original monolith's drop behavior.
+ */
+
+/**
+ * Daemon activity is translated into the same status fields humans use, so
+ * downstream consumers never branch on whether the user is a bot. Running
+ * chooses one persisted preset per episode; repeated running frames reuse it.
+ * The reporting machine must own the bot before any profile write occurs.
+ * Empty status pairs remain writable, while a non-preset pair is treated as
+ * a custom owner status. The resulting update uses the common presence
+ * audience rather than a bot-specific delivery path.
+ */
+export async function handleActivityFrame(
+  context: WsDurableContext,
+  parsed: unknown,
+  identity: CommunityMachineIdentity,
+): Promise<boolean> {
+  const activityParse = AgentActivityMessageSchema
+    .omit({ usageTimeZone: true, usageDay: true, dailyUsage: true, workThreadUsage: true, quota: true, modelObservation: true })
+    .loose()
+    .safeParse(parsed)
+  if (!activityParse.success) return false
+
+  const { agentId, state } = activityParse.data
+  const raw = parsed as Record<string, unknown>
+  const now = new Date()
+  const { validUsageCalendar, allowedUsageDays } = resolveUsageCalendar(
+    now,
+    raw.usageTimeZone,
+    raw.usageDay,
+    state === "idle",
+  )
   const usageParse = raw.dailyUsage === undefined
     ? null
     : DailyUsageSnapshotSchema.array().max(DAILY_TOKEN_USAGE_WINDOW_DAYS).safeParse(raw.dailyUsage)
@@ -119,6 +197,9 @@ export async function handleActivityFrame(
     && parsedUsage.every((snapshot) => snapshot.botId === agentId && allowedUsageDays.has(snapshot.day))
       ? parsedUsage
       : undefined
+  const validWorkThreadUsage = state === "idle"
+    ? parseValidWorkThreadUsage(raw.workThreadUsage, allowedUsageDays)
+    : undefined
   const quotaParse = raw.quota === undefined
     ? null
     : ProviderQuotaSnapshotSchema.safeParse(raw.quota)
@@ -216,9 +297,18 @@ export async function handleActivityFrame(
         && !context.telemetryCache?.shouldSkipUsagePrune(identity.machineId, agentId, usagePruneOldestDay)
         ? usagePruneOldestDay
         : undefined
+      const workThreadUsagePlan = planWorkThreadUsagePersistence(
+        context,
+        identity,
+        validWorkThreadUsage,
+        validUsageCalendar,
+        now,
+        nowIso,
+      )
       const hasTelemetry = timeZoneToPersist !== undefined
         || usageToPersist.length > 0
         || pruneDayToPersist !== undefined
+        || workThreadUsagePlan.statements.length > 0
         || quotaToPersist !== undefined
       if (!hasTelemetry) {
         if (!profileChanged || !preset) return
@@ -268,6 +358,7 @@ export async function handleActivityFrame(
           pruneDayToPersist,
         ))
       }
+      statements.push(...workThreadUsagePlan.statements)
       if (quotaToPersist) {
         statements.push(prepareQuotaReplace(
           context.env.DB,
@@ -287,6 +378,7 @@ export async function handleActivityFrame(
       if (pruneDayToPersist) {
         context.telemetryCache?.recordUsagePrune(identity.machineId, agentId, pruneDayToPersist)
       }
+      workThreadUsagePlan.recordCommitted()
       if (quotaToPersist) {
         context.quotaPersistenceCache?.record(
           identity.machineId,
@@ -323,6 +415,64 @@ export async function handleActivityFrame(
         })
       }
     } catch (err) { context.log.warn("agent model observation write failed", { agentId, err: String(err) }) }
+  }
+  return true
+}
+
+export async function handleMachineTelemetryFrame(
+  context: WsDurableContext,
+  parsed: unknown,
+  identity: CommunityMachineIdentity,
+): Promise<boolean> {
+  const frameParse = MachineTelemetryMessageSchema
+    .omit({ usageTimeZone: true, usageDay: true, workThreadUsage: true })
+    .loose()
+    .safeParse(parsed)
+  if (!frameParse.success) return false
+
+  const raw = parsed as Record<string, unknown>
+  const now = new Date()
+  const nowIso = now.toISOString()
+  const { validUsageCalendar, allowedUsageDays } = resolveUsageCalendar(
+    now,
+    raw.usageTimeZone,
+    raw.usageDay,
+    true,
+  )
+  const validWorkThreadUsage = parseValidWorkThreadUsage(raw.workThreadUsage, allowedUsageDays)
+  const workThreadUsagePlan = planWorkThreadUsagePersistence(
+    context,
+    identity,
+    validWorkThreadUsage,
+    validUsageCalendar,
+    now,
+    nowIso,
+  )
+  if (workThreadUsagePlan.statements.length === 0) return true
+
+  const cachedMachineTimeZone = context.telemetryCache?.getMachineTimeZone(identity.machineId)
+  const timeZoneToPersist = validUsageCalendar && validUsageCalendar.timeZone !== cachedMachineTimeZone
+    ? validUsageCalendar.timeZone
+    : undefined
+  const statements: D1PreparedStatement[] = []
+  if (timeZoneToPersist) {
+    statements.push(prepareMachineTimeZoneUpdate(context.env.DB, identity, timeZoneToPersist))
+  }
+  statements.push(...workThreadUsagePlan.statements)
+  try {
+    await context.env.DB.batch(statements)
+    if (timeZoneToPersist) {
+      context.telemetryCache?.updateMachineTimeZone(identity.machineId, timeZoneToPersist)
+    }
+    workThreadUsagePlan.recordCommitted()
+  } catch (err) {
+    context.log.warn("ws_frame_dropped", {
+      category: "ws_frame_dropped",
+      frame_type: "machine_telemetry",
+      phase: "write",
+      machineId: identity.machineId,
+      err: err instanceof Error ? err : new Error(String(err)),
+    })
   }
   return true
 }

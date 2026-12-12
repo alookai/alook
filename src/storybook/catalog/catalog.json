@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 395,
+    "composition": 396,
     "environment": 17,
     "direct": 185,
     "nonvisual": 33
@@ -6770,12 +6770,26 @@
       "reason": "WorkThreadsSidebar renders ThreadRow and ProjectGroup directly inside the ThreadsSidebar story."
     },
     {
+      "source": "src/web/src/components/community/work/work-threads-sidebar-virtual-list.tsx",
+      "application": "Web",
+      "candidates": [
+        "WorkThreadsSidebarVirtualList"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-work-threads--threads-sidebar",
+          "region": "WorkThreadsSidebarVirtualList virtualized rows rendered inside WorkThreadsSidebar"
+        }
+      ],
+      "reason": "WorkThreadsSidebar renders WorkThreadsSidebarVirtualList directly inside the ThreadsSidebar story."
+    },
+    {
       "source": "src/web/src/components/community/work/work-threads-sidebar.tsx",
       "application": "Web",
       "candidates": [
         "WorkThreadsSidebar",
-        "WorkThreadsSidebarBody",
-        "WorkThreadsSidebarVirtualList"
+        "WorkThreadsSidebarBody"
       ],
       "kind": "direct",
       "examples": [
@@ -11575,6 +11589,12 @@
       "id": "web-business-work-threads--threads-sidebar",
       "title": "Web/Business/Work Threads",
       "name": "Threads Sidebar",
+      "source": "src/storybook/stories/business/work-threads.stories.tsx"
+    },
+    {
+      "id": "web-business-work-threads--rail-threads-workbench",
+      "title": "Web/Business/Work Threads",
+      "name": "Rail Threads Workbench",
       "source": "src/storybook/stories/business/work-threads.stories.tsx"
     },
     {

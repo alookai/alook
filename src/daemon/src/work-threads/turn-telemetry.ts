@@ -1,11 +1,28 @@
 import type {
   AgentInteractiveInputRequest,
   AgentInteractiveOption,
+  BuiltinBackendId,
   EventAttribution,
   ExecutionOutcome,
   JsonValue,
   TokenUsageDelta,
+  TokenUsageIdentity,
+  TokenUsageModelDelta,
 } from "@alook/agent-driver";
+
+export interface WorkThreadRuntimeAttribution {
+  backendId: BuiltinBackendId;
+  model: string | null;
+}
+
+export interface WorkThreadTokenUsageEvent {
+  channelId: string;
+  backendId: BuiltinBackendId;
+  usage: TokenUsageDelta;
+  model?: string | null;
+  byModel?: readonly TokenUsageModelDelta[];
+  identity?: TokenUsageIdentity;
+}
 import {
   WORK_THREAD_MAX_SUBAGENTS,
   WORK_TOOL_TARGET_MAX_BYTES,

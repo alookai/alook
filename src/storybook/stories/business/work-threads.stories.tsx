@@ -2,16 +2,35 @@ import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
 import { http, HttpResponse } from "msw"
-import type { WorkPendingInput, WorkProjectSummary, WorkQueuedPrompt, WorkThreadSummary, WorkTurnBlock } from "@alook/shared"
+import {
+  COMMUNITY_RESOURCE_CONTRACT_VERSION,
+  CommunityChannelResourceSchema,
+  CommunityConversationEntryReadSchema,
+  CommunityMessageResourceSchema,
+  CommunityMessagesReadSchema,
+  type WorkPendingInput,
+  type WorkProjectSummary,
+  type WorkQueuedPrompt,
+  type WorkThreadSummary,
+  type WorkTurnBlock,
+} from "@alook/shared"
 import { AccountFixtures } from "../../preview/business-fixtures"
+import { communityJson } from "../../preview/community-response"
 import { fixtureMachine } from "../../preview/machine-fixture"
+import { fixtureProfiles, fixtureTime, fixtureViewer } from "../../preview/read-fixtures"
 import { readHandlers } from "../../preview/read-handlers"
+import { DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
+import { ServerRail } from "@/components/community/shell/rail/server-rail"
+import type { View } from "@/components/community/shell/shell-types"
+import { AppSurface } from "@/components/ui/app-surface"
 import { Button } from "@/components/ui/button"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { AddWorkProjectDialog } from "@/components/community/work/add-work-project-dialog"
 import { WorkPendingInputCard } from "@/components/community/work/work-pending-input-card"
 import { WorkQueuedPromptsStrip } from "@/components/community/work/work-queued-prompts-strip"
 import { WorkRunningBars } from "@/components/community/work/work-running-bars"
 import { WorkThreadRuntimeBar } from "@/components/community/work/work-thread-runtime-bar"
+import { WorkThreadView } from "@/components/community/work/work-thread-view"
 import { WorkThreadsSidebar } from "@/components/community/work/work-threads-sidebar"
 import { WorkTurnBlocks } from "@/components/community/work/work-turn-blocks"
 import type { MachineSummary } from "@/hooks/community/use-machines"
@@ -46,7 +65,7 @@ const SAMPLE_PROJECTS: WorkProjectSummary[] = [
 const SAMPLE_THREADS: WorkThreadSummary[] = [
   {
     channelId: "wt-1",
-    title: "Fix work thread stream recovery",
+    title: "Promote Threads to ServerRail",
     projectId: "proj-1",
     machineId: "mach-1",
     cwd: "/workspace/alook",
@@ -54,12 +73,29 @@ const SAMPLE_THREADS: WorkThreadSummary[] = [
     runtime: "claude",
     model: "claude-sonnet-4-6",
     effort: "medium",
-    status: "running",
-    activeTurnId: "turn-1",
+    status: "idle",
+    activeTurnId: null,
     lastError: null,
     lastMessageAt: "2026-12-12T09:05:00.000Z",
     createdAt: "2026-12-12T08:30:00.000Z",
     updatedAt: "2026-12-12T09:05:00.000Z",
+  },
+  {
+    channelId: "wt-3",
+    title: "Fix work thread stream recovery",
+    projectId: "proj-1",
+    machineId: "mach-1",
+    cwd: "/workspace/alook",
+    gitBranch: "feat/work-threads",
+    runtime: "claude",
+    model: "claude-sonnet-4-6",
+    effort: "high",
+    status: "running",
+    activeTurnId: "turn-1",
+    lastError: null,
+    lastMessageAt: "2026-12-12T09:06:00.000Z",
+    createdAt: "2026-12-12T08:35:00.000Z",
+    updatedAt: "2026-12-12T09:06:00.000Z",
   },
   {
     channelId: "wt-2",
@@ -114,10 +150,107 @@ const SAMPLE_BLOCKS: WorkTurnBlock[] = [
   { kind: "text", text: "Fixed stream snapshot regression and verified all unit tests pass." },
 ]
 
+function workThreadMessagesResponse(channelId: string, requestUrl: string) {
+  const channel = CommunityChannelResourceSchema.parse({
+    id: channelId,
+    serverId: null,
+    categoryId: null,
+    type: "dm",
+    name: null,
+    topic: "",
+    parentChannelId: null,
+    parentMessageId: null,
+    creatorId: fixtureViewer,
+    position: 0,
+    archived: false,
+    createdAt: fixtureTime,
+    lastMessageAt: fixtureTime,
+    messageCount: 2,
+  })
+  const rows = [
+    CommunityMessageResourceSchema.parse({
+      id: `${channelId}-msg-1`,
+      channelId,
+      seq: 1,
+      authorId: fixtureViewer,
+      createdAt: "2026-12-12T09:01:00.000Z",
+      type: "chat",
+      content: "Promote Threads out of the DMs | Threads tab strip to a top-level ServerRail icon below Home so both sidebars are full-height.",
+      replyToId: null,
+      clientNonce: null,
+      attachments: [],
+    }),
+    CommunityMessageResourceSchema.parse({
+      id: `${channelId}-msg-2`,
+      channelId,
+      seq: 2,
+      authorId: "demo-alli",
+      createdAt: "2026-12-12T09:05:00.000Z",
+      type: "chat",
+      content: "Fixed stream snapshot regression and verified all unit tests pass.",
+      replyToId: null,
+      clientNonce: null,
+      attachments: [],
+      embeds: [
+        {
+          kind: "work_turn",
+          turnId: "turn-done-1",
+          runtime: "claude",
+          model: "claude-sonnet-4-6",
+          effort: "medium",
+          status: "completed",
+          blocks: SAMPLE_BLOCKS,
+        },
+      ],
+    }),
+  ]
+  const page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: rows.length }
+  const window = {
+    contractVersion: COMMUNITY_RESOURCE_CONTRACT_VERSION,
+    channelId,
+    messages: rows,
+    profiles: fixtureProfiles,
+    page,
+    surfaceReceipt: { channelId, surfaceKind: "dm" as const },
+  }
+  const url = new URL(requestUrl)
+  if (url.searchParams.get("entry") !== "1") {
+    return CommunityMessagesReadSchema.parse(window)
+  }
+  return CommunityConversationEntryReadSchema.parse({
+    ...window,
+    viewerId: fixtureViewer,
+    peer: fixtureProfiles.find((profile) => profile.id === "demo-alli") ?? null,
+    channel,
+    access: { channelId, canRead: true, canSend: true, canCreateDiscussion: false },
+    readState: { channelId, lastReadMessageId: rows.at(-1)!.id, lastReadAt: fixtureTime, lastReadSeq: rows.length },
+    readStateRevision: 0,
+    newBoundary: { afterSeq: rows.length, target: null },
+    selection: { reason: "tail", anchorMessageId: null },
+  })
+}
+
 const workHandlers = [
+  http.get("*/api/work/threads/:channelId/live", () => HttpResponse.json({ live: null })),
+  http.get("*/api/work/threads", () => HttpResponse.json({ projects: SAMPLE_PROJECTS, threads: SAMPLE_THREADS })),
+  http.get("*/api/community/machines", ({ request }) =>
+    communityJson(
+      new URL(request.url).searchParams.get("view") === "observations"
+        ? { quotas: [] }
+        : { machines: SAMPLE_MACHINES, complete: true },
+    ),
+  ),
+  http.get("*/api/community/channels/:channelId/messages", ({ params, request }) => {
+    const channelId = String(params.channelId)
+    if (!SAMPLE_THREADS.some((t) => t.channelId === channelId)) return
+    return communityJson(workThreadMessagesResponse(channelId, request.url))
+  }),
+  http.get("*/api/community/channels/:channelId/pins", ({ params }) => {
+    const channelId = String(params.channelId)
+    if (!SAMPLE_THREADS.some((t) => t.channelId === channelId)) return
+    return communityJson({ pins: [], resources: { viewerId: fixtureViewer, servers: [], serverMemberships: [], channels: [], memberships: [], messages: [], profiles: [] } })
+  }),
   ...readHandlers,
-  http.get("/api/work/threads", () => HttpResponse.json({ projects: SAMPLE_PROJECTS, threads: SAMPLE_THREADS })),
-  http.get("/api/community/machines", () => HttpResponse.json({ machines: SAMPLE_MACHINES })),
 ]
 
 const meta: Meta = {
@@ -225,11 +358,78 @@ const SAMPLE_QUEUED_PROMPTS: WorkQueuedPrompt[] = [
 export const ThreadsSidebar: Story = {
   render: () => (
     <AccountFixtures>
-      <div className="flex h-96 w-64 flex-col border border-border bg-sidebar">
+      <div className="flex h-120 w-68 flex-col border border-border bg-sidebar">
         <WorkThreadsSidebar activeChannelId="wt-1" onSelectThread={fn()} />
       </div>
     </AccountFixtures>
   ),
+}
+
+export const RailThreadsWorkbench: Story = {
+  parameters: {
+    layout: "fullscreen",
+  },
+  render: function RailThreadsWorkbenchStory() {
+    const [view, setView] = useState<View>("threads")
+    const [activeServerId, setActiveServerId] = useState(DEMO_SERVERS[0]!.id)
+    const [activeChannelId, setActiveChannelId] = useState("wt-1")
+
+    return (
+      <AccountFixtures>
+        <TooltipProvider>
+          <div
+            data-alook="app-shell"
+            data-slot="community-shell-root"
+            className="alook-tn flex h-screen min-h-160 w-full overflow-hidden bg-(--app-frame)"
+          >
+            <div data-community-rail="" className="flex min-h-0">
+              <ServerRail
+                servers={DEMO_SERVERS.map((server) => ({
+                  ...server,
+                  active: view === "server" && server.id === activeServerId,
+                }))}
+                folders={[]}
+                activeServerId={view === "server" ? activeServerId : ""}
+                view={view}
+                bottomInset={0}
+                onHome={() => setView("dm")}
+                onThreads={() => setView("threads")}
+                onServer={() => setView("server")}
+                onServerNavigate={(id) => {
+                  setActiveServerId(id)
+                  setView("server")
+                }}
+              />
+            </div>
+            <div data-slot="community-shell-body" className="relative flex min-h-0 min-w-0 flex-1 flex-col pt-2">
+              <AppSurface
+                data-slot="community-app-surface"
+                data-alook="app-surface"
+                className="rounded-tl-xl rounded-tr-none rounded-br-none rounded-bl-none ring-0 border-l border-t border-border/40 shadow-none"
+              >
+                <div className="flex min-h-0 min-w-0 flex-1">
+                  <div className="flex w-72 shrink-0 flex-col border-r border-border/40 bg-sidebar">
+                    <WorkThreadsSidebar
+                      activeChannelId={activeChannelId}
+                      onSelectThread={setActiveChannelId}
+                    />
+                  </div>
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+                    <WorkThreadView
+                      channelId={activeChannelId}
+                      routeCommitted
+                      onMobileBack={fn()}
+                      onDeleted={fn()}
+                    />
+                  </div>
+                </div>
+              </AppSurface>
+            </div>
+          </div>
+        </TooltipProvider>
+      </AccountFixtures>
+    )
+  },
 }
 
 export const PendingInputAndQueue: Story = {

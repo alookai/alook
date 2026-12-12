@@ -422,8 +422,8 @@ export async function runWorkThreadsProbe({
   offlinePollTimeoutMs = 10000,
   offlinePollIntervalMs = 200,
 }) {
-  const threadsTab = page.locator('[role="tab"]:has-text("Threads")').first()
-  if (!(await threadsTab.count())) return
+  const threadsRailBtn = page.locator('[data-testid="community-server-rail-threads"]').first()
+  if (!(await threadsRailBtn.count())) return
 
   const wt = dataset?.workThreads ?? {}
   const wt1Id = wt.wt1 ?? null
@@ -439,7 +439,7 @@ export async function runWorkThreadsProbe({
   const narrowItemCount = Number(wt.narrowItemCount ?? wt.smallItemCount ?? PERF_NARROW_COUNT)
   const broadItemCount = Number(wt.broadItemCount ?? PERF_PROJECT_COUNT * PERF_BROAD_PER_PROJECT)
 
-  const dmsTab = page.locator('[role="tab"]:has-text("DMs")').first()
+  const homeRailBtn = page.locator('[data-testid="community-home-button"]').first()
   const addProjectBtn = page.locator('[data-testid="work-add-project-button"]').first()
   const filterInput = page.locator('[data-testid="work-threads-filter-input"]').first()
   const archivedToggle = page.locator('[data-testid="work-archived-toggle"]').first()
@@ -521,7 +521,7 @@ export async function runWorkThreadsProbe({
     }
 
     const runSteps = async () => {
-      await threadsTab.click()
+      await threadsRailBtn.click()
       await waitForThreadsSidebarReady(page, settleFramesFn)
 
       await scrollVirtualSidebarTop(page, settleFramesFn)
@@ -590,10 +590,10 @@ export async function runWorkThreadsProbe({
 
     // Warm /c/me/threads, filter bar, archived toggle, dialogs, runtime dropdowns, drag-hover, and dual switching before tracing
     await runSteps()
-    if ((await dmsTab.count()) === 0) {
-      throw new Error('[work-threads-probe] Missing DMs tab')
+    if ((await homeRailBtn.count()) === 0) {
+      throw new Error('[work-threads-probe] Missing ServerRail Home button')
     }
-    await dmsTab.click()
+    await homeRailBtn.click()
     await settleFramesFn(page, 2)
 
     coveredSurfaces.add('work_threads')
@@ -692,13 +692,13 @@ export async function runWorkThreadsProbe({
         await page.waitForFunction(id => window.location.pathname === `/c/me/threads/${id}`, wt2Id, { timeout: 15000 })
         await settleFramesFn(page, 2)
 
-        await dmsTab.click()
+        await homeRailBtn.click()
         await dm1Row.waitFor({ state: 'visible', timeout: 15000 })
         await dm1Row.click()
         await page.waitForFunction(id => window.location.pathname === `/c/me/${id}`, dm1Id, { timeout: 15000 })
         await settleFramesFn(page, 2)
 
-        await threadsTab.click()
+        await threadsRailBtn.click()
         await waitForThreadsSidebarReady(page, settleFramesFn)
         await scrollVirtualSidebarTop(page, settleFramesFn)
         await scrollVirtualSidebarTo(page, wt1Row, { label: `work-pinned-row-${wt1Id}`, settleFramesFn })

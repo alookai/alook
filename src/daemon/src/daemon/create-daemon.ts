@@ -86,6 +86,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getManager: () => managerRef,
     getChannel: () => channelRef,
     getRouter: () => router,
+    getWorkThreads: () => workThreadsRef,
   });
 
   const localPiiStore = new PiiStore(opts.fsmTraceDir ?? workingDirectoryBase);
@@ -343,9 +344,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
     isRuntimeHealthy: (backend) => (router ? router.isRuntimeHealthy(backend) : true),
     openSession: opts.workThreadOpenSession,
-    onActivityChange: (channelId, active) => {
+    onActivityChange: (channelId, active, attribution) => {
       selfSleepScheduler?.observeAgentActivity(`work:${channelId}`, active);
+      telemetry.observeWorkThreadActivity(channelId, active, attribution);
     },
+    onTokenUsage: telemetry.recordWorkThreadTokenUsage,
     logger: log.child("work-threads"),
   });
   workThreadsRef = workThreads;
@@ -378,6 +381,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getFollowWatchdog: () => followSync.getWatchdog(),
     invalidateAgentUnreadBoundary,
     refreshMachineQuotas: telemetry.refreshMachineQuotas,
+    onWorkThreadUsageResync: () => {
+      telemetry.resetWorkThreadUsageSync();
+      telemetry.reportWorkThreadUsage();
+    },
   });
 
   telemetry.startQuotaRefreshTimer();
@@ -405,6 +412,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       stopPromise = Promise.resolve().then(async () => {
         try {
           try { await telemetry.activeRuntimeTracker.flushAll(); } catch (error) { failures.push(error); }
+          try { await telemetry.workThreadActiveRuntimeTracker.flushAll(); } catch (error) { failures.push(error); }
           try { imConnectorManager.stopAll(); } catch (error) { failures.push(error); }
           try { await workThreads.closeAll(); } catch (error) { failures.push(error); }
           try { await localPiiStore.close(); } catch (error) { failures.push(error); }

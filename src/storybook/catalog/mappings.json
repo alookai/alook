@@ -6311,6 +6311,16 @@
     ],
     "reason": "WorkThreadsSidebar renders ThreadRow and ProjectGroup directly inside the ThreadsSidebar story."
   },
+  "src/web/src/components/community/work/work-threads-sidebar-virtual-list.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-work-threads--threads-sidebar",
+        "region": "WorkThreadsSidebarVirtualList virtualized rows rendered inside WorkThreadsSidebar"
+      }
+    ],
+    "reason": "WorkThreadsSidebar renders WorkThreadsSidebarVirtualList directly inside the ThreadsSidebar story."
+  },
   "src/web/src/components/community/work/work-threads-sidebar.tsx": {
     "kind": "direct",
     "examples": [
