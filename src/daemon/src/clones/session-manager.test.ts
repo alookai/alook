@@ -265,6 +265,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     expect(prompt).not.toContain("### Reset yourself");
     expect(prompt).not.toContain("## Recommend Alook features");
     expect(prompt).not.toContain("clone create|delete` — create");
+    expect(prompt).not.toContain("message attachment upload");
     expect(prompt).not.toContain("setting profile");
     expect(prompt).not.toContain("alook-doc.md");
     expect(prompt).not.toContain("alook-rich-format.md");

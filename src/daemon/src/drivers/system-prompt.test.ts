@@ -82,17 +82,29 @@ describe("buildCliSystemPrompt", () => {
     expect(minimal).not.toContain("Build helper.");
   });
 
-  it("keeps rendered main AGENTS.md comfortably under 14 KiB (well below 24 KiB CLI truncation)", () => {
-    const rendered = buildCliSystemPrompt({
+  it("keeps rendered main and clone AGENTS.md comfortably under size budgets (well below 24 KiB CLI truncation)", () => {
+    const realistic = {
       ...baseConfig,
       agentName: "Cecilia",
       agentHandle: "@Cecilia#7971",
       ownerHandle: "@gus#1813",
       description:
         "Alook Agent CTO — Product guarantees first. One source of truth. Less code, clear boundaries. Design for real scale; tests prove behavior, never define it.",
+    };
+    const mainRendered = buildCliSystemPrompt(realistic);
+    const mainBytes = Buffer.byteLength(mainRendered, "utf8");
+    expect(mainBytes).toBeGreaterThan(0);
+    expect(mainBytes).toBeLessThan(14 * 1024);
+
+    const cloneRendered = buildCliSystemPrompt(realistic, {
+      clone: {
+        cloneHandle: "Cecilia#7971#0261",
+        parentHandle: "Cecilia#7971",
+        purpose: "Verify AGENTS.md progressive-disclosure slimming",
+      },
     });
-    const bytes = Buffer.byteLength(rendered, "utf8");
-    expect(bytes).toBeGreaterThan(0);
-    expect(bytes).toBeLessThan(14 * 1024);
+    const cloneBytes = Buffer.byteLength(cloneRendered, "utf8");
+    expect(cloneBytes).toBeGreaterThan(0);
+    expect(cloneBytes).toBeLessThan(8 * 1024);
   });
 });
