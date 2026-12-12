@@ -82,4 +82,17 @@ describe("buildCliSystemPrompt", () => {
     expect(minimal).not.toContain("Build helper.");
   });
 
+  it("keeps rendered main AGENTS.md comfortably under 14 KiB (well below 24 KiB CLI truncation)", () => {
+    const rendered = buildCliSystemPrompt({
+      ...baseConfig,
+      agentName: "Cecilia",
+      agentHandle: "@Cecilia#7971",
+      ownerHandle: "@gus#1813",
+      description:
+        "Alook Agent CTO — Product guarantees first. One source of truth. Less code, clear boundaries. Design for real scale; tests prove behavior, never define it.",
+    });
+    const bytes = Buffer.byteLength(rendered, "utf8");
+    expect(bytes).toBeGreaterThan(0);
+    expect(bytes).toBeLessThan(14 * 1024);
+  });
 });

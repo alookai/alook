@@ -251,16 +251,20 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
 export function registerMessageSendCommand(message: Command, program: Command, stdin: CliInputStream): void {
   const jsonAction = createJsonAction(program);
 
-  silentCommand(message, "send", "send a message to a channel, DM, temporary group chat, thread, or external IM reply ref")
-    .option("--target <ref>", "destination (path-style ref, e.g. /demo-workspace#1234/general, /.dm/alice#0001, or /.group/<id>)")
+  silentCommand(
+    message,
+    "send",
+    "send plain text (max 1 KiB via --stdin; unlimited text-only in /.local/clones), a decision card (--ask, max 8 KiB JSON), an Alook Page/Doc (--page), attachments (-a), or an external IM reply (--external-ref, max 4 KiB / 4 attachments); pass --ack <id> to align in one step",
+  )
+    .option("--target <ref>", "destination conversation ref without trailing #N (e.g. /demo#1234/general, /demo#1234/general/#10, /.dm/alice#0001, /.group/<id>, or /.local/clones/#1)")
     .option(
       "--external-ref <ref>",
-      "external IM reply ref from an inbound IM JSON line (mutually exclusive with --target; read inbound attachments via message attachment download or local path for WeChat)",
+      "external IM reply ref from an inbound IM JSON line (mutually exclusive with --target; max 4 KiB UTF-8 and 4 attachments; read inbound attachments via message attachment download or local path for WeChat)",
     )
     .requiredOption("--stdin", "read the required UTF-8 message body from non-TTY stdin (max 1 KiB, or 8 KiB JSON with --ask)")
     .option(
       "--page <id>",
-      "attach or forward an uploaded static HTML Page by id across channels without re-uploading",
+      "attach or forward an uploaded Alook Page or Markdown Doc by id across channels without re-uploading",
     )
     .option(
       "--ask",
@@ -268,12 +272,34 @@ export function registerMessageSendCommand(message: Command, program: Command, s
     )
     .option(
       "-a, --attachment <id>",
-      "attach an uploaded file by id (repeatable — order = message order)",
+      "attach an uploaded item by id (repeatable — order = message order)",
       (v, prev: string[] = []) => [...prev, v],
       [] as string[],
     )
     .option("--force", "bypass duplicate detection only; channel alignment and other send checks still apply")
-    .option("--reply <msg_ref|seq>", 'reply to a message in --target by msg_ref (e.g. "/demo#1234/general#37")')
+    .option("--reply <msg_ref|seq>", 'quote a message in --target by msg_ref (e.g. "/demo#1234/general#37")')
     .option("--ack <id>", "acknowledge an inline delivery beacon (e.g. a7f2) in the same request")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Rules:",
+        "  - Always pass the body via a quoted heredoc on --stdin, never on the command line.",
+        "  - Strip only the trailing #N from msg_ref for --target; pass msg_ref to --reply to quote.",
+        "  - Write full refs and @mentions as plain text (never backticks, never bare #N); never paste DM, /.group/<id>, or /.local/clones refs into server channels.",
+        "  - On `channel not aligned`, run `alook inbox pull` (with --ack <id> if unacked) and read new messages before deciding — never chain pull/history with send.",
+        "",
+        "Examples:",
+        '  alook message send --target "/demo#1234/general" --ack a7f2 --reply "/demo#1234/general#42" --stdin <<\'EOF\'',
+        "  @alice#0001 Done — see attached report.",
+        "  EOF",
+        '  alook message send --target "/demo#1234/general" -a att_123 --stdin <<\'EOF\'',
+        "  Uploaded the full review.",
+        "  EOF",
+        '  alook message send --target "/demo#1234/general" --page page_123 --stdin <<\'EOF\'',
+        "  Shared the interactive preview.",
+        "  EOF",
+      ].join("\n"),
+    )
     .action(jsonAction((opts) => cmdMessageSend(opts, stdin)));
 }

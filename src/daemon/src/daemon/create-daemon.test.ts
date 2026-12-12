@@ -9,6 +9,8 @@ import { DailyTokenUsageStore } from "../telemetry/daily-token-usage.js";
 import {
   ALOOK_DOC_GUIDE_CONTENT,
   ALOOK_DOC_GUIDE_FILENAME,
+  ALOOK_MEMORY_GUIDE_CONTENT,
+  ALOOK_MEMORY_GUIDE_FILENAME,
   ALOOK_RICH_FORMAT_GUIDE_CONTENT,
   ALOOK_RICH_FORMAT_GUIDE_FILENAME,
 } from "../drivers/workspace-guides.js";
@@ -1238,6 +1240,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       expect(existsSync(join(workingDirectory, "CLAUDE.md"))).toBe(false);
       expect(readFileSync(join(workingDirectory, ALOOK_RICH_FORMAT_GUIDE_FILENAME), "utf8")).toBe(ALOOK_RICH_FORMAT_GUIDE_CONTENT);
       expect(readFileSync(join(workingDirectory, ALOOK_DOC_GUIDE_FILENAME), "utf8")).toBe(ALOOK_DOC_GUIDE_CONTENT);
+      expect(readFileSync(join(workingDirectory, ALOOK_MEMORY_GUIDE_FILENAME), "utf8")).toBe(ALOOK_MEMORY_GUIDE_CONTENT);
     } finally {
       await session.stop({ reason: "shutdown", forceAfterMs: 10 });
       await session.closed;

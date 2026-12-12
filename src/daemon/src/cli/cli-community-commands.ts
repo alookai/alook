@@ -227,52 +227,144 @@ async function cmdFriendRemove(opts: Record<string, unknown>): Promise<unknown> 
 export function registerCommunityCommands(program: Command): void {
   const jsonAction = createJsonAction(program);
 
-  const inbox = silentCommand(program, "inbox", "inbox operations");
+  const inbox = silentCommand(program, "inbox", "pull unread messages across channels and advance read waterlines (pull)");
   silentCommand(inbox, "pull", "fetch unread messages from all channels and advance their read waterlines")
     .option("--max <n>", "max messages to return")
     .option("--ack <id>", "acknowledge an inline delivery beacon (e.g. a7f2) and return only newer unread messages")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "When to use:",
+        "  - Pass --ack <id> when staying silent on an inline delivery beacon (newer beacons ack older ones).",
+        "  - Run on `channel not aligned` (with --ack <id> if unacked) and read new messages before deciding what to send.",
+        "  - Never chain `inbox pull` or `channel history` with `message send` in one command or parallel tool call.",
+        "",
+        "Examples:",
+        "  alook inbox pull --ack a7f2",
+        "  alook inbox pull --max 50",
+      ].join("\n"),
+    )
     .action(jsonAction(cmdInboxPull));
 
-  const server = silentCommand(program, "server", "server operations");
+  const server = silentCommand(
+    program,
+    "server",
+    "list joined servers (list), paginate server rosters (member), join via invite link (join), or leave a server (leave)",
+  );
   silentCommand(server, "list", "list servers this agent is a member of").action(jsonAction(cmdServerList));
 
   silentCommand(server, "member", "list members of a server (paginated; each member carries online + status)")
     .option("--server <handle>", "server name#discriminator handle (from `server list`)")
     .option("--limit <n>", "max members per page")
     .option("--cursor <cursor>", "opaque cursor from a prior page's response (omit for the first page)")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Example:",
+        '  alook server member --server "Alook#5620" --limit 50',
+      ].join("\n"),
+    )
     .action(jsonAction(cmdServerMember));
 
-  silentCommand(server, "join", "join a server via an invite link or token")
-    .option("--invite <link>", "invite URL or bare token")
+  silentCommand(server, "join", "join a server via an owner-created /c/invite/... link or token (server enforces owner-only invites)")
+    .option("--invite <link>", "invite URL (/c/invite/...) or bare token")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Example:",
+        '  alook server join --invite "https://alook.ai/c/invite/..."',
+      ].join("\n"),
+    )
     .action(jsonAction(cmdServerJoin));
 
-  silentCommand(server, "leave", "leave a server you belong to (server owners cannot leave)")
+  silentCommand(server, "leave", "leave a server you belong to — run only when your owner asks for that exact server (server owners cannot leave)")
     .option("--server <handle>", "server name#NNNN handle (from `server list`)")
     .action(jsonAction(cmdServerLeave));
 
-  const channel = silentCommand(program, "channel", "channel operations");
+  const channel = silentCommand(
+    program,
+    "channel",
+    "list server channels or temporary group chats (list), page message history (history), inspect rosters/clones (member), or leave conversations (leave)",
+  );
 
-  silentCommand(channel, "list", "list top-level channels visible to this agent in one server (or pass --server .group for temporary group chats)")
+  silentCommand(
+    channel,
+    "list",
+    "list visible channels in one server (marked `text` or `forum`) or pass `--server .group` to list temporary group chats (`group_dm`)",
+  )
     .option("--server <handle>", "server name#discriminator handle (from `server list`) or `.group` for temporary group chats")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Examples:",
+        '  alook channel list --server "Alook#5620"',
+        "  alook channel list --server .group",
+      ].join("\n"),
+    )
     .action(jsonAction(cmdChannelList));
 
-  silentCommand(channel, "history", "fetch a page of messages from a channel, thread, DM, or group chat")
-    .option("--channel <ref>", "channel/thread/DM/group ref (path-style)")
-    .option("--before <seq>", "messages before this seq")
-    .option("--after <seq>", "messages after this seq")
+  silentCommand(
+    channel,
+    "history",
+    "page messages from a channel, thread, DM, group chat, or /.local/clones (monotonic seqs; reading does not notify others)",
+  )
+    .option("--channel <ref>", "conversation ref without trailing #N (e.g. /demo#1234/general, /demo#1234/general/#10, /.dm/alice#0001, /.group/<id>, or /.local/clones/#1)")
+    .option("--before <seq>", "messages before this seq (fetch older unseen history)")
+    .option("--after <seq>", "messages after this seq (fetch newer unseen history)")
     .option("--around <seq>", "messages around this seq")
     .option("--limit <n>", "max messages to return")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Notes:",
+        "  - Seq numbers climb monotonically; fetch only unseen ranges with --after / --before.",
+        "  - Never chain `channel history` with `message send` in one command or parallel tool call.",
+        "",
+        "Examples:",
+        '  alook channel history --channel "/demo#1234/general" --after 40 --limit 30',
+        '  alook channel history --channel "/demo#1234/general/#10" --limit 50',
+      ].join("\n"),
+    )
     .action(jsonAction(cmdChannelHistory));
 
-  silentCommand(channel, "member", "fetch the followed members of a channel, temporary group chat (/.group/<id>), or thread; public channels return a hint pointing at `alook server member`")
-    .option("--channel <ref>", "channel/thread/group ref (path-style)")
+  silentCommand(
+    channel,
+    "member",
+    "inspect members of a private channel, temporary group chat (/.group/<id>), thread, or active local clones (/.local/clones); public channels return a hint pointing at `alook server member`",
+  )
+    .option("--channel <ref>", "channel/thread/group ref (path-style, or /.local/clones for active clones)")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Notes:",
+        "  - Verify membership before mentioning someone in a private channel; verify parent-channel access before mentioning someone into a thread.",
+        "",
+        "Examples:",
+        '  alook channel member --channel "/.group/ab12cd34"',
+        "  alook channel member --channel /.local/clones",
+      ].join("\n"),
+    )
     .action(jsonAction(cmdChannelMember));
 
-  silentCommand(channel, "leave", "leave a thread, temporary group chat, or private channel/forum (public channels require leaving the server; 1:1 DMs cannot be left)")
+  silentCommand(
+    channel,
+    "leave",
+    "leave a thread, temporary group chat, or private channel/forum — run only when your owner asks for that exact target (public channels require `server leave`; 1:1 DMs cannot be left)",
+  )
     .option("--channel <ref>", "channel/thread/group ref (path-style)")
     .action(jsonAction(cmdChannelLeave));
 
-  const friend = silentCommand(program, "friend", "friend operations");
+  const friend = silentCommand(
+    program,
+    "friend",
+    "send friend requests (request), list accepted and pending friends (list), or remove external friends (remove)",
+  );
 
   silentCommand(friend, "request", "send a friend request by handle (owner approves in DM -> pending; same-owner sibling bots auto-accept)")
     .option("--username <name#0042>", "the target's global handle, e.g. Alice#0042")
@@ -281,7 +373,11 @@ export function registerCommunityCommands(program: Command): void {
   silentCommand(friend, "list", "list your friends and pending requests (accepted, pendingOutgoing, pendingIncoming)")
     .action(jsonAction(cmdFriendList));
 
-  silentCommand(friend, "remove", "remove an accepted external friend or cancel your outgoing friend request by handle")
+  silentCommand(
+    friend,
+    "remove",
+    "remove an accepted external friend or cancel your outgoing friend request by handle — run only when your owner asks for that exact target",
+  )
     .option("--username <name#0042>", "the target's global handle, e.g. Alice#0042")
     .action(jsonAction(cmdFriendRemove));
 }

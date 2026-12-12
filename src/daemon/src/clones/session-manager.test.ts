@@ -269,6 +269,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     expect(prompt).not.toContain("alook-doc.md");
     expect(prompt).not.toContain("alook-rich-format.md");
     expect(prompt).not.toContain("alook-local-clones.md");
+    expect(prompt).not.toContain("alook-memory.md");
   });
 
   it("deleteClone cancelling an in-flight createClone returns deleted:true instead of 404", async () => {

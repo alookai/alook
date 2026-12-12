@@ -284,6 +284,7 @@ describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
     expect(cloneSession.standingPrompt).toContain("## Memory");
     // No main guides synced into clone cwd
     expect(fs.existsSync(path.join(cloneSession.workingDirectory, "alook-doc.md"))).toBe(false);
+    expect(fs.existsSync(path.join(cloneSession.workingDirectory, "alook-memory.md"))).toBe(false);
 
     // Main opens /.local/clones/#1 (wakes clone via root `all` parity) and mentions clone in #1
     await mainApi.send({ channel: "/.local/clones", content: { text: "E2E task" } });

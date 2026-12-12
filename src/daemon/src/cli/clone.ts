@@ -5,7 +5,17 @@ import { proxyAuthHeaders, resolveProxyEnv } from "./proxy-env.js";
 export function registerCloneCommands(program: Command, output: (value: { success: unknown }) => void) {
   const clone = program
     .command("clone")
-    .description("manage local clones of this bot in /.local/clones (full local execution, cloud read-only)")
+    .description("create or delete local clones of this bot in /.local/clones (create|delete; full local execution, cloud read-only, max 5 active)")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Notes (see @alook-local-clones.md):",
+        "  - Open a per-task thread in /.local/clones before creating a clone, then hand off context in /.local/clones/#N.",
+        "  - One clone per task: keep reusing it across milestones until the task is closed, then run `clone delete <handle>`.",
+        "  - Inspect active clones with `alook channel member --channel /.local/clones`.",
+      ].join("\n"),
+    )
     .exitOverride();
 
   const request = async (endpointPath: string, method: "POST" | "DELETE", body?: unknown) => {
