@@ -769,12 +769,15 @@ describe("createDaemon — merge local clones working status and token usage int
     const env = await setupManualCloneDaemon();
     const { parentSession, parentApi, activityFrames, createClone, deleteClone, workdirs, daemon } = env;
 
-    // Parent emits token usage during its own turn
+    // Parent emits token usage during its own turn with shared identity source + index 0
+    const occurredAt = new Date().toISOString();
+    const sharedIdentity = { source: "native:shared", index: 0, occurredAt };
     parentSession.push({
       type: "token_usage",
       source: "codex_parent",
       model: "gpt-5",
       usage: { input: 50, output: 10, cache: 5 },
+      identity: sharedIdentity,
     });
 
     const c1 = await createClone("Usage worker 1");
@@ -788,7 +791,8 @@ describe("createDaemon — merge local clones working status and token usage int
     // Parent finishes while clones are still working -> no idle frame yet
     parentSession.finishTurn();
 
-    // Clone 1 observes a runtime model and emits usage without an explicit event.model
+    // Clone 1 observes a runtime model and emits usage with the SAME raw identity source + index 0 as parent
+    // (`clone:${handle}:` prefix must prevent collision with parent and sibling clones).
     c1.session.push({
       type: "model_observed",
       observation: { model: "gpt-5.4", source: "response" },
@@ -798,25 +802,25 @@ describe("createDaemon — merge local clones working status and token usage int
       type: "token_usage",
       source: "codex_clone_1",
       usage: { input: 100, output: 20, cache: 10 },
+      identity: sharedIdentity,
     });
     c1.session.finishTurn();
 
-    // Clone 2 emits usage with identity + byModel and replays the exact same identity (must not double-count)
-    const occurredAt = new Date().toISOString();
-    const replayIdentity = { source: "codex:clone2-session", index: 0, occurredAt };
+    // Clone 2 also emits the SAME raw identity source + index 0 (distinct from parent and c1),
+    // then replays the exact same identity on c2 (must deduplicate and not double-count).
     c2.session.push({
       type: "token_usage",
       source: "codex_clone_2",
       usage: { input: 200, output: 30, cache: 15 },
       byModel: [{ model: "gpt-5-mini", usage: { input: 200, output: 30, cache: 15 } }],
-      identity: replayIdentity,
+      identity: sharedIdentity,
     });
     c2.session.push({
       type: "token_usage",
       source: "codex_clone_2_replay",
       usage: { input: 200, output: 30, cache: 15 },
       byModel: [{ model: "gpt-5-mini", usage: { input: 200, output: 30, cache: 15 } }],
-      identity: replayIdentity,
+      identity: sharedIdentity,
     });
 
     await new Promise((r) => setTimeout(r, 40));
@@ -885,6 +889,44 @@ describe("createDaemon — merge local clones working status and token usage int
       input: 403,
       output: 71,
       cache: 32,
+    });
+  });
+
+  it("never resets parent tokenUsageAvailability when clones open, run, or complete", async () => {
+    const env = await setupManualCloneDaemon({ runtime: "agy", modelName: "gemini-2.5-pro" });
+    const { parentSession, parentApi, activityFrames, createClone } = env;
+
+    // Parent marks token usage unavailable for today
+    parentSession.push({
+      type: "token_usage_status",
+      source: "agy.acp",
+      status: "unavailable",
+    });
+    parentSession.finishTurn();
+    await vi.waitFor(() => {
+      const idle = activityFrames().filter((f) => f.state === "idle").at(-1);
+      expect(idle?.dailyUsage?.at(-1)?.metrics).toMatchObject({
+        input: null,
+        output: null,
+        cache: null,
+      });
+    });
+
+    // Clone opens, runs a turn, and finishes -> must NOT clear parent's tokenUsageAvailability
+    const c1 = await createClone("Availability guard");
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Availability root" } });
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} work` } });
+    await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(1));
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
+
+    const idleCountBefore = activityFrames().filter((f) => f.state === "idle").length;
+    c1.session.finishTurn();
+    await vi.waitFor(() => expect(activityFrames().filter((f) => f.state === "idle").length).toBeGreaterThan(idleCountBefore));
+
+    expect(activityFrames().filter((f) => f.state === "idle").at(-1)?.dailyUsage?.at(-1)?.metrics).toMatchObject({
+      input: null,
+      output: null,
+      cache: null,
     });
   });
 });

@@ -107,6 +107,21 @@ const DEFAULT_SEND_RETRY_BASE_MS = 250;
 const DEFAULT_MAX_CONSECUTIVE_SEND_FAILURES = 3;
 const DEFAULT_CLONE_IDLE_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_CLONE_STUCK_TURN_TIMEOUT_MS = 10 * 60_000;
+const MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN = 256;
+
+function prefixCloneUsageIdentity(
+  cloneHandle: string,
+  identity: TokenUsageIdentity,
+): TokenUsageIdentity {
+  const prefix = `clone:${cloneHandle}:`;
+  const rawSource = identity.source.startsWith(prefix)
+    ? identity.source
+    : `${prefix}${identity.source}`;
+  const source = rawSource.length <= MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN
+    ? rawSource
+    : `${prefix}${identity.source.slice(-(MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN - prefix.length))}`;
+  return { ...identity, source };
+}
 
 function entryKey(agentId: string, handle: string): string {
   return `${agentId}::${normalizeHandle(handle).toLowerCase()}`;
@@ -697,7 +712,7 @@ export class LocalCloneRuntime {
               ? { model: entry.configuredModel }
               : {}),
           ...(event.byModel && event.byModel.length > 0 ? { byModel: event.byModel } : {}),
-          ...(event.identity ? { identity: event.identity } : {}),
+          ...(event.identity ? { identity: prefixCloneUsageIdentity(entry.handle, event.identity) } : {}),
         });
       }
       return;

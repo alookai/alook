@@ -609,12 +609,14 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     sessions[0]!.emit({ type: "turn_completed" });
     expect(runtime.hasWorkingClones("bot-1")).toBe(true);
 
-    // Deleting working c2 emits false immediately AND still captures terminal token_usage emitted during session.close().
+    // Deleting working c2 emits false immediately AND still captures terminal token_usage emitted during session.close()
+    // with identity.source prefixed by `clone:${handle}:` to prevent key collisions across parent and sibling clones.
     sessions[1]!.closeImpl = async () => {
       sessions[1]!.emit({
         type: "token_usage",
         usage: { input: 33, output: 11, cache: 4 },
         model: "gpt-5.4",
+        identity: { source: "native:shared", index: 0, occurredAt: "2026-12-12T00:00:00.000Z" },
       });
     };
     await runtime.deleteClone("bot-1", c2.handle);
@@ -627,6 +629,11 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
         backendId: "codex-cli",
         usage: { input: 33, output: 11, cache: 4 },
         model: "gpt-5.4",
+        identity: {
+          source: `clone:${c2.handle}:native:shared`,
+          index: 0,
+          occurredAt: "2026-12-12T00:00:00.000Z",
+        },
       },
     ]);
 
