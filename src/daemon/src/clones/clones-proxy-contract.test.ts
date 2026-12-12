@@ -154,11 +154,17 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     expect(path.dirname(cloneVch.voucherFile)).not.toBe(path.dirname(h.mainVch.voucherFile));
     expect(fs.readdirSync(path.dirname(cloneVch.voucherFile))).toEqual(["voucher.token"]);
 
-    // Allowed cloud GET read passes
-    const allowedGet = await fetch(`${h.proxy.url}/api/community/channels/resolve/messages?ref=${encodeURIComponent("/demo#1234/general")}`, {
-      headers: { authorization: `Bearer ${cloneVch.voucher}` },
-    });
-    expect(allowedGet.status).toBe(200);
+    // Allowed cloud GET reads pass (including page list and doc read)
+    for (const allowedPath of [
+      `/api/community/channels/resolve/messages?ref=${encodeURIComponent("/demo#1234/general")}`,
+      "/api/community/pages",
+      "/api/community/pages/pg_1/doc",
+    ]) {
+      const allowedGet = await fetch(`${h.proxy.url}${allowedPath}`, {
+        headers: { authorization: `Bearer ${cloneVch.voucher}` },
+      });
+      expect(allowedGet.status, `GET ${allowedPath}`).toBe(200);
+    }
 
     // P1-13 & fail-closed: local.pii, webhooks, commit, clone create, and cloud mutations are all 403 clone_read_only
     const blocked: Array<[string, string, string?]> = [
@@ -173,6 +179,9 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
       ["PUT", "/api/community/messages/m1/properties", JSON.stringify({})],
       ["PATCH", "/api/community/users/me/profile", JSON.stringify({ bio: "nope" })],
       ["POST", "/api/community/schedule/events", JSON.stringify({})],
+      ["POST", "/api/community/pages", JSON.stringify({ archiveAttachmentId: "att_1" })],
+      ["PUT", "/api/community/pages/pg_1/doc", JSON.stringify({ markdown: "nope", ifMatch: "e1" })],
+      ["DELETE", "/api/community/pages/pg_1"],
     ];
     for (const [method, urlPath, body] of blocked) {
       const r = await fetch(`${h.proxy.url}${urlPath}`, {
@@ -184,8 +193,9 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
         ...(body ? { body } : {}),
       });
       expect(r.status, `${method} ${urlPath}`).toBe(403);
-      const j = (await r.json()) as { code: string };
+      const j = (await r.json()) as { code: string; error: string };
       expect(j.code).toBe("clone_read_only");
+      expect(j.error).toContain("Alook cloud writes");
     }
 
     // Revoking clone deletes its isolated voucher directory too

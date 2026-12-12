@@ -187,7 +187,7 @@ export async function startCredentialProxy(
         }
         if (!(matched?.spec.cloneReadAllowed === true && method === "GET")) {
           writeJson(res, 403, {
-            error: "read-only local clone cannot perform this action",
+            error: "local clone cannot perform Alook cloud writes or main-bot management actions",
             code: "clone_read_only",
           });
           req.resume();

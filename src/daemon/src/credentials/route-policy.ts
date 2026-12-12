@@ -71,7 +71,7 @@ export interface ProxyRouteSpec {
   auditOperation?: string | null | ((method: string) => string | null);
   propertyAuditQuery?: boolean;
   locality: RouteLocality;
-  /** When true, local read-only clones may invoke `GET` on this route. Default false (fail-closed). */
+  /** When true, local clones may invoke `GET` on this route. Default false (fail-closed). */
   cloneReadAllowed?: true;
   requestTransform?: RequestTransform;
   responseTransform?: readonly ResponseTransform[];
