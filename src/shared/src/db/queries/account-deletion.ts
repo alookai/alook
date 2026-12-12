@@ -158,6 +158,7 @@ export async function getAccountDeletionSnapshot(
     .where(or(
       inArray(communityChannel.serverId, ownedServerIdsQuery),
       inArray(communityChannel.parentMessageId, authoredMessageIdsQuery),
+      and(eq(communityChannel.type, "work_thread"), inArray(communityChannel.creatorId, identitiesQuery)),
     ))
   const doomedMessageIdsQuery = db
     .select({ id: communityMessage.id })
@@ -361,6 +362,7 @@ export async function deleteAccountRows(
       )]
       : []),
     db.delete(communityServer).where(inArray(communityServer.ownerId, identitiesQuery)),
+    db.delete(communityChannel).where(and(eq(communityChannel.type, "work_thread"), inArray(communityChannel.creatorId, identitiesQuery))),
     db.delete(communityAttachment).where(and(
       inArray(communityAttachment.uploaderId, identitiesQuery),
       notExists(db.select({ id: communityMessageAttachment.messageId })

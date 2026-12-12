@@ -31,31 +31,35 @@ import { assertValidServerSetupTransition, canTransitionServerSetup } from "../.
 export { ServerSetupError } from "../../../community/server-setup"
 
 async function assertRequesterAndOwner(db: Database, ownerId: string, requesterId: string) {
-  const [requesters, owners] = await Promise.all([
-    db.select({
-      id: user.id,
-      name: user.name,
-      discriminator: user.discriminator,
-      image: user.image,
-      avatarVersion: user.avatarVersion,
-    })
-      .from(user)
-      .where(and(eq(user.id, requesterId), eq(user.ownerUserId, ownerId), eq(user.isBot, true), isNull(user.deletedAt)))
-      .limit(1),
-    db.select({
-      id: user.id,
-      name: user.name,
-      discriminator: user.discriminator,
-      image: user.image,
-      avatarVersion: user.avatarVersion,
-    })
-      .from(user)
-      .where(and(eq(user.id, ownerId), eq(user.isBot, false), isNull(user.deletedAt)))
-      .limit(1),
-  ])
-  const requester = requesters[0]
+  const owners = await db.select({
+    id: user.id,
+    name: user.name,
+    discriminator: user.discriminator,
+    image: user.image,
+    avatarVersion: user.avatarVersion,
+  })
+    .from(user)
+    .where(and(eq(user.id, ownerId), eq(user.isBot, false), isNull(user.deletedAt)))
+    .limit(1)
   const owner = owners[0]
-  if (!requester || !owner) {
+  if (!owner) {
+    throw new ServerSetupError("REQUESTER_UNAVAILABLE", "Requesting bot or owner is unavailable", 409)
+  }
+  if (requesterId === ownerId) {
+    return { requester: owner, owner }
+  }
+  const requesters = await db.select({
+    id: user.id,
+    name: user.name,
+    discriminator: user.discriminator,
+    image: user.image,
+    avatarVersion: user.avatarVersion,
+  })
+    .from(user)
+    .where(and(eq(user.id, requesterId), eq(user.ownerUserId, ownerId), eq(user.isBot, true), isNull(user.deletedAt)))
+    .limit(1)
+  const requester = requesters[0]
+  if (!requester) {
     throw new ServerSetupError("REQUESTER_UNAVAILABLE", "Requesting bot or owner is unavailable", 409)
   }
   return { requester, owner }
@@ -117,14 +121,16 @@ function buildNormalizedSpec(
     isBot: false,
     isOwner: true,
   })
-  memberMap.set(requester.id, {
-    userId: requester.id,
-    name: requester.name,
-    discriminator: requester.discriminator,
-    image: requester.image,
-    avatarVersion: requester.avatarVersion,
-    isBot: true,
-  })
+  if (requester.id !== owner.id) {
+    memberMap.set(requester.id, {
+      userId: requester.id,
+      name: requester.name,
+      discriminator: requester.discriminator,
+      image: requester.image,
+      avatarVersion: requester.avatarVersion,
+      isBot: true,
+    })
+  }
   for (const bot of resolvedBots.values()) {
     if (!memberMap.has(bot.id)) {
       memberMap.set(bot.id, {
@@ -261,6 +267,7 @@ export async function submitServerSetupRequest(
   ownerId: string,
   requesterId: string,
   input: ServerSetupSubmit,
+  options?: { targetChannelId?: string },
 ) {
   const existing = await getServerSetupRequest(db, input.requestId, { requesterId })
   if (existing) return { row: existing, isNew: false }
@@ -278,13 +285,22 @@ export async function submitServerSetupRequest(
   const { resolved } = await resolveOwnedBots(db, ownerId, [...allHandles])
   const spec = buildNormalizedSpec(input, owner, requester, resolved)
 
-  const dm = await createOrGetDM(db, { userId1: ownerId, userId2: requesterId })
+  let targetChannelId: string
+  if (options?.targetChannelId) {
+    const ch = await db.select({ id: communityChannel.id }).from(communityChannel).where(
+      and(eq(communityChannel.id, options.targetChannelId), eq(communityChannel.type, "work_thread"), eq(communityChannel.creatorId, ownerId)),
+    ).limit(1)
+    if (!ch[0]) throw new ServerSetupError("CHANNEL_NOT_FOUND", "Work thread not found", 404)
+    targetChannelId = ch[0].id
+  } else {
+    targetChannelId = (await createOrGetDM(db, { userId1: ownerId, userId2: requesterId })).id
+  }
   const messageId = nanoid()
   const row: typeof requests.$inferInsert = {
     id: input.requestId,
     requesterId,
     ownerId,
-    channelId: dm.id,
+    channelId: targetChannelId,
     messageId,
     status: "pending",
     spec,
@@ -298,7 +314,8 @@ export async function submitServerSetupRequest(
     await createMessage(db, {
       id: messageId,
       authorId: requesterId,
-      channelId: dm.id,
+      authorKind: "bot",
+      channelId: targetChannelId,
       content: `Request to create server ${spec.name}`,
       type: "server_setup_request",
       clientNonce: `server-setup:${input.requestId}`,
@@ -431,9 +448,11 @@ export async function decideServerSetupRequest(
         const validOwner = exists(
           db.select({ id: user.id }).from(user).where(and(eq(user.id, ownerId), eq(user.isBot, false), isNull(user.deletedAt))),
         )
-        const validRequester = exists(
-          db.select({ id: user.id }).from(user).where(and(eq(user.id, row.requesterId), eq(user.ownerUserId, ownerId), eq(user.isBot, true), isNull(user.deletedAt))),
-        )
+        const validRequester = row.requesterId === ownerId
+          ? validOwner
+          : exists(
+              db.select({ id: user.id }).from(user).where(and(eq(user.id, row.requesterId), eq(user.ownerUserId, ownerId), eq(user.isBot, true), isNull(user.deletedAt))),
+            )
 
         const claim = db
           .update(requests)

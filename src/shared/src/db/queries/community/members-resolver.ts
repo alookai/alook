@@ -77,6 +77,8 @@ export async function resolveChannelNotificationRecipientUserIds(
     case "dm-pair":
     case "group-roster":
       return runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
+    case "owner-only":
+      return [];
     case "server-or-roster":
       return runQuery(
         "scope-members",
@@ -97,6 +99,9 @@ export async function resolveChannelContentRecipientUserIds(
 ): Promise<string[]> {
   if (preloadedChannel && preloadedChannel.id === channelId) {
     if (!isStoredChannelType(preloadedChannel.type)) return [];
+    if (preloadedChannel.type === "work_thread") {
+      return preloadedChannel.creatorId ? [preloadedChannel.creatorId] : [];
+    }
     if (preloadedChannel.type === "dm" || preloadedChannel.type === "group_dm") {
       return runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
     }
@@ -147,6 +152,9 @@ export async function resolveChannelContentRecipientUserIds(
 
   const scope = await runQuery("channel-type", () => getChannelScopeDescriptor(db, channelId));
   if (!scope || !isStoredChannelType(scope.type)) return [];
+  if (scope.type === "work_thread") {
+    return scope.anchorCreatorId ? [scope.anchorCreatorId] : [];
+  }
   if (scope.type === "dm" || scope.type === "group_dm") {
     return runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
   }

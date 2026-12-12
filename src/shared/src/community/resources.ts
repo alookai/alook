@@ -42,7 +42,7 @@ export const CommunityCategoryResourceSchema = z.object({
 
 export const CommunityChannelResourceSchema = z.object({
   id,
-  type: z.enum(["text", "forum", "thread", "dm", "group_dm"]),
+  type: z.enum(["text", "forum", "thread", "dm", "group_dm", "work_thread"]),
   serverId: nullableId,
   categoryId: nullableId,
   name: z.string().nullable(),
@@ -293,7 +293,7 @@ export const CommunityChannelReadSchema = z.object({ ...envelope, channel: Commu
 export const CommunityMessagesReadSchema = CommunityMessageResourcesSchema.safeExtend({ ...envelope, page: CommunityPageSchema,
   relatedMessages: z.array(CommunityMessageResourceSchema).optional(),
   refs: CommunityMessageRefsSchema.optional(),
-  surfaceReceipt: z.object({ channelId: id, surfaceKind: z.enum(["channel", "forum", "thread", "dm", "group_dm"]) }) }).superRefine(validateRelatedMessageGraph)
+  surfaceReceipt: z.object({ channelId: id, surfaceKind: z.enum(["channel", "forum", "thread", "dm", "group_dm", "work_thread"]) }) }).superRefine(validateRelatedMessageGraph)
 export const CommunityConversationEntryReadSchema = CommunityMessagesReadSchema.safeExtend({
   viewerId: id,
   peer: CommunityResourceProfileSchema.nullable(),

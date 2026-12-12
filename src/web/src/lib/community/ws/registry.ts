@@ -125,6 +125,8 @@ export const communityWsRegistry = {
   "community:bot.model_changed": { handler: handleBotModelChanged, reconnectPolicies: ["identity-surfaces"] },
   "community:bot.audit_event": { handler: handleBotAuditEvent, reconnectPolicies: ["bot-audits"] },
   "community:schedule.changed": { handler: handleScheduleChanged, reconnectPolicies: ["schedule"] },
+  "community:work.stream": { reconnectPolicies: ["machines"] },
+  "community:work_thread.updated": { reconnectPolicies: ["machines"] },
 } satisfies CommunityWsRegistry
 
 export function dispatchCommunityWsEvent(
