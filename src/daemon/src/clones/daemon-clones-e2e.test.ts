@@ -3,9 +3,10 @@ import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DaemonFollowedChannelEntry } from "@alook/shared";
 import { makeRuntimeConfig } from "@alook/shared";
 import { createProxyServerApi } from "../cli/proxy-server-api.js";
-import { createDaemon } from "../daemon/create-daemon.js";
+import { createDaemon, type CreateDaemonOptions } from "../daemon/create-daemon.js";
 import type { DaemonAgentSession, SessionFactory } from "../manager/index.js";
 import { cleanupCloneWorkspace } from "./workspace.js";
 
@@ -470,6 +471,9 @@ async function setupManualCloneDaemon(options?: {
   statusFilePath?: string;
   runtime?: string;
   modelName?: string;
+  getFollows?: () => Record<string, DaemonFollowedChannelEntry[]>;
+  getMarkedBotIds?: () => string[];
+  channelFollowClock?: CreateDaemonOptions["channelFollowClock"];
 }) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-clones-merged-"));
   const statusFilePath = options?.statusFilePath ?? path.join(tmpDir, "status.json");
@@ -478,6 +482,8 @@ async function setupManualCloneDaemon(options?: {
   const sockets: FakeWs[] = [];
   const sessions: ManualDaemonSession[] = [];
   let cloudPulls = 0;
+  let followFetches = 0;
+  let resyncWakesCalls = 0;
 
   const server = http.createServer((req, res) => {
     req.resume();
@@ -520,9 +526,16 @@ async function setupManualCloneDaemon(options?: {
       }));
       return;
     }
-    if (req.url?.startsWith("/api/community/daemon/follows")) {
+    if (req.url?.startsWith("/api/community/daemon/follow")) {
+      followFetches += 1;
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ follows: [] }));
+      res.end(JSON.stringify({ follows: options?.getFollows ? options.getFollows() : {} }));
+      return;
+    }
+    if (req.url === "/api/community/daemon/resync-wakes") {
+      resyncWakesCalls += 1;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ attempted: 0, markedBotIds: options?.getMarkedBotIds ? options.getMarkedBotIds() : [] }));
       return;
     }
     res.writeHead(200, { "content-type": "application/json" });
@@ -562,6 +575,7 @@ async function setupManualCloneDaemon(options?: {
     workingDirectoryBase: workdirs,
     fsmTraceDir: path.join(tmpDir, "state"),
     statusFilePath,
+    ...(options?.channelFollowClock ? { channelFollowClock: options.channelFollowClock } : {}),
     capabilities: ["read", "send", "attach", "server", "friend", "profile"],
     runtimeReport: [{ id: runtime, version: "1.0", status: "healthy" }],
     driverFor: () => ({ id: runtime } as never),
@@ -635,6 +649,8 @@ async function setupManualCloneDaemon(options?: {
     activityFrames,
     createClone,
     deleteClone,
+    getFollowFetches: () => followFetches,
+    getResyncWakesCalls: () => resyncWakesCalls,
   };
 }
 
@@ -928,5 +944,106 @@ describe("createDaemon — merge local clones working status and token usage int
       output: null,
       cache: null,
     });
+  });
+
+  it("keeps ChannelFollowWatchdog paused and suppresses marked reconnect recovery across WS reconnect while a clone is working, then resumes normally once idle", async () => {
+    let followNow = Date.parse("2026-12-12T12:00:00.000Z");
+    const timers: Array<{ callback: () => void; delay: number; cancelled: boolean; fired: boolean }> = [];
+    const activeTimers = () => timers.filter((t) => !t.cancelled && !t.fired);
+    const follows: Record<string, DaemonFollowedChannelEntry[]> = {
+      "bot-parent": [{
+        channelId: "ch_watch_1",
+        channel: "/demo#1234/watch",
+        updatedAt: "2026-12-12T11:59:00.000Z",
+      }],
+    };
+    let markedBotIds: string[] = [];
+
+    const env = await setupManualCloneDaemon({
+      getFollows: () => follows,
+      getMarkedBotIds: () => markedBotIds,
+      channelFollowClock: {
+        now: () => followNow,
+        setTimer: (callback, delay) => {
+          const record = { callback, delay, cancelled: false, fired: false };
+          timers.push(record);
+          return record as unknown as ReturnType<typeof setTimeout>;
+        },
+        clearTimer: (timer) => {
+          const record = timers.find((t) => t === (timer as unknown));
+          if (record) record.cancelled = true;
+        },
+      },
+    });
+    const {
+      parentSession,
+      parentApi,
+      activityFrames,
+      createClone,
+      currentWs,
+      sockets,
+      getFollowFetches,
+      getResyncWakesCalls,
+    } = env;
+
+    // 1. Parent finishes initial turn -> idle -> follow watchdog arms timer for followed channel
+    parentSession.finishTurn();
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("idle"));
+    await vi.waitFor(() => expect(activeTimers()).toHaveLength(1));
+
+    // 2. Parent delegates work to a clone while parent remains idle -> watchdog pauses timer
+    const c1 = await createClone("Follow reconnect worker");
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Follow reconnect task" } });
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} work on watched channel` } });
+    await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(1));
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
+    expect(activeTimers()).toHaveLength(0);
+
+    // 3. Simulate transient WS disconnect + reconnect while parent is idle and clone is still working
+    markedBotIds = ["bot-parent"];
+    const promptsBeforeReconnect = parentSession.sentPrompts.length;
+    const followFetchesBefore = getFollowFetches();
+    const resyncCallsBefore = getResyncWakesCalls();
+    const socketsBefore = sockets.length;
+
+    currentWs().close();
+    await vi.waitFor(() => expect(sockets.length).toBeGreaterThan(socketsBefore), { timeout: 4_000 });
+    currentWs().pushFrame({ type: "pong" });
+    await vi.waitFor(() => expect(getFollowFetches()).toBeGreaterThan(followFetchesBefore));
+    await vi.waitFor(() => expect(getResyncWakesCalls()).toBeGreaterThan(resyncCallsBefore));
+    await vi.waitFor(() => {
+      expect(activityFrames(currentWs()).some((f) => f.state === "running")).toBe(true);
+    });
+    await new Promise((r) => setTimeout(r, 50));
+
+    // Advance follow clock well past 1m + 5m while clone is still working:
+    // 0 active follow timers, 0 spurious idle reminders, and 0 spurious marked recovery messages.
+    followNow += 10 * 60_000;
+    expect(activeTimers()).toHaveLength(0);
+    expect(parentSession.sentPrompts).toHaveLength(promptsBeforeReconnect);
+
+    // 4. Finish clone -> parent returns to idle -> watchdog resumes and arms timer -> reminder fires normally
+    c1.session.finishTurn();
+    await vi.waitFor(() => expect(activityFrames(currentWs()).at(-1)?.state).toBe("idle"));
+    await vi.waitFor(() => expect(activeTimers()).toHaveLength(1));
+
+    const nextTimer = activeTimers()[0]!;
+    followNow += nextTimer.delay;
+    nextTimer.fired = true;
+    nextTimer.callback();
+
+    await vi.waitFor(() => expect(parentSession.sentPrompts).toHaveLength(promptsBeforeReconnect + 1));
+    expect(parentSession.sentPrompts.at(-1)).toContain("/demo#1234/watch");
+
+    // 5. Once parent finishes the reminder turn and has 0 working clones, a subsequent WS reconnect
+    //    delivers markedReconnectMessage normally (proving suppression above was strictly due to the working clone).
+    parentSession.finishTurn();
+    await vi.waitFor(() => expect(activityFrames(currentWs()).at(-1)?.state).toBe("idle"));
+    const promptsBeforeIdleReconnect = parentSession.sentPrompts.length;
+    const socketsBeforeSecondReconnect = sockets.length;
+    currentWs().close();
+    await vi.waitFor(() => expect(sockets.length).toBeGreaterThan(socketsBeforeSecondReconnect), { timeout: 4_000 });
+    await vi.waitFor(() => expect(parentSession.sentPrompts).toHaveLength(promptsBeforeIdleReconnect + 1));
+    expect(parentSession.sentPrompts.at(-1)).toContain("[System Recovery]");
   });
 });

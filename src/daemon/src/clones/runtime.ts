@@ -113,13 +113,19 @@ function prefixCloneUsageIdentity(
   cloneHandle: string,
   identity: TokenUsageIdentity,
 ): TokenUsageIdentity {
+  if (typeof identity.source !== "string" || identity.source.trim().length === 0) {
+    return identity;
+  }
   const prefix = `clone:${cloneHandle}:`;
   const rawSource = identity.source.startsWith(prefix)
     ? identity.source
     : `${prefix}${identity.source}`;
+  const suffixLen = MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN - prefix.length;
   const source = rawSource.length <= MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN
     ? rawSource
-    : `${prefix}${identity.source.slice(-(MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN - prefix.length))}`;
+    : suffixLen > 0
+      ? `${prefix}${identity.source.slice(-suffixLen)}`
+      : prefix.slice(0, MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN);
   return { ...identity, source };
 }
 

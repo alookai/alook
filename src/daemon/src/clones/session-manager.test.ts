@@ -644,4 +644,79 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
 
     await runtime.closeAll();
   });
+
+  it("LocalCloneRuntime handles token_usage identity edge cases (undefined, empty/whitespace source, and source length > 256)", async () => {
+    const stateDir = makeTmpDir("alook-clones-id-state-");
+    const mainDir = makeTmpDir("alook-clones-id-main-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const sessions: FakeCloneSession[] = [];
+    const usageEvents: CloneTokenUsageEvent[] = [];
+
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "HelperBot#0001",
+        name: "HelperBot",
+        runnerKey: "rk_test",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async () => {
+        const s = new FakeCloneSession();
+        s.backendId = "codex-cli";
+        s.configuredModel = "gpt-5";
+        sessions.push(s);
+        return s;
+      },
+      deliverToMain: () => true,
+      onCloneTokenUsage: (info) => {
+        usageEvents.push(info);
+      },
+    });
+
+    const clone = await runtime.createClone("bot-1", "Identity edge cases");
+    const root = runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: "Identity root" });
+    const rootSeq = Number(root.state === "sent" ? root.message.seq.slice(1) : 1);
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: rootSeq, text: `@${clone.handle} emit usage` });
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
+
+    const occurredAt = "2026-12-12T00:00:00.000Z";
+    // 1. identity === undefined -> omitted without fabricating a key
+    sessions[0]!.emit({
+      type: "token_usage",
+      usage: { input: 5, output: 1, cache: 0 },
+    });
+    // 2. identity.source === "" and whitespace -> left unprefixed so downstream validation rejects identically to main bot
+    sessions[0]!.emit({
+      type: "token_usage",
+      usage: { input: 6, output: 2, cache: 0 },
+      identity: { source: "", index: 0, occurredAt },
+    });
+    sessions[0]!.emit({
+      type: "token_usage",
+      usage: { input: 7, output: 3, cache: 0 },
+      identity: { source: "   ", index: 1, occurredAt },
+    });
+    // 3. identity.source.length > 256 -> prefixed with `clone:${handle}:` and truncated to <= 256 preserving trailing suffix
+    const longSource = `native/${"a".repeat(280)}/tail-unique-99`;
+    expect(longSource.length).toBeGreaterThan(256);
+    sessions[0]!.emit({
+      type: "token_usage",
+      usage: { input: 8, output: 4, cache: 0 },
+      identity: { source: longSource, index: 2, occurredAt },
+    });
+
+    expect(usageEvents).toHaveLength(4);
+    expect(usageEvents[0]!.identity).toBeUndefined();
+    expect(usageEvents[1]!.identity).toEqual({ source: "", index: 0, occurredAt });
+    expect(usageEvents[2]!.identity).toEqual({ source: "   ", index: 1, occurredAt });
+    expect(usageEvents[3]!.identity?.source.startsWith(`clone:${clone.handle}:`)).toBe(true);
+    expect(usageEvents[3]!.identity?.source.endsWith("/tail-unique-99")).toBe(true);
+    expect(usageEvents[3]!.identity?.source.length).toBe(256);
+
+    await runtime.closeAll();
+  });
 });

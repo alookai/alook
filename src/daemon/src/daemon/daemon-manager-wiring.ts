@@ -54,7 +54,7 @@ export interface DaemonManagerOptionsDeps {
   telemetry: DaemonTelemetryController;
   botSync: DaemonBotSyncController;
   localClones?: LocalCloneRuntime;
-  syncEffectiveActivity?: (agentId: string, parentStateOverride?: HostAgentActivity["state"]) => void;
+  syncEffectiveActivity: (agentId: string, parentStateOverride?: HostAgentActivity["state"]) => void;
   selfSleepScheduler: DaemonSelfSleepScheduler | null;
   diagnosticTrace: DiagnosticFsmTrace;
   onRuntimeRawLine?: (agentId: string, line: string) => void;
@@ -119,9 +119,11 @@ export function createEffectiveActivitySync(deps: {
       if (manager && !manager.hasLiveSession(agentId)) {
         deps.getRouter()?.markLocallyStopped(agentId);
       }
-    } else {
+    } else if (nextState === "starting" || nextState === "running") {
       deps.getRouter()?.markLocallyStarted(agentId);
       deps.telemetry.startActivityReassert(agentId);
+    } else {
+      deps.telemetry.stopActivityReassert(agentId);
     }
   };
 }
@@ -192,26 +194,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         inboxAckBeacons.clearActiveTurn(info.agentId);
       }
       channel.recordAgentActivity(info.agentId, info.state);
-      if (deps.syncEffectiveActivity) {
-        deps.syncEffectiveActivity(info.agentId, info.state);
-        return;
-      }
-      deps.getFollowWatchdog()?.observeAgentActivity(info.agentId, info.state !== "idle");
-      const manager = deps.getManager();
-      void telemetry.activeRuntimeTracker.observeActivity(info.agentId, info.state, {
-        backendId: manager?.agentBackendId(info.agentId) ?? null,
-        model: manager?.agentCurrentModel(info.agentId) ?? null,
-      });
-      telemetry.reportAgentActivity(info);
-      if (info.state === "idle") {
-        telemetry.refreshMachineQuota(manager?.agentBackendId(info.agentId) ?? undefined);
-      }
-      if (info.state === "starting" || info.state === "running") {
-        deps.getRouter()?.markLocallyStarted(info.agentId);
-        telemetry.startActivityReassert(info.agentId);
-      } else {
-        telemetry.stopActivityReassert(info.agentId);
-      }
+      deps.syncEffectiveActivity(info.agentId, info.state);
     },
     onAgentIdleSettled: (agentId) => {
       if (deps.isStopping()) return;

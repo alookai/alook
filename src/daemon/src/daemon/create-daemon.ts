@@ -162,6 +162,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     isStopping: () => stopping,
     getRestoreEpoch: () => recovery.getRestoreEpoch(),
     getManager: () => managerRef,
+    getLocalClones: () => localClonesRef?.runtime ?? null,
     deliverLocalMessage: (agentId, message) => recovery.deliverLocalMessage(agentId, message),
   });
 
@@ -188,6 +189,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     botSync,
     isStopping: () => stopping,
     getManager: () => managerRef,
+    getLocalClones: () => localClonesRef?.runtime ?? null,
     cancelFollowHydrationRetry: followSync.cancelFollowHydrationRetry,
     getFollowMutationGeneration: followSync.getMutationGeneration,
     fetchBotFollowsHttp: () => followSync.fetchBotFollowsHttp(),
