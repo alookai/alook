@@ -4,7 +4,6 @@ import { memo, useCallback, useMemo, useState } from "react"
 import { isPresenceOnline, type WorkProjectSummary, type WorkThreadSummary } from "@alook/shared"
 import { ChevronDown, ChevronRight, Folder, FolderPlus, Plus, Trash2 } from "lucide-react"
 import { ProviderLogo } from "@/components/brand/provider-logo"
-import { PresenceStatus } from "@/components/community/presence-status"
 import { CommunityNavigationLink } from "@/components/community/shell/community-navigation-link"
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu"
 import { IconButton } from "@/components/ui/icon-button"
@@ -16,7 +15,7 @@ import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { toastApiError } from "@/lib/api/client"
 import { cn } from "@/lib/utils"
 import { AddWorkProjectDialog } from "./add-work-project-dialog"
-import { formatRelativeWorkTime, WorkRunningBars } from "./work-running-bars"
+import { formatRelativeWorkTime, WorkMachineLabel, WorkRunningBars } from "./work-running-bars"
 
 const ThreadRow = memo(function ThreadRow({ thread, active, machine, showMachine, onSelect, onDelete }: {
   thread: WorkThreadSummary; active: boolean; machine?: MachineSummary; showMachine?: boolean; onSelect: (id: string) => void; onDelete: (id: string) => void
@@ -43,7 +42,7 @@ const ThreadRow = memo(function ThreadRow({ thread, active, machine, showMachine
             <div className={cn("truncate text-sm leading-tight", active ? "font-medium text-foreground" : "text-foreground/85")}>{thread.title || "New thread"}</div>
             {showMachine && machine && (
               <div className="mt-0.5 flex items-center gap-1.5 truncate font-mono text-xs leading-none text-muted-foreground">
-                <PresenceStatus online={isPresenceOnline(machine.status)} label={machine.displayName} className="text-xs" />
+                <WorkMachineLabel online={isPresenceOnline(machine.status)} label={machine.displayName} className="max-w-full" />
               </div>
             )}
           </div>
@@ -155,13 +154,20 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
                       <div key={project.id} className="flex flex-col gap-0.5">
                         <ContextMenu>
                           <ContextMenuTrigger render={<div className="w-full" />}>
-                            <div className="group flex min-h-10 items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground sm:min-h-7.5">
+                            <div className="group flex min-h-10 min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground sm:min-h-7.5">
                               <button type="button" onClick={() => setCollapsed((p) => ({ ...p, [project.id]: !isCollapsed }))} className="flex min-w-0 flex-1 items-center gap-1.5 text-left focus-visible:outline-none">
                                 {isCollapsed ? <ChevronRight className="size-3.5 shrink-0 opacity-70" /> : <ChevronDown className="size-3.5 shrink-0 opacity-70" />}
                                 <Folder className="size-3.5 shrink-0 text-primary/75" />
-                                <span className="truncate font-semibold text-foreground/90">{project.name}</span>
+                                <span className="min-w-0 truncate font-semibold text-foreground/90">{project.name}</span>
                               </button>
-                              {machine && <PresenceStatus online={isPresenceOnline(machine.status)} label={machine.displayName} className="max-w-22 truncate text-xs" />}
+                              {machine && (
+                                <WorkMachineLabel
+                                  online={isPresenceOnline(machine.status)}
+                                  label={machine.displayName}
+                                  dotOnly={machines.length <= 1}
+                                  className={machines.length > 1 ? "max-w-20 shrink" : "shrink-0"}
+                                />
+                              )}
                               <IconButton type="button" variant="ghost" size="icon-xs" tooltip={`New thread in ${project.name}`} disabled={createThread.isPending} className="size-6 shrink-0 text-muted-foreground opacity-80 hover:text-foreground sm:size-5 sm:opacity-0 sm:group-hover:opacity-100" onClick={() => { void handleNewThread(project) }}>
                                 <Plus className="size-3" />
                               </IconButton>

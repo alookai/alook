@@ -31,8 +31,12 @@ test.describe("home work threads", () => {
     // 1. Navigate to /c/me/threads, verify both threads appear and switch smoothly.
     await alice.page.goto(`/c/me/threads/${t1.channelId}`)
     await expect(alice.page.getByTestId(tid.workThreadsSidebar)).toBeVisible({ timeout: 20_000 })
-    await expect(alice.page.getByTestId(tid.workThreadRow(t1.channelId))).toBeVisible({ timeout: 15_000 })
-    await expect(alice.page.getByTestId(tid.workThreadRow(t2.channelId))).toBeVisible({ timeout: 15_000 })
+    const row1 = alice.page.getByTestId(tid.workThreadRow(t1.channelId))
+    const row2 = alice.page.getByTestId(tid.workThreadRow(t2.channelId))
+    await expect(row1).toBeVisible({ timeout: 15_000 })
+    await expect(row2).toBeVisible({ timeout: 15_000 })
+    const row1Box = await row1.boundingBox()
+    expect(row1Box?.width ?? 0).toBeGreaterThan(80)
 
     // Open Add Project dialog and dismiss cleanly.
     await alice.page.getByTestId(tid.workAddProjectButton).click()

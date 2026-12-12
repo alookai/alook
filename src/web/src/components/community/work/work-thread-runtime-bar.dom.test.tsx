@@ -114,4 +114,25 @@ describe("WorkThreadRuntimeBar (Base UI DropdownMenuGroup & Retry)", () => {
     fireEvent.click(retryItem)
     expect(mocks.retry).toHaveBeenCalledTimes(1)
   })
+
+  it("truncates long machine hostnames inside PresenceStatus without collapsing the status dot", () => {
+    const longHost = "Gustavos-MacBook-Pro.local"
+    const view = render(
+      <WorkThreadRuntimeBar
+        thread={THREAD}
+        machines={[{ ...MACHINES[0]!, displayName: longHost }]}
+        onUpdateThread={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    )
+    const pill = view.container.querySelector('[data-slot="work-machine-label"]')
+    expect(pill).toBeTruthy()
+    expect(pill?.className).toContain("min-w-0")
+    expect(pill?.className).not.toContain("truncate")
+    const [dot, label] = Array.from(pill?.children ?? [])
+    expect(dot?.className).toContain("shrink-0")
+    expect(label?.className).toContain("min-w-0")
+    expect(label?.className).toContain("truncate")
+    expect(label?.textContent).toBe(longHost)
+  })
 })

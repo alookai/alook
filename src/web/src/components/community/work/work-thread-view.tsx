@@ -5,7 +5,6 @@ import { toast } from "sonner"
 import { isPresenceOnline, WORK_THREAD_TITLE_MAX_LENGTH, type WorkThreadSummary } from "@alook/shared"
 import { AlertCircle, GitBranch, MoreHorizontal, Pencil, Trash2 } from "lucide-react"
 import { ProviderLogo } from "@/components/brand/provider-logo"
-import { PresenceStatus } from "@/components/community/presence-status"
 import { ConversationSurface } from "@/components/community/channels/conversation-surface"
 import { buildMessageListProps } from "@/components/community/channels/build-message-list-props"
 import { MessageHeader, MessageHeaderMobileBack } from "@/components/community/channels/message-header"
@@ -41,7 +40,7 @@ import { toastApiError } from "@/lib/api/client"
 import { useUiHandlers } from "@/stores/community"
 import { useWorkLiveTurn, useWorkLiveTurnId } from "@/stores/community/work-stream"
 import { cn } from "@/lib/utils"
-import { formatElapsedWorkDuration, WorkRunningBars } from "./work-running-bars"
+import { formatElapsedWorkDuration, WorkMachineLabel, WorkRunningBars } from "./work-running-bars"
 import { WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
 import { WorkTurnBlocks } from "./work-turn-blocks"
 
@@ -267,7 +266,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
                 <div className="mt-0.5 flex items-center gap-1.5 overflow-hidden font-mono text-xs leading-none text-muted-foreground">
                   {activeMachine && (
                     <>
-                      <PresenceStatus online={isPresenceOnline(activeMachine.status)} label={activeMachine.displayName} className="text-xs" />
+                      <WorkMachineLabel online={isPresenceOnline(activeMachine.status)} label={activeMachine.displayName} className="max-w-32 shrink sm:max-w-44" />
                       {(thread.cwd || (thread.gitBranch && !isMobile)) && <span aria-hidden="true" className="opacity-40">·</span>}
                     </>
                   )}

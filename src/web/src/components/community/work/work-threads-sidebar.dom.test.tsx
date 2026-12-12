@@ -80,9 +80,15 @@ vi.mock("@/hooks/community/use-machines", () => ({
     machines: [
       {
         id: "m_1",
-        displayName: "mac-studio",
+        displayName: "Gustavos-MacBook-Pro.local",
         status: "online",
         availableRuntimes: [{ id: "codex", status: "healthy" }],
+      },
+      {
+        id: "m_2",
+        displayName: "gpu-box",
+        status: "online",
+        availableRuntimes: [{ id: "claude", status: "healthy" }],
       },
     ],
   }),
@@ -99,6 +105,17 @@ describe("WorkThreadsSidebar (Route B)", () => {
     expect(view.getByText("Projects")).toBeInTheDocument()
     expect(view.getByText("Scratch")).toBeInTheDocument()
     expect(view.getByText("alook")).toBeInTheDocument()
+    const projectButton = view.getByText("alook").closest("button")
+    expect(projectButton?.className).toContain("min-w-0")
+    expect(projectButton?.className).toContain("flex-1")
+    const pill = view.container.querySelector('[data-slot="work-machine-label"]')
+    expect(pill?.className).toContain("min-w-0")
+    expect(pill?.className).toContain("shrink")
+    const [dot, label] = Array.from(pill?.children ?? [])
+    expect(dot?.className).toContain("shrink-0")
+    expect(label?.className).toContain("min-w-0")
+    expect(label?.className).toContain("truncate")
+    expect(label?.textContent).toBe("Gustavos-MacBook-Pro.local")
     expect(view.getByTestId("work-thread-row-ch_wt_1")).toBeInTheDocument()
 
     fireEvent.click(view.getByTestId("work-thread-row-ch_wt_2"))

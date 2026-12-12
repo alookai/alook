@@ -4,7 +4,6 @@ import { useMemo } from "react"
 import { isPresenceOnline, type WorkThreadSummary } from "@alook/shared"
 import { ChevronDown, Monitor, Square } from "lucide-react"
 import { ProviderLogo } from "@/components/brand/provider-logo"
-import { PresenceStatus } from "@/components/community/presence-status"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -21,6 +20,7 @@ import type { MachineSummary } from "@/hooks/community/use-machines"
 import { useRuntimeModels } from "@/hooks/community/use-runtime-models"
 import { normalizeRuntimes } from "@/lib/community/bots/machines"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
+import { WorkMachineLabel } from "./work-running-bars"
 
 export function WorkThreadRuntimeBar({ thread, machines, stopping = false, onUpdateThread, onStop }: {
   thread: WorkThreadSummary
@@ -129,8 +129,8 @@ export function WorkThreadRuntimeBar({ thread, machines, stopping = false, onUpd
         </DropdownMenu>
 
         {activeMachine ? (
-          <span className="hidden h-7 max-w-36 items-center px-1.5 text-xs text-muted-foreground sm:inline-flex">
-            <PresenceStatus online={isPresenceOnline(activeMachine.status)} label={activeMachine.displayName} className="max-w-28 truncate text-xs" />
+          <span className="hidden h-7 max-w-36 min-w-0 items-center px-1.5 sm:inline-flex">
+            <WorkMachineLabel online={isPresenceOnline(activeMachine.status)} label={activeMachine.displayName} className="max-w-full" />
           </span>
         ) : (
           <span className="hidden h-7 items-center gap-1 px-1.5 text-xs text-muted-foreground sm:inline-flex">

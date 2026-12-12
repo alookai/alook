@@ -32,3 +32,29 @@ export function formatDurationMs(ms: number | undefined): string | null {
   if (ms === undefined || ms < 0) return null
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`
 }
+
+export function WorkMachineLabel({
+  online,
+  label,
+  dotOnly = false,
+  className,
+}: {
+  online: boolean
+  label: string
+  dotOnly?: boolean
+  className?: string
+}) {
+  return (
+    <span
+      data-slot="work-machine-label"
+      data-online={online || undefined}
+      className={cn("inline-flex min-w-0 items-center gap-1.5 font-mono text-xs text-muted-foreground", className)}
+    >
+      <span
+        aria-hidden="true"
+        className={cn("inline-block size-1.5 shrink-0 rounded-full", online ? "bg-status-online" : "bg-status-offline")}
+      />
+      {dotOnly ? <span className="sr-only">{label}</span> : <span className="min-w-0 truncate">{label}</span>}
+    </span>
+  )
+}
