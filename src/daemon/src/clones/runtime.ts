@@ -1,12 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as path from "node:path";
-import type {
-  BuiltinBackendId,
-  ProviderQuotaObservation,
-  TokenUsageDelta,
-  TokenUsageIdentity,
-  TokenUsageModelDelta,
-} from "@alook/agent-driver";
+import type { BuiltinBackendId } from "@alook/agent-driver";
 import type { CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
@@ -17,8 +11,7 @@ import {
   type Page,
   type SendResponse,
 } from "../server/contract.js";
-import { formatAgentMessage } from "../util/agent-message.js";
-import { buildCloneSystemPrompt } from "./prompt.js";
+import { buildCloneSystemPrompt, formatLocalUnreadPrompt } from "./prompt.js";
 import {
   LocalClonesError,
   LocalClonesStore,
@@ -30,16 +23,24 @@ import {
   adaptDaemonSessionForClone,
   buildBotHostConfig,
   cleanupCloneWorkspace,
+  isResetRequiredError,
+  prefixCloneUsageIdentity,
   prepareCloneWorkspace,
+  type CloneActivityChangeEvent,
   type CloneManagedSession,
+  type CloneProviderQuotaEvent,
   type CloneSessionEvent,
+  type CloneTokenUsageEvent,
 } from "./workspace.js";
 
 export {
   adaptDaemonSessionForClone,
   buildBotHostConfig,
+  type CloneActivityChangeEvent,
   type CloneManagedSession,
+  type CloneProviderQuotaEvent,
   type CloneSessionEvent,
+  type CloneTokenUsageEvent,
 };
 
 export interface OpenCloneSessionInput {
@@ -49,6 +50,7 @@ export interface OpenCloneSessionInput {
   parentHandle: string;
   workingDirectory: string;
   standingPrompt: string;
+  resumeSessionId?: string;
 }
 
 export interface MainAgentCloneContext {
@@ -60,30 +62,6 @@ export interface MainAgentCloneContext {
   status?: { emoji?: string; text?: string };
   workingDirectory: string;
   hostConfig?: HostLaunchContext["config"];
-}
-
-export interface CloneActivityChangeEvent {
-  agentId: string;
-  cloneHandle: string;
-  cloneKey: string;
-  backendId?: BuiltinBackendId | null;
-}
-
-export interface CloneTokenUsageEvent {
-  agentId: string;
-  cloneHandle: string;
-  backendId: BuiltinBackendId;
-  usage: TokenUsageDelta;
-  model?: string | null;
-  byModel?: readonly TokenUsageModelDelta[];
-  identity?: TokenUsageIdentity;
-}
-
-export interface CloneProviderQuotaEvent {
-  agentId: string;
-  cloneHandle: string;
-  backendId: BuiltinBackendId;
-  quota: ProviderQuotaObservation;
 }
 
 export interface LocalCloneRuntimeOptions {
@@ -107,67 +85,21 @@ const DEFAULT_SEND_RETRY_BASE_MS = 250;
 const DEFAULT_MAX_CONSECUTIVE_SEND_FAILURES = 3;
 const DEFAULT_CLONE_IDLE_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_CLONE_STUCK_TURN_TIMEOUT_MS = 10 * 60_000;
-const MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN = 256;
-
-function prefixCloneUsageIdentity(
-  cloneHandle: string,
-  identity: TokenUsageIdentity,
-): TokenUsageIdentity {
-  if (typeof identity.source !== "string" || identity.source.trim().length === 0) {
-    return identity;
-  }
-  const prefix = `clone:${cloneHandle}:`;
-  const rawSource = identity.source.startsWith(prefix)
-    ? identity.source
-    : `${prefix}${identity.source}`;
-  const suffixLen = MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN - prefix.length;
-  const source = rawSource.length <= MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN
-    ? rawSource
-    : suffixLen > 0
-      ? `${prefix}${identity.source.slice(-suffixLen)}`
-      : prefix.slice(0, MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN);
-  return { ...identity, source };
-}
 
 function entryKey(agentId: string, handle: string): string {
   return `${agentId}::${normalizeHandle(handle).toLowerCase()}`;
 }
 
-function formatLocalUnreadPrompt(
-  messages: readonly Message[],
-  hasMore: boolean,
-  ackBeaconId: string | null,
-): string {
-  const lines = messages.map((m) => JSON.stringify(formatAgentMessage(m)));
-  const beaconSuffix = ackBeaconId ? ` [ack:${ackBeaconId}]` : "";
-  const header = messages.length === 1
-    ? `You have 1 new unread message${beaconSuffix}:`
-    : `You have ${messages.length} new unread messages${beaconSuffix}:`;
-  const priorityDirective =
-    "If any unread message addresses you, pause your current work immediately to reply and help first, then resume.";
-  const parts = [header, "", lines.join("\n")];
-  if (ackBeaconId) {
-    parts.push(
-      "",
-      hasMore
-        ? `${priorityDirective} More unread remain. Run \`inbox pull --ack ${ackBeaconId}\` to ack and fetch the rest.`
-        : `If any unread message addresses you, pause your current work immediately to reply (passing \`--ack ${ackBeaconId}\` on \`message send\`) and help first, then resume. Otherwise run \`inbox pull --ack ${ackBeaconId}\`.`,
-    );
-  } else if (hasMore) {
-    parts.push("", `${priorityDirective} More unread remain. Run \`inbox pull\` to read the rest.`);
-  } else {
-    parts.push("", priorityDirective);
-  }
-  return parts.join("\n");
-}
-
 interface ActiveCloneEntry {
   agentId: string;
   handle: string;
+  voucher: string;
   session: CloneManagedSession;
   backendId: BuiltinBackendId | null;
   configuredModel: string | null;
   ephemeralWorkDir: string;
+  resumedFromSessionId: string | null;
+  sessionEstablished: boolean;
   unsubscribe: () => void;
   busy: boolean;
   workingReported: boolean;
@@ -193,6 +125,7 @@ export class LocalCloneRuntime {
   private readonly workspaceRootDir: string;
   private readonly entries = new Map<string, ActiveCloneEntry>();
   private readonly inFlightStarts = new Map<string, InFlightCloneStart>();
+  private readonly inFlightHibernations = new Map<string, Promise<void>>();
   private readonly inFlightStops = new Map<string, Set<Promise<void>>>();
   private readonly clearEpochs = new Map<string, number>();
   private readonly sendRetryBaseMs: number;
@@ -263,11 +196,7 @@ export class LocalCloneRuntime {
     entry.idleTimer = setTimeout(() => {
       entry.idleTimer = null;
       if (entry.stopping || entry.busy || entry.dirty) return;
-      void this.terminateCloneWithNotice(
-        entry.agentId,
-        entry.handle,
-        `Local clone @${entry.handle} stopped after idle timeout.`,
-      );
+      void this.hibernateEntry(entry);
     }, this.idleTimeoutMs);
     entry.idleTimer.unref?.();
   }
@@ -345,39 +274,44 @@ export class LocalCloneRuntime {
     }
   }
 
-  async createClone(agentId: string, purpose: string): Promise<{
-    handle: string;
-    purpose: string;
-    channel: string;
-    status: "idle";
-    createdAt: string;
-  }> {
-    if (this.closing) throw new LocalClonesError(503, "daemon_stopping", "daemon is shutting down");
-    const main = this.opts.resolveMainAgent(agentId);
-    if (!main) throw new LocalClonesError(503, "agent_unavailable", `main bot ${agentId} is not ready`);
-
-    const startEpoch = this.clearEpochs.get(agentId) ?? 0;
-    const record = this.store.createClone(agentId, main.handle, purpose);
+  private async launchCloneSession(params: {
+    agentId: string;
+    record: LocalCloneRecord;
+    isCreate: boolean;
+    initialPendingWake: boolean;
+  }): Promise<void> {
+    const { agentId, isCreate, initialPendingWake } = params;
+    let record = params.record;
     const key = entryKey(agentId, record.handle);
+    const startEpoch = this.clearEpochs.get(agentId) ?? 0;
     let voucher: VoucherRegistration | null = null;
     let ephemeralWorkDir: string | null = null;
 
     let resolveDone!: () => void;
     const inFlight: InFlightCloneStart = {
       cancelled: false,
-      pendingWake: false,
+      pendingWake: initialPendingWake,
       done: new Promise<void>((r) => { resolveDone = r; }),
     };
     this.inFlightStarts.set(key, inFlight);
 
     try {
-      voucher = this.opts.broker.mintClone(agentId, record.handle, main.runnerKey, main.capabilities);
-      ephemeralWorkDir = prepareCloneWorkspace(
-        this.workspaceRootDir,
-        agentId,
-        record.handle,
-        main.workingDirectory,
-      );
+      if (!isCreate) {
+        while (this.inFlightHibernations.has(key)) {
+          await this.inFlightHibernations.get(key)!.catch(() => {});
+        }
+        if (inFlight.cancelled || this.closing || (this.clearEpochs.get(agentId) ?? 0) !== startEpoch) return;
+        const latestRecord = this.store.getClone(agentId, record.handle);
+        if (!latestRecord) return;
+        record = latestRecord;
+      }
+
+      const main = this.opts.resolveMainAgent(agentId);
+      if (!main) {
+        if (isCreate) throw new LocalClonesError(503, "agent_unavailable", `main bot ${agentId} is not ready`);
+        return;
+      }
+
       const standingPrompt = buildCloneSystemPrompt({
         cloneHandle: record.handle,
         parentHandle: main.handle,
@@ -388,27 +322,75 @@ export class LocalCloneRuntime {
         },
       });
 
-      const session = await this.opts.openSession({
-        agentId,
-        clone: record,
-        voucher,
-        parentHandle: main.handle,
-        workingDirectory: ephemeralWorkDir,
-        standingPrompt,
-      });
+      let resumeSessionId = !isCreate ? record.externalSessionId : undefined;
+      let session!: CloneManagedSession;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        voucher = this.opts.broker.mintClone(agentId, record.handle, main.runnerKey, main.capabilities);
+        ephemeralWorkDir = prepareCloneWorkspace(
+          this.workspaceRootDir,
+          agentId,
+          record.handle,
+          main.workingDirectory,
+        );
+        try {
+          session = await this.opts.openSession({
+            agentId,
+            clone: record,
+            voucher,
+            parentHandle: main.handle,
+            workingDirectory: ephemeralWorkDir,
+            standingPrompt,
+            ...(resumeSessionId ? { resumeSessionId } : {}),
+          });
+          break;
+        } catch (openErr) {
+          if (voucher) { this.opts.broker.revoke(voucher.voucher); voucher = null; }
+          cleanupCloneWorkspace(ephemeralWorkDir);
+          ephemeralWorkDir = null;
+          if (
+            !isCreate
+            && attempt === 0
+            && resumeSessionId
+            && !inFlight.cancelled
+            && !this.closing
+            && (this.clearEpochs.get(agentId) ?? 0) === startEpoch
+            && isResetRequiredError(openErr)
+          ) {
+            this.store.setCloneExternalSessionId(agentId, record.handle, null);
+            record = this.store.getClone(agentId, record.handle) ?? { ...record, externalSessionId: undefined };
+            resumeSessionId = undefined;
+            continue;
+          }
+          throw openErr;
+        }
+      }
 
-      if (inFlight.cancelled || this.closing || (this.clearEpochs.get(agentId) ?? 0) !== startEpoch) {
+      if (
+        inFlight.cancelled
+        || this.closing
+        || (this.clearEpochs.get(agentId) ?? 0) !== startEpoch
+        || !this.store.getClone(agentId, record.handle)
+      ) {
         await session.close().catch(() => {});
-        throw new LocalClonesError(409, "clone_cancelled", `local clone ${record.handle} was cancelled`);
+        if (isCreate) {
+          throw new LocalClonesError(409, "clone_cancelled", `local clone ${record.handle} was cancelled`);
+        }
+        if (voucher) { this.opts.broker.revoke(voucher.voucher); voucher = null; }
+        cleanupCloneWorkspace(ephemeralWorkDir);
+        ephemeralWorkDir = null;
+        return;
       }
 
       const entry: ActiveCloneEntry = {
         agentId,
         handle: record.handle,
+        voucher: voucher!.voucher,
         session,
         backendId: session.backendId ?? null,
         configuredModel: session.configuredModel ?? null,
-        ephemeralWorkDir,
+        ephemeralWorkDir: ephemeralWorkDir!,
+        resumedFromSessionId: resumeSessionId ?? null,
+        sessionEstablished: false,
         unsubscribe: () => {},
         busy: false,
         workingReported: false,
@@ -422,31 +404,69 @@ export class LocalCloneRuntime {
         stuckTurnTimer: null,
         pendingCommit: null,
       };
-      // Register entry BEFORE subscribing to session events (prevents synchronous-close leaks).
+      // Register entry and clear inFlight BEFORE subscribing/waking so any synchronous
+      // stale-resume fallback can cleanly schedule a fresh session without hitting inFlightStarts.
       this.entries.set(key, entry);
+      if (this.inFlightStarts.get(key) === inFlight) this.inFlightStarts.delete(key);
       entry.unsubscribe = session.onEvent((event) => this.handleCloneEvent(entry, event));
       this.armIdleTimer(entry);
 
       if (inFlight.pendingWake) {
         this.wakeClone(agentId, record.handle);
       }
-      return {
-        handle: record.handle,
-        purpose: record.purpose,
-        channel: LOCAL_CLONES_REF,
-        status: "idle",
-        createdAt: record.createdAt,
-      };
     } catch (err) {
-      this.entries.delete(key);
+      if (voucher && this.entries.get(key)?.voucher === voucher.voucher) this.entries.delete(key);
       if (voucher) this.opts.broker.revoke(voucher.voucher);
-      this.store.deleteClone(agentId, record.handle);
       cleanupCloneWorkspace(ephemeralWorkDir);
-      throw err;
+      if (isCreate) {
+        this.store.deleteClone(agentId, record.handle);
+        throw err;
+      }
+      this.opts.onError?.(agentId, record.handle, err);
+      if (
+        !inFlight.cancelled
+        && !this.closing
+        && (this.clearEpochs.get(agentId) ?? 0) === startEpoch
+        && this.store.getClone(agentId, record.handle)
+      ) {
+        const main = this.opts.resolveMainAgent(agentId);
+        if (main) {
+          const msg = err instanceof Error ? err.message : String(err);
+          this.store.appendSystemNotice(
+            agentId,
+            main.handle,
+            null,
+            `Local clone @${record.handle} failed to resume (${msg}).`,
+          );
+          this.wakeMainBot(agentId, main.handle);
+        }
+      }
     } finally {
       if (this.inFlightStarts.get(key) === inFlight) this.inFlightStarts.delete(key);
       resolveDone();
     }
+  }
+
+  async createClone(agentId: string, purpose: string): Promise<{
+    handle: string;
+    purpose: string;
+    channel: string;
+    status: "idle";
+    createdAt: string;
+  }> {
+    if (this.closing) throw new LocalClonesError(503, "daemon_stopping", "daemon is shutting down");
+    const main = this.opts.resolveMainAgent(agentId);
+    if (!main) throw new LocalClonesError(503, "agent_unavailable", `main bot ${agentId} is not ready`);
+
+    const record = this.store.createClone(agentId, main.handle, purpose);
+    await this.launchCloneSession({ agentId, record, isCreate: true, initialPendingWake: false });
+    return {
+      handle: record.handle,
+      purpose: record.purpose,
+      channel: LOCAL_CLONES_REF,
+      status: "idle",
+      createdAt: record.createdAt,
+    };
   }
 
   async deleteClone(agentId: string, handleRaw: string): Promise<{ deleted: true; handle: string }> {
@@ -464,8 +484,12 @@ export class LocalCloneRuntime {
     if (entry) {
       await this.stopEntry(entry);
     }
+    const pendingHibernation = this.inFlightHibernations.get(key);
+    if (pendingHibernation) {
+      await pendingHibernation.catch(() => {});
+    }
     this.opts.broker.revokeClone(agentId, clean);
-    if (!existing && !entry && !cancelledInFlight) {
+    if (!existing && !entry && !cancelledInFlight && !pendingHibernation) {
       throw new LocalClonesError(404, "clone_not_found", `local clone ${clean} not found`);
     }
     return { deleted: true, handle: existing?.handle ?? entry?.handle ?? clean };
@@ -505,7 +529,7 @@ export class LocalCloneRuntime {
     for (const inFlight of this.inFlightStarts.values()) inFlight.cancelled = true;
     const pendingStarts = [...this.inFlightStarts.values()].map((i) => i.done.catch(() => {}));
     const all = [...this.entries.values()];
-    const stopPromises = all.map((entry) => this.stopEntry(entry));
+    const stopPromises = all.map((entry) => this.hibernateEntry(entry));
     const existingStops: Promise<void>[] = [];
     for (const set of this.inFlightStops.values()) {
       for (const p of set) existingStops.push(p);
@@ -630,11 +654,24 @@ export class LocalCloneRuntime {
   }
 
   wakeClone(agentId: string, cloneHandle: string): void {
+    if (this.closing) return;
     const key = entryKey(agentId, cloneHandle);
     const entry = this.entries.get(key);
     if (!entry) {
       const inFlight = this.inFlightStarts.get(key);
-      if (inFlight && !inFlight.cancelled) inFlight.pendingWake = true;
+      if (inFlight) {
+        if (!inFlight.cancelled) inFlight.pendingWake = true;
+        return;
+      }
+      const persisted = this.store.getClone(agentId, cloneHandle);
+      if (persisted) {
+        void this.launchCloneSession({
+          agentId,
+          record: persisted,
+          isCreate: false,
+          initialPendingWake: true,
+        });
+      }
       return;
     }
     if (entry.stopping) return;
@@ -644,7 +681,25 @@ export class LocalCloneRuntime {
     }
   }
 
+  private fallbackFromStaleResume(entry: ActiveCloneEntry): void {
+    if (entry.stopping) return;
+    const { agentId, handle } = entry;
+    this.store.setCloneExternalSessionId(agentId, handle, null);
+    void this.hibernateEntry(entry);
+    if (!this.closing && this.store.getClone(agentId, handle)) {
+      this.wakeClone(agentId, handle);
+    }
+  }
+
   private stopEntry(entry: ActiveCloneEntry): Promise<void> {
+    return this.teardownEntry(entry, { deleteFromStore: true });
+  }
+
+  private hibernateEntry(entry: ActiveCloneEntry): Promise<void> {
+    return this.teardownEntry(entry, { deleteFromStore: false });
+  }
+
+  private teardownEntry(entry: ActiveCloneEntry, opts: { deleteFromStore: boolean }): Promise<void> {
     const key = entryKey(entry.agentId, entry.handle);
     const wasReportedWorking = entry.workingReported;
     entry.stopping = true;
@@ -653,9 +708,14 @@ export class LocalCloneRuntime {
     entry.flushGen += 1;
     entry.pendingCommit = null;
     this.clearTimers(entry);
-    this.entries.delete(key);
-    this.store.deleteClone(entry.agentId, entry.handle);
-    this.opts.broker.revokeClone(entry.agentId, entry.handle);
+    if (this.entries.get(key) === entry) this.entries.delete(key);
+    if (opts.deleteFromStore) {
+      this.store.deleteClone(entry.agentId, entry.handle);
+      this.opts.broker.revokeClone(entry.agentId, entry.handle);
+    } else {
+      this.store.setCloneStatus(entry.agentId, entry.handle, "idle");
+      this.opts.broker.revoke(entry.voucher);
+    }
     if (wasReportedWorking) {
       this.opts.onCloneActivityChange?.(
         {
@@ -677,6 +737,9 @@ export class LocalCloneRuntime {
         cleanupCloneWorkspace(entry.ephemeralWorkDir);
       }
     });
+    if (!opts.deleteFromStore) {
+      this.inFlightHibernations.set(key, stopPromise);
+    }
     let agentStops = this.inFlightStops.get(entry.agentId);
     if (!agentStops) {
       agentStops = new Set();
@@ -684,6 +747,9 @@ export class LocalCloneRuntime {
     }
     agentStops.add(stopPromise);
     void stopPromise.finally(() => {
+      if (!opts.deleteFromStore && this.inFlightHibernations.get(key) === stopPromise) {
+        this.inFlightHibernations.delete(key);
+      }
       const set = this.inFlightStops.get(entry.agentId);
       if (!set) return;
       set.delete(stopPromise);
@@ -737,8 +803,14 @@ export class LocalCloneRuntime {
     }
     if (entry.stopping) return;
     switch (event.type) {
+      case "session_started": {
+        entry.sessionEstablished = true;
+        this.store.setCloneExternalSessionId(entry.agentId, entry.handle, event.externalSessionId);
+        return;
+      }
       case "turn_started": {
         if (!entry.busy) return;
+        entry.sessionEstablished = true;
         entry.turnStartedForCurrentSend = true;
         entry.consecutiveSendFailures = 0;
         const commit = entry.pendingCommit;
@@ -753,6 +825,7 @@ export class LocalCloneRuntime {
       }
       case "turn_completed": {
         if (!entry.busy) return;
+        entry.sessionEstablished = true;
         if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
         // Fallback commit for fake/test sessions that skip `turn_started`.
         entry.consecutiveSendFailures = 0;
@@ -776,6 +849,15 @@ export class LocalCloneRuntime {
         // Bump flushGen so an in-flight `flushEntry` catch cannot double-count the same failure.
         entry.flushGen += 1;
         const failedBeforeStart = !entry.turnStartedForCurrentSend;
+        if (
+          failedBeforeStart
+          && entry.resumedFromSessionId !== null
+          && !entry.sessionEstablished
+          && isResetRequiredError(event.code ?? event.reason)
+        ) {
+          this.fallbackFromStaleResume(entry);
+          return;
+        }
         entry.pendingCommit = null;
         entry.busy = false;
         entry.turnStartedForCurrentSend = false;
@@ -819,6 +901,14 @@ export class LocalCloneRuntime {
         return;
       }
       case "session_closed": {
+        if (
+          entry.resumedFromSessionId !== null
+          && !entry.sessionEstablished
+          && isResetRequiredError(event.code ?? event.reason)
+        ) {
+          this.fallbackFromStaleResume(entry);
+          return;
+        }
         void this.terminateCloneWithNotice(
           entry.agentId,
           entry.handle,
@@ -856,6 +946,14 @@ export class LocalCloneRuntime {
       if (entry.stopping || entry.flushGen !== gen) return;
     } catch (err) {
       if (entry.stopping || entry.flushGen !== gen) return;
+      if (
+        entry.resumedFromSessionId !== null
+        && !entry.sessionEstablished
+        && isResetRequiredError(err)
+      ) {
+        this.fallbackFromStaleResume(entry);
+        return;
+      }
       if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
       entry.pendingCommit = null;
       entry.busy = false;

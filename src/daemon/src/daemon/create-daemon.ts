@@ -239,6 +239,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onCloneProviderQuota: ({ agentId, backendId, quota }) => {
       telemetry.handleProviderQuota({ agentId, backendId, quota });
     },
+    ...(opts.cloneIdleTimeoutMs !== undefined ? { idleTimeoutMs: opts.cloneIdleTimeoutMs } : {}),
     log,
   });
   localClonesRef = localClones;

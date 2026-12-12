@@ -214,3 +214,65 @@ export function compactJsonlFile(
   }
   return { index: nextIndex, fileSize: offset };
 }
+
+export interface PersistedCloneRecord {
+  handle: string;
+  purpose: string;
+  createdAt: string;
+  externalSessionId?: string;
+}
+
+export function loadPersistedClones(filePath: string): PersistedCloneRecord[] {
+  if (!fs.existsSync(filePath)) return [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const out: PersistedCloneRecord[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      if (
+        typeof rec.handle !== "string"
+        || typeof rec.purpose !== "string"
+        || typeof rec.createdAt !== "string"
+      ) {
+        continue;
+      }
+      const handle = rec.handle.trim();
+      const purpose = rec.purpose.trim();
+      if (!handle || !purpose) continue;
+      const externalSessionId = typeof rec.externalSessionId === "string" && rec.externalSessionId.trim().length > 0
+        ? rec.externalSessionId.trim()
+        : undefined;
+      out.push({
+        handle,
+        purpose,
+        createdAt: rec.createdAt,
+        ...(externalSessionId ? { externalSessionId } : {}),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function savePersistedClones(
+  stateDir: string,
+  filePath: string,
+  clones: readonly PersistedCloneRecord[],
+): void {
+  if (clones.length === 0) {
+    try { fs.rmSync(filePath, { force: true }); } catch { /* ignore */ }
+    return;
+  }
+  fs.mkdirSync(stateDir, { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify(clones), { mode: 0o600 });
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try { fs.rmSync(tmpPath, { force: true }); } catch { /* ignore */ }
+    throw err;
+  }
+}

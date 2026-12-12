@@ -12,8 +12,11 @@ import {
   appendJsonlRecord,
   compactJsonlFile,
   loadJsonlIndex,
+  loadPersistedClones,
   readEntriesFromFile,
+  savePersistedClones,
   type MsgIndexEntry,
+  type PersistedCloneRecord,
   type StoredLocalMessage,
 } from "./jsonl-log.js";
 
@@ -24,6 +27,7 @@ export interface LocalCloneRecord {
   purpose: string;
   status: LocalCloneStatus;
   createdAt: string;
+  externalSessionId?: string;
 }
 
 export interface LocalClonesStoreOptions {
@@ -199,6 +203,30 @@ export class LocalClonesStore {
     return path.join(this.stateDir, `${sanitizeAgentId(agentId)}.jsonl`);
   }
 
+  private clonesFilePath(agentId: string): string {
+    return path.join(this.stateDir, `${sanitizeAgentId(agentId)}.clones.json`);
+  }
+
+  private getLoadedOrPersistedAgent(agentId: string): AgentLocalState | null {
+    const existing = this.agents.get(agentId);
+    if (existing) return existing;
+    if (!fs.existsSync(this.clonesFilePath(agentId))) return null;
+    return this.getOrLoadAgent(agentId);
+  }
+
+  private persistClones(agentId: string, state: AgentLocalState): void {
+    const records: PersistedCloneRecord[] = [];
+    for (const clone of state.clones.values()) {
+      records.push({
+        handle: clone.handle,
+        purpose: clone.purpose,
+        createdAt: clone.createdAt,
+        ...(clone.externalSessionId ? { externalSessionId: clone.externalSessionId } : {}),
+      });
+    }
+    savePersistedClones(this.stateDir, this.clonesFilePath(agentId), records);
+  }
+
   private getOrLoadAgent(agentId: string): AgentLocalState {
     const existing = this.agents.get(agentId);
     if (existing) return existing;
@@ -223,6 +251,20 @@ export class LocalClonesStore {
       deliveredSeqs: loaded.deliveredSeqs,
       beacons: new Map(),
     };
+    for (const persisted of loadPersistedClones(this.clonesFilePath(agentId))) {
+      const lower = normalizeHandle(persisted.handle).toLowerCase();
+      if (!lower || state.clones.has(lower)) continue;
+      state.clones.set(lower, {
+        handle: persisted.handle,
+        purpose: persisted.purpose,
+        status: "idle",
+        createdAt: persisted.createdAt,
+        ...(persisted.externalSessionId ? { externalSessionId: persisted.externalSessionId } : {}),
+      });
+      state.usedHandles.add(lower);
+      state.cloneThreads.set(lower, new Set());
+      state.cloneBornAtSeq.set(lower, state.nextSeq - 1);
+    }
     this.agents.set(agentId, state);
     if (state.index.length > this.maxMessagesPerAgent || state.fileSize > this.maxFileBytes) {
       this.compact(state);
@@ -297,18 +339,19 @@ export class LocalClonesStore {
     state.clones.set(allocated.toLowerCase(), record);
     state.cloneThreads.set(allocated.toLowerCase(), new Set());
     state.cloneBornAtSeq.set(allocated.toLowerCase(), state.nextSeq - 1);
+    this.persistClones(agentId, state);
     return { ...record };
   }
 
   getClone(agentId: string, handle: string): LocalCloneRecord | null {
-    const state = this.agents.get(agentId);
+    const state = this.getLoadedOrPersistedAgent(agentId);
     if (!state) return null;
     const found = state.clones.get(normalizeHandle(handle).toLowerCase());
     return found ? { ...found } : null;
   }
 
   listClones(agentId: string): LocalCloneRecord[] {
-    const state = this.agents.get(agentId);
+    const state = this.getLoadedOrPersistedAgent(agentId);
     if (!state) return [];
     return [...state.clones.values()].map((c) => ({ ...c }));
   }
@@ -319,10 +362,20 @@ export class LocalClonesStore {
     if (clone) clone.status = status;
   }
 
-  deleteClone(agentId: string, handle: string): LocalCloneRecord | null {
-    const state = this.agents.get(agentId);
-    if (!state) return null;
-    const lower = normalizeHandle(handle).toLowerCase();
+  setCloneExternalSessionId(agentId: string, handle: string, externalSessionId: string | null | undefined): void {
+    const state = this.getLoadedOrPersistedAgent(agentId);
+    const clone = state?.clones.get(normalizeHandle(handle).toLowerCase());
+    if (!state || !clone) return;
+    const normalized = typeof externalSessionId === "string" && externalSessionId.trim().length > 0
+      ? externalSessionId.trim()
+      : undefined;
+    if (clone.externalSessionId === normalized) return;
+    if (normalized) clone.externalSessionId = normalized;
+    else delete clone.externalSessionId;
+    this.persistClones(agentId, state);
+  }
+
+  private removeCloneFromState(state: AgentLocalState, lower: string): LocalCloneRecord | null {
     const existing = state.clones.get(lower);
     if (!existing) return null;
     state.clones.delete(lower);
@@ -339,13 +392,23 @@ export class LocalClonesStore {
     return { ...existing };
   }
 
+  deleteClone(agentId: string, handle: string): LocalCloneRecord | null {
+    const state = this.getLoadedOrPersistedAgent(agentId);
+    if (!state) return null;
+    const removed = this.removeCloneFromState(state, normalizeHandle(handle).toLowerCase());
+    if (removed) this.persistClones(agentId, state);
+    return removed;
+  }
+
   clearActiveClones(agentId: string): LocalCloneRecord[] {
-    const state = this.agents.get(agentId);
-    if (!state) return [];
-    const removed = [...state.clones.values()].map((c) => ({ ...c }));
-    for (const clone of removed) {
-      this.deleteClone(agentId, clone.handle);
+    const state = this.getLoadedOrPersistedAgent(agentId);
+    if (!state || state.clones.size === 0) return [];
+    const removed: LocalCloneRecord[] = [];
+    for (const lower of [...state.clones.keys()]) {
+      const rec = this.removeCloneFromState(state, lower);
+      if (rec) removed.push(rec);
     }
+    this.persistClones(agentId, state);
     return removed;
   }
 
@@ -830,9 +893,15 @@ export class LocalClonesStore {
    */
   wipeAgent(agentId: string): void {
     const filePath = this.agentFilePath(agentId);
+    const clonesPath = this.clonesFilePath(agentId);
     this.agents.delete(agentId);
     try {
       fs.rmSync(filePath, { force: true });
+    } catch {
+      // ignore
+    }
+    try {
+      fs.rmSync(clonesPath, { force: true });
     } catch {
       // ignore
     }

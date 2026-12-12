@@ -35,6 +35,7 @@ export interface CreateDaemonLocalClonesRuntimeDeps {
   onCloneActivityChange?: (clone: CloneActivityChangeEvent, working: boolean) => void;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
+  idleTimeoutMs?: number;
   log: Logger;
 }
 
@@ -47,6 +48,7 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
   const runtime = new LocalCloneRuntime({
     stateDir: path.join(deps.stateRootDir, "local-clones"),
     broker: deps.broker,
+    ...(deps.idleTimeoutMs !== undefined ? { idleTimeoutMs: deps.idleTimeoutMs } : {}),
     resolveMainAgent: (agentId) => {
       const botMeta = deps.getBot(agentId);
       const runnerKey = deps.getEnrolledKey(agentId);
@@ -64,7 +66,7 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
         hostConfig: buildBotHostConfig(botMeta),
       };
     },
-    openSession: async ({ agentId, clone, voucher, workingDirectory, standingPrompt }) => {
+    openSession: async ({ agentId, clone, voucher, workingDirectory, standingPrompt, resumeSessionId }) => {
       const botMeta = deps.getBot(agentId);
       const runnerKey = deps.getEnrolledKey(agentId);
       const manager = deps.getManager();
@@ -104,6 +106,7 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
         config: {
           ...buildBotHostConfig(botMeta, `@${clone.handle}`),
           runtimeConfig: activeRuntime,
+          ...(resumeSessionId ? { sessionId: resumeSessionId } : {}),
         },
       };
       const session = await deps.daemonSessionFactory({

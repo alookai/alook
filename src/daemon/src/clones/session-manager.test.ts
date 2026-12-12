@@ -178,7 +178,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     await runtime.closeAll();
   });
 
-  it("enforces idle timeout and stuck-turn watchdog and notifies main bot (P1-9)", async () => {
+  it("hibernates silently on idle timeout (keeping handle/member/slot) while stuck-turn watchdog still stops and notifies main bot", async () => {
     const stateDir = makeTmpDir("alook-rt-timers-");
     const mainDir = makeTmpDir("alook-rt-main2-");
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch2-") });
@@ -205,15 +205,18 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       deliverToMain: (_agentId, msg) => mainWakes.push(msg.text),
     });
 
-    // 1. Idle timeout
-    await runtime.createClone("bot-1", "Idle clone");
+    // 1. Idle timeout hibernates process silently without deleting handle or notifying main
+    const c1 = await runtime.createClone("bot-1", "Idle clone");
     await vi.waitFor(() => {
       expect(sessions[0]!.closed).toBe(true);
-      expect(mainWakes.some((w) => w.includes("idle timeout"))).toBe(true);
+      expect(runtime.activeCloneCount()).toBe(0);
     });
+    expect(runtime.hasWorkingClones("bot-1")).toBe(false);
+    expect(mainWakes).toHaveLength(0);
+    expect(runtime.store.getClone("bot-1", c1.handle)).toMatchObject({ handle: c1.handle, status: "idle" });
+    expect(runtime.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(true);
 
-    // 2. Stuck-turn watchdog (first ack the idle-timeout @system notice)
-    runtime.pullInbox("bot-1", { isMain: true });
+    // 2. Stuck-turn watchdog still stops hung clone and notifies main
     const c2 = await runtime.createClone("bot-1", "Hung clone");
     runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c2.handle} hang forever` });
     await vi.waitFor(() => expect(sessions[1]!.sent).toHaveLength(1));
@@ -718,5 +721,386 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     expect(usageEvents[3]!.identity?.source.length).toBe(256);
 
     await runtime.closeAll();
+  });
+
+  it("hibernates on idle while holding maxClones slot, lazily --resumes on @handle, and frees slot on explicit delete", async () => {
+    const stateDir = makeTmpDir("alook-clones-hib-state-");
+    const mainDir = makeTmpDir("alook-clones-hib-main-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const openedInputs: Array<{ resumeSessionId?: string; voucher: string }> = [];
+    const sessions: FakeCloneSession[] = [];
+    const activityEvents: Array<{ clone: CloneActivityChangeEvent; working: boolean }> = [];
+
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      storeOptions: { maxClonesPerAgent: 1 },
+      idleTimeoutMs: 40,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Elwira#8700",
+        name: "Elwira",
+        runnerKey: "rk_test",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async ({ resumeSessionId, voucher }) => {
+        openedInputs.push({ resumeSessionId, voucher: voucher.voucher });
+        const s = new FakeCloneSession();
+        s.backendId = "codex-cli";
+        s.configuredModel = "gpt-5";
+        sessions.push(s);
+        return s;
+      },
+      deliverToMain: () => true,
+      onCloneActivityChange: (clone, working) => activityEvents.push({ clone, working }),
+    });
+
+    const c1 = await runtime.createClone("bot-1", "Hibernation test");
+    expect(openedInputs[0]?.resumeSessionId).toBeUndefined();
+
+    // Run turn 1 and record observed externalSessionId
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} task 1` });
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
+    sessions[0]!.emit({ type: "session_started", externalSessionId: "ext-sess-1" });
+    sessions[0]!.emit({ type: "turn_started" });
+    sessions[0]!.emit({ type: "turn_completed" });
+    expect(runtime.store.getClone("bot-1", c1.handle)?.externalSessionId).toBe("ext-sess-1");
+
+    // Idle timeout hibernates the live session: RAM freed, voucher revoked, working=false,
+    // yet handle stays in /.local/clones members AND holds the maxClones=1 slot!
+    await vi.waitFor(() => expect(sessions[0]!.closed).toBe(true));
+    expect(runtime.activeCloneCount()).toBe(0);
+    expect(runtime.hasWorkingClones("bot-1")).toBe(false);
+    expect(broker.check(`Bearer ${openedInputs[0]!.voucher}`).ok).toBe(false);
+    expect(runtime.listMembers("bot-1").members.some((m) => m.handle === c1.handle && m.online === true)).toBe(true);
+    await expect(runtime.createClone("bot-1", "Blocked by slot")).rejects.toMatchObject({ code: "clone_limit_reached" });
+
+    // Mentioning @c1 lazily spawns a resumed session with resumeSessionId === "ext-sess-1"
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} task 2` });
+    await vi.waitFor(() => expect(sessions).toHaveLength(2));
+    expect(openedInputs[1]?.resumeSessionId).toBe("ext-sess-1");
+    expect(broker.check(`Bearer ${openedInputs[1]!.voucher}`).ok).toBe(true);
+    await vi.waitFor(() => expect(sessions[1]!.sent).toHaveLength(1));
+    expect(sessions[1]!.sent[0]).toContain("task 2");
+    expect(sessions[1]!.sent[0]).not.toContain("task 1");
+    expect(runtime.hasWorkingClones("bot-1")).toBe(true);
+
+    sessions[1]!.emit({ type: "turn_started" });
+    sessions[1]!.emit({ type: "turn_completed" });
+    expect(runtime.hasWorkingClones("bot-1")).toBe(false);
+
+    // Wait for second hibernation, then explicitly delete the hibernated clone
+    await vi.waitFor(() => expect(sessions[1]!.closed).toBe(true));
+    expect(runtime.activeCloneCount()).toBe(0);
+
+    const deleted = await runtime.deleteClone("bot-1", c1.handle);
+    expect(deleted).toEqual({ deleted: true, handle: c1.handle });
+    expect(runtime.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(false);
+    await expect(runtime.deleteClone("bot-1", c1.handle)).rejects.toMatchObject({ code: "clone_not_found" });
+
+    // Slot is now free and new clone receives a distinct handle
+    const c2 = await runtime.createClone("bot-1", "Fresh slot");
+    expect(c2.handle).not.toBe(c1.handle);
+    expect(activityEvents.filter((e) => e.working).length).toBeGreaterThanOrEqual(2);
+    expect(activityEvents.at(-1)?.working).toBe(false);
+    await runtime.closeAll();
+  });
+
+  it("falls back cleanly to a fresh session on reset_required during openSession or session.send/session_closed without losing unread messages", async () => {
+    const stateDir = makeTmpDir("alook-clones-reset-state-");
+    const mainDir = makeTmpDir("alook-clones-reset-main-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const resumeAttempts: Array<string | undefined> = [];
+    const sessions: FakeCloneSession[] = [];
+    let failMode: "none" | "open_reset" | "send_reset" = "none";
+
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      idleTimeoutMs: 35,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Elwira#8700",
+        name: "Elwira",
+        runnerKey: "rk_test",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async ({ resumeSessionId }) => {
+        resumeAttempts.push(resumeSessionId);
+        if (failMode === "open_reset" && resumeSessionId) {
+          failMode = "none";
+          throw Object.assign(new Error("stale backend session"), { code: "reset_required" });
+        }
+        const s = new FakeCloneSession();
+        if (failMode === "send_reset" && resumeSessionId) {
+          failMode = "none";
+          s.sendImpl = async () => {
+            s.emit({ type: "session_closed", reason: "session missing", code: "reset_required" });
+            throw Object.assign(new Error("session missing"), { code: "reset_required", fatal: true });
+          };
+        }
+        sessions.push(s);
+        return s;
+      },
+      deliverToMain: () => true,
+    });
+
+    const c1 = await runtime.createClone("bot-1", "Fallback test");
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} init` });
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
+    sessions[0]!.emit({ type: "session_started", externalSessionId: "stale-open-1" });
+    sessions[0]!.emit({ type: "turn_started" });
+    sessions[0]!.emit({ type: "turn_completed" });
+    await vi.waitFor(() => expect(sessions[0]!.closed).toBe(true));
+
+    // Case A: openSession rejects with reset_required -> clears stale ID and retries fresh
+    failMode = "open_reset";
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} after open reset` });
+    await vi.waitFor(() => expect(sessions).toHaveLength(2));
+    await vi.waitFor(() => expect(sessions[1]!.sent).toHaveLength(1));
+    expect(resumeAttempts.slice(-2)).toEqual(["stale-open-1", undefined]);
+    expect(sessions[1]!.sent[0]).toContain("after open reset");
+    sessions[1]!.emit({ type: "session_started", externalSessionId: "stale-send-2" });
+    sessions[1]!.emit({ type: "turn_started" });
+    sessions[1]!.emit({ type: "turn_completed" });
+    await vi.waitFor(() => expect(sessions[1]!.closed).toBe(true));
+
+    // Case B: session.send + session_closed fail with reset_required -> single clean fallback, message preserved
+    failMode = "send_reset";
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} after send reset` });
+    await vi.waitFor(() => expect(sessions).toHaveLength(4));
+    await vi.waitFor(() => expect(sessions[3]!.sent).toHaveLength(1));
+    expect(resumeAttempts.slice(-2)).toEqual(["stale-send-2", undefined]);
+    expect(sessions[2]!.closed).toBe(true);
+    expect(sessions[3]!.sent[0]).toContain("after send reset");
+    sessions[3]!.emit({ type: "session_started", externalSessionId: "fresh-3" });
+    sessions[3]!.emit({ type: "turn_started" });
+    sessions[3]!.emit({ type: "turn_completed" });
+    expect(runtime.store.getClone("bot-1", c1.handle)?.externalSessionId).toBe("fresh-3");
+    expect(runtime.hasWorkingClones("bot-1")).toBe(false);
+
+    await runtime.closeAll();
+  });
+
+  it("serializes concurrent @handle wakes and deleteClone while idle hibernation session.close() is in flight and drains terminal usage", async () => {
+    const stateDir = makeTmpDir("alook-clones-race-state-");
+    const mainDir = makeTmpDir("alook-clones-race-main-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const sessions: FakeCloneSession[] = [];
+    const resumeIds: Array<string | undefined> = [];
+    const usageEvents: CloneTokenUsageEvent[] = [];
+
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      idleTimeoutMs: 35,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Elwira#8700",
+        name: "Elwira",
+        runnerKey: "rk_test",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async ({ resumeSessionId }) => {
+        resumeIds.push(resumeSessionId);
+        const s = new FakeCloneSession();
+        s.backendId = "codex-cli";
+        s.configuredModel = "gpt-5";
+        sessions.push(s);
+        return s;
+      },
+      deliverToMain: () => true,
+      onCloneTokenUsage: (u) => usageEvents.push(u),
+    });
+
+    const c1 = await runtime.createClone("bot-1", "Race worker");
+    let releaseFirstClose!: () => void;
+    let firstCloseStarted = false;
+    const firstCloseGate = new Promise<void>((r) => { releaseFirstClose = r; });
+    sessions[0]!.closeImpl = async () => {
+      firstCloseStarted = true;
+      await firstCloseGate;
+      sessions[0]!.emit({
+        type: "token_usage",
+        usage: { input: 17, output: 3, cache: 1 },
+        identity: { source: "hib-close", index: 0, occurredAt: "2026-12-13T00:00:00.000Z" },
+      });
+    };
+
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} first` });
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
+    sessions[0]!.emit({ type: "session_started", externalSessionId: "race-sess-1" });
+    sessions[0]!.emit({ type: "turn_started" });
+    sessions[0]!.emit({ type: "turn_completed" });
+
+    // Wait until idle hibernation enters session.close()
+    await vi.waitFor(() => expect(firstCloseStarted).toBe(true));
+
+    // Send TWO @handle messages while session.close() is still in flight
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} burst A` });
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} burst B` });
+    await new Promise((r) => setTimeout(r, 25));
+    // Must wait for old session close before opening replacement (no workspace/double-session race)
+    expect(sessions).toHaveLength(1);
+
+    releaseFirstClose();
+    await vi.waitFor(() => expect(sessions).toHaveLength(2));
+    await vi.waitFor(() => expect(sessions[1]!.sent).toHaveLength(1));
+    expect(resumeIds).toEqual([undefined, "race-sess-1"]);
+    expect(sessions[1]!.sent[0]).toContain("burst A");
+    expect(sessions[1]!.sent[0]).toContain("burst B");
+    expect(usageEvents).toHaveLength(1);
+    expect(usageEvents[0]!.identity?.source).toBe(`clone:${c1.handle}:hib-close`);
+
+    // Finish turn, trigger second hibernation, and deleteClone while second close() is in flight
+    let releaseSecondClose!: () => void;
+    let secondCloseStarted = false;
+    const secondCloseGate = new Promise<void>((r) => { releaseSecondClose = r; });
+    sessions[1]!.closeImpl = async () => {
+      secondCloseStarted = true;
+      await secondCloseGate;
+    };
+    sessions[1]!.emit({ type: "turn_started" });
+    sessions[1]!.emit({ type: "turn_completed" });
+    await vi.waitFor(() => expect(secondCloseStarted).toBe(true));
+
+    const deletePromise = runtime.deleteClone("bot-1", c1.handle);
+    releaseSecondClose();
+    await expect(deletePromise).resolves.toEqual({ deleted: true, handle: c1.handle });
+    expect(sessions[1]!.closed).toBe(true);
+    expect(runtime.hasWorkingClones("bot-1")).toBe(false);
+    expect(runtime.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(false);
+    await runtime.closeAll();
+  });
+
+  it("preserves persisted clones across closeAll() restart as hibernated, resumes on @handle, and deleteAllClones cleans up hibernated clones", async () => {
+    const stateDir = makeTmpDir("alook-clones-restart-state-");
+    const mainDir = makeTmpDir("alook-clones-restart-main-");
+    const broker1 = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const sessions1: FakeCloneSession[] = [];
+
+    const runtime1 = new LocalCloneRuntime({
+      stateDir,
+      broker: broker1,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Elwira#8700",
+        name: "Elwira",
+        runnerKey: "rk_test",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async () => {
+        const s = new FakeCloneSession();
+        sessions1.push(s);
+        return s;
+      },
+      deliverToMain: () => true,
+    });
+
+    const c1 = await runtime1.createClone("bot-1", "Survives restart");
+    runtime1.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} before restart` });
+    await vi.waitFor(() => expect(sessions1[0]!.sent).toHaveLength(1));
+    sessions1[0]!.emit({ type: "session_started", externalSessionId: "restart-sess-1" });
+    sessions1[0]!.emit({ type: "turn_started" });
+    sessions1[0]!.emit({ type: "turn_completed" });
+    await runtime1.closeAll();
+    expect(sessions1[0]!.closed).toBe(true);
+
+    // Second runtime (daemon restart): 0 processes spawned at boot, clone is hibernated & resumable
+    const broker2 = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const sessions2: FakeCloneSession[] = [];
+    const resumeIds2: Array<string | undefined> = [];
+    const runtime2 = new LocalCloneRuntime({
+      stateDir,
+      broker: broker2,
+      idleTimeoutMs: 35,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Elwira#8700",
+        name: "Elwira",
+        runnerKey: "rk_test",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async ({ resumeSessionId }) => {
+        resumeIds2.push(resumeSessionId);
+        const s = new FakeCloneSession();
+        sessions2.push(s);
+        return s;
+      },
+      deliverToMain: () => true,
+    });
+
+    expect(runtime2.activeCloneCount()).toBe(0);
+    expect(runtime2.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(true);
+    runtime2.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} after restart` });
+    await vi.waitFor(() => expect(sessions2).toHaveLength(1));
+    await vi.waitFor(() => expect(sessions2[0]!.sent).toHaveLength(1));
+    expect(resumeIds2).toEqual(["restart-sess-1"]);
+    expect(sessions2[0]!.sent[0]).toContain("after restart");
+    expect(sessions2[0]!.sent[0]).not.toContain("before restart");
+    sessions2[0]!.emit({ type: "turn_started" });
+    sessions2[0]!.emit({ type: "turn_completed" });
+    await vi.waitFor(() => expect(sessions2[0]!.closed).toBe(true));
+
+    // Parent teardown (deleteAllClones) deletes hibernated clones cleanly
+    await runtime2.deleteAllClones("bot-1");
+    expect(runtime2.store.listClones("bot-1")).toHaveLength(0);
+    expect(runtime2.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(false);
+    await runtime2.closeAll();
+  });
+
+  it("adaptDaemonSessionForClone forwards session_started externalSessionId and reset_required error code", async () => {
+    const queue: Array<Record<string, unknown>> = [];
+    let notify: (() => void) | null = null;
+    let done = false;
+    const pushEvent = (e: Record<string, unknown>) => {
+      queue.push(e);
+      notify?.();
+      notify = null;
+    };
+    const fakeDaemonSession = {
+      events: {
+        async *[Symbol.asyncIterator]() {
+          while (!done || queue.length > 0) {
+            if (queue.length === 0) {
+              await new Promise<void>((r) => { notify = r; });
+              continue;
+            }
+            yield queue.shift()!;
+          }
+        },
+      },
+      start: vi.fn(async () => ({
+        status: "rejected",
+        reason: "runtime_unavailable",
+        error: { code: "reset_required", message: "missing thread" },
+      })),
+      send: vi.fn(async () => ({ status: "accepted" })),
+      stop: vi.fn(async () => ({ status: "stopped" })),
+    } as unknown as DaemonAgentSession;
+
+    const adapted = adaptDaemonSessionForClone(fakeDaemonSession);
+    const seen: CloneSessionEvent[] = [];
+    adapted.onEvent((e) => seen.push(e));
+
+    await expect(adapted.send({ text: "resume" })).rejects.toMatchObject({
+      code: "reset_required",
+      fatal: true,
+    });
+    pushEvent({ type: "session_started", backendSessionId: "backend-sid-42" });
+    pushEvent({ type: "session_failed", error: { code: "reset_required", message: "missing thread" } });
+    done = true;
+    notify?.();
+
+    await vi.waitFor(() => {
+      expect(seen).toContainEqual({ type: "session_started", externalSessionId: "backend-sid-42" });
+      expect(seen).toContainEqual({ type: "session_closed", reason: "missing thread", code: "reset_required" });
+    });
   });
 });

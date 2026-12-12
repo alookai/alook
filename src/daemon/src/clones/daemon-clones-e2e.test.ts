@@ -370,12 +370,14 @@ class ManualDaemonSession {
   private isClosed = false;
   private activeTurn: { turnId: string; commandIds: string[] } | null = null;
   onStopHook?: () => void;
+  onStartReject?: () => { status: "rejected"; reason: string; error?: { code: string; message: string } } | null;
 
   constructor(
     readonly id: string,
     readonly workingDirectory: string,
     readonly voucherFile: string,
     readonly isClone: boolean,
+    readonly requestedResumeSessionId?: string,
   ) {
     this.sessionInstanceId = `si-manual-${id}`;
     this.closed = new Promise((r) => { this.closedResolve = r; });
@@ -411,6 +413,17 @@ class ManualDaemonSession {
 
   async start(msg: { id: string; text: string }) {
     this.sentPrompts.push(msg.text);
+    const rejected = this.onStartReject?.();
+    if (rejected) {
+      if (!this.isClosed) {
+        this.isClosed = true;
+        const result = { outcome: "failed_to_start", requested: false, error: rejected.error, cleanup: { status: "completed" } };
+        this.push({ type: "session_failed", error: rejected.error ?? { code: rejected.reason, message: rejected.reason } });
+        this.push({ type: "session_closed", result });
+        this.closedResolve(result);
+      }
+      return rejected;
+    }
     const turnId = `mt-${this.sentPrompts.length}`;
     this.activeTurn = { turnId, commandIds: [msg.id] };
     queueMicrotask(() => {
@@ -471,9 +484,11 @@ async function setupManualCloneDaemon(options?: {
   statusFilePath?: string;
   runtime?: string;
   modelName?: string;
+  cloneIdleTimeoutMs?: number;
   getFollows?: () => Record<string, DaemonFollowedChannelEntry[]>;
   getMarkedBotIds?: () => string[];
   channelFollowClock?: CreateDaemonOptions["channelFollowClock"];
+  onCloneSessionCreated?: (session: ManualDaemonSession) => void;
 }) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-clones-merged-"));
   const statusFilePath = options?.statusFilePath ?? path.join(tmpDir, "status.json");
@@ -562,7 +577,9 @@ async function setupManualCloneDaemon(options?: {
       ctx.workingDirectory,
       voucherFile,
       Boolean(preMinted?.clone),
+      ctx.config.sessionId,
     );
+    if (preMinted?.clone) options?.onCloneSessionCreated?.(s);
     sessions.push(s);
     return s as unknown as DaemonAgentSession;
   };
@@ -575,6 +592,7 @@ async function setupManualCloneDaemon(options?: {
     workingDirectoryBase: workdirs,
     fsmTraceDir: path.join(tmpDir, "state"),
     statusFilePath,
+    ...(options?.cloneIdleTimeoutMs !== undefined ? { cloneIdleTimeoutMs: options.cloneIdleTimeoutMs } : {}),
     ...(options?.channelFollowClock ? { channelFollowClock: options.channelFollowClock } : {}),
     capabilities: ["read", "send", "attach", "server", "friend", "profile"],
     runtimeReport: [{ id: runtime, version: "1.0", status: "healthy" }],
@@ -645,6 +663,7 @@ async function setupManualCloneDaemon(options?: {
     currentWs,
     sessions,
     parentSession,
+    parentVoucher,
     parentApi,
     activityFrames,
     createClone,
@@ -1045,5 +1064,95 @@ describe("createDaemon — merge local clones working status and token usage int
     await vi.waitFor(() => expect(sockets.length).toBeGreaterThan(socketsBeforeSecondReconnect), { timeout: 4_000 });
     await vi.waitFor(() => expect(parentSession.sentPrompts).toHaveLength(promptsBeforeIdleReconnect + 1));
     expect(parentSession.sentPrompts.at(-1)).toContain("[System Recovery]");
+  });
+
+  it("E2E: idle-hibernates clone, lazily --resumes via ctx.config.sessionId (with reset_required fallback), deletes hibernated handle, and sweeps hibernated clones on parent reset", async () => {
+    const cloneSessions: ManualDaemonSession[] = [];
+    let rejectNextResume = false;
+    const env = await setupManualCloneDaemon({
+      cloneIdleTimeoutMs: 60,
+      onCloneSessionCreated: (s) => {
+        cloneSessions.push(s);
+        if (rejectNextResume && s.requestedResumeSessionId) {
+          rejectNextResume = false;
+          s.onStartReject = () => ({
+            status: "rejected",
+            reason: "runtime_unavailable",
+            error: { code: "reset_required", message: "session expired" },
+          });
+        }
+      },
+    });
+    const { daemon, parentSession, parentApi, parentVoucher, activityFrames, createClone, deleteClone } = env;
+
+    parentSession.finishTurn();
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("idle"));
+
+    // 1. Create clone and complete turn 1 -> externalSessionId (`bs-ms-2`) saved
+    const c1 = await createClone("Hibernate E2E worker");
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Hibernate E2E root" } });
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} first pass` } });
+    await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(1));
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
+    const firstExternalId = `bs-${c1.session.id}`;
+    c1.session.finishTurn();
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("idle"));
+
+    // 2. Idle timeout stops the CLI session silently while keeping handle in /.local/clones members
+    await vi.waitFor(() => expect(c1.session.stopped).toBe(true));
+    const membersAfterHib = await parentApi.channelMember({ channel: "/.local/clones" });
+    expect(membersAfterHib.members.some((m) => m.handle === c1.handle && m.online === true)).toBe(true);
+
+    // 3. New @handle lazily wakes clone WITH ctx.config.sessionId === firstExternalId
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} second pass` } });
+    await vi.waitFor(() => expect(cloneSessions).toHaveLength(2));
+    const resumed = cloneSessions[1]!;
+    expect(resumed.requestedResumeSessionId).toBe(firstExternalId);
+    await vi.waitFor(() => expect(resumed.sentPrompts).toHaveLength(1));
+    expect(resumed.sentPrompts[0]).toContain("second pass");
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
+    const secondExternalId = `bs-${resumed.id}`;
+    resumed.finishTurn();
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("idle"));
+    await vi.waitFor(() => expect(resumed.stopped).toBe(true));
+
+    // 4. Stale resume returning reset_required falls back cleanly to a fresh session without losing message
+    rejectNextResume = true;
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} fallback pass` } });
+    await vi.waitFor(() => expect(cloneSessions).toHaveLength(4));
+    expect(cloneSessions[2]!.requestedResumeSessionId).toBe(secondExternalId);
+    expect(cloneSessions[3]!.requestedResumeSessionId).toBeUndefined();
+    await vi.waitFor(() => expect(cloneSessions[3]!.sentPrompts).toHaveLength(1));
+    expect(cloneSessions[3]!.sentPrompts[0]).toContain("fallback pass");
+    cloneSessions[3]!.finishTurn();
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("idle"));
+    await vi.waitFor(() => expect(cloneSessions[3]!.stopped).toBe(true));
+
+    // 5. Explicit DELETE on hibernated clone succeeds and removes it from members
+    await deleteClone(c1.handle);
+    const membersAfterDelete = await parentApi.channelMember({ channel: "/.local/clones" });
+    expect(membersAfterDelete.members.some((m) => m.handle === c1.handle)).toBe(false);
+
+    // 6. Parent commit(reset: true) cleans up hibernated clones too
+    const c2 = await createClone("Hibernated before reset");
+    await vi.waitFor(() => expect(c2.session.stopped).toBe(true));
+    const beforeResetMembers = await parentApi.channelMember({ channel: "/.local/clones" });
+    expect(beforeResetMembers.members.some((m) => m.handle === c2.handle)).toBe(true);
+
+    const commitRes = await fetch(`${daemon.proxyUrl}/__alook/local/commit`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${parentVoucher}`,
+        "content-type": "application/json",
+        connection: "close",
+      },
+      body: JSON.stringify({ log: "reset sweeps hibernated clones", reset: true }),
+    });
+    expect(commitRes.status).toBe(200);
+    await commitRes.text();
+    await vi.waitFor(async () => {
+      const afterReset = await parentApi.channelMember({ channel: "/.local/clones" });
+      expect(afterReset.members.some((m) => m.handle === c2.handle)).toBe(false);
+    });
   });
 });

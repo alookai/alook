@@ -391,4 +391,71 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     const rest = bigStore.issueUnreadBatch("bot-big", cBig.handle, { isMain: false, max: 20, maxBytes: 32 * 1024 });
     expect(rest.messages.length).toBe(5 - capped.messages.length);
   });
+
+  it("persists non-deleted clones + externalSessionId lazily across restart, rehydrates as idle without replaying old msgs, and cleans up on delete/wipe", () => {
+    const dir = makeStateDir();
+    const store1 = new LocalClonesStore(dir, { maxClonesPerAgent: 2 });
+    const c1 = store1.createClone("bot-p", "Elwira#8700", "Persist me");
+    store1.setCloneExternalSessionId("bot-p", c1.handle, "sess-persisted-1");
+    store1.setCloneStatus("bot-p", c1.handle, "working");
+
+    store1.appendMessage("bot-p", {
+      senderHandle: "Elwira#8700",
+      isMain: true,
+      mainHandle: "Elwira#8700",
+      threadSeq: null,
+      text: "Historical root",
+    });
+    store1.appendMessage("bot-p", {
+      senderHandle: "Elwira#8700",
+      isMain: true,
+      mainHandle: "Elwira#8700",
+      threadSeq: 1,
+      text: `@${c1.handle} pre-restart work`,
+    });
+    expect(fs.existsSync(path.join(dir, "bot-p.clones.json"))).toBe(true);
+    store1.closeAll();
+
+    // Restart: 0 reads at boot, lazily rehydrates persisted clone as idle with externalSessionId intact
+    const store2 = new LocalClonesStore(dir, { maxClonesPerAgent: 2 });
+    const loaded = store2.getClone("bot-p", c1.handle);
+    expect(loaded).toMatchObject({
+      handle: c1.handle,
+      purpose: "Persist me",
+      status: "idle",
+      externalSessionId: "sess-persisted-1",
+    });
+    const members = store2.listMembers("bot-p", { handle: "Elwira#8700", name: "Elwira", online: true });
+    expect(members.some((m) => m.handle === c1.handle && m.online === true && m.status?.text === "idle: Persist me")).toBe(true);
+    // Persisted clone still counts toward maxClonesPerAgent
+    const c2 = store2.createClone("bot-p", "Elwira#8700", "Second slot");
+    expect(() => store2.createClone("bot-p", "Elwira#8700", "Overflow")).toThrow(LocalClonesError);
+
+    // Pre-restart messages do NOT replay as unread; new @mention after restart wakes cleanly
+    expect(store2.issueUnreadBatch("bot-p", c1.handle, { isMain: false }).messages).toHaveLength(0);
+    const afterRestart = store2.appendMessage("bot-p", {
+      senderHandle: "Elwira#8700",
+      isMain: true,
+      mainHandle: "Elwira#8700",
+      threadSeq: 1,
+      text: `@${c1.handle} post-restart work`,
+    });
+    expect(afterRestart.wakeTargets).toEqual([c1.handle]);
+    const postBatch = store2.issueUnreadBatch("bot-p", c1.handle, { isMain: false });
+    expect(postBatch.messages.map((m) => m.content.text)).toEqual([`@${c1.handle} post-restart work`]);
+
+    // Clearing externalSessionId persists null removal; deleting all clones removes .clones.json
+    store2.setCloneExternalSessionId("bot-p", c1.handle, null);
+    expect(store2.getClone("bot-p", c1.handle)?.externalSessionId).toBeUndefined();
+    expect(store2.deleteClone("bot-p", c1.handle)?.handle).toBe(c1.handle);
+    expect(store2.deleteClone("bot-p", c2.handle)?.handle).toBe(c2.handle);
+    expect(fs.existsSync(path.join(dir, "bot-p.clones.json"))).toBe(false);
+
+    // wipeAgent removes both .jsonl and .clones.json
+    store2.createClone("bot-p", "Elwira#8700", "Before wipe");
+    expect(fs.existsSync(path.join(dir, "bot-p.clones.json"))).toBe(true);
+    store2.wipeAgent("bot-p");
+    expect(fs.existsSync(path.join(dir, "bot-p.jsonl"))).toBe(false);
+    expect(fs.existsSync(path.join(dir, "bot-p.clones.json"))).toBe(false);
+  });
 });

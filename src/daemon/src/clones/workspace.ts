@@ -16,11 +16,12 @@ import type { HostLaunchContext } from "../manager/host-context.js";
 import type { DaemonAgentSession } from "../manager/index.js";
 
 export type CloneSessionEvent =
+  | { type: "session_started"; externalSessionId: string }
   | { type: "turn_started" }
   | { type: "turn_activity" }
   | { type: "turn_completed" }
-  | { type: "turn_failed"; reason: string }
-  | { type: "session_closed"; reason: string }
+  | { type: "turn_failed"; reason: string; code?: string }
+  | { type: "session_closed"; reason: string; code?: string }
   | {
       type: "token_usage";
       backendId?: BuiltinBackendId;
@@ -46,6 +47,64 @@ export interface CloneManagedSession {
 export interface CloneSessionAdapterMeta {
   backendId?: BuiltinBackendId;
   configuredModel?: string | null;
+}
+
+export interface CloneActivityChangeEvent {
+  agentId: string;
+  cloneHandle: string;
+  cloneKey: string;
+  backendId?: BuiltinBackendId | null;
+}
+
+export interface CloneTokenUsageEvent {
+  agentId: string;
+  cloneHandle: string;
+  backendId: BuiltinBackendId;
+  usage: TokenUsageDelta;
+  model?: string | null;
+  byModel?: readonly TokenUsageModelDelta[];
+  identity?: TokenUsageIdentity;
+}
+
+export interface CloneProviderQuotaEvent {
+  agentId: string;
+  cloneHandle: string;
+  backendId: BuiltinBackendId;
+  quota: ProviderQuotaObservation;
+}
+
+const MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN = 256;
+
+export function prefixCloneUsageIdentity(
+  cloneHandle: string,
+  identity: TokenUsageIdentity,
+): TokenUsageIdentity {
+  if (typeof identity.source !== "string" || identity.source.trim().length === 0) {
+    return identity;
+  }
+  const prefix = `clone:${cloneHandle}:`;
+  const rawSource = identity.source.startsWith(prefix)
+    ? identity.source
+    : `${prefix}${identity.source}`;
+  const suffixLen = MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN - prefix.length;
+  const source = rawSource.length <= MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN
+    ? rawSource
+    : suffixLen > 0
+      ? `${prefix}${identity.source.slice(-suffixLen)}`
+      : prefix.slice(0, MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN);
+  return { ...identity, source };
+}
+
+export function isResetRequiredError(errOrText: unknown): boolean {
+  if (typeof errOrText === "string") {
+    return errOrText === "reset_required" || /\breset_required\b/i.test(errOrText);
+  }
+  if (!errOrText || typeof errOrText !== "object") return false;
+  const obj = errOrText as { code?: unknown; reason?: unknown; message?: unknown };
+  if (obj.code === "reset_required") return true;
+  if (typeof obj.reason === "string" && isResetRequiredError(obj.reason)) return true;
+  if (typeof obj.message === "string" && isResetRequiredError(obj.message)) return true;
+  return false;
 }
 
 const READONLY_SNAPSHOT_NAMES = new Set(["memory.md", "experiences", ".commits.jsonl"]);
@@ -177,6 +236,11 @@ export function adaptDaemonSessionForClone(
       try {
         for await (const event of session.events as AsyncIterable<AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>>) {
           switch (event.type) {
+            case "session_started":
+              if (typeof event.backendSessionId === "string" && event.backendSessionId.trim().length > 0) {
+                emit({ type: "session_started", externalSessionId: event.backendSessionId });
+              }
+              break;
             case "model_observed":
               if (
                 event.observation?.model
@@ -235,13 +299,18 @@ export function adaptDaemonSessionForClone(
                 emit({
                   type: "turn_failed",
                   reason: event.result.error?.message ?? event.result.error?.code ?? "turn_failed",
+                  ...(event.result.error?.code ? { code: event.result.error.code } : {}),
                 });
               } else {
                 emit({ type: "turn_completed" });
               }
               break;
             case "command_failed":
-              emit({ type: "turn_failed", reason: event.error?.message ?? event.error?.code ?? "command_failed" });
+              emit({
+                type: "turn_failed",
+                reason: event.error?.message ?? event.error?.code ?? "command_failed",
+                ...(event.error?.code ? { code: event.error.code } : {}),
+              });
               break;
             case "command_returned":
               emit({ type: "turn_failed", reason: event.reason || "command_returned" });
@@ -249,7 +318,11 @@ export function adaptDaemonSessionForClone(
             case "session_failed":
               if (!closed) {
                 closed = true;
-                emit({ type: "session_closed", reason: event.error?.message ?? event.error?.code ?? "session_failed" });
+                emit({
+                  type: "session_closed",
+                  reason: event.error?.message ?? event.error?.code ?? "session_failed",
+                  ...(event.error?.code ? { code: event.error.code } : {}),
+                });
               }
               break;
             case "session_closed":
@@ -293,10 +366,15 @@ export function adaptDaemonSessionForClone(
       const receipt = started ? await session.send(msg) : await session.start(msg);
       if (receipt.status === "rejected" || receipt.status === "skipped") {
         const reason = "reason" in receipt && typeof receipt.reason === "string" ? receipt.reason : undefined;
+        const code = "error" in receipt && typeof receipt.error?.code === "string" ? receipt.error.code : undefined;
         const msgText = ("error" in receipt && (receipt.error?.message || receipt.error?.code))
           || reason
           || `clone send ${receipt.status}`;
-        throw Object.assign(new Error(msgText), !started ? { fatal: true } : {});
+        throw Object.assign(
+          new Error(msgText),
+          !started ? { fatal: true } : {},
+          code ? { code } : {},
+        );
       }
       started = true;
     },
