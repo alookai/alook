@@ -33,6 +33,7 @@ type ForumSurfaceProps = {
   onDeletePost?: (post: ForumThread) => void
   canDeletePost?: (post: ForumThread) => boolean | undefined
   deletingPost?: string | null
+  onTogglePinPost?: (post: ForumThread) => void
 }
 
 export function ForumSurface({ serverId, forumChannelId, routeTag, onSelectTag, ...props }: ForumSurfaceProps) {

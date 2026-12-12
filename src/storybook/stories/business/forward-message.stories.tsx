@@ -452,7 +452,6 @@ function PinnedDmSidebarShowcase() {
         <div className="flex min-w-0 flex-1 flex-col bg-background">
           <DmHeader
             dm={activeDm}
-            onTogglePin={() => togglePin(activeDm)}
           />
           <div className="flex-1 space-y-4 p-4">
             <div className="text-xs text-muted-foreground">

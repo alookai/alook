@@ -21,7 +21,7 @@ import { useReadOnlyChannelPosters } from "@/hooks/community/use-channel-posters
 import { ServerMemberProvider } from "@/hooks/community/server-member-context"
 import { ConversationResourceProvider } from "@/hooks/community/conversation-resource-context"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import { canManageServer, FORUM_ARCHIVE_TAG, USE_SERVER_DEFAULT, type ChannelBotDefaultPermission, type ChannelPostingPolicy, type NotifLevel } from "@alook/shared"
+import { canManageServer, USE_SERVER_DEFAULT, type ChannelBotDefaultPermission, type ChannelPostingPolicy, type NotifLevel } from "@alook/shared"
 import { commitCommunityChannelRoute } from "@/lib/community/navigation/last-community-route"
 import { resolveChannelDisplayName } from "@/lib/community/channels/channel-display-name"
 import { toChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"
@@ -30,7 +30,7 @@ import { useCurrentUser } from "@/contexts/community/current-user"
 import { useChannelRouteModel } from "@/hooks/community/use-channel-route-model"
 import { useForumOpenerHint } from "@/hooks/community/use-forum-opener-hint"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
-import { usePinThread, useRenameChannel, useSetChannelNotif } from "@/hooks/community/mutations"
+import { useRenameChannel, useSetChannelNotif } from "@/hooks/community/mutations"
 import { channelHref, normalizeCommunityHref, serverRootHref } from "@/lib/community/navigation/community-route"
 import { parsePositiveSeqParam } from "@/lib/community/messages/messages"
 import { useCommunityRouteFrame } from "@/components/community/shell/community-route-context"
@@ -578,29 +578,6 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
     ?? serverDefaultNotif
   ) as NotifLevel | undefined
   const { mutate: setChannelNotif } = useSetChannelNotif()
-  const pinThreadMut = usePinThread()
-  const threadIsArchived = Boolean(currentChannelMeta?.archived || titleIdentity?.archived || titleIdentity?.tags?.includes(FORUM_ARCHIVE_TAG))
-  const threadIsPinned = Boolean(titleIdentity?.pinnedAt)
-  const toggleThreadPin = useCallback(() => {
-    if (!currentChannelMeta?.parentChannelId || threadIsArchived) return
-    const nextPinned = !threadIsPinned
-    pinThreadMut.mutate(
-      {
-        channelId,
-        serverId,
-        parentChannelId: currentChannelMeta.parentChannelId,
-        pinned: nextPinned,
-      },
-      {
-        onError: (error) => toastApiError(
-          error,
-          nextPinned
-            ? (isForumPostChild ? "Failed to pin post" : "Failed to pin thread")
-            : (isForumPostChild ? "Failed to unpin post" : "Failed to unpin thread"),
-        ),
-      },
-    )
-  }, [channelId, currentChannelMeta?.parentChannelId, isForumPostChild, pinThreadMut, serverId, threadIsArchived, threadIsPinned])
 
   const navigateServerRoot = useCallback(() => {
     uiHandlers.goBackMobile(serverRootHref(serverParam))
@@ -768,8 +745,6 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
               canManagePosters={canManagePosters}
               canShowLeaveChannel={canShowLeaveChannel}
               onLeaveChannel={onLeaveChannel}
-              isPinned={threadIsPinned}
-              onTogglePin={currentChannelMeta?.parentChannelId && !threadIsArchived ? toggleThreadPin : undefined}
               notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
               inheritedNotificationLevel={threadInheritedNotif}
               onSetNotificationLevel={setNotificationLevel}

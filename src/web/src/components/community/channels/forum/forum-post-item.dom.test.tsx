@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { render } from "@/test/react-dom-harness"
+import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import type { ForumThread } from "@/lib/community/models/message"
 import type { CommunityProfile } from "@/lib/community/models/people"
 import { tid } from "@/lib/community/testids"
@@ -132,5 +132,41 @@ describe("ForumPostItem layout", () => {
       />,
     )
     expect(unpinnedView.queryByTestId(tid.forumPostPinnedBadge("post-plain"))).toBeNull()
+  })
+
+  it("opens Pin/Unpin context menu on right-click or long-press without opening the post, and omits it for archived posts", async () => {
+    const onOpen = vi.fn()
+    const onTogglePin = vi.fn()
+    const unpinnedPost = makePost({ id: "post-ctx-1", pinnedAt: null })
+    const pinnedPost = makePost({ id: "post-ctx-2", pinnedAt: "2026-10-02T00:00:00.000Z" })
+    const archivedPost = makePost({ id: "post-ctx-3", tags: ["archived"], pinnedAt: null })
+
+    const view = render(
+      <>
+        <ForumPostItem post={unpinnedPost} profilesByUserId={profiles} onOpen={onOpen} onTogglePin={onTogglePin} />
+        <ForumPostItem post={pinnedPost} profilesByUserId={profiles} onOpen={onOpen} onTogglePin={onTogglePin} />
+        <ForumPostItem post={archivedPost} profilesByUserId={profiles} onOpen={onOpen} onTogglePin={onTogglePin} />
+      </>,
+    )
+
+    const unpinnedCard = view.getByTestId(tid.forumThreadCard("post-ctx-1"))
+    expect(unpinnedCard).not.toHaveAttribute("data-pinned")
+    fireEvent.contextMenu(unpinnedCard)
+    const pinItem = await screen.findByRole("menuitem", { name: "Pin to top" })
+    fireEvent.click(pinItem)
+    expect(onTogglePin).toHaveBeenCalledExactlyOnceWith(unpinnedPost)
+    expect(onOpen).not.toHaveBeenCalled()
+
+    const pinnedCard = view.getByTestId(tid.forumThreadCard("post-ctx-2"))
+    expect(pinnedCard).toHaveAttribute("data-pinned", "true")
+    fireEvent.contextMenu(pinnedCard)
+    const unpinItem = await screen.findByRole("menuitem", { name: "Unpin from top" })
+    fireEvent.click(unpinItem)
+    expect(onTogglePin).toHaveBeenLastCalledWith(pinnedPost)
+    expect(onOpen).not.toHaveBeenCalled()
+
+    const archivedCard = view.getByTestId(tid.forumThreadCard("post-ctx-3"))
+    fireEvent.contextMenu(archivedCard)
+    expect(screen.queryByRole("menuitem", { name: /pin/i })).toBeNull()
   })
 })

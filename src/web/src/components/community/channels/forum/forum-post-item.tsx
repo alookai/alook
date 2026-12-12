@@ -1,9 +1,11 @@
 "use client"
 
-import { memo, type ReactNode } from "react"
+import { memo, useCallback, useState, type ReactNode } from "react"
+import { PinOff } from "lucide-react"
 import { MessagesSquare, Pin } from "@/components/icons/lucide"
 import { AvatarGroup, AvatarGroupCount } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { formatRelativeTime } from "@/lib/community/format-time"
@@ -99,12 +101,23 @@ const ForumPostTitle = memo(function ForumPostTitle({ name, postId, seq, pinned 
   )
 })
 
-export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUserId, onOpen, actions }: {
+export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUserId, onOpen, onTogglePin, actions }: {
   post: ForumThread
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
   onOpen: (postId: string) => void
+  onTogglePin?: (post: ForumThread) => void
   actions?: ReactNode
 }) {
+  const [menuActivated, setMenuActivated] = useState(false)
+  const activateMenu = useCallback(() => {
+    if (!menuActivated) setMenuActivated(true)
+  }, [menuActivated])
+  const isArchived = p.tags.includes(FORUM_ARCHIVE_TAG)
+  const isPinned = Boolean(p.pinnedAt)
+  const canPin = Boolean(onTogglePin && !isArchived)
+  const handleTogglePin = useCallback(() => {
+    onTogglePin?.(p)
+  }, [onTogglePin, p])
   const hasPreview = p.preview.trim().length > 0
   const hasOrdinaryTags = p.tags.some((tag) => tag !== FORUM_ARCHIVE_TAG)
   const author = readCommunityProfile(
@@ -115,13 +128,14 @@ export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUs
   const shown = others.slice(0, MAX_AVATARS)
   const participantTotal = p.participantCount ?? others.length + 1
   const overflow = Math.max(0, participantTotal - 1 - shown.length)
-  return (
+  const postBody = (
     <div
       role="button"
       tabIndex={0}
       data-slot="community-forum-post"
       data-page-swipe-navigation-row=""
       data-msg-id={p.openerMessageId || undefined}
+      data-pinned={isPinned ? "true" : undefined}
       data-testid={tid.forumThreadCard(p.id)}
       onClick={() => onOpen(p.id)}
       onKeyDown={(event) => {
@@ -136,7 +150,7 @@ export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUs
         hasPreview ? "grid-rows-[minmax(2rem,max-content)_auto]" : "grid-rows-[minmax(2rem,max-content)]",
         actions ? "grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-1",
       )}>
-        <ForumPostTitle name={p.name} postId={p.id} seq={p.parentSeq} pinned={Boolean(p.pinnedAt)} />
+        <ForumPostTitle name={p.name} postId={p.id} seq={p.parentSeq} pinned={isPinned} />
         {actions}
 
         {hasPreview && (
@@ -171,5 +185,35 @@ export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUs
         </span>
       </div>
     </div>
+  )
+
+  if (!canPin) return postBody
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger
+        onPointerEnter={activateMenu}
+        onFocusCapture={activateMenu}
+        onContextMenuCapture={activateMenu}
+        onPointerDownCapture={activateMenu}
+        onKeyDownCapture={activateMenu}
+        render={<div className="w-full" />}
+      >
+        {postBody}
+      </ContextMenuTrigger>
+      {menuActivated && (
+        <ContextMenuContent className="w-44">
+          <ContextMenuItem
+            onClick={(event) => {
+              event.stopPropagation()
+              handleTogglePin()
+            }}
+          >
+            {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+            {isPinned ? "Unpin from top" : "Pin to top"}
+          </ContextMenuItem>
+        </ContextMenuContent>
+      )}
+    </ContextMenu>
   )
 })

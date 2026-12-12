@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   createForumThread: vi.fn(),
   updatePostTags: vi.fn(),
   deleteForumThread: vi.fn(),
+  pinThread: vi.fn(),
   activeMessageFeed: vi.fn(() => { throw new Error("forum must not initialize an active message feed") }),
 }))
 
@@ -30,6 +31,9 @@ vi.mock("@/hooks/community/mutations", () => ({
     mutate: mocks.deleteForumThread,
     isPending: true,
     variables: { threadId: "post_deleting" },
+  }),
+  usePinThread: () => ({
+    mutate: mocks.pinThread,
   }),
 }))
 vi.mock("@alook/shared", async (importOriginal) => {
@@ -160,6 +164,18 @@ describe("ForumChannelSurface ownership", () => {
       serverId: "srv_1",
       threadId: "post_1",
       openerMessageId: "opener_1",
+    }, expect.any(Object))
+
+    act(() => {
+      forumProps.onTogglePinPost?.({ ...ownPost, pinnedAt: null })
+      forumProps.onTogglePinPost?.({ ...ownPost, tags: ["archived"], pinnedAt: null })
+    })
+    expect(mocks.pinThread).toHaveBeenCalledExactlyOnceWith({
+      assertActive: expect.any(Function),
+      serverId: "srv_1",
+      parentChannelId: "forum_1",
+      channelId: "post_1",
+      pinned: true,
     }, expect.any(Object))
     expect(renderer!.container.querySelector('[data-manage-dialog="true"]')).toBeInTheDocument()
   })

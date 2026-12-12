@@ -38,6 +38,12 @@ describe("DmHeader", () => {
     const markup = renderToStaticMarkup(createElement(DmHeader, { dm }))
     expect(markup).not.toContain(`data-testid="${tid.typingIndicator}"`)
   })
+
+  it("keeps personal pin toggles out of the DM header even for pinned conversations", () => {
+    const markup = renderToStaticMarkup(createElement(DmHeader, { dm: { ...dm, pinnedAt: "2026-12-10T10:00:00.000Z" } }))
+    expect(markup).not.toContain("community-dm-header-pin-toggle")
+    expect(markup).not.toMatch(/aria-label="[^"]*pin/i)
+  })
 })
 
 describe("DmHeaderSkeleton", () => {

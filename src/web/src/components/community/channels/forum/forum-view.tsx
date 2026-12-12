@@ -2,7 +2,8 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { memo, useCallback, useMemo, useRef } from "react"
-import { ArchiveRestore, Archive, ListFilter, PencilOff, Plus, Search, Tag, Trash2, X } from "@/components/icons/lucide";
+import { PinOff } from "lucide-react"
+import { ArchiveRestore, Archive, ListFilter, PencilOff, Pin, Plus, Search, Tag, Trash2, X } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
@@ -21,6 +22,7 @@ import { cn } from "@/lib/utils"
 import { FORUM_ARCHIVE_TAG, getClientPlatform } from "@alook/shared"
 import { FORUM_LIST_SPACING_CLASS, ForumPostList, ForumPostListItem } from "./forum-post-list"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import type { ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
 import { useCanonicalIdentitiesByUserId } from "@/lib/community-db/projections"
 import { useHorizontalOverflowRail } from "@/components/layout/horizontal-overflow-rail"
@@ -82,6 +84,8 @@ const ForumViewPostRow = memo(function ForumViewPostRow({
   postActionsClassName,
   onEditTagsClick,
   onToggleArchive,
+  onTogglePin,
+  showInlinePinAction,
   onDeleteClick,
 }: {
   post: ForumThread
@@ -96,15 +100,42 @@ const ForumViewPostRow = memo(function ForumViewPostRow({
   postActionsClassName: string
   onEditTagsClick: (postId: string, anchor: HTMLElement) => void
   onToggleArchive: (post: ForumThread) => void
+  onTogglePin?: (post: ForumThread) => void
+  showInlinePinAction: boolean
   onDeleteClick: (post: ForumThread) => void
 }) {
   const archived = post.tags.includes(FORUM_ARCHIVE_TAG)
-  const actions = canEdit || canDelete ? (
+  const isPinned = Boolean(post.pinnedAt)
+  const canInlinePin = showInlinePinAction && Boolean(onTogglePin) && !archived
+  const actions = canInlinePin || canEdit || canDelete ? (
     <div
       className={cn(postActionsClassName, actionsVisible && "opacity-100")}
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => event.stopPropagation()}
     >
+      {canInlinePin && (
+        <IconButton variant="ghost" size="icon"
+          type="button"
+          data-testid={tid.forumPostPinToggle(post.id)}
+          aria-pressed={isPinned}
+          onClick={(event) => {
+            event.stopPropagation()
+            if (event.detail > 0) event.currentTarget.blur()
+            onTogglePin?.(post)
+          }}
+          className={cn(
+            POST_ACTION_CLASS,
+            isPinned
+              ? "text-primary/80 hover:bg-accent hover:text-primary"
+              : "hover:bg-accent hover:text-foreground",
+          )}
+          tooltip={isPinned ? "Unpin from top" : "Pin to top"}
+        >
+          {isPinned
+            ? <PinOff aria-hidden="true" className="size-4" />
+            : <Pin aria-hidden="true" className="size-4" />}
+        </IconButton>
+      )}
       {canEdit && (
         <IconButton variant="ghost" size="icon"
           type="button"
@@ -160,6 +191,7 @@ const ForumViewPostRow = memo(function ForumViewPostRow({
       post={post}
       profilesByUserId={profilesByUserId}
       onOpen={onOpenPost}
+      onTogglePin={onTogglePin}
       actions={actions}
     />
   )
@@ -172,7 +204,7 @@ export function ForumView({
   posts, loading, tag, availableTags = [], onTagChange, onOpenPost, readOnly = false, onCreatePost, onEditPostTags, canEditPostTags, savingTagsFor,
   tagsKnown = true, tagsError = false, onRetryTags,
   hasMore, loadingMore, isFetching, isError, onLoadMore,
-  onDeletePost, canDeletePost, deletingPost,
+  onDeletePost, canDeletePost, deletingPost, onTogglePinPost,
   onScrollRoot, positionScope,
 }: {
   forumChannelId: string
@@ -210,8 +242,10 @@ export function ForumView({
   canDeletePost?: (post: ForumThread) => boolean | undefined
 
   deletingPost?: string | null
+  onTogglePinPost?: (post: ForumThread) => void
   onScrollRoot?: (node: HTMLDivElement | null) => void
 }) {
+  const hoverCapable = useHoverCapable()
   const desktopActions = useHydratedClient() && getClientPlatform() === "desktop"
   const postActionsClassName = cn(
     "col-start-2 row-start-1 z-10 flex self-center items-center gap-0.5",
@@ -432,6 +466,8 @@ export function ForumView({
               postActionsClassName={postActionsClassName}
               onEditTagsClick={handleEditTagsClick}
               onToggleArchive={handleToggleArchive}
+              onTogglePin={onTogglePinPost}
+              showInlinePinAction={desktopActions && hoverCapable}
               onDeleteClick={setDeletingFor}
             />
           )

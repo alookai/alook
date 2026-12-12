@@ -1,10 +1,7 @@
 import { useState, type ReactNode } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { expect, fn } from "storybook/test"
-import { PinOff } from "lucide-react"
-import { Pin } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
-import { IconButton } from "@/components/ui/icon-button"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import {
   DmFollowingBotsProvider,
@@ -179,28 +176,6 @@ function ConversationHeadersMatrix({
       onToggle={noop}
     />
   )
-  const pinToggle = (
-    <IconButton
-      variant="ghost"
-      size="icon-sm"
-      tooltip="Pin thread"
-      className="text-muted-foreground hover:text-foreground"
-      onClick={noop}
-    >
-      <Pin className="size-4" />
-    </IconButton>
-  )
-  const unpinToggle = (
-    <IconButton
-      variant="ghost"
-      size="icon-sm"
-      tooltip="Unpin group chat"
-      className="text-primary hover:text-primary"
-      onClick={noop}
-    >
-      <PinOff className="size-4" />
-    </IconButton>
-  )
 
   return (
     <div
@@ -315,12 +290,7 @@ function ConversationHeadersMatrix({
                 isReadOnly
                 rightPanel={null}
                 onToggle={noop}
-                extraActions={(
-                  <>
-                    {followingToggle}
-                    {pinToggle}
-                  </>
-                )}
+                extraActions={followingToggle}
                 tools={{ threads: false }}
                 notifLevel="All Messages"
                 onSetNotifLevel={noop}
@@ -345,7 +315,6 @@ function ConversationHeadersMatrix({
                 endActions={(
                   <>
                     {followingToggle}
-                    {pinToggle}
                     <ThreadPanelActions onFullscreen={noop} onClose={noop} />
                   </>
                 )}
@@ -354,7 +323,7 @@ function ConversationHeadersMatrix({
           />
 
           <HeaderFrame
-            label="5. 1:1 DM · Following bots + Pin + Ultra-long CJK/Latin"
+            label="5. 1:1 DM · Following bots + Ultra-long CJK/Latin"
             mobile={mobile}
             showContentRuler={mobile}
             header={(
@@ -373,14 +342,13 @@ function ConversationHeadersMatrix({
                 onBack={noop}
                 notifLevel="All Messages"
                 onSetNotifLevel={noop}
-                onTogglePin={noop}
                 extraActions={dmFollowingToggle}
               />
             )}
           />
 
           <HeaderFrame
-            label="6. Group DM · Member badge + Pin + Ultra-long CJK/Latin"
+            label="6. Group DM · Member badge + Ultra-long CJK/Latin"
             mobile={mobile}
             header={(
               <ChannelHeader
@@ -394,12 +362,7 @@ function ConversationHeadersMatrix({
                 )}
                 rightPanel={null}
                 onToggle={noop}
-                extraActions={(
-                  <>
-                    {followingToggle}
-                    {unpinToggle}
-                  </>
-                )}
+                extraActions={followingToggle}
                 tools={{ threads: true, pinned: false, members: true }}
                 noServerDefaultNotif
                 notifLevel="All Messages"
