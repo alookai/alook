@@ -15,6 +15,7 @@ import {
 } from "@/lib/community/messages/message-selection-quote"
 import { readComputedEmbedTheme } from "@/lib/theme/embed-theme"
 import { THEME_PACK_CHANGE_EVENT, type ThemePackId } from "@/lib/theme/registry"
+import { trackPreviewResize } from "./html-preview-reading-anchor"
 
 const MIN_HTML_PREVIEW_HEIGHT = 80
 const MAX_HTML_PREVIEW_HEIGHT = 2000
@@ -313,6 +314,15 @@ export function useHtmlPreviewViewport({
   const renderedHeight = expanded
     ? expandedHeight
     : Math.max(MIN_HTML_PREVIEW_HEIGHT, Math.min(maxHeight, naturalHeight))
+
+  const previousLayout = useRef({ renderedHeight, expanded, viewportHeight })
+  useLayoutEffect(() => {
+    const last = previousLayout.current
+    previousLayout.current = { renderedHeight, expanded, viewportHeight }
+    if (!container || !rootRef.current || expanded !== last.expanded || viewportHeight !== last.viewportHeight) return
+    if (renderedHeight !== last.renderedHeight) return trackPreviewResize(container, rootRef.current, last.renderedHeight, renderedHeight)
+  }, [container, expanded, renderedHeight, rootRef, viewportHeight])
+
   const effectiveClientHeight = scrollMetrics && scrollMetrics.clientHeight > 0
     ? scrollMetrics.clientHeight
     : renderedHeight

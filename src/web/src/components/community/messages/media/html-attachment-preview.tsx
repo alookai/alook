@@ -6,6 +6,7 @@ import { useMemo, useRef, useState } from "react"
 import { ChevronsDownUp, ChevronsUpDown, Quote } from "lucide-react"
 import { LoaderCircle, Maximize2 } from "@/components/icons/lucide";
 import { useThemeScope } from "@/lib/theme/theme-scope"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import { collectHtmlPreviewFonts, loadHtmlPreviewFonts } from "@/lib/community/media/html-preview-fonts"
 import { applicationKey, assertApplicationOwner, captureApplicationOwner, useApplicationOwner } from "@/lib/application-owner"
@@ -211,9 +212,15 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
           </MessageBlockActionButton>
         </MessageBlockActionBar>
       )}
-      {status === "loading" && <div role="status" aria-label="Loading preview" className="pointer-events-none absolute inset-0 flex items-center justify-center text-muted-foreground">
-        <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
-      </div>}
+      {status === "loading" && (
+        <Skeleton
+          role="status"
+          aria-label="Loading preview"
+          className="pointer-events-none absolute inset-0 flex animate-none items-center justify-center rounded-none text-muted-foreground"
+        >
+          <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
+        </Skeleton>
+      )}
       {error && (
         <div
           role="alert"

@@ -5,19 +5,20 @@ import { CONVERSATION_TAIL_SPACE_PX, MESSAGE_RAIL_TAIL_PADDING_END_PX } from "@/
 import {
   COMPOSER_ACCESSORY_SLOT, COMPOSER_BASE_SELECTOR, CONVERSATION_FOOTER_SELECTOR, CONVERSATION_SURFACE_SELECTOR,
   FOOTER_SELECTION_ACTIVE_ATTR, MESSAGE_LIST_CONTENT_SELECTOR, MESSAGE_ROWS_SELECTOR, READ_POSITION_READY_ATTR,
-  SELECTION_FOOTER_SLOT, queryMessageBodyById, queryRowByKey,
+  SELECTION_FOOTER_SLOT, queryMessageBodyById,
 } from "@/lib/community/navigation/conversation-dom-contract"
 import type { MessagePositionState, MessageRequest, MessageRequestResult, NewPositionRequest, NewPositionResult } from "@/lib/community/messages/message-position"
 import type { ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
 import { withConversationReadDeadline } from "@/lib/community/navigation/conversation-read"
 import { messageScrollBehavior } from "@/lib/community/messages/message-scroll-behavior"
 import { useNativeKeyboardSettle } from "@/hooks/use-native-keyboard"
+import { capturePreviewReadingAnchor, takePreviewResize } from "./html-preview-reading-anchor"
 import {
   PHYSICAL_BOTTOM_TOLERANCE_PX, TOUCH_DRAG_THRESHOLD_PX, WHEEL_UPWARD_THRESHOLD_PX,
   canScrollableDescendantScrollUp, captureBottomVisibleMessageId, captureBridgeAnchor, captureVisibleAnchor, computeLoadedBelowCount,
   computeNewDividerVisibility, computeTargetScrollTop, distanceFromEnd, findMessageIndex, findMountScrollTargetIndex,
   firstMessageKeyOf, getDocumentVisible, getServerDocumentVisible, isInteractiveKeyboardTarget,
-  isInteractiveScrollTarget, measureMessageRow, messageContentBounds, subscribeDocumentVisibility,
+  isInteractiveScrollTarget, measureMessageRow, resolveAnchorBounds, subscribeDocumentVisibility,
   type NewDividerVisibility, type PositionOutcome, type ReadingAnchor, type ReconcileTrigger,
   type ScrollIndicatorState, type ScrollIndicatorStore, type ScrollState,
   type VirtualizerItemBounds, type VirtualizerScrollBridge,
@@ -47,6 +48,7 @@ function leadingStateOf(items: FlatItem[]): "hidden" | "loading" | "hero" | null
   return first.leadingState === "loading" ? "loading" : "hero"
 }
 
+const PREVIEW_SCROLL_IDLE_MS = 150
 const SMOOTH_IDLE_SNAP_MS = 600
 const SMOOTH_HARD_DEADLINE_MS = 1500
 const PROGRAMMATIC_FENCE_TOLERANCE_PX = 2
@@ -164,6 +166,8 @@ function createScrollEngine(
   let fenceGeneration = 0
   let fenceClearRaf: number | null = null
   let smoothSnapTimer: ReturnType<typeof setTimeout> | null = null
+  let previewAnchor: ReadingAnchor | null = null
+  let lastScrollInput = -Infinity
   let activeTouch: ActiveDrag | null = null
   const activePointers = new Map<number, ActiveDrag>()
   let lastReportedReading: { entry: object | null | undefined; scope: ConversationListScope | undefined; window: object | undefined; messageId: string } | null = null
@@ -647,33 +651,11 @@ function createScrollEngine(
       return true
     }
 
-    const resolveAnchorBounds = (anchor: ReadingAnchor) => {
-      const el = queryMessageBodyById(root, anchor.anchorId) ?? (anchor.anchorKey ? queryRowByKey(root, anchor.anchorKey) : null)
-      if (el) return messageContentBounds(el)
-      if (props.virtualizerBridge) {
-        const idx = findMessageIndex(props.items, anchor.anchorId)
-          ?? (anchor.anchorKey ? props.items.findIndex((item) => item.key === anchor.anchorKey) : -1)
-        if (idx !== null && idx >= 0) {
-          const bounds = props.virtualizerBridge.getItemBounds(idx)
-          if (bounds && bounds.size > 0) {
-            const item = props.items[idx]
-            const padTop = item?.kind === "message" ? (item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX) : 0
-            const padBottom = item?.kind === "message" ? (item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX) : 0
-            const rootTop = root.getBoundingClientRect().top
-            const listTopOffset = props.virtualizerBridge.getListTopOffset()
-            const top = rootTop + listTopOffset + bounds.start + padTop - root.scrollTop
-            const height = Math.max(1, bounds.size - padTop - padBottom)
-            return { top, bottom: top + height, height }
-          }
-        }
-      }
-      return null
-    }
     const dragging = Boolean(activeTouch && (activeTouch.draggedUp || activeTouch.draggedDown)) || Array.from(activePointers.values()).some((pt) => pt.draggedUp || pt.draggedDown)
     if (dragging) {
       if (prevGeo && prevGeo.clientHeight === root.clientHeight && prevGeo.clientWidth === root.clientWidth && state.anchor) {
         const shDelta = root.scrollHeight - prevGeo.scrollHeight
-        const bounds = Math.abs(shDelta) > 0.5 ? resolveAnchorBounds(state.anchor) : null
+        const bounds = Math.abs(shDelta) > 0.5 ? resolveAnchorBounds(root, props, state.anchor) : null
         if (bounds && bounds.height > 0) {
           const drift = (bounds.top - root.getBoundingClientRect().top - state.anchor.viewportOffset) + (root.scrollTop - prevGeo.scrollTop)
           if (Math.abs(drift) > 0.5 && drift * shDelta > 0 && Math.abs(drift) <= Math.abs(shDelta) + 2) {
@@ -709,7 +691,7 @@ function createScrollEngine(
     }
 
     if (state.anchor) {
-      const bounds = resolveAnchorBounds(state.anchor)
+      const bounds = resolveAnchorBounds(root, props, state.anchor)
       if (bounds && bounds.height > 0) {
         const drift = (bounds.top - root.getBoundingClientRect().top) - state.anchor.viewportOffset
         if (Math.abs(drift) > 0.5) {
@@ -727,6 +709,10 @@ function createScrollEngine(
             state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
           }
         }
+      }
+      if (previewAnchor && trigger === "content-resize") {
+        if (state.anchor === previewAnchor) state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
+        previewAnchor = null
       }
       if (prepended && state.anchor) state.anchor.firstMessageKey = currentFirstKey
     } else snapshotGeometry(root)
@@ -824,15 +810,26 @@ function createScrollEngine(
       recordSyncedLayout(root, prevFirstKey, prevTailKey)
     },
     shouldAdjustScrollPositionOnItemSizeChange(item, delta) {
-      if (state.mode !== "detached" || !props.visible || Math.abs(delta) < 0.5) return false
       const root = getRoot()
-      if (!root || root.clientHeight <= 0) return false
+      if (!root) return false
+      const change = takePreviewResize(root, item.index, delta)
+      if (state.mode !== "detached" || !props.visible || Math.abs(delta) < 0.5 || root.clientHeight <= 0) return false
       const currentFirstKey = firstMessageKeyOf(props.items)
       if (prevFirstKey !== null && currentFirstKey !== null && prevFirstKey !== currentFirstKey) return false
       const listTopOffset = props.virtualizerBridge?.getListTopOffset() ?? 0
       const viewportTopInList = root.scrollTop - listTopOffset
       const anchorCutoff = viewportTopInList + (scrollBookkeepingNeedsAnchor ? 0 : Math.max(0, state.anchor?.viewportOffset ?? 0))
-      return item.end <= anchorCutoff + 0.5
+      if (item.end <= anchorCutoff + 0.5) return true
+      if (!change || !state.anchor || manualOriginEpoch !== epoch || !readReady || !props.active || props.entryChanged) return false
+      if (props.dataState !== "ready" || props.presentPending || props.isFetchingOlder || props.isFetchingNewer) return false
+      if (activeTouch || activePointers.size || scrollBookkeepingNeedsAnchor) return false
+      if (performance.now() - lastScrollInput < PREVIEW_SCROLL_IDLE_MS) return false
+      if (!lastGeometry || Math.abs(root.scrollTop - lastGeometry.scrollTop) > 0.5) return false
+      const anchor = capturePreviewReadingAnchor(root, props.items, props.viewportInsetEnd, state.anchor, change)
+      if (!anchor) return false
+      state.anchor = anchor
+      previewAnchor = anchor
+      return true
     },
     getPrependPinKey(visible, currentFirstKey) {
       if (!visible || state.mode !== "detached" || !state.anchor) return null
@@ -1204,6 +1201,7 @@ function createScrollEngine(
           if (props.initialScrollReady && props.items.some((item) => item.kind === "message") && !props.hasMoreNewer && !props.presentPending) reconcileScroll("resume", { knownGeo: geo })
           scheduleScrollBookkeeping(false, false); return
         }
+        if (Math.abs(delta) > 0.5) lastScrollInput = performance.now()
         const shChanged = !!prevGeo && prevGeo.scrollHeight !== geo.scrollHeight
         if (shChanged && state.mode === "following" && !isUpwardScrollAwayFromTail(root, prevGeo, geo) && !(props.hasMoreNewer && props.dataState === "ready" && initialSettled)) {
           reconcileScroll("content-resize", { knownGeo: geo }); scheduleScrollBookkeeping(false, false); return
@@ -1259,6 +1257,7 @@ function createScrollEngine(
       const canUpwardTakeover = () => root.scrollHeight > root.clientHeight + 1 || props.hasMoreNewer || state.mode === "jumping"
       const onUpward = (captureWhenDetached = true) => {
         if (!props.visible || root.clientHeight <= 0 || !canUpwardTakeover()) return
+        lastScrollInput = performance.now()
         if (state.mode !== "detached") detach(true, "user")
         else {
           manualOriginEpoch = epoch
@@ -1268,6 +1267,7 @@ function createScrollEngine(
       }
       const onDownward = () => {
         if (!props.visible || root.clientHeight <= 0 || state.mode === "following") return
+        lastScrollInput = performance.now()
         if (state.mode === "jumping") { if (state.kind === "present") return; detach(true, "user") }
         manualOriginEpoch = epoch; presentOriginEpoch = null; tryReattach(true, false)
       }
