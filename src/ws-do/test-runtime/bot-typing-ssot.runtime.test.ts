@@ -244,7 +244,7 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
     const bearer = `cmk_${suffix}1234567890abcdef`
 
     await seedUserAndSession({ id: ownerId, name: "Owner", discriminator: "1001", sessionToken: token })
-    await seedUserAndSession({ id: botId, name: "Maia", discriminator: "6751", isBot: true, ownerUserId: ownerId })
+    await seedUserAndSession({ id: botId, name: "HelperBot", discriminator: "3041", isBot: true, ownerUserId: ownerId })
     await seedMachineAndCredential({ machineId, ownerUserId: ownerId, bearer })
     await bindBotToMachine(botId, machineId)
     await seedServerAndChannel({ serverId, channelId: channelA, ownerId, memberIds: [ownerId, botId] })
@@ -279,21 +279,21 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
               type: "agent:wake",
               agentId: botId,
               launchId: `wake_a_${suffix}`,
-              config: { runtime: "codex-cli", agentName: "HelperBot", agentHandle: "@HelperBot#6751" },
+              config: { runtime: "codex-cli", agentName: "HelperBot", agentHandle: "@HelperBot#3041" },
               unreadNotice: { kind: "unread_notice", channel: "/Srv#0001/general", latestSeq: 1, channelId: channelA },
             },
             {
               type: "agent:wake",
               agentId: botId,
               launchId: `wake_b_${suffix}`,
-              config: { runtime: "codex-cli", agentName: "HelperBot", agentHandle: "@HelperBot#6751" },
+              config: { runtime: "codex-cli", agentName: "HelperBot", agentHandle: "@HelperBot#3041" },
               unreadNotice: { kind: "unread_notice", channel: "/.dm/Owner#1001", latestSeq: 1, channelId: dmB },
             },
             {
               type: "agent:wake",
               agentId: botId,
               launchId: `wake_c_${suffix}`,
-              config: { runtime: "codex-cli", agentName: "HelperBot", agentHandle: "@HelperBot#6751" },
+              config: { runtime: "codex-cli", agentName: "HelperBot", agentHandle: "@HelperBot#3041" },
               unreadNotice: { kind: "unread_notice", channel: "/Srv#0001/beta", latestSeq: 1, channelId: channelC },
             },
           ],
@@ -311,7 +311,7 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
           channelId: ch,
           userId: botId,
           name: "HelperBot",
-          discriminator: "6751",
+          discriminator: "3041",
           isBot: true,
           ttlMs: 30_000,
         })
@@ -661,7 +661,7 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
     await seedUserAndSession({ id: intruderId, name: "Intruder", discriminator: "5002", sessionToken: intruderToken })
     await seedUserAndSession({
       id: botId,
-      name: "MaiaF15",
+      name: "WorkerBot",
       discriminator: "5003",
       isBot: true,
       ownerUserId: ownerId,

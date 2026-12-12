@@ -381,11 +381,11 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
     expect(registry.collections.profiles.get("bot_cold")).toBeUndefined()
 
     qc.setQueryData(communityKeys.channelFollowingBots("ch_cold"), {
-      bots: [{ id: "bot_cold", name: "Maia", discriminator: "6751", avatar: null, lastActivityAt: "2026-12-11T15:00:00.000Z" }],
+      bots: [{ id: "bot_cold", name: "Coder", discriminator: "3041", avatar: null, lastActivityAt: "2026-12-11T15:00:00.000Z" }],
     })
     qc.setQueryData(communityKeys.serverFollowingBots("srv_cold"), {
       channels: {
-        ch_cold: [{ id: "bot_cold", name: "Maia", discriminator: "6751", avatar: null, lastActivityAt: "2026-12-11T15:00:00.000Z" }],
+        ch_cold: [{ id: "bot_cold", name: "Coder", discriminator: "3041", avatar: null, lastActivityAt: "2026-12-11T15:00:00.000Z" }],
       },
     })
 
@@ -443,7 +443,7 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
       expect(hooks.result.current.channel.bots[0]?.running).toBe(true)
       expect(hooks.result.current.channel.runningCount).toBe(1)
       expect(hooks.result.current.server.ch_cold?.[0]?.running).toBe(true)
-      expect(railView.getByTestId("cold-rail").textContent).toContain("Maia")
+      expect(railView.getByTestId("cold-rail").textContent).toContain("Coder")
       expect(railView.getByTestId("cold-rail").textContent).toContain("is typing")
     })
 
