@@ -783,6 +783,18 @@
     "key": "src/shared/src/db/queries/community/user-profile.ts:getProfilesByUserIds:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/work-thread.ts:interruptRunningWorkThreadsForMachine:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/work-thread.ts:interruptRunningWorkThreadsForMachine:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/work-thread.ts:reconcileMachineWorkThreads:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/work-thread.ts:reconcileMachineWorkThreads:inArray:2"
+  },
+  {
     "key": "src/shared/src/db/queries/native-oauth.ts:cancelAttempt:inArray:1"
   },
   {

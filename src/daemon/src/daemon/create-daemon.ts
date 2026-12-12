@@ -345,6 +345,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
     logger: log.child("work-threads"),
   });
+  channel.onWorkReconcile(() => workThreads.buildReconcileFrame());
 
   router = createDaemonRouter({
     opts,

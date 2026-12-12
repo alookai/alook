@@ -63,6 +63,7 @@ function buildInternalContext<Specs, Id extends BackendId<Specs>>(
     workingDirectory: ctx.launch.workingDirectory,
     standingPrompt: ctx.launch.instructions,
     instructionDelivery: ctx.launch.instructionDelivery,
+    interactivePermissions: ctx.launch.interactivePermissions,
     prompt,
     inputs: inputReferences(ctx.turnAdmission?.messages ?? []),
     prepared: ctx.prepared,

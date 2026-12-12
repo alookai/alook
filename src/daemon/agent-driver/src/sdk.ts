@@ -187,6 +187,7 @@ export function createAgentDriverSdkWithRegistry<Specs>(
           resumeSessionId: input.launch.resumeSessionId,
           launchId: input.launch.launchId,
           streamDeltas: input.launch.streamDeltas,
+          interactivePermissions: input.launch.interactivePermissions,
         },
         adapter,
         registration.capabilities,

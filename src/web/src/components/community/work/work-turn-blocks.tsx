@@ -221,9 +221,9 @@ const ToolCallGroup = memo(function ToolCallGroup({ calls }: { calls: readonly W
 })
 
 export const WorkTurnBlocks = memo(function WorkTurnBlocks({
-  messageId, blocks, fallbackText, status, error, streaming = false,
+  messageId, blocks, fallbackText, status, error, streaming = false, phaseLabel,
 }: {
-  messageId: string; blocks: readonly WorkTurnBlock[]; fallbackText?: string; status?: WorkTurnTerminalStatus; error?: string | null; streaming?: boolean
+  messageId: string; blocks: readonly WorkTurnBlock[]; fallbackText?: string; status?: WorkTurnTerminalStatus; error?: string | null; streaming?: boolean; phaseLabel?: string
 }) {
   const segments = useMemo(() => groupTurnSegments(blocks), [blocks])
   return (
@@ -238,7 +238,7 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
           return <div key={`x-${seg.index}`} className="min-w-0"><MessageBody text={seg.text} messageId={`${messageId}:${seg.index}`} /></div>
         })
       )}
-      {streaming && <div className="flex h-5 items-center gap-1.5 text-xs text-muted-foreground"><span className="flex size-3.5 shrink-0 items-center justify-center"><WorkRunningBars size="sm" /></span><span>Streaming…</span></div>}
+      {streaming && <div className="flex h-5 items-center gap-1.5 text-xs text-muted-foreground"><span className="flex size-3.5 shrink-0 items-center justify-center"><WorkRunningBars size="sm" /></span><span>{phaseLabel ?? "Streaming…"}</span></div>}
       {status === "failed" && <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"><AlertCircle className="mt-0.5 size-3.5 shrink-0" /><span>{error || "Turn failed"}</span></div>}
       {status === "interrupted" && <div className="flex h-5 items-center gap-1.5 text-xs text-muted-foreground"><SquareSlash className="size-3.5 shrink-0 text-muted-foreground/65" /><span>Stopped</span></div>}
     </div>

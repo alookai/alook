@@ -3,6 +3,7 @@ import {
   applyWorkStreamEvent,
   clearWorkLiveTurn,
   hydrateWorkLiveTurn,
+  patchWorkLiveTurnMeta,
   resetWorkStreamStore,
   workStreamStore,
 } from "./work-stream"
@@ -208,5 +209,111 @@ describe("workStreamStore (Route B)", () => {
     expect(complete?.needsHydration).toBe(false)
     expect(complete?.bufferedPatches).toEqual([])
     expect(complete?.blocks).toEqual([{ kind: "text", text: "two three four five" }])
+  })
+
+  it("merges pendingInput, sessionPhase, usage, and subagents on hydration and patchWorkLiveTurnMeta without regressing blocks", () => {
+    applyWorkStreamEvent({
+      type: "community:work.stream",
+      channelId: "ch_wt_meta",
+      turnId: "turn_meta",
+      streamSeq: 0,
+      patch: { op: "text_delta", blockIndex: 0, text: "Working on patch." },
+    })
+
+    const pendingInput = {
+      requestId: "req_meta",
+      turnId: "turn_meta",
+      kind: "approval" as const,
+      title: "Run migration?",
+      options: [{ id: "approve", label: "Approve", style: "primary" as const }],
+      createdAt: "2026-12-12T08:00:05.000Z",
+    }
+    const usage = {
+      inputTokens: 12_000,
+      outputTokens: 1_500,
+      contextTokens: 50_000,
+      contextWindow: 200_000,
+      contextPercent: 25,
+    }
+    const subagents = [
+      { id: "sa_1", label: "Codebase Researcher", status: "running" as const, detail: "Reading routes" },
+    ]
+
+    // Hydrate at same streamSeq (0) -> blocks preserved, metadata merged
+    hydrateWorkLiveTurn("ch_wt_meta", {
+      channelId: "ch_wt_meta",
+      turnId: "turn_meta",
+      runtime: "claude",
+      streamSeq: 0,
+      blocks: [{ kind: "text", text: "older snapshot text" }],
+      startedAt: "2026-12-12T08:00:00.000Z",
+      pendingInput,
+      sessionPhase: "waiting_input",
+      usage,
+      subagents,
+    })
+
+    const afterMetaHydrate = workStreamStore.state.get("ch_wt_meta")
+    expect(afterMetaHydrate?.blocks).toEqual([{ kind: "text", text: "Working on patch." }])
+    expect(afterMetaHydrate?.pendingInput).toEqual(pendingInput)
+    expect(afterMetaHydrate?.sessionPhase).toBe("waiting_input")
+    expect(afterMetaHydrate?.usage).toEqual(usage)
+    expect(afterMetaHydrate?.subagents).toEqual(subagents)
+
+    // patchWorkLiveTurnMeta updates phase and clears pendingInput while preserving usage/subagents
+    patchWorkLiveTurnMeta("ch_wt_meta", "turn_meta", {
+      pendingInput: null,
+      sessionPhase: "compacting",
+    })
+    const afterPatch = workStreamStore.state.get("ch_wt_meta")
+    expect(afterPatch?.pendingInput).toBeNull()
+    expect(afterPatch?.sessionPhase).toBe("compacting")
+    expect(afterPatch?.usage).toEqual(usage)
+    expect(afterPatch?.subagents).toEqual(subagents)
+
+    // Mismatched turnId is ignored
+    patchWorkLiveTurnMeta("ch_wt_meta", "turn_other", { sessionPhase: "cold" })
+    expect(workStreamStore.state.get("ch_wt_meta")?.sessionPhase).toBe("compacting")
+  })
+
+  it("upserts a streamSeq:-1 live entry when patchWorkLiveTurnMeta arrives before work:stream and preserves meta on seq 0", () => {
+    const pendingInput = {
+      requestId: "req_pre_stream",
+      turnId: "turn_pre",
+      kind: "approval" as const,
+      title: "Run tests?",
+      options: [{ id: "approve", label: "Approve", style: "primary" as const }],
+      createdAt: "2026-12-12T08:00:01.000Z",
+    }
+    const subagents = [{ id: "sa_pre", label: "Explore", status: "running" as const }]
+
+    patchWorkLiveTurnMeta("ch_pre", "turn_pre", {
+      pendingInput,
+      sessionPhase: "waiting_input",
+      subagents,
+    })
+    expect(workStreamStore.state.get("ch_pre")).toMatchObject({
+      turnId: "turn_pre",
+      streamSeq: -1,
+      pendingInput,
+      sessionPhase: "waiting_input",
+      subagents,
+    })
+
+    applyWorkStreamEvent({
+      type: "community:work.stream",
+      channelId: "ch_pre",
+      turnId: "turn_pre",
+      streamSeq: 0,
+      patch: { op: "text_delta", blockIndex: 0, text: "First token" },
+    })
+    expect(workStreamStore.state.get("ch_pre")).toMatchObject({
+      turnId: "turn_pre",
+      streamSeq: 0,
+      blocks: [{ kind: "text", text: "First token" }],
+      pendingInput,
+      sessionPhase: "waiting_input",
+      subagents,
+    })
   })
 })

@@ -2,12 +2,14 @@ import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
 import { http, HttpResponse } from "msw"
-import type { WorkProjectSummary, WorkThreadSummary, WorkTurnBlock } from "@alook/shared"
+import type { WorkPendingInput, WorkProjectSummary, WorkQueuedPrompt, WorkThreadSummary, WorkTurnBlock } from "@alook/shared"
 import { AccountFixtures } from "../../preview/business-fixtures"
 import { fixtureMachine } from "../../preview/machine-fixture"
 import { readHandlers } from "../../preview/read-handlers"
 import { Button } from "@/components/ui/button"
 import { AddWorkProjectDialog } from "@/components/community/work/add-work-project-dialog"
+import { WorkPendingInputCard } from "@/components/community/work/work-pending-input-card"
+import { WorkQueuedPromptsStrip } from "@/components/community/work/work-queued-prompts-strip"
 import { WorkRunningBars } from "@/components/community/work/work-running-bars"
 import { WorkThreadRuntimeBar } from "@/components/community/work/work-thread-runtime-bar"
 import { WorkThreadsSidebar } from "@/components/community/work/work-threads-sidebar"
@@ -168,11 +170,76 @@ export const RuntimeBarAndDialog: Story = {
   },
 }
 
+const SAMPLE_PENDING_APPROVAL: WorkPendingInput = {
+  requestId: "req-approval-1",
+  turnId: "turn-1",
+  kind: "approval",
+  title: "Allow running unit tests in alook?",
+  description: "Executes Vitest against the modified work-thread modules.",
+  toolName: "Bash",
+  target: "pnpm --filter @alook/web exec vitest run src/components/community/work",
+  options: [
+    { id: "approve", label: "Approve", style: "primary" },
+    { id: "deny", label: "Deny", style: "danger" },
+  ],
+  createdAt: "2026-12-12T09:05:10.000Z",
+}
+
+const SAMPLE_PENDING_QUESTION: WorkPendingInput = {
+  requestId: "req-question-1",
+  turnId: "turn-1",
+  kind: "question",
+  title: "Which surfaces should receive the compact waiting badge?",
+  options: [
+    { id: "header", label: "Thread header", description: "Visible on mobile and desktop" },
+    { id: "sidebar", label: "Sidebar rows", description: "Shown alongside thread timestamp" },
+  ],
+  allowFreeText: true,
+  createdAt: "2026-12-12T09:05:20.000Z",
+}
+
+const SAMPLE_PENDING_PLAN: WorkPendingInput = {
+  requestId: "req-plan-1",
+  turnId: "turn-1",
+  kind: "plan",
+  title: "Ready to extract sidebar row components",
+  description: "Moves ThreadRow and ProjectGroup into a sibling module and updates Storybook catalog mappings.",
+  options: [
+    { id: "approve_plan", label: "Approve plan", style: "primary" },
+    { id: "reject_plan", label: "Reject plan", style: "danger" },
+  ],
+  allowFreeText: true,
+  createdAt: "2026-12-12T09:05:30.000Z",
+}
+
+const SAMPLE_QUEUED_PROMPTS: WorkQueuedPrompt[] = [
+  { id: "q-1", content: "Run full lint and typecheck after applying the patch", createdAt: "2026-12-12T09:05:40.000Z" },
+  {
+    id: "q-2",
+    content: "Verify mobile screenshot parity",
+    attachments: [{ id: "att-1", filename: "mobile.png", contentType: "image/png", size: 24_512 }],
+    createdAt: "2026-12-12T09:05:50.000Z",
+  },
+]
+
 export const ThreadsSidebar: Story = {
   render: () => (
     <AccountFixtures>
       <div className="flex h-96 w-64 flex-col border border-border bg-sidebar">
         <WorkThreadsSidebar activeChannelId="wt-1" onSelectThread={fn()} />
+      </div>
+    </AccountFixtures>
+  ),
+}
+
+export const PendingInputAndQueue: Story = {
+  render: () => (
+    <AccountFixtures>
+      <div className="mx-auto flex max-w-2xl flex-col gap-4 p-6">
+        <WorkPendingInputCard pendingInput={SAMPLE_PENDING_APPROVAL} onRespond={fn()} />
+        <WorkPendingInputCard pendingInput={SAMPLE_PENDING_QUESTION} onRespond={fn()} />
+        <WorkPendingInputCard pendingInput={SAMPLE_PENDING_PLAN} onRespond={fn()} />
+        <WorkQueuedPromptsStrip prompts={SAMPLE_QUEUED_PROMPTS} onRemove={fn()} />
       </div>
     </AccountFixtures>
   ),

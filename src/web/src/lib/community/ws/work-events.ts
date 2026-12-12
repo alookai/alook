@@ -4,6 +4,7 @@ import {
   type CommunityWorkStream,
   type CommunityWorkThreadUpdated,
   type WorkProjectSummary,
+  type WorkThreadStatus,
   type WorkThreadSummary,
 } from "@alook/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -15,11 +16,16 @@ import {
   clearWorkLiveTurn,
   getWorkLiveTurn,
   isWorkTurnFinalized,
+  patchWorkLiveTurnMeta,
 } from "@/stores/community/work-stream"
 
 export type WorkThreadsListData = {
   projects: WorkProjectSummary[]
   threads: WorkThreadSummary[]
+}
+
+export function isWorkThreadActiveStatus(status: WorkThreadStatus | null | undefined): boolean {
+  return status === "running" || status === "waiting_input"
 }
 
 function sortThreads(threads: readonly WorkThreadSummary[]): WorkThreadSummary[] {
@@ -28,11 +34,46 @@ function sortThreads(threads: readonly WorkThreadSummary[]): WorkThreadSummary[]
   )
 }
 
+export function mergeWorkThreadSummary(
+  prev: WorkThreadSummary | undefined,
+  incoming: WorkThreadSummary,
+): WorkThreadSummary {
+  if (!isWorkThreadActiveStatus(incoming.status)) {
+    return {
+      ...incoming,
+      pendingInput: null,
+      sessionPhase: undefined,
+      subagents: undefined,
+      lastUsage: incoming.lastUsage !== undefined ? incoming.lastUsage : (prev?.lastUsage ?? null),
+    }
+  }
+  const sameTurn = Boolean(prev && prev.activeTurnId && prev.activeTurnId === incoming.activeTurnId)
+  const pendingInput = incoming.status === "waiting_input"
+    ? (incoming.pendingInput !== undefined ? incoming.pendingInput : (sameTurn ? (prev?.pendingInput ?? null) : null))
+    : null
+  const sessionPhase = incoming.sessionPhase !== undefined
+    ? incoming.sessionPhase
+    : (sameTurn ? prev?.sessionPhase : undefined)
+  const subagents = incoming.subagents !== undefined
+    ? incoming.subagents
+    : (sameTurn ? prev?.subagents : undefined)
+  const lastUsage = incoming.lastUsage ?? (sameTurn ? (prev?.lastUsage ?? null) : null)
+  return {
+    ...incoming,
+    pendingInput,
+    ...(sessionPhase !== undefined ? { sessionPhase } : {}),
+    ...(subagents !== undefined ? { subagents } : {}),
+    lastUsage,
+  }
+}
+
 export function upsertWorkThreadSummary(
   threads: readonly WorkThreadSummary[],
   incoming: WorkThreadSummary,
 ): WorkThreadSummary[] {
-  return sortThreads([incoming, ...threads.filter((t) => t.channelId !== incoming.channelId)])
+  const prev = threads.find((t) => t.channelId === incoming.channelId)
+  const merged = mergeWorkThreadSummary(prev, incoming)
+  return sortThreads([merged, ...threads.filter((t) => t.channelId !== incoming.channelId)])
 }
 
 export function pruneWorkThreadFromCache(queryClient: QueryClient, channelId: string): void {
@@ -54,7 +95,7 @@ export function markWorkThreadTurnPersisted(
     let changed = false
     const nextThreads = prev.threads.map((thread) => {
       if (thread.channelId !== channelId) return thread
-      if (thread.activeTurnId !== turnId && !(thread.status === "running" && thread.activeTurnId === null)) {
+      if (thread.activeTurnId !== turnId && !(isWorkThreadActiveStatus(thread.status) && thread.activeTurnId === null)) {
         return thread
       }
       changed = true
@@ -62,6 +103,9 @@ export function markWorkThreadTurnPersisted(
         ...thread,
         status: "idle" as const,
         activeTurnId: null,
+        pendingInput: null,
+        sessionPhase: undefined,
+        subagents: undefined,
         ...(createdAt && (!thread.lastMessageAt || createdAt > thread.lastMessageAt)
           ? { lastMessageAt: createdAt }
           : {}),
@@ -109,24 +153,35 @@ export function handleWorkThreadUpdated(
   const prevThread = queryClient
     .getQueryData<WorkThreadsListData>(communityKeys.workThreads())
     ?.threads.find((t) => t.channelId === thread.channelId)
+  const merged = mergeWorkThreadSummary(prevThread, thread)
   const liveTurn = getWorkLiveTurn(thread.channelId)
 
   queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) =>
-    prev ? { ...prev, threads: upsertWorkThreadSummary(prev.threads, thread) } : prev,
+    prev ? { ...prev, threads: upsertWorkThreadSummary(prev.threads, merged) } : prev,
   )
 
-  if (thread.status !== "running") {
-    const completedTurnId = prevThread?.activeTurnId ?? liveTurn?.turnId
-    const wasRunning = prevThread?.status === "running" || Boolean(liveTurn)
-    if (wasRunning && (!completedTurnId || !hasPersistedWorkTurnMessage(queryClient, thread.channelId, completedTurnId))) {
-      void reconcileFocusedMessageQueries(queryClient, "dm", thread.channelId)
-        .catch(() => {})
-        .finally(() => {
-          clearWorkLiveTurn(thread.channelId, completedTurnId)
-        })
-    } else {
-      clearWorkLiveTurn(thread.channelId, completedTurnId)
+  if (isWorkThreadActiveStatus(merged.status)) {
+    if (merged.activeTurnId) {
+      patchWorkLiveTurnMeta(merged.channelId, merged.activeTurnId, {
+        pendingInput: merged.pendingInput ?? null,
+        ...(merged.sessionPhase !== undefined ? { sessionPhase: merged.sessionPhase } : {}),
+        ...(merged.lastUsage ? { usage: merged.lastUsage } : {}),
+        ...(merged.subagents !== undefined ? { subagents: merged.subagents } : {}),
+      })
     }
+    return
+  }
+
+  const completedTurnId = prevThread?.activeTurnId ?? liveTurn?.turnId
+  const wasActive = isWorkThreadActiveStatus(prevThread?.status) || Boolean(liveTurn)
+  if (wasActive && (!completedTurnId || !hasPersistedWorkTurnMessage(queryClient, thread.channelId, completedTurnId))) {
+    void reconcileFocusedMessageQueries(queryClient, "dm", thread.channelId)
+      .catch(() => {})
+      .finally(() => {
+        clearWorkLiveTurn(thread.channelId, completedTurnId)
+      })
+  } else {
+    clearWorkLiveTurn(thread.channelId, completedTurnId)
   }
 }
 
@@ -142,7 +197,7 @@ export function handleWorkStream(
   const cached = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())
   const thread = cached?.threads.find((t) => t.channelId === event.channelId)
   if (thread) {
-    if (thread.status !== "running") return
+    if (!isWorkThreadActiveStatus(thread.status)) return
     if (thread.activeTurnId && thread.activeTurnId !== event.turnId) return
   }
   applyWorkStreamEvent(event)

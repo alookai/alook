@@ -1,5 +1,6 @@
 "use client"
 
+import type { WorkSessionPhase, WorkSessionUsage, WorkThreadStatus } from "@alook/shared"
 import { cn } from "@/lib/utils"
 
 export function WorkRunningBars({ className, size = "sm" }: { className?: string; size?: "sm" | "md" }) {
@@ -31,6 +32,84 @@ export function formatElapsedWorkDuration(startedAtMs: number, nowMs: number): s
 export function formatDurationMs(ms: number | undefined): string | null {
   if (ms === undefined || ms < 0) return null
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`
+}
+
+export function formatWorkSessionPhase(
+  phase?: WorkSessionPhase,
+  status?: WorkThreadStatus,
+): string {
+  if (status === "waiting_input" || phase === "waiting_input") return "Waiting for input"
+  if (phase === "starting") return "Starting…"
+  if (phase === "compacting") return "Compacting…"
+  return "Working"
+}
+
+function clampContextPercent(value: number): number {
+  return Math.min(100, Math.max(0, value))
+}
+
+function sanitizeTokenCount(value: number | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return 0
+  return value
+}
+
+function formatWorkTokenCount(count: number): string {
+  const safe = sanitizeTokenCount(count)
+  if (safe >= 1_000_000) return `${(safe / 1_000_000).toFixed(1)}M`
+  if (safe >= 100_000) return `${Math.round(safe / 1_000)}k`
+  if (safe >= 1_000) return `${(safe / 1_000).toFixed(1)}k`
+  return String(Math.round(safe))
+}
+
+export function formatWorkUsageSummary(usage: WorkSessionUsage): {
+  compact: string
+  contextPercent: number | null
+  highContext: boolean
+  detailLines: string[]
+} {
+  const validContextWindow =
+    typeof usage.contextWindow === "number"
+    && Number.isFinite(usage.contextWindow)
+    && usage.contextWindow > 0
+  const validContextTokens =
+    typeof usage.contextTokens === "number"
+    && Number.isFinite(usage.contextTokens)
+    && usage.contextTokens >= 0
+  const rawPercent =
+    typeof usage.contextPercent === "number" && Number.isFinite(usage.contextPercent)
+      ? usage.contextPercent
+      : validContextTokens && validContextWindow
+        ? (usage.contextTokens! / usage.contextWindow!) * 100
+        : null
+  const derivedPercent = rawPercent !== null && Number.isFinite(rawPercent)
+    ? clampContextPercent(rawPercent)
+    : null
+  const inputTokens = sanitizeTokenCount(usage.inputTokens)
+  const outputTokens = sanitizeTokenCount(usage.outputTokens)
+  const totalTokens = inputTokens + outputTokens
+  const compact = derivedPercent !== null
+    ? `${Math.round(derivedPercent)}% ctx`
+    : `${formatWorkTokenCount(totalTokens)} tok`
+  const detailLines = [
+    `Input ${formatWorkTokenCount(inputTokens)} · Output ${formatWorkTokenCount(outputTokens)}`,
+  ]
+  if (typeof usage.cacheReadTokens === "number" && Number.isFinite(usage.cacheReadTokens) && usage.cacheReadTokens > 0) {
+    detailLines.push(`Cache read ${formatWorkTokenCount(usage.cacheReadTokens)}`)
+  }
+  if (typeof usage.cacheWriteTokens === "number" && Number.isFinite(usage.cacheWriteTokens) && usage.cacheWriteTokens > 0) {
+    detailLines.push(`Cache write ${formatWorkTokenCount(usage.cacheWriteTokens)}`)
+  }
+  if (validContextTokens && validContextWindow) {
+    detailLines.push(
+      `Context ${formatWorkTokenCount(usage.contextTokens!)} / ${formatWorkTokenCount(usage.contextWindow!)} (${Math.round(derivedPercent ?? 0)}%)`,
+    )
+  }
+  return {
+    compact,
+    contextPercent: derivedPercent,
+    highContext: derivedPercent !== null && derivedPercent >= 80,
+    detailLines,
+  }
 }
 
 export function WorkMachineLabel({

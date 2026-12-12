@@ -95,7 +95,15 @@ async function drainSafeBoundaryQueue<Specs, Id extends BackendId<Specs>>(
       await ctx.ops.sendLane(text, "busy", messages);
     } catch (error) {
       if (error instanceof StructuredLaneAdmissionError && error.code === "runtime_busy") {
-        const retained = items.filter((item) => keptIds.has(item.message.id));
+        const retained = items.filter((item) => {
+          if (!keptIds.has(item.message.id)) return false;
+          if (item.message.delivery === "steer_only") {
+            recordQueueDwell(ctx, item);
+            ctx.commandAdmittedAt.delete(item.message.id);
+            return false;
+          }
+          return true;
+        });
         if (retained.length > 0) ctx.queued.unshift(...retained);
         ctx.toolBoundaryFlushDisabled = true;
         return;
@@ -277,14 +285,24 @@ function scheduleSteerFlush<Specs, Id extends BackendId<Specs>>(
         for (const entry of batch) {
           if (entry.finalized) continue;
           entry.finalized = true;
-          entry.resolve(ctx.ops.queueCommand(entry.message, "runtime_busy"));
+          if (entry.message.delivery === "steer_only") {
+            ctx.commandAdmittedAt.delete(entry.message.id);
+            entry.resolve({ status: "rejected", reason: "not_running" });
+          } else {
+            entry.resolve(ctx.ops.queueCommand(entry.message, "runtime_busy"));
+          }
         }
         // Preserve strict FIFO: move any remaining pending steers for this turn behind the queued batch.
         while (ctx.pendingSteers.length > 0 && ctx.pendingSteers[0]!.activeTurn === activeTurn) {
           const remaining = ctx.pendingSteers.shift()!;
           if (remaining.finalized) continue;
           remaining.finalized = true;
-          remaining.resolve(ctx.ops.queueCommand(remaining.message, "runtime_busy"));
+          if (remaining.message.delivery === "steer_only") {
+            ctx.commandAdmittedAt.delete(remaining.message.id);
+            remaining.resolve({ status: "rejected", reason: "not_running" });
+          } else {
+            remaining.resolve(ctx.ops.queueCommand(remaining.message, "runtime_busy"));
+          }
         }
         return;
       }

@@ -200,7 +200,39 @@ export interface AgentLaunchContext {
   readonly resumeSessionId?: string;
   readonly launchId: string;
   readonly streamDeltas?: boolean;
+  readonly interactivePermissions?: boolean;
 }
+
+export interface AgentInteractiveOption {
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly kind?: "allow_once" | "allow_always" | "reject_once" | "reject_always" | "default";
+}
+
+export interface AgentInteractiveInputRequest {
+  readonly requestId: string;
+  readonly kind: "approval" | "question" | "plan";
+  readonly title: string;
+  readonly description?: string;
+  readonly toolName?: string;
+  readonly target?: string;
+  readonly options: readonly AgentInteractiveOption[];
+  readonly allowFreeText?: boolean;
+}
+
+export interface AgentInteractiveInputResponse {
+  readonly requestId: string;
+  readonly optionId?: string;
+  readonly text?: string;
+  readonly approved?: boolean;
+}
+
+export type AgentInteractiveInputResponseResult =
+  | { readonly status: "accepted" }
+  | { readonly status: "not_found" }
+  | { readonly status: "unsupported" }
+  | { readonly status: "closed" };
 
 export interface InputReference {
   readonly commandId: string;
@@ -245,7 +277,7 @@ export interface AgentMessage {
   readonly text: string;
   readonly sequence?: number;
   readonly attemptId?: string;
-  readonly delivery?: "auto" | "next_turn";
+  readonly delivery?: "auto" | "next_turn" | "steer_only";
 }
 
 export interface AgentDriverError {
@@ -299,6 +331,7 @@ export type DeliveryReceipt =
         | "runtime_unavailable"
         | "already_started"
         | "not_started"
+        | "not_running"
         | "duplicate_conflict";
       readonly error?: AgentDriverError;
     };
@@ -498,6 +531,8 @@ export type CoreAgentEventPayload =
   | { readonly type: "compaction_finished"; readonly turnId: string }
   | { readonly type: "review_started"; readonly turnId: string }
   | { readonly type: "review_finished"; readonly turnId: string }
+  | { readonly type: "input_requested"; readonly turnId?: string; readonly request: AgentInteractiveInputRequest }
+  | { readonly type: "input_resolved"; readonly turnId?: string; readonly requestId: string }
   | {
       readonly type: "internal_progress";
       readonly turnId?: string;
@@ -646,6 +681,7 @@ export interface AgentSession<Specs, Id extends BackendId<Specs>> {
   start(message: AgentMessage): Promise<DeliveryReceipt>;
   send(message: AgentMessage): Promise<DeliveryReceipt>;
   interrupt(input: { readonly requestId: string; readonly reason: string }): Promise<InterruptResult>;
+  respondToInput?(input: AgentInteractiveInputResponse): Promise<AgentInteractiveInputResponseResult>;
   updateSettings?(input: RuntimeSettingsUpdate): Promise<RuntimeSettingsUpdateResult>;
   stop(input: StopInput): Promise<StopReceipt>;
   snapshot(): AgentSessionSnapshot;

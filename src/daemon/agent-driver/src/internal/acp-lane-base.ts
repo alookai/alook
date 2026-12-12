@@ -1,5 +1,10 @@
 import { EventEmitter } from "node:events";
 import type {
+  AgentInteractiveInputRequest,
+  AgentInteractiveInputResponse,
+  AgentInteractiveOption,
+} from "../contract.js";
+import type {
   AdapterEvent,
   AdapterLaunchContext,
   LaneAdmission,
@@ -97,6 +102,39 @@ function isAcpMissingSessionError(error: unknown): boolean {
 
 const DEFAULT_SAFE_LABEL_PATTERN = /^[a-z0-9_-]{1,64}$/i;
 
+function normalizeAcpOptionKind(raw: unknown): AgentInteractiveOption["kind"] {
+  if (raw === "allow_once" || raw === "allow_always" || raw === "reject_once" || raw === "reject_always") return raw;
+  return "default";
+}
+
+function extractAcpPermissionTarget(toolCall: JsonRecord | null): string | undefined {
+  if (!toolCall) return undefined;
+  if (Array.isArray(toolCall.locations)) {
+    for (const loc of toolCall.locations) {
+      const rec = asRecord(loc);
+      if (typeof rec?.path === "string" && rec.path.trim()) return rec.path.trim().slice(0, 512);
+    }
+  }
+  const rawInput = toolCall.rawInput;
+  if (typeof rawInput === "string" && rawInput.trim()) return rawInput.trim().split("\n")[0]?.slice(0, 512);
+  const inputRec = asRecord(rawInput);
+  if (!inputRec) return undefined;
+  for (const key of ["command", "cmd", "CommandLine", "file_path", "path", "filePath", "target_file", "TargetFile", "AbsolutePath"]) {
+    const val = inputRec[key];
+    if (typeof val === "string" && val.trim()) return val.trim().slice(0, 512);
+    if (key === "command" && Array.isArray(val)) {
+      const joined = val.filter((v): v is string => typeof v === "string").join(" ").trim();
+      if (joined) return joined.slice(0, 512);
+    }
+  }
+  return undefined;
+}
+
+interface PendingAcpPermission {
+  readonly rpcId: JsonRpcId;
+  readonly options: readonly { readonly id: string; readonly rawOptionId: string; readonly kind: AgentInteractiveOption["kind"] }[];
+}
+
 export abstract class AcpLaneBase<
   TPrompt extends AcpBasePromptRequest,
   TSpawned extends SpawnedProcess = SpawnedProcess,
@@ -104,12 +142,15 @@ export abstract class AcpLaneBase<
 > implements RuntimeLane {
   protected readonly events = new EventEmitter();
   protected readonly pending = new Map<number, PendingAcpRequest<TPrompt>>();
+  private readonly pendingPermissions = new Map<string, PendingAcpPermission>();
+  private permissionSeq = 0;
   protected process: SpawnedProcessHandle | null = null;
   protected requestSequence = 0;
   protected started = false;
   protected ready = false;
   protected sessionId: string | null = null;
   protected currentPromptRequestId: number | null = null;
+  private interruptedPromptRequestId: number | null = null;
   protected terminalOwner: string | null = null;
   protected requestedStopReason?: string;
   protected spawnPromise?: Promise<TSpawned>;
@@ -205,18 +246,63 @@ export abstract class AcpLaneBase<
   async interrupt(input: LaneInterruptInput): Promise<boolean> {
     void input;
     if (!this.ready || !this.sessionId || this.currentPromptRequestId === null || this.isClosed()) return false;
+    this.interruptedPromptRequestId = this.currentPromptRequestId;
+    this.cancelPendingPermissions(true);
     this.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: this.sessionId } });
+    return true;
+  }
+
+  async respondToInput(input: AgentInteractiveInputResponse): Promise<boolean> {
+    const pending = this.pendingPermissions.get(input.requestId);
+    if (!pending || !this.ready || this.isClosed()) return false;
+    this.pendingPermissions.delete(input.requestId);
+    const matched = input.optionId
+      ? pending.options.find((opt) => opt.id === input.optionId)
+      : input.approved === true
+        ? (pending.options.find((opt) => opt.kind === "allow_once")
+          ?? pending.options.find((opt) => opt.kind === "allow_always"))
+        : input.approved === false
+          ? (pending.options.find((opt) => opt.kind === "reject_once")
+            ?? pending.options.find((opt) => opt.kind === "reject_always"))
+          : undefined;
+    const outcome = matched
+      ? { outcome: "selected", optionId: matched.rawOptionId }
+      : { outcome: "cancelled" };
+    try {
+      this.write({ jsonrpc: "2.0", id: pending.rpcId, result: { outcome } });
+    } catch {
+      return false;
+    }
+    this.emitRuntimeEvent({ kind: "input_resolved", requestId: input.requestId });
     return true;
   }
 
   stop(input: LaneStopInput = {}): Promise<void> {
     this.requestedStopReason ??= input.reason ?? "requested_stop";
+    this.cancelPendingPermissions(true);
     this.ready = false;
     this.currentPromptRequestId = null;
+    this.interruptedPromptRequestId = null;
     this.terminalOwner = null;
     this.onStopReset();
     this.stopPromise ??= this.stopPhysicalOnce(input);
     return this.stopPromise;
+  }
+
+  private cancelPendingPermissions(writeCancelled: boolean): void {
+    if (this.pendingPermissions.size === 0) return;
+    const entries = [...this.pendingPermissions.entries()];
+    this.pendingPermissions.clear();
+    for (const [requestId, pending] of entries) {
+      if (writeCancelled && !this.isClosed()) {
+        try {
+          this.write({ jsonrpc: "2.0", id: pending.rpcId, result: { outcome: { outcome: "cancelled" } } });
+        } catch {
+          // Best-effort cancel while stopping or interrupting.
+        }
+      }
+      this.emitRuntimeEvent({ kind: "input_resolved", requestId });
+    }
   }
 
   protected onStartBegin?(input: LaneStartInput): void;
@@ -469,7 +555,9 @@ export abstract class AcpLaneBase<
       this.processTerminal = true;
       this.ready = false;
       this.currentPromptRequestId = null;
+      this.interruptedPromptRequestId = null;
       this.terminalOwner = null;
+      this.cancelPendingPermissions(false);
       this.onProcessTerminalCleanup(normalized);
       this.stopPromise ??= this.stopPhysicalOnce({ reason: "runtime_error", forceAfterMs: 0 });
       void this.stopPromise.catch(() => {});
@@ -486,8 +574,10 @@ export abstract class AcpLaneBase<
       this.processTerminal = true;
       this.ready = false;
       this.currentPromptRequestId = null;
+      this.interruptedPromptRequestId = null;
       this.terminalOwner = null;
       const exitError = new Error(`${this.config.label} process exited`);
+      this.cancelPendingPermissions(false);
       this.onProcessTerminalCleanup(exitError);
       this.rejectAllPending(exitError);
       if (this.suppressExit || !this.processActivated) return;
@@ -528,6 +618,7 @@ export abstract class AcpLaneBase<
     }
     if (pending.kind === "prompt") {
       this.pending.delete(id);
+      if (this.interruptedPromptRequestId === id) this.interruptedPromptRequestId = null;
       if (message.error !== undefined) {
         const payload = asRecord(message.error);
         const rpcCode = typeof payload?.code === "number" && Number.isSafeInteger(payload.code)
@@ -546,6 +637,9 @@ export abstract class AcpLaneBase<
         );
       } else {
         this.completePrompt(pending.prompt, message.result);
+      }
+      if (![...this.pending.values()].some((item) => item.kind === "prompt")) {
+        this.cancelPendingPermissions(true);
       }
       return;
     }
@@ -592,6 +686,86 @@ export abstract class AcpLaneBase<
     const options = Array.isArray(payload?.options)
       ? payload.options.map(asRecord).filter(Boolean) as JsonRecord[]
       : [];
+    if (this.ctx.interactivePermissions === true) {
+      const validOptions = options
+        .filter((option) => typeof option.optionId === "string" && option.optionId.trim().length > 0)
+        .slice(0, 8);
+      const allowed = this.ready
+        && !this.requestedStopReason
+        && !this.processTerminal
+        && this.currentPromptRequestId !== null
+        && this.pending.get(this.currentPromptRequestId)?.kind === "prompt"
+        && this.interruptedPromptRequestId !== this.currentPromptRequestId
+        && sameSession
+        && validOptions.length > 0;
+      if (!allowed) {
+        this.write({ jsonrpc: "2.0", id, result: { outcome: { outcome: "cancelled" } } });
+        this.diagnostic("error", `${this.config.label} permission request was not allowed for the active prompt`);
+        return;
+      }
+      const trimmedRpcId = String(id).trim();
+      const baseId = `acp:${trimmedRpcId || ++this.permissionSeq}`.slice(0, 112).trim();
+      const requestId = (this.pendingPermissions.has(baseId)
+        ? `${baseId}:${++this.permissionSeq}`
+        : baseId).slice(0, 128).trim();
+      const toolCall = asRecord(payload?.toolCall);
+      const toolName = typeof toolCall?.title === "string" && toolCall.title.trim()
+        ? toolCall.title.trim().slice(0, 128)
+        : typeof toolCall?.kind === "string" && toolCall.kind.trim()
+          ? toolCall.kind.trim().slice(0, 128)
+          : undefined;
+      const title = typeof payload?.title === "string" && payload.title.trim()
+        ? payload.title.trim().slice(0, 200)
+        : toolName
+          ? `Approve ${toolName}`.slice(0, 200)
+          : "Permission required";
+      const description = typeof payload?.description === "string" && payload.description.trim()
+        ? payload.description.trim().slice(0, 1_000)
+        : undefined;
+      const target = extractAcpPermissionTarget(toolCall);
+      const seenOptionIds = new Set<string>();
+      const normalizedOptions: AgentInteractiveOption[] = validOptions.map((option) => {
+        const baseOptId = (option.optionId as string).trim().slice(0, 64);
+        let optId = baseOptId;
+        let suffix = 2;
+        while (seenOptionIds.has(optId)) {
+          const tag = `_${suffix++}`;
+          optId = `${baseOptId.slice(0, 64 - tag.length)}${tag}`;
+        }
+        seenOptionIds.add(optId);
+        const label = typeof option.name === "string" && option.name.trim()
+          ? option.name.trim().slice(0, 120)
+          : optId;
+        const optDesc = typeof option.description === "string" && option.description.trim()
+          ? option.description.trim().slice(0, 240)
+          : undefined;
+        return {
+          id: optId,
+          label,
+          ...(optDesc ? { description: optDesc } : {}),
+          kind: normalizeAcpOptionKind(option.kind),
+        };
+      });
+      this.pendingPermissions.set(requestId, {
+        rpcId: id,
+        options: normalizedOptions.map((opt, idx) => ({
+          id: opt.id,
+          rawOptionId: validOptions[idx]!.optionId as string,
+          kind: opt.kind,
+        })),
+      });
+      const request: AgentInteractiveInputRequest = {
+        requestId,
+        kind: "approval",
+        title,
+        ...(description ? { description } : {}),
+        ...(toolName ? { toolName } : {}),
+        ...(target ? { target } : {}),
+        options: normalizedOptions,
+      };
+      this.emitRuntimeEvent({ kind: "input_requested", request });
+      return;
+    }
     const allowOnce = options.find((option) => (
       option.kind === "allow_once"
       && typeof option.optionId === "string"

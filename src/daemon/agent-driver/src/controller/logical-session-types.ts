@@ -126,6 +126,7 @@ export interface LogicalSessionLaunch {
   resumeSessionId?: string;
   launchId: string;
   streamDeltas?: boolean;
+  interactivePermissions?: boolean;
 }
 
 export interface LogicalSessionOps {

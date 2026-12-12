@@ -1,249 +1,59 @@
 "use client"
 
-import { lazy, memo, Suspense, useCallback, useMemo, useState } from "react"
+import { lazy, Suspense, useCallback, useMemo, useState } from "react"
 import { isPresenceOnline, type WorkProjectSummary, type WorkThreadSummary } from "@alook/shared"
-import { AlertCircle, ChevronRight, FolderPlus, Plus, Search, Trash2, X } from "lucide-react"
-import { ProviderLogo } from "@/components/brand/provider-logo"
-import { CommunityNavigationLink } from "@/components/community/shell/community-navigation-link"
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu"
+import {
+  ChevronRight,
+  CircleHelp,
+  FolderPlus,
+  Plus,
+  Search,
+  X,
+} from "lucide-react"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useMachines, type MachineSummary } from "@/hooks/community/use-machines"
-import { pickDefaultWorkRuntime, useCreateWorkThread, useDeleteWorkProject, useDeleteWorkThread, useWorkThreads } from "@/hooks/community/use-work-threads"
-import { workThreadHref } from "@/lib/community/navigation/community-route"
+import { useMachines } from "@/hooks/community/use-machines"
+import {
+  pickDefaultWorkRuntime,
+  useCreateWorkThread,
+  useDeleteWorkProject,
+  useDeleteWorkThread,
+  useUpdateWorkThread,
+  useWorkThreads,
+} from "@/hooks/community/use-work-threads"
+import {
+  useWorkProjectCollapseOverrides,
+  useWorkThreadUnread,
+  useWorkUndoAction,
+} from "@/hooks/community/use-work-threads-prefs"
+import { runtimeLabel } from "@/lib/community/bots/runtime-label"
+import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 import { toastApiError } from "@/lib/api/client"
 import { cn } from "@/lib/utils"
-import { formatRelativeWorkTime, WorkMachineLabel, WorkRunningBars } from "./work-running-bars"
+import { WorkRunningBars } from "./work-running-bars"
+import {
+  computeVisibleThreads,
+  DEFAULT_VISIBLE_THREADS,
+  ProjectGroup,
+  ThreadRow,
+} from "./work-threads-sidebar-rows"
 
 const AddWorkProjectDialog = lazy(() =>
   import("./add-work-project-dialog").then((mod) => ({ default: mod.AddWorkProjectDialog })),
 )
 
-const DEFAULT_VISIBLE_THREADS = 5
 const AUTO_EXPAND_PROJECT_COUNT = 4
 const FILTER_BAR_PROJECT_THRESHOLD = 4
 const FILTER_BAR_THREAD_THRESHOLD = 8
 
-function computeVisibleThreads(
-  list: readonly WorkThreadSummary[],
-  activeChannelId: string | null,
-  expanded: boolean,
-): { visible: WorkThreadSummary[]; hiddenCount: number } {
-  if (expanded || list.length <= DEFAULT_VISIBLE_THREADS) {
-    return { visible: [...list], hiddenCount: 0 }
-  }
-  const visible = list.slice(0, DEFAULT_VISIBLE_THREADS)
-  if (activeChannelId && !visible.some((t) => t.channelId === activeChannelId)) {
-    const activeThread = list.find((t) => t.channelId === activeChannelId)
-    if (activeThread) visible[DEFAULT_VISIBLE_THREADS - 1] = activeThread
-  }
-  return { visible, hiddenCount: list.length - visible.length }
+function compareProjectsStable(a: WorkProjectSummary, b: WorkProjectSummary): number {
+  return (
+    b.createdAt.localeCompare(a.createdAt)
+    || a.name.localeCompare(b.name)
+    || a.id.localeCompare(b.id)
+  )
 }
-
-const ThreadRow = memo(function ThreadRow({ thread, active, machine, showMachine, onSelect, onDelete }: {
-  thread: WorkThreadSummary
-  active: boolean
-  machine?: MachineSummary
-  showMachine?: boolean
-  onSelect: (id: string) => void
-  onDelete: (id: string) => void
-}) {
-  const isRunning = thread.status === "running"
-  const isFailed = thread.status === "failed"
-  const trailingLabel = isRunning ? "now" : formatRelativeWorkTime(thread.lastMessageAt ?? thread.updatedAt)
-
-  return (
-    <ContextMenu>
-      <ContextMenuTrigger render={<div className="w-full" />}>
-        <CommunityNavigationLink
-          href={workThreadHref(thread.channelId)}
-          active={active}
-          prefetchMode="intent"
-          data-slot="work-thread-row"
-          data-active={active ? "true" : undefined}
-          data-testid={`work-thread-row-${thread.channelId}`}
-          onActivate={() => onSelect(thread.channelId)}
-          className={cn(
-            "group flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-1 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7.5",
-            active ? "bg-sidebar-accent text-foreground" : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
-          )}
-        >
-          <span className="flex size-3.5 shrink-0 items-center justify-center">
-            {isRunning ? (
-              <WorkRunningBars size="sm" />
-            ) : isFailed ? (
-              <AlertCircle className="size-3.5 text-destructive" aria-label="Failed" />
-            ) : (
-              <ProviderLogo provider={thread.runtime} className="size-3.5 opacity-75" />
-            )}
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className={cn("truncate text-xs leading-snug", active ? "font-semibold text-foreground" : "font-medium text-foreground/85")}>
-              {thread.title || "New thread"}
-            </div>
-            {showMachine && machine && (
-              <div className="mt-0.5 flex items-center gap-1 truncate font-mono text-xs leading-none text-muted-foreground/75">
-                <WorkMachineLabel online={isPresenceOnline(machine.status)} label={machine.displayName} className="max-w-full" />
-              </div>
-            )}
-          </div>
-          <span
-            className={cn(
-              "shrink-0 font-mono text-xs tabular-nums",
-              isRunning ? "text-(--status-online)" : isFailed ? "text-destructive/80" : "text-muted-foreground/65",
-            )}
-          >
-            {trailingLabel}
-          </span>
-        </CommunityNavigationLink>
-      </ContextMenuTrigger>
-      <ContextMenuContent className="w-44">
-        <ContextMenuItem variant="destructive" onClick={() => onDelete(thread.channelId)}>
-          <Trash2 className="size-4" /><span>Delete thread</span>
-        </ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
-  )
-})
-
-const ProjectGroup = memo(function ProjectGroup({
-  project,
-  threads,
-  activeChannelId,
-  machine,
-  multiMachine,
-  collapsed,
-  expandedCap,
-  filtering,
-  createDisabled,
-  onToggleCollapse,
-  onToggleCap,
-  onNewThread,
-  onDeleteProject,
-  onSelectThread,
-  onDeleteThread,
-}: {
-  project: WorkProjectSummary
-  threads: readonly WorkThreadSummary[]
-  activeChannelId: string | null
-  machine?: MachineSummary
-  multiMachine: boolean
-  collapsed: boolean
-  expandedCap: boolean
-  filtering: boolean
-  createDisabled: boolean
-  onToggleCollapse: (projectId: string) => void
-  onToggleCap: (projectId: string) => void
-  onNewThread: (project: WorkProjectSummary) => void
-  onDeleteProject: (projectId: string) => void
-  onSelectThread: (channelId: string) => void
-  onDeleteThread: (channelId: string) => void
-}) {
-  const runningCount = useMemo(() => threads.filter((t) => t.status === "running").length, [threads])
-  const failedCount = useMemo(() => threads.filter((t) => t.status === "failed").length, [threads])
-  const machineOnline = machine ? isPresenceOnline(machine.status) : true
-  const { visible, hiddenCount } = useMemo(
-    () => computeVisibleThreads(threads, activeChannelId, expandedCap || filtering),
-    [activeChannelId, expandedCap, filtering, threads],
-  )
-
-  return (
-    <div data-slot="work-project-group" className="flex flex-col gap-0.5">
-      <ContextMenu>
-        <ContextMenuTrigger render={<div className="w-full" />}>
-          <div className="group flex min-h-9 min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent/60 hover:text-foreground sm:min-h-7.5">
-            <button
-              type="button"
-              aria-expanded={!collapsed}
-              onClick={() => onToggleCollapse(project.id)}
-              className="flex min-w-0 flex-1 items-center gap-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            >
-              <ChevronRight
-                className={cn(
-                  "size-3.5 shrink-0 text-muted-foreground/70 transition-transform duration-150",
-                  !collapsed && "rotate-90",
-                )}
-              />
-              <span className="min-w-0 truncate font-semibold text-foreground/90">{project.name}</span>
-            </button>
-            {machine && (multiMachine || !machineOnline) && (
-              <WorkMachineLabel
-                online={machineOnline}
-                label={machine.displayName}
-                dotOnly={!multiMachine}
-                className={multiMachine ? "max-w-18 shrink text-muted-foreground/70" : "shrink-0"}
-              />
-            )}
-            <div className="flex shrink-0 items-center justify-end">
-              <div className="flex items-center gap-1.5 group-focus-within:hidden group-hover:hidden">
-                {runningCount > 0 && collapsed && (
-                  <span className="inline-flex items-center gap-1 font-mono text-xs tabular-nums text-(--status-online)" aria-label={`${runningCount} running`}>
-                    <WorkRunningBars size="sm" />
-                    <span>{runningCount}</span>
-                  </span>
-                )}
-                {runningCount === 0 && failedCount > 0 && collapsed && (
-                  <span className="size-1.5 shrink-0 rounded-full bg-destructive" aria-label={`${failedCount} failed`} />
-                )}
-                {threads.length > 0 && (
-                  <span className="font-mono text-xs tabular-nums text-muted-foreground/65">{threads.length}</span>
-                )}
-              </div>
-              <IconButton
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                tooltip={`New thread in ${project.name}`}
-                disabled={createDisabled}
-                className="-mr-1 hidden size-6 shrink-0 text-muted-foreground group-focus-within:inline-flex group-hover:inline-flex hover:text-foreground sm:size-5"
-                onClick={() => onNewThread(project)}
-              >
-                <Plus className="size-3.5" />
-              </IconButton>
-            </div>
-          </div>
-        </ContextMenuTrigger>
-        <ContextMenuContent className="w-44">
-          <ContextMenuItem onClick={() => onNewThread(project)}><Plus className="size-4" /><span>New thread</span></ContextMenuItem>
-          <ContextMenuItem variant="destructive" onClick={() => onDeleteProject(project.id)}><Trash2 className="size-4" /><span>Remove project</span></ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
-
-      {!collapsed && threads.length > 0 && (
-        <div className="relative flex flex-col gap-0.5 pl-5 before:pointer-events-none before:absolute before:inset-y-1 before:left-3.5 before:w-px before:bg-border/60">
-          {visible.map((t) => (
-            <ThreadRow
-              key={t.channelId}
-              thread={t}
-              active={t.channelId === activeChannelId}
-              onSelect={onSelectThread}
-              onDelete={onDeleteThread}
-            />
-          ))}
-          {hiddenCount > 0 && (
-            <button
-              type="button"
-              onClick={() => onToggleCap(project.id)}
-              className="flex h-7 items-center rounded-md px-2 text-left text-xs font-medium text-muted-foreground/80 transition-colors hover:bg-sidebar-accent/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            >
-              Show {hiddenCount} more
-            </button>
-          )}
-          {expandedCap && !filtering && threads.length > DEFAULT_VISIBLE_THREADS && (
-            <button
-              type="button"
-              onClick={() => onToggleCap(project.id)}
-              className="flex h-7 items-center rounded-md px-2 text-left text-xs font-medium text-muted-foreground/75 transition-colors hover:bg-sidebar-accent/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            >
-              Show less
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  )
-})
 
 export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedActiveThread }: {
   activeChannelId: string | null
@@ -253,11 +63,17 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
   const threadsQuery = useWorkThreads()
   const { machines } = useMachines()
   const createThread = useCreateWorkThread()
+  const updateThread = useUpdateWorkThread()
   const deleteThread = useDeleteWorkThread()
   const deleteProject = useDeleteWorkProject()
-  const [collapseOverrides, setCollapseOverrides] = useState<Record<string, boolean>>({})
+  const { collapseOverrides, setProjectCollapsed } = useWorkProjectCollapseOverrides()
+  const { scheduleUndo } = useWorkUndoAction()
   const [expandedCaps, setExpandedCaps] = useState<Record<string, boolean>>({})
   const [scratchExpanded, setScratchExpanded] = useState(false)
+  const [archivedToggleOverride, setArchivedToggleOverride] = useState<{
+    forActiveChannelId: string | null
+    open: boolean
+  } | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
   const [runningOnly, setRunningOnly] = useState(false)
   const [addProjectOpen, setAddProjectOpen] = useState(false)
@@ -265,25 +81,65 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
   const machineMap = useMemo(() => new Map(machines.map((m) => [m.id, m])), [machines])
   const defaultMachine = useMemo(() => machines.find((m) => isPresenceOnline(m.status)) ?? machines[0], [machines])
   const projects = useMemo(() => threadsQuery.data?.projects ?? [], [threadsQuery.data?.projects])
+  const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects])
   const threads = useMemo(() => threadsQuery.data?.threads ?? [], [threadsQuery.data?.threads])
 
-  const runningCount = useMemo(() => threads.filter((t) => t.status === "running").length, [threads])
+  const { unreadChannelIds, markThreadSeen } = useWorkThreadUnread(threads, activeChannelId)
+
+  const activeThreadsAll = useMemo(() => threads.filter((t) => !t.archivedAt), [threads])
+  const archivedThreadsAll = useMemo(() => threads.filter((t) => Boolean(t.archivedAt)), [threads])
+
+  const workingCount = useMemo(
+    () => activeThreadsAll.filter((t) => isWorkThreadActiveStatus(t.status)).length,
+    [activeThreadsAll],
+  )
+  const waitingTotalCount = useMemo(
+    () => activeThreadsAll.filter((t) => t.status === "waiting_input").length,
+    [activeThreadsAll],
+  )
   const showFilterBar =
     projects.length >= FILTER_BAR_PROJECT_THRESHOLD
-    || threads.length >= FILTER_BAR_THREAD_THRESHOLD
+    || activeThreadsAll.length >= FILTER_BAR_THREAD_THRESHOLD
     || searchQuery.length > 0
     || runningOnly
 
   const normalizedQuery = searchQuery.trim().toLowerCase()
   const filtering = normalizedQuery.length > 0 || runningOnly
 
-  const { orderedProjects, threadsByProject, scratchThreads } = useMemo(() => {
+  const matchesThreadQuery = useCallback(
+    (t: WorkThreadSummary) => {
+      if (!normalizedQuery) return true
+      if ((t.title || "New thread").toLowerCase().includes(normalizedQuery)) return true
+      const projectName = t.projectId ? projectMap.get(t.projectId)?.name : undefined
+      return Boolean(projectName && projectName.toLowerCase().includes(normalizedQuery))
+    },
+    [normalizedQuery, projectMap],
+  )
+
+  const {
+    workingThreads,
+    pinnedThreads,
+    orderedProjects,
+    threadsByProject,
+    scratchThreads,
+    archivedThreads,
+  } = useMemo(() => {
+    const working: WorkThreadSummary[] = []
+    const pinned: WorkThreadSummary[] = []
     const byProject = new Map<string, WorkThreadSummary[]>()
     const scratch: WorkThreadSummary[] = []
-    for (const thread of threads) {
-      if (runningOnly && thread.status !== "running") continue
+
+    for (const thread of activeThreadsAll) {
+      const isBusy = isWorkThreadActiveStatus(thread.status)
+      if (isBusy && matchesThreadQuery(thread)) {
+        working.push(thread)
+      }
+      if (runningOnly && !isBusy) continue
+      if (thread.pinnedAt && matchesThreadQuery(thread)) {
+        pinned.push(thread)
+      }
       if (thread.projectId === null) {
-        if (!normalizedQuery || (thread.title || "New thread").toLowerCase().includes(normalizedQuery)) {
+        if (matchesThreadQuery(thread)) {
           scratch.push(thread)
         }
       } else {
@@ -292,6 +148,14 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
         else byProject.set(thread.projectId, [thread])
       }
     }
+
+    working.sort((a, b) => {
+      const aWait = a.status === "waiting_input" ? 1 : 0
+      const bWait = b.status === "waiting_input" ? 1 : 0
+      if (aWait !== bWait) return bWait - aWait
+      return (b.updatedAt).localeCompare(a.updatedAt)
+    })
+    pinned.sort((a, b) => (b.pinnedAt ?? "").localeCompare(a.pinnedAt ?? ""))
 
     const filteredProjects: WorkProjectSummary[] = []
     for (const project of projects) {
@@ -310,13 +174,26 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
       }
     }
 
-    const latestTs = (p: WorkProjectSummary): string => {
-      const first = byProject.get(p.id)?.[0]
-      return first?.lastMessageAt ?? first?.updatedAt ?? p.updatedAt
+    const sortedProjects = [...filteredProjects].sort(compareProjectsStable)
+    const filteredArchived = archivedThreadsAll.filter((t) => {
+      if (runningOnly && !isWorkThreadActiveStatus(t.status)) return false
+      return matchesThreadQuery(t)
+    })
+
+    return {
+      workingThreads: working,
+      pinnedThreads: pinned,
+      orderedProjects: sortedProjects,
+      threadsByProject: byProject,
+      scratchThreads: scratch,
+      archivedThreads: filteredArchived,
     }
-    const sorted = [...filteredProjects].sort((a, b) => latestTs(b).localeCompare(latestTs(a)))
-    return { orderedProjects: sorted, threadsByProject: byProject, scratchThreads: scratch }
-  }, [filtering, normalizedQuery, projects, runningOnly, threads])
+  }, [activeThreadsAll, archivedThreadsAll, filtering, matchesThreadQuery, normalizedQuery, projects, runningOnly])
+
+  const workingWaitingCount = useMemo(
+    () => workingThreads.filter((t) => t.status === "waiting_input").length,
+    [workingThreads],
+  )
 
   const autoExpandedProjectIds = useMemo(() => {
     const set = new Set<string>()
@@ -325,7 +202,7 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
       const list = threadsByProject.get(project.id) ?? []
       if (
         i < AUTO_EXPAND_PROJECT_COUNT
-        || list.some((t) => t.channelId === activeChannelId || t.status === "running")
+        || list.some((t) => t.channelId === activeChannelId || isWorkThreadActiveStatus(t.status))
       ) {
         set.add(project.id)
       }
@@ -341,17 +218,20 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
   }, [autoExpandedProjectIds, collapseOverrides, filtering, orderedProjects.length])
 
   const handleToggleCollapse = useCallback((projectId: string) => {
-    setCollapseOverrides((prev) => {
-      const currentlyCollapsed = projectId in prev
-        ? Boolean(prev[projectId])
-        : orderedProjects.length > AUTO_EXPAND_PROJECT_COUNT && !autoExpandedProjectIds.has(projectId)
-      return { ...prev, [projectId]: !currentlyCollapsed }
-    })
-  }, [autoExpandedProjectIds, orderedProjects.length])
+    const currentlyCollapsed = projectId in collapseOverrides
+      ? Boolean(collapseOverrides[projectId])
+      : orderedProjects.length > AUTO_EXPAND_PROJECT_COUNT && !autoExpandedProjectIds.has(projectId)
+    setProjectCollapsed(projectId, !currentlyCollapsed)
+  }, [autoExpandedProjectIds, collapseOverrides, orderedProjects.length, setProjectCollapsed])
 
   const handleToggleCap = useCallback((projectId: string) => {
     setExpandedCaps((prev) => ({ ...prev, [projectId]: !prev[projectId] }))
   }, [])
+
+  const handleSelectThread = useCallback((channelId: string) => {
+    markThreadSeen(channelId)
+    onSelectThread(channelId)
+  }, [markThreadSeen, onSelectThread])
 
   const handleNewThread = useCallback(async (project?: WorkProjectSummary) => {
     const targetMachine = (project?.machineId ? machineMap.get(project.machineId) : undefined) ?? defaultMachine
@@ -364,34 +244,99 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
         model: project?.defaultModel ?? null,
         effort: project?.defaultEffort ?? null,
       })
-      if (project) setCollapseOverrides((prev) => ({ ...prev, [project.id]: false }))
-      onSelectThread(thread.channelId)
+      if (project) setProjectCollapsed(project.id, false)
+      handleSelectThread(thread.channelId)
     } catch (error) {
       toastApiError(error, "Failed to create thread")
     }
-  }, [createThread, defaultMachine, machineMap, onSelectThread])
+  }, [createThread, defaultMachine, handleSelectThread, machineMap, setProjectCollapsed])
 
   const handleDeleteProject = useCallback((projectId: string) => {
     deleteProject.mutate(projectId, { onError: (e) => toastApiError(e, "Failed to remove project") })
   }, [deleteProject])
 
+  const handleTogglePinThread = useCallback((thread: WorkThreadSummary) => {
+    const nextPinned = !thread.pinnedAt
+    updateThread.mutate(
+      { channelId: thread.channelId, pinned: nextPinned },
+      {
+        onSuccess: () => {
+          if (!nextPinned) {
+            scheduleUndo("Thread unpinned", () => {
+              updateThread.mutate(
+                { channelId: thread.channelId, pinned: true },
+                { onError: (err) => toastApiError(err, "Failed to restore pin") },
+              )
+            })
+          }
+        },
+        onError: (error) => toastApiError(error, nextPinned ? "Failed to pin thread" : "Failed to unpin thread"),
+      },
+    )
+  }, [scheduleUndo, updateThread])
+
+  const handleToggleArchiveThread = useCallback((thread: WorkThreadSummary) => {
+    const nextArchived = !thread.archivedAt
+    const remainingActive = activeThreadsAll.filter((t) => t.channelId !== thread.channelId)
+    updateThread.mutate(
+      { channelId: thread.channelId, archived: nextArchived },
+      {
+        onSuccess: () => {
+          if (nextArchived) {
+            if (thread.channelId === activeChannelId) {
+              onDeletedActiveThread?.(remainingActive[0]?.channelId ?? null)
+            }
+            scheduleUndo("Thread archived", () => {
+              updateThread.mutate(
+                { channelId: thread.channelId, archived: false },
+                { onError: (err) => toastApiError(err, "Failed to restore thread") },
+              )
+            })
+          }
+        },
+        onError: (error) => toastApiError(error, nextArchived ? "Failed to archive thread" : "Failed to unarchive thread"),
+      },
+    )
+  }, [activeChannelId, activeThreadsAll, onDeletedActiveThread, scheduleUndo, updateThread])
+
   const handleDeleteThread = useCallback((channelId: string) => {
-    const remaining = threads.filter((t) => t.channelId !== channelId)
+    const remaining = activeThreadsAll.filter((t) => t.channelId !== channelId)
     deleteThread.mutate(channelId, {
       onSuccess: () => { if (channelId === activeChannelId) onDeletedActiveThread?.(remaining[0]?.channelId ?? null) },
       onError: (error) => toastApiError(error, "Failed to delete thread"),
     })
-  }, [activeChannelId, deleteThread, onDeletedActiveThread, threads])
+  }, [activeChannelId, activeThreadsAll, deleteThread, onDeletedActiveThread])
 
   const visibleScratch = useMemo(
     () => computeVisibleThreads(scratchThreads, activeChannelId, scratchExpanded || filtering),
     [activeChannelId, filtering, scratchExpanded, scratchThreads],
   )
 
+  const activeThreadIsArchived = useMemo(
+    () => Boolean(activeChannelId && archivedThreadsAll.some((t) => t.channelId === activeChannelId)),
+    [activeChannelId, archivedThreadsAll],
+  )
+  const manualArchivedOpen =
+    archivedToggleOverride && archivedToggleOverride.forActiveChannelId === activeChannelId
+      ? archivedToggleOverride.open
+      : activeThreadIsArchived
+  const showArchivedOpen = (filtering && archivedThreads.length > 0) || manualArchivedOpen
+
   const isError = threadsQuery.isError
   const isPending = threadsQuery.isPending && !threadsQuery.data
   const multiMachine = machines.length > 1
-  const emptyFiltered = filtering && orderedProjects.length === 0 && scratchThreads.length === 0
+  const emptyFiltered =
+    filtering
+    && orderedProjects.length === 0
+    && scratchThreads.length === 0
+    && archivedThreads.length === 0
+
+  const resolveContextLabel = useCallback((thread: WorkThreadSummary) => {
+    const scope = thread.projectId
+      ? (projectMap.get(thread.projectId)?.name ?? "Project")
+      : "Scratch"
+    return `${scope} · ${runtimeLabel(thread.runtime)}`
+  }, [projectMap])
 
   return (
     <aside data-testid="work-threads-sidebar" className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -421,7 +366,7 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
               </IconButton>
             )}
           </div>
-          {runningCount > 0 && (
+          {workingCount > 0 && (
             <button
               type="button"
               aria-pressed={runningOnly}
@@ -433,10 +378,14 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
                   ? "border-(--status-online)/50 bg-(--status-online)/15 text-(--status-online)"
                   : "border-border/70 bg-background/50 text-muted-foreground hover:text-foreground",
               )}
-              title="Show running threads only"
+              title="Show active threads only"
             >
-              <WorkRunningBars size="sm" />
-              <span>{runningCount}</span>
+              {waitingTotalCount > 0 ? (
+                <CircleHelp className="size-3 text-warning" aria-hidden="true" />
+              ) : (
+                <WorkRunningBars size="sm" />
+              )}
+              <span>{workingCount}</span>
             </button>
           )}
         </div>
@@ -467,6 +416,63 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
               </div>
             ) : (
               <>
+                {workingThreads.length > 0 && (
+                  <div data-testid="work-working-shelf" className="flex flex-col gap-0.5">
+                    <div data-slot="dm-sidebar-contacts-header" className="flex items-center justify-between px-2 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground/80 select-none">
+                      <span>Working</span>
+                      <span className="inline-flex items-center gap-1.5 font-mono text-xs tabular-nums">
+                        {workingWaitingCount > 0 && (
+                          <span
+                            data-testid="work-working-shelf-waiting-count"
+                            className="inline-flex items-center gap-0.5 text-warning"
+                            aria-label={`${workingWaitingCount} waiting for input`}
+                          >
+                            <CircleHelp className="size-3" aria-hidden="true" />
+                            <span>{workingWaitingCount}</span>
+                          </span>
+                        )}
+                        <span className="text-muted-foreground/65">{workingThreads.length}</span>
+                      </span>
+                    </div>
+                    {workingThreads.map((t) => (
+                      <ThreadRow
+                        key={`working-${t.channelId}`}
+                        thread={t}
+                        active={t.channelId === activeChannelId}
+                        contextLabel={resolveContextLabel(t)}
+                        variant="working"
+                        onSelect={handleSelectThread}
+                        onTogglePin={handleTogglePinThread}
+                        onToggleArchive={handleToggleArchiveThread}
+                        onDelete={handleDeleteThread}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {pinnedThreads.length > 0 && (
+                  <div data-testid="work-pinned-section" className="flex flex-col gap-0.5">
+                    <div data-slot="dm-sidebar-contacts-header" className="flex items-center justify-between px-2 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground/80 select-none">
+                      <span>Pinned</span>
+                      <span className="font-mono text-xs tabular-nums text-muted-foreground/65">{pinnedThreads.length}</span>
+                    </div>
+                    {pinnedThreads.map((t) => (
+                      <ThreadRow
+                        key={`pinned-${t.channelId}`}
+                        thread={t}
+                        active={t.channelId === activeChannelId}
+                        unread={unreadChannelIds.has(t.channelId)}
+                        contextLabel={resolveContextLabel(t)}
+                        variant="pinned"
+                        onSelect={handleSelectThread}
+                        onTogglePin={handleTogglePinThread}
+                        onToggleArchive={handleToggleArchiveThread}
+                        onDelete={handleDeleteThread}
+                      />
+                    ))}
+                  </div>
+                )}
+
                 <div className="flex flex-col gap-0.5">
                   <div data-slot="dm-sidebar-contacts-header" className="flex items-center justify-between px-2 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground/80 select-none">
                     <span>Projects</span>
@@ -496,6 +502,7 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
                       project={project}
                       threads={threadsByProject.get(project.id) ?? []}
                       activeChannelId={activeChannelId}
+                      unreadChannelIds={unreadChannelIds}
                       machine={project.machineId ? machineMap.get(project.machineId) : undefined}
                       multiMachine={multiMachine}
                       collapsed={isProjectCollapsed(project.id)}
@@ -506,7 +513,9 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
                       onToggleCap={handleToggleCap}
                       onNewThread={(p) => { void handleNewThread(p) }}
                       onDeleteProject={handleDeleteProject}
-                      onSelectThread={onSelectThread}
+                      onSelectThread={handleSelectThread}
+                      onTogglePinThread={handleTogglePinThread}
+                      onToggleArchiveThread={handleToggleArchiveThread}
                       onDeleteThread={handleDeleteThread}
                     />
                   ))}
@@ -546,9 +555,12 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
                             key={t.channelId}
                             thread={t}
                             active={t.channelId === activeChannelId}
+                            unread={unreadChannelIds.has(t.channelId)}
                             machine={t.machineId ? machineMap.get(t.machineId) : undefined}
                             showMachine={multiMachine}
-                            onSelect={onSelectThread}
+                            onSelect={handleSelectThread}
+                            onTogglePin={handleTogglePinThread}
+                            onToggleArchive={handleToggleArchiveThread}
                             onDelete={handleDeleteThread}
                           />
                         ))}
@@ -571,6 +583,50 @@ export function WorkThreadsSidebar({ activeChannelId, onSelectThread, onDeletedA
                           </button>
                         )}
                       </>
+                    )}
+                  </div>
+                )}
+
+                {archivedThreads.length > 0 && (
+                  <div data-testid="work-archived-section" className="flex flex-col gap-0.5">
+                    <button
+                      type="button"
+                      aria-expanded={showArchivedOpen}
+                      data-testid="work-archived-toggle"
+                      onClick={() => {
+                        setArchivedToggleOverride({
+                          forActiveChannelId: activeChannelId,
+                          open: !showArchivedOpen,
+                        })
+                      }}
+                      className="flex min-h-8 w-full items-center justify-between rounded-md px-2 py-1 text-left text-xs font-semibold text-muted-foreground/80 transition-colors hover:bg-sidebar-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <ChevronRight
+                          className={cn(
+                            "size-3.5 shrink-0 text-muted-foreground/70 transition-transform duration-150",
+                            showArchivedOpen && "rotate-90",
+                          )}
+                        />
+                        <span>Archived</span>
+                      </span>
+                      <span className="font-mono text-xs tabular-nums text-muted-foreground/65">{archivedThreads.length}</span>
+                    </button>
+                    {showArchivedOpen && (
+                      <div className="flex flex-col gap-0.5">
+                        {archivedThreads.map((t) => (
+                          <ThreadRow
+                            key={t.channelId}
+                            thread={t}
+                            active={t.channelId === activeChannelId}
+                            contextLabel={resolveContextLabel(t)}
+                            onSelect={handleSelectThread}
+                            onTogglePin={handleTogglePinThread}
+                            onToggleArchive={handleToggleArchiveThread}
+                            onDelete={handleDeleteThread}
+                          />
+                        ))}
+                      </div>
                     )}
                   </div>
                 )}

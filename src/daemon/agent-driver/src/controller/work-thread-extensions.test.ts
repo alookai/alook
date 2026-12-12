@@ -1,13 +1,16 @@
+import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { PassThrough } from "node:stream";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAgentDriverSdkWithRegistry } from "../sdk.js";
 import { createAgentDriverRegistry } from "../registry.js";
 import { createDefaultAgentDriverHost } from "../host/default-host.js";
-import type { AdapterEvent, AdapterLaunchContext, BackendAdapter, LaneAdmission, RuntimeLane, RuntimeLaneEventMap } from "../internal/adapter.js";
+import type { AdapterEvent, AdapterLaunchContext, BackendAdapter, LaneAdmission, RuntimeLane, RuntimeLaneEventMap, SpawnedProcessHandle } from "../internal/adapter.js";
 import { prepareCliTransport } from "../internal/cli-transport.js";
-import type { BuiltinBackendSpecs, ClaudeCapabilities, ClaudeConfig } from "../contract.js";
+import type { AgyCapabilities, AgyConfig, BuiltinBackendSpecs, ClaudeCapabilities, ClaudeConfig } from "../contract.js";
+import { AgyAcpLane } from "../adapters/agy/acp-lane.js";
 import { buildClaudeArgs } from "../adapters/claude/launch.js";
 import { ClaudeEventNormalizer } from "../adapters/claude/normalizer.js";
 import { buildClaudeProviderIsolationEnv } from "../adapters/claude/provider-isolation.js";
@@ -216,5 +219,433 @@ describe("Work Thread agent-driver extensions", () => {
     } as unknown as AdapterLaunchContext<"claude", ClaudeConfig>);
     expect(fs.readdirSync(customRepo)).toEqual([]);
     expect(providerEnv.CLAUDE_CONFIG_DIR?.startsWith(voucherDir)).toBe(true);
+  });
+
+  it("gates ACP interactive permissions behind launch.interactivePermissions while keeping bot auto-approve untouched", async () => {
+    const agyCaps: AgyCapabilities = {
+      modelSelection: "launchable",
+      providerConfiguration: false,
+      reasoningEffort: true,
+      fastMode: false,
+      disallowedTools: false,
+      commandOverride: true,
+      resume: "by_id",
+      sessionLifetime: "persistent",
+      midTurnDelivery: "steer",
+      interrupt: true,
+    };
+
+    const runScenario = async (interactivePermissions: boolean) => {
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      const sent: Array<Record<string, unknown>> = [];
+      const procEmitter = new EventEmitter();
+      const proc = Object.assign(procEmitter, {
+        stdout,
+        stderr,
+        stdin: {
+          destroyed: false,
+          writable: true,
+          writableEnded: false,
+          write(chunk: string) {
+            for (const line of chunk.split("\n")) {
+              if (!line.trim()) continue;
+              const msg = JSON.parse(line) as Record<string, unknown>;
+              sent.push(msg);
+              if (msg.method === "initialize") {
+                stdout.write(JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: msg.id,
+                  result: {
+                    protocolVersion: 1,
+                    agentInfo: { name: "Antigravity ACP Server", version: "1.5.20" },
+                    agentCapabilities: { loadSession: true, sessionCapabilities: { resume: true } },
+                  },
+                }) + "\n");
+              } else if (msg.method === "session/new") {
+                stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "agy_s1", configOptions: [] } }) + "\n");
+              }
+            }
+          },
+        },
+        exitCode: null as number | null,
+        signalCode: null as string | null,
+        kill() {
+          proc.exitCode = 0;
+          procEmitter.emit("exit", 0, null);
+          return true;
+        },
+      });
+
+      const sdk = createAgentDriverSdkWithRegistry({
+        host: createDefaultAgentDriverHost(),
+        registry: createAgentDriverRegistry<Pick<BuiltinBackendSpecs, "agy">>([{
+          id: "agy",
+          contractVersion: 2,
+          capabilities: agyCaps,
+          createAdapter: () => ({
+            id: "agy",
+            instructionDelivery: { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
+            execution: { lifetime: "session", transport: { kind: "stdio_rpc", protocol: "agy.acp.v1" }, wakeStart: "immediate", terminalOwnership: "transport_request" },
+            probe: () => ({ status: "healthy" }),
+            openLane: async (ctx: AdapterLaunchContext<"agy", AgyConfig>) => new AgyAcpLane(
+              { spawn: async () => ({ process: proc as unknown as SpawnedProcessHandle, stateHome: makeTempDir() }) },
+              ctx,
+              {
+                executionReader: {
+                  checkpoint: async () => ({ kind: "checkpoint" } as never),
+                  terminal: async () => ({ outcome: "success" as const }),
+                },
+                activityReader: { activity: async () => "idle" as const },
+              },
+            ),
+          } as unknown as BackendAdapter<"agy", AgyConfig>),
+        }]),
+      });
+
+      const opened = await sdk.open({
+        backend: "agy",
+        launch: {
+          workingDirectory: makeTempDir(),
+          instructions: { format: "markdown", content: "", delivery: "append_only" },
+          launchId: `wt-acp-${interactivePermissions ? "int" : "bot"}`,
+          streamDeltas: true,
+          ...(interactivePermissions ? { interactivePermissions: true } : {}),
+        },
+        config: { model: { kind: "default" } },
+      });
+      expect(opened.ok).toBe(true);
+      if (!opened.ok) throw new Error("open failed");
+
+      const events: Array<{ type: string; request?: { requestId: string; title: string; target?: string }; requestId?: string }> = [];
+      const drain = (async () => {
+        for await (const e of opened.session.events) {
+          events.push(e as never);
+        }
+      })();
+
+      await opened.session.start({ id: "m1", kind: "user", text: "run tests" });
+      return { session: opened.session, stdout, sent, events, drain };
+    };
+
+    // 1. Interactive mode forwards permission as input_requested and waits for respondToInput.
+    const interactive = await runScenario(true);
+    interactive.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "perm-42",
+      method: "session/request_permission",
+      params: {
+        sessionId: "agy_s1",
+        toolCall: { title: "run_command", rawInput: { command: "pnpm test" } },
+        options: [
+          { optionId: "allow_once_id", name: "Allow once", kind: "allow_once" },
+          { optionId: "deny_once_id", name: "Reject", kind: "reject_once" },
+        ],
+      },
+    }) + "\n");
+
+    await vi.waitFor(() => expect(interactive.events.some((e) => e.type === "input_requested")).toBe(true));
+    expect(interactive.sent.some((m) => m.id === "perm-42")).toBe(false);
+    const req = interactive.events.find((e) => e.type === "input_requested")!.request!;
+    expect(req.title).toBe("Approve run_command");
+    expect(req.target).toBe("pnpm test");
+
+    expect(await interactive.session.respondToInput?.({ requestId: "missing", optionId: "allow_once_id" })).toEqual({ status: "not_found" });
+    expect(await interactive.session.respondToInput?.({ requestId: req.requestId, optionId: "allow_once_id" })).toEqual({ status: "accepted" });
+    expect(interactive.sent).toContainEqual({
+      jsonrpc: "2.0",
+      id: "perm-42",
+      result: { outcome: { outcome: "selected", optionId: "allow_once_id" } },
+    });
+    await vi.waitFor(() => expect(interactive.events.some((e) => e.type === "input_resolved" && e.requestId === req.requestId)).toBe(true));
+
+    // Interrupting while a second permission is pending cancels it BEFORE session/cancel.
+    interactive.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "perm-99",
+      method: "session/request_permission",
+      params: {
+        sessionId: "agy_s1",
+        toolCall: { title: "write_file", locations: [{ path: "src/app.ts" }] },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      },
+    }) + "\n");
+    await vi.waitFor(() => expect(interactive.events.filter((e) => e.type === "input_requested")).toHaveLength(2));
+    await interactive.session.interrupt({ requestId: "int-1", reason: "user_stop" });
+    const cancelPermIdx = interactive.sent.findIndex((m) => m.id === "perm-99");
+    const cancelPromptIdx = interactive.sent.findIndex((m) => m.method === "session/cancel");
+    expect(cancelPermIdx).toBeGreaterThan(-1);
+    expect(cancelPromptIdx).toBeGreaterThan(cancelPermIdx);
+    expect(interactive.sent[cancelPermIdx]).toEqual({
+      jsonrpc: "2.0",
+      id: "perm-99",
+      result: { outcome: { outcome: "cancelled" } },
+    });
+    await interactive.session.stop({ reason: "shutdown", forceAfterMs: 50 });
+    await interactive.drain;
+    expect(await interactive.session.respondToInput?.({ requestId: req.requestId, approved: true })).toEqual({ status: "closed" });
+
+    // 2. Default bot mode (interactivePermissions omitted) keeps instant auto-approve with zero input_requested events.
+    const bot = await runScenario(false);
+    bot.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "perm-bot",
+      method: "session/request_permission",
+      params: {
+        sessionId: "agy_s1",
+        options: [{ optionId: "allow_bot", kind: "allow_once" }],
+      },
+    }) + "\n");
+    await vi.waitFor(() => expect(bot.sent).toContainEqual({
+      jsonrpc: "2.0",
+      id: "perm-bot",
+      result: { outcome: { outcome: "selected", optionId: "allow_bot" } },
+    }));
+    expect(bot.events.some((e) => e.type === "input_requested")).toBe(false);
+    await bot.session.stop({ reason: "shutdown", forceAfterMs: 50 });
+    await bot.drain;
+
+    // 3. Whitespace-padded JSON-RPC id and colliding >64-char optionIds disambiguate cleanly and echo exact raw optionId.
+    const edge = await runScenario(true);
+    const longPrefix = "a".repeat(66);
+    const optA = `${longPrefix}_alpha`;
+    const optB = `${longPrefix}_beta`;
+    edge.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "  perm-trim  ",
+      method: "session/request_permission",
+      params: {
+        sessionId: "agy_s1",
+        options: [
+          { optionId: optA, name: "Alpha", kind: "allow_once" },
+          { optionId: optB, name: "Beta", kind: "reject_once" },
+        ],
+      },
+    }) + "\n");
+    await vi.waitFor(() => expect(edge.events.some((e) => e.type === "input_requested")).toBe(true));
+    const edgeReq = edge.events.find((e) => e.type === "input_requested")!.request! as unknown as {
+      requestId: string;
+      options: Array<{ id: string }>;
+    };
+    expect(edgeReq.requestId).toBe("acp:perm-trim");
+    expect(edgeReq.options).toHaveLength(2);
+    expect(edgeReq.options[0]!.id).not.toBe(edgeReq.options[1]!.id);
+    expect(await edge.session.respondToInput?.({ requestId: edgeReq.requestId, optionId: edgeReq.options[1]!.id })).toEqual({ status: "accepted" });
+    expect(edge.sent).toContainEqual({
+      jsonrpc: "2.0",
+      id: "  perm-trim  ",
+      result: { outcome: { outcome: "selected", optionId: optB } },
+    });
+
+    // 4. P1-4: approved:true prefers allow_once over allow_always, approved:false prefers reject_once over reject_always,
+    //    and omitting both sends cancelled; P2-3: ["a", "a_2", "a"] deduplicates cleanly without collision.
+    edge.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "perm-pref-allow",
+      method: "session/request_permission",
+      params: {
+        sessionId: "agy_s1",
+        options: [
+          { optionId: "always_allow", name: "Always", kind: "allow_always" },
+          { optionId: "once_allow", name: "Once", kind: "allow_once" },
+          { optionId: "always_deny", name: "Always deny", kind: "reject_always" },
+          { optionId: "once_deny", name: "Once deny", kind: "reject_once" },
+        ],
+      },
+    }) + "\n");
+    await vi.waitFor(() => expect(edge.events.some((e) => e.type === "input_requested" && e.request?.requestId === "acp:perm-pref-allow")).toBe(true));
+    expect(await edge.session.respondToInput?.({ requestId: "acp:perm-pref-allow", approved: true })).toEqual({ status: "accepted" });
+    expect(edge.sent).toContainEqual({
+      jsonrpc: "2.0",
+      id: "perm-pref-allow",
+      result: { outcome: { outcome: "selected", optionId: "once_allow" } },
+    });
+
+    edge.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "perm-pref-deny",
+      method: "session/request_permission",
+      params: {
+        sessionId: "agy_s1",
+        options: [
+          { optionId: "a", name: "A", kind: "reject_always" },
+          { optionId: "a_2", name: "A2", kind: "default" },
+          { optionId: "a", name: "A dup", kind: "reject_once" },
+        ],
+      },
+    }) + "\n");
+    await vi.waitFor(() => expect(edge.events.some((e) => e.type === "input_requested" && e.request?.requestId === "acp:perm-pref-deny")).toBe(true));
+    const dupReq = edge.events.find((e) => e.type === "input_requested" && e.request?.requestId === "acp:perm-pref-deny")!.request as unknown as {
+      options: Array<{ id: string }>;
+    };
+    expect(dupReq.options.map((o) => o.id)).toEqual(["a", "a_2", "a_3"]);
+    expect(await edge.session.respondToInput?.({ requestId: "acp:perm-pref-deny", approved: false })).toEqual({ status: "accepted" });
+    expect(edge.sent).toContainEqual({
+      jsonrpc: "2.0",
+      id: "perm-pref-deny",
+      result: { outcome: { outcome: "selected", optionId: "a" } },
+    });
+
+    edge.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "perm-cancel-explicit",
+      method: "session/request_permission",
+      params: {
+        sessionId: "agy_s1",
+        options: [{ optionId: "always_deny", name: "Always deny", kind: "reject_always" }],
+      },
+    }) + "\n");
+    await vi.waitFor(() => expect(edge.events.some((e) => e.type === "input_requested" && e.request?.requestId === "acp:perm-cancel-explicit")).toBe(true));
+    expect(await edge.session.respondToInput?.({ requestId: "acp:perm-cancel-explicit" })).toEqual({ status: "accepted" });
+    expect(edge.sent).toContainEqual({
+      jsonrpc: "2.0",
+      id: "perm-cancel-explicit",
+      result: { outcome: { outcome: "cancelled" } },
+    });
+
+    // 5. P1-1 & post-interrupt/verifyLoop race: Under interactivePermissions:true, permission arriving
+    //    after interrupt() (while prompt is still settling) OR out-of-prompt ALWAYS replies cancelled.
+    await edge.session.interrupt({ requestId: "int-late", reason: "user_stop" });
+    edge.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "perm-after-interrupt",
+      method: "session/request_permission",
+      params: {
+        sessionId: "agy_s1",
+        options: [{ optionId: "allow_late", kind: "allow_once" }],
+      },
+    }) + "\n");
+    await vi.waitFor(() => expect(edge.sent).toContainEqual({
+      jsonrpc: "2.0",
+      id: "perm-after-interrupt",
+      result: { outcome: { outcome: "cancelled" } },
+    }));
+    expect(edge.events.some((e) => e.type === "input_requested" && e.request?.requestId === "acp:perm-after-interrupt")).toBe(false);
+
+    const promptMsg = edge.sent.find((m) => m.method === "session/prompt")!;
+    edge.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: promptMsg.id, result: { stopReason: "cancelled" } }) + "\n");
+    await vi.waitFor(() => expect(edge.session.snapshot().state).toBe("idle"));
+    edge.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: "perm-out-of-prompt",
+      method: "session/request_permission",
+      params: {
+        sessionId: "agy_s1",
+        options: [{ optionId: "allow_bg", kind: "allow_once" }],
+      },
+    }) + "\n");
+    await vi.waitFor(() => expect(edge.sent).toContainEqual({
+      jsonrpc: "2.0",
+      id: "perm-out-of-prompt",
+      result: { outcome: { outcome: "cancelled" } },
+    }));
+    expect(edge.events.some((e) => e.type === "input_requested" && e.request?.requestId === "acp:perm-out-of-prompt")).toBe(false);
+
+    await edge.session.stop({ reason: "shutdown", forceAfterMs: 50 });
+    await edge.drain;
+  });
+
+  it("rejects delivery:'steer_only' when idle, runtime_busy, next_turn_queue, or safe_boundary_queue turn ends without launching ghost turns", async () => {
+    const makeControlledSession = async (
+      midTurnDelivery: "steer" | "safe_boundary_queue" | "next_turn_queue",
+      sendBehavior: (mode: "busy" | "idle") => LaneAdmission,
+    ) => {
+      const sentCalls: Array<{ text: string; mode: string }> = [];
+      let startCount = 0;
+      const listeners = new Map<string, Array<(v: unknown) => void>>();
+      const lane: RuntimeLane & { emit: (e: AdapterEvent) => void } = {
+        currentSessionId: "s1",
+        async start(input) {
+          startCount += 1;
+          sentCalls.push({ text: input.text, mode: "start" });
+          return { ok: true, acceptedAs: "prompt", receipt: `stub:${startCount}` };
+        },
+        async send(input) {
+          sentCalls.push({ text: input.text, mode: input.mode });
+          return sendBehavior(input.mode);
+        },
+        async interrupt() { return true; },
+        async stop() {},
+        on(event, listener) {
+          const list = listeners.get(event) ?? [];
+          list.push(listener as (v: unknown) => void);
+          listeners.set(event, list);
+        },
+        emit(event) {
+          for (const l of listeners.get("runtime_event") ?? []) l(event);
+        },
+      };
+      const sdk = createAgentDriverSdkWithRegistry({
+        host: createDefaultAgentDriverHost(),
+        registry: createAgentDriverRegistry<Pick<BuiltinBackendSpecs, "claude">>([{
+          id: "claude",
+          contractVersion: 2,
+          capabilities: { ...claudeCaps, midTurnDelivery } as ClaudeCapabilities,
+          createAdapter: () => ({
+            id: "claude",
+            instructionDelivery: { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
+            execution: { lifetime: "session", transport: { kind: "stdio_stream", protocol: "test" }, wakeStart: "immediate", terminalOwnership: "vendor_message" },
+            probe: () => ({ status: "healthy" }),
+            openLane: async () => lane,
+          }),
+        }]),
+      });
+      const opened = await sdk.open({
+        backend: "claude",
+        launch: {
+          workingDirectory: makeTempDir(),
+          instructions: { format: "markdown", content: "", delivery: "append_only" },
+          launchId: `wt-steer-${midTurnDelivery}`,
+        },
+        config: { model: { kind: "default" }, provider: { kind: "default" }, mode: "default" },
+      });
+      expect(opened.ok).toBe(true);
+      if (!opened.ok) throw new Error("open failed");
+      await opened.session.start({ id: "t1", kind: "user", text: "first turn" });
+      return { session: opened.session, lane, sentCalls };
+    };
+
+    // (a) steer_only after turn went idle -> rejected, zero new turn started.
+    const idleCase = await makeControlledSession("steer", () => ({ ok: true, acceptedAs: "prompt", receipt: "stub:2" }));
+    idleCase.lane.emit({ kind: "turn_end", sessionId: "s1", turnOwner: "stub:1", outcome: "success" });
+    await vi.waitFor(() => expect(idleCase.session.snapshot().state).toBe("idle"));
+    expect(await idleCase.session.send({ id: "st_idle", kind: "user", text: "too late", delivery: "steer_only" }))
+      .toEqual({ status: "rejected", reason: "not_running" });
+    expect(idleCase.sentCalls).toEqual([{ text: "first turn", mode: "start" }]);
+    await idleCase.session.stop({ reason: "shutdown", forceAfterMs: 50 });
+
+    // (b) steer_only when steer-capable lane returns runtime_busy -> rejected, never queued as a ghost turn.
+    const busyCase = await makeControlledSession("steer", (mode) => (
+      mode === "busy"
+        ? { ok: false, reason: "runtime_busy", error: "busy" }
+        : { ok: true, acceptedAs: "prompt", receipt: "stub:2" }
+    ));
+    expect(await busyCase.session.send({ id: "st_busy", kind: "user", text: "steer busy", delivery: "steer_only" }))
+      .toEqual({ status: "rejected", reason: "not_running" });
+    busyCase.lane.emit({ kind: "turn_end", sessionId: "s1", turnOwner: "stub:1", outcome: "success" });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(busyCase.session.snapshot().state).toBe("idle");
+    expect(busyCase.sentCalls.filter((c) => c.mode === "idle")).toHaveLength(0);
+    await busyCase.session.stop({ reason: "shutdown", forceAfterMs: 50 });
+
+    // (c) steer_only on safe_boundary_queue (like grok): buffered during tool, purged on turn_end -> zero ghost turn.
+    const sbqCase = await makeControlledSession("safe_boundary_queue", () => ({ ok: true, acceptedAs: "prompt", receipt: "stub:2" }));
+    sbqCase.lane.emit({ kind: "tool_call", callId: "c1", name: "shell", input: {} });
+    const sbqReceipt = await sbqCase.session.send({ id: "st_sbq", kind: "user", text: "mid tool", delivery: "steer_only" });
+    expect(sbqReceipt.status).toBe("queued");
+    sbqCase.lane.emit({ kind: "turn_end", sessionId: "s1", turnOwner: "stub:1", outcome: "success" });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(sbqCase.session.snapshot().state).toBe("idle");
+    expect(sbqCase.sentCalls).toEqual([{ text: "first turn", mode: "start" }]);
+    await sbqCase.session.stop({ reason: "shutdown", forceAfterMs: 50 });
+
+    // (d) steer_only on next_turn_queue -> immediately rejected as unsupported.
+    const ntqCase = await makeControlledSession("next_turn_queue", () => ({ ok: true, acceptedAs: "prompt", receipt: "stub:2" }));
+    expect(await ntqCase.session.send({ id: "st_ntq", kind: "user", text: "nope", delivery: "steer_only" }))
+      .toEqual({ status: "rejected", reason: "unsupported" });
+    ntqCase.lane.emit({ kind: "turn_end", sessionId: "s1", turnOwner: "stub:1", outcome: "success" });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(ntqCase.sentCalls).toEqual([{ text: "first turn", mode: "start" }]);
+    await ntqCase.session.stop({ reason: "shutdown", forceAfterMs: 50 });
   });
 });

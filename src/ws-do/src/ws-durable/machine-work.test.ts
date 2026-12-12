@@ -373,4 +373,522 @@ describe("machine-work DO streaming and lifecycle", () => {
     expect(sentFrames.length).toBe(1)
     expect(JSON.parse(sentFrames[0]!)).toMatchObject({ type: "work:send", channelId: "wt-1", prompt: "next step" })
   })
+
+  it("serializes concurrent work:turn_done(T1) and work:reconcile([]) so T1 completes cleanly without being failed", async () => {
+    const ctx = makeContext()
+    const events: string[] = []
+    let resolveComplete!: (value: unknown) => void
+    const completeGate = new Promise((resolve) => {
+      resolveComplete = resolve
+    })
+
+    const baseThread = {
+      channelId: "wt-1",
+      ownerUserId: "owner-1",
+      title: "Fix",
+      projectId: null,
+      machineId: "mach-1",
+      cwd: "/repo",
+      gitBranch: "main",
+      runtime: "claude",
+      model: null,
+      effort: null,
+      externalSessionId: "ext-1",
+      pinnedAt: null,
+      archivedAt: null,
+      queuedPrompts: [],
+      lastUsage: null,
+      lastMessageAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    }
+
+    mocks.completeWorkTurn.mockImplementationOnce(async () => {
+      events.push("complete:start")
+      const result = await completeGate
+      events.push("complete:end")
+      return result
+    })
+    mocks.reconcileMachineWorkThreads.mockImplementationOnce(async (_db, input: { activeTurns: unknown[] }) => {
+      events.push(`reconcile:start:${input.activeTurns.length}`)
+      return { reconciledActive: [], reconciledFailed: [] }
+    })
+
+    const turnDonePromise = handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-1",
+      turnId: "turn-1",
+      status: "completed",
+      finalText: "Finished cleanly",
+      blocks: [{ kind: "text", text: "Finished cleanly" }],
+    }, identity)
+
+    const reconcilePromise = handleWorkUplinkFrame(ctx, {
+      type: "work:reconcile",
+      activeTurns: [],
+    }, identity)
+
+    // Let microtasks run; reconcile must still be waiting behind completeWorkTurn.
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(events).toEqual(["complete:start"])
+    expect(mocks.reconcileMachineWorkThreads).not.toHaveBeenCalled()
+
+    resolveComplete({
+      isDuplicate: false,
+      thread: { ...baseThread, status: "idle", activeTurnId: null, lastError: null },
+      message: {
+        id: "msg-1",
+        channelId: "wt-1",
+        seq: 2,
+        authorId: "owner-1",
+        createdAt: "2026-01-01T00:00:01.000Z",
+        content: "Finished cleanly",
+        embeds: "[]",
+        authorProfile: null,
+      },
+    })
+
+    await Promise.all([turnDonePromise, reconcilePromise])
+
+    expect(events).toEqual(["complete:start", "complete:end", "reconcile:start:0"])
+    expect(mocks.notify).not.toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
+      type: "community:work_thread.updated",
+      channelId: "wt-1",
+      thread: expect.objectContaining({ status: "failed" }),
+    }))
+  })
+
+  it("preserves auto-drained queued turn T2 when work:reconcile([]) arrives concurrently with work:turn_done(T1)", async () => {
+    const ctx = makeContext()
+    const sentFrames: string[] = []
+    const fakeWs = { readyState: 1, send: (frame: string) => sentFrames.push(frame) } as unknown as WebSocket
+
+    const baseThread = {
+      channelId: "wt-1",
+      ownerUserId: "owner-1",
+      title: "Fix",
+      projectId: null,
+      machineId: "mach-1",
+      cwd: "/repo",
+      gitBranch: "main",
+      runtime: "claude",
+      model: "claude-sonnet-4-6",
+      effort: "medium",
+      externalSessionId: "ext-1",
+      pinnedAt: null,
+      archivedAt: null,
+      lastUsage: null,
+      lastMessageAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    }
+
+    mocks.completeWorkTurn.mockResolvedValueOnce({
+      isDuplicate: false,
+      thread: {
+        ...baseThread,
+        status: "idle",
+        activeTurnId: null,
+        lastError: null,
+        queuedPrompts: [{ id: "q-1", content: "follow up", createdAt: "2026-01-01T00:00:01.000Z" }],
+      },
+      message: {
+        id: "msg-1",
+        channelId: "wt-1",
+        seq: 2,
+        authorId: "owner-1",
+        createdAt: "2026-01-01T00:00:02.000Z",
+        content: "Done T1",
+        embeds: "[]",
+        authorProfile: null,
+      },
+    })
+
+    let drainedTurnId = ""
+    mocks.popAndStartQueuedWorkTurn.mockImplementationOnce(async (_db, input: { turnId: string }) => {
+      drainedTurnId = input.turnId
+      return {
+        thread: { ...baseThread, status: "running", activeTurnId: input.turnId, lastError: null, queuedPrompts: [] },
+        prompt: { id: "q-1", content: "follow up", createdAt: "2026-01-01T00:00:01.000Z" },
+        message: {
+          id: "msg-2",
+          channelId: "wt-1",
+          seq: 3,
+          authorId: "owner-1",
+          createdAt: "2026-01-01T00:00:03.000Z",
+          content: "follow up",
+          authorProfile: null,
+        },
+      }
+    })
+
+    mocks.reconcileMachineWorkThreads.mockImplementationOnce(
+      async (_db, input: { activeTurns: Array<{ channelId: string; turnId: string; waiting?: boolean }> }) => {
+        const kept = input.activeTurns.find((t) => t.channelId === "wt-1")
+        if (kept) {
+          return {
+            reconciledActive: [{ ...baseThread, status: "running", activeTurnId: kept.turnId, lastError: null, queuedPrompts: [] }],
+            reconciledFailed: [],
+          }
+        }
+        return {
+          reconciledActive: [],
+          reconciledFailed: [{ ...baseThread, status: "failed", activeTurnId: null, lastError: "Session interrupted before completion", queuedPrompts: [] }],
+        }
+      },
+    )
+
+    const p1 = handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-1",
+      turnId: "turn-1",
+      status: "completed",
+      finalText: "Done T1",
+      blocks: [{ kind: "text", text: "Done T1" }],
+    }, identity, fakeWs)
+    const p2 = handleWorkUplinkFrame(ctx, {
+      type: "work:reconcile",
+      activeTurns: [],
+    }, identity, fakeWs)
+
+    await Promise.all([p1, p2])
+
+    expect(drainedTurnId).not.toBe("")
+    expect(sentFrames.length).toBe(1)
+    expect(mocks.reconcileMachineWorkThreads).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        machineId: "mach-1",
+        activeTurns: [{ channelId: "wt-1", turnId: drainedTurnId, waiting: false }],
+      }),
+    )
+    expect(ctx.workState!.liveTurns.get("wt-1")?.turnId).toBe(drainedTurnId)
+    expect(ctx.workState!.dispatchedTurns.get("wt-1")?.turnId).toBe(drainedTurnId)
+    expect(mocks.notify).not.toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
+      type: "community:work_thread.updated",
+      channelId: "wt-1",
+      thread: expect.objectContaining({ status: "failed" }),
+    }))
+  })
+
+  it("preserves a freshly dispatched work:send(T2) and its live stream state across immediate work:reconcile([])", async () => {
+    const ctx = makeContext()
+    const sendReq = new Request("http://internal/work/command", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "work:send",
+        channelId: "wt-2",
+        turnId: "turn-2",
+        cwd: "/repo",
+        runtime: "claude",
+        model: "claude-sonnet-4-6",
+        effort: "medium",
+        externalSessionId: null,
+        prompt: "fresh prompt after reconnect",
+      }),
+    })
+    const res = await handleMachineWorkFetch(ctx, sendReq, new URL(sendReq.url), () => ({ sent: 1, unsupported: 0 }))
+    expect(await res?.json()).toEqual({ sent: 1, unsupported: 0 })
+
+    // Even if T2 already started streaming before stale work:reconcile([]) arrives, preserve blocks.
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:stream",
+      channelId: "wt-2",
+      turnId: "turn-2",
+      streamSeq: 0,
+      patch: { op: "text_delta", blockIndex: 0, text: "Streaming T2..." },
+    }, identity)
+
+    const baseThread = {
+      channelId: "wt-2",
+      ownerUserId: "owner-1",
+      title: "Fresh",
+      projectId: null,
+      machineId: "mach-1",
+      cwd: "/repo",
+      gitBranch: "main",
+      runtime: "claude",
+      model: "claude-sonnet-4-6",
+      effort: "medium",
+      externalSessionId: null,
+      pinnedAt: null,
+      archivedAt: null,
+      queuedPrompts: [],
+      lastUsage: null,
+      lastMessageAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    }
+
+    mocks.reconcileMachineWorkThreads.mockResolvedValueOnce({
+      reconciledActive: [{ ...baseThread, status: "running", activeTurnId: "turn-2", lastError: null }],
+      reconciledFailed: [],
+    })
+
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:reconcile",
+      activeTurns: [],
+    }, identity)
+
+    expect(mocks.reconcileMachineWorkThreads).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        machineId: "mach-1",
+        activeTurns: [{ channelId: "wt-2", turnId: "turn-2", waiting: false }],
+      }),
+    )
+    expect(ctx.workState!.liveTurns.get("wt-2")).toMatchObject({
+      channelId: "wt-2",
+      turnId: "turn-2",
+      streamSeq: 0,
+      blocks: [{ kind: "text", text: "Streaming T2..." }],
+    })
+
+    // Transitioning dispatched T2 to waiting_input preserves waiting: true on subsequent reconcile.
+    mocks.setWorkThreadWaitingInput.mockResolvedValueOnce({
+      ...baseThread,
+      status: "waiting_input",
+      activeTurnId: "turn-2",
+      lastError: null,
+    })
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:waiting_input",
+      channelId: "wt-2",
+      turnId: "turn-2",
+      pendingInput: {
+        requestId: "req-w1",
+        turnId: "turn-2",
+        kind: "approval",
+        title: "Approve",
+        options: [{ id: "allow", label: "Allow" }],
+        createdAt: "2026-01-01T00:00:01.000Z",
+      },
+    }, identity)
+
+    mocks.reconcileMachineWorkThreads.mockResolvedValueOnce({
+      reconciledActive: [{ ...baseThread, status: "waiting_input", activeTurnId: "turn-2", lastError: null }],
+      reconciledFailed: [],
+    })
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:reconcile",
+      activeTurns: [],
+    }, identity)
+
+    expect(mocks.reconcileMachineWorkThreads).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        machineId: "mach-1",
+        activeTurns: [{ channelId: "wt-2", turnId: "turn-2", waiting: true }],
+      }),
+    )
+  })
+
+  it("still marks stale turns absent from activeTurns and dispatchedTurns as failed, including after disconnect or overlap reconnect", async () => {
+    const ws1 = {
+      readyState: 1,
+      deserializeAttachment: () => ({ type: "community-machine", authenticated: true }),
+    } as unknown as WebSocket
+    const ws2 = {
+      readyState: 1,
+      deserializeAttachment: () => ({ type: "community-machine", authenticated: true }),
+    } as unknown as WebSocket
+    const ctx = {
+      ctx: { getWebSockets: () => [ws1] },
+      env: { DB: {} },
+      log: { warn: vi.fn() },
+      workState: createWorkMachineState(),
+    } as unknown as WsDurableContext
+
+    // Dispatch T_old on ws1.
+    const sendReq = new Request("http://internal/work/command", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "work:send",
+        channelId: "wt-old",
+        turnId: "turn-old",
+        cwd: "/repo",
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        prompt: "old turn",
+      }),
+    })
+    await handleMachineWorkFetch(ctx, sendReq, new URL(sendReq.url), () => ({ sent: 1, unsupported: 0 }))
+    expect(ctx.workState!.dispatchedTurns.get("wt-old")?.turnId).toBe("turn-old")
+
+    const staleThread = {
+      channelId: "wt-old",
+      ownerUserId: "owner-1",
+      title: "Old",
+      projectId: null,
+      machineId: "mach-1",
+      cwd: "/repo",
+      gitBranch: "main",
+      runtime: "claude",
+      model: null,
+      effort: null,
+      externalSessionId: null,
+      pinnedAt: null,
+      archivedAt: null,
+      queuedPrompts: [],
+      lastUsage: null,
+      lastMessageAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      status: "failed" as const,
+      activeTurnId: null,
+      lastError: "Session interrupted before completion",
+    }
+
+    // Overlap reconnect: ws2 arrives before ws1 closes and reports activeTurns: [].
+    // T_old was dispatched on ws1, NOT ws2, so ws2 reconcile must NOT protect T_old.
+    mocks.reconcileMachineWorkThreads.mockResolvedValueOnce({
+      reconciledActive: [],
+      reconciledFailed: [staleThread],
+    })
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:reconcile",
+      activeTurns: [],
+    }, identity, ws2)
+
+    expect(mocks.reconcileMachineWorkThreads).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        machineId: "mach-1",
+        activeTurns: [],
+      }),
+    )
+    expect(ctx.workState!.dispatchedTurns.has("wt-old")).toBe(false)
+    expect(ctx.workState!.liveTurns.has("wt-old")).toBe(false)
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
+      type: "community:work_thread.updated",
+      channelId: "wt-old",
+      thread: expect.objectContaining({ status: "failed" }),
+    }))
+
+    // Normal offline disconnect also clears dispatchedTurns.
+    await handleMachineWorkFetch(ctx, new Request("http://internal/work/command", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "work:send",
+        channelId: "wt-old",
+        turnId: "turn-old-2",
+        cwd: "/repo",
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        prompt: "before offline",
+      }),
+    }), new URL("http://internal/work/command"), () => ({ sent: 1, unsupported: 0 }))
+    expect(ctx.workState!.dispatchedTurns.has("wt-old")).toBe(true)
+    await clearWorkStateOnMachineOffline(ctx, identity)
+    expect(ctx.workState!.dispatchedTurns.size).toBe(0)
+    expect(ctx.workState!.liveTurns.size).toBe(0)
+  })
+
+  it("never wedges subsequent queued work:reconcile when an earlier work:turn_done throws", async () => {
+    const ctx = makeContext()
+    ctx.workState!.dispatchedTurns.set("wt-err", { turnId: "turn-err", status: "running", sockets: null })
+    mocks.completeWorkTurn.mockRejectedValueOnce(new Error("transient D1 timeout"))
+    mocks.reconcileMachineWorkThreads.mockResolvedValueOnce({
+      reconciledActive: [],
+      reconciledFailed: [],
+    })
+
+    const p1 = handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-err",
+      turnId: "turn-err",
+      status: "completed",
+      finalText: "done",
+      blocks: [],
+    }, identity)
+    const p2 = handleWorkUplinkFrame(ctx, {
+      type: "work:reconcile",
+      activeTurns: [],
+    }, identity)
+
+    await expect(p1).rejects.toThrow("transient D1 timeout")
+    await expect(p2).resolves.toBe(true)
+    expect(ctx.workState!.dispatchedTurns.has("wt-err")).toBe(false)
+    expect(mocks.reconcileMachineWorkThreads).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not clobber a turn dispatched while reconcileMachineWorkThreads is in flight", async () => {
+    const ctx = makeContext()
+    let resolveReconcile!: (value: unknown) => void
+    const reconcileGate = new Promise((resolve) => {
+      resolveReconcile = resolve
+    })
+    mocks.reconcileMachineWorkThreads.mockImplementationOnce(() => reconcileGate)
+
+    const reconcilePromise = handleWorkUplinkFrame(ctx, {
+      type: "work:reconcile",
+      activeTurns: [],
+    }, identity)
+
+    await Promise.resolve()
+    await Promise.resolve()
+
+    // While reconcileMachineWorkThreads is awaiting D1, a fresh work:send(T_new) arrives for wt-1.
+    await handleMachineWorkFetch(ctx, new Request("http://internal/work/command", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "work:send",
+        channelId: "wt-1",
+        turnId: "turn-new",
+        cwd: "/repo",
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        prompt: "new prompt during reconcile",
+      }),
+    }), new URL("http://internal/work/command"), () => ({ sent: 1, unsupported: 0 }))
+
+    // Reconcile resolves with an older failed result for wt-1.
+    resolveReconcile({
+      reconciledActive: [],
+      reconciledFailed: [{
+        channelId: "wt-1",
+        ownerUserId: "owner-1",
+        title: "Thread",
+        projectId: null,
+        machineId: "mach-1",
+        cwd: "/repo",
+        gitBranch: "main",
+        runtime: "claude",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        pinnedAt: null,
+        archivedAt: null,
+        queuedPrompts: [],
+        lastUsage: null,
+        lastMessageAt: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        status: "failed",
+        activeTurnId: null,
+        lastError: "Session interrupted before completion",
+      }],
+    })
+
+    await reconcilePromise
+
+    expect(ctx.workState!.liveTurns.get("wt-1")?.turnId).toBe("turn-new")
+    expect(ctx.workState!.dispatchedTurns.get("wt-1")?.turnId).toBe("turn-new")
+    expect(mocks.notify).not.toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
+      type: "community:work_thread.updated",
+      channelId: "wt-1",
+      thread: expect.objectContaining({ status: "failed" }),
+    }))
+  })
 })

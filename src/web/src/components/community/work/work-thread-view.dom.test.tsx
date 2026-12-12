@@ -6,17 +6,36 @@ import { WorkThreadView } from "./work-thread-view"
 
 const mocks = vi.hoisted(() => ({
   sendTurn: vi.fn(),
+  dequeuePrompt: vi.fn(),
+  respondInput: vi.fn(),
   stopThread: vi.fn(),
   updateThread: vi.fn(),
+  updateThreadAsync: vi.fn(),
   deleteThread: vi.fn(),
   uploadFile: vi.fn(),
   deleteMessage: vi.fn(),
+  toast: vi.fn(),
+  toastDismiss: vi.fn(),
+  toastError: vi.fn(),
+  machineStatus: "online" as "online" | "offline",
+  wsStatus: "connected" as "connected" | "reconnecting" | "failed",
   messages: [] as Array<{ id: string; content?: string; workTurn?: { turnId: string; runtime: string } }>,
   threads: [] as WorkThreadSummary[],
   lastSubmit: null as null | ((markdown: string, attachments?: unknown[], mentionType?: "everyone", meta?: { inferredReplyToId?: string }) => Promise<void>),
 }))
 
-function runningThread(): WorkThreadSummary {
+vi.mock("sonner", () => {
+  const toastFn = Object.assign(
+    (...args: unknown[]) => mocks.toast(...args),
+    {
+      dismiss: (...args: unknown[]) => mocks.toastDismiss(...args),
+      error: (...args: unknown[]) => mocks.toastError(...args),
+    },
+  )
+  return { toast: toastFn }
+})
+
+function runningThread(overrides: Partial<WorkThreadSummary> = {}): WorkThreadSummary {
   return {
     channelId: "ch_wt_1",
     title: "Fix mobile jump",
@@ -33,6 +52,7 @@ function runningThread(): WorkThreadSummary {
     lastMessageAt: "2026-12-12T08:00:00.000Z",
     createdAt: "2026-12-12T08:00:00.000Z",
     updatedAt: "2026-12-12T08:00:00.000Z",
+    ...overrides,
   }
 }
 
@@ -53,7 +73,7 @@ vi.mock("@/stores/community", () => ({
 }))
 vi.mock("@/hooks/community/use-machines", () => ({
   useMachines: () => ({
-    machines: [{ id: "m_1", displayName: "mac-studio", status: "online", availableRuntimes: [{ id: "codex", status: "healthy" }] }],
+    machines: [{ id: "m_1", displayName: "mac-studio", status: mocks.machineStatus, availableRuntimes: [{ id: "codex", status: "healthy" }] }],
   }),
 }))
 vi.mock("@/hooks/community/use-runtime-models", () => ({
@@ -101,9 +121,15 @@ vi.mock("@/components/community/messages/markdown/message-body", () => ({
   MessageBody: ({ text }: { text: string }) => <div>{text}</div>,
 }))
 vi.mock("@/components/community/messages/composer/composer", () => ({
-  Composer: ({ onDeferredSubmit }: { onDeferredSubmit: (md: string, atts?: unknown[], mentionType?: "everyone", meta?: { inferredReplyToId?: string }) => Promise<void> }) => {
+  Composer: ({
+    placeholder,
+    onDeferredSubmit,
+  }: {
+    placeholder?: string
+    onDeferredSubmit: (md: string, atts?: unknown[], mentionType?: "everyone", meta?: { inferredReplyToId?: string }) => Promise<void>
+  }) => {
     mocks.lastSubmit = onDeferredSubmit
-    return <div data-testid="mock-composer" />
+    return <div data-testid="mock-composer" data-placeholder={placeholder} />
   },
 }))
 vi.mock("@/hooks/community/use-work-threads", async () => {
@@ -112,6 +138,7 @@ vi.mock("@/hooks/community/use-work-threads", async () => {
     ...actual,
     useWorkLiveSnapshot: vi.fn(),
     useWorkThreadChannelSubscription: vi.fn(),
+    useWorkWsConnectionStatus: () => mocks.wsStatus,
     useWorkThreads: () => ({
       isPending: false,
       isFetching: false,
@@ -123,8 +150,10 @@ vi.mock("@/hooks/community/use-work-threads", async () => {
       },
     }),
     useSendWorkTurn: () => ({ mutateAsync: mocks.sendTurn }),
+    useDequeueWorkPrompt: () => ({ mutate: mocks.dequeuePrompt }),
+    useRespondWorkInput: () => ({ isPending: false, mutateAsync: mocks.respondInput }),
     useStopWorkThread: () => ({ isPending: false, mutate: mocks.stopThread }),
-    useUpdateWorkThread: () => ({ mutate: mocks.updateThread }),
+    useUpdateWorkThread: () => ({ mutate: mocks.updateThread, mutateAsync: mocks.updateThreadAsync }),
     useDeleteWorkThread: () => ({ mutate: mocks.deleteThread }),
   }
 })
@@ -134,11 +163,13 @@ describe("WorkThreadView (Route B)", () => {
     vi.clearAllMocks()
     resetWorkStreamStore()
     mocks.lastSubmit = null
+    mocks.machineStatus = "online"
+    mocks.wsStatus = "connected"
     mocks.messages = []
     mocks.threads = [runningThread()]
   })
 
-  it("mounts ConversationSurface, streams live turn, stops running turn, and uploads attachments via useUploadFile", async () => {
+  it("mounts ConversationSurface, streams live turn, stops running turn, supports steer/queue, and uploads attachments via useUploadFile", async () => {
     applyWorkStreamEvent({
       type: "community:work.stream",
       channelId: "ch_wt_1",
@@ -150,6 +181,7 @@ describe("WorkThreadView (Route B)", () => {
     const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
     expect(view.getByTestId("mock-conversation-surface")).toBeInTheDocument()
     expect(view.getByText("Streaming live token…")).toBeInTheDocument()
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Steer active turn…")
 
     fireEvent.click(view.getByTestId("work-thread-stop-button"))
     expect(mocks.stopThread).toHaveBeenCalledWith("ch_wt_1", expect.any(Object))
@@ -174,9 +206,182 @@ describe("WorkThreadView (Route B)", () => {
       channelId: "ch_wt_1",
       content: "Check shot",
       clientNonce: firstNonce,
+      mode: "steer",
       attachments: ["att_1"],
       replyToId: "m_prev",
     })
+
+    // Switching to Queue mode routes follow-up prompt with mode: "queue"
+    fireEvent.click(view.getByTestId("work-send-mode-queue"))
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Queue follow-up prompt…")
+    mocks.sendTurn.mockResolvedValueOnce({})
+    await act(async () => {
+      await mocks.lastSubmit?.("Run lint next")
+    })
+    expect(mocks.sendTurn).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        channelId: "ch_wt_1",
+        content: "Run lint next",
+        mode: "queue",
+      }),
+    )
+  })
+
+  it("preserves live turn blocks and shows a quiet banner when machine is offline or WS is reconnecting", async () => {
+    applyWorkStreamEvent({
+      type: "community:work.stream",
+      channelId: "ch_wt_1",
+      turnId: "turn_live",
+      streamSeq: 0,
+      patch: { op: "text_delta", blockIndex: 0, text: "Preserved live output" },
+    })
+    mocks.machineStatus = "offline"
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByText("Preserved live output")).toBeInTheDocument()
+    expect(view.getByTestId("work-connection-banner")).toHaveTextContent("mac-studio is offline — live session preserved until reconnect")
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Queue follow-up prompt…")
+
+    mocks.machineStatus = "online"
+    mocks.wsStatus = "reconnecting"
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByText("Preserved live output")).toBeInTheDocument()
+    expect(view.getByTestId("work-connection-banner")).toHaveTextContent("Reconnecting to live session…")
+  })
+
+  it("renders waiting_input cards for approval, question (multi-select + custom), and plan, and wires respond API", async () => {
+    mocks.respondInput.mockResolvedValue({ ok: true })
+
+    // 1. Approval card
+    mocks.threads = [
+      runningThread({
+        status: "waiting_input",
+        pendingInput: {
+          requestId: "req_approval",
+          turnId: "turn_live",
+          kind: "approval",
+          title: "Allow running tests?",
+          toolName: "Bash",
+          target: "pnpm test",
+          options: [
+            { id: "approve", label: "Approve", style: "primary" },
+            { id: "deny", label: "Deny", style: "danger" },
+          ],
+          createdAt: "2026-12-12T08:00:02.000Z",
+        },
+      }),
+    ]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("work-pending-input-card")).toHaveAttribute("data-kind", "approval")
+    expect(view.getByText("Permission needed")).toBeInTheDocument()
+    expect(view.getByText("pnpm test")).toBeInTheDocument()
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId("work-pending-option-approve"))
+    })
+    expect(mocks.respondInput).toHaveBeenCalledWith({
+      channelId: "ch_wt_1",
+      requestId: "req_approval",
+      turnId: "turn_live",
+      optionId: "approve",
+      approved: true,
+    })
+
+    // 2. Question card (multi-select + custom answer)
+    mocks.threads = [
+      runningThread({
+        status: "waiting_input",
+        pendingInput: {
+          requestId: "req_question",
+          turnId: "turn_live",
+          kind: "question",
+          title: "Which targets should we update?",
+          options: [
+            { id: "web", label: "Web UI", description: "Next.js client" },
+            { id: "mobile", label: "Mobile", description: "iOS and Android" },
+          ],
+          allowFreeText: true,
+          createdAt: "2026-12-12T08:00:05.000Z",
+        },
+      }),
+    ]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("work-pending-input-card")).toHaveAttribute("data-kind", "question")
+    fireEvent.click(view.getByTestId("work-pending-option-web"))
+    fireEvent.click(view.getByTestId("work-pending-option-mobile"))
+    fireEvent.change(view.getByTestId("work-pending-input-text"), { target: { value: "Skip docs" } })
+    await act(async () => {
+      fireEvent.click(view.getByTestId("work-pending-submit-button"))
+    })
+    expect(mocks.respondInput).toHaveBeenLastCalledWith({
+      channelId: "ch_wt_1",
+      requestId: "req_question",
+      turnId: "turn_live",
+      optionId: "web",
+      text: "Web UI\nMobile\nSkip docs",
+    })
+
+    // 3. Plan card (feedback submission)
+    mocks.threads = [
+      runningThread({
+        status: "waiting_input",
+        pendingInput: {
+          requestId: "req_plan",
+          turnId: "turn_live",
+          kind: "plan",
+          title: "Ready to execute Phase 2 plan",
+          description: "Updates sidebar and composer controls.",
+          options: [
+            { id: "approve", label: "Approve plan", style: "primary" },
+            { id: "reject", label: "Reject", style: "danger" },
+          ],
+          allowFreeText: true,
+          createdAt: "2026-12-12T08:00:10.000Z",
+        },
+      }),
+    ]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("work-pending-input-card")).toHaveAttribute("data-kind", "plan")
+    fireEvent.change(view.getByTestId("work-pending-input-text"), { target: { value: "Keep existing testids" } })
+    await act(async () => {
+      fireEvent.click(view.getByTestId("work-pending-feedback-button"))
+    })
+    expect(mocks.respondInput).toHaveBeenLastCalledWith({
+      channelId: "ch_wt_1",
+      requestId: "req_plan",
+      turnId: "turn_live",
+      approved: false,
+      text: "Keep existing testids",
+    })
+  })
+
+  it("renders queued prompts strip with dequeue action plus sessionPhase and subagents in live turn", () => {
+    mocks.threads = [
+      runningThread({
+        sessionPhase: "compacting",
+        subagents: [
+          { id: "sub_1", label: "Researcher", status: "running", detail: "Inspecting store" },
+          { id: "sub_2", label: "Verifier", status: "completed", detail: "Checks green" },
+        ],
+        queuedPrompts: [
+          { id: "q_1", content: "Then update docs", createdAt: "2026-12-12T08:01:00.000Z" },
+        ],
+      }),
+    ]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+
+    expect(view.getByTestId("work-live-status")).toHaveTextContent("Compacting…")
+    expect(view.getByTestId("work-live-subagents")).toBeInTheDocument()
+    expect(view.getByTestId("work-subagent-sub_1")).toHaveTextContent("Researcher")
+    expect(view.getByTestId("work-subagent-sub_2")).toHaveTextContent("Verifier")
+    expect(view.getByTestId("work-queued-prompts")).toHaveTextContent("Queued (1)")
+    expect(view.getByTestId("work-queued-prompt-q_1")).toHaveTextContent("Then update docs")
+
+    fireEvent.click(view.getByTestId("work-queued-remove-q_1"))
+    expect(mocks.dequeuePrompt).toHaveBeenCalledWith(
+      { channelId: "ch_wt_1", queueId: "q_1" },
+      expect.any(Object),
+    )
   })
 
   it("suppresses ghost live row when activeTurnId is already persisted and invokes onDeleted on remote removal", () => {
@@ -204,5 +409,167 @@ describe("WorkThreadView (Route B)", () => {
     )
     expect(onColdEntryMissing).toHaveBeenCalledTimes(1)
     expect(onDeleted).not.toHaveBeenCalled()
+  })
+
+  it("blocks synchronous double-click on pending input, restores controls on rejection, and infers approved:false for reject_once", async () => {
+    let resolveFirst!: (val: { ok: boolean }) => void
+    mocks.respondInput.mockImplementationOnce(
+      () => new Promise<{ ok: boolean }>((resolve) => { resolveFirst = resolve }),
+    )
+
+    mocks.threads = [
+      runningThread({
+        status: "waiting_input",
+        pendingInput: {
+          requestId: "req_double",
+          turnId: "turn_live",
+          kind: "approval",
+          title: "Run deploy script?",
+          options: [
+            { id: "approve_once", label: "Approve once", style: "primary" },
+            { id: "reject_once", label: "Reject once", style: "default" },
+          ],
+          createdAt: "2026-12-12T08:00:02.000Z",
+        },
+      }),
+    ]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("work-header-waiting-badge")).toHaveTextContent("Needs input")
+
+    const rejectBtn = view.getByTestId("work-pending-option-reject_once")
+    const approveBtn = view.getByTestId("work-pending-option-approve_once")
+
+    // Synchronous double-click fires respondInput strictly once and only clicked button shows "Sending…"
+    fireEvent.click(rejectBtn)
+    fireEvent.click(rejectBtn)
+    expect(mocks.respondInput).toHaveBeenCalledTimes(1)
+    expect(mocks.respondInput).toHaveBeenCalledWith({
+      channelId: "ch_wt_1",
+      requestId: "req_double",
+      turnId: "turn_live",
+      optionId: "reject_once",
+      approved: false,
+    })
+    expect(rejectBtn).toHaveTextContent("Sending…")
+    expect(approveBtn).toHaveTextContent("Approve once")
+
+    await act(async () => {
+      resolveFirst({ ok: true })
+    })
+
+    // Rejection restores controls and allows retry
+    mocks.respondInput.mockRejectedValueOnce(new Error("network blip"))
+    mocks.respondInput.mockResolvedValueOnce({ ok: true })
+    mocks.threads = [
+      runningThread({
+        status: "waiting_input",
+        pendingInput: {
+          requestId: "req_retry",
+          turnId: "turn_live",
+          kind: "approval",
+          title: "Retry check?",
+          options: [
+            { id: "approve", label: "Approve", style: "primary" },
+            { id: "deny_once", label: "Deny once", style: "default" },
+          ],
+          createdAt: "2026-12-12T08:00:08.000Z",
+        },
+      }),
+    ]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId("work-pending-option-deny_once"))
+    })
+    expect(view.getByTestId("work-pending-option-deny_once")).not.toBeDisabled()
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId("work-pending-option-deny_once"))
+    })
+    expect(mocks.respondInput).toHaveBeenCalledTimes(3)
+    expect(mocks.respondInput).toHaveBeenLastCalledWith({
+      channelId: "ch_wt_1",
+      requestId: "req_retry",
+      turnId: "turn_live",
+      optionId: "deny_once",
+      approved: false,
+    })
+  })
+
+  it("tracks concurrent queued prompt removals independently via removingIds", () => {
+    const callbacks = new Map<string, () => void>()
+    mocks.dequeuePrompt.mockImplementation((input: { queueId: string }, opts?: { onSettled?: () => void }) => {
+      if (opts?.onSettled) callbacks.set(input.queueId, opts.onSettled)
+    })
+    mocks.threads = [
+      runningThread({
+        queuedPrompts: [
+          { id: "q_1", content: "First queued", createdAt: "2026-12-12T08:01:00.000Z" },
+          { id: "q_2", content: "Second queued", createdAt: "2026-12-12T08:01:05.000Z" },
+        ],
+      }),
+    ]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+
+    fireEvent.click(view.getByTestId("work-queued-remove-q_1"))
+    fireEvent.click(view.getByTestId("work-queued-remove-q_2"))
+    expect(view.getByTestId("work-queued-remove-q_1")).toBeDisabled()
+    expect(view.getByTestId("work-queued-remove-q_2")).toBeDisabled()
+
+    act(() => {
+      callbacks.get("q_1")?.()
+    })
+    expect(view.getByTestId("work-queued-remove-q_1")).not.toBeDisabled()
+    expect(view.getByTestId("work-queued-remove-q_2")).toBeDisabled()
+
+    act(() => {
+      callbacks.get("q_2")?.()
+    })
+    expect(view.getByTestId("work-queued-remove-q_2")).not.toBeDisabled()
+  })
+
+  it("keeps archive undo working via toast Undo and Ctrl+Z after WorkThreadView unmounts within 5s", async () => {
+    mocks.toast.mockImplementation((_label: string, opts?: { action?: { onClick?: () => void } }) => {
+      void opts
+      return "toast_undo_1"
+    })
+    mocks.updateThread.mockImplementation((_input: unknown, opts?: { onSuccess?: () => void }) => {
+      opts?.onSuccess?.()
+    })
+    mocks.updateThreadAsync.mockResolvedValue({})
+
+    // 1. Archive -> unmount -> Ctrl+Z restores thread via mutateAsync
+    const view1 = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    fireEvent.click(view1.getByLabelText("Thread actions"))
+    fireEvent.click(view1.getByText("Archive thread"))
+    expect(mocks.updateThread).toHaveBeenCalledWith(
+      { channelId: "ch_wt_1", archived: true },
+      expect.any(Object),
+    )
+
+    view1.unmount()
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true })
+    expect(mocks.updateThreadAsync).toHaveBeenLastCalledWith({ channelId: "ch_wt_1", archived: false })
+
+    // 2. Archive -> unmount -> toast Undo button click restores thread and surfaces errors via .catch
+    let lastUndoClick: (() => void) | undefined
+    mocks.toast.mockImplementation((_label: string, opts?: { action?: { onClick?: () => void } }) => {
+      lastUndoClick = opts?.action?.onClick
+      return "toast_undo_2"
+    })
+    mocks.updateThreadAsync.mockRejectedValueOnce(new Error("restore failed"))
+    const view2 = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    fireEvent.click(view2.getByLabelText("Thread actions"))
+    fireEvent.click(view2.getByText("Archive thread"))
+    view2.unmount()
+
+    expect(lastUndoClick).toBeTypeOf("function")
+    await act(async () => {
+      lastUndoClick?.()
+      await Promise.resolve()
+    })
+    expect(mocks.updateThreadAsync).toHaveBeenLastCalledWith({ channelId: "ch_wt_1", archived: false })
+    expect(mocks.toastDismiss).toHaveBeenCalledWith("toast_undo_2")
+    expect(mocks.toastError).toHaveBeenCalled()
   })
 })

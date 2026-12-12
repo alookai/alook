@@ -6,13 +6,15 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   AgentEvent,
+  AgentInteractiveInputResponse,
+  AgentInteractiveInputResponseResult,
   BuiltinBackendId,
   BuiltinBackendSpecs,
   DeliveryReceipt,
   InterruptResult,
   OpenSessionInput,
 } from "@alook/agent-driver";
-import { WorkUplinkFrameSchema, type WorkUplinkFrame } from "@alook/shared/community-cli-contract";
+import { WORK_THREAD_MAX_SUBAGENTS, WorkUplinkFrameSchema, type WorkUplinkFrame } from "@alook/shared/community-cli-contract";
 import { createDaemon } from "../daemon/create-daemon.js";
 import { checkWorkCwd } from "./cwd-check.js";
 import { WorkThreadManager, type WorkSession } from "./manager.js";
@@ -27,10 +29,12 @@ function makeTempDir(prefix: string): string {
 
 class FakeSession {
   readonly startedMessages: Array<{ id: string; text: string }> = [];
-  readonly sentMessages: Array<{ id: string; text: string }> = [];
+  readonly sentMessages: Array<{ id: string; text: string; delivery?: string }> = [];
+  readonly inputResponses: AgentInteractiveInputResponse[] = [];
   readonly settingsUpdates: Array<{ reasoningEffort?: string | null }> = [];
   readonly stops: string[] = [];
   interruptResult: InterruptResult = { status: "accepted", requestId: "r", turnId: "t" };
+  sendImpl?: (msg: { id: string; text: string; delivery?: string }) => Promise<DeliveryReceipt>;
   private readonly queue: Array<AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>> = [];
   private waiter: (() => void) | null = null;
   private closed = false;
@@ -66,10 +70,20 @@ class FakeSession {
         return { status: "accepted", delivery: "prompt", commandId: msg.id, turnId: msg.id };
       },
       send: async (msg): Promise<DeliveryReceipt> => {
-        this.sentMessages.push({ id: msg.id, text: msg.text });
-        return { status: "accepted", delivery: "prompt", commandId: msg.id, turnId: msg.id };
+        this.sentMessages.push({ id: msg.id, text: msg.text, ...(msg.delivery ? { delivery: msg.delivery } : {}) });
+        if (this.sendImpl) return this.sendImpl(msg);
+        return {
+          status: "accepted",
+          delivery: msg.delivery === "auto" || msg.delivery === "steer_only" ? "steer" : "prompt",
+          commandId: msg.id,
+          turnId: msg.id,
+        };
       },
       interrupt: async () => this.interruptResult,
+      respondToInput: async (input: AgentInteractiveInputResponse): Promise<AgentInteractiveInputResponseResult> => {
+        this.inputResponses.push(input);
+        return { status: "accepted" };
+      },
       stop: async (input) => {
         this.stops.push(input.reason);
         this.closeStream();
@@ -406,5 +420,585 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
     });
     expect(warmSessions).toHaveLength(2);
     await mgr4.closeAll();
+  });
+
+  it("flushes offline work:turn_done BEFORE work:reconcile on reconnect, reports active/warm turns, and consumes work:steer/work:respond", async () => {
+    const httpServer = http.createServer((req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(req.url?.includes("/bots") ? { bots: [] } : {}));
+    });
+    await new Promise<void>((r) => httpServer.listen(0, "127.0.0.1", r));
+    const port = (httpServer.address() as { port: number }).port;
+
+    const sockets: MockSocket[] = [];
+    const fakesByChannel = new Map<string, FakeSession>();
+    const daemon = await createDaemon({
+      machineId: "m_rec",
+      machineKey: "cmk_test",
+      serverUrl: `http://127.0.0.1:${port}`,
+      serverWsUrl: "ws://127.0.0.1:1/ws",
+      webSocketFactory: () => {
+        const s = new MockSocket();
+        sockets.push(s);
+        queueMicrotask(() => s.emitOpen());
+        return s;
+      },
+      runtimeReport: [{ id: "claude", status: "healthy" }],
+      driverFor: () => { throw new Error("unused"); },
+      capabilities: ["read", "send"],
+      workingDirectoryBase: makeTempDir("alook-wt-rec-daemon-"),
+      workThreadOpenSession: async (input) => {
+        const ch = input.launch.launchId.replace(/^work_/, "").replace(/_[^_]+$/, "");
+        const f = new FakeSession();
+        fakesByChannel.set(ch, f);
+        return { ok: true, session: f.asWorkSession("claude"), capabilities: {} as never };
+      },
+    });
+
+    try {
+      await vi.waitFor(() => expect(sockets[0]?.sent.some((f) => f.type === "ready")).toBe(true));
+      const repo = makeTempDir("alook-wt-rec-repo-");
+
+      // Channel C: complete one turn so it stays warm & idle.
+      sockets[0]!.emitServerMessage({
+        type: "work:send", channelId: "ch_warm_idle", turnId: "t_c1", cwd: repo,
+        runtime: "claude", model: null, effort: null, externalSessionId: null, prompt: "warm",
+      });
+      await vi.waitFor(() => expect(fakesByChannel.get("ch_warm_idle")?.startedMessages).toHaveLength(1));
+      fakesByChannel.get("ch_warm_idle")!.emit({ type: "turn_completed", turnId: "d", commandIds: ["t_c1"], result: { outcome: "success", backendSessionId: "s_c" } });
+      await vi.waitFor(() => expect(sockets[0]!.sent.some((f) => f.type === "work:turn_done" && f.turnId === "t_c1")).toBe(true));
+
+      // Channel A (will finish offline) and Channel B (stays active with pendingInput, usage, subagent).
+      sockets[0]!.emitServerMessage({
+        type: "work:send", channelId: "ch_offline_done", turnId: "t_a1", cwd: repo,
+        runtime: "claude", model: null, effort: null, externalSessionId: null, prompt: "finish offline",
+      });
+      sockets[0]!.emitServerMessage({
+        type: "work:send", channelId: "ch_still_live", turnId: "t_b1", cwd: repo,
+        runtime: "claude", model: "claude-sonnet-4-6", effort: "high", externalSessionId: null, prompt: "stay live",
+      });
+      await vi.waitFor(() => expect(fakesByChannel.get("ch_offline_done")?.startedMessages).toHaveLength(1));
+      await vi.waitFor(() => expect(fakesByChannel.get("ch_still_live")?.startedMessages).toHaveLength(1));
+
+      const fakeB = fakesByChannel.get("ch_still_live")!;
+      fakeB.emit({ type: "assistant_message_delta", turnId: "d", text: "Working..." });
+      fakeB.emit({ type: "token_usage", source: "claude", usage: { input: 600, output: 150, cache: 200, cacheRead: 200, cacheWrite: 0 } });
+      fakeB.emit({ type: "activity", attribution: { scope: "child", parentCallId: "sub_1" }, kind: "tool_call", name: "Grep", input: { pattern: "auth" } });
+      fakeB.emit({
+        type: "input_requested",
+        request: {
+          requestId: "acp:7",
+          kind: "approval",
+          title: "Approve shell",
+          toolName: "Bash",
+          target: "pnpm test",
+          options: [{ id: "allow", label: "Allow once", kind: "allow_once" }],
+        },
+      });
+      await vi.waitFor(() => expect(sockets[0]!.sent.some((f) => f.type === "work:waiting_input" && f.channelId === "ch_still_live")).toBe(true));
+
+      // Drop socket -> finish Channel A offline -> reconnect.
+      sockets[0]!.close();
+      fakesByChannel.get("ch_offline_done")!.emit({ type: "assistant_message_delta", turnId: "d", text: "Done offline" });
+      fakesByChannel.get("ch_offline_done")!.emit({ type: "turn_completed", turnId: "d", commandIds: ["t_a1"], result: { outcome: "success", backendSessionId: "s_a" } });
+
+      await vi.waitFor(() => expect(sockets.length).toBeGreaterThanOrEqual(2), { timeout: 3_000 });
+      await vi.waitFor(() => expect(sockets[1]!.sent.some((f) => f.type === "work:reconcile")).toBe(true));
+
+      const doneIdx = sockets[1]!.sent.findIndex((f) => f.type === "work:turn_done" && f.turnId === "t_a1");
+      const reconcileIdx = sockets[1]!.sent.findIndex((f) => f.type === "work:reconcile");
+      expect(doneIdx).toBeGreaterThan(-1);
+      expect(reconcileIdx).toBeGreaterThan(doneIdx);
+
+      const reconcile = sockets[1]!.sent[reconcileIdx] as Extract<WorkUplinkFrame, { type: "work:reconcile" }>;
+      expect(WorkUplinkFrameSchema.safeParse(reconcile).success).toBe(true);
+      expect(reconcile.activeTurns).toHaveLength(1);
+      expect(reconcile.activeTurns[0]).toMatchObject({
+        channelId: "ch_still_live",
+        turnId: "t_b1",
+        sessionPhase: "waiting_input",
+        blocks: [{ kind: "text", text: "Working..." }],
+        pendingInput: expect.objectContaining({ requestId: "acp:7", kind: "approval" }),
+        usage: expect.objectContaining({ inputTokens: 600, outputTokens: 150, cacheReadTokens: 200 }),
+        subagents: [expect.objectContaining({ id: "sub_1", status: "running", detail: "Grep: auth" })],
+      });
+      expect(reconcile.warmChannelIds).toContain("ch_warm_idle");
+
+      // Inbound work:respond and work:steer are consumed by workThreads and never reach AgentRouter.
+      sockets[1]!.emitServerMessage({
+        type: "work:respond", channelId: "ch_still_live", turnId: "t_b1", requestId: "acp:7", optionId: "allow",
+      });
+      await vi.waitFor(() => expect(fakeB.inputResponses).toEqual([{ requestId: "acp:7", optionId: "allow" }]));
+
+      sockets[1]!.emitServerMessage({
+        type: "work:steer", channelId: "ch_still_live", turnId: "t_b1", steerId: "st_1", prompt: "Focus on auth.ts",
+      });
+      await vi.waitFor(() => expect(fakeB.sentMessages).toEqual([{ id: "st_1", text: "Focus on auth.ts", delivery: "steer_only" }]));
+    } finally {
+      await daemon.stop();
+      await new Promise<void>((r) => httpServer.close(() => r()));
+    }
+  });
+
+  it("handles waiting_input (driver + AskUserQuestion/ExitPlanMode + stop cleanup), mid-turn steer races, and sessionPhase/usage/subagents", async () => {
+    const repo = makeTempDir("alook-wt-feat-");
+    const frames: WorkUplinkFrame[] = [];
+    const openedInputs: Array<OpenSessionInput<BuiltinBackendSpecs, BuiltinBackendId>> = [];
+    let releaseStart!: () => void;
+    let fake!: FakeSession;
+
+    const mgr = new WorkThreadManager({
+      streamFlushMs: 0,
+      stopGraceMs: 40,
+      sendFrame: (f) => {
+        expect(WorkUplinkFrameSchema.safeParse(f).success).toBe(true);
+        frames.push(f);
+      },
+      openSession: async (input) => {
+        openedInputs.push(input);
+        fake = new FakeSession();
+        const session = fake.asWorkSession(input.backend);
+        const origStart = session.start.bind(session);
+        session.start = async (msg) => {
+          await new Promise<void>((r) => { releaseStart = r; });
+          return origStart(msg);
+        };
+        return { ok: true, session, capabilities: {} as never };
+      },
+    });
+
+    // 1. Cold start emits sessionPhase:"starting", buffers steers during admitting in FIFO order, and transitions to "running".
+    const sendPromise = mgr.handleCommand({
+      type: "work:send", channelId: "ch_f", turnId: "t_f1", cwd: repo,
+      runtime: "claude", model: "claude-sonnet-4-6", effort: "medium", externalSessionId: null, prompt: "Start",
+    });
+    await vi.waitFor(() => expect(releaseStart).toBeDefined());
+    expect(openedInputs[0]?.launch.interactivePermissions).toBe(true);
+    expect((openedInputs[0]?.config as { disallowedTools?: string }).disallowedTools).toBe("ScheduleWakeup,CronCreate,CronList,CronDelete");
+    expect(frames.some((f) => f.type === "work:session" && f.sessionPhase === "starting")).toBe(true);
+    // Reconcile during admitting reports starting turn cleanly.
+    expect(mgr.buildReconcileFrame().activeTurns).toEqual([
+      expect.objectContaining({ channelId: "ch_f", turnId: "t_f1", sessionPhase: "starting", streamSeq: -1 }),
+    ]);
+
+    // Queue two steers while admitting (plus duplicate steerId ignored).
+    await mgr.handleCommand({ type: "work:steer", channelId: "ch_f", turnId: "t_f1", steerId: "s_1", prompt: "First steer" });
+    await mgr.handleCommand({ type: "work:steer", channelId: "ch_f", turnId: "t_f1", steerId: "s_1", prompt: "Duplicate ignored" });
+    await mgr.handleCommand({
+      type: "work:steer", channelId: "ch_f", turnId: "t_f1", steerId: "s_2", prompt: "Second steer",
+      attachments: [{ id: "att_2", filename: "spec.md", contentType: "text/markdown", size: 120 }],
+    });
+    expect(fake.sentMessages).toHaveLength(0);
+
+    releaseStart();
+    await sendPromise;
+    await vi.waitFor(() => expect(fake.sentMessages).toHaveLength(2));
+    expect(fake.sentMessages[0]).toEqual({ id: "s_1", text: "First steer", delivery: "steer_only" });
+    expect(fake.sentMessages[1]?.id).toBe("s_2");
+    expect(fake.sentMessages[1]?.delivery).toBe("steer_only");
+    expect(fake.sentMessages[1]?.text).toContain("Second steer");
+    expect(fake.sentMessages[1]?.text).toContain("--id att_2");
+    expect(frames.some((f) => f.type === "work:session" && f.sessionPhase === "running")).toBe(true);
+
+    // Rejected steer logs cleanly and does NOT abort the active turn.
+    fake.sendImpl = async () => ({ status: "rejected", reason: "not_running" });
+    await mgr.handleCommand({ type: "work:steer", channelId: "ch_f", turnId: "t_f1", steerId: "s_rej", prompt: "Try steer" });
+    fake.sendImpl = undefined;
+    expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "t_f1")).toBe(false);
+
+    // 2. Compaction transitions sessionPhase: running -> compacting -> running.
+    fake.emit({ type: "compaction_started", turnId: "d1" });
+    await vi.waitFor(() => expect(frames.some((f) => f.type === "work:session" && f.sessionPhase === "compacting")).toBe(true));
+    fake.emit({ type: "compaction_finished", turnId: "d1" });
+    await vi.waitFor(() => expect(frames.filter((f) => f.type === "work:session" && f.sessionPhase === "running").length).toBeGreaterThanOrEqual(2));
+
+    // 3. AskUserQuestion tool triggers waiting_input, work:respond steers formatted answer via steer_only & clears waiting_input.
+    fake.emit({
+      type: "tool_started",
+      turnId: "d1",
+      callId: "q_call_1",
+      name: "AskUserQuestion",
+      input: {
+        questions: [{
+          question: "Which auth mode?",
+          options: [{ label: "JWT", description: "Stateless" }, { label: "Session", description: "Cookie" }],
+        }],
+      },
+    });
+    await vi.waitFor(() => expect(frames.some((f) => f.type === "work:waiting_input" && f.pendingInput?.kind === "question")).toBe(true));
+    const qFrame = frames.find((f) => f.type === "work:waiting_input" && f.pendingInput?.kind === "question");
+    const qReqId = qFrame?.type === "work:waiting_input" ? qFrame.pendingInput!.requestId : "";
+    await mgr.handleCommand({ type: "work:respond", channelId: "ch_f", turnId: "t_f1", requestId: qReqId, optionId: "JWT", text: "with refresh" });
+    expect(fake.sentMessages.at(-1)).toEqual({ id: `respond_${qReqId}`, text: "JWT\n\nwith refresh", delivery: "steer_only" });
+    expect(frames.at(-1)).toMatchObject({ type: "work:waiting_input", pendingInput: null });
+
+    // Stale duplicate respond is a no-op.
+    const sentCountBefore = fake.sentMessages.length;
+    await mgr.handleCommand({ type: "work:respond", channelId: "ch_f", turnId: "t_f1", requestId: qReqId, optionId: "JWT" });
+    expect(fake.sentMessages).toHaveLength(sentCountBefore);
+
+    // 4. ExitPlanMode emits plan waiting_input and auto-clears if tool_finished completes it.
+    fake.emit({ type: "tool_started", turnId: "d1", callId: "plan_1", name: "ExitPlanMode", input: { plan: "1. Refactor\n2. Test" } });
+    await vi.waitFor(() => expect(frames.some((f) => f.type === "work:waiting_input" && f.pendingInput?.kind === "plan")).toBe(true));
+    fake.emit({ type: "tool_finished", turnId: "d1", callId: "plan_1", name: "ExitPlanMode", outcome: "success", output: "ok" });
+    await vi.waitFor(() => expect(frames.filter((f) => f.type === "work:waiting_input" && f.pendingInput === null).length).toBeGreaterThanOrEqual(2));
+
+    // 5. Token usage accumulates across events, ignores negative/null noise, and only sets contextTokens/contextPercent on single-call sources.
+    fake.emit({ type: "token_usage", source: "claude_result_model_usage", usage: { input: -5, output: null, cache: null } });
+    fake.emit({ type: "token_usage", source: "claude_result_model_usage", usage: { input: 500, output: 100, cache: 1000, cacheRead: 800, cacheWrite: 200 } });
+    fake.emit({ type: "token_usage", source: "claude_result_model_usage", usage: { input: 300, output: 200, cache: 1500, cacheRead: 1500, cacheWrite: 0 } });
+    await vi.waitFor(() => expect(frames.some((f) => f.type === "work:session" && f.usage?.inputTokens === 800)).toBe(true));
+    const latestUsage = frames.filter((f) => f.type === "work:session" && f.usage).at(-1);
+    expect(latestUsage?.type === "work:session" ? latestUsage.usage : null).toEqual({
+      inputTokens: 800,
+      outputTokens: 300,
+      cacheReadTokens: 2300,
+      cacheWriteTokens: 200,
+    });
+
+    // 6. Subagent tracking correlates root Agent labels, marks completion, and bounds list <= WORK_THREAD_MAX_SUBAGENTS.
+    fake.emit({ type: "tool_started", turnId: "d1", callId: "root_agent_0", name: "Agent", input: { description: "Audit DB" } });
+    fake.emit({ type: "activity", attribution: { scope: "child", parentCallId: "root_agent_0" }, kind: "tool_call", name: "read_file", input: { file_path: `${repo}/db.ts` } });
+    fake.emit({ type: "tool_finished", turnId: "d1", callId: "root_agent_0", name: "Agent", outcome: "success" });
+    for (let i = 1; i <= 10; i += 1) {
+      fake.emit({ type: "activity", attribution: { scope: "child", agentId: `worker_${i}` }, kind: "tool_call", name: "Grep", input: { pattern: `p${i}` } });
+    }
+    await vi.waitFor(() => {
+      const subFrame = frames.filter((f) => f.type === "work:session" && f.subagents?.length).at(-1);
+      expect(subFrame?.type === "work:session" ? subFrame.subagents?.length : 0).toBe(WORK_THREAD_MAX_SUBAGENTS);
+    });
+    const completedRoot = frames.find((f) => f.type === "work:session" && f.subagents?.some((s) => s.id === "root_agent_0" && s.label === "Audit DB" && s.status === "completed"));
+    expect(completedRoot).toBeDefined();
+
+    // Complete turn -> usage lands on work:turn_done, and post-settlement steer is ignored.
+    fake.emit({ type: "turn_completed", turnId: "d1", commandIds: ["t_f1"], result: { outcome: "success", backendSessionId: "cs_f1" } });
+    await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "t_f1")).toBe(true));
+    const doneFrame = frames.find((f) => f.type === "work:turn_done" && f.turnId === "t_f1");
+    expect(doneFrame?.type === "work:turn_done" ? doneFrame.usage?.inputTokens : 0).toBe(800);
+
+    const beforeSettledSteer = fake.sentMessages.length;
+    await mgr.handleCommand({ type: "work:steer", channelId: "ch_f", turnId: "t_f1", steerId: "s_late", prompt: "Too late" });
+    expect(fake.sentMessages).toHaveLength(beforeSettledSteer);
+
+    // 7. Stopping while driver permission is pending cancels driver input, clears pendingInput, and drops subsequent steers.
+    await mgr.handleCommand({
+      type: "work:send", channelId: "ch_f", turnId: "t_f2", cwd: repo,
+      runtime: "claude", model: "claude-sonnet-4-6", effort: "medium", externalSessionId: "cs_f1", prompt: "Warm turn 2",
+    });
+    fake.emit({
+      type: "input_requested",
+      request: { requestId: "acp:stop_test", kind: "approval", title: "Confirm rm", options: [{ id: "allow", label: "Allow", kind: "allow_once" }] },
+    });
+    await vi.waitFor(() => expect(frames.some((f) => f.type === "work:waiting_input" && f.pendingInput?.requestId === "acp:stop_test")).toBe(true));
+    await mgr.handleCommand({ type: "work:stop", channelId: "ch_f", turnId: "t_f2" });
+    expect(fake.inputResponses).toContainEqual({ requestId: "acp:stop_test" });
+    expect(frames.some((f) => f.type === "work:waiting_input" && f.turnId === "t_f2" && f.pendingInput === null)).toBe(true);
+
+    const beforeStoppedSteer = fake.sentMessages.length;
+    await mgr.handleCommand({ type: "work:steer", channelId: "ch_f", turnId: "t_f2", steerId: "s_after_stop", prompt: "Ignore after stop" });
+    expect(fake.sentMessages).toHaveLength(beforeStoppedSteer);
+
+    await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "t_f2" && f.status === "interrupted")).toBe(true));
+    await mgr.closeAll();
+  });
+
+  it("handles concurrent pendingInputs FIFO, pre-open reconcile during reset, reset_required steer preservation, serialized steers, anonymous tool finish matching, and 512KiB reconcile cap", async () => {
+    const repo = makeTempDir("alook-wt-p1p2-");
+    const frames: WorkUplinkFrame[] = [];
+    const fakes: FakeSession[] = [];
+    let releaseResetStop!: () => void;
+    let holdFirstStop = false;
+
+    const mgr = new WorkThreadManager({
+      streamFlushMs: 0,
+      stopGraceMs: 40,
+      sendFrame: (f) => {
+        expect(WorkUplinkFrameSchema.safeParse(f).success).toBe(true);
+        frames.push(f);
+      },
+      openSession: async (input) => {
+        const f = new FakeSession();
+        fakes.push(f);
+        const session = f.asWorkSession(input.backend);
+        const origStop = session.stop.bind(session);
+        session.stop = async (stopInput) => {
+          if (holdFirstStop && stopInput.reason === "reset") {
+            holdFirstStop = false;
+            await new Promise<void>((r) => { releaseResetStop = r; });
+          }
+          return origStop(stopInput);
+        };
+        return { ok: true, session, capabilities: {} as never };
+      },
+    });
+
+    // 1. P1-1: Concurrent input_requested queues FIFO; responding to first immediately promotes second; stop cancels all remaining.
+    await mgr.handleCommand({
+      type: "work:send", channelId: "ch_q", turnId: "t_q1", cwd: repo,
+      runtime: "agy", model: null, effort: null, externalSessionId: null, prompt: "concurrent perms",
+    });
+    const fake1 = fakes[0]!;
+    fake1.emit({ type: "input_requested", request: { requestId: "acp:1", kind: "approval", title: "Perm 1", options: [{ id: "allow", label: "Allow", kind: "allow_once" }] } });
+    fake1.emit({ type: "input_requested", request: { requestId: "acp:2", kind: "approval", title: "Perm 2", options: [{ id: "allow", label: "Allow", kind: "allow_once" }] } });
+    await vi.waitFor(() => expect(frames.filter((f) => f.type === "work:waiting_input")).toHaveLength(1));
+    expect(frames.find((f) => f.type === "work:waiting_input")).toMatchObject({ pendingInput: { requestId: "acp:1" } });
+
+    // Respond to first -> immediately promotes acp:2 without dropping to null.
+    await mgr.handleCommand({ type: "work:respond", channelId: "ch_q", turnId: "t_q1", requestId: "acp:1", optionId: "allow" });
+    expect(fake1.inputResponses).toEqual([{ requestId: "acp:1", optionId: "allow" }]);
+    expect(frames.filter((f) => f.type === "work:waiting_input").at(-1)).toMatchObject({ pendingInput: { requestId: "acp:2" } });
+    expect(mgr.buildReconcileFrame().activeTurns[0]).toMatchObject({ sessionPhase: "waiting_input", pendingInput: { requestId: "acp:2" } });
+
+    // Respond to second -> clears to null and returns to running.
+    await mgr.handleCommand({ type: "work:respond", channelId: "ch_q", turnId: "t_q1", requestId: "acp:2", optionId: "allow" });
+    expect(frames.filter((f) => f.type === "work:waiting_input").at(-1)).toMatchObject({ pendingInput: null });
+    expect(mgr.buildReconcileFrame().activeTurns[0]).toMatchObject({ sessionPhase: "running", pendingInput: null });
+
+    // P2-7: Anonymous tool-source pendingInput is NOT cleared by an unrelated tool_finished, only by matching tool name.
+    fake1.emit({ type: "tool_started", turnId: "d1", name: "AskUserQuestion", input: { question: "Pick one" } });
+    await vi.waitFor(() => expect(frames.filter((f) => f.type === "work:waiting_input").at(-1)).toMatchObject({ pendingInput: { kind: "question" } }));
+    fake1.emit({ type: "tool_finished", turnId: "d1", name: "Bash", outcome: "success", output: "ok" });
+    await new Promise((r) => setTimeout(r, 15));
+    expect(mgr.buildReconcileFrame().activeTurns[0]?.pendingInput?.kind).toBe("question");
+    fake1.emit({ type: "tool_finished", turnId: "d1", name: "AskUserQuestion", outcome: "success", output: "done" });
+    await vi.waitFor(() => expect(mgr.buildReconcileFrame().activeTurns[0]?.pendingInput).toBeNull());
+
+    // P2-5: Back-to-back mid-turn steers serialize strictly FIFO even when first send resolves asynchronously.
+    const steerOrder: string[] = [];
+    let releaseFirstSteer!: () => void;
+    fake1.sendImpl = async (msg) => {
+      steerOrder.push(`start:${msg.id}`);
+      if (msg.id === "fifo_1") await new Promise<void>((r) => { releaseFirstSteer = r; });
+      steerOrder.push(`end:${msg.id}`);
+      return { status: "accepted", delivery: "steer", commandId: msg.id, turnId: "d1" };
+    };
+    const pSteer1 = mgr.handleCommand({ type: "work:steer", channelId: "ch_q", turnId: "t_q1", steerId: "fifo_1", prompt: "one" });
+    await vi.waitFor(() => expect(releaseFirstSteer).toBeDefined());
+    const pSteer2 = mgr.handleCommand({ type: "work:steer", channelId: "ch_q", turnId: "t_q1", steerId: "fifo_2", prompt: "two" });
+    expect(steerOrder).toEqual(["start:fifo_1"]);
+    releaseFirstSteer();
+    await Promise.all([pSteer1, pSteer2]);
+    await vi.waitFor(() => expect(steerOrder).toEqual(["start:fifo_1", "end:fifo_1", "start:fifo_2", "end:fifo_2"]));
+    fake1.sendImpl = undefined;
+
+    fake1.emit({ type: "turn_completed", turnId: "d1", commandIds: ["t_q1"], result: { outcome: "success", backendSessionId: "s_q1" } });
+    await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "t_q1")).toBe(true));
+
+    // 2. P1-2: Pre-open reconcile while handleSend is awaiting closeSession("reset") BEFORE openSession runs!
+    holdFirstStop = true;
+    const resetSend = mgr.handleCommand({
+      type: "work:send", channelId: "ch_q", turnId: "t_q2", cwd: repo,
+      runtime: "claude", model: "claude-sonnet-4-6", effort: null, externalSessionId: null, prompt: "switch runtime",
+    });
+    await vi.waitFor(() => expect(releaseResetStop).toBeDefined());
+    expect(mgr.buildReconcileFrame().activeTurns).toContainEqual(expect.objectContaining({
+      channelId: "ch_q",
+      turnId: "t_q2",
+      runtime: "claude",
+      streamSeq: -1,
+      sessionPhase: "starting",
+    }));
+    releaseResetStop();
+    await resetSend;
+
+    // Concurrent driver inputs cancelled cleanly on work:stop (both acp:stop1 & acp:stop2).
+    const fake2 = fakes[1]!;
+    fake2.emit({ type: "input_requested", request: { requestId: "acp:stop1", kind: "approval", title: "S1", options: [{ id: "allow", label: "Allow", kind: "allow_once" }] } });
+    fake2.emit({ type: "input_requested", request: { requestId: "acp:stop2", kind: "approval", title: "S2", options: [{ id: "allow", label: "Allow", kind: "allow_once" }] } });
+    await vi.waitFor(() => expect(mgr.buildReconcileFrame().activeTurns.some((t) => t.pendingInput?.requestId === "acp:stop1")).toBe(true));
+    await mgr.handleCommand({ type: "work:stop", channelId: "ch_q", turnId: "t_q2" });
+    expect(fake2.inputResponses).toEqual([
+      { requestId: "acp:stop1" },
+      { requestId: "acp:stop2" },
+    ]);
+    await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "t_q2")).toBe(true));
+
+    // 3. P2-4: Buffered steer survives reset_required retry (attempt 0 -> attempt 1).
+    let retryAttempt = 0;
+    let releaseAttempt0!: () => void;
+    let retryFake1!: FakeSession;
+    const mgrRetry = new WorkThreadManager({
+      streamFlushMs: 0,
+      sendFrame: (f) => { expect(WorkUplinkFrameSchema.safeParse(f).success).toBe(true); },
+      openSession: async (input) => {
+        retryAttempt += 1;
+        const f = new FakeSession();
+        const session = f.asWorkSession(input.backend);
+        if (retryAttempt === 1) {
+          session.start = async () => {
+            await new Promise<void>((r) => { releaseAttempt0 = r; });
+            return {
+              status: "rejected",
+              reason: "runtime_unavailable",
+              error: { category: "runtime_unavailable", code: "reset_required", message: "missing", retryable: false },
+            };
+          };
+        } else {
+          retryFake1 = f;
+        }
+        return { ok: true, session, capabilities: {} as never };
+      },
+    });
+    const retrySend = mgrRetry.handleCommand({
+      type: "work:send", channelId: "ch_r", turnId: "t_r1", cwd: repo,
+      runtime: "codex-app", model: null, effort: null, externalSessionId: "stale", prompt: "hello",
+    });
+    await vi.waitFor(() => expect(releaseAttempt0).toBeDefined());
+    await mgrRetry.handleCommand({ type: "work:steer", channelId: "ch_r", turnId: "t_r1", steerId: "st_survive", prompt: "survive retry" });
+    releaseAttempt0();
+    await retrySend;
+    await vi.waitFor(() => expect(retryFake1.sentMessages).toEqual([{ id: "st_survive", text: "survive retry", delivery: "steer_only" }]));
+    await mgrRetry.closeAll();
+
+    // 4. P1-2 & P2-2: 32 active turns each with 200 tool_call blocks keep total work:reconcile frame <= 512 KiB UTF-8.
+    const bigFakes: FakeSession[] = [];
+    const mgrBig = new WorkThreadManager({
+      maxSessions: 40,
+      streamFlushMs: 0,
+      sendFrame: () => {},
+      openSession: async (input) => {
+        const f = new FakeSession();
+        bigFakes.push(f);
+        return { ok: true, session: f.asWorkSession(input.backend), capabilities: {} as never };
+      },
+    });
+    for (let i = 0; i < 32; i += 1) {
+      await mgrBig.handleCommand({
+        type: "work:send", channelId: `ch_big_${i}`, turnId: `t_big_${i}`, cwd: repo,
+        runtime: "claude", model: null, effort: null, externalSessionId: null, prompt: "big",
+      });
+      for (let j = 0; j < 200; j += 1) {
+        bigFakes[i]!.emit({ type: "tool_started", turnId: "d", callId: `tc_${i}_${j}`, name: "Edit", input: { file_path: `/repo/f${j}.ts` } });
+      }
+    }
+    await vi.waitFor(() => expect(mgrBig.buildReconcileFrame().activeTurns.every((t) => t.streamSeq === 200)).toBe(true));
+    const bigReconcile = mgrBig.buildReconcileFrame();
+    expect(WorkUplinkFrameSchema.safeParse(bigReconcile).success).toBe(true);
+    expect(bigReconcile.activeTurns).toHaveLength(32);
+    expect(Buffer.byteLength(JSON.stringify(bigReconcile), "utf8")).toBeLessThanOrEqual(512 * 1024);
+    await mgrBig.closeAll();
+
+    // 5. P1-3(a,b,c) & P2-2:
+    //    (a) Reconnect during reset_required closeSession still includes retrying turn in reconcile.
+    //    (b) Concurrent work:send(T2) while T1 is opening does NOT overwrite T1 in reconcile.
+    //    (c) beginShutdown() during reset_required closeSession emits zero post-shutdown work:session frames.
+    let releaseOpenT1!: () => void;
+    const mgrConcurrent = new WorkThreadManager({
+      streamFlushMs: 0,
+      sendFrame: () => {},
+      openSession: async (input) => {
+        await new Promise<void>((r) => { releaseOpenT1 = r; });
+        return { ok: true, session: new FakeSession().asWorkSession(input.backend), capabilities: {} as never };
+      },
+    });
+    const sendT1 = mgrConcurrent.handleCommand({
+      type: "work:send", channelId: "ch_c", turnId: "t_c1", cwd: repo,
+      runtime: "claude", model: null, effort: null, externalSessionId: null, prompt: "first",
+    });
+    await vi.waitFor(() => expect(releaseOpenT1).toBeDefined());
+    const sendT2 = mgrConcurrent.handleCommand({
+      type: "work:send", channelId: "ch_c", turnId: "t_c2", cwd: repo,
+      runtime: "claude", model: null, effort: null, externalSessionId: null, prompt: "second",
+    });
+    // Head of FIFO pendingStartMeta stays T1 (not overwritten by T2).
+    expect(mgrConcurrent.buildReconcileFrame().activeTurns).toContainEqual(
+      expect.objectContaining({ channelId: "ch_c", turnId: "t_c1", sessionPhase: "starting" }),
+    );
+    releaseOpenT1();
+    await Promise.all([sendT1, sendT2]);
+    await mgrConcurrent.closeAll();
+
+    let releaseResetClose!: () => void;
+    let resetFramesAfterShutdown = 0;
+    let shutdownTriggered = false;
+    const mgrResetGap = new WorkThreadManager({
+      streamFlushMs: 0,
+      sendFrame: (f) => {
+        if (shutdownTriggered && f.type === "work:session") resetFramesAfterShutdown += 1;
+      },
+      openSession: async (input) => {
+        const f = new FakeSession();
+        const session = f.asWorkSession(input.backend);
+        session.start = async () => ({
+          status: "rejected",
+          reason: "runtime_unavailable",
+          error: { category: "runtime_unavailable", code: "reset_required", message: "missing", retryable: false },
+        });
+        const origStop = session.stop.bind(session);
+        session.stop = async (stopInput) => {
+          if (stopInput.reason === "reset") await new Promise<void>((r) => { releaseResetClose = r; });
+          return origStop(stopInput);
+        };
+        return { ok: true, session, capabilities: {} as never };
+      },
+    });
+    const resetGapSend = mgrResetGap.handleCommand({
+      type: "work:send", channelId: "ch_rg", turnId: "t_rg1", cwd: repo,
+      runtime: "codex-app", model: null, effort: null, externalSessionId: "stale_rg", prompt: "retry",
+    });
+    await vi.waitFor(() => expect(releaseResetClose).toBeDefined());
+    // Reconcile during reset_required closeSession still includes t_rg1 with zero gap.
+    expect(mgrResetGap.buildReconcileFrame().activeTurns).toContainEqual(
+      expect.objectContaining({ channelId: "ch_rg", turnId: "t_rg1", sessionPhase: "starting" }),
+    );
+    // beginShutdown during reset_required retry emits zero post-shutdown work:session frames.
+    shutdownTriggered = true;
+    mgrResetGap.beginShutdown();
+    releaseResetClose();
+    await resetGapSend;
+    await mgrResetGap.closeAll();
+    expect(resetFramesAfterShutdown).toBe(0);
+
+    // P2-2: Overflow beyond 32 queued driver inputs cancels the 33rd immediately.
+    const overflowFake = new FakeSession();
+    const overflowFrames: WorkUplinkFrame[] = [];
+    const mgrOverflow = new WorkThreadManager({
+      streamFlushMs: 0,
+      stopGraceMs: 200,
+      sendFrame: (f) => { overflowFrames.push(f); },
+      openSession: async (input) => ({ ok: true, session: overflowFake.asWorkSession(input.backend), capabilities: {} as never }),
+    });
+    await mgrOverflow.handleCommand({
+      type: "work:send", channelId: "ch_ov", turnId: "t_ov1", cwd: repo,
+      runtime: "agy", model: null, effort: null, externalSessionId: null, prompt: "overflow",
+    });
+    for (let i = 1; i <= 33; i += 1) {
+      overflowFake.emit({
+        type: "input_requested",
+        request: { requestId: `acp:ov_${i}`, kind: "approval", title: `P${i}`, options: [{ id: "allow", label: "Allow", kind: "allow_once" }] },
+      });
+    }
+    await vi.waitFor(() => expect(overflowFake.inputResponses).toContainEqual({ requestId: "acp:ov_33" }));
+
+    // Late input_requested & interactive tool_started after work:stop: immediately cancel driver input and emit zero waiting_input.
+    await mgrOverflow.handleCommand({ type: "work:stop", channelId: "ch_ov", turnId: "t_ov1" });
+    const waitFramesAfterStop = overflowFrames.filter((f) => f.type === "work:waiting_input").length;
+    overflowFake.emit({
+      type: "input_requested",
+      request: { requestId: "acp:late_after_stop", kind: "approval", title: "Late", options: [{ id: "allow", label: "Allow", kind: "allow_once" }] },
+    });
+    overflowFake.emit({
+      type: "tool_started",
+      turnId: "d1",
+      callId: "late_q",
+      name: "AskUserQuestion",
+      input: { question: "Late question?" },
+    });
+    await vi.waitFor(() => expect(overflowFake.inputResponses).toContainEqual({ requestId: "acp:late_after_stop" }));
+    expect(overflowFrames.filter((f) => f.type === "work:waiting_input")).toHaveLength(waitFramesAfterStop);
+
+    // Late input_requested when no active turn exists (!turn) immediately cancels without emitting waiting_input.
+    overflowFake.emit({ type: "turn_completed", turnId: "d1", commandIds: ["t_ov1"], result: { outcome: "interrupted", backendSessionId: "s_ov" } });
+    await vi.waitFor(() => expect(overflowFrames.some((f) => f.type === "work:turn_done" && f.turnId === "t_ov1")).toBe(true));
+    overflowFake.emit({
+      type: "input_requested",
+      request: { requestId: "acp:after_idle", kind: "approval", title: "Idle perm", options: [{ id: "allow", label: "Allow", kind: "allow_once" }] },
+    });
+    await vi.waitFor(() => expect(overflowFake.inputResponses).toContainEqual({ requestId: "acp:after_idle" }));
+    expect(overflowFrames.filter((f) => f.type === "work:waiting_input")).toHaveLength(waitFramesAfterStop);
+
+    await mgrOverflow.closeAll();
+
+    await mgr.closeAll();
   });
 });

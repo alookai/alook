@@ -1,7 +1,7 @@
 import type { ExecutionOutcome } from "@alook/agent-driver";
 import {
-  WORK_STREAM_PATCH_MAX_BYTES, WORK_TURN_MAX_BLOCKS, clampWorkTurnBlock, clampWorkTurnEmbed, truncateUtf8,
-  type WorkToolCallBlock, type WorkToolStatus, type WorkTurnBlock, type WorkTurnTerminalStatus, type WorkUplinkFrame,
+  WORK_STREAM_PATCH_MAX_BYTES, WORK_TURN_EMBED_MAX_BYTES, WORK_TURN_MAX_BLOCKS, clampWorkTurnBlock, clampWorkTurnEmbed, truncateUtf8,
+  type WorkSessionUsage, type WorkToolCallBlock, type WorkToolStatus, type WorkTurnBlock, type WorkTurnTerminalStatus, type WorkUplinkFrame,
 } from "@alook/shared/community-cli-contract";
 import { classifyToolCategory, extractToolDiff, extractToolTarget, formatToolOutputPreview } from "./tool-normalizer.js";
 
@@ -55,6 +55,57 @@ function fitToolPatch(blockIndex: number, block: WorkToolCallBlock): WorkToolCal
     if (Buffer.byteLength(JSON.stringify({ op: "tool_upsert", blockIndex, block: cur }), "utf8") <= WORK_STREAM_PATCH_MAX_BYTES) return cur;
   }
   return { kind: "tool_call", callId: cur.callId, name: cur.name, category: cur.category, status: cur.status };
+}
+
+export function clampBlocksPreservingIndices(blocks: readonly WorkTurnBlock[], maxBytes = WORK_TURN_EMBED_MAX_BYTES): WorkTurnBlock[] {
+  const out: WorkTurnBlock[] = blocks.slice(0, WORK_TURN_MAX_BLOCKS).map((b) => clampWorkTurnBlock({ ...b }));
+  const sizes = out.map((b) => Buffer.byteLength(JSON.stringify(b), "utf8"));
+  let totalBytes = 2 + sizes.reduce((sum, n) => sum + n, 0) + Math.max(0, out.length - 1);
+  if (totalBytes <= maxBytes) return out;
+  const setBlock = (i: number, next: WorkTurnBlock) => {
+    const nextSize = Buffer.byteLength(JSON.stringify(next), "utf8");
+    totalBytes += nextSize - sizes[i]!;
+    sizes[i] = nextSize;
+    out[i] = next;
+  };
+  for (let i = 0; i < out.length && totalBytes > maxBytes; i += 1) {
+    const b = out[i]!;
+    if (b.kind === "tool_call" && b.outputPreview) setBlock(i, { ...b, outputPreview: undefined });
+  }
+  for (let i = 0; i < out.length && totalBytes > maxBytes; i += 1) {
+    const b = out[i]!;
+    if (b.kind === "tool_call" && b.diff?.preview) setBlock(i, { ...b, diff: { added: b.diff.added, removed: b.diff.removed } });
+  }
+  for (const limit of [256, 64, 0]) {
+    for (let i = 0; i < out.length && totalBytes > maxBytes; i += 1) {
+      const b = out[i]!;
+      if (b.kind === "reasoning" && Buffer.byteLength(b.text, "utf8") > limit) {
+        setBlock(i, { kind: "reasoning", text: limit > 0 ? `${truncateUtf8(b.text, limit)}…` : "" });
+      }
+    }
+  }
+  while (totalBytes > maxBytes) {
+    let bestIdx = -1;
+    let bestBytes = 0;
+    for (let i = 0; i < out.length; i += 1) {
+      const b = out[i]!;
+      if (b.kind === "text") {
+        const len = Buffer.byteLength(b.text, "utf8");
+        if (len > bestBytes) { bestBytes = len; bestIdx = i; }
+      }
+    }
+    if (bestIdx < 0 || bestBytes === 0) break;
+    const target = out[bestIdx] as Extract<WorkTurnBlock, { kind: "text" }>;
+    const nextLimit = bestBytes <= 16 ? 0 : Math.floor(bestBytes / 2);
+    setBlock(bestIdx, { kind: "text", text: nextLimit > 0 ? truncateUtf8(target.text, nextLimit) : "" });
+  }
+  for (let i = 0; i < out.length && totalBytes > maxBytes; i += 1) {
+    const b = out[i]!;
+    if (b.kind === "tool_call" && (b.target || b.diff || b.durationMs !== undefined)) {
+      setBlock(i, { kind: "tool_call", callId: b.callId, name: b.name, category: b.category, status: b.status });
+    }
+  }
+  return out;
 }
 
 export class TurnStreamBridge {
@@ -137,9 +188,24 @@ export class TurnStreamBridge {
     this.emitPatch({ op: "tool_upsert", blockIndex, block });
   }
 
+  snapshot(): { streamSeq: number; blocks: WorkTurnBlock[] } {
+    const cloned: WorkTurnBlock[] = this.blocks.slice(0, WORK_TURN_MAX_BLOCKS).map((b) => ({ ...b }));
+    if (this.pendingDelta?.text) {
+      const target = cloned[this.pendingDelta.blockIndex];
+      if (target && (target.kind === "text" || target.kind === "reasoning") && target.text.endsWith(this.pendingDelta.text)) {
+        target.text = target.text.slice(0, target.text.length - this.pendingDelta.text.length);
+      }
+    }
+    const clamped = clampBlocksPreservingIndices(cloned, WORK_TURN_EMBED_MAX_BYTES);
+    return {
+      streamSeq: this.streamSeq > 0 ? this.streamSeq : -1,
+      blocks: Buffer.byteLength(JSON.stringify(clamped), "utf8") <= 65_536 ? clamped : [],
+    };
+  }
+
   buildDoneFrame(meta: {
     status: WorkTurnTerminalStatus; resolvedModel?: string | null; resolvedEffort?: string | null;
-    gitBranch?: string | null; externalSessionId?: string | null; error?: string;
+    gitBranch?: string | null; externalSessionId?: string | null; usage?: WorkSessionUsage; error?: string;
   }): WorkTurnDoneFrame {
     this.flushPendingDelta();
     this.dispose();
@@ -157,7 +223,9 @@ export class TurnStreamBridge {
     const clamped = clampWorkTurnEmbed({
       kind: "work_turn", turnId: this.opts.turnId, runtime: this.opts.runtime,
       model: resolvedModel, effort: resolvedEffort,
-      status: meta.status, error: meta.error ?? null, blocks: settledBlocks,
+      status: meta.status, error: meta.error ?? null,
+      ...(meta.usage ? { usage: meta.usage } : {}),
+      blocks: settledBlocks,
     });
     const finalText = clamped.blocks.filter((b): b is Extract<WorkTurnBlock, { kind: "text" }> => b.kind === "text").map((b) => b.text).join("\n\n");
     return {
@@ -167,6 +235,7 @@ export class TurnStreamBridge {
       ...(resolvedEffort ? { resolvedEffort } : {}),
       ...(meta.gitBranch !== undefined ? { gitBranch: meta.gitBranch } : {}),
       ...(externalSessionId ? { externalSessionId } : {}),
+      ...(meta.usage ? { usage: meta.usage } : {}),
       ...(clamped.error ? { error: clamped.error } : {}),
     };
   }

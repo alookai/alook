@@ -31,6 +31,7 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
   const [addProjectOpen, setAddProjectOpen] = useState(false)
   const defaultMachine = useMemo(() => machines.find((m) => isPresenceOnline(m.status)) ?? machines[0], [machines])
   const threads = useMemo(() => data?.threads ?? [], [data?.threads])
+  const activeThreads = useMemo(() => threads.filter((t) => !t.archivedAt), [threads])
   const hasActiveThread = useMemo(
     () => Boolean(channelId && threads.some((t) => t.channelId === channelId)),
     [channelId, threads],
@@ -41,7 +42,7 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
     userId: currentUser.id,
     channelId,
     hasActiveThread,
-    firstChannelId: threads[0]?.channelId ?? null,
+    firstChannelId: activeThreads[0]?.channelId ?? null,
     routeCommitted,
     onReplace: handleReplaceRoute,
   })
@@ -57,9 +58,9 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
       router.replace(COMMUNITY_COLD_ENTRY_FALLBACK)
       return
     }
-    const fallback = threads.find((t) => t.channelId !== channelId)
+    const fallback = activeThreads.find((t) => t.channelId !== channelId)
     router.replace(fallback ? workThreadHref(fallback.channelId) : workThreadsHref())
-  }, [channelId, currentUser.id, router, threads])
+  }, [activeThreads, channelId, currentUser.id, router])
 
   const openThread = useCallback(async (input: { projectId: string | null; machineId: string | null; cwd: string | null; runtime?: string | null }) => {
     const targetMachine = (input.machineId ? machines.find((m) => m.id === input.machineId) : undefined) ?? defaultMachine

@@ -36,18 +36,32 @@ type PendingCwdCheck = {
   timer: ReturnType<typeof setTimeout>
 }
 
+interface WorkDispatchedTurn {
+  turnId: string
+  status: "running" | "waiting_input"
+  sockets: ReadonlySet<WebSocket> | null
+}
+
 export interface WorkMachineState {
   liveTurns: Map<string, WorkLiveTurnSnapshot>
+  dispatchedTurns: Map<string, WorkDispatchedTurn>
   pendingCwdChecks: Map<string, PendingCwdCheck>
   /** Monotonic counter bumped on every live-turn lifecycle transition (send/done/close/offline). */
   lifecycleEpoch: number
+  /** Monotonic counter bumped only on machine offline/disconnect. */
+  offlineEpoch: number
+  /** Per-machine FIFO serialization tail for lifecycle D1 mutations (turn_done/reconcile/waiting_input). */
+  lifecycleQueue: Promise<void>
 }
 
 export function createWorkMachineState(): WorkMachineState {
   return {
     liveTurns: new Map(),
+    dispatchedTurns: new Map(),
     pendingCwdChecks: new Map(),
     lifecycleEpoch: 0,
+    offlineEpoch: 0,
+    lifecycleQueue: Promise.resolve(),
   }
 }
 
@@ -61,6 +75,36 @@ function setLiveTurn(state: WorkMachineState, snapshot: WorkLiveTurnSnapshot): v
     if (oldestKey !== undefined) state.liveTurns.delete(oldestKey)
   }
   state.liveTurns.set(snapshot.channelId, snapshot)
+}
+
+function setDispatchedTurn(state: WorkMachineState, channelId: string, entry: WorkDispatchedTurn): void {
+  if (!state.dispatchedTurns.has(channelId) && state.dispatchedTurns.size >= MAX_LIVE_TURNS_PER_MACHINE) {
+    const oldestKey = state.dispatchedTurns.keys().next().value
+    if (oldestKey !== undefined) state.dispatchedTurns.delete(oldestKey)
+  }
+  state.dispatchedTurns.set(channelId, entry)
+}
+
+function getLiveMachineSockets(context: WsDurableContext): ReadonlySet<WebSocket> | null {
+  if (typeof context.ctx?.getWebSockets !== "function") return null
+  const sockets = new Set<WebSocket>()
+  for (const ws of context.ctx.getWebSockets()) {
+    const attachment = ws.deserializeAttachment?.() as { type?: string; authenticated?: boolean } | null | undefined
+    if (attachment?.type === "community-machine" && attachment.authenticated) {
+      sockets.add(ws)
+    }
+  }
+  return sockets.size > 0 ? sockets : null
+}
+
+function enqueueWorkLifecycle<T>(state: WorkMachineState | null, task: () => Promise<T>): Promise<T> {
+  if (!state) return task()
+  const next = state.lifecycleQueue.then(task, task)
+  state.lifecycleQueue = next.then(
+    () => undefined,
+    () => undefined,
+  )
+  return next
 }
 
 export async function handleMachineWorkFetch(
@@ -116,15 +160,24 @@ export async function handleMachineWorkFetch(
         blocks: [],
         startedAt: new Date().toISOString(),
       })
+      setDispatchedTurn(state, cmd.channelId, {
+        turnId: cmd.turnId,
+        status: "running",
+        sockets: getLiveMachineSockets(context),
+      })
     } else if (cmd.type === "work:session_close" && state) {
       state.lifecycleEpoch += 1
       state.liveTurns.delete(cmd.channelId)
+      state.dispatchedTurns.delete(cmd.channelId)
     }
 
     const receipt = forward(JSON.stringify(cmd))
     if (cmd.type === "work:send" && receipt.sent === 0 && state) {
       state.lifecycleEpoch += 1
-      state.liveTurns.delete(cmd.channelId)
+      const live = state.liveTurns.get(cmd.channelId)
+      if (live && live.turnId === cmd.turnId) state.liveTurns.delete(cmd.channelId)
+      const dispatched = state.dispatchedTurns.get(cmd.channelId)
+      if (dispatched && dispatched.turnId === cmd.turnId) state.dispatchedTurns.delete(cmd.channelId)
     }
     return Response.json(receipt)
   }
@@ -266,274 +319,359 @@ export async function handleWorkUplinkFrame(
   }
 
   if (frame.type === "work:waiting_input") {
-    if (state) {
-      const live = state.liveTurns.get(frame.channelId)
-      if (live && live.turnId === frame.turnId) {
-        live.pendingInput = frame.pendingInput
-        live.sessionPhase = frame.pendingInput ? "waiting_input" : "running"
+    return enqueueWorkLifecycle(state, async () => {
+      if (state) {
+        const live = state.liveTurns.get(frame.channelId)
+        if (live && live.turnId === frame.turnId) {
+          live.pendingInput = frame.pendingInput
+          live.sessionPhase = frame.pendingInput ? "waiting_input" : "running"
+        }
+        const dispatched = state.dispatchedTurns.get(frame.channelId)
+        if (dispatched && dispatched.turnId === frame.turnId) {
+          dispatched.status = frame.pendingInput ? "waiting_input" : "running"
+        }
       }
-    }
-    const updated = await queries.communityWorkThread.setWorkThreadWaitingInput(db, {
-      channelId: frame.channelId,
-      machineId: identity.machineId,
-      turnId: frame.turnId,
-      waiting: frame.pendingInput !== null,
-    })
-    if (updated) {
-      await notifyUserDO(context, identity.userId, {
-        type: WS_EVENTS.WORK_THREAD_UPDATED,
-        channelId: updated.channelId,
-        thread: {
-          ...queries.communityWorkThread.toWorkThreadSummary(updated),
-          pendingInput: frame.pendingInput,
-          sessionPhase: frame.pendingInput ? "waiting_input" : "running",
-        },
+      const updated = await queries.communityWorkThread.setWorkThreadWaitingInput(db, {
+        channelId: frame.channelId,
+        machineId: identity.machineId,
+        turnId: frame.turnId,
+        waiting: frame.pendingInput !== null,
       })
-    }
-    return true
+      if (updated) {
+        await notifyUserDO(context, identity.userId, {
+          type: WS_EVENTS.WORK_THREAD_UPDATED,
+          channelId: updated.channelId,
+          thread: {
+            ...queries.communityWorkThread.toWorkThreadSummary(updated),
+            pendingInput: frame.pendingInput,
+            sessionPhase: frame.pendingInput ? "waiting_input" : "running",
+          },
+        })
+      }
+      return true
+    })
   }
 
   if (frame.type === "work:reconcile") {
+    return enqueueWorkLifecycle(state, async () => {
+      const activeByChannel = new Map(frame.activeTurns.map((t) => [t.channelId, t]))
+      const mergedActiveByChannel = new Map<string, { channelId: string; turnId: string; waiting: boolean }>()
+      for (const t of frame.activeTurns) {
+        mergedActiveByChannel.set(t.channelId, {
+          channelId: t.channelId,
+          turnId: t.turnId,
+          waiting: Boolean(t.pendingInput),
+        })
+      }
+
+      const preservedDispatched = new Map<string, WorkDispatchedTurn>()
+      const startOfflineEpoch = state?.offlineEpoch ?? 0
+      if (state) {
+        for (const [channelId, entry] of state.dispatchedTurns) {
+          if (ws && entry.sockets && !entry.sockets.has(ws)) {
+            state.dispatchedTurns.delete(channelId)
+            continue
+          }
+          preservedDispatched.set(channelId, entry)
+          const existing = mergedActiveByChannel.get(channelId)
+          if (!existing || existing.turnId !== entry.turnId) {
+            mergedActiveByChannel.set(channelId, {
+              channelId,
+              turnId: entry.turnId,
+              waiting: entry.status === "waiting_input",
+            })
+          }
+        }
+        state.lifecycleEpoch += 1
+        for (const [channelId, live] of state.liveTurns) {
+          const dispatched = preservedDispatched.get(channelId)
+          if (dispatched && dispatched.turnId === live.turnId) continue
+          const reported = activeByChannel.get(channelId)
+          if (reported && reported.turnId === live.turnId) continue
+          state.liveTurns.delete(channelId)
+        }
+      }
+
+      const { reconciledFailed, reconciledActive } = await queries.communityWorkThread.reconcileMachineWorkThreads(db, {
+        machineId: identity.machineId,
+        activeTurns: Array.from(mergedActiveByChannel.values()),
+        reason: "Session interrupted before completion",
+      })
+
+      for (const thread of reconciledActive) {
+        const reported = activeByChannel.get(thread.channelId)
+        const currentDispatched = state?.dispatchedTurns.get(thread.channelId)
+        if (currentDispatched && thread.activeTurnId && currentDispatched.turnId !== thread.activeTurnId) {
+          continue
+        }
+        if (
+          state
+          && state.offlineEpoch === startOfflineEpoch
+          && reported
+          && thread.ownerUserId === identity.userId
+          && thread.activeTurnId === reported.turnId
+        ) {
+          const currentLive = state.liveTurns.get(thread.channelId)
+          if (!currentLive || currentLive.turnId !== reported.turnId || reported.streamSeq >= currentLive.streamSeq) {
+            const clampedBlocks = utf8ByteLength(JSON.stringify(reported.blocks)) <= 65_536 ? reported.blocks : []
+            setLiveTurn(state, {
+              channelId: reported.channelId,
+              turnId: reported.turnId,
+              runtime: reported.runtime,
+              model: reported.model ?? thread.model,
+              effort: reported.effort ?? thread.effort,
+              streamSeq: reported.streamSeq,
+              blocks: clampedBlocks,
+              startedAt: reported.startedAt,
+              ...(reported.pendingInput !== undefined ? { pendingInput: reported.pendingInput } : {}),
+              ...(reported.sessionPhase !== undefined ? { sessionPhase: reported.sessionPhase } : {}),
+              ...(reported.usage !== undefined ? { usage: reported.usage } : {}),
+              ...(reported.subagents !== undefined ? { subagents: reported.subagents } : {}),
+            })
+          }
+        }
+        const live = state?.liveTurns.get(thread.channelId)
+        const liveOverlay = !reported && live && live.turnId === thread.activeTurnId ? live : undefined
+        const pendingInput = reported?.pendingInput !== undefined ? reported.pendingInput : liveOverlay?.pendingInput
+        const sessionPhase = reported?.sessionPhase !== undefined ? reported.sessionPhase : liveOverlay?.sessionPhase
+        const subagents = reported?.subagents !== undefined ? reported.subagents : liveOverlay?.subagents
+        await notifyUserDO(context, thread.ownerUserId, {
+          type: WS_EVENTS.WORK_THREAD_UPDATED,
+          channelId: thread.channelId,
+          thread: {
+            ...queries.communityWorkThread.toWorkThreadSummary(thread),
+            ...(pendingInput !== undefined ? { pendingInput } : {}),
+            ...(sessionPhase !== undefined ? { sessionPhase } : {}),
+            ...(subagents !== undefined ? { subagents } : {}),
+          },
+        })
+      }
+
+      for (const thread of reconciledFailed) {
+        if (state?.dispatchedTurns.has(thread.channelId)) {
+          continue
+        }
+        if (state) {
+          state.liveTurns.delete(thread.channelId)
+        }
+        await notifyUserDO(context, thread.ownerUserId, {
+          type: WS_EVENTS.WORK_THREAD_UPDATED,
+          channelId: thread.channelId,
+          thread: queries.communityWorkThread.toWorkThreadSummary(thread),
+        })
+      }
+      return true
+    })
+  }
+
+  // work:turn_done — serialize with work:reconcile per machine and bump lifecycleEpoch
+  // before D1 persistence so in-flight work:stream recovery cannot resurrect liveTurns.
+  return enqueueWorkLifecycle(state, async () => {
     if (state) {
       state.lifecycleEpoch += 1
-      state.liveTurns.clear()
+      const live = state.liveTurns.get(frame.channelId)
+      if (live && live.turnId === frame.turnId) state.liveTurns.delete(frame.channelId)
     }
-    const activeEntries = frame.activeTurns.map((t) => ({
-      channelId: t.channelId,
-      turnId: t.turnId,
-      waiting: Boolean(t.pendingInput),
-    }))
-    const { reconciledFailed, reconciledActive } = await queries.communityWorkThread.reconcileMachineWorkThreads(db, {
-      machineId: identity.machineId,
-      activeTurns: activeEntries,
-      reason: "Session interrupted before completion",
-    })
-    const activeByChannel = new Map(frame.activeTurns.map((t) => [t.channelId, t]))
-    for (const thread of reconciledActive) {
-      const reported = activeByChannel.get(thread.channelId)
-      if (state && reported && thread.ownerUserId === identity.userId && thread.activeTurnId === reported.turnId) {
-        const clampedBlocks = utf8ByteLength(JSON.stringify(reported.blocks)) <= 65_536 ? reported.blocks : []
-        setLiveTurn(state, {
-          channelId: reported.channelId,
-          turnId: reported.turnId,
-          runtime: reported.runtime,
-          model: reported.model ?? thread.model,
-          effort: reported.effort ?? thread.effort,
-          streamSeq: reported.streamSeq,
-          blocks: clampedBlocks,
-          startedAt: reported.startedAt,
-          ...(reported.pendingInput !== undefined ? { pendingInput: reported.pendingInput } : {}),
-          ...(reported.sessionPhase !== undefined ? { sessionPhase: reported.sessionPhase } : {}),
-          ...(reported.usage !== undefined ? { usage: reported.usage } : {}),
-          ...(reported.subagents !== undefined ? { subagents: reported.subagents } : {}),
-        })
+    let committed: Awaited<ReturnType<typeof queries.communityWorkThread.completeWorkTurn>>
+    try {
+      committed = await queries.communityWorkThread.completeWorkTurn(db, {
+        channelId: frame.channelId,
+        machineId: identity.machineId,
+        turnId: frame.turnId,
+        status: frame.status,
+        blocks: frame.blocks,
+        finalText: frame.finalText,
+        resolvedModel: frame.resolvedModel,
+        resolvedEffort: frame.resolvedEffort,
+        gitBranch: frame.gitBranch,
+        externalSessionId: frame.externalSessionId,
+        usage: frame.usage,
+        error: frame.error,
+      })
+    } finally {
+      if (state) {
+        const liveAfter = state.liveTurns.get(frame.channelId)
+        if (liveAfter && liveAfter.turnId === frame.turnId) state.liveTurns.delete(frame.channelId)
+        const dispatchedAfter = state.dispatchedTurns.get(frame.channelId)
+        if (dispatchedAfter && dispatchedAfter.turnId === frame.turnId) state.dispatchedTurns.delete(frame.channelId)
       }
-      await notifyUserDO(context, thread.ownerUserId, {
-        type: WS_EVENTS.WORK_THREAD_UPDATED,
-        channelId: thread.channelId,
-        thread: {
-          ...queries.communityWorkThread.toWorkThreadSummary(thread),
-          ...(reported?.pendingInput !== undefined ? { pendingInput: reported.pendingInput } : {}),
-          ...(reported?.sessionPhase !== undefined ? { sessionPhase: reported.sessionPhase } : {}),
-          ...(reported?.subagents !== undefined ? { subagents: reported.subagents } : {}),
-        },
-      })
     }
-    for (const thread of reconciledFailed) {
-      await notifyUserDO(context, thread.ownerUserId, {
-        type: WS_EVENTS.WORK_THREAD_UPDATED,
-        channelId: thread.channelId,
-        thread: queries.communityWorkThread.toWorkThreadSummary(thread),
+    if (!committed) return true
+
+    if (!committed.isDuplicate && committed.message.authorProfile) {
+      const profile = committed.message.authorProfile.resourceProfile
+      let parsedEmbeds: unknown[] | undefined
+      if (committed.message.embeds) {
+        try {
+          const raw = JSON.parse(committed.message.embeds) as unknown
+          if (Array.isArray(raw)) parsedEmbeds = raw
+        } catch { /* ignore malformed */ }
+      }
+      const buildMessageCreate = (content: string, embeds?: unknown[]): CommunityMessageCreate => ({
+        type: WS_EVENTS.MESSAGE_CREATE,
+        channelId: committed.thread.channelId,
+        message: {
+          id: committed.message.id,
+          channelId: committed.thread.channelId,
+          seq: committed.message.seq,
+          authorId: committed.message.authorId,
+          authorName: profile.name,
+          authorAvatar: profile.avatar,
+          authorAvatarVersion: profile.avatarVersion,
+          createdAt: committed.message.createdAt,
+          type: "chat",
+          content,
+          replyToId: null,
+          clientNonce: null,
+          attachments: [],
+          ...(embeds ? { embeds } : {}),
+        },
+        profiles: [profile],
       })
+      const primaryEmbed = parsedEmbeds?.[0] && typeof parsedEmbeds[0] === "object"
+        ? (parsedEmbeds[0] as WorkTurnEmbed)
+        : undefined
+      const slimEmbed = primaryEmbed ? clampWorkTurnEmbed(primaryEmbed, 8_192) : undefined
+      const minimalEmbed: WorkTurnEmbed | undefined = primaryEmbed
+        ? clampWorkTurnEmbed({ ...primaryEmbed, blocks: [] }, 1_024)
+        : undefined
+      let msgEvent = buildMessageCreate(committed.message.content, parsedEmbeds)
+      if (!encodeCommunityBrowserEvent(msgEvent).ok && slimEmbed) {
+        // Fit within 64 KiB browser WS frame by compacting tool previews in the live push (full embed remains in D1).
+        msgEvent = buildMessageCreate(committed.message.content, [slimEmbed])
+      }
+      if (!encodeCommunityBrowserEvent(msgEvent).ok) {
+        // Multi-byte or heavily escaped finalText can exceed 64 KiB: preserve the work_turn discriminator
+        // embed while trimming the live WS content preview (full content + embed stay intact in D1).
+        const preservedEmbeds = minimalEmbed ? [minimalEmbed] : undefined
+        for (const byteBudget of [32_000, 12_000, 4_000, 512]) {
+          const preview = truncateUtf8(committed.message.content, byteBudget)
+          msgEvent = buildMessageCreate(preview, preservedEmbeds)
+          if (encodeCommunityBrowserEvent(msgEvent).ok) break
+        }
+      }
+      if (encodeCommunityBrowserEvent(msgEvent).ok) {
+        await notifyUserDO(context, identity.userId, msgEvent)
+      }
+    }
+
+    await notifyUserDO(context, identity.userId, {
+      type: WS_EVENTS.WORK_THREAD_UPDATED,
+      channelId: committed.thread.channelId,
+      thread: {
+        ...queries.communityWorkThread.toWorkThreadSummary(committed.thread),
+        pendingInput: null,
+        sessionPhase: "warm",
+      },
+    })
+
+    // Auto-drain next queued follow-up prompt after a normal completed turn (never after Stop/interrupted).
+    if (
+      !committed.isDuplicate
+      && frame.status === "completed"
+      && (committed.thread.queuedPrompts?.length ?? 0) > 0
+      && ws
+      && ws.readyState === WebSocket.OPEN
+    ) {
+      const nextTurnId = crypto.randomUUID().replaceAll("-", "").slice(0, 21)
+      const popped = await queries.communityWorkThread.popAndStartQueuedWorkTurn(db, {
+        channelId: committed.thread.channelId,
+        machineId: identity.machineId,
+        turnId: nextTurnId,
+      })
+      if (popped) {
+        if (state) {
+          state.lifecycleEpoch += 1
+          setLiveTurn(state, {
+            channelId: popped.thread.channelId,
+            turnId: nextTurnId,
+            runtime: popped.thread.runtime,
+            model: popped.thread.model,
+            effort: popped.thread.effort,
+            streamSeq: -1,
+            blocks: [],
+            startedAt: popped.thread.updatedAt,
+            sessionPhase: "running",
+          })
+          setDispatchedTurn(state, popped.thread.channelId, {
+            turnId: nextTurnId,
+            status: "running",
+            sockets: new Set([ws]),
+          })
+        }
+        if (popped.message.authorProfile) {
+          const p = popped.message.authorProfile.resourceProfile
+          const userMsgEvent: CommunityMessageCreate = {
+            type: WS_EVENTS.MESSAGE_CREATE,
+            channelId: popped.thread.channelId,
+            message: {
+              id: popped.message.id,
+              channelId: popped.thread.channelId,
+              seq: popped.message.seq,
+              authorId: popped.message.authorId,
+              authorName: p.name,
+              authorAvatar: p.avatar,
+              authorAvatarVersion: p.avatarVersion,
+              createdAt: popped.message.createdAt,
+              type: "chat",
+              content: popped.message.content,
+              replyToId: null,
+              clientNonce: null,
+              attachments: popped.prompt.attachments?.map((att) => ({
+                id: att.id,
+                name: att.filename,
+                url: `/api/community/attachments/${att.id}`,
+                thumbnailUrl: null,
+                contentType: att.contentType,
+                sizeBytes: att.size,
+                width: null,
+                height: null,
+              })) ?? [],
+            },
+            profiles: [p],
+          }
+          if (encodeCommunityBrowserEvent(userMsgEvent).ok) {
+            await notifyUserDO(context, identity.userId, userMsgEvent)
+          }
+        }
+        await notifyUserDO(context, identity.userId, {
+          type: WS_EVENTS.WORK_THREAD_UPDATED,
+          channelId: popped.thread.channelId,
+          thread: {
+            ...queries.communityWorkThread.toWorkThreadSummary(popped.thread),
+            sessionPhase: "running",
+          },
+        })
+        try {
+          if (ws.readyState !== WebSocket.OPEN) {
+            throw new Error("WebSocket is not open")
+          }
+          ws.send(JSON.stringify({
+            type: "work:send",
+            channelId: popped.thread.channelId,
+            turnId: nextTurnId,
+            cwd: popped.thread.cwd,
+            runtime: popped.thread.runtime,
+            model: popped.thread.model,
+            effort: popped.thread.effort,
+            externalSessionId: popped.thread.externalSessionId,
+            prompt: popped.prompt.content,
+            ...(popped.prompt.attachments?.length ? { attachments: popped.prompt.attachments } : {}),
+            systemPromptAppend: buildWorkThreadSystemPromptAppend(),
+          }))
+        } catch (err) {
+          if (state) {
+            const live = state.liveTurns.get(popped.thread.channelId)
+            if (live && live.turnId === nextTurnId) state.liveTurns.delete(popped.thread.channelId)
+            const dispatched = state.dispatchedTurns.get(popped.thread.channelId)
+            if (dispatched && dispatched.turnId === nextTurnId) state.dispatchedTurns.delete(popped.thread.channelId)
+          }
+          context.log.warn("failed to dispatch queued work turn", { channelId: popped.thread.channelId, err: String(err) })
+        }
+      }
     }
     return true
-  }
-
-  // work:turn_done — bump lifecycleEpoch synchronously so in-flight work:stream recovery cannot resurrect liveTurns.
-  if (state) {
-    state.lifecycleEpoch += 1
-    const live = state.liveTurns.get(frame.channelId)
-    if (live && live.turnId === frame.turnId) state.liveTurns.delete(frame.channelId)
-  }
-  const committed = await queries.communityWorkThread.completeWorkTurn(db, {
-    channelId: frame.channelId,
-    machineId: identity.machineId,
-    turnId: frame.turnId,
-    status: frame.status,
-    blocks: frame.blocks,
-    finalText: frame.finalText,
-    resolvedModel: frame.resolvedModel,
-    resolvedEffort: frame.resolvedEffort,
-    gitBranch: frame.gitBranch,
-    externalSessionId: frame.externalSessionId,
-    usage: frame.usage,
-    error: frame.error,
   })
-  if (state) {
-    const liveAfter = state.liveTurns.get(frame.channelId)
-    if (liveAfter && liveAfter.turnId === frame.turnId) state.liveTurns.delete(frame.channelId)
-  }
-  if (!committed) return true
-
-  if (!committed.isDuplicate && committed.message.authorProfile) {
-    const profile = committed.message.authorProfile.resourceProfile
-    let parsedEmbeds: unknown[] | undefined
-    if (committed.message.embeds) {
-      try {
-        const raw = JSON.parse(committed.message.embeds) as unknown
-        if (Array.isArray(raw)) parsedEmbeds = raw
-      } catch { /* ignore malformed */ }
-    }
-    const buildMessageCreate = (content: string, embeds?: unknown[]): CommunityMessageCreate => ({
-      type: WS_EVENTS.MESSAGE_CREATE,
-      channelId: committed.thread.channelId,
-      message: {
-        id: committed.message.id,
-        channelId: committed.thread.channelId,
-        seq: committed.message.seq,
-        authorId: committed.message.authorId,
-        authorName: profile.name,
-        authorAvatar: profile.avatar,
-        authorAvatarVersion: profile.avatarVersion,
-        createdAt: committed.message.createdAt,
-        type: "chat",
-        content,
-        replyToId: null,
-        clientNonce: null,
-        attachments: [],
-        ...(embeds ? { embeds } : {}),
-      },
-      profiles: [profile],
-    })
-    const primaryEmbed = parsedEmbeds?.[0] && typeof parsedEmbeds[0] === "object"
-      ? (parsedEmbeds[0] as WorkTurnEmbed)
-      : undefined
-    const slimEmbed = primaryEmbed ? clampWorkTurnEmbed(primaryEmbed, 8_192) : undefined
-    const minimalEmbed: WorkTurnEmbed | undefined = primaryEmbed
-      ? clampWorkTurnEmbed({ ...primaryEmbed, blocks: [] }, 1_024)
-      : undefined
-    let msgEvent = buildMessageCreate(committed.message.content, parsedEmbeds)
-    if (!encodeCommunityBrowserEvent(msgEvent).ok && slimEmbed) {
-      // Fit within 64 KiB browser WS frame by compacting tool previews in the live push (full embed remains in D1).
-      msgEvent = buildMessageCreate(committed.message.content, [slimEmbed])
-    }
-    if (!encodeCommunityBrowserEvent(msgEvent).ok) {
-      // Multi-byte or heavily escaped finalText can exceed 64 KiB: preserve the work_turn discriminator
-      // embed while trimming the live WS content preview (full content + embed stay intact in D1).
-      const preservedEmbeds = minimalEmbed ? [minimalEmbed] : undefined
-      for (const byteBudget of [32_000, 12_000, 4_000, 512]) {
-        const preview = truncateUtf8(committed.message.content, byteBudget)
-        msgEvent = buildMessageCreate(preview, preservedEmbeds)
-        if (encodeCommunityBrowserEvent(msgEvent).ok) break
-      }
-    }
-    if (encodeCommunityBrowserEvent(msgEvent).ok) {
-      await notifyUserDO(context, identity.userId, msgEvent)
-    }
-  }
-
-  await notifyUserDO(context, identity.userId, {
-    type: WS_EVENTS.WORK_THREAD_UPDATED,
-    channelId: committed.thread.channelId,
-    thread: {
-      ...queries.communityWorkThread.toWorkThreadSummary(committed.thread),
-      pendingInput: null,
-      sessionPhase: "warm",
-    },
-  })
-
-  // Auto-drain next queued follow-up prompt after a normal completed turn (never after Stop/interrupted).
-  if (
-    !committed.isDuplicate
-    && frame.status === "completed"
-    && (committed.thread.queuedPrompts?.length ?? 0) > 0
-    && ws
-    && ws.readyState === WebSocket.OPEN
-  ) {
-    const nextTurnId = crypto.randomUUID().replaceAll("-", "").slice(0, 21)
-    const popped = await queries.communityWorkThread.popAndStartQueuedWorkTurn(db, {
-      channelId: committed.thread.channelId,
-      machineId: identity.machineId,
-      turnId: nextTurnId,
-    })
-    if (popped) {
-      if (state) {
-        state.lifecycleEpoch += 1
-        setLiveTurn(state, {
-          channelId: popped.thread.channelId,
-          turnId: nextTurnId,
-          runtime: popped.thread.runtime,
-          model: popped.thread.model,
-          effort: popped.thread.effort,
-          streamSeq: -1,
-          blocks: [],
-          startedAt: popped.thread.updatedAt,
-          sessionPhase: "running",
-        })
-      }
-      if (popped.message.authorProfile) {
-        const p = popped.message.authorProfile.resourceProfile
-        const userMsgEvent: CommunityMessageCreate = {
-          type: WS_EVENTS.MESSAGE_CREATE,
-          channelId: popped.thread.channelId,
-          message: {
-            id: popped.message.id,
-            channelId: popped.thread.channelId,
-            seq: popped.message.seq,
-            authorId: popped.message.authorId,
-            authorName: p.name,
-            authorAvatar: p.avatar,
-            authorAvatarVersion: p.avatarVersion,
-            createdAt: popped.message.createdAt,
-            type: "chat",
-            content: popped.message.content,
-            replyToId: null,
-            clientNonce: null,
-            attachments: popped.prompt.attachments?.map((att) => ({
-              id: att.id,
-              name: att.filename,
-              url: `/api/community/attachments/${att.id}`,
-              thumbnailUrl: null,
-              contentType: att.contentType,
-              sizeBytes: att.size,
-              width: null,
-              height: null,
-            })) ?? [],
-          },
-          profiles: [p],
-        }
-        if (encodeCommunityBrowserEvent(userMsgEvent).ok) {
-          await notifyUserDO(context, identity.userId, userMsgEvent)
-        }
-      }
-      await notifyUserDO(context, identity.userId, {
-        type: WS_EVENTS.WORK_THREAD_UPDATED,
-        channelId: popped.thread.channelId,
-        thread: {
-          ...queries.communityWorkThread.toWorkThreadSummary(popped.thread),
-          sessionPhase: "running",
-        },
-      })
-      try {
-        ws.send(JSON.stringify({
-          type: "work:send",
-          channelId: popped.thread.channelId,
-          turnId: nextTurnId,
-          cwd: popped.thread.cwd,
-          runtime: popped.thread.runtime,
-          model: popped.thread.model,
-          effort: popped.thread.effort,
-          externalSessionId: popped.thread.externalSessionId,
-          prompt: popped.prompt.content,
-          ...(popped.prompt.attachments?.length ? { attachments: popped.prompt.attachments } : {}),
-          systemPromptAppend: buildWorkThreadSystemPromptAppend(),
-        }))
-      } catch (err) {
-        context.log.warn("failed to dispatch queued work turn", { channelId: popped.thread.channelId, err: String(err) })
-      }
-    }
-  }
-  return true
 }
 
 export async function clearWorkStateOnMachineOffline(
@@ -545,7 +683,9 @@ export async function clearWorkStateOnMachineOffline(
   const state = getWorkState(context)
   if (state) {
     state.lifecycleEpoch += 1
+    state.offlineEpoch += 1
     state.liveTurns.clear()
+    state.dispatchedTurns.clear()
     for (const [reqId, pending] of state.pendingCwdChecks) {
       clearTimeout(pending.timer)
       pending.resolve({ ok: false, exists: false, isGitRepo: false, error: "Machine disconnected" })

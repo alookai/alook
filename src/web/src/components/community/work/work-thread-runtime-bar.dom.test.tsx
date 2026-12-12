@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render } from "@/test/react-dom-harness"
 import type { WorkThreadSummary } from "@alook/shared"
 import type { MachineSummary } from "@/hooks/community/use-machines"
+import { formatWorkUsageSummary } from "./work-running-bars"
 import { WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
 
 const mocks = vi.hoisted(() => ({
@@ -134,5 +135,84 @@ describe("WorkThreadRuntimeBar (Base UI DropdownMenuGroup & Retry)", () => {
     expect(label?.className).toContain("min-w-0")
     expect(label?.className).toContain("truncate")
     expect(label?.textContent).toBe(longHost)
+  })
+
+  it("renders Steer/Queue toggle, sessionPhase, and compact usage on active turns and disables Steer offline", () => {
+    const onChangeSendMode = vi.fn()
+    const view = render(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, status: "running", activeTurnId: "turn_1" }}
+        machines={MACHINES}
+        activeSendMode="steer"
+        sessionPhase="compacting"
+        usage={{
+          inputTokens: 42_000,
+          outputTokens: 3_500,
+          contextTokens: 84_000,
+          contextWindow: 200_000,
+          contextPercent: 42,
+        }}
+        onChangeSendMode={onChangeSendMode}
+        onUpdateThread={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    )
+
+    expect(view.getByTestId("work-session-phase")).toHaveTextContent("Compacting…")
+    expect(view.getByTestId("work-usage-indicator")).toHaveTextContent("42% ctx")
+    expect(view.getByTestId("work-send-mode-steer")).toHaveAttribute("aria-pressed", "true")
+    expect(view.getByTestId("work-thread-stop-button")).toBeInTheDocument()
+
+    fireEvent.click(view.getByTestId("work-send-mode-queue"))
+    expect(onChangeSendMode).toHaveBeenCalledWith("queue")
+
+    // Offline machine forces Queue and disables Steer, while keeping Stop available during waiting_input
+    view.rerender(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, status: "waiting_input", activeTurnId: "turn_1" }}
+        machines={[{ ...MACHINES[0]!, status: "offline" }]}
+        activeSendMode="steer"
+        onChangeSendMode={onChangeSendMode}
+        onUpdateThread={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    )
+    expect(view.getByTestId("work-session-phase")).toHaveTextContent("Waiting for input")
+    expect(view.getByTestId("work-send-mode-steer")).toBeDisabled()
+    expect(view.getByTestId("work-send-mode-queue")).toHaveAttribute("aria-pressed", "true")
+    expect(view.getByTestId("work-thread-stop-button")).toBeInTheDocument()
+  })
+
+  it("clamps context percent to [0, 100] and guards non-finite usage numbers", () => {
+    expect(
+      formatWorkUsageSummary({
+        inputTokens: 1000,
+        outputTokens: 500,
+        contextPercent: 145,
+      }).contextPercent,
+    ).toBe(100)
+    expect(
+      formatWorkUsageSummary({
+        inputTokens: Number.NaN,
+        outputTokens: Number.POSITIVE_INFINITY,
+        contextPercent: -12,
+      }),
+    ).toMatchObject({
+      compact: "0% ctx",
+      contextPercent: 0,
+      highContext: false,
+    })
+    expect(
+      formatWorkUsageSummary({
+        inputTokens: 500,
+        outputTokens: 500,
+        contextTokens: 500,
+        contextWindow: 0,
+      }),
+    ).toMatchObject({
+      compact: "1.0k tok",
+      contextPercent: null,
+      highContext: false,
+    })
   })
 })

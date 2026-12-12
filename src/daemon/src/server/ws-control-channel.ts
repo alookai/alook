@@ -141,6 +141,8 @@ type ResyncProvider = () => {
   sessions: AgentSessionReport[];
   activities?: HostAgentActivity[] | Promise<HostAgentActivity[]>;
 };
+type WorkReconcileFrame = Extract<WorkUplinkFrame, { type: "work:reconcile" }>;
+type WorkReconcileProvider = () => WorkReconcileFrame | null;
 
 function describeErr(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -162,6 +164,7 @@ export class WsControlChannel implements HostControlChannel {
   private readonly pendingWorkTurnDone: Array<Extract<WorkUplinkFrame, { type: "work:turn_done" }>> = [];
   private pongDeadline = 0;
   private resyncProvider: ResyncProvider | null = null;
+  private workReconcileProvider: WorkReconcileProvider | null = null;
   private readonly pendingBotAuditEvents = new Map<string, HostBotAuditEventFrame>();
   private readonly log: Logger;
   private readonly wakeCoordinator = new WakeCoordinator();
@@ -326,6 +329,10 @@ export class WsControlChannel implements HostControlChannel {
     this.resyncProvider = provider;
   }
 
+  onWorkReconcile(provider: WorkReconcileProvider): void {
+    this.workReconcileProvider = provider;
+  }
+
   /**
    * Register a side-effect hook fired every time the channel opens and
    * completes its resync — including the FIRST open, not just reconnects. Used
@@ -402,7 +409,7 @@ export class WsControlChannel implements HostControlChannel {
   reportImStatus(frame: ImStatusFrame): void { this.sendFrame(frame); }
 
   reportWorkFrame(frame: WorkUplinkFrame): void {
-    if (this.trySendWorkFrame(frame)) return;
+    if (this.pendingWorkTurnDone.length === 0 && this.trySendWorkFrame(frame)) return;
     if (frame.type === "work:turn_done" && !this.closedByUser && !this.authRejected) {
       if (this.pendingWorkTurnDone.length >= 64) this.pendingWorkTurnDone.shift();
       this.pendingWorkTurnDone.push(frame);
@@ -532,6 +539,14 @@ export class WsControlChannel implements HostControlChannel {
     while (this.ownsSocket(socket) && this.pendingWorkTurnDone.length > 0) {
       if (!this.trySendWorkFrame(this.pendingWorkTurnDone[0]!)) break;
       this.pendingWorkTurnDone.shift();
+    }
+    if (this.ownsSocket(socket) && this.pendingWorkTurnDone.length === 0 && this.workReconcileProvider) {
+      try {
+        const frame = this.workReconcileProvider();
+        if (frame) this.trySendWorkFrame(frame);
+      } catch (err) {
+        this.log.warn("work reconcile provider failed", { err: describeErr(err) });
+      }
     }
   }
 

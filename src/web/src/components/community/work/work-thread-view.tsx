@@ -2,8 +2,27 @@
 
 import { memo, useCallback, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
-import { isPresenceOnline, WORK_THREAD_TITLE_MAX_LENGTH, type WorkThreadSummary } from "@alook/shared"
-import { AlertCircle, GitBranch, MoreHorizontal, Pencil, Trash2 } from "lucide-react"
+import {
+  isPresenceOnline,
+  WORK_THREAD_TITLE_MAX_LENGTH,
+  type WorkSubagentProgress,
+  type WorkThreadSummary,
+} from "@alook/shared"
+import {
+  AlertCircle,
+  Archive,
+  ArchiveRestore,
+  Check,
+  CircleHelp,
+  GitBranch,
+  MoreHorizontal,
+  Pencil,
+  Pin,
+  PinOff,
+  RefreshCw,
+  Trash2,
+  WifiOff,
+} from "lucide-react"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { ConversationSurface } from "@/components/community/channels/conversation-surface"
 import { buildMessageListProps } from "@/components/community/channels/build-message-list-props"
@@ -23,6 +42,8 @@ import { useDmMessages } from "@/hooks/community/use-messages"
 import { useDeleteMessage, useUploadFile } from "@/hooks/community/mutations"
 import {
   useDeleteWorkThread,
+  useDequeueWorkPrompt,
+  useRespondWorkInput,
   useSendWorkTurn,
   useStopWorkThread,
   useUpdateWorkThread,
@@ -31,33 +52,85 @@ import {
   useWorkThreadChannelSubscription,
   useWorkThreadDeletedSync,
   useWorkThreads,
+  useWorkWsConnectionStatus,
 } from "@/hooks/community/use-work-threads"
+import { useWorkUndoAction } from "@/hooks/community/use-work-threads-prefs"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-selected-messages"
 import { buildTextSelectionQuote, type BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
 import type { ReplyTarget } from "@/lib/community/models/message"
+import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 import { toastApiError } from "@/lib/api/client"
 import { useUiHandlers } from "@/stores/community"
 import { useWorkLiveTurn, useWorkLiveTurnId } from "@/stores/community/work-stream"
 import { cn } from "@/lib/utils"
-import { formatElapsedWorkDuration, WorkMachineLabel, WorkRunningBars } from "./work-running-bars"
-import { WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
+import { WorkPendingInputCard, type WorkPendingInputResponse } from "./work-pending-input-card"
+import { WorkQueuedPromptsStrip } from "./work-queued-prompts-strip"
+import {
+  formatElapsedWorkDuration,
+  formatWorkSessionPhase,
+  WorkMachineLabel,
+  WorkRunningBars,
+} from "./work-running-bars"
+import { WorkThreadRuntimeBar, type WorkActiveSendMode } from "./work-thread-runtime-bar"
 import { WorkTurnBlocks } from "./work-turn-blocks"
 
 const EMPTY_MEMBERS: never[] = []
 const MAX_WORK_ATTACHMENTS = 10
 const ignoreOpenThread = () => {}
 
+const WorkSubagentsStrip = memo(function WorkSubagentsStrip({
+  subagents,
+}: {
+  subagents: readonly WorkSubagentProgress[]
+}) {
+  if (subagents.length === 0) return null
+  return (
+    <div data-testid="work-live-subagents" className="mt-1 flex min-w-0 flex-col gap-0.5">
+      {subagents.map((sub) => (
+        <div
+          key={sub.id}
+          data-testid={`work-subagent-${sub.id}`}
+          className="flex h-5 min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+        >
+          <span className="flex size-3.5 shrink-0 items-center justify-center">
+            {sub.status === "running" ? (
+              <WorkRunningBars size="sm" />
+            ) : sub.status === "error" ? (
+              <AlertCircle className="size-3.5 text-destructive" aria-label="Subagent error" />
+            ) : (
+              <Check className="size-3 text-(--status-online)" aria-label="Subagent completed" />
+            )}
+          </span>
+          <span className={cn("shrink-0 whitespace-nowrap font-medium", sub.status === "error" && "text-destructive")}>
+            {sub.label}
+          </span>
+          {sub.detail && (
+            <span className="min-w-0 truncate text-muted-foreground/80">{sub.detail}</span>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+})
+
 const WorkLiveTurnRow = memo(function WorkLiveTurnRow({ channelId, thread, isMobile }: {
   channelId: string; thread: WorkThreadSummary; isMobile: boolean
 }) {
   const liveTurn = useWorkLiveTurn(channelId)
-  const isRunning = thread.status === "running"
-  const nowMs = useWorkElapsedNow(isRunning || Boolean(liveTurn))
+  const isActive = isWorkThreadActiveStatus(thread.status)
+  const isWaitingInput = thread.status === "waiting_input"
+  const nowMs = useWorkElapsedNow(isActive || Boolean(liveTurn))
   const matching = liveTurn && (!thread.activeTurnId || liveTurn.turnId === thread.activeTurnId) ? liveTurn : null
   const fallbackStartedMs = Date.parse(thread.updatedAt)
   const startedAtMs = matching?.startedAtMs ?? (Number.isFinite(fallbackStartedMs) ? fallbackStartedMs : nowMs)
-  if (!isRunning && !matching) return null
+  if (!isActive && !matching) return null
+  const effectivePhase = matching?.sessionPhase ?? thread.sessionPhase
+  const phaseLabel = formatWorkSessionPhase(effectivePhase, thread.status)
+  const subagents = matching?.subagents ?? thread.subagents ?? []
+  const streamingFooterLabel =
+    effectivePhase === "starting" || effectivePhase === "compacting" ? phaseLabel : undefined
+
   return (
     <div data-testid="work-live-turn" className="py-2">
       <MessageCellLayout
@@ -73,12 +146,28 @@ const WorkLiveTurnRow = memo(function WorkLiveTurnRow({ channelId, thread, isMob
       >
         <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
           <MessageAuthorLine authorName={runtimeLabel(thread.runtime)} timestamp={`${thread.model ?? "default"}${thread.effort ? ` · ${thread.effort}` : ""}`} variant={isMobile ? "compact" : "message"} />
-          <span className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-(--status-online)">
-            <WorkRunningBars size="sm" />
-            <span>Working · {formatElapsedWorkDuration(startedAtMs, nowMs)}</span>
+          <span
+            data-testid="work-live-status"
+            className={cn(
+              "inline-flex items-center gap-1.5 font-mono text-xs font-medium",
+              isWaitingInput ? "text-warning" : "text-(--status-online)",
+            )}
+          >
+            {isWaitingInput ? (
+              <CircleHelp className="size-3.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <WorkRunningBars size="sm" />
+            )}
+            <span>{phaseLabel} · {formatElapsedWorkDuration(startedAtMs, nowMs)}</span>
           </span>
         </div>
-        <WorkTurnBlocks messageId={`live:${matching?.turnId ?? thread.activeTurnId ?? "turn"}`} blocks={matching?.blocks ?? []} streaming={isRunning} />
+        <WorkSubagentsStrip subagents={subagents} />
+        <WorkTurnBlocks
+          messageId={`live:${matching?.turnId ?? thread.activeTurnId ?? "turn"}`}
+          blocks={matching?.blocks ?? []}
+          streaming={thread.status === "running"}
+          phaseLabel={streamingFooterLabel}
+        />
       </MessageCellLayout>
     </div>
   )
@@ -96,15 +185,23 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   const threadsQuery = useWorkThreads()
   const thread = useMemo(() => threadsQuery.data?.threads.find((t) => t.channelId === channelId) ?? null, [channelId, threadsQuery.data?.threads])
   const dmFeed = useDmMessages(channelId)
+  const liveTurn = useWorkLiveTurn(channelId)
   const liveTurnId = useWorkLiveTurnId(channelId)
+  const wsConnectionStatus = useWorkWsConnectionStatus()
   const uploadFile = useUploadFile()
   const deleteMessage = useDeleteMessage()
   const sendTurn = useSendWorkTurn()
+  const dequeuePrompt = useDequeueWorkPrompt()
+  const respondInput = useRespondWorkInput()
   const stopThread = useStopWorkThread()
   const updateThread = useUpdateWorkThread()
   const deleteThread = useDeleteWorkThread()
+  const { scheduleUndo } = useWorkUndoAction()
 
-  useWorkLiveSnapshot(channelId, thread)
+  const activeMachine = useMemo(() => (thread?.machineId ? machines.find((m) => m.id === thread.machineId) : undefined), [machines, thread?.machineId])
+  const machineOnline = activeMachine ? isPresenceOnline(activeMachine.status) : true
+
+  useWorkLiveSnapshot(channelId, thread, machineOnline)
   useWorkThreadChannelSubscription(channelId, Boolean(thread) && routeCommitted && conversationActive)
   useWorkThreadDeletedSync({
     hasThread: Boolean(thread),
@@ -123,7 +220,8 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   const [renameDraft, setRenameDraft] = useState("")
   const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null)
   const [localSubmitVersion, setLocalSubmitVersion] = useState(0)
-  const activeMachine = useMemo(() => (thread?.machineId ? machines.find((m) => m.id === thread.machineId) : undefined), [machines, thread?.machineId])
+  const [sendModePreference, setSendModePreference] = useState<WorkActiveSendMode>("steer")
+  const [removingQueueIds, setRemovingQueueIds] = useState<ReadonlySet<string>>(() => new Set())
 
   const persistedTurnIds = useMemo(() => {
     const ids = new Set<string>()
@@ -167,9 +265,88 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     }
   }, [dmFeed.messages])
   const handleDeleteMessage = useCallback(async (messageId: string) => { await deleteMessage.mutateAsync({ channelId, messageId }) }, [channelId, deleteMessage])
-  const handleUpdateThread = useCallback((patch: { title?: string; runtime?: string; model?: string | null; effort?: string | null }) => {
+  const handleUpdateThread = useCallback((patch: { title?: string; runtime?: string; model?: string | null; effort?: string | null; pinned?: boolean; archived?: boolean }) => {
     updateThread.mutate({ channelId, ...patch }, { onError: (err) => toastApiError(err, "Failed to update thread") })
   }, [channelId, updateThread])
+
+  const handleTogglePin = useCallback(() => {
+    if (!thread) return
+    const nextPinned = !thread.pinnedAt
+    updateThread.mutate(
+      { channelId, pinned: nextPinned },
+      {
+        onSuccess: () => {
+          if (!nextPinned) {
+            scheduleUndo("Thread unpinned", () => {
+              void updateThread.mutateAsync({ channelId, pinned: true }).catch((err) => {
+                toastApiError(err, "Failed to restore pin")
+              })
+            })
+          }
+        },
+        onError: (err) => toastApiError(err, nextPinned ? "Failed to pin thread" : "Failed to unpin thread"),
+      },
+    )
+  }, [channelId, scheduleUndo, thread, updateThread])
+
+  const handleToggleArchive = useCallback(() => {
+    if (!thread) return
+    const nextArchived = !thread.archivedAt
+    updateThread.mutate(
+      { channelId, archived: nextArchived },
+      {
+        onSuccess: () => {
+          if (nextArchived) {
+            scheduleUndo("Thread archived", () => {
+              void updateThread.mutateAsync({ channelId, archived: false }).catch((err) => {
+                toastApiError(err, "Failed to restore thread")
+              })
+            })
+          }
+        },
+        onError: (err) => toastApiError(err, nextArchived ? "Failed to archive thread" : "Failed to unarchive thread"),
+      },
+    )
+  }, [channelId, scheduleUndo, thread, updateThread])
+
+  const handleRespondPendingInput = useCallback(async (payload: WorkPendingInputResponse) => {
+    try {
+      await respondInput.mutateAsync({ channelId, ...payload })
+    } catch (err) {
+      toastApiError(err, "Failed to send response")
+      throw err
+    }
+  }, [channelId, respondInput])
+
+  const handleRemoveQueuedPrompt = useCallback((queueId: string) => {
+    setRemovingQueueIds((current) => {
+      if (current.has(queueId)) return current
+      const next = new Set(current)
+      next.add(queueId)
+      return next
+    })
+    dequeuePrompt.mutate(
+      { channelId, queueId },
+      {
+        onError: (err) => toastApiError(err, "Failed to remove queued prompt"),
+        onSettled: () => {
+          setRemovingQueueIds((current) => {
+            if (!current.has(queueId)) return current
+            const next = new Set(current)
+            next.delete(queueId)
+            return next
+          })
+        },
+      },
+    )
+  }, [channelId, dequeuePrompt])
+
+  const isBusyTurn = Boolean(thread && isWorkThreadActiveStatus(thread.status) && thread.activeTurnId)
+  const effectiveSendMode: "send" | "steer" | "queue" = !isBusyTurn
+    ? "send"
+    : machineOnline
+      ? sendModePreference
+      : "queue"
 
   const handleDeferredSubmit = useCallback(async (markdown: string, attachments?: SendAttachment[], _mentionType?: "everyone", meta?: ComposerSendMeta) => {
     if (!thread) return
@@ -196,20 +373,27 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     }
     if (!trimmed && (!attachmentIds || attachmentIds.length === 0)) return
     const effectiveReplyToId = replyTo?.id ?? meta?.inferredReplyToId
-    const fingerprint = `${channelId}\0${trimmed}\0${(attachmentIds ?? []).join(",")}\0${effectiveReplyToId ?? ""}`
+    const fingerprint = `${channelId}\0${effectiveSendMode}\0${trimmed}\0${(attachmentIds ?? []).join(",")}\0${effectiveReplyToId ?? ""}`
     const clientNonce = pendingNonceRef.current?.fingerprint === fingerprint ? pendingNonceRef.current.clientNonce : crypto.randomUUID()
     pendingNonceRef.current = { fingerprint, clientNonce }
     try {
-      await sendTurn.mutateAsync({ channelId, content: trimmed, clientNonce, ...(attachmentIds?.length ? { attachments: attachmentIds } : {}), ...(effectiveReplyToId ? { replyToId: effectiveReplyToId } : {}) })
+      await sendTurn.mutateAsync({
+        channelId,
+        content: trimmed,
+        clientNonce,
+        ...(effectiveSendMode !== "send" ? { mode: effectiveSendMode } : {}),
+        ...(attachmentIds?.length ? { attachments: attachmentIds } : {}),
+        ...(effectiveReplyToId ? { replyToId: effectiveReplyToId } : {}),
+      })
       pendingNonceRef.current = null
       setReplyTo(null)
       setLocalSubmitVersion((v) => v + 1)
       if (attachments) for (const att of attachments) uploadedIdsRef.current.delete(att.file)
     } catch (err) {
-      toastApiError(err, "Failed to send prompt")
+      toastApiError(err, effectiveSendMode === "queue" ? "Failed to queue prompt" : "Failed to send prompt")
       throw err
     }
-  }, [channelId, replyTo, sendTurn, thread, uploadFile])
+  }, [channelId, effectiveSendMode, replyTo, sendTurn, thread, uploadFile])
 
   const commitRename = () => {
     const nextTitle = renameDraft.trim()
@@ -231,10 +415,20 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     )
   }
 
-  const isRunning = thread.status === "running"
+  const isActive = isWorkThreadActiveStatus(thread.status)
+  const isWaitingInput = thread.status === "waiting_input"
   const activeTurnPersisted = Boolean(thread.activeTurnId && persistedTurnIds.has(thread.activeTurnId))
   const liveTurnPersisted = Boolean(liveTurnId && persistedTurnIds.has(liveTurnId))
-  const showLiveTurn = (isRunning && !activeTurnPersisted) || Boolean(liveTurnId && !liveTurnPersisted)
+  const showLiveTurn = (isActive && !activeTurnPersisted) || Boolean(liveTurnId && !liveTurnPersisted)
+  const matchingLiveTurn = liveTurn && (!thread.activeTurnId || liveTurn.turnId === thread.activeTurnId) ? liveTurn : null
+  const activePendingInput = isWaitingInput
+    ? (matchingLiveTurn?.pendingInput ?? thread.pendingInput ?? null)
+    : null
+  const liveSessionPhase = matchingLiveTurn?.sessionPhase ?? thread.sessionPhase
+  const liveUsage = matchingLiveTurn?.usage ?? thread.lastUsage ?? null
+  const queuedPrompts = thread.queuedPrompts ?? []
+  const showOfflineBanner = isActive && activeMachine && !machineOnline
+  const showReconnectingBanner = isActive && !showOfflineBanner && wsConnectionStatus !== "connected"
   const lastMsg = dmFeed.messages.at(-1)
   const showThreadError = Boolean(
     thread.status === "failed"
@@ -242,6 +436,12 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     && !showLiveTurn
     && !(lastMsg?.workTurn?.status === "failed" && lastMsg.workTurn.error === thread.lastError),
   )
+
+  const composerPlaceholder = effectiveSendMode === "steer"
+    ? "Steer active turn…"
+    : effectiveSendMode === "queue"
+      ? "Queue follow-up prompt…"
+      : `Ask ${runtimeLabel(thread.runtime)}${thread.cwd ? ` in ${thread.cwd}` : ""}…`
 
   return (
     <ConversationSurface
@@ -261,12 +461,26 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
                 {renaming ? (
                   <Input value={renameDraft} onChange={(e) => setRenameDraft(e.target.value)} onBlur={commitRename} onKeyDown={(e) => { if (e.key === "Enter") commitRename(); if (e.key === "Escape") setRenaming(false) }} maxLength={WORK_THREAD_TITLE_MAX_LENGTH} autoFocus className="h-7 border-0 bg-transparent px-0 text-sm font-semibold" />
                 ) : (
-                  <div className="truncate text-sm font-semibold leading-tight tracking-tight text-foreground">{thread.title || "New thread"}</div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-sm font-semibold leading-tight tracking-tight text-foreground">{thread.title || "New thread"}</span>
+                    {isWaitingInput && (
+                      <span
+                        data-testid="work-header-waiting-badge"
+                        className="inline-flex shrink-0 items-center gap-1 rounded bg-warning/15 px-1.5 py-0.5 text-xs font-medium text-warning"
+                      >
+                        <CircleHelp className="size-3 shrink-0" aria-hidden="true" />
+                        <span>Needs input</span>
+                      </span>
+                    )}
+                    {thread.archivedAt && (
+                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">Archived</span>
+                    )}
+                  </div>
                 )}
                 <div className="mt-0.5 flex items-center gap-1.5 overflow-hidden font-mono text-xs leading-none text-muted-foreground">
                   {activeMachine && (
                     <>
-                      <WorkMachineLabel online={isPresenceOnline(activeMachine.status)} label={activeMachine.displayName} className="max-w-32 shrink sm:max-w-44" />
+                      <WorkMachineLabel online={machineOnline} label={activeMachine.displayName} className="max-w-32 shrink sm:max-w-44" />
                       {(thread.cwd || (thread.gitBranch && !isMobile)) && <span aria-hidden="true" className="opacity-40">·</span>}
                     </>
                   )}
@@ -299,6 +513,14 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
               </Tooltip>
               <DropdownMenuContent align="end" className="w-44">
                 <DropdownMenuItem onClick={() => { setRenameDraft(thread.title); setRenaming(true) }}><Pencil className="size-4" /><span>Rename</span></DropdownMenuItem>
+                <DropdownMenuItem onClick={handleTogglePin}>
+                  {thread.pinnedAt ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+                  <span>{thread.pinnedAt ? "Unpin thread" : "Pin thread"}</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={handleToggleArchive}>
+                  {thread.archivedAt ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
+                  <span>{thread.archivedAt ? "Unarchive thread" : "Archive thread"}</span>
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" onClick={() => deleteThread.mutate(channelId, { onSuccess: onDeleted, onError: (e) => toastApiError(e, "Failed to delete thread") })}><Trash2 className="size-4" /><span>Delete thread</span></DropdownMenuItem>
               </DropdownMenuContent>
@@ -340,13 +562,59 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
       }}
       footer={
         <>
+          {(showOfflineBanner || showReconnectingBanner) && (
+            <div
+              role="status"
+              data-testid="work-connection-banner"
+              className="mb-1.5 ml-(--community-composer-inline-start) mr-(--community-composer-inline-end) flex items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-1.5 text-xs text-warning"
+            >
+              {showOfflineBanner ? (
+                <>
+                  <WifiOff className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 truncate">
+                    {activeMachine?.displayName ?? "Machine"} is offline — live session preserved until reconnect
+                  </span>
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                  <span className="min-w-0 truncate">Reconnecting to live session…</span>
+                </>
+              )}
+            </div>
+          )}
           {showThreadError && (
             <div role="alert" className="mx-(--community-composer-inline-start) mb-1.5 flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
               <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
               <span className="min-w-0 wrap-break-word">{thread.lastError}</span>
             </div>
           )}
-          <WorkThreadRuntimeBar thread={thread} machines={machines} stopping={stopThread.isPending} onUpdateThread={handleUpdateThread} onStop={() => stopThread.mutate(channelId, { onError: (e) => toastApiError(e, "Failed to stop turn") })} />
+          {activePendingInput && (
+            <WorkPendingInputCard
+              key={activePendingInput.requestId}
+              pendingInput={activePendingInput}
+              submitting={respondInput.isPending}
+              disabled={!machineOnline}
+              disabledHint={!machineOnline ? "Machine offline" : undefined}
+              onRespond={handleRespondPendingInput}
+            />
+          )}
+          <WorkQueuedPromptsStrip
+            prompts={queuedPrompts}
+            removingIds={removingQueueIds}
+            onRemove={handleRemoveQueuedPrompt}
+          />
+          <WorkThreadRuntimeBar
+            thread={thread}
+            machines={machines}
+            stopping={stopThread.isPending}
+            activeSendMode={effectiveSendMode === "send" ? sendModePreference : effectiveSendMode}
+            sessionPhase={liveSessionPhase}
+            usage={liveUsage}
+            onChangeSendMode={setSendModePreference}
+            onUpdateThread={handleUpdateThread}
+            onStop={() => stopThread.mutate(channelId, { onError: (e) => toastApiError(e, "Failed to stop turn") })}
+          />
           <Composer
             ref={composerRef}
             channel={thread.title || "thread"}
@@ -360,7 +628,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
             autoFocus={bp === "desktop"}
             deferEditorMount={isMobile}
             draftKey={`work-thread/${channelId}`}
-            placeholder={isRunning ? "Agent is running — stop to send another prompt" : `Ask ${runtimeLabel(thread.runtime)}${thread.cwd ? ` in ${thread.cwd}` : ""}…`}
+            placeholder={composerPlaceholder}
             onDeferredSubmit={handleDeferredSubmit}
           />
         </>

@@ -15,6 +15,9 @@ const mocks = vi.hoisted(() => ({
   createWorkThread: vi.fn(),
   startWorkTurn: vi.fn(),
   failWorkTurn: vi.fn(),
+  updateWorkThreadMeta: vi.fn(),
+  enqueueWorkPrompt: vi.fn(),
+  dequeueWorkPrompt: vi.fn(),
   getMachineByIdForUser: vi.fn(),
   deleteChannelWithMedia: vi.fn(),
   createCommunityMessage: vi.fn(),
@@ -65,6 +68,9 @@ vi.mock("@alook/shared", async (original) => {
         createWorkThread: mocks.createWorkThread,
         startWorkTurn: mocks.startWorkTurn,
         failWorkTurn: mocks.failWorkTurn,
+        updateWorkThreadMeta: mocks.updateWorkThreadMeta,
+        enqueueWorkPrompt: mocks.enqueueWorkPrompt,
+        dequeueWorkPrompt: mocks.dequeueWorkPrompt,
       },
       communityDeleteMedia: {
         ...mod.queries.communityDeleteMedia,
@@ -93,8 +99,10 @@ import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { authorizeAttachment } from "@/lib/community/server/attachment-authorization.server"
 import { POST as sendTurn } from "./threads/[id]/send/route"
 import { POST as stopTurn } from "./threads/[id]/stop/route"
+import { POST as respondInput } from "./threads/[id]/respond/route"
+import { DELETE as deleteQueueItem } from "./threads/[id]/queue/[queueId]/route"
 import { GET as getLive } from "./threads/[id]/live/route"
-import { DELETE as deleteThread } from "./threads/[id]/route"
+import { PATCH as patchThread, DELETE as deleteThread } from "./threads/[id]/route"
 
 const sampleThread = {
   channelId: "wt-1",
@@ -317,6 +325,91 @@ describe("work thread actor auth and /api/work/* routes", () => {
       { params: Promise.resolve({ id: "wt-1" }) },
     )
     expect(delRes.status).toBe(204)
+    expect(mocks.scheduleWorkSessionClose).toHaveBeenCalledWith(expect.anything(), "mach-1", "wt-1")
+  })
+
+  it("handles mid-turn steer, queue enqueue/dequeue, waiting_input respond, and archive session close", async () => {
+    const busyThread = { ...sampleThread, status: "running" as const, activeTurnId: "turn-live", queuedPrompts: [] }
+    mocks.getWorkThreadForOwner.mockResolvedValue(busyThread)
+    mocks.getMachineByIdForUser.mockResolvedValue({ id: "mach-1", status: "online" })
+
+    // 1. Mid-turn steer dispatches work:steer without 409
+    mocks.createCommunityMessage.mockResolvedValueOnce({
+      ok: true,
+      row: { id: "m-steer", seq: 5, channelId: "wt-1", content: "focus on tests", createdAt: "2026-01-01T00:00:00.000Z" },
+      attachments: [],
+    })
+    mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 1, unsupported: 0 } })
+    const steerRes = await sendTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content: "focus on tests", mode: "steer" }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(steerRes.status).toBe(201)
+    expect(mocks.dispatchWorkCommand).toHaveBeenCalledWith(expect.anything(), "mach-1", expect.objectContaining({
+      type: "work:steer",
+      turnId: "turn-live",
+      prompt: "focus on tests",
+    }))
+
+    // 2. Mid-turn queue enqueues without claiming or dispatching
+    mocks.enqueueWorkPrompt.mockResolvedValueOnce({
+      ok: true,
+      thread: { ...busyThread, queuedPrompts: [{ id: "q-1", content: "follow up", createdAt: "2026-01-01T00:00:01.000Z" }] },
+    })
+    const queueRes = await sendTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content: "follow up", mode: "queue" }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(queueRes.status).toBe(201)
+    expect(mocks.enqueueWorkPrompt).toHaveBeenCalledTimes(1)
+
+    // 3. Dequeue removes item and broadcasts update
+    mocks.dequeueWorkPrompt.mockResolvedValueOnce(busyThread)
+    const dequeueRes = await deleteQueueItem(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/queue/q-1", { method: "DELETE" }),
+      { params: Promise.resolve({ id: "wt-1", queueId: "q-1" }) },
+    )
+    expect(dequeueRes.status).toBe(200)
+
+    // 4. Waiting input respond dispatches work:respond
+    mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 1, unsupported: 0 } })
+    const respondRes = await respondInput(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/respond", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ requestId: "req-1", turnId: "turn-live", optionId: "allow", approved: true }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(respondRes.status).toBe(200)
+    expect(mocks.dispatchWorkCommand).toHaveBeenCalledWith(expect.anything(), "mach-1", {
+      type: "work:respond",
+      channelId: "wt-1",
+      turnId: "turn-live",
+      requestId: "req-1",
+      optionId: "allow",
+      approved: true,
+    })
+
+    // 5. Archiving closes live daemon session while preserving history
+    mocks.updateWorkThreadMeta.mockResolvedValueOnce({ ...sampleThread, archivedAt: "2026-01-01T00:00:05.000Z" })
+    const archiveRes = await patchThread(
+      new NextRequest("https://alook.test/api/work/threads/wt-1", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ archived: true }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(archiveRes.status).toBe(200)
     expect(mocks.scheduleWorkSessionClose).toHaveBeenCalledWith(expect.anything(), "mach-1", "wt-1")
   })
 })

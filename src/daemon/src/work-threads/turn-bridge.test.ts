@@ -11,6 +11,7 @@ import {
 } from "@alook/shared/community-cli-contract";
 import { extractToolTarget } from "./tool-normalizer.js";
 import { TurnStreamBridge } from "./turn-bridge.js";
+import { SubagentTracker, accumulateWorkUsage } from "./turn-telemetry.js";
 
 describe("TurnStreamBridge & semantic tool normalization", () => {
   it("emits first delta at 0ms, coalesces follow-ups, normalizes tools in-place, and round-trips through applyWorkStreamPatch", async () => {
@@ -196,5 +197,175 @@ describe("TurnStreamBridge & semantic tool normalization", () => {
 
     // Windows backslash path separators normalize to POSIX slashes across platforms.
     expect(extractToolTarget("edit", { file_path: "src\\nested\\app.ts" }, "/repo")).toBe("src/nested/app.ts");
+  });
+
+  it("snapshots blocks matching streamSeq without duplicating buffered pendingDelta and propagates usage in done frames", async () => {
+    const frames: WorkUplinkFrame[] = [];
+    const bridge = new TurnStreamBridge({
+      channelId: "ch_snap",
+      turnId: "t_snap",
+      runtime: "claude",
+      cwd: "/repo",
+      emitStream: (f) => frames.push(f),
+      flushIntervalMs: 40,
+    });
+
+    expect(bridge.snapshot()).toEqual({ streamSeq: -1, blocks: [] });
+
+    bridge.onMessageDelta("Hello");
+    expect(frames).toHaveLength(1);
+    bridge.onMessageDelta(" world");
+    // Second delta is still buffered; snapshot must exclude it so later flush applies without duplicating.
+    expect(frames).toHaveLength(1);
+    const snap = bridge.snapshot();
+    expect(snap).toEqual({ streamSeq: 1, blocks: [{ kind: "text", text: "Hello" }] });
+
+    await new Promise((r) => setTimeout(r, 60));
+    expect(frames).toHaveLength(2);
+
+    let replayed = snap.blocks;
+    for (const f of frames) {
+      if (f.type === "work:stream" && f.streamSeq > snap.streamSeq) {
+        replayed = applyWorkStreamPatch(replayed, f.patch);
+      }
+    }
+    expect(replayed).toEqual([{ kind: "text", text: "Hello world" }]);
+
+    const usage = accumulateWorkUsage(
+      null,
+      { input: 1000, output: 250, cache: 500, cacheRead: 400, cacheWrite: 100 },
+      "claude-sonnet-4-6",
+      "pi_message_end",
+    );
+    expect(usage).toEqual({
+      inputTokens: 1000,
+      outputTokens: 250,
+      cacheReadTokens: 400,
+      cacheWriteTokens: 100,
+      contextTokens: 1500,
+      contextWindow: 200_000,
+      contextPercent: 0.8,
+    });
+
+    // Turn-aggregate sources (claude_result_model_usage, agy.acp) must NOT fabricate contextTokens/contextPercent.
+    const claudeAgg = accumulateWorkUsage(
+      null,
+      { input: 150_000, output: 4_000, cache: 600_000, cacheRead: 600_000, cacheWrite: 0 },
+      "claude-sonnet-4-6",
+      "claude_result_model_usage",
+    );
+    expect(claudeAgg).toEqual({
+      inputTokens: 150_000,
+      outputTokens: 4_000,
+      cacheReadTokens: 600_000,
+    });
+    expect(claudeAgg?.contextTokens).toBeUndefined();
+    expect(claudeAgg?.contextPercent).toBeUndefined();
+
+    const agyAgg = accumulateWorkUsage(
+      null,
+      { input: 80_000, output: 2_000, cache: 20_000, cacheRead: null, cacheWrite: null },
+      "gemini-3-pro",
+      "agy.acp",
+    );
+    // cacheRead: null / cacheWrite: null falls back to aggregate cache (P2-6).
+    expect(agyAgg).toEqual({
+      inputTokens: 80_000,
+      outputTokens: 2_000,
+      cacheReadTokens: 20_000,
+    });
+
+    const codexSingle = accumulateWorkUsage(
+      null,
+      { input: 10_000, output: 500, cache: 30_000, cacheRead: 30_000, cacheWrite: 0 },
+      "gpt-5-codex",
+      "codex_raw_response_completed",
+    );
+    expect(codexSingle).toEqual({
+      inputTokens: 10_000,
+      outputTokens: 500,
+      cacheReadTokens: 30_000,
+      contextTokens: 40_000,
+      contextWindow: 400_000,
+      contextPercent: 10,
+    });
+
+    const done = bridge.buildDoneFrame({ status: "completed", usage: usage ?? undefined });
+    expect(WorkUplinkFrameSchema.safeParse(done).success).toBe(true);
+    expect(done.usage).toEqual(usage);
+
+    // Subagent tracker normalizes Windows backslash tool paths cleanly.
+    const tracker = new SubagentTracker();
+    tracker.observeChildActivity({
+      attribution: { scope: "child", parentCallId: "task_1" },
+      kind: "tool_call",
+      name: "read_file",
+      input: { path: "src\\win\\file.ts" },
+    }, "/repo");
+    expect(tracker.list()[0]?.detail).toBe("read_file: src/win/file.ts");
+  });
+
+  it("preserves 1:1 blockIndex correspondence in snapshot() even when blocks exceed WORK_TURN_EMBED_MAX_BYTES", () => {
+    const frames: WorkUplinkFrame[] = [];
+    const bridge = new TurnStreamBridge({
+      channelId: "ch_idx",
+      turnId: "t_idx",
+      runtime: "claude",
+      cwd: "/repo",
+      emitStream: (f) => frames.push(f),
+      flushIntervalMs: 0,
+    });
+
+    // Populate >44 KiB across reasoning + many tool calls + text so clamping MUST trigger.
+    bridge.onReasoningDelta("R".repeat(12_000));
+    for (let i = 0; i < 15; i += 1) {
+      bridge.onToolStarted({
+        callId: `c_${i}`,
+        name: "Edit",
+        input: { file_path: `/repo/f${i}.ts`, old_string: "a".repeat(2_000), new_string: "b".repeat(2_000) },
+      });
+      bridge.onToolFinished({ callId: `c_${i}`, name: "Edit", outcome: "success", output: "o".repeat(4_000) });
+    }
+    bridge.onMessageDelta("Prefix-");
+    // Expected block count: 1 reasoning + 15 tool_calls + 1 text = 17 blocks (text at index 16).
+    const snap = bridge.snapshot();
+    expect(snap.blocks).toHaveLength(17);
+    expect(Buffer.byteLength(JSON.stringify(snap.blocks), "utf8")).toBeLessThanOrEqual(WORK_TURN_EMBED_MAX_BYTES);
+    expect(snap.blocks[0]?.kind).toBe("reasoning");
+    expect(snap.blocks[16]?.kind).toBe("text");
+
+    // Emit subsequent delta and tool call after snapshot -> applying patches onto snapshot preserves exact blockIndex!
+    bridge.onMessageDelta("Suffix");
+    bridge.onToolStarted({ callId: "c_after", name: "Bash", input: { command: "pnpm test" } });
+
+    let replayed = snap.blocks;
+    for (const f of frames) {
+      if (f.type === "work:stream" && f.streamSeq > snap.streamSeq) {
+        replayed = applyWorkStreamPatch(replayed, f.patch);
+      }
+    }
+    expect(replayed).toHaveLength(18);
+    expect(replayed[16]?.kind).toBe("text");
+    expect((replayed[16] as Extract<WorkTurnBlock, { kind: "text" }>).text.endsWith("Suffix")).toBe(true);
+    expect(replayed[17]).toMatchObject({ kind: "tool_call", callId: "c_after", status: "running" });
+
+    // P1-2: If 200 minimal tool_call blocks still exceed the 65_536 B DO cap, snapshot() falls back to blocks: [].
+    const hugeBridge = new TurnStreamBridge({
+      channelId: "ch_huge",
+      turnId: "t_huge",
+      runtime: "claude",
+      emitStream: () => {},
+      flushIntervalMs: 0,
+    });
+    for (let i = 0; i < 200; i += 1) {
+      hugeBridge.onToolStarted({
+        callId: `call_${String(i).padStart(3, "0")}_${"k".repeat(118)}`,
+        name: `tool_${"n".repeat(120)}`,
+        input: {},
+      });
+    }
+    const hugeSnap = hugeBridge.snapshot();
+    expect(hugeSnap.streamSeq).toBe(200);
+    expect(hugeSnap.blocks).toEqual([]);
   });
 });

@@ -144,6 +144,8 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       && command.type !== "work:stop"
       && command.type !== "work:check_cwd"
       && command.type !== "work:session_close"
+      && command.type !== "work:steer"
+      && command.type !== "work:respond"
     ) {
       return;
     }
