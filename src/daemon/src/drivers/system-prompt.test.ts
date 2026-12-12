@@ -61,4 +61,25 @@ describe("buildCliSystemPrompt", () => {
     expect(withoutRole).not.toContain("You are the onboarding assistant.");
   });
 
+  it("round-trips clone mode inputs verbatim and omits absent optional fields", () => {
+    const withAll = buildCliSystemPrompt(
+      { ...baseConfig, agentName: "Nova", ownerHandle: "@alice#0001", description: "Build helper." },
+      { clone: { cloneHandle: "Nova#7392#4829", parentHandle: "Nova#7392", purpose: "Preview demo page" } },
+    );
+    expect(withAll).toContain("Nova");
+    expect(withAll).toContain("@Nova#7392#4829");
+    expect(withAll).toContain("@Nova#7392");
+    expect(withAll).toContain("Preview demo page");
+    expect(withAll).toContain("@alice#0001");
+    expect(withAll).toContain("Build helper.");
+
+    const minimal = buildCliSystemPrompt(baseConfig, {
+      clone: { cloneHandle: "Nova#7392#4829", parentHandle: "Nova#7392", purpose: "Preview demo page" },
+    });
+    expect(minimal).toContain("@Nova#7392#4829");
+    expect(minimal).toContain("Preview demo page");
+    expect(minimal).not.toContain("@alice#0001");
+    expect(minimal).not.toContain("Build helper.");
+  });
+
 });

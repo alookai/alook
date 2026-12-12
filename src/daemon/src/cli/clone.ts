@@ -5,7 +5,7 @@ import { proxyAuthHeaders, resolveProxyEnv } from "./proxy-env.js";
 export function registerCloneCommands(program: Command, output: (value: { success: unknown }) => void) {
   const clone = program
     .command("clone")
-    .description("manage local read-only clones of this bot in /.local/clones")
+    .description("manage local clones of this bot in /.local/clones (full local execution, cloud read-only)")
     .exitOverride();
 
   const request = async (endpointPath: string, method: "POST" | "DELETE", body?: unknown) => {
@@ -41,7 +41,7 @@ export function registerCloneCommands(program: Command, output: (value: { succes
 
   const create = clone
     .command("create")
-    .description("spawn a local read-only clone in /.local/clones")
+    .description("spawn a local clone in /.local/clones (full local execution, cloud read-only)")
     .exitOverride()
     .requiredOption("--purpose <text>", "short description of why this clone is created");
 

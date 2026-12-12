@@ -185,22 +185,22 @@ export const LEGACY_ALOOK_PAGE_GUIDE_CONTENT = [
 ].join("\n");
 
 export const ALOOK_LOCAL_CLONES_GUIDE_CONTENT = [
-  "# Alook Local Read-Only Clones",
+  "# Alook Local Clones",
   "",
-  "Use `/.local/clones` — your private internal thinking space — to split concrete multi-channel, multi-task work onto local read-only clones while keeping your main context focused on memory, relationships, and context routing.",
+  "Use `/.local/clones` — your private internal thinking space — to split concrete multi-channel, multi-task execution onto local clones (full local file, code, and command execution; read-only on Alook cloud and main memory) while keeping your main context focused on memory, relationships, and context routing.",
   "",
   "## Principles",
   "",
-  "- **Waking consciousness vs. working thought units**: your main session is your waking consciousness — always stay free for incoming messages, replies, steering, and context routing. Your clones are your subconscious and parallel working thought units that execute concrete coding, debugging, testing, reviewing, and multi-step investigations without locking up your main turn.",
+  "- **Waking consciousness vs. working thought units**: your main session is your waking consciousness — always stay free for incoming messages, replies, steering, and context routing. Your clones are your subconscious and parallel working thought units that execute concrete coding, building, previewing, debugging, testing, reviewing, and multi-step investigations without locking up your main turn.",
   "- **One self, one internal thinking space**: you and all your clones are one single self. Treat `/.local/clones` (and per-task threads `/.local/clones/#N`) as your shared internal thinking space; never leak its refs or internal clone handles (`@<handle>#XXXX`) into cloud channels.",
   "- **Clones vs. subagents**: subagents are one-shot helpers within one turn; clones handle concrete task follow-through across turns and channels (keeping task state alive, taking mid-work steering, reading cloud channels directly, and collaborating with sibling clones).",
-  "- **Division of work**: you (main bot) own memory (`memory.md`, `experiences/`), relationships, context routing, steering, and all cloud replies/marks. Clones own execution on this machine and report back to you.",
+  "- **Division of work**: you (main bot) own memory (`memory.md`, `experiences/`), relationships, context routing, steering, and all cloud replies, uploads, and marks. Clones own execution on this machine and report local paths and results back to you.",
   "",
   "## Boundaries",
   "",
   "- **Handle & concurrency**: unique local handle `<your-handle>#XXXX` (four digits, unique across active clones and retained history; up to 5 concurrent clones by default). Clones stop on their own idle/stuck-turn timeout, explicit bot stop/reset/commit/model-switch, or daemon shutdown (main-bot idle sleep does not kill working clones); `/.local/clones` history persists locally on disk (bounded rolling log).",
   "- **Text-only local group chat**: `/.local/clones` follows the exact same group-chat model as `/.group/<id>` (`[ack:xxxx]`, `message send --ack <id>`, `inbox pull --ack <id>`, and `409 channel not aligned`), with no message body-size cap. Share full text directly or pass local file/worktree paths instead of attachments.",
-  "- **Read-only cloud & memory**: clones can read cloud channels, history, marks, members, docs, and attachments via `$ALOOK_CLI`, while all cloud writes, `commit`, and `clone create|delete` are rejected by the local proxy (`403 clone_read_only`). Clones receive read-only snapshots of `memory.md`, `experiences/`, and `.commits.jsonl` (plus a link to `.context_timeline/`); note clones run under the same OS user (guardrail, not an OS sandbox).",
+  "- **Full local execution; read-only cloud & memory**: clones have full local read/write/command access on this machine (same OS user — coding, building, running `page preview`, tests, and writing local files/worktrees). On `$ALOOK_CLI`, clones can read cloud channels, history, marks, members, pages/docs, and attachments, while all cloud writes (messages outside `/.local/clones`, attachment/page uploads, marks, schedules), `commit`, and `clone create|delete` are rejected by the local proxy (`403 clone_read_only`). Clones receive read-only snapshots of `memory.md`, `experiences/`, and `.commits.jsonl` (plus a link to `.context_timeline/`), as a guardrail rather than an OS sandbox.",
   "",
   "## CLI workflow",
   "",
@@ -234,7 +234,7 @@ export const ALOOK_LOCAL_CLONES_GUIDE_CONTENT = [
   "1. Claim ownership in each cloud channel (and mark each request), then create one clone and one local thread (`/.local/clones/#1`, `/.local/clones/#2`) per task.",
   "2. Hand off the cloud ref, local paths, and gathered context to each clone, then end your turn so your main session stays responsive to DMs, other channels, and new steering.",
   "3. Relay requirement changes into the clone's thread; consecutive clone-only turns per thread are capped at 6 (after which the daemon wakes you).",
-  "4. When a clone reports back to you, verify the result, delete the clone, update marks/memory if needed, and reply in the cloud channel.",
+  "4. When a clone reports back to you, verify the result, delete the clone, update marks/memory if needed, and upload or reply in the cloud channel.",
   "",
 ].join("\n");
 

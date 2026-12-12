@@ -92,7 +92,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
   }
   if (localVerdict.reg.clone && matched.spec.locality.handler !== "clonesChat") {
     writeJson(res, 403, {
-      error: "read-only local clone cannot perform this action",
+      error: "local clone cannot perform Alook cloud writes or main-bot management actions",
       code: "clone_read_only",
     });
     req.resume();
