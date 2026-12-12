@@ -15,18 +15,23 @@ vi.mock("@/hooks/community/mutations/forward", () => ({
   }),
 }))
 
-vi.mock("@/hooks/community/use-forward-picker", () => ({
-  useForwardPicker: () => ({
-    loading: false,
-    quickPickTargets: [],
-    dmTargets: [],
-    servers: [],
-    activeServer: undefined,
-    activeChannels: [],
-    searchResults: [],
-    isSearching: false,
-  }),
-}))
+vi.mock("@/hooks/community/use-forward-picker", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/community/use-forward-picker")>()
+  return {
+    ...actual,
+    useForwardPicker: () => ({
+      loading: false,
+      quickPickTargets: [],
+      dmTargets: [],
+      servers: [],
+      activeServer: undefined,
+      activeChannels: [],
+      activeChannelGroups: [],
+      searchResults: [],
+      isSearching: false,
+    }),
+  }
+})
 
 const MESSAGES: RenderMsg[] = [
   {
@@ -58,6 +63,18 @@ const DMS: ForwardTarget[] = [
     avatar: "C",
     activityAt: "2026-12-09T12:00:00.000Z",
     visitedRank: 0,
+  },
+  {
+    id: "dm-maya",
+    kind: "dm",
+    label: "Maya",
+    subtitle: "@maya#2208",
+    href: "/c/me/dm-maya",
+    pinnedAt: null,
+    canWrite: true,
+    userId: "u-maya",
+    avatar: "M",
+    activityAt: "2026-12-09T11:30:00.000Z",
   },
 ]
 
@@ -96,6 +113,46 @@ const CHANNELS_BY_SERVER: Record<string, ForwardTarget[]> = {
       canWrite: false,
       readOnlyReason: "Read-only",
       activityAt: "2026-12-09T09:00:00.000Z",
+    },
+    {
+      id: "th-pinned-side",
+      kind: "thread",
+      label: "Release checklist",
+      subtitle: "Acme HQ · /general",
+      href: "/c/channels/srv-acme/th-pinned-side",
+      serverId: "srv-acme",
+      serverName: "Acme HQ",
+      serverInitial: "A",
+      categoryId: "cat-public",
+      categoryName: "Public",
+      categoryPosition: 0,
+      position: 0,
+      pinnedAt: "2026-12-09T11:30:00.000Z",
+      parentChannelId: "ch-general",
+      parentChannelName: "general",
+      parentChannelType: "text",
+      canWrite: true,
+      activityAt: "2026-12-09T11:30:00.000Z",
+    },
+    {
+      id: "th-forum-issue",
+      kind: "thread",
+      label: "Forward picker parity",
+      subtitle: "Acme HQ · /issues",
+      href: "/c/channels/srv-acme/th-forum-issue",
+      serverId: "srv-acme",
+      serverName: "Acme HQ",
+      serverInitial: "A",
+      categoryId: "cat-public",
+      categoryName: "Public",
+      categoryPosition: 0,
+      position: 2,
+      pinnedAt: "2026-12-09T11:45:00.000Z",
+      parentChannelId: "ch-issues",
+      parentChannelName: "issues",
+      parentChannelType: "forum",
+      canWrite: true,
+      activityAt: "2026-12-09T11:45:00.000Z",
     },
   ],
 }
@@ -220,5 +277,47 @@ describe("ForwardMessageDialog", () => {
     expect(view.getByText("Forward messages")).toBeTruthy()
     expect(view.getByText("3 messages selected")).toBeTruthy()
     expect(view.queryByText("Second selected message", { exact: false })).toBeNull()
+  })
+
+  it("renders nested sidebar threads under text and forum parents, keeps forum parents non-selectable, and omits pinned DM separators", async () => {
+    const onForwarded = vi.fn()
+    const view = render(
+      <ForwardMessageDialog
+        open
+        onOpenChange={vi.fn()}
+        sourceChannelId="ch-source"
+        messages={MESSAGES}
+        onForwarded={onForwarded}
+        previewData={{
+          quickPickTargets: [DMS[0]!],
+          dmTargets: DMS,
+          servers: SERVERS,
+          channelsByServer: CHANNELS_BY_SERVER,
+        }}
+      />,
+    )
+
+    // Pinned and regular DMs render continuously with no divider separator inside the DM list
+    const targetList = view.baseElement.querySelector('[data-slot="forward-target-list"]')!
+    expect(targetList.querySelector('[data-slot="separator"]')).toBeNull()
+    expect(view.getByTestId("forward-target-dm-claire")).toBeTruthy()
+    expect(view.getByTestId("forward-target-dm-maya")).toBeTruthy()
+
+    // Switch to Acme HQ server
+    fireEvent.click(view.getByTestId("forward-rail-server-srv-acme"))
+
+    // Forum parent renders as non-button header while nested threads are selectable rows
+    const forumParent = view.getByTestId("forward-forum-parent-ch-issues")
+    expect(forumParent.tagName).toBe("DIV")
+    expect(view.getByTestId("forward-target-th-pinned-side")).toHaveAttribute("data-pinned", "true")
+
+    const forumThread = view.getByTestId("forward-target-th-forum-issue")
+    fireEvent.click(forumThread)
+    expect(view.getByText("· Acme HQ · /issues", { exact: false })).toBeTruthy()
+
+    fireEvent.click(view.getByTestId(tid.forwardSubmitButton))
+    await waitFor(() => {
+      expect(onForwarded).toHaveBeenCalledWith(CHANNELS_BY_SERVER["srv-acme"]![3])
+    })
   })
 })

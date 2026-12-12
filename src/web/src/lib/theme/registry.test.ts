@@ -126,6 +126,18 @@ describe("theme registry", () => {
 
     expect(css).toContain("--status-online: #22c55e;")
     expect(css).toContain("--status-offline: #6b6b6b;")
+
+    // Active sidebar threads get distinct Shipmas styling without clobbering pin/bot contrast.
+    expect(css).toContain('[data-slot="forum-sidebar-thread-row"][data-active="true"]')
+    // Guard against broad descendant svg/span/* color overrides that silently break nested badges or avatars.
+    const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "")
+    const broadDescendantMatches = stripped
+      .split("}")
+      .map((block) => block.split("{")[0]?.trim() ?? "")
+      .flatMap((selectorList) => selectorList.split(",").map((s) => s.trim()))
+      .filter((selector) => selector.length > 0 && !selector.startsWith("@"))
+      .filter((selector) => /(?<!>)\s+(?:svg|span|\*)(?=\s|$|[:.[,])/.test(selector))
+    expect(broadDescendantMatches).toEqual([])
   })
 
   it("scopes technostalgia channel-row rules to data-channel-tree-row so row child badges are never clipped", () => {

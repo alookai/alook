@@ -33,6 +33,7 @@ import { ForumPostCountsStatus } from "../forum/forum-post-count"
 import {
   FORUM_SIDEBAR_ROW_HEIGHT,
   ForumSidebarThreadRow,
+  SidebarThreadBranch,
 } from "./forum-sidebar-thread-row"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
@@ -293,31 +294,8 @@ function ChannelSidebarContent({
 
   const renderForumThreads = (parentId: string, threads: ForumSidebarThread[], parentMuted?: boolean) => {
     if (threads.length === 0) return null
-    const branchY = (index: number) => index * FORUM_SIDEBAR_ROW_HEIGHT + FORUM_SIDEBAR_ROW_HEIGHT / 2
-    const lastY = branchY(threads.length - 1)
-    const connectorPath = [
-      `M 1 0 V ${lastY - 6} Q 1 ${lastY} 7 ${lastY} H 11`,
-      ...threads.slice(0, -1).map((_, index) => `M 1 ${branchY(index)} H 11`),
-    ].join(" ")
     return (
-      <div className="relative mt-0! ml-5">
-        <svg
-          aria-hidden="true"
-          viewBox={`0 0 16 ${threads.length * FORUM_SIDEBAR_ROW_HEIGHT}`}
-          preserveAspectRatio="none"
-          className="pointer-events-none absolute top-0 left-0 w-4 text-muted-foreground/45"
-          style={{ height: threads.length * FORUM_SIDEBAR_ROW_HEIGHT }}
-        >
-          <path
-            d={connectorPath}
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            vectorEffect="non-scaling-stroke"
-          />
-        </svg>
+      <SidebarThreadBranch count={threads.length}>
         {threads.map((thread) => (
           <ForumSidebarThreadRow
             key={thread.id}
@@ -336,7 +314,7 @@ function ChannelSidebarContent({
             onTogglePinThread={onTogglePinThread}
           />
         ))}
-      </div>
+      </SidebarThreadBranch>
     )
   }
 

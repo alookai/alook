@@ -180,8 +180,10 @@
   color: var(--shipmas-teal) !important;
 }
 
-.theme [data-slot="channel-category-header"] svg,
-.theme[data-server-theme="shipmas"] [data-alook="channel-sidebar"] [data-slot="channel-category-header"] svg {
+.theme [data-slot="channel-category-header"] > svg,
+.theme [data-slot="channel-category-header"] > button > svg,
+.theme[data-server-theme="shipmas"] [data-alook="channel-sidebar"] [data-slot="channel-category-header"] > svg,
+.theme[data-server-theme="shipmas"] [data-alook="channel-sidebar"] [data-slot="channel-category-header"] > button > svg {
   color: var(--shipmas-teal) !important;
 }
 
@@ -204,12 +206,23 @@
   font-weight: 700;
 }
 
-.theme [data-channel-tree-row][data-active="true"] svg,
-.theme [data-channel-tree-row][data-active="true"] span,
-.theme[data-server-theme="shipmas"] [data-alook="channel-sidebar"] [data-channel-tree-row][data-active="true"][class~="bg-sidebar-accent"] svg,
-.theme[data-server-theme="shipmas"] [data-alook="channel-sidebar"] [data-channel-tree-row][data-active="true"][class~="bg-sidebar-accent"] span {
+.theme [data-channel-tree-row][data-active="true"] > :not([data-slot="channel-row-following-bots"]),
+.theme [data-channel-tree-row][data-active="true"] > :not([data-slot="channel-row-following-bots"]) > svg,
+.theme[data-server-theme="shipmas"] [data-alook="channel-sidebar"] [data-channel-tree-row][data-active="true"][class~="bg-sidebar-accent"] > :not([data-slot="channel-row-following-bots"]),
+.theme[data-server-theme="shipmas"] [data-alook="channel-sidebar"] [data-channel-tree-row][data-active="true"][class~="bg-sidebar-accent"] > :not([data-slot="channel-row-following-bots"]) > svg {
   color: var(--shipmas-ink) !important;
   opacity: 1;
+}
+
+.theme [data-slot="forum-sidebar-thread-row"][data-active="true"],
+.theme[data-server-theme="shipmas"] [data-alook="channel-sidebar"] [data-slot="forum-sidebar-thread-row"][data-active="true"] {
+  border-radius: 3px !important;
+  background: #241c13 !important;
+  background-color: #241c13 !important;
+  color: var(--shipmas-cream) !important;
+  border: 1.5px solid var(--shipmas-gold);
+  box-shadow: 2px 2px 0 var(--shipmas-vermilion) !important;
+  font-weight: 700;
 }
 
 /* ── Channel Header Neobrutalist Color-Block Keys ── */
@@ -260,8 +273,7 @@
   transform: rotate(-2.5deg);
 }
 
-.theme [data-slot="message-list-hero-icon"] svg,
-.theme [data-slot="message-list-hero-icon"] * {
+.theme [data-slot="message-list-hero-icon"] > svg {
   color: var(--shipmas-ink);
   font-weight: 800;
 }
@@ -594,7 +606,7 @@
   font-weight: 700;
 }
 
-.theme [data-alook="settings-nav"] [data-slot="tabs-trigger"][data-active] svg {
+.theme [data-alook="settings-nav"] [data-slot="tabs-trigger"][data-active] > svg {
   color: var(--shipmas-ink);
 }
 

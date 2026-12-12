@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useCallback, useState, type MouseEvent } from "react"
+import { memo, useCallback, useState, type MouseEvent, type ReactNode } from "react"
 import { PinOff } from "lucide-react"
 import { Pin } from "@/components/icons/lucide"
 import { CommunityNavigationLink } from "../../shell/community-navigation-link"
@@ -15,6 +15,44 @@ import { useChannelDragActive } from "./channel-dnd"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 
 export const FORUM_SIDEBAR_ROW_HEIGHT = 28
+
+export function SidebarThreadBranch({
+  count,
+  children,
+}: {
+  count: number
+  children: ReactNode
+}) {
+  if (count <= 0) return null
+  const branchY = (index: number) => index * FORUM_SIDEBAR_ROW_HEIGHT + FORUM_SIDEBAR_ROW_HEIGHT / 2
+  const lastY = branchY(count - 1)
+  const connectorPath = [
+    `M 1 0 V ${lastY - 6} Q 1 ${lastY} 7 ${lastY} H 11`,
+    ...Array.from({ length: count - 1 }, (_, index) => `M 1 ${branchY(index)} H 11`),
+  ].join(" ")
+  return (
+    <div className="relative mt-0! ml-5">
+      <svg
+        aria-hidden="true"
+        viewBox={`0 0 16 ${count * FORUM_SIDEBAR_ROW_HEIGHT}`}
+        preserveAspectRatio="none"
+        className="pointer-events-none absolute top-0 left-0 w-4 text-muted-foreground/45"
+        style={{ height: count * FORUM_SIDEBAR_ROW_HEIGHT }}
+      >
+        <path
+          d={connectorPath}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+      {children}
+    </div>
+  )
+}
 
 export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
   parentId,
@@ -50,7 +88,9 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
   })
   const rowProps = {
     style: { height: FORUM_SIDEBAR_ROW_HEIGHT },
+    "data-slot": "forum-sidebar-thread-row",
     "data-testid": tid.forumSidebarThread(thread.id),
+    "data-active": active ? "true" : undefined,
     "data-pinned": isPinned ? "true" : undefined,
     "aria-current": active ? "page" as const : undefined,
     onContextMenu: !onTogglePinThread
