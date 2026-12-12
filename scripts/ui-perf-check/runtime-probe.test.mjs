@@ -300,6 +300,7 @@ test('runWorkThreadsProbe warms and traces Threads tab, AddWorkProjectDialog, an
         first() { return this },
         async count() { return 1 },
         async click() { events.push(`click:${selector}`) },
+        async waitFor({ state }) { events.push(`waitFor:${selector}:${state}`) },
       }
     },
     keyboard: {

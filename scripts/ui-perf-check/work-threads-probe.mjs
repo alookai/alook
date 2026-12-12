@@ -37,9 +37,12 @@ export async function runWorkThreadsProbe({
     await page.waitForFunction(() => window.location.pathname.startsWith('/c/me/threads'), undefined, { timeout: 15000 })
     await settleFramesFn(page, 2)
     if (await addProjectBtn.count()) {
+      const dialog = page.locator('[role="dialog"]').first()
       await addProjectBtn.click()
+      await dialog.waitFor({ state: 'visible', timeout: 10000 })
       await settleFramesFn(page, 2)
       await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'hidden', timeout: 10000 })
       await settleFramesFn(page, 2)
     }
     if (await wt1Row.count()) {

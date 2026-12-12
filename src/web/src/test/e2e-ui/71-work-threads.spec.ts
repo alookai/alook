@@ -1,4 +1,5 @@
 import { test, expect } from "./_fixtures/case-fixture"
+import { CURRENT_COMMUNITY_FIXTURE_HEADERS } from "./_fixtures/business-contract"
 import { tid } from "./_fixtures/testids"
 
 // Journey 71 — Home Work Threads (/c/me/threads & /c/me/threads/:id).
@@ -58,11 +59,13 @@ test.describe("home work threads", () => {
     await expect(alice.page.getByTestId(tid.workThreadRow(t1.channelId))).toBeVisible({ timeout: 20_000 })
 
     // 2. Security & isolation (black-box HTTP):
-    // Owner direct send to generic channel route must be rejected (400).
+    // Owner direct send to generic channel route must be rejected (400) by the channel handler.
     const directSend = await alice.page.request.post(`/api/community/channels/${t1.channelId}/messages`, {
+      headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
       data: { content: "bypass attempt" },
     })
     expect(directSend.status()).toBe(400)
+    expect(await directSend.text()).toMatch(/work/i)
 
     // Stranger (bob) gets opaque 404 on every work thread and generic channel surface.
     for (const url of [
@@ -70,7 +73,7 @@ test.describe("home work threads", () => {
       `/api/community/channels/${t1.channelId}`,
       `/api/community/channels/${t1.channelId}/messages`,
     ]) {
-      const res = await bob.page.request.get(url)
+      const res = await bob.page.request.get(url, { headers: CURRENT_COMMUNITY_FIXTURE_HEADERS })
       expect(res.status(), `stranger GET ${url}`).toBe(404)
     }
     const strangerPatch = await bob.page.request.patch(`/api/work/threads/${t1.channelId}`, {
@@ -86,7 +89,11 @@ test.describe("home work threads", () => {
 
     // Machine key (`cmk_`) fails closed with 403 on non-work-thread routes.
     const cmkServers = await bob.page.request.get("/api/community/servers", {
-      headers: { Authorization: "Bearer cmk_invalid_probe", "X-Work-Thread-Id": t1.channelId },
+      headers: {
+        ...CURRENT_COMMUNITY_FIXTURE_HEADERS,
+        Authorization: "Bearer cmk_invalid_probe",
+        "X-Work-Thread-Id": t1.channelId,
+      },
     })
     expect(cmkServers.status()).toBe(403)
 
