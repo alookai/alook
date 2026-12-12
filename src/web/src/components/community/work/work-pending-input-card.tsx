@@ -2,7 +2,8 @@
 
 import { memo, useRef, useState } from "react"
 import type { WorkPendingInput, WorkPendingInputOption } from "@alook/shared"
-import { Check, CircleHelp, ClipboardCheck, ShieldAlert } from "lucide-react"
+import { ClipboardCheck, ShieldAlert } from "lucide-react"
+import { Check, CircleHelp } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"

@@ -6,9 +6,7 @@ import { clearComposerAttachmentSessionsForAccount } from "./messages/composer-a
 import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, assertCommunityLiveSnapshotOwnerCurrent, type CommunityLiveSnapshotToken } from "@/lib/community-db/sync"
-import { clearWorkEventClientState } from "@/lib/community/work/work-event-state"
-import { clearWorkUndoAction } from "@/lib/community/work/work-undo"
-import { resetWorkStreamStore } from "@/stores/community/work-stream"
+import { runWorkAccountResetHooks } from "@/lib/community/work/work-lifecycle-hooks"
 import type { QueryClient } from "@tanstack/react-query"
 
 export function retireCommunityAccount(
@@ -19,9 +17,7 @@ export function retireCommunityAccount(
   if (registry.accountId) clearComposerAttachmentSessionsForAccount(registry.accountId)
   if (options?.clearLocalStorage ?? true) clearAccountLocalStorage(registry.accountId)
   registry.runtime.transport.send = null
-  clearWorkUndoAction()
-  clearWorkEventClientState(registry.queryClient)
-  resetWorkStreamStore()
+  runWorkAccountResetHooks(registry.queryClient)
   void registry.queryClient.cancelQueries()
   registry.queryClient.clear()
 }

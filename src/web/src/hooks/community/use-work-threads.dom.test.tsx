@@ -10,6 +10,12 @@ import {
 import { act, render, waitFor } from "@/test/react-dom-harness"
 import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
+import { createCommunityDbRegistry } from "@/lib/community-db/collections"
+import { retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
+import {
+  bindAccountLocalStorageOwner,
+  clearAccountLocalStorage,
+} from "@/lib/community/account-local-storage"
 import {
   markLocalBridgeUnavailable,
   refreshLocalBridgeStatus,
@@ -19,8 +25,8 @@ import {
   resetDesktopLocalWorkBridgeForTest,
   type LocalWorkBridgeChannelEvent,
 } from "@/lib/community/notifications/desktop-local-work-bridge"
+import { handleLocalWorkFrame } from "@/lib/community/work/local-work-events"
 import {
-  handleLocalWorkFrame,
   handleWorkThreadUpdated,
   markWorkThreadTurnPersisted,
   pruneWorkThreadFromCache,
@@ -36,6 +42,11 @@ import {
   workStreamStore,
 } from "@/stores/community/work-stream"
 import { useLocalWorkBridgeSubscription } from "./use-work-local-win"
+import {
+  useWorkProjectCollapseOverrides,
+  useWorkSidebarOrderPrefs,
+  useWorkThreadUnread,
+} from "./use-work-threads-prefs"
 import {
   checkWorkProjectCwd,
   useRespondWorkInput,
@@ -1855,5 +1866,206 @@ describe("Desktop Web Local-Win (Phase 3B)", () => {
       runtime: "claude",
       externalSessionId: null,
     })
+  })
+
+  it("gates cloud /live fetch on !isLocal and falls back to cloud /live only when local snapshot fails", async () => {
+    await primeHealthyBridge("m_1", "u_owner")
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const localRunningThread = makeThread({
+      channelId: "ch_local_ok",
+      machineId: "m_1",
+      status: "running",
+      activeTurnId: "wt_local_ok",
+    })
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+      projects: [],
+      threads: [localRunningThread],
+    })
+
+    // 1. Healthy local snapshot succeeds -> ZERO cloud /live requests
+    mocks.tauriInvoke.mockImplementationOnce(async () => ({
+      ok: true,
+      status: 200,
+      body: {
+        ok: true,
+        channelId: "ch_local_ok",
+        live: {
+          channelId: "ch_local_ok",
+          turnId: "wt_local_ok",
+          runtime: "codex",
+          streamSeq: 2,
+          blocks: [{ kind: "text", text: "Hydrated from local daemon" }],
+          startedAt: "2026-12-12T08:00:00.000Z",
+        },
+        terminal: null,
+      },
+    }))
+
+    const view = render(
+      withQueryClient(
+        queryClient,
+        <LiveSnapshotProbe
+          channelId="ch_local_ok"
+          thread={localRunningThread}
+          machineOnline={true}
+          currentUserId="u_owner"
+        />,
+      ),
+    )
+
+    await waitFor(() => {
+      expect(workStreamStore.state.get("ch_local_ok")?.blocks).toEqual([
+        { kind: "text", text: "Hydrated from local daemon" },
+      ])
+    })
+    expect(mocks.apiFetch.mock.calls.some(([path]) => String(path).endsWith("/live"))).toBe(false)
+
+    // 2. Switching to a thread whose local snapshot fails -> automatically falls back to cloud /live
+    const localFailingThread = makeThread({
+      channelId: "ch_local_fail",
+      machineId: "m_1",
+      status: "running",
+      activeTurnId: "wt_local_fail",
+    })
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+      projects: [],
+      threads: [localRunningThread, localFailingThread],
+    })
+    mocks.tauriInvoke.mockImplementationOnce(async () => ({
+      ok: false,
+      status: 500,
+      body: null,
+    }))
+    mocks.apiFetch.mockResolvedValueOnce({
+      thread: localFailingThread,
+      live: {
+        channelId: "ch_local_fail",
+        turnId: "wt_local_fail",
+        runtime: "codex",
+        streamSeq: 1,
+        blocks: [{ kind: "text", text: "Fallback from cloud /live" }],
+        startedAt: "2026-12-12T08:00:00.000Z",
+      } satisfies WorkLiveTurnSnapshot,
+    })
+
+    view.rerender(
+      withQueryClient(
+        queryClient,
+        <LiveSnapshotProbe
+          channelId="ch_local_fail"
+          thread={localFailingThread}
+          machineOnline={true}
+          currentUserId="u_owner"
+        />,
+      ),
+    )
+
+    await waitFor(() => {
+      expect(workStreamStore.state.get("ch_local_fail")?.blocks).toEqual([
+        { kind: "text", text: "Fallback from cloud /live" },
+      ])
+    })
+    expect(mocks.apiFetch).toHaveBeenCalledWith(
+      "/api/work/threads/ch_local_fail/live",
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
+  })
+})
+
+describe("work prefs cache lifecycle invalidation (P1-1)", () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    clearAccountLocalStorage()
+  })
+
+  it("immediately clears mounted collapse, order, and unread caches on same-tab retireCommunityAccount and bindAccountLocalStorageOwner", () => {
+    bindAccountLocalStorageOwner("user-a")
+    window.localStorage.setItem(
+      "alook:work-threads:unread:user-a",
+      JSON.stringify({ seenAt: { ch_u1: "2026-12-12T08:00:00.000Z" }, unread: { ch_u1: true } }),
+    )
+
+    let latestState!: {
+      collapseOverrides: Record<string, boolean>
+      setProjectCollapsed: (projectId: string, collapsed: boolean) => void
+      projectOrder: string[]
+      threadOrderByGroup: Record<string, string[]>
+      setProjectOrder: (projectIds: readonly string[]) => void
+      setThreadGroupOrder: (groupKey: string, channelIds: readonly string[]) => void
+      unreadChannelIds: ReadonlySet<string>
+    }
+
+    const emptyThreads: readonly WorkThreadSummary[] = []
+
+    function PrefsProbe({ onSnapshot }: { onSnapshot: (snapshot: typeof latestState) => void }) {
+      const { collapseOverrides, setProjectCollapsed } = useWorkProjectCollapseOverrides()
+      const { projectOrder, threadOrderByGroup, setProjectOrder, setThreadGroupOrder } = useWorkSidebarOrderPrefs()
+      const { unreadChannelIds } = useWorkThreadUnread(emptyThreads, null)
+      onSnapshot({
+        collapseOverrides,
+        setProjectCollapsed,
+        projectOrder,
+        threadOrderByGroup,
+        setProjectOrder,
+        setThreadGroupOrder,
+        unreadChannelIds,
+      })
+      return null
+    }
+
+    const view = render(<PrefsProbe onSnapshot={(snapshot) => { latestState = snapshot }} />)
+
+    act(() => {
+      latestState.setProjectCollapsed("proj_a", true)
+      latestState.setProjectOrder(["proj_a", "proj_b"])
+      latestState.setThreadGroupOrder("project:proj_a", ["ch_u1", "ch_u2"])
+    })
+
+    expect(latestState.collapseOverrides).toEqual({ proj_a: true })
+    expect(latestState.projectOrder).toEqual(["proj_a", "proj_b"])
+    expect(latestState.threadOrderByGroup).toEqual({ "project:proj_a": ["ch_u1", "ch_u2"] })
+    expect(latestState.unreadChannelIds.has("ch_u1")).toBe(true)
+
+    const queryClient = new QueryClient()
+    const registry = createCommunityDbRegistry(queryClient, "user-a")
+
+    act(() => {
+      retireCommunityAccount(registry)
+    })
+
+    expect(latestState.collapseOverrides).toEqual({})
+    expect(latestState.projectOrder).toEqual([])
+    expect(latestState.threadOrderByGroup).toEqual({})
+    expect(latestState.unreadChannelIds.size).toBe(0)
+
+    act(() => {
+      window.localStorage.setItem(
+        "alook:work-threads:unread:user-a",
+        JSON.stringify({ seenAt: { ch_u1: "2026-12-12T08:00:00.000Z" }, unread: { ch_u1: true } }),
+      )
+      bindAccountLocalStorageOwner("user-a")
+      latestState.setProjectCollapsed("proj_a", true)
+      latestState.setProjectOrder(["proj_a"])
+    })
+    expect(latestState.collapseOverrides).toEqual({ proj_a: true })
+    expect(latestState.projectOrder).toEqual(["proj_a"])
+    expect(latestState.unreadChannelIds.has("ch_u1")).toBe(true)
+
+    act(() => {
+      bindAccountLocalStorageOwner("user-b")
+    })
+
+    expect(latestState.collapseOverrides).toEqual({})
+    expect(latestState.projectOrder).toEqual([])
+    expect(latestState.threadOrderByGroup).toEqual({})
+    expect(latestState.unreadChannelIds.size).toBe(0)
+
+    act(() => {
+      latestState.setProjectCollapsed("proj_b", true)
+    })
+    expect(window.localStorage.getItem("alook:work-threads:collapsed:user-b")).toBe(JSON.stringify({ proj_b: true }))
+    expect(window.localStorage.getItem("alook:work-threads:collapsed:user-a")).toBeNull()
+
+    view.unmount()
   })
 })

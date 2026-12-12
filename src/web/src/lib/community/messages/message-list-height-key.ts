@@ -157,7 +157,35 @@ function structuredCardSignature(message: RenderMsg): string {
     return `be:${codeLen}:${msgLen}:${hasScope}:${hasModel}`
   }
   if (message.workTurn) {
-    return `wt:${message.workTurn.status}:${message.workTurn.blocks.length}`
+    const blocks = message.workTurn.blocks
+    let textChars = 0
+    let reasoningChars = 0
+    let toolGroups = 0
+    let inToolGroup = false
+    let hash = 2166136261
+    for (let i = 0; i < blocks.length; i += 1) {
+      const block = blocks[i]!
+      if (block.kind === "tool_call") {
+        if (!inToolGroup) {
+          inToolGroup = true
+          toolGroups += 1
+        }
+        hash = Math.imul(hash ^ 1, 16777619) >>> 0
+      } else {
+        inToolGroup = false
+        const len = block.text.length
+        if (block.kind === "text") {
+          textChars += len
+          hash = Math.imul(hash ^ (2 + len), 16777619) >>> 0
+        } else {
+          reasoningChars += len
+          hash = Math.imul(hash ^ (3 + len), 16777619) >>> 0
+        }
+      }
+    }
+    const fallbackSig = blocks.length === 0 ? contentSignature(message.content ?? "") : "0"
+    const errLen = message.workTurn.error?.length ?? 0
+    return `wt:${message.workTurn.status}:${blocks.length}:${toolGroups}:${textChars}:${reasoningChars}:${hash.toString(36)}:${errLen}:${fallbackSig}`
   }
   return ""
 }

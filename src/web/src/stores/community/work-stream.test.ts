@@ -424,4 +424,63 @@ describe("workStreamStore (Route B)", () => {
     expect(getWorkPendingTerminalTurns("ch_chain")).toEqual([])
     expect(workStreamStore.state.get("ch_chain")?.turnId).toBe("wt_2")
   })
+
+  it("buffers >256 gapped patches with O(1) dedup and bounded eviction without churning subscribers while awaiting hydration", () => {
+    let storeNotifications = 0
+    const sub = workStreamStore.subscribe(() => {
+      storeNotifications += 1
+    })
+
+    try {
+      // First gapped patch (seq 1) transitions channel into needsHydration = true (1 store notification)
+      applyWorkStreamEvent({
+        type: "community:work.stream",
+        channelId: "ch_buf",
+        turnId: "turn_buf",
+        streamSeq: 1,
+        patch: { op: "text_delta", blockIndex: 0, text: "1," },
+      })
+      expect(storeNotifications).toBe(1)
+
+      // 300 additional gapped patches + duplicates must NOT re-emit store state while already needsHydration
+      for (let seq = 2; seq <= 300; seq += 1) {
+        applyWorkStreamEvent({
+          type: "community:work.stream",
+          channelId: "ch_buf",
+          turnId: "turn_buf",
+          streamSeq: seq,
+          patch: { op: "text_delta", blockIndex: 0, text: `${seq},` },
+        })
+      }
+      // Duplicate seq 300 ignored cleanly
+      applyWorkStreamEvent({
+        type: "community:work.stream",
+        channelId: "ch_buf",
+        turnId: "turn_buf",
+        streamSeq: 300,
+        patch: { op: "text_delta", blockIndex: 0, text: "DUP," },
+      })
+      expect(storeNotifications).toBe(1)
+
+      // Bounded to newest 256 patches (45..300): hydrating at seq 44 replays 45..300 contiguously
+      hydrateWorkLiveTurn("ch_buf", {
+        channelId: "ch_buf",
+        turnId: "turn_buf",
+        runtime: "codex",
+        streamSeq: 44,
+        blocks: [{ kind: "text", text: "base:" }],
+        startedAt: "2026-12-12T08:00:00.000Z",
+      })
+      const hydrated = workStreamStore.state.get("ch_buf")
+      expect(hydrated?.streamSeq).toBe(300)
+      expect(hydrated?.needsHydration).toBe(false)
+      expect(hydrated?.bufferedPatches).toEqual([])
+      const text = hydrated?.blocks[0]?.kind === "text" ? hydrated.blocks[0].text : ""
+      expect(text.startsWith("base:45,46,")).toBe(true)
+      expect(text.endsWith("299,300,")).toBe(true)
+      expect(text).not.toContain("DUP")
+    } finally {
+      sub.unsubscribe()
+    }
+  })
 })

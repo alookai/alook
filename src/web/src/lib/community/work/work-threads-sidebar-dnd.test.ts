@@ -4,11 +4,14 @@ import {
   canDropOnWorkSidebarTarget,
   reorderListByPlacement,
   resolveWorkSidebarDrop,
+  resolveWorkSidebarDropFeedback,
   resolveWorkSidebarPlacement,
   sortProjectsWithCustomOrder,
   sortThreadsWithCustomOrder,
   WORK_SCRATCH_GROUP_KEY,
   workProjectGroupKey,
+  workSidebarDragItemKey,
+  workSidebarZoneFeedbackKey,
   type WorkSidebarDragItem,
   type WorkSidebarDropContext,
 } from "./work-threads-sidebar-dnd"
@@ -380,5 +383,62 @@ describe("work-threads-sidebar-dnd", () => {
       groupKey: WORK_SCRATCH_GROUP_KEY,
       threadOrder: ["s_1", "s_2", "s_3", "s_0", "s_5", "s_4"],
     })
+  })
+
+  it("maps drop actions and drag items to deterministic centralized feedback keys", () => {
+    expect(workSidebarDragItemKey({ kind: "project", projectId: "proj_a", title: "A" })).toBe("project:proj_a")
+    expect(
+      workSidebarDragItemKey({
+        kind: "thread",
+        channelId: "ch_1",
+        title: "T1",
+        projectId: "proj_a",
+        sourceVariant: "pinned",
+        pinned: true,
+        archived: false,
+      }),
+    ).toBe("thread:pinned:ch_1")
+
+    expect(workSidebarZoneFeedbackKey({ kind: "pinned-zone" })).toBe("zone:pinned")
+    expect(workSidebarZoneFeedbackKey({ kind: "archived-zone" })).toBe("zone:archived")
+    expect(workSidebarZoneFeedbackKey({ kind: "scratch-zone" })).toBe("zone:scratch")
+    expect(workSidebarZoneFeedbackKey({ kind: "project-zone", projectId: "proj_a" })).toBe("zone:project:proj_a")
+
+    expect(
+      resolveWorkSidebarDropFeedback(
+        { kind: "project-row", projectId: "proj_a", placement: "before" },
+        { type: "reorder-projects", projectOrder: ["proj_b", "proj_a"] },
+      ),
+    ).toEqual({ targetKey: "project-row:proj_a", placement: "before" })
+    expect(
+      resolveWorkSidebarDropFeedback(
+        { kind: "thread-row", channelId: "ch_a2", projectId: "proj_a", placement: "after" },
+        { type: "reorder-threads", groupKey: "project:proj_a", threadOrder: ["ch_a2", "ch_a1"] },
+      ),
+    ).toEqual({ targetKey: "thread-row:ch_a2", placement: "after" })
+    expect(
+      resolveWorkSidebarDropFeedback(
+        { kind: "pinned-zone" },
+        { type: "pin-thread", channelId: "ch_a1" },
+      ),
+    ).toEqual({ targetKey: "zone:pinned", placement: "inside" })
+    expect(
+      resolveWorkSidebarDropFeedback(
+        { kind: "project-row", projectId: "proj_a", placement: "before" },
+        { type: "unpin-thread", channelId: "ch_a1" },
+      ),
+    ).toEqual({ targetKey: "zone:project:proj_a", placement: "inside" })
+    expect(
+      resolveWorkSidebarDropFeedback(
+        { kind: "thread-row", channelId: "ch_s1", projectId: null, placement: "before" },
+        { type: "unpin-thread", channelId: "ch_s2" },
+      ),
+    ).toEqual({ targetKey: "zone:scratch", placement: "inside" })
+    expect(
+      resolveWorkSidebarDropFeedback(
+        { kind: "archived-zone" },
+        { type: "archive-thread", channelId: "ch_a1" },
+      ),
+    ).toEqual({ targetKey: "zone:archived", placement: "inside" })
   })
 })

@@ -1,12 +1,17 @@
 "use client"
 
 import { useEffect, useRef, useState, type ReactNode } from "react"
+import type { WorkTurnBlock } from "@alook/shared"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
+import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Dialog } from "@/components/ui/dialog"
 import { ReactionDetailsDialog } from "@/components/community/messages/message-reactions"
 import { MessageShareDialog } from "@/components/community/messages/message-share-dialog"
+import { MessageCellLayout } from "@/components/community/messages/markdown/renderers/message-cell-layout"
+import { MessageAuthorLine } from "@/components/community/messages/message-author-line"
+import { WorkTurnBlocks } from "@/components/community/work/work-turn-blocks"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
@@ -492,6 +497,171 @@ export function AppComponents() {
           </div>
         </Specimen>
       </div>
+    </Fixtures>
+  )
+}
+
+const WORK_TURN_COMPLETED_BLOCKS: readonly WorkTurnBlock[] = [
+  {
+    kind: "reasoning",
+    text: "Checking work-thread mobile layout bounds at 375px and verifying inline diff containment before patching.",
+  },
+  {
+    kind: "tool_call",
+    callId: "bv-read-1",
+    name: "Read",
+    category: "read",
+    target: "src/components/community/work/work-turn-blocks.tsx",
+    status: "completed",
+    durationMs: 42,
+  },
+  {
+    kind: "tool_call",
+    callId: "bv-edit-2",
+    name: "Edit",
+    category: "edit",
+    target: "src/components/community/work/work-turn-blocks.tsx",
+    diff: {
+      added: 6,
+      removed: 2,
+      preview: [
+        "@@ -12,4 +12,6 @@",
+        "-const MUTED_ROW_BTN = \"flex h-5 min-w-0 cursor-pointer items-center\"",
+        "+const MUTED_ROW_BTN = \"flex min-h-9 min-w-0 max-w-full cursor-pointer items-center py-1.5 sm:h-5 sm:min-h-0 sm:py-0\"",
+      ].join("\n"),
+    },
+    status: "completed",
+    durationMs: 128,
+  },
+  {
+    kind: "tool_call",
+    callId: "bv-cmd-3",
+    name: "Bash",
+    category: "command",
+    target: "pnpm --filter @alook/web exec vitest run src/components/community/work",
+    outputPreview: "Test Files  4 passed (4)\nTests       36 passed (36)\nDuration    1.18s",
+    status: "completed",
+    durationMs: 1180,
+  },
+  {
+    kind: "text",
+    text: "Updated mobile touch targets to 36px while keeping desktop rows at 20px. Verified **0px horizontal overflow** at 375px and 390px.",
+  },
+]
+
+const WORK_TURN_STREAMING_BLOCKS: readonly WorkTurnBlock[] = [
+  {
+    kind: "tool_call",
+    callId: "bv-live-cmd",
+    name: "Bash",
+    category: "command",
+    target: "pnpm --filter @alook/web knip",
+    status: "running",
+  },
+  {
+    kind: "reasoning",
+    text: "Checking unused exports across brand-visual and work-thread modules before finishing.",
+  },
+]
+
+const WORK_TURN_STOPPED_BLOCKS: readonly WorkTurnBlock[] = [
+  {
+    kind: "tool_call",
+    callId: "bv-stop-cmd",
+    name: "Bash",
+    category: "command",
+    target: "pnpm --filter @alook/web test:watch",
+    status: "error",
+    durationMs: 2400,
+  },
+]
+
+const EMPTY_WORK_BLOCKS: readonly WorkTurnBlock[] = []
+
+export function WorkTurnBlocksSpecimen() {
+  return (
+    <Fixtures>
+      <Specimen
+        label="WorkTurnBlocks"
+        note="Work turns & tool calls · expand steps to inspect diffs and command output"
+      >
+        <div className="grid grid-cols-1 divide-y divide-border/70 bg-(--tn-paper-raised) md:grid-cols-2 md:divide-x md:divide-y-0">
+          <div className="flex min-w-0 flex-col gap-3 p-4">
+            <span className="font-mono text-xs text-muted-foreground">Completed multi-step turn</span>
+            <MessageCellLayout
+              renderer="current"
+              slots={{
+                actions: null,
+                reply: null,
+                selection: null,
+                footer: null,
+                header: null,
+                content: null,
+                avatar: (
+                  <div className="grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground">
+                    <ProviderLogo provider="claude" className="size-5" />
+                  </div>
+                ),
+              }}
+            >
+              <MessageAuthorLine
+                authorName="Claude Code"
+                timestamp="claude-sonnet-4-6 · medium"
+                variant="message"
+              />
+              <WorkTurnBlocks
+                messageId="bv-work-completed"
+                blocks={WORK_TURN_COMPLETED_BLOCKS}
+                status="completed"
+              />
+            </MessageCellLayout>
+          </div>
+          <div className="flex min-w-0 flex-col gap-4 p-4">
+            <span className="font-mono text-xs text-muted-foreground">Live streaming & terminal states</span>
+            <MessageCellLayout
+              renderer="current"
+              slots={{
+                actions: null,
+                reply: null,
+                selection: null,
+                footer: null,
+                header: null,
+                content: null,
+                avatar: (
+                  <div className="grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground">
+                    <ProviderLogo provider="codex" className="size-5" />
+                  </div>
+                ),
+              }}
+            >
+              <MessageAuthorLine
+                authorName="Codex"
+                timestamp="gpt-5.4 · high"
+                variant="message"
+              />
+              <WorkTurnBlocks
+                messageId="bv-work-streaming"
+                blocks={WORK_TURN_STREAMING_BLOCKS}
+                streaming
+                phaseLabel="Streaming…"
+              />
+            </MessageCellLayout>
+            <div className="flex min-w-0 flex-col gap-3 border-t border-border/60 pt-3">
+              <WorkTurnBlocks
+                messageId="bv-work-stopped"
+                blocks={WORK_TURN_STOPPED_BLOCKS}
+                status="interrupted"
+              />
+              <WorkTurnBlocks
+                messageId="bv-work-failed"
+                blocks={EMPTY_WORK_BLOCKS}
+                status="failed"
+                error="Machine disconnected before the turn finished — reconnect to resume."
+              />
+            </div>
+          </div>
+        </div>
+      </Specimen>
     </Fixtures>
   )
 }

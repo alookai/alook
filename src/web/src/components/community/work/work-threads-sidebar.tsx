@@ -1,17 +1,10 @@
 "use client"
 
-import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react"
+import { lazy, Suspense, useCallback, useMemo, useRef, useState, type RefObject } from "react"
+import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual"
 import { isPresenceOnline, type WorkProjectSummary, type WorkThreadSummary } from "@alook/shared"
-import {
-  Archive,
-  ChevronRight,
-  CircleHelp,
-  FolderPlus,
-  Pin,
-  Plus,
-  Search,
-  X,
-} from "lucide-react"
+import { FolderPlus } from "lucide-react"
+import { CircleHelp, Plus, Search, X } from "@/components/icons/lucide"
 import { CommunityDndProvider, useCommunityDndScrolling } from "@/components/community/community-dnd"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
@@ -19,9 +12,14 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 import {
+  COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
+  measureCommunityVirtualizerElement,
+  observeCommunityVirtualizerRect,
+  useVirtualizerOrderMeasure,
+} from "@/hooks/community/virtualizer-react-options"
+import {
   useWorkSidebarDndController,
-  useWorkSidebarDragState,
-  useWorkSidebarDropZone,
+  useWorkSidebarDragZoneVisibility,
   WorkSidebarDndContext,
 } from "@/hooks/community/use-work-threads-dnd"
 import {
@@ -44,6 +42,9 @@ import { toastApiError } from "@/lib/api/client"
 import { cn } from "@/lib/utils"
 import { WorkRunningBars } from "./work-running-bars"
 import {
+  buildWorkSidebarFlatItems,
+  computeVisibleThreads,
+  estimateWorkSidebarItemSize,
   sortProjectsWithCustomOrder,
   sortThreadsWithCustomOrder,
   WORK_SCRATCH_GROUP_KEY,
@@ -51,12 +52,18 @@ import {
   workProjectGroupKey,
   type WorkSidebarDropAction,
   type WorkSidebarDropContext,
+  type WorkSidebarFlatItem,
 } from "@/lib/community/work/work-threads-sidebar-dnd"
 import {
-  computeVisibleThreads,
-  DEFAULT_VISIBLE_THREADS,
-  ProjectGroup,
+  ArchivedDropZoneRow,
+  ArchivedSectionHeaderRow,
+  PinnedDropZoneRow,
+  PinnedSectionHeaderRow,
+  ProjectHeaderRow,
+  ProjectsSectionHeaderRow,
+  ScratchSectionHeaderRow,
   ThreadRow,
+  WorkingSectionHeaderRow,
 } from "./work-threads-sidebar-rows"
 
 const AddWorkProjectDialog = lazy(() =>
@@ -66,9 +73,6 @@ const AddWorkProjectDialog = lazy(() =>
 const AUTO_EXPAND_PROJECT_COUNT = 4
 const FILTER_BAR_PROJECT_THRESHOLD = 4
 const FILTER_BAR_THREAD_THRESHOLD = 8
-const PINNED_DROP_TARGET = { kind: "pinned-zone" } as const
-const SCRATCH_DROP_TARGET = { kind: "scratch-zone" } as const
-const ARCHIVED_DROP_TARGET = { kind: "archived-zone" } as const
 const EMPTY_PROJECTS: readonly WorkProjectSummary[] = []
 const EMPTY_THREADS: readonly WorkThreadSummary[] = []
 
@@ -76,6 +80,43 @@ type WorkThreadsSidebarProps = {
   activeChannelId: string | null
   onSelectThread: (channelId: string) => void
   onDeletedActiveThread?: (nextChannelId: string | null) => void
+}
+
+type WorkThreadsSidebarVirtualListProps = {
+  scrollViewportRef: RefObject<HTMLDivElement | null>
+  workingThreads: readonly WorkThreadSummary[]
+  workingWaitingCount: number
+  pinnedThreads: readonly WorkThreadSummary[]
+  orderedProjects: readonly WorkProjectSummary[]
+  threadsByProject: ReadonlyMap<string, WorkThreadSummary[]>
+  scratchThreadsCount: number
+  visibleScratch: { visible: WorkThreadSummary[]; hiddenCount: number }
+  archivedThreads: readonly WorkThreadSummary[]
+  projectsCount: number
+  activeChannelId: string | null
+  unreadChannelIds: ReadonlySet<string>
+  machineMap: ReadonlyMap<string, ReturnType<typeof useMachines>["machines"][number]>
+  hasDefaultMachine: boolean
+  multiMachine: boolean
+  filtering: boolean
+  createDisabled: boolean
+  scratchExpanded: boolean
+  showArchivedOpen: boolean
+  expandedCaps: Readonly<Record<string, boolean>>
+  isProjectCollapsed: (projectId: string) => boolean
+  resolveContextLabel: (thread: WorkThreadSummary) => string
+  onOpenAddProject: () => void
+  onToggleCollapse: (projectId: string) => void
+  onToggleCap: (projectId: string) => void
+  onToggleScratchExpanded: (expanded: boolean) => void
+  onToggleArchivedOpen: () => void
+  onNewThread: (project?: WorkProjectSummary) => void
+  onNewScratchThread: () => void
+  onDeleteProject: (projectId: string) => void
+  onSelectThread: (channelId: string) => void
+  onTogglePinThread: (thread: WorkThreadSummary) => void
+  onToggleArchiveThread: (thread: WorkThreadSummary) => void
+  onDeleteThread: (channelId: string) => void
 }
 
 function WorkThreadsSidebarBody({
@@ -304,6 +345,10 @@ function WorkThreadsSidebarBody({
       })
   }, [createThreadRef, handleSelectThread, newThreadTargetRef, setProjectCollapsed])
 
+  const handleNewScratchThread = useCallback(() => {
+    handleNewThread()
+  }, [handleNewThread])
+
   const handleDeleteProject = useCallback((projectId: string) => {
     deleteProjectRef.current.mutate(projectId, { onError: (e) => toastApiError(e, "Failed to remove project") })
   }, [deleteProjectRef])
@@ -516,9 +561,10 @@ function WorkThreadsSidebarBody({
       <ScrollAreaRoot className="flex min-h-0 flex-1 flex-col">
         <ScrollAreaViewport
           ref={scrollViewportRef}
+          data-testid="work-threads-sidebar-scroll"
           className="flex min-h-0 flex-1 flex-col overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 pt-1.5 pb-4"
         >
-          <ScrollAreaContent className="flex flex-col gap-3">
+          <ScrollAreaContent className="flex min-h-full flex-1 flex-col">
             {isError ? (
               <div className="flex flex-col items-center gap-2 px-3 py-6 text-center text-xs text-muted-foreground">
                 <p>Couldn&apos;t load threads.</p>
@@ -541,20 +587,21 @@ function WorkThreadsSidebarBody({
               </div>
             ) : (
               <WorkSidebarDndContext.Provider value={dndController}>
-                <WorkThreadsSidebarSections
+                <WorkThreadsSidebarVirtualList
+                  scrollViewportRef={scrollViewportRef}
                   workingThreads={workingThreads}
                   workingWaitingCount={workingWaitingCount}
                   pinnedThreads={pinnedThreads}
                   orderedProjects={orderedProjects}
                   threadsByProject={threadsByProject}
-                  scratchThreads={scratchThreads}
+                  scratchThreadsCount={scratchThreads.length}
                   visibleScratch={visibleScratch}
                   archivedThreads={archivedThreads}
                   projectsCount={projects.length}
                   activeChannelId={activeChannelId}
                   unreadChannelIds={unreadChannelIds}
                   machineMap={machineMap}
-                  defaultMachine={defaultMachine}
+                  hasDefaultMachine={Boolean(defaultMachine)}
                   multiMachine={multiMachine}
                   filtering={filtering}
                   createDisabled={createThread.isPending}
@@ -569,6 +616,7 @@ function WorkThreadsSidebarBody({
                   onToggleScratchExpanded={setScratchExpanded}
                   onToggleArchivedOpen={handleToggleArchivedOpen}
                   onNewThread={handleNewThread}
+                  onNewScratchThread={handleNewScratchThread}
                   onDeleteProject={handleDeleteProject}
                   onSelectThread={handleSelectThread}
                   onTogglePinThread={handleTogglePinThread}
@@ -591,358 +639,318 @@ function WorkThreadsSidebarBody({
   )
 }
 
-function WorkThreadsSidebarSections({
-  workingThreads,
-  workingWaitingCount,
-  pinnedThreads,
-  orderedProjects,
-  threadsByProject,
-  scratchThreads,
-  visibleScratch,
-  archivedThreads,
-  projectsCount,
-  activeChannelId,
-  unreadChannelIds,
-  machineMap,
-  defaultMachine,
-  multiMachine,
-  filtering,
-  createDisabled,
-  scratchExpanded,
-  showArchivedOpen,
-  expandedCaps,
-  isProjectCollapsed,
-  resolveContextLabel,
-  onOpenAddProject,
-  onToggleCollapse,
-  onToggleCap,
-  onToggleScratchExpanded,
-  onToggleArchivedOpen,
-  onNewThread,
-  onDeleteProject,
-  onSelectThread,
-  onTogglePinThread,
-  onToggleArchiveThread,
-  onDeleteThread,
-}: {
-  workingThreads: readonly WorkThreadSummary[]
-  workingWaitingCount: number
-  pinnedThreads: readonly WorkThreadSummary[]
-  orderedProjects: readonly WorkProjectSummary[]
-  threadsByProject: ReadonlyMap<string, WorkThreadSummary[]>
-  scratchThreads: readonly WorkThreadSummary[]
-  visibleScratch: { visible: WorkThreadSummary[]; hiddenCount: number }
-  archivedThreads: readonly WorkThreadSummary[]
-  projectsCount: number
-  activeChannelId: string | null
-  unreadChannelIds: ReadonlySet<string>
-  machineMap: ReadonlyMap<string, ReturnType<typeof useMachines>["machines"][number]>
-  defaultMachine: ReturnType<typeof useMachines>["machines"][number] | undefined
-  multiMachine: boolean
-  filtering: boolean
-  createDisabled: boolean
-  scratchExpanded: boolean
-  showArchivedOpen: boolean
-  expandedCaps: Readonly<Record<string, boolean>>
-  isProjectCollapsed: (projectId: string) => boolean
-  resolveContextLabel: (thread: WorkThreadSummary) => string
-  onOpenAddProject: () => void
-  onToggleCollapse: (projectId: string) => void
-  onToggleCap: (projectId: string) => void
-  onToggleScratchExpanded: (expanded: boolean) => void
-  onToggleArchivedOpen: () => void
-  onNewThread: (project?: WorkProjectSummary) => void
-  onDeleteProject: (projectId: string) => void
-  onSelectThread: (channelId: string) => void
-  onTogglePinThread: (thread: WorkThreadSummary) => void
-  onToggleArchiveThread: (thread: WorkThreadSummary) => void
-  onDeleteThread: (channelId: string) => void
-}) {
-  const { activeItem } = useWorkSidebarDragState()
-  const { connectDropZone: connectPinnedDrop, isOver: isPinnedOver } = useWorkSidebarDropZone({ target: PINNED_DROP_TARGET })
-  const { connectDropZone: connectScratchDrop, isOver: isScratchOver } = useWorkSidebarDropZone({ target: SCRATCH_DROP_TARGET })
-  const { connectDropZone: connectArchivedDrop, isOver: isArchivedOver } = useWorkSidebarDropZone({ target: ARCHIVED_DROP_TARGET })
+function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualListProps) {
+  const { isDraggingActiveThread, isDraggingUnpinnedActiveThread, activeDragFlatKey } =
+    useWorkSidebarDragZoneVisibility()
 
-  const isDraggingActiveThread = Boolean(activeItem?.kind === "thread" && !activeItem.archived)
-  const isDraggingUnpinnedActiveThread = Boolean(isDraggingActiveThread && activeItem?.kind === "thread" && !activeItem.pinned)
+  const flatItems = useMemo<WorkSidebarFlatItem[]>(
+    () =>
+      buildWorkSidebarFlatItems({
+        workingThreads: props.workingThreads,
+        workingWaitingCount: props.workingWaitingCount,
+        pinnedThreads: props.pinnedThreads,
+        orderedProjects: props.orderedProjects,
+        threadsByProject: props.threadsByProject,
+        scratchThreadsCount: props.scratchThreadsCount,
+        visibleScratch: props.visibleScratch,
+        archivedThreads: props.archivedThreads,
+        projectsCount: props.projectsCount,
+        activeChannelId: props.activeChannelId,
+        unreadChannelIds: props.unreadChannelIds,
+        filtering: props.filtering,
+        scratchExpanded: props.scratchExpanded,
+        showArchivedOpen: props.showArchivedOpen,
+        expandedCaps: props.expandedCaps,
+        isProjectCollapsed: props.isProjectCollapsed,
+        isDraggingActiveThread,
+        isDraggingUnpinnedActiveThread,
+      }),
+    [
+      props.activeChannelId,
+      props.archivedThreads,
+      props.expandedCaps,
+      props.filtering,
+      isDraggingActiveThread,
+      isDraggingUnpinnedActiveThread,
+      props.isProjectCollapsed,
+      props.orderedProjects,
+      props.pinnedThreads,
+      props.projectsCount,
+      props.scratchExpanded,
+      props.scratchThreadsCount,
+      props.showArchivedOpen,
+      props.threadsByProject,
+      props.unreadChannelIds,
+      props.visibleScratch,
+      props.workingThreads,
+      props.workingWaitingCount,
+    ],
+  )
 
-  return (
-    <>
-      {workingThreads.length > 0 && (
-        <div data-testid="work-working-shelf" className="flex flex-col gap-0.5">
-          <div data-slot="dm-sidebar-contacts-header" className="flex items-center justify-between px-2 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground/80 select-none">
-            <span>Working</span>
-            <span className="inline-flex items-center gap-1.5 font-mono text-xs tabular-nums">
-              {workingWaitingCount > 0 && (
-                <span
-                  data-testid="work-working-shelf-waiting-count"
-                  className="inline-flex items-center gap-0.5 text-warning"
-                  aria-label={`${workingWaitingCount} waiting for input`}
-                >
-                  <CircleHelp className="size-3" aria-hidden="true" />
-                  <span>{workingWaitingCount}</span>
-                </span>
-              )}
-              <span className="text-muted-foreground/65">{workingThreads.length}</span>
-            </span>
-          </div>
-          {workingThreads.map((t) => (
+  const getItemKey = useCallback((index: number) => flatItems[index]?.key ?? index, [flatItems])
+  const estimateSize = useCallback(
+    (index: number) => {
+      const item = flatItems[index]
+      return item ? estimateWorkSidebarItemSize(item, props.multiMachine) : 32
+    },
+    [flatItems, props.multiMachine],
+  )
+  const orderKey = useMemo(() => flatItems.map((item) => item.key).join(","), [flatItems])
+  const draggedIndex = useMemo(
+    () => (activeDragFlatKey ? flatItems.findIndex((item) => item.key === activeDragFlatKey) : -1),
+    [activeDragFlatKey, flatItems],
+  )
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const base = defaultRangeExtractor(range)
+      if (draggedIndex < 0 || draggedIndex >= range.count || base.includes(draggedIndex)) return base
+      return [...base, draggedIndex].sort((a, b) => a - b)
+    },
+    [draggedIndex],
+  )
+
+  // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
+  const virtualizer = useVirtualizer({
+    ...COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
+    enabled: flatItems.length > 0,
+    count: flatItems.length,
+    getScrollElement: () => props.scrollViewportRef.current,
+    getItemKey,
+    estimateSize,
+    rangeExtractor,
+    overscan: 6,
+    initialRect: { width: 240, height: 600 },
+    measureElement: measureCommunityVirtualizerElement,
+    observeElementRect: observeCommunityVirtualizerRect,
+  })
+  useVirtualizerOrderMeasure(virtualizer, orderKey)
+  const virtualItems = virtualizer.getVirtualItems()
+
+  const renderItem = (item: WorkSidebarFlatItem) => {
+    switch (item.kind) {
+      case "working-header":
+        return <WorkingSectionHeaderRow count={item.count} waitingCount={item.waitingCount} />
+      case "working-thread":
+        return (
+          <div className="pb-0.5">
             <ThreadRow
-              key={`working-${t.channelId}`}
-              thread={t}
-              active={t.channelId === activeChannelId}
-              contextLabel={resolveContextLabel(t)}
+              thread={item.thread}
+              active={item.thread.channelId === props.activeChannelId}
+              contextLabel={props.resolveContextLabel(item.thread)}
               variant="working"
-              onSelect={onSelectThread}
-              onTogglePin={onTogglePinThread}
-              onToggleArchive={onToggleArchiveThread}
-              onDelete={onDeleteThread}
+              section="working"
+              onSelect={props.onSelectThread}
+              onTogglePin={props.onTogglePinThread}
+              onToggleArchive={props.onToggleArchiveThread}
+              onDelete={props.onDeleteThread}
             />
-          ))}
-        </div>
-      )}
-
-      {(pinnedThreads.length > 0 || isDraggingUnpinnedActiveThread) && (
-        <div
-          ref={connectPinnedDrop}
-          data-testid={pinnedThreads.length > 0 ? "work-pinned-section" : "work-pinned-drop-zone"}
-          data-drop-zone="pinned"
-          data-drop-over={isPinnedOver ? "true" : undefined}
-          className={cn(
-            "flex flex-col gap-0.5 rounded-md transition-colors",
-            isPinnedOver && "bg-primary/5 ring-1 ring-primary/50",
-          )}
-        >
-          {pinnedThreads.length > 0 ? (
-            <>
-              <div data-slot="dm-sidebar-contacts-header" className="flex items-center justify-between px-2 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground/80 select-none">
-                <span>Pinned</span>
-                <span className="font-mono text-xs tabular-nums text-muted-foreground/65">{pinnedThreads.length}</span>
-              </div>
-              {pinnedThreads.map((t) => (
-                <ThreadRow
-                  key={`pinned-${t.channelId}`}
-                  thread={t}
-                  active={t.channelId === activeChannelId}
-                  unread={unreadChannelIds.has(t.channelId)}
-                  contextLabel={resolveContextLabel(t)}
-                  variant="pinned"
-                  onSelect={onSelectThread}
-                  onTogglePin={onTogglePinThread}
-                  onToggleArchive={onToggleArchiveThread}
-                  onDelete={onDeleteThread}
-                />
-              ))}
-            </>
-          ) : (
-            <div
-              className={cn(
-                "flex min-h-8 items-center gap-1.5 rounded-md border border-dashed px-2 py-1 text-xs transition-colors",
-                isPinnedOver
-                  ? "border-primary bg-primary/10 text-foreground"
-                  : "border-border/80 bg-muted/20 text-muted-foreground",
-              )}
-            >
-              <Pin className="size-3.5 shrink-0" aria-hidden="true" />
-              <span>Drop to pin</span>
-            </div>
-          )}
-        </div>
-      )}
-
-      <div className="flex flex-col gap-0.5">
-        <div data-slot="dm-sidebar-contacts-header" className="flex items-center justify-between px-2 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground/80 select-none">
-          <span>Projects</span>
-          <IconButton
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            data-testid="work-add-project-button"
-            tooltip="Add project folder"
-            className="-mr-1 size-6 rounded-md text-muted-foreground hover:text-foreground"
-            onClick={onOpenAddProject}
-          >
-            <FolderPlus className="size-3.5" />
-          </IconButton>
-        </div>
-        {orderedProjects.length === 0 && !filtering ? (
-          <button
-            type="button"
-            onClick={onOpenAddProject}
-            className="flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground"
-          >
-            <FolderPlus className="size-3.5 shrink-0 opacity-75" /><span>Add a repo folder…</span>
-          </button>
-        ) : orderedProjects.map((project) => {
-          const projectThreads = threadsByProject.get(project.id) ?? EMPTY_THREADS
-          const projectActiveChannelId = activeChannelId && projectThreads.some((t) => t.channelId === activeChannelId)
-            ? activeChannelId
-            : null
-          return (
-            <ProjectGroup
-              key={project.id}
-              project={project}
-              threads={projectThreads}
-              activeChannelId={projectActiveChannelId}
-              unreadChannelIds={unreadChannelIds}
-              machine={project.machineId ? machineMap.get(project.machineId) : undefined}
-              multiMachine={multiMachine}
-              collapsed={isProjectCollapsed(project.id)}
-              expandedCap={Boolean(expandedCaps[project.id])}
-              filtering={filtering}
-              createDisabled={createDisabled}
-              onToggleCollapse={onToggleCollapse}
-              onToggleCap={onToggleCap}
-              onNewThread={onNewThread}
-              onDeleteProject={onDeleteProject}
-              onSelectThread={onSelectThread}
-              onTogglePinThread={onTogglePinThread}
-              onToggleArchiveThread={onToggleArchiveThread}
-              onDeleteThread={onDeleteThread}
-            />
-          )
-        })}
-      </div>
-
-      {(!filtering || scratchThreads.length > 0) && (
-        <div
-          ref={connectScratchDrop}
-          data-testid="work-scratch-section"
-          data-drop-zone="scratch"
-          data-drop-over={isScratchOver ? "true" : undefined}
-          className={cn(
-            "flex flex-col gap-0.5 rounded-md transition-colors",
-            isScratchOver && "bg-primary/5 ring-1 ring-primary/50",
-          )}
-        >
-          <div data-slot="dm-sidebar-contacts-header" className="flex items-center justify-between px-2 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground/80 select-none">
-            <span>Scratch</span>
-            <IconButton
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              data-testid="work-new-scratch-button"
-              tooltip={defaultMachine ? "New scratch thread" : "Connect a machine first"}
-              tooltipWhenDisabled
-              disabled={createDisabled || !defaultMachine}
-              className="-mr-1 size-6 rounded-md text-muted-foreground hover:text-foreground"
-              onClick={() => onNewThread()}
-            >
-              <Plus className="size-3.5" />
-            </IconButton>
           </div>
-          {scratchThreads.length === 0 && projectsCount === 0 ? (
+        )
+      case "pinned-header":
+        return <PinnedSectionHeaderRow count={item.count} hasTopGap={item.hasTopGap} />
+      case "pinned-drop-zone":
+        return <PinnedDropZoneRow hasTopGap={item.hasTopGap} />
+      case "pinned-thread":
+        return (
+          <div className="pb-0.5">
+            <ThreadRow
+              thread={item.thread}
+              active={item.thread.channelId === props.activeChannelId}
+              unread={item.isUnread}
+              contextLabel={props.resolveContextLabel(item.thread)}
+              variant="pinned"
+              section="pinned"
+              onSelect={props.onSelectThread}
+              onTogglePin={props.onTogglePinThread}
+              onToggleArchive={props.onToggleArchiveThread}
+              onDelete={props.onDeleteThread}
+            />
+          </div>
+        )
+      case "projects-header":
+        return <ProjectsSectionHeaderRow hasTopGap={item.hasTopGap} onOpenAddProject={props.onOpenAddProject} />
+      case "projects-empty":
+        return (
+          <div className="pb-0.5">
             <button
               type="button"
-              disabled={createDisabled || !defaultMachine}
-              onClick={() => onNewThread()}
-              className="flex min-h-8 items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground disabled:opacity-50"
+              onClick={props.onOpenAddProject}
+              className="flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground"
             >
-              <Plus className="size-3.5 shrink-0 opacity-75" /><span>{defaultMachine ? "Start a quick thread…" : "Connect a machine first…"}</span>
+              <FolderPlus className="size-3.5 shrink-0 opacity-75" />
+              <span>Add a repo folder…</span>
             </button>
-          ) : (
-            <>
-              {visibleScratch.visible.map((t) => (
-                <ThreadRow
-                  key={t.channelId}
-                  thread={t}
-                  active={t.channelId === activeChannelId}
-                  unread={unreadChannelIds.has(t.channelId)}
-                  machine={t.machineId ? machineMap.get(t.machineId) : undefined}
-                  showMachine={multiMachine}
-                  onSelect={onSelectThread}
-                  onTogglePin={onTogglePinThread}
-                  onToggleArchive={onToggleArchiveThread}
-                  onDelete={onDeleteThread}
-                />
-              ))}
-              {visibleScratch.hiddenCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => onToggleScratchExpanded(true)}
-                  className="flex h-7 items-center rounded-md px-2 text-left text-xs font-medium text-muted-foreground/80 transition-colors hover:bg-sidebar-accent/40 hover:text-foreground"
-                >
-                  Show {visibleScratch.hiddenCount} more
-                </button>
-              )}
-              {scratchExpanded && !filtering && scratchThreads.length > DEFAULT_VISIBLE_THREADS && (
-                <button
-                  type="button"
-                  onClick={() => onToggleScratchExpanded(false)}
-                  className="flex h-7 items-center rounded-md px-2 text-left text-xs font-medium text-muted-foreground/75 transition-colors hover:bg-sidebar-accent/40 hover:text-foreground"
-                >
-                  Show less
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      )}
-
-      {(archivedThreads.length > 0 || isDraggingActiveThread) && (
-        <div
-          ref={connectArchivedDrop}
-          data-testid={archivedThreads.length > 0 ? "work-archived-section" : "work-archived-drop-zone"}
-          data-drop-zone="archived"
-          data-drop-over={isArchivedOver ? "true" : undefined}
-          className={cn(
-            "flex flex-col gap-0.5 rounded-md transition-colors",
-            isArchivedOver && "bg-primary/5 ring-1 ring-primary/50",
-          )}
-        >
-          {archivedThreads.length > 0 ? (
-            <>
-              <button
-                type="button"
-                aria-expanded={showArchivedOpen}
-                data-testid="work-archived-toggle"
-                onClick={onToggleArchivedOpen}
-                className="flex min-h-8 w-full items-center justify-between rounded-md px-2 py-1 text-left text-xs font-semibold text-muted-foreground/80 transition-colors hover:bg-sidebar-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7"
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <ChevronRight
-                    className={cn(
-                      "size-3.5 shrink-0 text-muted-foreground/70 transition-transform duration-150",
-                      showArchivedOpen && "rotate-90",
-                    )}
-                  />
-                  <span>Archived</span>
-                </span>
-                <span className="font-mono text-xs tabular-nums text-muted-foreground/65">{archivedThreads.length}</span>
-              </button>
-              {showArchivedOpen && (
-                <div className="flex flex-col gap-0.5">
-                  {archivedThreads.map((t) => (
-                    <ThreadRow
-                      key={t.channelId}
-                      thread={t}
-                      active={t.channelId === activeChannelId}
-                      contextLabel={resolveContextLabel(t)}
-                      onSelect={onSelectThread}
-                      onTogglePin={onTogglePinThread}
-                      onToggleArchive={onToggleArchiveThread}
-                      onDelete={onDeleteThread}
-                    />
-                  ))}
-                </div>
-              )}
-            </>
-          ) : (
-            <div
+          </div>
+        )
+      case "project-header":
+        return (
+          <div className="pb-0.5">
+            <ProjectHeaderRow
+              project={item.project}
+              collapsed={item.collapsed}
+              threadCount={item.threadCount}
+              waitingCount={item.waitingCount}
+              runningCount={item.runningCount}
+              unreadCount={item.unreadCount}
+              failedCount={item.failedCount}
+              machine={item.project.machineId ? props.machineMap.get(item.project.machineId) : undefined}
+              multiMachine={props.multiMachine}
+              filtering={props.filtering}
+              createDisabled={props.createDisabled}
+              onToggleCollapse={props.onToggleCollapse}
+              onNewThread={props.onNewThread}
+              onDeleteProject={props.onDeleteProject}
+            />
+          </div>
+        )
+      case "project-thread":
+        return (
+          <div
+            className={cn(
+              "relative pb-0.5 pl-5 before:pointer-events-none before:absolute before:left-3.5 before:w-px before:bg-border/60",
+              item.isFirstInProject ? "before:top-1" : "before:top-0",
+              item.isLastInProject ? "before:bottom-1" : "before:bottom-0",
+            )}
+          >
+            <ThreadRow
+              thread={item.thread}
+              active={item.thread.channelId === props.activeChannelId}
+              unread={item.isUnread}
+              section="project"
+              onSelect={props.onSelectThread}
+              onTogglePin={props.onTogglePinThread}
+              onToggleArchive={props.onToggleArchiveThread}
+              onDelete={props.onDeleteThread}
+            />
+          </div>
+        )
+      case "project-cap-toggle":
+        return (
+          <div
+            className={cn(
+              "relative pb-0.5 pl-5 before:pointer-events-none before:absolute before:top-0 before:left-3.5 before:w-px before:bg-border/60",
+              item.isLastInProject ? "before:bottom-1" : "before:bottom-0",
+            )}
+          >
+            <button
+              type="button"
+              onClick={() => props.onToggleCap(item.projectId)}
               className={cn(
-                "flex min-h-8 items-center gap-1.5 rounded-md border border-dashed px-2 py-1 text-xs transition-colors",
-                isArchivedOver
-                  ? "border-primary bg-primary/10 text-foreground"
-                  : "border-border/80 bg-muted/20 text-muted-foreground",
+                "flex h-7 w-full items-center rounded-md px-2 text-left text-xs font-medium transition-colors hover:bg-sidebar-accent/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                item.mode === "more" ? "text-muted-foreground/80" : "text-muted-foreground/75",
               )}
             >
-              <Archive className="size-3.5 shrink-0" aria-hidden="true" />
-              <span>Drop to archive</span>
-            </div>
-          )}
-        </div>
-      )}
-    </>
+              {item.mode === "more" ? `Show ${item.hiddenCount} more` : "Show less"}
+            </button>
+          </div>
+        )
+      case "scratch-header":
+        return (
+          <ScratchSectionHeaderRow
+            hasTopGap={item.hasTopGap}
+            hasDefaultMachine={props.hasDefaultMachine}
+            createDisabled={props.createDisabled}
+            onNewThread={props.onNewScratchThread}
+          />
+        )
+      case "scratch-empty":
+        return (
+          <div className="pb-0.5">
+            <button
+              type="button"
+              disabled={props.createDisabled || !props.hasDefaultMachine}
+              onClick={props.onNewScratchThread}
+              className="flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground disabled:opacity-50"
+            >
+              <Plus className="size-3.5 shrink-0 opacity-75" />
+              <span>{props.hasDefaultMachine ? "Start a quick thread…" : "Connect a machine first…"}</span>
+            </button>
+          </div>
+        )
+      case "scratch-thread":
+        return (
+          <div className="pb-0.5">
+            <ThreadRow
+              thread={item.thread}
+              active={item.thread.channelId === props.activeChannelId}
+              unread={item.isUnread}
+              machine={item.thread.machineId ? props.machineMap.get(item.thread.machineId) : undefined}
+              showMachine={props.multiMachine}
+              section="scratch"
+              onSelect={props.onSelectThread}
+              onTogglePin={props.onTogglePinThread}
+              onToggleArchive={props.onToggleArchiveThread}
+              onDelete={props.onDeleteThread}
+            />
+          </div>
+        )
+      case "scratch-cap-toggle":
+        return (
+          <div className="pb-0.5">
+            <button
+              type="button"
+              onClick={() => props.onToggleScratchExpanded(item.mode === "more")}
+              className={cn(
+                "flex h-7 w-full items-center rounded-md px-2 text-left text-xs font-medium transition-colors hover:bg-sidebar-accent/40 hover:text-foreground",
+                item.mode === "more" ? "text-muted-foreground/80" : "text-muted-foreground/75",
+              )}
+            >
+              {item.mode === "more" ? `Show ${item.hiddenCount} more` : "Show less"}
+            </button>
+          </div>
+        )
+      case "archived-header":
+        return (
+          <ArchivedSectionHeaderRow
+            count={item.count}
+            open={item.open}
+            hasTopGap={item.hasTopGap}
+            onToggleOpen={props.onToggleArchivedOpen}
+          />
+        )
+      case "archived-drop-zone":
+        return <ArchivedDropZoneRow hasTopGap={item.hasTopGap} />
+      case "archived-thread":
+        return (
+          <div className="pb-0.5">
+            <ThreadRow
+              thread={item.thread}
+              active={item.thread.channelId === props.activeChannelId}
+              contextLabel={props.resolveContextLabel(item.thread)}
+              section="archived"
+              onSelect={props.onSelectThread}
+              onTogglePin={props.onTogglePinThread}
+              onToggleArchive={props.onToggleArchiveThread}
+              onDelete={props.onDeleteThread}
+            />
+          </div>
+        )
+    }
+  }
+
+  return (
+    <div
+      ref={virtualizer.containerRef}
+      data-testid="work-threads-virtual-list"
+      className="relative w-full"
+      style={{ height: virtualizer.getTotalSize() }}
+    >
+      {virtualItems.map((virtualItem) => {
+        const item = flatItems[virtualItem.index]
+        if (!item) return null
+        return (
+          <div
+            key={item.key}
+            data-index={virtualItem.index}
+            ref={virtualizer.measureElement}
+            className="absolute top-0 left-0 w-full"
+            style={{ transform: `translateY(${virtualItem.start}px)` }}
+          >
+            {renderItem(item)}
+          </div>
+        )
+      })}
+    </div>
   )
 }
 

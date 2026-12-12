@@ -7,11 +7,35 @@ import { useCommunityRouteFrame } from "./community-route-context"
 import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
 import { DmFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
 import { CreateGroupDmDialog } from "@/components/community/channels/dm/create-group-dm-dialog"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 const WorkThreadsSidebar = lazy(() =>
   import("@/components/community/work/work-threads-sidebar").then((mod) => ({ default: mod.WorkThreadsSidebar })),
 )
+
+function WorkThreadsSidebarSkeleton() {
+  return (
+    <aside
+      data-testid="work-threads-sidebar-skeleton"
+      aria-label="Loading work threads"
+      aria-busy={true}
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-2 pt-2 pb-4"
+    >
+      <div className="flex flex-col gap-1">
+        <Skeleton className="h-5 w-16 rounded" />
+        <Skeleton className="h-7.5 w-full rounded-md" />
+        <Skeleton className="h-7.5 w-full rounded-md" />
+        <Skeleton className="h-7.5 w-full rounded-md" />
+      </div>
+      <div className="flex flex-col gap-1">
+        <Skeleton className="h-5 w-14 rounded" />
+        <Skeleton className="h-7.5 w-full rounded-md" />
+        <Skeleton className="h-7.5 w-full rounded-md" />
+      </div>
+    </aside>
+  )
+}
 import { useDms } from "@/hooks/community/use-dms"
 import { usePinDm } from "@/hooks/community/mutations/dm"
 import { useFriends, useFriendsPresence } from "@/hooks/community/use-friends"
@@ -169,7 +193,7 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
         </Tabs>
       </div>
       {homeTab === "threads" ? (
-        <Suspense fallback={null}>
+        <Suspense fallback={<WorkThreadsSidebarSkeleton />}>
           <WorkThreadsSidebar
             activeChannelId={routeThreadId}
             onSelectThread={enterWorkThread}

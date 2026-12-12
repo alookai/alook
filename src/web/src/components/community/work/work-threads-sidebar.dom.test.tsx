@@ -327,8 +327,8 @@ describe("WorkThreadsSidebar (Route B)", () => {
     )
 
     // Working shelf appears with waiting_input ordered before running; all rows carry data-slot="work-thread-row" while keeping unique testids
-    const workingShelf = view.getByTestId("work-working-shelf")
-    const workingRows = Array.from(workingShelf.querySelectorAll('[data-slot="work-thread-row"]'))
+    expect(view.getByTestId("work-working-shelf")).toBeInTheDocument()
+    const workingRows = Array.from(view.container.querySelectorAll('[data-slot="work-thread-row"][data-section="working"]'))
     expect(workingRows.map((el) => el.getAttribute("data-testid"))).toEqual([
       "work-working-row-ch_wait",
       "work-working-row-ch_run",
@@ -840,7 +840,9 @@ describe("WorkThreadsSidebar (Route B)", () => {
     expect(projectGroups[0]).toHaveAttribute("data-drop-zone", "project:proj_b")
     expect(projectGroups[1]).toHaveAttribute("data-drop-zone", "project:proj_a")
 
-    const alphaRows = Array.from(projectGroups[1]!.querySelectorAll('[data-slot="work-thread-row"]'))
+    const alphaRows = Array.from(
+      view.container.querySelectorAll('[data-slot="work-thread-row"][data-section="project"][data-project-id="proj_a"]'),
+    )
     expect(alphaRows.map((el) => el.getAttribute("data-testid"))).toEqual([
       "work-thread-row-ch_a2",
       "work-thread-row-ch_a1",
@@ -848,7 +850,7 @@ describe("WorkThreadsSidebar (Route B)", () => {
 
     const scratchSection = view.getByTestId("work-scratch-section")
     expect(scratchSection).toHaveAttribute("data-drop-zone", "scratch")
-    const scratchRows = Array.from(scratchSection.querySelectorAll('[data-slot="work-thread-row"]'))
+    const scratchRows = Array.from(view.container.querySelectorAll('[data-slot="work-thread-row"][data-section="scratch"]'))
     expect(scratchRows.map((el) => el.getAttribute("data-testid"))).toEqual([
       "work-thread-row-ch_s2",
       "work-thread-row-ch_s1",
@@ -1223,5 +1225,392 @@ describe("WorkThreadsSidebar (Route B)", () => {
     clearWorkUndoAction()
     fireEvent.keyDown(window, { key: "z", ctrlKey: true })
     expect(mocks.updateThreadAsync).not.toHaveBeenCalled()
+  })
+
+  it("drags a pinned thread out of Pinned to unpin with 5s Undo, cancels drag on Escape, and never attaches DnD to archived rows", async () => {
+    mocks.updateThread.mockImplementation((_input: unknown, opts?: { onSuccess?: () => void }) => {
+      opts?.onSuccess?.()
+    })
+    mocks.dataOverride = {
+      projects: [
+        {
+          id: "proj_a",
+          machineId: "m_1",
+          name: "alpha",
+          cwd: "~/work/alpha",
+          gitBranch: "main",
+          defaultRuntime: "codex",
+          defaultModel: null,
+          defaultEffort: null,
+          createdAt: "2026-12-12T09:00:00.000Z",
+          updatedAt: "2026-12-12T09:00:00.000Z",
+        },
+      ],
+      threads: [
+        {
+          channelId: "ch_pinned",
+          title: "Pinned investigation",
+          projectId: "proj_a",
+          machineId: "m_1",
+          cwd: "~/work/alpha",
+          gitBranch: "main",
+          runtime: "codex",
+          model: null,
+          effort: null,
+          status: "idle",
+          activeTurnId: null,
+          lastError: null,
+          pinnedAt: "2026-12-12T08:05:00.000Z",
+          archivedAt: null,
+          lastMessageAt: "2026-12-12T08:05:00.000Z",
+          createdAt: "2026-12-12T08:00:00.000Z",
+          updatedAt: "2026-12-12T08:05:00.000Z",
+        },
+        {
+          channelId: "ch_arch",
+          title: "Archived historical thread",
+          projectId: "proj_a",
+          machineId: "m_1",
+          cwd: "~/work/alpha",
+          gitBranch: "main",
+          runtime: "claude",
+          model: null,
+          effort: null,
+          status: "idle",
+          activeTurnId: null,
+          lastError: null,
+          pinnedAt: null,
+          archivedAt: "2026-12-12T06:00:00.000Z",
+          lastMessageAt: "2026-12-12T06:00:00.000Z",
+          createdAt: "2026-12-12T05:00:00.000Z",
+          updatedAt: "2026-12-12T06:00:00.000Z",
+        },
+      ],
+    }
+
+    let backend!: TestBackendImpl
+    const sources = new Map<HTMLElement, string>()
+    const targets = new Map<HTMLElement, string>()
+    const view = render(
+      <DndProvider
+        context={{}}
+        backend={(manager, context) => {
+          backend = TestBackend(manager, context) as TestBackendImpl
+          Object.assign(backend, {
+            connectDragSource: (id: string, node: HTMLElement) => {
+              sources.set(node, id)
+              return () => { sources.delete(node) }
+            },
+            connectDropTarget: (id: string, node: HTMLElement) => {
+              targets.set(node, id)
+              return () => { targets.delete(node) }
+            },
+          })
+          return backend
+        }}
+      >
+        <WorkThreadsSidebar activeChannelId="ch_pinned" onSelectThread={vi.fn()} />
+      </DndProvider>,
+    )
+
+    const findHandler = (map: Map<HTMLElement, string>, el: HTMLElement) => {
+      let cur: HTMLElement | null = el
+      while (cur) {
+        const id = map.get(cur)
+        if (id) return id
+        cur = cur.parentElement
+      }
+      return null
+    }
+
+    // 1. Expand Archived and verify archived rows NEVER attach react-dnd sources or targets
+    fireEvent.click(view.getByTestId("work-archived-toggle"))
+    const archivedRow = view.getByTestId("work-thread-row-ch_arch")
+    expect(findHandler(sources, archivedRow)).toBeNull()
+    expect(findHandler(targets, archivedRow)).toBeNull()
+
+    // 2. Drag pinned thread out of Pinned onto project header -> highlights project drop zone, unpins, and Ctrl+Z restores pin
+    const pinnedRow = view.getByTestId("work-pinned-row-ch_pinned")
+    const projectHeader = view.getByTestId("work-project-row-proj_a")
+    act(() => {
+      backend.simulateBeginDrag([findHandler(sources, pinnedRow)!], {
+        clientOffset: { x: 20, y: 20 },
+        getSourceClientOffset: () => ({ x: 0, y: 0 }),
+      })
+    })
+    act(() => {
+      backend.simulateHover([findHandler(targets, projectHeader)!], { clientOffset: { x: 20, y: 40 } })
+    })
+    expect(projectHeader).toHaveAttribute("data-drop-over", "true")
+    act(() => {
+      backend.simulateDrop()
+      backend.simulateEndDrag()
+    })
+    expect(mocks.updateThread).toHaveBeenLastCalledWith(
+      { channelId: "ch_pinned", pinned: false },
+      expect.any(Object),
+    )
+
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "z", ctrlKey: true })
+      await Promise.resolve()
+    })
+    expect(mocks.updateThreadAsync).toHaveBeenLastCalledWith({ channelId: "ch_pinned", pinned: true })
+
+    // 3. Escape cancels an active drag cleanly without triggering drop mutations
+    mocks.updateThread.mockClear()
+    const pinnedRowWrapper = pinnedRow.parentElement!
+    act(() => {
+      backend.simulateBeginDrag([findHandler(sources, pinnedRow)!], {
+        clientOffset: { x: 20, y: 20 },
+        getSourceClientOffset: () => ({ x: 0, y: 0 }),
+      })
+    })
+    expect(pinnedRowWrapper).toHaveAttribute("data-dragging", "true")
+    act(() => {
+      fireEvent.keyDown(window, { key: "Escape" })
+    })
+    expect(pinnedRowWrapper).not.toHaveAttribute("data-dragging")
+    expect(mocks.updateThread).not.toHaveBeenCalled()
+  })
+
+  it("expires work-undo window after 5 seconds so stale Ctrl+Z does not restore", () => {
+    vi.useFakeTimers()
+    try {
+      mocks.updateThread.mockImplementation((_input: unknown, opts?: { onSuccess?: () => void }) => {
+        opts?.onSuccess?.()
+      })
+      const view = render(<WorkThreadsSidebar activeChannelId="ch_wt_1" onSelectThread={vi.fn()} />)
+
+      fireEvent.click(view.getByTestId("work-thread-archive-action-ch_wt_1"))
+      expect(mocks.updateThread).toHaveBeenCalledWith(
+        { channelId: "ch_wt_1", archived: true },
+        expect.any(Object),
+      )
+
+      act(() => {
+        vi.advanceTimersByTime(5_000)
+      })
+      fireEvent.keyDown(window, { key: "z", ctrlKey: true })
+      expect(mocks.updateThreadAsync).not.toHaveBeenCalled()
+    } finally {
+      clearWorkUndoAction()
+      vi.useRealTimers()
+    }
+  })
+
+  it("virtualizes 40 projects and 200 threads to O(viewport) DOM nodes even while typing a broad filter", () => {
+    const projects = Array.from({ length: 40 }, (_, p) => ({
+      id: `proj_${p}`,
+      machineId: "m_1",
+      name: `project-${p}`,
+      cwd: `~/work/project-${p}`,
+      gitBranch: "main",
+      defaultRuntime: "codex",
+      defaultModel: null,
+      defaultEffort: null,
+      createdAt: `2026-12-12T${String(Math.floor(p / 2)).padStart(2, "0")}:${p % 2 === 0 ? "00" : "30"}:00.000Z`,
+      updatedAt: `2026-12-12T${String(Math.floor(p / 2)).padStart(2, "0")}:${p % 2 === 0 ? "00" : "30"}:00.000Z`,
+    }))
+    const threads = projects.flatMap((project, p) =>
+      Array.from({ length: 5 }, (_, t) => ({
+        channelId: `ch_p${p}_${t}`,
+        title: `Project ${p} thread ${t}`,
+        projectId: project.id,
+        machineId: "m_1",
+        cwd: project.cwd,
+        gitBranch: "main",
+        runtime: "codex",
+        model: null,
+        effort: null,
+        status: "idle",
+        activeTurnId: null,
+        lastError: null,
+        pinnedAt: null,
+        archivedAt: null,
+        lastMessageAt: "2026-12-12T08:00:00.000Z",
+        createdAt: "2026-12-12T08:00:00.000Z",
+        updatedAt: "2026-12-12T08:00:00.000Z",
+      })),
+    )
+    mocks.dataOverride = { projects, threads }
+
+    const view = render(<WorkThreadsSidebar activeChannelId="ch_p0_0" onSelectThread={vi.fn()} />)
+    const initialThreadRows = view.container.querySelectorAll('[data-slot="work-thread-row"]')
+    const initialProjectHeaders = view.container.querySelectorAll('[data-slot="work-project-group"]')
+    expect(initialThreadRows.length).toBeGreaterThan(0)
+    expect(initialThreadRows.length).toBeLessThan(40)
+    expect(initialProjectHeaders.length).toBeLessThan(40)
+
+    // Typing a broad query expands every project logically (240+ rows), yet rendered DOM stays strictly bounded
+    const filterInput = view.getByTestId("work-threads-filter-input")
+    fireEvent.change(filterInput, { target: { value: "thread" } })
+    const broadFilteredRows = view.container.querySelectorAll('[data-slot="work-thread-row"]')
+    expect(broadFilteredRows.length).toBeGreaterThan(0)
+    expect(broadFilteredRows.length).toBeLessThan(40)
+
+    // Narrowing to the final project's thread immediately surfaces it
+    fireEvent.change(filterInput, { target: { value: "Project 39 thread 4" } })
+    expect(view.getByTestId("work-thread-row-ch_p39_4")).toBeInTheDocument()
+  })
+
+  it("caches localStorage prefs in memory across renders and makes markThreadSeen a no-op when already seen", () => {
+    const getItemSpy = vi.spyOn(Storage.prototype, "getItem")
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem")
+    try {
+      const onSelect = vi.fn()
+      const view = render(<WorkThreadsSidebar activeChannelId="ch_wt_1" onSelectThread={onSelect} />)
+      // Clear initial hydration calls, then rerender several times -> zero sync localStorage.getItem reads
+      getItemSpy.mockClear()
+      setItemSpy.mockClear()
+
+      view.rerender(<WorkThreadsSidebar activeChannelId="ch_wt_1" onSelectThread={onSelect} />)
+      view.rerender(<WorkThreadsSidebar activeChannelId="ch_wt_1" onSelectThread={onSelect} />)
+      expect(getItemSpy).not.toHaveBeenCalled()
+
+      // Clicking an already-seen thread skips localStorage.setItem completely
+      fireEvent.click(view.getByTestId("work-thread-row-ch_wt_2"))
+      expect(onSelect).toHaveBeenCalledWith("ch_wt_2")
+      expect(setItemSpy).not.toHaveBeenCalled()
+    } finally {
+      getItemSpy.mockRestore()
+      setItemSpy.mockRestore()
+    }
+  })
+
+  it("recovers sidebar clicks after dragged source row unmounts mid-drag and pins dragged index in virtualizer rangeExtractor", async () => {
+    const baseProjects = [
+      {
+        id: "proj_v",
+        machineId: "m_1",
+        name: "virtual-repo",
+        cwd: "~/work/virtual-repo",
+        gitBranch: "main",
+        defaultRuntime: "codex",
+        defaultModel: null,
+        defaultEffort: null,
+        createdAt: "2026-12-12T09:00:00.000Z",
+        updatedAt: "2026-12-12T09:00:00.000Z",
+      },
+    ]
+    const makeThreads = (startIndex: number, count: number) =>
+      Array.from({ length: count }, (_, offset) => {
+        const i = startIndex + offset
+        return {
+          channelId: `ch_v${i}`,
+          title: `Virtual thread ${i}`,
+          projectId: "proj_v",
+          machineId: "m_1",
+          cwd: "~/work/virtual-repo",
+          gitBranch: "main",
+          runtime: "codex",
+          model: null,
+          effort: null,
+          status: "idle" as const,
+          activeTurnId: null,
+          lastError: null,
+          pinnedAt: null,
+          archivedAt: null,
+          lastMessageAt: `2026-12-12T08:${String(59 - Math.min(i, 59)).padStart(2, "0")}:00.000Z`,
+          createdAt: `2026-12-12T08:${String(59 - Math.min(i, 59)).padStart(2, "0")}:00.000Z`,
+          updatedAt: `2026-12-12T08:${String(59 - Math.min(i, 59)).padStart(2, "0")}:00.000Z`,
+        }
+      })
+
+    mocks.dataOverride = {
+      projects: baseProjects,
+      threads: makeThreads(0, 60),
+    }
+
+    let backend!: TestBackendImpl
+    const sources = new Map<HTMLElement, string>()
+    const onSelect = vi.fn()
+    const dndContext = {}
+    const backendFactory = (manager: Parameters<typeof TestBackend>[0], context: Parameters<typeof TestBackend>[1]) => {
+      backend = TestBackend(manager, context) as TestBackendImpl
+      Object.assign(backend, {
+        connectDragSource: (id: string, node: HTMLElement) => {
+          sources.set(node, id)
+          return () => { sources.delete(node) }
+        },
+        connectDropTarget: () => () => {},
+      })
+      return backend
+    }
+    const renderTree = (activeChannelId: string) => (
+      <DndProvider context={dndContext} backend={backendFactory}>
+        <WorkThreadsSidebar activeChannelId={activeChannelId} onSelectThread={onSelect} />
+      </DndProvider>
+    )
+
+    const sourceIdFor = (el: HTMLElement) => {
+      let cur: HTMLElement | null = el
+      while (cur) {
+        const id = sources.get(cur)
+        if (id) return id
+        cur = cur.parentElement
+      }
+      throw new Error("Missing drag source for element")
+    }
+
+    const view = render(renderTree("ch_v0"))
+    fireEvent.click(view.getByText("Show 55 more"))
+
+    const scrollEl = view.getByTestId("work-threads-sidebar-scroll")
+    Object.defineProperty(scrollEl, "clientHeight", { configurable: true, value: 600 })
+    Object.defineProperty(scrollEl, "scrollHeight", { configurable: true, value: 2400 })
+
+    // 1. Begin dragging ch_v0, then scroll far away past overscan: ch_v0 stays pinned while ch_v1 unmounts
+    act(() => {
+      backend.simulateBeginDrag([sourceIdFor(view.getByTestId("work-thread-row-ch_v0"))], {
+        clientOffset: { x: 20, y: 20 },
+        getSourceClientOffset: () => ({ x: 0, y: 0 }),
+      })
+    })
+    act(() => {
+      scrollEl.scrollTop = 1400
+      fireEvent.scroll(scrollEl)
+    })
+    expect(view.queryByTestId("work-thread-row-ch_v1")).toBeNull()
+    expect(view.getByTestId("work-thread-row-ch_v0")).toBeInTheDocument()
+
+    act(() => {
+      backend.simulateEndDrag()
+    })
+    expect(view.queryByTestId("work-thread-row-ch_v0")).toBeNull()
+
+    // 2. Scroll back to top, begin dragging ch_v0, unmount ch_v0 mid-drag (e.g. deleted remotely), then end drag -> clicks recover immediately
+    act(() => {
+      scrollEl.scrollTop = 0
+      fireEvent.scroll(scrollEl)
+    })
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 0))
+    })
+    expect(view.getByTestId("work-thread-row-ch_v0")).toBeInTheDocument()
+
+    act(() => {
+      backend.simulateBeginDrag([sourceIdFor(view.getByTestId("work-thread-row-ch_v0"))], {
+        clientOffset: { x: 20, y: 20 },
+        getSourceClientOffset: () => ({ x: 0, y: 0 }),
+      })
+    })
+    mocks.dataOverride = {
+      projects: baseProjects,
+      threads: makeThreads(1, 59),
+    }
+    view.rerender(renderTree("ch_v1"))
+    expect(view.queryByTestId("work-thread-row-ch_v0")).toBeNull()
+
+    act(() => {
+      backend.simulateEndDrag()
+    })
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 0))
+    })
+
+    fireEvent.click(view.getByTestId("work-thread-row-ch_v2"))
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect).toHaveBeenLastCalledWith("ch_v2")
   })
 })

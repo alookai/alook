@@ -1,4 +1,5 @@
-import { BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, WorkTurnEmbedSchema, extractBotErrorFromEmbeds, extractDecisionCardFromEmbeds, extractForwardedMessageFromEmbeds, messagePreview, type CommunityMessageResource, type WorkTurnEmbed } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, extractBotErrorFromEmbeds, extractDecisionCardFromEmbeds, extractForwardedMessageFromEmbeds, messagePreview, type CommunityMessageResource } from "@alook/shared"
+import { WorkTurnEmbedSchema, type WorkTurnEmbed } from "@alook/shared/community-work-turn-embed"
 import { MessageEmbedSchema, type Msg, type CanonicalMessage } from "@/lib/community/models/message"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { presentMessageAttachment } from "@/lib/community/media/attachment-presentation"

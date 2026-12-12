@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
+import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import {
   refreshLocalBridgeStatus,
   resetDesktopLocalBridgeForTest,
@@ -285,5 +287,88 @@ describe("AddWorkProjectDialog Browse directory picker", () => {
       resolvePick3("/stale/after/unmount")
       await Promise.resolve()
     })
+  })
+
+  it("creates a project on happy path, infers POSIX/Windows/home names, and resolves userId from QueryClientContext", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(queryClient, "u_ctx_owner")
+
+    try {
+      runtime.tauri = true
+      runtime.desktop = true
+      runtime.tauriInvoke.mockResolvedValueOnce({
+        available: true,
+        machineId: "m_local",
+        ownerUserId: "u_ctx_owner",
+      })
+      await refreshLocalBridgeStatus()
+
+      runtime.checkCwd.mockResolvedValueOnce({
+        ok: true,
+        exists: true,
+        isGitRepo: true,
+        gitBranch: "feat/work-threads",
+      })
+      const createdProject = {
+        id: "proj_new",
+        machineId: "m_local",
+        name: "alook-repo",
+        cwd: "/Users/dev/alook-repo/",
+        gitBranch: "feat/work-threads",
+        defaultRuntime: null,
+        defaultModel: null,
+        defaultEffort: null,
+        createdAt: "2026-12-12T08:00:00.000Z",
+        updatedAt: "2026-12-12T08:00:00.000Z",
+      }
+      runtime.createProject.mockResolvedValueOnce({ project: createdProject })
+
+      const onOpenChange = vi.fn()
+      const onCreated = vi.fn()
+      // Omit currentUserId prop to verify QueryClientContext -> registry.accountId fallback
+      const view = render(
+        <QueryClientProvider client={queryClient}>
+          <AddWorkProjectDialog
+            open
+            onOpenChange={onOpenChange}
+            machines={MACHINES}
+            onCreated={onCreated}
+          />
+        </QueryClientProvider>,
+      )
+
+      // Browse button appears because resolvedUserId matched local bridge ownerUserId ("u_ctx_owner")
+      expect(view.getByTestId("work-browse-directory-button")).toBeInTheDocument()
+
+      const cwdInput = view.getByLabelText("Directory path") as HTMLInputElement
+      const nameInput = view.getByLabelText("Display name (optional)") as HTMLInputElement
+
+      // Verify inferProjectName placeholder for Windows, home (~), and POSIX trailing-slash paths
+      fireEvent.change(cwdInput, { target: { value: "C:\\Users\\dev\\win-repo\\" } })
+      expect(nameInput.placeholder).toBe("win-repo")
+
+      fireEvent.change(cwdInput, { target: { value: "~" } })
+      expect(nameInput.placeholder).toBe("workspace")
+
+      fireEvent.change(cwdInput, { target: { value: "/Users/dev/alook-repo/" } })
+      expect(nameInput.placeholder).toBe("alook-repo")
+
+      await act(async () => {
+        fireEvent.submit(cwdInput.closest("form")!)
+      })
+
+      expect(runtime.checkCwd).toHaveBeenCalledWith("m_local", "/Users/dev/alook-repo/", "u_ctx_owner")
+      expect(runtime.createProject).toHaveBeenCalledWith({
+        machineId: "m_local",
+        cwd: "/Users/dev/alook-repo/",
+        name: "alook-repo",
+        gitBranch: "feat/work-threads",
+      })
+      expect(onCreated).toHaveBeenCalledWith(createdProject)
+      expect(onOpenChange).toHaveBeenCalledWith(false)
+    } finally {
+      await registry.cleanup()
+      queryClient.clear()
+    }
   })
 })

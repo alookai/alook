@@ -1,10 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render } from "@/test/react-dom-harness"
+import { useEffect, type ReactElement } from "react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { EditorContent } from "@tiptap/react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render as rawRender, waitFor } from "@/test/react-dom-harness"
 import type { WorkThreadSummary } from "@alook/shared"
+import { useComposerController } from "@/components/community/messages/composer/use-composer-controller"
+import { createCommunityDbRegistry } from "@/lib/community-db/collections"
+import { CommunityDbProvider } from "@/lib/community-db/projections"
 import {
   applyLocalWorkTurnDone,
   applyWorkStreamEvent,
   getWorkPendingTerminalTurns,
+  patchWorkLiveTurnMeta,
   resetWorkStreamStore,
   startOptimisticWorkLiveTurn,
   workStreamStore,
@@ -12,6 +19,7 @@ import {
 import { WorkThreadView } from "./work-thread-view"
 
 const mocks = vi.hoisted(() => ({
+  apiFetch: vi.fn(),
   sendTurn: vi.fn(),
   dequeuePrompt: vi.fn(),
   respondInput: vi.fn(),
@@ -33,7 +41,18 @@ const mocks = vi.hoisted(() => ({
   surfaceRenderCount: 0,
   runtimeBarRenderCount: 0,
   composerRenderCount: 0,
+  composerMountCount: 0,
+  useRealComposerController: false,
+  latestComposerController: null as ReturnType<typeof useComposerController> | null,
 }))
+
+vi.mock("@/lib/api/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/client")>()
+  return {
+    ...actual,
+    apiFetch: (...args: unknown[]) => mocks.apiFetch(...args),
+  }
+})
 
 vi.mock("sonner", () => {
   const toastFn = Object.assign(
@@ -138,18 +157,70 @@ vi.mock("@/components/community/channels/conversation-surface", () => ({
 vi.mock("@/components/community/messages/markdown/message-body", () => ({
   MessageBody: ({ text }: { text: string }) => <div>{text}</div>,
 }))
+function RealComposerControllerHarness({
+  channel,
+  placeholder,
+  draftKey,
+  onDeferredSubmit,
+}: {
+  channel: string
+  placeholder?: string
+  draftKey?: string
+  onDeferredSubmit: (md: string, atts?: unknown[], mentionType?: "everyone", meta?: { inferredReplyToId?: string }) => Promise<void>
+}) {
+  const ctrl = useComposerController(
+    {
+      channel,
+      context: "dm",
+      members: [],
+      sendContract: "deferred",
+      hideAttach: false,
+      hideEmoji: true,
+      autoFocus: false,
+      draftKey,
+      placeholder,
+      onDeferredSubmit,
+    },
+    null,
+  )
+  useEffect(() => {
+    mocks.latestComposerController = ctrl
+  }, [ctrl])
+  return (
+    <div data-testid="mock-composer" data-channel={channel} data-placeholder={placeholder}>
+      <EditorContent editor={ctrl.editor} />
+      <button type="button" data-testid="real-composer-send" onClick={ctrl.onSend}>Send</button>
+    </div>
+  )
+}
+
 vi.mock("@/components/community/messages/composer/composer", () => ({
   Composer: ({
     channel,
     placeholder,
+    draftKey,
     onDeferredSubmit,
   }: {
     channel: string
     placeholder?: string
+    draftKey?: string
     onDeferredSubmit: (md: string, atts?: unknown[], mentionType?: "everyone", meta?: { inferredReplyToId?: string }) => Promise<void>
   }) => {
+    useEffect(() => {
+      mocks.composerMountCount += 1
+    }, [])
     mocks.composerRenderCount += 1
     mocks.lastSubmit = onDeferredSubmit
+    if (mocks.useRealComposerController) {
+      return (
+        <RealComposerControllerHarness
+          channel={channel}
+          placeholder={placeholder}
+          draftKey={draftKey}
+          onDeferredSubmit={onDeferredSubmit}
+        />
+      )
+    }
     return <div data-testid="mock-composer" data-channel={channel} data-placeholder={placeholder} />
   },
 }))
@@ -157,7 +228,6 @@ vi.mock("@/hooks/community/use-work-threads", async () => {
   const actual = await vi.importActual<typeof import("@/hooks/community/use-work-threads")>("@/hooks/community/use-work-threads")
   return {
     ...actual,
-    useWorkLiveSnapshot: vi.fn(),
     useWorkThreadChannelSubscription: vi.fn(),
     useWorkWsConnectionStatus: () => mocks.wsStatus,
     useWorkThreads: () => ({
@@ -179,10 +249,31 @@ vi.mock("@/hooks/community/use-work-threads", async () => {
   }
 })
 
+let activeQueryClient: QueryClient | null = null
+let activeRegistry: ReturnType<typeof createCommunityDbRegistry> | null = null
+
+function render(ui: ReactElement) {
+  const queryClient = activeQueryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const registry = activeRegistry ?? createCommunityDbRegistry(queryClient, "u_owner")
+  activeQueryClient = queryClient
+  activeRegistry = registry
+  const wrap = (node: ReactElement) => (
+    <QueryClientProvider client={queryClient}>
+      <CommunityDbProvider registry={registry}>{node}</CommunityDbProvider>
+    </QueryClientProvider>
+  )
+  const result = rawRender(wrap(ui))
+  return {
+    ...result,
+    rerender: (nextUi: ReactElement) => result.rerender(wrap(nextUi)),
+  }
+}
+
 describe("WorkThreadView (Route B)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     resetWorkStreamStore()
+    mocks.apiFetch.mockResolvedValue({ live: null })
     mocks.lastSubmit = null
     mocks.machineStatus = "online"
     mocks.wsStatus = "connected"
@@ -191,6 +282,20 @@ describe("WorkThreadView (Route B)", () => {
     mocks.surfaceRenderCount = 0
     mocks.runtimeBarRenderCount = 0
     mocks.composerRenderCount = 0
+    mocks.composerMountCount = 0
+    mocks.useRealComposerController = false
+    mocks.latestComposerController = null
+  })
+
+  afterEach(async () => {
+    if (activeRegistry) {
+      await activeRegistry.cleanup()
+      activeRegistry = null
+    }
+    if (activeQueryClient) {
+      activeQueryClient.clear()
+      activeQueryClient = null
+    }
   })
 
   it("mounts ConversationSurface, streams live turn, stops running turn, supports steer/queue, and uploads attachments via useUploadFile", async () => {
@@ -264,14 +369,24 @@ describe("WorkThreadView (Route B)", () => {
 
     const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
     expect(view.getByText("Preserved live output")).toBeInTheDocument()
-    expect(view.getByTestId("work-connection-banner")).toHaveTextContent("mac-studio is offline — live session preserved until reconnect")
+    const offlineBanner = view.getByTestId("work-connection-banner")
+    expect(offlineBanner).toHaveTextContent("mac-studio is offline — live session preserved until reconnect")
+    expect(offlineBanner.classList.contains("items-start")).toBe(true)
+    expect(offlineBanner.classList.contains("sm:items-center")).toBe(true)
+    const offlineSpan = offlineBanner.querySelector("span")!
+    expect(offlineSpan.classList.contains("truncate")).toBe(false)
+    expect(offlineSpan.classList.contains("sm:truncate")).toBe(true)
     expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Queue follow-up prompt…")
 
     mocks.machineStatus = "online"
     mocks.wsStatus = "reconnecting"
     view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
     expect(view.getByText("Preserved live output")).toBeInTheDocument()
-    expect(view.getByTestId("work-connection-banner")).toHaveTextContent("Reconnecting to live session…")
+    const reconnectingBanner = view.getByTestId("work-connection-banner")
+    expect(reconnectingBanner).toHaveTextContent("Reconnecting to live session…")
+    const reconnectingSpan = reconnectingBanner.querySelector("span")!
+    expect(reconnectingSpan.classList.contains("truncate")).toBe(false)
+    expect(reconnectingSpan.classList.contains("sm:truncate")).toBe(true)
   })
 
   it("renders waiting_input cards for approval, question (multi-select + custom), and plan, and wires respond API", async () => {
@@ -400,9 +515,15 @@ describe("WorkThreadView (Route B)", () => {
     expect(view.getByTestId("work-subagent-sub_1")).toHaveTextContent("Researcher")
     expect(view.getByTestId("work-subagent-sub_2")).toHaveTextContent("Verifier")
     expect(view.getByTestId("work-queued-prompts")).toHaveTextContent("Queued (1)")
-    expect(view.getByTestId("work-queued-prompt-q_1")).toHaveTextContent("Then update docs")
+    const queuedRow = view.getByTestId("work-queued-prompt-q_1")
+    expect(queuedRow).toHaveTextContent("Then update docs")
+    expect(queuedRow.classList.contains("min-h-9")).toBe(true)
+    expect(queuedRow.classList.contains("sm:min-h-7")).toBe(true)
+    const removeBtn = view.getByTestId("work-queued-remove-q_1")
+    expect(removeBtn.classList.contains("size-9")).toBe(true)
+    expect(removeBtn.classList.contains("sm:size-5")).toBe(true)
 
-    fireEvent.click(view.getByTestId("work-queued-remove-q_1"))
+    fireEvent.click(removeBtn)
     expect(mocks.dequeuePrompt).toHaveBeenCalledWith(
       { channelId: "ch_wt_1", queueId: "q_1" },
       expect.any(Object),
@@ -676,7 +797,7 @@ describe("WorkThreadView (Route B)", () => {
     expect(view.getByTestId("work-live-turn")).toHaveTextContent("Turn 2 streaming reply")
   })
 
-  it("streams 12 text_delta frames into WorkLiveTurnRow without re-rendering outer WorkThreadView, WorkThreadRuntimeBar, or Composer", () => {
+  it("streams 12 text_delta frames and work:session usage/phase/pendingInput ticks without re-rendering outer WorkThreadView or Composer (with real useWorkLiveSnapshot)", async () => {
     applyWorkStreamEvent({
       type: "community:work.stream",
       channelId: "ch_wt_1",
@@ -687,6 +808,10 @@ describe("WorkThreadView (Route B)", () => {
 
     const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
     expect(view.getByTestId("work-live-turn")).toHaveTextContent("Token-0")
+    // Allow real useWorkLiveSnapshot initial /live query to settle
+    await act(async () => {
+      await Promise.resolve()
+    })
 
     const initialSurfaceRenders = mocks.surfaceRenderCount
     const initialRuntimeBarRenders = mocks.runtimeBarRenderCount
@@ -713,5 +838,172 @@ describe("WorkThreadView (Route B)", () => {
     expect(mocks.surfaceRenderCount).toBe(initialSurfaceRenders)
     expect(mocks.runtimeBarRenderCount).toBe(initialRuntimeBarRenders)
     expect(mocks.composerRenderCount).toBe(initialComposerRenders)
+
+    // work:session usage/phase + pendingInput updates only re-render isolated leaf subscribers (0 outer WorkThreadView / Composer rerenders)
+    act(() => {
+      patchWorkLiveTurnMeta("ch_wt_1", "turn_live", {
+        sessionPhase: "compacting",
+        usage: {
+          inputTokens: 18_000,
+          outputTokens: 2_000,
+          contextTokens: 100_000,
+          contextWindow: 200_000,
+          contextPercent: 50,
+        },
+        pendingInput: {
+          requestId: "req_live_leaf",
+          turnId: "turn_live",
+          kind: "approval",
+          title: "Approve leaf check?",
+          options: [{ id: "approve", label: "Approve", style: "primary" }],
+          createdAt: "2026-12-12T08:02:00.000Z",
+        },
+      })
+    })
+
+    expect(view.getByTestId("work-session-phase")).toHaveTextContent("Compacting…")
+    expect(view.getByTestId("work-usage-indicator")).toHaveTextContent("50% ctx")
+    expect(view.getByTestId("work-header-waiting-badge")).toHaveTextContent("Needs input")
+    expect(mocks.surfaceRenderCount).toBe(initialSurfaceRenders)
+    expect(mocks.composerRenderCount).toBe(initialComposerRenders)
+  })
+
+  it("keeps Composer mounted without remounting when switching channelId and resets per-thread rename state", () => {
+    mocks.threads = [
+      runningThread({ channelId: "ch_wt_1", title: "Thread One", status: "idle", activeTurnId: null }),
+      runningThread({ channelId: "ch_wt_2", title: "Thread Two", status: "idle", activeTurnId: null }),
+    ]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(mocks.composerMountCount).toBe(1)
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-channel", "ch_wt_1")
+
+    // Start inline rename on ch_wt_1
+    fireEvent.click(view.getByLabelText("Thread actions"))
+    fireEvent.click(view.getByText("Rename"))
+    expect(view.container.querySelector("input")).toBeInTheDocument()
+
+    // Switch to ch_wt_2 without key={channelId} remount -> Composer stays mounted & rename closes cleanly
+    view.rerender(<WorkThreadView channelId="ch_wt_2" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(mocks.composerMountCount).toBe(1)
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-channel", "ch_wt_2")
+    expect(view.container.querySelector("input")).toBeNull()
+    expect(view.getByText("Thread Two")).toBeInTheDocument()
+  })
+
+  it("clears the real useComposerController editor cleanly when Turn-1 submit resolves after mid-flight thread.title mutation", async () => {
+    mocks.useRealComposerController = true
+    mocks.threads = [runningThread({ title: "New thread", status: "idle", activeTurnId: null })]
+
+    let resolveSend!: (val: unknown) => void
+    mocks.sendTurn.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSend = resolve }),
+    )
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    await waitFor(() => expect(mocks.latestComposerController?.editor).toBeTruthy())
+    const editor = mocks.latestComposerController!.editor!
+
+    act(() => {
+      editor.commands.setContent("Investigate mobile scroll jump")
+    })
+    expect(editor.getText()).toContain("Investigate mobile scroll jump")
+
+    act(() => {
+      fireEvent.click(view.getByTestId("real-composer-send"))
+    })
+    await waitFor(() => expect(mocks.sendTurn).toHaveBeenCalledTimes(1))
+
+    // Mid-flight Turn-1 auto-title arrives while sendTurn is still pending
+    mocks.threads = [
+      runningThread({ title: "Investigate mobile scroll jump", status: "running", activeTurnId: "turn_1" }),
+    ]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+
+    await act(async () => {
+      resolveSend({ ok: true })
+      await Promise.resolve()
+    })
+
+    expect(mocks.sendTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channelId: "ch_wt_1",
+        content: "Investigate mobile scroll jump",
+      }),
+    )
+    await waitFor(() => expect(editor.isEmpty).toBe(true))
+  })
+
+  it("resets useWorkThreadDeletedSync refs when switching channelId without remounting (Thread A -> missing Thread B fires onColdEntryMissing, and Thread A deleted -> Thread C deleted fires onDeleted)", () => {
+    const onDeleted = vi.fn()
+    const onColdEntryMissing = vi.fn()
+    mocks.threads = [
+      runningThread({ channelId: "ch_a", title: "Thread A", status: "idle", activeTurnId: null }),
+      runningThread({ channelId: "ch_c", title: "Thread C", status: "idle", activeTurnId: null }),
+    ]
+
+    const view = render(
+      <WorkThreadView
+        channelId="ch_a"
+        onMobileBack={vi.fn()}
+        onDeleted={onDeleted}
+        onColdEntryMissing={onColdEntryMissing}
+      />,
+    )
+    expect(onDeleted).not.toHaveBeenCalled()
+    expect(onColdEntryMissing).not.toHaveBeenCalled()
+
+    // Switch loaded Thread A -> missing Thread B without remounting: must call onColdEntryMissing, NOT onDeleted
+    view.rerender(
+      <WorkThreadView
+        channelId="ch_b_missing"
+        onMobileBack={vi.fn()}
+        onDeleted={onDeleted}
+        onColdEntryMissing={onColdEntryMissing}
+      />,
+    )
+    expect(onColdEntryMissing).toHaveBeenCalledTimes(1)
+    expect(onDeleted).not.toHaveBeenCalled()
+
+    // Switch back to Thread A, then delete Thread A -> fires onDeleted (1)
+    view.rerender(
+      <WorkThreadView
+        channelId="ch_a"
+        onMobileBack={vi.fn()}
+        onDeleted={onDeleted}
+        onColdEntryMissing={onColdEntryMissing}
+      />,
+    )
+    mocks.threads = [
+      runningThread({ channelId: "ch_c", title: "Thread C", status: "idle", activeTurnId: null }),
+    ]
+    view.rerender(
+      <WorkThreadView
+        channelId="ch_a"
+        onMobileBack={vi.fn()}
+        onDeleted={onDeleted}
+        onColdEntryMissing={onColdEntryMissing}
+      />,
+    )
+    expect(onDeleted).toHaveBeenCalledTimes(1)
+
+    // Switch to loaded Thread C, then delete Thread C -> must fire onDeleted again (2)
+    view.rerender(
+      <WorkThreadView
+        channelId="ch_c"
+        onMobileBack={vi.fn()}
+        onDeleted={onDeleted}
+        onColdEntryMissing={onColdEntryMissing}
+      />,
+    )
+    mocks.threads = []
+    view.rerender(
+      <WorkThreadView
+        channelId="ch_c"
+        onMobileBack={vi.fn()}
+        onDeleted={onDeleted}
+        onColdEntryMissing={onColdEntryMissing}
+      />,
+    )
+    expect(onDeleted).toHaveBeenCalledTimes(2)
   })
 })

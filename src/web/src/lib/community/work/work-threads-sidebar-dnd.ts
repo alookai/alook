@@ -2,7 +2,24 @@ import type { WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
 
 export const WORK_SIDEBAR_DND_ITEM_TYPE = "community/work-sidebar"
 export const WORK_SCRATCH_GROUP_KEY = "scratch"
+const DEFAULT_VISIBLE_THREADS = 5
 const WORK_SIDEBAR_DND_MIDPOINT_DEADBAND_PX = 6
+
+export function computeVisibleThreads(
+  list: readonly WorkThreadSummary[],
+  activeChannelId: string | null,
+  expanded: boolean,
+): { visible: WorkThreadSummary[]; hiddenCount: number } {
+  if (expanded || list.length <= DEFAULT_VISIBLE_THREADS) {
+    return { visible: [...list], hiddenCount: 0 }
+  }
+  const visible = list.slice(0, DEFAULT_VISIBLE_THREADS)
+  if (activeChannelId && !visible.some((t) => t.channelId === activeChannelId)) {
+    const activeThread = list.find((t) => t.channelId === activeChannelId)
+    if (activeThread) visible[DEFAULT_VISIBLE_THREADS - 1] = activeThread
+  }
+  return { visible, hiddenCount: list.length - visible.length }
+}
 
 export type WorkSidebarRowVariant = "canonical" | "working" | "pinned"
 
@@ -52,6 +69,58 @@ export type WorkSidebarDropAction =
   | { type: "pin-thread"; channelId: string }
   | { type: "unpin-thread"; channelId: string }
   | { type: "archive-thread"; channelId: string }
+
+export type WorkSidebarDropFeedbackPlacement = "before" | "after" | "inside"
+
+export function workSidebarDragItemKey(item: WorkSidebarDragItem): string {
+  if (item.kind === "project") return `project:${item.projectId}`
+  return `thread:${item.sourceVariant}:${item.channelId}`
+}
+
+export function workSidebarDragItemFlatKey(item: WorkSidebarDragItem | null): string | null {
+  if (!item) return null
+  if (item.kind === "project") return `proj:${item.projectId}`
+  if (item.sourceVariant === "working") return `working:${item.channelId}`
+  if (item.sourceVariant === "pinned") return `pinned:${item.channelId}`
+  return `thread:${item.channelId}`
+}
+
+export function workSidebarZoneFeedbackKey(
+  target: Exclude<WorkSidebarDropTarget, { kind: "project-row" } | { kind: "thread-row" }>,
+): string {
+  if (target.kind === "pinned-zone") return "zone:pinned"
+  if (target.kind === "archived-zone") return "zone:archived"
+  if (target.kind === "scratch-zone") return "zone:scratch"
+  return `zone:project:${target.projectId}`
+}
+
+export function resolveWorkSidebarDropFeedback(
+  target: WorkSidebarDropTarget,
+  action: WorkSidebarDropAction,
+): { targetKey: string; placement: WorkSidebarDropFeedbackPlacement } {
+  if (action.type === "reorder-projects" && target.kind === "project-row") {
+    return { targetKey: `project-row:${target.projectId}`, placement: target.placement }
+  }
+  if (action.type === "reorder-threads" && target.kind === "thread-row") {
+    return { targetKey: `thread-row:${target.channelId}`, placement: target.placement }
+  }
+  if (action.type === "pin-thread") {
+    return { targetKey: "zone:pinned", placement: "inside" }
+  }
+  if (action.type === "archive-thread") {
+    return { targetKey: "zone:archived", placement: "inside" }
+  }
+  if (target.kind === "project-zone" || target.kind === "project-row") {
+    return { targetKey: `zone:project:${target.projectId}`, placement: "inside" }
+  }
+  if (target.kind === "thread-row") {
+    return {
+      targetKey: target.projectId ? `zone:project:${target.projectId}` : "zone:scratch",
+      placement: "inside",
+    }
+  }
+  return { targetKey: "zone:scratch", placement: "inside" }
+}
 
 export function workProjectGroupKey(projectId: string): string {
   return `project:${projectId}`
@@ -234,4 +303,300 @@ export function canDropOnWorkSidebarTarget(
   context: WorkSidebarDropContext,
 ): boolean {
   return resolveWorkSidebarDrop(item, target, context) !== null
+}
+
+export type WorkSidebarFlatItem =
+  | { kind: "working-header"; key: string; count: number; waitingCount: number }
+  | { kind: "working-thread"; key: string; thread: WorkThreadSummary }
+  | { kind: "pinned-header"; key: string; count: number; hasTopGap: boolean }
+  | { kind: "pinned-drop-zone"; key: string; hasTopGap: boolean }
+  | { kind: "pinned-thread"; key: string; thread: WorkThreadSummary; isUnread: boolean }
+  | { kind: "projects-header"; key: string; hasTopGap: boolean }
+  | { kind: "projects-empty"; key: string }
+  | {
+      kind: "project-header"
+      key: string
+      project: WorkProjectSummary
+      collapsed: boolean
+      threadCount: number
+      waitingCount: number
+      runningCount: number
+      unreadCount: number
+      failedCount: number
+    }
+  | {
+      kind: "project-thread"
+      key: string
+      projectId: string
+      thread: WorkThreadSummary
+      isUnread: boolean
+      isFirstInProject: boolean
+      isLastInProject: boolean
+    }
+  | {
+      kind: "project-cap-toggle"
+      key: string
+      projectId: string
+      mode: "more" | "less"
+      hiddenCount: number
+      isLastInProject: boolean
+    }
+  | { kind: "scratch-header"; key: string; hasTopGap: boolean }
+  | { kind: "scratch-empty"; key: string }
+  | { kind: "scratch-thread"; key: string; thread: WorkThreadSummary; isUnread: boolean }
+  | { kind: "scratch-cap-toggle"; key: string; mode: "more" | "less"; hiddenCount: number }
+  | { kind: "archived-header"; key: string; count: number; open: boolean; hasTopGap: boolean }
+  | { kind: "archived-drop-zone"; key: string; hasTopGap: boolean }
+  | { kind: "archived-thread"; key: string; thread: WorkThreadSummary }
+
+const EMPTY_PROJECT_THREADS: readonly WorkThreadSummary[] = []
+
+export function buildWorkSidebarFlatItems({
+  workingThreads,
+  workingWaitingCount,
+  pinnedThreads,
+  orderedProjects,
+  threadsByProject,
+  scratchThreadsCount,
+  visibleScratch,
+  archivedThreads,
+  projectsCount,
+  activeChannelId,
+  unreadChannelIds,
+  filtering,
+  scratchExpanded,
+  showArchivedOpen,
+  expandedCaps,
+  isProjectCollapsed,
+  isDraggingActiveThread,
+  isDraggingUnpinnedActiveThread,
+}: {
+  workingThreads: readonly WorkThreadSummary[]
+  workingWaitingCount: number
+  pinnedThreads: readonly WorkThreadSummary[]
+  orderedProjects: readonly WorkProjectSummary[]
+  threadsByProject: ReadonlyMap<string, WorkThreadSummary[]>
+  scratchThreadsCount: number
+  visibleScratch: { visible: WorkThreadSummary[]; hiddenCount: number }
+  archivedThreads: readonly WorkThreadSummary[]
+  projectsCount: number
+  activeChannelId: string | null
+  unreadChannelIds: ReadonlySet<string>
+  filtering: boolean
+  scratchExpanded: boolean
+  showArchivedOpen: boolean
+  expandedCaps: Readonly<Record<string, boolean>>
+  isProjectCollapsed: (projectId: string) => boolean
+  isDraggingActiveThread: boolean
+  isDraggingUnpinnedActiveThread: boolean
+}): WorkSidebarFlatItem[] {
+  const items: WorkSidebarFlatItem[] = []
+
+  if (workingThreads.length > 0) {
+    items.push({
+      kind: "working-header",
+      key: "sec:working",
+      count: workingThreads.length,
+      waitingCount: workingWaitingCount,
+    })
+    for (const thread of workingThreads) {
+      items.push({ kind: "working-thread", key: `working:${thread.channelId}`, thread })
+    }
+  }
+
+  if (pinnedThreads.length > 0) {
+    items.push({
+      kind: "pinned-header",
+      key: "sec:pinned",
+      count: pinnedThreads.length,
+      hasTopGap: items.length > 0,
+    })
+    for (const thread of pinnedThreads) {
+      items.push({
+        kind: "pinned-thread",
+        key: `pinned:${thread.channelId}`,
+        thread,
+        isUnread: unreadChannelIds.has(thread.channelId),
+      })
+    }
+  } else if (isDraggingUnpinnedActiveThread) {
+    items.push({
+      kind: "pinned-drop-zone",
+      key: "drop:pinned",
+      hasTopGap: items.length > 0,
+    })
+  }
+
+  items.push({
+    kind: "projects-header",
+    key: "sec:projects",
+    hasTopGap: items.length > 0,
+  })
+
+  if (orderedProjects.length === 0 && !filtering) {
+    items.push({ kind: "projects-empty", key: "empty:projects" })
+  } else {
+    for (const project of orderedProjects) {
+      const projectThreads = threadsByProject.get(project.id) ?? EMPTY_PROJECT_THREADS
+      const collapsed = isProjectCollapsed(project.id)
+      let waitingCount = 0
+      let runningCount = 0
+      let failedCount = 0
+      let unreadCount = 0
+      for (const t of projectThreads) {
+        if (t.status === "waiting_input") waitingCount += 1
+        else if (t.status === "running") runningCount += 1
+        else if (t.status === "failed") failedCount += 1
+        if (unreadChannelIds.has(t.channelId) && t.channelId !== activeChannelId) unreadCount += 1
+      }
+      items.push({
+        kind: "project-header",
+        key: `proj:${project.id}`,
+        project,
+        collapsed,
+        threadCount: projectThreads.length,
+        waitingCount,
+        runningCount,
+        unreadCount,
+        failedCount,
+      })
+      if (!collapsed && projectThreads.length > 0) {
+        const expandedCap = Boolean(expandedCaps[project.id])
+        const { visible, hiddenCount } = computeVisibleThreads(
+          projectThreads,
+          activeChannelId,
+          expandedCap || filtering,
+        )
+        const showMore = hiddenCount > 0
+        const showLess = expandedCap && !filtering && projectThreads.length > DEFAULT_VISIBLE_THREADS
+        const hasCapRow = showMore || showLess
+        for (let idx = 0; idx < visible.length; idx += 1) {
+          const thread = visible[idx]!
+          items.push({
+            kind: "project-thread",
+            key: `thread:${thread.channelId}`,
+            projectId: project.id,
+            thread,
+            isUnread: unreadChannelIds.has(thread.channelId),
+            isFirstInProject: idx === 0,
+            isLastInProject: idx === visible.length - 1 && !hasCapRow,
+          })
+        }
+        if (showMore) {
+          items.push({
+            kind: "project-cap-toggle",
+            key: `cap-more:${project.id}`,
+            projectId: project.id,
+            mode: "more",
+            hiddenCount,
+            isLastInProject: !showLess,
+          })
+        }
+        if (showLess) {
+          items.push({
+            kind: "project-cap-toggle",
+            key: `cap-less:${project.id}`,
+            projectId: project.id,
+            mode: "less",
+            hiddenCount: 0,
+            isLastInProject: true,
+          })
+        }
+      }
+    }
+  }
+
+  if (!filtering || scratchThreadsCount > 0) {
+    items.push({
+      kind: "scratch-header",
+      key: "sec:scratch",
+      hasTopGap: items.length > 0,
+    })
+    if (scratchThreadsCount === 0 && projectsCount === 0) {
+      items.push({ kind: "scratch-empty", key: "empty:scratch" })
+    } else {
+      for (const thread of visibleScratch.visible) {
+        items.push({
+          kind: "scratch-thread",
+          key: `thread:${thread.channelId}`,
+          thread,
+          isUnread: unreadChannelIds.has(thread.channelId),
+        })
+      }
+      if (visibleScratch.hiddenCount > 0) {
+        items.push({
+          kind: "scratch-cap-toggle",
+          key: "cap-more:scratch",
+          mode: "more",
+          hiddenCount: visibleScratch.hiddenCount,
+        })
+      }
+      if (scratchExpanded && !filtering && scratchThreadsCount > DEFAULT_VISIBLE_THREADS) {
+        items.push({
+          kind: "scratch-cap-toggle",
+          key: "cap-less:scratch",
+          mode: "less",
+          hiddenCount: 0,
+        })
+      }
+    }
+  }
+
+  if (archivedThreads.length > 0) {
+    items.push({
+      kind: "archived-header",
+      key: "sec:archived",
+      count: archivedThreads.length,
+      open: showArchivedOpen,
+      hasTopGap: items.length > 0,
+    })
+    if (showArchivedOpen) {
+      for (const thread of archivedThreads) {
+        items.push({
+          kind: "archived-thread",
+          key: `archived:${thread.channelId}`,
+          thread,
+        })
+      }
+    }
+  } else if (isDraggingActiveThread) {
+    items.push({
+      kind: "archived-drop-zone",
+      key: "drop:archived",
+      hasTopGap: items.length > 0,
+    })
+  }
+
+  return items
+}
+
+export function estimateWorkSidebarItemSize(item: WorkSidebarFlatItem, multiMachine: boolean): number {
+  switch (item.kind) {
+    case "working-header":
+      return 26
+    case "pinned-header":
+    case "projects-header":
+    case "scratch-header":
+      return item.hasTopGap ? 38 : 26
+    case "archived-header":
+      return item.hasTopGap ? 42 : 30
+    case "pinned-drop-zone":
+    case "archived-drop-zone":
+      return item.hasTopGap ? 46 : 34
+    case "projects-empty":
+    case "scratch-empty":
+      return 34
+    case "project-header":
+    case "project-thread":
+      return 32
+    case "scratch-thread":
+      return multiMachine && item.thread.machineId ? 44 : 32
+    case "working-thread":
+    case "pinned-thread":
+    case "archived-thread":
+      return 44
+    case "project-cap-toggle":
+    case "scratch-cap-toggle":
+      return 30
+  }
 }

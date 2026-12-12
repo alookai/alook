@@ -2,7 +2,8 @@
 
 import { lazy, Suspense, useCallback, useMemo, useState } from "react"
 import { isPresenceOnline, type WorkThreadSummary } from "@alook/shared"
-import { FolderPlus, Plus, Terminal } from "lucide-react"
+import { FolderPlus } from "lucide-react"
+import { Plus, Terminal } from "@/components/icons/lucide"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useCommunityRouter } from "@/contexts/community/module-route"
 import { MessageHeader, MessageHeaderMobileBack } from "@/components/community/channels/message-header"
@@ -79,7 +80,6 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
   if (channelId) {
     return (
       <WorkThreadView
-        key={channelId}
         channelId={channelId}
         routeCommitted={routeCommitted}
         onMobileBack={handleMobileBack}

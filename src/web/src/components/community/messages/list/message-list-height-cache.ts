@@ -312,7 +312,7 @@ export function estimateFlatItemSize(
             if (!inToolGroup) {
               inToolGroup = true
               segmentCount += 1
-              bodyHeight += Math.ceil(30 * scale)
+              bodyHeight += Math.ceil(20 * scale)
             }
             continue
           }
@@ -321,13 +321,15 @@ export function estimateFlatItemSize(
           if (block.kind === "text") {
             bodyHeight += estimateTextHeight(block.text, textColumnWidth, scale)
           } else {
-            bodyHeight += Math.ceil(28 * scale) + Math.min(Math.ceil(64 * scale), estimateTextHeight(block.text, textColumnWidth, scale))
+            bodyHeight += Math.ceil(20 * scale)
+              + Math.min(Math.ceil(64 * scale), estimateTextHeight(block.text, textColumnWidth, scale))
+              + (block.text.length > 240 ? Math.ceil(20 * scale) : 0)
           }
         }
-        if (segmentCount > 1) bodyHeight += (segmentCount - 1) * 8
+        if (segmentCount > 1) bodyHeight += (segmentCount - 1) * 6
       }
       if (m.workTurn.status === "failed") bodyHeight += 44
-      else if (m.workTurn.status === "interrupted") bodyHeight += 24
+      else if (m.workTurn.status === "interrupted") bodyHeight += Math.ceil(20 * scale)
     }
   } else {
     if (m.content) bodyHeight += estimateTextHeight(m.content, textColumnWidth, scale)

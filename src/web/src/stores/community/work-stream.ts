@@ -11,6 +11,7 @@ import {
   type WorkTurnBlock,
   type WorkTurnTerminalStatus,
 } from "@alook/shared"
+import { registerWorkLifecycleHooks } from "@/lib/community/work/work-lifecycle-hooks"
 
 type BufferedStreamPatch = {
   streamSeq: number
@@ -54,6 +55,7 @@ const EMPTY_PENDING_TERMINAL_TURNS: readonly WorkLiveTurnState[] = Object.freeze
 const finalizedTurnIds = new Set<string>()
 const locallyTerminalTurnIds = new Set<string>()
 const turnFinalizedWaiters = new Map<string, Set<(finalized: boolean) => void>>()
+const bufferedPatchQueues = new Map<string, { turnId: string; bySeq: Map<number, BufferedStreamPatch> }>()
 
 export const workStreamStore = new Store<ReadonlyMap<string, WorkLiveTurnState>>(new Map())
 const workPendingTerminalStore = new Store<ReadonlyMap<string, readonly WorkLiveTurnState[]>>(new Map())
@@ -173,15 +175,50 @@ export function getWorkPendingTerminalTurns(channelId: string): readonly WorkLiv
   return workPendingTerminalStore.state.get(channelId) ?? EMPTY_PENDING_TERMINAL_TURNS
 }
 
-function appendBufferedPatch(
-  existing: readonly BufferedStreamPatch[],
+function enqueueBufferedPatch(
+  channelId: string,
+  turnId: string,
   incoming: BufferedStreamPatch,
-): BufferedStreamPatch[] {
-  if (existing.some((entry) => entry.streamSeq === incoming.streamSeq)) {
-    return [...existing]
+): void {
+  let queue = bufferedPatchQueues.get(channelId)
+  if (!queue || queue.turnId !== turnId) {
+    queue = { turnId, bySeq: new Map() }
+    bufferedPatchQueues.set(channelId, queue)
   }
-  const next = [...existing, incoming]
-  return next.length > MAX_BUFFERED_PATCHES ? next.slice(next.length - MAX_BUFFERED_PATCHES) : next
+  if (queue.bySeq.has(incoming.streamSeq)) return
+  queue.bySeq.set(incoming.streamSeq, incoming)
+  if (queue.bySeq.size > MAX_BUFFERED_PATCHES) {
+    const oldestSeq = queue.bySeq.keys().next().value
+    if (oldestSeq !== undefined) queue.bySeq.delete(oldestSeq)
+  }
+}
+
+function clearBufferedPatches(channelId: string): void {
+  bufferedPatchQueues.delete(channelId)
+}
+
+function takeSortedBufferedPatches(channelId: string, turnId: string): BufferedStreamPatch[] {
+  const queue = bufferedPatchQueues.get(channelId)
+  if (!queue || queue.turnId !== turnId || queue.bySeq.size === 0) return []
+  const sorted = [...queue.bySeq.values()].sort((a, b) => a.streamSeq - b.streamSeq)
+  bufferedPatchQueues.delete(channelId)
+  return sorted
+}
+
+function replaceBufferedPatches(
+  channelId: string,
+  turnId: string,
+  patches: readonly BufferedStreamPatch[],
+): void {
+  if (patches.length === 0) {
+    bufferedPatchQueues.delete(channelId)
+    return
+  }
+  const bySeq = new Map<number, BufferedStreamPatch>()
+  for (const item of patches) {
+    bySeq.set(item.streamSeq, item)
+  }
+  bufferedPatchQueues.set(channelId, { turnId, bySeq })
 }
 
 function mergeLiveMeta(
@@ -252,8 +289,10 @@ export function hydrateWorkLiveTurn(
     let blocks = snapshot.blocks
     let streamSeq = snapshot.streamSeq
     const remainingBuffered: BufferedStreamPatch[] = []
-    if (sameTurn && existing && existing.bufferedPatches.length > 0) {
-      const sorted = [...existing.bufferedPatches].sort((a, b) => a.streamSeq - b.streamSeq)
+    if (!sameTurn) {
+      clearBufferedPatches(channelId)
+    } else if (existing) {
+      const sorted = takeSortedBufferedPatches(channelId, snapshot.turnId)
       for (const item of sorted) {
         if (item.streamSeq <= streamSeq) continue
         if (item.streamSeq === streamSeq + 1) {
@@ -263,6 +302,7 @@ export function hydrateWorkLiveTurn(
           remainingBuffered.push(item)
         }
       }
+      replaceBufferedPatches(channelId, snapshot.turnId, remainingBuffered)
     }
     const parsedStarted = Date.parse(snapshot.startedAt)
     const next = new Map(current)
@@ -328,6 +368,7 @@ export function startOptimisticWorkLiveTurn(
       })
       return next
     }
+    clearBufferedPatches(channelId)
     const next = new Map(current)
     next.set(channelId, {
       channelId,
@@ -374,6 +415,7 @@ export function applyLocalWorkTurnDone(
     archivePendingTerminalTurn(channelId, currentExisting)
   }
   workStreamStore.setState((current) => {
+    clearBufferedPatches(channelId)
     const existing = current.get(channelId)
     const sameTurn = existing?.turnId === frame.turnId
     const next = new Map(current)
@@ -417,6 +459,7 @@ export function patchWorkLiveTurnMeta(
     const existing = current.get(channelId)
     if (!existing || (existing.turnId !== turnId && existing.terminal)) {
       if (!hasUpsertableLiveMeta(meta)) return current
+      clearBufferedPatches(channelId)
       const mergedMeta = mergeLiveMeta(undefined, meta, false)
       const next = new Map(current)
       next.set(channelId, {
@@ -453,7 +496,10 @@ export function applyWorkStreamEvent(event: CommunityWorkStream): void {
     const next = new Map(current)
 
     if (!sameTurn || !existing) {
+      clearBufferedPatches(event.channelId)
       if (event.streamSeq > 0) {
+        const incoming = { streamSeq: event.streamSeq, patch: event.patch }
+        enqueueBufferedPatch(event.channelId, event.turnId, incoming)
         next.set(event.channelId, {
           channelId: event.channelId,
           turnId: event.turnId,
@@ -461,7 +507,7 @@ export function applyWorkStreamEvent(event: CommunityWorkStream): void {
           blocks: [],
           startedAtMs: Date.now(),
           needsHydration: true,
-          bufferedPatches: [{ streamSeq: event.streamSeq, patch: event.patch }],
+          bufferedPatches: [incoming],
         })
         return next
       }
@@ -478,14 +524,11 @@ export function applyWorkStreamEvent(event: CommunityWorkStream): void {
     }
 
     if (existing.needsHydration) {
-      next.set(event.channelId, {
-        ...existing,
-        bufferedPatches: appendBufferedPatch(existing.bufferedPatches, {
-          streamSeq: event.streamSeq,
-          patch: event.patch,
-        }),
+      enqueueBufferedPatch(event.channelId, event.turnId, {
+        streamSeq: event.streamSeq,
+        patch: event.patch,
       })
-      return next
+      return current
     }
 
     if (event.streamSeq <= existing.streamSeq) {
@@ -493,13 +536,12 @@ export function applyWorkStreamEvent(event: CommunityWorkStream): void {
     }
 
     if (event.streamSeq > existing.streamSeq + 1) {
+      const incoming = { streamSeq: event.streamSeq, patch: event.patch }
+      enqueueBufferedPatch(event.channelId, event.turnId, incoming)
       next.set(event.channelId, {
         ...existing,
         needsHydration: true,
-        bufferedPatches: appendBufferedPatch(existing.bufferedPatches, {
-          streamSeq: event.streamSeq,
-          patch: event.patch,
-        }),
+        bufferedPatches: [incoming],
       })
       return next
     }
@@ -518,7 +560,7 @@ export function flushBufferedWorkLiveTurn(channelId: string, turnId?: string): v
     const existing = current.get(channelId)
     if (!existing || !existing.needsHydration) return current
     if (turnId && existing.turnId !== turnId) return current
-    const sorted = [...existing.bufferedPatches].sort((a, b) => a.streamSeq - b.streamSeq)
+    const sorted = takeSortedBufferedPatches(channelId, existing.turnId)
     let blocks = existing.blocks
     let streamSeq = existing.streamSeq
     for (const item of sorted) {
@@ -552,6 +594,7 @@ export function clearWorkLiveTurn(channelId: string, turnId?: string): void {
     const existing = current.get(channelId)
     if (!existing) return current
     if (turnId && existing.turnId !== turnId) return current
+    clearBufferedPatches(channelId)
     markWorkTurnFinalized(existing.turnId)
     const next = new Map(current)
     next.delete(channelId)
@@ -566,9 +609,16 @@ export function resetWorkStreamStore(): void {
   turnFinalizedWaiters.clear()
   finalizedTurnIds.clear()
   locallyTerminalTurnIds.clear()
+  bufferedPatchQueues.clear()
   workStreamStore.setState(() => new Map())
   workPendingTerminalStore.setState(() => new Map())
 }
+
+registerWorkLifecycleHooks("work-stream", {
+  onResetAccount: () => {
+    resetWorkStreamStore()
+  },
+})
 
 export function useWorkLiveTurn(channelId: string | null): WorkLiveTurnState | null {
   return useSelector(workStreamStore, (state) => (channelId ? state.get(channelId) ?? null : null))

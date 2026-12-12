@@ -4,7 +4,6 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 import {
   DECISION_CARD_MESSAGE_TYPE,
-  WORK_TURN_NONCE_PREFIX,
   isAssignedDecisionCardForUser,
   type CommunityBotFollowUpdate,
   type CommunityMessageCreate,
@@ -13,7 +12,7 @@ import {
   type CommunityPinAdd,
   type CommunityPinRemove,
 } from "@alook/shared"
-import { markWorkThreadTurnPersisted } from "./work-events"
+import { runWorkMessagePersistedHooks } from "@/lib/community/work/work-lifecycle-hooks"
 import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account-attention"
 
 import {
@@ -78,18 +77,12 @@ export function handleMessageCreate(
   const projected = projectCommunityWsEventToDb(queryClient, event, contract)
   if (!projected) return
   appendContiguousTailMessageToWindow(queryClient, event.channelId, projected)
-  const workTurnId = event.message.clientNonce?.startsWith(WORK_TURN_NONCE_PREFIX)
-    ? event.message.clientNonce.slice(WORK_TURN_NONCE_PREFIX.length)
-    : (() => {
-        const embed = event.message.embeds?.find(
-          (entry): entry is { kind: "work_turn"; turnId: string } =>
-            Boolean(entry && typeof entry === "object" && (entry as { kind?: unknown }).kind === "work_turn" && typeof (entry as { turnId?: unknown }).turnId === "string"),
-        )
-        return embed?.turnId
-      })()
-  if (workTurnId) {
-    markWorkThreadTurnPersisted(queryClient, event.channelId, workTurnId, event.message.createdAt)
-  }
+  runWorkMessagePersistedHooks(queryClient, {
+    channelId: event.channelId,
+    clientNonce: event.message.clientNonce,
+    embeds: event.message.embeds,
+    createdAt: event.message.createdAt,
+  })
   if (isForeignFocused && !hasSeenMessage) {
     armInboxReadReservationCandidate(queryClient, {
       channelId: event.channelId,

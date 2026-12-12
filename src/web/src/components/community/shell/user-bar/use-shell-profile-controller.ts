@@ -4,9 +4,7 @@ import { searchCommunityUsers } from "@/lib/community/social/user-search"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { useCommunityRuntime } from "@/stores/community/runtime"
-import { clearWorkEventClientState } from "@/lib/community/work/work-event-state"
-import { clearWorkUndoAction } from "@/lib/community/work/work-undo"
-import { resetWorkStreamStore } from "@/stores/community/work-stream"
+import { runWorkAccountResetHooks } from "@/lib/community/work/work-lifecycle-hooks"
 
 
 import { useCallback, useLayoutEffect, useMemo, useRef, type ComponentProps } from "react"
@@ -386,9 +384,7 @@ export function useShellProfileController({
     communityRuntime.ui.actions.reset()
     communityRuntime.ws.actions.reset()
     communityRuntime.messageStream.actions.resetAll()
-    clearWorkUndoAction()
-    clearWorkEventClientState(queryClient)
-    resetWorkStreamStore()
+    runWorkAccountResetHooks(queryClient)
     disposeReadCoordinator(queryClient)
     disposeAccountReadStateReconciliation(queryClient)
     queryClient.clear()

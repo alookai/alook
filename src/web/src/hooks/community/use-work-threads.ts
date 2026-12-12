@@ -124,6 +124,7 @@ export function useWorkThreadChannelSubscription(channelId: string, active: bool
 }
 
 export function useWorkThreadDeletedSync({
+  channelId,
   hasThread,
   hasListData,
   isFetching,
@@ -132,6 +133,7 @@ export function useWorkThreadDeletedSync({
   onDeleted,
   onColdEntryMissing,
 }: {
+  channelId: string
   hasThread: boolean
   hasListData: boolean
   isFetching: boolean
@@ -140,10 +142,17 @@ export function useWorkThreadDeletedSync({
   onDeleted: () => void
   onColdEntryMissing?: () => void
 }): void {
+  const prevChannelIdRef = useRef(channelId)
   const hadThreadRef = useRef(false)
   const notifiedDeletedRef = useRef(false)
   const notifiedMissingRef = useRef(false)
   useEffect(() => {
+    if (prevChannelIdRef.current !== channelId) {
+      prevChannelIdRef.current = channelId
+      hadThreadRef.current = false
+      notifiedDeletedRef.current = false
+      notifiedMissingRef.current = false
+    }
     if (hasThread) {
       hadThreadRef.current = true
       notifiedDeletedRef.current = false
@@ -162,7 +171,7 @@ export function useWorkThreadDeletedSync({
       notifiedMissingRef.current = true
       onColdEntryMissing()
     }
-  }, [hasListData, hasThread, isError, isFetching, onColdEntryMissing, onDeleted, routeCommitted])
+  }, [channelId, hasListData, hasThread, isError, isFetching, onColdEntryMissing, onDeleted, routeCommitted])
 }
 
 export function useWorkWsConnectionStatus(): CommunityWsConnectionStatus {
@@ -205,7 +214,7 @@ export function useWorkThreads(options?: { enabled?: boolean }) {
       }
     },
     enabled: options?.enabled ?? true,
-    staleTime: 10_000,
+    staleTime: 60_000,
   })
 }
 
@@ -216,7 +225,7 @@ export function useWorkLiveSnapshot(
   currentUserId?: string | null,
 ): void {
   const queryClient = useQueryClient()
-  useLocalWorkSnapshotHydration(channelId, thread, currentUserId)
+  const { isLocal, snapshotFailed } = useLocalWorkSnapshotHydration(channelId, thread, currentUserId)
   const threadStatus = thread?.status ?? null
   const threadUpdatedAt = thread?.updatedAt ?? null
   const isActive = isWorkThreadActiveStatus(threadStatus)
@@ -224,7 +233,13 @@ export function useWorkLiveSnapshot(
   const needsHydration = useWorkLiveTurnNeedsHydration(channelId)
   const localPendingSync = useWorkLiveTurnLocalPendingSync(channelId)
   const liveTurnPendingInput = useWorkLiveTurnPendingInput(channelId)
-  const cloudLiveEnabled = Boolean(channelId && (isActive || needsHydration) && !(localPendingSync && !needsHydration))
+  const cloudLiveAllowed = !isLocal || snapshotFailed
+  const cloudLiveEnabled = Boolean(
+    channelId
+    && cloudLiveAllowed
+    && (isActive || needsHydration)
+    && !(localPendingSync && !needsHydration),
+  )
   const threadRef = useRef(thread)
   useEffect(() => { threadRef.current = thread }, [thread])
 
@@ -239,7 +254,7 @@ export function useWorkLiveSnapshot(
     retry: (failureCount, error) => !isHttpNotFoundError(error) && failureCount < 2,
     structuralSharing: false,
     staleTime: 0,
-    gcTime: 0,
+    gcTime: 15_000,
   })
 
   const refetch = query.refetch

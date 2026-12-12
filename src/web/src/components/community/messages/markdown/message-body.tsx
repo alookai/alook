@@ -13,6 +13,7 @@ type MessageBodyProps = {
   messageId?: string
   attachments?: readonly Attachment[]
   text: string
+  streaming?: boolean
   onOpenProfile?: OpenProfile
   perspective?: MessagePerspective
 }

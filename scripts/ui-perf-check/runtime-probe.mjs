@@ -510,7 +510,7 @@ async function seedDataset(baseUrl, root) {
     serverB: { id: serverB.id, largeCh: serverBCh.id },
     dm1: dm1.id,
     dm2: dm2.id,
-    workThreads: await seedWorkThreads(owner),
+    workThreads: await seedWorkThreads(owner, { machineId: offlineMachineId, root }),
   }
 }
 
@@ -1187,7 +1187,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
       try {
         const parsed = new URL(req.url())
         if (parsed.origin !== baseOrigin) return
-        if (!parsed.pathname.startsWith('/api/community/')) return
+        if (!parsed.pathname.startsWith('/api/community/') && !parsed.pathname.startsWith('/api/work/')) return
         if (/\/(?:avatar|icon|attachments)(?:\/|$)/.test(parsed.pathname)) return
         bootApiRequests.push({
           method: req.method(),
@@ -1806,7 +1806,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
     }
 
     await runHomeModuleRoutesProbe({ page, cdp, coveredSurfaces, scenarioTraces })
-    await runWorkThreadsProbe({ page, cdp, dataset, coveredSurfaces, scenarioTraces, settleFramesFn: settleFrames, withCdpTraceFn: withCdpTrace })
+    await runWorkThreadsProbe({ page, cdp, baseUrl, root, dataset, coveredSurfaces, scenarioTraces, scalingProbes, leakProbes, settleFramesFn: settleFrames, withCdpTraceFn: withCdpTrace, sampleCdpMetricsFn: sampleCdpMetrics })
 
     // 17. Traced mobile_viewport_navigation (390x844 mobile viewport)
     await runMobileViewportNavigation({

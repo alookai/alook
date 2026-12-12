@@ -877,7 +877,8 @@
         "Fixtures",
         "ReactionDetailsLauncher",
         "ShareImageLauncher",
-        "Specimen"
+        "Specimen",
+        "WorkTurnBlocksSpecimen"
       ],
       "kind": "composition",
       "examples": [
@@ -4710,12 +4711,16 @@
         "DeletedMessageRow",
         "HostedMessageRow",
         "InlineReactionAddControl",
+        "LazyProviderLogo",
+        "LazyWorkTurnBlocks",
         "Message",
         "MessageHoverToolbar",
         "MessageImpl",
-        "ProviderLogo",
         "StandaloneMessageRow",
-        "WorkTurnBlocks"
+        "SyncBlocks",
+        "SyncLogo",
+        "WorkProviderLogoSlot",
+        "WorkTurnBlocksSlot"
       ],
       "kind": "direct",
       "examples": [
@@ -5836,7 +5841,8 @@
       "candidates": [
         "DmSidebarSlot",
         "MeSidebar",
-        "WorkThreadsSidebar"
+        "WorkThreadsSidebar",
+        "WorkThreadsSidebarSkeleton"
       ],
       "kind": "composition",
       "examples": [
@@ -6732,7 +6738,11 @@
       "source": "src/web/src/components/community/work/work-thread-view.tsx",
       "application": "Web",
       "candidates": [
+        "WorkElapsedText",
+        "WorkHeaderWaitingBadge",
+        "WorkLiveSnapshotSync",
         "WorkLiveTurnRow",
+        "WorkPendingInputSection",
         "WorkSubagentsStrip",
         "WorkThreadView"
       ],
@@ -6744,8 +6754,20 @@
       "source": "src/web/src/components/community/work/work-threads-sidebar-rows.tsx",
       "application": "Web",
       "candidates": [
-        "ProjectGroup",
-        "ThreadRow"
+        "ActiveThreadRow",
+        "ArchivedDropZoneRow",
+        "ArchivedSectionHeaderRow",
+        "ArchivedThreadRow",
+        "PinnedDropZoneRow",
+        "PinnedSectionHeaderRow",
+        "ProjectHeaderRow",
+        "ProjectsSectionHeaderRow",
+        "ScratchSectionHeaderRow",
+        "ThreadRow",
+        "ThreadRowInner",
+        "WorkSidebarDragBinding",
+        "WorkSidebarDropBinding",
+        "WorkingSectionHeaderRow"
       ],
       "kind": "composition",
       "examples": [
@@ -6763,7 +6785,7 @@
         "AddWorkProjectDialog",
         "WorkThreadsSidebar",
         "WorkThreadsSidebarBody",
-        "WorkThreadsSidebarSections"
+        "WorkThreadsSidebarVirtualList"
       ],
       "kind": "direct",
       "examples": [

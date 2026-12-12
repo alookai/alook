@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render } from "@/test/react-dom-harness"
+import { act, fireEvent, render } from "@/test/react-dom-harness"
 import type { WorkThreadSummary } from "@alook/shared"
 import type { MachineSummary } from "@/hooks/community/use-machines"
+import { PresenceStatus } from "@/components/community/presence-status"
+import {
+  patchWorkLiveTurnMeta,
+  resetWorkStreamStore,
+  startOptimisticWorkLiveTurn,
+} from "@/stores/community/work-stream"
 import { formatWorkUsageSummary } from "./work-running-bars"
 import { WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
 
@@ -72,6 +78,7 @@ const MACHINES: MachineSummary[] = [
 describe("WorkThreadRuntimeBar (Base UI DropdownMenuGroup & Retry)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    resetWorkStreamStore()
     mocks.isPending = false
     mocks.error = null
   })
@@ -116,7 +123,7 @@ describe("WorkThreadRuntimeBar (Base UI DropdownMenuGroup & Retry)", () => {
     expect(mocks.retry).toHaveBeenCalledTimes(1)
   })
 
-  it("truncates long machine hostnames inside PresenceStatus without collapsing the status dot", () => {
+  it("truncates long machine hostnames inside WorkMachineLabel without collapsing the status dot", () => {
     const longHost = "Gustavos-MacBook-Pro.local"
     const view = render(
       <WorkThreadRuntimeBar
@@ -181,6 +188,96 @@ describe("WorkThreadRuntimeBar (Base UI DropdownMenuGroup & Retry)", () => {
     expect(view.getByTestId("work-send-mode-steer")).toBeDisabled()
     expect(view.getByTestId("work-send-mode-queue")).toHaveAttribute("aria-pressed", "true")
     expect(view.getByTestId("work-thread-stop-button")).toBeInTheDocument()
+  })
+
+  it("adapts active mobile layout by hiding Effort below sm, tightening Runtime/Stop, and enabling wrap fallback", () => {
+    const view = render(
+      <WorkThreadRuntimeBar
+        thread={THREAD}
+        machines={MACHINES}
+        onChangeSendMode={vi.fn()}
+        onUpdateThread={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    )
+
+    const bar = view.container.querySelector('[data-slot="work-thread-runtime-bar"]')!
+    expect(bar.classList.contains("flex-wrap")).toBe(true)
+    expect(bar.classList.contains("sm:flex-nowrap")).toBe(true)
+
+    // Idle thread keeps Effort visible on mobile and uses max-w-40 on Runtime pill
+    const idleEffort = view.getByTestId("work-effort-trigger")
+    const idleRuntime = view.getByTestId("work-runtime-trigger")
+    expect(idleEffort.classList.contains("hidden")).toBe(false)
+    expect(idleRuntime.classList.contains("max-w-40")).toBe(true)
+    expect(idleRuntime.classList.contains("sm:max-w-none")).toBe(true)
+
+    // Active thread hides disabled Effort below sm and tightens Runtime + Stop padding for 375px
+    view.rerender(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, status: "running", activeTurnId: "turn_1" }}
+        machines={MACHINES}
+        onChangeSendMode={vi.fn()}
+        onUpdateThread={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    )
+
+    const activeEffort = view.getByTestId("work-effort-trigger")
+    const activeRuntime = view.getByTestId("work-runtime-trigger")
+    const stopBtn = view.getByTestId("work-thread-stop-button")
+    expect(activeEffort.classList.contains("hidden")).toBe(true)
+    expect(activeEffort.classList.contains("sm:inline-flex")).toBe(true)
+    expect(activeRuntime.classList.contains("max-w-28")).toBe(true)
+    expect(activeRuntime.classList.contains("sm:max-w-none")).toBe(true)
+    expect(stopBtn.classList.contains("px-2.5")).toBe(true)
+    expect(stopBtn.classList.contains("sm:px-3")).toBe(true)
+    expect(stopBtn.classList.contains("h-8")).toBe(true)
+    expect(stopBtn.classList.contains("sm:h-7")).toBe(true)
+  })
+
+  it("keeps PresenceStatus pill zero-regression (shrink-0, data-slot='presence-status', online/offline states)", () => {
+    const view = render(<PresenceStatus online label="Online" />)
+    const pill = view.container.querySelector('[data-slot="presence-status"]')!
+    expect(pill).toBeTruthy()
+    expect(pill.classList.contains("shrink-0")).toBe(true)
+    expect(pill).toHaveAttribute("data-online", "true")
+    expect(pill).toHaveAttribute("data-presence", "online")
+
+    view.rerender(<PresenceStatus online={false} label="Offline" />)
+    expect(pill).not.toHaveAttribute("data-online")
+    expect(pill).toHaveAttribute("data-presence", "offline")
+  })
+
+  it("subscribes directly to workStreamStore usage and sessionPhase when override props are omitted", () => {
+    startOptimisticWorkLiveTurn(THREAD.channelId, "turn_live_bar", { sessionPhase: "starting" })
+    const view = render(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, status: "running", activeTurnId: "turn_live_bar" }}
+        machines={MACHINES}
+        onUpdateThread={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    )
+
+    expect(view.getByTestId("work-session-phase")).toHaveTextContent("Starting…")
+    expect(view.queryByTestId("work-usage-indicator")).toBeNull()
+
+    act(() => {
+      patchWorkLiveTurnMeta(THREAD.channelId, "turn_live_bar", {
+        sessionPhase: "compacting",
+        usage: {
+          inputTokens: 12_000,
+          outputTokens: 1_200,
+          contextTokens: 150_000,
+          contextWindow: 200_000,
+          contextPercent: 75,
+        },
+      })
+    })
+
+    expect(view.getByTestId("work-session-phase")).toHaveTextContent("Compacting…")
+    expect(view.getByTestId("work-usage-indicator")).toHaveTextContent("75% ctx")
   })
 
   it("clamps context percent to [0, 100] and guards non-finite usage numbers", () => {

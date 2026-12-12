@@ -3,15 +3,19 @@ import {
   WORK_TURN_NONCE_PREFIX,
   type CommunityWorkStream,
   type CommunityWorkThreadUpdated,
-  type LocalBridgeWorkFrame,
+  type WorkPendingInput,
   type WorkProjectSummary,
+  type WorkQueuedPrompt,
+  type WorkSessionUsage,
   type WorkThreadStatus,
   type WorkThreadSummary,
 } from "@alook/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { retireCommunityChannelReading } from "@/lib/community-db/sync"
 import { reconcileFocusedMessageQueries } from "@/lib/community/messages/message-reconcile"
+import type { MessageWindowData } from "@/lib/community/models/message"
 import {
+  clearWorkEventClientState,
   deletePersistedTurnsForChannel,
   deleteServerUpdatedAt,
   getLastServerUpdatedAt,
@@ -19,9 +23,10 @@ import {
   recordPersistedTurn,
   recordServerUpdatedAt,
 } from "@/lib/community/work/work-event-state"
+import { registerWorkLifecycleHooks } from "@/lib/community/work/work-lifecycle-hooks"
+import { clearWorkUndoAction } from "@/lib/community/work/work-undo"
 import { communityKeys } from "@/lib/query-keys"
 import {
-  applyLocalWorkTurnDone,
   applyWorkStreamEvent,
   clearWorkLiveTurn,
   getWorkLiveTurn,
@@ -30,6 +35,7 @@ import {
   isWorkTurnEnded,
   markWorkLiveTurnCloudSynced,
   patchWorkLiveTurnMeta,
+  resetWorkStreamStore,
 } from "@/stores/community/work-stream"
 
 export type WorkThreadsListData = {
@@ -66,10 +72,110 @@ export function isWorkThreadActiveStatus(status: WorkThreadStatus | null | undef
   return status === "running" || status === "waiting_input"
 }
 
+function threadSortKey(thread: WorkThreadSummary): string {
+  return thread.lastMessageAt ?? thread.updatedAt
+}
+
 function sortThreads(threads: readonly WorkThreadSummary[]): WorkThreadSummary[] {
-  return [...threads].sort((a, b) =>
-    (b.lastMessageAt ?? b.updatedAt).localeCompare(a.lastMessageAt ?? a.updatedAt),
+  return [...threads].sort((a, b) => threadSortKey(b).localeCompare(threadSortKey(a)))
+}
+
+function arePendingInputsEqual(
+  left: WorkPendingInput | null | undefined,
+  right: WorkPendingInput | null | undefined,
+): boolean {
+  if (left === right) return true
+  if (!left || !right) return !left && !right
+  if (
+    left.requestId !== right.requestId
+    || left.turnId !== right.turnId
+    || left.kind !== right.kind
+    || left.title !== right.title
+    || left.description !== right.description
+    || left.toolName !== right.toolName
+    || left.target !== right.target
+    || left.allowFreeText !== right.allowFreeText
+    || left.createdAt !== right.createdAt
+    || left.options.length !== right.options.length
+  ) {
+    return false
+  }
+  for (let i = 0; i < left.options.length; i += 1) {
+    const a = left.options[i]!
+    const b = right.options[i]!
+    if (a.id !== b.id || a.label !== b.label || a.description !== b.description || a.style !== b.style) {
+      return false
+    }
+  }
+  return true
+}
+
+function areQueuedPromptsEqual(
+  left: readonly WorkQueuedPrompt[] | undefined,
+  right: readonly WorkQueuedPrompt[] | undefined,
+): boolean {
+  if (left === right) return true
+  const a = left ?? []
+  const b = right ?? []
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]!.id !== b[i]!.id || a[i]!.content !== b[i]!.content || a[i]!.createdAt !== b[i]!.createdAt) {
+      return false
+    }
+  }
+  return true
+}
+
+function areUsagesEqual(
+  left: WorkSessionUsage | null | undefined,
+  right: WorkSessionUsage | null | undefined,
+): boolean {
+  if (left === right) return true
+  if (!left || !right) return !left && !right
+  return (
+    left.inputTokens === right.inputTokens
+    && left.outputTokens === right.outputTokens
+    && left.cacheReadTokens === right.cacheReadTokens
+    && left.cacheWriteTokens === right.cacheWriteTokens
+    && left.contextTokens === right.contextTokens
+    && left.contextWindow === right.contextWindow
+    && left.contextPercent === right.contextPercent
   )
+}
+
+function hasSidebarVisibleThreadChanges(
+  prev: WorkThreadSummary,
+  next: WorkThreadSummary,
+): boolean {
+  if (
+    prev.status !== next.status
+    || prev.title !== next.title
+    || prev.activeTurnId !== next.activeTurnId
+    || prev.lastError !== next.lastError
+    || prev.pinnedAt !== next.pinnedAt
+    || prev.archivedAt !== next.archivedAt
+    || prev.lastMessageAt !== next.lastMessageAt
+    || prev.gitBranch !== next.gitBranch
+    || prev.cwd !== next.cwd
+    || prev.runtime !== next.runtime
+    || prev.model !== next.model
+    || prev.effort !== next.effort
+    || prev.projectId !== next.projectId
+    || prev.machineId !== next.machineId
+    || prev.externalSessionId !== next.externalSessionId
+  ) {
+    return true
+  }
+  if (!arePendingInputsEqual(prev.pendingInput, next.pendingInput)) {
+    return true
+  }
+  if (!areQueuedPromptsEqual(prev.queuedPrompts, next.queuedPrompts)) {
+    return true
+  }
+  if (!isWorkThreadActiveStatus(next.status) && !areUsagesEqual(prev.lastUsage, next.lastUsage)) {
+    return true
+  }
+  return false
 }
 
 function mergeWorkThreadSummary(
@@ -88,16 +194,29 @@ function mergeWorkThreadSummary(
     }
   }
   const sameTurn = Boolean(prev && prev.activeTurnId && prev.activeTurnId === incoming.activeTurnId)
+  const live = getWorkLiveTurn(incoming.channelId)
+  const sameLiveTurn = Boolean(live && !live.terminal && incoming.activeTurnId && live.turnId === incoming.activeTurnId)
   const pendingInput = incoming.status === "waiting_input"
-    ? (incoming.pendingInput !== undefined ? incoming.pendingInput : (sameTurn ? (prev?.pendingInput ?? null) : null))
+    ? (incoming.pendingInput !== undefined
+        ? incoming.pendingInput
+        : (sameTurn && prev?.pendingInput !== undefined
+            ? prev.pendingInput
+            : (sameLiveTurn ? (live?.pendingInput ?? null) : null)))
     : null
   const sessionPhase = incoming.sessionPhase !== undefined
     ? incoming.sessionPhase
-    : (sameTurn ? prev?.sessionPhase : undefined)
+    : (sameTurn && prev?.sessionPhase !== undefined
+        ? prev.sessionPhase
+        : (sameLiveTurn ? live?.sessionPhase : undefined))
   const subagents = incoming.subagents !== undefined
     ? incoming.subagents
-    : (sameTurn ? prev?.subagents : undefined)
-  const lastUsage = incoming.lastUsage ?? (sameTurn ? (prev?.lastUsage ?? null) : null)
+    : (sameTurn && prev?.subagents !== undefined
+        ? prev.subagents
+        : (sameLiveTurn ? live?.subagents : undefined))
+  const lastUsage = incoming.lastUsage
+    ?? (sameTurn ? prev?.lastUsage : undefined)
+    ?? (sameLiveTurn ? live?.usage : undefined)
+    ?? null
   return {
     ...incoming,
     ...externalSessionPatch,
@@ -112,9 +231,35 @@ export function upsertWorkThreadSummary(
   threads: readonly WorkThreadSummary[],
   incoming: WorkThreadSummary,
 ): WorkThreadSummary[] {
-  const prev = threads.find((t) => t.channelId === incoming.channelId)
+  const prevIndex = threads.findIndex((t) => t.channelId === incoming.channelId)
+  const prev = prevIndex >= 0 ? threads[prevIndex] : undefined
   const merged = mergeWorkThreadSummary(prev, incoming)
-  return sortThreads([merged, ...threads.filter((t) => t.channelId !== incoming.channelId)])
+  if (prev && prevIndex >= 0 && threadSortKey(prev) === threadSortKey(merged)) {
+    const next = [...threads]
+    next[prevIndex] = merged
+    return next
+  }
+  if (prevIndex >= 0) {
+    const next = [...threads]
+    next[prevIndex] = merged
+    return sortThreads(next)
+  }
+  return sortThreads([merged, ...threads])
+}
+
+export function patchCachedWorkThread(
+  queryClient: QueryClient,
+  channelId: string,
+  updater: (thread: WorkThreadSummary) => WorkThreadSummary,
+): void {
+  queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) => {
+    if (!prev) return prev
+    const existing = prev.threads.find((t) => t.channelId === channelId)
+    if (!existing) return prev
+    const nextThread = updater(existing)
+    if (nextThread === existing) return prev
+    return { ...prev, threads: upsertWorkThreadSummary(prev.threads, nextThread) }
+  })
 }
 
 export function pruneWorkThreadFromCache(queryClient: QueryClient, channelId: string): void {
@@ -137,12 +282,19 @@ export function markWorkThreadTurnPersisted(
   queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) => {
     if (!prev) return prev
     let changed = false
+    let sortKeyChanged = false
     const nextThreads = prev.threads.map((thread) => {
       if (thread.channelId !== channelId) return thread
       if (thread.activeTurnId !== turnId && !(isWorkThreadActiveStatus(thread.status) && thread.activeTurnId === null)) {
         return thread
       }
       changed = true
+      const nextLastMessageAt = createdAt && (!thread.lastMessageAt || createdAt > thread.lastMessageAt)
+        ? createdAt
+        : thread.lastMessageAt
+      if (nextLastMessageAt !== thread.lastMessageAt) {
+        sortKeyChanged = true
+      }
       return {
         ...thread,
         status: "idle" as const,
@@ -150,13 +302,28 @@ export function markWorkThreadTurnPersisted(
         pendingInput: null,
         sessionPhase: undefined,
         subagents: undefined,
-        ...(createdAt && (!thread.lastMessageAt || createdAt > thread.lastMessageAt)
-          ? { lastMessageAt: createdAt }
-          : {}),
+        ...(nextLastMessageAt !== thread.lastMessageAt ? { lastMessageAt: nextLastMessageAt } : {}),
       }
     })
-    return changed ? { ...prev, threads: sortThreads(nextThreads) } : prev
+    return changed ? { ...prev, threads: sortKeyChanged ? sortThreads(nextThreads) : nextThreads } : prev
   })
+}
+
+function matchesPersistedWorkTurnRow(
+  row: { channelId?: unknown; clientNonce?: unknown; embeds?: unknown } | undefined,
+  channelId: string,
+  expectedNonce: string,
+  turnId: string,
+): boolean {
+  if (!row || row.channelId !== channelId) return false
+  if (row.clientNonce === expectedNonce) return true
+  return Array.isArray(row.embeds) && row.embeds.some(
+    (entry: unknown) =>
+      entry
+      && typeof entry === "object"
+      && (entry as { kind?: unknown; turnId?: unknown }).kind === "work_turn"
+      && (entry as { turnId?: unknown }).turnId === turnId,
+  )
 }
 
 export function hasPersistedWorkTurnMessage(
@@ -170,15 +337,30 @@ export function hasPersistedWorkTurnMessage(
   const registry = getCommunityDbRegistry(queryClient)
   if (!registry) return false
   const expectedNonce = `${WORK_TURN_NONCE_PREFIX}${turnId}`
-  for (const row of registry.collections.messages.values()) {
-    if (row.channelId !== channelId) continue
-    if (row.clientNonce === expectedNonce) {
-      recordPersistedTurn(queryClient, channelId, turnId)
-      return true
-    }
-    if (row.embeds?.some((e: unknown) => e && typeof e === "object" && (e as { kind?: unknown; turnId?: unknown }).kind === "work_turn" && (e as { turnId?: unknown }).turnId === turnId)) {
-      recordPersistedTurn(queryClient, channelId, turnId)
-      return true
+
+  const latestMessageId = queryClient.getQueryData<string | null>(communityKeys.channelLatestMessage(channelId))
+  if (
+    typeof latestMessageId === "string"
+    && matchesPersistedWorkTurnRow(registry.collections.messages.get(latestMessageId), channelId, expectedNonce, turnId)
+  ) {
+    recordPersistedTurn(queryClient, channelId, turnId)
+    return true
+  }
+
+  const windows = queryClient.getQueriesData<MessageWindowData>({
+    queryKey: communityKeys.channelMessages(channelId),
+  })
+  for (const [, data] of windows) {
+    if (!data?.pages) continue
+    for (const page of data.pages) {
+      for (let i = page.messages.length - 1; i >= 0; i -= 1) {
+        const ref = page.messages[i]
+        if (!ref?.id) continue
+        if (matchesPersistedWorkTurnRow(registry.collections.messages.get(ref.id), channelId, expectedNonce, turnId)) {
+          recordPersistedTurn(queryClient, channelId, turnId)
+          return true
+        }
+      }
     }
   }
   return false
@@ -338,10 +520,6 @@ export function handleWorkThreadUpdated(
     markWorkLiveTurnCloudSynced(thread.channelId, liveTurn.turnId)
   }
 
-  queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) =>
-    prev ? { ...prev, threads: upsertWorkThreadSummary(prev.threads, merged) } : prev,
-  )
-
   if (isWorkThreadActiveStatus(merged.status)) {
     if (merged.activeTurnId) {
       patchWorkLiveTurnMeta(merged.channelId, merged.activeTurnId, {
@@ -351,8 +529,31 @@ export function handleWorkThreadUpdated(
         ...(merged.subagents !== undefined ? { subagents: merged.subagents } : {}),
       })
     }
+    const isTransientSessionTick = Boolean(
+      prevThread
+      && isWorkThreadActiveStatus(prevThread.status)
+      && prevThread.activeTurnId
+      && prevThread.activeTurnId === merged.activeTurnId
+      && (
+        thread.sessionPhase !== undefined
+        || thread.lastUsage !== undefined
+        || thread.subagents !== undefined
+      ),
+    )
+    const shouldPatchCache = !prevThread
+      || hasSidebarVisibleThreadChanges(prevThread, merged)
+      || (!isTransientSessionTick && prevThread.updatedAt !== merged.updatedAt)
+    if (shouldPatchCache) {
+      queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) =>
+        prev ? { ...prev, threads: upsertWorkThreadSummary(prev.threads, merged) } : prev,
+      )
+    }
     return
   }
+
+  queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) =>
+    prev ? { ...prev, threads: upsertWorkThreadSummary(prev.threads, merged) } : prev,
+  )
 
   if (liveTurn && !liveTurn.terminal && liveTurn.localPendingSync) {
     return
@@ -422,139 +623,40 @@ export function handleWorkStream(
   applyWorkStreamEvent(event)
 }
 
-function patchCachedWorkThread(
-  queryClient: QueryClient,
-  channelId: string,
-  updater: (thread: WorkThreadSummary) => WorkThreadSummary,
-): void {
-  queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), (prev) => {
-    if (!prev) return prev
-    const existing = prev.threads.find((t) => t.channelId === channelId)
-    if (!existing) return prev
-    const nextThread = updater(existing)
-    if (nextThread === existing) return prev
-    return { ...prev, threads: upsertWorkThreadSummary(prev.threads, nextThread) }
+function extractPersistedWorkTurnId(
+  clientNonce: string | null | undefined,
+  embeds: readonly unknown[] | null | undefined,
+): string | undefined {
+  if (clientNonce?.startsWith(WORK_TURN_NONCE_PREFIX)) {
+    return clientNonce.slice(WORK_TURN_NONCE_PREFIX.length)
+  }
+  const embed = embeds?.find(
+    (entry): entry is { kind: "work_turn"; turnId: string } =>
+      Boolean(
+        entry
+        && typeof entry === "object"
+        && (entry as { kind?: unknown }).kind === "work_turn"
+        && typeof (entry as { turnId?: unknown }).turnId === "string",
+      ),
+  )
+  return embed?.turnId
+}
+
+export function ensureWorkLifecycleHooksRegistered(): void {
+  registerWorkLifecycleHooks("work-events", {
+    onResetAccount: (queryClient) => {
+      clearWorkUndoAction()
+      if (queryClient) clearWorkEventClientState(queryClient)
+      resetWorkStreamStore()
+    },
+    onPruneChannel: pruneWorkThreadFromCache,
+    onMessagePersisted: (queryClient, payload) => {
+      const workTurnId = extractPersistedWorkTurnId(payload.clientNonce, payload.embeds)
+      if (workTurnId) {
+        markWorkThreadTurnPersisted(queryClient, payload.channelId, workTurnId, payload.createdAt)
+      }
+    },
   })
 }
 
-export function handleLocalWorkFrame(
-  frame: LocalBridgeWorkFrame,
-  { queryClient, fromSnapshot = false }: { queryClient: QueryClient; fromSnapshot?: boolean },
-): void {
-  const cached = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())
-  const thread = cached?.threads.find((t) => t.channelId === frame.channelId)
-  const hasConflictingActiveTurn = Boolean(
-    thread
-    && isWorkThreadActiveStatus(thread.status)
-    && thread.activeTurnId
-    && thread.activeTurnId !== frame.turnId,
-  )
-  if (hasConflictingActiveTurn) return
-
-  if (frame.type === "work:stream") {
-    if (isWorkTurnEnded(frame.turnId)) return
-    const isAdmitted = getWorkLiveTurn(frame.channelId)?.turnId === frame.turnId
-    if (!isAdmitted && hasPersistedWorkTurnMessage(queryClient, frame.channelId, frame.turnId)) {
-      clearWorkLiveTurn(frame.channelId, frame.turnId)
-      return
-    }
-    applyWorkStreamEvent({
-      type: "community:work.stream",
-      channelId: frame.channelId,
-      turnId: frame.turnId,
-      streamSeq: frame.streamSeq,
-      patch: frame.patch,
-    })
-    return
-  }
-
-  if (frame.type === "work:session") {
-    if (isWorkTurnEnded(frame.turnId)) return
-    const isAdmitted = getWorkLiveTurn(frame.channelId)?.turnId === frame.turnId
-    if (!isAdmitted && hasPersistedWorkTurnMessage(queryClient, frame.channelId, frame.turnId)) return
-    patchWorkLiveTurnMeta(frame.channelId, frame.turnId, {
-      ...(frame.sessionPhase !== undefined ? { sessionPhase: frame.sessionPhase } : {}),
-      ...(frame.usage !== undefined ? { usage: frame.usage } : {}),
-      ...(frame.subagents !== undefined ? { subagents: frame.subagents } : {}),
-    })
-    patchCachedWorkThread(queryClient, frame.channelId, (existing) => ({
-      ...existing,
-      ...(frame.externalSessionId ? { externalSessionId: frame.externalSessionId } : {}),
-      ...(frame.resolvedModel ? { model: frame.resolvedModel } : {}),
-      ...(frame.resolvedEffort ? { effort: frame.resolvedEffort } : {}),
-      ...(frame.gitBranch !== undefined ? { gitBranch: frame.gitBranch } : {}),
-      ...(frame.sessionPhase !== undefined ? { sessionPhase: frame.sessionPhase } : {}),
-      ...(frame.usage !== undefined ? { lastUsage: frame.usage } : {}),
-      ...(frame.subagents !== undefined ? { subagents: frame.subagents } : {}),
-    }))
-    return
-  }
-
-  if (frame.type === "work:waiting_input") {
-    if (isWorkTurnEnded(frame.turnId)) return
-    const isAdmitted = getWorkLiveTurn(frame.channelId)?.turnId === frame.turnId
-    if (!isAdmitted && hasPersistedWorkTurnMessage(queryClient, frame.channelId, frame.turnId)) return
-    const nextPhase = frame.pendingInput ? "waiting_input" : "running"
-    patchWorkLiveTurnMeta(frame.channelId, frame.turnId, {
-      pendingInput: frame.pendingInput,
-      sessionPhase: nextPhase,
-    })
-    patchCachedWorkThread(queryClient, frame.channelId, (existing) => ({
-      ...existing,
-      status: frame.pendingInput ? "waiting_input" : "running",
-      activeTurnId: frame.turnId,
-      pendingInput: frame.pendingInput,
-      sessionPhase: nextPhase,
-      updatedAt: new Date().toISOString(),
-    }))
-    return
-  }
-
-  if (isWorkTurnEnded(frame.turnId)) return
-  if (hasPersistedWorkTurnMessage(queryClient, frame.channelId, frame.turnId)) {
-    markWorkThreadTurnPersisted(queryClient, frame.channelId, frame.turnId)
-    return
-  }
-  const existingLive = getWorkLiveTurn(frame.channelId)
-  if (existingLive && !existingLive.terminal && existingLive.turnId !== frame.turnId) {
-    return
-  }
-  applyLocalWorkTurnDone(frame.channelId, frame)
-  if (fromSnapshot) {
-    patchCachedWorkThread(queryClient, frame.channelId, (existing) => {
-      if (existing.activeTurnId !== frame.turnId) return existing
-      return {
-        ...existing,
-        status: frame.status === "failed" ? "failed" : "idle",
-        activeTurnId: null,
-        pendingInput: null,
-        sessionPhase: undefined,
-        subagents: undefined,
-        lastError: frame.status === "failed" ? (frame.error ?? "Turn failed") : null,
-        ...(frame.externalSessionId ? { externalSessionId: frame.externalSessionId } : {}),
-        ...(frame.resolvedModel ? { model: frame.resolvedModel } : {}),
-        ...(frame.resolvedEffort ? { effort: frame.resolvedEffort } : {}),
-        ...(frame.gitBranch !== undefined ? { gitBranch: frame.gitBranch } : {}),
-        ...(frame.usage ? { lastUsage: frame.usage } : {}),
-      }
-    })
-    return
-  }
-  const nowIso = new Date().toISOString()
-  patchCachedWorkThread(queryClient, frame.channelId, (existing) => ({
-    ...existing,
-    status: frame.status === "failed" ? "failed" : "idle",
-    activeTurnId: null,
-    pendingInput: null,
-    sessionPhase: undefined,
-    subagents: undefined,
-    lastError: frame.status === "failed" ? (frame.error ?? "Turn failed") : null,
-    ...(frame.externalSessionId ? { externalSessionId: frame.externalSessionId } : {}),
-    ...(frame.resolvedModel ? { model: frame.resolvedModel } : {}),
-    ...(frame.resolvedEffort ? { effort: frame.resolvedEffort } : {}),
-    ...(frame.gitBranch !== undefined ? { gitBranch: frame.gitBranch } : {}),
-    ...(frame.usage ? { lastUsage: frame.usage } : {}),
-    updatedAt: nowIso,
-    lastMessageAt: existing.lastMessageAt && existing.lastMessageAt > nowIso ? existing.lastMessageAt : nowIso,
-  }))
-}
+ensureWorkLifecycleHooksRegistered()

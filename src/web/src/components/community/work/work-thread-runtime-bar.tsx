@@ -1,13 +1,13 @@
 "use client"
 
-import { useMemo } from "react"
+import { memo, useMemo } from "react"
 import {
   isPresenceOnline,
   type WorkSessionPhase,
   type WorkSessionUsage,
   type WorkThreadSummary,
 } from "@alook/shared"
-import { ChevronDown, CircleHelp, Monitor, Square } from "lucide-react"
+import { ChevronDown, CircleHelp, Monitor, Square } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Button } from "@/components/ui/button"
 import {
@@ -27,6 +27,11 @@ import { useRuntimeModels } from "@/hooks/community/use-runtime-models"
 import { normalizeRuntimes } from "@/lib/community/bots/machines"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
+import {
+  useWorkLiveTurnId,
+  useWorkLiveTurnSessionPhase,
+  useWorkLiveTurnUsage,
+} from "@/stores/community/work-stream"
 import { cn } from "@/lib/utils"
 import {
   formatWorkSessionPhase,
@@ -36,7 +41,7 @@ import {
 
 export type WorkActiveSendMode = "steer" | "queue"
 
-export function WorkThreadRuntimeBar({
+export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
   thread,
   machines,
   stopping = false,
@@ -59,6 +64,10 @@ export function WorkThreadRuntimeBar({
 }) {
   const isActive = isWorkThreadActiveStatus(thread.status)
   const isWaitingInput = thread.status === "waiting_input"
+  const liveTurnId = useWorkLiveTurnId(thread.channelId)
+  const liveSessionPhase = useWorkLiveTurnSessionPhase(thread.channelId)
+  const liveUsage = useWorkLiveTurnUsage(thread.channelId)
+  const liveMatchesThread = Boolean(liveTurnId && (!thread.activeTurnId || liveTurnId === thread.activeTurnId))
   const activeMachine = useMemo(() => (thread.machineId ? machines.find((m) => m.id === thread.machineId) : undefined), [machines, thread.machineId])
   const machineOnline = activeMachine ? isPresenceOnline(activeMachine.status) : true
   const runtimeOptions = useMemo(() => normalizeRuntimes(activeMachine, thread.runtime), [activeMachine, thread.runtime])
@@ -75,10 +84,10 @@ export function WorkThreadRuntimeBar({
   }, [selectedModel])
   const displayModel = selectedModel?.displayName ?? thread.model ?? "default"
   const displayEffort = thread.effort ?? (effortOptions.includes("medium") ? "medium" : effortOptions[0] ?? "medium")
-  const effectivePhase = sessionPhase ?? thread.sessionPhase
+  const effectivePhase = sessionPhase ?? (liveMatchesThread ? liveSessionPhase : undefined) ?? thread.sessionPhase
   const showPhasePill =
     isActive && (isWaitingInput || effectivePhase === "starting" || effectivePhase === "compacting")
-  const effectiveUsage = usage ?? thread.lastUsage ?? null
+  const effectiveUsage = usage !== undefined ? usage : ((liveMatchesThread ? liveUsage : null) ?? thread.lastUsage ?? null)
   const usageSummary = useMemo(
     () => (effectiveUsage ? formatWorkUsageSummary(effectiveUsage) : null),
     [effectiveUsage],
@@ -86,13 +95,16 @@ export function WorkThreadRuntimeBar({
   const effectiveSendMode: WorkActiveSendMode = machineOnline ? activeSendMode : "queue"
 
   return (
-    <div data-slot="work-thread-runtime-bar" className="flex items-center justify-between gap-2 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end) pt-1.5 pb-1.5">
+    <div data-slot="work-thread-runtime-bar" className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end) pt-1.5 pb-1.5 sm:flex-nowrap">
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
         <DropdownMenu onOpenChange={(open) => { if (activeMachine?.id) discovered.onOpenChange(open) }}>
           <DropdownMenuTrigger
             disabled={isActive}
             data-testid="work-runtime-trigger"
-            className="inline-flex h-8 min-w-0 max-w-44 items-center gap-1.5 rounded-full border border-border/70 bg-card/80 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/70 disabled:opacity-60 sm:h-7 sm:max-w-none"
+            className={cn(
+              "inline-flex h-8 min-w-0 items-center gap-1.5 rounded-full border border-border/70 bg-card/80 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/70 disabled:opacity-60 sm:h-7",
+              isActive ? "max-w-28 sm:max-w-none" : "max-w-40 sm:max-w-none",
+            )}
           >
             <ProviderLogo provider={thread.runtime} className="size-3.5 shrink-0" />
             <span className="truncate">{runtimeLabel(thread.runtime)}</span>
@@ -150,7 +162,10 @@ export function WorkThreadRuntimeBar({
           <DropdownMenuTrigger
             disabled={isActive}
             data-testid="work-effort-trigger"
-            className="inline-flex h-8 items-center gap-1 rounded-full border border-border/70 bg-card/80 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground disabled:opacity-60 sm:h-7"
+            className={cn(
+              "inline-flex h-8 items-center gap-1 rounded-full border border-border/70 bg-card/80 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground disabled:opacity-60 sm:h-7",
+              isActive && "hidden sm:inline-flex",
+            )}
           >
             <span className="capitalize text-foreground">{displayEffort}</span>
             <ChevronDown className="size-3 opacity-70" />
@@ -259,11 +274,11 @@ export function WorkThreadRuntimeBar({
               </button>
             </div>
           )}
-          <Button type="button" variant="destructive" size="sm" disabled={stopping} data-testid="work-thread-stop-button" className="h-8 shrink-0 gap-1.5 px-3 text-xs sm:h-7" onClick={onStop}>
+          <Button type="button" variant="destructive" size="sm" disabled={stopping} data-testid="work-thread-stop-button" className="h-8 shrink-0 gap-1.5 px-2.5 text-xs sm:h-7 sm:px-3" onClick={onStop}>
             <Square className="size-2.5 fill-current" /><span>{stopping ? "Stopping…" : "Stop"}</span>
           </Button>
         </div>
       )}
     </div>
   )
-}
+})

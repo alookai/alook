@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { WorkThreadSummary } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { clearWorkEventClientState } from "@/lib/community/work/work-event-state"
+import { runWorkMessagePersistedHooks } from "@/lib/community/work/work-lifecycle-hooks"
+import { handleLocalWorkFrame } from "@/lib/community/work/local-work-events"
 import {
   getWorkPendingTerminalTurns,
   isWorkTurnFinalized,
@@ -12,7 +14,6 @@ import {
   workStreamStore,
 } from "@/stores/community/work-stream"
 import {
-  handleLocalWorkFrame,
   handleWorkStream,
   handleWorkThreadUpdated,
   hasPersistedWorkTurnMessage,
@@ -25,17 +26,24 @@ import {
 const mocks = vi.hoisted(() => ({
   reconcile: vi.fn<() => Promise<void>>(),
   retire: vi.fn(),
+  useRealRegistry: false,
   registry: null as null | { collections: { messages: Map<string, { channelId: string; clientNonce?: string | null; embeds?: unknown[] }> } },
 }))
 
 vi.mock("@/lib/community/messages/message-reconcile", () => ({
   reconcileFocusedMessageQueries: (...args: unknown[]) => mocks.reconcile(...(args as [])),
 }))
-vi.mock("@/lib/community-db/collections", () => ({
-  getCommunityDbRegistry: () => mocks.registry,
-}))
+vi.mock("@/lib/community-db/collections", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/community-db/collections")>()
+  return {
+    ...actual,
+    getCommunityDbRegistry: (queryClient: QueryClient) =>
+      mocks.useRealRegistry ? actual.getCommunityDbRegistry(queryClient) : mocks.registry,
+  }
+})
 vi.mock("@/lib/community-db/sync", () => ({
   retireCommunityChannelReading: (...args: unknown[]) => mocks.retire(...args),
+  projectCommunityWsEventToDb: () => undefined,
 }))
 
 function makeThread(overrides: Partial<WorkThreadSummary> = {}): WorkThreadSummary {
@@ -64,6 +72,7 @@ describe("work WS events (Route B)", () => {
     resetWorkStreamStore()
     mocks.reconcile.mockReset().mockResolvedValue(undefined)
     mocks.retire.mockReset()
+    mocks.useRealRegistry = false
     mocks.registry = { collections: { messages: new Map() } }
   })
 
@@ -907,15 +916,36 @@ describe("work WS events (Route B)", () => {
     )
   })
 
-  it("does not rescan registry.collections.messages.values() on every streaming delta once a turn is admitted", () => {
+  it("does not scan registry.collections.messages.values() or inspect other channels' messages in hasPersistedWorkTurnMessage", () => {
     const queryClient = new QueryClient()
     queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
       projects: [],
       threads: [makeThread({ status: "running", activeTurnId: "turn_perf_1" })],
     })
+    queryClient.setQueryData(communityKeys.channelMessages("ch_wt_1"), {
+      pages: [{ messages: [{ id: "m_wt_other_turn", seq: 1 }] }],
+      pageParams: [{ mode: "newest" }],
+    })
+    mocks.registry!.collections.messages.set("m_wt_other_turn", {
+      channelId: "ch_wt_1",
+      clientNonce: "srv:work-turn:turn_unrelated",
+    })
+    // Another channel has a message with the exact same turnId nonce — must NEVER be inspected or matched!
+    mocks.registry!.collections.messages.set("m_other_channel_same_turn", {
+      channelId: "ch_other_99",
+      clientNonce: "srv:work-turn:turn_perf_1",
+      embeds: [{ kind: "work_turn", turnId: "turn_perf_1" }],
+    })
     const valuesSpy = vi.spyOn(mocks.registry!.collections.messages, "values")
+    const getSpy = vi.spyOn(mocks.registry!.collections.messages, "get")
 
-    // Admission frame (seq 0) may check persistence once
+    expect(hasPersistedWorkTurnMessage(queryClient, "ch_wt_1", "turn_perf_1")).toBe(false)
+    expect(valuesSpy).not.toHaveBeenCalled()
+    expect(getSpy).toHaveBeenCalledWith("m_wt_other_turn")
+    expect(getSpy).not.toHaveBeenCalledWith("m_other_channel_same_turn")
+    getSpy.mockClear()
+
+    // Admission frame (seq 0) checks only ch_wt_1's window once
     handleWorkStream(
       {
         type: "community:work.stream",
@@ -926,10 +956,11 @@ describe("work WS events (Route B)", () => {
       },
       { queryClient },
     )
-    expect(valuesSpy).toHaveBeenCalledTimes(1)
-    valuesSpy.mockClear()
+    expect(valuesSpy).not.toHaveBeenCalled()
+    expect(getSpy).toHaveBeenCalledTimes(1)
+    getSpy.mockClear()
 
-    // 20 subsequent streaming deltas across both cloud WS and local SSE paths must NOT scan messages
+    // 20 subsequent streaming deltas across both cloud WS and local SSE paths must NOT inspect messages at all
     for (let seq = 1; seq <= 10; seq += 1) {
       handleWorkStream(
         {
@@ -956,15 +987,20 @@ describe("work WS events (Route B)", () => {
     }
 
     expect(valuesSpy).not.toHaveBeenCalled()
+    expect(getSpy).not.toHaveBeenCalled()
     expect(workStreamStore.state.get("ch_wt_1")?.streamSeq).toBe(20)
     expect(workStreamStore.state.get("ch_wt_1")?.blocks).toEqual([
       { kind: "text", text: "start-1-2-3-4-5-6-7-8-9-10-11-12-13-14-15-16-17-18-19-20" },
     ])
 
-    // Already-persisted turn on admission scans once, finalizes/records it, and rejects subsequent frames without scanning
+    // Already-persisted turn in ch_wt_1's window is detected, recorded, and blocks subsequent frames without rescanning
     mocks.registry!.collections.messages.set("m_already_persisted", {
       channelId: "ch_wt_1",
       clientNonce: "srv:work-turn:turn_persisted_old",
+    })
+    queryClient.setQueryData(communityKeys.channelMessages("ch_wt_1"), {
+      pages: [{ messages: [{ id: "m_wt_other_turn", seq: 1 }, { id: "m_already_persisted", seq: 2 }] }],
+      pageParams: [{ mode: "newest" }],
     })
     queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
       projects: [],
@@ -980,8 +1016,9 @@ describe("work WS events (Route B)", () => {
       },
       { queryClient },
     )
-    expect(valuesSpy).toHaveBeenCalledTimes(1)
-    valuesSpy.mockClear()
+    expect(valuesSpy).not.toHaveBeenCalled()
+    expect(getSpy).toHaveBeenCalledWith("m_already_persisted")
+    getSpy.mockClear()
 
     handleLocalWorkFrame(
       {
@@ -994,7 +1031,392 @@ describe("work WS events (Route B)", () => {
       { queryClient },
     )
     expect(valuesSpy).not.toHaveBeenCalled()
+    expect(getSpy).not.toHaveBeenCalled()
     valuesSpy.mockRestore()
+    getSpy.mockRestore()
+  })
+
+  it("does not mutate workThreads() cache reference or run sortThreads on work:session usage/phase ticks", () => {
+    const queryClient = new QueryClient()
+    const threadA = makeThread({
+      channelId: "ch_wt_1",
+      status: "running",
+      activeTurnId: "turn_sess_1",
+      lastMessageAt: "2026-12-12T08:05:00.000Z",
+      updatedAt: "2026-12-12T08:05:00.000Z",
+    })
+    const threadB = makeThread({
+      channelId: "ch_wt_2",
+      status: "idle",
+      activeTurnId: null,
+      lastMessageAt: "2026-12-12T08:00:00.000Z",
+      updatedAt: "2026-12-12T08:00:00.000Z",
+    })
+    const initialList: WorkThreadsListData = { projects: [], threads: [threadA, threadB] }
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), initialList)
+
+    const sortSpy = vi.spyOn(Array.prototype, "sort")
+    try {
+      // 1. Local SSE work:session usage/phase/subagents tick updates workStreamStore ONLY
+      handleLocalWorkFrame(
+        {
+          type: "work:session",
+          channelId: "ch_wt_1",
+          turnId: "turn_sess_1",
+          sessionPhase: "running",
+          usage: { inputTokens: 1_200, outputTokens: 250, contextPercent: 14 },
+          subagents: [{ id: "sa_1", label: "Explore", status: "running" }],
+        },
+        { queryClient },
+      )
+      expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())).toBe(initialList)
+      expect(workStreamStore.state.get("ch_wt_1")).toMatchObject({
+        turnId: "turn_sess_1",
+        sessionPhase: "running",
+        usage: { inputTokens: 1_200, outputTokens: 250, contextPercent: 14 },
+      })
+
+      // 2. Cloud WS work_thread.updated usage/phase tick (even with bumped updatedAt) updates workStreamStore ONLY
+      handleWorkThreadUpdated(
+        {
+          type: "community:work_thread.updated",
+          channelId: "ch_wt_1",
+          thread: makeThread({
+            channelId: "ch_wt_1",
+            status: "running",
+            activeTurnId: "turn_sess_1",
+            sessionPhase: "compacting",
+            lastUsage: { inputTokens: 4_000, outputTokens: 900, contextPercent: 32 },
+            lastMessageAt: "2026-12-12T08:05:00.000Z",
+            updatedAt: "2026-12-12T08:05:30.000Z",
+          }),
+        },
+        { queryClient },
+      )
+      expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())).toBe(initialList)
+      expect(workStreamStore.state.get("ch_wt_1")).toMatchObject({
+        sessionPhase: "compacting",
+        usage: { inputTokens: 4_000, outputTokens: 900, contextPercent: 32 },
+      })
+      expect(sortSpy).not.toHaveBeenCalled()
+
+      // 3. Sidebar-visible metadata update (resolvedModel) updates cache in-place without calling sort when sort key unchanged
+      handleLocalWorkFrame(
+        {
+          type: "work:session",
+          channelId: "ch_wt_1",
+          turnId: "turn_sess_1",
+          resolvedModel: "gpt-5.4-pro",
+        },
+        { queryClient },
+      )
+      const afterModel = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())
+      expect(afterModel).not.toBe(initialList)
+      expect(afterModel?.threads[0]?.model).toBe("gpt-5.4-pro")
+      expect(sortSpy).not.toHaveBeenCalled()
+    } finally {
+      sortSpy.mockRestore()
+    }
+  })
+
+  it("lazily imports work-events in ws/registry.ts and drains queued work frames in strict FIFO order", async () => {
+    const order: string[] = []
+    let resolveWorkModule!: (mod: {
+      handleWorkStream: (event: { streamSeq: number }) => void
+      handleWorkThreadUpdated: (event: { channelId: string }) => void
+    }) => void
+    const deferredWorkModule = new Promise<{
+      handleWorkStream: (event: { streamSeq: number }) => void
+      handleWorkThreadUpdated: (event: { channelId: string }) => void
+    }>((resolve) => {
+      resolveWorkModule = resolve
+    })
+
+    vi.resetModules()
+    vi.doMock("./work-events", () => deferredWorkModule)
+    mocks.useRealRegistry = true
+    try {
+      const { dispatchCommunityWsEvent } = await import("./registry")
+      const { createCommunityDbRegistry } = await import("@/lib/community-db/collections")
+      const queryClient = new QueryClient()
+      const runtime = createCommunityDbRegistry(queryClient, "u_lazy").runtime
+      const context = {
+        deliveryMode: "single" as const,
+        queryClient,
+        communityStore: runtime.ui,
+        wsStore: runtime.ws,
+        sub: {},
+        viewerUserIdRef: { current: "u_lazy" },
+        matchesFocus: () => false,
+      }
+
+      const p1 = dispatchCommunityWsEvent(
+        {
+          type: "community:work.stream",
+          channelId: "ch_lazy",
+          turnId: "turn_lazy",
+          streamSeq: 0,
+          patch: { op: "text_delta", blockIndex: 0, text: "A" },
+        },
+        context,
+      )
+      const p2 = dispatchCommunityWsEvent(
+        {
+          type: "community:work.stream",
+          channelId: "ch_lazy",
+          turnId: "turn_lazy",
+          streamSeq: 1,
+          patch: { op: "text_delta", blockIndex: 0, text: "B" },
+        },
+        context,
+      )
+      const p3 = dispatchCommunityWsEvent(
+        {
+          type: "community:work_thread.updated",
+          channelId: "ch_lazy",
+          thread: makeThread({ channelId: "ch_lazy" }),
+        },
+        context,
+      )
+
+      expect(order).toEqual([])
+
+      resolveWorkModule({
+        handleWorkStream: (event) => {
+          order.push(`stream:${event.streamSeq}`)
+        },
+        handleWorkThreadUpdated: (event) => {
+          order.push(`updated:${event.channelId}`)
+        },
+      })
+
+      await Promise.all([p1, p2, p3])
+      expect(order).toEqual(["stream:0", "stream:1", "updated:ch_lazy"])
+
+      // Once loaded, subsequent work events dispatch synchronously
+      const syncResult = dispatchCommunityWsEvent(
+        {
+          type: "community:work.stream",
+          channelId: "ch_lazy",
+          turnId: "turn_lazy",
+          streamSeq: 2,
+          patch: { op: "text_delta", blockIndex: 0, text: "C" },
+        },
+        context,
+      )
+      expect(syncResult).toBeUndefined()
+      expect(order).toEqual(["stream:0", "stream:1", "updated:ch_lazy", "stream:2"])
+    } finally {
+      mocks.useRealRegistry = false
+      vi.doUnmock("./work-events")
+      vi.resetModules()
+    }
+  })
+
+  it("drops queued work WS frames on sign-out or runtime lifecycle generation bump mid-lazy-import", async () => {
+    let resolveWorkModule!: (mod: typeof import("./work-events")) => void
+    const deferredWorkModule = new Promise<typeof import("./work-events")>((resolve) => {
+      resolveWorkModule = resolve
+    })
+
+    vi.resetModules()
+    vi.doMock("./work-events", () => deferredWorkModule)
+    mocks.useRealRegistry = true
+    try {
+      const { dispatchCommunityWsEvent } = await import("./registry")
+      const { createCommunityDbRegistry } = await import("@/lib/community-db/collections")
+      const { retireCommunityAccount } = await import("@/lib/community/account-cache-lifecycle")
+      const workStreamMod = await import("@/stores/community/work-stream")
+      workStreamMod.resetWorkStreamStore()
+
+      const qcA = new QueryClient()
+      const regA = createCommunityDbRegistry(qcA, "user_a")
+      const ctxA = {
+        deliveryMode: "single" as const,
+        queryClient: qcA,
+        communityStore: regA.runtime.ui,
+        wsStore: regA.runtime.ws,
+        sub: {},
+        viewerUserIdRef: { current: "user_a" },
+        matchesFocus: () => false,
+      }
+
+      const qcB = new QueryClient()
+      const regB = createCommunityDbRegistry(qcB, "user_b")
+      const ctxB = {
+        deliveryMode: "single" as const,
+        queryClient: qcB,
+        communityStore: regB.runtime.ui,
+        wsStore: regB.runtime.ws,
+        sub: {},
+        viewerUserIdRef: { current: "user_b" },
+        matchesFocus: () => false,
+      }
+
+      const qcC = new QueryClient()
+      const regC = createCommunityDbRegistry(qcC, "user_c")
+      const ctxC = {
+        deliveryMode: "single" as const,
+        queryClient: qcC,
+        communityStore: regC.runtime.ui,
+        wsStore: regC.runtime.ws,
+        sub: {},
+        viewerUserIdRef: { current: "user_c" },
+        matchesFocus: () => false,
+      }
+
+      const pA1 = dispatchCommunityWsEvent(
+        {
+          type: "community:work.stream",
+          channelId: "ch_user_a",
+          turnId: "turn_user_a",
+          streamSeq: 0,
+          patch: { op: "text_delta", blockIndex: 0, text: "Secret A" },
+        },
+        ctxA,
+      )
+      const pA2 = dispatchCommunityWsEvent(
+        {
+          type: "community:work_thread.updated",
+          channelId: "ch_user_a",
+          thread: makeThread({ channelId: "ch_user_a", title: "Secret A Thread" }),
+        },
+        ctxA,
+      )
+      const pC1 = dispatchCommunityWsEvent(
+        {
+          type: "community:work.stream",
+          channelId: "ch_user_c",
+          turnId: "turn_user_c",
+          streamSeq: 0,
+          patch: { op: "text_delta", blockIndex: 0, text: "Stale Gen C" },
+        },
+        ctxC,
+      )
+      const pB1 = dispatchCommunityWsEvent(
+        {
+          type: "community:work.stream",
+          channelId: "ch_user_b",
+          turnId: "turn_user_b",
+          streamSeq: 0,
+          patch: { op: "text_delta", blockIndex: 0, text: "Active B" },
+        },
+        ctxB,
+      )
+
+      retireCommunityAccount(regA)
+      regC.runtime.lifecycle.setState((state) => ({ ...state, generation: state.generation + 1 }))
+
+      const actualWorkEvents = await vi.importActual<typeof import("./work-events")>("./work-events")
+      actualWorkEvents.ensureWorkLifecycleHooksRegistered()
+      resolveWorkModule(actualWorkEvents)
+
+      await Promise.all([pA1, pA2, pC1, pB1])
+
+      expect(workStreamMod.workStreamStore.state.get("ch_user_a")).toBeUndefined()
+      expect(qcA.getQueryData(communityKeys.workThreads())).toBeUndefined()
+      expect(workStreamMod.workStreamStore.state.get("ch_user_c")).toBeUndefined()
+      expect(workStreamMod.workStreamStore.state.get("ch_user_b")?.blocks).toEqual([
+        { kind: "text", text: "Active B" },
+      ])
+    } finally {
+      mocks.useRealRegistry = false
+      vi.doUnmock("./work-events")
+      vi.resetModules()
+    }
+  })
+
+  it("buffers persisted turn and pruned channel hooks in arrival order while work-events is lazy-loading", async () => {
+    let resolveWorkModule!: (mod: typeof import("./work-events")) => void
+    const deferredWorkModule = new Promise<typeof import("./work-events")>((resolve) => {
+      resolveWorkModule = resolve
+    })
+
+    vi.resetModules()
+    vi.doMock("./work-events", () => deferredWorkModule)
+    mocks.useRealRegistry = true
+    try {
+      const { dispatchCommunityWsEvent } = await import("./registry")
+      const { createCommunityDbRegistry } = await import("@/lib/community-db/collections")
+      const hooksMod = await import("@/lib/community/work/work-lifecycle-hooks")
+      const workStreamMod = await import("@/stores/community/work-stream")
+      workStreamMod.resetWorkStreamStore()
+
+      const queryClient = new QueryClient()
+      const reg = createCommunityDbRegistry(queryClient, "u_order")
+      queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+        projects: [],
+        threads: [
+          makeThread({ channelId: "ch_persist", status: "running", activeTurnId: "turn_p1" }),
+          makeThread({ channelId: "ch_prune", status: "running", activeTurnId: "turn_del" }),
+        ],
+      })
+      const context = {
+        deliveryMode: "single" as const,
+        queryClient,
+        communityStore: reg.runtime.ui,
+        wsStore: reg.runtime.ws,
+        sub: {},
+        viewerUserIdRef: { current: "u_order" },
+        matchesFocus: () => false,
+      }
+
+      const p1 = dispatchCommunityWsEvent(
+        {
+          type: "community:work.stream",
+          channelId: "ch_persist",
+          turnId: "turn_p1",
+          streamSeq: 0,
+          patch: { op: "text_delta", blockIndex: 0, text: "Before persist" },
+        },
+        context,
+      )
+      hooksMod.runWorkMessagePersistedHooks(queryClient, {
+        channelId: "ch_persist",
+        clientNonce: "srv:work-turn:turn_p1",
+        createdAt: "2026-12-12T08:30:00.000Z",
+      })
+      const p2 = dispatchCommunityWsEvent(
+        {
+          type: "community:work.stream",
+          channelId: "ch_persist",
+          turnId: "turn_p1",
+          streamSeq: 1,
+          patch: { op: "text_delta", blockIndex: 0, text: " Stale after persist" },
+        },
+        context,
+      )
+      const p3 = dispatchCommunityWsEvent(
+        {
+          type: "community:work_thread.updated",
+          channelId: "ch_prune",
+          thread: makeThread({ channelId: "ch_prune", status: "running", activeTurnId: "turn_del" }),
+        },
+        context,
+      )
+      hooksMod.runWorkPruneChannelHooks(queryClient, "ch_prune")
+
+      const actualWorkEvents = await vi.importActual<typeof import("./work-events")>("./work-events")
+      actualWorkEvents.ensureWorkLifecycleHooksRegistered()
+      resolveWorkModule(actualWorkEvents)
+
+      await Promise.all([p1, p2, p3])
+
+      expect(workStreamMod.workStreamStore.state.get("ch_persist")).toBeUndefined()
+      expect(workStreamMod.isWorkTurnFinalized("turn_p1")).toBe(true)
+      const listAfter = queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())
+      expect(listAfter?.threads.find((t) => t.channelId === "ch_persist")).toMatchObject({
+        status: "idle",
+        activeTurnId: null,
+        lastMessageAt: "2026-12-12T08:30:00.000Z",
+      })
+      expect(listAfter?.threads.find((t) => t.channelId === "ch_prune")).toBeUndefined()
+      expect(workStreamMod.workStreamStore.state.get("ch_prune")).toBeUndefined()
+    } finally {
+      mocks.useRealRegistry = false
+      vi.doUnmock("./work-events")
+      vi.resetModules()
+    }
   })
 
   it("clears persistedTurnsByClient and lastServerUpdatedAtByClient via clearWorkEventClientState", () => {
@@ -1034,5 +1456,44 @@ describe("work WS events (Route B)", () => {
       { queryClient },
     )
     expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]?.status).toBe("idle")
+  })
+
+  it("dispatches work turn persistence through runWorkMessagePersistedHooks from clientNonce or work_turn embed", () => {
+    const queryClient = new QueryClient()
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+      projects: [],
+      threads: [makeThread({ status: "running", activeTurnId: "turn_hook_nonce" })],
+    })
+    startOptimisticWorkLiveTurn("ch_wt_1", "turn_hook_nonce")
+
+    runWorkMessagePersistedHooks(queryClient, {
+      channelId: "ch_wt_1",
+      clientNonce: "srv:work-turn:turn_hook_nonce",
+      createdAt: "2026-12-12T08:10:00.000Z",
+    })
+    expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
+    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]).toMatchObject({
+      status: "idle",
+      activeTurnId: null,
+      lastMessageAt: "2026-12-12T08:10:00.000Z",
+    })
+
+    queryClient.setQueryData<WorkThreadsListData>(communityKeys.workThreads(), {
+      projects: [],
+      threads: [makeThread({ status: "running", activeTurnId: "turn_hook_embed" })],
+    })
+    startOptimisticWorkLiveTurn("ch_wt_1", "turn_hook_embed")
+
+    runWorkMessagePersistedHooks(queryClient, {
+      channelId: "ch_wt_1",
+      embeds: [{ kind: "work_turn", turnId: "turn_hook_embed" }],
+      createdAt: "2026-12-12T08:11:00.000Z",
+    })
+    expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
+    expect(queryClient.getQueryData<WorkThreadsListData>(communityKeys.workThreads())?.threads[0]).toMatchObject({
+      status: "idle",
+      activeTurnId: null,
+      lastMessageAt: "2026-12-12T08:11:00.000Z",
+    })
   })
 })

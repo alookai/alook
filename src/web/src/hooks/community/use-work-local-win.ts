@@ -36,8 +36,8 @@ import {
   subscribeLocalWorkEvents,
   subscribePickWorkDirectorySupport,
 } from "@/lib/community/notifications/desktop-local-work-bridge"
+import { handleLocalWorkFrame } from "@/lib/community/work/local-work-events"
 import {
-  handleLocalWorkFrame,
   hasPersistedWorkTurnMessage,
   isWorkThreadActiveStatus,
   patchWorkThreadCacheSafe,
@@ -292,17 +292,30 @@ export function useLocalWorkBridgeSubscription(
   }, [])
 }
 
+type LocalSnapshotHydrationResult = "hydrated" | "empty" | "failed"
+
+export type LocalWorkSnapshotHydrationState = {
+  isLocal: boolean
+  snapshotFailed: boolean
+}
+
 async function hydrateFromLocalWorkSnapshot(
   queryClient: QueryClient,
   channelId: string,
   machineId: string,
   isCancelled?: () => boolean,
-): Promise<boolean> {
-  const snap = await localWorkSnapshot(channelId, machineId)
-  if (isCancelled?.() || !snap) return false
+): Promise<LocalSnapshotHydrationResult> {
+  let snap: Awaited<ReturnType<typeof localWorkSnapshot>>
+  try {
+    snap = await localWorkSnapshot(channelId, machineId)
+  } catch {
+    return "failed"
+  }
+  if (isCancelled?.()) return "empty"
+  if (!snap) return "failed"
   if (snap.live) {
     if (isWorkTurnEnded(snap.live.turnId) || hasPersistedWorkTurnMessage(queryClient, channelId, snap.live.turnId)) {
-      return false
+      return "empty"
     }
     const prev = findCachedThread(queryClient, channelId)
     const hasConflictingActiveTurn = Boolean(
@@ -311,10 +324,10 @@ async function hydrateFromLocalWorkSnapshot(
       && prev.activeTurnId
       && prev.activeTurnId !== snap.live.turnId,
     )
-    if (hasConflictingActiveTurn) return false
+    if (hasConflictingActiveTurn) return "empty"
     const existingLive = getWorkLiveTurn(channelId)
     if (existingLive && !existingLive.terminal && existingLive.turnId !== snap.live.turnId) {
-      return false
+      return "empty"
     }
     hydrateWorkLiveTurn(channelId, snap.live)
     if (prev) {
@@ -329,11 +342,11 @@ async function hydrateFromLocalWorkSnapshot(
         updatedAt: new Date().toISOString(),
       })
     }
-    return true
+    return "hydrated"
   }
   if (snap.terminal) {
     if (isWorkTurnEnded(snap.terminal.turnId) || hasPersistedWorkTurnMessage(queryClient, channelId, snap.terminal.turnId)) {
-      return false
+      return "empty"
     }
     const prev = findCachedThread(queryClient, channelId)
     const hasConflictingActiveTurn = Boolean(
@@ -342,41 +355,48 @@ async function hydrateFromLocalWorkSnapshot(
       && prev.activeTurnId
       && prev.activeTurnId !== snap.terminal.turnId,
     )
-    if (hasConflictingActiveTurn) return false
+    if (hasConflictingActiveTurn) return "empty"
     const existingLive = getWorkLiveTurn(channelId)
     if (existingLive && !existingLive.terminal && existingLive.turnId !== snap.terminal.turnId) {
-      return false
+      return "empty"
     }
     handleLocalWorkFrame(snap.terminal, { queryClient, fromSnapshot: true })
-    return true
+    return "hydrated"
   }
-  return false
+  return "empty"
 }
 
 export function useLocalWorkSnapshotHydration(
   channelId: string | null,
   thread: WorkThreadSummary | null,
   currentUserId?: string | null,
-): void {
+): LocalWorkSnapshotHydrationState {
   const queryClient = useContext(QueryClientContext)
   const bridge = useLocalBridgeStatus()
   const userId = queryClient ? resolveViewerUserId(queryClient, currentUserId) : (currentUserId ?? null)
   const threadMachineId = thread?.machineId ?? null
   const isLocal = isLocalWorkThread(bridge, threadMachineId, userId)
   const prevConnectedRef = useRef<boolean | null>(null)
+  const scopeKey = channelId && threadMachineId ? `${channelId}\0${threadMachineId}` : null
+  const [failedScopeKey, setFailedScopeKey] = useState<string | null>(null)
 
   useEffect(() => {
     prevConnectedRef.current = null
-    if (!channelId || !isLocal || !threadMachineId || !queryClient) return
+    if (!channelId || !isLocal || !threadMachineId || !queryClient || !scopeKey) return
     let cancelled = false
     const isCancelled = () => cancelled
-    void hydrateFromLocalWorkSnapshot(queryClient, channelId, threadMachineId, isCancelled)
+    const runSnapshot = async () => {
+      const result = await hydrateFromLocalWorkSnapshot(queryClient, channelId, threadMachineId, isCancelled)
+      if (cancelled) return
+      setFailedScopeKey(result === "failed" ? scopeKey : null)
+    }
+    void runSnapshot()
     const unsubscribe = subscribeLocalWorkEvents({
       onStateChange: ({ connected }) => {
         const wasConnected = prevConnectedRef.current
         prevConnectedRef.current = connected
         if (!cancelled && connected && wasConnected === false) {
-          void hydrateFromLocalWorkSnapshot(queryClient, channelId, threadMachineId, isCancelled)
+          void runSnapshot()
         }
       },
     })
@@ -384,7 +404,12 @@ export function useLocalWorkSnapshotHydration(
       cancelled = true
       unsubscribe()
     }
-  }, [channelId, isLocal, queryClient, threadMachineId])
+  }, [channelId, isLocal, queryClient, scopeKey, threadMachineId])
+
+  return {
+    isLocal,
+    snapshotFailed: Boolean(isLocal && scopeKey && failedScopeKey === scopeKey),
+  }
 }
 
 export function useClearPersistedLocalTerminalTurn(
