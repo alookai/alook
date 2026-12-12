@@ -13,6 +13,7 @@ export type R2RetryOptions = {
   maxRetries?: number
   baseDelayMs?: number
   retryNetworkLoss?: boolean
+  signal?: AbortSignal
   sleep?: (ms: number) => Promise<void>
 }
 
@@ -33,7 +34,22 @@ export function isRetryableR2Error(error: unknown, options: { retryNetworkLoss?:
   return false
 }
 
-const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+const defaultSleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal?.aborted) {
+      resolve()
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener("abort", onAbort, { once: true })
+  })
 
 export async function withR2Retry<T>(
   fn: () => Promise<T>,
@@ -42,16 +58,20 @@ export async function withR2Retry<T>(
   const maxRetries = opts.maxRetries ?? R2_TRANSIENT_MAX_RETRIES
   const baseDelayMs = opts.baseDelayMs ?? R2_TRANSIENT_BASE_DELAY_MS
   const retryNetworkLoss = opts.retryNetworkLoss === true
-  const sleep = opts.sleep ?? defaultSleep
+  const signal = opts.signal
+  const sleep = opts.sleep ?? ((ms: number) => defaultSleep(ms, signal))
   const op = opts.op ?? "r2"
 
   let lastError: unknown
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (signal?.aborted) {
+      throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError")
+    }
     try {
       return await fn()
     } catch (error) {
       lastError = error
-      if (!isRetryableR2Error(error, { retryNetworkLoss })) throw error
+      if (signal?.aborted || !isRetryableR2Error(error, { retryNetworkLoss })) throw error
       if (attempt === maxRetries) break
       const delayMs = baseDelayMs * 2 ** attempt
       log.warn?.("r2_transient_retry", {
@@ -62,6 +82,7 @@ export async function withR2Retry<T>(
         error: error instanceof Error ? error.message : String(error),
       })
       await sleep(delayMs)
+      if (signal?.aborted) throw lastError
     }
   }
 

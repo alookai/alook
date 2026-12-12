@@ -82,4 +82,41 @@ describe("withR2Retry", () => {
     expect(fn).toHaveBeenCalledTimes(2)
     expect(sleep).toHaveBeenCalledTimes(1)
   })
+
+  it("stops retrying immediately when signal is aborted before attempt 0, mid-attempt, or during backoff", async () => {
+    const preAborted = new AbortController()
+    preAborted.abort()
+    const fn0 = vi.fn(async () => "never")
+    await expect(
+      withR2Retry(fn0, { op: "get", retryNetworkLoss: true, signal: preAborted.signal }),
+    ).rejects.toThrow()
+    expect(fn0).not.toHaveBeenCalled()
+
+    const ac = new AbortController()
+    const sleep = vi.fn(async () => {})
+    const err = new Error("Network connection lost.")
+    const fn = vi.fn(async () => {
+      ac.abort()
+      throw err
+    })
+
+    await expect(
+      withR2Retry(fn, { op: "get", retryNetworkLoss: true, signal: ac.signal, sleep }),
+    ).rejects.toBe(err)
+    expect(fn).toHaveBeenCalledTimes(1)
+    expect(sleep).not.toHaveBeenCalled()
+
+    const ac2 = new AbortController()
+    const fn2 = vi.fn().mockRejectedValue(err)
+    const p = withR2Retry(fn2, {
+      op: "get",
+      retryNetworkLoss: true,
+      signal: ac2.signal,
+      baseDelayMs: 60_000,
+    })
+    await Promise.resolve()
+    ac2.abort()
+    await expect(p).rejects.toBe(err)
+    expect(fn2).toHaveBeenCalledTimes(1)
+  })
 })

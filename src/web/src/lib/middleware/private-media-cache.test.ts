@@ -80,7 +80,7 @@ describe("selected private media response policy", () => {
     expect(await withPrivateMediaCache(async () => original)(request())).toBe(original)
   })
 
-  it.each([307, 400, 401, 403, 404, 416, 500, 502, 503, 504])("prohibits storage of returned status %s without altering its body or cookies", async (status) => {
+  it.each([307, 400, 401, 403, 404, 416, 499, 500, 502, 503, 504])("prohibits storage of returned status %s without altering its body or cookies", async (status) => {
     const original = new NextResponse("failure", {
       status,
       headers: { "Cache-Control": "private, max-age=60", Location: "/new-version", Vary: "Accept-Encoding" },

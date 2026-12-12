@@ -33,12 +33,19 @@ export async function serveSandboxedHtmlPreview(
   if (row.size !== null && row.size > MAX_HTML_PREVIEW_BYTES) {
     return NextResponse.json({ error: "HTML exceeds the preview limit" }, { status: 422 })
   }
-  const object = await withR2Retry(() => env.COMMUNITY_MEDIA.get(row.r2Key), { op: "get" })
-  if (!object) {
-    return NextResponse.json({ error: "attachment storage unavailable" }, { status: 502 })
-  }
   try {
-    const html = prepareHtmlPreview(await readHtmlPreview(object.body, req.signal))
+    const rawHtml = await withR2Retry(
+      async () => {
+        const object = await env.COMMUNITY_MEDIA.get(row.r2Key)
+        if (!object) return null
+        return await readHtmlPreview(object.body, req.signal)
+      },
+      { op: "get", retryNetworkLoss: true, signal: req.signal },
+    )
+    if (rawHtml === null) {
+      return NextResponse.json({ error: "attachment storage unavailable" }, { status: 502 })
+    }
+    const html = prepareHtmlPreview(rawHtml)
     return new Response(html, {
       headers: {
         "Content-Type": "text/html; charset=utf-8",

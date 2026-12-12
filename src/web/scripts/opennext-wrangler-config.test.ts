@@ -109,11 +109,15 @@ describe("OpenNext and Wrangler refresh", () => {
   })
 
   it("enables strict public global fetch without forbidden module registry flags", () => {
-    for (const path of ["src/web/wrangler.toml", "src/web/blog/wrangler.toml"]) {
-      const toml = readRepositoryFile(path)
-      expect(toml.match(/^compatibility_flags\s*=.*$/gm), path).toEqual([
+    const expectedFlags: Record<string, string> = {
+      "src/web/wrangler.toml":
+        'compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public", "enable_request_signal"]',
+      "src/web/blog/wrangler.toml":
         'compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]',
-      ])
+    }
+    for (const [path, expected] of Object.entries(expectedFlags)) {
+      const toml = readRepositoryFile(path)
+      expect(toml.match(/^compatibility_flags\s*=.*$/gm), path).toEqual([expected])
       expect(toml.match(/global_fetch_strictly_public/g), path).toHaveLength(1)
       expect(toml, path).not.toContain("new_module_registry")
     }

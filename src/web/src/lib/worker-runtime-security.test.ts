@@ -68,3 +68,159 @@ it("rethrows non-disconnect errors from WS_DO_WORKER.fetch", async () => {
     warn.mockRestore()
   }
 })
+
+it("resolves with 499 when request.signal aborts before OpenNext resolves (prevents workerd hung cancel)", async () => {
+  const ac = new AbortController()
+  const lateCancel = vi.fn(async () => {})
+  let forwardedSignal: AbortSignal | undefined
+  let resolveOpenNext!: (res: Response) => void
+  const upstream = vi.fn(
+    (req: Request) => {
+      forwardedSignal = req.signal
+      return new Promise<Response>((resolve) => {
+        resolveOpenNext = resolve
+      })
+    },
+  )
+  const worker = createWebWorkerHandler({ fetch: upstream })
+
+  const pending = worker.fetch!(
+    new Request("https://app.test/api/community/channels/c1/attachments/att_1", {
+      signal: ac.signal,
+    }),
+    {} as CloudflareEnv,
+    {} as ExecutionContext,
+  )
+  expect(forwardedSignal?.aborted).toBe(false)
+  ac.abort()
+  const response = await pending
+
+  expect(forwardedSignal?.aborted).toBe(true)
+  expect(response.status).toBe(499)
+  expect(response.headers.get("Cache-Control")).toBe("no-store")
+  expect(upstream).toHaveBeenCalledTimes(1)
+
+  // If OpenNext resolves later with a streamed body, cancel it cleanly to avoid leaking the stream.
+  resolveOpenNext(new Response(new ReadableStream({ cancel: lateCancel }), { status: 200 }))
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(lateCancel).toHaveBeenCalledOnce()
+})
+
+it("short-circuits pre-aborted requests with 499 without calling OpenNext", async () => {
+  const ac = new AbortController()
+  ac.abort()
+  const upstream = vi.fn(async () => new Response("should-not-run"))
+  const worker = createWebWorkerHandler({ fetch: upstream })
+
+  const response = await worker.fetch!(
+    new Request("https://app.test/api/community/channels/c1/attachments/att_1", {
+      signal: ac.signal,
+    }),
+    {} as CloudflareEnv,
+    {} as ExecutionContext,
+  )
+
+  expect(response.status).toBe(499)
+  expect(response.headers.get("Cache-Control")).toBe("no-store")
+  expect(upstream).not.toHaveBeenCalled()
+})
+
+it("returns 499 when OpenNext rejects with Network connection lost after client abort, and still rethrows non-abort errors", async () => {
+  const ac = new AbortController()
+  const worker = createWebWorkerHandler({
+    fetch: async () => {
+      ac.abort()
+      throw new Error("Network connection lost.")
+    },
+  })
+  const aborted = await worker.fetch!(
+    new Request("https://app.test/api/community/channels/c1/attachments/att_1", {
+      signal: ac.signal,
+    }),
+    {} as CloudflareEnv,
+    {} as ExecutionContext,
+  )
+  expect(aborted.status).toBe(499)
+  expect(aborted.headers.get("Cache-Control")).toBe("no-store")
+
+  const failingWorker = createWebWorkerHandler({
+    fetch: async () => {
+      throw new Error("Network connection lost.")
+    },
+  })
+  await expect(
+    failingWorker.fetch!(
+      new Request("https://app.test/api/community/channels/c1/attachments/att_1"),
+      {} as CloudflareEnv,
+      {} as ExecutionContext,
+    ),
+  ).rejects.toThrow("Network connection lost.")
+})
+
+it("handles synchronous abort inside openNextFetch, downstream AbortError rejection, and WS handshake AbortError as 499", async () => {
+  // 1. Synchronous abort during openNextFetch before returning an unresolved Promise
+  const syncAc = new AbortController()
+  const syncWorker = createWebWorkerHandler({
+    fetch: () => {
+      syncAc.abort()
+      return new Promise<Response>(() => {})
+    },
+  })
+  const syncRes = await syncWorker.fetch!(
+    new Request("https://app.test/api/community/channels/c1/attachments/att_1", { signal: syncAc.signal }),
+    {} as CloudflareEnv,
+    {} as ExecutionContext,
+  )
+  expect(syncRes.status).toBe(499)
+
+  // 2. Downstream listener rejects with AbortError on client disconnect
+  const abortErrAc = new AbortController()
+  const abortErrWorker = createWebWorkerHandler({
+    fetch: (req) =>
+      new Promise<Response>((_resolve, reject) => {
+        req.signal.addEventListener("abort", () => {
+          reject(new DOMException("The operation was aborted.", "AbortError"))
+        })
+      }),
+  })
+  const abortErrPending = abortErrWorker.fetch!(
+    new Request("https://app.test/api/community/channels/c1/attachments/att_1", { signal: abortErrAc.signal }),
+    {} as CloudflareEnv,
+    {} as ExecutionContext,
+  )
+  abortErrAc.abort()
+  const abortErrRes = await abortErrPending
+  expect(abortErrRes.status).toBe(499)
+
+  // 3. WS upgrade handshake AbortError on client disconnect returns 499 (no uncaught error, no false 502 warn)
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+  const wsAc = new AbortController()
+  const wsWorker = createWebWorkerHandler({ fetch: vi.fn() })
+  try {
+    const wsPending = wsWorker.fetch!(
+      new Request("https://app.test/api/ws/community", {
+        headers: { Upgrade: "websocket" },
+        signal: wsAc.signal,
+      }),
+      {
+        WS_DO_WORKER: {
+          fetch: (req: Request) =>
+            new Promise<Response>((_resolve, reject) => {
+              req.signal.addEventListener("abort", () => {
+                reject(new DOMException("The operation was aborted.", "AbortError"))
+              })
+            }),
+        },
+      } as unknown as CloudflareEnv,
+      {} as ExecutionContext,
+    )
+    wsAc.abort()
+    const wsRes = await wsPending
+    expect(wsRes.status).toBe(499)
+    expect(wsRes.headers.get("Cache-Control")).toBe("no-store")
+    expect(warn).not.toHaveBeenCalled()
+  } finally {
+    warn.mockRestore()
+  }
+})
