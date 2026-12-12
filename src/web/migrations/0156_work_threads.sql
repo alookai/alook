@@ -34,9 +34,13 @@ CREATE TABLE IF NOT EXISTS work_thread_meta (
   model TEXT,
   effort TEXT,
   external_session_id TEXT,
-  status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle', 'running', 'failed')),
+  status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle', 'running', 'waiting_input', 'failed')),
   active_turn_id TEXT,
   last_error TEXT,
+  pinned_at TEXT,
+  archived_at TEXT,
+  queued_json TEXT,
+  last_usage_json TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

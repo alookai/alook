@@ -10,6 +10,9 @@ import {
 const mocks = vi.hoisted(() => ({
   recordWorkSession: vi.fn(),
   completeWorkTurn: vi.fn(),
+  setWorkThreadWaitingInput: vi.fn(),
+  reconcileMachineWorkThreads: vi.fn(),
+  popAndStartQueuedWorkTurn: vi.fn(),
   interruptRunningWorkThreadsForMachine: vi.fn(),
   getWorkThreadForOwner: vi.fn(),
   notify: vi.fn(),
@@ -26,6 +29,9 @@ vi.mock("@alook/shared", async (original) => {
         ...mod.queries.communityWorkThread,
         recordWorkSession: mocks.recordWorkSession,
         completeWorkTurn: mocks.completeWorkTurn,
+        setWorkThreadWaitingInput: mocks.setWorkThreadWaitingInput,
+        reconcileMachineWorkThreads: mocks.reconcileMachineWorkThreads,
+        popAndStartQueuedWorkTurn: mocks.popAndStartQueuedWorkTurn,
         interruptRunningWorkThreadsForMachine: mocks.interruptRunningWorkThreadsForMachine,
         getWorkThreadForOwner: mocks.getWorkThreadForOwner,
       },
@@ -194,7 +200,7 @@ describe("machine-work DO streaming and lifecycle", () => {
     }))
   })
 
-  it("clears live turns and interrupts running threads when machine goes offline", async () => {
+  it("preserves D1 running state on transient offline blip and reconciles on work:reconcile", async () => {
     const ctx = makeContext()
     ctx.workState!.liveTurns.set("wt-1", {
       channelId: "wt-1",
@@ -204,11 +210,12 @@ describe("machine-work DO streaming and lifecycle", () => {
       blocks: [],
       startedAt: "2026-01-01T00:00:00.000Z",
     })
-    mocks.interruptRunningWorkThreadsForMachine.mockResolvedValueOnce([
-      { channelId: "wt-1", ownerUserId: "owner-1", activeTurnId: "turn-1" },
-    ])
-    mocks.getWorkThreadForOwner.mockResolvedValueOnce({
-      channelId: "wt-1",
+
+    await clearWorkStateOnMachineOffline(ctx, identity)
+    expect(ctx.workState!.liveTurns.size).toBe(0)
+    expect(mocks.interruptRunningWorkThreadsForMachine).not.toHaveBeenCalled()
+
+    const baseThread = {
       ownerUserId: "owner-1",
       title: "Fix",
       projectId: null,
@@ -219,19 +226,151 @@ describe("machine-work DO streaming and lifecycle", () => {
       model: null,
       effort: null,
       externalSessionId: null,
-      status: "failed",
-      activeTurnId: null,
-      lastError: "Machine disconnected",
+      pinnedAt: null,
+      archivedAt: null,
+      queuedPrompts: [],
+      lastUsage: null,
       lastMessageAt: null,
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
+    }
+    mocks.reconcileMachineWorkThreads.mockResolvedValueOnce({
+      reconciledActive: [{ ...baseThread, channelId: "wt-1", status: "running", activeTurnId: "turn-1", lastError: null }],
+      reconciledFailed: [{ ...baseThread, channelId: "wt-dead", status: "failed", activeTurnId: null, lastError: "Session interrupted before completion" }],
     })
 
-    await clearWorkStateOnMachineOffline(ctx, identity)
-    expect(ctx.workState!.liveTurns.size).toBe(0)
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:reconcile",
+      activeTurns: [{
+        channelId: "wt-1",
+        turnId: "turn-1",
+        runtime: "claude",
+        streamSeq: 4,
+        blocks: [{ kind: "text", text: "still running" }],
+        startedAt: "2026-01-01T00:00:00.000Z",
+        sessionPhase: "running",
+      }],
+    }, identity)
+
+    expect(ctx.workState!.liveTurns.get("wt-1")?.streamSeq).toBe(4)
     expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
       type: "community:work_thread.updated",
       channelId: "wt-1",
     }))
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
+      type: "community:work_thread.updated",
+      channelId: "wt-dead",
+    }))
+  })
+
+  it("handles work:waiting_input transitions and auto-drains queued follow-up on turn completion", async () => {
+    const ctx = makeContext()
+    ctx.workState!.liveTurns.set("wt-1", {
+      channelId: "wt-1",
+      turnId: "turn-1",
+      runtime: "claude",
+      streamSeq: 1,
+      blocks: [],
+      startedAt: "2026-01-01T00:00:00.000Z",
+    })
+    const pendingInput = {
+      requestId: "req-1",
+      turnId: "turn-1",
+      kind: "approval" as const,
+      title: "Approve Bash command",
+      toolName: "Bash",
+      target: "pnpm test",
+      options: [{ id: "allow", label: "Allow once", style: "primary" as const }],
+      createdAt: "2026-01-01T00:00:01.000Z",
+    }
+    const baseThread = {
+      channelId: "wt-1",
+      ownerUserId: "owner-1",
+      title: "Fix",
+      projectId: null,
+      machineId: "mach-1",
+      cwd: "/repo",
+      gitBranch: "main",
+      runtime: "claude",
+      model: null,
+      effort: null,
+      externalSessionId: "ext-1",
+      pinnedAt: null,
+      archivedAt: null,
+      lastUsage: null,
+      lastMessageAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    }
+    mocks.setWorkThreadWaitingInput.mockResolvedValueOnce({
+      ...baseThread,
+      status: "waiting_input",
+      activeTurnId: "turn-1",
+      lastError: null,
+      queuedPrompts: [],
+    })
+
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:waiting_input",
+      channelId: "wt-1",
+      turnId: "turn-1",
+      pendingInput,
+    }, identity)
+
+    expect(ctx.workState!.liveTurns.get("wt-1")?.pendingInput?.requestId).toBe("req-1")
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
+      type: "community:work_thread.updated",
+      channelId: "wt-1",
+      thread: expect.objectContaining({ status: "waiting_input", pendingInput }),
+    }))
+
+    const sentFrames: string[] = []
+    const fakeWs = { readyState: 1, send: (frame: string) => sentFrames.push(frame) } as unknown as WebSocket
+    mocks.completeWorkTurn.mockResolvedValueOnce({
+      isDuplicate: false,
+      thread: {
+        ...baseThread,
+        status: "idle",
+        activeTurnId: null,
+        lastError: null,
+        queuedPrompts: [{ id: "q-1", content: "next step", createdAt: "2026-01-01T00:00:02.000Z" }],
+      },
+      message: {
+        id: "msg-1",
+        channelId: "wt-1",
+        seq: 2,
+        authorId: "owner-1",
+        createdAt: "2026-01-01T00:00:03.000Z",
+        content: "Done",
+        embeds: "[]",
+        authorProfile: null,
+      },
+    })
+    mocks.popAndStartQueuedWorkTurn.mockResolvedValueOnce({
+      thread: { ...baseThread, status: "running", activeTurnId: "turn-2", lastError: null, queuedPrompts: [] },
+      prompt: { id: "q-1", content: "next step", createdAt: "2026-01-01T00:00:02.000Z" },
+      message: {
+        id: "msg-2",
+        channelId: "wt-1",
+        seq: 3,
+        authorId: "owner-1",
+        createdAt: "2026-01-01T00:00:04.000Z",
+        content: "next step",
+        authorProfile: null,
+      },
+    })
+
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-1",
+      turnId: "turn-1",
+      status: "completed",
+      finalText: "Done",
+      blocks: [{ kind: "text", text: "Done" }],
+    }, identity, fakeWs)
+
+    expect(mocks.popAndStartQueuedWorkTurn).toHaveBeenCalledTimes(1)
+    expect(sentFrames.length).toBe(1)
+    expect(JSON.parse(sentFrames[0]!)).toMatchObject({ type: "work:send", channelId: "wt-1", prompt: "next step" })
   })
 })

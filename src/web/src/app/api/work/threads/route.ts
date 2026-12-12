@@ -7,11 +7,12 @@ import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getPrimaryDb } from "@/lib/db"
 import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 
-export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
+export const GET = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
+  const includeArchived = req.nextUrl.searchParams.get("includeArchived") === "1"
   const db = getPrimaryDb(ctx.env.DB)
   const [projects, threads] = await Promise.all([
     queries.communityWorkThread.listWorkProjectsForOwner(db, ctx.userId),
-    queries.communityWorkThread.listWorkThreadsForOwner(db, ctx.userId),
+    queries.communityWorkThread.listWorkThreadsForOwner(db, ctx.userId, { includeArchived }),
   ])
   return writeJSON({ projects, threads })
 })

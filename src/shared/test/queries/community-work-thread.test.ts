@@ -377,4 +377,89 @@ describe("work threads on migrated SQLite", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("supports pin/archive filtering, waiting_input transitions, follow-up queue drain, usage persistence, and reconnect reconciliation", async () => {
+    const { db } = database;
+    const tActive = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude", title: "Active" });
+    const tOrphan = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "codex", title: "Orphan" });
+
+    // Pin & archive filtering
+    const pinned = await workThread.updateWorkThreadMeta(db, "owner", tActive.channelId, { pinned: true });
+    expect(pinned?.pinnedAt).toBeTruthy();
+    const archived = await workThread.updateWorkThreadMeta(db, "owner", tOrphan.channelId, { archived: true });
+    expect(archived?.archivedAt).toBeTruthy();
+    const activeOnly = await workThread.listWorkThreadsForOwner(db, "owner");
+    expect(activeOnly.map((t) => t.channelId)).toEqual([tActive.channelId]);
+    const withArchived = await workThread.listWorkThreadsForOwner(db, "owner", { includeArchived: true });
+    expect(withArchived).toHaveLength(2);
+
+    // Waiting input + usage persistence
+    await workThread.startWorkTurn(db, { channelId: tActive.channelId, ownerUserId: "owner", turnId: "t-wait" });
+    await workThread.startWorkTurn(db, { channelId: tOrphan.channelId, ownerUserId: "owner", turnId: "t-dead" });
+    const waiting = await workThread.setWorkThreadWaitingInput(db, {
+      channelId: tActive.channelId,
+      machineId: "mach-1",
+      turnId: "t-wait",
+      waiting: true,
+    });
+    expect(waiting?.status).toBe("waiting_input");
+    const withUsage = await workThread.recordWorkSession(db, {
+      channelId: tActive.channelId,
+      machineId: "mach-1",
+      turnId: "t-wait",
+      usage: { inputTokens: 1200, outputTokens: 300, contextTokens: 4500, contextWindow: 200_000, contextPercent: 2.3 },
+    });
+    expect(withUsage?.lastUsage?.inputTokens).toBe(1200);
+
+    // Reconcile preserves daemon-reported active turn and fails genuinely orphaned turn
+    const rec = await workThread.reconcileMachineWorkThreads(db, {
+      machineId: "mach-1",
+      activeTurns: [{ channelId: tActive.channelId, turnId: "t-wait", waiting: false }],
+      reason: "Daemon restarted",
+    });
+    expect(rec.reconciledActive.map((t) => t.channelId)).toEqual([tActive.channelId]);
+    expect(rec.reconciledActive[0]?.status).toBe("running");
+    expect(rec.reconciledFailed.map((t) => t.channelId)).toEqual([tOrphan.channelId]);
+    expect(rec.reconciledFailed[0]?.status).toBe("failed");
+
+    // Queue enqueue, dequeue, and atomic pop-and-start after turn completion
+    const q1 = await workThread.enqueueWorkPrompt(db, {
+      channelId: tActive.channelId,
+      ownerUserId: "owner",
+      item: { id: "q1", content: "first follow-up", createdAt: new Date().toISOString() },
+    });
+    expect(q1.ok).toBe(true);
+    const q2 = await workThread.enqueueWorkPrompt(db, {
+      channelId: tActive.channelId,
+      ownerUserId: "owner",
+      item: { id: "q2", content: "second follow-up", createdAt: new Date().toISOString() },
+    });
+    expect(q2.ok).toBe(true);
+    const afterDequeue = await workThread.dequeueWorkPrompt(db, {
+      channelId: tActive.channelId,
+      ownerUserId: "owner",
+      queueId: "q2",
+    });
+    expect(afterDequeue?.queuedPrompts).toHaveLength(1);
+
+    await workThread.completeWorkTurn(db, {
+      channelId: tActive.channelId,
+      machineId: "mach-1",
+      turnId: "t-wait",
+      status: "completed",
+      finalText: "Turn 1 complete",
+      usage: { inputTokens: 1500, outputTokens: 420 },
+      blocks: [{ kind: "text", text: "Turn 1 complete" }],
+    });
+    const popped = await workThread.popAndStartQueuedWorkTurn(db, {
+      channelId: tActive.channelId,
+      machineId: "mach-1",
+      turnId: "t-next",
+    });
+    expect(popped?.prompt.content).toBe("first follow-up");
+    expect(popped?.thread.status).toBe("running");
+    expect(popped?.thread.activeTurnId).toBe("t-next");
+    expect(popped?.thread.queuedPrompts).toHaveLength(0);
+    expect(popped?.message.content).toBe("first follow-up");
+  });
 });

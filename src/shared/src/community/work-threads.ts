@@ -16,9 +16,55 @@ export const WORK_CWD_MAX_LENGTH = 1_024;
 export const WORK_BRANCH_MAX_LENGTH = 256;
 export const WORK_ERROR_MAX_LENGTH = 2_000;
 export const WORK_TURN_MAX_BLOCKS = 200;
+export const WORK_THREAD_MAX_QUEUED_PROMPTS = 8;
+export const WORK_THREAD_MAX_SUBAGENTS = 8;
 
-export const WorkThreadStatusSchema = z.enum(["idle", "running", "failed"]);
+export const WorkThreadStatusSchema = z.enum(["idle", "running", "waiting_input", "failed"]);
 export type WorkThreadStatus = z.infer<typeof WorkThreadStatusSchema>;
+
+export const WorkSessionPhaseSchema = z.enum(["cold", "starting", "running", "waiting_input", "compacting", "warm"]);
+export type WorkSessionPhase = z.infer<typeof WorkSessionPhaseSchema>;
+
+export const WorkSessionUsageSchema = z.object({
+  inputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+  cacheReadTokens: z.number().int().nonnegative().optional(),
+  cacheWriteTokens: z.number().int().nonnegative().optional(),
+  contextTokens: z.number().int().nonnegative().optional(),
+  contextWindow: z.number().int().positive().optional(),
+  contextPercent: z.number().min(0).max(100).optional(),
+});
+export type WorkSessionUsage = z.infer<typeof WorkSessionUsageSchema>;
+
+export const WorkSubagentProgressSchema = z.object({
+  id: z.string().min(1).max(128),
+  label: z.string().min(1).max(160),
+  status: z.enum(["running", "completed", "error"]),
+  detail: z.string().max(240).optional(),
+});
+export type WorkSubagentProgress = z.infer<typeof WorkSubagentProgressSchema>;
+
+export const WorkPendingInputOptionSchema = z.object({
+  id: z.string().min(1).max(64),
+  label: z.string().min(1).max(120),
+  description: z.string().max(240).optional(),
+  style: z.enum(["primary", "danger", "default"]).optional(),
+});
+export type WorkPendingInputOption = z.infer<typeof WorkPendingInputOptionSchema>;
+
+export const WorkPendingInputSchema = z.object({
+  requestId: z.string().min(1).max(128),
+  turnId: z.string().min(1).max(128),
+  kind: z.enum(["approval", "question", "plan"]),
+  title: z.string().min(1).max(200),
+  description: z.string().max(1_000).optional(),
+  toolName: z.string().max(128).optional(),
+  target: z.string().max(WORK_TOOL_TARGET_MAX_BYTES).optional(),
+  options: z.array(WorkPendingInputOptionSchema).max(8),
+  allowFreeText: z.boolean().optional(),
+  createdAt: z.string(),
+});
+export type WorkPendingInput = z.infer<typeof WorkPendingInputSchema>;
 
 export const WorkTurnTerminalStatusSchema = z.enum(["completed", "interrupted", "failed"]);
 export type WorkTurnTerminalStatus = z.infer<typeof WorkTurnTerminalStatusSchema>;
@@ -76,6 +122,7 @@ export const WorkTurnEmbedSchema = z.object({
   effort: z.string().nullable().optional(),
   status: WorkTurnTerminalStatusSchema,
   error: z.string().nullable().optional(),
+  usage: WorkSessionUsageSchema.optional(),
   blocks: z.array(WorkTurnBlockSchema),
 });
 export type WorkTurnEmbed = z.infer<typeof WorkTurnEmbedSchema>;
@@ -121,6 +168,14 @@ export const WorkProjectSummarySchema = z.object({
 });
 export type WorkProjectSummary = z.infer<typeof WorkProjectSummarySchema>;
 
+export const WorkQueuedPromptSchema = z.object({
+  id: z.string().min(1).max(64),
+  content: z.string().max(WORK_TURN_PROMPT_MAX_LENGTH),
+  attachments: z.array(WorkAttachmentRefSchema).max(10).optional(),
+  createdAt: z.string(),
+});
+export type WorkQueuedPrompt = z.infer<typeof WorkQueuedPromptSchema>;
+
 export const WorkThreadSummarySchema = z.object({
   channelId: z.string().min(1),
   title: z.string(),
@@ -134,6 +189,13 @@ export const WorkThreadSummarySchema = z.object({
   status: WorkThreadStatusSchema,
   activeTurnId: z.string().nullable(),
   lastError: z.string().nullable(),
+  pinnedAt: z.string().nullable().optional(),
+  archivedAt: z.string().nullable().optional(),
+  queuedPrompts: z.array(WorkQueuedPromptSchema).max(WORK_THREAD_MAX_QUEUED_PROMPTS).optional(),
+  lastUsage: WorkSessionUsageSchema.nullable().optional(),
+  pendingInput: WorkPendingInputSchema.nullable().optional(),
+  sessionPhase: WorkSessionPhaseSchema.optional(),
+  subagents: z.array(WorkSubagentProgressSchema).max(WORK_THREAD_MAX_SUBAGENTS).optional(),
   lastMessageAt: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -149,6 +211,10 @@ export const WorkLiveTurnSnapshotSchema = z.object({
   streamSeq: z.number().int().min(-1),
   blocks: z.array(WorkTurnBlockSchema),
   startedAt: z.string(),
+  pendingInput: WorkPendingInputSchema.nullable().optional(),
+  sessionPhase: WorkSessionPhaseSchema.optional(),
+  usage: WorkSessionUsageSchema.optional(),
+  subagents: z.array(WorkSubagentProgressSchema).max(WORK_THREAD_MAX_SUBAGENTS).optional(),
 });
 export type WorkLiveTurnSnapshot = z.infer<typeof WorkLiveTurnSnapshotSchema>;
 
@@ -184,11 +250,32 @@ export const WorkSessionCloseCommandSchema = z.object({
   channelId: z.string().min(1),
 });
 
+export const WorkSteerCommandSchema = z.object({
+  type: z.literal("work:steer"),
+  channelId: z.string().min(1),
+  turnId: z.string().min(1),
+  steerId: z.string().min(1).max(128),
+  prompt: z.string().max(WORK_TURN_PROMPT_MAX_LENGTH),
+  attachments: z.array(WorkAttachmentRefSchema).max(10).optional(),
+});
+
+export const WorkRespondCommandSchema = z.object({
+  type: z.literal("work:respond"),
+  channelId: z.string().min(1),
+  turnId: z.string().min(1),
+  requestId: z.string().min(1).max(128),
+  optionId: z.string().min(1).max(64).optional(),
+  text: z.string().max(WORK_TURN_PROMPT_MAX_LENGTH).optional(),
+  approved: z.boolean().optional(),
+});
+
 export const WorkHostCommandSchema = z.discriminatedUnion("type", [
   WorkSendCommandSchema,
   WorkStopCommandSchema,
   WorkCheckCwdCommandSchema,
   WorkSessionCloseCommandSchema,
+  WorkSteerCommandSchema,
+  WorkRespondCommandSchema,
 ]);
 export type WorkHostCommand = z.infer<typeof WorkHostCommandSchema>;
 
@@ -201,6 +288,9 @@ export const WorkSessionFrameSchema = z.object({
   resolvedModel: z.string().min(1).max(128).optional(),
   resolvedEffort: z.string().min(1).max(32).optional(),
   gitBranch: z.string().max(WORK_BRANCH_MAX_LENGTH).nullable().optional(),
+  sessionPhase: WorkSessionPhaseSchema.optional(),
+  usage: WorkSessionUsageSchema.optional(),
+  subagents: z.array(WorkSubagentProgressSchema).max(WORK_THREAD_MAX_SUBAGENTS).optional(),
 });
 
 export const WorkStreamFrameSchema = z.object({
@@ -209,6 +299,35 @@ export const WorkStreamFrameSchema = z.object({
   turnId: z.string().min(1).max(128),
   streamSeq: z.number().int().nonnegative(),
   patch: WorkStreamPatchSchema,
+});
+
+export const WorkWaitingInputFrameSchema = z.object({
+  type: z.literal("work:waiting_input"),
+  channelId: z.string().min(1).max(128),
+  turnId: z.string().min(1).max(128),
+  pendingInput: WorkPendingInputSchema.nullable(),
+});
+
+export const WorkReconcileActiveTurnSchema = z.object({
+  channelId: z.string().min(1).max(128),
+  turnId: z.string().min(1).max(128),
+  runtime: z.string().min(1).max(64),
+  model: z.string().min(1).max(128).nullable().optional(),
+  effort: z.string().min(1).max(32).nullable().optional(),
+  streamSeq: z.number().int().min(-1),
+  blocks: z.array(WorkTurnBlockSchema).max(WORK_TURN_MAX_BLOCKS),
+  startedAt: z.string(),
+  pendingInput: WorkPendingInputSchema.nullable().optional(),
+  sessionPhase: WorkSessionPhaseSchema.optional(),
+  usage: WorkSessionUsageSchema.optional(),
+  subagents: z.array(WorkSubagentProgressSchema).max(WORK_THREAD_MAX_SUBAGENTS).optional(),
+});
+export type WorkReconcileActiveTurn = z.infer<typeof WorkReconcileActiveTurnSchema>;
+
+export const WorkReconcileFrameSchema = z.object({
+  type: z.literal("work:reconcile"),
+  activeTurns: z.array(WorkReconcileActiveTurnSchema).max(64),
+  warmChannelIds: z.array(z.string().min(1).max(128)).max(64).optional(),
 });
 
 export const WorkTurnDoneFrameSchema = z.object({
@@ -222,6 +341,7 @@ export const WorkTurnDoneFrameSchema = z.object({
   resolvedEffort: z.string().min(1).max(32).optional(),
   gitBranch: z.string().max(WORK_BRANCH_MAX_LENGTH).nullable().optional(),
   externalSessionId: z.string().min(1).max(256).optional(),
+  usage: WorkSessionUsageSchema.optional(),
   error: z.string().max(WORK_ERROR_MAX_LENGTH).optional(),
 });
 
@@ -238,6 +358,8 @@ export const WorkCheckCwdResultFrameSchema = z.object({
 export const WorkUplinkFrameSchema = z.discriminatedUnion("type", [
   WorkSessionFrameSchema,
   WorkStreamFrameSchema,
+  WorkWaitingInputFrameSchema,
+  WorkReconcileFrameSchema,
   WorkTurnDoneFrameSchema,
   WorkCheckCwdResultFrameSchema,
 ]);
@@ -282,6 +404,8 @@ export const UpdateWorkThreadSchema = z.object({
   runtime: z.string().trim().min(1).max(64).optional(),
   model: z.string().trim().min(1).max(128).nullable().optional(),
   effort: z.string().trim().min(1).max(32).nullable().optional(),
+  pinned: z.boolean().optional(),
+  archived: z.boolean().optional(),
 });
 
 export const SendWorkTurnSchema = z.object({
@@ -297,6 +421,15 @@ export const SendWorkTurnSchema = z.object({
   runtime: z.string().trim().min(1).max(64).optional(),
   model: z.string().trim().min(1).max(128).nullable().optional(),
   effort: z.string().trim().min(1).max(32).nullable().optional(),
+  mode: z.enum(["send", "steer", "queue"]).optional(),
+});
+
+export const RespondWorkInputSchema = z.object({
+  requestId: z.string().min(1).max(128),
+  turnId: z.string().min(1).max(128),
+  optionId: z.string().min(1).max(64).optional(),
+  text: z.string().max(WORK_TURN_PROMPT_MAX_LENGTH).optional(),
+  approved: z.boolean().optional(),
 });
 
 let cachedEncoder: InstanceType<typeof TextEncoder> | null = null;

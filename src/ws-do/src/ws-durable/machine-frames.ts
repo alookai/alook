@@ -71,7 +71,7 @@ export async function handleCommunityMachineMessage(
   if (await handlePiiResultFrame(context, parsed, identity)) return
   if (await handleImStatusFrame(context, parsed, identity)) return
   if (await handleRuntimeModelsFrame(context, parsed, identity)) return
-  if (await handleWorkUplinkFrame(context, parsed, identity)) return
+  if (await handleWorkUplinkFrame(context, parsed, identity, ws)) return
   await handleReadyFrame(
     context,
     parsed,

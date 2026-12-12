@@ -56,14 +56,18 @@ export const workThreadMeta = sqliteTable(
     model: text("model"),
     effort: text("effort"),
     externalSessionId: text("external_session_id"),
-    status: text("status", { enum: ["idle", "running", "failed"] }).notNull().default("idle"),
+    status: text("status", { enum: ["idle", "running", "waiting_input", "failed"] }).notNull().default("idle"),
     activeTurnId: text("active_turn_id"),
     lastError: text("last_error"),
+    pinnedAt: text("pinned_at"),
+    archivedAt: text("archived_at"),
+    queuedJson: text("queued_json"),
+    lastUsageJson: text("last_usage_json"),
     createdAt: text("created_at").notNull().$defaultFn(() => new Date().toISOString()),
     updatedAt: text("updated_at").notNull().$defaultFn(() => new Date().toISOString()),
   },
   (t) => [
-    check("chk_work_thread_meta_status", sql`${t.status} IN ('idle', 'running', 'failed')`),
+    check("chk_work_thread_meta_status", sql`${t.status} IN ('idle', 'running', 'waiting_input', 'failed')`),
     index("idx_work_thread_meta_owner_updated").on(t.ownerUserId, desc(t.updatedAt)),
     index("idx_work_thread_meta_project")
       .on(t.projectId)

@@ -20,6 +20,9 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   const db = getPrimaryDb(ctx.env.DB)
   const updated = await queries.communityWorkThread.updateWorkThreadMeta(db, ctx.userId, channelId, parsed.data)
   if (!updated) return writeError("work thread not found", 404)
+  if (parsed.data.archived === true) {
+    scheduleWorkSessionClose(ctx.env, updated.machineId, channelId)
+  }
   const summary = queries.communityWorkThread.toWorkThreadSummary(updated)
   await broadcastToUserSafe(ctx.userId, {
     type: WS_EVENTS.WORK_THREAD_UPDATED,

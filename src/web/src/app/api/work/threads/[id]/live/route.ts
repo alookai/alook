@@ -12,7 +12,7 @@ export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   const db = getPrimaryDb(ctx.env.DB)
   const thread = await queries.communityWorkThread.getWorkThreadForOwner(db, ctx.userId, channelId)
   if (!thread) return writeError("work thread not found", 404)
-  const live = thread.machineId && thread.status === "running"
+  const live = thread.machineId && (thread.status === "running" || thread.status === "waiting_input")
     ? await fetchLiveWorkTurn(ctx.env, thread.machineId, channelId)
     : null
   return writeJSON({
