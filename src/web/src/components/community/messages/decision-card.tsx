@@ -453,6 +453,7 @@ export function DecisionCard({
                   className="flex min-h-11 w-full items-center gap-3 rounded-lg border px-2.5 py-2 text-left transition-colors focus-within:ring-2 focus-within:ring-ring/40 has-data-disabled:pointer-events-none has-data-disabled:opacity-60 sm:min-h-9"
                 >
                   <Checkbox
+                    aria-label="Other"
                     checked={entry.otherSelected}
                     disabled={disabled}
                     onCheckedChange={() => toggleMultiOther(question)}
@@ -464,6 +465,7 @@ export function DecisionCard({
                     maxLength={DECISION_CARD_OTHER_TEXT_MAX_LENGTH}
                     placeholder="Write your answer..."
                     aria-label={`Other answer for ${question.header ?? question.question}`}
+                    data-slot="decision-answer"
                     data-testid={tid.decisionCardOtherInput(question.id)}
                     enterKeyHint={isMultiQuestion && nextUnansweredId ? "next" : "send"}
                     onChange={(event) => updateOtherText(question.id, event.target.value)}
@@ -536,6 +538,7 @@ export function DecisionCard({
                   className="flex min-h-11 w-full items-center gap-3 rounded-lg border px-2.5 py-2 text-left transition-colors focus-within:ring-2 focus-within:ring-ring/40 has-data-disabled:pointer-events-none has-data-disabled:opacity-60 sm:min-h-9"
                 >
                   <RadioGroupItem
+                    aria-label="Other"
                     value={OTHER_RADIO_VALUE}
                     disabled={disabled}
                   />
@@ -546,6 +549,7 @@ export function DecisionCard({
                     maxLength={DECISION_CARD_OTHER_TEXT_MAX_LENGTH}
                     placeholder="Write your answer..."
                     aria-label={`Other answer for ${question.header ?? question.question}`}
+                    data-slot="decision-answer"
                     data-testid={tid.decisionCardOtherInput(question.id)}
                     enterKeyHint={isMultiQuestion && nextUnansweredId ? "next" : "send"}
                     onChange={(event) => updateOtherText(question.id, event.target.value)}

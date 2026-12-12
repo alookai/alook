@@ -1,6 +1,6 @@
 import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { expect, fn, userEvent, waitFor } from "storybook/test"
+import { expect, fn, userEvent, waitFor, within } from "storybook/test"
 import technostalgia from "@/components/brand/technostalgia-community"
 import { ForumView, ForumViewSkeleton } from "@/components/community/channels/forum/forum-view"
 import type { ForumThread } from "@/lib/community/models/message"
@@ -293,5 +293,47 @@ export const ReadOnlyAndSkeleton: Story = {
     const skSplit = canvasElement.querySelector<HTMLElement>('[data-forum-pane="skeleton-split"] [data-testid="community-forum-filter-bar"]')!
     await expect(skWide.getBoundingClientRect().height).toBeLessThanOrEqual(64)
     await expect(skSplit.getBoundingClientRect().height).toBeGreaterThan(skWide.getBoundingClientRect().height + 20)
+  },
+}
+
+export const PostActions: Story = {
+  render: () => (
+    <div className="flex h-120 w-full max-w-2xl flex-col bg-background">
+      <ForumView
+        forumChannelId="forum-actions"
+        members={SAMPLE_MEMBERS}
+        posts={SAMPLE_POSTS}
+        tag="All"
+        availableTags={SAMPLE_TAGS}
+        onTagChange={fn()}
+        onOpenPost={fn()}
+        onEditPostTags={fn()}
+        onDeletePost={fn()}
+        canEditPostTags={(post) => post.id !== "post-3"}
+        canDeletePost={(post) => post.id !== "post-2"}
+      />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const tag = await canvas.findByTestId(tid.forumThreadTagBtn("post-1"))
+    const buttons = [
+      tag,
+      canvas.getByTestId(tid.forumThreadArchiveBtn("post-1")),
+      canvas.getByTestId(tid.forumThreadDeleteBtn("post-1")),
+    ]
+    let left = tag.getBoundingClientRect().left
+    for (const button of buttons) {
+      const rect = button.getBoundingClientRect()
+      await expect(rect.width).toBe(32)
+      await expect(rect.height).toBe(32)
+      await expect(rect.left).toBeCloseTo(left)
+      left = rect.right + 2
+    }
+    await expect(canvas.queryByTestId(tid.forumThreadDeleteBtn("post-2"))).toBeNull()
+    await expect(canvas.queryByTestId(tid.forumThreadTagBtn("post-3"))).toBeNull()
+    tag.focus()
+    await waitFor(async () => expect(tag).toBeVisible())
+    tag.blur()
   },
 }

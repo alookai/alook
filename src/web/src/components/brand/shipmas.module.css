@@ -221,10 +221,6 @@
   box-shadow: 2px 2px 0 var(--shipmas-vermilion);
 }
 
-.theme [data-channel-header-icon] svg {
-  color: var(--shipmas-ink);
-}
-
 .theme [data-slot="message-header-actions"] :is([data-slot="button"], button) {
   border-radius: 3px;
   background-color: var(--shipmas-cream);

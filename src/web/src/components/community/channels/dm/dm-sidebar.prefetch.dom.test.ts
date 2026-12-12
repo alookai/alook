@@ -194,7 +194,7 @@ describe("DmSidebar navigation intent", () => {
       expect(iconSlot?.querySelector("svg")).toHaveClass("size-5")
     }
     const dmRow = view.getByTestId(tid.dmRow("dm_1"))
-    expect(dmRow).toHaveClass("px-2", "gap-3")
+    expect(dmRow).toHaveClass("px-2")
   })
 
   it("selects the intended DM only on click or Enter", async () => {
@@ -337,7 +337,9 @@ describe("DmSidebar navigation intent", () => {
     expect(dmList.querySelector('[data-slot="separator"]')).toBeNull()
   })
 
-  it("renders single-slot right-aligned pin controls with resting clearance on pinned rows and hover clearance on unpinned rows", () => {
+  it("keeps desktop pin controls separate from navigation on pinned and unpinned unread rows", () => {
+    const onPickDm = vi.fn()
+    const onTogglePinDm = vi.fn()
     const renderer = render(createElement(DmSidebar, {
       dms: [
         {
@@ -362,13 +364,12 @@ describe("DmSidebar navigation intent", () => {
         },
       ],
       activeDm: null,
-      onPickDm: vi.fn(),
+      onPickDm,
       onShowFriends: vi.fn(),
-      onTogglePinDm: vi.fn(),
+      onTogglePinDm,
     }))
 
     const pinnedRow = renderer.getByTestId(tid.dmRow("dm_pinned"))
-    expect(pinnedRow).toHaveClass("pr-10", "sm:pr-9")
     expect(pinnedRow.querySelector('[data-slot="dm-sidebar-unread-indicator"]')).not.toBeNull()
 
     const pinnedBadge = renderer.getByTestId(tid.dmPinnedBadge("dm_pinned"))
@@ -382,7 +383,6 @@ describe("DmSidebar navigation intent", () => {
     expect(pinnedButton.parentElement?.parentElement).toHaveClass("group/dm-row")
 
     const regularRow = renderer.getByTestId(tid.dmRow("dm_regular"))
-    expect(regularRow).toHaveClass("group-hover/dm-row:pr-10", "sm:group-hover/dm-row:pr-9", "group-focus-within/dm-row:pr-10", "sm:group-focus-within/dm-row:pr-9")
     expect(regularRow.querySelector('[data-slot="dm-sidebar-unread-indicator"]')).not.toBeNull()
 
     const pinButton = renderer.getByTestId(tid.dmPinToggle("dm_regular"))
@@ -390,6 +390,12 @@ describe("DmSidebar navigation intent", () => {
     expect(pinButton).toHaveClass("pointer-events-none", "opacity-0", "group-hover/dm-row:pointer-events-auto", "active:transform-none!")
     expect(pinButton.parentElement).toHaveClass("inset-y-0", "right-2", "flex", "items-center")
     expect(pinButton.parentElement?.parentElement).toHaveClass("group/dm-row")
+
+    fireEvent.click(pinButton)
+    fireEvent.click(pinnedButton)
+    expect(onTogglePinDm).toHaveBeenNthCalledWith(1, expect.objectContaining({ id: "dm_regular" }))
+    expect(onTogglePinDm).toHaveBeenNthCalledWith(2, expect.objectContaining({ id: "dm_pinned" }))
+    expect(onPickDm).not.toHaveBeenCalled()
   })
 
   it("recomputes row positions cleanly when pinning reorders DMs", () => {
@@ -479,8 +485,6 @@ describe("DmSidebar navigation intent", () => {
     const pinnedBadge = view.getByTestId(tid.dmPinnedBadge("dm_touch_pinned"))
     expect(pinnedRow.contains(pinnedBadge)).toBe(true)
     expect(pinnedRow.querySelector('[data-slot="dm-sidebar-pinned-indicator"]')).not.toBeNull()
-    expect(pinnedRow.className).not.toContain("pr-10")
-    expect(pinnedRow.className).not.toContain("sm:pr-9")
 
     fireEvent.click(pinnedBadge)
     expect(onPickDm).toHaveBeenCalledWith("dm_touch_pinned")

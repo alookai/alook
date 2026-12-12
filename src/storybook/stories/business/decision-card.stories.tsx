@@ -1,5 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
+import { expect, userEvent, within } from "storybook/test"
+import { tid } from "@/lib/community/testids"
 import { DecisionCardInputSchema, buildDecisionCardEmbed } from "@alook/shared"
+import technostalgia from "@/components/brand/technostalgia-community"
 import { Fixtures } from "../../../web/src/app/brand-visual/app-components"
 import { ChannelHeader } from "../../../web/src/components/community/channels/channel-header"
 import { DateDivider } from "../../../web/src/components/community/dividers"
@@ -131,4 +134,33 @@ export const InMessageStream: Story = {
       </ConversationFooterSlotProvider>
     </div>
   ),
+}
+
+export const TechnostalgiaAnswers: Story = {
+  decorators: [(Story, context) => (
+    <div className={`${technostalgia.theme} bg-background p-3 text-foreground`} data-tn-mode={context.globals.theme}>
+      <Story />
+    </div>
+  )],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    for (const id of ["timing", "platforms"]) {
+      if (id === "platforms") await userEvent.click(canvas.getByText("Targets"))
+      await userEvent.click(canvas.getByTestId(tid.decisionCardOtherToggle(id)))
+      const input = await canvas.findByTestId(tid.decisionCardOtherInput(id))
+      const row = canvas.getByTestId(tid.decisionCardOtherToggle(id))
+      const control = within(row).getByRole(id === "timing" ? "radio" : "checkbox", { name: "Other" })
+      await expect(input).toHaveFocus()
+      await expect(getComputedStyle(input).boxShadow).toBe("none")
+      await expect(getComputedStyle(input).backgroundColor).toBe("rgba(0, 0, 0, 0)")
+      await expect(getComputedStyle(input).marginLeft).toBe("0px")
+      await expect(getComputedStyle(row).outlineStyle).toBe("none")
+      await userEvent.tab({ shift: true })
+      await expect(control).toHaveFocus()
+      const restingBorder = getComputedStyle(row).borderColor
+      await userEvent.tab()
+      await expect(input).toHaveFocus()
+      await expect(getComputedStyle(row).borderColor).not.toBe(restingBorder)
+    }
+  },
 }

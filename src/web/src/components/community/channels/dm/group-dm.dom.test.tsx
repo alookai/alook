@@ -223,12 +223,15 @@ describe("Group DM UI primitives", () => {
     expect(badgeSlot).not.toBeNull()
     expect(badgeSlot).toHaveClass("min-w-7", "sm:min-w-6")
 
-    const workingIndicator = view.getByTestId(tid.channelRowFollowingBots("dm-working"))
-    expect(workingIndicator).toHaveClass("w-7", "justify-center", "sm:w-6")
+    const working = view.getByTestId(tid.channelRowFollowingBots("dm-working"))
+    expect(working.querySelector('[data-slot="following-bots-working"]')).toHaveClass("w-7", "justify-center", "sm:w-6")
+    expect(working.querySelector('[data-slot="following-bots-avatars"]')).toBeNull()
 
     const groupCluster = view.getByTestId(tid.channelRowFollowingBots("k7m3p9x2"))
     expect(groupCluster).not.toHaveClass("w-7")
     expect(groupCluster).toHaveClass("ml-auto")
+    expect(groupCluster.querySelector('[data-slot="following-bots-avatars"]')).not.toBeNull()
+    expect(groupCluster.querySelector('[data-slot="following-bots-working"]')).toHaveClass("w-7", "justify-center", "sm:w-6")
 
     const unreadSlot = view.getByTestId(tid.dmRow("dm-unread")).querySelector<HTMLElement>('[data-slot="dm-sidebar-unread-indicator"]')
     expect(unreadSlot).not.toBeNull()

@@ -77,12 +77,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
         active={active}
         onActivate={handleActivate}
         className={[
-          "flex w-full items-center gap-3 rounded-md px-2 py-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-          showInlinePinToggle
-            ? isPinned
-              ? "pr-10 sm:pr-9"
-              : "group-hover/dm-row:pr-10 sm:group-hover/dm-row:pr-9 group-focus-within/dm-row:pr-10 sm:group-focus-within/dm-row:pr-9"
-            : "",
+          "flex w-full items-center rounded-md px-2 py-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
           active
             ? "bg-sidebar-accent text-foreground"
             : "text-muted-foreground hover:bg-sidebar-accent/60 group-hover/dm-row:bg-sidebar-accent/60 hover:text-foreground group-hover/dm-row:text-foreground",
@@ -93,7 +88,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
         ) : (
           <Avatar label={dm.avatar} seed={dm.userId} size={32} presence={isBlocked ? undefined : dm.status} ringColor="var(--sidebar)" />
         )}
-        <div className="min-w-0 flex-1 text-left">
+        <div className="ml-3 min-w-0 flex-1 text-left">
           <div className="flex items-center gap-1.5">
             <span className="min-w-0 truncate text-sm leading-tight text-foreground">{dm.name}</span>
             {isGroup && dm.memberCount != null && (
@@ -104,31 +99,42 @@ const DmSidebarRow = memo(function DmSidebarRow({
           </div>
           <div className="truncate text-xs leading-tight text-muted-foreground">{previewText}</div>
         </div>
-        <ChannelRowFollowingBots
-          channelId={dm.id}
-          active={active}
-          showAvatars={isGroup}
-          className={isGroup || unread.showDot || isBlocked || isPinned ? undefined : "w-7 justify-center sm:w-6"}
-        />
-        {!isGroup && isBlocked && (
-          <span data-slot="dm-sidebar-blocked-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
-            <Ban className="size-4 text-destructive" />
-          </span>
-        )}
-        {unread.showDot && (
-          <span data-slot="dm-sidebar-unread-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
-            <span className="size-2 shrink-0 rounded-full bg-primary" />
-          </span>
-        )}
-        {isPinned && !showInlinePinToggle && (
-          <span data-slot="dm-sidebar-pinned-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
-            <Pin
-              data-testid={tid.dmPinnedBadge(dm.id)}
-              aria-label="Pinned"
-              className="size-3.5 shrink-0 text-primary/80"
+        <span className="inline-flex shrink-0 items-center gap-0.5 *:first:ml-3">
+          <ChannelRowFollowingBots
+            channelId={dm.id}
+            active={active}
+            showAvatars={isGroup}
+            className="gap-0.5"
+            indicatorClassName={DM_SIDEBAR_TRAILING_SLOT_CLASS}
+          />
+          {!isGroup && isBlocked && (
+            <span data-slot="dm-sidebar-blocked-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
+              <Ban className="size-4 text-destructive" />
+            </span>
+          )}
+          {unread.showDot && (
+            <span data-slot="dm-sidebar-unread-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
+              <span className="size-2 shrink-0 rounded-full bg-primary" />
+            </span>
+          )}
+          {isPinned && !showInlinePinToggle && (
+            <span data-slot="dm-sidebar-pinned-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
+              <Pin
+                data-testid={tid.dmPinnedBadge(dm.id)}
+                aria-label="Pinned"
+                className="size-3.5 shrink-0 text-primary/80"
+              />
+            </span>
+          )}
+          {showInlinePinToggle && (
+            <span
+              aria-hidden="true"
+              className={isPinned
+                ? DM_SIDEBAR_TRAILING_SLOT_CLASS
+                : "hidden w-7 group-hover/dm-row:block group-focus-within/dm-row:block sm:w-6"}
             />
-          </span>
-        )}
+          )}
+        </span>
       </CommunityNavigationLink>
       {showInlinePinToggle && (
         <div className="pointer-events-none absolute inset-y-0 right-2 flex items-center">

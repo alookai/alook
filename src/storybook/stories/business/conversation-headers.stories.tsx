@@ -11,6 +11,7 @@ import { DmHeader } from "@/components/community/channels/dm/dm-header"
 import { ThreadPanelActions } from "@/components/community/channels/thread-panel-actions"
 import { ChannelSidebarTreeOwner } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
 import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
+import shipmas from "@/components/brand/shipmas.module.css"
 import technostalgia from "@/components/brand/technostalgia-community"
 
 const GROUP_MEMBERS = [
@@ -469,4 +470,41 @@ export const MobileDefault: Story = {
 
 export const MobileTechnostalgia: Story = {
   render: () => <ConversationHeadersMatrix pack="technostalgia" mobile />,
+}
+
+function isolateShipmas(root: HTMLDivElement | null) {
+  if (!root) return
+  const surface = root.closest("[data-storybook-product-surface]")
+  const ancestors = [root.ownerDocument.body, surface].filter(
+    (node): node is HTMLElement => node instanceof HTMLElement && node.classList.contains(technostalgia.theme),
+  )
+  for (const node of ancestors) node.classList.remove(technostalgia.theme)
+  return () => {
+    for (const node of ancestors) node.classList.add(technostalgia.theme)
+  }
+}
+
+export const ShipmasBadges: Story = {
+  parameters: { docs: { story: { inline: false } } },
+  globals: { theme: "dark" },
+  render: () => (
+    <div ref={isolateShipmas} className={`${shipmas.theme} w-full max-w-2xl bg-background text-foreground`} data-server-theme="shipmas">
+      <ChannelHeader channel="release-team" kind="text" isPrivate rightPanel={null} onToggle={fn()} notifLevel="Only @mentions" onSetNotifLevel={fn()} />
+      <ChannelHeader channel="announcements" kind="forum" isReadOnly rightPanel={null} onToggle={fn()} notifLevel="Nothing" onSetNotifLevel={fn()} />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const tiles = canvasElement.querySelectorAll("[data-channel-header-icon]")
+    await expect(tiles).toHaveLength(2)
+    for (const tile of tiles) {
+      await expect(getComputedStyle(tile).backgroundColor).toBe("rgb(246, 231, 200)")
+      await expect(getComputedStyle(tile.querySelector("svg")!).color).toBe("rgb(18, 13, 9)")
+    }
+    for (const selector of ['[data-slot="channel-header-private"]', '[data-slot="channel-header-read-only"]', '[data-notif-indicator="mentions"]']) {
+      const badge = canvasElement.querySelector(selector)!
+      const glyph = badge.querySelector("svg")!
+      await expect(getComputedStyle(glyph).color).toBe(getComputedStyle(badge).color)
+      await expect(getComputedStyle(glyph).color).not.toBe(getComputedStyle(badge).backgroundColor)
+    }
+  },
 }
