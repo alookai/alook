@@ -3,7 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render } from "@/test/react-dom-harness"
 
 const policy = vi.hoisted(() => ({ disposition: vi.fn() }))
+const hoverCapable = vi.hoisted(() => ({ value: true }))
 const captures = vi.hoisted(() => ({ root: vi.fn(), trigger: vi.fn() }))
+
+vi.mock("@/hooks/use-hover-capable", () => ({
+  useHoverCapable: () => hoverCapable.value,
+}))
 
 vi.mock("@/components/runtime/authenticated-context-menu-boundary", () => ({
   useAuthenticatedContextMenuPolicy: () => policy,
@@ -86,10 +91,15 @@ function capturedNode(capture: ReturnType<typeof vi.fn>, id = "trigger") {
       if (!props) throw new Error(`Expected captured props for ${id}`)
       return props as Record<string, unknown> & {
         disabled?: boolean
+        highlightItemOnHover?: boolean
+        onOpenChange?: (open: boolean, details: { isCanceled: boolean; event?: Event }) => void
         onContextMenu: (event: unknown) => void
         onKeyDown: (event: unknown) => void
         onPointerDownCapture: (event: unknown) => void
         onPointerLeave: (event: unknown) => void
+        onTouchStart: (event: unknown) => void
+        onTouchEnd: (event: unknown) => void
+        onTouchCancel: (event: unknown) => void
       }
     },
   }
@@ -127,6 +137,7 @@ describe("ContextMenu native gesture bypass", () => {
 
   beforeEach(() => {
     policy.disposition.mockReset()
+    hoverCapable.value = true
     listeners.clear()
     addEventListener.mockClear()
     removeEventListener.mockClear()
@@ -420,5 +431,58 @@ describe("ContextMenu native gesture bypass", () => {
     expect(listeners.get("pointerup")?.size).toBe(0)
     expect(listeners.get("pointercancel")?.size).toBe(0)
     expect(listeners.get("blur")?.size).toBe(0)
+  })
+
+  it("disables hover item highlighting by default on coarse pointers while honoring explicit overrides", () => {
+    hoverCapable.value = false
+    const renderer = render(triggerTree())
+    expect(handlers(renderer).root.props.highlightItemOnHover).toBe(false)
+
+    renderer.rerender(createElement(
+      ContextMenu,
+      { highlightItemOnHover: true },
+      createElement(ContextMenuTrigger, { render: createElement("button", { id: "trigger" }) }),
+    ))
+    expect(handlers(renderer).root.props.highlightItemOnHover).toBe(true)
+
+    hoverCapable.value = true
+    renderer.rerender(triggerTree())
+    expect(handlers(renderer).root.props.highlightItemOnHover).toBe(true)
+    renderer.unmount()
+  })
+
+  it("prevents synthetic touchend clicks only when a touch hold opened the menu", () => {
+    const renderer = render(triggerTree())
+    const { root, trigger } = handlers(renderer)
+
+    // Short tap without opening: must NOT call preventDefault on touchend.
+    const shortEnd = { touches: [], preventDefault: vi.fn() }
+    trigger.props.onTouchStart({ touches: [{ identifier: 1 }] })
+    trigger.props.onTouchEnd(shortEnd)
+    expect(shortEnd.preventDefault).not.toHaveBeenCalled()
+
+    // Long press that opens menu: touchend prevents synthetic mouse/click synthesis.
+    const longEnd = { touches: [], preventDefault: vi.fn() }
+    trigger.props.onTouchStart({ touches: [{ identifier: 1 }] })
+    root.props.onOpenChange?.(true, { isCanceled: false, event: { type: "touchstart" } as Event })
+    trigger.props.onTouchEnd(longEnd)
+    expect(longEnd.preventDefault).toHaveBeenCalledOnce()
+
+    // Canceled open must NOT suppress touchend.
+    const canceledEnd = { touches: [], preventDefault: vi.fn() }
+    trigger.props.onTouchStart({ touches: [{ identifier: 1 }] })
+    root.props.onOpenChange?.(true, { isCanceled: true, event: { type: "touchstart" } as Event })
+    trigger.props.onTouchEnd(canceledEnd)
+    expect(canceledEnd.preventDefault).not.toHaveBeenCalled()
+
+    // Menu closed before lift (e.g., drag handoff) must NOT suppress touchend.
+    const dragEnd = { touches: [], preventDefault: vi.fn() }
+    trigger.props.onTouchStart({ touches: [{ identifier: 1 }] })
+    root.props.onOpenChange?.(true, { isCanceled: false, event: { type: "contextmenu" } as Event })
+    root.props.onOpenChange?.(false, { isCanceled: false })
+    trigger.props.onTouchEnd(dragEnd)
+    expect(dragEnd.preventDefault).not.toHaveBeenCalled()
+
+    renderer.unmount()
   })
 })

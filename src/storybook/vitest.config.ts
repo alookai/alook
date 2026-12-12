@@ -68,6 +68,47 @@ export default defineConfig({
           },
         },
       },
+      {
+        resolve: {
+          alias: [
+            { find: "@", replacement: resolve(here, "../web/src") },
+            { find: "@blog", replacement: resolve(here, "../web/blog/src") },
+          ],
+          dedupe: ["react", "react-dom", "@tanstack/react-query", "@tanstack/react-store", "@tanstack/store"],
+        },
+        optimizeDeps: {
+          include: [
+            "react",
+            "react-dom",
+            "react-dom/client",
+            "react/jsx-runtime",
+            "react/jsx-dev-runtime",
+            "@alook/web > @tanstack/react-store > use-sync-external-store/shim/with-selector.js",
+          ],
+        },
+        css: {
+          postcss: here,
+        },
+        define: {
+          "process.env.NEXT_PUBLIC_APP_URL": JSON.stringify(""),
+        },
+        test: {
+          name: "mobile-touch-interactions",
+          include: ["audit/**/*.browser.test.tsx"],
+          testTimeout: 30_000,
+          browser: {
+            enabled: true,
+            headless: true,
+            provider: playwright({
+              contextOptions: {
+                hasTouch: true,
+                isMobile: true,
+              },
+            }),
+            instances: [{ browser: "chromium", viewport: { width: 390, height: 844 } }],
+          },
+        },
+      },
     ],
   },
 })

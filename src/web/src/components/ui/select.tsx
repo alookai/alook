@@ -3,6 +3,7 @@
 import * as React from "react"
 import { Select as SelectPrimitive } from "@base-ui/react/select"
 
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useSafeAreaBoundary } from "@/hooks/use-safe-area-boundary"
 
 import { cn } from "@/lib/utils"
@@ -11,9 +12,10 @@ import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from
 import { NativeBackRoot, useNativeBackPopupRender, useNativeBackRoot } from "./native-back-layer"
 import { useBaseUiPortalContainer } from "@/lib/theme/portal-container"
 
-function Select<Value, Multiple extends boolean | undefined = false>({ ...props }: SelectPrimitive.Root.Props<Value, Multiple>) {
+function Select<Value, Multiple extends boolean | undefined = false>({ highlightItemOnHover, ...props }: SelectPrimitive.Root.Props<Value, Multiple>) {
   const back = useNativeBackRoot(props.onOpenChangeComplete)
-  return <NativeBackRoot value={back.owner}><SelectPrimitive.Root {...props} onOpenChangeComplete={back.complete} /></NativeBackRoot>
+  const hoverCapable = useHoverCapable()
+  return <NativeBackRoot value={back.owner}><SelectPrimitive.Root highlightItemOnHover={highlightItemOnHover ?? hoverCapable} {...props} onOpenChangeComplete={back.complete} /></NativeBackRoot>
 }
 
 function SelectGroup({ className, ...props }: SelectPrimitive.Group.Props) {
@@ -146,7 +148,7 @@ function SelectItem({
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(
-        "relative flex w-full cursor-default items-center gap-2 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
+        "relative flex w-full cursor-default touch-manipulation items-center gap-2 rounded-md py-1 pr-8 pl-1.5 text-sm outline-hidden select-none pointer-coarse:cursor-pointer focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
         className
       )}
       {...props}

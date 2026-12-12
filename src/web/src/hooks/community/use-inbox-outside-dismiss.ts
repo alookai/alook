@@ -41,6 +41,7 @@ const PORTALED_CHILD_OVERLAY_SELECTOR = [
   "[data-slot='alert-dialog-overlay']",
   "[data-slot='sheet-overlay']",
   "[data-slot='popover-backdrop']",
+  "[data-slot='context-menu-backdrop']",
   ".app-safe-overlay-viewport",
   "[data-sonner-toast]",
 ].join(",")

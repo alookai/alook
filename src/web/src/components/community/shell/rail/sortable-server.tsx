@@ -84,6 +84,7 @@ function SortableServerImpl({
       className="group relative flex w-full justify-center"
       onPointerEnter={activate}
       onPointerDownCapture={activate}
+      onTouchStartCapture={activate}
       onFocusCapture={activate}
       onKeyDownCapture={(event) => { activate?.(); if (isKeyboardContextMenu(event.nativeEvent)) dnd?.resumeClick() }}
       onContextMenuCapture={activate}

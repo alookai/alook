@@ -1,7 +1,7 @@
 import { createElement } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
-import { fireEvent, render, screen, setupUser } from "@/test/react-dom-harness"
+import { act, fireEvent, render, screen, setupUser } from "@/test/react-dom-harness"
 import { DmSidebar, DmSidebarSkeleton } from "./dm-sidebar"
 
 describe("DmSidebar navigation intent", () => {
@@ -392,6 +392,60 @@ describe("DmSidebar navigation intent", () => {
     expect(rowWrapper("dm_c").style.transform).toContain("0px")
     expect(rowWrapper("dm_a").style.transform).toContain("48px")
     expect(view.getByTestId(tid.dmPinnedBadge("dm_c"))).toBeInTheDocument()
+  })
+
+  it("opens lazy DM pin menu via touch long-press, suppresses release click, and pins on first tap", async () => {
+    vi.useFakeTimers()
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: !query.includes("hover: hover"),
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia
+    try {
+      const onPickDm = vi.fn()
+      const onTogglePinDm = vi.fn()
+      const dm = {
+        id: "dm_touch",
+        userId: "user_touch",
+        name: "Maya",
+        avatar: "M",
+        status: "online" as const,
+        preview: "Tap once to pin",
+        pinnedAt: null,
+      }
+      const view = render(createElement(DmSidebar, {
+        dms: [dm],
+        activeDm: null,
+        onPickDm,
+        onShowFriends: vi.fn(),
+        onTogglePinDm,
+      }))
+      const row = view.getByTestId(tid.dmRow("dm_touch"))
+      const touch = { identifier: 1, clientX: 80, clientY: 40, target: row }
+
+      fireEvent.touchStart(row, { touches: [touch], targetTouches: [touch], changedTouches: [touch] })
+      await act(async () => { vi.advanceTimersByTime(1100) })
+
+      const pinItem = screen.getByRole("menuitem", { name: "Pin to top" })
+      const releaseAllowed = fireEvent.touchEnd(row, { touches: [], targetTouches: [], changedTouches: [touch] })
+      expect(releaseAllowed).toBe(false)
+      expect(onPickDm).not.toHaveBeenCalled()
+
+      fireEvent.mouseMove(pinItem)
+      expect(pinItem).not.toHaveAttribute("data-highlighted")
+
+      fireEvent.click(pinItem)
+      expect(onTogglePinDm).toHaveBeenCalledExactlyOnceWith(dm)
+    } finally {
+      window.matchMedia = originalMatchMedia
+      vi.useRealTimers()
+    }
   })
 })
 

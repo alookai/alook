@@ -4,6 +4,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import * as React from "react"
 import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu"
 
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useSafeAreaBoundary } from "@/hooks/use-safe-area-boundary"
 
 import { cn } from "@/lib/utils"
@@ -30,6 +31,9 @@ type NativeContextGestureController = {
   current(): NativeContextGesture | null
   arm(event: React.PointerEvent<HTMLElement>): void
   clear(token: number): void
+  beginTouch(): void
+  finishTouch(event: React.TouchEvent<HTMLElement>): void
+  cancelTouch(): void
 }
 
 const NativeContextGestureContext = React.createContext<NativeContextGestureController | null>(null)
@@ -58,12 +62,37 @@ export function nativeContextGestureMatches(
   return gesture.pointerId === null || pointerId === null || gesture.pointerId === pointerId
 }
 
-function ContextMenu({ disabled, ...props }: ContextMenuPrimitive.Root.Props) {
+function ContextMenu({
+  disabled,
+  highlightItemOnHover,
+  onOpenChange,
+  ...props
+}: ContextMenuPrimitive.Root.Props) {
   const back = useNativeBackRoot(props.onOpenChangeComplete)
   const policy = useAuthenticatedContextMenuPolicy()
+  const hoverCapable = useHoverCapable()
   const nextTokenRef = React.useRef(0)
   const gestureRef = React.useRef<NativeContextGesture | null>(null)
+  const touchActiveRef = React.useRef(false)
+  const openedDuringTouchRef = React.useRef(false)
   const [gesture, setGesture] = useAtom(useCreateAtom<NativeContextGesture | null>(null))
+
+  const beginTouch = React.useCallback(() => {
+    touchActiveRef.current = true
+    openedDuringTouchRef.current = false
+  }, [])
+
+  const finishTouch = React.useCallback((event: React.TouchEvent<HTMLElement>) => {
+    if (event.touches.length > 0) return
+    if (openedDuringTouchRef.current) event.preventDefault()
+    touchActiveRef.current = false
+    openedDuringTouchRef.current = false
+  }, [])
+
+  const cancelTouch = React.useCallback(() => {
+    touchActiveRef.current = false
+    openedDuringTouchRef.current = false
+  }, [])
 
   const clear = React.useCallback((token: number) => {
     if (gestureRef.current?.token !== token) return
@@ -115,14 +144,29 @@ function ContextMenu({ disabled, ...props }: ContextMenuPrimitive.Root.Props) {
     current: () => gestureRef.current,
     arm,
     clear,
-  }), [arm, clear])
+    beginTouch,
+    finishTouch,
+    cancelTouch,
+  }), [arm, beginTouch, cancelTouch, clear, finishTouch])
 
   return (
     <NativeBackRoot value={back.owner}><NativeContextGestureContext.Provider value={controller}>
       <ContextMenuPrimitive.Root
         data-slot="context-menu"
         disabled={disabled || gesture !== null}
+        highlightItemOnHover={highlightItemOnHover ?? hoverCapable}
         {...props}
+        onOpenChange={(nextOpen, details) => {
+          onOpenChange?.(nextOpen, details)
+          if (details.isCanceled) return
+          if (nextOpen) {
+            if (touchActiveRef.current || details.event?.type.startsWith("touch")) {
+              openedDuringTouchRef.current = true
+            }
+          } else {
+            openedDuringTouchRef.current = false
+          }
+        }}
         onOpenChangeComplete={back.complete}
       />
     </NativeContextGestureContext.Provider></NativeBackRoot>
@@ -142,6 +186,9 @@ function ContextMenuTrigger({
   onPointerLeave,
   onContextMenu,
   onKeyDown,
+  onTouchStart,
+  onTouchEnd,
+  onTouchCancel,
   ...props
 }: ContextMenuPrimitive.Trigger.Props) {
   const policy = useAuthenticatedContextMenuPolicy()
@@ -160,6 +207,19 @@ function ContextMenuTrigger({
         if (gesture && gesture.source === event.currentTarget) {
           gestureController?.clear(gesture.token)
         }
+      }}
+      onTouchStart={(event) => {
+        if (event.touches.length === 1) gestureController?.beginTouch()
+        else gestureController?.cancelTouch()
+        onTouchStart?.(event)
+      }}
+      onTouchEnd={(event) => {
+        onTouchEnd?.(event)
+        gestureController?.finishTouch(event)
+      }}
+      onTouchCancel={(event) => {
+        onTouchCancel?.(event)
+        gestureController?.cancelTouch()
       }}
       onContextMenu={(event) => {
         onContextMenu?.(event)
@@ -191,6 +251,8 @@ function ContextMenuTrigger({
   )
 }
 
+const contextMenuSubContext = React.createContext(false)
+
 function ContextMenuSafeAreaPositioner(
   props: ContextMenuPrimitive.Positioner.Props,
 ) {
@@ -216,6 +278,7 @@ function ContextMenuContent({
     ContextMenuPrimitive.Positioner.Props,
     "align" | "alignOffset" | "side" | "sideOffset"
   >) {
+  const isSubmenu = React.useContext(contextMenuSubContext)
   const renderPopup = useNativeBackPopupRender<ContextMenuPrimitive.Popup.State>(render)
   const popupRef = React.useRef<HTMLDivElement>(null)
   const mergedRef = useOverlayPopupRef(popupRef, ref)
@@ -223,6 +286,12 @@ function ContextMenuContent({
   const portalContainer = useBaseUiPortalContainer()
   return (
     <ContextMenuPrimitive.Portal container={portalContainer}>
+      {!isSubmenu && (
+        <ContextMenuPrimitive.Backdrop
+          data-slot="context-menu-backdrop"
+          className="fixed inset-0 z-50"
+        />
+      )}
       <ContextMenuSafeAreaPositioner
         className="isolate z-50 outline-none"
         align={align}
@@ -292,7 +361,7 @@ function ContextMenuItem({
       data-inset={inset}
       data-variant={variant}
       className={cn(
-        "group/context-menu-item relative flex cursor-default items-center gap-2 rounded-md px-2 py-2 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 focus:*:[svg]:text-accent-foreground data-[variant=destructive]:*:[svg]:text-destructive",
+        "group/context-menu-item relative flex cursor-default touch-manipulation items-center gap-2 rounded-md px-2 py-2 text-sm outline-hidden select-none pointer-coarse:cursor-pointer focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 focus:*:[svg]:text-accent-foreground data-[variant=destructive]:*:[svg]:text-destructive",
         className
       )}
       {...props}
@@ -300,10 +369,13 @@ function ContextMenuItem({
   )
 }
 
-function ContextMenuSub({ ...props }: ContextMenuPrimitive.SubmenuRoot.Props) {
+function ContextMenuSub({ highlightItemOnHover, ...props }: ContextMenuPrimitive.SubmenuRoot.Props) {
   const back = useNativeBackRoot(props.onOpenChangeComplete)
+  const hoverCapable = useHoverCapable()
   return (
-    <NativeBackRoot value={back.owner}><ContextMenuPrimitive.SubmenuRoot data-slot="context-menu-sub" {...props} onOpenChangeComplete={back.complete} /></NativeBackRoot>
+    <contextMenuSubContext.Provider value={true}>
+      <NativeBackRoot value={back.owner}><ContextMenuPrimitive.SubmenuRoot data-slot="context-menu-sub" highlightItemOnHover={highlightItemOnHover ?? hoverCapable} {...props} onOpenChangeComplete={back.complete} /></NativeBackRoot>
+    </contextMenuSubContext.Provider>
   )
 }
 
@@ -320,7 +392,7 @@ function ContextMenuSubTrigger({
       data-slot="context-menu-sub-trigger"
       data-inset={inset}
       className={cn(
-        "flex cursor-default items-center gap-2 rounded-md px-2 py-2 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-open:bg-accent data-open:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "flex cursor-default touch-manipulation items-center gap-2 rounded-md px-2 py-2 text-sm outline-hidden select-none pointer-coarse:cursor-pointer focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-open:bg-accent data-open:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}
@@ -360,7 +432,7 @@ function ContextMenuCheckboxItem({
       data-slot="context-menu-checkbox-item"
       data-inset={inset}
       className={cn(
-        "relative flex cursor-default items-center gap-2 rounded-md py-2 pr-8 pl-2 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative flex cursor-default touch-manipulation items-center gap-2 rounded-md py-2 pr-8 pl-2 text-sm outline-hidden select-none pointer-coarse:cursor-pointer focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       checked={checked}
@@ -401,7 +473,7 @@ function ContextMenuRadioItem({
       data-slot="context-menu-radio-item"
       data-inset={inset}
       className={cn(
-        "relative flex cursor-default items-center gap-2 rounded-md py-2 pr-8 pl-2 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative flex cursor-default touch-manipulation items-center gap-2 rounded-md py-2 pr-8 pl-2 text-sm outline-hidden select-none pointer-coarse:cursor-pointer focus:bg-accent focus:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}

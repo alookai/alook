@@ -605,8 +605,10 @@
   transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 
-.bubbleButton:hover {
-  background: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+  .bubbleButton:hover {
+    background: var(--accent);
+  }
 }
 
 .bubbleButton[data-active="true"] {
@@ -641,9 +643,14 @@
   cursor: pointer;
 }
 
-.slashItem:hover,
 .slashItem[data-selected="true"] {
   background: var(--accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .slashItem:hover {
+    background: var(--accent);
+  }
 }
 
 .slashHint {

@@ -73,6 +73,7 @@ const FriendRow = memo(function FriendRow({
       onPointerDownCapture={(event) => {
         if (event.button === 2 || (event.button === 0 && event.ctrlKey)) selectTarget()
       }}
+      onTouchStartCapture={selectTarget}
       onContextMenuCapture={selectTarget}
       onKeyDownCapture={(event) => {
         if (isKeyboardContextMenu(event.nativeEvent)) selectTarget()
@@ -519,6 +520,7 @@ export function FriendsPage({
                 }}
               >
                 <ContextMenuTrigger
+                  onTouchStartCapture={() => handleSelectContextFriend(null)}
                   render={
                     <div
                       ref={friendsVirtualizer.containerRef}
