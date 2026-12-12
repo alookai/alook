@@ -2,7 +2,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { LocalClonesError, LocalClonesStore } from "./store.js";
+import { CLONE_HANDLE_RE, inferSenderRole } from "./jsonl-log.js";
+import { LocalClonesError, LocalClonesStore, extractMentionTargets } from "./store.js";
 
 const tmpDirs: string[] = [];
 
@@ -738,6 +739,102 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     }
     const c2 = store2.createClone("bot-m", "Elwira#8700", "Fresh after rebuild");
     expect(c2.handle.toLowerCase()).not.toBe(c1.handle.toLowerCase());
+    store2.closeAll();
+  });
+
+  it("supports bots with spaces in display name (Evan You#6524 -> Evan You#6524#XXXX) for mentions, side threads, inferSenderRole, and retained usedHandles across restart", () => {
+    const dir = makeStateDir();
+    const mainHandle = "Evan You#6524";
+    const store1 = new LocalClonesStore(dir, { maxClonesPerAgent: 3 });
+
+    const c1 = store1.createClone("bot-evan", mainHandle, "Handle spaces in display name");
+    const c2 = store1.createClone("bot-evan", mainHandle, "Unmentioned sibling");
+    expect(c1.handle).toMatch(/^Evan You#6524#\d{4}$/);
+    expect(CLONE_HANDLE_RE.test(c1.handle)).toBe(true);
+    expect(CLONE_HANDLE_RE.test(mainHandle)).toBe(false);
+    expect(CLONE_HANDLE_RE.test("Evan\nYou#6524#5678")).toBe(false);
+    expect(CLONE_HANDLE_RE.test("Evan #6524#5678")).toBe(false);
+
+    // Boundary & space-aware extraction parity with cloud community-mentions
+    expect([...extractMentionTargets(`Hey @${c1.handle}, cc @${mainHandle}`).handlesLower].sort()).toEqual(
+      [c1.handle.toLowerCase(), mainHandle.toLowerCase()].sort(),
+    );
+    expect([...extractMentionTargets(`foo@${c1.handle} \\@${c1.handle} /@${c1.handle} @${c1.handle}extra`).handlesLower]).toEqual([]);
+
+    // Open thread #1, then mention spaced clone c1 in side thread #1 -> wakes c1 (not c2) and enrolls c1 in thread #1
+    store1.appendMessage("bot-evan", {
+      senderHandle: mainHandle,
+      isMain: true,
+      mainHandle,
+      threadSeq: null,
+      text: "Spaced bot task root",
+    });
+    const handoff = store1.appendMessage("bot-evan", {
+      senderHandle: mainHandle,
+      isMain: true,
+      mainHandle,
+      threadSeq: 1,
+      text: `@${c1.handle} please review`,
+    });
+    expect(handoff.wakeTargets).toEqual([c1.handle]);
+
+    // Follow-up in thread #1 without @mention still wakes c1 via persisted cloneThreads
+    const followUp = store1.appendMessage("bot-evan", {
+      senderHandle: mainHandle,
+      isMain: true,
+      mainHandle,
+      threadSeq: 1,
+      text: "Any updates?",
+    });
+    expect(followUp.wakeTargets).toEqual([c1.handle]);
+
+    // Spaced clone replies mentioning spaced main -> wakes main
+    const reply = store1.appendMessage("bot-evan", {
+      senderHandle: c1.handle,
+      isMain: false,
+      mainHandle,
+      threadSeq: 1,
+      text: `@${mainHandle} review complete`,
+    });
+    expect(reply.wakeTargets).toEqual([mainHandle]);
+
+    // Legacy JSONL record without senderRole: inferSenderRole classifies spaced clone as "clone" and spaced main as "main"
+    expect(inferSenderRole({ seq: 10, threadSeq: 1, sender: c1.handle, text: "hi", time: new Date().toISOString() }, c1.handle)).toBe("clone");
+    expect(inferSenderRole({ seq: 11, threadSeq: 1, sender: mainHandle, text: "hi", time: new Date().toISOString() }, mainHandle)).toBe("main");
+
+    // Mention c2 (never spoke!) then delete c2 -> retained mention must stay reserved in usedHandles across restart
+    store1.appendMessage("bot-evan", {
+      senderHandle: mainHandle,
+      isMain: true,
+      mainHandle,
+      threadSeq: 1,
+      text: `FYI @${c2.handle}`,
+    });
+    expect(store1.deleteClone("bot-evan", c2.handle)?.handle).toBe(c2.handle);
+    store1.closeAll();
+
+    // Strip senderRole from JSONL to exercise legacy reload classification + retained spaced mention extraction
+    const jsonlPath = path.join(dir, "bot-evan.jsonl");
+    const strippedLines = fs.readFileSync(jsonlPath, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => {
+        const obj = JSON.parse(line) as Record<string, unknown>;
+        delete obj.senderRole;
+        return JSON.stringify(obj);
+      })
+      .join("\n") + "\n";
+    fs.writeFileSync(jsonlPath, strippedLines, "utf8");
+
+    const store2 = new LocalClonesStore(dir, { maxClonesPerAgent: 3 });
+    store2.readHistory("bot-evan", { threadSeq: null });
+    const internals = (store2 as unknown as {
+      agents: Map<string, { index: Array<{ senderLower: string; senderRole: string }>; usedHandles: Set<string> }>;
+    }).agents.get("bot-evan")!;
+    expect(internals.index.some((e) => e.senderLower === c1.handle.toLowerCase() && e.senderRole === "clone")).toBe(true);
+    expect(internals.index.some((e) => e.senderLower === mainHandle.toLowerCase() && e.senderRole === "main")).toBe(true);
+    expect(internals.usedHandles.has(c1.handle.toLowerCase())).toBe(true);
+    expect(internals.usedHandles.has(c2.handle.toLowerCase())).toBe(true);
     store2.closeAll();
   });
 });

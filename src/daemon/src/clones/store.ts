@@ -197,7 +197,7 @@ export class LocalClonesStore {
     const raw = fs.readFileSync(state.filePath, "utf8");
     if (!raw.toLowerCase().includes(`@${lower}`)) return false;
     return readEntriesFromFile(state.filePath, state.index).some(
-      (msg) => extractMentionTargets(msg.text).handlesLower.has(lower),
+      (msg) => extractMentionTargets(msg.text, [lower]).handlesLower.has(lower),
     );
   }
 
@@ -561,7 +561,10 @@ export class LocalClonesStore {
     // - Root (`threadSeq === null`): all members (main + all clones, excluding sender).
     // - Side thread (`threadSeq !== null`): main + existing thread participants + newly
     //   `@handle` / `@everyone` mentioned clones (excluding sender).
-    const { everyone, handlesLower } = extractMentionTargets(text);
+    const { everyone, handlesLower } = extractMentionTargets(text, [
+      mainNorm,
+      ...[...state.clones.values()].map((c) => c.handle),
+    ]);
     const wakesMain = senderLower !== mainLower;
     const wakeClones: string[] = [];
 

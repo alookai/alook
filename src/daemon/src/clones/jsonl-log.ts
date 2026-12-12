@@ -1,13 +1,32 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
+import { isMentionEndBoundary, isMentionStartBoundary } from "@alook/shared";
 import { LOCAL_CLONES_REF, type Message } from "../server/contract.js";
 
-export const CLONE_HANDLE_RE = /^[^@\s#]+#\d{4,}#\d{4}$/;
-const MENTION_HANDLE_EXCLUDED = String.raw`\s@#([{}"',!?;:)\]/，。！？；：、（）【】《》「」`;
-const MENTION_RE = new RegExp(
-  `(?<![A-Za-z0-9._%+-])@(everyone|[^${MENTION_HANDLE_EXCLUDED}]+#\\d{4,}(?:#\\d{4})?)(?![A-Za-z0-9_#])`,
-  "gi",
-);
+// Mirrors @alook/shared `validateCommunityName` / `chat-syntax-plugin.ts`:
+// display names forbid `#`, `@`, and C0/C1 control chars, are trimmed non-empty,
+// and may contain internal spaces and Unicode characters.
+export const CLONE_HANDLE_RE =
+  /^[^@#\x00-\x1f\x7f-\x9f\s](?:[^@#\x00-\x1f\x7f-\x9f]*[^@#\x00-\x1f\x7f-\x9f\s])?#\d{4,}#\d{4}$/;
+const MENTION_EVERYONE_RE = /@everyone/gi;
+const MENTION_HANDLE_RE =
+  /@([^@#\x00-\x1f\x7f-\x9f\s](?:[^@#\x00-\x1f\x7f-\x9f]*[^@#\x00-\x1f\x7f-\x9f\s])?#\d{4,}(?:#\d{4})?)/g;
+
+function isEscapedStart(content: string, at: number): boolean {
+  let start = at;
+  while (start > 0 && content[start - 1] === "\\") start -= 1;
+  return (at - start) % 2 === 1;
+}
+
+function isLocalMentionStart(text: string, at: number): boolean {
+  if (at > 0 && text[at - 1] === "/") return false;
+  return isMentionStartBoundary(text.slice(0, at)) && !isEscapedStart(text, at);
+}
+
+function isLocalMentionEnd(suffix: string, allowHashSuffix: boolean): boolean {
+  if (!allowHashSuffix && suffix.startsWith("#")) return false;
+  return isMentionEndBoundary(suffix);
+}
 
 export function normalizeHandle(raw: string): string {
   return raw.trim().replace(/^@+/, "");
@@ -53,20 +72,67 @@ export function toWireMessage(row: StoredLocalMessage): Message {
 }
 
 /**
- * Extract `@handle` mentions from text (matches `name#1234`, `name#1234#5678`, and `everyone`).
+ * Extract `@handle` mentions from text (matches `name#1234`, `name#1234#5678`,
+ * spaced display names like `Evan You#6524#5678`, and `everyone`), matching
+ * cloud Alook's `community-mentions.ts` / `chat-syntax-plugin.ts` rules.
+ *
+ * When `knownHandles` is supplied, matches those handles longest-first with
+ * exact boundary checks; otherwise scans with the space-aware cloud handle regex.
  */
-export function extractMentionTargets(text: string): { everyone: boolean; handlesLower: Set<string> } {
+export function extractMentionTargets(
+  text: string,
+  knownHandles?: readonly string[],
+): { everyone: boolean; handlesLower: Set<string> } {
   const handlesLower = new Set<string>();
   let everyone = false;
-  MENTION_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = MENTION_RE.exec(text)) !== null) {
-    const token = match[1]!.toLowerCase();
-    if (token === "everyone") {
+  if (!text || !text.includes("@")) return { everyone, handlesLower };
+
+  MENTION_EVERYONE_RE.lastIndex = 0;
+  let evMatch: RegExpExecArray | null;
+  while ((evMatch = MENTION_EVERYONE_RE.exec(text)) !== null) {
+    const at = evMatch.index;
+    const suffix = text.slice(at + evMatch[0].length);
+    if (isLocalMentionStart(text, at) && isLocalMentionEnd(suffix, true)) {
       everyone = true;
-    } else {
-      handlesLower.add(token);
+      break;
     }
+  }
+
+  if (knownHandles !== undefined) {
+    const sorted = [...new Set(
+      knownHandles.map((h) => normalizeHandle(h).toLowerCase()).filter(Boolean),
+    )].sort((a, b) => b.length - a.length);
+    if (sorted.length > 0) {
+      const lower = text.toLowerCase();
+      let i = 0;
+      while (i < text.length) {
+        const at = text.indexOf("@", i);
+        if (at === -1) break;
+        if (!isLocalMentionStart(text, at)) {
+          i = at + 1;
+          continue;
+        }
+        let matchedLen = 0;
+        for (const handle of sorted) {
+          if (lower.slice(at + 1, at + 1 + handle.length) !== handle) continue;
+          if (!isLocalMentionEnd(text.slice(at + 1 + handle.length), false)) continue;
+          handlesLower.add(handle);
+          matchedLen = handle.length;
+          break;
+        }
+        i = matchedLen > 0 ? at + 1 + matchedLen : at + 1;
+      }
+    }
+    return { everyone, handlesLower };
+  }
+
+  MENTION_HANDLE_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = MENTION_HANDLE_RE.exec(text)) !== null) {
+    const at = match.index;
+    const suffix = text.slice(at + match[0].length);
+    if (!isLocalMentionStart(text, at) || !isLocalMentionEnd(suffix, false)) continue;
+    handlesLower.add(match[1]!.toLowerCase());
   }
   return { everyone, handlesLower };
 }

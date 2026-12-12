@@ -2292,4 +2292,93 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       vi.useRealTimers();
     }
   });
+
+  it("supports spaced mainHandle (Evan You#6524) end-to-end: wake on @Evan You#6524#XXXX in side thread, reply to @Evan You#6524, hibernate/restart lazy-resume, and delete", async () => {
+    const stateDir = makeTmpDir("alook-clones-spaced-state-");
+    const mainDir = makeTmpDir("alook-clones-spaced-main-");
+    const mainHandle = "Evan You#6524";
+    const broker1 = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const sessions1: FakeCloneSession[] = [];
+    const mainWakes1: string[] = [];
+
+    const runtime1 = new LocalCloneRuntime({
+      stateDir,
+      broker: broker1,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: mainHandle,
+        name: "Evan You",
+        runnerKey: "rk_evan",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async () => {
+        const s = new FakeCloneSession();
+        sessions1.push(s);
+        return s;
+      },
+      deliverToMain: (_agentId, msg) => {
+        mainWakes1.push(msg.text);
+        return true;
+      },
+    });
+
+    runtime1.sendMessage("bot-evan", { isMain: true }, { threadSeq: null, text: "Task root #1" });
+    const c1 = await runtime1.createClone("bot-evan", "Work on spaced-name fix");
+    expect(c1.handle).toMatch(/^Evan You#6524#\d{4}$/);
+
+    // Mention spaced clone in side thread #1 -> wakes clone session
+    runtime1.sendMessage("bot-evan", { isMain: true }, { threadSeq: 1, text: `@${c1.handle} run check` });
+    await vi.waitFor(() => expect(sessions1[0]!.sent).toHaveLength(1));
+    expect(sessions1[0]!.sent[0]).toContain("run check");
+    const cloneBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(sessions1[0]!.sent[0]!)![1]!;
+    sessions1[0]!.emit({ type: "session_started", externalSessionId: "evan-sess-1" });
+    sessions1[0]!.emit({ type: "turn_started" });
+
+    // Clone replies mentioning spaced mainHandle -> wakes main bot
+    runtime1.sendMessage("bot-evan", { isMain: false, cloneHandle: c1.handle }, {
+      threadSeq: 1,
+      text: `@${mainHandle} all green`,
+      ack: cloneBeacon,
+    });
+    expect(mainWakes1.some((w) => w.includes("all green"))).toBe(true);
+    sessions1[0]!.emit({ type: "turn_completed" });
+    await runtime1.closeAll();
+
+    // Restart: follow-up in side thread #1 without @mention still lazy-resumes Evan You#6524#XXXX
+    const broker2 = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const sessions2: FakeCloneSession[] = [];
+    const resumeIds2: Array<string | undefined> = [];
+    const runtime2 = new LocalCloneRuntime({
+      stateDir,
+      broker: broker2,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: mainHandle,
+        name: "Evan You",
+        runnerKey: "rk_evan",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async ({ resumeSessionId }) => {
+        resumeIds2.push(resumeSessionId);
+        const s = new FakeCloneSession();
+        sessions2.push(s);
+        return s;
+      },
+      deliverToMain: () => true,
+    });
+
+    runtime2.sendMessage("bot-evan", { isMain: true }, { threadSeq: 1, text: "Follow-up after restart" });
+    await vi.waitFor(() => expect(sessions2).toHaveLength(1));
+    expect(resumeIds2).toEqual(["evan-sess-1"]);
+    await vi.waitFor(() => expect(sessions2[0]!.sent).toHaveLength(1));
+    expect(sessions2[0]!.sent[0]).toContain("Follow-up after restart");
+
+    await expect(runtime2.deleteClone("bot-evan", c1.handle)).resolves.toEqual({ deleted: true, handle: c1.handle });
+    expect(runtime2.store.listClones("bot-evan")).toEqual([]);
+    await runtime2.closeAll();
+  });
 });
