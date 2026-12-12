@@ -122,11 +122,17 @@ export function CommunityInviteCard({
       >
         <Skeleton className="size-12 shrink-0 rounded-lg" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <Skeleton className="h-3 w-32 rounded" />
-          <Skeleton className="h-4 w-24 rounded" />
-          <Skeleton className="h-3 w-16 rounded" />
+          <div className="flex h-lh items-center text-xs">
+            <Skeleton className="h-3 w-32 max-w-full rounded" />
+          </div>
+          <div className="flex h-lh items-center">
+            <Skeleton className="h-4 w-24 max-w-full rounded" />
+          </div>
+          <div className="flex h-lh items-center text-xs">
+            <Skeleton className="h-3 w-16 max-w-full rounded" />
+          </div>
         </div>
-        {perspective === "recipient" && <Skeleton className="h-8 w-16 rounded-md" />}
+        {perspective === "recipient" && <Skeleton className="h-7 w-16 shrink-0 rounded-md" />}
       </div>
     )
   }

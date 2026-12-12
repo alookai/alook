@@ -6478,6 +6478,10 @@
       "kind": "composition",
       "examples": [
         {
+          "story": "web-business-full-message-markdown--narrow-invite",
+          "region": "Recipient invite in a narrow message body, from a pending lookup to the Join action"
+        },
+        {
           "story": "web-business-product-compositions--friends-profiles-and-approvals",
           "region": "Matching Friends, Status editor, Invite, Approval, Creation request or Bot log/audit specimen; profile cards also open in the real homepage community demo"
         }
@@ -10881,6 +10885,12 @@
       "id": "web-business-full-message-markdown--rich",
       "title": "Web/Business/Full message markdown",
       "name": "Rich",
+      "source": "src/storybook/stories/business/message-markdown.stories.tsx"
+    },
+    {
+      "id": "web-business-full-message-markdown--narrow-invite",
+      "title": "Web/Business/Full message markdown",
+      "name": "Narrow Invite",
       "source": "src/storybook/stories/business/message-markdown.stories.tsx"
     },
     {
