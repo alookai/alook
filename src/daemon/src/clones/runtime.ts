@@ -104,6 +104,7 @@ const DEFAULT_CLONE_IDLE_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_CLONE_INACTIVITY_DELETE_MS = 6 * 60 * 60_000;
 const DEFAULT_CLONE_MAX_LIFETIME_MS = 72 * 60 * 60_000;
 const DEFAULT_CLONE_STUCK_TURN_TIMEOUT_MS = 10 * 60_000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 function entryKey(agentId: string, handle: string): string {
   return `${agentId}::${normalizeHandle(handle).toLowerCase()}`;
@@ -458,6 +459,15 @@ export class LocalCloneRuntime {
       }
     } finally {
       if (this.inFlightStarts.get(key) === inFlight) this.inFlightStarts.delete(key);
+      if (
+        !this.closing
+        && !this.entries.has(key)
+        && !this.inFlightStarts.has(key)
+        && !this.inFlightHibernations.has(key)
+        && this.store.getClone(agentId, record.handle)
+      ) {
+        this.armGcTimer(agentId, record.handle);
+      }
       resolveDone();
     }
   }
@@ -490,74 +500,95 @@ export class LocalCloneRuntime {
     if (!clean) throw new LocalClonesError(400, "invalid_handle", "clone handle is required");
     const key = entryKey(agentId, clean);
     this.clearGcTimer(key);
+    const releaseHandle = this.store.reserveHandle(agentId, clean);
+    try {
+      // Synchronously claim deletion in the store BEFORE any `await` so concurrent
+      // wakeClone / sendMessage / duplicate deleteClone calls never respawn or double-delete.
+      const existing = this.store.deleteClone(agentId, clean);
+      const inFlight = this.inFlightStarts.get(key);
+      const cancelledInFlight = Boolean(inFlight && !inFlight.cancelled);
+      if (inFlight) {
+        inFlight.cancelled = true;
+      }
+      const entry = this.entries.get(key);
+      const entryStop = entry ? this.stopEntry(entry) : null;
+      const pendingHibernation = this.inFlightHibernations.get(key);
 
-    // Synchronously claim deletion in the store BEFORE any `await` so concurrent
-    // wakeClone / sendMessage / duplicate deleteClone calls never respawn or double-delete.
-    const existing = this.store.deleteClone(agentId, clean);
-    const inFlight = this.inFlightStarts.get(key);
-    const cancelledInFlight = Boolean(inFlight && !inFlight.cancelled);
-    if (inFlight) {
-      inFlight.cancelled = true;
-    }
-    const entry = this.entries.get(key);
-    const entryStop = entry ? this.stopEntry(entry) : null;
-    const pendingHibernation = this.inFlightHibernations.get(key);
+      if (!existing && !entry && !cancelledInFlight) {
+        throw new LocalClonesError(404, "clone_not_found", `local clone ${clean} not found`);
+      }
 
-    if (!existing && !entry && !cancelledInFlight) {
-      throw new LocalClonesError(404, "clone_not_found", `local clone ${clean} not found`);
+      if (inFlight) {
+        await inFlight.done.catch(() => {});
+      }
+      if (entryStop) {
+        await entryStop.catch(() => {});
+      }
+      const hibernationToAwait = pendingHibernation ?? this.inFlightHibernations.get(key);
+      if (hibernationToAwait) {
+        await hibernationToAwait.catch(() => {});
+      }
+      const resolvedHandle = existing?.handle ?? entry?.handle ?? clean;
+      const lateEntry = this.entries.get(key);
+      if (lateEntry && !this.store.getClone(agentId, resolvedHandle)) {
+        await this.stopEntry(lateEntry).catch(() => {});
+      }
+      if (
+        !this.store.getClone(agentId, resolvedHandle)
+        && !this.entries.has(key)
+        && !this.inFlightStarts.has(key)
+      ) {
+        this.opts.broker.revokeClone(agentId, resolvedHandle);
+        if (resolvedHandle.toLowerCase() !== clean.toLowerCase()) {
+          this.opts.broker.revokeClone(agentId, clean);
+        }
+        cleanupCloneWorkspace(cloneWorkspaceDir(this.workspaceRootDir, agentId, resolvedHandle));
+        try { fs.rmdirSync(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId)); } catch { /* ignore */ }
+      }
+      return { deleted: true, handle: resolvedHandle };
+    } finally {
+      releaseHandle();
     }
-
-    if (inFlight) {
-      await inFlight.done.catch(() => {});
-    }
-    if (entryStop) {
-      await entryStop.catch(() => {});
-    }
-    const hibernationToAwait = pendingHibernation ?? this.inFlightHibernations.get(key);
-    if (hibernationToAwait) {
-      await hibernationToAwait.catch(() => {});
-    }
-    const lateEntry = this.entries.get(key);
-    if (lateEntry) {
-      await this.stopEntry(lateEntry).catch(() => {});
-    }
-
-    const resolvedHandle = existing?.handle ?? entry?.handle ?? clean;
-    this.opts.broker.revokeClone(agentId, resolvedHandle);
-    if (resolvedHandle.toLowerCase() !== clean.toLowerCase()) {
-      this.opts.broker.revokeClone(agentId, clean);
-    }
-    cleanupCloneWorkspace(cloneWorkspaceDir(this.workspaceRootDir, agentId, resolvedHandle));
-    try { fs.rmdirSync(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId)); } catch { /* ignore */ }
-    return { deleted: true, handle: resolvedHandle };
   }
 
   async deleteAllClones(agentId: string): Promise<void> {
     this.clearEpochs.set(agentId, (this.clearEpochs.get(agentId) ?? 0) + 1);
     this.clearAgentGcTimers(agentId);
-    // Synchronously snapshot & tear down ONLY pre-teardown clones BEFORE any `await`,
-    // so post-reset clones created while awaiting cannot be killed or have vouchers/workspaces wiped.
-    const workspaceDirsToClean = new Set(listAgentWorkspaceDirNames(this.workspaceRootDir, agentId));
-    const removed = this.store.clearActiveClones(agentId);
-    for (const rec of removed) workspaceDirsToClean.add(cloneWorkspaceDirName(rec.handle));
-    this.opts.broker.revokeAllClones(agentId);
-
+    const releases: Array<() => void> = [];
+    const reserve = (handle: string) => { releases.push(this.store.reserveHandle(agentId, handle)); };
+    for (const rec of this.store.listClones(agentId)) reserve(rec.handle);
     const active = [...this.entries.values()].filter((e) => e.agentId === agentId);
-    for (const entry of active) workspaceDirsToClean.add(cloneWorkspaceDirName(entry.handle));
-    const stopPromises = active.map((entry) => this.stopEntry(entry));
-    const existingStops = [...(this.inFlightStops.get(agentId) ?? [])];
-
-    const pendingStarts: Promise<void>[] = [];
-    for (const [key, inFlight] of this.inFlightStarts) {
-      if (key.startsWith(`${agentId}::`)) {
-        inFlight.cancelled = true;
-        pendingStarts.push(inFlight.done.catch(() => {}));
-      }
+    for (const entry of active) reserve(entry.handle);
+    const keyPrefix = `${agentId}::`;
+    for (const key of this.inFlightStarts.keys()) {
+      if (key.startsWith(keyPrefix)) reserve(key.slice(keyPrefix.length));
     }
+    try {
+      // Synchronously snapshot & tear down ONLY pre-teardown clones BEFORE any `await`,
+      // so post-reset clones created while awaiting cannot be killed or have vouchers/workspaces wiped.
+      const workspaceDirsToClean = new Set(listAgentWorkspaceDirNames(this.workspaceRootDir, agentId));
+      const removed = this.store.clearActiveClones(agentId);
+      for (const rec of removed) workspaceDirsToClean.add(cloneWorkspaceDirName(rec.handle));
+      this.opts.broker.revokeAllClones(agentId);
 
-    await Promise.allSettled([...pendingStarts, ...stopPromises, ...existingStops]);
-    const survivingHandles = this.store.listClones(agentId).map((c) => c.handle);
-    cleanupRemovedCloneWorkspaces(this.workspaceRootDir, agentId, workspaceDirsToClean, survivingHandles);
+      for (const entry of active) workspaceDirsToClean.add(cloneWorkspaceDirName(entry.handle));
+      const stopPromises = active.map((entry) => this.stopEntry(entry));
+      const existingStops = [...(this.inFlightStops.get(agentId) ?? [])];
+
+      const pendingStarts: Promise<void>[] = [];
+      for (const [key, inFlight] of this.inFlightStarts) {
+        if (key.startsWith(keyPrefix)) {
+          inFlight.cancelled = true;
+          pendingStarts.push(inFlight.done.catch(() => {}));
+        }
+      }
+
+      await Promise.allSettled([...pendingStarts, ...stopPromises, ...existingStops]);
+      const survivingHandles = this.store.listClones(agentId).map((c) => c.handle);
+      cleanupRemovedCloneWorkspaces(this.workspaceRootDir, agentId, workspaceDirsToClean, survivingHandles);
+    } finally {
+      for (const release of releases) release();
+    }
   }
 
   async wipeAgent(agentId: string): Promise<void> {
@@ -593,6 +624,7 @@ export class LocalCloneRuntime {
   ): SendResponse {
     const main = this.opts.resolveMainAgent(agentId);
     if (!main) throw new LocalClonesError(503, "agent_unavailable", `main bot ${agentId} is not ready`);
+    this.expireInactiveClones(agentId);
 
     let senderHandle = main.handle;
     if (!sender.isMain) {
@@ -708,17 +740,28 @@ export class LocalCloneRuntime {
         return;
       }
       const persisted = this.store.getClone(agentId, cloneHandle);
-      if (persisted) {
-        void this.launchCloneSession({
-          agentId,
-          record: persisted,
-          isCreate: false,
-          initialPendingWake: true,
-        });
+      if (!persisted) return;
+      if (this.isCloneExpired(persisted)) {
+        void this.deleteClone(agentId, persisted.handle).catch(() => {});
+        return;
       }
+      void this.launchCloneSession({
+        agentId,
+        record: persisted,
+        isCreate: false,
+        initialPendingWake: true,
+      });
       return;
     }
     if (entry.stopping) return;
+    if (!entry.busy) {
+      const persisted = this.store.getClone(agentId, entry.handle);
+      if (!persisted) return;
+      if (this.isCloneExpired(persisted)) {
+        void this.deleteClone(agentId, persisted.handle).catch(() => {});
+        return;
+      }
+    }
     entry.dirty = true;
     if (!entry.busy) {
       void flushCloneEntry(this.eventHost, entry);
@@ -779,7 +822,14 @@ export class LocalCloneRuntime {
       } finally {
         try { entry.unsubscribe(); } catch { /* ignore */ }
         if (opts.deleteFromStore) {
-          cleanupCloneWorkspace(entry.ephemeralWorkDir);
+          const live = this.entries.get(key);
+          if (
+            (!live || live === entry)
+            && !this.inFlightStarts.has(key)
+            && !this.store.getClone(entry.agentId, entry.handle)
+          ) {
+            cleanupCloneWorkspace(entry.ephemeralWorkDir);
+          }
         }
       }
     });
@@ -819,12 +869,16 @@ export class LocalCloneRuntime {
     return Number.isFinite(deadline) ? deadline : null;
   }
 
+  private isCloneExpired(clone: LocalCloneRecord, now = Date.now()): boolean {
+    const expiryAt = this.cloneExpiryAt(clone);
+    return expiryAt !== null && now >= expiryAt;
+  }
+
   private handleCloneIdle(entry: ActiveCloneEntry): void {
     if (this.closing || entry.stopping || entry.busy) return;
     const current = this.store.getClone(entry.agentId, entry.handle);
     if (!current) return;
-    const expiryAt = this.cloneExpiryAt(current);
-    if (expiryAt !== null && Date.now() >= expiryAt) {
+    if (this.isCloneExpired(current)) {
       void this.deleteClone(entry.agentId, current.handle).catch(() => {});
       return;
     }
@@ -863,6 +917,7 @@ export class LocalCloneRuntime {
     const expiryAt = this.cloneExpiryAt(current);
     if (expiryAt === null) return;
     const delayMs = Math.max(0, expiryAt - Date.now());
+    const safeDelayMs = Math.min(delayMs, MAX_TIMEOUT_MS);
     const timer = setTimeout(() => {
       this.gcTimers.delete(key);
       const live = this.entries.get(key);
@@ -878,7 +933,7 @@ export class LocalCloneRuntime {
         return;
       }
       void this.deleteClone(agentId, latest.handle).catch(() => {});
-    }, delayMs);
+    }, safeDelayMs);
     timer.unref?.();
     this.gcTimers.set(key, timer);
   }

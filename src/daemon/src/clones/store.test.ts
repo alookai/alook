@@ -637,4 +637,107 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     expect(allocated.handle).toMatch(/^Elwira#8700#\d{4}$/);
     storeRestart.closeAll();
   });
+
+  it("P1-3: persists side-thread participation across restart (including legacy .clones.json fallback) and preserves threads across session/spoke updates", () => {
+    const dir = makeStateDir();
+    const store1 = new LocalClonesStore(dir);
+    const c1 = store1.createClone("bot-t", "Elwira#8700", "Thread participant");
+    const c2 = store1.createClone("bot-t", "Elwira#8700", "Bystander");
+
+    store1.appendMessage("bot-t", {
+      senderHandle: "Elwira#8700",
+      isMain: true,
+      mainHandle: "Elwira#8700",
+      threadSeq: null,
+      text: "Task root #1",
+    });
+    // Mention c1 in side thread /#1 (c1 has not even spoken yet)
+    store1.appendMessage("bot-t", {
+      senderHandle: "Elwira#8700",
+      isMain: true,
+      mainHandle: "Elwira#8700",
+      threadSeq: 1,
+      text: `@${c1.handle} join side thread`,
+    });
+    // Updating externalSessionId must preserve persisted threads
+    store1.setCloneExternalSessionId("bot-t", c1.handle, "sid-t-1", "codex-cli");
+    store1.closeAll();
+
+    // Restart: follow-up in /#1 WITHOUT @handle wakes c1 (not c2), delivers unread, and enforces alignment
+    const store2 = new LocalClonesStore(dir);
+    const followUp = store2.appendMessage("bot-t", {
+      senderHandle: "Elwira#8700",
+      isMain: true,
+      mainHandle: "Elwira#8700",
+      threadSeq: 1,
+      text: "Follow-up without mention",
+    });
+    expect(followUp.wakeTargets).toEqual([c1.handle]);
+    expect(store2.checkAlignment("bot-t", c1.handle, 1, false).blocked).toBe(true);
+    expect(store2.checkAlignment("bot-t", c2.handle, 1, false).blocked).toBe(false);
+    const batch = store2.issueUnreadBatch("bot-t", c1.handle, { isMain: false });
+    expect(batch.messages.map((m) => m.content.text)).toEqual(["Follow-up without mention"]);
+    store2.ackBeacon("bot-t", c1.handle, batch.ackBeaconId!, false);
+    expect(store2.checkAlignment("bot-t", c1.handle, 1, false).blocked).toBe(false);
+
+    // Clone speaks in /#1 -> lastSpokeAt updates and threads:[1] remains persisted
+    store2.appendMessage("bot-t", {
+      senderHandle: c1.handle,
+      isMain: false,
+      mainHandle: "Elwira#8700",
+      threadSeq: 1,
+      text: "Acked and working",
+    });
+    store2.closeAll();
+
+    // Legacy .clones.json (missing `threads` key) seeds side threads from JSONL where clone spoke
+    const clonesFile = path.join(dir, "bot-t.clones.json");
+    const rawPersisted = JSON.parse(fs.readFileSync(clonesFile, "utf8")) as Array<Record<string, unknown>>;
+    for (const rec of rawPersisted) delete rec.threads;
+    fs.writeFileSync(clonesFile, JSON.stringify(rawPersisted), "utf8");
+
+    const store3 = new LocalClonesStore(dir);
+    const legacyFollowUp = store3.appendMessage("bot-t", {
+      senderHandle: "Elwira#8700",
+      isMain: true,
+      mainHandle: "Elwira#8700",
+      threadSeq: 1,
+      text: "Legacy follow-up without mention",
+    });
+    expect(legacyFollowUp.wakeTargets).toEqual([c1.handle]);
+    store3.closeAll();
+  });
+
+  it("P2-1: loadJsonlIndex preserves retained @handle mentions in usedHandles across restart", () => {
+    const dir = makeStateDir();
+    const store1 = new LocalClonesStore(dir, { maxClonesPerAgent: 2, maxMessagesPerAgent: 4 });
+    const c1 = store1.createClone("bot-m", "Elwira#8700", "Mentioned only");
+    store1.appendMessage("bot-m", {
+      senderHandle: "Elwira#8700",
+      isMain: true,
+      mainHandle: "Elwira#8700",
+      threadSeq: null,
+      text: `@${c1.handle} please check`,
+    });
+    // c1 never spoke, only mentioned in retained history, then deleted
+    expect(store1.deleteClone("bot-m", c1.handle)?.handle).toBe(c1.handle);
+    store1.closeAll();
+
+    // After restart, loadJsonlIndex must still reserve c1's handle so pre/post-restart behavior match
+    const store2 = new LocalClonesStore(dir, { maxClonesPerAgent: 2, maxMessagesPerAgent: 4 });
+    // Trigger lazy load
+    store2.readHistory("bot-m", { threadSeq: null });
+    const internals = (store2 as unknown as {
+      agents: Map<string, { usedHandles: Set<string> }>;
+    }).agents.get("bot-m")!;
+    expect(internals.usedHandles.has(c1.handle.toLowerCase())).toBe(true);
+
+    // Even if all other 9,999 handles are occupied, allocateCloneHandle refuses to reuse the mentioned handle
+    for (let i = 0; i < 10_000; i += 1) {
+      internals.usedHandles.add(`elwira#8700#${String(i).padStart(4, "0")}`);
+    }
+    const c2 = store2.createClone("bot-m", "Elwira#8700", "Fresh after rebuild");
+    expect(c2.handle.toLowerCase()).not.toBe(c1.handle.toLowerCase());
+    store2.closeAll();
+  });
 });

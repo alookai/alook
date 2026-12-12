@@ -1720,4 +1720,382 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     expect(c5.handle).toMatch(/^Elwira#8700#\d{4}$/);
     await rt5.closeAll();
   });
+
+  it("P1-1: sendMessage and wakeClone delete expired hibernated/idle clones instead of resurrecting them after clock jump (macOS sleep/wake)", async () => {
+    const stateDir = makeTmpDir("alook-clones-r3-p1-1-state-");
+    const mainDir = makeTmpDir("alook-clones-r3-p1-1-main-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const sessions: FakeCloneSession[] = [];
+    let openCalls = 0;
+
+    let fakeNow = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => fakeNow);
+    try {
+      const SIX_HOURS_MS = 6 * 60 * 60_000;
+      const runtime = new LocalCloneRuntime({
+        stateDir,
+        broker,
+        idleTimeoutMs: 30,
+        inactivityDeleteMs: SIX_HOURS_MS,
+        maxLifetimeMs: 72 * 60 * 60_000,
+        resolveMainAgent: () => ({
+          handle: "Elwira#8700",
+          name: "Elwira",
+          runnerKey: "rk_p1_1",
+          online: true,
+          workingDirectory: mainDir,
+        }),
+        openSession: async () => {
+          openCalls += 1;
+          const s = new FakeCloneSession();
+          sessions.push(s);
+          return s;
+        },
+        deliverToMain: () => true,
+      });
+
+      // 1. Hibernated clone past 6h without gcTimer firing -> sendMessage deletes it and never calls openSession
+      const c1 = await runtime.createClone("bot-1", "Hibernated sleep-wake clone");
+      const c1WorkDir = cloneWorkspaceDir(path.join(stateDir, "workspaces"), "bot-1", c1.handle);
+      await vi.waitFor(() => expect(runtime.activeCloneCount()).toBe(0));
+      expect(openCalls).toBe(1);
+      expect(fs.existsSync(c1WorkDir)).toBe(true);
+
+      // Jump wall clock past 6h without firing gcTimer (simulates macOS sleep/wake)
+      fakeNow += SIX_HOURS_MS + 1_000;
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} wake after sleep` });
+      await new Promise((r) => setTimeout(r, 30));
+
+      expect(openCalls).toBe(1);
+      expect(runtime.store.getClone("bot-1", c1.handle)).toBeNull();
+      expect(runtime.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(false);
+      expect(fs.existsSync(c1WorkDir)).toBe(false);
+
+      // 2. Direct wakeClone on an expired hibernated clone deletes it without launching
+      const c2 = await runtime.createClone("bot-1", "Direct wakeClone hibernated");
+      await vi.waitFor(() => expect(runtime.activeCloneCount()).toBe(0));
+      expect(openCalls).toBe(2);
+
+      fakeNow += SIX_HOURS_MS + 1_000;
+      runtime.wakeClone("bot-1", c2.handle);
+      await vi.waitFor(() => expect(runtime.store.getClone("bot-1", c2.handle)).toBeNull());
+      await new Promise((r) => setTimeout(r, 30));
+      expect(openCalls).toBe(2);
+
+      // 3. Direct wakeClone on an expired LIVE idle clone deletes it without flushing a turn
+      const rtLive = new LocalCloneRuntime({
+        stateDir: makeTmpDir("alook-clones-r3-p1-1-live-"),
+        broker,
+        idleTimeoutMs: 60_000,
+        inactivityDeleteMs: SIX_HOURS_MS,
+        maxLifetimeMs: 72 * 60 * 60_000,
+        resolveMainAgent: () => ({
+          handle: "Elwira#8700",
+          name: "Elwira",
+          runnerKey: "rk_p1_1_live",
+          online: true,
+          workingDirectory: mainDir,
+        }),
+        openSession: async () => {
+          const s = new FakeCloneSession();
+          sessions.push(s);
+          return s;
+        },
+        deliverToMain: () => true,
+      });
+      const c3 = await rtLive.createClone("bot-1", "Live idle expired");
+      const c3Session = sessions.at(-1)!;
+      fakeNow += SIX_HOURS_MS + 1_000;
+      rtLive.wakeClone("bot-1", c3.handle);
+      await vi.waitFor(() => expect(rtLive.store.getClone("bot-1", c3.handle)).toBeNull());
+      await vi.waitFor(() => expect(c3Session.closed).toBe(true));
+      expect(c3Session.sent).toHaveLength(0);
+
+      await runtime.closeAll();
+      await rtLive.closeAll();
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("P1-2: re-arms gcTimer in launchCloneSession finally after resume openSession failure or transient null main agent", async () => {
+    const stateDir = makeTmpDir("alook-clones-r3-p1-2-state-");
+    const mainDir = makeTmpDir("alook-clones-r3-p1-2-main-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    let failNextOpen = false;
+    let mainAvailable = true;
+
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      idleTimeoutMs: 25,
+      inactivityDeleteMs: 180,
+      maxLifetimeMs: 60_000,
+      resolveMainAgent: () => (mainAvailable ? {
+        handle: "Elwira#8700",
+        name: "Elwira",
+        runnerKey: "rk_p1_2",
+        online: true,
+        workingDirectory: mainDir,
+      } : null),
+      openSession: async () => {
+        if (failNextOpen) {
+          failNextOpen = false;
+          throw new Error("transient spawn failure");
+        }
+        return new FakeCloneSession();
+      },
+      deliverToMain: () => true,
+    });
+
+    // Case A: lazy resume fails in openSession -> gcTimer must be re-armed and auto-delete after inactivityDeleteMs
+    const c1 = await runtime.createClone("bot-1", "Resume fail GC");
+    await vi.waitFor(() => expect(runtime.activeCloneCount()).toBe(0));
+    failNextOpen = true;
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} wake fail` });
+    await vi.waitFor(() => expect(failNextOpen).toBe(false));
+    expect(runtime.store.getClone("bot-1", c1.handle)).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(runtime.store.getClone("bot-1", c1.handle)).toBeNull();
+    }, { timeout: 2_000 });
+
+    // Case B: transient resolveMainAgent() === null during lazy wake -> gcTimer must be re-armed and auto-delete
+    const c2 = await runtime.createClone("bot-1", "Null main GC");
+    await vi.waitFor(() => expect(runtime.activeCloneCount()).toBe(0));
+    mainAvailable = false;
+    runtime.wakeClone("bot-1", c2.handle);
+    await new Promise((r) => setTimeout(r, 20));
+    mainAvailable = true;
+    expect(runtime.store.getClone("bot-1", c2.handle)).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(runtime.store.getClone("bot-1", c2.handle)).toBeNull();
+    }, { timeout: 2_000 });
+
+    await runtime.closeAll();
+  });
+
+  it("P1-3: hibernated side-thread participant wakes, receives unread, and aligns after daemon restart without @handle mention", async () => {
+    const stateDir = makeTmpDir("alook-clones-r3-p1-3-state-");
+    const mainDir = makeTmpDir("alook-clones-r3-p1-3-main-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const opened: Array<{ handle: string; resumeSessionId?: string; session: FakeCloneSession }> = [];
+
+    const makeRuntime = () => new LocalCloneRuntime({
+      stateDir,
+      broker,
+      idleTimeoutMs: 30,
+      inactivityDeleteMs: 6 * 60 * 60_000,
+      maxLifetimeMs: 72 * 60 * 60_000,
+      resolveMainAgent: () => ({
+        handle: "Elwira#8700",
+        name: "Elwira",
+        runnerKey: "rk_p1_3",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async (input) => {
+        const s = new FakeCloneSession();
+        s.sendImpl = async () => {
+          s.emit({ type: "session_started", externalSessionId: "sid-thread-1" });
+          s.emit({ type: "turn_started" });
+          s.emit({ type: "turn_completed" });
+        };
+        opened.push({ handle: input.clone.handle, resumeSessionId: input.resumeSessionId, session: s });
+        return s;
+      },
+      deliverToMain: () => true,
+    });
+
+    // 1. Pre-restart: open root #1, create clone, mention clone in side thread /#1, let it run and hibernate
+    const rt1 = makeRuntime();
+    rt1.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: "Task root #1" });
+    const c1 = await rt1.createClone("bot-1", "Side thread worker");
+    rt1.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: `@${c1.handle} start task` });
+    await vi.waitFor(() => expect(opened[0]!.session.sent).toHaveLength(1));
+    await vi.waitFor(() => expect(rt1.activeCloneCount()).toBe(0));
+    await rt1.closeAll();
+
+    // 2. Restart daemon (brand-new LocalCloneRuntime + LocalClonesStore)
+    const rt2 = makeRuntime();
+    // Main sends follow-up in /#1 WITHOUT @handle -> hibernated participant MUST wake and receive unread
+    rt2.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: "Any update on step 2?" });
+    await vi.waitFor(() => expect(opened).toHaveLength(2));
+    expect(opened[1]!.handle).toBe(c1.handle);
+    expect(opened[1]!.resumeSessionId).toBe("sid-thread-1");
+    await vi.waitFor(() => expect(opened[1]!.session.sent).toHaveLength(1));
+    const wakePrompt = opened[1]!.session.sent[0]!;
+    expect(wakePrompt).toContain("Any update on step 2?");
+    const ackMatch = /\[ack:(l[0-9a-f]{3})\]/i.exec(wakePrompt);
+    expect(ackMatch).not.toBeNull();
+
+    // Alignment enforced on /#1: sending without --ack throws 409; sending with --ack succeeds
+    expect(() =>
+      rt2.sendMessage("bot-1", { isMain: false, cloneHandle: c1.handle }, { threadSeq: 1, text: "Blind reply" }),
+    ).toThrow(/channel not aligned/);
+    const sent = rt2.sendMessage(
+      "bot-1",
+      { isMain: false, cloneHandle: c1.handle },
+      { threadSeq: 1, text: "Aligned reply", ack: ackMatch![1] },
+    );
+    expect(sent.state).toBe("sent");
+    await rt2.closeAll();
+  });
+
+  it("P1-4: reserves deleting clone handle until async session.close() finishes so concurrent createClone never collides or gets wiped", async () => {
+    const stateDir = makeTmpDir("alook-clones-r3-p1-4-state-");
+    const mainDir = makeTmpDir("alook-clones-r3-p1-4-main-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const mintedVouchers = new Map<string, string>();
+    const sessions = new Map<string, FakeCloneSession>();
+
+    let fakeNow = Date.now();
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => fakeNow);
+    try {
+      const runtime = new LocalCloneRuntime({
+        stateDir,
+        broker,
+        storeOptions: { maxClonesPerAgent: 1 },
+        idleTimeoutMs: 60_000,
+        inactivityDeleteMs: 1_000,
+        maxLifetimeMs: 60_000,
+        resolveMainAgent: () => ({
+          handle: "Elwira#8700",
+          name: "Elwira",
+          runnerKey: "rk_p1_4",
+          online: true,
+          workingDirectory: mainDir,
+        }),
+        openSession: async (input) => {
+          mintedVouchers.set(input.clone.handle, input.voucher.voucher);
+          const s = new FakeCloneSession();
+          sessions.set(input.clone.handle, s);
+          return s;
+        },
+        deliverToMain: () => true,
+      });
+
+      // 1. Create unreferenced live idle clone c1 and pause its session.close()
+      const c1 = await runtime.createClone("bot-1", "Expiring live clone");
+      const c1Session = sessions.get(c1.handle)!;
+      let closeStarted = false;
+      let releaseClose!: () => void;
+      const closeGate = new Promise<void>((r) => { releaseClose = r; });
+      c1Session.closeImpl = async () => {
+        closeStarted = true;
+        await closeGate;
+      };
+
+      // Force handle pressure: mark all OTHER 9,999 handles as used so only c1's handle would be free if not reserved
+      const internals = (runtime.store as unknown as {
+        agents: Map<string, { usedHandles: Set<string> }>;
+      }).agents.get("bot-1")!;
+      for (let i = 0; i < 10_000; i += 1) {
+        const candidate = `elwira#8700#${String(i).padStart(4, "0")}`;
+        if (candidate !== c1.handle.toLowerCase()) internals.usedHandles.add(candidate);
+      }
+
+      // Advance clock past inactivityDeleteMs so createClone triggers async deleteClone(c1) via expireInactiveClones
+      fakeNow += 2_000;
+      const c2 = await runtime.createClone("bot-1", "Replacement clone");
+      await vi.waitFor(() => expect(closeStarted).toBe(true));
+
+      // Even after rebuildUsedHandles runs on pass 2, c1's deleting handle MUST stay reserved and NOT be reallocated to c2
+      expect(c2.handle.toLowerCase()).not.toBe(c1.handle.toLowerCase());
+      expect(internals.usedHandles.has(c1.handle.toLowerCase())).toBe(true);
+      const c2WorkDir = cloneWorkspaceDir(path.join(stateDir, "workspaces"), "bot-1", c2.handle);
+      const c2Voucher = mintedVouchers.get(c2.handle)!;
+      expect(fs.existsSync(c2WorkDir)).toBe(true);
+      expect(broker.check(`Bearer ${c2Voucher}`).ok).toBe(true);
+
+      // Finish c1's async teardown -> c1 workspace gone, c2 completely untouched, and c1 handle released
+      releaseClose();
+      await vi.waitFor(() => expect(c1Session.closed).toBe(true));
+      await new Promise((r) => setTimeout(r, 25));
+
+      expect(fs.existsSync(cloneWorkspaceDir(path.join(stateDir, "workspaces"), "bot-1", c1.handle))).toBe(false);
+      expect(fs.existsSync(c2WorkDir)).toBe(true);
+      expect(broker.check(`Bearer ${c2Voucher}`).ok).toBe(true);
+      expect(runtime.store.getClone("bot-1", c2.handle)?.handle).toBe(c2.handle);
+      expect(internals.usedHandles.has(c1.handle.toLowerCase())).toBe(false);
+
+      // 2. Explicit deleteClone with paused session.close() ALSO reserves handle until teardown finishes
+      const c2Session = sessions.get(c2.handle)!;
+      let close2Started = false;
+      let releaseClose2!: () => void;
+      const close2Gate = new Promise<void>((r) => { releaseClose2 = r; });
+      c2Session.closeImpl = async () => {
+        close2Started = true;
+        await close2Gate;
+      };
+      const del2 = runtime.deleteClone("bot-1", c2.handle);
+      await vi.waitFor(() => expect(close2Started).toBe(true));
+      for (let i = 0; i < 10_000; i += 1) {
+        const candidate = `elwira#8700#${String(i).padStart(4, "0")}`;
+        if (candidate !== c2.handle.toLowerCase()) internals.usedHandles.add(candidate);
+      }
+      const c3 = await runtime.createClone("bot-1", "Concurrent with explicit delete");
+      expect(c3.handle.toLowerCase()).not.toBe(c2.handle.toLowerCase());
+      expect(internals.usedHandles.has(c2.handle.toLowerCase())).toBe(true);
+      const c3WorkDir = cloneWorkspaceDir(path.join(stateDir, "workspaces"), "bot-1", c3.handle);
+      const c3Voucher = mintedVouchers.get(c3.handle)!;
+
+      releaseClose2();
+      await expect(del2).resolves.toEqual({ deleted: true, handle: c2.handle });
+      expect(fs.existsSync(c2WorkDir)).toBe(false);
+      expect(fs.existsSync(c3WorkDir)).toBe(true);
+      expect(broker.check(`Bearer ${c3Voucher}`).ok).toBe(true);
+      expect(internals.usedHandles.has(c2.handle.toLowerCase())).toBe(false);
+
+      await runtime.closeAll();
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("P2-2: armGcTimer clamps delays > 2^31-1 ms so >24.85d lifetimes never spin-loop and still expire at full lifetime", async () => {
+    vi.useFakeTimers();
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const stateDir = makeTmpDir("alook-clones-r3-p2-2-state-");
+      const mainDir = makeTmpDir("alook-clones-r3-p2-2-main-");
+      const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+      const THIRTY_DAYS_MS = 30 * 24 * 60 * 60_000;
+      const MAX_32BIT_MS = 2_147_483_647;
+
+      const runtime = new LocalCloneRuntime({
+        stateDir,
+        broker,
+        idleTimeoutMs: 0,
+        inactivityDeleteMs: THIRTY_DAYS_MS,
+        maxLifetimeMs: 0,
+        resolveMainAgent: () => ({
+          handle: "Elwira#8700",
+          name: "Elwira",
+          runnerKey: "rk_p2_2",
+          online: true,
+          workingDirectory: mainDir,
+        }),
+        openSession: async () => new FakeCloneSession(),
+        deliverToMain: () => true,
+      });
+
+      const c1 = await runtime.createClone("bot-1", "Long lifetime clone");
+      const gcDelays = setTimeoutSpy.mock.calls.map((call) => Number(call[1] ?? 0));
+      expect(gcDelays).toContain(MAX_32BIT_MS);
+      expect(gcDelays.every((ms) => ms <= MAX_32BIT_MS)).toBe(true);
+
+      // Advance past first clamped chunk (24.85d): clone is still alive and re-arms for remaining ~5.15d
+      await vi.advanceTimersByTimeAsync(MAX_32BIT_MS);
+      expect(runtime.store.getClone("bot-1", c1.handle)).not.toBeNull();
+
+      // Advance remaining time past 30 days: clone auto-deletes cleanly
+      await vi.advanceTimersByTimeAsync(THIRTY_DAYS_MS - MAX_32BIT_MS + 1_000);
+      expect(runtime.store.getClone("bot-1", c1.handle)).toBeNull();
+
+      await runtime.closeAll();
+    } finally {
+      setTimeoutSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 });
