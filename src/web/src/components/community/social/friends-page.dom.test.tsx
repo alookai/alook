@@ -314,4 +314,71 @@ describe("FriendsPage explicit friend removal with confirmation", () => {
     await act(async () => { finishRemove() })
     await waitFor(() => expect(view.queryByTestId(tid.friendRemoveConfirm)).toBeNull())
   })
+
+  it("captures the target friend on touchstart so touch long-press opens the delegated context menu", async () => {
+    vi.useFakeTimers()
+    try {
+      const onBlock = vi.fn()
+      const friendsList = [
+        {
+          id: "fr_touch_1",
+          userId: "u_bob",
+          name: "Bob",
+          discriminator: "0099",
+          avatar: "B",
+          avatarVersion: 0,
+          status: "online" as const,
+          sub: "",
+        },
+        {
+          id: "self-bot:bot_own",
+          userId: "bot_own",
+          name: "MyBot",
+          discriminator: "1001",
+          avatar: "M",
+          avatarVersion: 0,
+          status: "online" as const,
+          sub: "",
+        },
+      ]
+
+      const view = renderPage(
+        <FriendsPage
+          friends={friendsList}
+          pending={[]}
+          blocked={[]}
+          activeTab="all"
+          onBlock={onBlock}
+        />,
+      )
+
+      const bobButton = view.getByText("Bob").closest("button")!
+      fireEvent.touchStart(bobButton, {
+        touches: [{ clientX: 60, clientY: 80 }],
+      })
+      await act(async () => {
+        vi.advanceTimersByTime(550)
+      })
+      fireEvent.touchEnd(bobButton, { touches: [] })
+
+      const blockItem = document.querySelector('[data-slot="context-menu-content"] [data-slot="context-menu-item"]:last-child')
+      expect(blockItem).not.toBeNull()
+      expect(blockItem?.textContent).toContain("Block")
+      fireEvent.click(blockItem!)
+      expect(onBlock).toHaveBeenCalledWith("u_bob")
+
+      // Touching a self-bot row must clear the previous target and NOT open a context menu.
+      const selfBotButton = view.getByText("MyBot").closest("button")!
+      fireEvent.touchStart(selfBotButton, {
+        touches: [{ clientX: 60, clientY: 130 }],
+      })
+      await act(async () => {
+        vi.advanceTimersByTime(550)
+      })
+      fireEvent.touchEnd(selfBotButton, { touches: [] })
+      expect(document.querySelector('[data-slot="context-menu-content"]')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
