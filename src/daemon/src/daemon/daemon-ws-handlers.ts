@@ -5,6 +5,7 @@ import {
   type DaemonImTriggerConfig,
 } from "@alook/shared";
 import { formatHandle } from "@alook/shared/lib/discriminator";
+import type { LocalCloneRuntime } from "../clones/runtime.js";
 import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { Logger } from "../logger.js";
@@ -115,6 +116,7 @@ export interface RegisterDaemonWsHandlersDeps {
   log: Logger;
   isStopping: () => boolean;
   getFollowWatchdog: () => ChannelFollowWatchdog | null;
+  getLocalClones?: () => LocalCloneRuntime | null;
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
   refreshMachineQuotas: () => void;
 }
@@ -211,6 +213,9 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     }
     if (cmd.type !== "agent:stop" && cmd.type !== "bot:removed") return;
     const agentId = cmd.type === "agent:stop" ? cmd.agentId : cmd.botId;
+    if (cmd.type === "agent:stop") {
+      void deps.getLocalClones?.()?.hibernateAgentClones(agentId);
+    }
     inboxAckBeacons.clearAgent(agentId);
     recovery.bumpLocalMessageEpoch(agentId);
     recovery.clearInterruptedTurnBestEffort(agentId);

@@ -307,7 +307,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     await runtime.closeAll();
   });
 
-  it("P0-1: deleteAllClones never kills or revokes a newly created post-reset clone during slow stop", async () => {
+  it("P0-1: hibernateAgentClones never kills or revokes a newly created post-stop clone during slow close, and cancels in-flight starts/wakes", async () => {
     const stateDir = makeTmpDir("alook-clones-p0-state-");
     const mainDir = makeTmpDir("alook-clones-p0-main-");
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
@@ -341,16 +341,17 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       deliverToMain: () => {},
     });
 
-    await runtime.createClone("bot-1", "Pre-reset clone");
-    const deleteAllPromise = runtime.deleteAllClones("bot-1");
-    // While pre-reset clone's close() is suspended, post-reset session creates a fresh clone
-    const postReset = await runtime.createClone("bot-1", "Post-reset clone");
+    const preStop = await runtime.createClone("bot-1", "Pre-stop clone");
+    const hibernatePromise = runtime.hibernateAgentClones("bot-1");
+    // While pre-stop clone's close() is suspended, bot restarts and creates a fresh clone
+    const postStop = await runtime.createClone("bot-1", "Post-stop clone");
     releaseSlowClose();
-    await deleteAllPromise;
+    await hibernatePromise;
 
-    // Post-reset clone and its voucher MUST still be live!
+    // Pre-stop clone stays persisted (hibernated) with old voucher revoked; post-stop clone and its voucher stay live!
     expect(closeCalls).toBe(1);
-    expect(runtime.store.getClone("bot-1", postReset.handle)).not.toBeNull();
+    expect(runtime.store.getClone("bot-1", preStop.handle)).not.toBeNull();
+    expect(runtime.store.getClone("bot-1", postStop.handle)).not.toBeNull();
     expect(broker.check(`Bearer ${mintedVouchers[0]}`).ok).toBe(false);
     expect(broker.check(`Bearer ${mintedVouchers[1]}`).ok).toBe(true);
     await runtime.closeAll();
@@ -984,7 +985,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     await runtime.closeAll();
   });
 
-  it("preserves persisted clones across closeAll() restart as hibernated, resumes on @handle, and deleteAllClones cleans up hibernated clones", async () => {
+  it("preserves persisted clones across closeAll() restart as hibernated, resumes on @handle, preserves across hibernateAgentClones, and wipeAgent deletes hibernated clones", async () => {
     const stateDir = makeTmpDir("alook-clones-restart-state-");
     const mainDir = makeTmpDir("alook-clones-restart-main-");
     const broker1 = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
@@ -1056,8 +1057,13 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     sessions2[0]!.emit({ type: "turn_completed" });
     await vi.waitFor(() => expect(sessions2[0]!.closed).toBe(true));
 
-    // Parent teardown (deleteAllClones) deletes hibernated clones cleanly
-    await runtime2.deleteAllClones("bot-1");
+    // agent:stop (hibernateAgentClones) preserves hibernated clones intact
+    await runtime2.hibernateAgentClones("bot-1");
+    expect(runtime2.store.listClones("bot-1")).toHaveLength(1);
+    expect(runtime2.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(true);
+
+    // bot:removed (wipeAgent) permanently deletes hibernated clones cleanly
+    await runtime2.wipeAgent("bot-1");
     expect(runtime2.store.listClones("bot-1")).toHaveLength(0);
     expect(runtime2.listMembers("bot-1").members.some((m) => m.handle === c1.handle)).toBe(false);
     await runtime2.closeAll();
@@ -1112,7 +1118,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     });
   });
 
-  it("P0-1: preserves <cloneDir>/.alook/ across hibernate, wake, and closeAll() restart; lazily prunes orphans (0-boot-IO); removes cloneDir on deleteClone (live + hibernated), deleteAllClones, and wipeAgent", async () => {
+  it("P0-1: preserves <cloneDir>/.alook/ across hibernate, wake, closeAll() restart, and hibernateAgentClones; lazily prunes orphans (0-boot-IO); removes cloneDir on deleteClone (live + hibernated) and wipeAgent", async () => {
     const stateDir = makeTmpDir("alook-clones-p0-1-state-");
     const mainDir = makeTmpDir("alook-clones-p0-1-main-");
     fs.writeFileSync(path.join(mainDir, "memory.md"), "memory-v1\n", "utf8");
@@ -1215,22 +1221,30 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     await r2.runtime.deleteClone("bot-1", cLive.handle);
     expect(fs.existsSync(cLiveDir)).toBe(false);
 
-    // 7. deleteAllClones removes both live and hibernated cloneDirs
-    const cHib = await r2.runtime.createClone("bot-1", "Hibernated before deleteAll");
+    // 7. hibernateAgentClones closes live sessions while preserving BOTH live & hibernated cloneDirs + .alook/
+    const cHib = await r2.runtime.createClone("bot-1", "Hibernated before agent:stop");
     const cHibDir = cloneWorkspaceDir(workspaceRoot, "bot-1", cHib.handle);
     fs.mkdirSync(path.join(cHibDir, ".alook"), { recursive: true });
+    fs.writeFileSync(path.join(cHibDir, ".alook", "hib.txt"), "hib-kept", "utf8");
     await vi.waitFor(() => expect(r2.sessions.at(-1)!.closed).toBe(true));
-    const cActive = await r2.runtime.createClone("bot-1", "Active before deleteAll");
+    const cActive = await r2.runtime.createClone("bot-1", "Active before agent:stop");
+    const cActiveSession = r2.sessions.at(-1)!;
     const cActiveDir = cloneWorkspaceDir(workspaceRoot, "bot-1", cActive.handle);
-    await r2.runtime.deleteAllClones("bot-1");
+    fs.mkdirSync(path.join(cActiveDir, ".alook"), { recursive: true });
+    fs.writeFileSync(path.join(cActiveDir, ".alook", "active.txt"), "active-kept", "utf8");
+    await r2.runtime.hibernateAgentClones("bot-1");
+    expect(cActiveSession.closed).toBe(true);
+    expect(r2.runtime.activeCloneCount()).toBe(0);
+    expect(fs.readFileSync(path.join(cHibDir, ".alook", "hib.txt"), "utf8")).toBe("hib-kept");
+    expect(fs.readFileSync(path.join(cActiveDir, ".alook", "active.txt"), "utf8")).toBe("active-kept");
+    expect(r2.runtime.store.getClone("bot-1", cHib.handle)).not.toBeNull();
+    expect(r2.runtime.store.getClone("bot-1", cActive.handle)).not.toBeNull();
+
+    // 8. wipeAgent permanently removes both live & hibernated clones + entire agent workspace dir
+    await r2.runtime.wipeAgent("bot-1");
+    expect(r2.runtime.store.listClones("bot-1")).toEqual([]);
     expect(fs.existsSync(cHibDir)).toBe(false);
     expect(fs.existsSync(cActiveDir)).toBe(false);
-
-    // 8. wipeAgent removes entire agent workspace dir
-    const cWipe = await r2.runtime.createClone("bot-1", "Before wipe");
-    const cWipeDir = cloneWorkspaceDir(workspaceRoot, "bot-1", cWipe.handle);
-    fs.mkdirSync(path.join(cWipeDir, ".alook"), { recursive: true });
-    await r2.runtime.wipeAgent("bot-1");
     expect(fs.existsSync(cloneAgentWorkspaceDir(workspaceRoot, "bot-1"))).toBe(false);
     await r2.runtime.closeAll();
   });
@@ -2095,6 +2109,186 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       await runtime.closeAll();
     } finally {
       setTimeoutSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("hibernateAgentClones cancels in-flight wakes/starts, closes live CLI sessions, preserves handles/.clones.json/.alook/threads/maxClones/gcTimer, and lazy-resumes later", async () => {
+    vi.useFakeTimers();
+    try {
+      const stateDir = makeTmpDir("alook-clones-hib-agent-state-");
+      const mainDir = makeTmpDir("alook-clones-hib-agent-main-");
+      const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+      const sessions: FakeCloneSession[] = [];
+      const resumeIds: Array<string | undefined> = [];
+      let pauseNextOpen = false;
+      let releaseOpen!: () => void;
+      const openGate = new Promise<void>((r) => { releaseOpen = r; });
+
+      const runtime = new LocalCloneRuntime({
+        stateDir,
+        broker,
+        storeOptions: { maxClonesPerAgent: 2 },
+        idleTimeoutMs: 0,
+        inactivityDeleteMs: 10_000,
+        maxLifetimeMs: 60_000,
+        stuckTurnTimeoutMs: 0,
+        resolveMainAgent: () => ({
+          handle: "Elwira#8700",
+          name: "Elwira",
+          runnerKey: "rk_hib_agent",
+          online: true,
+          workingDirectory: mainDir,
+        }),
+        openSession: async ({ resumeSessionId }) => {
+          resumeIds.push(resumeSessionId);
+          if (pauseNextOpen) {
+            pauseNextOpen = false;
+            await openGate;
+          }
+          const s = new FakeCloneSession();
+          sessions.push(s);
+          return s;
+        },
+        deliverToMain: () => true,
+      });
+
+      // Open root threads #1 and #2, then create 2 clones filling maxClones = 2
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: "Thread #1 root" });
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: "Thread #2 root" });
+      const cLive = await runtime.createClone("bot-1", "Live worker");
+      const cWake = await runtime.createClone("bot-1", "In-flight wake worker");
+
+      // Establish sessions & per-thread participation (#1 for cLive, #2 for cWake) + .alook/ files
+      const cLiveDir = cloneWorkspaceDir(path.join(stateDir, "workspaces"), "bot-1", cLive.handle);
+      const cWakeDir = cloneWorkspaceDir(path.join(stateDir, "workspaces"), "bot-1", cWake.handle);
+      fs.mkdirSync(path.join(cLiveDir, ".alook"), { recursive: true });
+      fs.writeFileSync(path.join(cLiveDir, ".alook", "live.state"), "live-ok", "utf8");
+      fs.mkdirSync(path.join(cWakeDir, ".alook"), { recursive: true });
+      fs.writeFileSync(path.join(cWakeDir, ".alook", "wake.state"), "wake-ok", "utf8");
+
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: `@${cLive.handle} boot live` });
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 2, text: `@${cWake.handle} boot wake` });
+      await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
+      await vi.waitFor(() => expect(sessions[1]!.sent).toHaveLength(1));
+      sessions[0]!.emit({ type: "session_started", externalSessionId: "sid-live" });
+      sessions[0]!.emit({ type: "turn_started" });
+      sessions[1]!.emit({ type: "session_started", externalSessionId: "sid-wake" });
+      sessions[1]!.emit({ type: "turn_started" });
+      sessions[1]!.emit({ type: "turn_completed" });
+
+      await runtime.hibernateAgentClones("bot-1");
+      expect(sessions[0]!.closed).toBe(true);
+      expect(sessions[1]!.closed).toBe(true);
+      expect(runtime.activeCloneCount()).toBe(0);
+      expect(runtime.hasWorkingClones("bot-1")).toBe(false);
+
+      // Re-wake cLive in thread #1 (completes open) and start an in-flight wake on cWake (paused in openSession)
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: `@${cLive.handle} resume live` });
+      await vi.waitFor(() => expect(sessions).toHaveLength(3));
+      expect(resumeIds.at(-1)).toBe("sid-live");
+      await vi.waitFor(() => expect(sessions[2]!.sent).toHaveLength(1));
+      sessions[2]!.emit({ type: "turn_started" });
+
+      pauseNextOpen = true;
+      runtime.wakeClone("bot-1", cWake.handle);
+      expect(runtime.activeCloneCount()).toBe(2);
+
+      // Now call hibernateAgentClones while cLive is busy and cWake has an in-flight wake
+      const hibPromise = runtime.hibernateAgentClones("bot-1");
+      releaseOpen();
+      await hibPromise;
+
+      // Both CLI sessions closed, in-flight wake cancelled without deleting cWake
+      expect(sessions[2]!.closed).toBe(true);
+      expect(sessions[3]!.closed).toBe(true);
+      expect(runtime.activeCloneCount()).toBe(0);
+      expect(runtime.hasWorkingClones("bot-1")).toBe(false);
+
+      // Handles, .clones.json, .alook/, threads, and maxClones slot are ALL preserved!
+      expect(runtime.store.listClones("bot-1").map((c) => c.handle).sort()).toEqual([cLive.handle, cWake.handle].sort());
+      expect(fs.existsSync(path.join(stateDir, "bot-1.clones.json"))).toBe(true);
+      expect(fs.readFileSync(path.join(cLiveDir, ".alook", "live.state"), "utf8")).toBe("live-ok");
+      expect(fs.readFileSync(path.join(cWakeDir, ".alook", "wake.state"), "utf8")).toBe("wake-ok");
+      await expect(runtime.createClone("bot-1", "Exceeds maxClones")).rejects.toMatchObject({ code: "clone_limit_reached" });
+
+      // Side-thread replies without explicit @mention still wake & lazy-resume BOTH participants via preserved threads!
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: "Follow-up in thread #1" });
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 2, text: "Follow-up in thread #2" });
+      await vi.waitFor(() => expect(sessions).toHaveLength(6));
+      expect(resumeIds.slice(-2).sort()).toEqual(["sid-live", "sid-wake"]);
+      sessions[4]!.emit({ type: "turn_started" });
+      sessions[4]!.emit({ type: "turn_completed" });
+      sessions[5]!.emit({ type: "turn_started" });
+      sessions[5]!.emit({ type: "turn_completed" });
+
+      // Hibernate again via agent:stop and verify gcTimer STILL fires after inactivityDeleteMs!
+      await runtime.hibernateAgentClones("bot-1");
+      expect(runtime.store.listClones("bot-1")).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(10_500);
+      expect(runtime.store.listClones("bot-1")).toHaveLength(0);
+
+      await runtime.closeAll();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("P2 nit: cold-agent deleteClone clears gcTimer armed by onAgentLoaded so no stale timer remains", async () => {
+    vi.useFakeTimers();
+    try {
+      const stateDir = makeTmpDir("alook-clones-cold-del-gc-state-");
+      const mainDir = makeTmpDir("alook-clones-cold-del-gc-main-");
+      const broker1 = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+
+      const runtime1 = new LocalCloneRuntime({
+        stateDir,
+        broker: broker1,
+        idleTimeoutMs: 0,
+        inactivityDeleteMs: 60_000,
+        maxLifetimeMs: 0,
+        resolveMainAgent: () => ({
+          handle: "Elwira#8700",
+          name: "Elwira",
+          runnerKey: "rk_cold_gc",
+          online: true,
+          workingDirectory: mainDir,
+        }),
+        openSession: async () => new FakeCloneSession(),
+        deliverToMain: () => true,
+      });
+
+      const c1 = await runtime1.createClone("bot-1", "Cold delete GC nit");
+      await runtime1.closeAll();
+
+      // Fresh cold runtime: agent is NOT loaded in memory yet, 0 timers armed
+      const broker2 = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+      const runtime2 = new LocalCloneRuntime({
+        stateDir,
+        broker: broker2,
+        idleTimeoutMs: 0,
+        inactivityDeleteMs: 60_000,
+        maxLifetimeMs: 0,
+        resolveMainAgent: () => ({
+          handle: "Elwira#8700",
+          name: "Elwira",
+          runnerKey: "rk_cold_gc",
+          online: true,
+          workingDirectory: mainDir,
+        }),
+        openSession: async () => new FakeCloneSession(),
+        deliverToMain: () => true,
+      });
+
+      expect(vi.getTimerCount()).toBe(0);
+      await expect(runtime2.deleteClone("bot-1", c1.handle)).resolves.toEqual({ deleted: true, handle: c1.handle });
+      // onAgentLoaded armed a gcTimer during store.deleteClone; post-delete clearGcTimer MUST have cleared it!
+      expect(vi.getTimerCount()).toBe(0);
+      const gcTimers = (runtime2 as unknown as { gcTimers: Map<string, unknown> }).gcTimers;
+      expect(gcTimers.size).toBe(0);
+
+      await runtime2.closeAll();
+    } finally {
       vi.useRealTimers();
     }
   });

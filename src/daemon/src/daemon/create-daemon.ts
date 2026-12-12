@@ -381,6 +381,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     log,
     isStopping: () => stopping,
     getFollowWatchdog: () => followSync.getWatchdog(),
+    getLocalClones: () => localClonesRef?.runtime ?? null,
     invalidateAgentUnreadBoundary,
     refreshMachineQuotas: telemetry.refreshMachineQuotas,
   });

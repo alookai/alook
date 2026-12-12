@@ -32,12 +32,9 @@ import {
   adaptDaemonSessionForClone,
   buildBotHostConfig,
   cleanupCloneWorkspace,
-  cleanupRemovedCloneWorkspaces,
   cloneAgentWorkspaceDir,
   cloneWorkspaceDir,
-  cloneWorkspaceDirName,
   isResetRequiredError,
-  listAgentWorkspaceDirNames,
   prepareCloneWorkspace,
   pruneOrphanCloneWorkspaces,
   type CloneActivityChangeEvent,
@@ -505,6 +502,7 @@ export class LocalCloneRuntime {
       // Synchronously claim deletion in the store BEFORE any `await` so concurrent
       // wakeClone / sendMessage / duplicate deleteClone calls never respawn or double-delete.
       const existing = this.store.deleteClone(agentId, clean);
+      this.clearGcTimer(key);
       const inFlight = this.inFlightStarts.get(key);
       const cancelledInFlight = Boolean(inFlight && !inFlight.cancelled);
       if (inFlight) {
@@ -551,48 +549,40 @@ export class LocalCloneRuntime {
     }
   }
 
-  async deleteAllClones(agentId: string): Promise<void> {
+  async hibernateAgentClones(agentId: string): Promise<void> {
     this.clearEpochs.set(agentId, (this.clearEpochs.get(agentId) ?? 0) + 1);
-    this.clearAgentGcTimers(agentId);
-    const releases: Array<() => void> = [];
-    const reserve = (handle: string) => { releases.push(this.store.reserveHandle(agentId, handle)); };
-    for (const rec of this.store.listClones(agentId)) reserve(rec.handle);
-    const active = [...this.entries.values()].filter((e) => e.agentId === agentId);
-    for (const entry of active) reserve(entry.handle);
     const keyPrefix = `${agentId}::`;
-    for (const key of this.inFlightStarts.keys()) {
-      if (key.startsWith(keyPrefix)) reserve(key.slice(keyPrefix.length));
-    }
-    try {
-      // Synchronously snapshot & tear down ONLY pre-teardown clones BEFORE any `await`,
-      // so post-reset clones created while awaiting cannot be killed or have vouchers/workspaces wiped.
-      const workspaceDirsToClean = new Set(listAgentWorkspaceDirNames(this.workspaceRootDir, agentId));
-      const removed = this.store.clearActiveClones(agentId);
-      for (const rec of removed) workspaceDirsToClean.add(cloneWorkspaceDirName(rec.handle));
-      this.opts.broker.revokeAllClones(agentId);
-
-      for (const entry of active) workspaceDirsToClean.add(cloneWorkspaceDirName(entry.handle));
-      const stopPromises = active.map((entry) => this.stopEntry(entry));
-      const existingStops = [...(this.inFlightStops.get(agentId) ?? [])];
-
-      const pendingStarts: Promise<void>[] = [];
-      for (const [key, inFlight] of this.inFlightStarts) {
-        if (key.startsWith(keyPrefix)) {
-          inFlight.cancelled = true;
-          pendingStarts.push(inFlight.done.catch(() => {}));
-        }
+    const pendingStarts: Promise<void>[] = [];
+    for (const [key, inFlight] of this.inFlightStarts) {
+      if (key.startsWith(keyPrefix)) {
+        inFlight.cancelled = true;
+        pendingStarts.push(inFlight.done.catch(() => {}));
       }
-
-      await Promise.allSettled([...pendingStarts, ...stopPromises, ...existingStops]);
-      const survivingHandles = this.store.listClones(agentId).map((c) => c.handle);
-      cleanupRemovedCloneWorkspaces(this.workspaceRootDir, agentId, workspaceDirsToClean, survivingHandles);
-    } finally {
-      for (const release of releases) release();
     }
+    const active = [...this.entries.values()].filter((e) => e.agentId === agentId);
+    const existingStops = [...(this.inFlightStops.get(agentId) ?? [])];
+    const hibernatePromises = active.map((entry) => this.hibernateEntry(entry));
+    await Promise.allSettled([...pendingStarts, ...hibernatePromises, ...existingStops]);
   }
 
   async wipeAgent(agentId: string): Promise<void> {
-    await this.deleteAllClones(agentId);
+    this.clearEpochs.set(agentId, (this.clearEpochs.get(agentId) ?? 0) + 1);
+    this.clearAgentGcTimers(agentId);
+    const keyPrefix = `${agentId}::`;
+    const pendingStarts: Promise<void>[] = [];
+    for (const [key, inFlight] of this.inFlightStarts) {
+      if (key.startsWith(keyPrefix)) {
+        inFlight.cancelled = true;
+        pendingStarts.push(inFlight.done.catch(() => {}));
+      }
+    }
+    const active = [...this.entries.values()].filter((e) => e.agentId === agentId);
+    const existingStops = [...(this.inFlightStops.get(agentId) ?? [])];
+    const stopPromises = active.map((entry) => this.stopEntry(entry));
+    this.opts.broker.revokeAllClones(agentId);
+    this.store.wipeAgent(agentId);
+    await Promise.allSettled([...pendingStarts, ...stopPromises, ...existingStops]);
+    this.clearAgentGcTimers(agentId);
     this.store.wipeAgent(agentId);
     cleanupCloneWorkspace(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId));
   }
@@ -814,7 +804,7 @@ export class LocalCloneRuntime {
         false,
       );
     }
-    const stopPromise = Promise.resolve().then(async () => {
+    const stopPromise: Promise<void> = Promise.resolve().then(async () => {
       try {
         await entry.session.close();
       } catch {
@@ -830,6 +820,14 @@ export class LocalCloneRuntime {
           ) {
             cleanupCloneWorkspace(entry.ephemeralWorkDir);
           }
+        } else if (this.inFlightHibernations.get(key) === stopPromise) {
+          this.inFlightHibernations.delete(key);
+          if (!this.closing) this.armGcTimer(entry.agentId, entry.handle);
+        }
+        const set = this.inFlightStops.get(entry.agentId);
+        if (set) {
+          set.delete(stopPromise);
+          if (set.size === 0) this.inFlightStops.delete(entry.agentId);
         }
       }
     });
@@ -842,16 +840,6 @@ export class LocalCloneRuntime {
       this.inFlightStops.set(entry.agentId, agentStops);
     }
     agentStops.add(stopPromise);
-    void stopPromise.finally(() => {
-      if (!opts.deleteFromStore && this.inFlightHibernations.get(key) === stopPromise) {
-        this.inFlightHibernations.delete(key);
-        if (!this.closing) this.armGcTimer(entry.agentId, entry.handle);
-      }
-      const set = this.inFlightStops.get(entry.agentId);
-      if (!set) return;
-      set.delete(stopPromise);
-      if (set.size === 0) this.inFlightStops.delete(entry.agentId);
-    });
     return stopPromise;
   }
 

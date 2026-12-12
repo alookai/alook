@@ -454,18 +454,6 @@ export class LocalClonesStore {
     return removed;
   }
 
-  clearActiveClones(agentId: string): LocalCloneRecord[] {
-    const state = this.getLoadedOrPersistedAgent(agentId);
-    if (!state || state.clones.size === 0) return [];
-    const removed: LocalCloneRecord[] = [];
-    for (const lower of [...state.clones.keys()]) {
-      const rec = this.removeCloneFromState(agentId, state, lower);
-      if (rec) removed.push(rec);
-    }
-    this.persistClones(agentId, state);
-    return removed;
-  }
-
   listMembers(
     agentId: string,
     mainMember: { handle: string; name: string; online: boolean; status?: { emoji?: string; text?: string } },

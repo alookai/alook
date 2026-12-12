@@ -134,7 +134,7 @@ export function cloneWorkspaceDir(
   return path.join(cloneAgentWorkspaceDir(workspaceRootDir, agentId), sanitizeSegment(cloneHandle));
 }
 
-export function listAgentWorkspaceDirNames(workspaceRootDir: string, agentId: string): string[] {
+function listAgentWorkspaceDirNames(workspaceRootDir: string, agentId: string): string[] {
   try {
     return fs.readdirSync(cloneAgentWorkspaceDir(workspaceRootDir, agentId));
   } catch {
@@ -152,7 +152,7 @@ export function pruneOrphanCloneWorkspaces(
   cleanupRemovedCloneWorkspaces(workspaceRootDir, agentId, new Set(entries), activeCloneHandles);
 }
 
-export function cleanupRemovedCloneWorkspaces(
+function cleanupRemovedCloneWorkspaces(
   workspaceRootDir: string,
   agentId: string,
   candidateNames: ReadonlySet<string>,
@@ -167,10 +167,6 @@ export function cleanupRemovedCloneWorkspaces(
   if (keepSegments.size === 0) {
     try { fs.rmdirSync(agentDir); } catch { /* ignore */ }
   }
-}
-
-export function cloneWorkspaceDirName(cloneHandle: string): string {
-  return sanitizeSegment(cloneHandle);
 }
 
 function copyReadOnlyTree(src: string, dest: string): void {
