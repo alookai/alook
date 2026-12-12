@@ -36,7 +36,12 @@ export const ForwardMessagesRequestSchema = z.strictObject({
   messageIds: z.array(z.string().min(1).max(128)).min(1).max(MAX_FORWARDED_MESSAGES),
   targetChannelId: z.string().min(1).max(128),
   comment: z.string().max(MAX_MESSAGE_CONTENT_LENGTH).optional(),
-  nonce: z.string().min(1).max(128).optional(),
+  nonce: z
+    .string()
+    .min(1)
+    .max(128)
+    .refine((value) => !value.startsWith("srv:"), "Invalid nonce")
+    .optional(),
 });
 
 export type ForwardedMessageAttachmentSummary = z.infer<typeof ForwardedMessageAttachmentSummarySchema>;

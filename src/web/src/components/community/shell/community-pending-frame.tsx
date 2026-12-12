@@ -72,6 +72,8 @@ export function CommunityPendingFrame({
       content = <FriendsPageSkeleton reserveBackSlot={reserveMeBackSlot} />
       break
     case "dm":
+    case "work-threads":
+    case "work-thread":
       content = <DmLoadingFrame reserveBackSlot={reserveMeBackSlot} />
       break
     case "server-landing":

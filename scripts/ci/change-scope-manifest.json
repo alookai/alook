@@ -342,6 +342,19 @@
         ]
       },
       {
+        "name": "work-threads",
+        "prefixes": [
+          "src/web/src/components/community/work/",
+          "src/web/src/hooks/community/use-work-threads.ts",
+          "src/web/src/stores/community/work-stream.ts",
+          "src/web/src/lib/community/ws/work-events.ts",
+          "src/web/src/app/api/work/"
+        ],
+        "specs": [
+          "71-work-threads.spec.ts"
+        ]
+      },
+      {
         "name": "channels",
         "prefixes": [
           "src/web/src/components/community/channels/dm/",

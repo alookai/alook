@@ -6,6 +6,7 @@ const mockGetThread = vi.fn()
 const mockReplaceTags = vi.fn()
 const mockListTags = vi.fn()
 const mockRequireChannelAccess = vi.fn()
+const mockRequireMessageSurfaceAccess = vi.fn()
 const mockFanOutToChannel = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
@@ -16,6 +17,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
 }))
 vi.mock("@/lib/community/server/permissions.server", () => ({
   requireChannelAccess: (...args: unknown[]) => mockRequireChannelAccess(...args),
+  requireMessageSurfaceAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args),
 }))
 vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToChannel: (...args: unknown[]) => mockFanOutToChannel(...args),
@@ -37,6 +39,10 @@ describe("PUT /api/community/messages/[id]/tags", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockGetMessage.mockResolvedValue({ id: "m1", channelId: "forum1", authorId: "u1" })
+    mockRequireMessageSurfaceAccess.mockResolvedValue({
+      ok: true,
+      value: { surface: "channel", channel: { id: "forum1", type: "forum" } },
+    })
     mockRequireChannelAccess.mockResolvedValue({
       ok: true,
       value: { channel: { id: "forum1", type: "forum" }, member: { role: "member" } },
@@ -61,6 +67,10 @@ describe("PUT /api/community/messages/[id]/tags", () => {
 
   it("lets a server admin edit another author's opener tags", async () => {
     mockGetMessage.mockResolvedValue({ id: "m1", channelId: "forum1", authorId: "u2" })
+    mockRequireMessageSurfaceAccess.mockResolvedValue({
+      ok: true,
+      value: { surface: "channel", channel: { id: "forum1", type: "forum" } },
+    })
     mockRequireChannelAccess.mockResolvedValue({
       ok: true,
       value: { channel: { id: "forum1", type: "forum" }, member: { role: "admin" } },

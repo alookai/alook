@@ -64,6 +64,7 @@ export type MessageListProps = {
   active?: boolean
   positioningActive?: boolean
   hero?: ReactNode
+  trailingContent?: ReactNode
   kind?: EntityKind
   variant?: "channel" | "dm"
   onScrollRoot?: (el: HTMLDivElement | null) => void

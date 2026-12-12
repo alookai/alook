@@ -62,6 +62,7 @@ function buildInternalContext<Specs, Id extends BackendId<Specs>>(
     launchId: ctx.launch.launchId,
     workingDirectory: ctx.launch.workingDirectory,
     standingPrompt: ctx.launch.instructions,
+    instructionDelivery: ctx.launch.instructionDelivery,
     prompt,
     inputs: inputReferences(ctx.turnAdmission?.messages ?? []),
     prepared: ctx.prepared,
@@ -78,18 +79,24 @@ export async function openPhysicalLane<Specs, Id extends BackendId<Specs>>(
   generation: number,
 ): Promise<LaneAdmission | null> {
   if (!ctx.instructionsMaterialized) {
-    // The public controller owns the workspace precondition shared by every
-    // adapter. Fresh daemon agents do not have an agent-specific directory
-    // yet, and both workspace-file materialization and child-process cwd
-    // require it to exist before the physical lane opens.
-    mkdirSync(ctx.launch.workingDirectory, { recursive: true });
-    const strategy = ctx.adapter.instructionDelivery;
-    if (strategy.kind === "workspace_file" && ctx.launch.instructions) {
-      writeAgentFile(ctx.launch.workingDirectory, ctx.launch.instructions, strategy);
+    if (ctx.launch.instructionDelivery !== "append_only") {
+      mkdirSync(ctx.launch.workingDirectory, { recursive: true });
+      const strategy = ctx.adapter.instructionDelivery;
+      if (strategy.kind === "workspace_file" && ctx.launch.instructions) {
+        writeAgentFile(ctx.launch.workingDirectory, ctx.launch.instructions, strategy);
+      }
     }
     ctx.instructionsMaterialized = true;
   }
-  const launchCtx = buildInternalContext(ctx, prompt);
+  const effectivePrompt =
+    ctx.launch.instructionDelivery === "append_only"
+    && ctx.launch.instructions.trim().length > 0
+    && ctx.adapter.instructionDelivery.kind !== "native"
+    && !ctx.adapter.nativeAppendPrompt
+    && !(ctx.backendSessionId ?? ctx.launch.resumeSessionId)
+      ? `<alook_context>\n${ctx.launch.instructions.trim()}\n</alook_context>\n\n${prompt}`
+      : prompt;
+  const launchCtx = buildInternalContext(ctx, effectivePrompt);
   const lane = await ctx.adapter.openLane(launchCtx, {
     onRawStdoutLine: (text) => ctx.host.onRawOutput({
       backend: ctx.backend,
@@ -109,7 +116,7 @@ export async function openPhysicalLane<Specs, Id extends BackendId<Specs>>(
   let admission: LaneAdmission;
   try {
     admission = await lane.start({
-      text: prompt,
+      text: effectivePrompt,
       sessionId: launchCtx.config.sessionId,
       terminalOwner: ctx.activeTurn?.terminalOwner,
       inputs: inputReferences(ctx.turnAdmission?.messages ?? []),

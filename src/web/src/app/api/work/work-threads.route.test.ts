@@ -1,0 +1,322 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { NextRequest } from "next/server"
+import { WORK_THREAD_HEADER } from "@alook/shared"
+
+const mocks = vi.hoisted(() => ({
+  getCloudflareContext: vi.fn(),
+  resolveHumanAuth: vi.fn(),
+  findActiveCredentialByBearer: vi.fn(),
+  getWorkThreadByChannelId: vi.fn(),
+  getWorkThreadForOwner: vi.fn(),
+  getWorkThreadAttachmentById: vi.fn(),
+  listWorkProjectsForOwner: vi.fn(),
+  upsertWorkProject: vi.fn(),
+  listWorkThreadsForOwner: vi.fn(),
+  createWorkThread: vi.fn(),
+  startWorkTurn: vi.fn(),
+  failWorkTurn: vi.fn(),
+  getMachineByIdForUser: vi.fn(),
+  deleteChannelWithMedia: vi.fn(),
+  createCommunityMessage: vi.fn(),
+  getCommunityMessageReplay: vi.fn(),
+  broadcastToUserSafe: vi.fn(),
+  dispatchWorkCommand: vi.fn(),
+  fetchLiveWorkTurn: vi.fn(),
+  scheduleWorkSessionClose: vi.fn(),
+}))
+
+vi.mock("@opennextjs/cloudflare", () => ({
+  getCloudflareContext: mocks.getCloudflareContext,
+}))
+
+vi.mock("@/lib/db", () => ({
+  getDb: () => ({}),
+  getPrimaryDb: () => ({}),
+}))
+
+vi.mock("@/lib/middleware/auth", () => ({
+  resolveHumanAuth: mocks.resolveHumanAuth,
+  humanAuthPolicy: {
+    resolve: async () => ({
+      context: { env: { DB: {} }, userId: "owner-1", email: "owner@example.test" },
+    }),
+  },
+}))
+
+vi.mock("@alook/shared", async (original) => {
+  const mod = await original<typeof import("@alook/shared")>()
+  return {
+    ...mod,
+    queries: {
+      ...mod.queries,
+      communityMachine: {
+        ...mod.queries.communityMachine,
+        findActiveCredentialByBearer: mocks.findActiveCredentialByBearer,
+        getMachineByIdForUser: mocks.getMachineByIdForUser,
+      },
+      communityWorkThread: {
+        ...mod.queries.communityWorkThread,
+        getWorkThreadByChannelId: mocks.getWorkThreadByChannelId,
+        getWorkThreadForOwner: mocks.getWorkThreadForOwner,
+        getWorkThreadAttachmentById: mocks.getWorkThreadAttachmentById,
+        listWorkProjectsForOwner: mocks.listWorkProjectsForOwner,
+        upsertWorkProject: mocks.upsertWorkProject,
+        listWorkThreadsForOwner: mocks.listWorkThreadsForOwner,
+        createWorkThread: mocks.createWorkThread,
+        startWorkTurn: mocks.startWorkTurn,
+        failWorkTurn: mocks.failWorkTurn,
+      },
+      communityDeleteMedia: {
+        ...mod.queries.communityDeleteMedia,
+        deleteChannelWithMedia: mocks.deleteChannelWithMedia,
+      },
+    },
+  }
+})
+
+vi.mock("@/lib/community/server/message-handler.server", () => ({
+  createCommunityMessage: mocks.createCommunityMessage,
+  getCommunityMessageReplay: mocks.getCommunityMessageReplay,
+}))
+
+vi.mock("@/lib/community/server/fanout.server", () => ({
+  broadcastToUserSafe: mocks.broadcastToUserSafe,
+}))
+
+vi.mock("@/lib/community/server/work-thread.server", () => ({
+  dispatchWorkCommand: mocks.dispatchWorkCommand,
+  fetchLiveWorkTurn: mocks.fetchLiveWorkTurn,
+  scheduleWorkSessionClose: mocks.scheduleWorkSessionClose,
+}))
+
+import { communityActorPolicy } from "@/lib/middleware/community-actor"
+import { authorizeAttachment } from "@/lib/community/server/attachment-authorization.server"
+import { POST as sendTurn } from "./threads/[id]/send/route"
+import { POST as stopTurn } from "./threads/[id]/stop/route"
+import { GET as getLive } from "./threads/[id]/live/route"
+import { DELETE as deleteThread } from "./threads/[id]/route"
+
+const sampleThread = {
+  channelId: "wt-1",
+  ownerUserId: "owner-1",
+  title: "Fix tests",
+  projectId: null,
+  machineId: "mach-1",
+  cwd: "/repo",
+  gitBranch: "main",
+  runtime: "claude",
+  model: "claude-sonnet-4-6",
+  effort: "medium",
+  externalSessionId: null,
+  status: "idle" as const,
+  activeTurnId: null,
+  lastError: null,
+  lastMessageAt: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+}
+
+describe("work thread actor auth and /api/work/* routes", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.getCloudflareContext.mockResolvedValue({ env: { DB: {} } })
+  })
+
+  it("fails closed on cmk_ bearers unless allowWorkThreadMachine is enabled and enforces thread ownership", async () => {
+    const req = new NextRequest("https://alook.test/api/community/messages", {
+      headers: {
+        Authorization: "Bearer cmk_secret",
+        [WORK_THREAD_HEADER]: "wt-1",
+      },
+    })
+    const denied = await communityActorPolicy().resolve(req)
+    expect(denied instanceof Response && denied.status).toBe(403)
+
+    mocks.findActiveCredentialByBearer.mockResolvedValueOnce({
+      credentialId: "c1",
+      userId: "owner-1",
+      machineId: "mach-1",
+      credentialHash: "h1",
+      doName: "do-1",
+    })
+    mocks.getWorkThreadByChannelId.mockResolvedValueOnce({ ...sampleThread, machineId: "other-mach" })
+    const wrongMachine = await communityActorPolicy({ allowWorkThreadMachine: true }).resolve(req)
+    expect(wrongMachine instanceof Response && wrongMachine.status).toBe(404)
+
+    mocks.findActiveCredentialByBearer.mockResolvedValueOnce({
+      credentialId: "c1",
+      userId: "owner-1",
+      machineId: "mach-1",
+      credentialHash: "h1",
+      doName: "do-1",
+    })
+    mocks.getWorkThreadByChannelId.mockResolvedValueOnce(sampleThread)
+    const allowed = await communityActorPolicy({ allowWorkThreadMachine: true }).resolve(req)
+    expect(allowed instanceof Response).toBe(false)
+    if (!(allowed instanceof Response)) {
+      expect(allowed.context.actor).toEqual({
+        kind: "work_thread_machine",
+        userId: "owner-1",
+        ownerUserId: "owner-1",
+        machineId: "mach-1",
+        workThreadId: "wt-1",
+      })
+    }
+  })
+
+  it("scopes work_thread_machine attachment downloads strictly to its workThreadId", async () => {
+    mocks.getWorkThreadAttachmentById.mockResolvedValueOnce({ id: "att-1" })
+    const okRes = await authorizeAttachment(
+      { kind: "work_thread_machine", userId: "owner-1", ownerUserId: "owner-1", machineId: "mach-1", workThreadId: "wt-1" },
+      {} as never,
+      "att-1",
+    )
+    expect(okRes.ok).toBe(true)
+    expect(mocks.getWorkThreadAttachmentById).toHaveBeenCalledWith({}, "wt-1", "att-1")
+
+    mocks.getWorkThreadAttachmentById.mockResolvedValueOnce(null)
+    const deniedRes = await authorizeAttachment(
+      { kind: "work_thread_machine", userId: "owner-1", ownerUserId: "owner-1", machineId: "mach-1", workThreadId: "wt-1" },
+      {} as never,
+      "att-other-dm",
+    )
+    expect(deniedRes.ok).toBe(false)
+  })
+
+  it("sends a turn, dedupes retries without double-dispatch, rejects busy sends before inserting, and rolls back on failure", async () => {
+    mocks.getWorkThreadForOwner.mockResolvedValue(sampleThread)
+    mocks.getMachineByIdForUser.mockResolvedValue({ id: "mach-1", status: "online" })
+
+    // 1. Idempotent retry -> short-circuits via getCommunityMessageReplay without claiming or dispatching
+    mocks.getCommunityMessageReplay.mockResolvedValueOnce({
+      ok: true,
+      deduped: true,
+      row: { id: "m1", seq: 1, channelId: "wt-1", createdAt: "2026-01-01T00:00:00.000Z" },
+      attachments: [],
+    })
+    const dedupRes = await sendTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content: "hi", clientNonce: "n-1" }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(dedupRes.status).toBe(200)
+    expect(mocks.startWorkTurn).not.toHaveBeenCalled()
+    expect(mocks.createCommunityMessage).not.toHaveBeenCalled()
+    expect(mocks.dispatchWorkCommand).not.toHaveBeenCalled()
+
+    // 2. Busy thread with a new clientNonce -> 409 BEFORE inserting any user message
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce({ ...sampleThread, status: "running", activeTurnId: "t-busy" })
+    mocks.getCommunityMessageReplay.mockResolvedValueOnce(null)
+    const busyRes = await sendTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content: "while busy", clientNonce: "n-new" }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(busyRes.status).toBe(409)
+    expect(mocks.createCommunityMessage).not.toHaveBeenCalled()
+
+    // 3. Invalid message/attachment -> rolls back turn claim to exact pre-claim state
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce(sampleThread)
+    mocks.startWorkTurn.mockResolvedValueOnce({
+      thread: { ...sampleThread, status: "running", activeTurnId: "t-bad" },
+      previous: {
+        status: "idle",
+        lastError: null,
+        runtime: sampleThread.runtime,
+        model: sampleThread.model,
+        effort: sampleThread.effort,
+        externalSessionId: sampleThread.externalSessionId,
+      },
+    })
+    mocks.createCommunityMessage.mockResolvedValueOnce({ ok: false, status: 400, error: "invalid attachment" })
+    mocks.failWorkTurn.mockResolvedValueOnce(sampleThread)
+    const badMsgRes = await sendTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content: "bad", attachments: ["att-missing"] }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(badMsgRes.status).toBe(400)
+    expect(mocks.failWorkTurn).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ status: "idle", error: null }),
+    )
+
+    // 4. Fresh send -> machine disconnected mid-dispatch -> failWorkTurn rollback to failed
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce(sampleThread)
+    mocks.startWorkTurn.mockResolvedValueOnce({
+      thread: { ...sampleThread, status: "running", activeTurnId: "t-2" },
+      previous: {
+        status: "idle",
+        lastError: null,
+        runtime: sampleThread.runtime,
+        model: sampleThread.model,
+        effort: sampleThread.effort,
+        externalSessionId: sampleThread.externalSessionId,
+      },
+    })
+    mocks.createCommunityMessage.mockResolvedValueOnce({
+      ok: true,
+      row: { id: "m2", seq: 2, channelId: "wt-1", content: "run tests", createdAt: "2026-01-01T00:00:00.000Z" },
+      attachments: [],
+    })
+    mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 0, unsupported: 0 } })
+    mocks.failWorkTurn.mockResolvedValueOnce({ ...sampleThread, status: "failed", activeTurnId: null })
+    const offlineRes = await sendTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content: "run tests" }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(offlineRes.status).toBe(409)
+    expect(mocks.failWorkTurn).toHaveBeenCalledTimes(2)
+  })
+
+  it("handles stop, live snapshot, and delete with session close", async () => {
+    mocks.getWorkThreadForOwner.mockResolvedValue({ ...sampleThread, status: "running", activeTurnId: "turn-9" })
+    mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 1, unsupported: 0 } })
+    const stopRes = await stopTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/stop", { method: "POST" }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(stopRes.status).toBe(200)
+    expect(mocks.dispatchWorkCommand).toHaveBeenCalledWith(expect.anything(), "mach-1", {
+      type: "work:stop",
+      channelId: "wt-1",
+      turnId: "turn-9",
+    })
+
+    mocks.fetchLiveWorkTurn.mockResolvedValueOnce({
+      channelId: "wt-1",
+      turnId: "turn-9",
+      runtime: "claude",
+      streamSeq: 2,
+      blocks: [{ kind: "text", text: "streaming" }],
+      startedAt: "2026-01-01T00:00:00.000Z",
+    })
+    const liveRes = await getLive(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/live"),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(liveRes.status).toBe(200)
+    expect(await liveRes.json()).toMatchObject({ live: { turnId: "turn-9", streamSeq: 2 } })
+
+    mocks.deleteChannelWithMedia.mockResolvedValueOnce({ deleted: true, readStateRevisions: [] })
+    const delRes = await deleteThread(
+      new NextRequest("https://alook.test/api/work/threads/wt-1", { method: "DELETE" }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(delRes.status).toBe(204)
+    expect(mocks.scheduleWorkSessionClose).toHaveBeenCalledWith(expect.anything(), "mach-1", "wt-1")
+  })
+})

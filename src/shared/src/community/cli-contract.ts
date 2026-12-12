@@ -5,6 +5,8 @@ import type {
 } from "../schemas";
 import { MachineRefreshCommandSchema } from "../contracts/machine-refresh-contract";
 import { PiiCommandSchema, type PiiCommand, type PiiResultFrame } from "../contracts/pii-contract";
+import { WorkHostCommandSchema, type WorkHostCommand } from "./work-threads";
+export * from "./work-threads";
 import {
   ImConfigSyncCommandSchema,
   ImQrStartCommandSchema,
@@ -972,6 +974,7 @@ export type HostCommand =
   | RuntimeModelDiscoveryCommand
   | PiiCommand
   | ImCommand
+  | WorkHostCommand
   | AgentInterruptRequest
   | {
     type: "agent:wake";
@@ -1632,6 +1635,8 @@ export function formatCanonicalRef(scope: CanonicalRefScope): ChannelRef | null 
       if (scope.groupId === undefined) return null;
       return formatRef({ server: GROUP_SERVER, channel: scope.groupId, ...seqPart });
     }
+    case "unaddressable":
+      return null;
     default: {
       // Exhaustiveness: a new AddressingTrait value must add a case above.
       const _never: never = addressing;
@@ -1751,16 +1756,7 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("machine:stop"),
   }),
-  // The `bot:*` arms are NOT what #6 targets — the daemon acts on `agent:*`;
-  // `bot:*` merely mutate/evict the `botsById` cache at the createDaemon layer.
-  // Per the CTO scope ("bot:* covered for union-completeness, no bespoke
-  // checks"), validate only the discriminant + the load-bearing `botId` (the
-  // key the cache is keyed on / removed by) and keep the descriptive fields
-  // OPTIONAL. Requiring `ownerName`/`discriminator` here would be a bespoke
-  // check AND a behavior change — the daemon today processes a partial bot
-  // frame (updating whatever fields it carries) rather than dropping it, and a
-  // dropped bot frame would silently stale the cache (wrong `agentHandle`),
-  // which is worse than the shallow-shape lie #6 is fixing on the command path.
+  // `bot:*` frames mutate/evict the daemon's `botsById` cache; keep descriptive fields optional.
   z.object({
     type: z.literal("bot:added"),
     botId: z.string().min(1),
@@ -1784,6 +1780,7 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
     botId: z.string().min(1),
   }),
   DiagnosticCollectCommandSchema,
+  ...WorkHostCommandSchema.options,
 ]);
 
 // Z2 — type↔schema lockstep. The `[T] extends [U]` tuple-wrap defeats union

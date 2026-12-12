@@ -191,6 +191,7 @@ export type ExtraEventOf<Specs, Id extends BackendId<Specs>> =
 export interface AgentInstructions {
   readonly format: "markdown";
   readonly content: string;
+  readonly delivery?: "workspace_file" | "append_only";
 }
 
 export interface AgentLaunchContext {
@@ -198,6 +199,7 @@ export interface AgentLaunchContext {
   readonly instructions: AgentInstructions;
   readonly resumeSessionId?: string;
   readonly launchId: string;
+  readonly streamDeltas?: boolean;
 }
 
 export interface InputReference {
@@ -463,6 +465,8 @@ export type CoreAgentEventPayload =
   | { readonly type: "turn_started"; readonly turnId: string; readonly commandIds: readonly string[] }
   | { readonly type: "backend_turn_started"; readonly turnId: string; readonly backendTurnId: string }
   | { readonly type: "work_heartbeat"; readonly turnId: string }
+  | { readonly type: "assistant_reasoning_delta"; readonly turnId: string; readonly text: string }
+  | { readonly type: "assistant_message_delta"; readonly turnId: string; readonly text: string }
   | {
       readonly type: "assistant_reasoning_completed";
       readonly turnId: string;

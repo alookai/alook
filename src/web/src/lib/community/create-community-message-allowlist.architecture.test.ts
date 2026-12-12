@@ -29,6 +29,8 @@ const ALLOWLIST = [
   "src/lib/community/server/automation-invite.server.ts",
   // Group DM lifecycle system messages (created, invited, renamed, left/kicked/handoff).
   "src/lib/community/server/group-dm.server.ts",
+  // Canonical owner send door for work_thread channels (generic message doors reject work_thread).
+  "src/app/api/work/threads/[id]/send/route.ts",
 ].sort()
 
 function walk(dir: string, acc: string[] = []): string[] {

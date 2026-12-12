@@ -4,6 +4,7 @@ import {
   isMentionType,
   DECISION_CARD_MESSAGE_TYPE,
   MAX_MESSAGE_CONTENT_LENGTH,
+  WORK_TURN_PROMPT_MAX_LENGTH,
   MAX_ATTACHMENTS_PER_MESSAGE,
   PARTICIPANT_SOURCE,
   MENTION_KIND,
@@ -37,6 +38,7 @@ export type MessageTarget =
   }
   | { kind: "dm"; channelId: string; otherUserId: string }
   | { kind: "group_dm"; channelId: string }
+  | { kind: "work_thread"; channelId: string }
   // A top-level `forum`-type channel (parentChannelId is null — it's still
   // the addressed channel itself, not a child under it; peer to "channel",
   // not to "thread" which carries a parent). Split out from the generic
@@ -225,11 +227,12 @@ export async function createCommunityMessage(params: {
   } = params
 
   const content = typeof body.content === "string" ? body.content : ""
-  if (content.length > MAX_MESSAGE_CONTENT_LENGTH) {
+  const maxContentLength = target.kind === "work_thread" ? WORK_TURN_PROMPT_MAX_LENGTH : MAX_MESSAGE_CONTENT_LENGTH
+  if (content.length > maxContentLength) {
     return {
       ok: false,
       status: 400,
-      error: `content must be ≤ ${MAX_MESSAGE_CONTENT_LENGTH} characters`,
+      error: `content must be ≤ ${maxContentLength} characters`,
     }
   }
 
@@ -308,8 +311,9 @@ export async function createCommunityMessage(params: {
   ) {
     return { ok: false, status: 404, error: "question message not found" }
   }
+  const skipMentions = isDmTarget(target) || target.kind === "work_thread"
   const mentionType: MentionType | undefined =
-    explicitMentionedUserIds === undefined && !isDmTarget(target) && isMentionType(body.mentionType)
+    explicitMentionedUserIds === undefined && !skipMentions && isMentionType(body.mentionType)
       ? body.mentionType
       : undefined
 
@@ -343,7 +347,7 @@ export async function createCommunityMessage(params: {
   // subscribe the whole channel/server to every future reply (that would defeat
   // the notification dimension). See the thread-participation block below.
   const explicitMentionTargets = new Set<string>()
-  if (!isDmTarget(target)) {
+  if (!skipMentions) {
     if (explicitMentionedUserIds !== undefined) {
       const candidatesToCheck = [...new Set([...explicitMentionedUserIds, ...replyTargets])].filter((uid) => uid !== authorId)
       const visibleIds = candidatesToCheck.length > 0
@@ -559,7 +563,7 @@ export async function createCommunityMessage(params: {
     ...(isPreservedQuestionReply
       ? {
           preserveReadStateWhenOtherUnread:
-            target.kind === "dm" || target.kind === "group_dm" || !target.serverId
+            target.kind === "dm" || target.kind === "group_dm" || target.kind === "work_thread" || !target.serverId
               ? {}
               : { serverId: target.serverId },
           markReplyMentionRead: true,

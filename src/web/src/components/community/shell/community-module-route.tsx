@@ -18,6 +18,7 @@ import { MessageRoute } from "../messages/message-route"
 
 const PrivacyRoute = lazy(() => import("../bots/me-privacy-route"))
 const ScheduleRoute = lazy(() => import("../schedule/me-schedule-route"))
+const WorkThreadsRoute = lazy(() => import("../work/me-work-threads-route"))
 const ServerSettingsRoute = lazy(() => import("./server-settings-route"))
 
 export function CommunityModuleRoute({ href, routeCommitted }: { href: string; routeCommitted: boolean }) {
@@ -41,6 +42,8 @@ export function CommunityModuleRoute({ href, routeCommitted }: { href: string; r
   ) : plan.main.kind === "friends" ? <FriendsRoute />
     : plan.main.kind === "privacy" ? <PrivacyRoute />
     : plan.main.kind === "schedule" ? <ScheduleRoute />
+    : plan.main.kind === "work-threads" ? <WorkThreadsRoute routeCommitted={routeCommitted} />
+    : plan.main.kind === "work-thread" ? <WorkThreadsRoute channelId={plan.main.channelId} routeCommitted={routeCommitted} />
     : plan.main.kind === "bots" ? <BotsRoute />
       : plan.main.kind === "machines" ? <MachinesRoute />
         : plan.main.kind === "me-root" ? <MeRootRoute />

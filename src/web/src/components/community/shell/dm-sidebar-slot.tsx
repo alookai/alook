@@ -1,12 +1,17 @@
 "use client"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 
-import { dmHref, normalizeCommunityHref, resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
-import { Activity, useCallback, useMemo, useState } from "react"
+import { dmHref, normalizeCommunityHref, resolveCommunityModulePlan, workThreadHref, workThreadsHref } from "@/lib/community/navigation/community-route"
+import { Activity, lazy, Suspense, useCallback, useMemo, useState } from "react"
 import { useCommunityRouteFrame } from "./community-route-context"
 import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
 import { DmFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
 import { CreateGroupDmDialog } from "@/components/community/channels/dm/create-group-dm-dialog"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+
+const WorkThreadsSidebar = lazy(() =>
+  import("@/components/community/work/work-threads-sidebar").then((mod) => ({ default: mod.WorkThreadsSidebar })),
+)
 import { useDms } from "@/hooks/community/use-dms"
 import { usePinDm } from "@/hooks/community/mutations/dm"
 import { useFriends, useFriendsPresence } from "@/hooks/community/use-friends"
@@ -39,6 +44,34 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
   const friendRequestCount = useInboxUnreads().friendRequests.length
   const main = resolveCommunityModulePlan(pathname).main
   const routeDmId = main.kind === "dm" ? main.dmId : null
+  const routeThreadId = main.kind === "work-thread" ? main.channelId : null
+  const routeIsThreads = main.kind === "work-threads" || main.kind === "work-thread"
+  const routeForcesDms =
+    main.kind === "dm"
+    || pathname === "/c/me/friends"
+    || pathname === "/c/me/machines"
+    || pathname === "/c/me/bots"
+    || pathname === "/c/me/privacy"
+    || pathname === "/c/me/schedule"
+  const [rememberedTab, setRememberedTab] = useState<"dms" | "threads">(routeIsThreads ? "threads" : "dms")
+  const [lastPathname, setLastPathname] = useState(pathname)
+  const [tabOverride, setTabOverride] = useState<{ pathname: string; tab: "dms" | "threads" } | null>(null)
+  if (lastPathname !== pathname) {
+    setLastPathname(pathname)
+    setTabOverride(null)
+    if (routeIsThreads && rememberedTab !== "threads") {
+      setRememberedTab("threads")
+    } else if (routeForcesDms && rememberedTab !== "dms") {
+      setRememberedTab("dms")
+    }
+  }
+  const homeTab: "dms" | "threads" = tabOverride?.pathname === pathname
+    ? tabOverride.tab
+    : routeIsThreads
+      ? "threads"
+      : routeForcesDms
+        ? "dms"
+        : rememberedTab
   const routeChannel = useRouteChannelProjection(routeDmId)
   const currentChannelId = routeChannel?.serverId === null && routeChannel.parentChannelId
     ? routeChannel.parentChannelId
@@ -59,6 +92,29 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
   const enterDm = useCallback((id: string) => {
     communityRuntime.ui.get().uiHandlers.navigatePath?.(dmHref(id))
   }, [communityRuntime.ui])
+
+  const enterWorkThread = useCallback((id: string) => {
+    communityRuntime.ui.actions.setCurrentChannelId(null)
+    communityRuntime.ui.get().uiHandlers.navigatePath?.(workThreadHref(id))
+  }, [communityRuntime.ui])
+
+  const handleDeletedActiveThread = useCallback((nextChannelId: string | null) => {
+    communityRuntime.ui.actions.setCurrentChannelId(null)
+    const targetHref = nextChannelId ? workThreadHref(nextChannelId) : workThreadsHref()
+    const handlers = communityRuntime.ui.get().uiHandlers
+    if (handlers.replacePath) handlers.replacePath(targetHref)
+    else handlers.navigatePath?.(targetHref)
+  }, [communityRuntime.ui])
+
+  const handleHomeTabChange = useCallback((nextTab: string) => {
+    const tab = nextTab === "threads" ? "threads" : "dms"
+    setRememberedTab(tab)
+    setTabOverride({ pathname, tab })
+    if (tab === "threads" && !routeIsThreads && pathname !== "/c/me") {
+      communityRuntime.ui.actions.setCurrentChannelId(null)
+      communityRuntime.ui.get().uiHandlers.navigatePath?.(workThreadsHref())
+    }
+  }, [communityRuntime.ui, pathname, routeIsThreads])
 
   const onShowFriends = useCallback(() => {
     communityRuntime.ui.actions.setCurrentChannelId(null)
@@ -103,37 +159,57 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
   const openCreateGroup = useCallback(() => setCreateGroupOpen(true), [])
 
   const sidebar = useCallback(() => (
-    <DmFollowingBotsProvider enabled={routeCommitted && isDisplayReady && dms.length > 0}>
-      <DmSidebar
-        dms={dms}
-        activeDm={currentChannelId}
-        blockedUserIds={blockedUserIds}
-        loading={dmsLoading}
-        loadError={initialError ? { retrying: isFetching, onRetry: retryDms } : undefined}
-        onPickDm={enterDm}
-        onTogglePinDm={handleTogglePinDm}
-        onCreateGroupDm={openCreateGroup}
-        onShowFriends={onShowFriends}
-        friendRequestCount={friendRequestCount}
-        onShowMachines={onShowMachines}
-        onShowBots={onShowBots}
-        onShowPrivacy={onShowPrivacy}
-        onShowSchedule={onShowSchedule}
-        privacyActive={privacyActive}
-        scheduleActive={scheduleActive}
-        friendsActive={friendsActive}
-        machinesActive={machinesActive}
-        botsActive={botsActive}
-      />
-      {createGroupOpen && (
-        <CreateGroupDmDialog
-          open
-          onOpenChange={setCreateGroupOpen}
-          onCreated={(conversation) => enterDm(conversation.id)}
-        />
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="shrink-0 px-2 pt-3 pb-1">
+        <Tabs value={homeTab} onValueChange={handleHomeTabChange} className="w-full">
+          <TabsList className="grid w-full grid-cols-2">
+            <TabsTrigger value="dms" className="w-full text-xs">DMs</TabsTrigger>
+            <TabsTrigger value="threads" className="w-full text-xs">Threads</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </div>
+      {homeTab === "threads" ? (
+        <Suspense fallback={null}>
+          <WorkThreadsSidebar
+            activeChannelId={routeThreadId}
+            onSelectThread={enterWorkThread}
+            onDeletedActiveThread={handleDeletedActiveThread}
+          />
+        </Suspense>
+      ) : (
+        <DmFollowingBotsProvider enabled={routeCommitted && isDisplayReady && dms.length > 0}>
+          <DmSidebar
+            dms={dms}
+            activeDm={currentChannelId}
+            blockedUserIds={blockedUserIds}
+            loading={dmsLoading}
+            loadError={initialError ? { retrying: isFetching, onRetry: retryDms } : undefined}
+            onPickDm={enterDm}
+            onTogglePinDm={handleTogglePinDm}
+            onCreateGroupDm={openCreateGroup}
+            onShowFriends={onShowFriends}
+            friendRequestCount={friendRequestCount}
+            onShowMachines={onShowMachines}
+            onShowBots={onShowBots}
+            onShowPrivacy={onShowPrivacy}
+            onShowSchedule={onShowSchedule}
+            privacyActive={privacyActive}
+            scheduleActive={scheduleActive}
+            friendsActive={friendsActive}
+            machinesActive={machinesActive}
+            botsActive={botsActive}
+          />
+          {createGroupOpen && (
+            <CreateGroupDmDialog
+              open
+              onOpenChange={setCreateGroupOpen}
+              onCreated={(conversation) => enterDm(conversation.id)}
+            />
+          )}
+        </DmFollowingBotsProvider>
       )}
-    </DmFollowingBotsProvider>
-  ), [routeCommitted, isDisplayReady, dms, currentChannelId, dmsLoading, initialError, isFetching, retryDms, blockedUserIds, enterDm, handleTogglePinDm, openCreateGroup, createGroupOpen, onShowFriends, friendRequestCount, onShowMachines, onShowBots, onShowPrivacy, onShowSchedule, privacyActive, scheduleActive, friendsActive, machinesActive, botsActive])
+    </div>
+  ), [routeCommitted, isDisplayReady, dms, currentChannelId, dmsLoading, initialError, isFetching, retryDms, blockedUserIds, enterDm, enterWorkThread, handleDeletedActiveThread, handleHomeTabChange, handleTogglePinDm, homeTab, openCreateGroup, createGroupOpen, onShowFriends, friendRequestCount, onShowMachines, onShowBots, onShowPrivacy, onShowSchedule, privacyActive, scheduleActive, friendsActive, machinesActive, botsActive, routeThreadId])
 
   return sidebar()
 }

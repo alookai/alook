@@ -6240,5 +6240,65 @@
       }
     ],
     "reason": "Shared shell primitives composed directly by the /agents and /compare hub and detail views."
+  },
+  "src/web/src/components/community/work/work-running-bars.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-work-threads--turn-blocks-and-indicators",
+        "region": "WorkRunningBars sm and md live activity indicators"
+      }
+    ],
+    "reason": "The authored story mounts WorkRunningBars directly in sm and md sizes."
+  },
+  "src/web/src/components/community/work/work-turn-blocks.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-work-threads--turn-blocks-and-indicators",
+        "region": "WorkTurnBlocks reasoning, compact tool-call group, and final text"
+      }
+    ],
+    "reason": "The authored story mounts WorkTurnBlocks directly with reasoning, grouped tool calls, diff preview, command output, and final text."
+  },
+  "src/web/src/components/community/work/work-thread-runtime-bar.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-work-threads--runtime-bar-and-dialog",
+        "region": "WorkThreadRuntimeBar runtime, model, effort, and stop controls"
+      }
+    ],
+    "reason": "The authored story mounts WorkThreadRuntimeBar directly inside AccountFixtures."
+  },
+  "src/web/src/components/community/work/add-work-project-dialog.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-work-threads--runtime-bar-and-dialog",
+        "region": "AddWorkProjectDialog modal trigger and folder validation form"
+      }
+    ],
+    "reason": "The authored story mounts AddWorkProjectDialog directly inside AccountFixtures."
+  },
+  "src/web/src/components/community/work/work-threads-sidebar.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-work-threads--threads-sidebar",
+        "region": "WorkThreadsSidebar grouped project folders, scratch section, and running thread rows"
+      }
+    ],
+    "reason": "The authored story mounts WorkThreadsSidebar directly inside AccountFixtures with mocked projects and threads."
+  },
+  "src/web/src/components/community/work/work-thread-view.tsx": {
+    "kind": "environment",
+    "examples": [],
+    "reason": "Conversation host wiring /c/me/threads/:id to ConversationSurface, live WebSocket streaming, message queries, and work-turn send mutations; its blocks, runtime bar, and running indicator render directly in Work Threads stories."
+  },
+  "src/web/src/components/community/work/me-work-threads-route.tsx": {
+    "kind": "environment",
+    "examples": [],
+    "reason": "Community route host wiring /c/me/threads and /c/me/threads/:id to live route sync, cold-entry recovery, and WorkThreadView."
   }
 }

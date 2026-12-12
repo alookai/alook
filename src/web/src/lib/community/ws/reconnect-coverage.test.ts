@@ -147,6 +147,7 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
   schedule: () => communityKeys.schedule(),
   scheduleEvents: () => communityKeys.scheduleEvents({ from: "2026-01-01", to: "2026-01-07" }),
   scheduleSourceMessage: () => communityKeys.scheduleSourceMessage("m_1"),
+  workThreads: () => communityKeys.workThreads(),
   botAuditLog: () => communityKeys.botAuditLog("bot_1"),
   botAuditPreview: () => communityKeys.botAuditPreview("bot_1"),
   botWakeTriggers: () => communityKeys.botWakeTriggers("bot_1"),
@@ -414,6 +415,7 @@ describe("community WebSocket reconnect coverage contract", () => {
         client.setQueryData(communityKeys.machines(), { machines: [] })
         client.setQueryData(communityKeys.botAuditLog("bot_1"), { events: [] })
         client.setQueryData(communityKeys.schedule(), { events: [] })
+        client.setQueryData(communityKeys.workThreads(), { threads: [] })
         applyTypingIndicator(client, "ch:ch_focus", "peer_1", "Peer")
 
         const invalidateSpy = vi.spyOn(client, "invalidateQueries")

@@ -60,7 +60,9 @@ export const PUT = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
       () => requireMessageSurfaceAccess(db, message.channelId, ctx.userId),
       { route: "community/channel-read:target-access" },
     )
-    if (!targetAccess.ok) return writeError(targetAccess.error, targetAccess.status)
+    if (!targetAccess.ok) {
+      return writeError(targetAccess.status === 404 ? "message not found" : targetAccess.error, targetAccess.status)
+    }
     return writeError("message not in channel", 400)
   }
   const target = {

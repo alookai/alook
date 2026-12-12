@@ -196,6 +196,13 @@ export function handleAdapterEvent<Specs, Id extends BackendId<Specs>>(
             : ctx.activeTurn.pendingReasoning,
           event.text,
         );
+        if (ctx.launch.streamDeltas) {
+          emitSessionEvent(ctx, {
+            type: event.kind,
+            turnId,
+            text: event.text,
+          });
+        }
         const now = ctx.host.now();
         if (
           ctx.activeTurn.lastWorkHeartbeatAt === null

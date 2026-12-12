@@ -300,6 +300,34 @@ export function estimateFlatItemSize(
       bodyHeight += m.decisionCard.viewerDismissed ? DECISION_CARD_DISMISSED_HEIGHT_PX : DECISION_CARD_HEIGHT_PX
     } else if (m.botError) {
       bodyHeight += BOT_ERROR_HEIGHT_PX
+    } else if (m.workTurn) {
+      const blocks = m.workTurn.blocks
+      if (blocks.length === 0) {
+        if (m.content) bodyHeight += estimateTextHeight(m.content, textColumnWidth, scale)
+      } else {
+        let segmentCount = 0
+        let inToolGroup = false
+        for (const block of blocks) {
+          if (block.kind === "tool_call") {
+            if (!inToolGroup) {
+              inToolGroup = true
+              segmentCount += 1
+              bodyHeight += Math.ceil(30 * scale)
+            }
+            continue
+          }
+          inToolGroup = false
+          segmentCount += 1
+          if (block.kind === "text") {
+            bodyHeight += estimateTextHeight(block.text, textColumnWidth, scale)
+          } else {
+            bodyHeight += Math.ceil(28 * scale) + Math.min(Math.ceil(64 * scale), estimateTextHeight(block.text, textColumnWidth, scale))
+          }
+        }
+        if (segmentCount > 1) bodyHeight += (segmentCount - 1) * 8
+      }
+      if (m.workTurn.status === "failed") bodyHeight += 44
+      else if (m.workTurn.status === "interrupted") bodyHeight += 24
     }
   } else {
     if (m.content) bodyHeight += estimateTextHeight(m.content, textColumnWidth, scale)

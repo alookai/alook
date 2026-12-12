@@ -9,6 +9,8 @@ type CommunityModuleRoute =
   | "me-bots"
   | "me-privacy"
   | "me-schedule"
+  | "me-threads"
+  | "me-thread-detail"
   | "dm-detail"
   | "message-resolution"
   | "server-root"
@@ -24,6 +26,8 @@ type CommunityModuleMain =
   | { kind: "bots" }
   | { kind: "privacy" }
   | { kind: "schedule" }
+  | { kind: "work-threads" }
+  | { kind: "work-thread"; channelId: string }
   | { kind: "dm"; dmId: string }
   | { kind: "server-landing"; serverId: string }
   | { kind: "server-conversation"; serverId: string; leafId: string }
@@ -76,7 +80,7 @@ export type CommunityCheckpointPlan = {
     | { kind: "keep" }
     | { kind: "server-skeleton"; serverId: string }
     | { kind: "me-skeleton" }
-  main: { kind: "keep" } | { kind: "server-route"; href: string } | { kind: "module-route"; href: string; module: "friends" | "bots" | "privacy" | "schedule" | "machines" | "me-root" | "server-landing" | "route-resolution" } | { kind: "dm-route"; href: string; dmId: string } | {
+  main: { kind: "keep" } | { kind: "server-route"; href: string } | { kind: "module-route"; href: string; module: "friends" | "bots" | "privacy" | "schedule" | "machines" | "me-root" | "work-threads" | "work-thread" | "server-landing" | "route-resolution" } | { kind: "dm-route"; href: string; dmId: string } | {
     kind: "target-skeleton"
     href: string
   }
@@ -159,8 +163,26 @@ export function resolveCommunityModulePlan(href: string): CommunityModulePlan {
         main: { kind: "me-root" },
       }
     }
+    if (segments.length === 4 && segments[2] === "threads") {
+      return {
+        route: "me-thread-detail",
+        surface: "detail",
+        rail: "community",
+        sidebar: { kind: "me" },
+        main: { kind: "work-thread", channelId: segments[3]! },
+      }
+    }
     if (segments.length !== 3) return unknownCommunityModulePlan()
     const leaf = segments[2]!
+    if (leaf === "threads") {
+      return {
+        route: "me-threads",
+        surface: "detail",
+        rail: "community",
+        sidebar: { kind: "me" },
+        main: { kind: "work-threads" },
+      }
+    }
     if (leaf === "friends") {
       return {
         route: "me-friends",
@@ -377,6 +399,14 @@ export function serverRootHref(serverId: string): string {
 
 export function dmHref(dmId: string): string {
   return `/c/me/${encodeURIComponent(dmId)}`
+}
+
+export function workThreadsHref(): string {
+  return "/c/me/threads"
+}
+
+export function workThreadHref(channelId: string): string {
+  return `/c/me/threads/${encodeURIComponent(channelId)}`
 }
 
 export function channelHref(serverId: string, channelId: string): string {

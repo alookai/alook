@@ -570,4 +570,7 @@ export const tid = {
     `community-inbox-${tab}-scroll`,
   channelRefPill: (id: string) => `community-channel-ref-pill-${id}`,
   signInStepTrack: "sign-in-step-track",
+  workThreadsSidebar: "work-threads-sidebar",
+  workAddProjectButton: "work-add-project-button",
+  workThreadRow: (id: string) => `work-thread-row-${id}`,
 } as const

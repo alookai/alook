@@ -2,6 +2,7 @@ import {
   isMessageBearingSurface,
   isThread,
   isDm,
+  isWorkThread,
   supportsMessageProperty,
 } from "@alook/shared"
 
@@ -46,8 +47,8 @@ export function requireChildSurface(channelType: string | null | undefined): Wri
 }
 
 export function requirePinnableSurface(channelType: string | null | undefined): WriteGuardResult {
-  if (isDm(channelType)) {
-    return { ok: false, status: 400, error: "direct messages don't support pinning" }
+  if (isDm(channelType) || isWorkThread(channelType)) {
+    return { ok: false, status: 400, error: "this surface does not support pinning" }
   }
   if (!isMessageBearingSurface(channelType)) {
     return { ok: false, status: 400, error: "nothing to pin here" }

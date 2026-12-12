@@ -11,6 +11,7 @@ import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js
 import { WsControlChannel } from "../server/ws-control-channel.js";
 import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.js";
 import { createDaemonLocalCloneRuntime } from "../clones/runtime.js";
+import { WorkThreadManager } from "../work-threads/index.js";
 import { createDaemonBotSync } from "./daemon-bot-sync.js";
 import { createDaemonFollowSync } from "./daemon-follow-sync.js";
 import {
@@ -327,6 +328,24 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     statusFilePath: opts.statusFilePath,
   });
 
+  const workThreads = new WorkThreadManager({
+    cliCredential: {
+      broker,
+      proxyUrl: proxy.url,
+      machineKey: opts.machineKey,
+      agentCliPath: resolvedCliPath ?? opts.agentCliPath,
+    },
+    sendFrame: (frame) => {
+      channelRef?.reportWorkFrame(frame);
+    },
+    isRuntimeHealthy: (backend) => (router ? router.isRuntimeHealthy(backend) : true),
+    openSession: opts.workThreadOpenSession,
+    onActivityChange: (channelId, active) => {
+      selfSleepScheduler?.observeAgentActivity(`work:${channelId}`, active);
+    },
+    logger: log.child("work-threads"),
+  });
+
   router = createDaemonRouter({
     opts,
     manager,
@@ -342,6 +361,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     opts,
     channel,
     imConnectorManager,
+    workThreads,
     localPiiStore,
     inboxAckBeacons,
     selfSleepScheduler,
@@ -381,6 +401,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         try {
           try { await telemetry.activeRuntimeTracker.flushAll(); } catch (error) { failures.push(error); }
           try { imConnectorManager.stopAll(); } catch (error) { failures.push(error); }
+          try { await workThreads.closeAll(); } catch (error) { failures.push(error); }
           try { await localPiiStore.close(); } catch (error) { failures.push(error); }
           try { await localBridge?.close(); } catch (error) { failures.push(error); }
           try { await localClones.runtime.closeAll(); } catch (error) { failures.push(error); }
@@ -394,6 +415,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         if (failures.length) throw new AggregateError(failures, "Daemon shutdown did not complete cleanly");
       });
       manager.beginShutdown();
+      workThreads.beginShutdown();
       selfSleepScheduler?.stop();
       followSync.stop();
       telemetry.stopAllActivityReasserts();

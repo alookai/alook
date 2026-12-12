@@ -1,0 +1,208 @@
+import { NextRequest } from "next/server"
+import { nanoid } from "nanoid"
+import {
+  SendWorkTurnSchema,
+  WS_EVENTS,
+  WORK_THREAD_TITLE_MAX_LENGTH,
+  buildWorkThreadSystemPromptAppend,
+  queries,
+  type WorkAttachmentRef,
+} from "@alook/shared"
+import { withAuth } from "@/lib/middleware/auth-policy"
+import { humanAuthPolicy } from "@/lib/middleware/auth"
+import { writeError, writeJSON } from "@/lib/middleware/helpers"
+import { parseJsonBody } from "@/lib/middleware/route-guards"
+import { getPrimaryDb } from "@/lib/db"
+import { createCommunityMessage, getCommunityMessageReplay } from "@/lib/community/server/message-handler.server"
+import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
+import { dispatchWorkCommand } from "@/lib/community/server/work-thread.server"
+
+export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
+  const channelId = ctx.params?.id
+  if (!channelId) return writeError("missing thread id", 400)
+  const [body, bodyErr] = await parseJsonBody<unknown>(req)
+  if (bodyErr) return bodyErr
+  const parsed = SendWorkTurnSchema.safeParse(body)
+  if (!parsed.success) {
+    return writeError(parsed.error.issues[0]?.message ?? "Invalid work turn payload", 400)
+  }
+  if (!parsed.data.content.trim() && !(parsed.data.attachments?.length)) {
+    return writeError("Message content or attachment is required", 400)
+  }
+
+  const db = getPrimaryDb(ctx.env.DB)
+  const thread = await queries.communityWorkThread.getWorkThreadForOwner(db, ctx.userId, channelId)
+  if (!thread) return writeError("work thread not found", 404)
+  if (!thread.machineId) return writeError("Work thread has no bound machine", 409)
+
+  // Check idempotent nonce replay BEFORE claiming a turn or inserting a message.
+  const replay = parsed.data.clientNonce
+    ? await getCommunityMessageReplay({
+        db,
+        authorId: ctx.userId,
+        channelId,
+        clientNonce: parsed.data.clientNonce,
+      })
+    : null
+  if (replay && thread.status !== "failed") {
+    return writeJSON({
+      message: {
+        id: replay.row.id,
+        seq: replay.row.seq,
+        channelId: replay.row.channelId,
+        createdAt: replay.row.createdAt,
+      },
+      thread: queries.communityWorkThread.toWorkThreadSummary(thread),
+      turnId: thread.activeTurnId,
+      deduped: true,
+    })
+  }
+  if (thread.status === "running" && thread.activeTurnId) {
+    return writeError("A turn is already running in this work thread", 409)
+  }
+
+  const machine = await queries.communityMachine.getMachineByIdForUser(db, ctx.userId, thread.machineId)
+  if (!machine) return writeError("machine not found", 404)
+  if (machine.status !== "online") return writeError("Target machine is offline", 409)
+
+  // Atomically claim the turn BEFORE persisting the user message so busy/racing
+  // sends never leave orphaned user messages behind.
+  const turnId = nanoid()
+  const claimed = await queries.communityWorkThread.startWorkTurn(db, {
+    channelId,
+    ownerUserId: ctx.userId,
+    turnId,
+    runtime: parsed.data.runtime,
+    model: parsed.data.model,
+    effort: parsed.data.effort,
+  })
+  if (!claimed) return writeError("A turn is already running in this work thread", 409)
+  let updated = claimed.thread
+  const { previous } = claimed
+
+  const rollbackClaim = async () => {
+    await queries.communityWorkThread.failWorkTurn(db, {
+      channelId,
+      ownerUserId: ctx.userId,
+      turnId,
+      status: previous.status,
+      error: previous.lastError,
+      restore: {
+        runtime: previous.runtime,
+        model: previous.model,
+        effort: previous.effort,
+        externalSessionId: previous.externalSessionId,
+      },
+    })
+  }
+
+  let msgResult = replay
+  if (!msgResult) {
+    try {
+      const created = await createCommunityMessage({
+        db,
+        authorId: ctx.userId,
+        authorKind: "human",
+        target: { kind: "work_thread", channelId },
+        body: {
+          content: parsed.data.content,
+          replyToId: parsed.data.replyToId,
+        },
+        source: "web",
+        attachmentIds: parsed.data.attachments,
+        clientNonce: parsed.data.clientNonce,
+      })
+      if (!created.ok) {
+        await rollbackClaim()
+        return writeError(created.error, created.status)
+      }
+      if (created.deduped && previous.status !== "failed") {
+        await rollbackClaim()
+        const refreshed = (await queries.communityWorkThread.getWorkThreadForOwner(db, ctx.userId, channelId)) ?? thread
+        return writeJSON({
+          message: {
+            id: created.row.id,
+            seq: created.row.seq,
+            channelId: created.row.channelId,
+            createdAt: created.row.createdAt,
+          },
+          thread: queries.communityWorkThread.toWorkThreadSummary(refreshed),
+          turnId: refreshed.activeTurnId,
+          deduped: true,
+        })
+      }
+      msgResult = created
+    } catch (error) {
+      await rollbackClaim()
+      throw error
+    }
+  }
+
+  const autoTitle = msgResult.row.content.trim().split(/\r?\n/, 1)[0]?.slice(0, WORK_THREAD_TITLE_MAX_LENGTH)
+  if (!updated.title.trim() && autoTitle) {
+    try {
+      const titled = await queries.communityWorkThread.updateWorkThreadMeta(db, ctx.userId, channelId, { title: autoTitle })
+      if (titled) updated = titled
+    } catch {
+      // Best-effort auto-title must never abort an already-claimed turn dispatch.
+    }
+  }
+
+  const attachments: WorkAttachmentRef[] = (msgResult.attachments ?? []).map((att) => ({
+    id: att.id,
+    filename: att.filename,
+    contentType: att.contentType ?? "application/octet-stream",
+    size: att.size ?? 0,
+  }))
+
+  await broadcastToUserSafe(ctx.userId, {
+    type: WS_EVENTS.WORK_THREAD_UPDATED,
+    channelId,
+    thread: queries.communityWorkThread.toWorkThreadSummary(updated),
+  })
+
+  const dispatched = await dispatchWorkCommand(ctx.env, machine.id, {
+    type: "work:send",
+    channelId,
+    turnId,
+    cwd: updated.cwd,
+    runtime: updated.runtime,
+    model: updated.model,
+    effort: updated.effort,
+    externalSessionId: updated.externalSessionId,
+    prompt: msgResult.row.content,
+    ...(attachments.length > 0 ? { attachments } : {}),
+    systemPromptAppend: buildWorkThreadSystemPromptAppend(),
+  })
+
+  if (!dispatched.ok || dispatched.data.sent === 0) {
+    const failed = await queries.communityWorkThread.failWorkTurn(db, {
+      channelId,
+      ownerUserId: ctx.userId,
+      turnId,
+      error: dispatched.ok ? "Target machine is offline" : dispatched.error,
+    })
+    if (failed) {
+      await broadcastToUserSafe(ctx.userId, {
+        type: WS_EVENTS.WORK_THREAD_UPDATED,
+        channelId,
+        thread: queries.communityWorkThread.toWorkThreadSummary(failed),
+      })
+    }
+    return writeError(dispatched.ok ? "Target machine is offline" : dispatched.error, dispatched.ok ? 409 : dispatched.status)
+  }
+
+  return writeJSON(
+    {
+      message: {
+        id: msgResult.row.id,
+        seq: msgResult.row.seq,
+        channelId: msgResult.row.channelId,
+        createdAt: msgResult.row.createdAt,
+      },
+      thread: queries.communityWorkThread.toWorkThreadSummary(updated),
+      turnId,
+    },
+    201,
+  )
+})

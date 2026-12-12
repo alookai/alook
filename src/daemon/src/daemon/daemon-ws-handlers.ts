@@ -11,6 +11,7 @@ import type { Logger } from "../logger.js";
 import type { AgentProcessManager, AgentRouter } from "../manager/index.js";
 import type { PiiStore } from "../pii/store.js";
 import { WS_CONTROL_COMMAND_CONSUMED, type WsControlChannel } from "../server/ws-control-channel.js";
+import type { WorkThreadManager } from "../work-threads/index.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
 import type { DaemonBotSyncController } from "./daemon-bot-sync.js";
 import type { DaemonRecoveryController } from "./daemon-recovery.js";
@@ -106,6 +107,7 @@ export interface RegisterDaemonWsHandlersDeps {
   >;
   channel: WsControlChannel;
   imConnectorManager: ImConnectorManager;
+  workThreads: WorkThreadManager;
   localPiiStore: PiiStore;
   inboxAckBeacons: InboxAckBeaconStore;
   selfSleepScheduler: DaemonSelfSleepScheduler | null;
@@ -124,6 +126,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     opts,
     channel,
     imConnectorManager,
+    workThreads,
     localPiiStore,
     inboxAckBeacons,
     selfSleepScheduler,
@@ -135,6 +138,23 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
   let imCommandGeneration = 0;
   // Machine lifecycle commands are claimed before diagnostics, bot observers,
   // and AgentRouter; updates never enter agent lifecycle routing.
+  channel.onCommand((command) => {
+    if (
+      command.type !== "work:send"
+      && command.type !== "work:stop"
+      && command.type !== "work:check_cwd"
+      && command.type !== "work:session_close"
+    ) {
+      return;
+    }
+    void workThreads.handleCommand(command).catch((err) => {
+      log.warn("work thread command failed", {
+        type: command.type,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+    return WS_CONTROL_COMMAND_CONSUMED;
+  });
   channel.onCommand((command) => {
     if (command.type !== "im:qr_start" && command.type !== "im:config_sync") return;
     imCommandGeneration += 1;

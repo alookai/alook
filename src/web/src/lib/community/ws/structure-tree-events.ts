@@ -22,6 +22,7 @@ import { FORUM_ARCHIVE_TAG } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { getCanonicalCommunityChannels, retireCommunityChannelReading } from "@/lib/community-db/sync"
+import { pruneWorkThreadFromCache } from "./work-events"
 import {
   grantForumSidebarChild,
   getForumSidebarBase,
@@ -191,6 +192,7 @@ export function handleChannelEvent(
     } else {
       const registry = getCommunityDbRegistry(queryClient)
       if (registry) retireCommunityChannelReading(registry, event.channelId, { reason: "resource-deleted", serverId: event.serverId })
+      if (event.serverId === null) pruneWorkThreadFromCache(queryClient, event.channelId)
     }
 
     if (event.parentChannelId && !openerMessageId) {

@@ -1,0 +1,380 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { createMigratedDb } from "../helpers/migrated-db";
+import { user } from "../../src/db/schema";
+import { communityAttachment, communityChannel, communityMessage, communityMessageAttachment } from "../../src/db/community-schema";
+import { communityMachine } from "../../src/db/community-machine-schema";
+import { workThreadMeta } from "../../src/db/work-threads-schema";
+import {
+  WORK_TOOL_DIFF_PREVIEW_MAX_BYTES,
+  WORK_TOOL_OUTPUT_PREVIEW_MAX_BYTES,
+  WORK_TURN_EMBED_MAX_BYTES,
+  applyWorkStreamPatch,
+  clampWorkTurnEmbed,
+  type WorkTurnEmbed,
+} from "../../src/community/work-threads";
+import * as workThread from "../../src/db/queries/community/work-thread";
+import * as channelQueries from "../../src/db/queries/community/channel";
+import * as membersResolver from "../../src/db/queries/community/members-resolver";
+import * as dmQueries from "../../src/db/queries/community/dm";
+import * as deleteMedia from "../../src/db/queries/community/delete-media";
+import * as machineQueries from "../../src/db/queries/community/machine";
+import * as botCreation from "../../src/db/queries/community/bot-creation";
+import * as serverSetup from "../../src/db/queries/community/server-setup";
+import * as accountDeletion from "../../src/db/queries/account-deletion";
+
+describe("work threads on migrated SQLite", () => {
+  let database: ReturnType<typeof createMigratedDb>;
+
+  beforeEach(async () => {
+    database = createMigratedDb();
+    const { db, sqlite } = database;
+    await db.insert(user).values([
+      { id: "owner", name: "Owner", discriminator: "0001", email: "owner@example.test" },
+      { id: "stranger", name: "Stranger", discriminator: "0002", email: "stranger@example.test" },
+    ]).run();
+    sqlite
+      .prepare("UPDATE product_plan_entitlement SET value_json = ? WHERE plan_id = ? AND entitlement_key = ?")
+      .run("5", "free", "bots.max");
+    await db.insert(communityMachine).values([
+      {
+        id: "mach-1",
+        userId: "owner",
+        displayName: "MacBook",
+        status: "online",
+        availableRuntimes: [{ id: "claude", name: "Claude Code", models: ["claude-sonnet-4-6"] }],
+      },
+    ]).run();
+  });
+
+  afterEach(() => database.sqlite.close());
+
+  it("isolates work_thread channels from DMs, notifications, and strangers, and deletes cleanly", async () => {
+    const { db } = database;
+    const project = await workThread.upsertWorkProject(db, "owner", {
+      machineId: "mach-1",
+      name: "alook",
+      cwd: "/repo/alook",
+      gitBranch: "main",
+    });
+    const thread = await workThread.createWorkThread(db, "owner", {
+      projectId: project.id,
+      machineId: "mach-1",
+      cwd: project.cwd,
+      gitBranch: "main",
+      title: "Refactor work threads",
+      runtime: "claude",
+      model: "claude-sonnet-4-6",
+    });
+
+    expect(await dmQueries.listDMs(db, "owner")).toHaveLength(0);
+    expect(await channelQueries.resolveChannelAccessContext(db, thread.channelId, "stranger")).toBeNull();
+    expect(await channelQueries.resolveChannelAccessContext(db, thread.channelId, "owner")).toMatchObject({
+      role: "owner",
+      isCreator: true,
+      permission: "write",
+    });
+    expect(await membersResolver.resolveChannelNotificationRecipientUserIds(db, thread.channelId)).toEqual([]);
+    expect(await membersResolver.resolveChannelContentRecipientUserIds(db, thread.channelId)).toEqual(["owner"]);
+
+    const deleted = await deleteMedia.deleteChannelWithMedia(db, {
+      channelId: thread.channelId,
+      serverId: null,
+    });
+    expect(deleted.deleted).toBe(true);
+    expect(await workThread.getWorkThreadForOwner(db, "owner", thread.channelId)).toBeNull();
+  });
+
+  it("commits finalized work turns idempotently and enforces storage caps", async () => {
+    const { db } = database;
+    const thread = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "claude",
+    });
+    await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn-1",
+    });
+    await workThread.updateWorkThreadMeta(db, "owner", thread.channelId, {
+      title: "Check failing tests",
+    });
+
+    const hugeDiff = "x".repeat(WORK_TOOL_DIFF_PREVIEW_MAX_BYTES * 3);
+    const hugeOut = "y".repeat(WORK_TOOL_OUTPUT_PREVIEW_MAX_BYTES * 3);
+    const first = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn-1",
+      status: "completed",
+      finalText: "All tests pass.",
+      resolvedModel: "claude-sonnet-4-6",
+      resolvedEffort: "high",
+      gitBranch: "feat/work-threads",
+      externalSessionId: "sess-1",
+      blocks: [
+        {
+          kind: "tool_call",
+          callId: "c1",
+          name: "Edit",
+          category: "edit",
+          target: "src/app.ts",
+          diff: { added: 4, removed: 2, preview: hugeDiff },
+          outputPreview: hugeOut,
+          status: "completed",
+          durationMs: 120,
+        },
+        { kind: "text", text: "All tests pass." },
+      ],
+    });
+    expect(first?.isDuplicate).toBe(false);
+    expect(first?.thread.title).toBe("Check failing tests");
+    expect(first?.thread.status).toBe("idle");
+    expect(first?.thread.externalSessionId).toBe("sess-1");
+
+    const retry = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn-1",
+      status: "completed",
+      finalText: "All tests pass.",
+      blocks: [{ kind: "text", text: "All tests pass." }],
+    });
+    expect(retry?.isDuplicate).toBe(true);
+
+    const msgs = await db.select().from(communityMessage).where(eq(communityMessage.channelId, thread.channelId));
+    expect(msgs).toHaveLength(1);
+    const parsedEmbed = JSON.parse(msgs[0]!.embeds!)[0] as WorkTurnEmbed;
+    const tool = parsedEmbed.blocks[0]!;
+    expect(tool.kind).toBe("tool_call");
+    if (tool.kind === "tool_call") {
+      expect(Buffer.byteLength(tool.diff!.preview!, "utf8")).toBeLessThanOrEqual(WORK_TOOL_DIFF_PREVIEW_MAX_BYTES);
+      expect(Buffer.byteLength(tool.outputPreview!, "utf8")).toBeLessThanOrEqual(WORK_TOOL_OUTPUT_PREVIEW_MAX_BYTES);
+    }
+
+    const oversized = clampWorkTurnEmbed({
+      kind: "work_turn",
+      turnId: "t-big",
+      runtime: "claude",
+      status: "completed",
+      blocks: Array.from({ length: 40 }, (_, i) => ({
+        kind: "tool_call" as const,
+        callId: `c-${i}`,
+        name: "Bash",
+        category: "command" as const,
+        outputPreview: "z".repeat(3_500),
+        status: "completed" as const,
+      })),
+    });
+    expect(Buffer.byteLength(JSON.stringify(oversized), "utf8")).toBeLessThanOrEqual(WORK_TURN_EMBED_MAX_BYTES);
+  });
+
+  it("applies stream patches in-place without sparse holes", () => {
+    let blocks = applyWorkStreamPatch([], { op: "reasoning_delta", blockIndex: 0, text: "Plan" });
+    blocks = applyWorkStreamPatch(blocks, { op: "reasoning_delta", blockIndex: 0, text: "!" });
+    blocks = applyWorkStreamPatch(blocks, {
+      op: "tool_upsert",
+      blockIndex: 5,
+      block: { kind: "tool_call", callId: "call-1", name: "Bash", category: "command", status: "running" },
+    });
+    blocks = applyWorkStreamPatch(blocks, {
+      op: "tool_upsert",
+      blockIndex: 1,
+      block: { kind: "tool_call", callId: "call-1", name: "Bash", category: "command", status: "completed", durationMs: 42 },
+    });
+    expect(blocks).toEqual([
+      { kind: "reasoning", text: "Plan!" },
+      { kind: "tool_call", callId: "call-1", name: "Bash", category: "command", status: "completed", durationMs: 42 },
+    ]);
+  });
+
+  it("interrupts running work threads on machine deletion and removes work threads on account deletion", async () => {
+    const { db } = database;
+    const thread = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude" });
+    await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "turn-del" });
+
+    await machineQueries.deleteMachineForUser(db, "owner", "mach-1");
+    const afterMachineDelete = await workThread.getWorkThreadForOwner(db, "owner", thread.channelId);
+    expect(afterMachineDelete?.machineId).toBeNull();
+    expect(afterMachineDelete?.status).toBe("failed");
+    expect(afterMachineDelete?.activeTurnId).toBeNull();
+
+    const snapshot = await accountDeletion.getAccountDeletionSnapshot(db, "owner");
+    expect(snapshot).not.toBeNull();
+    await accountDeletion.deleteAccountRows(db, snapshot!);
+    const remainingChannels = await db.select().from(communityChannel).where(eq(communityChannel.id, thread.channelId));
+    const remainingMeta = await db.select().from(workThreadMeta).where(eq(workThreadMeta.channelId, thread.channelId));
+    expect(remainingChannels).toHaveLength(0);
+    expect(remainingMeta).toHaveLength(0);
+  });
+
+  it("supports owner-initiated bot creation and server setup approval cards inside a work_thread", async () => {
+    const { db } = database;
+    const thread = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude" });
+
+    const botReq = await botCreation.submitCreationRequest(
+      db,
+      "owner",
+      "owner",
+      {
+        requestId: "req-bot-1",
+        bots: [{ name: "Helper", description: "Work helper", machineId: "mach-1", backendId: "claude", model: "claude-sonnet-4-6" }],
+      },
+      { targetChannelId: thread.channelId },
+    );
+    expect(botReq.isNew).toBe(true);
+    expect(botReq.row.channelId).toBe(thread.channelId);
+    const botApproved = await botCreation.decideCreationRequest(db, "owner", "req-bot-1", "approve");
+    expect(botApproved.changed).toBe(true);
+    expect(botApproved.row.status).toBe("approved");
+
+    const srvReq = await serverSetup.submitServerSetupRequest(
+      db,
+      "owner",
+      "owner",
+      {
+        requestId: "req-srv-1",
+        name: "Work Space",
+        reason: "Organize work threads",
+        categories: [{ name: "General", private: false, channels: [{ name: "chat", type: "text" }] }],
+      },
+      { targetChannelId: thread.channelId },
+    );
+    expect(srvReq.isNew).toBe(true);
+    expect(srvReq.row.channelId).toBe(thread.channelId);
+    expect(srvReq.row.spec.members).toEqual([
+      expect.objectContaining({ userId: "owner", isBot: false, isOwner: true }),
+    ]);
+    const srvApproved = await serverSetup.decideServerSetupRequest(db, "owner", "req-srv-1", "approve");
+    expect(srvApproved.changed).toBe(true);
+    expect(srvApproved.row.status).toBe("approved");
+  });
+
+  it("covers project updates, thread updates, session updates, fail/interrupt, and attachment ownership checks", async () => {
+    const { db } = database;
+    const p1 = await workThread.upsertWorkProject(db, "owner", {
+      machineId: "mach-1",
+      name: "demo",
+      cwd: "/repo/demo",
+      gitBranch: "main",
+    });
+    const p1Updated = await workThread.upsertWorkProject(db, "owner", {
+      machineId: "mach-1",
+      name: "demo-renamed",
+      cwd: "/repo/demo",
+      gitBranch: "dev",
+    });
+    expect(p1Updated.id).toBe(p1.id);
+    expect(p1Updated.name).toBe("demo-renamed");
+
+    const p1Patched = await workThread.updateWorkProject(db, "owner", p1.id, {
+      defaultRuntime: "claude",
+      defaultModel: "claude-sonnet-4-6",
+      defaultEffort: "medium",
+    });
+    expect(p1Patched?.defaultEffort).toBe("medium");
+
+    const thread = await workThread.createWorkThread(db, "owner", {
+      projectId: p1.id,
+      machineId: "mach-1",
+      cwd: "/repo/demo",
+      runtime: "claude",
+      title: "Initial",
+    });
+    expect(await workThread.listWorkThreadsForOwner(db, "owner")).toHaveLength(1);
+    await db.insert(communityAttachment).values({
+      id: "att-wt-1",
+      uploaderId: "owner",
+      r2Key: "community/att-wt-1.png",
+      filename: "shot.png",
+      contentType: "image/png",
+      size: 128,
+    }).run();
+    const otherThread = await workThread.createWorkThread(db, "owner", { machineId: "mach-1", runtime: "claude" });
+    await db.insert(communityMessage).values({
+      id: "msg-att-1",
+      authorId: "owner",
+      channelId: thread.channelId,
+      content: "",
+      seq: 99,
+    }).run();
+    await db.insert(communityMessageAttachment).values({ messageId: "msg-att-1", attachmentId: "att-wt-1", position: 0 }).run();
+    expect((await workThread.getWorkThreadAttachmentById(db, thread.channelId, "att-wt-1"))?.id).toBe("att-wt-1");
+    expect(await workThread.getWorkThreadAttachmentById(db, otherThread.channelId, "att-wt-1")).toBeNull();
+
+    const renamed = await workThread.updateWorkThreadMeta(db, "owner", thread.channelId, {
+      title: "Updated title",
+      runtime: "codex-app",
+      model: "gpt-5.4",
+      effort: "high",
+    });
+    expect(renamed?.title).toBe("Updated title");
+    expect(renamed?.runtime).toBe("codex-app");
+
+    await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "t-sess" });
+    const recorded = await workThread.recordWorkSession(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "t-sess",
+      externalSessionId: "ext-1",
+      resolvedModel: "gpt-5.4",
+      resolvedEffort: "high",
+      gitBranch: "feat/branch",
+    });
+    expect(recorded?.gitBranch).toBe("feat/branch");
+
+    await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "t-sess",
+      status: "completed",
+      finalText: "Done",
+      gitBranch: "feat/branch-2",
+      blocks: [{ kind: "text", text: "Done" }],
+    });
+
+    await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "t-fail" });
+    const failed = await workThread.failWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "t-fail",
+      error: "Machine offline",
+    });
+    expect(failed?.status).toBe("failed");
+
+    await workThread.startWorkTurn(db, { channelId: thread.channelId, ownerUserId: "owner", turnId: "t-int" });
+    await db.update(communityMachine).set({ status: "offline" }).where(eq(communityMachine.id, "mach-1")).run();
+    const interrupted = await workThread.interruptRunningWorkThreadsForMachine(db, "mach-1", "Disconnected");
+    expect(interrupted).toHaveLength(1);
+    expect(interrupted[0]?.channelId).toBe(thread.channelId);
+
+    expect(await workThread.deleteWorkProject(db, "owner", p1.id)).toBe(true);
+  });
+
+  it("enforces maxBytes even with JSON-escaped control characters in error and rejects srv: forward nonces", async () => {
+    const { clampWorkTurnEmbed, ForwardMessagesRequestSchema } = await import("../../src");
+    const ansiError = "\u0000".repeat(2000);
+    const clamped = clampWorkTurnEmbed(
+      {
+        kind: "work_turn",
+        turnId: "t-err",
+        runtime: "claude",
+        model: null,
+        effort: null,
+        status: "failed",
+        error: ansiError,
+        blocks: [{ kind: "text", text: "x".repeat(500) }],
+      },
+      512,
+    );
+    expect(new TextEncoder().encode(JSON.stringify(clamped)).byteLength).toBeLessThanOrEqual(512);
+    expect(
+      ForwardMessagesRequestSchema.safeParse({
+        sourceChannelId: "c1",
+        messageIds: ["m1"],
+        targetChannelId: "c2",
+        nonce: "srv:work-turn:spoof",
+      }).success,
+    ).toBe(false);
+  });
+});

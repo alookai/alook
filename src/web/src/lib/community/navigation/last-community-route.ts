@@ -75,6 +75,10 @@ export function canonicalCommunityLeafPathname(href: string): string | null {
   if (plan.route === "me-privacy") return "/c/me/privacy"
   if (plan.route === "me-schedule") return "/c/me/schedule"
   if (plan.route === "me-bots") return "/c/me/bots"
+  if (plan.route === "me-threads") return "/c/me/threads"
+  if (plan.main.kind === "work-thread") {
+    return `/c/me/threads/${encodeURIComponent(plan.main.channelId)}`
+  }
   if (plan.main.kind === "dm") {
     return `/c/me/${encodeURIComponent(plan.main.dmId)}`
   }

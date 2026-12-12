@@ -4,8 +4,8 @@ import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON } from "@/lib/middleware/helpers"
 
-export const GET = withAuth(communityActorPolicy(), async (req, ctx) => {
-  const ownerId = ctx.actor.kind === "bot" ? ctx.actor.ownerUserId : ctx.actor.userId
+export const GET = withAuth(communityActorPolicy({ allowWorkThreadMachine: true }), async (req, ctx) => {
+  const ownerId = ctx.actor.kind === "human" ? ctx.actor.userId : ctx.actor.ownerUserId
   const machine = await queries.communityBot.getMachineForOwner(getPrimaryDb(ctx.env.DB), ctx.params?.id as string, ownerId)
   if (!machine) return writeJSON({ error: "machine not found", code: "MACHINE_NOT_FOUND", machineId: ctx.params?.id }, 404)
   if (machine.status !== "online") return writeJSON({ error: "Target machine is offline", code: "MACHINE_OFFLINE", machineId: machine.id }, 409)

@@ -354,6 +354,8 @@ export function useMessageListController({
     return picked.map((message) => {
       const grouped = !!(
         prev
+        && !prev.workTurn
+        && !message.workTurn
         && !message.replyTo
         && (prev.authorId && message.authorId
           ? prev.authorId === message.authorId

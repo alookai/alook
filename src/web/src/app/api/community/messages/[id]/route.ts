@@ -82,7 +82,7 @@ export const DELETE = withAuth(communityActorPolicy(), async (_req: NextRequest,
   // Scope/visibility before ownership: a real but inaccessible message returns
   // the established per-surface 403/404 contract before we inspect its shape.
   const access = await requireMessageSurfaceAccess(db, message.channelId, ctx.actor.userId)
-  if (!access.ok) return writeError(access.error, access.status)
+  if (!access.ok) return writeError(access.status === 404 ? "message not found" : access.error, access.status)
 
   if (access.value.surface === "channel" && access.value.channel.type === "forum") {
     const forum = access.value.channel
@@ -231,12 +231,13 @@ async function handleHumanGet(
   const message = await queries.communityMessage.getMessage(db, messageId)
   if (!message) return writeError("message not found", 404)
 
-  // A DM is a `type=dm` channel — gate accordingly. Every other channel type
-  // (including threads/forum posts) uses the server-scoped member gate.
   const channelType = await queries.communityChannel.getChannelType(db, message.channelId)
   if (channelType === "dm") {
     const auth = await requireDMAccess(db, message.channelId, userId)
     if (!auth.ok) return writeError(auth.error, auth.status)
+  } else if (channelType === "work_thread") {
+    const auth = await requireMessageSurfaceAccess(db, message.channelId, userId)
+    if (!auth.ok) return writeError(auth.status === 404 ? "message not found" : auth.error, auth.status)
   } else {
     const auth = await requireChannelMember(db, message.channelId, userId)
     if (!auth.ok) return writeError(auth.error, auth.status)

@@ -1,6 +1,7 @@
 import { handlePiiResultFrame } from "./machine-pii"
 import { handleImStatusFrame } from "./machine-im"
 import { handleRuntimeModelsFrame } from "./machine-models"
+import { handleWorkUplinkFrame } from "./machine-work"
 import { IDENTITY_KEY } from "./internal"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import { handleReadyFrame } from "./machine-ready"
@@ -70,6 +71,7 @@ export async function handleCommunityMachineMessage(
   if (await handlePiiResultFrame(context, parsed, identity)) return
   if (await handleImStatusFrame(context, parsed, identity)) return
   if (await handleRuntimeModelsFrame(context, parsed, identity)) return
+  if (await handleWorkUplinkFrame(context, parsed, identity)) return
   await handleReadyFrame(
     context,
     parsed,

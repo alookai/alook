@@ -194,6 +194,21 @@ export async function startCredentialProxy(
           return;
         }
       }
+      if (reg.workThread) {
+        const workRule = matched?.spec.workThreadAllowed;
+        const allowed = workRule === true || (Array.isArray(workRule) && workRule.includes(method));
+        const pathChannelId = matched?.params.channelId;
+        const isAttachmentRoute = matched?.spec.id === "channels.attachments.upload" || matched?.spec.id === "channels.attachments.download";
+        const hasCrossTargetQuery = isAttachmentRoute && [...requestUrl.searchParams.keys()].some((k) => /^(?:target|ref|channel|channelid|channel_id)$/i.test(k));
+        if (!allowed || hasCrossTargetQuery || (pathChannelId && pathChannelId !== "resolve" && pathChannelId !== reg.workThread.channelId)) {
+          writeJson(res, 403, {
+            error: "work thread voucher is restricted to its own thread attachments and owner platform endpoints",
+            code: "work_thread_scope_denied",
+          });
+          req.resume();
+          return;
+        }
+      }
       const requiredCap = resolveCap ? resolveCap(method, pathname) : matched?.capability;
       if (requiredCap && !reg.capabilities.has(requiredCap)) {
         writeJson(res, 403, {
@@ -331,7 +346,7 @@ export async function startCredentialProxy(
           });
         }
       }
-      if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
+      if (!reg.clone && !reg.workThread) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
 
       if (matched?.spec.id === "channels.messages.send") {
         await pullSendAlignmentGuard.waitForInFlightPulls(reg.agentId);

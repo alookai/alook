@@ -73,6 +73,8 @@ export interface ProxyRouteSpec {
   locality: RouteLocality;
   /** When true, local clones may invoke `GET` on this route. Default false (fail-closed). */
   cloneReadAllowed?: true;
+  /** When true (or matching HTTP method), scoped Work Thread vouchers may invoke this route. Default false (fail-closed). */
+  workThreadAllowed?: true | readonly string[];
   requestTransform?: RequestTransform;
   responseTransform?: readonly ResponseTransform[];
   responseObserver?: ResponseObserver;
@@ -194,6 +196,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: "read",
     auditOperation: null,
     cloneReadAllowed: true,
+    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
@@ -204,6 +207,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: "read",
     auditOperation: null,
     cloneReadAllowed: true,
+    workThreadAllowed: true,
     locality: {
       kind: "local_first",
       shouldHandleLocally: isSelfMachine,
@@ -218,6 +222,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: "read",
     auditOperation: null,
     cloneReadAllowed: true,
+    workThreadAllowed: true,
     locality: {
       kind: "local_first",
       shouldHandleLocally: isSelfMachine,
@@ -231,6 +236,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     params: (match) => ({ id: decodeSegment(match[1]!) }),
     capability: "read",
     auditOperation: null,
+    workThreadAllowed: true,
     locality: {
       kind: "local_first",
       shouldHandleLocally: isSelfMachine,
@@ -306,6 +312,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: "attach",
     auditOperation: "attachmentDownload",
     cloneReadAllowed: true,
+    workThreadAllowed: ["GET"],
     locality: { kind: "cloud_only" },
   },
   {
@@ -315,6 +322,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     params: (match) => ({ channelId: decodeSegment(match[1]!) }),
     capability: "attach",
     auditOperation: "attachmentUpload",
+    workThreadAllowed: true,
     responseObserver: "selfUploadCache",
     locality: { kind: "cloud_only" },
   },
@@ -546,6 +554,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: "read",
     auditOperation: null,
     cloneReadAllowed: true,
+    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
@@ -554,6 +563,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/bots\/creation-requests$/,
     capability: "send",
     auditOperation: null,
+    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
@@ -562,6 +572,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/servers\/setup-requests$/,
     capability: "send",
     auditOperation: null,
+    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {
@@ -610,6 +621,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     pattern: /^\/api\/community\/platform\/feedback$/,
     capability: "send",
     auditOperation: null,
+    workThreadAllowed: true,
     locality: { kind: "cloud_only" },
   },
   {

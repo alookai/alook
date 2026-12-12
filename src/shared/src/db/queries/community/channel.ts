@@ -23,7 +23,7 @@ import {
 import type { Database } from "../..";
 import { nanoid } from "nanoid";
 import { PARTICIPANT_SOURCE, type ParticipantSource } from "../../../constants/community";
-import { canManageServer, visibilityIsDmParticipant, visibilityIsGroupMember, ROLES } from "../../../lib/community-roles"
+import { canManageServer, visibilityIsDmParticipant, visibilityIsGroupMember, visibilityIsOwnerOnly, ROLES } from "../../../lib/community-roles"
 import {
   CHANNEL_PERMISSION_OVERRIDE_RELATIONS,
   isChannelPermissionOverrideRelation,
@@ -82,6 +82,11 @@ export function channelReadableSql(
 ) {
   return sql<boolean>`(
     case
+      when ${channel.type} = 'work_thread' then exists(
+        select 1 from community_channel as wt_ch
+        where wt_ch.id = ${channel.id}
+          and wt_ch.creator_id = ${userId}
+      )
       when ${channel.type} in ('dm', 'group_dm') then exists(
         select 1 from ${communityChannelMember}
         where ${communityChannelMember.channelId} = ${channel.id}
@@ -219,7 +224,7 @@ export function channelCanWriteSql(
 ) {
   return sql<boolean>`(
     case
-      when ${channel.type} in ('dm', 'group_dm') then 1
+      when ${channel.type} in ('dm', 'group_dm', 'work_thread') then 1
       else exists(
         select 1
         from community_channel as writable_anchor
@@ -1253,7 +1258,7 @@ export async function isChannelPrivate(db: Database, channelId: string): Promise
     .leftJoin(communityCategory, eq(communityCategory.id, anchorChannel.categoryId))
     .where(eq(communityChannel.id, channelId))
     .limit(1);
-  return rows[0]?.anchorType === "group_dm" || (rows[0]?.private ?? 0) === 1;
+  return rows[0]?.anchorType === "group_dm" || rows[0]?.anchorType === "work_thread" || (rows[0]?.private ?? 0) === 1;
 }
 
 export async function createChannelMember(
@@ -2199,58 +2204,38 @@ export async function resolveChannelAccessContext(
   const channel = target[0]!;
   const anchorId = channel.parentChannelId ?? channel.id;
 
-  // DM (type=dm, server_id NULL) — access iff the user has a relation='access'
-  // member row, no server walk. Keyed on the VISIBILITY trait (B3), the SAME
-  // `visibilityIsDmParticipant` source `getChannelForMember` uses for its DM
-  // path — the DM access rule now lives in one place, not re-tested per function.
+  const directAccess = (anchor: typeof channel, role: string, isCreator: boolean) => ({
+    channel,
+    anchor,
+    role,
+    isPrivate: true,
+    isChannelMember: true,
+    isCreator,
+    isBot: false,
+    permissionOverride: null as ChannelPermissionOverrideRelation | null,
+    permission: "write" as ChannelPermission,
+  });
+
+  if (visibilityIsOwnerOnly(channel.type)) {
+    return channel.creatorId === userId ? directAccess(channel, "owner", true) : null;
+  }
+
   if (visibilityIsDmParticipant(channel.type)) {
-    const isMember = await isChannelMember(db, channel.id, userId, "access");
-    if (!isMember) return null;
-    return {
-      channel,
-      anchor: channel,
-      role: "member",
-      isPrivate: true,
-      isChannelMember: true,
-      isCreator: false,
-      isBot: false,
-      permissionOverride: null as ChannelPermissionOverrideRelation | null,
-      permission: "write" as ChannelPermission,
-    };
+    return (await isChannelMember(db, channel.id, userId, "access")) ? directAccess(channel, "member", false) : null;
   }
 
   if (visibilityIsGroupMember(channel.type)) {
-    const isMember = await isChannelMember(db, channel.id, userId, "access");
-    if (!isMember) return null;
-    return {
-      channel,
-      anchor: channel,
-      role: "member",
-      isPrivate: true,
-      isChannelMember: true,
-      isCreator: channel.creatorId === userId,
-      isBot: false,
-      permissionOverride: null as ChannelPermissionOverrideRelation | null,
-      permission: "write" as ChannelPermission,
-    };
+    return (await isChannelMember(db, channel.id, userId, "access"))
+      ? directAccess(channel, "member", channel.creatorId === userId)
+      : null;
   }
 
   if (channel.serverId === null && channel.parentChannelId !== null) {
     const anchor = await getChannel(db, anchorId);
     if (!anchor || anchor.type !== "group_dm") return null;
-    const isMember = await isChannelMember(db, anchor.id, userId, "access");
-    if (!isMember) return null;
-    return {
-      channel,
-      anchor,
-      role: "member",
-      isPrivate: true,
-      isChannelMember: true,
-      isCreator: anchor.creatorId === userId,
-      isBot: false,
-      permissionOverride: null as ChannelPermissionOverrideRelation | null,
-      permission: "write" as ChannelPermission,
-    };
+    return (await isChannelMember(db, anchor.id, userId, "access"))
+      ? directAccess(anchor, "member", anchor.creatorId === userId)
+      : null;
   }
 
   // Server-membership gate against the target's server.
