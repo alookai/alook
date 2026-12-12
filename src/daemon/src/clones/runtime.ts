@@ -110,6 +110,7 @@ function entryKey(agentId: string, handle: string): string {
 interface InFlightCloneStart {
   cancelled: boolean;
   pendingWake: boolean;
+  rewakeAfterCancel: boolean;
   done: Promise<void>;
 }
 
@@ -289,6 +290,7 @@ export class LocalCloneRuntime {
     const inFlight: InFlightCloneStart = {
       cancelled: false,
       pendingWake: initialPendingWake,
+      rewakeAfterCancel: false,
       done: new Promise<void>((r) => { resolveDone = r; }),
     };
     this.inFlightStarts.set(key, inFlight);
@@ -456,7 +458,15 @@ export class LocalCloneRuntime {
       }
     } finally {
       if (this.inFlightStarts.get(key) === inFlight) this.inFlightStarts.delete(key);
-      if (
+      resolveDone();
+      const shouldRewake = inFlight.rewakeAfterCancel
+        && !this.closing
+        && !this.entries.has(key)
+        && !this.inFlightStarts.has(key)
+        && Boolean(this.store.getClone(agentId, record.handle));
+      if (shouldRewake) {
+        this.wakeClone(agentId, record.handle);
+      } else if (
         !this.closing
         && !this.entries.has(key)
         && !this.inFlightStarts.has(key)
@@ -465,7 +475,6 @@ export class LocalCloneRuntime {
       ) {
         this.armGcTimer(agentId, record.handle);
       }
-      resolveDone();
     }
   }
 
@@ -507,6 +516,7 @@ export class LocalCloneRuntime {
       const cancelledInFlight = Boolean(inFlight && !inFlight.cancelled);
       if (inFlight) {
         inFlight.cancelled = true;
+        inFlight.rewakeAfterCancel = false;
       }
       const entry = this.entries.get(key);
       const entryStop = entry ? this.stopEntry(entry) : null;
@@ -556,6 +566,7 @@ export class LocalCloneRuntime {
     for (const [key, inFlight] of this.inFlightStarts) {
       if (key.startsWith(keyPrefix)) {
         inFlight.cancelled = true;
+        inFlight.rewakeAfterCancel = false;
         pendingStarts.push(inFlight.done.catch(() => {}));
       }
     }
@@ -573,6 +584,7 @@ export class LocalCloneRuntime {
     for (const [key, inFlight] of this.inFlightStarts) {
       if (key.startsWith(keyPrefix)) {
         inFlight.cancelled = true;
+        inFlight.rewakeAfterCancel = false;
         pendingStarts.push(inFlight.done.catch(() => {}));
       }
     }
@@ -592,7 +604,10 @@ export class LocalCloneRuntime {
     this.clearAllGcTimers();
     const agentIds = new Set<string>();
     for (const entry of this.entries.values()) agentIds.add(entry.agentId);
-    for (const inFlight of this.inFlightStarts.values()) inFlight.cancelled = true;
+    for (const inFlight of this.inFlightStarts.values()) {
+      inFlight.cancelled = true;
+      inFlight.rewakeAfterCancel = false;
+    }
     const pendingStarts = [...this.inFlightStarts.values()].map((i) => i.done.catch(() => {}));
     const all = [...this.entries.values()];
     const stopPromises = all.map((entry) => this.hibernateEntry(entry));
@@ -726,7 +741,11 @@ export class LocalCloneRuntime {
     if (!entry) {
       const inFlight = this.inFlightStarts.get(key);
       if (inFlight) {
-        if (!inFlight.cancelled) inFlight.pendingWake = true;
+        if (!inFlight.cancelled) {
+          inFlight.pendingWake = true;
+        } else if (this.store.getClone(agentId, cloneHandle)) {
+          inFlight.rewakeAfterCancel = true;
+        }
         return;
       }
       const persisted = this.store.getClone(agentId, cloneHandle);

@@ -489,6 +489,8 @@ class ManualDaemonSession {
     readonly voucherFile: string,
     readonly isClone: boolean,
     readonly requestedResumeSessionId?: string,
+    readonly requestedBackend?: string,
+    readonly requestedModel?: string,
   ) {
     this.sessionInstanceId = `si-manual-${id}`;
     this.closed = new Promise((r) => { this.closedResolve = r; });
@@ -689,6 +691,8 @@ async function setupManualCloneDaemon(options?: {
       voucherFile,
       Boolean(preMinted?.clone),
       ctx.config.sessionId,
+      ctx.config.runtimeConfig?.runtime,
+      ctx.config.runtimeConfig?.model?.kind === "explicit" ? ctx.config.runtimeConfig.model.name : undefined,
     );
     if (preMinted?.clone) options?.onCloneSessionCreated?.(s);
     sessions.push(s);
@@ -706,8 +710,11 @@ async function setupManualCloneDaemon(options?: {
     ...(options?.cloneIdleTimeoutMs !== undefined ? { cloneIdleTimeoutMs: options.cloneIdleTimeoutMs } : {}),
     ...(options?.channelFollowClock ? { channelFollowClock: options.channelFollowClock } : {}),
     capabilities: ["read", "send", "attach", "server", "friend", "profile"],
-    runtimeReport: [{ id: runtime, version: "1.0", status: "healthy" }],
-    driverFor: () => ({ id: runtime } as never),
+    runtimeReport: [
+      { id: runtime, version: "1.0", status: "healthy" },
+      ...(runtime === "claude" ? [] : [{ id: "claude", version: "1.0", status: "healthy" as const }]),
+    ],
+    driverFor: (_agentId, cfg) => ({ id: cfg?.runtime ?? runtime } as never),
     sessionFactory,
     webSocketFactory: () => {
       const ws = new FakeWs();
@@ -1474,5 +1481,64 @@ describe("createDaemon — merge local clones working status and token usage int
     expect(fs.existsSync(cADir)).toBe(false);
     expect(fs.existsSync(cBDir)).toBe(false);
     expect(fs.existsSync(cloneAgentWorkspaceDir(path.join(tmpDir, "local-clones", "workspaces"), "bot-parent"))).toBe(false);
+  });
+
+  it("R5 P1-2: deferred agent:runtime_config_update while main bot is mid-turn immediately launches woken clones on rev 2 and ignores duplicate rev 2", async () => {
+    const cloneSessions: ManualDaemonSession[] = [];
+    const env = await setupManualCloneDaemon({
+      runtime: "codex-cli",
+      modelName: "gpt-5",
+      onCloneSessionCreated: (s) => cloneSessions.push(s),
+    });
+    const { parentSession, parentApi, createClone, currentWs } = env;
+
+    // 1. Keep parentSession LIVE & MID-TURN (do NOT call parentSession.finishTurn())!
+    expect(parentSession.stopped).toBe(false);
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Deferred config root" } });
+    const c1 = await createClone("Mid-turn config switch worker");
+    expect(c1.session.requestedBackend).toBe("codex-cli");
+    expect(c1.session.requestedModel).toBe("gpt-5");
+
+    // Complete 1 turn on c1 so externalSessionId is saved on codex-cli
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} turn on rev 1` } });
+    await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(1));
+    c1.session.finishTurn();
+
+    // 2. Send agent:runtime_config_update (rev 2, claude / claude-sonnet-4-6) while main bot is STILL mid-turn!
+    //    Main's live session defers applying rev 2, while c1 is hibernated immediately.
+    const rev2Config = makeRuntimeConfig({
+      runtime: "claude",
+      model: { kind: "explicit", name: "claude-sonnet-4-6" },
+      runtimeConfigRevision: 2,
+    });
+    currentWs().pushFrame({
+      type: "agent:runtime_config_update",
+      agentId: "bot-parent",
+      config: rev2Config,
+    });
+    await vi.waitFor(() => expect(c1.session.stopped).toBe(true));
+    expect(parentSession.stopped).toBe(false);
+
+    // 3. BEFORE main finishes its turn, wake c1 -> MUST launch on rev 2 (claude / claude-sonnet-4-6, fresh session)!
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} wake on deferred rev 2` } });
+    await vi.waitFor(() => expect(cloneSessions).toHaveLength(2));
+    const wokeRev2 = cloneSessions[1]!;
+    expect(wokeRev2.requestedBackend).toBe("claude");
+    expect(wokeRev2.requestedModel).toBe("claude-sonnet-4-6");
+    expect(wokeRev2.requestedResumeSessionId).toBeUndefined();
+    await vi.waitFor(() => expect(wokeRev2.sentPrompts).toHaveLength(1));
+    expect(wokeRev2.sentPrompts[0]).toContain("wake on deferred rev 2");
+
+    // 4. Duplicate agent:runtime_config_update (same rev 2) while main is STILL mid-turn must NOT spuriously re-hibernate c1!
+    currentWs().pushFrame({
+      type: "agent:runtime_config_update",
+      agentId: "bot-parent",
+      config: rev2Config,
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(wokeRev2.stopped).toBe(false);
+    expect(parentSession.stopped).toBe(false);
+    wokeRev2.finishTurn();
+    parentSession.finishTurn();
   });
 });

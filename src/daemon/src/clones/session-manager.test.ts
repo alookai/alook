@@ -2381,4 +2381,102 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     expect(runtime2.store.listClones("bot-evan")).toEqual([]);
     await runtime2.closeAll();
   });
+
+  it("R5 P1-1: wake arriving while hibernateAgentClones is cancelling an in-flight openSession re-wakes on new config once cancelled start winds down (and never resurrects deleted clones)", async () => {
+    const stateDir = makeTmpDir("alook-clones-r5-p1-1-state-");
+    const mainDir = makeTmpDir("alook-clones-r5-p1-1-main-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    let currentBackend: "codex-cli" | "claude" = "codex-cli";
+    const openCalls: Array<{ backendId: "codex-cli" | "claude"; resumeSessionId: string | undefined }> = [];
+    const sessions: FakeCloneSession[] = [];
+    let openGate: Promise<void> | null = null;
+    let releaseOpen: (() => void) | null = null;
+    let openEntered!: () => void;
+    let openEnteredPromise = new Promise<void>((r) => { openEntered = r; });
+
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Elwira#8700",
+        name: "Elwira",
+        runnerKey: "rk_r5_p1_1",
+        online: true,
+        backendId: currentBackend,
+        workingDirectory: mainDir,
+      }),
+      openSession: async ({ resumeSessionId }) => {
+        const snapBackend = currentBackend;
+        openCalls.push({ backendId: snapBackend, resumeSessionId });
+        if (openGate) {
+          const gate = openGate;
+          openGate = null;
+          openEntered();
+          await gate;
+        }
+        const s = new FakeCloneSession();
+        s.backendId = snapBackend;
+        sessions.push(s);
+        return s;
+      },
+      deliverToMain: () => true,
+    });
+
+    // 1. Create clone on codex-cli, establish externalSessionId, then hibernate it
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: "Root #1" });
+    const c1 = await runtime.createClone("bot-1", "In-flight cancel rewake test");
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: `@${c1.handle} turn 1` });
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
+    sessions[0]!.emit({ type: "session_started", externalSessionId: "codex-sid-1" });
+    sessions[0]!.emit({ type: "turn_started" });
+    sessions[0]!.emit({ type: "turn_completed" });
+    await runtime.hibernateAgentClones("bot-1");
+    expect(sessions[0]!.closed).toBe(true);
+
+    // 2. Wake c1 on codex-cli, pausing openSession on a gate
+    openGate = new Promise<void>((r) => { releaseOpen = r; });
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: `@${c1.handle} msg before switch` });
+    await openEnteredPromise;
+
+    // 3. model_switch flips backend -> claude and calls hibernateAgentClones while openSession is still suspended
+    currentBackend = "claude";
+    const hibPromise = runtime.hibernateAgentClones("bot-1");
+
+    // 4. New message arrives BEFORE cancelled openSession winds down -> must queue rewakeAfterCancel, NOT drop!
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: `@${c1.handle} msg during cancel` });
+
+    // 5. Release cancelled openSession -> old session closes cleanly AND clone re-wakes on claude (fresh session) receiving BOTH messages!
+    releaseOpen!();
+    await hibPromise;
+    await vi.waitFor(() => expect(sessions).toHaveLength(3));
+    expect(sessions[1]!.closed).toBe(true);
+    expect(openCalls[1]).toEqual({ backendId: "codex-cli", resumeSessionId: "codex-sid-1" });
+    expect(openCalls[2]).toEqual({ backendId: "claude", resumeSessionId: undefined });
+    await vi.waitFor(() => expect(sessions[2]!.sent).toHaveLength(1));
+    expect(sessions[2]!.sent[0]).toContain("msg before switch");
+    expect(sessions[2]!.sent[0]).toContain("msg during cancel");
+    sessions[2]!.emit({ type: "turn_started" });
+    sessions[2]!.emit({ type: "turn_completed" });
+
+    // 6. Negative guard: if deleteClone runs while a cancelled in-flight start is winding down, it must NOT re-wake!
+    await runtime.hibernateAgentClones("bot-1");
+    openEnteredPromise = new Promise<void>((r) => { openEntered = r; });
+    openGate = new Promise<void>((r) => { releaseOpen = r; });
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: `@${c1.handle} before delete` });
+    await openEnteredPromise;
+
+    const hib2 = runtime.hibernateAgentClones("bot-1");
+    runtime.wakeClone("bot-1", c1.handle);
+    const delPromise = runtime.deleteClone("bot-1", c1.handle);
+    releaseOpen!();
+    await Promise.all([hib2, delPromise]);
+    await new Promise((r) => setTimeout(r, 25));
+
+    // Only the cancelled openSession ran (openCalls length 4); zero post-delete re-wake!
+    expect(openCalls).toHaveLength(4);
+    expect(runtime.store.listClones("bot-1")).toEqual([]);
+    await runtime.closeAll();
+  });
 });
