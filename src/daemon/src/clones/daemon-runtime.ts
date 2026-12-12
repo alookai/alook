@@ -41,10 +41,15 @@ export interface CreateDaemonLocalClonesRuntimeDeps {
   log: Logger;
 }
 
-export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRuntimeDeps): {
-  runtime: LocalCloneRuntime;
-  setProxyUrl: (url: string) => void;
-} {
+export type BotCloneCommand = "stop" | "model_switch" | "removed";
+
+export interface DaemonLocalClonesRuntime {
+  readonly runtime: LocalCloneRuntime;
+  setProxyUrl(url: string): void;
+  onBotCommand(agentId: string, command: BotCloneCommand): Promise<void>;
+}
+
+export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRuntimeDeps): DaemonLocalClonesRuntime {
   let proxyUrlRef = "";
 
   const runtime = new LocalCloneRuntime({
@@ -168,6 +173,21 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
     runtime,
     setProxyUrl: (url: string) => {
       proxyUrlRef = url;
+    },
+    async onBotCommand(agentId: string, command: BotCloneCommand): Promise<void> {
+      switch (command) {
+        case "stop":
+        case "model_switch":
+          await runtime.hibernateAgentClones(agentId);
+          return;
+        case "removed":
+          await runtime.wipeAgent(agentId);
+          return;
+        default: {
+          const exhaustive: never = command;
+          throw new Error(`Unhandled bot clone command: ${String(exhaustive)}`);
+        }
+      }
     },
   };
 }

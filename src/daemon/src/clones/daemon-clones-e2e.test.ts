@@ -65,6 +65,7 @@ class ControlledDaemonSession {
     readonly standingPrompt: string,
     readonly voucherFile: string,
     readonly isClone: boolean,
+    readonly requestedBackend?: string,
     readonly requestedModel?: string,
     readonly requestedResumeSessionId?: string,
   ) {
@@ -141,7 +142,7 @@ afterEach(async () => {
 });
 
 describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
-  it("runs full Main <-> Clone round-trip, preserves clones across commit reset, agent:reset, and model_switch, hibernates on agent:stop with lazy --resume, and wipes all state on bot:removed", async () => {
+  it("runs full Main <-> Clone round-trip, preserves clones across commit/reset, hibernates & switches model/backend on model_switch/runtime_config_update and agent:stop, and wipes all state on bot:removed", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-daemon-clones-e2e-"));
     const wsRef: { ws: FakeWs | null } = { ws: null };
     const sessions: ControlledDaemonSession[] = [];
@@ -218,6 +219,7 @@ describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
         ctx.standingPrompt,
         voucherFile,
         Boolean(preMinted?.clone),
+        ctx.config.runtimeConfig?.runtime,
         ctx.config.runtimeConfig?.model?.kind === "explicit" ? ctx.config.runtimeConfig.model.name : undefined,
         ctx.config.sessionId,
       );
@@ -232,8 +234,11 @@ describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
       workingDirectoryBase: path.join(tmpDir, "workdirs"),
       fsmTraceDir: path.join(tmpDir, "state"),
       capabilities: ["read", "send", "attach", "server", "friend", "profile"],
-      runtimeReport: [{ id: "codex", version: "1.0", status: "healthy" }],
-      driverFor: () => ({ id: "codex" } as never),
+      runtimeReport: [
+        { id: "codex", version: "1.0", status: "healthy" },
+        { id: "claude", version: "1.0", status: "healthy" },
+      ],
+      driverFor: (_agentId, cfg) => ({ id: cfg?.runtime ?? "codex" } as never),
       sessionFactory,
       webSocketFactory: () => {
         wsRef.ws = new FakeWs();
@@ -343,20 +348,38 @@ describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
     await vi.waitFor(() => expect(sessions.length).toBe(4));
     expect(cloneSession.stopped).toBe(false);
 
-    // 3. `agent:model_switch` preserves existing live clone untouched AND new clones inherit new model!
+    // 3. Same-backend `agent:model_switch` hibernates live clone (old CLI stopped, handle + .alook/ preserved)
+    //    and next wake lazily --resumes on the new model; newly created clones also inherit the new model!
     wsRef.ws!.pushFrame({
       type: "agent:model_switch",
       agentId: "bot-e2e",
       launchId: "launch-main-3",
       config: makeRuntimeConfig({ runtime: "codex", model: { kind: "explicit", name: "gpt-5.4" }, runtimeConfigRevision: 2 }),
     });
+    await vi.waitFor(() => expect(cloneSession.stopped).toBe(true));
     await vi.waitFor(() => expect(sessions.length).toBe(5));
-    expect(cloneSession.stopped).toBe(false);
+    expect(fs.readFileSync(cloneAlookMarker, "utf8")).toBe("clone-1-state");
     const mainVoucher3 = fs.readFileSync(sessions[4]!.voucherFile, "utf8").trim();
     const mainApi3 = createProxyServerApi({ proxyUrl: daemon.proxyUrl, voucher: mainVoucher3 });
     const membersAfterModelSwitch = await mainApi3.channelMember({ channel: "/.local/clones" });
     expect(membersAfterModelSwitch.members.some((m) => m.handle === cloneHandle)).toBe(true);
 
+    // Ack main's unread local message via its local beacon, then wake hibernated clone1 -> resumes with gpt-5.4!
+    const mainLocalBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(mainSession.sentPrompts.at(-1)!)![1]!;
+    await mainApi3.send({
+      channel: "/.local/clones/#1",
+      content: { text: `@${cloneHandle} resume on gpt-5.4` },
+      ack: mainLocalBeacon,
+    } as never);
+    await vi.waitFor(() => expect(sessions.length).toBe(6));
+    const resumedSameBackend = sessions[5]!;
+    expect(resumedSameBackend.isClone).toBe(true);
+    expect(resumedSameBackend.requestedBackend).toBe("codex");
+    expect(resumedSameBackend.requestedModel).toBe("gpt-5.4");
+    expect(resumedSameBackend.requestedResumeSessionId).toBe(`bs-${cloneSession.id}`);
+    await vi.waitFor(() => expect(resumedSameBackend.sentPrompts.some((p) => p.includes("resume on gpt-5.4"))).toBe(true));
+
+    // New clone created after model_switch also inherits gpt-5.4
     const c2Res = await fetch(`${daemon.proxyUrl}/__alook/local/clones`, {
       method: "POST",
       headers: { authorization: `Bearer ${mainVoucher3}`, "content-type": "application/json" },
@@ -364,15 +387,52 @@ describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
     });
     expect(c2Res.status).toBe(200);
     const { handle: clone2Handle } = (await c2Res.json()) as { handle: string };
-    await vi.waitFor(() => expect(sessions.length).toBe(6));
-    const cloneSession2 = sessions[5]!;
+    await vi.waitFor(() => expect(sessions.length).toBe(7));
+    const cloneSession2 = sessions[6]!;
     expect(cloneSession2.isClone).toBe(true);
+    expect(cloneSession2.requestedBackend).toBe("codex");
     expect(cloneSession2.requestedModel).toBe("gpt-5.4");
+
+    // 3b. Cross-backend `agent:model_switch` (codex -> claude) hibernates live clones and wakes fresh on new backend!
+    wsRef.ws!.pushFrame({
+      type: "agent:model_switch",
+      agentId: "bot-e2e",
+      launchId: "launch-main-4",
+      config: makeRuntimeConfig({ runtime: "claude", model: { kind: "explicit", name: "claude-sonnet-4-6" }, runtimeConfigRevision: 3 }),
+    });
+    await vi.waitFor(() => expect(resumedSameBackend.stopped).toBe(true));
+    await vi.waitFor(() => expect(cloneSession2.stopped).toBe(true));
+    await vi.waitFor(() => expect(sessions.length).toBe(8));
+    const mainVoucher4 = fs.readFileSync(sessions[7]!.voucherFile, "utf8").trim();
+    const mainApi4 = createProxyServerApi({ proxyUrl: daemon.proxyUrl, voucher: mainVoucher4 });
+    await mainApi4.send({ channel: "/.local/clones/#1", content: { text: `@${cloneHandle} wake on claude` } });
+    await vi.waitFor(() => expect(sessions.length).toBe(9));
+    const wokeCrossBackend = sessions[8]!;
+    expect(wokeCrossBackend.isClone).toBe(true);
+    expect(wokeCrossBackend.requestedBackend).toBe("claude");
+    expect(wokeCrossBackend.requestedModel).toBe("claude-sonnet-4-6");
+    expect(wokeCrossBackend.requestedResumeSessionId).toBeUndefined();
+    await vi.waitFor(() => expect(wokeCrossBackend.sentPrompts.some((p) => p.includes("wake on claude"))).toBe(true));
+
+    // 3c. `agent:runtime_config_update` (rev 4, claude-opus-4-6) also hibernates live clone and resumes on new model!
+    wsRef.ws!.pushFrame({
+      type: "agent:runtime_config_update",
+      agentId: "bot-e2e",
+      config: makeRuntimeConfig({ runtime: "claude", model: { kind: "explicit", name: "claude-opus-4-6" }, runtimeConfigRevision: 4 }),
+    });
+    await vi.waitFor(() => expect(wokeCrossBackend.stopped).toBe(true));
+    await mainApi4.send({ channel: "/.local/clones/#1", content: { text: `@${cloneHandle} wake on opus` } });
+    await vi.waitFor(() => expect(sessions.length).toBe(10));
+    const resumedAfterConfigUpdate = sessions[9]!;
+    expect(resumedAfterConfigUpdate.isClone).toBe(true);
+    expect(resumedAfterConfigUpdate.requestedBackend).toBe("claude");
+    expect(resumedAfterConfigUpdate.requestedModel).toBe("claude-opus-4-6");
+    expect(resumedAfterConfigUpdate.requestedResumeSessionId).toBe(`bs-${wokeCrossBackend.id}`);
+    await vi.waitFor(() => expect(resumedAfterConfigUpdate.sentPrompts.some((p) => p.includes("wake on opus"))).toBe(true));
 
     // 4. `agent:stop` hibernates live clones (stops CLI sessions, preserves handles, .clones.json, .alook/ for lazy --resume!)
     wsRef.ws!.pushFrame({ type: "agent:stop", agentId: "bot-e2e" });
-    await vi.waitFor(() => expect(cloneSession.stopped).toBe(true));
-    await vi.waitFor(() => expect(cloneSession2.stopped).toBe(true));
+    await vi.waitFor(() => expect(resumedAfterConfigUpdate.stopped).toBe(true));
     expect(fs.existsSync(jsonlPath)).toBe(true);
     expect(fs.existsSync(clonesJsonPath)).toBe(true);
     expect(fs.readFileSync(cloneAlookMarker, "utf8")).toBe("clone-1-state");
@@ -381,28 +441,22 @@ describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
     wsRef.ws!.pushFrame({
       type: "agent:wake",
       agentId: "bot-e2e",
-      launchId: "launch-main-4",
-      config: makeRuntimeConfig({ runtime: "codex", model: { kind: "explicit", name: "gpt-5.4" }, runtimeConfigRevision: 2 }),
+      launchId: "launch-main-5",
+      config: makeRuntimeConfig({ runtime: "claude", model: { kind: "explicit", name: "claude-opus-4-6" }, runtimeConfigRevision: 4 }),
       unreadNotice: { channel: "/demo#1234/general", latestSeq: 3 },
     });
-    await vi.waitFor(() => expect(sessions.length).toBe(7));
-    const mainVoucher4 = fs.readFileSync(sessions[6]!.voucherFile, "utf8").trim();
-    const mainApi4 = createProxyServerApi({ proxyUrl: daemon.proxyUrl, voucher: mainVoucher4 });
-    const membersAfterStop = await mainApi4.channelMember({ channel: "/.local/clones" });
+    await vi.waitFor(() => expect(sessions.length).toBe(11));
+    const mainVoucher5 = fs.readFileSync(sessions[10]!.voucherFile, "utf8").trim();
+    const mainApi5 = createProxyServerApi({ proxyUrl: daemon.proxyUrl, voucher: mainVoucher5 });
+    const membersAfterStop = await mainApi5.channelMember({ channel: "/.local/clones" });
     expect(membersAfterStop.members.some((m) => m.handle === cloneHandle)).toBe(true);
     expect(membersAfterStop.members.some((m) => m.handle === clone2Handle)).toBe(true);
 
-    // Ack main's unread local message via its local beacon, then address hibernated clone1 in thread #1
-    const mainLocalBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(mainSession.sentPrompts.at(-1)!)![1]!;
-    await mainApi4.send({
-      channel: "/.local/clones/#1",
-      content: { text: `@${cloneHandle} resume after agent:stop` },
-      ack: mainLocalBeacon,
-    } as never);
-    await vi.waitFor(() => expect(sessions.length).toBe(8));
-    const resumedClone1 = sessions[7]!;
+    await mainApi5.send({ channel: "/.local/clones/#1", content: { text: `@${cloneHandle} resume after agent:stop` } });
+    await vi.waitFor(() => expect(sessions.length).toBe(12));
+    const resumedClone1 = sessions[11]!;
     expect(resumedClone1.isClone).toBe(true);
-    expect(resumedClone1.requestedResumeSessionId).toBe(`bs-${cloneSession.id}`);
+    expect(resumedClone1.requestedResumeSessionId).toBe(`bs-${resumedAfterConfigUpdate.id}`);
     await vi.waitFor(() => expect(resumedClone1.sentPrompts.some((p) => p.includes("resume after agent:stop"))).toBe(true));
 
     // 5. `bot:removed` permanently wipes live & hibernated clones, JSONL, .clones.json, and workspace dir
@@ -1230,7 +1284,7 @@ describe("createDaemon — merge local clones working status and token usage int
     cloneSessions.at(-1)!.finishTurn();
   });
 
-  it("P2-3(b): parent idle_stop, reset, and model_switch preserve both hibernated and live clones; agent:stop hibernates live clones for lazy --resume; bot:removed wipes everything", async () => {
+  it("P2-3(b): parent idle_stop and reset preserve both hibernated and live clones; onBotCommand(model_switch|stop) hibernates live clones for lazy --resume; onBotCommand(removed) wipes everything", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-parent-idle-stop-"));
     cleanups.push(() => {
       cleanupCloneWorkspace(tmpDir);
@@ -1271,7 +1325,7 @@ describe("createDaemon — merge local clones working status and token usage int
       child: () => noopLog,
     };
 
-    const { runtime: localClones } = createDaemonLocalCloneRuntime({
+    const daemonLocalClones = createDaemonLocalCloneRuntime({
       stateRootDir: tmpDir,
       broker,
       capabilities: ["read", "send"],
@@ -1290,6 +1344,7 @@ describe("createDaemon — merge local clones working status and token usage int
       idleTimeoutMs: 40,
       log: noopLog as never,
     });
+    const localClones = daemonLocalClones.runtime;
 
     manager = new AgentProcessManager({
       sessionFactory,
@@ -1376,16 +1431,11 @@ describe("createDaemon — merge local clones working status and token usage int
     await vi.waitFor(() => expect(parentSessions).toHaveLength(2));
     await vi.waitFor(() => expect(parentSessions[1]!.sentPrompts[0]).toContain("task B done"));
 
-    // 7. Parent resetSession and switchModel preserve BOTH hibernated Clone A and live working Clone B
+    // 7. Parent resetSession preserves BOTH hibernated Clone A and live working Clone B
     await vi.waitFor(() => expect(cloneSessions[2]!.stopped).toBe(true));
     await manager.resetSession("bot-parent", {
       runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli", model: { kind: "explicit", name: "gpt-5" } }),
       launchId: "reset-1",
-    });
-    await manager.switchModel("bot-parent", {
-      runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli", model: { kind: "explicit", name: "gpt-5.4" }, runtimeConfigRevision: 2 }),
-      launchId: "ms-1",
-      rewakePrompt: "model switched",
     });
     expect(localClones.store.getClone("bot-parent", cA.handle)?.externalSessionId).toBe(cAResumedSessionId);
     expect(localClones.store.getClone("bot-parent", cB.handle)).not.toBeNull();
@@ -1393,25 +1443,33 @@ describe("createDaemon — merge local clones working status and token usage int
     expect(fs.readFileSync(cAStateFile, "utf8")).toBe("persisted-clone-a");
     expect(fs.readFileSync(cBStateFile, "utf8")).toBe("persisted-clone-b");
 
-    // 8. agent:stop hibernates live Clone B while preserving BOTH clones + .alook/ + resumable sessions
-    await localClones.hibernateAgentClones("bot-parent");
-    await manager.stop("bot-parent");
+    // 8. onBotCommand("model_switch") hibernates live Clone B while preserving BOTH clones + .alook/ + resumable sessions
+    await manager.switchModel("bot-parent", {
+      runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli", model: { kind: "explicit", name: "gpt-5.4" }, runtimeConfigRevision: 2 }),
+      launchId: "ms-1",
+      rewakePrompt: "model switched",
+    });
+    await daemonLocalClones.onBotCommand("bot-parent", "model_switch");
     expect(cloneSessions[1]!.stopped).toBe(true);
     expect(localClones.hasWorkingClones("bot-parent")).toBe(false);
     expect(localClones.store.listClones("bot-parent")).toHaveLength(2);
     expect(fs.readFileSync(cAStateFile, "utf8")).toBe("persisted-clone-a");
     expect(fs.readFileSync(cBStateFile, "utf8")).toBe("persisted-clone-b");
 
-    // Subsequent message in thread #2 lazy-resumes Clone B with its saved session ID!
+    // Subsequent message in thread #2 lazy-resumes Clone B with its saved session ID, then onBotCommand("stop") hibernates it!
     localClones.pullInbox("bot-parent", { isMain: true });
-    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: 2, text: `@${cB.handle} resume after stop` });
+    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: 2, text: `@${cB.handle} resume after model_switch` });
     await vi.waitFor(() => expect(cloneSessions).toHaveLength(4));
     expect(cloneSessions[3]!.requestedResumeSessionId).toBe(cBSessionId);
     await vi.waitFor(() => expect(cloneSessions[3]!.sentPrompts).toHaveLength(1));
 
-    // 9. bot:removed (wipeAgent) permanently deletes all live & hibernated clones and agent workspace dir
-    await localClones.wipeAgent("bot-parent");
+    await daemonLocalClones.onBotCommand("bot-parent", "stop");
+    await manager.stop("bot-parent");
     expect(cloneSessions[3]!.stopped).toBe(true);
+    expect(localClones.store.listClones("bot-parent")).toHaveLength(2);
+
+    // 9. onBotCommand("removed") permanently deletes all live & hibernated clones and agent workspace dir
+    await daemonLocalClones.onBotCommand("bot-parent", "removed");
     expect(localClones.store.listClones("bot-parent")).toEqual([]);
     expect(fs.existsSync(cADir)).toBe(false);
     expect(fs.existsSync(cBDir)).toBe(false);
