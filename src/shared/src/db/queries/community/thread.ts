@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, lt, lte, not, notExists, or, sql } from "drizzle-orm";
 import { communityChannel, communityChannelMember, communityForumPostCount, communityMessageTag } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
@@ -259,8 +259,6 @@ export async function listForumThreadsByCreatedAt(
   const conditions = [
     eq(communityChannel.parentChannelId, params.parentChannelId),
     sql`${communityChannel.type} = 'thread'`,
-    sql`${communityChannel.archived} = 0`,
-    isNotNull(communityChannel.parentMessageId),
   ];
   const archiveTagQuery = db
     .select({ messageId: communityMessageTag.messageId })
@@ -270,9 +268,15 @@ export async function listForumThreadsByCreatedAt(
       eq(communityMessageTag.tag, FORUM_ARCHIVE_TAG)
     ));
   if (params.tag === FORUM_ARCHIVE_TAG) {
-    conditions.push(exists(archiveTagQuery));
+    // Keep this expression distinct from the active predicate so SQLite cannot choose
+    // the broader partial index for active pages while its statistics are missing.
+    conditions.push(not(isNull(communityChannel.parentMessageId)), exists(archiveTagQuery));
   } else {
-    conditions.push(notExists(archiveTagQuery));
+    conditions.push(
+      sql`${communityChannel.archived} = 0`,
+      isNotNull(communityChannel.parentMessageId),
+      notExists(archiveTagQuery),
+    );
   }
   if (params.tag && params.tag !== FORUM_ARCHIVE_TAG) {
     const selectedTagQuery = db

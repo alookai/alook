@@ -141,25 +141,72 @@ describe("listForumThreadsByCreatedAt against real SQLite", () => {
     expect(first.map(row => row.id)).toEqual(["t_created"]);
   });
 
-  it("treats the archive tag as an exclusive feed before pagination", async () => {
-    const all = await threadQueries.listForumThreadsByCreatedAt(db as never, {
-      parentChannelId: "forum_1",
-      limit: 1,
-    });
-    const ordinary = await threadQueries.listForumThreadsByCreatedAt(db as never, {
-      parentChannelId: "forum_1",
-      tag: "bug",
-      limit: 5,
-    });
-    const archived = await threadQueries.listForumThreadsByCreatedAt(db as never, {
-      parentChannelId: "forum_1",
-      tag: FORUM_ARCHIVE_TAG,
-      limit: 5,
-    });
+  it("pages synchronized and legacy archive tags together, excluding untagged flags and other surfaces", async () => {
+    fixture.thread({ id: "t_synced", archived: 1, createdAt: "2026-08-09T02:00:00.000Z" });
+    fixture.tag("synced_archive", "opener-t_synced", FORUM_ARCHIVE_TAG);
+    fixture.tag("synced_bug", "opener-t_synced", "bug");
+    fixture.tag("text_archive", "m_text", FORUM_ARCHIVE_TAG);
+    fixture.tag("other_archive", "m_foreign", FORUM_ARCHIVE_TAG);
+    const list = (tag?: string, limit = 5, cursor?: threadQueries.ForumCreatedAtCursor) =>
+      threadQueries.listForumThreadsByCreatedAt(fixture.db, { parentChannelId: "forum_1", tag, limit, cursor });
 
-    expect(all.map((row) => row.id)).toEqual(["t_created"]);
-    expect(ordinary.map((row) => row.id)).toEqual(["t_created", "t_tie_a"]);
-    expect(archived.map((row) => row.id)).toEqual(["t_tag_archived"]);
+    expect((await list(undefined, 1)).map(row => row.id)).toEqual(["t_created"]);
+    expect((await list("bug")).map(row => row.id)).toEqual(["t_created", "t_tie_a"]);
+    const first = await list(FORUM_ARCHIVE_TAG, 1);
+    expect(first.map(row => row.id)).toEqual(["t_tag_archived"]);
+    const next = await list(FORUM_ARCHIVE_TAG, 5, { createdAt: first[0]!.createdAt, id: first[0]!.id });
+    expect(next.map(row => row.id)).toEqual(["t_synced"]);
+  });
+
+  it("isolates ordered active and archive seeks before analysis and with stale or refreshed statistics", async () => {
+    sqlite.transaction(() => {
+      for (let i = 0; i < 1000; i++) {
+        const id = `batch-${i}`;
+        const archived = i >= 400;
+        fixture.thread({ id, archived: Number(archived), createdAt: new Date(Date.UTC(2026, 9, 1, 0, 0, i)).toISOString() });
+        if (archived) fixture.tag(`archive-${i}`, `opener-${id}`, FORUM_ARCHIVE_TAG);
+        if (i % 3 === 0) fixture.tag(`bug-${i}`, `opener-${id}`, "bug");
+      }
+    })();
+
+    const pages = async (tag?: string) => {
+      const seeks: string[] = [];
+      let cursor: threadQueries.ForumCreatedAtCursor | undefined;
+      for (const page of [1, 2]) {
+        fixture.queries.length = 0;
+        const rows = await threadQueries.listForumThreadsByCreatedAt(fixture.db, {
+          parentChannelId: "forum_1", tag, limit: 51, cursor,
+        });
+        expect(rows).toHaveLength(51);
+        expect(fixture.queries).toHaveLength(1);
+        const query = fixture.queries[0]!;
+        const plan = sqlite.prepare(`EXPLAIN QUERY PLAN ${query.sql}`).all(...query.params) as Array<{ detail: string }>;
+        const details = plan.map(row => row.detail);
+        expect(details).not.toContainEqual(expect.stringMatching(/USE TEMP B-TREE|^SCAN /));
+        const seek = details.find(detail => detail.startsWith("SEARCH community_channel "))!;
+        expect(seek).toContain("parent_channel_id=?");
+        if (page === 2) expect(seek).toContain("created_at<?");
+        seeks.push(seek);
+        cursor = { createdAt: rows[49]!.createdAt, id: rows[49]!.id };
+      }
+      return seeks;
+    };
+    const check = async (active: string[]) => {
+      expect(await pages()).toEqual(active);
+      expect(await pages("bug")).toEqual(active);
+      const archive = await pages(FORUM_ARCHIVE_TAG);
+      for (const [index, seek] of archive.entries()) expect(seek).not.toBe(active[index]);
+    };
+
+    const initial = await pages();
+    await check(initial);
+    sqlite.exec("DROP INDEX idx_channel_forum_created_all");
+    sqlite.exec("ANALYZE");
+    const active = await pages();
+    sqlite.exec(readFileSync(new URL("../../../web/migrations/0155_forum_tagged_created_order.sql", import.meta.url), "utf8"));
+    await check(active);
+    sqlite.exec("ANALYZE");
+    await check(active);
   });
 
   it("keeps the actual untagged feed ordered without a temporary sort under equivalent indexes", async () => {

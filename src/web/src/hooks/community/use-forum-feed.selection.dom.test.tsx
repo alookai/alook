@@ -17,7 +17,7 @@ vi.mock("@/lib/api/client", async original => ({ ...await original<typeof import
 function entryFor(tag: string | null) {
   const entry = forumConversationEntryFixture("forum", "server")
   const id = tag ?? "all"
-  entry.forumFeed!.threads[0] = { ...entry.forumFeed!.threads[0], id: `post-${id}`, parentMessageId: `opener-${id}` }
+  entry.forumFeed!.threads[0] = { ...entry.forumFeed!.threads[0], id: `post-${id}`, archived: tag === "archived", parentMessageId: `opener-${id}` }
   entry.forumFeed!.included.messages[0] = { ...entry.forumFeed!.included.messages[0], id: `opener-${id}`, content: `${id} body` }
   entry.forumFeed!.included.tags = tag ? [{ messageId: `opener-${id}`, tag }] : []
   return entry
@@ -135,6 +135,22 @@ describe("Forum initial selection authority", () => {
     view.unmount()
   })
 
+  it("keeps the active and archived windows separate on warm filter switches", async () => {
+    const owner = await createCommunityQueryOwner()
+    const wrapper = ({ children }: PropsWithChildren) => <CommunityTestProvider {...owner}>{children}</CommunityTestProvider>
+    const view = renderHook(() => useForumFeed("server", "forum"), { wrapper })
+    const ids = () => view.result.current.posts.map(post => post.id)
+    await waitFor(() => expect(ids()).toEqual(["post-all"]))
+    for (const tag of ["archived", "All", "archived"]) {
+      act(() => view.result.current.selectTag(tag))
+      const expected = tag === "All" ? "post-all" : "post-archived"
+      expect(ids()).not.toContain(tag === "All" ? "post-archived" : "post-all")
+      await waitFor(() => expect(ids()).toEqual([expected]))
+      expect(view.result.current.tag).toBe(tag)
+    }
+    view.unmount()
+  })
+
   it("hydrates an unknown stored selection without first displaying a qualified All window", async () => {
     const owner = await createCommunityQueryOwner()
     await seedConversationEntry(owner.client, entryFor(null))
@@ -168,7 +184,7 @@ async function setupPendingTagCommand(selected = "archived") {
   const held = new Promise<{ tags: string[] }>((done, fail) => { resolve = done; reject = fail })
   const page = (): ForumFeedTransportPage => {
     const feed = forumConversationEntryFixture("forum_1", "server_1", false).forumFeed!
-    feed.threads[0] = { ...feed.threads[0], id: "post", name: "Post", parentMessageId: "opener" }
+    feed.threads[0] = { ...feed.threads[0], id: "post", name: "Post", archived: backendTags.includes("archived"), parentMessageId: "opener" }
     feed.included.messages[0] = { ...feed.included.messages[0], id: "opener", channelId: "forum_1", content: "Post" }
     feed.included.tags = backendTags.map((tag) => ({ messageId: "opener", tag }))
     return feed
@@ -179,7 +195,7 @@ async function setupPendingTagCommand(selected = "archived") {
       const empty = filter === "archived" ? !backendTags.includes("archived") : backendTags.includes("archived") || !!filter && !backendTags.includes(filter)
       const entry = forumConversationEntryFixture("forum_1", "server_1", empty)
       if (!empty && entry.forumFeed) {
-        entry.forumFeed.threads[0] = { ...entry.forumFeed.threads[0], id: "post", parentMessageId: "opener" }
+        entry.forumFeed.threads[0] = { ...entry.forumFeed.threads[0], id: "post", archived: backendTags.includes("archived"), parentMessageId: "opener" }
         entry.forumFeed.included.messages[0] = { ...entry.forumFeed.included.messages[0], id: "opener" }
         entry.forumFeed.included.tags = backendTags.map(tag => ({ messageId: "opener", tag }))
       }
