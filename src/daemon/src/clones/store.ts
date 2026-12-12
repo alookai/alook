@@ -9,13 +9,26 @@ import {
   type ServerMember,
 } from "../server/contract.js";
 import {
+  CLONE_HANDLE_RE,
   appendJsonlRecord,
   compactJsonlFile,
+  cursorKey,
+  extractMentionTargets,
+  formatLocalChannelRef,
   loadJsonlIndex,
+  loadPersistedClones,
+  normalizeHandle,
+  parseLastSpokeAt,
   readEntriesFromFile,
+  sanitizeAgentId,
+  savePersistedClones,
+  toWireMessage,
   type MsgIndexEntry,
+  type PersistedCloneRecord,
   type StoredLocalMessage,
 } from "./jsonl-log.js";
+
+export { extractMentionTargets, normalizeHandle };
 
 export type LocalCloneStatus = "idle" | "working";
 
@@ -24,6 +37,9 @@ export interface LocalCloneRecord {
   purpose: string;
   status: LocalCloneStatus;
   createdAt: string;
+  lastSpokeAt: number;
+  externalSessionId?: string;
+  backendId?: string;
 }
 
 export interface LocalClonesStoreOptions {
@@ -31,6 +47,7 @@ export interface LocalClonesStoreOptions {
   maxFileBytes?: number;
   maxConsecutiveCloneTurns?: number;
   maxClonesPerAgent?: number;
+  onAgentLoaded?: (agentId: string, activeCloneHandles: readonly string[]) => void;
 }
 
 export class LocalClonesError extends Error {
@@ -68,72 +85,10 @@ const DEFAULT_MAX_FILE_BYTES = 10 * 1024 * 1024;
 const DEFAULT_MAX_CONSECUTIVE_CLONE_TURNS = 6;
 const DEFAULT_MAX_CLONES_PER_AGENT = 5;
 const MAX_PURPOSE_CHARS = 500;
-const CLONE_HANDLE_RE = /^[^@\s#]+#\d{4,}#\d{4}$/;
 const MAIN_MEMBER_KEY = "__main__";
-const MENTION_HANDLE_EXCLUDED = String.raw`\s@#([{}"',!?;:)\]/，。！？；：、（）【】《》「」`;
-const MENTION_RE = new RegExp(
-  `(?<![A-Za-z0-9._%+-])@(everyone|[^${MENTION_HANDLE_EXCLUDED}]+#\\d{4,}(?:#\\d{4})?)(?![A-Za-z0-9_#])`,
-  "gi",
-);
-
-function inferSenderRole(parsed: StoredLocalMessage, senderNorm: string): "main" | "clone" | "system" {
-  if (parsed.senderRole) return parsed.senderRole;
-  if (parsed.sender.toLowerCase() === "@system") return "system";
-  return CLONE_HANDLE_RE.test(senderNorm) ? "clone" : "main";
-}
 
 function memberKey(memberHandle: string, isMain: boolean): string {
   return isMain ? MAIN_MEMBER_KEY : normalizeHandle(memberHandle).toLowerCase();
-}
-
-export function normalizeHandle(raw: string): string {
-  return raw.trim().replace(/^@+/, "");
-}
-
-function sanitizeAgentId(agentId: string): string {
-  return agentId.replace(/[^A-Za-z0-9._-]/g, "_") || "_";
-}
-
-function formatLocalChannelRef(threadSeq: number | null): string {
-  return threadSeq === null ? LOCAL_CLONES_REF : `${LOCAL_CLONES_REF}/#${threadSeq}`;
-}
-
-function toWireMessage(row: StoredLocalMessage): Message {
-  const channel = formatLocalChannelRef(row.threadSeq);
-  const sender = row.sender.startsWith("@") ? row.sender : `@${row.sender}`;
-  return {
-    seq: `#${row.seq}`,
-    channel,
-    sender,
-    content: {
-      text: row.text,
-      ...(row.replyTo ? { replyTo: row.replyTo } : {}),
-    },
-    time: row.time,
-  };
-}
-
-function cursorKey(memberLower: string, threadSeq: number | null): string {
-  return `${memberLower}::${threadSeq === null ? "root" : String(threadSeq)}`;
-}
-
-/**
- * Extract `@handle` mentions from text (matches `name#1234`, `name#1234#5678`, and `everyone`).
- */
-export function extractMentionTargets(text: string): { everyone: boolean; handlesLower: Set<string> } {
-  const handlesLower = new Set<string>();
-  let everyone = false;
-  MENTION_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = MENTION_RE.exec(text)) !== null) {
-    const token = match[1]!.toLowerCase();
-    if (token === "everyone") {
-      everyone = true;
-    } else {
-      handlesLower.add(token);
-    }
-  }
-  return { everyone, handlesLower };
 }
 
 export interface AppendMessageInput {
@@ -179,9 +134,11 @@ const MAX_BEACONS_PER_MEMBER = 32;
 
 export class LocalClonesStore {
   private readonly agents = new Map<string, AgentLocalState>();
+  private readonly reservedHandleCounts = new Map<string, number>();
   private readonly maxMessagesPerAgent: number;
   private readonly maxFileBytes: number;
   private readonly maxConsecutiveCloneTurns: number;
+  private readonly onAgentLoaded?: (agentId: string, activeCloneHandles: readonly string[]) => void;
   readonly maxClonesPerAgent: number;
 
   constructor(
@@ -192,6 +149,7 @@ export class LocalClonesStore {
     this.maxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
     this.maxConsecutiveCloneTurns = options.maxConsecutiveCloneTurns ?? DEFAULT_MAX_CONSECUTIVE_CLONE_TURNS;
     this.maxClonesPerAgent = options.maxClonesPerAgent ?? DEFAULT_MAX_CLONES_PER_AGENT;
+    this.onAgentLoaded = options.onAgentLoaded;
     // Intentionally lazy: do NOT read any per-bot JSONL files at startup (0 startup RAM).
   }
 
@@ -199,16 +157,79 @@ export class LocalClonesStore {
     return path.join(this.stateDir, `${sanitizeAgentId(agentId)}.jsonl`);
   }
 
+  private clonesFilePath(agentId: string): string {
+    return path.join(this.stateDir, `${sanitizeAgentId(agentId)}.clones.json`);
+  }
+
+  private getLoadedOrPersistedAgent(agentId: string): AgentLocalState | null {
+    const existing = this.agents.get(agentId);
+    if (existing) return existing;
+    if (!fs.existsSync(this.clonesFilePath(agentId))) return null;
+    return this.getOrLoadAgent(agentId);
+  }
+
+  private persistClones(agentId: string, state: AgentLocalState): void {
+    const records: PersistedCloneRecord[] = [];
+    for (const [lower, clone] of state.clones) {
+      const sideThreads = [...(state.cloneThreads.get(lower) ?? [])]
+        .filter((t): t is number => t !== null)
+        .sort((a, b) => a - b);
+      records.push({
+        handle: clone.handle,
+        purpose: clone.purpose,
+        createdAt: clone.createdAt,
+        lastSpokeAt: clone.lastSpokeAt,
+        ...(clone.externalSessionId ? { externalSessionId: clone.externalSessionId } : {}),
+        ...(clone.backendId ? { backendId: clone.backendId } : {}),
+        ...(sideThreads.length > 0 ? { threads: sideThreads } : {}),
+      });
+    }
+    savePersistedClones(this.stateDir, this.clonesFilePath(agentId), records);
+  }
+
+  private isHandleReserved(agentId: string, lower: string): boolean {
+    return (this.reservedHandleCounts.get(`${agentId}::${lower}`) ?? 0) > 0;
+  }
+
+  private isHandleReferencedInLog(state: AgentLocalState, lower: string): boolean {
+    if (state.index.some((e) => e.senderLower === lower)) return true;
+    if (state.index.length === 0 || !fs.existsSync(state.filePath)) return false;
+    const raw = fs.readFileSync(state.filePath, "utf8");
+    if (!raw.toLowerCase().includes(`@${lower}`)) return false;
+    return readEntriesFromFile(state.filePath, state.index).some(
+      (msg) => extractMentionTargets(msg.text).handlesLower.has(lower),
+    );
+  }
+
+  reserveHandle(agentId: string, handle: string): () => void {
+    const lower = normalizeHandle(handle).toLowerCase();
+    if (!lower) return () => {};
+    const key = `${agentId}::${lower}`;
+    this.reservedHandleCounts.set(key, (this.reservedHandleCounts.get(key) ?? 0) + 1);
+    this.agents.get(agentId)?.usedHandles.add(lower);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const prev = this.reservedHandleCounts.get(key) ?? 0;
+      if (prev <= 1) {
+        this.reservedHandleCounts.delete(key);
+        const state = this.agents.get(agentId);
+        if (state && !state.clones.has(lower) && !this.isHandleReferencedInLog(state, lower)) {
+          state.usedHandles.delete(lower);
+        }
+      } else {
+        this.reservedHandleCounts.set(key, prev - 1);
+      }
+    };
+  }
+
   private getOrLoadAgent(agentId: string): AgentLocalState {
     const existing = this.agents.get(agentId);
     if (existing) return existing;
 
     const filePath = this.agentFilePath(agentId);
-    const loaded = loadJsonlIndex(filePath, {
-      normalizeHandle,
-      inferSenderRole,
-      mainCursorKey: (threadSeq) => cursorKey(MAIN_MEMBER_KEY, threadSeq),
-    });
+    const loaded = loadJsonlIndex(filePath, (threadSeq) => cursorKey(MAIN_MEMBER_KEY, threadSeq));
 
     const state: AgentLocalState = {
       filePath,
@@ -223,34 +244,104 @@ export class LocalClonesStore {
       deliveredSeqs: loaded.deliveredSeqs,
       beacons: new Map(),
     };
+    const reservePrefix = `${agentId}::`;
+    for (const key of this.reservedHandleCounts.keys()) {
+      if (key.startsWith(reservePrefix)) state.usedHandles.add(key.slice(reservePrefix.length));
+    }
+    for (const persisted of loadPersistedClones(this.clonesFilePath(agentId))) {
+      const lower = normalizeHandle(persisted.handle).toLowerCase();
+      if (!lower || state.clones.has(lower)) continue;
+      state.clones.set(lower, {
+        handle: persisted.handle,
+        purpose: persisted.purpose,
+        status: "idle",
+        createdAt: persisted.createdAt,
+        lastSpokeAt: parseLastSpokeAt(persisted.lastSpokeAt, persisted.createdAt),
+        ...(persisted.externalSessionId ? { externalSessionId: persisted.externalSessionId } : {}),
+        ...(persisted.backendId ? { backendId: persisted.backendId } : {}),
+      });
+      state.usedHandles.add(lower);
+      const threads = new Set<number | null>([null, ...(persisted.threads ?? [])]);
+      if (persisted.threads === undefined) {
+        for (const entry of state.index) {
+          if (entry.senderLower === lower && entry.threadSeq !== null) {
+            threads.add(entry.threadSeq);
+          }
+        }
+      }
+      state.cloneThreads.set(lower, threads);
+      state.cloneBornAtSeq.set(lower, state.nextSeq - 1);
+    }
     this.agents.set(agentId, state);
     if (state.index.length > this.maxMessagesPerAgent || state.fileSize > this.maxFileBytes) {
-      this.compact(state);
+      this.compact(agentId, state);
     }
+    this.onAgentLoaded?.(agentId, [...state.clones.values()].map((c) => c.handle));
     return state;
   }
 
-  private compact(state: AgentLocalState): void {
+  private rebuildUsedHandles(agentId: string, state: AgentLocalState): void {
+    const used = new Set<string>(state.clones.keys());
+    const reservePrefix = `${agentId}::`;
+    for (const key of this.reservedHandleCounts.keys()) {
+      if (key.startsWith(reservePrefix)) used.add(key.slice(reservePrefix.length));
+    }
+    for (const entry of state.index) {
+      if (entry.senderRole === "clone") used.add(entry.senderLower);
+    }
+    if (state.index.length > 0) {
+      for (const msg of readEntriesFromFile(state.filePath, state.index)) {
+        for (const handle of extractMentionTargets(msg.text).handlesLower) {
+          if (CLONE_HANDLE_RE.test(handle)) used.add(handle);
+        }
+      }
+    }
+    state.usedHandles = used;
+  }
+
+  private allocateCloneHandle(agentId: string, state: AgentLocalState, mainHandle: string): string | null {
+    const claim = (suffixNum: number): string | null => {
+      const candidate = `${mainHandle}#${String(suffixNum).padStart(4, "0")}`;
+      const lower = candidate.toLowerCase();
+      if (state.usedHandles.has(lower) || state.clones.has(lower) || this.isHandleReserved(agentId, lower)) {
+        return null;
+      }
+      state.usedHandles.add(lower);
+      return candidate;
+    };
+    for (let pass = 0; pass < 2; pass += 1) {
+      if (pass === 1) this.rebuildUsedHandles(agentId, state);
+      for (let attempt = 0; attempt < 256; attempt += 1) {
+        const hit = claim(crypto.randomInt(0, 10_000));
+        if (hit) return hit;
+      }
+    }
+    const start = crypto.randomInt(0, 10_000);
+    for (let i = 0; i < 10_000; i += 1) {
+      const hit = claim((start + i) % 10_000);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  private compact(agentId: string, state: AgentLocalState): void {
     const compacted = compactJsonlFile(
       this.stateDir,
       state.filePath,
       state.index,
       { maxMessagesPerAgent: this.maxMessagesPerAgent, maxFileBytes: this.maxFileBytes },
-      { normalizeHandle, inferSenderRole },
     );
     state.index = compacted.index;
     state.fileSize = compacted.fileSize;
+    this.rebuildUsedHandles(agentId, state);
   }
 
-  private appendRawRecord(state: AgentLocalState, record: StoredLocalMessage): Message {
-    const appended = appendJsonlRecord(this.stateDir, state.filePath, state.fileSize, record, {
-      normalizeHandle,
-      inferSenderRole,
-    });
+  private appendRawRecord(agentId: string, state: AgentLocalState, record: StoredLocalMessage): Message {
+    const appended = appendJsonlRecord(this.stateDir, state.filePath, state.fileSize, record);
     state.index.push(appended.entry);
     state.fileSize = appended.nextFileSize;
     if (state.index.length > this.maxMessagesPerAgent || state.fileSize > this.maxFileBytes) {
-      this.compact(state);
+      this.compact(agentId, state);
     }
     return toWireMessage(record);
   }
@@ -273,42 +364,35 @@ export class LocalClonesStore {
     }
 
     const mainHandle = normalizeHandle(mainHandleRaw);
-    let allocated: string | null = null;
-    for (let attempt = 0; attempt < 256; attempt += 1) {
-      const suffix = String(crypto.randomInt(0, 10_000)).padStart(4, "0");
-      const candidate = `${mainHandle}#${suffix}`;
-      const lower = candidate.toLowerCase();
-      if (!state.usedHandles.has(lower) && !state.clones.has(lower)) {
-        allocated = candidate;
-        state.usedHandles.add(lower);
-        break;
-      }
-    }
+    const allocated = this.allocateCloneHandle(agentId, state, mainHandle);
     if (!allocated) {
       throw new LocalClonesError(503, "clone_handle_exhausted", "unable to allocate a unique local clone handle");
     }
 
+    const nowMs = Date.now();
     const record: LocalCloneRecord = {
       handle: allocated,
       purpose,
       status: "idle",
-      createdAt: new Date().toISOString(),
+      createdAt: new Date(nowMs).toISOString(),
+      lastSpokeAt: nowMs,
     };
     state.clones.set(allocated.toLowerCase(), record);
-    state.cloneThreads.set(allocated.toLowerCase(), new Set());
+    state.cloneThreads.set(allocated.toLowerCase(), new Set([null]));
     state.cloneBornAtSeq.set(allocated.toLowerCase(), state.nextSeq - 1);
+    this.persistClones(agentId, state);
     return { ...record };
   }
 
   getClone(agentId: string, handle: string): LocalCloneRecord | null {
-    const state = this.agents.get(agentId);
+    const state = this.getLoadedOrPersistedAgent(agentId);
     if (!state) return null;
     const found = state.clones.get(normalizeHandle(handle).toLowerCase());
     return found ? { ...found } : null;
   }
 
   listClones(agentId: string): LocalCloneRecord[] {
-    const state = this.agents.get(agentId);
+    const state = this.getLoadedOrPersistedAgent(agentId);
     if (!state) return [];
     return [...state.clones.values()].map((c) => ({ ...c }));
   }
@@ -319,10 +403,30 @@ export class LocalClonesStore {
     if (clone) clone.status = status;
   }
 
-  deleteClone(agentId: string, handle: string): LocalCloneRecord | null {
-    const state = this.agents.get(agentId);
-    if (!state) return null;
-    const lower = normalizeHandle(handle).toLowerCase();
+  setCloneExternalSessionId(
+    agentId: string,
+    handle: string,
+    externalSessionId: string | null | undefined,
+    backendId?: string | null,
+  ): void {
+    const state = this.getLoadedOrPersistedAgent(agentId);
+    const clone = state?.clones.get(normalizeHandle(handle).toLowerCase());
+    if (!state || !clone) return;
+    const normalized = typeof externalSessionId === "string" && externalSessionId.trim().length > 0
+      ? externalSessionId.trim()
+      : undefined;
+    const nextBackendId = backendId !== undefined
+      ? (typeof backendId === "string" && backendId.trim().length > 0 ? backendId.trim() : undefined)
+      : (normalized ? clone.backendId : undefined);
+    if (clone.externalSessionId === normalized && clone.backendId === nextBackendId) return;
+    if (normalized) clone.externalSessionId = normalized;
+    else delete clone.externalSessionId;
+    if (nextBackendId) clone.backendId = nextBackendId;
+    else delete clone.backendId;
+    this.persistClones(agentId, state);
+  }
+
+  private removeCloneFromState(agentId: string, state: AgentLocalState, lower: string): LocalCloneRecord | null {
     const existing = state.clones.get(lower);
     if (!existing) return null;
     state.clones.delete(lower);
@@ -336,16 +440,29 @@ export class LocalClonesStore {
     for (const key of [...state.deliveredSeqs.keys()]) {
       if (key.startsWith(prefix)) state.deliveredSeqs.delete(key);
     }
+    if (!this.isHandleReserved(agentId, lower) && !this.isHandleReferencedInLog(state, lower)) {
+      state.usedHandles.delete(lower);
+    }
     return { ...existing };
   }
 
+  deleteClone(agentId: string, handle: string): LocalCloneRecord | null {
+    const state = this.getLoadedOrPersistedAgent(agentId);
+    if (!state) return null;
+    const removed = this.removeCloneFromState(agentId, state, normalizeHandle(handle).toLowerCase());
+    if (removed) this.persistClones(agentId, state);
+    return removed;
+  }
+
   clearActiveClones(agentId: string): LocalCloneRecord[] {
-    const state = this.agents.get(agentId);
-    if (!state) return [];
-    const removed = [...state.clones.values()].map((c) => ({ ...c }));
-    for (const clone of removed) {
-      this.deleteClone(agentId, clone.handle);
+    const state = this.getLoadedOrPersistedAgent(agentId);
+    if (!state || state.clones.size === 0) return [];
+    const removed: LocalCloneRecord[] = [];
+    for (const lower of [...state.clones.keys()]) {
+      const rec = this.removeCloneFromState(agentId, state, lower);
+      if (rec) removed.push(rec);
     }
+    this.persistClones(agentId, state);
     return removed;
   }
 
@@ -429,8 +546,9 @@ export class LocalClonesStore {
       ...(replyTo ? { replyTo } : {}),
       time: new Date().toISOString(),
     };
-    const message = this.appendRawRecord(state, stored);
+    const message = this.appendRawRecord(agentId, state, stored);
 
+    let shouldPersistClones = false;
     if (senderRole !== "system") {
       const mKey = memberKey(senderNorm, input.isMain);
       const cKey = cursorKey(mKey, threadSeq);
@@ -439,39 +557,33 @@ export class LocalClonesStore {
       if (!input.isMain) {
         let threads = state.cloneThreads.get(senderLower);
         if (!threads) {
-          threads = new Set();
+          threads = new Set([null]);
           state.cloneThreads.set(senderLower, threads);
         }
         threads.add(threadSeq);
-      }
-    }
-
-    // Resolve @mentions and @everyone among main + active clones (never wake sender).
-    const { everyone, handlesLower } = extractMentionTargets(text);
-    let wakesMain = false;
-    const wakeClones: string[] = [];
-
-    if (everyone) {
-      if (senderLower !== mainLower) wakesMain = true;
-      for (const clone of state.clones.values()) {
-        if (clone.handle.toLowerCase() !== senderLower) wakeClones.push(clone.handle);
-      }
-    } else {
-      if (handlesLower.has(mainLower) && senderLower !== mainLower) {
-        wakesMain = true;
-      }
-      for (const clone of state.clones.values()) {
-        const lower = clone.handle.toLowerCase();
-        if (handlesLower.has(lower) && lower !== senderLower) {
-          wakeClones.push(clone.handle);
+        const senderClone = state.clones.get(senderLower);
+        if (senderClone) {
+          senderClone.lastSpokeAt = Date.now();
+          shouldPersistClones = true;
         }
       }
     }
 
-    // If a clone posts with no explicit @mentions, default to notifying the main bot
-    // (a clone reporting back in a task thread should never disappear into silence).
-    if (!input.isMain && senderLower !== "@system" && !wakesMain && wakeClones.length === 0) {
-      wakesMain = true;
+    // Resolve recipients under cloud `/.group/<id>` `all`-notification parity:
+    // - Root (`threadSeq === null`): all members (main + all clones, excluding sender).
+    // - Side thread (`threadSeq !== null`): main + existing thread participants + newly
+    //   `@handle` / `@everyone` mentioned clones (excluding sender).
+    const { everyone, handlesLower } = extractMentionTargets(text);
+    const wakesMain = senderLower !== mainLower;
+    const wakeClones: string[] = [];
+
+    for (const clone of state.clones.values()) {
+      const lower = clone.handle.toLowerCase();
+      if (lower === senderLower) continue;
+      const inThread = threadSeq === null || Boolean(state.cloneThreads.get(lower)?.has(threadSeq));
+      if (inThread || everyone || handlesLower.has(lower)) {
+        wakeClones.push(clone.handle);
+      }
     }
 
     // Circuit breaker: cap consecutive clone-only turns per thread (excluding @system; applies even on @everyone).
@@ -486,6 +598,7 @@ export class LocalClonesStore {
         if (consecutiveCloneTurns >= this.maxConsecutiveCloneTurns) break;
       }
       if (consecutiveCloneTurns >= this.maxConsecutiveCloneTurns) {
+        if (shouldPersistClones) this.persistClones(agentId, state);
         const noticeSeq = state.nextSeq++;
         const noticeRecord: StoredLocalMessage = {
           seq: noticeSeq,
@@ -495,7 +608,7 @@ export class LocalClonesStore {
           text: `Paused automatic clone-to-clone replies after ${this.maxConsecutiveCloneTurns} consecutive clone turns in this thread. @${mainNorm} please review or steer to resume.`,
           time: new Date().toISOString(),
         };
-        const circuitBreakerNotice = this.appendRawRecord(state, noticeRecord);
+        const circuitBreakerNotice = this.appendRawRecord(agentId, state, noticeRecord);
         return {
           message,
           threadSeq,
@@ -510,10 +623,16 @@ export class LocalClonesStore {
       const lower = cloneHandle.toLowerCase();
       let threads = state.cloneThreads.get(lower);
       if (!threads) {
-        threads = new Set();
+        threads = new Set([null]);
         state.cloneThreads.set(lower, threads);
       }
+      if (threadSeq !== null && !threads.has(threadSeq)) {
+        shouldPersistClones = true;
+      }
       threads.add(threadSeq);
+    }
+    if (shouldPersistClones) {
+      this.persistClones(agentId, state);
     }
 
     const wakeTargets: string[] = [];
@@ -525,7 +644,7 @@ export class LocalClonesStore {
   appendSystemNotice(agentId: string, mainHandle: string, threadSeq: number | null, text: string): Message {
     const state = this.getOrLoadAgent(agentId);
     const seq = state.nextSeq++;
-    return this.appendRawRecord(state, {
+    return this.appendRawRecord(agentId, state, {
       seq,
       threadSeq,
       sender: "@system",
@@ -830,9 +949,15 @@ export class LocalClonesStore {
    */
   wipeAgent(agentId: string): void {
     const filePath = this.agentFilePath(agentId);
+    const clonesPath = this.clonesFilePath(agentId);
     this.agents.delete(agentId);
     try {
       fs.rmSync(filePath, { force: true });
+    } catch {
+      // ignore
+    }
+    try {
+      fs.rmSync(clonesPath, { force: true });
     } catch {
       // ignore
     }

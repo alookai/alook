@@ -16,11 +16,12 @@ import type { HostLaunchContext } from "../manager/host-context.js";
 import type { DaemonAgentSession } from "../manager/index.js";
 
 export type CloneSessionEvent =
+  | { type: "session_started"; externalSessionId: string }
   | { type: "turn_started" }
   | { type: "turn_activity" }
   | { type: "turn_completed" }
-  | { type: "turn_failed"; reason: string }
-  | { type: "session_closed"; reason: string }
+  | { type: "turn_failed"; reason: string; code?: string }
+  | { type: "session_closed"; reason: string; code?: string }
   | {
       type: "token_usage";
       backendId?: BuiltinBackendId;
@@ -48,11 +49,128 @@ export interface CloneSessionAdapterMeta {
   configuredModel?: string | null;
 }
 
+export interface CloneActivityChangeEvent {
+  agentId: string;
+  cloneHandle: string;
+  cloneKey: string;
+  backendId?: BuiltinBackendId | null;
+}
+
+export interface CloneTokenUsageEvent {
+  agentId: string;
+  cloneHandle: string;
+  backendId: BuiltinBackendId;
+  usage: TokenUsageDelta;
+  model?: string | null;
+  byModel?: readonly TokenUsageModelDelta[];
+  identity?: TokenUsageIdentity;
+}
+
+export interface CloneProviderQuotaEvent {
+  agentId: string;
+  cloneHandle: string;
+  backendId: BuiltinBackendId;
+  quota: ProviderQuotaObservation;
+}
+
+const MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN = 256;
+
+export function prefixCloneUsageIdentity(
+  cloneHandle: string,
+  identity: TokenUsageIdentity,
+): TokenUsageIdentity {
+  if (typeof identity.source !== "string" || identity.source.trim().length === 0) {
+    return identity;
+  }
+  const prefix = `clone:${cloneHandle}:`;
+  const rawSource = identity.source.startsWith(prefix)
+    ? identity.source
+    : `${prefix}${identity.source}`;
+  const suffixLen = MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN - prefix.length;
+  const source = rawSource.length <= MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN
+    ? rawSource
+    : suffixLen > 0
+      ? `${prefix}${identity.source.slice(-suffixLen)}`
+      : prefix.slice(0, MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN);
+  return { ...identity, source };
+}
+
+const RESET_REQUIRED_RE = /\breset_required\b/i;
+const NON_RESUME_ERROR_RE = /\b(?:authentication_required|incompatible_configuration)\b/i;
+
+function matchesErrorPattern(errOrText: unknown, pattern: RegExp): boolean {
+  if (typeof errOrText === "string") return pattern.test(errOrText);
+  if (!errOrText || typeof errOrText !== "object") return false;
+  const { code, reason, message } = errOrText as { code?: unknown; reason?: unknown; message?: unknown };
+  return (typeof code === "string" && pattern.test(code))
+    || (typeof reason === "string" && pattern.test(reason))
+    || (typeof message === "string" && pattern.test(message));
+}
+
+export function isResetRequiredError(errOrText: unknown): boolean {
+  return matchesErrorPattern(errOrText, RESET_REQUIRED_RE);
+}
+
+export function isNonResumeError(errOrText: unknown): boolean {
+  return matchesErrorPattern(errOrText, NON_RESUME_ERROR_RE);
+}
+
 const READONLY_SNAPSHOT_NAMES = new Set(["memory.md", "experiences", ".commits.jsonl"]);
 const SYMLINK_REFERENCE_NAMES = new Set([".context_timeline"]);
 
 function sanitizeSegment(value: string): string {
   return value.replace(/[^A-Za-z0-9._-]/g, "_") || "_";
+}
+
+export function cloneAgentWorkspaceDir(workspaceRootDir: string, agentId: string): string {
+  return path.join(workspaceRootDir, sanitizeSegment(agentId));
+}
+
+export function cloneWorkspaceDir(
+  workspaceRootDir: string,
+  agentId: string,
+  cloneHandle: string,
+): string {
+  return path.join(cloneAgentWorkspaceDir(workspaceRootDir, agentId), sanitizeSegment(cloneHandle));
+}
+
+export function listAgentWorkspaceDirNames(workspaceRootDir: string, agentId: string): string[] {
+  try {
+    return fs.readdirSync(cloneAgentWorkspaceDir(workspaceRootDir, agentId));
+  } catch {
+    return [];
+  }
+}
+
+export function pruneOrphanCloneWorkspaces(
+  workspaceRootDir: string,
+  agentId: string,
+  activeCloneHandles: readonly string[],
+): void {
+  const entries = listAgentWorkspaceDirNames(workspaceRootDir, agentId);
+  if (entries.length === 0 && activeCloneHandles.length > 0) return;
+  cleanupRemovedCloneWorkspaces(workspaceRootDir, agentId, new Set(entries), activeCloneHandles);
+}
+
+export function cleanupRemovedCloneWorkspaces(
+  workspaceRootDir: string,
+  agentId: string,
+  candidateNames: ReadonlySet<string>,
+  keepCloneHandles: readonly string[],
+): void {
+  const agentDir = cloneAgentWorkspaceDir(workspaceRootDir, agentId);
+  const keepSegments = new Set(keepCloneHandles.map((handle) => sanitizeSegment(handle)));
+  for (const name of candidateNames) {
+    if (keepSegments.has(name)) continue;
+    cleanupCloneWorkspace(path.join(agentDir, name));
+  }
+  if (keepSegments.size === 0) {
+    try { fs.rmdirSync(agentDir); } catch { /* ignore */ }
+  }
+}
+
+export function cloneWorkspaceDirName(cloneHandle: string): string {
+  return sanitizeSegment(cloneHandle);
 }
 
 function copyReadOnlyTree(src: string, dest: string): void {
@@ -98,26 +216,32 @@ export function prepareCloneWorkspace(
   cloneHandle: string,
   mainWorkingDirectory: string,
 ): string {
-  const cloneDir = path.join(workspaceRootDir, sanitizeSegment(agentId), sanitizeSegment(cloneHandle));
-  cleanupCloneWorkspace(cloneDir);
+  const cloneDir = cloneWorkspaceDir(workspaceRootDir, agentId, cloneHandle);
   fs.mkdirSync(cloneDir, { recursive: true, mode: 0o700 });
-  if (!mainWorkingDirectory || !fs.existsSync(mainWorkingDirectory)) return cloneDir;
+  try { fs.chmodSync(cloneDir, 0o700); } catch { /* ignore */ }
 
+  const hasMainDir = Boolean(mainWorkingDirectory && fs.existsSync(mainWorkingDirectory));
   for (const name of READONLY_SNAPSHOT_NAMES) {
+    const dest = path.join(cloneDir, name);
+    cleanupCloneWorkspace(dest);
+    if (!hasMainDir) continue;
     const src = path.join(mainWorkingDirectory, name);
     if (!fs.existsSync(src)) continue;
     try {
-      copyReadOnlyTree(src, path.join(cloneDir, name));
+      copyReadOnlyTree(src, dest);
     } catch {
       // Best-effort read-only snapshot.
     }
   }
   for (const name of SYMLINK_REFERENCE_NAMES) {
+    const dest = path.join(cloneDir, name);
+    cleanupCloneWorkspace(dest);
+    if (!hasMainDir) continue;
     const src = path.resolve(mainWorkingDirectory, name);
     if (!fs.existsSync(src)) continue;
     try {
       const stat = fs.statSync(src);
-      fs.symlinkSync(src, path.join(cloneDir, name), stat.isDirectory() ? "dir" : "file");
+      fs.symlinkSync(src, dest, stat.isDirectory() ? "dir" : "file");
     } catch {
       // Best-effort symlink.
     }
@@ -126,7 +250,12 @@ export function prepareCloneWorkspace(
 }
 
 export function cleanupCloneWorkspace(cloneDir: string | null): void {
-  if (!cloneDir || !fs.existsSync(cloneDir)) return;
+  if (!cloneDir) return;
+  try {
+    fs.lstatSync(cloneDir);
+  } catch {
+    return;
+  }
   makeWritableRecursive(cloneDir);
   try {
     fs.rmSync(cloneDir, { recursive: true, force: true });
@@ -177,6 +306,11 @@ export function adaptDaemonSessionForClone(
       try {
         for await (const event of session.events as AsyncIterable<AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>>) {
           switch (event.type) {
+            case "session_started":
+              if (typeof event.backendSessionId === "string" && event.backendSessionId.trim().length > 0) {
+                emit({ type: "session_started", externalSessionId: event.backendSessionId });
+              }
+              break;
             case "model_observed":
               if (
                 event.observation?.model
@@ -235,13 +369,18 @@ export function adaptDaemonSessionForClone(
                 emit({
                   type: "turn_failed",
                   reason: event.result.error?.message ?? event.result.error?.code ?? "turn_failed",
+                  ...(event.result.error?.code ? { code: event.result.error.code } : {}),
                 });
               } else {
                 emit({ type: "turn_completed" });
               }
               break;
             case "command_failed":
-              emit({ type: "turn_failed", reason: event.error?.message ?? event.error?.code ?? "command_failed" });
+              emit({
+                type: "turn_failed",
+                reason: event.error?.message ?? event.error?.code ?? "command_failed",
+                ...(event.error?.code ? { code: event.error.code } : {}),
+              });
               break;
             case "command_returned":
               emit({ type: "turn_failed", reason: event.reason || "command_returned" });
@@ -249,7 +388,11 @@ export function adaptDaemonSessionForClone(
             case "session_failed":
               if (!closed) {
                 closed = true;
-                emit({ type: "session_closed", reason: event.error?.message ?? event.error?.code ?? "session_failed" });
+                emit({
+                  type: "session_closed",
+                  reason: event.error?.message ?? event.error?.code ?? "session_failed",
+                  ...(event.error?.code ? { code: event.error.code } : {}),
+                });
               }
               break;
             case "session_closed":
@@ -293,10 +436,15 @@ export function adaptDaemonSessionForClone(
       const receipt = started ? await session.send(msg) : await session.start(msg);
       if (receipt.status === "rejected" || receipt.status === "skipped") {
         const reason = "reason" in receipt && typeof receipt.reason === "string" ? receipt.reason : undefined;
+        const code = "error" in receipt && typeof receipt.error?.code === "string" ? receipt.error.code : undefined;
         const msgText = ("error" in receipt && (receipt.error?.message || receipt.error?.code))
           || reason
           || `clone send ${receipt.status}`;
-        throw Object.assign(new Error(msgText), !started ? { fatal: true } : {});
+        throw Object.assign(
+          new Error(msgText),
+          !started ? { fatal: true } : {},
+          code ? { code } : {},
+        );
       }
       started = true;
     },

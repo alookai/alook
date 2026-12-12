@@ -1,5 +1,7 @@
 import { buildCliSystemPrompt, type ClonePromptModeInput } from "../drivers/system-prompt.js";
 import type { HostLaunchConfig } from "../manager/host-context.js";
+import type { Message } from "../server/contract.js";
+import { formatAgentMessage } from "../util/agent-message.js";
 
 export type CloneSystemPromptInput = ClonePromptModeInput & {
   hostConfig?: HostLaunchConfig;
@@ -22,4 +24,32 @@ export function buildCloneSystemPrompt(input: CloneSystemPromptInput): string {
       purpose: input.purpose,
     },
   });
+}
+
+export function formatLocalUnreadPrompt(
+  messages: readonly Message[],
+  hasMore: boolean,
+  ackBeaconId: string | null,
+): string {
+  const lines = messages.map((m) => JSON.stringify(formatAgentMessage(m)));
+  const beaconSuffix = ackBeaconId ? ` [ack:${ackBeaconId}]` : "";
+  const header = messages.length === 1
+    ? `You have 1 new unread message${beaconSuffix}:`
+    : `You have ${messages.length} new unread messages${beaconSuffix}:`;
+  const priorityDirective =
+    "If any unread message addresses you, pause your current work immediately to reply and help first, then resume.";
+  const parts = [header, "", lines.join("\n")];
+  if (ackBeaconId) {
+    parts.push(
+      "",
+      hasMore
+        ? `${priorityDirective} More unread remain. Run \`inbox pull --ack ${ackBeaconId}\` to ack and fetch the rest.`
+        : `If any unread message addresses you, pause your current work immediately to reply (passing \`--ack ${ackBeaconId}\` on \`message send\`) and help first, then resume. Otherwise run \`inbox pull --ack ${ackBeaconId}\`.`,
+    );
+  } else if (hasMore) {
+    parts.push("", `${priorityDirective} More unread remain. Run \`inbox pull\` to read the rest.`);
+  } else {
+    parts.push("", priorityDirective);
+  }
+  return parts.join("\n");
 }

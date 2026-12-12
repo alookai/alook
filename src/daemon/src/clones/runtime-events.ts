@@ -1,0 +1,321 @@
+import type { BuiltinBackendId } from "@alook/agent-driver";
+import { formatLocalUnreadPrompt } from "./prompt.js";
+import type { LocalClonesStore } from "./store.js";
+import {
+  isNonResumeError,
+  isResetRequiredError,
+  prefixCloneUsageIdentity,
+  type CloneManagedSession,
+  type CloneProviderQuotaEvent,
+  type CloneSessionEvent,
+  type CloneTokenUsageEvent,
+} from "./workspace.js";
+
+export interface ActiveCloneEntry {
+  agentId: string;
+  handle: string;
+  voucher: string;
+  session: CloneManagedSession;
+  backendId: BuiltinBackendId | null;
+  configuredModel: string | null;
+  ephemeralWorkDir: string;
+  resumedFromSessionId: string | null;
+  sessionEstablished: boolean;
+  unsubscribe: () => void;
+  busy: boolean;
+  workingReported: boolean;
+  turnStartedForCurrentSend: boolean;
+  dirty: boolean;
+  stopping: boolean;
+  flushGen: number;
+  consecutiveSendFailures: number;
+  retryTimer: ReturnType<typeof setTimeout> | null;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+  stuckTurnTimer: ReturnType<typeof setTimeout> | null;
+  pendingCommit: (() => void) | null;
+}
+
+export interface CloneEventHost {
+  readonly store: LocalClonesStore;
+  readonly idleTimeoutMs: number;
+  readonly stuckTurnTimeoutMs: number;
+  readonly sendRetryBaseMs: number;
+  readonly maxConsecutiveSendFailures: number;
+  isClosing(): boolean;
+  resolveMainHandle(agentId: string): string | null;
+  setCloneWorking(entry: ActiveCloneEntry, working: boolean): void;
+  wakeMainBot(agentId: string, mainHandle: string): void;
+  hibernateEntry(entry: ActiveCloneEntry): Promise<void>;
+  onCloneIdle(entry: ActiveCloneEntry): void;
+  fallbackFromStaleResume(entry: ActiveCloneEntry): void;
+  terminateCloneWithNotice(agentId: string, handle: string, reasonText: string): Promise<void>;
+  onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
+  onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
+  onError?: (agentId: string, cloneHandle: string, error: unknown) => void;
+}
+
+export function clearEntryTimers(entry: ActiveCloneEntry): void {
+  if (entry.retryTimer) { clearTimeout(entry.retryTimer); entry.retryTimer = null; }
+  if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null; }
+  if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
+}
+
+export function armEntryIdleTimer(host: CloneEventHost, entry: ActiveCloneEntry): void {
+  if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null; }
+  if (host.idleTimeoutMs <= 0 || entry.stopping || entry.busy) return;
+  entry.idleTimer = setTimeout(() => {
+    entry.idleTimer = null;
+    if (entry.stopping || entry.busy || entry.dirty) return;
+    void host.hibernateEntry(entry);
+  }, host.idleTimeoutMs);
+  entry.idleTimer.unref?.();
+}
+
+export function armEntryStuckTurnTimer(host: CloneEventHost, entry: ActiveCloneEntry): void {
+  if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
+  if (host.stuckTurnTimeoutMs <= 0 || entry.stopping) return;
+  entry.stuckTurnTimer = setTimeout(() => {
+    entry.stuckTurnTimer = null;
+    if (entry.stopping || !entry.busy) return;
+    void host.terminateCloneWithNotice(
+      entry.agentId,
+      entry.handle,
+      `Local clone @${entry.handle} timed out during a turn and was stopped.`,
+    );
+  }, host.stuckTurnTimeoutMs);
+  entry.stuckTurnTimer.unref?.();
+}
+
+function scheduleEntryRetry(host: CloneEventHost, entry: ActiveCloneEntry): void {
+  if (entry.retryTimer) { clearTimeout(entry.retryTimer); entry.retryTimer = null; }
+  entry.dirty = true;
+  const delay = host.sendRetryBaseMs * 2 ** (entry.consecutiveSendFailures - 1);
+  entry.retryTimer = setTimeout(() => {
+    entry.retryTimer = null;
+    if (!entry.stopping && !entry.busy && entry.dirty) void flushCloneEntry(host, entry);
+  }, delay);
+  entry.retryTimer.unref?.();
+}
+
+function commitPendingDelivery(entry: ActiveCloneEntry): void {
+  const commit = entry.pendingCommit;
+  entry.pendingCommit = null;
+  commit?.();
+}
+
+export function handleCloneSessionEvent(
+  host: CloneEventHost,
+  entry: ActiveCloneEntry,
+  event: CloneSessionEvent,
+): void {
+  if (event.type === "token_usage") {
+    const backendId = event.backendId ?? entry.backendId;
+    if (backendId) {
+      host.onCloneTokenUsage?.({
+        agentId: entry.agentId,
+        cloneHandle: entry.handle,
+        backendId,
+        usage: event.usage,
+        ...(event.model !== undefined
+          ? { model: event.model }
+          : entry.configuredModel !== null
+            ? { model: entry.configuredModel }
+            : {}),
+        ...(event.byModel && event.byModel.length > 0 ? { byModel: event.byModel } : {}),
+        ...(event.identity ? { identity: prefixCloneUsageIdentity(entry.handle, event.identity) } : {}),
+      });
+    }
+    return;
+  }
+  if (event.type === "rate_limits") {
+    const backendId = event.backendId ?? entry.backendId;
+    if (backendId) {
+      host.onCloneProviderQuota?.({
+        agentId: entry.agentId,
+        cloneHandle: entry.handle,
+        backendId,
+        quota: event.quota,
+      });
+    }
+    return;
+  }
+  if (entry.stopping) return;
+
+  switch (event.type) {
+    case "session_started": {
+      entry.sessionEstablished = true;
+      host.store.setCloneExternalSessionId(
+        entry.agentId,
+        entry.handle,
+        event.externalSessionId,
+        entry.backendId ?? undefined,
+      );
+      if (entry.busy && entry.turnStartedForCurrentSend) {
+        commitPendingDelivery(entry);
+      }
+      return;
+    }
+    case "turn_started": {
+      if (!entry.busy) return;
+      entry.turnStartedForCurrentSend = true;
+      entry.consecutiveSendFailures = 0;
+      // Defer delivery commit on resumed sessions until handshake (`session_started` / `turn_completed`)
+      // so a pre-handshake stale `--resume` crash never drops the waking unread message.
+      if (entry.resumedFromSessionId === null || entry.sessionEstablished) {
+        commitPendingDelivery(entry);
+      }
+      armEntryStuckTurnTimer(host, entry);
+      return;
+    }
+    case "turn_activity": {
+      if (entry.busy) armEntryStuckTurnTimer(host, entry);
+      return;
+    }
+    case "turn_completed": {
+      if (!entry.busy) return;
+      entry.sessionEstablished = true;
+      if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
+      entry.consecutiveSendFailures = 0;
+      commitPendingDelivery(entry);
+      entry.busy = false;
+      entry.turnStartedForCurrentSend = false;
+      if (entry.dirty) {
+        void flushCloneEntry(host, entry);
+      }
+      if (!entry.busy) {
+        host.setCloneWorking(entry, false);
+        armEntryIdleTimer(host, entry);
+        host.onCloneIdle(entry);
+      }
+      return;
+    }
+    case "turn_failed": {
+      if (!entry.busy) return;
+      if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
+      entry.flushGen += 1;
+      const failedBeforeStart = !entry.turnStartedForCurrentSend;
+      if (
+        entry.resumedFromSessionId !== null
+        && !entry.sessionEstablished
+        && isResetRequiredError(event)
+      ) {
+        host.fallbackFromStaleResume(entry);
+        return;
+      }
+      entry.pendingCommit = null;
+      entry.busy = false;
+      entry.turnStartedForCurrentSend = false;
+      if (failedBeforeStart) {
+        host.setCloneWorking(entry, false);
+        host.onError?.(entry.agentId, entry.handle, new Error(event.reason));
+        entry.consecutiveSendFailures += 1;
+        if (entry.consecutiveSendFailures >= host.maxConsecutiveSendFailures) {
+          void host.terminateCloneWithNotice(
+            entry.agentId,
+            entry.handle,
+            `Local clone @${entry.handle} failed repeatedly (${event.reason}) and was stopped.`,
+          );
+          return;
+        }
+        scheduleEntryRetry(host, entry);
+        return;
+      }
+      host.onError?.(entry.agentId, entry.handle, new Error(event.reason));
+      if (!host.isClosing()) {
+        const mainHandle = host.resolveMainHandle(entry.agentId);
+        if (mainHandle) {
+          host.store.appendSystemNotice(
+            entry.agentId,
+            mainHandle,
+            null,
+            `Local clone @${entry.handle} hit a mid-turn error (${event.reason}) and is now idle.`,
+          );
+          host.wakeMainBot(entry.agentId, mainHandle);
+        }
+      }
+      if (entry.dirty) {
+        void flushCloneEntry(host, entry);
+      }
+      if (!entry.busy) {
+        host.setCloneWorking(entry, false);
+        armEntryIdleTimer(host, entry);
+        host.onCloneIdle(entry);
+      }
+      return;
+    }
+    case "session_closed": {
+      if (
+        entry.resumedFromSessionId !== null
+        && !entry.sessionEstablished
+        && (isResetRequiredError(event) || !isNonResumeError(event))
+      ) {
+        host.fallbackFromStaleResume(entry);
+        return;
+      }
+      void host.terminateCloneWithNotice(
+        entry.agentId,
+        entry.handle,
+        `Local clone @${entry.handle} exited unexpectedly (${event.reason}).`,
+      );
+      return;
+    }
+  }
+}
+
+export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEntry): Promise<void> {
+  if (entry.stopping || entry.busy) return;
+  if (entry.retryTimer) { clearTimeout(entry.retryTimer); entry.retryTimer = null; }
+  if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null; }
+
+  const pulled = host.store.issueUnreadBatch(entry.agentId, entry.handle, { isMain: false, max: 20 });
+  if (pulled.messages.length === 0) {
+    entry.dirty = false;
+    armEntryIdleTimer(host, entry);
+    host.onCloneIdle(entry);
+    return;
+  }
+
+  const gen = ++entry.flushGen;
+  entry.dirty = pulled.hasMore;
+  entry.busy = true;
+  entry.turnStartedForCurrentSend = false;
+  entry.pendingCommit = pulled.commitDelivery;
+  host.setCloneWorking(entry, true);
+  armEntryStuckTurnTimer(host, entry);
+
+  const text = formatLocalUnreadPrompt(pulled.messages, pulled.hasMore, pulled.ackBeaconId);
+
+  try {
+    await entry.session.send({ text });
+    if (entry.stopping || entry.flushGen !== gen) return;
+  } catch (err) {
+    if (entry.stopping || entry.flushGen !== gen) return;
+    const fatal = Boolean((err as { fatal?: unknown })?.fatal);
+    if (
+      entry.resumedFromSessionId !== null
+      && !entry.sessionEstablished
+      && (isResetRequiredError(err) || (fatal && !isNonResumeError(err)))
+    ) {
+      host.fallbackFromStaleResume(entry);
+      return;
+    }
+    if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
+    entry.pendingCommit = null;
+    entry.busy = false;
+    entry.turnStartedForCurrentSend = false;
+    host.setCloneWorking(entry, false);
+    host.onError?.(entry.agentId, entry.handle, err);
+
+    entry.consecutiveSendFailures += 1;
+    if (fatal || entry.consecutiveSendFailures >= host.maxConsecutiveSendFailures) {
+      const msg = err instanceof Error ? err.message : String(err);
+      await host.terminateCloneWithNotice(
+        entry.agentId,
+        entry.handle,
+        `Local clone @${entry.handle} could not accept work (${msg}) and was stopped.`,
+      );
+      return;
+    }
+    scheduleEntryRetry(host, entry);
+  }
+}
