@@ -6,7 +6,10 @@ import { Pin } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { IconButton } from "@/components/ui/icon-button"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
-import { FollowingBotsToggleButton } from "@/components/community/channels/channel-following-bots"
+import {
+  DmFollowingBotsProvider,
+  FollowingBotsToggleButton,
+} from "@/components/community/channels/channel-following-bots"
 import { DmHeader } from "@/components/community/channels/dm/dm-header"
 import { ThreadPanelActions } from "@/components/community/channels/thread-panel-actions"
 import { ChannelSidebarTreeOwner } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
@@ -506,5 +509,97 @@ export const ShipmasBadges: Story = {
       await expect(getComputedStyle(glyph).color).toBe(getComputedStyle(badge).color)
       await expect(getComputedStyle(glyph).color).not.toBe(getComputedStyle(badge).backgroundColor)
     }
+  },
+}
+
+export const ShipmasSurfaceContract: Story = {
+  parameters: { docs: { story: { inline: false } } },
+  globals: { theme: "dark" },
+  render: () => {
+    const runningBot = {
+      id: "bot-shipmas",
+      name: "ShipBot",
+      discriminator: "4001",
+      avatar: null,
+      running: true,
+      lastActivityAt: "2026-12-12T06:00:00Z",
+    }
+    return (
+      <div
+        ref={isolateShipmas}
+        className={`${shipmas.theme} flex w-full max-w-3xl gap-4 rounded-xl bg-background p-4 text-foreground`}
+        data-server-theme="shipmas"
+      >
+        <div className="flex w-64 shrink-0 flex-col rounded-lg bg-sidebar">
+          <DmFollowingBotsProvider enabled={false} previewChannels={{ "ch-ship-active": [runningBot] }}>
+            <ChannelSidebarTreeOwner
+              scopeKey="story:shipmas-contract-active"
+              serverName="Merry Shipmas"
+              categories={[
+                {
+                  id: "cat-pub",
+                  name: "Public",
+                  private: false,
+                  channels: [
+                    { id: "ch-ship-active", name: "general", type: "text", unread: false, active: true },
+                    { id: "ch-ship-ann", name: "announcements", type: "text", unread: false, active: false, postingPolicy: "admins_only" },
+                  ],
+                },
+              ]}
+              activeChannel="ch-ship-active"
+              setActiveChannel={fn()}
+            />
+          </DmFollowingBotsProvider>
+        </div>
+        <div className="flex w-64 shrink-0 flex-col rounded-lg bg-sidebar">
+          <ChannelSidebarTreeOwner
+            scopeKey="story:shipmas-contract-thread"
+            serverName="Merry Shipmas"
+            categories={[
+              {
+                id: "cat-pub",
+                name: "Public",
+                private: false,
+                channels: [
+                  { id: "ch-ship-forum", name: "shipped", type: "forum", unread: false, active: false },
+                ],
+              },
+            ]}
+            activeChannel="ch-ship-forum"
+            setActiveChannel={fn()}
+            activeThreadId="th-ship-pin"
+            forumThreadsByParent={{
+              "ch-ship-forum": [
+                {
+                  id: "th-ship-pin",
+                  parentChannelId: "ch-ship-forum",
+                  parentMessageId: "msg-ship-pin",
+                  title: "Holiday release demo",
+                  activityAt: "2026-12-12T06:00:00Z",
+                  expiresAt: "2026-12-15T06:00:00Z",
+                  pinnedAt: "2026-12-12T05:00:00Z",
+                  unread: false,
+                },
+              ],
+            }}
+          />
+        </div>
+      </div>
+    )
+  },
+  play: async ({ canvasElement }) => {
+    await expect(document.documentElement.getAttribute("data-tn-mode")).toBe("dark")
+    const activeRow = canvasElement.querySelector<HTMLElement>('[data-channel-tree-row="ch-ship-active"][data-active="true"]')!
+    await expect(getComputedStyle(activeRow).backgroundColor).toBe("rgb(246, 231, 200)")
+    await expect(getComputedStyle(activeRow).color).toBe("rgb(18, 13, 9)")
+
+    // Running bot avatar inside active Shipmas row must NOT be forced to Shipmas dark ink color.
+    const botAvatar = activeRow.querySelector<HTMLElement>('[data-slot="channel-row-following-bots"] [data-slot="avatar"]')!
+    await expect(getComputedStyle(botAvatar).color).not.toBe("rgb(18, 13, 9)")
+
+    // Active sidebar thread gets crisp dark surface + cream ink + gold border distinct from sidebar background.
+    const activeThread = canvasElement.querySelector<HTMLElement>('[data-slot="forum-sidebar-thread-row"][data-active="true"]')!
+    await expect(getComputedStyle(activeThread).backgroundColor).toBe("rgb(36, 28, 19)")
+    await expect(getComputedStyle(activeThread).color).toBe("rgb(246, 231, 200)")
   },
 }

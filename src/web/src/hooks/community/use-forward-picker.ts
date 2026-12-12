@@ -2,15 +2,22 @@
 
 import { useMemo, useSyncExternalStore } from "react"
 import { evaluateChannelCapability } from "@alook/shared"
+import { FORUM_ARCHIVE_TAG } from "@alook/shared/constants/community"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useChannelRefDirectory } from "@/hooks/community/use-channel-ref-directory"
+import {
+  useForumSidebarThreads,
+  type ForumSidebarThread,
+} from "@/hooks/community/use-forum-sidebar-threads"
 import { useFriends } from "@/hooks/community/use-friends"
+import { useServer } from "@/hooks/community/use-servers"
 import {
   useCanonicalServersById,
   useDmProjection,
   useOptionalCommunityDbRegistry,
   useServerRailStructure,
 } from "@/lib/community-db/projections"
+import { resolveSidebarThreadTitle } from "@/lib/community/channels/forum-sidebar"
 import type { GroupDmMemberPreview } from "@/lib/community/models/people"
 import {
   getRecentCommunityRoutes,
@@ -44,6 +51,9 @@ export interface ForwardTarget {
   readonly position?: number
   readonly isPrivate?: boolean
   readonly pinnedAt?: string | null
+  readonly parentChannelId?: string | null
+  readonly parentChannelName?: string
+  readonly parentChannelType?: "text" | "forum"
   readonly canWrite: boolean
   readonly readOnlyReason?: string
   readonly userId?: string
@@ -52,6 +62,21 @@ export interface ForwardTarget {
   readonly memberPreviews?: readonly GroupDmMemberPreview[]
   readonly activityAt: string
   readonly visitedRank?: number
+}
+
+interface ForwardChannelNode {
+  readonly id: string
+  readonly kind: "channel" | "forum"
+  readonly label: string
+  readonly target: ForwardTarget | null
+  readonly threads: readonly ForwardTarget[]
+}
+
+export interface ForwardChannelCategoryGroup {
+  readonly key: string
+  readonly name: string | null
+  readonly isPrivate: boolean
+  readonly channels: readonly ForwardChannelNode[]
 }
 
 export interface ForwardServerOption {
@@ -76,11 +101,116 @@ function scoreMatch(target: ForwardTarget, query: string): number {
   const label = target.label.toLowerCase()
   const subtitle = (target.subtitle ?? "").toLowerCase()
   const server = (target.serverName ?? "").toLowerCase()
+  const parent = (target.parentChannelName ?? "").toLowerCase()
   if (label === query) return 400
   if (label.startsWith(query)) return 300
   if (label.includes(query)) return 200
-  if (subtitle.includes(query) || server.includes(query)) return 100
+  if (parent.includes(query) || subtitle.includes(query) || server.includes(query)) return 100
   return 0
+}
+
+function compareNestedThreads(a: ForwardTarget, b: ForwardTarget): number {
+  const aPinned = a.pinnedAt ?? null
+  const bPinned = b.pinnedAt ?? null
+  if (aPinned !== null && bPinned !== null) {
+    return bPinned.localeCompare(aPinned) || a.label.localeCompare(b.label)
+  }
+  if (aPinned !== null) return -1
+  if (bPinned !== null) return 1
+  return b.activityAt.localeCompare(a.activityAt) || a.label.localeCompare(b.label)
+}
+
+export function buildForwardChannelGroups(
+  targets: readonly ForwardTarget[],
+): ForwardChannelCategoryGroup[] {
+  const channels = targets.filter((item) => item.kind === "channel")
+  const threads = targets.filter((item) => item.kind === "thread")
+
+  const threadsByParent = new Map<string, ForwardTarget[]>()
+  for (const thread of threads) {
+    if (!thread.parentChannelId) continue
+    const list = threadsByParent.get(thread.parentChannelId) ?? []
+    list.push(thread)
+    threadsByParent.set(thread.parentChannelId, list)
+  }
+  for (const list of threadsByParent.values()) {
+    list.sort(compareNestedThreads)
+  }
+
+  interface MutableGroup {
+    key: string
+    name: string | null
+    isPrivate: boolean
+    position: number
+    nodes: Array<{ position: number; node: ForwardChannelNode }>
+  }
+
+  const groups = new Map<string, MutableGroup>()
+  const ensureGroup = (item: Pick<ForwardTarget, "categoryId" | "categoryName" | "categoryPosition" | "isPrivate">) => {
+    const hasCategory = Boolean(item.categoryName)
+    const key = hasCategory ? (item.categoryId ?? `cat:${item.categoryName}`) : "__uncategorized__"
+    const existing = groups.get(key)
+    if (existing) return existing
+    const created: MutableGroup = {
+      key,
+      name: hasCategory ? (item.categoryName ?? null) : null,
+      isPrivate: hasCategory ? Boolean(item.isPrivate) : false,
+      position: hasCategory ? (item.categoryPosition ?? Number.MAX_SAFE_INTEGER) : -1,
+      nodes: [],
+    }
+    groups.set(key, created)
+    return created
+  }
+
+  const attachedParentIds = new Set<string>()
+  for (const ch of channels) {
+    const group = ensureGroup(ch)
+    attachedParentIds.add(ch.id)
+    group.nodes.push({
+      position: ch.position ?? Number.MAX_SAFE_INTEGER,
+      node: {
+        id: ch.id,
+        kind: "channel",
+        label: ch.label,
+        target: ch,
+        threads: threadsByParent.get(ch.id) ?? [],
+      },
+    })
+  }
+
+  for (const [parentId, parentThreads] of threadsByParent) {
+    if (attachedParentIds.has(parentId) || parentThreads.length === 0) continue
+    const sample = parentThreads[0]!
+    if (sample.parentChannelType !== "forum" || !sample.parentChannelName) continue
+    const group = ensureGroup(sample)
+    group.nodes.push({
+      position: sample.position ?? Number.MAX_SAFE_INTEGER,
+      node: {
+        id: parentId,
+        kind: "forum",
+        label: sample.parentChannelName,
+        target: null,
+        threads: parentThreads,
+      },
+    })
+  }
+
+  return [...groups.values()]
+    .sort((a, b) => {
+      if (a.name === null && b.name !== null) return -1
+      if (a.name !== null && b.name === null) return 1
+      if (a.position !== b.position) return a.position - b.position
+      return (a.name ?? "").localeCompare(b.name ?? "")
+    })
+    .map((group) => ({
+      key: group.key,
+      name: group.name,
+      isPrivate: group.isPrivate,
+      channels: group.nodes
+        .sort((a, b) => a.position - b.position || a.node.label.localeCompare(b.node.label))
+        .map((entry) => entry.node),
+    }))
+    .filter((group) => group.channels.length > 0)
 }
 
 export function useForwardPicker({
@@ -102,6 +232,16 @@ export function useForwardPicker({
   const dms = useMemo(() => dmsRaw ?? [], [dmsRaw])
   const { blocked } = useFriends({ enabled: false })
   const directory = useChannelRefDirectory(open)
+
+  const isServerScope = activeScope !== "dms" && activeScope !== "recent"
+  const activeServerId = open && isServerScope ? activeScope : null
+  const activeServerQuery = useServer(activeServerId)
+  const activeServerDetail = activeServerQuery.server
+  const forumSidebar = useForumSidebarThreads(
+    activeServerId ?? "",
+    null,
+    Boolean(activeServerId && activeServerDetail?.categories),
+  )
 
   const recentRoutesRaw = useSyncExternalStore(
     subscribeNavigationMemory,
@@ -176,10 +316,15 @@ export function useForwardPicker({
       })
   }, [blockedUserIds, dms, recentChannelRank])
 
-  const { channelTargetsByServer, allChannelTargets } = useMemo(() => {
-    const byServer = new Map<string, ForwardTarget[]>()
-    const all: ForwardTarget[] = []
-    if (!registry) return { channelTargetsByServer: byServer, allChannelTargets: all }
+  const { topLevelChannelsByServer, allSearchableChannelTargets } = useMemo(() => {
+    const topByServer = new Map<string, ForwardTarget[]>()
+    const allSearchable: ForwardTarget[] = []
+    if (!registry) {
+      return {
+        topLevelChannelsByServer: topByServer,
+        allSearchableChannelTargets: allSearchable,
+      }
+    }
 
     const rawChannels = Array.from(registry.collections.channels.values())
     const seenChannelIds = new Set(rawChannels.map((row) => row.id))
@@ -214,18 +359,19 @@ export function useForwardPicker({
           activityAt: "",
           visitedRank: recentChannelRank.get(dirChannel.id),
         }
-        all.push(target)
-        const list = byServer.get(dirServer.id) ?? []
+        allSearchable.push(target)
+        const list = topByServer.get(dirServer.id) ?? []
         list.push(target)
-        byServer.set(dirServer.id, list)
+        topByServer.set(dirServer.id, list)
       }
     }
 
     for (const row of rawChannels) {
       if (!row.serverId) continue
+      if (row.pending || row.archived) continue
       if (row.type === "forum") continue
       if (row.type !== "text" && row.type !== "thread") continue
-      if (row.archived) continue
+      if (row.type === "thread" && row.tags.includes(FORUM_ARCHIVE_TAG)) continue
 
       const server = serversById.get(row.serverId)
       const railServer = railServers.find((entry) => entry.id === row.serverId)
@@ -233,7 +379,15 @@ export function useForwardPicker({
       const serverInitial = railServer?.initial ?? serverName.slice(0, 1).toUpperCase()
       const serverIcon = server?.icon ?? railServer?.icon ?? null
       const parentChannel = row.parentChannelId ? channelById.get(row.parentChannelId) : undefined
-      if (parentChannel?.archived) continue
+      if (row.type === "thread" && (!parentChannel || parentChannel.archived)) continue
+
+      const opener = row.type === "thread" && row.parentMessageId
+        ? registry.collections.messages.get(row.parentMessageId)
+        : undefined
+      const label = row.type === "thread"
+        ? resolveSidebarThreadTitle(parentChannel?.type, row.name, opener?.content, "")
+        : (row.name ?? "")
+      if (!label) continue
 
       const anchorCategoryId = parentChannel?.categoryId ?? row.categoryId
       const category = anchorCategoryId ? categoryById.get(anchorCategoryId) : undefined
@@ -258,9 +412,9 @@ export function useForwardPicker({
       const target: ForwardTarget = {
         id: row.id,
         kind: row.type === "thread" ? "thread" : "channel",
-        label: row.name ?? "channel",
+        label,
         subtitle: row.type === "thread" && parentChannel?.name
-          ? `${serverName} · #${parentChannel.name}`
+          ? `${serverName} · /${parentChannel.name}`
           : serverName,
         href: channelHref(row.serverId, row.id),
         serverId: row.serverId,
@@ -272,37 +426,202 @@ export function useForwardPicker({
         categoryPosition: category?.position,
         position: row.position,
         isPrivate,
+        pinnedAt: row.pinnedAt ?? null,
+        parentChannelId: row.type === "thread" ? (row.parentChannelId ?? null) : null,
+        parentChannelName: row.type === "thread" ? (parentChannel?.name ?? undefined) : undefined,
+        parentChannelType: row.type === "thread" && parentChannel
+          ? (parentChannel.type === "forum" ? "forum" : "text")
+          : undefined,
         canWrite: allowed,
         readOnlyReason: allowed ? undefined : "Read-only",
         activityAt: row.lastMessageAt ?? row.createdAt ?? "",
         visitedRank: recentChannelRank.get(row.id),
       }
-      all.push(target)
-      const list = byServer.get(row.serverId) ?? []
-      list.push(target)
-      byServer.set(row.serverId, list)
+      allSearchable.push(target)
+      if (row.type === "text") {
+        const list = topByServer.get(row.serverId) ?? []
+        list.push(target)
+        topByServer.set(row.serverId, list)
+      }
     }
 
-    for (const [serverId, list] of byServer) {
-      list.sort((a, b) => {
-        if (a.kind !== b.kind) return a.kind === "channel" ? -1 : 1
-        const aCatPos = a.categoryPosition ?? Number.MAX_SAFE_INTEGER
-        const bCatPos = b.categoryPosition ?? Number.MAX_SAFE_INTEGER
-        if (aCatPos !== bCatPos) return aCatPos - bCatPos
-        const aPos = a.position ?? Number.MAX_SAFE_INTEGER
-        const bPos = b.position ?? Number.MAX_SAFE_INTEGER
-        if (aPos !== bPos) return aPos - bPos
-        return a.label.localeCompare(b.label)
-      })
-      byServer.set(serverId, list)
+    return {
+      topLevelChannelsByServer: topByServer,
+      allSearchableChannelTargets: allSearchable,
     }
-
-    return { channelTargetsByServer: byServer, allChannelTargets: all }
   }, [accountId, directory.directory, railServers, recentChannelRank, registry, roleByServerId, serversById])
+
+  const activeChannelGroups = useMemo<ForwardChannelCategoryGroup[]>(() => {
+    if (!activeServerId) return []
+
+    const server = serversById.get(activeServerId)
+    const railServer = railServers.find((entry) => entry.id === activeServerId)
+    const serverName = activeServerDetail?.name ?? server?.name ?? railServer?.name ?? "Server"
+    const serverInitial = railServer?.initial ?? serverName.slice(0, 1).toUpperCase()
+    const serverIcon = activeServerDetail?.icon ?? server?.icon ?? railServer?.icon ?? null
+    const role = roleByServerId.get(activeServerId) ?? (server?.isOwner ? "owner" : "member")
+
+    if (!activeServerDetail) {
+      if (activeServerQuery.isError) {
+        return buildForwardChannelGroups(topLevelChannelsByServer.get(activeServerId) ?? [])
+      }
+      return []
+    }
+
+    const sidebarThreadsByParent = new Map<string, ForumSidebarThread[]>()
+    for (const thread of forumSidebar.threads) {
+      const list = sidebarThreadsByParent.get(thread.parentChannelId) ?? []
+      list.push(thread)
+      sidebarThreadsByParent.set(thread.parentChannelId, list)
+    }
+
+    const orderedCategories = [
+      ...activeServerDetail.categories.filter((category) => category.name === ""),
+      ...activeServerDetail.categories.filter((category) => category.name !== ""),
+    ]
+
+    const groups: ForwardChannelCategoryGroup[] = []
+    for (const [catIndex, category] of orderedCategories.entries()) {
+      const isUncategorized = category.name === ""
+      const isPrivate = !isUncategorized && Boolean(category.private)
+      const nodes: ForwardChannelNode[] = []
+
+      for (const [channelIndex, channel] of category.channels.entries()) {
+        if (channel.pending) continue
+        const parentType: "text" | "forum" = channel.type === "forum" ? "forum" : "text"
+        const rawSidebarThreads = sidebarThreadsByParent.get(channel.id) ?? []
+
+        const nestedThreads: ForwardTarget[] = rawSidebarThreads.map((thread) => {
+          const cachedRow = registry?.collections.channels.get(thread.id)
+          const postingPolicy = channel.postingPolicy ?? cachedRow?.postingPolicy ?? "everyone"
+          const allowed = evaluateChannelCapability(
+            { userId: accountId, role, isBot: false },
+            "channel.reply_thread",
+            {
+              isPrivate,
+              isCreator: cachedRow?.creatorId === accountId || channel.creatorId === accountId,
+              isChannelMember: true,
+              postingPolicy,
+            },
+          )
+          return {
+            id: thread.id,
+            kind: "thread",
+            label: thread.title,
+            subtitle: `${serverName} · /${channel.name}`,
+            href: channelHref(activeServerId, thread.id),
+            serverId: activeServerId,
+            serverName,
+            serverInitial,
+            serverIcon,
+            categoryId: isUncategorized ? null : category.id,
+            categoryName: isUncategorized ? undefined : category.name,
+            categoryPosition: isUncategorized ? undefined : catIndex,
+            position: channelIndex,
+            isPrivate,
+            pinnedAt: thread.pinnedAt ?? null,
+            parentChannelId: channel.id,
+            parentChannelName: channel.name,
+            parentChannelType: parentType,
+            canWrite: allowed,
+            readOnlyReason: allowed ? undefined : "Read-only",
+            activityAt: thread.activityAt,
+            visitedRank: recentChannelRank.get(thread.id),
+          }
+        })
+
+        if (parentType === "forum") {
+          if (nestedThreads.length === 0) continue
+          nodes.push({
+            id: channel.id,
+            kind: "forum",
+            label: channel.name,
+            target: null,
+            threads: nestedThreads,
+          })
+          continue
+        }
+
+        const cachedChannel = registry?.collections.channels.get(channel.id)
+        const postingPolicy = channel.postingPolicy ?? cachedChannel?.postingPolicy ?? "everyone"
+        const allowed = evaluateChannelCapability(
+          { userId: accountId, role, isBot: false },
+          "channel.post",
+          {
+            isPrivate,
+            isCreator: channel.creatorId === accountId || cachedChannel?.creatorId === accountId,
+            isChannelMember: true,
+            postingPolicy,
+          },
+        )
+        const channelTarget: ForwardTarget = {
+          id: channel.id,
+          kind: "channel",
+          label: channel.name,
+          subtitle: serverName,
+          href: channelHref(activeServerId, channel.id),
+          serverId: activeServerId,
+          serverName,
+          serverInitial,
+          serverIcon,
+          categoryId: isUncategorized ? null : category.id,
+          categoryName: isUncategorized ? undefined : category.name,
+          categoryPosition: isUncategorized ? undefined : catIndex,
+          position: channelIndex,
+          isPrivate,
+          canWrite: allowed,
+          readOnlyReason: allowed ? undefined : "Read-only",
+          activityAt: cachedChannel?.lastMessageAt ?? cachedChannel?.createdAt ?? "",
+          visitedRank: recentChannelRank.get(channel.id),
+        }
+        nodes.push({
+          id: channel.id,
+          kind: "channel",
+          label: channel.name,
+          target: channelTarget,
+          threads: nestedThreads,
+        })
+      }
+
+      if (nodes.length > 0) {
+        groups.push({
+          key: isUncategorized ? "__uncategorized__" : category.id,
+          name: isUncategorized ? null : category.name,
+          isPrivate,
+          channels: nodes,
+        })
+      }
+    }
+
+    return groups
+  }, [
+    accountId,
+    activeServerDetail,
+    activeServerId,
+    activeServerQuery.isError,
+    forumSidebar.threads,
+    railServers,
+    recentChannelRank,
+    registry,
+    roleByServerId,
+    serversById,
+    topLevelChannelsByServer,
+  ])
+
+  const activeChannels = useMemo<ForwardTarget[]>(() => {
+    const flattened: ForwardTarget[] = []
+    for (const group of activeChannelGroups) {
+      for (const node of group.channels) {
+        if (node.target) flattened.push(node.target)
+        for (const thread of node.threads) flattened.push(thread)
+      }
+    }
+    return flattened
+  }, [activeChannelGroups])
 
   const servers = useMemo<ForwardServerOption[]>(() => {
     return railServers.map((server) => {
-      const channels = channelTargetsByServer.get(server.id) ?? []
+      const channels = topLevelChannelsByServer.get(server.id) ?? []
       return {
         id: server.id,
         name: server.name,
@@ -311,10 +630,18 @@ export function useForwardPicker({
         writableCount: channels.filter((channel) => channel.canWrite).length,
       }
     })
-  }, [channelTargetsByServer, railServers])
+  }, [railServers, topLevelChannelsByServer])
+
+  const searchableChannelTargets = useMemo<ForwardTarget[]>(() => {
+    if (activeChannels.length === 0) return allSearchableChannelTargets
+    const byId = new Map<string, ForwardTarget>()
+    for (const target of allSearchableChannelTargets) byId.set(target.id, target)
+    for (const target of activeChannels) byId.set(target.id, target)
+    return [...byId.values()]
+  }, [activeChannels, allSearchableChannelTargets])
 
   const quickPickTargets = useMemo<ForwardTarget[]>(() => {
-    const writableAll = [...dmTargets, ...allChannelTargets].filter((target) => target.canWrite)
+    const writableAll = [...dmTargets, ...searchableChannelTargets].filter((target) => target.canWrite)
     const visited = writableAll
       .filter((target) => target.visitedRank !== undefined)
       .sort((a, b) => (a.visitedRank ?? 999) - (b.visitedRank ?? 999))
@@ -327,7 +654,7 @@ export function useForwardPicker({
     }
     if (selected.length < MAX_QUICK_PICKS) {
       const fallback = writableAll
-        .filter((item) => !seen.has(item.id))
+        .filter((item) => !seen.has(item.id) && (item.kind !== "thread" || Boolean(item.pinnedAt)))
         .sort((a, b) => {
           const aPinned = Boolean(a.pinnedAt)
           const bPinned = Boolean(b.pinnedAt)
@@ -341,42 +668,48 @@ export function useForwardPicker({
       }
     }
     return selected
-  }, [allChannelTargets, dmTargets])
+  }, [dmTargets, searchableChannelTargets])
 
   const normalizedQuery = normalizeQuery(query)
 
   const searchResults = useMemo<ForwardTarget[]>(() => {
     if (!normalizedQuery) return []
-    const scored = [...dmTargets, ...allChannelTargets]
+    const scored = [...dmTargets, ...searchableChannelTargets]
       .map((target) => ({ target, score: scoreMatch(target, normalizedQuery) }))
       .filter((entry) => entry.score > 0)
       .sort((a, b) => {
         if (a.target.canWrite !== b.target.canWrite) return a.target.canWrite ? -1 : 1
         if (b.score !== a.score) return b.score - a.score
+        const aPinned = Boolean(a.target.pinnedAt)
+        const bPinned = Boolean(b.target.pinnedAt)
+        if (aPinned !== bPinned) return aPinned ? -1 : 1
         const aVisited = a.target.visitedRank ?? 999
         const bVisited = b.target.visitedRank ?? 999
         if (aVisited !== bVisited) return aVisited - bVisited
         return b.target.activityAt.localeCompare(a.target.activityAt)
       })
     return scored.map((entry) => entry.target)
-  }, [allChannelTargets, dmTargets, normalizedQuery])
+  }, [dmTargets, normalizedQuery, searchableChannelTargets])
 
-  const isServerScope = activeScope !== "dms" && activeScope !== "recent"
   const activeServer = isServerScope
     ? servers.find((server) => server.id === activeScope)
     : undefined
 
-  const activeChannels = isServerScope
-    ? (channelTargetsByServer.get(activeScope) ?? [])
-    : []
+  const loading = Boolean(
+    activeServerId
+    && !activeServerDetail
+    && !activeServerQuery.isError
+    && (activeServerQuery.isPending || activeServerQuery.isFetching || directory.isLoading),
+  )
 
   return {
-    loading: directory.isLoading && allChannelTargets.length === 0,
+    loading,
     quickPickTargets,
     dmTargets,
     servers,
     activeServer,
     activeChannels,
+    activeChannelGroups,
     searchResults,
     isSearching: normalizedQuery.length > 0,
   }

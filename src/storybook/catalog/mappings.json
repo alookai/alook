@@ -2673,10 +2673,20 @@
     "examples": [
       {
         "story": "web-business-forward-message--forward-picker-dialog",
-        "region": "ForwardMessageDialog with Quick Pick recent strip, mini server rail, DM/channel picker, search, and optional note"
+        "region": "ForwardMessageDialog with Quick Pick recent strip, mini server rail, DM/channel picker, nested sidebar threads, search, and optional note"
       }
     ],
-    "reason": "The authored story mounts ForwardMessageDialog directly with representative DMs, pinned DMs, servers, and writable/read-only channels."
+    "reason": "The authored story mounts ForwardMessageDialog directly with representative DMs, pinned DMs, servers, categorized channels, and nested pinned/active sidebar threads."
+  },
+  "src/web/src/components/community/messages/forward-picker-rows.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-forward-message--forward-picker-dialog",
+        "region": "QuickPickPill, QuickPickRow, DmPickerRow, ChannelPickerRow, ForumParentRow, and ThreadPickerRow rendered inside ForwardMessageDialog"
+      }
+    ],
+    "reason": "The authored ForwardPickerDialog story renders all Forward picker row primitives directly inside ForwardMessageDialog."
   },
   "src/web/src/components/community/messages/forwarded-message-card.tsx": {
     "kind": "direct",

@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 393,
+    "composition": 394,
     "environment": 15,
     "direct": 178,
     "nonvisual": 33
@@ -3009,7 +3009,8 @@
       "source": "src/web/src/components/community/channels/sidebar/forum-sidebar-thread-row.tsx",
       "application": "Web",
       "candidates": [
-        "ForumSidebarThreadRow"
+        "ForumSidebarThreadRow",
+        "SidebarThreadBranch"
       ],
       "kind": "composition",
       "examples": [
@@ -3744,22 +3745,41 @@
       "source": "src/web/src/components/community/messages/forward-message-dialog.tsx",
       "application": "Web",
       "candidates": [
-        "ChannelPickerRow",
-        "DmPickerRow",
         "ForwardMessageDialog",
+        "ForwardMessageDialogView",
         "ForwardRailActiveTab",
-        "QuickPickLeading",
-        "QuickPickPill",
-        "QuickPickRow"
+        "LiveForwardMessageDialog",
+        "PreviewForwardMessageDialog"
       ],
       "kind": "direct",
       "examples": [
         {
           "story": "web-business-forward-message--forward-picker-dialog",
-          "region": "ForwardMessageDialog with Quick Pick recent strip, mini server rail, DM/channel picker, search, and optional note"
+          "region": "ForwardMessageDialog with Quick Pick recent strip, mini server rail, DM/channel picker, nested sidebar threads, search, and optional note"
         }
       ],
-      "reason": "The authored story mounts ForwardMessageDialog directly with representative DMs, pinned DMs, servers, and writable/read-only channels."
+      "reason": "The authored story mounts ForwardMessageDialog directly with representative DMs, pinned DMs, servers, categorized channels, and nested pinned/active sidebar threads."
+    },
+    {
+      "source": "src/web/src/components/community/messages/forward-picker-rows.tsx",
+      "application": "Web",
+      "candidates": [
+        "ChannelPickerRow",
+        "DmPickerRow",
+        "ForumParentRow",
+        "QuickPickLeading",
+        "QuickPickPill",
+        "QuickPickRow",
+        "ThreadPickerRow"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-forward-message--forward-picker-dialog",
+          "region": "QuickPickPill, QuickPickRow, DmPickerRow, ChannelPickerRow, ForumParentRow, and ThreadPickerRow rendered inside ForwardMessageDialog"
+        }
+      ],
+      "reason": "The authored ForwardPickerDialog story renders all Forward picker row primitives directly inside ForwardMessageDialog."
     },
     {
       "source": "src/web/src/components/community/messages/forwarded-message-card.tsx",
@@ -10507,6 +10527,12 @@
       "id": "web-business-conversation-headers--shipmas-badges",
       "title": "Web/Business/Conversation Headers",
       "name": "Shipmas Badges",
+      "source": "src/storybook/stories/business/conversation-headers.stories.tsx"
+    },
+    {
+      "id": "web-business-conversation-headers--shipmas-surface-contract",
+      "title": "Web/Business/Conversation Headers",
+      "name": "Shipmas Surface Contract",
       "source": "src/storybook/stories/business/conversation-headers.stories.tsx"
     },
     {

@@ -147,6 +147,7 @@ export function ChannelRowFollowingBots({
 
   return (
     <span
+      data-slot="channel-row-following-bots"
       data-testid={tid.channelRowFollowingBots(channelId)}
       aria-label={label}
       title={label}

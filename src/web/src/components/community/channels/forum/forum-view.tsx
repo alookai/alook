@@ -2,7 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { memo, useCallback, useMemo, useRef } from "react"
-import { ArchiveRestore, Archive, ListFilter, Lock, Plus, Search, Tag, Trash2, X } from "@/components/icons/lucide";
+import { ArchiveRestore, Archive, ListFilter, PencilOff, Plus, Search, Tag, Trash2, X } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
@@ -396,7 +396,7 @@ export function ForumView({
                   data-testid={tid.channelReadOnlyBanner}
                   className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-muted px-2.5 text-xs font-medium text-muted-foreground"
                 >
-                  <Lock className="size-3.5 shrink-0" aria-hidden="true" />
+                  <PencilOff className="size-3.5 shrink-0" aria-hidden="true" />
                   Read-only
                 </span>
               ) : (
