@@ -1,9 +1,29 @@
+import type { Query, QueryClient } from "@tanstack/react-query"
+import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityKeys } from "@/lib/query-keys"
 import { isSidebarFollowingBotsKey } from "@/hooks/community/use-channel-following-bots"
 import type { CommunityWsProjectionTransaction } from "./projection-transaction"
 import { channelRefTargetAffected, type ChannelRefTarget } from "@/lib/community/messages/channel-ref"
 
 type ReferenceScope = { serverId?: string | null; channelId?: string }
+
+export function refreshArchivedForumEntries(
+  client: QueryClient,
+  projection: CommunityWsProjectionTransaction,
+  parentChannelId: string,
+) {
+  const registry = getCommunityDbRegistry(client)
+  if (registry?.collections.channels.get(parentChannelId)?.type !== "forum") return
+  const predicate = ({ queryKey }: Query) => {
+    const [, family, channelId, resource] = queryKey
+    if (family !== "channel" || resource !== "entry" || typeof channelId !== "string") return false
+    const post = registry.collections.channels.get(channelId)
+    return post?.type === "thread" && post.archived && post.parentChannelId === parentChannelId
+  }
+  const entries = { queryKey: communityKeys.all, predicate }
+  client.removeQueries({ ...entries, type: "inactive" })
+  projection.fence(`archived-forum-entry:${parentChannelId}`, { ...entries, type: "active" })
+}
 
 export function invalidateChannelRefDirectory(
   projection: CommunityWsProjectionTransaction,

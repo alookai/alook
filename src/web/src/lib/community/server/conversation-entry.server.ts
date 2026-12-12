@@ -9,6 +9,7 @@ import { readCommunityForumRows } from "./forum-feed.server"
 import { readCommunityThreadsResource } from "./thread-read.server"
 import { readCommunityMessageResource, readCommunityMessageProfiles } from "./message-payload.server"
 import { resolveMessagePageRefs } from "./channel-ref-target.server"
+import { readArchivedForumPost } from "./archived-forum-entry.server"
 import { canCommunicateInServerChannel } from "./permissions.server"
 
 type ConversationEntryInput = {
@@ -29,7 +30,8 @@ export async function readCommunityConversationEntry(db: Database, input: Conver
   const channel = communityChannelResourceFromStorage(target.access.channel)
   const channelId = target.target.channelId
   if (channel.id !== channelId) throw new Error("Conversation entry target mismatch")
-  if (channel.archived) return { ok: false, status: 403, error: "channel is archived" }
+  const archivedPost = channel.archived ? await readArchivedForumPost(db, viewerId, channel) : undefined
+  if (channel.archived && !archivedPost) return { ok: false, status: 403, error: "channel is archived" }
   const readProfiles = createCommunityResourceProfileReader(db)
   const [read, canSend, peer, opener, parent, threadPinnedAt] = await Promise.all([
     readEntryWindow(db, input, readProfiles),
@@ -39,11 +41,16 @@ export async function readCommunityConversationEntry(db: Database, input: Conver
         ? canCommunicateInServerChannel(db, target.access.channel, viewerId)
         : Promise.resolve(true),
     target.access.surface === "dm" ? readPeer(db, viewerId, target.access.dm.otherUserId, readProfiles) : Promise.resolve(null),
-    channel.parentChannelId && channel.parentMessageId ? readOpener(db, viewerId, channel.parentChannelId, channel.parentMessageId) : Promise.resolve(undefined),
-    channel.parentChannelId ? readParent(db, viewerId, channel.parentChannelId) : Promise.resolve(undefined),
+    archivedPost
+      ? readCommunityMessageResource(db, viewerId, archivedPost.opener, COMMUNITY_RESOURCE_CONTRACT_VERSION)
+      : channel.parentChannelId && channel.parentMessageId ? readOpener(db, viewerId, channel.parentChannelId, channel.parentMessageId) : undefined,
+    archivedPost?.parent ?? (channel.parentChannelId ? readParent(db, viewerId, channel.parentChannelId) : undefined),
     channel.type === "thread" && channel.serverId ? queries.communityThreadPin.getThreadPin(db, viewerId, channelId) : Promise.resolve(undefined),
   ])
   if (!read.ok) return read
+  if (archivedPost && opener) {
+    opener.message.thread = { id: channel.id, name: channel.name, messageCount: channel.messageCount, tags: archivedPost.tags }
+  }
   const hydratedChannel = threadPinnedAt !== undefined ? { ...channel, pinnedAt: threadPinnedAt } : channel
   const openerProfiles = opener ? await readCommunityMessageProfiles(db, [opener.message, ...opener.relatedMessages], readProfiles) : []
   const profiles = [...new Map([...read.page.profiles, ...openerProfiles].map(profile => [profile.id, profile])).values()]

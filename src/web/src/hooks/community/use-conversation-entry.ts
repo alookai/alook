@@ -270,7 +270,7 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
       : cachedResource && isChannelMetadataTokenCurrent(cachedResource.proof) ? cachedResource : undefined
   const readableScope = useMemo(() => scope ?? resource, [scope, resource])
   const qualified = !!target && !!canonical && !!readableScope && !revoked
-    && canonical.id === channelId && canonical.serverId === serverId && !canonical.archived
+    && canonical.id === channelId && canonical.serverId === serverId && (!canonical.archived || scopeAvailable)
   const refetch = query.refetch
   useEffect(() => { if (presented && enabled && verification.needed) void refetch({ cancelRefetch: false }) }, [refetch, verification, enabled, presented])
   const queryProofCurrent = query.data ? isChannelMetadataTokenCurrent(query.data.proof) : true

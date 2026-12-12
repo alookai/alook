@@ -1,8 +1,10 @@
-import { channelResourceFixture, messageResourceFixture } from "@/test/community-resource-fixtures"
+import { channelResourceFixture, messageResourceFixture, messageProfilesFixture } from "@/test/community-resource-fixtures"
+import { canonicalChannelRow } from "@/lib/community-db/schema"
+import { dispatchCommunityWsEvent } from "@/lib/community/ws/registry"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { CommunityTestProvider as QueryClientProvider } from "@/test/community-owner-fixture"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { conversationEntryFromChannel } from "@/test/conversation-entry-fixtures"
+import { conversationEntryFromChannel, forumConversationEntryFixture } from "@/test/conversation-entry-fixtures"
 import { createElement, useEffect } from "react"
 import type { QueryClient } from "@tanstack/react-query"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
@@ -24,7 +26,8 @@ vi.mock("./use-servers", () => ({
   useServer: () => mocks.server,
 }))
 vi.mock("./use-community-ws", () => ({ communityWsSubscribe: vi.fn(), communityWsUnsubscribe: vi.fn() }))
-vi.mock("./use-forum-sidebar-threads", () => ({
+vi.mock("./use-forum-sidebar-threads", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./use-forum-sidebar-threads")>(),
   removeForumSidebarUnreadChild: vi.fn(),
   invalidateForumSidebarBaseExact: vi.fn().mockResolvedValue(undefined),
 }))
@@ -42,12 +45,13 @@ let current!: ReturnType<typeof useChannelRouteModel>
 let renderer: ReturnType<typeof render> | undefined
 let client: QueryClient
 
-function Harness({ channelId = "post-1", accountId = "viewer-1" }: { channelId?: string; accountId?: string }) {
+type HarnessProps = { channelId?: string; accountId?: string; onFrame?: (model: typeof current) => void }
+function Harness({ channelId = "post-1", accountId = "viewer-1", onFrame }: HarnessProps) {
   const model = useChannelRouteModel("server-1", "server-1", channelId, accountId)
-  useEffect(() => { current = model }, [model])
+  useEffect(() => { current = model; onFrame?.(model) }, [model, onFrame])
   return null
 }
-function tree(props: { channelId?: string; accountId?: string } = {}) {
+function tree(props: HarnessProps = {}) {
   return createElement(QueryClientProvider, { client, userId: "viewer-1" }, createElement(Harness, props))
 }
 async function mount() {
@@ -421,5 +425,159 @@ describe("unresolved metadata terminal error and retry", () => {
       await act(async () => fresh.resolve(payload()))
       await until(() => current.routeHydrated)
     }
+  })
+})
+
+function forumPost(archived: boolean, canSend = true) {
+  const base = payload()
+  const parent = { ...base.parent, type: "forum" as const }
+  const reply = messageResourceFixture({ id: "reply-1", channelId: "post-1", content: "Archive history" })
+  const opener = messageResourceFixture({ id: "opener-1", channelId: parent.id,
+    thread: { id: base.channelId, name: "post", messageCount: 1, tags: archived ? ["archived"] : [] } })
+  return { ...base, channel: { ...base.channel, archived }, parent, opener, access: { ...base.access, canSend },
+    profiles: messageProfilesFixture([opener, reply]), messages: [reply], page: { ...base.page, latestSeq: 1 } }
+}
+
+describe("verified archived forum route", () => {
+  it.each([true, false])("waits for server verification before displaying cached history with canSend=%s", async canSend => {
+    const owner = getCommunityDbRegistry(client)!
+    const entry = forumPost(true, canSend)
+    await writeCommunityCollectionRows(owner, "channels", [canonicalChannelRow(entry.parent), canonicalChannelRow({ ...entry.channel, tags: ["archived"] })], row => row.id)
+    const request = deferred()
+    mocks.apiFetch.mockReturnValue(request.promise)
+    await mount()
+    await until(() => mocks.apiFetch.mock.calls.length > 0)
+    expect(current.routeLifecycle).toBe("pending")
+    expect(mocks.replace).not.toHaveBeenCalled()
+    await act(async () => request.resolve(entry))
+    await until(() => current.windowReady && current.routeHydrated)
+    expect(current.archivedPostCanSend).toBe(canSend)
+    expect(current.isForumPostChild).toBe(true)
+    expect(owner.collections.messages.get("reply-1")?.content).toBe("Archive history")
+    expect(owner.collections.channels.get("post-1")?.archived).toBe(true)
+    expect(mocks.replace).not.toHaveBeenCalled()
+    await act(async () => retireCommunityChannelReading(owner, "parent-1", { reason: "read-denied", serverId: "server-1" }))
+    await until(() => !current.routeHydrated)
+    expect(current.windowReady).toBe(false)
+    expect(mocks.replace).toHaveBeenCalledOnce()
+  })
+
+  it.each(["write", "read", "none", "admins_only"] as const)("rechecks an inactive archived post on immediate reopen after a change to %s", async permission => {
+    const owner = getCommunityDbRegistry(client)!
+    const original = forumPost(true, permission !== "write")
+    const parent = { ...forumConversationEntryFixture("parent-1", "server-1", true), viewerId: "viewer-1" }
+    const held = deferred()
+    let changed = false
+    let requests = 0
+    mocks.apiFetch.mockImplementation(async (url: string) => {
+      if (url.includes("/parent-1/messages?")) {
+        if (changed && permission === "none") throw new ApiError("denied", 404)
+        return parent
+      }
+      if (!url.includes("/post-1/messages?")) throw new Error(url)
+      requests++
+      return changed ? held.promise : original
+    })
+    const navigate = (channelId: string, onFrame?: (model: typeof current) => void) => {
+      mocks.pathname = "/c/channels/server-1/" + channelId
+      window.history.replaceState(null, "", mocks.pathname)
+      renderer!.rerender(tree({ channelId, onFrame }))
+    }
+    const other = communityKeys.conversationEntry("other-post")
+    const ordinary = communityKeys.conversationEntry("ordinary")
+    await writeCommunityCollectionRows(owner, "channels", [
+      canonicalChannelRow({ ...original.channel, id: "ordinary", archived: false, parentMessageId: "ordinary-opener" }),
+      canonicalChannelRow({ ...original.parent, id: "other-forum" }),
+      canonicalChannelRow({ ...original.channel, id: "other-post", parentChannelId: "other-forum" }),
+    ], row => row.id)
+    client.setQueryData(other, { channelId: "other-post" })
+    client.setQueryData(ordinary, { channelId: "ordinary" })
+    await mount()
+    for (let i = 0; i < 2; i++) {
+      if (i) navigate("post-1")
+      await until(() => current.routeHydrated && current.windowReady && current.archivedPostCanSend === original.access.canSend)
+      navigate("parent-1")
+      await until(() => current.isForum && current.routeHydrated)
+    }
+    const postKeys = communityKeys.conversationEntries("post-1")
+    expect(client.getQueryCache().findAll({ queryKey: postKeys, type: "inactive" }).some(query => query.state.data)).toBe(true)
+    const before = requests
+    changed = true
+    await act(async () => dispatchCommunityWsEvent(permission === "admins_only" ? {
+      type: "community:channel.update", serverId: "server-1", channelId: "parent-1", changes: { postingPolicy: permission },
+    } : {
+      type: "community:channel.permission.change", serverId: "server-1", channelId: "parent-1", userId: "viewer-1", permission,
+    }, {
+      queryClient: client, communityStore: owner.runtime.ui, wsStore: owner.runtime.ws, sub: {}, deliveryMode: "single",
+      viewerUserIdRef: { current: "viewer-1" }, matchesFocus: () => true,
+    }))
+    expect(client.getQueryState(other)).toMatchObject({ isInvalidated: false, data: { channelId: "other-post" } })
+    if (permission !== "none") expect(client.getQueryState(ordinary)).toMatchObject({ isInvalidated: false, data: { channelId: "ordinary" } })
+    expect(requests).toBe(before)
+    const frames: Array<typeof current> = []
+    navigate("post-1", model => frames.push(model))
+    await until(() => frames.length > 0 && requests > before)
+    expect(frames.some(frame => frame.routeHydrated || frame.archivedPostCanSend)).toBe(false)
+    if (permission === "none") {
+      await act(async () => held.reject(new ApiError("denied", 404)))
+      await until(() => current.routeLifecycle === "terminal-error")
+      expect(frames.some(frame => frame.routeHydrated || frame.archivedPostCanSend)).toBe(false)
+      expect(current.windowReady).toBe(false)
+    } else {
+      const fresh = forumPost(true, permission === "write")
+      await act(async () => held.resolve(permission === "admins_only"
+        ? { ...fresh, parent: { ...fresh.parent, postingPolicy: permission } } : fresh))
+      await until(() => current.routeHydrated && current.windowReady && current.archivedPostCanSend === (permission === "write"))
+      expect(mocks.replace).not.toHaveBeenCalled()
+    }
+  })
+
+  it("refreshes a focused archived post when the viewer changes from read to write and then loses access", async () => {
+    const owner = getCommunityDbRegistry(client)!
+    const context = {
+      queryClient: client, communityStore: owner.runtime.ui, wsStore: owner.runtime.ws, sub: {}, deliveryMode: "single" as const,
+      viewerUserIdRef: { current: "viewer-1" }, matchesFocus: () => true,
+    }
+    const change = (permission: "write" | "none") => dispatchCommunityWsEvent({
+      type: "community:channel.permission.change", serverId: "server-1", channelId: "parent-1", userId: "viewer-1", permission,
+    }, context)
+    let canSend = false
+    mocks.apiFetch.mockImplementation(async (url: string) => url.includes("/parent-1/messages?")
+      ? { ...forumConversationEntryFixture("parent-1", "server-1", true), viewerId: "viewer-1" }
+      : forumPost(true, canSend))
+    await mount()
+    await until(() => current.routeHydrated && current.archivedPostCanSend === false)
+    canSend = true
+    await act(async () => change("write"))
+    await until(() => current.routeHydrated && current.archivedPostCanSend === true)
+    mocks.apiFetch.mockRejectedValue(new ApiError("not found", 404))
+    await act(async () => change("none"))
+    await until(() => !current.routeHydrated)
+    expect(current.windowReady).toBe(false)
+    expect(mocks.replace).toHaveBeenCalledOnce()
+  })
+
+  it("rechecks a focused post on synchronized archive and keeps the forum reply accessible", async () => {
+    const owner = getCommunityDbRegistry(client)!
+    mocks.apiFetch.mockResolvedValue(forumPost(false))
+    await mount()
+    await until(() => current.routeHydrated && current.windowReady)
+    const held = deferred()
+    mocks.apiFetch.mockImplementation((url: string) => url.includes("/post-1/messages?") ? held.promise : Promise.reject(new ApiError("offline", 503)))
+    await act(async () => dispatchCommunityWsEvent({
+      type: "community:channel.child_update", parentChannelId: "parent-1", channelId: "post-1",
+      changes: { archived: true, tags: ["archived"] },
+    }, {
+      queryClient: client, communityStore: owner.runtime.ui, wsStore: owner.runtime.ws, sub: {}, deliveryMode: "single",
+      viewerUserIdRef: { current: "viewer-1" }, matchesFocus: () => true,
+    }))
+    await until(() => current.routeLifecycle === "pending")
+    expect(mocks.replace).not.toHaveBeenCalled()
+    await act(async () => held.resolve(forumPost(true)))
+    await until(() => current.routeHydrated && current.windowReady)
+    expect(current.archivedPostCanSend).toBe(true)
+    expect(owner.collections.channels.get("post-1")?.archived).toBe(true)
+    expect(owner.runtime.ui.get().currentChannelId).toBe("post-1")
+    expect(mocks.replace).not.toHaveBeenCalled()
   })
 })

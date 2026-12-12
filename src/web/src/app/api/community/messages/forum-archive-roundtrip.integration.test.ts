@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 import { createMigratedDb } from "../../../../../../shared/test/helpers/migrated-db"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { CommunityThreadsReadSchema, formatHandle, formatRef, queries, WS_EVENTS, type Database } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityThreadsReadSchema, formatHandle, formatRef, queries, WS_EVENTS, type Database } from "@alook/shared"
 
 const fixture = vi.hoisted(() => ({
   db: undefined as Database | undefined,
@@ -50,10 +50,13 @@ vi.mock("@/lib/community/server/fanout.server", () => ({
 vi.mock("@/lib/middleware/community-actor", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/middleware/community-actor")>(),
   communityActorPolicy: () => ({
-    resolve: async () => ({ context: { env: { DB: {} }, actor: { kind: "bot", userId: fixture.botId } } }),
+    resolve: async (req: NextRequest) => ({ context: { env: { DB: {} }, actor: req.nextUrl.searchParams.has("entry")
+      ? { kind: "human", userId: fixture.actorId } : { kind: "bot", userId: fixture.botId } } }),
   }),
 }))
 
+import { resolveMessageTarget } from "@/lib/community/messages/message-door"
+import { GET as GET_MESSAGES } from "../channels/[id]/messages/route"
 import { GET as GET_THREADS } from "../channels/[id]/threads/route"
 import { PUT as PUT_PROPERTY, DELETE as DELETE_PROPERTY } from "./[id]/properties/route"
 import { PUT as PUT_TAGS } from "./[id]/tags/route"
@@ -153,7 +156,15 @@ describe("Suite 3: Forum archive sync, post counts, and migration 0145 round-tri
       const open = async (id: string, archived: boolean) => {
         const result = await GET_CHANNEL(new NextRequest(`http://localhost/api/community/channels/${id}`), { params: { id } })
         expect(result.status).toBe(200)
-        expect(await result.json()).toMatchObject({ channel: { id, archived }, access: { canRead: !archived, canSend: !archived } })
+        const decision = { channel: { id, archived }, access: { canRead: true, canSend: true, canCreateDiscussion: false } }
+        expect(await result.json()).toMatchObject(decision)
+        const entry = await GET_MESSAGES(new NextRequest(`http://localhost/api/community/channels/${id}/messages?entry=1`, {
+          headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_RESOURCE_CONTRACT_VERSION) },
+        }), { params: { id } })
+        expect(entry.status).toBe(200)
+        expect(await entry.json()).toMatchObject({
+          ...decision, parent: { id: forum.id }, opener: { id: id === "thread-web" ? web.id : bot.id },
+        })
       }
       expect(await queries.communityThreadPin.pinThreadConversation(db, fixture.actorId, "thread-web")).toMatchObject({ status: "pinned" })
       expect((await feed()).threads.map(t => t.id)).toEqual(["thread-web", "thread-bot"])
@@ -165,6 +176,25 @@ describe("Suite 3: Forum archive sync, post counts, and migration 0145 round-tri
       expect(await queries.communityThreadPin.listPinnedThreadsInParent(db, fixture.actorId, forum.id)).toEqual([])
       await open("thread-web", true)
       await open("thread-bot", true)
+      const reply = await queries.communityMessage.createMessage(db, {
+        channelId: "thread-web", authorId: fixture.actorId, content: "Reply without restoring",
+      })
+      await open("thread-web", true)
+      const ref = formatRef({ server: formatHandle(server.name, server.discriminator), channel: forum.name, threadRootSeq: web.seq })
+      const botHistory = () => GET_MESSAGES(new NextRequest(`http://localhost/api/community/channels/resolve/messages?ref=${encodeURIComponent(ref)}`), { params: { id: "resolve" } })
+      const botReply = () => resolveMessageTarget(db, botId, { ref }, "bot", "communicate")
+      const history = await botHistory()
+      expect(history.status).toBe(200)
+      expect(await history.json()).toMatchObject({ items: [{ content: { text: reply.content } }] })
+      expect((await botReply()).ok).toBe(true)
+      const subject = { channelId: forum.id, userId: botId, targetIsBot: true }
+      await queries.communityChannel.setChannelPermissionOverride(db, { ...subject, permission: "read", addedBy: fixture.actorId })
+      expect((await botHistory()).status).toBe(200)
+      expect(await botReply()).toMatchObject({ ok: false, status: 403 })
+      await queries.communityChannel.setChannelPermissionOverride(db, { ...subject, permission: "none", addedBy: fixture.actorId })
+      expect((await botHistory()).status).toBe(404)
+      expect(await botReply()).toMatchObject({ ok: false, status: 404 })
+      await queries.communityChannel.clearChannelPermissionOverride(db, { ...subject, resultingPermission: "write" })
       expect(getForumUnarchivedCount(sqlite, server.id, forum.id)).toBe(0)
       expect((await feed()).threads).toEqual([])
       expect((await feed("bug")).threads).toEqual([])
@@ -290,7 +320,7 @@ describe("Suite 3: Forum archive sync, post counts, and migration 0145 round-tri
       expect(archivedChannelRes.status).toBe(200)
       expect(await archivedChannelRes.json()).toMatchObject({
         channel: { id: thread1Id, archived: true },
-        access: { canRead: false, canSend: false },
+        access: { canRead: true, canSend: true, canCreateDiscussion: false },
       })
       expect(
         (await queries.communityBotFollow.listFollowingBotsForServer(db, server.id, "u_reader_f3"))

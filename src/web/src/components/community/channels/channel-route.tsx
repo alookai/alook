@@ -741,7 +741,7 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
               onNavigateParent={navigateParent}
               isPrivate={isPrivate}
               isReadOnly={isReadOnlyChannel}
-              canPost={canPostInChannel}
+              canPost={canPostInChannel && routeModel.archivedPostCanSend !== false}
               canManagePosters={canManagePosters}
               canShowLeaveChannel={canShowLeaveChannel}
               onLeaveChannel={onLeaveChannel}

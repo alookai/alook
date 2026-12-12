@@ -10,7 +10,7 @@ const event = () => ({ type: "community:message.create" as const, channelId: "ch
 
 describe("one current business resource protocol", () => {
   it("rejects missing and old request versions while accepting the shared current version", () => {
-    for (const version of [null, "1", "2", "3", "6", String(BUSINESS_SCHEMA_VERSION + 1)]) {
+    for (const version of [null, "1", "2", "3", "6", String(BUSINESS_SCHEMA_VERSION - 1), String(BUSINESS_SCHEMA_VERSION + 1)]) {
       const headers = new Headers(version === null ? {} : { [COMMUNITY_CONTRACT_HEADER]: version })
       expect(requestedCommunityContract(headers)).toBeNull()
     }

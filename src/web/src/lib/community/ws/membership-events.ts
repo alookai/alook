@@ -1,3 +1,4 @@
+import { verifiedArchivedForumEntry } from "@/lib/community/navigation/conversation-qualification"
 import { refreshForumPostCounts } from "@/hooks/community/use-forum-post-counts"
 import { removeFollowingBotFromCache } from "@/hooks/community/use-channel-following-bots"
 
@@ -29,7 +30,7 @@ import { runCommunityWsProjectionTransaction } from "./projection-transaction"
 import type { MembershipEventContext } from "@/lib/community/ws/handler-context"
 import { evictServerChannelScopes } from "./scope-eviction"
 
-import { invalidateChannelRefDirectory, invalidateForumSidebar, invalidateInbox, invalidateInvitableFriends, invalidateServerDetail, invalidateServerMyPreferences, invalidateServersList } from "./invalidation-projections"
+import { refreshArchivedForumEntries, invalidateChannelRefDirectory, invalidateForumSidebar, invalidateInbox, invalidateInvitableFriends, invalidateServerDetail, invalidateServerMyPreferences, invalidateServersList } from "./invalidation-projections"
 import {
   refreshServerReactionDetails,
   removeServerReactionDetails,
@@ -59,7 +60,7 @@ function refreshChannelAccess(event: { serverId: string | null; channelId: strin
       await queryClient.query({ ...options, staleTime: 0, retry: false, select: undefined })
       if (!isChannelMetadataTokenCurrent(token)) return
       const channel = getCanonicalCommunityChannels(queryClient).find((row) => row.id === event.channelId && row.serverId === event.serverId)
-      if (channel?.archived) await completeCommunityPublication(queryClient, () => runCommunityWsProjectionTransaction(queryClient, (projection) => retireChannelAccess(event, { ...context, projection })))
+      if (channel?.archived && !verifiedArchivedForumEntry(queryClient, channel)) await completeCommunityPublication(queryClient, () => runCommunityWsProjectionTransaction(queryClient, (projection) => retireChannelAccess(event, { ...context, projection })))
     } catch {}
 
   })()
@@ -144,6 +145,8 @@ export function handleChannelPermissionChange(
   invalidateInbox(context.projection)
   if (event.permission === "none") {
     retireChannelAccess(event, context)
+  } else {
+    refreshArchivedForumEntries(context.queryClient, context.projection, event.channelId)
   }
   refreshChannelAccess(event, context)
 }

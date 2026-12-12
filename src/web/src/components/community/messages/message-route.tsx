@@ -53,7 +53,9 @@ export function MessageRoute({ messageId }: { messageId: string }) {
         const metadata = await apiFetchCommunity<ChannelMetadata>(`/api/community/channels/${encodeURIComponent(message.channelId)}`,
           { signal: readSignal, assertActive: assertChannel }, channel)
         assertChannel()
-        if (metadata.id !== message.channelId || metadata.archived || metadata.accessDecision?.canRead === false) throw new ApiError("Conversation unavailable", 404)
+        if (metadata.id !== message.channelId || metadata.accessDecision?.canRead === false
+          || metadata.archived && (metadata.type !== "thread" || !metadata.serverId || !metadata.parentChannelId
+            || !metadata.parentMessageId || metadata.accessDecision?.canRead !== true)) throw new ApiError("Conversation unavailable", 404)
         let destination: string
         const seq = typeof message.seq === "number" && Number.isSafeInteger(message.seq) && message.seq > 0 ? message.seq : null
         if ((metadata.type === "dm" || metadata.type === "group_dm" || metadata.type === "thread") && metadata.serverId === null) {

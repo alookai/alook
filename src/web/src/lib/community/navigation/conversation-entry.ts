@@ -7,7 +7,7 @@ import { COMMUNITY_CONTRACT_HEADER, CommunityConversationEntryReadSchema, type C
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { communityRequestOptions } from "../account-cache-lifecycle"
-import { isChannelMetadataTokenCurrent } from "./conversation-qualification"
+import { isChannelMetadataTokenCurrent, verifiedArchivedForumEntry, type ConversationEntryProof } from "./conversation-qualification"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { withCommunityCollectionWrites, afterCommunityCollectionWrites } from "@/lib/community-db/write"
 import { channelMembershipKey, type ReadStateRow } from "@/lib/community-db/schema"
@@ -33,8 +33,7 @@ export type ConversationEntryTarget = {
   newAfterSeq?: number | null
 }
 
-export type ConversationEntryResource = {
-  channelId: string
+export type ConversationEntryResource = ConversationEntryProof & {
   source: "rsc" | "network"
   initialWindow: InitialMessageWindow
   windowKey: QueryKey
@@ -44,7 +43,6 @@ export type ConversationEntryResource = {
   newBoundaryAtEntry: CommunityConversationEntryRead["newBoundary"]
   selection: CommunityConversationEntryRead["selection"]
   access: CommunityConversationEntryRead["access"]
-  proof: ReturnType<typeof captureCommunityLiveSnapshotToken>
 }
 
 export type ConversationWindowScope = Pick<ConversationEntryResource, "channelId" | "proof">
@@ -70,7 +68,7 @@ export function assessConversationScope(client: QueryClient, target: Conversatio
   if (registry.runtime.ws.actions.isChannelAccessRevoked(target.channelId, target.serverId, channel?.parentChannelId ?? undefined)) return { reason: "revoked" as const }
   if (!channel) return { reason: "metadata_missing" as const }
   if (channel.pending) return { reason: "metadata_incomplete" as const }
-  if (channel.archived) return { reason: "archived" as const }
+  if (channel.archived && !verifiedArchivedForumEntry(client, channel)) return { reason: "archived" as const }
   const isDirectType = channel.type === "dm" || channel.type === "group_dm"
   const isGroupDmThread = channel.type === "thread" && channel.serverId === null && Boolean(channel.parentChannelId)
   if (channel.serverId !== target.serverId || (target.serverId === null ? (!isDirectType && !isGroupDmThread) : isDirectType)) return { reason: "scope_mismatch" as const }
@@ -138,7 +136,7 @@ function publishConversationEntryResult(
   const windowKey = entry.forumFeed ? communityKeys.forumFeed(target.channelId, target.tag ?? null) : communityKeys.channelMessagesWindow(target.channelId, initialWindow, target.tag)
   const qualified = { ...proof.token, channelLineage: { parentChannelId: parent } }
   const publication = {
-    resource: { channelId: channel.id, source, initialWindow, windowKey, readStateAtEntry: entry.readState, readStateRevision: entry.readStateRevision, latestSeqAtEntry: entry.page.latestSeq, newBoundaryAtEntry: entry.newBoundary, selection: entry.selection, access: entry.access, proof: qualified },
+    resource: { channelId: channel.id, source, initialWindow, windowKey, readStateAtEntry: entry.readState, readStateRevision: entry.readStateRevision, latestSeqAtEntry: entry.page.latestSeq, newBoundaryAtEntry: entry.newBoundary, selection: entry.selection, access: entry.access, archivedForumOpenerId: channel.archived ? entry.opener?.id : undefined, proof: qualified },
     retainedWindow: false,
   }
   return withCommunityCollectionWrites(registry, () => {
@@ -206,7 +204,7 @@ function conversationDisplayWindows(client: QueryClient, target: ConversationEnt
   if (!isChannelMetadataTokenCurrent(resource.proof) || resource.channelId !== target.channelId) return
   const registry = resource.proof.registry!
   const channel = registry.collections.channels.get(target.channelId)
-  if (!channel || channel.serverId !== target.serverId || channel.archived) return
+  if (!channel || channel.serverId !== target.serverId || channel.archived && !verifiedArchivedForumEntry(client, channel)) return
   const messages = registry.collections.messages
   if (channel.type === "forum" && !target.anchorMessageId) {
     const key = communityKeys.forumFeed(channel.id, target.tag ?? null)
@@ -335,7 +333,7 @@ export function deriveLocalConversationNewBoundary(
   const registry = scope.proof.registry
   if (!viewerId || !registry) return
   const channel = registry.collections.channels.get(target.channelId)
-  if (!channel || channel.serverId !== target.serverId || channel.archived || channel.type === "forum") return
+  if (!channel || channel.serverId !== target.serverId || channel.type === "forum" || channel.archived && !verifiedArchivedForumEntry(client, channel)) return
   const identity = messageWindowIdentity(windowKey)
   if (!identity || identity.tag !== null || identity.initial.mode === "since") return
   const data = client.getQueryData<MessageWindowData>(windowKey)

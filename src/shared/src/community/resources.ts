@@ -3,7 +3,7 @@ export { CommunityResourceProfileSchema } from "./profile-resource"
 import { z } from "zod"
 import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "./contract"
 import { FriendApprovalPayloadSchema } from "./friend-approval"
-import { PARTICIPANT_SOURCE } from "../constants/community"
+import { FORUM_ARCHIVE_TAG, PARTICIPANT_SOURCE } from "../constants/community"
 import { BotCreationPayloadSchema } from "./bot-creation"
 import { ServerSetupPayloadSchema } from "./server-setup"
 import { BotTriggerRequestPayloadSchema } from "./bot-trigger-request"
@@ -348,7 +348,12 @@ export const CommunityConversationEntryReadSchema = CommunityMessagesReadSchema.
   }
   const surfaceKind = entry.channel.type === "text" ? "channel" : entry.channel.type
   if (entry.surfaceReceipt.surfaceKind !== surfaceKind) ctx.addIssue({ code: "custom", path: ["surfaceReceipt", "surfaceKind"], message: "Conversation entry surface mismatch" })
-  if (entry.channel.archived) ctx.addIssue({ code: "custom", path: ["channel", "archived"], message: "Conversation entry is archived" })
+  if (entry.channel.archived && (
+    entry.channel.type !== "thread" || !entry.channel.serverId || entry.parent?.type !== "forum"
+    || entry.parent.archived || entry.parent.parentChannelId || entry.access.canCreateDiscussion
+    || entry.opener?.deletedAt || entry.opener?.thread?.id !== entry.channel.id
+    || !entry.opener.thread.tags?.includes(FORUM_ARCHIVE_TAG)
+  )) ctx.addIssue({ code: "custom", path: ["channel", "archived"], message: "Conversation entry is archived" })
   const anchored = entry.selection.reason === "explicit_anchor" || entry.selection.reason === "read_pointer"
   if (anchored !== (entry.selection.anchorMessageId !== null)) ctx.addIssue({ code: "custom", path: ["selection"], message: "Conversation entry selection mismatch" })
   if (entry.selection.reason === "read_pointer" && entry.selection.anchorMessageId !== entry.readState.lastReadMessageId) ctx.addIssue({ code: "custom", path: ["selection", "anchorMessageId"], message: "Conversation entry read pointer mismatch" })

@@ -25,6 +25,7 @@ import {
 } from "@alook/shared"
 import { broadcastDeliveriesSafe, fanOutToChannel, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/server/fanout.server"
 import { canCommunicateInServerChannel, requireChannelAccess, requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
+import { readArchivedForumPost } from "@/lib/community/server/archived-forum-entry.server"
 import { writeCommunityChannelRead } from "@/lib/community/server/read-contract.server"
 import { parseGroupDmName, postGroupDmSystemMessage } from "@/lib/community/server/group-dm.server"
 
@@ -38,7 +39,7 @@ export const GET = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const channel = auth.value.surface === "channel" ? auth.value.channel
     : await queries.communityChannel.getChannelForMember(db, channelId, ctx.userId)
   if (!channel) return writeError("not found", 404)
-  const readable = !channel.archived
+  const readable = !channel.archived || !!await readArchivedForumPost(db, ctx.userId, channel)
   const communicable = readable && (
     auth.value.surface === "dm"
       ? await queries.communityFriendship.areFriends(db, ctx.userId, auth.value.dm.otherUserId)
