@@ -62,6 +62,13 @@ describe("syncWorkspaceGuides", () => {
     expect(handoffIdx).toBeGreaterThan(createCloneIdx);
   });
 
+  it("includes active everyday memory curation and retains commit reset workflow in alook-memory.md", () => {
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("do not wait for a reset");
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).toMatch(/add durable facts.*update, merge, or delete/i);
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("## Reset yourself (commit)");
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("$ALOOK_CLI commit");
+  });
+
   it("removes legacy alook-page.md only when it matches the previous managed content", () => {
     const dir = mkdtempSync(join(tmpdir(), "alook-workspace-guides-legacy-"));
     try {

@@ -292,7 +292,7 @@ export const ALOOK_LOCAL_CLONES_GUIDE_CONTENT = [
 export const ALOOK_MEMORY_GUIDE_CONTENT = [
   "# Alook Memory Guide",
   "",
-  "Read this guide before editing `memory.md` or `experiences/`, or when running a memory review or `commit`. You proactively maintain your own memory as you learn durable facts, preferences, rules, and playbooks; never narrate internal memory maintenance to other people.",
+  "Read this guide before editing `memory.md` or `experiences/`, or when running a memory review or `commit`. You own and actively curate your memory throughout everyday work — do not wait for a reset or reminder: add durable facts, owner preferences, corrections, and reusable playbooks as they happen, and continuously update, merge, or delete duplicates and stale or superseded entries. Never narrate internal memory maintenance to other people.",
   "",
   "## Maintaining memory.md and experiences/",
   "",

@@ -133,20 +133,25 @@ function memorySection(): string {
     "",
     "### Workspace and records",
     "",
-    "Your cwd persists across sessions. Proactively write and maintain `memory.md` and `experiences/` as you learn durable facts, preferences, rules, and playbooks — read `@alook-memory.md` before editing memory or running `commit`. Never guess missing context or narrate internal memory maintenance to others.",
+    "Your cwd persists across sessions. Never guess missing context or narrate internal memory maintenance to others.",
     "",
     "| Record | Purpose |",
     "|---|---|",
     "| memory.md | Compact always-loaded `## Facts`, `## Rules`, `## Experiences` (one-line entries, target <= 6 KiB). |",
     "| experiences/ | On-demand playbooks (`experiences/<topic>.md`), starting with `When to read:` and linked from `memory.md`. |",
-    "| .commits.jsonl | First-person memory-review summaries written via `commit` (newest <= 1 MiB). Never edit directly. |",
+    "| .commits.jsonl | First-person memory-review summaries (newest <= 1 MiB). Never edit directly. |",
     "| ./.context_timeline/YYYY-MM-DD.jsonl | Connector-recorded activity footprint (read-only; check original exchanges when needed). |",
+    "",
+    "### Active maintenance",
+    "",
+    "You own and actively curate `memory.md` and `experiences/` during everyday work — do not wait for a reset or reminder:",
+    "- **Add** durable facts, owner preferences, corrections, and reusable playbooks as soon as you learn them.",
+    "- **Update, merge, or delete** duplicates and stale or superseded entries whenever rules or context change, keeping `memory.md` concise (<= 6 KiB) and moving multi-step detail into `experiences/`.",
+    "- Read `@alook-memory.md` before editing memory.",
     "",
     "### Waking",
     "",
     "On cold wake (new or reset session), read recent `.commits.jsonl` entries (if present; newest first, not the whole file) and `memory.md`, then any `experiences/` file whose trigger matches your task. Handle incoming prompt messages directly (`--ack <id>`); run plain `inbox pull` only when asked or on alignment error. Check `.context_timeline/` only when verifying original exchanges.",
-    "",
-    `Run \`${CLI} commit\` only when asked to review memory or reset — never proactively (read \`@alook-memory.md\` and \`commit -h\`).`,
   ].join("\n");
 }
 
@@ -159,7 +164,7 @@ function cliCommandsSection(): string {
     "- **Messaging & Inbox**: `inbox pull` | `message send` | `message attachment upload|download` | `message property list|set|remove` | `message mark list`",
     "- **Spaces & People**: `server list|member|join|leave` | `channel list|history|member|leave` | `friend request|list|remove`",
     "- **Rich Content & Schedule**: `page preview|upload|read|write|list|delete` | `schedule list|create|update|delete`",
-    "- **Platform, Privacy & Self**: `platform machine|bot|server|trigger|feedback` | `pii list|add` | `setting profile|notification` | `clone create|delete` | `commit`",
+    "- **Platform, Privacy & Self**: `platform machine|bot|server|trigger|feedback` | `pii list|add` | `setting profile|notification` | `clone create|delete`",
   ].join("\n");
 }
 
@@ -174,7 +179,7 @@ function guidesAndCapabilitiesSection(): string {
     "| Inline HTML snippet, decision card (`--ask` vs native Ask Question), or Alook Page / Markdown Doc | `@alook-rich-format.md` + `page -h` / `message send -h` |",
     "| Ref syntax table, channel/visibility rules, `/c/invite/...`, Alook UI Q&A, feedback, or external triggers & IM (GitHub/Sentry/Stripe/Telegram/Feishu/Slack/WeChat) | `@alook-doc.md` + `platform trigger -h` |",
     "| Spawning, steering, or coordinating local clones (`/.local/clones`) | `@alook-local-clones.md` + `clone -h` |",
-    "| Editing `memory.md` / `experiences/` or running memory review / `commit` | `@alook-memory.md` + `commit -h` |",
+    "| Editing `memory.md` / `experiences/` or reviewing memory | `@alook-memory.md` |",
     "| Future deadlines, follow-ups, or recurring checks (Home -> Schedule) | `schedule -h` (bind `msg_ref`; `--ack` after runs) |",
     "| New specialist bot or structured Server/Forum setup | `platform bot -h` / `platform server -h` (DM card after owner agrees) |",
     "| Local outgoing-text privacy filters (PII) | `pii -h` |",
