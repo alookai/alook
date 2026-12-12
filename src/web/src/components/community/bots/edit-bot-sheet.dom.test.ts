@@ -250,7 +250,7 @@ describe("EditBotSheet — model switch toast (online-only)", () => {
     expect(updateMutateAsync).toHaveBeenCalledWith(
       expect.objectContaining({ id: "b1", model: "claude-sonnet-4-6" }),
     )
-    expect(toastSuccess).toHaveBeenCalledWith("Switched model to claude-sonnet-4-6")
+    expect(toastSuccess).toHaveBeenCalledWith("Model saved: claude-sonnet-4-6")
     expect(toastSuccess.mock.calls.join(" ")).not.toMatch(/offline|next wake|applies when/i)
   })
 

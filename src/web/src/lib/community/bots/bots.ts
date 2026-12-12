@@ -35,6 +35,7 @@ export type BotSummary = {
   runtime: string
   modelName: string | null
   modelObservation?: StoredModelObservation
+  modelPending?: boolean
   reasoningEffort: ReasoningEffort | null
   runtimeConfigRevision: number
   isActive?: boolean
@@ -96,7 +97,14 @@ export const botsOptions = () => queryOptions({
       await retireBotDirectoryScopes(registry, previous.filter(bot => !present.has(bot.id)).map(bot => ({ kind: "bot", id: bot.id })))
         .catch(error => console.error("Bot directory retirement failed", error))
     }
-    return { ...botsResource(data), source: "network" }
+    const result = botsResource(data)
+    const latest = new Map(client.getQueryData<BotsResourceResponse>(communityKeys.bots())?.bots.map(bot => [bot.id, bot]))
+    return { ...result, source: "network", bots: result.bots.map(bot => {
+      const saved = latest.get(bot.id)
+      if (!saved || saved.machineId !== bot.machineId) return bot
+      if (saved.runtimeConfigRevision > bot.runtimeConfigRevision) return saved
+      return bot
+    }) }
   },
   staleTime: query => query.state.data?.observed === false ? 0 : 5_000,
 })

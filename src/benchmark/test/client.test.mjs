@@ -149,22 +149,23 @@ test('connectReceiver sends communityContract in auth, delivers versioned batch 
 })
 
 test('fixture rejects mismatched protocol, old channel shape, unreadable targets and non-JSON without leaking bodies', async () => {
-  let header = '12'
-  let channel = { contractVersion: 12, channelId: 'c', channel: { id: 'c', serverId: 's', type: 'text' }, access: { channelId: 'c', canRead: true, canSend: true, canCreateDiscussion: false } }
+  let header = '11'
+  let channel = { contractVersion: COMMUNITY_CONTRACT_VERSION, channelId: 'c', channel: { id: 'c', serverId: 's', type: 'text' }, access: { channelId: 'c', canRead: true, canSend: true, canCreateDiscussion: false } }
   let payload = channel
   const server = http.createServer((request, response) => {
-    assert.equal(request.headers['x-alook-community-contract'], '12')
+    assert.equal(request.headers['x-alook-community-contract'], String(COMMUNITY_CONTRACT_VERSION))
     response.setHeader('X-Alook-Community-Contract', header)
     response.setHeader('Content-Type', 'application/json')
     response.end(typeof payload === 'string' ? payload : JSON.stringify(payload))
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-  const config = { communityContractVersion: 12, baseUrl: `http://127.0.0.1:${server.address().port}`, receivers: 1, expectedMembers: 2, historyLimit: 20, payloadBytes: [64], fixture: { serverId: 's', channelId: 'c', accounts: [{ userId: 'a', cookie: 'a' }, { userId: 'b', cookie: 'b' }] } }
+  const config = { communityContractVersion: COMMUNITY_CONTRACT_VERSION, baseUrl: `http://127.0.0.1:${server.address().port}`, receivers: 1, expectedMembers: 2, historyLimit: 20, payloadBytes: [64], fixture: { serverId: 's', channelId: 'c', accounts: [{ userId: 'a', cookie: 'a' }, { userId: 'b', cookie: 'b' }] } }
   try {
-    header = '11'
     await assert.rejects(prepareFixture(config), /Fixture API failed/)
-    header = '12'
-    for (payload of [{ ...channel, contractVersion: 11 }, channel.channel, { ...channel, access: { channelId: 'c' } }, { ...channel, access: { ...channel.access, canSend: false } }]) {
+    header = String(COMMUNITY_CONTRACT_VERSION - 1)
+    await assert.rejects(prepareFixture(config), /Fixture API failed/)
+    header = String(COMMUNITY_CONTRACT_VERSION)
+    for (payload of [{ ...channel, contractVersion: 11 }, { ...channel, contractVersion: COMMUNITY_CONTRACT_VERSION - 1 }, channel.channel, { ...channel, access: { channelId: 'c' } }, { ...channel, access: { ...channel.access, canSend: false } }]) {
       await assert.rejects(prepareFixture(config), /Invalid current Community channel envelope/)
     }
     payload = '<html>private-upstream-response</html>'

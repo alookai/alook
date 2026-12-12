@@ -711,7 +711,7 @@ describe("activation catch-up on migrated SQLite", () => {
 })
 
 describe("native model observations", () => {
-  it("clears only on provider change, scopes clearing to the owner, and fences old reports after switching back", async () => {
+  it("clears on model or provider change, scopes clearing to the owner, and fences old reports after switching back", async () => {
     const { sqlite, db } = createMigratedDatabase()
     try {
       const { botId } = await q.createBot(db, { ownerId: "owner_1", name: "switched", machineId: "machine_1", runtime: "codex-cli" })
@@ -722,9 +722,12 @@ describe("native model observations", () => {
       expect(await q.updateBotRuntimeConfig(db, botId, "owner_2", desired)).toBeNull()
       expect((await read()).modelObservation?.model).toBe("native-old")
       await q.updateBotRuntimeConfig(db, botId, "owner_1", { ...desired, runtime: "codex-cli" })
-      expect((await read()).modelObservation?.model).toBe("native-old")
+      expect((await read()).modelObservation).toBeUndefined()
       await q.updateBotRuntimeConfig(db, botId, "owner_1", desired)
-      expect(sqlite.prepare("SELECT model_observation FROM community_bot_binding WHERE user_id=?").get(botId)).toEqual({ model_observation: null })
+      expect(sqlite.prepare("SELECT model_observation FROM community_bot_binding WHERE user_id=?").get(botId))
+        .toEqual({ model_observation: JSON.stringify({ pending: true }) })
+      expect((await read()).modelPending).toBe(true)
+      expect((await read()).modelObservation).toBeUndefined()
       await q.recordBotModelObservation(db, "owner_1", "machine_1", report)
       expect((await read()).modelObservation).toBeUndefined()
       await q.updateBotRuntimeConfig(db, botId, "owner_1", { ...desired, runtime: "codex-cli" })
@@ -734,6 +737,97 @@ describe("native model observations", () => {
       expect((await read()).modelObservation?.model).toBe("native-new")
     } finally { sqlite.close() }
   })
+  it("keeps effort changes separate from selection across rapid switches, Default and late reports", async () => {
+    const { sqlite, db } = createMigratedDatabase()
+    try {
+      const owner = "owner_1"
+      const machine = "machine_1"
+      const { botId } = await q.createBot(db, { ownerId: owner, name: "switches", machineId: machine, runtime: "codex", modelName: "A" })
+      const read = async () => (await q.listBotsForOwner(db, owner)).find(bot => bot.id === botId)!
+      const save = (modelName: string | null, reasoningEffort: "high" | null = null) =>
+        q.updateBotRuntimeConfig(db, botId, owner, { runtime: "codex", modelName, reasoningEffort })
+      const report = (runtimeConfigRevision: number, model: string) => q.recordBotModelObservation(db, owner, machine, {
+        agentId: botId, backendId: "codex", runtimeConfigRevision, sessionInstanceId: "session-" + runtimeConfigRevision,
+        model, source: "response", observedAt: "2026-11-17T02:00:00.000Z",
+      })
+      await save("A", "high")
+      expect((await read()).modelPending).toBeUndefined()
+      expect(await report(1, "actual")).toBe(true)
+      await save("A")
+      expect((await read()).modelObservation).toMatchObject({ model: "actual", runtimeConfigRevision: 1, validThroughRevision: 2 })
+      await save("B")
+      await save("A")
+      expect(await report(1, "A")).toBe(false)
+      expect(await report(3, "B")).toBe(false)
+      expect((await read()).modelPending).toBe(true)
+      expect(await report(4, "A")).toBe(true)
+      await save("B")
+      await save(null)
+      await save(null, "high")
+      expect(await report(5, "B")).toBe(false)
+      expect((await read()).modelPending).toBe(true)
+      expect(await report(7, "auto")).toBe(true)
+      expect((await read()).modelObservation?.model).toBe("auto")
+      expect((await read()).modelPending).toBeUndefined()
+    } finally { sqlite.close() }
+  })
+
+  it("keeps older Grok Default evidence and pending switches separate across effort changes", async () => {
+    const { sqlite, db } = createMigratedDatabase()
+    try {
+      const { botId } = await q.createBot(db, { ownerId: "owner_1", name: "Grok", machineId: "machine_1", runtime: "grok" })
+      const read = async () => (await q.listBotsForOwner(db, "owner_1")).find(bot => bot.id === botId)!
+      const save = (modelName: string | null, reasoningEffort: "high" | "low" | null) =>
+        q.updateBotRuntimeConfig(db, botId, "owner_1", { runtime: "grok", modelName, reasoningEffort })
+      const initial = { agentId: botId, backendId: "grok", runtimeConfigRevision: 0, sessionInstanceId: "old", model: "default-model", source: "session" as const, observedAt: "2026-11-17T02:00:00.000Z" }
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", initial)).toBe(true)
+      await save(null, "high")
+      expect((await read()).modelObservation).toMatchObject({ ...initial, validThroughRevision: 1 })
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", { ...initial, runtimeConfigRevision: 1, model: "unverified" })).toBe(false)
+      await save(null, "low")
+      expect((await read()).modelObservation).toMatchObject({ ...initial, validThroughRevision: 2 })
+      await save("chosen", "low")
+      await save("chosen", null)
+      expect((await read()).modelPending).toBe(true)
+      expect((await read()).modelObservation).toBeUndefined()
+      await save(null, null)
+      await save(null, "high")
+      expect((await read()).modelPending).toBe(true)
+      expect((await read()).modelObservation).toBeUndefined()
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", { ...initial, runtimeConfigRevision: 6 })).toBe(false)
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", { ...initial, source: "response", runtimeConfigRevision: 6, model: "actual" })).toBe(true)
+      expect((await read()).modelObservation?.model).toBe("actual")
+    } finally { sqlite.close() }
+  })
+
+  it("never upgrades an unverified Grok setup snapshot by removing effort", async () => {
+    const { sqlite, db } = createMigratedDatabase()
+    try {
+      const { botId } = await q.createBot(db, { ownerId: "owner_1", name: "Grok", machineId: "machine_1", runtime: "grok", reasoningEffort: "high" })
+      const legacy = { agentId: botId, machineId: "machine_1", backendId: "grok", runtimeConfigRevision: 0, sessionInstanceId: "legacy", model: "startup", source: "session", observedAt: "2026-11-17T02:00:00.000Z" }
+      sqlite.prepare("UPDATE community_bot_binding SET model_observation=? WHERE user_id=?").run(JSON.stringify(legacy), botId)
+      const read = async () => (await q.listBotsForOwner(db, "owner_1")).find(bot => bot.id === botId)!
+      expect((await read()).modelPending).toBe(true)
+      await q.updateBotRuntimeConfig(db, botId, "owner_1", { runtime: "grok", modelName: null, reasoningEffort: null })
+      expect((await read()).modelPending).toBe(true)
+      expect((await read()).modelObservation).toBeUndefined()
+    } finally { sqlite.close() }
+  })
+
+  it("does not let an older Grok daemon confirm startup defaults after configuration", async () => {
+    const { sqlite, db } = createMigratedDatabase()
+    try {
+      const { botId } = await q.createBot(db, { ownerId: "owner_1", name: "Grok", machineId: "machine_1", runtime: "grok" })
+      const report = { agentId: botId, backendId: "grok", runtimeConfigRevision: 0, sessionInstanceId: "old", model: "initial", source: "session" as const, observedAt: "2026-11-17T02:00:00.000Z" }
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", report)).toBe(true)
+      await q.updateBotRuntimeConfig(db, botId, "owner_1", { runtime: "grok", modelName: "chosen", reasoningEffort: null })
+      const current = { ...report, runtimeConfigRevision: 1, sessionInstanceId: "new" }
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", current)).toBe(false)
+      expect(await q.recordBotModelObservation(db, "owner_1", "machine_1", { ...current, afterSetup: true, model: "fallback" })).toBe(true)
+      expect((await q.listBotsForOwner(db, "owner_1"))[0]?.modelObservation?.model).toBe("fallback")
+    } finally { sqlite.close() }
+  })
+
   it("applies the additive migration, preserves requested intent, and rejects older or foreign observations atomically", async () => {
     const { sqlite, db } = createMigratedDatabase()
     try {

@@ -227,8 +227,7 @@ export function EditBotSheet({
         } else if (runtimeChanged) {
           toast.success(`Switched AI agent to ${runtimeLabel(runtime)}`)
         } else if (modelChanged) {
-          const label = model ?? "the default model"
-          toast.success(`Switched model to ${label}`)
+          toast.success(`Model saved: ${model ?? "Default"}`)
         } else if (reasoningEffortChanged) {
           toast.success(
             result.application === "next_turn"

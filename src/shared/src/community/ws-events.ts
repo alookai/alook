@@ -421,6 +421,12 @@ const communityMachineRemovedSchema = z.strictObject({
   machineId: string,
 })
 
+const communityBotModelChangedSchema = z.strictObject({
+  type: z.literal("community:bot.model_changed"),
+  botId: string.min(1),
+  runtimeConfigRevision: z.number().int().nonnegative(),
+})
+
 const communityBotAuditEventSchema = z.strictObject({
   type: z.literal("community:bot.audit_event"),
   botId: string,
@@ -514,6 +520,7 @@ const commonCommunityEventSchemas = [
   communityMachineUpdatedSchema,
   communityRuntimeModelsSchema,
   communityMachineRemovedSchema,
+  communityBotModelChangedSchema,
   communityBotAuditEventSchema,
   communityScheduleChangedSchema,
 ] as const
@@ -669,6 +676,7 @@ export const WS_EVENTS = {
   BOT_PII: "community:bot.pii",
   BOT_IM_STATUS: "community:bot.im_status",
   MACHINE_REMOVED: "community:machine.removed",
+  BOT_MODEL_CHANGED: "community:bot.model_changed",
   BOT_AUDIT_EVENT: "community:bot.audit_event",
   SCHEDULE_CHANGED: "community:schedule.changed",
 } as const satisfies Record<string, CommunityWsEvent["type"]>

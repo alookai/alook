@@ -42,7 +42,7 @@ import {
   type DailyUsageBreakdownEntry,
   type DailyUsageSnapshot,
 } from "../../../models/provider-telemetry";
-import type { AgentModelReport, StoredModelObservation } from "../../../models/model-observation";
+import { currentModelObservation, type StoredModelObservation } from "../../../models/model-observation";
 import { communityMachine } from "../../community-machine-schema";
 import type { Database } from "../..";
 import { communityBotSyntheticEmail } from "../../../constants";
@@ -53,9 +53,12 @@ import { CommunityMachineRuntimeSchema, type CommunityMachineRuntime } from "../
 import { getBotCapacitySummary } from "../product-plan";
 import type { BotCapacitySummary } from "../../../billing/product-entitlements";
 import { isPresenceOnline } from "../../../lib/status";
+import { modelObservationAfterConfigChange } from "./bot-model-observation";
 import { channelReadableSql } from "./channel";
 import { dmPeerReadableSql } from "./dm";
 import { CHANNEL_TRAITS, reachIsParticipantSet } from "../../../lib/community-roles";
+
+export { recordBotModelObservation } from "./bot-model-observation";
 
 export type BotRow = {
   id: string;
@@ -98,7 +101,7 @@ export async function listBotsForOwner(db: Database, ownerId: string): Promise<A
   reasoningEffort: ReasoningEffort | null; runtimeConfigRevision: number;
   isActive: boolean; presence: "online" | "offline";
   statusEmoji: string | null; statusText: string | null;
-  tokenUsageTimeZone: string | null; modelObservation?: StoredModelObservation;
+  tokenUsageTimeZone: string | null; modelObservation?: StoredModelObservation; modelPending?: true;
 }>> {
   const rows = await db
     .select({
@@ -129,53 +132,32 @@ export async function listBotsForOwner(db: Database, ownerId: string): Promise<A
     .innerJoin(communityMachine, eq(communityMachine.id, communityBotBinding.machineId))
     .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
     .where(and(eq(user.isBot, true), eq(user.ownerUserId, ownerId), isNull(user.deletedAt)));
-  return rows.map((r) => ({
-    id: r.id,
-    name: r.name,
-    discriminator: r.discriminator,
-    image: r.image,
-    avatarVersion: r.avatarVersion,
-    ownerUserId: r.ownerUserId!,
-    description: r.description ?? "",
-    createdAt: r.createdAt,
-    updatedAt: r.updatedAt,
-    lastRefreshContextAt: r.lastRefreshContextAt ?? null,
-    machineId: r.machineId,
-    runtime: r.runtime,
-    modelName: r.modelName ?? null,
-    reasoningEffort: r.reasoningEffort ?? null,
-    runtimeConfigRevision: r.runtimeConfigRevision ?? 0,
-    isActive: r.isActive,
-    presence: r.isActive && isPresenceOnline(r.machineStatus) ? "online" : "offline",
-    statusEmoji: r.statusEmoji ?? null,
-    statusText: r.statusText ? r.statusText : null,
-    tokenUsageTimeZone: r.tokenUsageTimeZone ?? null,
-    ...(r.modelObservation?.machineId === r.machineId && r.modelObservation.backendId === r.runtime
-      ? { modelObservation: r.modelObservation } : {}),
-  }));
-}
-
-export async function recordBotModelObservation(
-  db: Database,
-  ownerUserId: string,
-  machineId: string,
-  report: AgentModelReport,
-): Promise<void> {
-  const observedAt = new Date(report.observedAt).toISOString();
-  await db.update(communityBotBinding)
-    .set({ modelObservation: { ...report, observedAt, machineId } })
-    .where(and(
-      eq(communityBotBinding.userId, report.agentId),
-      eq(communityBotBinding.machineId, machineId),
-      eq(communityBotBinding.runtime, report.backendId),
-      eq(communityBotBinding.runtimeConfigRevision, report.runtimeConfigRevision),
-      eq(communityBotBinding.isActive, true),
-      exists(db.select({ id: user.id }).from(user).where(and(
-        eq(user.id, report.agentId), eq(user.ownerUserId, ownerUserId), eq(user.isBot, true), isNull(user.deletedAt),
-      ))),
-      or(isNull(communityBotBinding.modelObservation),
-        sql`json_extract(${communityBotBinding.modelObservation}, '$.observedAt') < ${observedAt}`),
-    ));
+  return rows.map((r) => {
+    const observation = currentModelObservation(r, r.modelObservation);
+    return {
+      id: r.id,
+      name: r.name,
+      discriminator: r.discriminator,
+      image: r.image,
+      avatarVersion: r.avatarVersion,
+      ownerUserId: r.ownerUserId!,
+      description: r.description ?? "",
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      lastRefreshContextAt: r.lastRefreshContextAt ?? null,
+      machineId: r.machineId,
+      runtime: r.runtime,
+      modelName: r.modelName ?? null,
+      reasoningEffort: r.reasoningEffort ?? null,
+      runtimeConfigRevision: r.runtimeConfigRevision ?? 0,
+      isActive: r.isActive,
+      presence: r.isActive && isPresenceOnline(r.machineStatus) ? "online" : "offline",
+      statusEmoji: r.statusEmoji ?? null,
+      statusText: r.statusText ? r.statusText : null,
+      tokenUsageTimeZone: r.tokenUsageTimeZone ?? null,
+      ...(observation ? { modelObservation: observation } : r.modelObservation ? { modelPending: true as const } : {}),
+    };
+  });
 }
 
 function parseStoredUsageBreakdowns(raw: string | null): DailyUsageBreakdownEntry[] | undefined {
@@ -1244,7 +1226,7 @@ export async function updateBotRuntimeConfig(
     .update(communityBotBinding)
     .set({
       runtime: desired.runtime,
-      modelObservation: sql`CASE WHEN ${communityBotBinding.runtime} <> ${desired.runtime} THEN NULL ELSE ${communityBotBinding.modelObservation} END`,
+      modelObservation: modelObservationAfterConfigChange(desired),
       modelName: desired.modelName,
       reasoningEffort: desired.reasoningEffort,
       runtimeConfigRevision: sql`${communityBotBinding.runtimeConfigRevision} + 1`,

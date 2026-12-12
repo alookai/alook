@@ -139,7 +139,7 @@ The probe control verifies trusted input, replacement of an optimistic node befo
 
 References: [Playwright routing/cache](https://playwright.dev/docs/api/class-browsercontext#browser-context-route), [High Resolution Time](https://www.w3.org/TR/hr-time-3/), [D1 metadata](https://developers.cloudflare.com/d1/worker-api/return-object/).
 
-Message cases must explicitly set `communityContractVersion: 12`; only the current Community protocol is supported. A missing or different version fails before fixture preparation. Configuration and case identity record this value, and results from different protocols must not be merged. Control cases do not require the field. Fixture APIs use the current channel envelope and `relation=access`; real-page sends retain the page's own protocol requests. Historical results are not rewritten.
+For message cases, set `communityContractVersion` to the current numeric `COMMUNITY_CONTRACT_VERSION` from `@alook/shared/community-contract`. The [example configuration](example.config.json) includes this value. A missing or different version fails before fixture preparation. Configuration and case identity record this value, and results from different protocols must not be merged. Control cases do not require the field. Fixture APIs use the current channel envelope and `relation=access`; real-page sends retain the page's own protocol requests. Historical results are not rewritten.
 
 ## Staging load testing
 

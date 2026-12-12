@@ -483,6 +483,50 @@ describe("Antigravity CLI native ACP", () => {
     } finally { await f.lane.stop(); }
   });
 
+  it.each(["confirmed", "failed", "default"] as const)("publishes only post-setup model evidence for %s", async outcome => {
+    const f = fixture({ confirm: false });
+    vi.spyOn(AgyDriver.prototype, "spawn").mockResolvedValue({ process: f.process, stateHome: f.directory });
+    const opened = await createAgentDriverSdk({ host: createFakeAgentDriverHost() }).open({
+      backend: "agy",
+      config: { model: outcome === "default" ? { kind: "default" } : { kind: "named", name: "gemini-flash" } },
+      launch: { workingDirectory: f.directory, instructions: { format: "markdown", content: "" }, launchId: "setup" },
+    });
+    if (!opened.ok) throw new Error(opened.error.message);
+    const session = opened.session;
+    const snapshots: Array<string | undefined> = [];
+    const collecting = (async () => {
+      for await (const event of session.events) if (event.type === "model_observed") snapshots.push(session.snapshot().observedModel?.model);
+    })();
+    try {
+      const start = session.start({ id: "first", kind: "user", text: "first" });
+      if (outcome !== "default") {
+        await vi.waitFor(() => expect(f.requests.some(r => r.method === "session/set_config_option")).toBe(true));
+        const before = session.snapshot().observedModel;
+        f.update({ sessionUpdate: "current_model_update", modelId: "initial" });
+        if (outcome === "failed") {
+          f.child.finish(1);
+          await start.catch(() => undefined);
+          expect(session.snapshot().observedModel).toBeUndefined();
+          expect(f.prompts).toHaveLength(0);
+          expect(snapshots).toEqual([]);
+          return;
+        }
+        f.update({ sessionUpdate: "config_option_update", configOptions: [{ id: "model", currentValue: "gemini-flash" }] });
+        expect(before).toBeUndefined();
+      }
+      await start;
+      const expected = outcome === "default" ? "gemini-default" : "gemini-flash";
+      expect(session.snapshot().observedModel?.model).toBe(expected);
+      await vi.waitFor(() => expect(snapshots).toContain(expected));
+      expect(snapshots.filter(model => model !== expected)).toEqual([]);
+      f.update({ sessionUpdate: "current_model_update", modelId: "fallback" });
+      await vi.waitFor(() => expect(session.snapshot().observedModel?.model).toBe("fallback"));
+    } finally {
+      await session.stop({ reason: "shutdown", forceAfterMs: 0 });
+      await collecting;
+    }
+  });
+
   it("uses native model and thought-level selectors, including an existing legacy model id", async () => {
     const f = fixture();
     const lane = new AgyAcpLane({ spawn: async () => ({ process: f.process }) }, {

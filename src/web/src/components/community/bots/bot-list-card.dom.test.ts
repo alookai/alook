@@ -94,6 +94,9 @@ function bot(over: Partial<BotSummary>): BotSummary {
     machineId: "mac1",
     runtime: "claude",
     modelName: null,
+    runtimeConfigRevision: 0,
+    reasoningEffort: null,
+    avatarVersion: 0,
     isActive: true,
     lastRefreshContextAt: null,
     ...over,
@@ -114,16 +117,22 @@ describe("BotList — card model segment", () => {
     useBotsMock.mockReset()
   })
 
+  it("never presents the previous model after a same-backend change", () => {
+    const prior = { agentId: "b1", machineId: "mac1", backendId: "claude", runtimeConfigRevision: 0, sessionInstanceId: "epoch", model: "claude-sonnet-4-6", source: "response" as const, observedAt: "2026-11-17T04:00:00.000Z" }
+    useBotsMock.mockReturnValue({ bots: [bot({ modelName: "claude-opus-4-6", runtimeConfigRevision: 1, modelObservation: prior })], isLoading: false })
+    expect(modelSegments(render())).toEqual(["opus-4-6 · Pending"])
+  })
+
   it("renders `opus-4-6` after the runtime when a model is set", () => {
     useBotsMock.mockReturnValue({ bots: [bot({ modelName: "claude-opus-4-6" })], isLoading: false })
     const renderer = render()
     expect(modelSegments(renderer)).toEqual(["opus-4-6"])
   })
 
-  it("shows a `local default` hint when modelName is null", () => {
+  it("shows a `Default` hint when modelName is null", () => {
     useBotsMock.mockReturnValue({ bots: [bot({ modelName: null })], isLoading: false })
     const renderer = render()
-    expect(modelSegments(renderer)).toEqual(["local default"])
+    expect(modelSegments(renderer)).toEqual(["Default"])
   })
 
   it("shows the observed model ahead of defaults and configured models across explicit backends", () => {
@@ -134,11 +143,22 @@ describe("BotList — card model segment", () => {
       bot({ id: "b3", runtime: "codex-cli", modelObservation: { ...modelObservation, agentId: "b3", backendId: "codex-cli", model: "gpt-5.4" } }),
     ], isLoading: false })
     const renderer = render()
-    expect(modelSegments(renderer)).toEqual(["sonnet-4-6", "sonnet-4-6", "gpt-5.4"])
+    expect(modelSegments(renderer)).toEqual(["sonnet-4-6", "Using sonnet-4-6 · Selected opus-4-6", "gpt-5.4"])
     const models = renderer.container.querySelectorAll(`[data-testid="${tid.botCardModel}"]`)
     expect(models[0]).toHaveAttribute("title", "claude-sonnet-4-6")
-    expect(models[1]).toHaveAttribute("title", "claude-sonnet-4-6")
+    expect(models[1]).toHaveAttribute("title", "Actual: claude-sonnet-4-6 · Selected: claude-opus-4-6")
     expect(models[2]).toHaveAttribute("title", "gpt-5.4")
+  })
+
+  it("distinguishes pending Default from an ordinary choice and shows a matching confirmation once", () => {
+    const modelObservation = { agentId: "b2", machineId: "mac1", backendId: "claude", runtimeConfigRevision: 2, sessionInstanceId: "epoch", model: "claude-sonnet-4-6", source: "session" as const, observedAt: "2026-11-17T04:00:00.000Z" }
+    useBotsMock.mockReturnValue({ bots: [
+      bot({ modelName: null, modelPending: true, runtimeConfigRevision: 3 }),
+      bot({ id: "b2", modelName: "claude-sonnet-4-6", runtimeConfigRevision: 2, modelObservation }),
+    ], isLoading: false })
+    const renderer = render()
+    expect(modelSegments(renderer)).toEqual(["Default · Pending", "sonnet-4-6"])
+    expect(renderer.container.querySelector(`[data-testid="${tid.botCardModel}"]`)).toHaveAttribute("title", "Default — the backend chooses the model · Pending")
   })
 
   it("folds and reopens a machine category from its header", () => {
@@ -154,7 +174,7 @@ describe("BotList — card model segment", () => {
 
     fireEvent.click(expand)
     expect(managePanel.querySelectorAll("[hidden]")).toHaveLength(0)
-    expect(modelSegments(renderer)).toEqual(["local default"])
+    expect(modelSegments(renderer)).toEqual(["Default"])
   })
 })
 

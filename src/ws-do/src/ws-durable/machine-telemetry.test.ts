@@ -767,8 +767,35 @@ describe("WebSocketDurableObject", () => {
         }
       })
 
+      it("notifies only the owner when the stored model changes, without sending model or session data", async () => {
+        const { durable, env } = createMachineDO()
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
+        mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Thinking" })
+        mockRecordBotModelObservation.mockReset().mockResolvedValueOnce(false).mockResolvedValue(true)
+        mockStubFetch.mockClear()
+        const ws = createMachineSocket()
+        const send = (model: string, seconds: number) => durable.webSocketMessage(ws as any, JSON.stringify({
+          type: "agent_activity", agentId: "bot_1", state: "running",
+          modelObservation: {
+            agentId: "bot_1", backendId: "codex-cli", runtimeConfigRevision: 2, sessionInstanceId: "private",
+            model, source: "response", observedAt: new Date(1_700_000_000_000 + seconds * 1000).toISOString(),
+          },
+        }))
+        await send("rejected", 3)
+        expect(mockStubFetch).not.toHaveBeenCalled()
+        await send("confirmed", 1)
+        await send("confirmed", 2)
+        expect(env.WS_DO.idFromName).toHaveBeenCalledExactlyOnceWith("user:u_1")
+        expect(mockStubFetch).toHaveBeenCalledOnce()
+        expect(await (mockStubFetch.mock.calls[0]![0] as Request).clone().json()).toEqual({
+          type: "community:bot.model_changed", botId: "bot_1", runtimeConfigRevision: 2, schemaVersion: BUSINESS_SCHEMA_VERSION,
+        })
+        await send("different", 3)
+        expect(mockStubFetch).toHaveBeenCalledTimes(2)
+      })
+
       it("deduplicates model_observation writes in DO memory, retries after error, and invalidates on bot:updated", async () => {
-        mockRecordBotModelObservation.mockReset().mockResolvedValue(undefined)
+        mockRecordBotModelObservation.mockReset().mockResolvedValue(true)
         const { durable, store } = createMachineDO()
         mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
         mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Thinking" })

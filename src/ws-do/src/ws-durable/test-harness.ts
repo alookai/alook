@@ -155,7 +155,7 @@ export const mockInsertBotAuditModelChanged = vi.fn<(db: unknown, data: unknown)
 export const mockInsertBotAuditProviderChanged = vi.fn<(db: unknown, data: unknown) => Promise<{ id: string; createdAt: string } | null>>().mockResolvedValue(null)
 export const mockTouchBotRefreshContext = vi.fn<(db: unknown, botId: string, now: string) => Promise<void>>().mockResolvedValue(undefined)
 export const mockTouchBotRefreshContextForAuditEventStatement = vi.fn().mockReturnValue({ __stmt: "touch-awake" })
-export const mockRecordBotModelObservation = vi.fn<(...a: unknown[]) => Promise<void>>().mockResolvedValue(undefined)
+export const mockRecordBotModelObservation = vi.fn<(...a: unknown[]) => Promise<boolean>>().mockResolvedValue(false)
 export const mockUpdateProfile = vi
   .fn<(db: unknown, userId: string, data: { statusEmoji?: string | null; statusText?: string | null }) => Promise<unknown>>()
   .mockResolvedValue({})

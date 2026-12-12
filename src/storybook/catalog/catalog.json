@@ -1973,6 +1973,14 @@
       "kind": "composition",
       "examples": [
         {
+          "story": "web-business-bot-model--all-states",
+          "region": "My Bots cards for named choices, Default, pending, confirmed, mismatched and offline states"
+        },
+        {
+          "story": "web-business-bot-model--mismatches",
+          "region": "Actual and selected models in the same row, including Awake and long names"
+        },
+        {
           "story": "web-business-product-compositions--channels-messages-and-composer",
           "region": "Bot list: actual BotListMachineGroup cards"
         }
@@ -10392,6 +10400,18 @@
       "title": "Web/Business/BotErrorCard",
       "name": "Consecutive Errors With Unread Divider",
       "source": "src/storybook/stories/business/bot-error-card.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-model--all-states",
+      "title": "Web/Business/Bot model",
+      "name": "All States",
+      "source": "src/storybook/stories/business/bot-model.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-model--mismatches",
+      "title": "Web/Business/Bot model",
+      "name": "Mismatches",
+      "source": "src/storybook/stories/business/bot-model.stories.tsx"
     },
     {
       "id": "web-business-channel-following-bots--channel-three-bots",

@@ -12,9 +12,22 @@ export const AgentModelReportSchema = z.object({
   model: identity,
   provider: identity.optional(),
   source: z.enum(["response", "session"]),
+  afterSetup: z.literal(true).optional(),
   responseId: identity.optional(),
   observedAt: z.iso.datetime({ offset: true }),
 });
 
 export type AgentModelReport = z.infer<typeof AgentModelReportSchema>;
-export type StoredModelObservation = AgentModelReport & { machineId: string };
+export type StoredModelObservation = AgentModelReport & { machineId: string; validThroughRevision?: number };
+export type ModelConfirmation = StoredModelObservation | { pending: true };
+
+export function currentModelObservation(
+  bot: { id: string; machineId: string; runtime: string; runtimeConfigRevision: number; modelName: string | null; reasoningEffort?: string | null },
+  report?: ModelConfirmation | null,
+): StoredModelObservation | undefined {
+  if (!report || "pending" in report || report.agentId !== bot.id || report.machineId !== bot.machineId
+    || report.backendId !== bot.runtime || (report.validThroughRevision ?? report.runtimeConfigRevision) !== bot.runtimeConfigRevision) return;
+  if (report.backendId === "grok" && report.source === "session" && !report.afterSetup
+    && (bot.modelName || (bot.reasoningEffort && report.validThroughRevision === undefined))) return;
+  return report;
+}

@@ -14,6 +14,7 @@ interface CachedModelObservation {
   machineId: string
   backendId: string
   runtimeConfigRevision: number
+  model: string
   observedAtIso: string
 }
 
@@ -57,7 +58,9 @@ export class MachineTelemetryCache {
     )
   }
 
-  recordModelObservation(machineId: string, report: AgentModelReport): void {
+  recordModelObservation(machineId: string, report: AgentModelReport): boolean {
+    const previous = this.modelObservations.get(report.agentId)
+    if (this.shouldSkipModelObservation(machineId, report)) return false
     const observedAtIso = new Date(report.observedAt).toISOString()
     setBoundedMapEntry(
       this.modelObservations,
@@ -66,10 +69,13 @@ export class MachineTelemetryCache {
         machineId,
         backendId: report.backendId,
         runtimeConfigRevision: report.runtimeConfigRevision,
+        model: report.model,
         observedAtIso,
       },
       this.maxEntries,
     )
+    return previous?.machineId !== machineId || previous.backendId !== report.backendId
+      || previous.runtimeConfigRevision !== report.runtimeConfigRevision || previous.model !== report.model
   }
 
   shouldSkipUsage(machineId: string, snapshot: DailyUsageSnapshot): boolean {

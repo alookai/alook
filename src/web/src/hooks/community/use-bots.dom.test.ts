@@ -545,6 +545,20 @@ describe("bot mutation origin retirement", () => {
   })
 })
 
+it("preserves a newer model revision when a previous directory request finishes late", async () => {
+  const { botsOptions } = await import("@/lib/community/bots/bots")
+  const { client } = await createCommunityQueryOwner()
+  const bot = { id: "bot", name: "Bot", discriminator: "0042", ownerUserId: "viewer", image: null, avatarVersion: 1, description: "", presence: "online", machineId: "machine", runtime: "codex", modelName: "old", reasoningEffort: null, runtimeConfigRevision: 1 }
+  const oldRead = Promise.withResolvers<unknown>()
+  apiFetchMock.mockReturnValueOnce(oldRead.promise)
+  const request = client.query(botsOptions())
+  await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
+  client.setQueryData(communityKeys.bots(), { bots: [{ ...bot, modelName: null, modelPending: true, runtimeConfigRevision: 3 }] })
+  oldRead.resolve({ isFounder: false, plan: { id: "free", displayName: "Free" }, limit: 3, ownedCount: 1, activeCount: 1, bots: [bot] })
+  await request
+  expect(client.getQueryData(communityKeys.bots())).toMatchObject({ bots: [{ modelName: null, modelPending: true, runtimeConfigRevision: 3 }] })
+})
+
 it.each(["wrong-owner", "duplicate-id", "missing-catalog-discriminator"])("rejects a later malformed bot directory %s before canonical publication", async defect => {
   const { createCommunityQueryOwner } = await import("@/test/community-query-owner")
   const { communityRegistrySnapshot } = await import("@/test/community-registry-snapshot")
@@ -565,22 +579,29 @@ it.each(["wrong-owner", "duplicate-id", "missing-catalog-discriminator"])("rejec
   expect(communityRegistrySnapshot(registry)).toEqual(before)
 })
 
-it.each(["claude", "codex-cli"])("updates the provider cache without carrying a foreign observation (next=%s)", async runtime => {
+it.each([
+  ["claude", "prior", "claude", "prior", null, true],
+  ["claude", "prior", "claude", null, null, false],
+  ["claude", "prior", "codex-cli", "prior", null, false],
+  ["grok", null, "grok", null, null, true],
+  ["grok", null, "grok", null, "low", false],
+] as const)("preserves only previously verified model evidence (%s, %s to %s, %s, previous effort %s)", async (before, previous, runtime, modelName, reasoningEffort, keep) => {
   const { useUpdateBot } = await import("./use-bots")
   const qc = new QueryClient()
   const registry = createCommunityDbRegistry(qc, "viewer")
   const unregister = registerCommunityDbRegistry(registry)
-  const modelObservation = { agentId: "bot", machineId: "machine", backendId: "claude", runtimeConfigRevision: 0, sessionInstanceId: "epoch", model: "claude-sonnet-4-6", source: "response", observedAt: "2026-11-17T04:00:00.000Z" }
-  qc.setQueryData(communityKeys.bots(), { bots: [{ id: "bot", runtime: "claude", runtimeConfigRevision: 0, modelObservation }] })
-  apiFetchMock.mockResolvedValue({ bot: { id: "bot", name: "Bot", discriminator: "0042", image: null, avatarVersion: 0, runtime, modelName: null, reasoningEffort: null, runtimeConfigRevision: 1 } })
+  const modelObservation = { agentId: "bot", machineId: "machine", backendId: before, runtimeConfigRevision: 0, sessionInstanceId: "epoch", model: "served", source: before === "grok" ? "session" : "response", observedAt: "2026-11-17T04:00:00.000Z" }
+  qc.setQueryData(communityKeys.bots(), { bots: [{ id: "bot", machineId: "machine", modelName: previous, runtime: before, reasoningEffort, runtimeConfigRevision: 0, modelObservation }] })
+  apiFetchMock.mockResolvedValue({ bot: { id: "bot", name: "Bot", discriminator: "0042", image: null, avatarVersion: 0, runtime, modelName, reasoningEffort: "high", runtimeConfigRevision: 1 } })
   let update!: ReturnType<typeof useUpdateBot>
   function Probe() { const value = useUpdateBot(); React.useLayoutEffect(() => { update = value }); return null }
   const renderer = render(React.createElement(TanStackQueryClientProvider, { client: qc }, React.createElement(CommunityDbProvider, { registry }, React.createElement(Probe))))
   try {
-    await act(async () => { await update.mutateAsync({ id: "bot", runtime }) })
+    await act(async () => { await update.mutateAsync({ id: "bot", runtime, model: modelName, reasoningEffort: "high" }) })
     const cached = qc.getQueryData<{ bots: Array<{ runtime: string; modelObservation?: unknown }> }>(communityKeys.bots())!.bots[0]!
     expect(cached.runtime).toBe(runtime)
-    expect(cached.modelObservation).toEqual(runtime === "claude" ? modelObservation : undefined)
+    expect(cached.modelObservation).toEqual(keep ? { ...modelObservation, validThroughRevision: 1 } : undefined)
+    if (!keep) expect(cached).toMatchObject({ modelPending: true, modelName })
   } finally {
     renderer.unmount()
     unregister()
