@@ -161,7 +161,6 @@ export async function getAccountAttentionProjection(
       serverId: row.serverId,
       parentChannelId: row.parentChannelId,
       ordinaryUnread: false,
-      passiveUnread: true,
       lastUnreadSeq: row.lastAttentionSeq,
       lastAttentionSeq: row.lastAttentionSeq,
       attentionCount: row.attentionCount,

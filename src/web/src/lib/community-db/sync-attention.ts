@@ -448,6 +448,31 @@ export function hasAttentionScopeOptimisticFence(queryClient: QueryClient, scope
     .some((intent) => intent.scopeId === scopeId && (intent.targetSeq ?? -1) >= targetSeq)
 }
 
+export function absorbPassiveUnreadBumpInMemory(
+  queryClient: QueryClient,
+  channelId: string,
+  incomingSeq?: number,
+): boolean {
+  const registry = getCommunityDbRegistry(queryClient)
+  if (!registry) return false
+  const scope = collectionRows(registry, "attentionScopes").find((row) => row.channelId === channelId)
+  if (!scope || (!scope.ordinaryUnread && !scope.passiveUnread)) return false
+  const readFloor = collectionRows(registry, "readStates").find((row) => row.channelId === channelId)?.lastReadSeq ?? -1
+  let optimisticFloor = -1
+  for (const intent of attentionTransactionStores.get(registry)?.get().intents.values() ?? []) {
+    const floor = intent.floors.get(scope.scopeId)
+    if (floor?.ordinary) optimisticFloor = Math.max(optimisticFloor, floor.throughSeq)
+  }
+  const effectiveFloor = Math.max(readFloor, optimisticFloor)
+  if (scope.lastUnreadSeq <= effectiveFloor) return false
+  if (typeof incomingSeq === "number" && Number.isSafeInteger(incomingSeq) && incomingSeq > scope.lastUnreadSeq) {
+    withCanonicalWriteContext(registry.queryClient, { kind: "event" }, () => {
+      upsertRows(registry, "attentionScopes", [{ ...scope, lastUnreadSeq: incomingSeq }])
+    })
+  }
+  return true
+}
+
 export function ingestAttentionSnapshot(registry: CommunityDbRegistry, snapshot: AccountAttentionSnapshot) {
   const included = AttentionIncludedSchema.parse(snapshot.included)
   const resources = CommunityResourceBundleSchema.parse(snapshot.resources)

@@ -1,9 +1,15 @@
+import {
+  deriveCommunityDeliveryOperationId,
+  encodeCommunityBrowserEventBatch,
+  prepareCommunityDeliveryEvents,
+  type CommunityWsEvent,
+} from "@alook/shared"
 import { attentionSnapshotScenarioFixture, currentCommunityEventFixture } from "@/test/community-resource-fixtures"
-import { captureCommunityLiveSnapshotToken, publishCommunityConversationReadState } from "@/lib/community-db/sync"
+import { captureCommunityLiveSnapshotToken, clearAttentionScopeOptimistically, publishCommunityConversationReadState } from "@/lib/community-db/sync"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { act, waitFor } from "@/test/react-dom-harness"
 import { communityKeys } from "@/lib/query-keys"
-import { capturedOnMessage, capturedQueryClient, canonicalRegistry, cleanupCommunityWsHarness, getCommunityApiFetchMock, mountHook, resetCommunityWsHarness, unreadBump } from "../../../test/community-ws/test-harness"
+import { capturedOnMessage, capturedQueryClient, canonicalRegistry, cleanupCommunityWsHarness, getCommunityApiFetchMock, messageCreate, mountHook, resetCommunityWsHarness, unreadBump } from "../../../test/community-ws/test-harness"
 
 const at = "2026-10-27T00:00:00.000Z"
 function attention(seq: number, kind: "text" | "dm" | "child" = "text") {
@@ -127,21 +133,42 @@ it("coalesces a rapid burst of unread.bump events without aborting in-flight att
   expect(starts).toBeLessThanOrEqual(2)
 })
 
-it("reconciles passive unread.bump into passiveUnread scope without firing desktop notifications", async () => {
+async function passiveBatch(channelId: string, msgId: string, seq: number, serverId = "s1") {
+  const create = messageCreate(channelId, msgId)
+  const events: CommunityWsEvent[] = [
+    { ...create, serverId, message: { ...create.message, seq } },
+    { ...unreadBump(channelId, "u_me", { serverId, railChannelId: channelId }), passive: true },
+  ]
+  const operationId = await deriveCommunityDeliveryOperationId(msgId)
+  const prepared = await prepareCommunityDeliveryEvents(events)
+  if (!prepared.ok) throw new Error("passive batch fixture must prepare")
+  const encoded = await encodeCommunityBrowserEventBatch({
+    operationId,
+    operationDigest: prepared.prepared.digest,
+    events,
+  })
+  if (!encoded.ok) throw new Error("passive batch fixture must encode")
+  return encoded.batch
+}
+
+it("reconciles passive unread.bump on read->unread transition, absorbs subsequent passive bumps in-memory, and reconciles again after read", async () => {
   await mountHook({ viewerUserId: "u_me" })
-  const passiveSnapshot = attention(6, "text")
-  passiveSnapshot.scopes = [{
-    ...passiveSnapshot.scopes[0]!,
-    ordinaryUnread: false,
-    passiveUnread: true,
-    unreadCount: undefined,
-  }]
-  transport(() => Promise.resolve(passiveSnapshot))
+  let nextSeq = 6
+  transport(() => {
+    const passiveSnapshot = attention(nextSeq, "text")
+    passiveSnapshot.scopes = [{
+      ...passiveSnapshot.scopes[0]!,
+      ordinaryUnread: false,
+      passiveUnread: true,
+      unreadCount: undefined,
+    }]
+    return Promise.resolve(passiveSnapshot)
+  })
+  const attentionCalls = () => getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/users/me/attention").length
+
+  // a) 1st passive bump on read channel triggers /attention reconcile once.
   await act(async () => {
-    await capturedOnMessage!(currentCommunityEventFixture({
-      ...unreadBump("c1", "u_me", { serverId: "s1", railChannelId: "c1" }),
-      passive: true,
-    }))
+    await capturedOnMessage!(await passiveBatch("c1", "m_6", 6))
   })
   await waitFor(() => expect(canonicalRegistry!.collections.attentionScopes.get("c1")).toMatchObject({
     ordinaryUnread: false,
@@ -149,5 +176,65 @@ it("reconciles passive unread.bump into passiveUnread scope without firing deskt
     lastUnreadSeq: 6,
     attentionCount: 0,
   }))
-  expect(getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/users/me/attention")).toHaveLength(1)
+  expect(attentionCalls()).toBe(1)
+
+  // b) 2nd passive bump on already-passiveUnread channel skips /attention and advances lastUnreadSeq in-memory.
+  await act(async () => {
+    await capturedOnMessage!(await passiveBatch("c1", "m_7", 7))
+  })
+  await Promise.resolve()
+  expect(canonicalRegistry!.collections.attentionScopes.get("c1")).toMatchObject({
+    ordinaryUnread: false,
+    passiveUnread: true,
+    lastUnreadSeq: 7,
+    attentionCount: 0,
+  })
+  expect(attentionCalls()).toBe(1)
+
+  // c) Once read floor advances through seq 7, a subsequent passive bump triggers /attention reconcile again.
+  nextSeq = 8
+  await act(async () => {
+    await publishCommunityConversationReadState(
+      capturedQueryClient,
+      { channelId: "c1", lastReadMessageId: "m_7", lastReadAt: at, lastReadSeq: 7 },
+      1,
+      { token: captureCommunityLiveSnapshotToken(capturedQueryClient) },
+      "advance",
+    )
+  })
+  await waitFor(() => expect(canonicalRegistry!.collections.attentionScopes.get("c1")).toBeUndefined())
+  await act(async () => {
+    await capturedOnMessage!(await passiveBatch("c1", "m_8", 8))
+  })
+  await waitFor(() => expect(canonicalRegistry!.collections.attentionScopes.get("c1")).toMatchObject({
+    ordinaryUnread: false,
+    passiveUnread: true,
+    lastUnreadSeq: 8,
+    attentionCount: 0,
+  }))
+  expect(attentionCalls()).toBe(2)
+
+  // d) An in-flight optimistic read floor through seq 8 also forces a subsequent passive bump to reconcile.
+  nextSeq = 9
+  act(() => {
+    clearAttentionScopeOptimistically(canonicalRegistry!, "c1", 8)
+  })
+  await act(async () => {
+    await capturedOnMessage!(await passiveBatch("c1", "m_9", 9))
+  })
+  await waitFor(() => expect(attentionCalls()).toBe(3))
+
+  // e) Deleting a message on a passiveUnread-only scope triggers an attention reconcile.
+  await act(async () => {
+    await capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:message.delete",
+      channelId: "c1",
+      serverId: "s1",
+      messageId: "m_9",
+      seq: 9,
+      deletedAt: at,
+      lastMessageAt: at,
+    }))
+  })
+  await waitFor(() => expect(attentionCalls()).toBe(4))
 })

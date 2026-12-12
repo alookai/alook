@@ -149,6 +149,7 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
         onFocusCapture={activateMenu}
         onContextMenuCapture={activateMenu}
         onPointerDownCapture={activateMenu}
+        onTouchStartCapture={activateMenu}
         onKeyDownCapture={activateMenu}
         onContextMenu={(event) => event.stopPropagation()}
         render={<div className="w-full" />}

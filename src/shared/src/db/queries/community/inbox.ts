@@ -21,10 +21,12 @@ import type { NotificationLevelValue } from "../../../constants/community";
 import { reachIsParticipantSet } from "../../../lib/community-roles";
 import {
   homeUnreadMessageConditions,
-  normalizePassiveUnreadRow,
+  mergeActiveAndPassiveUnreadRows,
+  probePassiveHomeUnreadChannels,
+  probePassiveServerUnreadChannels,
+  probePassiveUnreadDms,
   runPartitionedUnreadQuery,
   unreadAggregateColumns,
-  type UnreadAggregationMode,
 } from "./inbox-unread-helpers";
 import {
   hasAttentionSql,
@@ -182,13 +184,14 @@ export async function listEligibleUnreadChannels(
   const includePassive = opts?.includePassive === true;
   const allLevelIds: string[] = [];
   const mentionsLevelIds: string[] = [];
-  const nothingIdSet = new Set<string>();
+  const passiveLevelIds: string[] = [];
   const pushLevel = (id: string, level: NotificationLevelValue) => {
     if (level === "all") allLevelIds.push(id);
-    else if (level === "mentions") mentionsLevelIds.push(id);
-    else if (includePassive && level === "nothing") {
-      allLevelIds.push(id);
-      nothingIdSet.add(id);
+    else if (level === "mentions") {
+      mentionsLevelIds.push(id);
+      if (includePassive) passiveLevelIds.push(id);
+    } else if (includePassive && level === "nothing") {
+      passiveLevelIds.push(id);
     }
   };
 
@@ -254,9 +257,9 @@ export async function listEligibleUnreadChannels(
       pushLevel(ch.id, resolveEffectiveNotificationLevel(settings, ch));
     }
   }
-  if (allLevelIds.length === 0 && mentionsLevelIds.length === 0) return [];
+  if (allLevelIds.length === 0 && mentionsLevelIds.length === 0 && passiveLevelIds.length === 0) return [];
 
-  const runAggregation = (ids: string[], mode: UnreadAggregationMode) =>
+  const runAggregation = (ids: string[], mentionsOnly: boolean) =>
     db
       .select({
         channelId: communityChannel.id,
@@ -265,7 +268,7 @@ export async function listEligibleUnreadChannels(
         serverName: communityServer.name,
         type: communityChannel.type,
         parentChannelId: communityChannel.parentChannelId,
-        ...unreadAggregateColumns(userId, mode),
+        ...unreadAggregateColumns(),
         mentionCount: sql<number>`SUM(CASE WHEN ${hasUnreadAttentionSql(userId, communityMessage.id)} THEN 1 ELSE 0 END)`,
         lastAttentionSeq: sql<number | null>`MAX(CASE WHEN ${hasUnreadAttentionSql(userId, communityMessage.id)} THEN ${communityMessage.seq} ELSE NULL END)`,
       })
@@ -308,25 +311,18 @@ export async function listEligibleUnreadChannels(
               gt(communityMessage.createdAt, communityServerMember.joinedAt)
             )
           ),
-          ...(mode === "mentions" ? [hasAttentionSql(userId, communityMessage.id)] : []),
+          ...(mentionsOnly ? [hasAttentionSql(userId, communityMessage.id)] : []),
         )
       )
       .groupBy(communityChannel.id);
 
-  const mentionsMode: UnreadAggregationMode = includePassive ? "mentions-passive" : "mentions";
-  const [allRows, mentionRows] = await Promise.all([
-    allLevelIds.length > 0 ? runAggregation(allLevelIds, "all") : Promise.resolve([]),
-    mentionsLevelIds.length > 0 ? runAggregation(mentionsLevelIds, mentionsMode) : Promise.resolve([]),
+  const [allRows, mentionRows, passiveRows] = await Promise.all([
+    allLevelIds.length > 0 ? runAggregation(allLevelIds, false) : Promise.resolve([]),
+    mentionsLevelIds.length > 0 ? runAggregation(mentionsLevelIds, true) : Promise.resolve([]),
+    passiveLevelIds.length > 0 ? probePassiveServerUnreadChannels(db, userId, passiveLevelIds) : Promise.resolve([]),
   ]);
 
-  return [
-    ...allRows.map((row) => (
-      nothingIdSet.has(row.channelId)
-        ? { ...row, mentionCount: 0, unreadCount: 0, lastAttentionSeq: null, ordinaryUnread: false }
-        : { ...row, ordinaryUnread: true }
-    )),
-    ...mentionRows.map((row) => normalizePassiveUnreadRow(row, mentionsMode, nothingIdSet)),
-  ];
+  return mergeActiveAndPassiveUnreadRows([...allRows, ...mentionRows], passiveRows);
 }
 
 export async function listUnreadForumOpeners(
@@ -693,7 +689,7 @@ export async function listEligibleUnreadDms(
   ]);
   if (dmChannelIds.length === 0) return [];
 
-  const rows = await runPartitionedUnreadQuery(dmChannelIds, settings, opts?.includePassive === true, (ids, mode) =>
+  const rows = await runPartitionedUnreadQuery(dmChannelIds, settings, opts?.includePassive === true, (ids, mentionsOnly) =>
     db
       .select({
         channelId: communityChannel.id,
@@ -702,41 +698,21 @@ export async function listEligibleUnreadDms(
         otherUserDiscriminator: user.discriminator,
         otherUserImage: user.image,
         otherUserAvatarVersion: user.avatarVersion,
-        ...unreadAggregateColumns(userId, mode),
+        ...unreadAggregateColumns(),
       })
       .from(communityChannel)
-      .innerJoin(
-        communityChannelMember,
-        and(
-          eq(communityChannelMember.channelId, communityChannel.id),
-          eq(communityChannelMember.relation, "access"),
-          ne(communityChannelMember.userId, userId)
-        )
-      )
+      .innerJoin(communityChannelMember, and(eq(communityChannelMember.channelId, communityChannel.id), eq(communityChannelMember.relation, "access"), ne(communityChannelMember.userId, userId)))
       .innerJoin(user, eq(user.id, communityChannelMember.userId))
-      .leftJoin(
-        communityReadState,
-        and(
-          eq(communityReadState.channelId, communityChannel.id),
-          eq(communityReadState.userId, userId)
-        )
-      )
-      .leftJoin(
-        communityMessageSeq,
-        eq(communityMessageSeq.channelId, communityChannel.id),
-      )
+      .leftJoin(communityReadState, and(eq(communityReadState.channelId, communityChannel.id), eq(communityReadState.userId, userId)))
+      .leftJoin(communityMessageSeq, eq(communityMessageSeq.channelId, communityChannel.id))
       .crossJoin(communityMessage)
-      .where(
-        and(
-          isNull(user.deletedAt),
-          or(
-            isNull(communityMessageSeq.nextSeq),
-            gt(communityMessageSeq.nextSeq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
-          ),
-          ...homeUnreadMessageConditions(db, userId, ids, mode),
-        ),
-      )
-      .groupBy(communityChannel.id, user.id)
+      .where(and(
+        isNull(user.deletedAt),
+        or(isNull(communityMessageSeq.nextSeq), gt(communityMessageSeq.nextSeq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`)),
+        ...homeUnreadMessageConditions(db, userId, ids, mentionsOnly),
+      ))
+      .groupBy(communityChannel.id, user.id),
+    (ids) => probePassiveUnreadDms(db, userId, ids),
   );
 
   const seen = new Set<string>();
@@ -777,35 +753,19 @@ export async function listEligibleUnreadGroupDms(
   ]);
   if (groupIds.length === 0) return [];
 
-  return runPartitionedUnreadQuery(groupIds, settings, opts?.includePassive === true, (ids, mode) =>
+  return runPartitionedUnreadQuery(groupIds, settings, opts?.includePassive === true, (ids, mentionsOnly) =>
     db
-      .select({
-        channelId: communityChannel.id,
-        ...unreadAggregateColumns(userId, mode),
-      })
+      .select({ channelId: communityChannel.id, ...unreadAggregateColumns() })
       .from(communityChannel)
-      .leftJoin(
-        communityReadState,
-        and(
-          eq(communityReadState.channelId, communityChannel.id),
-          eq(communityReadState.userId, userId),
-        ),
-      )
-      .leftJoin(
-        communityMessageSeq,
-        eq(communityMessageSeq.channelId, communityChannel.id),
-      )
+      .leftJoin(communityReadState, and(eq(communityReadState.channelId, communityChannel.id), eq(communityReadState.userId, userId)))
+      .leftJoin(communityMessageSeq, eq(communityMessageSeq.channelId, communityChannel.id))
       .crossJoin(communityMessage)
-      .where(
-        and(
-          or(
-            isNull(communityMessageSeq.nextSeq),
-            gt(communityMessageSeq.nextSeq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
-          ),
-          ...homeUnreadMessageConditions(db, userId, ids, mode),
-        ),
-      )
-      .groupBy(communityChannel.id)
+      .where(and(
+        or(isNull(communityMessageSeq.nextSeq), gt(communityMessageSeq.nextSeq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`)),
+        ...homeUnreadMessageConditions(db, userId, ids, mentionsOnly),
+      ))
+      .groupBy(communityChannel.id),
+    (ids) => probePassiveHomeUnreadChannels(db, userId, ids),
   );
 }
 
@@ -830,7 +790,7 @@ export async function listEligibleUnreadGroupDmThreads(
 
   const allIds: string[] = [];
   const mentionsIds: string[] = [];
-  const nothingIdSet = new Set<string>();
+  const passiveIds: string[] = [];
   const parentByThreadId = new Map<string, string>();
   for (const ch of candidates) {
     if (ch.serverId !== null || ch.type !== "thread" || !ch.parentChannelId) continue;
@@ -842,19 +802,20 @@ export async function listEligibleUnreadGroupDmThreads(
     if (level === "nothing" && !includePassive) continue;
     parentByThreadId.set(ch.id, ch.parentChannelId);
     if (level === "all") allIds.push(ch.id);
-    else if (level === "mentions") mentionsIds.push(ch.id);
-    else if (level === "nothing") {
-      allIds.push(ch.id);
-      nothingIdSet.add(ch.id);
+    else if (level === "mentions") {
+      mentionsIds.push(ch.id);
+      if (includePassive) passiveIds.push(ch.id);
+    } else if (level === "nothing") {
+      passiveIds.push(ch.id);
     }
   }
-  if (allIds.length === 0 && mentionsIds.length === 0) return [];
+  if (allIds.length === 0 && mentionsIds.length === 0 && passiveIds.length === 0) return [];
 
-  const runBatch = (ids: string[], mode: UnreadAggregationMode) =>
+  const runBatch = (ids: string[], mentionsOnly: boolean) =>
     db
       .select({
         channelId: communityChannel.id,
-        ...unreadAggregateColumns(userId, mode),
+        ...unreadAggregateColumns(),
       })
       .from(communityChannel)
       .leftJoin(
@@ -876,21 +837,18 @@ export async function listEligibleUnreadGroupDmThreads(
             isNull(communityMessageSeq.nextSeq),
             gt(communityMessageSeq.nextSeq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
           ),
-          ...homeUnreadMessageConditions(db, userId, ids, mode),
+          ...homeUnreadMessageConditions(db, userId, ids, mentionsOnly),
         ),
       )
       .groupBy(communityChannel.id);
 
-  const mentionsMode: UnreadAggregationMode = includePassive ? "mentions-passive" : "mentions";
-  const [allRows, mentionRows] = await Promise.all([
-    allIds.length > 0 ? runBatch(allIds, "all") : Promise.resolve([]),
-    mentionsIds.length > 0 ? runBatch(mentionsIds, mentionsMode) : Promise.resolve([]),
+  const [allRows, mentionRows, passiveRows] = await Promise.all([
+    allIds.length > 0 ? runBatch(allIds, false) : Promise.resolve([]),
+    mentionsIds.length > 0 ? runBatch(mentionsIds, true) : Promise.resolve([]),
+    passiveIds.length > 0 ? probePassiveHomeUnreadChannels(db, userId, passiveIds, { unarchivedOnly: true }) : Promise.resolve([]),
   ]);
 
-  return [
-    ...allRows.map((row) => normalizePassiveUnreadRow(row, "all", nothingIdSet)),
-    ...mentionRows.map((row) => normalizePassiveUnreadRow(row, mentionsMode, nothingIdSet)),
-  ].flatMap((row) => {
+  return mergeActiveAndPassiveUnreadRows([...allRows, ...mentionRows], passiveRows).flatMap((row) => {
     const parentChannelId = parentByThreadId.get(row.channelId);
     return parentChannelId ? [{ ...row, parentChannelId }] : [];
   });

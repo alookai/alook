@@ -217,7 +217,6 @@ describe("account attention snapshot", () => {
       serverId: "s1",
       parentChannelId: "forum1",
       ordinaryUnread: false,
-      passiveUnread: true,
       lastUnreadSeq: 7,
       lastAttentionSeq: 7,
       attentionCount: 3,

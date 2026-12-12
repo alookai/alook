@@ -155,12 +155,9 @@ export function handleMessageCreate(
     )
   }
 
-  // 3) Live channel-sidebar unread dot is NO LONGER flipped here.
-  //    Unread is per-recipient and mute-gated on the server now, so it
-  //    rides the dedicated `community:unread.bump` event (below) — a
-  //    muted (`nothing`/unmentioned-`mentions`) channel must NOT light
-  //    an unread dot even though its `message.create` still arrives
-  //    (mute ≠ blindness: content syncs, the badge does not).
+  // 3) Live sidebar/picker unread dots are driven by per-recipient
+  //    `community:unread.bump` (active for Inbox/OS alerts, or `passive: true`
+  //    for muted/unmentioned picker dots), not `message.create`.
 
   // Note: no auto-mark-read here. See #3 — the
   // IntersectionObserver in `useChannelWatermark` advances the

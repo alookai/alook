@@ -318,7 +318,7 @@ async function resolveAudienceAndWake(
     ? []
     : core.notificationUserIds.filter((id) => {
         const state = eligibility.get(id)
-        return Boolean(state?.isReadable && state.isUnread && !allowed(id))
+        return Boolean(state?.isReadable && state.isUnread && !state.isBot && !allowed(id))
       })
   const mentionUserIds = isSystemMessage
     ? []

@@ -15,6 +15,7 @@ import {
 } from "../../src/db/community-schema";
 import { user } from "../../src/db/schema";
 import { getAccountAttentionProjection } from "../../src/db/queries/community/attention";
+import { listEligibleUnreadChannels } from "../../src/db/queries/community/inbox";
 import { listUnreadMentions, listUnreadMentionScopes } from "../../src/db/queries/community/mention";
 import { loadUserNotificationSettingLookup } from "../../src/db/queries/community/notification-eligibility";
 import {
@@ -483,6 +484,191 @@ describe("HTTP account attention muted mention suppression", () => {
       sqlite.prepare("UPDATE community_read_state SET last_read_seq = 4, last_read_message_id = 'm_mix_4', last_read_at = '2026-01-02T00:04:00.000Z' WHERE id = 'rs_mix_2'").run();
       const afterFullRead = await getAccountAttentionProjection(db, "viewer", 50);
       expect(afterFullRead.scopes.find((s) => s.scopeId === "ch_mentions_mixed")).toBeUndefined();
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("omits passiveUnread on mentionScopeRows-only non-participating threads so dismissing the mention clears the dot", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await db.insert(user).values([
+        { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001" },
+        { id: "author", name: "Author", email: "author@example.test", discriminator: "0002" },
+      ]).run();
+      await db.insert(communityServer).values({
+        id: "srv_1",
+        name: "Workspace",
+        discriminator: "0001",
+        ownerId: "viewer",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }).run();
+      await db.insert(communityServerMember).values([
+        { id: "sm_viewer", serverId: "srv_1", userId: "viewer", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
+        { id: "sm_author", serverId: "srv_1", userId: "author", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
+      ]).run();
+      await db.insert(communityChannel).values({
+        id: "ch_parent",
+        serverId: "srv_1",
+        name: "general",
+        type: "text",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }).run();
+      await db.insert(communityMessage).values({
+        id: "m_opener",
+        channelId: "ch_parent",
+        authorId: "author",
+        content: "Thread starter",
+        seq: 1,
+        createdAt: "2026-01-02T00:00:00.000Z",
+      }).run();
+      await db.insert(communityReadState).values({
+        id: "rs_parent",
+        userId: "viewer",
+        channelId: "ch_parent",
+        lastReadMessageId: "m_opener",
+        lastReadAt: "2026-01-02T00:00:00.000Z",
+        lastReadSeq: 1,
+      }).run();
+      await db.insert(communityChannel).values({
+        id: "th_non_part",
+        serverId: "srv_1",
+        name: "Thread starter",
+        type: "thread",
+        parentChannelId: "ch_parent",
+        parentMessageId: "m_opener",
+        createdAt: "2026-01-02T00:00:00.000Z",
+      }).run();
+      await db.insert(communityMessage).values({
+        id: "m_ping",
+        channelId: "th_non_part",
+        authorId: "author",
+        content: "ping @Viewer#0001",
+        seq: 1,
+        createdAt: "2026-01-02T00:01:00.000Z",
+      }).run();
+      await db.insert(communityMention).values({
+        id: "men_non_part",
+        messageId: "m_ping",
+        userId: "viewer",
+        kind: "mention",
+        read: 0,
+        createdAt: "2026-01-02T00:01:00.000Z",
+      }).run();
+
+      const snapshot = await getAccountAttentionProjection(db, "viewer", 50);
+      const threadScope = snapshot.scopes.find((s) => s.scopeId === "th_non_part");
+      expect(threadScope).toEqual({
+        scopeId: "th_non_part",
+        channelId: "th_non_part",
+        serverId: "srv_1",
+        parentChannelId: "ch_parent",
+        ordinaryUnread: false,
+        lastUnreadSeq: 1,
+        lastAttentionSeq: 1,
+        attentionCount: 1,
+      });
+      expect(threadScope?.passiveUnread).toBeUndefined();
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("probes muted and mentions-only backlogs in O(1) per channel via LIMIT 1 without COUNT(*) or mention EXISTS", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await db.insert(user).values([
+        { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001" },
+        { id: "author", name: "Author", email: "author@example.test", discriminator: "0002" },
+      ]).run();
+      await db.insert(communityServer).values({
+        id: "srv_1",
+        name: "Workspace",
+        discriminator: "0001",
+        ownerId: "viewer",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }).run();
+      await db.insert(communityServerMember).values([
+        { id: "sm_viewer", serverId: "srv_1", userId: "viewer", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
+        { id: "sm_author", serverId: "srv_1", userId: "author", role: "member", joinedAt: "2026-01-01T00:00:00.000Z" },
+      ]).run();
+      await db.insert(communityChannel).values([
+        { id: "ch_muted_rs", serverId: "srv_1", name: "muted-with-rs", type: "text", createdAt: "2026-01-01T00:00:00.000Z" },
+        { id: "ch_muted_no_rs", serverId: "srv_1", name: "muted-no-rs", type: "text", createdAt: "2026-01-01T00:00:00.000Z" },
+        { id: "ch_mentions_backlog", serverId: "srv_1", name: "mentions-backlog", type: "text", createdAt: "2026-01-01T00:00:00.000Z" },
+      ]).run();
+      await db.insert(communityNotificationSetting).values([
+        { id: "ns_m1", userId: "viewer", channelId: "ch_muted_rs", level: "nothing" },
+        { id: "ns_m2", userId: "viewer", channelId: "ch_muted_no_rs", level: "nothing" },
+        { id: "ns_m3", userId: "viewer", channelId: "ch_mentions_backlog", level: "mentions" },
+      ]).run();
+      await db.insert(communityReadState).values({
+        id: "rs_m1",
+        userId: "viewer",
+        channelId: "ch_muted_rs",
+        lastReadMessageId: "m_rs_1",
+        lastReadAt: "2026-01-02T00:00:01.000Z",
+        lastReadSeq: 1,
+      }).run();
+      const backlog = [];
+      for (let seq = 1; seq <= 40; seq++) {
+        const ts = `2026-01-02T00:00:${String(seq).padStart(2, "0")}.000Z`;
+        backlog.push(
+          { id: `m_rs_${seq}`, channelId: "ch_muted_rs", authorId: "author", content: `muted ${seq}`, seq, createdAt: ts },
+          { id: `m_nors_${seq}`, channelId: "ch_muted_no_rs", authorId: "author", content: `nors ${seq}`, seq, createdAt: ts },
+          { id: `m_men_${seq}`, channelId: "ch_mentions_backlog", authorId: "author", content: `plain ${seq}`, seq, createdAt: ts },
+        );
+      }
+      await db.insert(communityMessage).values(backlog).run();
+
+      const capturedSql: Array<{ sql: string; plan: string[] }> = [];
+      const origPrepare = sqlite.prepare.bind(sqlite);
+      sqlite.prepare = ((sqlText: string) => {
+        const stmt = origPrepare(sqlText);
+        if (/SELECT/i.test(sqlText) && !/EXPLAIN/i.test(sqlText)) {
+          const origAll = stmt.all.bind(stmt);
+          stmt.all = ((...args: unknown[]) => {
+            const planRows = origPrepare(`EXPLAIN QUERY PLAN ${sqlText}`).all(...args) as Array<{ detail: string }>;
+            capturedSql.push({ sql: sqlText, plan: planRows.map((row) => row.detail) });
+            return origAll(...args);
+          }) as typeof stmt.all;
+        }
+        return stmt;
+      }) as typeof sqlite.prepare;
+
+      try {
+        // Exercise explicit visibleChannelIds branch with includePassive: true (also covers route fallback).
+        const rows = await listEligibleUnreadChannels(
+          db,
+          "viewer",
+          ["ch_muted_rs", "ch_muted_no_rs", "ch_mentions_backlog"],
+          { includePassive: true },
+        );
+        expect(rows.map((r) => ({ id: r.channelId, seq: r.lastUnreadSeq, ordinary: r.ordinaryUnread, count: r.unreadCount }))
+          .sort((a, b) => a.id.localeCompare(b.id)))
+          .toEqual([
+            { id: "ch_mentions_backlog", seq: 40, ordinary: false, count: 0 },
+            { id: "ch_muted_no_rs", seq: 40, ordinary: false, count: 0 },
+            { id: "ch_muted_rs", seq: 40, ordinary: false, count: 0 },
+          ]);
+
+        // Passive probe uses LIMIT 1 scalar index seeks without COUNT(*) or community_mention EXISTS.
+        const passiveProbe = capturedSql.find((entry) => entry.sql.includes("passive_msg"));
+        expect(passiveProbe).toBeDefined();
+        expect(passiveProbe!.sql).toMatch(/ORDER BY passive_msg\.seq DESC\s+LIMIT 1/i);
+        expect(passiveProbe!.sql).toMatch(/ORDER BY passive_msg\.created_at DESC\s+LIMIT 1/i);
+        expect(passiveProbe!.sql).not.toMatch(/COUNT\(/i);
+        expect(passiveProbe!.sql).not.toMatch(/community_mention/i);
+        expect(passiveProbe!.plan.some((line) => line.includes("idx_message_channel_seq"))).toBe(true);
+        expect(passiveProbe!.plan.some((line) => line.includes("idx_message_channel_created"))).toBe(true);
+
+        // No GROUP BY / COUNT(*) aggregation ran for the muted-only channels when no `all`-level channels exist.
+        const activeAggQueries = capturedSql.filter((entry) => /GROUP BY/i.test(entry.sql));
+        expect(activeAggQueries).toHaveLength(1); // Only the mentions-level query (with hasAttentionSql in WHERE)
+        expect(activeAggQueries[0]!.sql).toMatch(/EXISTS\s*\(/i);
+      } finally {
+        sqlite.prepare = origPrepare;
+      }
     } finally {
       sqlite.close();
     }

@@ -174,7 +174,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     timeline,
     isStopping: () => stopping,
     getBroker: () => brokerRef,
-    getLocalClones: () => localClonesRef?.runtime ?? null,
+    getLocalClones: () => localClonesRef,
     getManager: () => managerRef,
     getChannel: () => channelRef,
     invalidateAgentUnreadBoundary,
@@ -239,6 +239,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onCloneProviderQuota: ({ agentId, backendId, quota }) => {
       telemetry.handleProviderQuota({ agentId, backendId, quota });
     },
+    ...(opts.cloneIdleTimeoutMs !== undefined ? { idleTimeoutMs: opts.cloneIdleTimeoutMs } : {}),
     log,
   });
   localClonesRef = localClones;
@@ -380,6 +381,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     log,
     isStopping: () => stopping,
     getFollowWatchdog: () => followSync.getWatchdog(),
+    getManager: () => managerRef,
+    getLocalClones: () => localClonesRef,
     invalidateAgentUnreadBoundary,
     refreshMachineQuotas: telemetry.refreshMachineQuotas,
   });

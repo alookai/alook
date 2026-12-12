@@ -581,6 +581,24 @@ describe("planCommittedMessage", () => {
     expect(plan.pushUserIds).toEqual([])
   })
 
+  it("excludes readable unread muted and mention-only bots from unreadPassiveUserIds", async () => {
+    mockResolveRecipients.mockResolvedValue(["author_1", "u_all", "bot_muted", "bot_mentions"])
+    mockResolveNotificationRecipients.mockResolvedValue(["author_1", "u_all", "bot_muted", "bot_mentions"])
+    mockFindWakeCandidates.mockResolvedValue([])
+    mockResolveEligibility.mockResolvedValue(new Map([
+      ["author_1", state()],
+      ["u_all", state({ currentLevel: "nothing", isBot: false })],
+      ["bot_muted", state({ currentLevel: "nothing", isBot: true })],
+      ["bot_mentions", state({ currentLevel: "mentions", hasAttention: false, isBot: true })],
+    ]))
+    const plan = await planCommittedMessage({} as never, "msg_1")
+    expect(plan.unreadPlainUserIds).toEqual([])
+    expect(plan.unreadMentionUserIds).toEqual([])
+    expect(plan.unreadPassiveUserIds).toEqual(["u_all"])
+    expect(plan.wakeBotUserIds).toEqual([])
+    expect(plan.pushUserIds).toEqual([])
+  })
+
   it("accepts only an in-scope structural participant outcome", async () => {
     const plan = await planCommittedMessage(
       {} as never,

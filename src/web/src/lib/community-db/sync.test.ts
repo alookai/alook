@@ -30,6 +30,7 @@ import { writeCommunityProfilePatches } from "@/lib/community/social/profile-see
 import { decodeCommunityReadResponse } from "@/lib/community/read-response"
 
 import { writeCommunityCollectionRows } from "./write"
+import { applySoftDeletedMessageToDb } from "./sync-ws-project"
 import { applyTypingIndicator } from "@/lib/community/messages/typing"
 
 const pendingApproval = { friendshipId: "friendship", status: "pending" as const, waitingOn: null, otherProfile: { id: "approval", name: "Approval", discriminator: "0004", image: null, avatarVersion: 1 }, botProfile: { id: "bot", name: "Bot", discriminator: "0005", image: null, avatarVersion: 1 } }
@@ -3831,5 +3832,61 @@ describe("revision tracking and typing membership lookup", () => {
 
     expect(db.collections.channels.get("th-1")?.lastMessageAt).toBe(newerIncomingAt)
     expect(db.collections.channels.get("th-1")?.messageCount).toBe(3)
+  })
+
+  it("requests attention reconcile on soft-delete in a passiveUnread-only scope and clears mention-only scopes when dismissed", async () => {
+    const db = await registry()
+    ingestAttentionSnapshot(db, {
+      included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
+      resources: resourceBundleFixture({ viewerId: db.accountId! }),
+      scopes: [
+        {
+          scopeId: "ch-muted",
+          channelId: "ch-muted",
+          serverId: "s1",
+          parentChannelId: null,
+          ordinaryUnread: false,
+          passiveUnread: true,
+          lastUnreadSeq: 2,
+          lastAttentionSeq: null,
+          attentionCount: 0,
+        },
+        {
+          scopeId: "th-mention",
+          channelId: "th-mention",
+          serverId: "s1",
+          parentChannelId: "forum-1",
+          ordinaryUnread: false,
+          lastUnreadSeq: 4,
+          lastAttentionSeq: 4,
+          attentionCount: 1,
+        },
+      ],
+      items: [
+        {
+          id: "mention:men-1",
+          kind: "mention",
+          sourceId: "men-1",
+          scopeId: "th-mention",
+          messageId: "m-mention",
+          actorUserId: "peer",
+          createdAt: "2026-10-08T00:02:00.000Z",
+        },
+      ],
+      limit: 100,
+      truncated: false,
+    })
+
+    // Soft-deleting a message in a passiveUnread-only channel requires attention reconciliation.
+    const needsReconcile = applySoftDeletedMessageToDb(db, {
+      channelId: "ch-muted",
+      messageId: "m-passive",
+      deletedAt: "2026-10-08T00:05:00.000Z",
+    })
+    expect(needsReconcile).toBe(true)
+
+    // Dismissing the only mention on a mentionScopeRows-only non-participating thread clears the scope optimistically.
+    removeAttentionItemsOptimistically(db, (item) => item.id === "mention:men-1")
+    expect(db.collections.attentionScopes.get("th-mention")).toBeUndefined()
   })
 })

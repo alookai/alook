@@ -128,6 +128,8 @@ export interface CreateDaemonOptions {
   tickIntervalMs?: number;
   /** Override the non-idle `agent_activity` self-heal interval (primarily for tests; default 30_000ms). */
   activityReassertMs?: number;
+  /** Override local clone idle hibernation timeout (primarily for tests; default 15m). */
+  cloneIdleTimeoutMs?: number;
   /** Called when the server rejects our machine key (fatal — no reconnect). */
   onAuthRejected?: () => void;
   /** Optional machine metadata surfaced in the ready frame. */
