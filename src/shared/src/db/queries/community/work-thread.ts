@@ -598,6 +598,7 @@ export async function completeWorkTurn(
     externalSessionId?: string;
     usage?: WorkSessionUsage;
     error?: string;
+    requireActiveTurn?: boolean;
   },
 ): Promise<CompleteWorkTurnResult | null> {
   const existing = await getWorkThreadByChannelId(db, input.channelId);
@@ -607,6 +608,9 @@ export async function completeWorkTurn(
   const prior = await getMessageByAuthorAndNonce(db, existing.ownerUserId, clientNonce);
   if (prior) {
     return { isDuplicate: true, messageId: prior.id, seq: prior.seq, thread: existing };
+  }
+  if (input.requireActiveTurn && existing.activeTurnId !== input.turnId) {
+    return null;
   }
 
   const now = new Date().toISOString();
@@ -966,3 +970,9 @@ export async function getWorkThreadAttachmentById(
     .limit(1);
   return rows[0]?.attachment ?? null;
 }
+
+export {
+  reconcileUnsyncedLocalWorkTurn,
+  type ReconcileUnsyncedLocalWorkTurnInput,
+  type ReconcileUnsyncedLocalWorkTurnResult,
+} from "./work-thread-local-sync";

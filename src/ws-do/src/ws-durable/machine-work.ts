@@ -13,6 +13,7 @@ import {
   truncateUtf8,
   utf8ByteLength,
   type CommunityMessageCreate,
+  type WorkAttachmentRef,
   type WorkLiveTurnSnapshot,
   type WorkTurnEmbed,
 } from "@alook/shared"
@@ -148,6 +149,25 @@ export async function handleMachineWorkFetch(
       return Response.json(await waitPromise)
     }
 
+    if (cmd.type === "work:respond") {
+      if (cmd.skipDaemonForward) {
+        if (state) {
+          const live = state.liveTurns.get(cmd.channelId)
+          if (live && live.turnId === cmd.turnId) {
+            live.pendingInput = null
+            live.sessionPhase = "running"
+          }
+          const dispatched = state.dispatchedTurns.get(cmd.channelId)
+          if (dispatched && dispatched.turnId === cmd.turnId) {
+            dispatched.status = "running"
+          }
+        }
+        return Response.json({ sent: 0, unsupported: 0, skipped: true })
+      }
+      const { skipDaemonForward: _skip, ...wireCmd } = cmd
+      return Response.json(forward(JSON.stringify(wireCmd)))
+    }
+
     if (cmd.type === "work:send" && state) {
       state.lifecycleEpoch += 1
       setLiveTurn(state, {
@@ -183,6 +203,137 @@ export async function handleMachineWorkFetch(
   }
 
   return null
+}
+
+type BroadcastableWorkMessage = {
+  id: string
+  seq: number
+  authorId: string
+  createdAt: string
+  content: string
+  embeds?: string | null
+  clientNonce?: string | null
+  authorProfile?: {
+    resourceProfile: {
+      id: string
+      name: string
+      discriminator: string
+      avatar: string | null
+      avatarVersion: number
+    }
+  } | null
+}
+
+async function broadcastAssistantWorkMessage(
+  context: WsDurableContext,
+  userId: string,
+  channelId: string,
+  message: BroadcastableWorkMessage,
+): Promise<void> {
+  if (!message.authorProfile) return
+  const profile = message.authorProfile.resourceProfile
+  let parsedEmbeds: unknown[] | undefined
+  if (message.embeds) {
+    try {
+      const raw = JSON.parse(message.embeds) as unknown
+      if (Array.isArray(raw)) parsedEmbeds = raw
+    } catch { /* ignore malformed */ }
+  }
+  const buildMessageCreate = (content: string, embeds?: unknown[]): CommunityMessageCreate => ({
+    type: WS_EVENTS.MESSAGE_CREATE,
+    channelId,
+    message: {
+      id: message.id,
+      channelId,
+      seq: message.seq,
+      authorId: message.authorId,
+      authorName: profile.name,
+      authorAvatar: profile.avatar,
+      authorAvatarVersion: profile.avatarVersion,
+      createdAt: message.createdAt,
+      type: "chat",
+      content,
+      replyToId: null,
+      clientNonce: null,
+      attachments: [],
+      ...(embeds ? { embeds } : {}),
+    },
+    profiles: [profile],
+  })
+  const primaryEmbed = parsedEmbeds?.[0] && typeof parsedEmbeds[0] === "object"
+    ? (parsedEmbeds[0] as WorkTurnEmbed)
+    : undefined
+  const slimEmbed = primaryEmbed ? clampWorkTurnEmbed(primaryEmbed, 8_192) : undefined
+  const minimalEmbed: WorkTurnEmbed | undefined = primaryEmbed
+    ? clampWorkTurnEmbed({ ...primaryEmbed, blocks: [] }, 1_024)
+    : undefined
+  let msgEvent = buildMessageCreate(message.content, parsedEmbeds)
+  if (!encodeCommunityBrowserEvent(msgEvent).ok && slimEmbed) {
+    msgEvent = buildMessageCreate(message.content, [slimEmbed])
+  }
+  if (!encodeCommunityBrowserEvent(msgEvent).ok) {
+    const preservedEmbeds = minimalEmbed ? [minimalEmbed] : undefined
+    for (const byteBudget of [32_000, 12_000, 4_000, 512]) {
+      const preview = truncateUtf8(message.content, byteBudget)
+      msgEvent = buildMessageCreate(preview, preservedEmbeds)
+      if (encodeCommunityBrowserEvent(msgEvent).ok) break
+    }
+  }
+  if (encodeCommunityBrowserEvent(msgEvent).ok) {
+    await notifyUserDO(context, userId, msgEvent)
+  }
+}
+
+async function broadcastUserWorkMessage(
+  context: WsDurableContext,
+  userId: string,
+  channelId: string,
+  message: BroadcastableWorkMessage,
+  attachments?: WorkAttachmentRef[],
+  clientNonce?: string | null,
+): Promise<void> {
+  if (!message.authorProfile) return
+  const profile = message.authorProfile.resourceProfile
+  const formattedAttachments = attachments?.map((att) => ({
+    id: att.id,
+    name: att.filename,
+    url: `/api/community/attachments/${att.id}`,
+    thumbnailUrl: null,
+    contentType: att.contentType,
+    sizeBytes: att.size,
+    width: null,
+    height: null,
+  })) ?? []
+  const buildUserEvent = (content: string): CommunityMessageCreate => ({
+    type: WS_EVENTS.MESSAGE_CREATE,
+    channelId,
+    message: {
+      id: message.id,
+      channelId,
+      seq: message.seq,
+      authorId: message.authorId,
+      authorName: profile.name,
+      authorAvatar: profile.avatar,
+      authorAvatarVersion: profile.avatarVersion,
+      createdAt: message.createdAt,
+      type: "chat",
+      content,
+      replyToId: null,
+      clientNonce: clientNonce ?? null,
+      attachments: formattedAttachments,
+    },
+    profiles: [profile],
+  })
+  let userMsgEvent = buildUserEvent(message.content)
+  if (!encodeCommunityBrowserEvent(userMsgEvent).ok) {
+    for (const byteBudget of [32_000, 12_000, 4_000, 512]) {
+      userMsgEvent = buildUserEvent(truncateUtf8(message.content, byteBudget))
+      if (encodeCommunityBrowserEvent(userMsgEvent).ok) break
+    }
+  }
+  if (encodeCommunityBrowserEvent(userMsgEvent).ok) {
+    await notifyUserDO(context, userId, userMsgEvent)
+  }
 }
 
 function isWorkUplinkType(parsed: unknown): boolean {
@@ -472,7 +623,8 @@ export async function handleWorkUplinkFrame(
       const live = state.liveTurns.get(frame.channelId)
       if (live && live.turnId === frame.turnId) state.liveTurns.delete(frame.channelId)
     }
-    let committed: Awaited<ReturnType<typeof queries.communityWorkThread.completeWorkTurn>>
+    let committed: Awaited<ReturnType<typeof queries.communityWorkThread.completeWorkTurn>> = null
+    let reconciledLocal: Awaited<ReturnType<typeof queries.communityWorkThread.reconcileUnsyncedLocalWorkTurn>> = null
     try {
       committed = await queries.communityWorkThread.completeWorkTurn(db, {
         channelId: frame.channelId,
@@ -487,7 +639,25 @@ export async function handleWorkUplinkFrame(
         externalSessionId: frame.externalSessionId,
         usage: frame.usage,
         error: frame.error,
+        ...(frame.localOrigin ? { requireActiveTurn: true } : {}),
       })
+      if (!committed && frame.localOrigin) {
+        reconciledLocal = await queries.communityWorkThread.reconcileUnsyncedLocalWorkTurn(db, {
+          channelId: frame.channelId,
+          machineId: identity.machineId,
+          turnId: frame.turnId,
+          status: frame.status,
+          blocks: frame.blocks,
+          finalText: frame.finalText,
+          resolvedModel: frame.resolvedModel,
+          resolvedEffort: frame.resolvedEffort,
+          gitBranch: frame.gitBranch,
+          externalSessionId: frame.externalSessionId,
+          usage: frame.usage,
+          error: frame.error,
+          localOrigin: frame.localOrigin,
+        })
+      }
     } finally {
       if (state) {
         const liveAfter = state.liveTurns.get(frame.channelId)
@@ -496,70 +666,45 @@ export async function handleWorkUplinkFrame(
         if (dispatchedAfter && dispatchedAfter.turnId === frame.turnId) state.dispatchedTurns.delete(frame.channelId)
       }
     }
-    if (!committed) return true
+    if (!committed && !reconciledLocal) return true
+    if (reconciledLocal?.alreadyPersisted) return true
 
-    if (!committed.isDuplicate && committed.message.authorProfile) {
-      const profile = committed.message.authorProfile.resourceProfile
-      let parsedEmbeds: unknown[] | undefined
-      if (committed.message.embeds) {
-        try {
-          const raw = JSON.parse(committed.message.embeds) as unknown
-          if (Array.isArray(raw)) parsedEmbeds = raw
-        } catch { /* ignore malformed */ }
+    const isDuplicate = committed ? committed.isDuplicate : false
+    const thread = committed ? committed.thread : reconciledLocal!.thread
+
+    if (reconciledLocal && !reconciledLocal.alreadyPersisted) {
+      if (reconciledLocal.userMessage) {
+        await broadcastUserWorkMessage(
+          context,
+          identity.userId,
+          thread.channelId,
+          reconciledLocal.userMessage,
+          reconciledLocal.userAttachments,
+          reconciledLocal.userMessage.clientNonce ?? null,
+        )
       }
-      const buildMessageCreate = (content: string, embeds?: unknown[]): CommunityMessageCreate => ({
-        type: WS_EVENTS.MESSAGE_CREATE,
-        channelId: committed.thread.channelId,
-        message: {
-          id: committed.message.id,
-          channelId: committed.thread.channelId,
-          seq: committed.message.seq,
-          authorId: committed.message.authorId,
-          authorName: profile.name,
-          authorAvatar: profile.avatar,
-          authorAvatarVersion: profile.avatarVersion,
-          createdAt: committed.message.createdAt,
-          type: "chat",
-          content,
-          replyToId: null,
-          clientNonce: null,
-          attachments: [],
-          ...(embeds ? { embeds } : {}),
-        },
-        profiles: [profile],
-      })
-      const primaryEmbed = parsedEmbeds?.[0] && typeof parsedEmbeds[0] === "object"
-        ? (parsedEmbeds[0] as WorkTurnEmbed)
-        : undefined
-      const slimEmbed = primaryEmbed ? clampWorkTurnEmbed(primaryEmbed, 8_192) : undefined
-      const minimalEmbed: WorkTurnEmbed | undefined = primaryEmbed
-        ? clampWorkTurnEmbed({ ...primaryEmbed, blocks: [] }, 1_024)
-        : undefined
-      let msgEvent = buildMessageCreate(committed.message.content, parsedEmbeds)
-      if (!encodeCommunityBrowserEvent(msgEvent).ok && slimEmbed) {
-        // Fit within 64 KiB browser WS frame by compacting tool previews in the live push (full embed remains in D1).
-        msgEvent = buildMessageCreate(committed.message.content, [slimEmbed])
+      if (reconciledLocal.assistantMessage) {
+        await broadcastAssistantWorkMessage(
+          context,
+          identity.userId,
+          thread.channelId,
+          reconciledLocal.assistantMessage,
+        )
       }
-      if (!encodeCommunityBrowserEvent(msgEvent).ok) {
-        // Multi-byte or heavily escaped finalText can exceed 64 KiB: preserve the work_turn discriminator
-        // embed while trimming the live WS content preview (full content + embed stay intact in D1).
-        const preservedEmbeds = minimalEmbed ? [minimalEmbed] : undefined
-        for (const byteBudget of [32_000, 12_000, 4_000, 512]) {
-          const preview = truncateUtf8(committed.message.content, byteBudget)
-          msgEvent = buildMessageCreate(preview, preservedEmbeds)
-          if (encodeCommunityBrowserEvent(msgEvent).ok) break
-        }
-      }
-      if (encodeCommunityBrowserEvent(msgEvent).ok) {
-        await notifyUserDO(context, identity.userId, msgEvent)
-      }
+    } else if (committed && !committed.isDuplicate) {
+      await broadcastAssistantWorkMessage(
+        context,
+        identity.userId,
+        thread.channelId,
+        committed.message,
+      )
     }
 
     await notifyUserDO(context, identity.userId, {
       type: WS_EVENTS.WORK_THREAD_UPDATED,
-      channelId: committed.thread.channelId,
+      channelId: thread.channelId,
       thread: {
-        ...queries.communityWorkThread.toWorkThreadSummary(committed.thread),
+        ...queries.communityWorkThread.toWorkThreadSummary(thread),
         pendingInput: null,
         sessionPhase: "warm",
       },
@@ -567,15 +712,15 @@ export async function handleWorkUplinkFrame(
 
     // Auto-drain next queued follow-up prompt after a normal completed turn (never after Stop/interrupted).
     if (
-      !committed.isDuplicate
+      !isDuplicate
       && frame.status === "completed"
-      && (committed.thread.queuedPrompts?.length ?? 0) > 0
+      && (thread.queuedPrompts?.length ?? 0) > 0
       && ws
       && ws.readyState === WebSocket.OPEN
     ) {
       const nextTurnId = crypto.randomUUID().replaceAll("-", "").slice(0, 21)
       const popped = await queries.communityWorkThread.popAndStartQueuedWorkTurn(db, {
-        channelId: committed.thread.channelId,
+        channelId: thread.channelId,
         machineId: identity.machineId,
         turnId: nextTurnId,
       })
@@ -599,41 +744,13 @@ export async function handleWorkUplinkFrame(
             sockets: new Set([ws]),
           })
         }
-        if (popped.message.authorProfile) {
-          const p = popped.message.authorProfile.resourceProfile
-          const userMsgEvent: CommunityMessageCreate = {
-            type: WS_EVENTS.MESSAGE_CREATE,
-            channelId: popped.thread.channelId,
-            message: {
-              id: popped.message.id,
-              channelId: popped.thread.channelId,
-              seq: popped.message.seq,
-              authorId: popped.message.authorId,
-              authorName: p.name,
-              authorAvatar: p.avatar,
-              authorAvatarVersion: p.avatarVersion,
-              createdAt: popped.message.createdAt,
-              type: "chat",
-              content: popped.message.content,
-              replyToId: null,
-              clientNonce: null,
-              attachments: popped.prompt.attachments?.map((att) => ({
-                id: att.id,
-                name: att.filename,
-                url: `/api/community/attachments/${att.id}`,
-                thumbnailUrl: null,
-                contentType: att.contentType,
-                sizeBytes: att.size,
-                width: null,
-                height: null,
-              })) ?? [],
-            },
-            profiles: [p],
-          }
-          if (encodeCommunityBrowserEvent(userMsgEvent).ok) {
-            await notifyUserDO(context, identity.userId, userMsgEvent)
-          }
-        }
+        await broadcastUserWorkMessage(
+          context,
+          identity.userId,
+          popped.thread.channelId,
+          popped.message,
+          popped.prompt.attachments,
+        )
         await notifyUserDO(context, identity.userId, {
           type: WS_EVENTS.WORK_THREAD_UPDATED,
           channelId: popped.thread.channelId,

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { WORK_THREAD_HEADER } from "@alook/shared"
+import { WORK_LOCAL_MACHINE_HEADER, WORK_THREAD_HEADER } from "@alook/shared"
 
 const mocks = vi.hoisted(() => ({
   getCloudflareContext: vi.fn(),
@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   createWorkThread: vi.fn(),
   startWorkTurn: vi.fn(),
   failWorkTurn: vi.fn(),
+  setWorkThreadWaitingInput: vi.fn(),
   updateWorkThreadMeta: vi.fn(),
   enqueueWorkPrompt: vi.fn(),
   dequeueWorkPrompt: vi.fn(),
@@ -68,6 +69,7 @@ vi.mock("@alook/shared", async (original) => {
         createWorkThread: mocks.createWorkThread,
         startWorkTurn: mocks.startWorkTurn,
         failWorkTurn: mocks.failWorkTurn,
+        setWorkThreadWaitingInput: mocks.setWorkThreadWaitingInput,
         updateWorkThreadMeta: mocks.updateWorkThreadMeta,
         enqueueWorkPrompt: mocks.enqueueWorkPrompt,
         dequeueWorkPrompt: mocks.dequeueWorkPrompt,
@@ -411,5 +413,180 @@ describe("work thread actor auth and /api/work/* routes", () => {
     )
     expect(archiveRes.status).toBe(200)
     expect(mocks.scheduleWorkSessionClose).toHaveBeenCalledWith(expect.anything(), "mach-1", "wt-1")
+  })
+
+  it("supports verified localDispatched sync on /send (send & steer) and /respond while enforcing X-Alook-Local-Machine-Id", async () => {
+    mocks.getWorkThreadForOwner.mockResolvedValue(sampleThread)
+    mocks.getMachineByIdForUser.mockResolvedValue({ id: "mach-1", status: "online" })
+
+    // 1. Verified localDispatched send uses client turnId, persists message, and skips DO work:send dispatch.
+    mocks.startWorkTurn.mockResolvedValueOnce({
+      thread: { ...sampleThread, status: "running", activeTurnId: "turn_local_1234" },
+      previous: {
+        status: "idle",
+        lastError: null,
+        runtime: sampleThread.runtime,
+        model: sampleThread.model,
+        effort: sampleThread.effort,
+        externalSessionId: sampleThread.externalSessionId,
+      },
+    })
+    mocks.createCommunityMessage.mockResolvedValueOnce({
+      ok: true,
+      row: { id: "m-local-1", seq: 1, channelId: "wt-1", content: "hello locally", createdAt: "2026-01-01T00:00:00.000Z" },
+      attachments: [],
+    })
+    const localSendRes = await sendTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/send", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [WORK_LOCAL_MACHINE_HEADER]: "mach-1",
+        },
+        body: JSON.stringify({
+          content: "hello locally",
+          turnId: "turn_local_1234",
+          localDispatched: true,
+        }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(localSendRes.status).toBe(201)
+    expect(await localSendRes.json()).toMatchObject({
+      turnId: "turn_local_1234",
+      localDispatched: true,
+    })
+    expect(mocks.startWorkTurn).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ turnId: "turn_local_1234" }),
+    )
+    expect(mocks.dispatchWorkCommand).not.toHaveBeenCalled()
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith("owner-1", expect.objectContaining({
+      type: "community:work_thread.updated",
+      channelId: "wt-1",
+    }))
+
+    // 2. Spoofed/mismatched X-Alook-Local-Machine-Id STILL dispatches work:send to DO.
+    mocks.startWorkTurn.mockResolvedValueOnce({
+      thread: { ...sampleThread, status: "running", activeTurnId: "turn_spoof_5678" },
+      previous: {
+        status: "idle",
+        lastError: null,
+        runtime: sampleThread.runtime,
+        model: sampleThread.model,
+        effort: sampleThread.effort,
+        externalSessionId: sampleThread.externalSessionId,
+      },
+    })
+    mocks.createCommunityMessage.mockResolvedValueOnce({
+      ok: true,
+      row: { id: "m-spoof-1", seq: 2, channelId: "wt-1", content: "spoof attempt", createdAt: "2026-01-01T00:00:01.000Z" },
+      attachments: [],
+    })
+    mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 1, unsupported: 0 } })
+    const spoofSendRes = await sendTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/send", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [WORK_LOCAL_MACHINE_HEADER]: "mach-wrong",
+        },
+        body: JSON.stringify({
+          content: "spoof attempt",
+          turnId: "turn_spoof_5678",
+          localDispatched: true,
+        }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(spoofSendRes.status).toBe(201)
+    expect(await spoofSendRes.json()).toMatchObject({
+      turnId: "turn_spoof_5678",
+      localDispatched: false,
+    })
+    expect(mocks.dispatchWorkCommand).toHaveBeenCalledWith(
+      expect.anything(),
+      "mach-1",
+      expect.objectContaining({ type: "work:send", turnId: "turn_spoof_5678" }),
+    )
+
+    // 3. Verified localDispatched steer persists message and skips DO work:steer dispatch.
+    mocks.dispatchWorkCommand.mockClear()
+    const busyThread = { ...sampleThread, status: "running" as const, activeTurnId: "turn_local_1234" }
+    mocks.getWorkThreadForOwner.mockResolvedValue(busyThread)
+    mocks.createCommunityMessage.mockResolvedValueOnce({
+      ok: true,
+      row: { id: "m-steer-local", seq: 3, channelId: "wt-1", content: "steer locally", createdAt: "2026-01-01T00:00:02.000Z" },
+      attachments: [],
+    })
+    const localSteerRes = await sendTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/send", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [WORK_LOCAL_MACHINE_HEADER]: "mach-1",
+        },
+        body: JSON.stringify({
+          content: "steer locally",
+          mode: "steer",
+          steerId: "steer_local_9999",
+          localDispatched: true,
+        }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(localSteerRes.status).toBe(201)
+    expect(await localSteerRes.json()).toMatchObject({
+      mode: "steer",
+      steerId: "steer_local_9999",
+      localDispatched: true,
+    })
+    expect(mocks.dispatchWorkCommand).not.toHaveBeenCalled()
+
+    // 4. Verified localDispatched respond transitions waiting_input -> running, sets skipDaemonForward: true, and broadcasts update.
+    mocks.broadcastToUserSafe.mockClear()
+    const waitingThread = { ...sampleThread, status: "waiting_input" as const, activeTurnId: "turn_local_1234" }
+    mocks.getWorkThreadForOwner.mockResolvedValue(waitingThread)
+    mocks.setWorkThreadWaitingInput.mockResolvedValueOnce({ ...waitingThread, status: "running" as const })
+    mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 0, unsupported: 0 } })
+    const localRespondRes = await respondInput(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/respond", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [WORK_LOCAL_MACHINE_HEADER]: "mach-1",
+        },
+        body: JSON.stringify({
+          requestId: "req-local-1",
+          turnId: "turn_local_1234",
+          optionId: "allow",
+          approved: true,
+          localDispatched: true,
+        }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(localRespondRes.status).toBe(200)
+    expect(await localRespondRes.json()).toEqual({ ok: true, localDispatched: true })
+    expect(mocks.setWorkThreadWaitingInput).toHaveBeenCalledWith(expect.anything(), {
+      channelId: "wt-1",
+      machineId: "mach-1",
+      turnId: "turn_local_1234",
+      waiting: false,
+    })
+    expect(mocks.dispatchWorkCommand).toHaveBeenCalledWith(expect.anything(), "mach-1", {
+      type: "work:respond",
+      channelId: "wt-1",
+      turnId: "turn_local_1234",
+      requestId: "req-local-1",
+      optionId: "allow",
+      approved: true,
+      skipDaemonForward: true,
+    })
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith("owner-1", expect.objectContaining({
+      type: "community:work_thread.updated",
+      channelId: "wt-1",
+      thread: expect.objectContaining({ status: "running", pendingInput: null, sessionPhase: "running" }),
+    }))
   })
 })

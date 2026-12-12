@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 export const WORK_THREAD_HEADER = "X-Work-Thread-Id" as const;
+export const WORK_LOCAL_MACHINE_HEADER = "x-alook-local-machine-id" as const;
+export const WORK_TURN_ID_REGEX = /^[a-zA-Z0-9_-]{8,64}$/;
 export const WORK_TURN_NONCE_PREFIX = "srv:work-turn:" as const;
 export const WORK_COMMAND_MAX_BYTES = 262_144;
 export const WORK_STREAM_PATCH_MAX_BYTES = 16_384;
@@ -18,6 +20,9 @@ export const WORK_ERROR_MAX_LENGTH = 2_000;
 export const WORK_TURN_MAX_BLOCKS = 200;
 export const WORK_THREAD_MAX_QUEUED_PROMPTS = 8;
 export const WORK_THREAD_MAX_SUBAGENTS = 8;
+
+export const WorkRuntimeSchema = z.string().trim().min(1).max(64);
+export type WorkRuntime = z.infer<typeof WorkRuntimeSchema>;
 
 export const WorkThreadStatusSchema = z.enum(["idle", "running", "waiting_input", "failed"]);
 export type WorkThreadStatus = z.infer<typeof WorkThreadStatusSchema>;
@@ -267,6 +272,7 @@ export const WorkRespondCommandSchema = z.object({
   optionId: z.string().min(1).max(64).optional(),
   text: z.string().max(WORK_TURN_PROMPT_MAX_LENGTH).optional(),
   approved: z.boolean().optional(),
+  skipDaemonForward: z.boolean().optional(),
 });
 
 export const WorkHostCommandSchema = z.discriminatedUnion("type", [
@@ -330,6 +336,19 @@ export const WorkReconcileFrameSchema = z.object({
   warmChannelIds: z.array(z.string().min(1).max(128)).max(64).optional(),
 });
 
+export const WorkLocalOriginSchema = z.object({
+  prompt: z.string().max(100_000),
+  clientNonce: z
+    .string()
+    .trim()
+    .min(1)
+    .max(128)
+    .refine((value) => !value.startsWith("srv:"), "Invalid clientNonce")
+    .optional(),
+  attachments: z.array(WorkAttachmentRefSchema).max(10).optional(),
+});
+export type WorkLocalOrigin = z.infer<typeof WorkLocalOriginSchema>;
+
 export const WorkTurnDoneFrameSchema = z.object({
   type: z.literal("work:turn_done"),
   channelId: z.string().min(1).max(128),
@@ -343,6 +362,7 @@ export const WorkTurnDoneFrameSchema = z.object({
   externalSessionId: z.string().min(1).max(256).optional(),
   usage: WorkSessionUsageSchema.optional(),
   error: z.string().max(WORK_ERROR_MAX_LENGTH).optional(),
+  localOrigin: WorkLocalOriginSchema.optional(),
 });
 
 export const WorkCheckCwdResultFrameSchema = z.object({
@@ -418,10 +438,13 @@ export const SendWorkTurnSchema = z.object({
     .max(128)
     .refine((value) => !value.startsWith("srv:"), "Invalid clientNonce")
     .optional(),
-  runtime: z.string().trim().min(1).max(64).optional(),
+  runtime: WorkRuntimeSchema.optional(),
   model: z.string().trim().min(1).max(128).nullable().optional(),
   effort: z.string().trim().min(1).max(32).nullable().optional(),
   mode: z.enum(["send", "steer", "queue"]).optional(),
+  turnId: z.string().trim().regex(WORK_TURN_ID_REGEX).optional(),
+  steerId: z.string().trim().regex(WORK_TURN_ID_REGEX).optional(),
+  localDispatched: z.boolean().optional(),
 });
 
 export const RespondWorkInputSchema = z.object({
@@ -430,7 +453,95 @@ export const RespondWorkInputSchema = z.object({
   optionId: z.string().min(1).max(64).optional(),
   text: z.string().max(WORK_TURN_PROMPT_MAX_LENGTH).optional(),
   approved: z.boolean().optional(),
+  localDispatched: z.boolean().optional(),
 });
+
+// Local Bridge IPC schemas (shared by Daemon local-bridge-server, Desktop local_bridge, and Web desktop-local-bridge)
+export const LocalBridgeWorkSendRequestSchema = z.object({
+  machineId: z.string().min(1).max(128),
+  channelId: z.string().min(1).max(128),
+  turnId: z.string().trim().regex(WORK_TURN_ID_REGEX),
+  prompt: z.string().max(100_000),
+  clientNonce: z
+    .string()
+    .trim()
+    .min(1)
+    .max(128)
+    .refine((value) => !value.startsWith("srv:"), "Invalid clientNonce")
+    .optional(),
+  attachments: z.array(WorkAttachmentRefSchema).max(10).optional(),
+  runtime: WorkRuntimeSchema,
+  cwd: z.string().max(WORK_CWD_MAX_LENGTH).nullable().optional(),
+  model: z.string().trim().min(1).max(128).nullable().optional(),
+  effort: z.string().trim().min(1).max(32).nullable().optional(),
+  externalSessionId: z.string().min(1).max(256).nullable().optional(),
+  sessionKey: z.string().min(1).max(256).nullable().optional(),
+});
+export type LocalBridgeWorkSendRequest = z.infer<typeof LocalBridgeWorkSendRequestSchema>;
+
+export const LocalBridgeWorkSteerRequestSchema = z.object({
+  machineId: z.string().min(1).max(128),
+  channelId: z.string().min(1).max(128),
+  turnId: z.string().trim().regex(WORK_TURN_ID_REGEX),
+  steerId: z.string().trim().regex(WORK_TURN_ID_REGEX),
+  prompt: z.string().max(WORK_TURN_PROMPT_MAX_LENGTH),
+  attachments: z.array(WorkAttachmentRefSchema).max(10).optional(),
+});
+export type LocalBridgeWorkSteerRequest = z.infer<typeof LocalBridgeWorkSteerRequestSchema>;
+
+export const LocalBridgeWorkRespondRequestSchema = z.object({
+  machineId: z.string().min(1).max(128),
+  channelId: z.string().min(1).max(128),
+  turnId: z.string().trim().regex(WORK_TURN_ID_REGEX),
+  requestId: z.string().min(1).max(128),
+  optionId: z.string().min(1).max(64).optional(),
+  text: z.string().max(WORK_TURN_PROMPT_MAX_LENGTH).optional(),
+  approved: z.boolean().optional(),
+});
+export type LocalBridgeWorkRespondRequest = z.infer<typeof LocalBridgeWorkRespondRequestSchema>;
+
+export const LocalBridgeWorkStopRequestSchema = z.object({
+  machineId: z.string().min(1).max(128),
+  channelId: z.string().min(1).max(128),
+  turnId: z.string().trim().regex(WORK_TURN_ID_REGEX).optional(),
+});
+export type LocalBridgeWorkStopRequest = z.infer<typeof LocalBridgeWorkStopRequestSchema>;
+
+export const LocalBridgeWorkCheckCwdRequestSchema = z.object({
+  machineId: z.string().min(1).max(128),
+  cwd: z.string().trim().min(1).max(WORK_CWD_MAX_LENGTH),
+});
+export type LocalBridgeWorkCheckCwdRequest = z.infer<typeof LocalBridgeWorkCheckCwdRequestSchema>;
+
+export const LocalBridgeWorkAckSyncRequestSchema = z.object({
+  machineId: z.string().min(1).max(128),
+  channelId: z.string().min(1).max(128),
+  turnId: z.string().trim().regex(WORK_TURN_ID_REGEX),
+});
+export type LocalBridgeWorkAckSyncRequest = z.infer<typeof LocalBridgeWorkAckSyncRequestSchema>;
+
+export const LocalBridgeWorkCancelUnsyncedRequestSchema = z.object({
+  machineId: z.string().min(1).max(128),
+  channelId: z.string().min(1).max(128),
+  turnId: z.string().trim().regex(WORK_TURN_ID_REGEX),
+});
+export type LocalBridgeWorkCancelUnsyncedRequest = z.infer<typeof LocalBridgeWorkCancelUnsyncedRequestSchema>;
+
+export const LocalBridgeWorkFrameSchema = z.discriminatedUnion("type", [
+  WorkStreamFrameSchema,
+  WorkSessionFrameSchema,
+  WorkWaitingInputFrameSchema,
+  WorkTurnDoneFrameSchema,
+]);
+export type LocalBridgeWorkFrame = z.infer<typeof LocalBridgeWorkFrameSchema>;
+
+export const LocalBridgeWorkSnapshotResponseSchema = z.object({
+  ok: z.literal(true),
+  channelId: z.string().min(1).max(128),
+  live: WorkLiveTurnSnapshotSchema.nullable(),
+  terminal: WorkTurnDoneFrameSchema.nullable().optional(),
+});
+export type LocalBridgeWorkSnapshotResponse = z.infer<typeof LocalBridgeWorkSnapshotResponseSchema>;
 
 let cachedEncoder: InstanceType<typeof TextEncoder> | null = null;
 let cachedDecoder: InstanceType<typeof TextDecoder> | null = null;

@@ -3,7 +3,9 @@ import { nanoid } from "nanoid"
 import {
   SendWorkTurnSchema,
   WS_EVENTS,
+  WORK_LOCAL_MACHINE_HEADER,
   WORK_THREAD_TITLE_MAX_LENGTH,
+  WORK_TURN_NONCE_PREFIX,
   buildWorkThreadSystemPromptAppend,
   queries,
   type WorkAttachmentRef,
@@ -37,12 +39,16 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
 
   const mode = parsed.data.mode ?? "send"
   const isBusy = (thread.status === "running" || thread.status === "waiting_input") && Boolean(thread.activeTurnId)
+  const localMachineHeader = req.headers.get(WORK_LOCAL_MACHINE_HEADER)?.trim() || null
 
   // Handle mid-turn Queue without claiming a new turn or returning 409.
   if (mode === "queue" && isBusy) {
+    const attachmentIds = parsed.data.attachments ?? []
+    const fetchedAttachments = await Promise.all(
+      attachmentIds.map((attId) => queries.communityAttachment.getOwnedAttachmentById(db, attId, ctx.userId)),
+    )
     const resolvedAttachments: WorkAttachmentRef[] = []
-    for (const attId of parsed.data.attachments ?? []) {
-      const att = await queries.communityAttachment.getOwnedAttachmentById(db, attId, ctx.userId)
+    for (const att of fetchedAttachments) {
       if (!att) return writeError("attachment not found", 404)
       resolvedAttachments.push({
         id: att.id,
@@ -79,6 +85,8 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
     const machine = await queries.communityMachine.getMachineByIdForUser(db, ctx.userId, thread.machineId)
     if (!machine) return writeError("machine not found", 404)
     if (machine.status !== "online") return writeError("Target machine is offline", 409)
+    const isVerifiedLocalDispatch = parsed.data.localDispatched === true && localMachineHeader === machine.id
+    const steerId = parsed.data.steerId ?? nanoid()
     const created = await createCommunityMessage({
       db,
       authorId: ctx.userId,
@@ -96,12 +104,12 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
       contentType: att.contentType ?? "application/octet-stream",
       size: att.size ?? 0,
     }))
-    if (!created.deduped) {
+    if (!created.deduped && !isVerifiedLocalDispatch) {
       const dispatched = await dispatchWorkCommand(ctx.env, machine.id, {
         type: "work:steer",
         channelId,
         turnId: thread.activeTurnId,
-        steerId: created.row.id,
+        steerId,
         prompt: created.row.content,
         ...(steerAttachments.length > 0 ? { attachments: steerAttachments } : {}),
       })
@@ -120,6 +128,8 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
         },
         thread: queries.communityWorkThread.toWorkThreadSummary(thread),
         turnId: thread.activeTurnId,
+        steerId,
+        localDispatched: isVerifiedLocalDispatch,
         ...(created.deduped ? { deduped: true } : {}),
       },
       created.deduped ? 200 : 201,
@@ -127,7 +137,7 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   }
 
   // Check idempotent nonce replay and machine status in parallel BEFORE claiming a turn.
-  const [replay, machine] = await Promise.all([
+  const [replay, machine, priorTurnReplay] = await Promise.all([
     parsed.data.clientNonce
       ? getCommunityMessageReplay({
           db,
@@ -137,18 +147,31 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
         })
       : Promise.resolve(null),
     queries.communityMachine.getMachineByIdForUser(db, ctx.userId, thread.machineId),
+    parsed.data.localDispatched && parsed.data.turnId
+      ? getCommunityMessageReplay({
+          db,
+          authorId: ctx.userId,
+          channelId,
+          clientNonce: `${WORK_TURN_NONCE_PREFIX}${parsed.data.turnId}`,
+        })
+      : Promise.resolve(null),
   ])
-  if (replay && thread.status !== "failed") {
+  const isVerifiedLocalDispatch = Boolean(machine) && parsed.data.localDispatched === true && localMachineHeader === machine!.id
+
+  if ((replay && (thread.status !== "failed" || isVerifiedLocalDispatch)) || (isVerifiedLocalDispatch && priorTurnReplay)) {
     return writeJSON({
-      message: {
-        id: replay.row.id,
-        seq: replay.row.seq,
-        channelId: replay.row.channelId,
-        createdAt: replay.row.createdAt,
-      },
+      message: replay
+        ? {
+            id: replay.row.id,
+            seq: replay.row.seq,
+            channelId: replay.row.channelId,
+            createdAt: replay.row.createdAt,
+          }
+        : null,
       thread: queries.communityWorkThread.toWorkThreadSummary(thread),
-      turnId: thread.activeTurnId,
+      turnId: isVerifiedLocalDispatch ? (parsed.data.turnId ?? thread.activeTurnId) : thread.activeTurnId,
       deduped: true,
+      localDispatched: isVerifiedLocalDispatch,
     })
   }
   if (isBusy) {
@@ -159,7 +182,7 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
 
   // Atomically claim the turn BEFORE persisting the user message so busy/racing
   // sends never leave orphaned user messages behind.
-  const turnId = nanoid()
+  const turnId = parsed.data.turnId ?? nanoid()
   const claimed = await queries.communityWorkThread.startWorkTurn(db, {
     channelId,
     ownerUserId: ctx.userId,
@@ -208,7 +231,7 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
         await rollbackClaim()
         return writeError(created.error, created.status)
       }
-      if (created.deduped && previous.status !== "failed") {
+      if (created.deduped && (previous.status !== "failed" || isVerifiedLocalDispatch)) {
         await rollbackClaim()
         const refreshed = (await queries.communityWorkThread.getWorkThreadForOwner(db, ctx.userId, channelId)) ?? thread
         return writeJSON({
@@ -221,6 +244,7 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
           thread: queries.communityWorkThread.toWorkThreadSummary(refreshed),
           turnId: refreshed.activeTurnId,
           deduped: true,
+          localDispatched: isVerifiedLocalDispatch,
         })
       }
       msgResult = created
@@ -246,6 +270,28 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
     contentType: att.contentType ?? "application/octet-stream",
     size: att.size ?? 0,
   }))
+
+  if (isVerifiedLocalDispatch) {
+    await broadcastToUserSafe(ctx.userId, {
+      type: WS_EVENTS.WORK_THREAD_UPDATED,
+      channelId,
+      thread: queries.communityWorkThread.toWorkThreadSummary(updated),
+    })
+    return writeJSON(
+      {
+        message: {
+          id: msgResult.row.id,
+          seq: msgResult.row.seq,
+          channelId: msgResult.row.channelId,
+          createdAt: msgResult.row.createdAt,
+        },
+        thread: queries.communityWorkThread.toWorkThreadSummary(updated),
+        turnId,
+        localDispatched: true,
+      },
+      201,
+    )
+  }
 
   const [, dispatched] = await Promise.all([
     broadcastToUserSafe(ctx.userId, {
@@ -295,6 +341,7 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
       },
       thread: queries.communityWorkThread.toWorkThreadSummary(updated),
       turnId,
+      localDispatched: false,
     },
     201,
   )

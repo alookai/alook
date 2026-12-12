@@ -1,0 +1,308 @@
+import { and, eq, sql } from "drizzle-orm";
+import type { Database } from "../..";
+import { communityChannel } from "../../community-schema";
+import { workProject, workThreadMeta, type WorkThreadMetaRow } from "../../work-threads-schema";
+import {
+  WORK_ERROR_MAX_LENGTH,
+  WORK_THREAD_MAX_QUEUED_PROMPTS,
+  WORK_THREAD_TITLE_MAX_LENGTH,
+  WORK_TURN_NONCE_PREFIX,
+  WorkQueuedPromptSchema,
+  WorkSessionUsageSchema,
+  clampWorkTurnEmbed,
+  truncateUtf8,
+  type WorkAttachmentRef,
+  type WorkLocalOrigin,
+  type WorkQueuedPrompt,
+  type WorkSessionUsage,
+  type WorkTurnBlock,
+  type WorkTurnEmbed,
+  type WorkTurnTerminalStatus,
+} from "../../../community/work-threads";
+import { createMessage, getMessageByAuthorAndNonce, isMessageAttachmentConflict } from "./message";
+import type { WorkThreadRecord } from "./work-thread";
+
+export interface ReconcileUnsyncedLocalWorkTurnInput {
+  channelId: string;
+  machineId: string;
+  turnId: string;
+  status: WorkTurnTerminalStatus;
+  blocks: WorkTurnBlock[];
+  finalText: string;
+  resolvedModel?: string;
+  resolvedEffort?: string;
+  gitBranch?: string | null;
+  externalSessionId?: string;
+  usage?: WorkSessionUsage;
+  error?: string;
+  localOrigin: WorkLocalOrigin;
+}
+
+export type ReconcileUnsyncedLocalWorkTurnResult =
+  | {
+      alreadyPersisted: true;
+      assistantMessageId: string | null;
+      assistantSeq: number | null;
+      thread: WorkThreadRecord;
+    }
+  | {
+      alreadyPersisted: false;
+      userMessage: NonNullable<Awaited<ReturnType<typeof createMessage>>> | null;
+      userAttachments: WorkAttachmentRef[];
+      assistantMessage: NonNullable<Awaited<ReturnType<typeof createMessage>>> | null;
+      thread: WorkThreadRecord;
+    };
+
+function parseQueuedPrompts(raw: string | null | undefined): WorkQueuedPrompt[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const items: WorkQueuedPrompt[] = [];
+    for (const entry of parsed) {
+      const res = WorkQueuedPromptSchema.safeParse(entry);
+      if (res.success) items.push(res.data);
+      if (items.length >= WORK_THREAD_MAX_QUEUED_PROMPTS) break;
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+function parseSessionUsage(raw: string | null | undefined): WorkSessionUsage | null {
+  if (!raw) return null;
+  try {
+    const res = WorkSessionUsageSchema.safeParse(JSON.parse(raw));
+    return res.success ? res.data : null;
+  } catch {
+    return null;
+  }
+}
+
+function mapWorkThreadRecord(
+  meta: WorkThreadMetaRow,
+  channel: { name: string | null; lastMessageAt: string | null },
+): WorkThreadRecord {
+  return {
+    channelId: meta.channelId,
+    ownerUserId: meta.ownerUserId,
+    title: channel.name ?? "",
+    projectId: meta.projectId,
+    machineId: meta.machineId,
+    cwd: meta.cwd,
+    gitBranch: meta.gitBranch,
+    runtime: meta.runtime,
+    model: meta.model,
+    effort: meta.effort,
+    externalSessionId: meta.externalSessionId,
+    status: meta.status,
+    activeTurnId: meta.activeTurnId,
+    lastError: meta.lastError,
+    pinnedAt: meta.pinnedAt ?? null,
+    archivedAt: meta.archivedAt ?? null,
+    queuedPrompts: parseQueuedPrompts(meta.queuedJson),
+    lastUsage: parseSessionUsage(meta.lastUsageJson),
+    lastMessageAt: channel.lastMessageAt,
+    createdAt: meta.createdAt,
+    updatedAt: meta.updatedAt,
+  };
+}
+
+async function getWorkThreadForMachine(
+  db: Database,
+  channelId: string,
+  machineId: string,
+): Promise<WorkThreadRecord | null> {
+  const rows = await db
+    .select({
+      meta: workThreadMeta,
+      name: communityChannel.name,
+      lastMessageAt: communityChannel.lastMessageAt,
+    })
+    .from(workThreadMeta)
+    .innerJoin(communityChannel, eq(communityChannel.id, workThreadMeta.channelId))
+    .where(and(eq(workThreadMeta.channelId, channelId), eq(workThreadMeta.machineId, machineId)))
+    .limit(1);
+  const row = rows[0];
+  return row ? mapWorkThreadRecord(row.meta, { name: row.name, lastMessageAt: row.lastMessageAt }) : null;
+}
+
+export async function reconcileUnsyncedLocalWorkTurn(
+  db: Database,
+  input: ReconcileUnsyncedLocalWorkTurnInput,
+): Promise<ReconcileUnsyncedLocalWorkTurnResult | null> {
+  const existing = await getWorkThreadForMachine(db, input.channelId, input.machineId);
+  if (!existing) return null;
+
+  const assistantNonce = `${WORK_TURN_NONCE_PREFIX}${input.turnId}`;
+  const priorAssistant = await getMessageByAuthorAndNonce(db, existing.ownerUserId, assistantNonce);
+  if (priorAssistant) {
+    return {
+      alreadyPersisted: true,
+      assistantMessageId: priorAssistant.id,
+      assistantSeq: priorAssistant.seq,
+      thread: existing,
+    };
+  }
+
+  const userNonce = input.localOrigin.clientNonce ?? `srv:work-local-user:${input.turnId}`;
+  const priorUser = await getMessageByAuthorAndNonce(db, existing.ownerUserId, userNonce);
+  const hasUserContent = input.localOrigin.prompt.trim().length > 0 || (input.localOrigin.attachments?.length ?? 0) > 0;
+
+  let userMessage: NonNullable<Awaited<ReturnType<typeof createMessage>>> | null = null;
+  let userAttachments: WorkAttachmentRef[] = [];
+
+  if (!priorUser && hasUserContent) {
+    const autoTitle = input.localOrigin.prompt.trim().split(/\r?\n/, 1)[0]?.slice(0, WORK_THREAD_TITLE_MAX_LENGTH);
+    const titleUpdate = !existing.title.trim() && autoTitle
+      ? [
+          db
+            .update(communityChannel)
+            .set({ name: autoTitle })
+            .where(
+              and(
+                eq(communityChannel.id, input.channelId),
+                eq(communityChannel.type, "work_thread"),
+                sql`trim(${communityChannel.name}) = ''`,
+              ),
+            ),
+        ]
+      : [];
+    const requestedAttachments = input.localOrigin.attachments ?? [];
+    const attachmentIds = requestedAttachments.map((att) => att.id);
+
+    const insertUserMessage = (withAttachments: boolean) =>
+      createMessage(db, {
+        authorId: existing.ownerUserId,
+        authorKind: "human",
+        channelId: input.channelId,
+        content: input.localOrigin.prompt,
+        type: "default",
+        clientNonce: userNonce,
+        includeAuthorProfile: true,
+        ...(withAttachments && attachmentIds.length > 0 ? { attachmentIds } : {}),
+        ...(titleUpdate.length > 0 ? { extraStatements: titleUpdate } : {}),
+      });
+
+    try {
+      userMessage = await insertUserMessage(true);
+      userAttachments = requestedAttachments;
+    } catch (error) {
+      if (attachmentIds.length > 0 && isMessageAttachmentConflict(error)) {
+        try {
+          userMessage = await insertUserMessage(false);
+          userAttachments = [];
+        } catch (retryError) {
+          const winner = await getMessageByAuthorAndNonce(db, existing.ownerUserId, userNonce);
+          if (!winner) throw retryError;
+        }
+      } else {
+        const winner = await getMessageByAuthorAndNonce(db, existing.ownerUserId, userNonce);
+        if (!winner) throw error;
+      }
+    }
+  }
+
+  const now = new Date().toISOString();
+  const model = input.resolvedModel ?? existing.model;
+  const effort = input.resolvedEffort ?? existing.effort;
+  const clampedError = input.error ? truncateUtf8(input.error, WORK_ERROR_MAX_LENGTH) : null;
+  const canUpdateActive = sql`(${workThreadMeta.activeTurnId} IS NULL OR ${workThreadMeta.activeTurnId} = ${input.turnId})`;
+
+  const metaUpdate = db
+    .update(workThreadMeta)
+    .set({
+      ...(input.externalSessionId !== undefined
+        ? { externalSessionId: sql`CASE WHEN ${canUpdateActive} THEN ${input.externalSessionId} ELSE ${workThreadMeta.externalSessionId} END` }
+        : {}),
+      ...(input.resolvedModel !== undefined
+        ? { model: sql`CASE WHEN ${canUpdateActive} THEN ${input.resolvedModel} ELSE ${workThreadMeta.model} END` }
+        : {}),
+      ...(input.resolvedEffort !== undefined
+        ? { effort: sql`CASE WHEN ${canUpdateActive} THEN ${input.resolvedEffort} ELSE ${workThreadMeta.effort} END` }
+        : {}),
+      ...(input.gitBranch !== undefined
+        ? { gitBranch: sql`CASE WHEN ${canUpdateActive} THEN ${input.gitBranch} ELSE ${workThreadMeta.gitBranch} END` }
+        : {}),
+      ...(input.usage !== undefined
+        ? { lastUsageJson: sql`CASE WHEN ${canUpdateActive} THEN ${JSON.stringify(input.usage)} ELSE ${workThreadMeta.lastUsageJson} END` }
+        : {}),
+      status: sql`CASE WHEN ${canUpdateActive} THEN ${input.status === "failed" ? "failed" : "idle"} ELSE ${workThreadMeta.status} END`,
+      activeTurnId: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN NULL ELSE ${workThreadMeta.activeTurnId} END`,
+      lastError: sql`CASE WHEN ${canUpdateActive} THEN ${clampedError} ELSE ${workThreadMeta.lastError} END`,
+      updatedAt: now,
+    })
+    .where(and(eq(workThreadMeta.channelId, input.channelId), eq(workThreadMeta.machineId, input.machineId)));
+
+  const projectUpdate = existing.projectId && (existing.activeTurnId === null || existing.activeTurnId === input.turnId) && input.gitBranch !== undefined
+    ? [
+        db
+          .update(workProject)
+          .set({ gitBranch: input.gitBranch, updatedAt: now })
+          .where(and(eq(workProject.id, existing.projectId), eq(workProject.ownerUserId, existing.ownerUserId))),
+      ]
+    : [];
+
+  const hasAssistantPayload = input.finalText.length > 0 || input.blocks.length > 0 || Boolean(clampedError);
+  let assistantMessage: NonNullable<Awaited<ReturnType<typeof createMessage>>> | null = null;
+
+  if (hasAssistantPayload) {
+    const embed: WorkTurnEmbed = clampWorkTurnEmbed({
+      kind: "work_turn",
+      turnId: input.turnId,
+      runtime: existing.runtime,
+      model,
+      effort,
+      status: input.status,
+      error: clampedError,
+      ...(input.usage ? { usage: input.usage } : {}),
+      blocks: input.blocks,
+    });
+    try {
+      assistantMessage = await createMessage(db, {
+        authorId: existing.ownerUserId,
+        authorKind: "bot",
+        channelId: input.channelId,
+        content: input.finalText,
+        type: "default",
+        embeds: JSON.stringify([embed]),
+        clientNonce: assistantNonce,
+        includeAuthorProfile: true,
+        extraStatements: [metaUpdate, ...projectUpdate],
+      });
+    } catch (error) {
+      const winner = await getMessageByAuthorAndNonce(db, existing.ownerUserId, assistantNonce);
+      if (winner) {
+        const refreshed = (await getWorkThreadForMachine(db, input.channelId, input.machineId)) ?? existing;
+        return {
+          alreadyPersisted: true,
+          assistantMessageId: winner.id,
+          assistantSeq: winner.seq,
+          thread: refreshed,
+        };
+      }
+      throw error;
+    }
+  } else {
+    await db.batch([metaUpdate, ...projectUpdate] as never);
+    if (!userMessage && priorUser) {
+      const refreshed = (await getWorkThreadForMachine(db, input.channelId, input.machineId)) ?? existing;
+      return {
+        alreadyPersisted: true,
+        assistantMessageId: null,
+        assistantSeq: null,
+        thread: refreshed,
+      };
+    }
+  }
+
+  const refreshed = (await getWorkThreadForMachine(db, input.channelId, input.machineId)) ?? existing;
+  return {
+    alreadyPersisted: false,
+    userMessage,
+    userAttachments,
+    assistantMessage,
+    thread: refreshed,
+  };
+}

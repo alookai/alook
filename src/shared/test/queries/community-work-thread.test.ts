@@ -462,4 +462,163 @@ describe("work threads on migrated SQLite", () => {
     expect(popped?.thread.queuedPrompts).toHaveLength(0);
     expect(popped?.message.content).toBe("first follow-up");
   });
+
+  it("reconciles unsynced local work turns idempotently with auto-title and enforces machine ownership", async () => {
+    const { db } = database;
+    const project = await workThread.upsertWorkProject(db, "owner", {
+      machineId: "mach-1",
+      name: "local-sync-repo",
+      cwd: "/repo/local-sync",
+      gitBranch: "main",
+    });
+    const thread = await workThread.createWorkThread(db, "owner", {
+      projectId: project.id,
+      machineId: "mach-1",
+      cwd: project.cwd,
+      gitBranch: "main",
+      runtime: "claude",
+    });
+
+    // Cloud /send never reached D1 (activeTurnId is null), so requireActiveTurn returns null.
+    const skipped = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "local_turn_01",
+      status: "completed",
+      finalText: "Fixed it.",
+      blocks: [{ kind: "text", text: "Fixed it." }],
+      requireActiveTurn: true,
+    });
+    expect(skipped).toBeNull();
+
+    // Wrong machine is rejected before reading/writing messages.
+    const wrongMachine = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-other",
+      turnId: "local_turn_01",
+      status: "completed",
+      finalText: "Spoofed",
+      blocks: [{ kind: "text", text: "Spoofed" }],
+      localOrigin: { prompt: "Spoofed prompt", clientNonce: "cn-spoof" },
+    });
+    expect(wrongMachine).toBeNull();
+    expect(await db.select().from(communityMessage).where(eq(communityMessage.channelId, thread.channelId))).toHaveLength(0);
+
+    // Happy path: persists user message + auto-title + assistant reply + metadata.
+    const reconciled = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "local_turn_01",
+      status: "completed",
+      finalText: "Fixed it.",
+      resolvedModel: "claude-opus-4-6",
+      resolvedEffort: "high",
+      gitBranch: "feat/local-sync",
+      externalSessionId: "ext-local-1",
+      usage: { inputTokens: 800, outputTokens: 200 },
+      blocks: [{ kind: "text", text: "Fixed it." }],
+      localOrigin: {
+        prompt: "Fix flaky test\nMore details below",
+        clientNonce: "cn-local-1",
+      },
+    });
+    expect(reconciled).not.toBeNull();
+    expect(reconciled?.alreadyPersisted).toBe(false);
+    if (reconciled && !reconciled.alreadyPersisted) {
+      expect(reconciled.userMessage?.content).toBe("Fix flaky test\nMore details below");
+      expect(reconciled.userMessage?.clientNonce).toBe("cn-local-1");
+      expect(reconciled.assistantMessage?.content).toBe("Fixed it.");
+      expect(reconciled.userMessage!.seq).toBeLessThan(reconciled.assistantMessage!.seq);
+      expect(reconciled.thread.title).toBe("Fix flaky test");
+      expect(reconciled.thread.externalSessionId).toBe("ext-local-1");
+      expect(reconciled.thread.model).toBe("claude-opus-4-6");
+      expect(reconciled.thread.lastUsage?.inputTokens).toBe(800);
+      expect(reconciled.thread.status).toBe("idle");
+      expect(reconciled.thread.activeTurnId).toBeNull();
+      expect(reconciled.thread.lastMessageAt).toBeTruthy();
+    }
+    expect((await workThread.getWorkProjectForOwner(db, "owner", project.id))?.gitBranch).toBe("feat/local-sync");
+
+    // Duplicate turnId replay is idempotent (no duplicate messages).
+    const dupTurn = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "local_turn_01",
+      status: "completed",
+      finalText: "Fixed it.",
+      blocks: [{ kind: "text", text: "Fixed it." }],
+      localOrigin: { prompt: "Fix flaky test\nMore details below", clientNonce: "cn-local-1" },
+    });
+    expect(dupTurn?.alreadyPersisted).toBe(true);
+    expect(await db.select().from(communityMessage).where(eq(communityMessage.channelId, thread.channelId))).toHaveLength(2);
+
+    // Duplicate user clientNonce with a new turnId does not duplicate the user message.
+    const dupUserNonce = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "local_turn_02",
+      status: "failed",
+      finalText: "",
+      error: "CLI exited 1",
+      blocks: [],
+      localOrigin: { prompt: "Fix flaky test\nMore details below", clientNonce: "cn-local-1" },
+    });
+    expect(dupUserNonce?.alreadyPersisted).toBe(false);
+    if (dupUserNonce && !dupUserNonce.alreadyPersisted) {
+      expect(dupUserNonce.userMessage).toBeNull();
+      expect(dupUserNonce.assistantMessage).not.toBeNull();
+      expect(dupUserNonce.thread.status).toBe("failed");
+      expect(dupUserNonce.thread.lastError).toBe("CLI exited 1");
+    }
+    expect(await db.select().from(communityMessage).where(eq(communityMessage.channelId, thread.channelId))).toHaveLength(3);
+  });
+
+  it("validates shared local-bridge IPC schemas and local-dispatch HTTP extensions", async () => {
+    const shared = await import("../../src");
+    expect(shared.WORK_LOCAL_MACHINE_HEADER).toBe("x-alook-local-machine-id");
+    expect(shared.SendWorkTurnSchema.safeParse({
+      content: "hello",
+      turnId: "turn_abc12345",
+      steerId: "steer_abc12345",
+      localDispatched: true,
+    }).success).toBe(true);
+    expect(shared.SendWorkTurnSchema.safeParse({
+      content: "hello",
+      turnId: "bad",
+    }).success).toBe(false);
+    expect(shared.RespondWorkInputSchema.safeParse({
+      requestId: "req-1",
+      turnId: "turn_abc12345",
+      approved: true,
+      localDispatched: true,
+    }).success).toBe(true);
+    expect(shared.LocalBridgeWorkSendRequestSchema.safeParse({
+      machineId: "mach-1",
+      channelId: "wt-1",
+      turnId: "turn_abc12345",
+      prompt: "run build",
+      clientNonce: "cn-1",
+      runtime: "claude",
+      cwd: "/repo",
+      model: null,
+      effort: "medium",
+      externalSessionId: null,
+      sessionKey: "sk-1",
+    }).success).toBe(true);
+    expect(shared.LocalBridgeWorkFrameSchema.safeParse({
+      type: "work:turn_done",
+      channelId: "wt-1",
+      turnId: "turn_abc12345",
+      status: "completed",
+      blocks: [{ kind: "text", text: "ok" }],
+      finalText: "ok",
+      localOrigin: { prompt: "run build", clientNonce: "cn-1" },
+    }).success).toBe(true);
+    expect(shared.LocalBridgeWorkSnapshotResponseSchema.safeParse({
+      ok: true,
+      channelId: "wt-1",
+      live: null,
+      terminal: null,
+    }).success).toBe(true);
+  });
 });

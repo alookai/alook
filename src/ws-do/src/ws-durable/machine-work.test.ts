@@ -10,6 +10,7 @@ import {
 const mocks = vi.hoisted(() => ({
   recordWorkSession: vi.fn(),
   completeWorkTurn: vi.fn(),
+  reconcileUnsyncedLocalWorkTurn: vi.fn(),
   setWorkThreadWaitingInput: vi.fn(),
   reconcileMachineWorkThreads: vi.fn(),
   popAndStartQueuedWorkTurn: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock("@alook/shared", async (original) => {
         ...mod.queries.communityWorkThread,
         recordWorkSession: mocks.recordWorkSession,
         completeWorkTurn: mocks.completeWorkTurn,
+        reconcileUnsyncedLocalWorkTurn: mocks.reconcileUnsyncedLocalWorkTurn,
         setWorkThreadWaitingInput: mocks.setWorkThreadWaitingInput,
         reconcileMachineWorkThreads: mocks.reconcileMachineWorkThreads,
         popAndStartQueuedWorkTurn: mocks.popAndStartQueuedWorkTurn,
@@ -890,5 +892,180 @@ describe("machine-work DO streaming and lifecycle", () => {
       channelId: "wt-1",
       thread: expect.objectContaining({ status: "failed" }),
     }))
+  })
+
+  it("recovers unsynced local work:turn_done via reconcileUnsyncedLocalWorkTurn, broadcasts user+assistant+thread, drains queue, and dedupes replays", async () => {
+    const ctx = makeContext()
+    const sentFrames: string[] = []
+    const fakeWs = { readyState: 1, send: (frame: string) => sentFrames.push(frame) } as unknown as WebSocket
+    const profile = {
+      id: "owner-1",
+      name: "Owner",
+      discriminator: "0001",
+      avatar: null,
+      avatarVersion: 0,
+    }
+    const threadRecord = {
+      channelId: "wt-local",
+      ownerUserId: "owner-1",
+      title: "Recovered prompt",
+      projectId: null,
+      machineId: "mach-1",
+      cwd: "/repo",
+      gitBranch: "main",
+      runtime: "claude",
+      model: "claude-sonnet-4-6",
+      effort: "medium",
+      externalSessionId: "ext-local",
+      status: "idle" as const,
+      activeTurnId: null,
+      lastError: null,
+      pinnedAt: null,
+      archivedAt: null,
+      queuedPrompts: [{ id: "q-next", content: "follow up after recovery", createdAt: "2026-01-01T00:00:02.000Z" }],
+      lastUsage: null,
+      lastMessageAt: "2026-01-01T00:00:03.000Z",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:03.000Z",
+    }
+
+    mocks.completeWorkTurn.mockResolvedValueOnce(null)
+    mocks.reconcileUnsyncedLocalWorkTurn.mockResolvedValueOnce({
+      alreadyPersisted: false,
+      userAttachments: [],
+      userMessage: {
+        id: "msg-user-1",
+        channelId: "wt-local",
+        seq: 1,
+        authorId: "owner-1",
+        createdAt: "2026-01-01T00:00:01.000Z",
+        content: "Recovered prompt",
+        clientNonce: "cn-local-1",
+        authorProfile: { resourceProfile: profile },
+      },
+      assistantMessage: {
+        id: "msg-asst-1",
+        channelId: "wt-local",
+        seq: 2,
+        authorId: "owner-1",
+        createdAt: "2026-01-01T00:00:03.000Z",
+        content: "Recovered reply",
+        embeds: JSON.stringify([{ kind: "work_turn", turnId: "local_turn_1", runtime: "claude", status: "completed", blocks: [{ kind: "text", text: "Recovered reply" }] }]),
+        authorProfile: { resourceProfile: profile },
+      },
+      thread: threadRecord,
+    })
+    mocks.popAndStartQueuedWorkTurn.mockResolvedValueOnce({
+      thread: { ...threadRecord, status: "running", activeTurnId: "turn-q2", queuedPrompts: [] },
+      prompt: { id: "q-next", content: "follow up after recovery", createdAt: "2026-01-01T00:00:02.000Z" },
+      message: {
+        id: "msg-q-1",
+        channelId: "wt-local",
+        seq: 3,
+        authorId: "owner-1",
+        createdAt: "2026-01-01T00:00:04.000Z",
+        content: "follow up after recovery",
+        authorProfile: { resourceProfile: profile },
+      },
+    })
+
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-local",
+      turnId: "local_turn_1",
+      status: "completed",
+      finalText: "Recovered reply",
+      blocks: [{ kind: "text", text: "Recovered reply" }],
+      localOrigin: { prompt: "Recovered prompt", clientNonce: "cn-local-1" },
+    }, identity, fakeWs)
+
+    expect(mocks.completeWorkTurn).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ turnId: "local_turn_1", requireActiveTurn: true }),
+    )
+    expect(mocks.reconcileUnsyncedLocalWorkTurn).toHaveBeenCalledTimes(1)
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
+      type: "community:message.create",
+      channelId: "wt-local",
+      message: expect.objectContaining({ id: "msg-user-1", content: "Recovered prompt", clientNonce: "cn-local-1" }),
+    }))
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
+      type: "community:message.create",
+      channelId: "wt-local",
+      message: expect.objectContaining({ id: "msg-asst-1", content: "Recovered reply" }),
+    }))
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
+      type: "community:work_thread.updated",
+      channelId: "wt-local",
+      thread: expect.objectContaining({ status: "idle", title: "Recovered prompt" }),
+    }))
+    expect(mocks.popAndStartQueuedWorkTurn).toHaveBeenCalledTimes(1)
+    expect(sentFrames).toHaveLength(1)
+
+    // Duplicate replay returning alreadyPersisted: true does not broadcast again.
+    mocks.notify.mockClear()
+    mocks.completeWorkTurn.mockResolvedValueOnce(null)
+    mocks.reconcileUnsyncedLocalWorkTurn.mockResolvedValueOnce({
+      alreadyPersisted: true,
+      assistantMessageId: "msg-asst-1",
+      assistantSeq: 2,
+      thread: threadRecord,
+    })
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-local",
+      turnId: "local_turn_1",
+      status: "completed",
+      finalText: "Recovered reply",
+      blocks: [{ kind: "text", text: "Recovered reply" }],
+      localOrigin: { prompt: "Recovered prompt", clientNonce: "cn-local-1" },
+    }, identity, fakeWs)
+    expect(mocks.notify).not.toHaveBeenCalled()
+  })
+
+  it("clears liveTurn pendingInput without forwarding to WS when work:respond sets skipDaemonForward", async () => {
+    const ctx = makeContext()
+    ctx.workState!.liveTurns.set("wt-1", {
+      channelId: "wt-1",
+      turnId: "turn_wait_1",
+      runtime: "claude",
+      streamSeq: 2,
+      blocks: [],
+      startedAt: "2026-01-01T00:00:00.000Z",
+      sessionPhase: "waiting_input",
+      pendingInput: {
+        requestId: "req-1",
+        turnId: "turn_wait_1",
+        kind: "approval",
+        title: "Approve Bash",
+        options: [{ id: "allow", label: "Allow" }],
+        createdAt: "2026-01-01T00:00:01.000Z",
+      },
+    })
+    ctx.workState!.dispatchedTurns.set("wt-1", {
+      turnId: "turn_wait_1",
+      status: "waiting_input",
+      sockets: null,
+    })
+
+    const forward = vi.fn(() => ({ sent: 1, unsupported: 0 }))
+    const req = new Request("http://internal/work/command", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "work:respond",
+        channelId: "wt-1",
+        turnId: "turn_wait_1",
+        requestId: "req-1",
+        approved: true,
+        skipDaemonForward: true,
+      }),
+    })
+    const res = await handleMachineWorkFetch(ctx, req, new URL(req.url), forward)
+    expect(await res?.json()).toEqual({ sent: 0, unsupported: 0, skipped: true })
+    expect(forward).not.toHaveBeenCalled()
+    expect(ctx.workState!.liveTurns.get("wt-1")?.pendingInput).toBeNull()
+    expect(ctx.workState!.liveTurns.get("wt-1")?.sessionPhase).toBe("running")
+    expect(ctx.workState!.dispatchedTurns.get("wt-1")?.status).toBe("running")
   })
 })
