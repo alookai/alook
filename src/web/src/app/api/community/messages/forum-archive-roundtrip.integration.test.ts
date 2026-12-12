@@ -3,11 +3,12 @@ import { resolve } from "node:path"
 import { createMigratedDb } from "../../../../../../shared/test/helpers/migrated-db"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { queries, WS_EVENTS, type Database } from "@alook/shared"
+import { CommunityThreadsReadSchema, formatHandle, formatRef, queries, WS_EVENTS, type Database } from "@alook/shared"
 
 const fixture = vi.hoisted(() => ({
   db: undefined as Database | undefined,
   actorId: "u_owner_f3",
+  botId: "",
 }))
 
 const mockFanOutToChannel = vi.hoisted(() => vi.fn(async () => {}))
@@ -46,6 +47,15 @@ vi.mock("@/lib/community/server/fanout.server", () => ({
   broadcastDeliveriesSafe: mockBroadcastDeliveriesSafe,
 }))
 
+vi.mock("@/lib/middleware/community-actor", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/middleware/community-actor")>(),
+  communityActorPolicy: () => ({
+    resolve: async () => ({ context: { env: { DB: {} }, actor: { kind: "bot", userId: fixture.botId } } }),
+  }),
+}))
+
+import { GET as GET_THREADS } from "../channels/[id]/threads/route"
+import { PUT as PUT_PROPERTY, DELETE as DELETE_PROPERTY } from "./[id]/properties/route"
 import { PUT as PUT_TAGS } from "./[id]/tags/route"
 import { GET as GET_CHANNEL } from "../channels/[id]/route"
 import { mutateForumTagsForActor } from "@/lib/community/server/forum-tag-operations.server"
@@ -68,41 +78,133 @@ function getForumUnarchivedCount(
   return row?.unarchived_count ?? 0
 }
 
+async function seedForum(sqlite: ReturnType<typeof createMigratedDb>["sqlite"], db: Database) {
+  sqlite.exec(`
+    INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt, isBot, discriminator) VALUES
+      ('u_owner_f3', 'Owner', 'owner@example.test', 1, '2026-01-01', '2026-01-01', 0, '1001'),
+      ('u_reader_f3', 'Reader', 'reader@example.test', 1, '2026-01-01', '2026-01-01', 0, '1002');
+    INSERT INTO community_machine (id, user_id, display_name, hostname, platform, arch, available_runtimes, status, created_at, updated_at)
+    VALUES ('m_f3', 'u_owner_f3', 'Mac', 'mac.local', 'darwin', 'arm64', '["codex"]', 'online', '2026-01-01', '2026-01-01');
+  `)
+
+  const { botId } = await queries.communityBot.createBot(db, {
+    ownerId: "u_owner_f3",
+    name: "ForumBot",
+    machineId: "m_f3",
+    runtime: "codex",
+  })
+  const { server } = await queries.communityServer.createServer(db, {
+    name: "ForumServer",
+    ownerId: "u_owner_f3",
+  })
+  await queries.communityMember.addMember(db, { serverId: server.id, userId: "u_reader_f3" })
+  await queries.communityMember.addMember(db, { serverId: server.id, userId: botId })
+
+  const forum = await queries.communityChannel.createChannel(db, {
+    serverId: server.id,
+    name: "fixes",
+    type: "forum",
+  })
+  return { server, forum, botId }
+}
+
 describe("Suite 3: Forum archive sync, post counts, and migration 0145 round-trip (real migrated SQLite)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it("reads Web and Bot archives through the created feed, reload, next page, open and unarchive", async () => {
+    const { sqlite, db } = createMigratedDb()
+    try {
+      fixture.db = db
+      const { botId, server, forum } = await seedForum(sqlite, db)
+      fixture.botId = botId
+      const web = await queries.communityMessage.createMessage(db, {
+        channelId: forum.id, authorId: fixture.actorId, content: "Web post",
+        forumThread: { id: "thread-web", serverId: server.id, name: "Web post" },
+      })
+      const bot = await queries.communityMessage.createMessage(db, {
+        channelId: forum.id, authorId: botId, content: "Bot post",
+        forumThread: { id: "thread-bot", serverId: server.id, name: "Bot post" },
+      })
+      const webTags = (tags: string[]) => PUT_TAGS(new NextRequest(`http://localhost/api/community/messages/${web.id}/tags`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tags }),
+      }), { params: { id: web.id } })
+      const botTag = (method: "PUT" | "DELETE") => (method === "PUT" ? PUT_PROPERTY : DELETE_PROPERTY)(
+        new NextRequest("http://localhost/api/community/messages/resolve/properties", {
+          method, headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            channel: formatRef({ server: formatHandle(server.name, server.discriminator), channel: forum.name }),
+            seq: bot.seq, property: { type: "tag", value: ["archived"] },
+          }),
+        }), { params: { id: "resolve" } },
+      )
+      const request = (tag?: string, cursor?: string, limit = 5) => {
+        const params = new URLSearchParams({ order: "createdAt", include: "parentMessage,firstMessage,tags,participants", limit: String(limit) })
+        if (tag) params.set("tag", tag)
+        if (cursor) params.set("cursor", cursor)
+        return GET_THREADS(new NextRequest(`http://localhost/api/community/channels/${forum.id}/threads?${params}`), { params: { id: forum.id } })
+      }
+      const feed = async (tag?: string, cursor?: string, limit?: number) => {
+        const result = await request(tag, cursor, limit)
+        expect(result.status).toBe(200)
+        return CommunityThreadsReadSchema.parse(await result.json())
+      }
+      const open = async (id: string, archived: boolean) => {
+        const result = await GET_CHANNEL(new NextRequest(`http://localhost/api/community/channels/${id}`), { params: { id } })
+        expect(result.status).toBe(200)
+        expect(await result.json()).toMatchObject({ channel: { id, archived }, access: { canRead: !archived, canSend: !archived } })
+      }
+      expect(await queries.communityThreadPin.pinThreadConversation(db, fixture.actorId, "thread-web")).toMatchObject({ status: "pinned" })
+      expect((await feed()).threads.map(t => t.id)).toEqual(["thread-web", "thread-bot"])
+      expect((await feed("archived")).threads).toEqual([])
+      expect((await webTags(["bug", "archived"])).status).toBe(200)
+      expect(await (await botTag("PUT")).json()).toMatchObject({ type: "tag", value: ["archived"], changed: true })
+      expect((await queries.communityMessageTag.listTagsForMessage(db, web.id)).sort()).toEqual(["archived", "bug"])
+      expect(await queries.communityMessageTag.listTagsForMessage(db, bot.id)).toEqual(["archived"])
+      expect(await queries.communityThreadPin.listPinnedThreadsInParent(db, fixture.actorId, forum.id)).toEqual([])
+      await open("thread-web", true)
+      await open("thread-bot", true)
+      expect(getForumUnarchivedCount(sqlite, server.id, forum.id)).toBe(0)
+      expect((await feed()).threads).toEqual([])
+      expect((await feed("bug")).threads).toEqual([])
+      const first = await feed("archived", undefined, 1)
+      expect(first.threads).toHaveLength(1)
+      expect(first.page.hasMore).toBe(true)
+      const cursor = first.page.nextCursor!
+      expect(cursor).toBeTruthy()
+      expect((await feed("archived", undefined, 1)).threads).toEqual(first.threads)
+      const next = await feed("archived", cursor, 1)
+      expect(next.page).toEqual({ hasMore: false, nextCursor: null })
+      expect([...first.threads, ...next.threads].map(t => t.id).sort()).toEqual(["thread-bot", "thread-web"])
+      expect([...first.included.tags, ...next.included.tags].filter(t => t.tag === "archived").map(t => t.messageId).sort()).toEqual([web.id, bot.id].sort())
+      expect((await request("bug", cursor)).status).toBe(400)
+      fixture.actorId = "unrelated"
+      expect([403, 404]).toContain((await request("archived")).status)
+      fixture.actorId = "u_owner_f3"
+      expect((await webTags(["bug"])).status).toBe(200)
+      expect((await feed("archived")).threads.map(t => t.id)).toEqual(["thread-bot"])
+      expect((await feed("bug")).threads.map(t => t.id)).toEqual(["thread-web"])
+      expect(await (await botTag("DELETE")).json()).toMatchObject({ type: "tag", value: ["archived"], changed: true })
+      expect(await queries.communityMessageTag.listTagsForMessage(db, bot.id)).toEqual([])
+      expect((await feed("archived")).threads).toEqual([])
+      expect((await feed()).threads.map(t => t.id).sort()).toEqual(["thread-bot", "thread-web"])
+      await open("thread-web", false)
+      await open("thread-bot", false)
+      expect(getForumUnarchivedCount(sqlite, server.id, forum.id)).toBe(2)
+    } finally {
+      fixture.db = undefined
+      fixture.botId = ""
+      fixture.actorId = "u_owner_f3"
+      sqlite.close()
+    }
   })
 
   it("syncs community_channel.archived with FORUM_ARCHIVE_TAG across PUT/mutate, updates GET /channels, bot-follow, inbox, and keeps unarchived_count exact across deletes and migration 0145", async () => {
     const { sqlite, db } = createMigratedDb()
     try {
       fixture.db = db
-      sqlite.exec(`
-        INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt, isBot, discriminator) VALUES
-          ('u_owner_f3', 'Owner', 'owner@example.test', 1, '2026-01-01', '2026-01-01', 0, '1001'),
-          ('u_reader_f3', 'Reader', 'reader@example.test', 1, '2026-01-01', '2026-01-01', 0, '1002');
-        INSERT INTO community_machine (id, user_id, display_name, hostname, platform, arch, available_runtimes, status, created_at, updated_at)
-        VALUES ('m_f3', 'u_owner_f3', 'Mac', 'mac.local', 'darwin', 'arm64', '["codex"]', 'online', '2026-01-01', '2026-01-01');
-      `)
-
-      const { botId } = await queries.communityBot.createBot(db, {
-        ownerId: "u_owner_f3",
-        name: "ForumBot",
-        machineId: "m_f3",
-        runtime: "codex",
-      })
-      const { server } = await queries.communityServer.createServer(db, {
-        name: "ForumServer",
-        ownerId: "u_owner_f3",
-      })
-      await queries.communityMember.addMember(db, { serverId: server.id, userId: "u_reader_f3" })
-      await queries.communityMember.addMember(db, { serverId: server.id, userId: botId })
-
-      const forum = await queries.communityChannel.createChannel(db, {
-        serverId: server.id,
-        name: "fixes",
-        type: "forum",
-      })
+      const { server, forum, botId } = await seedForum(sqlite, db)
 
       // 1. Create forum post #1 + reply + bot follow + unread participant
       const thread1Id = "th_f3_1"

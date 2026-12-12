@@ -9,7 +9,7 @@ import {
   primaryKey,
   type SQLiteTableWithColumns,
 } from "drizzle-orm/sqlite-core";
-import { and, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, not, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import type { ServerRailEntry } from "../community/server-rail";
 import { user } from "./schema";
@@ -113,6 +113,9 @@ export const communityChannel: SQLiteTableWithColumns<any> = sqliteTable(
     index("idx_channel_forum_created")
       .on(t.parentChannelId, desc(t.createdAt), desc(t.id))
       .where(and(eq(t.type, "thread"), eq(t.archived, 0), isNotNull(t.parentMessageId))!),
+    index("idx_channel_forum_created_all")
+      .on(t.parentChannelId, desc(t.createdAt), desc(t.id))
+      .where(and(eq(t.type, "thread"), not(isNull(t.parentMessageId)))!),
     // Partial unique — top-level channel names are unique per server.
     // Source of truth: migration 0057_channel_unique_name.sql. Threads
     // (parent_channel_id NOT NULL) are exempt by design.
