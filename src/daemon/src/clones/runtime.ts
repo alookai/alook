@@ -1,16 +1,14 @@
 import { randomUUID } from "node:crypto";
 import * as path from "node:path";
-import { makeRuntimeConfig, resolveModelConfig } from "@alook/shared";
-import { formatHandle } from "@alook/shared/lib/discriminator";
+import type {
+  BuiltinBackendId,
+  ProviderQuotaObservation,
+  TokenUsageDelta,
+  TokenUsageIdentity,
+  TokenUsageModelDelta,
+} from "@alook/agent-driver";
 import type { CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
-import type { DaemonBot } from "../daemon/daemon-types.js";
-import type { Logger } from "../logger.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
-import {
-  isActivelyWorking,
-  type AgentProcessManager,
-  type SessionFactory,
-} from "../manager/index.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
 import {
   LOCAL_CLONES_REF,
@@ -64,6 +62,30 @@ export interface MainAgentCloneContext {
   hostConfig?: HostLaunchContext["config"];
 }
 
+export interface CloneActivityChangeEvent {
+  agentId: string;
+  cloneHandle: string;
+  cloneKey: string;
+  backendId?: BuiltinBackendId | null;
+}
+
+export interface CloneTokenUsageEvent {
+  agentId: string;
+  cloneHandle: string;
+  backendId: BuiltinBackendId;
+  usage: TokenUsageDelta;
+  model?: string | null;
+  byModel?: readonly TokenUsageModelDelta[];
+  identity?: TokenUsageIdentity;
+}
+
+export interface CloneProviderQuotaEvent {
+  agentId: string;
+  cloneHandle: string;
+  backendId: BuiltinBackendId;
+  quota: ProviderQuotaObservation;
+}
+
 export interface LocalCloneRuntimeOptions {
   stateDir: string;
   broker: CredentialBroker;
@@ -71,7 +93,9 @@ export interface LocalCloneRuntimeOptions {
   resolveMainAgent: (agentId: string) => MainAgentCloneContext | null;
   openSession: (input: OpenCloneSessionInput) => Promise<CloneManagedSession>;
   deliverToMain: (agentId: string, message: AgentMsg) => boolean | void | Promise<boolean | void>;
-  onCloneActivityChange?: (cloneKey: string, working: boolean) => void;
+  onCloneActivityChange?: (clone: CloneActivityChangeEvent, working: boolean) => void;
+  onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
+  onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
   onError?: (agentId: string, cloneHandle: string, error: unknown) => void;
   sendRetryBaseMs?: number;
   maxConsecutiveSendFailures?: number;
@@ -83,6 +107,27 @@ const DEFAULT_SEND_RETRY_BASE_MS = 250;
 const DEFAULT_MAX_CONSECUTIVE_SEND_FAILURES = 3;
 const DEFAULT_CLONE_IDLE_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_CLONE_STUCK_TURN_TIMEOUT_MS = 10 * 60_000;
+const MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN = 256;
+
+function prefixCloneUsageIdentity(
+  cloneHandle: string,
+  identity: TokenUsageIdentity,
+): TokenUsageIdentity {
+  if (typeof identity.source !== "string" || identity.source.trim().length === 0) {
+    return identity;
+  }
+  const prefix = `clone:${cloneHandle}:`;
+  const rawSource = identity.source.startsWith(prefix)
+    ? identity.source
+    : `${prefix}${identity.source}`;
+  const suffixLen = MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN - prefix.length;
+  const source = rawSource.length <= MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN
+    ? rawSource
+    : suffixLen > 0
+      ? `${prefix}${identity.source.slice(-suffixLen)}`
+      : prefix.slice(0, MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN);
+  return { ...identity, source };
+}
 
 function entryKey(agentId: string, handle: string): string {
   return `${agentId}::${normalizeHandle(handle).toLowerCase()}`;
@@ -120,9 +165,12 @@ interface ActiveCloneEntry {
   agentId: string;
   handle: string;
   session: CloneManagedSession;
+  backendId: BuiltinBackendId | null;
+  configuredModel: string | null;
   ephemeralWorkDir: string;
   unsubscribe: () => void;
   busy: boolean;
+  workingReported: boolean;
   turnStartedForCurrentSend: boolean;
   dirty: boolean;
   stopping: boolean;
@@ -168,6 +216,41 @@ export class LocalCloneRuntime {
     return this.entries.size + this.inFlightStarts.size;
   }
 
+  hasWorkingClones(agentId: string): boolean {
+    for (const entry of this.entries.values()) {
+      if (entry.agentId === agentId && !entry.stopping && entry.busy) return true;
+    }
+    return false;
+  }
+
+  workingCloneAgentIds(): string[] {
+    const ids = new Set<string>();
+    for (const entry of this.entries.values()) {
+      if (!entry.stopping && entry.busy) ids.add(entry.agentId);
+    }
+    return [...ids];
+  }
+
+  activeBackendId(agentId: string): BuiltinBackendId | null {
+    let fallback: BuiltinBackendId | null = null;
+    for (const entry of this.entries.values()) {
+      if (entry.agentId !== agentId || entry.stopping || !entry.backendId) continue;
+      if (entry.busy) return entry.backendId;
+      fallback ??= entry.backendId;
+    }
+    return fallback;
+  }
+
+  activeModel(agentId: string): string | null {
+    let fallback: string | null = null;
+    for (const entry of this.entries.values()) {
+      if (entry.agentId !== agentId || entry.stopping || !entry.configuredModel) continue;
+      if (entry.busy) return entry.configuredModel;
+      fallback ??= entry.configuredModel;
+    }
+    return fallback;
+  }
+
   private clearTimers(entry: ActiveCloneEntry): void {
     if (entry.retryTimer) { clearTimeout(entry.retryTimer); entry.retryTimer = null; }
     if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null; }
@@ -206,7 +289,17 @@ export class LocalCloneRuntime {
 
   private setCloneWorking(entry: ActiveCloneEntry, working: boolean): void {
     this.store.setCloneStatus(entry.agentId, entry.handle, working ? "working" : "idle");
-    this.opts.onCloneActivityChange?.(`clone:${entry.agentId}:${entry.handle}`, working);
+    if (entry.workingReported === working) return;
+    entry.workingReported = working;
+    this.opts.onCloneActivityChange?.(
+      {
+        agentId: entry.agentId,
+        cloneHandle: entry.handle,
+        cloneKey: `clone:${entry.agentId}:${entry.handle}`,
+        ...(entry.backendId ? { backendId: entry.backendId } : {}),
+      },
+      working,
+    );
   }
 
   private async terminateCloneWithNotice(agentId: string, handle: string, reasonText: string): Promise<void> {
@@ -313,9 +406,12 @@ export class LocalCloneRuntime {
         agentId,
         handle: record.handle,
         session,
+        backendId: session.backendId ?? null,
+        configuredModel: session.configuredModel ?? null,
         ephemeralWorkDir,
         unsubscribe: () => {},
         busy: false,
+        workingReported: false,
         turnStartedForCurrentSend: false,
         dirty: false,
         stopping: false,
@@ -550,21 +646,34 @@ export class LocalCloneRuntime {
 
   private stopEntry(entry: ActiveCloneEntry): Promise<void> {
     const key = entryKey(entry.agentId, entry.handle);
+    const wasReportedWorking = entry.workingReported;
     entry.stopping = true;
+    entry.busy = false;
+    entry.workingReported = false;
     entry.flushGen += 1;
     entry.pendingCommit = null;
     this.clearTimers(entry);
     this.entries.delete(key);
     this.store.deleteClone(entry.agentId, entry.handle);
     this.opts.broker.revokeClone(entry.agentId, entry.handle);
-    try { entry.unsubscribe(); } catch { /* ignore */ }
-    this.opts.onCloneActivityChange?.(`clone:${entry.agentId}:${entry.handle}`, false);
+    if (wasReportedWorking) {
+      this.opts.onCloneActivityChange?.(
+        {
+          agentId: entry.agentId,
+          cloneHandle: entry.handle,
+          cloneKey: `clone:${entry.agentId}:${entry.handle}`,
+          ...(entry.backendId ? { backendId: entry.backendId } : {}),
+        },
+        false,
+      );
+    }
     const stopPromise = Promise.resolve().then(async () => {
       try {
         await entry.session.close();
       } catch {
         // ignore close errors
       } finally {
+        try { entry.unsubscribe(); } catch { /* ignore */ }
         cleanupCloneWorkspace(entry.ephemeralWorkDir);
       }
     });
@@ -595,6 +704,37 @@ export class LocalCloneRuntime {
   }
 
   private handleCloneEvent(entry: ActiveCloneEntry, event: CloneSessionEvent): void {
+    if (event.type === "token_usage") {
+      const backendId = event.backendId ?? entry.backendId;
+      if (backendId) {
+        this.opts.onCloneTokenUsage?.({
+          agentId: entry.agentId,
+          cloneHandle: entry.handle,
+          backendId,
+          usage: event.usage,
+          ...(event.model !== undefined
+            ? { model: event.model }
+            : entry.configuredModel !== null
+              ? { model: entry.configuredModel }
+              : {}),
+          ...(event.byModel && event.byModel.length > 0 ? { byModel: event.byModel } : {}),
+          ...(event.identity ? { identity: prefixCloneUsageIdentity(entry.handle, event.identity) } : {}),
+        });
+      }
+      return;
+    }
+    if (event.type === "rate_limits") {
+      const backendId = event.backendId ?? entry.backendId;
+      if (backendId) {
+        this.opts.onCloneProviderQuota?.({
+          agentId: entry.agentId,
+          cloneHandle: entry.handle,
+          backendId,
+          quota: event.quota,
+        });
+      }
+      return;
+    }
     if (entry.stopping) return;
     switch (event.type) {
       case "turn_started": {
@@ -621,10 +761,11 @@ export class LocalCloneRuntime {
         commit?.();
         entry.busy = false;
         entry.turnStartedForCurrentSend = false;
-        this.setCloneWorking(entry, false);
         if (entry.dirty) {
           void this.flushEntry(entry);
-        } else {
+        }
+        if (!entry.busy) {
+          this.setCloneWorking(entry, false);
           this.armIdleTimer(entry);
         }
         return;
@@ -638,9 +779,9 @@ export class LocalCloneRuntime {
         entry.pendingCommit = null;
         entry.busy = false;
         entry.turnStartedForCurrentSend = false;
-        this.setCloneWorking(entry, false);
-        this.opts.onError?.(entry.agentId, entry.handle, new Error(event.reason));
         if (failedBeforeStart) {
+          this.setCloneWorking(entry, false);
+          this.opts.onError?.(entry.agentId, entry.handle, new Error(event.reason));
           // Command was returned/failed before turn started — keep unread messages and retry.
           entry.consecutiveSendFailures += 1;
           if (entry.consecutiveSendFailures >= this.maxConsecutiveSendFailures) {
@@ -654,6 +795,7 @@ export class LocalCloneRuntime {
           this.scheduleRetry(entry);
           return;
         }
+        this.opts.onError?.(entry.agentId, entry.handle, new Error(event.reason));
         // Mid-turn failure after turn_started: notify main bot so it does not hang silently until idle timeout.
         if (!this.closing) {
           const main = this.opts.resolveMainAgent(entry.agentId);
@@ -667,8 +809,13 @@ export class LocalCloneRuntime {
             this.wakeMainBot(entry.agentId, main.handle);
           }
         }
-        if (entry.dirty) void this.flushEntry(entry);
-        else this.armIdleTimer(entry);
+        if (entry.dirty) {
+          void this.flushEntry(entry);
+        }
+        if (!entry.busy) {
+          this.setCloneWorking(entry, false);
+          this.armIdleTimer(entry);
+        }
         return;
       }
       case "session_closed": {
@@ -730,134 +877,4 @@ export class LocalCloneRuntime {
       this.scheduleRetry(entry);
     }
   }
-}
-
-export interface CreateDaemonLocalClonesRuntimeDeps {
-  stateRootDir: string;
-  broker: CredentialBroker;
-  capabilities: string[];
-  agentCliPath: string | undefined;
-  workdirFor: (agentId: string) => string;
-  daemonSessionFactory: SessionFactory;
-  getBot: (agentId: string) => Omit<DaemonBot, "id"> | undefined;
-  getEnrolledKey: (agentId: string) => string | undefined;
-  deliverLocalMessage: (agentId: string, message: AgentMsg) => Promise<boolean>;
-  getManager: () => AgentProcessManager | null;
-  onCloneActivityChange?: (cloneKey: string, working: boolean) => void;
-  log: Logger;
-}
-
-export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRuntimeDeps): {
-  runtime: LocalCloneRuntime;
-  setProxyUrl: (url: string) => void;
-} {
-  let proxyUrlRef = "";
-
-  const runtime = new LocalCloneRuntime({
-    stateDir: path.join(deps.stateRootDir, "local-clones"),
-    broker: deps.broker,
-    resolveMainAgent: (agentId) => {
-      const botMeta = deps.getBot(agentId);
-      const runnerKey = deps.getEnrolledKey(agentId);
-      if (!botMeta || !runnerKey) return null;
-      const agentState = deps.getManager()?.snapshot().agents[agentId];
-      const working = agentState ? isActivelyWorking(agentState) : false;
-      return {
-        handle: formatHandle(botMeta.name, botMeta.discriminator),
-        name: botMeta.name,
-        runnerKey,
-        capabilities: deps.capabilities,
-        online: true,
-        status: working ? { emoji: "🛠️", text: "Working" } : { emoji: "🧠", text: "Main" },
-        workingDirectory: deps.workdirFor(agentId),
-        hostConfig: buildBotHostConfig(botMeta),
-      };
-    },
-    openSession: async ({ agentId, clone, voucher, workingDirectory, standingPrompt }) => {
-      const botMeta = deps.getBot(agentId);
-      const runnerKey = deps.getEnrolledKey(agentId);
-      const manager = deps.getManager();
-      const liveRuntimeConfig = manager?.agentRuntimeConfig(agentId);
-      const fallbackBackend = manager?.agentBackendId(agentId);
-      const activeRuntime = liveRuntimeConfig
-        ?? (fallbackBackend
-          ? makeRuntimeConfig({
-              runtime: fallbackBackend,
-              model: resolveModelConfig(manager?.agentCurrentModel(agentId) ?? null),
-            })
-          : botMeta?.runtime
-            ? makeRuntimeConfig({
-                runtime: botMeta.runtime,
-                model: resolveModelConfig(botMeta.modelName ?? null),
-                reasoningEffort: botMeta.reasoningEffort ?? undefined,
-                runtimeConfigRevision: botMeta.runtimeConfigRevision,
-              })
-            : undefined);
-      if (!activeRuntime || !runnerKey) {
-        throw new Error(`runtime unavailable for local clone ${clone.handle}`);
-      }
-      const ctx: HostLaunchContext = {
-        agentId,
-        launchId: voucher.launchId,
-        workingDirectory,
-        standingPrompt,
-        prompt: "",
-        agentCliPath: deps.agentCliPath,
-        credentialProxy: {
-          broker: deps.broker,
-          proxyUrl: proxyUrlRef,
-          runnerKey,
-          capabilities: voucher.capabilities,
-          preMintedVoucher: voucher,
-        },
-        config: {
-          ...buildBotHostConfig(botMeta, `@${clone.handle}`),
-          runtimeConfig: activeRuntime,
-        },
-      };
-      const session = await deps.daemonSessionFactory({
-        agentId,
-        ctx,
-        runtimeConfig: activeRuntime,
-      });
-      return adaptDaemonSessionForClone(session);
-    },
-    deliverToMain: (agentId, message) => {
-      const manager = deps.getManager();
-      if (manager?.snapshot().agents[agentId]) {
-        try {
-          const dispatched = manager.deliver(agentId, message);
-          return dispatched || Boolean(manager.snapshot().agents[agentId]?.inbox.some((m) => m.id === message.id));
-        } catch (err) {
-          deps.log.warn("local clone main wake delivery failed", {
-            agentId,
-            error: err instanceof Error ? err.message : String(err),
-          });
-          return false;
-        }
-      }
-      return deps.deliverLocalMessage(agentId, message).then((delivered) => delivered === true, (err) => {
-        deps.log.warn("local clone main wake delivery failed", {
-          agentId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-        return false;
-      });
-    },
-    onCloneActivityChange: deps.onCloneActivityChange,
-    onError: (agentId, cloneHandle, error) => {
-      deps.log.warn("local clone error", {
-        agentId,
-        cloneHandle,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    },
-  });
-
-  return {
-    runtime,
-    setProxyUrl: (url: string) => {
-      proxyUrlRef = url;
-    },
-  };
 }
