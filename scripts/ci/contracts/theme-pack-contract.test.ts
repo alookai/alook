@@ -231,7 +231,12 @@ function stripBalancedParens(selector: string): string {
   for (let i = 0; i < selector.length; i += 1) {
     const ch = selector[i]!
     if (quote) {
-      if (ch === "\\") { i += 1; continue }
+      if (ch === "\\") {
+        if (depth === 0) out += ch + (selector[i + 1] ?? "")
+        i += 1
+        continue
+      }
+      if (depth === 0) out += ch
       if (ch === quote) quote = null
       continue
     }
@@ -253,6 +258,34 @@ function stripBalancedParens(selector: string): string {
 
 function readPackRules(entry: { paths: readonly string[] }): ParsedCssRule[] {
   return entry.paths.flatMap((filePath) => parseTopLevelCssRules(readFileSync(filePath, "utf8")))
+}
+
+const BROAD_DESCENDANT_RE = /(?<!>)\s+(?:svg|span|\*)(?=\s|$|[:.[,)])/
+const BARE_PRESENCE_CHILD_RE = /\[data-slot="presence-status"\][^,{]*?(?:>\s*|\s+)(?:span|div)(?=\s|$|[:.[,)])/
+const BARE_DIRECT_CHILD_SIZE_RE = />\s*(?:span|div|\*)\s*$/
+
+function findBroadSelectorViolations(packId: string, rules: readonly ParsedCssRule[]): string[] {
+  const violations: string[] = []
+
+  for (const rule of rules) {
+    const topSelectors = splitCssSelectorList(rule.selector)
+    const hasImportantSize = rule.importantProperties.has("width") && rule.importantProperties.has("height")
+
+    for (const sel of topSelectors) {
+      const clausesToCheck = [stripBalancedParens(sel), ...extractPseudoSelectorArgs(sel)]
+      if (clausesToCheck.some((clause) => BROAD_DESCENDANT_RE.test(clause))) {
+        violations.push(`${packId} broad descendant svg/span/*: ${sel}`)
+      }
+      if (clausesToCheck.some((clause) => BARE_PRESENCE_CHILD_RE.test(clause))) {
+        violations.push(`${packId} presence-status must target [data-slot="presence-status-dot"]: ${sel}`)
+      }
+      if (hasImportantSize && clausesToCheck.some((clause) => BARE_DIRECT_CHILD_SIZE_RE.test(clause))) {
+        violations.push(`${packId} !important width+height on bare > span/div/*: ${sel}`)
+      }
+    }
+  }
+
+  return violations
 }
 
 describe("theme pack architecture contract", () => {
@@ -425,37 +458,59 @@ describe("theme pack architecture contract", () => {
     ).toEqual([])
   })
 
-  it("blocks broad descendant svg/span/* overrides and bare span slot-child traps across all theme packs", () => {
-    const broadDescendantRe = /(?<!>)\s+(?:svg|span|\*)(?=\s|$|[:.[,)])/
-    const barePresenceSpanRe = /\[data-slot="presence-status"\][^,{]*?(?:>\s*|\s+)span(?=\s|$|[:.[,)])/
-    const bareDirectSpanOrStarRe = />\s*(?:span|\*)\s*$/
-    const violations: string[] = []
-
-    for (const [packId, entry] of Object.entries(PACK_CSS_PATHS)) {
-      for (const rule of readPackRules(entry)) {
-        const topSelectors = splitCssSelectorList(rule.selector)
-        for (const sel of topSelectors) {
-          const clausesToCheck = [stripBalancedParens(sel), ...extractPseudoSelectorArgs(sel)]
-          for (const clause of clausesToCheck) {
-            if (broadDescendantRe.test(clause)) {
-              violations.push(`${packId} broad descendant svg/span/*: ${sel}`)
-            }
-          }
-          if (barePresenceSpanRe.test(sel)) {
-            violations.push(`${packId} presence-status must target [data-slot="presence-status-dot"]: ${sel}`)
-          }
-        }
-
-        if (rule.importantProperties.has("width") && rule.importantProperties.has("height")) {
-          for (const sel of topSelectors) {
-            if (bareDirectSpanOrStarRe.test(sel)) {
-              violations.push(`${packId} !important width+height on bare > span/*: ${sel}`)
-            }
-          }
-        }
-      }
-    }
+  it("blocks broad descendant svg/span/* overrides and bare span/div slot-child traps across all theme packs", () => {
+    const violations = Object.entries(PACK_CSS_PATHS).flatMap(([packId, entry]) =>
+      findBroadSelectorViolations(packId, readPackRules(entry)),
+    )
 
     expect(violations).toEqual([])
+  })
+
+  it("rejects synthetic > span, > div, and :is(...) presence-status/size bypasses while allowing presence-status-dot", () => {
+    const presenceViolations = findBroadSelectorViolations(
+      "fixture",
+      parseTopLevelCssRules(`
+        .theme [data-slot="presence-status"] > span { background: red; }
+        .theme [data-slot="presence-status"] > div { background: red; }
+        .theme :is([data-slot="presence-status"] > span) { background: red; }
+        .theme :is([data-slot="presence-status"] > div) { background: red; }
+      `),
+    )
+    expect(presenceViolations).toEqual([
+      'fixture presence-status must target [data-slot="presence-status-dot"]: .theme [data-slot="presence-status"] > span',
+      'fixture presence-status must target [data-slot="presence-status-dot"]: .theme [data-slot="presence-status"] > div',
+      'fixture presence-status must target [data-slot="presence-status-dot"]: .theme :is([data-slot="presence-status"] > span)',
+      'fixture presence-status must target [data-slot="presence-status-dot"]: .theme :is([data-slot="presence-status"] > div)',
+    ])
+
+    const importantSizeViolations = findBroadSelectorViolations(
+      "fixture",
+      parseTopLevelCssRules(`
+        .theme [data-slot="badge"] > span { width: 7px !important; height: 7px !important; }
+        .theme [data-slot="badge"] > div { width: 7px !important; height: 7px !important; }
+        .theme :is([data-slot="badge"] > span) { width: 7px !important; height: 7px !important; }
+        .theme :is([data-slot="badge"] > div) { width: 7px !important; height: 7px !important; }
+      `),
+    )
+    expect(importantSizeViolations).toEqual([
+      'fixture !important width+height on bare > span/div/*: .theme [data-slot="badge"] > span',
+      'fixture !important width+height on bare > span/div/*: .theme [data-slot="badge"] > div',
+      'fixture !important width+height on bare > span/div/*: .theme :is([data-slot="badge"] > span)',
+      'fixture !important width+height on bare > span/div/*: .theme :is([data-slot="badge"] > div)',
+    ])
+
+    const validRules = findBroadSelectorViolations(
+      "fixture",
+      parseTopLevelCssRules(`
+        .theme [data-slot="presence-status"] > [data-slot="presence-status-dot"] {
+          width: 7px !important;
+          height: 7px !important;
+        }
+        .theme :is([data-slot="presence-status"] > [data-slot="presence-status-dot"]) {
+          background: var(--status-online) !important;
+        }
+      `),
+    )
+    expect(validRules).toEqual([])
   })
 })

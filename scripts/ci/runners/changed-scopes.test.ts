@@ -1527,12 +1527,55 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/workflow-contract.test.ts",
       ],
     ],
+    [
+      "src/web/src/components/brand/technostalgia-community.css",
+      [
+        "scripts/ci/contracts/css-testid-prefix-collision-contract.test.ts",
+        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
+        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/contracts/file-line-limit-contract.test.ts",
+        "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/theme-pack-contract.test.ts",
+        "scripts/ci/contracts/web-view-effect-contract.test.ts",
+        "scripts/ci/contracts/worker-cron-contract.test.ts",
+      ],
+    ],
+    [
+      "src/web/src/lib/theme/registry.ts",
+      [
+        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
+        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/contracts/file-line-limit-contract.test.ts",
+        "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/theme-pack-contract.test.ts",
+        "scripts/ci/contracts/worker-cron-contract.test.ts",
+      ],
+    ],
     ["README.md", []],
   ])("matches source-scanning CI contract tests incrementally for %s", (path, expectedContracts) => {
     const result = plan([path])
     expect(result.full).toBe(false)
     expect(result.suites.ci_contracts).toEqual(expectedContracts)
     expect(projectPlan(result).ci_contract_tests).toBe(JSON.stringify(expectedContracts))
+  })
+
+  it.each([
+    "src/web/src/components/brand/technostalgia.css",
+    "src/web/src/components/brand/technostalgia-community.css",
+    "src/web/src/components/brand/shipmas.module.css",
+    "src/web/src/lib/theme/registry.ts",
+    "src/web/src/lib/theme/theme-styles.ts",
+    "src/web/src/app/layout.tsx",
+    "src/web/src/hooks/use-theme-pack-assets.ts",
+    "src/web/src/hooks/use-preload-server-theme-packs.ts",
+    "src/web/src/components/runtime/analytics-consent.tsx",
+    "src/web/src/components/home/landing-footer.tsx",
+    "src/web/src/components/layout/error-content.tsx",
+    "src/web/src/components/layout/not-found-content.tsx",
+  ])("selects theme-pack-contract in affected mode for single-file change %s", (path) => {
+    const result = plan([path])
+    expect(result.full).toBe(false)
+    expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/theme-pack-contract.test.ts")
   })
 
   it("drops incremental CI contract tests on main smoke and rejects tampered contract lists", () => {
