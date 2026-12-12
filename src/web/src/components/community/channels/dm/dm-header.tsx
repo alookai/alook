@@ -1,6 +1,5 @@
 import type { ReactNode } from "react"
-import { PinOff } from "lucide-react"
-import { AtSign, Bell, BellOff, Pin, RotateCcw } from "@/components/icons/lucide";
+import { AtSign, Bell, BellOff, RotateCcw } from "@/components/icons/lucide";
 import { NOTIF_LEVELS, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import {
@@ -19,19 +18,17 @@ import type { DM } from "@/lib/community/models/people"
 import { tid } from "@/lib/community/testids"
 import { MessageHeader, MessageHeaderMobileBack, MessageHeaderTitlePlaceholder, type MessageHeaderTitleState } from "../message-header"
 
-export function DmHeader({ dm, onBack, titleAs: Title = "h1", titleState = "ready", notifLevel, onSetNotifLevel, onTogglePin, onRetryIdentity, retryingIdentity, extraActions }: {
+export function DmHeader({ dm, onBack, titleAs: Title = "h1", titleState = "ready", notifLevel, onSetNotifLevel, onRetryIdentity, retryingIdentity, extraActions }: {
   dm: DM
   onBack?: () => void
   titleAs?: "h1" | "div"
   titleState?: MessageHeaderTitleState
   notifLevel?: NotifLevel
   onSetNotifLevel?: (level: NotifLevel) => void
-  onTogglePin?: () => void
   onRetryIdentity?: () => void
   retryingIdentity?: boolean
   extraActions?: ReactNode
 }) {
-  const isPinned = Boolean(dm.pinnedAt)
   return (
     <MessageHeader
       testId={tid.dmHeader}
@@ -50,19 +47,7 @@ export function DmHeader({ dm, onBack, titleAs: Title = "h1", titleState = "read
           </Title> : <MessageHeaderTitlePlaceholder state={titleState} />}
         </>
       )}
-      actions={extraActions || onTogglePin || onRetryIdentity || notifLevel ? <>{extraActions}{onTogglePin && (
-        <IconButton
-          variant="ghost"
-          size="icon-sm"
-          data-testid={tid.dmHeaderPinToggle}
-          aria-pressed={isPinned}
-          tooltip={isPinned ? "Unpin conversation" : "Pin conversation to top"}
-          className={isPinned ? "text-primary hover:text-primary" : "text-muted-foreground hover:text-foreground"}
-          onClick={onTogglePin}
-        >
-          {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-        </IconButton>
-      )}{onRetryIdentity && <RetryRecipient onRetry={onRetryIdentity} retrying={retryingIdentity} />}
+      actions={extraActions || onRetryIdentity || notifLevel ? <>{extraActions}{onRetryIdentity && <RetryRecipient onRetry={onRetryIdentity} retrying={retryingIdentity} />}
         {notifLevel && <DmNotifDropdown level={notifLevel} onSetLevel={onSetNotifLevel} />}</> : undefined}
     />
   )

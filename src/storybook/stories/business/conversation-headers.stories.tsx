@@ -1,10 +1,7 @@
 import { useState, type ReactNode } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { expect, fn } from "storybook/test"
-import { PinOff } from "lucide-react"
-import { Pin } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
-import { IconButton } from "@/components/ui/icon-button"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import {
   DmFollowingBotsProvider,
@@ -179,28 +176,6 @@ function ConversationHeadersMatrix({
       onToggle={noop}
     />
   )
-  const pinToggle = (
-    <IconButton
-      variant="ghost"
-      size="icon-sm"
-      tooltip="Pin thread"
-      className="text-muted-foreground hover:text-foreground"
-      onClick={noop}
-    >
-      <Pin className="size-4" />
-    </IconButton>
-  )
-  const unpinToggle = (
-    <IconButton
-      variant="ghost"
-      size="icon-sm"
-      tooltip="Unpin group chat"
-      className="text-primary hover:text-primary"
-      onClick={noop}
-    >
-      <PinOff className="size-4" />
-    </IconButton>
-  )
 
   return (
     <div
@@ -315,12 +290,7 @@ function ConversationHeadersMatrix({
                 isReadOnly
                 rightPanel={null}
                 onToggle={noop}
-                extraActions={(
-                  <>
-                    {followingToggle}
-                    {pinToggle}
-                  </>
-                )}
+                extraActions={followingToggle}
                 tools={{ threads: false }}
                 notifLevel="All Messages"
                 onSetNotifLevel={noop}
@@ -345,7 +315,6 @@ function ConversationHeadersMatrix({
                 endActions={(
                   <>
                     {followingToggle}
-                    {pinToggle}
                     <ThreadPanelActions onFullscreen={noop} onClose={noop} />
                   </>
                 )}
@@ -354,7 +323,7 @@ function ConversationHeadersMatrix({
           />
 
           <HeaderFrame
-            label="5. 1:1 DM · Following bots + Pin + Ultra-long CJK/Latin"
+            label="5. 1:1 DM · Following bots + Ultra-long CJK/Latin"
             mobile={mobile}
             showContentRuler={mobile}
             header={(
@@ -373,14 +342,13 @@ function ConversationHeadersMatrix({
                 onBack={noop}
                 notifLevel="All Messages"
                 onSetNotifLevel={noop}
-                onTogglePin={noop}
                 extraActions={dmFollowingToggle}
               />
             )}
           />
 
           <HeaderFrame
-            label="6. Group DM · Member badge + Pin + Ultra-long CJK/Latin"
+            label="6. Group DM · Member badge + Ultra-long CJK/Latin"
             mobile={mobile}
             header={(
               <ChannelHeader
@@ -394,12 +362,7 @@ function ConversationHeadersMatrix({
                 )}
                 rightPanel={null}
                 onToggle={noop}
-                extraActions={(
-                  <>
-                    {followingToggle}
-                    {unpinToggle}
-                  </>
-                )}
+                extraActions={followingToggle}
                 tools={{ threads: true, pinned: false, members: true }}
                 noServerDefaultNotif
                 notifLevel="All Messages"
@@ -527,9 +490,34 @@ export const ShipmasSurfaceContract: Story = {
     return (
       <div
         ref={isolateShipmas}
-        className={`${shipmas.theme} flex w-full max-w-3xl gap-4 rounded-xl bg-background p-4 text-foreground`}
+        className={`${shipmas.theme} flex w-full max-w-3xl flex-col gap-4 rounded-xl bg-background p-4 text-foreground`}
         data-server-theme="shipmas"
       >
+        <div className="flex flex-col gap-2">
+          <div className="overflow-hidden rounded-lg border border-border bg-background">
+            <ChannelHeader
+              channel="private-ops"
+              kind="text"
+              isPrivate
+              rightPanel={null}
+              onToggle={fn()}
+              notifLevel="All Messages"
+              onSetNotifLevel={fn()}
+            />
+          </div>
+          <div className="overflow-hidden rounded-lg border border-border bg-background">
+            <ChannelHeader
+              channel="announcements"
+              kind="text"
+              isReadOnly
+              rightPanel={null}
+              onToggle={fn()}
+              notifLevel="All Messages"
+              onSetNotifLevel={fn()}
+            />
+          </div>
+        </div>
+        <div className="flex gap-4">
         <div className="flex w-64 shrink-0 flex-col rounded-lg bg-sidebar">
           <DmFollowingBotsProvider enabled={false} previewChannels={{ "ch-ship-active": [runningBot] }}>
             <ChannelSidebarTreeOwner
@@ -584,11 +572,18 @@ export const ShipmasSurfaceContract: Story = {
             }}
           />
         </div>
+        </div>
       </div>
     )
   },
   play: async ({ canvasElement }) => {
     await expect(document.documentElement.getAttribute("data-tn-mode")).toBe("dark")
+    // Header lock & read-only corner badge SVGs must retain visible light muted ink (not Shipmas dark ink).
+    const privateBadgeSvg = canvasElement.querySelector<SVGSVGElement>('[data-slot="channel-header-private"] svg')!
+    const readOnlyBadgeSvg = canvasElement.querySelector<SVGSVGElement>('[data-slot="channel-header-read-only"] svg')!
+    await expect(getComputedStyle(privateBadgeSvg).color).not.toBe("rgb(18, 13, 9)")
+    await expect(getComputedStyle(readOnlyBadgeSvg).color).not.toBe("rgb(18, 13, 9)")
+
     const activeRow = canvasElement.querySelector<HTMLElement>('[data-channel-tree-row="ch-ship-active"][data-active="true"]')!
     await expect(getComputedStyle(activeRow).backgroundColor).toBe("rgb(246, 231, 200)")
     await expect(getComputedStyle(activeRow).color).toBe("rgb(18, 13, 9)")

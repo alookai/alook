@@ -570,31 +570,22 @@ it("forwards onLeaveChannel and canShowLeaveChannel in full thread view and omit
   view.unmount()
 })
 
-it("passes the personal pin IconButton in extraActions for full view and in endActions for compact split view", () => {
-  const onTogglePin = vi.fn()
-  const view = render(renderSurface({ parentIsForum: true, isPinned: true, onTogglePin }))
+it("keeps post and split thread headers free of personal pin buttons", () => {
+  const view = render(renderSurface({ parentIsForum: true }))
   const fullHeaderProps = mockedChannelHeader.mock.calls.at(-1)![0]
   const fullActions = render(React.createElement(React.Fragment, null, fullHeaderProps.extraActions))
-  const fullPinBtn = fullActions.getByTestId("community-thread-header-pin-toggle")
-  expect(fullPinBtn).toHaveAttribute("aria-pressed", "true")
-  expect(fullPinBtn).toHaveAttribute("aria-label", "Unpin post")
-  fireEvent.click(fullPinBtn)
-  expect(onTogglePin).toHaveBeenCalledTimes(1)
+  expect(fullActions.queryByTestId("community-thread-header-pin-toggle")).toBeNull()
+  expect(fullActions.queryByRole("button", { name: /pin/i })).toBeNull()
   fullActions.unmount()
 
   view.rerender(renderSurface({
     parentIsForum: false,
-    isPinned: false,
-    onTogglePin,
     splitActions: { onFullscreen: vi.fn(), onClose: vi.fn() },
   }))
   const splitHeaderProps = mockedChannelHeader.mock.calls.at(-1)![0]
   const splitActions = render(React.createElement(React.Fragment, null, splitHeaderProps.endActions))
-  const splitPinBtn = splitActions.getByTestId("community-thread-header-pin-toggle")
-  expect(splitPinBtn).toHaveAttribute("aria-pressed", "false")
-  expect(splitPinBtn).toHaveAttribute("aria-label", "Pin thread to top")
-  fireEvent.click(splitPinBtn)
-  expect(onTogglePin).toHaveBeenCalledTimes(2)
+  expect(splitActions.queryByTestId("community-thread-header-pin-toggle")).toBeNull()
+  expect(splitActions.queryByRole("button", { name: /pin/i })).toBeNull()
   splitActions.unmount()
   view.unmount()
 })

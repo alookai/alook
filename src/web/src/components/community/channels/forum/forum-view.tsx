@@ -82,6 +82,7 @@ const ForumViewPostRow = memo(function ForumViewPostRow({
   postActionsClassName,
   onEditTagsClick,
   onToggleArchive,
+  onTogglePin,
   onDeleteClick,
 }: {
   post: ForumThread
@@ -96,6 +97,7 @@ const ForumViewPostRow = memo(function ForumViewPostRow({
   postActionsClassName: string
   onEditTagsClick: (postId: string, anchor: HTMLElement) => void
   onToggleArchive: (post: ForumThread) => void
+  onTogglePin?: (post: ForumThread) => void
   onDeleteClick: (post: ForumThread) => void
 }) {
   const archived = post.tags.includes(FORUM_ARCHIVE_TAG)
@@ -160,6 +162,7 @@ const ForumViewPostRow = memo(function ForumViewPostRow({
       post={post}
       profilesByUserId={profilesByUserId}
       onOpen={onOpenPost}
+      onTogglePin={onTogglePin}
       actions={actions}
     />
   )
@@ -172,7 +175,7 @@ export function ForumView({
   posts, loading, tag, availableTags = [], onTagChange, onOpenPost, readOnly = false, onCreatePost, onEditPostTags, canEditPostTags, savingTagsFor,
   tagsKnown = true, tagsError = false, onRetryTags,
   hasMore, loadingMore, isFetching, isError, onLoadMore,
-  onDeletePost, canDeletePost, deletingPost,
+  onDeletePost, canDeletePost, deletingPost, onTogglePinPost,
   onScrollRoot, positionScope,
 }: {
   forumChannelId: string
@@ -210,6 +213,7 @@ export function ForumView({
   canDeletePost?: (post: ForumThread) => boolean | undefined
 
   deletingPost?: string | null
+  onTogglePinPost?: (post: ForumThread) => void
   onScrollRoot?: (node: HTMLDivElement | null) => void
 }) {
   const desktopActions = useHydratedClient() && getClientPlatform() === "desktop"
@@ -432,6 +436,7 @@ export function ForumView({
               postActionsClassName={postActionsClassName}
               onEditTagsClick={handleEditTagsClick}
               onToggleArchive={handleToggleArchive}
+              onTogglePin={onTogglePinPost}
               onDeleteClick={setDeletingFor}
             />
           )

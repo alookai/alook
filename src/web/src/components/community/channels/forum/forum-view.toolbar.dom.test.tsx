@@ -101,4 +101,33 @@ describe("ForumView toolbar controls", () => {
     expect(screen.getByTestId(tid.channelReadOnlyBanner)).toBeVisible()
     expect(screen.queryByTestId(tid.forumNewPost)).toBeNull()
   })
+
+  it("pins open forum posts via context menu without rendering inline pin buttons", async () => {
+    const onOpenPost = vi.fn()
+    const onTogglePinPost = vi.fn()
+    const archivedPost: ForumThread = {
+      ...posts[1]!,
+      id: "p3-archived",
+      name: "Archived post",
+      tags: ["archived"],
+    }
+
+    const view = render(
+      <ForumView
+        {...baseProps}
+        posts={[posts[0]!, archivedPost]}
+        onOpenPost={onOpenPost}
+        onTogglePinPost={onTogglePinPost}
+      />,
+    )
+    expect(view.queryByRole("button", { name: /pin/i })).toBeNull()
+
+    fireEvent.contextMenu(view.getByTestId(tid.forumThreadCard("p1")))
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Pin to top" }))
+    expect(onTogglePinPost).toHaveBeenCalledExactlyOnceWith(posts[0])
+    expect(onOpenPost).not.toHaveBeenCalled()
+
+    fireEvent.contextMenu(view.getByTestId(tid.forumThreadCard("p3-archived")))
+    expect(screen.queryByRole("menuitem", { name: /pin/i })).toBeNull()
+  })
 })

@@ -8,7 +8,6 @@ import { useVirtualizer } from "@tanstack/react-virtual"
 import { PinOff, type LucideIcon } from "lucide-react";
 import { Users, Ban, Monitor, Bot, Shield, CalendarDays, MessagesSquare, Pin, Plus } from "@/components/icons/lucide";
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
-import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { ConversationResolutionErrorFrame } from "../conversation-resolution-error-frame"
 import { Avatar } from "../../community-avatar"
 import { GroupDmAvatar } from "../../group-dm-avatar"
@@ -53,8 +52,6 @@ const DmSidebarRow = memo(function DmSidebarRow({
 }) {
   const isGroup = dm.kind === "group_dm"
   const isPinned = Boolean(dm.pinnedAt)
-  const hoverCapable = useHoverCapable()
-  const showInlinePinToggle = Boolean(onTogglePinDm) && hoverCapable
   const [menuActivated, setMenuActivated] = useState(false)
   const activateMenu = useCallback(() => {
     if (!menuActivated) setMenuActivated(true)
@@ -117,67 +114,17 @@ const DmSidebarRow = memo(function DmSidebarRow({
               <span className="size-2 shrink-0 rounded-full bg-primary" />
             </span>
           )}
-          {isPinned && !showInlinePinToggle && (
+          {isPinned && (
             <span data-slot="dm-sidebar-pinned-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
               <Pin
                 data-testid={tid.dmPinnedBadge(dm.id)}
                 aria-label="Pinned"
-                className="size-3.5 shrink-0 text-primary/80"
+                className="size-3.5 shrink-0 text-primary"
               />
             </span>
           )}
-          {showInlinePinToggle && (
-            <span
-              aria-hidden="true"
-              className={isPinned
-                ? DM_SIDEBAR_TRAILING_SLOT_CLASS
-                : "hidden w-7 group-hover/dm-row:block group-focus-within/dm-row:block sm:w-6"}
-            />
-          )}
         </span>
       </CommunityNavigationLink>
-      {showInlinePinToggle && (
-        <div className="pointer-events-none absolute inset-y-0 right-2 flex items-center">
-          <IconButton
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            data-testid={tid.dmPinToggle(dm.id)}
-            aria-pressed={isPinned}
-            tooltip={isPinned ? "Unpin from top" : "Pin to top"}
-            className={[
-              "size-7 rounded-md transition-opacity hover:bg-sidebar-accent hover:text-foreground active:transform-none! sm:size-6",
-              isPinned
-                ? "pointer-events-auto text-primary/80 opacity-100 hover:text-primary group-hover/dm-row:text-primary group-focus-within/dm-row:text-primary"
-                : "pointer-events-none text-muted-foreground opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/dm-row:pointer-events-auto group-hover/dm-row:opacity-100 group-focus-within/dm-row:pointer-events-auto group-focus-within/dm-row:opacity-100",
-            ].join(" ")}
-            onClick={(event) => {
-              event.preventDefault()
-              event.stopPropagation()
-              if (event.detail > 0) event.currentTarget.blur()
-              handleTogglePin()
-            }}
-          >
-            <span className="inline-flex items-center justify-center transition-transform duration-75 group-active/button:scale-90 motion-reduce:transition-none">
-              {isPinned ? (
-                <>
-                  <Pin
-                    data-testid={tid.dmPinnedBadge(dm.id)}
-                    aria-hidden="true"
-                    className="size-3.5 group-hover/dm-row:hidden group-focus-within/dm-row:hidden"
-                  />
-                  <PinOff
-                    aria-hidden="true"
-                    className="hidden size-3.5 group-hover/dm-row:block group-focus-within/dm-row:block"
-                  />
-                </>
-              ) : (
-                <Pin aria-hidden="true" className="size-3.5" />
-              )}
-            </span>
-          </IconButton>
-        </div>
-      )}
     </div>
   )
 

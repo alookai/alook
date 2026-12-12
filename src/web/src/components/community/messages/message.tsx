@@ -670,7 +670,7 @@ function useMessageRowView({
                     <Pin
                       data-testid={tid.messageThreadPinnedBadge(m.thread.id)}
                       aria-label="Pinned"
-                      className="size-3 shrink-0 text-primary/80"
+                      className="size-3 shrink-0 text-primary"
                     />
                   )}
                   <ChevronRight
@@ -812,7 +812,7 @@ function DeletedMessageRow({
                 <Pin
                   data-testid={tid.messageThreadPinnedBadge(m.thread.id)}
                   aria-label="Pinned"
-                  className="size-3 shrink-0 text-primary/80"
+                  className="size-3 shrink-0 text-primary"
                 />
               )}
             </button>

@@ -83,7 +83,7 @@ import {
 
 import { notifLevelDisplay, type NotifLevel } from "@alook/shared"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
-import { usePinDm, useSetChannelNotif } from "@/hooks/community/mutations"
+import { useSetChannelNotif } from "@/hooks/community/mutations"
 import { toastApiError } from "@/lib/api/client"
 import {
   useCanonicalCommunityProfile, useChannelRosterRows, useRouteChannelProjection,
@@ -671,15 +671,6 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     enabled: historyAllowed && !dmBlocked && !readDenied,
     showCount: isGroupDm,
   })
-  const pinDm = usePinDm()
-  const isPinnedDm = Boolean(dm?.pinnedAt)
-  const togglePinDm = useCallback(() => {
-    const nextPinned = !isPinnedDm
-    pinDm.mutate(
-      { channelId: dmId, pinned: nextPinned },
-      { onError: (error) => toastApiError(error, nextPinned ? "Failed to pin conversation" : "Failed to unpin conversation") },
-    )
-  }, [dmId, isPinnedDm, pinDm])
 
   const hasDisplayableCache = historyAllowed && (messages.length > 0 || initialDisplayReady)
   if (!dm && !hasDisplayableCache && !metadata.revoked && !metadata.denied && !dmBlocked && navigationBlocked && !initialLoadError && metadata.status !== "retryable-error" && !isGroupDm) {
@@ -716,8 +707,6 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       header={isGroupDm ? (
         <GroupDmHeader
           group={group}
-          pinned={isPinnedDm}
-          onTogglePin={togglePinDm}
           extraActions={followingBots.toggle}
           notifLevel={(notifications.channel[dmId] ?? notifLevelDisplay("all")) as NotifLevel}
           onSetNotifLevel={(level) => setNotification.mutate({ channelId: dmId, level }, {
@@ -729,7 +718,6 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
         dm={dm}
         titleState={titleState}
         onBack={goBack}
-        onTogglePin={togglePinDm}
         extraActions={followingBots.toggle}
         onRetryIdentity={!peerProfile?.name ? () => { void dmsQuery.refetch({ cancelRefetch: false }) } : undefined}
         retryingIdentity={dmsQuery.isFetching}

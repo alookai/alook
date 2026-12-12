@@ -5,7 +5,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useEffect, type ReactNode } from "react"
 import { toastApiError } from "@/lib/api/client"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { canManageServer, type CommunityRole as Role, type NotifLevel } from "@alook/shared"
+import { canManageServer, FORUM_ARCHIVE_TAG, type CommunityRole as Role, type NotifLevel } from "@alook/shared"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { RightPanel } from "@/components/community/shell/panel-types"
 import { ChannelHeader, type ChannelNotifLevel } from "@/components/community/channels/channel-header"
@@ -23,6 +23,7 @@ import type { MessageHeaderTitleState } from "../message-header"
 import {
   useCreateForumThread,
   useDeleteForumThread,
+  usePinThread,
   useUpdatePostTags,
 } from "@/hooks/community/mutations"
 
@@ -88,6 +89,7 @@ export function ForumChannelSurface({
   const createForumThreadMut = useCreateForumThread()
   const updatePostTagsMut = useUpdatePostTags()
   const deleteForumThreadMut = useDeleteForumThread()
+  const pinThreadMut = usePinThread()
 
   useEffect(() => {
     setPanelState((current) =>
@@ -192,6 +194,27 @@ export function ForumChannelSurface({
                   openerMessageId: post.openerMessageId,
                 },
                 { onError: (error) => toastApiError(error, "Failed to delete post", assertActive) },
+              )
+            }}
+            onTogglePinPost={(post) => {
+              if (post.tags.includes(FORUM_ARCHIVE_TAG)) return
+              const assertActive = source.capture()
+              const nextPinned = !post.pinnedAt
+              pinThreadMut.mutate(
+                {
+                  assertActive,
+                  channelId: post.id,
+                  serverId,
+                  parentChannelId: channelId,
+                  pinned: nextPinned,
+                },
+                {
+                  onError: (error) => toastApiError(
+                    error,
+                    nextPinned ? "Failed to pin post" : "Failed to unpin post",
+                    assertActive,
+                  ),
+                },
               )
             }}
           />

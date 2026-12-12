@@ -1,12 +1,9 @@
 import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { expect, fn, userEvent, waitFor } from "storybook/test"
-import { PinOff } from "lucide-react"
-import { Pin } from "@/components/icons/lucide"
 import { USE_SERVER_DEFAULT } from "@alook/shared"
 import shipmas from "@/components/brand/shipmas.module.css"
 import technostalgia from "@/components/brand/technostalgia-community"
-import { IconButton } from "@/components/ui/icon-button"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { ThreadPanelActions } from "@/components/community/channels/thread-panel-actions"
 import { ChannelSidebar } from "@/components/community/channels/sidebar/channel-sidebar"
@@ -18,7 +15,6 @@ import type { ForumSidebarThread } from "@/hooks/community/use-forum-sidebar-thr
 import type { ForumThread, RenderMsg, Thread } from "@/lib/community/models/message"
 import type { Category } from "@/lib/community/models/navigation"
 import type { CommunityProfile } from "@/lib/community/models/people"
-import { tid } from "@/lib/community/testids"
 import { AccountFixtures } from "../../preview/business-fixtures"
 
 const SAMPLE_PROFILES = new Map<string, CommunityProfile>([
@@ -250,9 +246,8 @@ function PersonalThreadPinsShowcase({
 }) {
   const tree = useChannelTree(SIDEBAR_CATEGORIES)
   const [threadsByParent, setThreadsByParent] = useState(makeInitialSidebarThreads)
+  const [forumPosts, setForumPosts] = useState(SAMPLE_FORUM_POSTS)
   const [activeThreadId, setActiveThreadId] = useState<string | null>("post-pin-2")
-  const [headerPinned, setHeaderPinned] = useState(true)
-  const [splitPinned, setSplitPinned] = useState(false)
 
   const toggleSidebarPin = (target: ForumSidebarThread) => {
     setThreadsByParent((prev) => {
@@ -267,6 +262,17 @@ function PersonalThreadPinsShowcase({
         })
       return { ...prev, [target.parentChannelId]: nextList }
     })
+  }
+
+  const toggleForumPostPin = (target: ForumThread) => {
+    setForumPosts((prev) => prev
+      .map((post) => post.id === target.id ? { ...post, pinnedAt: post.pinnedAt ? null : new Date().toISOString() } : post)
+      .sort((a, b) => {
+        if (a.pinnedAt && b.pinnedAt) return b.pinnedAt.localeCompare(a.pinnedAt) || b.id.localeCompare(a.id)
+        if (a.pinnedAt) return -1
+        if (b.pinnedAt) return 1
+        return b.lastMessageAt.localeCompare(a.lastMessageAt) || b.id.localeCompare(a.id)
+      }))
   }
 
   const themeClass = pack === "technostalgia" ? technostalgia.theme : pack === "shipmas" ? shipmas.theme : ""
@@ -298,7 +304,7 @@ function PersonalThreadPinsShowcase({
 
         <div className="flex min-w-0 flex-col gap-5">
           <div className="flex flex-col gap-2">
-            <div className="px-1 text-xs font-medium text-muted-foreground">Post / Thread Headers (Full-Screen &amp; Split View)</div>
+            <div className="px-1 text-xs font-medium text-muted-foreground">Post / Thread Headers (Clean, No Pin Button)</div>
             <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3">
               <div className="overflow-hidden rounded-lg border border-border bg-background">
                 <ChannelHeader
@@ -309,19 +315,6 @@ function PersonalThreadPinsShowcase({
                   notifLevel={USE_SERVER_DEFAULT}
                   onSetNotifLevel={fn()}
                   tools={{ threads: false }}
-                  extraActions={(
-                    <IconButton
-                      variant="ghost"
-                      size="icon-sm"
-                      data-testid={tid.threadHeaderPinToggle}
-                      aria-pressed={headerPinned}
-                      tooltip={headerPinned ? "Unpin post" : "Pin post to top"}
-                      className={headerPinned ? "text-primary hover:text-primary" : "text-muted-foreground hover:text-foreground"}
-                      onClick={() => setHeaderPinned((v) => !v)}
-                    >
-                      {headerPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-                    </IconButton>
-                  )}
                 />
               </div>
               <div className="overflow-hidden rounded-lg border border-border bg-background">
@@ -334,21 +327,7 @@ function PersonalThreadPinsShowcase({
                   onSetNotifLevel={fn()}
                   tools={{ threads: false }}
                   compactActions
-                  endActions={(
-                    <>
-                      <IconButton
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-pressed={splitPinned}
-                        tooltip={splitPinned ? "Unpin thread" : "Pin thread to top"}
-                        className={splitPinned ? "text-primary hover:text-primary" : "text-muted-foreground hover:text-foreground"}
-                        onClick={() => setSplitPinned((v) => !v)}
-                      >
-                        {splitPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-                      </IconButton>
-                      <ThreadPanelActions onFullscreen={fn()} onClose={fn()} />
-                    </>
-                  )}
+                  endActions={<ThreadPanelActions onFullscreen={fn()} onClose={fn()} />}
                 />
               </div>
             </div>
@@ -356,11 +335,11 @@ function PersonalThreadPinsShowcase({
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             <div className="flex flex-col gap-2">
-              <div className="px-1 text-xs font-medium text-muted-foreground">Forum Post List (Pinned Top, Indicator Only)</div>
+              <div className="px-1 text-xs font-medium text-muted-foreground">Forum Post List (Pinned Top, Right-Click / Long-Press to Pin)</div>
               <div className="divide-y divide-border rounded-xl border border-border bg-card py-2">
-                {SAMPLE_FORUM_POSTS.map((post) => (
+                {forumPosts.map((post) => (
                   <div key={post.id} className="py-3">
-                    <ForumPostItem post={post} profilesByUserId={SAMPLE_PROFILES} onOpen={fn()} />
+                    <ForumPostItem post={post} profilesByUserId={SAMPLE_PROFILES} onOpen={fn()} onTogglePin={toggleForumPostPin} />
                   </div>
                 ))}
               </div>
@@ -403,7 +382,6 @@ async function assertPinnedThreadSidebarRadii(canvasElement: HTMLElement, expect
     const unpinned = canvasElement.querySelector<HTMLElement>('[data-testid="community-forum-sidebar-thread-post-active-1"]')
     const single = canvasElement.querySelector<HTMLElement>('[data-testid="community-forum-sidebar-thread-side-pin-1"]')
     const pinBadge = canvasElement.querySelector<SVGSVGElement>('[data-testid="community-thread-pinned-post-pin-1"]')
-    const pinToggle = canvasElement.querySelector<HTMLButtonElement>('[data-testid="community-thread-pin-toggle-post-pin-1"]')
     const capsulePinnedBadge = canvasElement.querySelector<SVGSVGElement>('[data-testid="community-message-thread-pinned-side-pin-1"]')
     const capsulePinnedPill = canvasElement.querySelector<HTMLButtonElement>('[data-testid="community-thread-indicator-msg-side-pin-1"]')
 
@@ -413,7 +391,8 @@ async function assertPinnedThreadSidebarRadii(canvasElement: HTMLElement, expect
     await expect(unpinned).not.toBeNull()
     await expect(single).not.toBeNull()
     await expect(pinBadge).not.toBeNull()
-    await expect(pinToggle).not.toBeNull()
+    await expect(trioTop!.contains(pinBadge!)).toBe(true)
+    await expect(canvasElement.querySelector('[data-testid^="community-thread-pin-toggle-"]')).toBeNull()
     await expect(capsulePinnedBadge).not.toBeNull()
     await expect(capsulePinnedPill).not.toBeNull()
 
@@ -438,9 +417,6 @@ async function assertPinnedThreadSidebarRadii(canvasElement: HTMLElement, expect
 
     await userEvent.hover(trioTop!)
     await expect(radii(trioTop!)).toEqual([corner, corner, corner, corner])
-    trioTop!.focus()
-    await expect(getComputedStyle(pinBadge!).display).toBe("none")
-    trioTop!.blur()
     await expect(getComputedStyle(pinBadge!).display).not.toBe("none")
   })
 }
