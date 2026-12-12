@@ -36,6 +36,7 @@ import {
 } from "./channel-scope-projection"
 import { evictServerChannelScopes } from "./scope-eviction"
 import {
+  refreshArchivedForumEntries,
   invalidateChannelMessages,
   invalidateForumSidebar,
   invalidateChannelRefDirectory,
@@ -122,13 +123,10 @@ export function handleChildChannelUpdate(
       )
     }
   }
-  if (
-    changes.archived === true &&
-    getCommunityRuntime(queryClient).ui.get().currentChannelId === event.channelId
-  ) {
-    queryClient.removeQueries({
-      queryKey: communityKeys.conversationEntries(event.channelId),
-    })
+  if (changes.archived !== undefined) {
+    const queryKey = communityKeys.conversationEntries(event.channelId)
+    queryClient.removeQueries({ queryKey, type: "inactive" })
+    projection.fence("forum-archive-transition", { queryKey, type: "active" })
   }
 }
 
@@ -165,6 +163,7 @@ export function handleChannelEvent(
     event.type === "community:channel.update"
     && (event.changes.postingPolicy !== undefined || event.changes.botDefaultPermission !== undefined)
   ) {
+    if (event.changes.postingPolicy !== undefined) refreshArchivedForumEntries(queryClient, projection, event.channelId)
     projection.invalidate("channel-permissions", {
       queryKey: communityKeys.channelPermissions(event.channelId),
       exact: true,

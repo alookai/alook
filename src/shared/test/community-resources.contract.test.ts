@@ -149,6 +149,26 @@ describe("conversation entry resource", () => {
     expect(() => CommunityConversationEntryReadSchema.parse({ ...value, surfaceReceipt: { ...value.surfaceReceipt, surfaceKind: "dm" } })).toThrow("surface mismatch")
   })
 
+  it("admits an archived entry only for a tagged, correctly scoped forum opener", () => {
+    const base = entry()
+    const parent = { ...base.channel, id: "forum", type: "forum" }
+    const thread = { id: base.channel.id, name: "Post", messageCount: 0, tags: ["archived"] }
+    const opener = { ...communityResourceMessageFixture.message, id: "opener", channelId: parent.id, thread }
+    const value = { ...base, parent, opener, profiles: communityResourceMessageFixture.profiles,
+      channel: { ...base.channel, type: "thread", archived: true, parentChannelId: parent.id, parentMessageId: opener.id },
+      surfaceReceipt: { ...base.surfaceReceipt, surfaceKind: "thread" } }
+    expect(CommunityConversationEntryReadSchema.parse(value)).toEqual(value)
+    for (const change of [
+      { contractVersion: BUSINESS_SCHEMA_VERSION - 1 }, { parent: undefined }, { opener: undefined },
+      { parent: { ...parent, type: "text" } }, { parent: { ...parent, archived: true } },
+      { parent: { ...parent, serverId: "foreign" } }, { opener: { ...opener, channelId: "foreign" } },
+      { opener: { ...opener, thread: { ...thread, id: "other" } } },
+      { opener: { ...opener, thread: { ...thread, tags: [] } } },
+      { opener: { ...opener, deletedAt: "2026-01-01T00:00:00Z" } },
+      { access: { ...base.access, canRead: false } }, { access: { ...base.access, canCreateDiscussion: true } },
+    ]) expect(CommunityConversationEntryReadSchema.safeParse({ ...value, ...change }).success).toBe(false)
+  })
+
   it("requires current readable identity and the explicit entry contract", () => {
     const value = entry()
     for (const input of [

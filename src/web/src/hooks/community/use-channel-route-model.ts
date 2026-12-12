@@ -85,7 +85,9 @@ export function useChannelRouteModel(
     && metaQuery.canonical.serverId === serverId && !metaQuery.canonical.pending ? metaQuery.canonical : undefined
   const structuralParentId = identity?.parentChannelId ?? (structuralChannel?.type === "thread" ? structuralChannel.parentChannelId ?? null : null)
   const canonicalParent = useRouteChannelProjection(structuralParentId)
-  const metadataExit = metaQuery.denied || metaQuery.isArchived
+  const archiveExit = metaQuery.isArchived && (structuralChannel?.type !== "thread" || !structuralParentId
+    || !structuralChannel.parentMessageId || canonicalParent && (canonicalParent.type !== "forum" || canonicalParent.archived))
+  const metadataExit = metaQuery.denied || archiveExit
     || metaQuery.error instanceof ApiError && metaQuery.error.status === 401
   const metadataError = !metadataExit && metaQuery.status === "retryable-error"
   const retryingMetadata = metaQuery.retrying
@@ -131,7 +133,7 @@ export function useChannelRouteModel(
   useEffect(() => {
     if (!active) return
     if (metaQuery.canRead) exited.current = null
-    if (metaQuery.denied || metaQuery.isArchived) {
+    if (metaQuery.denied || archiveExit) {
       if (exited.current?.client === queryClient && exited.current.scope === exitScope) return
       const registry = getCommunityDbRegistry(queryClient)
       if (pathname !== `/c/channels/${serverParam}/${channelId}` || window.location.pathname !== pathname || registry?.accountId !== accountId
@@ -141,12 +143,13 @@ export function useChannelRouteModel(
       router.replace(consumeCommunityColdEntryFailure(accountId, `/c/channels/${serverParam}/${channelId}`)
         ? COMMUNITY_COLD_ENTRY_FALLBACK : `/c/channels/${serverParam}`)
     } else if (metadataError && metaQuery.error) toastApiError(metaQuery.error, "Failed to load channel")
-  }, [active, accountId, channelId, exitScope, metaQuery.canRead, metaQuery.denied, metaQuery.error, metaQuery.isArchived, metadataError, pathname, queryClient, router, runtime, serverId, serverParam])
+  }, [active, accountId, channelId, exitScope, metaQuery.canRead, metaQuery.denied, metaQuery.error, archiveExit, metadataError, pathname, queryClient, router, runtime, serverId, serverParam])
 
   return {
     ...model,
     routeHydrated: surfaceReady,
     windowReady: metaQuery.windowReady,
+    archivedPostCanSend: metaQuery.isArchived ? metaQuery.data?.canSend === true : undefined,
     routeLifecycle,
     skeletonSubtype,
     layoutHint,

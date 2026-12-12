@@ -84,6 +84,14 @@ describe("ordinary message page",()=>{
     render(<MessageRoute messageId="message_1" />, { wrapper })
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledExactlyOnceWith("/c/me/gdm_thread_1?seq=1"))
   })
+  it("preserves the anchor for an archived post with a current positive read decision", async () => {
+    api.read.mockResolvedValueOnce(currentMessageRead("post"))
+      .mockResolvedValueOnce({ id: "post", type: "thread", serverId: "server", parentChannelId: "forum",
+        parentMessageId: "opener", archived: true, accessDecision: { canRead: true, canSend: false } })
+    render(<MessageRoute messageId="message_1" />, { wrapper })
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledExactlyOnceWith("/c/channels/server/post?seq=1"))
+  })
+
   it("does not use a cached canonical message as permission proof",async()=>{
     owner.client.setQueryData(communityKeys.message("message_1"),{id:"message_1",channelId:"cached_channel"})
     api.read.mockRejectedValueOnce(new ApiError("Denied",403))

@@ -7,6 +7,7 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { channelMembershipKey } from "@/lib/community-db/schema"
 import { readCommunityCollectionRow } from "@/lib/community-db/write"
 import { assertCommunityLiveSnapshotTokenCurrent, captureCommunityLiveSnapshotToken, publishCommunityMessages, retireCommunityChannelReading, getCanonicalCommunityMessages, getCanonicalCommunityMessageResources } from "@/lib/community-db/sync"
+import { verifiedArchivedForumEntry } from "@/lib/community/navigation/conversation-qualification"
 import { ConversationReadTimeoutError, withConversationReadDeadline, isConversationAnchorMissingError } from "@/lib/community/navigation/conversation-read"
 import { ApiError, isAbortError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
@@ -462,7 +463,7 @@ export function appendContiguousTailMessageToWindow(
       : readCommunityCollectionRow(registry, "messages", id)
   )
   const channel = readChannel(channelId)
-  if (!channel || channel.pending || channel.archived || channel.type === "forum") {
+  if (!channel || channel.pending || channel.type === "forum" || channel.archived && !verifiedArchivedForumEntry(queryClient, channel)) {
     return false
   }
   const parent = channel.parentChannelId ? readChannel(channel.parentChannelId) : undefined
