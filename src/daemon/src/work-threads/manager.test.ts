@@ -368,5 +368,43 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
     idleFake.emit({ type: "turn_completed", turnId: "d", commandIds: ["t_idle_2"], result: { outcome: "success" } });
     await vi.waitFor(() => expect(idleFrames.some((f) => f.type === "work:turn_done" && f.turnId === "t_idle_2" && f.status === "completed")).toBe(true), { interval: 5 });
     await mgr3.closeAll();
+
+    // 6. Default-model Turn 1 observing resolvedModel does NOT kill/reopen warm session when Turn 2 sends that observed model.
+    const warmFrames: WorkUplinkFrame[] = [];
+    const warmSessions: FakeSession[] = [];
+    const mgr4 = new WorkThreadManager({
+      sendFrame: (f) => warmFrames.push(f),
+      streamFlushMs: 0,
+      openSession: async () => {
+        const s = new FakeSession();
+        warmSessions.push(s);
+        return { ok: true, session: s.asWorkSession("agy"), capabilities: {} as never };
+      },
+    });
+    await mgr4.handleCommand({
+      type: "work:send", channelId: "ch_warm", turnId: "t_w1", cwd: repo,
+      runtime: "agy", model: null, effort: null, externalSessionId: null, prompt: "turn 1",
+    });
+    warmSessions[0]!.emit({ type: "session_started", backendSessionId: "agy_s1" });
+    warmSessions[0]!.emit({ type: "model_observed", observation: { model: "gemini-4-neon", source: "session" }, attribution: { scope: "root" } });
+    warmSessions[0]!.emit({ type: "turn_completed", turnId: "d", commandIds: ["t_w1"], result: { outcome: "success", backendSessionId: "agy_s1" } });
+    await vi.waitFor(() => expect(warmFrames.some((f) => f.type === "work:turn_done" && f.turnId === "t_w1")).toBe(true));
+
+    await mgr4.handleCommand({
+      type: "work:send", channelId: "ch_warm", turnId: "t_w2", cwd: repo,
+      runtime: "agy", model: "gemini-4-neon", effort: null, externalSessionId: "agy_s1", prompt: "turn 2",
+    });
+    expect(warmSessions).toHaveLength(1);
+    expect(warmSessions[0]!.sentMessages).toEqual([{ id: "t_w2", text: "turn 2" }]);
+    warmSessions[0]!.emit({ type: "turn_completed", turnId: "d", commandIds: ["t_w2"], result: { outcome: "success", backendSessionId: "agy_s1" } });
+    await vi.waitFor(() => expect(warmFrames.some((f) => f.type === "work:turn_done" && f.turnId === "t_w2")).toBe(true));
+
+    // Switching to a genuinely different model still resets & resumes.
+    await mgr4.handleCommand({
+      type: "work:send", channelId: "ch_warm", turnId: "t_w3", cwd: repo,
+      runtime: "agy", model: "gemini-3-flash", effort: null, externalSessionId: "agy_s1", prompt: "turn 3",
+    });
+    expect(warmSessions).toHaveLength(2);
+    await mgr4.closeAll();
   });
 });

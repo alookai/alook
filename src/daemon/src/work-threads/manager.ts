@@ -113,7 +113,7 @@ export class WorkThreadManager {
 
   constructor(private readonly opts: WorkThreadManagerOpts) {
     this.isRuntimeHealthy = opts.isRuntimeHealthy ?? (() => true);
-    this.maxSessions = opts.maxSessions ?? 10;
+    this.maxSessions = opts.maxSessions ?? 32;
     this.idleTimeoutMs = opts.idleTimeoutMs ?? 30 * 60_000;
     this.stopGraceMs = opts.stopGraceMs ?? 5_000;
     this.now = opts.now ?? (() => Date.now());
@@ -213,7 +213,9 @@ export class WorkThreadManager {
     if (entry) this.clearIdleTimer(entry);
     let resumeSessionId = cmd.externalSessionId?.trim() || undefined;
     if (entry) {
-      const sameBase = entry.spec.runtime === spec.runtime && entry.spec.cwd === spec.cwd && entry.spec.model === spec.model && entry.spec.systemPromptAppend === spec.systemPromptAppend;
+      const sameModel = entry.spec.model === spec.model || (spec.model !== null && entry.resolvedModel === spec.model);
+      const sameBase = entry.spec.runtime === spec.runtime && entry.spec.cwd === spec.cwd && sameModel && entry.spec.systemPromptAppend === spec.systemPromptAppend;
+      if (sameBase && entry.spec.model !== spec.model) entry.spec = { ...entry.spec, model: spec.model };
       if (sameBase && entry.spec.effort !== spec.effort) {
         const res = await entry.session.updateSettings?.({ reasoningEffort: spec.effort }).catch(() => null);
         if (this.closing) return;

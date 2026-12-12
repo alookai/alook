@@ -6714,6 +6714,7 @@
       "application": "Web",
       "candidates": [
         "AddWorkProjectDialog",
+        "ProjectGroup",
         "ThreadRow",
         "WorkThreadsSidebar"
       ],

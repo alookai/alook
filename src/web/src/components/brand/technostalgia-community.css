@@ -1119,16 +1119,16 @@ body[data-tn-page-mode="dark"] {
   color: #f8f6f1;
 }
 
-.alook-tn :is([data-channel-tree-row], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-testid^="community-dm-row-"], [data-slot="forward-dm-row"]) {
+.alook-tn :is([data-channel-tree-row], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-testid^="community-dm-row-"], [data-slot="forward-dm-row"], [data-slot="work-thread-row"]) {
   border-radius: 10px !important;
   transition: background-color 140ms ease-out, box-shadow 140ms ease-out, transform 90ms ease-out;
 }
 
-.alook-tn :is([data-channel-tree-row], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-testid^="community-dm-row-"], [data-slot="forward-dm-row"]):active {
+.alook-tn :is([data-channel-tree-row], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-testid^="community-dm-row-"], [data-slot="forward-dm-row"], [data-slot="work-thread-row"]):active {
   transform: translateY(1px);
 }
 
-.alook-tn :is([data-channel-tree-row], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-testid^="community-dm-row-"], [data-slot="forward-dm-row"])[class~="bg-sidebar-accent"] {
+.alook-tn :is([data-channel-tree-row], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-testid^="community-dm-row-"], [data-slot="forward-dm-row"], [data-slot="work-thread-row"])[class~="bg-sidebar-accent"] {
   background: color-mix(in oklab, var(--tn-text) 6%, var(--sidebar)) !important;
   color: var(--tn-text) !important;
   box-shadow:
@@ -1136,18 +1136,18 @@ body[data-tn-page-mode="dark"] {
     inset 0 -1px 0 rgb(255 255 255 / 55%) !important;
 }
 
-.alook-tn[data-tn-mode="dark"] :is([data-channel-tree-row], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-testid^="community-dm-row-"], [data-slot="forward-dm-row"])[class~="bg-sidebar-accent"],
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([data-channel-tree-row], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-testid^="community-dm-row-"], [data-slot="forward-dm-row"])[class~="bg-sidebar-accent"] {
+.alook-tn[data-tn-mode="dark"] :is([data-channel-tree-row], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-testid^="community-dm-row-"], [data-slot="forward-dm-row"], [data-slot="work-thread-row"])[class~="bg-sidebar-accent"],
+[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([data-channel-tree-row], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-testid^="community-dm-row-"], [data-slot="forward-dm-row"], [data-slot="work-thread-row"])[class~="bg-sidebar-accent"] {
   background: var(--tn-recessed-background) !important;
   box-shadow: var(--tn-recessed-shadow) !important;
 }
 
-.alook-tn :is([data-channel-tree-row], [data-testid^="community-dm-row-"], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-slot="forward-dm-row"], [class~="hover:bg-sidebar-accent/60"], [class~="hover:bg-sidebar-accent"]):not([class~="bg-sidebar-accent"]):hover {
+.alook-tn :is([data-channel-tree-row], [data-testid^="community-dm-row-"], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-slot="forward-dm-row"], [data-slot="work-thread-row"], [class~="hover:bg-sidebar-accent/60"], [class~="hover:bg-sidebar-accent"]):not([class~="bg-sidebar-accent"]):hover {
   background-color: color-mix(in oklab, var(--tn-text) 4.5%, transparent) !important;
 }
 
-.alook-tn[data-tn-mode="dark"] :is([data-channel-tree-row], [data-testid^="community-dm-row-"], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-slot="forward-dm-row"], [class~="hover:bg-sidebar-accent/60"], [class~="hover:bg-sidebar-accent"]):not([class~="bg-sidebar-accent"]):hover,
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([data-channel-tree-row], [data-testid^="community-dm-row-"], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-slot="forward-dm-row"], [class~="hover:bg-sidebar-accent/60"], [class~="hover:bg-sidebar-accent"]):not([class~="bg-sidebar-accent"]):hover {
+.alook-tn[data-tn-mode="dark"] :is([data-channel-tree-row], [data-testid^="community-dm-row-"], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-slot="forward-dm-row"], [data-slot="work-thread-row"], [class~="hover:bg-sidebar-accent/60"], [class~="hover:bg-sidebar-accent"]):not([class~="bg-sidebar-accent"]):hover,
+[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([data-channel-tree-row], [data-testid^="community-dm-row-"], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-slot="forward-dm-row"], [data-slot="work-thread-row"], [class~="hover:bg-sidebar-accent/60"], [class~="hover:bg-sidebar-accent"]):not([class~="bg-sidebar-accent"]):hover {
   background-color: rgb(255 255 255 / 5%) !important;
 }
 
