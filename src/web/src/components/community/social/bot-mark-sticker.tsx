@@ -115,7 +115,7 @@ export function BotMarkStickerView({
           {isError && marksKnown && (
             <div
               role="status"
-              className={`${styles.statusBar} flex items-center gap-2 px-3 py-2 text-xs`}
+              className={`${styles.statusBar} flex items-center gap-2 px-3.5 py-2 text-xs`}
             >
               <span className="min-w-0 flex-1">Could not refresh marked messages</span>
               {onRetryMarks && (
@@ -177,14 +177,30 @@ export function BotMarkStickerView({
                     className={styles.entry}
                   >
                     <div data-slot={noteText ? "bot-mark-note" : "bot-mark-note-empty"}>
-                      {mark.noteUpdatedAt && noteText && (
-                        <time
-                          dateTime={mark.noteUpdatedAt}
-                          className={styles.noteTime}
+                      <div className={styles.entryMeta}>
+                        {mark.noteUpdatedAt && noteText ? (
+                          <time
+                            dateTime={mark.noteUpdatedAt}
+                            className={styles.noteTime}
+                          >
+                            {formatRelativeTime(mark.noteUpdatedAt)}
+                          </time>
+                        ) : <span />}
+                        <div
+                          title={location}
+                          className={styles.sourceLocation}
                         >
-                          {formatRelativeTime(mark.noteUpdatedAt)}
-                        </time>
-                      )}
+                          <span className={mark.serverId ? "min-w-0 truncate" : "shrink-0"}>
+                            {locationPrefix}
+                          </span>
+                          {locationChannel && (
+                            <>
+                              <span className="shrink-0" aria-hidden>·</span>
+                              <span className="min-w-0 truncate">{locationChannel}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
                       {noteText ? (
                         <>
                           <div className={`${styles.markNote} ${hasLongNote && !noteExpanded ? styles.noteClamped : ""}`}>
@@ -223,20 +239,6 @@ export function BotMarkStickerView({
                             authorName={mark.m.authorName || "Deleted user"}
                           />
                         </div>
-                        <div
-                          title={location}
-                          className={styles.sourceLocation}
-                        >
-                          <span className={mark.serverId ? "min-w-0 truncate" : "shrink-0"}>
-                            {locationPrefix}
-                          </span>
-                          {locationChannel && (
-                            <>
-                              <span className="shrink-0" aria-hidden>·</span>
-                              <span className="min-w-0 truncate">{locationChannel}</span>
-                            </>
-                          )}
-                        </div>
                       </div>
                       <div className={styles.markedBody}>
                         <MessageBody text={content} authorId={mark.m.authorId} piiSpans={hasContent ? mark.m.piiSpans : undefined} />
@@ -256,16 +258,9 @@ export function BotMarkStickerView({
   return (
     <section data-testid={tid.botMarkSticker} aria-label="Bot log" className={styles.card}>
       <header className={showTabs ? styles.header : styles.headerSolo}>
-        <div className="flex min-w-0 items-center gap-2">
-          <span
-            data-slot={active ? "bot-working-badge-led" : "bot-log-idle-dot"}
-            aria-hidden="true"
-            className={active ? styles.headerLedActive : styles.headerLedIdle}
-          />
-          <span className={`${styles.brandTitle} shrink-0`}>
-            Bot log
-          </span>
-        </div>
+        <span className={`${styles.brandTitle} shrink-0`}>
+          Bot log
+        </span>
         {active && (
           <div className={styles.orbitWrap}>
             <BotAuditActiveRow showTime={false} />
@@ -275,13 +270,13 @@ export function BotMarkStickerView({
           {showStop ? (
             <Button
               type="button"
-              variant="destructive"
+              variant="ghost"
               size="xs"
               data-testid={tid.botMarkStickerStop}
               onClick={onStop}
               disabled={stopPending}
               aria-label={stopPending ? "Stopping bot" : "Stop bot"}
-              className="shrink-0"
+              className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
             >
               {stopPending ? (
                 <LoaderCircle className="size-3 animate-spin motion-reduce:animate-none" aria-hidden />
@@ -317,11 +312,11 @@ export function BotMarkStickerView({
                 className={styles.tabTrigger}
               >
                 <span>Parallel tasks</span>
-                {activeTaskCount > 0 ? (
-                  <span className={styles.tabCountActive}>{activeTaskCount}</span>
-                ) : orderedTasks.length > 0 ? (
-                  <span className={styles.tabCount}>{orderedTasks.length}</span>
-                ) : null}
+                {(activeTaskCount > 0 || orderedTasks.length > 0) && (
+                  <span className={styles.tabCount}>
+                    {activeTaskCount > 0 ? activeTaskCount : orderedTasks.length}
+                  </span>
+                )}
               </TabsTrigger>
               <TabsTrigger
                 value="marks"
@@ -336,7 +331,7 @@ export function BotMarkStickerView({
             </TabsList>
           </div>
 
-          <TabsContent value="tasks" className="flex min-h-0 flex-1 flex-col">
+          <TabsContent value="tasks" className={styles.tabPanel}>
             <BotParallelTasksList
               tasks={orderedTasks}
               nowMs={nowMs}
@@ -345,7 +340,7 @@ export function BotMarkStickerView({
               className={styles.bodySurface}
             />
           </TabsContent>
-          <TabsContent value="marks" className="flex min-h-0 flex-1 flex-col">
+          <TabsContent value="marks" className={styles.tabPanel}>
             {marksBody}
           </TabsContent>
         </Tabs>

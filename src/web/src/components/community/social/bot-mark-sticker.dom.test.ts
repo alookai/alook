@@ -139,12 +139,10 @@ describe("BotMarkSticker", () => {
     expect(rows).toHaveLength(2)
     expect(rows[0]).toHaveAttribute("data-status", "working")
     expect(rows[0]).toHaveTextContent("Audit Bot log switch tab layout")
-    expect(rows[0]).toHaveTextContent("working")
-    expect(rows[0]).toHaveTextContent("claude-opus-4-6")
-    expect(rows[0]).toHaveTextContent("3m")
+    expect(rows[0]).toHaveTextContent("claude-opus-4-6 · 3m")
     expect(rows[1]).toHaveAttribute("data-status", "idle")
     expect(rows[1]).toHaveTextContent("Cross-check Shipmas dark contrast tokens")
-    expect(rows[1]).toHaveTextContent("idle")
+    expect(rows[1]).toHaveTextContent("gpt-5.4 · Idle · 5m")
     expect(renderer.container.textContent).not.toContain("Local clones")
     expect(renderer.container.querySelector('[data-slot="bot-log-count"]')?.textContent).toBe("2 tasks")
   })
@@ -160,6 +158,7 @@ describe("BotMarkSticker", () => {
     ]
     const { renderer } = render()
     fireEvent.click(renderer.getByTestId("community-bot-mark-sticker-tab-marks"))
+    expect(renderer.container.querySelectorAll('[data-testid^="community-bot-mark-sticker-task-row-"]')).toHaveLength(0)
     const rows = renderer.container.querySelectorAll(
       '[data-testid^="community-bot-mark-sticker-row-"]',
     )

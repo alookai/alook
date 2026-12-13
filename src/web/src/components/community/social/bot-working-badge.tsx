@@ -104,20 +104,13 @@ export function BotWorkingBadgeView({
         align={align}
         sideOffset={6}
         data-testid={tid.botWorkingPopover(botId)}
-        className="flex max-h-80 w-80 flex-col overflow-hidden rounded-xl border border-border bg-popover p-0 text-popover-foreground shadow-lg"
+        className="flex max-h-80 w-80 flex-col overflow-hidden rounded-xl border border-border bg-popover p-0 text-popover-foreground shadow-md"
         onClick={(event) => { event.stopPropagation() }}
       >
-        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-muted/35 px-3 py-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span
-              data-slot="bot-working-badge-led"
-              aria-hidden="true"
-              className="inline-block size-1.5 shrink-0 rounded-full bg-status-online"
-            />
-            <span className="truncate font-heading text-xs font-semibold text-foreground">
-              Parallel tasks
-            </span>
-          </div>
+        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3 py-2">
+          <span className="truncate text-xs font-medium text-foreground">
+            Parallel tasks
+          </span>
           <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
             {activeTaskCount} active
           </span>

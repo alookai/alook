@@ -1,11 +1,9 @@
 .card {
   --log-surface: var(--card);
-  --log-header: color-mix(in oklab, var(--secondary) 68%, var(--card));
-  --log-entry-bg: color-mix(in oklab, var(--background) 78%, var(--card));
   --log-ink: var(--foreground);
   --log-muted: var(--muted-foreground);
   --log-rule: var(--border);
-  --log-wash: color-mix(in oklab, var(--muted) 72%, transparent);
+  --log-wash: color-mix(in oklab, var(--muted) 55%, transparent);
   --log-accent: var(--primary);
 
   position: relative;
@@ -19,17 +17,7 @@
   border: 1px solid var(--log-rule);
   background: var(--log-surface);
   color: var(--log-ink);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 45%),
-    var(--e2);
-}
-
-:global(.dark) .card:not(:global([data-color-mode="light"]) *),
-:global([data-color-mode="dark"]) .card,
-:global([data-tn-mode="dark"]) .card {
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 7%),
-    var(--e2);
+  box-shadow: var(--e2);
 }
 
 @media (min-width: 640px) {
@@ -46,39 +34,21 @@
   flex-shrink: 0;
   align-items: center;
   gap: 8px;
-  padding: 11px 14px 9px;
-  background: var(--log-header);
+  padding: 12px 14px 8px;
+  background: var(--log-surface);
 }
 
 .headerSolo {
-  padding-bottom: 11px;
-  border-bottom: 1px solid var(--log-rule);
-}
-
-.headerLedActive {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  flex-shrink: 0;
-  border-radius: 9999px;
-  background: var(--status-online);
-}
-
-.headerLedIdle {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  flex-shrink: 0;
-  border-radius: 9999px;
-  background: color-mix(in oklab, var(--log-muted) 45%, transparent);
+  padding-bottom: 10px;
+  border-bottom: 1px solid color-mix(in oklab, var(--log-rule) 65%, transparent);
 }
 
 .brandTitle {
   font-family: var(--font-heading, var(--font-sans));
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -0.015em;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
   color: var(--log-ink);
 }
 
@@ -88,14 +58,13 @@
   align-items: center;
   overflow: hidden;
   color: var(--log-muted);
-  opacity: 0.9;
+  opacity: 0.8;
 }
 
 .countStamp {
   font-family: var(--font-mono);
   font-size: 11px;
   line-height: 14px;
-  letter-spacing: 0.01em;
   color: var(--log-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -107,26 +76,26 @@
   flex-shrink: 0;
   align-items: center;
   padding: 0 14px 10px;
-  background: var(--log-header);
-  border-bottom: 1px solid var(--log-rule);
+  background: var(--log-surface);
+  border-bottom: 1px solid color-mix(in oklab, var(--log-rule) 65%, transparent);
 }
 
 .tabsList {
   width: 100%;
-  height: 30px !important;
+  height: 28px !important;
   gap: 4px;
   padding: 2px;
-  border-radius: 9px;
-  background: color-mix(in oklab, var(--log-wash) 95%, transparent);
-  border: 1px solid color-mix(in oklab, var(--log-rule) 85%, transparent);
+  border-radius: 8px;
+  background: var(--log-wash);
+  border: 1px solid color-mix(in oklab, var(--log-rule) 55%, transparent);
 }
 
 .tabTrigger {
   flex: 1 1 0;
-  height: 24px;
+  height: 22px;
   padding: 0 8px;
   gap: 5px;
-  border-radius: 7px;
+  border-radius: 6px;
   font-size: 12px;
   font-weight: 500;
   color: var(--log-muted);
@@ -137,75 +106,67 @@
 .tabTrigger:global([aria-selected="true"]) {
   background: var(--log-surface) !important;
   color: var(--log-ink) !important;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 7%);
 }
 
 .tabCount {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 16px;
-  height: 15px;
-  padding: 0 4px;
-  border-radius: 9999px;
-  background: color-mix(in oklab, var(--log-ink) 8%, transparent);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--log-muted);
-}
-
-.tabCountActive {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 16px;
-  height: 15px;
-  padding: 0 4px;
-  border-radius: 9999px;
-  background: color-mix(in oklab, var(--status-online) 18%, transparent);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  color: var(--log-ink);
+  opacity: 0.85;
 }
 
 .bodySurface {
   background: var(--log-surface);
 }
 
+.tabPanel {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.tabPanel[hidden] {
+  display: none;
+}
+
 .list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px;
 }
 
 .loadingList {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 8px;
   justify-content: center;
-  padding: 12px;
 }
 
 .entry {
   min-width: 0;
-  padding: 10px 12px;
-  border-radius: 11px;
-  border: 1px solid color-mix(in oklab, var(--log-rule) 82%, transparent);
-  background: var(--log-entry-bg);
+  padding: 12px 14px;
+}
+
+.entry + .entry {
+  border-top: 1px solid color-mix(in oklab, var(--log-rule) 50%, transparent);
+}
+
+.entryMeta {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
 }
 
 .noteTime {
-  display: block;
-  margin-bottom: 3px;
+  flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 14px;
   color: var(--log-muted);
   font-variant-numeric: tabular-nums;
@@ -264,10 +225,8 @@
 
 .source {
   margin-top: 8px;
-  padding: 7px 9px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in oklab, var(--log-rule) 55%, transparent);
-  background: var(--log-wash);
+  padding-left: 10px;
+  border-left: 2px solid color-mix(in oklab, var(--log-rule) 85%, transparent);
   color: var(--log-muted);
 }
 
@@ -282,7 +241,7 @@
   display: flex;
   min-width: 0;
   flex-shrink: 0;
-  max-width: 48%;
+  max-width: 100%;
   align-items: center;
   color: var(--log-muted);
 }
@@ -297,7 +256,7 @@
 .sourceMeta :global([data-message-author-line] > span:first-child) {
   font-size: 11px;
   font-weight: 500;
-  color: color-mix(in oklab, var(--log-ink) 80%, var(--log-muted));
+  color: color-mix(in oklab, var(--log-ink) 78%, var(--log-muted));
 }
 
 .sourceMeta :global([data-message-author-line] time) {
@@ -305,21 +264,20 @@
 }
 
 .sourceLocation {
-  margin-left: auto;
   display: flex;
   min-width: 0;
   flex-shrink: 1;
   align-items: center;
   gap: 3px;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 14px;
   color: var(--log-muted);
 }
 
 .markedBody {
   min-width: 0;
-  margin-top: 4px;
+  margin-top: 3px;
   font-size: 12px;
   line-height: 17px;
   color: var(--log-muted);
@@ -388,6 +346,6 @@
 }
 
 .statusBar {
-  border-bottom: 1px solid var(--log-rule);
+  border-bottom: 1px solid color-mix(in oklab, var(--log-rule) 65%, transparent);
   color: var(--log-muted);
 }
