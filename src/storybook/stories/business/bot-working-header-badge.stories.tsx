@@ -15,30 +15,31 @@ import { BotMarkStickerView } from "../../../web/src/components/community/social
 import type { CommunityProfile, DM, Member } from "../../../web/src/lib/community/models/people"
 import type { RenderMsg } from "../../../web/src/lib/community/models/message"
 
-const FIXED_NOW_MS = Date.parse("2026-12-13T10:05:00.000Z")
+const SHOWCASE_NOW_MS = Date.now()
+const minsAgo = (mins: number) => new Date(SHOWCASE_NOW_MS - mins * 60_000).toISOString()
 
 const SAMPLE_PARALLEL_TASKS = [
   {
     id: "c_0123456789abcdef",
-    purpose: "Mount BotWorkingBadge uniformly across messages, member list, DM sidebar & DM header",
+    purpose: "Sync BotWorkingBadge across DM sidebar, DM header & Member list",
     status: "working" as const,
-    createdAt: "2026-12-13T10:00:00.000Z",
-    workingSince: "2026-12-13T10:01:00.000Z",
-    model: "gpt-5.4",
+    createdAt: minsAgo(6),
+    workingSince: minsAgo(4),
+    model: null,
   },
   {
     id: "c_1122334455667788",
     purpose: "Verify WS-DO owner-only clone isolation & auth hydration",
     status: "working" as const,
-    createdAt: "2026-12-13T10:02:00.000Z",
-    workingSince: "2026-12-13T10:02:15.000Z",
-    model: "claude-sonnet-4-6",
+    createdAt: minsAgo(3),
+    workingSince: minsAgo(2),
+    model: null,
   },
   {
     id: "c_fedcba9876543210",
     purpose: "Archive earlier Milestone 1 audit notes",
     status: "idle" as const,
-    createdAt: "2026-12-13T09:40:00.000Z",
+    createdAt: minsAgo(25),
     workingSince: null,
     model: null,
   },
@@ -51,17 +52,17 @@ const SAMPLE_MARKS = [
     serverId: "srv-1",
     channel: "gus-uiux",
     channelId: "ch-1",
-    note: "Shipped **Option B2** live `statusText` badge across all 4 surfaces and redesigned the **Bot log** with semantic Technostalgia tokens.",
-    markedAt: "2026-12-13T10:03:00.000Z",
-    noteUpdatedAt: "2026-12-13T10:04:00.000Z",
+    note: "Aligned **Parallel tasks** rows and **Bot log** with the canonical `Following` tray layout (`Running` / `Idle` badges, zero model clutter, live identity surfaces only).",
+    markedAt: minsAgo(12),
+    noteUpdatedAt: minsAgo(10),
     m: {
       id: "msg-1",
       type: "chat" as const,
       authorId: "u_gus",
       authorName: "Gus",
       authorAvatar: "G",
-      content: "可以把bot的那个status的文案放到外面显示，加数字代表平行 — 顺便把 bot log 整体 UI 重新设计下。",
-      createdAt: "2026-12-13T10:00:00.000Z",
+      content: "following的表格现成的你也不会去参考吗 — 旧 message 上不要挂最新状态。",
+      createdAt: minsAgo(15),
     },
   },
   {
@@ -71,8 +72,8 @@ const SAMPLE_MARKS = [
     channel: "engineering",
     channelId: "ch-2",
     note: "Confirmed `BUSINESS_SCHEMA_VERSION` stays at `16` with `0` D1 migrations and strict owner-only WS routing.",
-    markedAt: "2026-12-13T09:50:00.000Z",
-    noteUpdatedAt: "2026-12-13T09:52:00.000Z",
+    markedAt: minsAgo(35),
+    noteUpdatedAt: minsAgo(32),
     m: {
       id: "msg-2",
       type: "chat" as const,
@@ -80,7 +81,7 @@ const SAMPLE_MARKS = [
       authorName: "Gus",
       authorAvatar: "G",
       content: "Make sure non-owners never receive clone purposes or counts over the wire.",
-      createdAt: "2026-12-13T09:48:00.000Z",
+      createdAt: minsAgo(40),
     },
   },
 ]
@@ -236,8 +237,8 @@ const SHOWCASE_MESSAGES: RenderMsg[] = [
     authorName: "Gus",
     authorAvatar: "G",
     type: "chat",
-    content: "把 bot 的 status 文案放到外面显示，加数字代表平行，四个地方统一渲染，owner 点击 badge 弹出 pure Parallel tasks popover。",
-    createdAt: "2026-12-13T10:00:00.000Z",
+    content: "旧消息上面不要挂最新状态，只留在 DM Sidebar、DM Header、Member List 这些实时身份位；Parallel tasks 直接复用 Following 表格的 Running / Idle 样式。",
+    createdAt: minsAgo(8),
     grouped: false,
     reactions: [],
     attachments: [],
@@ -250,8 +251,8 @@ const SHOWCASE_MESSAGES: RenderMsg[] = [
     authorName: "Evan You",
     authorAvatar: "E",
     type: "chat",
-    content: "Got it — live `statusText` + owner parallel task count (`Thinking · 2`) is now wired across message headers, Member list, DM sidebar, and DM header.",
-    createdAt: "2026-12-13T10:01:00.000Z",
+    content: "Done — message history stays completely clean, while **DM Sidebar**, **DM Header**, and **Member List** reflect live status in real time.",
+    createdAt: minsAgo(6),
     grouped: false,
     reactions: [],
     attachments: [],
@@ -264,8 +265,8 @@ const SHOWCASE_MESSAGES: RenderMsg[] = [
     authorName: "Alli",
     authorAvatar: "A",
     type: "chat",
-    content: "Non-owner view stays calm: static live status (`Cooking`) with zero parallel count and no popover trigger.",
-    createdAt: "2026-12-13T10:02:00.000Z",
+    content: "Non-owner view stays whisper-quiet: static Ghost `Cooking` on live identity surfaces with zero parallel count and no popover trigger.",
+    createdAt: minsAgo(4),
     grouped: false,
     reactions: [],
     attachments: [],
@@ -278,8 +279,8 @@ const SHOWCASE_MESSAGES: RenderMsg[] = [
     authorName: "Evan You",
     authorAvatar: "E",
     type: "chat",
-    content: "Click the **Thinking · 2** badge on any message header, DM sidebar row, DM header, or Member list row to inspect the live Parallel tasks popover.",
-    createdAt: "2026-12-13T10:03:00.000Z",
+    content: "Click `Thinking · 2 ›` in the DM header, DM sidebar, or Member list to open the `Following`-style **Parallel tasks** popover.",
+    createdAt: minsAgo(2),
     grouped: false,
     reactions: [],
     attachments: [],
@@ -315,7 +316,7 @@ const meta = {
     layout: "padded",
     docs: {
       description: {
-        component: "Stylized 20px Technostalgia working badge displaying live bot statusText (+ parallel task count and pure Parallel tasks Popover for owners), mounted uniformly across message headers, Member list, DM sidebar, and DM header.",
+        component: "Whisper-quiet Ghost working badge displaying live bot statusText (+ parallel count and Following-style Parallel tasks Popover for owners), mounted on live identity surfaces: Member list, DM sidebar, and DM header.",
       },
     },
   },
@@ -326,7 +327,7 @@ const meta = {
     statusLabel: "Thinking",
     tasks: SAMPLE_PARALLEL_TASKS,
     ownedByViewer: true,
-    nowMs: FIXED_NOW_MS,
+    nowMs: SHOWCASE_NOW_MS,
   },
 } satisfies Meta<typeof BotWorkingBadgeView>
 
@@ -352,23 +353,23 @@ export const OwnerWorkingZeroTasks: Story = {
 
 export const ParallelTasksListSpecimen: Story = {
   render: () => (
-    <div className="max-w-xs overflow-hidden rounded-xl border border-border bg-popover">
+    <div className="max-w-sm overflow-hidden rounded-2xl bg-popover shadow-(--e2) ring-1 ring-foreground/10">
       <BotParallelTasksList
         tasks={SAMPLE_PARALLEL_TASKS}
-        nowMs={FIXED_NOW_MS}
+        nowMs={SHOWCASE_NOW_MS}
         compact
       />
     </div>
   ),
 }
 
-export const AllFourSurfacesShowcase: Story = {
+export const AllLiveSurfacesShowcase: Story = {
   parameters: { layout: "fullscreen" },
   render: () => (
     <ShowcaseShell>
       <div className="min-h-screen bg-background p-6 text-foreground">
-        <div className="mx-auto grid max-w-6xl grid-cols-[248px_minmax(0,1fr)_248px] overflow-hidden rounded-2xl border border-border bg-background shadow-sm">
-          {/* Surface 1: DM Sidebar (line 2 badge replacing preview) */}
+        <div className="mx-auto grid max-w-6xl grid-cols-[248px_minmax(0,1fr)_260px] overflow-hidden rounded-2xl border border-border bg-background shadow-sm">
+          {/* Live Surface 1: DM Sidebar (line 2 Ghost badge replacing preview) */}
           <div className="flex min-h-[620px] flex-col border-r border-border bg-sidebar">
             <div className="border-b border-border px-3 py-2.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
               DM Sidebar
@@ -381,7 +382,7 @@ export const AllFourSurfacesShowcase: Story = {
             />
           </div>
 
-          {/* Surfaces 2 & 3: DM Header (inline) + Message Headers (uniform on all bot messages) */}
+          {/* Live Surface 2: DM Header (inline Ghost badge) + Clean Message History (no badges) */}
           <div className="flex min-w-0 flex-col bg-background">
             <DmHeader dm={SHOWCASE_DMS[0]!} titleState="ready" />
             <div className="flex flex-1 flex-col gap-1 px-2 py-4">
@@ -396,7 +397,7 @@ export const AllFourSurfacesShowcase: Story = {
             </div>
           </div>
 
-          {/* Surface 4: Member List (line 2 badge replacing status text) */}
+          {/* Live Surface 3: Member List (line 2 Ghost badge replacing status text) */}
           <div className="flex min-h-[620px] flex-col border-l border-border bg-sidebar">
             <div className="border-b border-border px-3 py-2.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
               Member List
@@ -431,7 +432,7 @@ export const BotLogRedesignShowcase: Story = {
                 onStop={fn()}
                 marks={SAMPLE_MARKS}
                 parallelTasks={SAMPLE_PARALLEL_TASKS}
-                nowMs={FIXED_NOW_MS}
+                nowMs={SHOWCASE_NOW_MS}
                 isLoading={false}
                 isError={false}
                 marksKnown={true}
@@ -451,7 +452,7 @@ export const BotLogRedesignShowcase: Story = {
                 onStop={fn()}
                 marks={SAMPLE_MARKS}
                 parallelTasks={SAMPLE_PARALLEL_TASKS}
-                nowMs={FIXED_NOW_MS}
+                nowMs={SHOWCASE_NOW_MS}
                 isLoading={false}
                 isError={false}
                 marksKnown={true}
@@ -476,7 +477,7 @@ export const MobileShowcase: Story = {
         />
         <div className="flex flex-col gap-1 px-1 py-3">
           <Message
-            m={{ ...SHOWCASE_MESSAGES[1]!, authorName: "Evan You — Frontend Architect" }}
+            m={SHOWCASE_MESSAGES[1]!}
             viewerUserId="u_gus"
             onOpenProfile={fn()}
           />
@@ -496,7 +497,7 @@ export const MobileShowcase: Story = {
               onStop={fn()}
               marks={SAMPLE_MARKS}
               parallelTasks={SAMPLE_PARALLEL_TASKS}
-              nowMs={FIXED_NOW_MS}
+              nowMs={SHOWCASE_NOW_MS}
               isLoading={false}
               isError={false}
               marksKnown={true}
@@ -514,7 +515,6 @@ export const DescenderAuditShowcase: Story = {
     <ShowcaseShell>
       <div className="min-h-screen bg-background p-6 text-foreground">
         <div className="mx-auto flex max-w-5xl flex-col gap-5">
-          {/* Row 1: Close-up preset strip covering every descender glyph (g, p, y, q, j) */}
           <div className="rounded-xl border border-border bg-card p-4">
             <div className="mb-3 font-mono text-xs text-muted-foreground">
               All running &amp; lifecycle presets · descender audit (g / p / y)
@@ -530,7 +530,6 @@ export const DescenderAuditShowcase: Story = {
               ].map((item) => (
                 <div key={item.id} className="inline-flex items-baseline gap-2">
                   <span className="text-sm font-semibold text-foreground">Evan You</span>
-                  <span className="text-xs text-muted-foreground tabular-nums">6:01 PM</span>
                   <BotWorkingBadgeView
                     botId={item.id}
                     authorName="Evan You"
@@ -538,15 +537,14 @@ export const DescenderAuditShowcase: Story = {
                     statusLabel={item.label}
                     tasks={item.owner ? SAMPLE_PARALLEL_TASKS : []}
                     ownedByViewer={item.owner}
-                    nowMs={FIXED_NOW_MS}
+                    nowMs={SHOWCASE_NOW_MS}
                   />
                 </div>
               ))}
             </div>
           </div>
 
-          {/* Row 2: DM Sidebar + Member List + Mobile 375px column */}
-          <div className="grid grid-cols-[248px_248px_375px] items-start gap-5">
+          <div className="grid grid-cols-[260px_260px_375px] items-start gap-5">
             <div className="overflow-hidden rounded-xl border border-border bg-sidebar">
               <div className="border-b border-border px-3 py-2 font-mono text-xs text-muted-foreground">
                 DM Sidebar
@@ -615,7 +613,6 @@ export const BadgeAndRedesignedBotLog: Story = {
     <div className="flex max-w-md flex-col gap-4">
       <div className="flex items-center gap-2">
         <span className="text-sm font-medium text-foreground">Evan You</span>
-        <span className="text-xs text-muted-foreground">21:42</span>
         <BotWorkingBadgeView
           botId="bot_evan"
           authorName="Evan You"
@@ -623,7 +620,7 @@ export const BadgeAndRedesignedBotLog: Story = {
           statusLabel="Thinking"
           tasks={SAMPLE_PARALLEL_TASKS}
           ownedByViewer={true}
-          nowMs={FIXED_NOW_MS}
+          nowMs={SHOWCASE_NOW_MS}
         />
       </div>
       <BotMarkStickerView
@@ -634,7 +631,7 @@ export const BadgeAndRedesignedBotLog: Story = {
         onStop={fn()}
         marks={SAMPLE_MARKS}
         parallelTasks={SAMPLE_PARALLEL_TASKS}
-        nowMs={FIXED_NOW_MS}
+        nowMs={SHOWCASE_NOW_MS}
         isLoading={false}
         isError={false}
         marksKnown={true}

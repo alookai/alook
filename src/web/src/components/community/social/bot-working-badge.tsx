@@ -6,6 +6,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useBotWorkingBadgeState } from "@/hooks/community/use-bot-clones"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
+import { FollowingBotsWorkingIndicator } from "../channels/channel-following-bots"
 import { BotParallelTasksList } from "./bot-parallel-tasks-list"
 
 export type BotWorkingBadgeViewProps = {
@@ -104,15 +105,16 @@ export function BotWorkingBadgeView({
         align={align}
         sideOffset={6}
         data-testid={tid.botWorkingPopover(botId)}
-        className="flex max-h-80 w-80 flex-col overflow-hidden rounded-xl border border-border bg-popover p-0 text-popover-foreground shadow-md"
+        className="flex max-h-80 w-96 flex-col overflow-hidden rounded-2xl border-0 bg-popover p-0 text-popover-foreground shadow-(--e2) ring-1 ring-foreground/10"
         onClick={(event) => { event.stopPropagation() }}
       >
-        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3 py-2">
-          <span className="truncate text-xs font-medium leading-normal text-foreground">
+        <header className="flex min-h-10 shrink-0 items-center gap-2 px-4 pt-2 pb-1">
+          <FollowingBotsWorkingIndicator active={activeTaskCount > 0} size="sm" />
+          <h2 className="truncate text-xs font-semibold leading-normal tracking-tight text-foreground">
             Parallel tasks
-          </span>
-          <span className="shrink-0 font-mono text-xs leading-normal text-muted-foreground tabular-nums">
-            {activeTaskCount} active
+          </h2>
+          <span className="shrink-0 text-xs leading-normal text-muted-foreground tabular-nums">
+            {tasks.length}
           </span>
         </header>
         <BotParallelTasksList

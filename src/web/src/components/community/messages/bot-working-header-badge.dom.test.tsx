@@ -80,12 +80,37 @@ function createRegistryWithBot({
   return { queryClient, registry }
 }
 
-describe("BotWorkingBadge across all surfaces", () => {
+describe("BotWorkingBadge on live bot identity surfaces", () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
 
-  it("renders uniformly on every non-grouped bot message header with live statusText, opens a pure Parallel tasks Popover for owner, and syncs live WS updates", () => {
+  it("never renders BotWorkingBadge on historical MessageList rows", () => {
+    const { registry } = createRegistryWithBot({
+      viewerId: "u_owner",
+      ownerId: "u_owner",
+      working: true,
+      statusEmoji: "🧠",
+      statusText: "Thinking",
+      clones: [{
+        id: "c_0123456789abcdef",
+        purpose: "Audit live surfaces",
+        status: "working",
+        createdAt: "2026-12-13T10:00:00.000Z",
+      }],
+    })
+
+    const renderer = renderDom(
+      <CommunityDbProvider registry={registry}>
+        <Message m={botMessage("m1")} viewerUserId="u_owner" onOpenProfile={vi.fn()} />
+        <Message m={botMessage("m2")} viewerUserId="u_owner" onOpenProfile={vi.fn()} />
+      </CommunityDbProvider>,
+    )
+
+    expect(renderer.container.querySelector('[data-slot="bot-working-badge"]')).toBeNull()
+  })
+
+  it("renders on DmHeader with live statusText, opens a Following-style Parallel tasks Popover (Running/Idle, no model names), and syncs live WS updates", () => {
     const { registry } = createRegistryWithBot({
       viewerId: "u_owner",
       ownerId: "u_owner",
@@ -95,7 +120,7 @@ describe("BotWorkingBadge across all surfaces", () => {
       clones: [
         {
           id: "c_0123456789abcdef",
-          purpose: "Audit header badge copy",
+          purpose: "Audit Following-style Popover",
           status: "working",
           createdAt: "2026-12-13T10:00:00.000Z",
           workingSince: "2026-12-13T10:01:00.000Z",
@@ -107,95 +132,77 @@ describe("BotWorkingBadge across all surfaces", () => {
           status: "idle",
           createdAt: "2026-12-13T09:50:00.000Z",
           workingSince: null,
-          model: null,
+          model: "claude-sonnet-4-6",
         },
       ],
     })
-    const onOpenProfile = vi.fn()
+    const botDm: DM = {
+      id: "dm_evan",
+      userId: "bot_evan",
+      name: "Evan You",
+      discriminator: "6524",
+      avatar: "E",
+      avatarVersion: 1,
+      status: "online",
+      preview: "Old preview",
+    }
 
     const renderer = renderDom(
       <CommunityDbProvider registry={registry}>
-        <div data-testid="older-row">
-          <Message
-            m={botMessage("m1")}
-            viewerUserId="u_owner"
-            onOpenProfile={onOpenProfile}
-          />
-        </div>
-        <div data-testid="grouped-row">
-          <Message
-            m={botMessage("m2", { grouped: true })}
-            viewerUserId="u_owner"
-            onOpenProfile={onOpenProfile}
-          />
-        </div>
-        <div data-testid="latest-row">
-          <Message
-            m={botMessage("m3")}
-            viewerUserId="u_owner"
-            onOpenProfile={onOpenProfile}
-          />
-        </div>
+        <DmHeader dm={botDm} titleState="ready" />
       </CommunityDbProvider>,
     )
 
-    // Uniformly rendered on both non-grouped bot headers, never on grouped row
-    const olderBadge = renderer.getByTestId("older-row").querySelector<HTMLButtonElement>(`[data-testid="${tid.botWorkingHeaderBadge("bot_evan")}"]`)!
-    const groupedBadge = renderer.getByTestId("grouped-row").querySelector(`[data-testid="${tid.botWorkingHeaderBadge("bot_evan")}"]`)
-    const latestBadge = renderer.getByTestId("latest-row").querySelector<HTMLButtonElement>(`[data-testid="${tid.botWorkingHeaderBadge("bot_evan")}"]`)!
+    const badge = renderer.getByTestId(tid.botWorkingHeaderBadge("bot_evan"))
+    expect(badge.tagName).toBe("BUTTON")
+    expect(badge).toHaveAttribute("data-interactive", "true")
+    expect(badge).toHaveTextContent("Thinking")
+    expect(badge).toHaveTextContent("1")
 
-    expect(olderBadge).not.toBeNull()
-    expect(groupedBadge).toBeNull()
-    expect(latestBadge).not.toBeNull()
-    expect(latestBadge.tagName).toBe("BUTTON")
-    expect(latestBadge).toHaveAttribute("data-interactive", "true")
-    expect(latestBadge).toHaveTextContent("Thinking")
-    expect(latestBadge).toHaveTextContent("1")
-
-    // Clicking owner badge opens anchored pure Parallel tasks Popover (NO Open logs link, does NOT open ProfileCard)
-    fireEvent.click(latestBadge)
-    expect(onOpenProfile).not.toHaveBeenCalled()
+    fireEvent.click(badge)
     const popover = screen.getByTestId(tid.botWorkingPopover("bot_evan"))
     expect(popover).toHaveTextContent("Parallel tasks")
-    expect(popover).toHaveTextContent("Audit header badge copy")
+    expect(popover).toHaveTextContent("Audit Following-style Popover")
+    expect(popover).toHaveTextContent("Running")
     expect(popover).toHaveTextContent("Idle background clone")
+    expect(popover).toHaveTextContent("Idle")
+    // No model names, no Open logs link, no Local clones jargon
+    expect(popover.textContent).not.toContain("gpt-5.4")
+    expect(popover.textContent).not.toContain("claude-sonnet-4-6")
     expect(popover.textContent).not.toContain("Open logs")
     expect(popover.textContent).not.toContain("Local clones")
 
-    // Live WS update (clones 1 -> 2, statusText Thinking hard -> Cooking) updates badge & open Popover immediately
+    // Live WS update (clones 1 -> 2, statusText Thinking -> Cooking) updates badge & open Popover immediately
     act(() => {
       registry.runtime.ws.actions.setBotActivity("bot_evan", "🛠️", "Cooking")
       registry.runtime.ws.actions.setBotClones("bot_evan", [
         {
           id: "c_0123456789abcdef",
-          purpose: "Audit header badge copy",
+          purpose: "Audit Following-style Popover",
           status: "working",
           createdAt: "2026-12-13T10:00:00.000Z",
         },
         {
           id: "c_2222222222222222",
-          purpose: "Redesign Bot log cards",
+          purpose: "Polish Bot log layout",
           status: "working",
           createdAt: "2026-12-13T10:02:00.000Z",
         },
       ])
     })
-    expect(latestBadge).toHaveTextContent("Cooking")
-    expect(latestBadge).toHaveTextContent("2")
-    expect(olderBadge).toHaveTextContent("Cooking")
-    expect(olderBadge).toHaveTextContent("2")
-    expect(screen.getByTestId(tid.botWorkingPopover("bot_evan"))).toHaveTextContent("Redesign Bot log cards")
+    expect(badge).toHaveTextContent("Cooking")
+    expect(badge).toHaveTextContent("2")
+    expect(screen.getByTestId(tid.botWorkingPopover("bot_evan"))).toHaveTextContent("Polish Bot log layout")
 
-    // Live WS transition to idle hides badges across all messages
+    // Live WS transition to idle hides badge
     act(() => {
       registry.runtime.ws.actions.setBotClones("bot_evan", [])
       registry.runtime.ws.actions.setBotActivity("bot_evan", null, null)
     })
-    expect(renderer.getByTestId("latest-row").querySelector('[data-slot="bot-working-badge"]')).toBeNull()
-    expect(renderer.getByTestId("older-row").querySelector('[data-slot="bot-working-badge"]')).toBeNull()
+    expect(renderer.container.querySelector('[data-slot="bot-working-badge"]')).toBeNull()
   })
 
-  it("renders a static non-clickable live status badge with zero count for non-owners", () => {
+  it("renders a static non-clickable live status badge with zero count for non-owners on DmHeader", () => {
     const { registry } = createRegistryWithBot({
       viewerId: "u_other",
       ownerId: "u_owner",
@@ -209,14 +216,20 @@ describe("BotWorkingBadge across all surfaces", () => {
         createdAt: "2026-12-13T10:00:00.000Z",
       }],
     })
+    const botDm: DM = {
+      id: "dm_evan",
+      userId: "bot_evan",
+      name: "Evan You",
+      discriminator: "6524",
+      avatar: "E",
+      avatarVersion: 1,
+      status: "online",
+      preview: "",
+    }
 
     const renderer = renderDom(
       <CommunityDbProvider registry={registry}>
-        <Message
-          m={botMessage("m2")}
-          viewerUserId="u_other"
-          onOpenProfile={vi.fn()}
-        />
+        <DmHeader dm={botDm} titleState="ready" />
       </CommunityDbProvider>,
     )
 
@@ -269,7 +282,6 @@ describe("BotWorkingBadge across all surfaces", () => {
     )
 
     const row = renderer.getByTestId(tid.memberRow("bot_evan"))
-    // Outer row is div[role="button"] so inner badge <button> is never nested inside a <button>
     expect(row.tagName).toBe("DIV")
     expect(row).toHaveAttribute("role", "button")
     expect(row.textContent).not.toContain("🧠 Thinking")
@@ -328,24 +340,22 @@ describe("BotWorkingBadge across all surfaces", () => {
 
     const dmLink = renderer.getByTestId(tid.dmRow("dm_evan"))
     expect(dmLink.tagName).toBe("A")
-    // Preview text replaced when bot is working; badge button is NOT inside <a>
     expect(dmLink.textContent).not.toContain("Old preview message")
     expect(dmLink.querySelector("button")).toBeNull()
 
     const badges = renderer.getAllByTestId(tid.botWorkingHeaderBadge("bot_evan"))
-    expect(badges).toHaveLength(2) // DmSidebar + DmHeader
+    expect(badges).toHaveLength(2)
     expect(badges[0]).toHaveTextContent("Wrapping up")
     expect(badges[0]).toHaveTextContent("1")
     expect(badges[1]).toHaveTextContent("Wrapping up")
     expect(badges[1]).toHaveTextContent("1")
 
-    // Clicking sidebar badge opens Popover without navigating to DM
     fireEvent.click(badges[0]!)
     expect(onPickDm).not.toHaveBeenCalled()
     expect(screen.getByTestId(tid.botWorkingPopover("bot_evan"))).toHaveTextContent("DM sidebar live status task")
   })
 
-  it("hides when idle and falls back to Working when statusLabel is empty", () => {
+  it("hides when idle, falls back to Working when statusLabel is empty, and keeps descender-safe leading-normal", () => {
     const idleRenderer = renderDom(
       <BotWorkingBadgeView
         botId="bot_evan"

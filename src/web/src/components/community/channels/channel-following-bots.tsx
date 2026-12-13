@@ -82,7 +82,7 @@ export function DmFollowingBotsProvider({
   return <DmFollowingBotsQueryProvider enabled={enabled}>{children}</DmFollowingBotsQueryProvider>
 }
 
-function FollowingBotsWorkingIndicator({
+export function FollowingBotsWorkingIndicator({
   active = true,
   size = "sm",
   className,

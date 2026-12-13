@@ -1,6 +1,6 @@
 .card {
-  --log-surface: var(--card);
-  --log-ink: var(--foreground);
+  --log-surface: var(--popover);
+  --log-ink: var(--popover-foreground);
   --log-muted: var(--muted-foreground);
   --log-rule: var(--border);
   --log-wash: color-mix(in oklab, var(--muted) 55%, transparent);
@@ -14,7 +14,7 @@
   flex-direction: column;
   overflow: hidden;
   border-radius: 1rem;
-  border: 1px solid var(--log-rule);
+  border: 1px solid color-mix(in oklab, var(--log-ink) 10%, transparent);
   background: var(--log-surface);
   color: var(--log-ink);
   box-shadow: var(--e2);
@@ -26,28 +26,23 @@
   }
 }
 
-.header,
-.headerSolo {
+.header {
   position: relative;
   z-index: 1;
   display: flex;
+  min-height: 40px;
   flex-shrink: 0;
   align-items: center;
   gap: 8px;
-  padding: 12px 14px 8px;
+  padding: 8px 16px 4px;
   background: var(--log-surface);
-}
-
-.headerSolo {
-  padding-bottom: 10px;
-  border-bottom: 1px solid color-mix(in oklab, var(--log-rule) 65%, transparent);
 }
 
 .brandTitle {
   font-family: var(--font-heading, var(--font-sans));
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
-  line-height: 1.35;
+  line-height: 1.4;
   letter-spacing: -0.01em;
   color: var(--log-ink);
 }
@@ -75,48 +70,8 @@
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  padding: 0 14px 10px;
+  padding: 2px 16px 8px;
   background: var(--log-surface);
-  border-bottom: 1px solid color-mix(in oklab, var(--log-rule) 65%, transparent);
-}
-
-.tabsList {
-  width: 100%;
-  height: 28px !important;
-  gap: 4px;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--log-wash);
-  border: 1px solid color-mix(in oklab, var(--log-rule) 55%, transparent);
-}
-
-.tabTrigger {
-  flex: 1 1 0;
-  height: 22px;
-  padding: 0 8px;
-  gap: 5px;
-  border-radius: 6px;
-  font-size: 12px;
-  line-height: 1.35;
-  font-weight: 500;
-  color: var(--log-muted);
-  white-space: nowrap;
-}
-
-.tabTrigger:global([data-active]),
-.tabTrigger:global([aria-selected="true"]) {
-  background: var(--log-surface) !important;
-  color: var(--log-ink) !important;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 7%);
-}
-
-.tabCount {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  color: var(--log-muted);
-  opacity: 0.85;
 }
 
 .bodySurface {
@@ -137,6 +92,7 @@
 .list {
   display: flex;
   flex-direction: column;
+  padding: 0 8px 12px;
 }
 
 .loadingList {
@@ -144,15 +100,19 @@
   flex: 1 1 auto;
   flex-direction: column;
   justify-content: center;
+  padding: 0 8px;
 }
 
 .entry {
   min-width: 0;
-  padding: 12px 14px;
+  padding: 10px 8px;
+  border-radius: 10px;
 }
 
 .entry + .entry {
-  border-top: 1px solid color-mix(in oklab, var(--log-rule) 50%, transparent);
+  border-top: 1px solid color-mix(in oklab, var(--log-rule) 45%, transparent);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
 }
 
 .entryMeta {
@@ -250,7 +210,7 @@
 .sourceMeta :global([data-message-author-line]) {
   align-items: baseline;
   gap: 4px;
-  line-height: 15px;
+  line-height: 16px;
   color: var(--log-muted);
 }
 

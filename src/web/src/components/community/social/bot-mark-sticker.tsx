@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Avatar } from "../community-avatar"
+import { FollowingBotsWorkingIndicator } from "../channels/channel-following-bots"
 import { EmptyState } from "../empty-state"
 import { MessageAuthorLine } from "../messages/message-author-line"
 import { MessageBody } from "../messages/markdown/message-body"
@@ -109,13 +110,13 @@ export function BotMarkStickerView({
     <ScrollAreaRoot className={`${styles.bodySurface} min-h-0 flex-1`}>
       <ScrollAreaViewport
         aria-label="Marked messages"
-        className="size-full overflow-x-hidden overflow-y-auto overscroll-contain"
+        className="size-full overflow-x-hidden overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4"
       >
         <ScrollAreaContent className="flex min-h-full flex-col">
           {isError && marksKnown && (
             <div
               role="status"
-              className={`${styles.statusBar} flex items-center gap-2 px-3.5 py-2 text-xs`}
+              className={`${styles.statusBar} flex items-center gap-2 px-4 py-2 text-xs`}
             >
               <span className="min-w-0 flex-1">Could not refresh marked messages</span>
               {onRetryMarks && (
@@ -190,13 +191,13 @@ export function BotMarkStickerView({
                           title={location}
                           className={styles.sourceLocation}
                         >
-                          <span className={mark.serverId ? "min-w-0 truncate" : "shrink-0"}>
+                          <span className={mark.serverId ? "min-w-0 truncate leading-normal" : "shrink-0 leading-normal"}>
                             {locationPrefix}
                           </span>
                           {locationChannel && (
                             <>
                               <span className="shrink-0" aria-hidden>·</span>
-                              <span className="min-w-0 truncate">{locationChannel}</span>
+                              <span className="min-w-0 truncate leading-normal">{locationChannel}</span>
                             </>
                           )}
                         </div>
@@ -257,7 +258,8 @@ export function BotMarkStickerView({
 
   return (
     <section data-testid={tid.botMarkSticker} aria-label="Bot log" className={styles.card}>
-      <header className={showTabs ? styles.header : styles.headerSolo}>
+      <header className={styles.header}>
+        <FollowingBotsWorkingIndicator active={active || activeTaskCount > 0} size="sm" />
         <span className={`${styles.brandTitle} shrink-0`}>
           Bot log
         </span>
@@ -305,28 +307,20 @@ export function BotMarkStickerView({
           className="flex min-h-0 flex-1 flex-col gap-0"
         >
           <div className={styles.tabBar}>
-            <TabsList className={styles.tabsList}>
+            <TabsList className="h-7">
               <TabsTrigger
                 value="tasks"
                 data-testid={tid.botMarkStickerTabTasks}
-                className={styles.tabTrigger}
+                className="px-2 py-0 text-xs leading-normal tabular-nums"
               >
-                <span>Parallel tasks</span>
-                {(activeTaskCount > 0 || orderedTasks.length > 0) && (
-                  <span className={styles.tabCount}>
-                    {activeTaskCount > 0 ? activeTaskCount : orderedTasks.length}
-                  </span>
-                )}
+                Parallel tasks{orderedTasks.length > 0 ? ` ${orderedTasks.length}` : ""}
               </TabsTrigger>
               <TabsTrigger
                 value="marks"
                 data-testid={tid.botMarkStickerTabMarks}
-                className={styles.tabTrigger}
+                className="px-2 py-0 text-xs leading-normal tabular-nums"
               >
-                <span>Marks</span>
-                {marks.length > 0 && (
-                  <span className={styles.tabCount}>{marks.length}</span>
-                )}
+                Marks{marks.length > 0 ? ` ${marks.length}` : ""}
               </TabsTrigger>
             </TabsList>
           </div>

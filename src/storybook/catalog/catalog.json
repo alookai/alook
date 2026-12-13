@@ -10603,9 +10603,9 @@
       "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
     },
     {
-      "id": "web-business-botworkingbadge--all-four-surfaces-showcase",
+      "id": "web-business-botworkingbadge--all-live-surfaces-showcase",
       "title": "Web/Business/BotWorkingBadge",
-      "name": "All Four Surfaces Showcase",
+      "name": "All Live Surfaces Showcase",
       "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
     },
     {

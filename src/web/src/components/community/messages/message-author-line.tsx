@@ -13,7 +13,6 @@ type MessageAuthorLineProps = {
   onAuthorClick?: MouseEventHandler<HTMLButtonElement>
   color?: CSSProperties["color"]
   variant?: "message" | "compact" | "note"
-  trailing?: ReactNode
   className?: string
 }
 
@@ -40,7 +39,6 @@ export function MessageAuthorLine({
   onAuthorClick,
   color,
   variant = "message",
-  trailing,
   className,
 }: MessageAuthorLineProps) {
   if (hideAuthor && timestamp == null) return null
@@ -78,7 +76,6 @@ export function MessageAuthorLine({
           {timestamp}
         </time>
       )}
-      {trailing}
     </div>
   )
 }
