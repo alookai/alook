@@ -282,6 +282,7 @@ export type {
 export {
   BOT_ACTIVITY_PRESETS,
   RUNNING_PRESETS,
+  LEGACY_RUNNING_PRESETS,
   BOT_ACTIVITY_STATUS_PAIRS,
   isBotActivityStatus,
   isBotActivityRunning,

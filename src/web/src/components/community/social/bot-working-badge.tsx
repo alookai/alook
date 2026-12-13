@@ -42,8 +42,10 @@ export function BotWorkingBadgeView({
   const interactive = ownedByViewer && activeTaskCount > 0
 
   const badgeClasses = cn(
-    "inline-flex h-5 max-w-full shrink-0 self-center items-center gap-1 rounded-full border border-status-online/45 bg-status-online/12 px-1.5 text-xs font-semibold leading-none whitespace-nowrap text-foreground select-none",
-    interactive && "cursor-pointer pr-1 transition-colors duration-120 hover:border-status-online/70 hover:brightness-105 active:translate-y-px focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+    "inline-flex h-5 max-w-full shrink-0 self-center items-center gap-1 rounded-full bg-transparent text-xs font-medium leading-none whitespace-nowrap text-muted-foreground select-none",
+    interactive
+      ? "cursor-pointer px-1.5 transition-colors duration-120 hover:bg-accent/70 hover:text-foreground active:bg-accent/90 data-popup-open:bg-accent/80 data-popup-open:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      : "px-0.5",
     className,
   )
 
@@ -94,8 +96,8 @@ export function BotWorkingBadgeView({
         {led}
         <span className="max-w-32 truncate">{label}</span>
         <span aria-hidden="true" className="shrink-0 font-normal opacity-45">·</span>
-        <span className="shrink-0 font-mono text-xs font-bold tabular-nums">{activeTaskCount}</span>
-        <ChevronRight className="size-3 shrink-0 opacity-65" aria-hidden="true" />
+        <span className="shrink-0 font-mono text-xs font-semibold text-foreground/85 tabular-nums">{activeTaskCount}</span>
+        <ChevronRight className="size-3 shrink-0 opacity-55" aria-hidden="true" />
       </PopoverTrigger>
       <PopoverContent
         side={side}

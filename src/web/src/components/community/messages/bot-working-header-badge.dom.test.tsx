@@ -36,7 +36,7 @@ function createRegistryWithBot({
   ownerId,
   working,
   statusEmoji = "🧠",
-  statusText = "Thinking hard",
+  statusText = "Thinking",
   clones = [],
 }: {
   viewerId: string
@@ -91,7 +91,7 @@ describe("BotWorkingBadge across all surfaces", () => {
       ownerId: "u_owner",
       working: true,
       statusEmoji: "🧠",
-      statusText: "Thinking hard",
+      statusText: "Thinking",
       clones: [
         {
           id: "c_0123456789abcdef",
@@ -149,7 +149,7 @@ describe("BotWorkingBadge across all surfaces", () => {
     expect(latestBadge).not.toBeNull()
     expect(latestBadge.tagName).toBe("BUTTON")
     expect(latestBadge).toHaveAttribute("data-interactive", "true")
-    expect(latestBadge).toHaveTextContent("Thinking hard")
+    expect(latestBadge).toHaveTextContent("Thinking")
     expect(latestBadge).toHaveTextContent("1")
 
     // Clicking owner badge opens anchored pure Parallel tasks Popover (NO Open logs link, does NOT open ProfileCard)
@@ -235,7 +235,7 @@ describe("BotWorkingBadge across all surfaces", () => {
       ownerId: "u_owner",
       working: true,
       statusEmoji: "🧠",
-      statusText: "Thinking hard",
+      statusText: "Thinking",
       clones: [{
         id: "c_mem0000000000001",
         purpose: "Member list sync task",
@@ -255,7 +255,7 @@ describe("BotWorkingBadge across all surfaces", () => {
       status: "online",
       sub: "",
       statusEmoji: "🧠",
-      statusText: "Thinking hard",
+      statusText: "Thinking",
       kind: "bot",
     }
 
@@ -272,12 +272,12 @@ describe("BotWorkingBadge across all surfaces", () => {
     // Outer row is div[role="button"] so inner badge <button> is never nested inside a <button>
     expect(row.tagName).toBe("DIV")
     expect(row).toHaveAttribute("role", "button")
-    expect(row.textContent).not.toContain("🧠 Thinking hard")
+    expect(row.textContent).not.toContain("🧠 Thinking")
 
     const badge = row.querySelector<HTMLButtonElement>(`[data-testid="${tid.botWorkingHeaderBadge("bot_evan")}"]`)!
     expect(badge).not.toBeNull()
     expect(badge.tagName).toBe("BUTTON")
-    expect(badge).toHaveTextContent("Thinking hard")
+    expect(badge).toHaveTextContent("Thinking")
     expect(badge).toHaveTextContent("1")
 
     fireEvent.click(badge)

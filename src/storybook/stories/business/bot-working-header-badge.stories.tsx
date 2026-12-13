@@ -107,7 +107,7 @@ const SHOWCASE_PROFILES: ReadonlyMap<string, CommunityProfile> = new Map([
     botRuntime: "agy",
     presence: "online",
     statusEmoji: "🧠",
-    statusText: "Thinking hard",
+    statusText: "Thinking",
   }],
   ["bot_alli", {
     id: "bot_alli",
@@ -197,7 +197,7 @@ const SHOWCASE_MEMBERS: Member[] = [
     status: "online",
     sub: "",
     statusEmoji: "🧠",
-    statusText: "Thinking hard",
+    statusText: "Thinking",
     kind: "bot",
   },
   {
@@ -250,7 +250,7 @@ const SHOWCASE_MESSAGES: RenderMsg[] = [
     authorName: "Evan You",
     authorAvatar: "E",
     type: "chat",
-    content: "Got it — live `statusText` + owner parallel task count (`Thinking hard · 2`) is now wired across message headers, Member list, DM sidebar, and DM header.",
+    content: "Got it — live `statusText` + owner parallel task count (`Thinking · 2`) is now wired across message headers, Member list, DM sidebar, and DM header.",
     createdAt: "2026-12-13T10:01:00.000Z",
     grouped: false,
     reactions: [],
@@ -278,7 +278,7 @@ const SHOWCASE_MESSAGES: RenderMsg[] = [
     authorName: "Evan You",
     authorAvatar: "E",
     type: "chat",
-    content: "Click the **Thinking hard · 2** badge on any message header, DM sidebar row, DM header, or Member list row to inspect the live Parallel tasks popover.",
+    content: "Click the **Thinking · 2** badge on any message header, DM sidebar row, DM header, or Member list row to inspect the live Parallel tasks popover.",
     createdAt: "2026-12-13T10:03:00.000Z",
     grouped: false,
     reactions: [],
@@ -323,7 +323,7 @@ const meta = {
     botId: "bot_evan",
     authorName: "Evan You",
     isWorking: true,
-    statusLabel: "Thinking hard",
+    statusLabel: "Thinking",
     tasks: SAMPLE_PARALLEL_TASKS,
     ownedByViewer: true,
     nowMs: FIXED_NOW_MS,
@@ -518,7 +518,7 @@ export const BadgeAndRedesignedBotLog: Story = {
           botId="bot_evan"
           authorName="Evan You"
           isWorking={true}
-          statusLabel="Thinking hard"
+          statusLabel="Thinking"
           tasks={SAMPLE_PARALLEL_TASKS}
           ownedByViewer={true}
           nowMs={FIXED_NOW_MS}
