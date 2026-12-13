@@ -83,6 +83,33 @@ describe("DmSidebar navigation intent", () => {
     expect(shortcuts).toHaveClass("shrink-0")
     expect(shortcuts).not.toHaveClass("overflow-y-auto")
     expect(dmList).toHaveClass("min-h-0", "flex-1", "overflow-y-auto", "scroll-fade-y", "scroll-fade-4")
+    expect(dmList).not.toHaveClass("flex-col")
+    expect(dmList.querySelector('[data-slot="scroll-area-content"]')).not.toHaveClass("flex-1")
+  })
+
+  it("keeps the DM virtual canvas unsquashed with shrink-0 and full total height for long lists", () => {
+    const dms = Array.from({ length: 30 }, (_, index) => ({
+      id: `dm_${index}`,
+      userId: `user_${index}`,
+      name: `User ${index}`,
+      avatar: "U",
+      status: "online" as const,
+      preview: `Preview ${index}`,
+    }))
+    const view = render(createElement(DmSidebar, {
+      dms,
+      activeDm: null,
+      onPickDm: vi.fn(),
+      onShowFriends: vi.fn(),
+    }))
+
+    const dmList = view.container.querySelector('[data-slot="dm-sidebar-list"]')!
+    const content = dmList.querySelector('[data-slot="scroll-area-content"]')!
+    const canvas = content.firstElementChild as HTMLElement
+    expect(dmList).not.toHaveClass("flex-col")
+    expect(content).not.toHaveClass("flex-1")
+    expect(canvas).toHaveClass("shrink-0")
+    expect(canvas.style.height).toBe(`${30 * 48}px`)
   })
 
   it("waits for click or Enter before activating fixed destinations", async () => {

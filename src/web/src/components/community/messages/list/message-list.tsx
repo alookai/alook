@@ -199,7 +199,7 @@ function VirtualizedMessageRows({
     <div
       data-message-rows
       ref={bindContainer}
-      className="mt-auto w-full"
+      className="mt-auto w-full shrink-0"
       style={{ position: "relative" }}
     >
       {rows.map((virtualRow) => {

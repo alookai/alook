@@ -449,7 +449,7 @@ export function ReactionDetailsDialog({
         ) : reactorIds.length > 0 ? (
           <ul
             ref={reactorVirtualizer.containerRef}
-            className="relative w-full"
+            className="relative w-full shrink-0"
             style={{ height: reactorVirtualizer.getTotalSize() }}
           >
             {reactorVirtualizer.getVirtualItems().map((virtualRow) => {

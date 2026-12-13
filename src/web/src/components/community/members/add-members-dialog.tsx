@@ -228,7 +228,7 @@ export function AddMembersDialog({
             refreshFailed={queryState.resolved && queryState.error}
             onRetry={() => { source.capture()(); queryState.retry?.() }}
           >
-            <div ref={virtualizer.containerRef} className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+            <div ref={virtualizer.containerRef} className="relative w-full shrink-0" style={{ height: virtualizer.getTotalSize() }}>
               {virtualItems.map((virtualItem) => {
                 const m = filtered[virtualItem.index]
                 if (!m) return null

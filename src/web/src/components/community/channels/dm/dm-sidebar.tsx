@@ -281,8 +281,8 @@ export const DmSidebar = memo(function DmSidebar({
         )}
       </div>
       <ScrollAreaRoot className="flex min-h-0 flex-1 flex-col">
-        <ScrollAreaViewport ref={viewportRef} data-slot="dm-sidebar-list" className="flex min-h-0 flex-1 flex-col overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 pb-4">
-          <ScrollAreaContent ref={listContentRef} className="flex min-h-full flex-1 flex-col">
+        <ScrollAreaViewport ref={viewportRef} data-slot="dm-sidebar-list" className="min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 pb-4">
+          <ScrollAreaContent ref={listContentRef} className="flex min-h-full flex-col">
             {loadError ? (
               <ConversationResolutionErrorFrame as="div" title="Couldn't load direct messages" {...loadError} />
             ) : loading && dms.length === 0 ? (
@@ -290,7 +290,7 @@ export const DmSidebar = memo(function DmSidebar({
             ) : dms.length === 0 ? (
               <EmptyState icon={MessagesSquare} label="Your direct messages will appear here." />
             ) : (
-              <div ref={virtualizer.containerRef} className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+              <div ref={virtualizer.containerRef} className="relative w-full shrink-0" style={{ height: virtualizer.getTotalSize() }}>
                 {virtualItems.map((virtualItem) => {
                   const d = dms[virtualItem.index]
                   if (!d) return null

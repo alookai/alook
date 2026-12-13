@@ -336,7 +336,7 @@ function ChannelSidebarContent({
   const channelTree = (
     <ChannelDndScope tree={tree} onDrop={onDragEnd} enabled={canReorder}>
       {shouldVirtualize ? (
-        <div ref={sidebarVirtualizer.containerRef} className="relative w-full" style={{ height: sidebarVirtualizer.getTotalSize() }}>
+        <div ref={sidebarVirtualizer.containerRef} className="relative w-full shrink-0" style={{ height: sidebarVirtualizer.getTotalSize() }}>
           {virtualEntries.map((virtualItem) => {
             const entry = flatEntries[virtualItem.index]
             if (!entry) return null

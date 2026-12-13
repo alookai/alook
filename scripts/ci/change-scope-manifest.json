@@ -693,6 +693,20 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/theme-pack-contract.test.ts",
+      "prefixes": [
+        "src/web/src/components/brand/",
+        "src/web/src/lib/theme/",
+        "src/web/src/app/layout.tsx",
+        "src/web/src/hooks/use-theme-pack-assets.ts",
+        "src/web/src/hooks/use-preload-server-theme-packs.ts",
+        "src/web/src/components/runtime/analytics-consent.tsx",
+        "src/web/src/components/home/landing-footer.tsx",
+        "src/web/src/components/layout/error-content.tsx",
+        "src/web/src/components/layout/not-found-content.tsx"
+      ]
+    },
+    {
       "file": "scripts/ci/release/verify-android-project.test.ts",
       "prefixes": [
         "src/desktop/src-tauri/gen/android/"

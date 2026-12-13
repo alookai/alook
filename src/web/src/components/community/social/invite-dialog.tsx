@@ -404,7 +404,7 @@ export function InviteDialog({
             refreshFailed={friendsQuery.data !== undefined && friendsQuery.isError}
             onRetry={() => { void friendsQuery.refetch() }}
           >
-            <div ref={virtualizer.containerRef} className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+            <div ref={virtualizer.containerRef} className="relative w-full shrink-0" style={{ height: virtualizer.getTotalSize() }}>
               {virtualItems.map((virtualItem) => {
                 const f = eligibleFriends[virtualItem.index]
                 if (!f) return null
