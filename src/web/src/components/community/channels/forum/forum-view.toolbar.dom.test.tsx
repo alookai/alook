@@ -59,23 +59,20 @@ const baseProps = {
 }
 
 describe("ForumView toolbar controls", () => {
-  it("keeps filter input, sort toggle, new post trigger, and tag strip interactive together", () => {
+  it("keeps search, New Post and tag filters together without a sort control", () => {
     const onTagChange = vi.fn()
     render(<ForumView {...baseProps} onTagChange={onTagChange} />)
 
     const filterBar = screen.getByTestId(tid.forumFilterBar)
     const searchInput = screen.getByRole("textbox", { name: "Filter forum posts" })
-    const sortButton = screen.getByRole("button", { name: "Sort posts: Recent activity" })
     const newPostButton = screen.getByTestId(tid.forumNewPost)
     const tagScroller = screen.getByTestId(tid.forumTagScroller)
 
-    expect(filterBar).toHaveClass("@container/forum-toolbar")
+    expect(screen.queryByRole("button", { name: /sort posts/i })).toBeNull()
     expect(filterBar).toContainElement(searchInput)
-    expect(filterBar).toContainElement(sortButton)
     expect(filterBar).toContainElement(newPostButton)
     expect(filterBar).toContainElement(tagScroller)
     expect(searchInput).toBeVisible()
-    expect(sortButton).toBeVisible()
     expect(newPostButton).toBeVisible()
 
     fireEvent.change(searchInput, { target: { value: "scroll" } })
@@ -86,18 +83,15 @@ describe("ForumView toolbar controls", () => {
     expect(searchInput).toHaveValue("")
     expect(screen.getByTestId(tid.forumThreadCard("p1"))).toBeVisible()
 
-    fireEvent.click(sortButton)
-    expect(screen.getByRole("button", { name: "Sort posts: Newest first" })).toBeVisible()
-
     fireEvent.click(screen.getByTestId(tid.forumTagChip("design")))
     expect(onTagChange).toHaveBeenCalledWith("design")
   })
 
-  it("renders the Read-only badge in place of New Post alongside filter and sort controls", () => {
+  it("keeps search beside the Read-only badge without offering post creation or sorting", () => {
     render(<ForumView {...baseProps} readOnly />)
 
     expect(screen.getByRole("textbox", { name: "Filter forum posts" })).toBeVisible()
-    expect(screen.getByRole("button", { name: "Sort posts: Recent activity" })).toBeVisible()
+    expect(screen.queryByRole("button", { name: /sort posts/i })).toBeNull()
     expect(screen.getByTestId(tid.channelReadOnlyBanner)).toBeVisible()
     expect(screen.queryByTestId(tid.forumNewPost)).toBeNull()
   })

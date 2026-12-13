@@ -157,7 +157,7 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     await expect(modal).toBeHidden({ timeout: 10_000 })
   })
 
-  test("Forum post creation via Ctrl+Enter, post text search, sort toggle, and tag filters work cleanly (#1786, #1795)", async ({ caseActors }) => {
+  test("Forum supports Ctrl+Enter posting, search, keyboard navigation and tag filters (#1786, #1795)", async ({ caseActors }) => {
     test.setTimeout(120_000)
     const actors = await caseActors(["alice"])
     const { seedServer, seedChannel, seedForumThread } = actors.seed
@@ -225,13 +225,10 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     await expect(gammaCard).toBeVisible()
     await expect(postList.getByText("Alpha Shortcut Post")).toBeVisible()
 
-    // 3. Sort toggle switches Recent <-> Newest (#1795)
-    const sortBtn = page.getByRole("button", { name: "Sort posts: Recent activity" })
-    await expect(sortBtn).toBeVisible()
-    await sortBtn.click()
-    await expect(page.getByRole("button", { name: "Sort posts: Newest first" })).toBeVisible()
+    await searchInput.press("Tab")
+    await expect(page.getByTestId(tid.forumNewPost)).toBeFocused()
 
-    // 4. Tag chip filter narrows to tagged post and All restores all posts
+    // 3. Tag chip filter narrows to tagged post and All restores all posts
     await page.getByTestId(tid.forumTagChip("urgent")).click()
     await expect(betaCard).toBeVisible()
     await expect(gammaCard).toBeHidden()

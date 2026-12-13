@@ -433,6 +433,29 @@ describe("mapForumFeedPages", () => {
     expect(result[0]).not.toHaveProperty("parentSeq")
   })
 
+  it("keeps personal pins above ordinary posts as older pages arrive", async () => {
+    const pinnedAt = "2026-08-10T12:00:00.000Z"
+    const threads = [
+      { id: "pin-Z", createdAt: "2026-08-03T00:00:00.000Z", pinnedAt },
+      { id: "pin-a", createdAt: "2026-08-02T00:00:00.000Z", pinnedAt },
+      { id: "pin-1", createdAt: "2026-08-01T00:00:00.000Z", pinnedAt: "2026-08-11T12:00:00.000Z" },
+      { id: "newer", createdAt: "2026-08-09T00:00:00.000Z" },
+      { id: "older", createdAt: "2026-08-08T00:00:00.000Z", lastMessageAt: "2026-08-12T00:00:00.000Z" },
+    ].map((thread, index) => ({ ...thread, parentMessageId: `opener-${index}` }))
+    const pages = [threads.slice(0, 4), threads.slice(4)].map((rows, index) =>
+      forumFeedScenarioFixture("forum_1", {
+        serverId: "server_1",
+        parentType: "forum",
+        threads: rows,
+        included: { parentMessages: rows.map((row) => ({ id: row.parentMessageId, content: row.id, seq: threads.indexOf(row) + 1 })) },
+        hasMore: index === 0,
+        nextCursor: index === 0 ? "next" : null,
+      }),
+    )
+
+    expect((await projectPages(pages)).map((post) => post.id)).toEqual(["pin-1", "pin-a", "pin-Z", "newer", "older"])
+  })
+
   it("matches SQLite BINARY id ordering for equal-created mixed-case nanoids", async () => {
     const expectedIds = [
       "kMRip4KDm4Ki2HU8vQ2qd",

@@ -2,7 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { memo, useCallback, useMemo, useRef } from "react"
-import { ArchiveRestore, Archive, ListFilter, PencilOff, Plus, Search, Tag, Trash2, X } from "@/components/icons/lucide";
+import { ArchiveRestore, Archive, PencilOff, Plus, Search, Tag, Trash2, X } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
@@ -34,8 +34,6 @@ const FORUM_SEARCH_FIELD_CLASS = "relative min-w-0 flex-1 @min-[560px]/forum-too
 const POST_ACTION_CLASS = "grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
 const POST_ROW_CLASS = "px-4 py-0"
 
-export type ForumSortOrder = "recent" | "newest"
-
 export function toggleForumArchivedStatus(tags: string[]): string[] {
   const ordinaryTags = tags.filter((tag) => tag !== FORUM_ARCHIVE_TAG)
   return tags.includes(FORUM_ARCHIVE_TAG)
@@ -43,30 +41,14 @@ export function toggleForumArchivedStatus(tags: string[]): string[] {
     : [...ordinaryTags, FORUM_ARCHIVE_TAG]
 }
 
-export function filterAndSortForumPosts(
-  posts: readonly ForumThread[],
-  query: string,
-  sortOrder: ForumSortOrder,
-): ForumThread[] {
+export function filterForumPosts(posts: ForumThread[], query: string): ForumThread[] {
   const q = query.trim().toLowerCase()
-  const filtered = q
-    ? posts.filter((post) =>
-      post.name.toLowerCase().includes(q)
-      || (post.preview ?? "").toLowerCase().includes(q)
-      || post.tags.some((t) => t.toLowerCase().includes(q))
-    )
-    : posts
-  if (sortOrder === "recent") return q ? [...filtered] : (posts as ForumThread[])
-  return [...filtered].sort((a, b) => {
-    const leftPinned = a.pinnedAt ?? null
-    const rightPinned = b.pinnedAt ?? null
-    if (leftPinned !== null && rightPinned !== null) {
-      return (rightPinned > leftPinned ? 1 : rightPinned < leftPinned ? -1 : 0) || (b.id > a.id ? 1 : b.id < a.id ? -1 : 0)
-    }
-    if (leftPinned !== null) return -1
-    if (rightPinned !== null) return 1
-    return (Date.parse(b.openerCreatedAt ?? "") || 0) - (Date.parse(a.openerCreatedAt ?? "") || 0)
-  })
+  if (!q) return posts
+  return posts.filter((post) =>
+    post.name.toLowerCase().includes(q)
+    || (post.preview ?? "").toLowerCase().includes(q)
+    || post.tags.some((tag) => tag.toLowerCase().includes(q))
+  )
 }
 
 const ForumViewPostRow = memo(function ForumViewPostRow({
@@ -232,11 +214,7 @@ export function ForumView({
   const profilesByUserId = useCanonicalIdentitiesByUserId(profileIds, profileIds.length > 0)
   const [composing, setComposing] = useAtom(useCreateAtom(false))
   const [searchQuery, setSearchQuery] = useAtom(useCreateAtom(""))
-  const [sortOrder, setSortOrder] = useAtom(useCreateAtom<ForumSortOrder>("recent"))
-  const visiblePosts = useMemo(
-    () => filterAndSortForumPosts(posts, searchQuery, sortOrder),
-    [posts, searchQuery, sortOrder],
-  )
+  const visiblePosts = useMemo(() => filterForumPosts(posts, searchQuery), [posts, searchQuery])
   const [deletingForId, setDeletingForId] = useAtom(useCreateAtom<string | null>(null))
   const [editingTagsState, setEditingTagsState] = useAtom(useCreateAtom<{ postId: string; anchor: HTMLElement | null } | null>(null))
   const deletingFor = posts.find((post) => post.id === deletingForId) ?? null
@@ -384,17 +362,6 @@ export function ForumView({
                   </IconButton>
                 )}
               </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-label={`Sort posts: ${sortOrder === "recent" ? "Recent activity" : "Newest first"}`}
-                onClick={() => setSortOrder(sortOrder === "recent" ? "newest" : "recent")}
-                className="inline-flex h-8 shrink-0 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-              >
-                <ListFilter aria-hidden="true" className="size-3.5" />
-                <span>{sortOrder === "recent" ? "Recent" : "Newest"}</span>
-              </Button>
               {readOnly ? (
                 <span
                   data-testid={tid.channelReadOnlyBanner}
@@ -534,7 +501,6 @@ export function ForumViewSkeleton() {
           </div>
           <div className={FORUM_CONTROLS_CLASS}>
             <Skeleton className={cn(FORUM_SEARCH_FIELD_CLASS, "h-8 rounded-md")} />
-            <Skeleton className="h-8 w-18 shrink-0 rounded-md" />
             <Skeleton className="h-8 w-25 shrink-0 rounded-md" />
           </div>
         </div>
