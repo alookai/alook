@@ -131,7 +131,22 @@ describe("ChannelSidebar header", () => {
     expect(html).toContain("overflow-y-auto")
     expect(html).toContain("px-2 py-4")
     expect(html).toContain("ml-auto size-7 shrink-0 rounded-md")
-    expect(html).not.toContain("overflow-hidden")
+
+    const openingTags = html.match(/<[^/!][^>]*>/g) ?? []
+    const asideTag = openingTags.find((tag) => tag.startsWith("<aside"))
+    const scrollAreaTag = openingTags.find((tag) => tag.includes('data-slot="scroll-area"'))
+    const scrollViewportTag = openingTags.find((tag) => tag.includes('data-slot="scroll-area-viewport"'))
+    expect(asideTag).toBeDefined()
+    expect(scrollAreaTag).toBeDefined()
+    expect(scrollViewportTag).toBeDefined()
+    expect(asideTag).not.toContain("overflow-hidden")
+    expect(scrollAreaTag).not.toContain("overflow-hidden")
+    expect(scrollViewportTag).not.toContain("overflow-hidden")
+    for (const tag of openingTags) {
+      if (!tag.includes('data-slot="skeleton"')) {
+        expect(tag).not.toContain("overflow-hidden")
+      }
+    }
   })
 
   it("renders the server name as the sole header identity marker (no duplicate ServerCrumb icon)", () => {

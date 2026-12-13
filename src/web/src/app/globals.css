@@ -157,8 +157,8 @@
   --apple-signin-foreground: oklch(1 0 0);
   --secondary: oklch(0.96 0.006 80);
   --secondary-foreground: oklch(0.22 0.03 230);
-  --shimmer: rgba(0, 0, 0, 0.06);
-  --shimmer-peak: rgba(0, 0, 0, 0.12);
+  --shimmer: oklch(0.925 0.012 80);
+  --shimmer-peak: oklch(1 0.003 80 / 68%);
   --bubble-glow: rgba(255, 255, 255, 0.5);
   --muted: oklch(0.925 0.012 80);
   --muted-foreground: oklch(0.41 0.03 230);
@@ -236,8 +236,8 @@
   --apple-signin-foreground: oklch(0 0 0);
   --secondary: oklch(0.27 0.008 60);
   --secondary-foreground: oklch(0.93 0.006 80);
-  --shimmer: rgba(255, 255, 255, 0.06);
-  --shimmer-peak: rgba(255, 255, 255, 0.12);
+  --shimmer: oklch(0.95 0.008 80 / 6%);
+  --shimmer-peak: oklch(0.95 0.008 80 / 12%);
   --bubble-glow: rgba(255, 255, 255, 0.5);
   --muted: oklch(0.27 0.008 60);
   --muted-foreground: oklch(0.65 0.01 70);
@@ -1199,13 +1199,46 @@
   }
 }
 
-@keyframes shimmer {
+@keyframes alook-skeleton-sweep {
   0% {
-    transform: translateX(-100%);
+    transform: translate3d(-85%, 0, 0);
   }
 
+  82%,
   100% {
-    transform: translateX(200%);
+    transform: translate3d(85%, 0, 0);
+  }
+}
+
+:where([data-slot="skeleton"], [data-skeleton-shimmer="true"])::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: calc(var(--skeleton-offset-x, 0px) * -1);
+  width: var(--skeleton-sweep-width, max(100%, 8rem));
+  pointer-events: none;
+  background-image: linear-gradient(
+    90deg,
+    transparent 15%,
+    color-mix(in oklab, var(--shimmer-peak) 25%, transparent) 30%,
+    color-mix(in oklab, var(--shimmer-peak) 75%, transparent) 42%,
+    var(--shimmer-peak) 50%,
+    color-mix(in oklab, var(--shimmer-peak) 75%, transparent) 58%,
+    color-mix(in oklab, var(--shimmer-peak) 25%, transparent) 70%,
+    transparent 85%
+  );
+  animation: alook-skeleton-sweep 1.8s linear infinite;
+}
+
+:where([data-slot="skeleton"], [data-skeleton-shimmer="true"]):is(.animate-none, [data-skeleton-static="true"])::after {
+  display: none;
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where([data-slot="skeleton"], [data-skeleton-shimmer="true"])::after {
+    display: none;
+    animation: none;
   }
 }
 

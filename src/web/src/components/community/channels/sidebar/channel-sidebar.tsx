@@ -15,6 +15,7 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuIte
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useSkeletonGroupRef } from "@/hooks/use-skeleton-group"
 import { ScrollArea, ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { SortableCategory } from "./sortable-category"
 import { SortableChannel, PendingChannelRow } from "./sortable-channel"
@@ -715,8 +716,11 @@ export function ChannelSidebarSkeleton({
   showInviteAction?: boolean
   targetServerId?: string
 }) {
+  const skeletonGroupRef = useSkeletonGroupRef<HTMLElement>()
   return (
     <aside
+      ref={skeletonGroupRef}
+      data-skeleton-group=""
       data-testid={targetServerId ? tid.channelSidebarPending(targetServerId) : undefined}
       data-pending-server-id={targetServerId}
       aria-label={targetServerId ? "Loading server channels" : undefined}

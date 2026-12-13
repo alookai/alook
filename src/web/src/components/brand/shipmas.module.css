@@ -62,8 +62,8 @@
   --message-date-divider: rgba(246, 231, 200, 0.16);
   --e1: 3px 3px 0 #050403;
   --e2: 4px 4px 0 #050403;
-  --shimmer: rgba(246, 231, 200, 0.05);
-  --shimmer-peak: rgba(246, 231, 200, 0.11);
+  --shimmer: rgba(246, 231, 200, 0.08);
+  --shimmer-peak: rgba(246, 231, 200, 0.15);
   --bubble-glow: rgba(242, 184, 75, 0.32);
 
   /* ── Sidebar Tokens ── */
@@ -538,6 +538,11 @@
   background-color: var(--card);
   border: 2px solid rgba(246, 231, 200, 0.24);
   box-shadow: 4px 4px 0 #050403;
+}
+
+.theme :is([data-slot="skeleton"], [data-skeleton-shimmer="true"]),
+.theme[data-server-theme="shipmas"] :is([data-slot="skeleton"], [data-skeleton-shimmer="true"]) {
+  background-color: var(--shimmer);
 }
 
 .theme [data-slot="tabs-list"]:not([data-variant="line"]),

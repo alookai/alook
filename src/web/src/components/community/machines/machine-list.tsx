@@ -22,6 +22,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { getErrorMessage } from "@/lib/api/client"
 import { fetchLatestDaemonVersion } from "@/lib/api/config"
@@ -97,7 +98,7 @@ export function MachineListSkeleton({
   reserveBackSlot?: boolean
 } = {}) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <SkeletonGroup className="flex min-h-0 flex-1 flex-col">
       <HomeMobileHeader title="Machines" reserveBackSlot={reserveBackSlot || Boolean(onBack)} titleTestId={tid.machineGuideIntroSource} />
       <MachineListContent
         heading={(
@@ -119,7 +120,7 @@ export function MachineListSkeleton({
           </>
         )}
       />
-    </div>
+    </SkeletonGroup>
   )
 }
 

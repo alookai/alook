@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { CreateForumThread, type NewForumThread } from "./create-forum-thread"
 import type { ComposerProps } from "../../messages/composer/composer"
@@ -457,7 +458,7 @@ export function ForumView({
 
 export function ForumPostSkeleton({ postId }: { postId?: string }) {
   return (
-    <div
+    <SkeletonGroup
       data-slot="community-forum-post-skeleton"
       data-testid={postId === undefined ? undefined : tid.forumThreadCard(postId)}
       role="status"
@@ -475,7 +476,7 @@ export function ForumPostSkeleton({ postId }: { postId?: string }) {
         <Skeleton className="h-3 w-28 rounded" />
         <Skeleton className="ml-auto h-3 w-10 rounded" />
       </div>
-    </div>
+    </SkeletonGroup>
   )
 }
 
@@ -494,7 +495,7 @@ function ForumListSkeleton() {
 export function ForumViewSkeleton() {
   return (
     <>
-      <div
+      <SkeletonGroup
         data-testid={tid.forumFilterBar}
         className={FORUM_TOOLBAR_CONTAINER_CLASS}
       >
@@ -515,7 +516,7 @@ export function ForumViewSkeleton() {
             <Skeleton className="h-8 w-25 shrink-0 rounded-md" />
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
       <ScrollAreaRoot className="relative flex min-h-0 flex-1 flex-col">
         <ScrollAreaViewport
           render={<main />}

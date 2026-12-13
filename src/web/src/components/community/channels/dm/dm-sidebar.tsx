@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/context-menu"
 import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useSkeletonGroupRef } from "@/hooks/use-skeleton-group"
 import { Separator } from "@/components/ui/separator"
 import { ScrollArea, ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { tid } from "@/lib/community/testids"
@@ -323,8 +324,11 @@ export const DmSidebar = memo(function DmSidebar({
 })
 
 export function DmSidebarSkeleton() {
+  const skeletonGroupRef = useSkeletonGroupRef<HTMLElement>()
   return (
     <aside
+      ref={skeletonGroupRef}
+      data-skeleton-group=""
       data-testid={tid.dmSidebarPending}
       aria-label="Loading direct messages"
       aria-busy={true}

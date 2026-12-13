@@ -91,10 +91,10 @@ function IdentityImageAttempt({
         data-avatar-photo-placeholder={profilePhoto && !visible ? legacyStatus : undefined}
         data-remote-image-placeholder="identity"
         data-remote-image-state={placeholderStatus}
+        data-skeleton-shimmer={placeholderStatus === "pending" ? "true" : undefined}
         aria-hidden
         className={cn(
-          "pointer-events-none select-none absolute inset-0 bg-muted",
-          placeholderStatus === "pending" && "animate-pulse motion-reduce:animate-none",
+          "pointer-events-none select-none absolute inset-0 isolate overflow-hidden bg-muted",
           placeholderClassName,
         )}
       />

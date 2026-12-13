@@ -3,6 +3,7 @@ import { createPortal } from "react-dom"
 import { ConversationResolutionErrorFrame } from "../../channels/conversation-resolution-error-frame"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { tid } from "@/lib/community/testids"
 import { renderMessageListHero } from "./message-list-row"
@@ -201,7 +202,7 @@ function MessageListSkeletonContent({ variant, capsuleHeight = 0 }: { variant: "
     [200],
   ]
   return (
-    <div className="mt-auto flex flex-col">
+    <SkeletonGroup className="mt-auto flex flex-col">
       <div className="mb-6">
         {variant === "dm" ? (
           <>
@@ -239,6 +240,6 @@ function MessageListSkeletonContent({ variant, capsuleHeight = 0 }: { variant: "
         className="shrink-0"
         style={{ height: capsuleHeight }}
       />
-    </div>
+    </SkeletonGroup>
   )
 }
