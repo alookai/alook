@@ -83,11 +83,11 @@ describe("analytics consent browser contract", () => {
     expect(Reflect.get(browser, "ga-disable-G-STBCL8F4ZY")).toBe(true)
   })
 
-  it.each(["/", "/download", "/pricing", "/security", "/contact", "/privacy", "/discord-alternative", "/usecases", "/usecases/public", "/blog", "/blog/public/child"])("retains public path %s", path => {
+  it.each(["/", "/download", "/pricing", "/security", "/contact", "/privacy", "/discord-alternative", "/multiplayer-ai", "/usecases", "/usecases/public", "/blog", "/blog/public/child"])("retains public path %s", path => {
     expect(isPublicAnalyticsPath(path)).toBe(true)
   })
 
-  it.each(["/c", "/c/me", "/sign-in", "/auth/callback", "/templates", "/templates/public", "/usecases/public/child", "/pricing/extra", "/security/extra", "/discord-alternative/extra"])("retains private path %s", path => {
+  it.each(["/c", "/c/me", "/sign-in", "/auth/callback", "/templates", "/templates/public", "/usecases/public/child", "/pricing/extra", "/security/extra", "/discord-alternative/extra", "/multiplayer-ai/extra"])("retains private path %s", path => {
     expect(isPublicAnalyticsPath(path)).toBe(false)
   })
 
@@ -124,6 +124,17 @@ describe("analytics consent browser contract", () => {
     updateGooglePageFields("/discord-alternative?gclid=TestGclid_123&utm_source=google&utm_medium=cpc&utm_campaign=discord_alternatives")
     expect(Array.from(browser.dataLayer[0] as IArguments)).toEqual(["set", {
       page_location: "https://alook.ai/discord-alternative?gclid=TestGclid_123&utm_source=google&utm_medium=cpc&utm_campaign=discord_alternatives",
+      page_referrer: "https://www.google.com/",
+    }])
+  })
+
+  it("preserves gclid and utm fields on /multiplayer-ai", () => {
+    const browser = { location: new URL("https://alook.ai/multiplayer-ai"), dataLayer: [] as unknown[] }
+    vi.stubGlobal("window", browser)
+    vi.stubGlobal("document", { referrer: "https://www.google.com/", cookie: "" })
+    updateGooglePageFields("/multiplayer-ai?gclid=TestGclid_456&utm_source=google&utm_medium=cpc&utm_campaign=multiplayer_ai")
+    expect(Array.from(browser.dataLayer[0] as IArguments)).toEqual(["set", {
+      page_location: "https://alook.ai/multiplayer-ai?gclid=TestGclid_456&utm_source=google&utm_medium=cpc&utm_campaign=multiplayer_ai",
       page_referrer: "https://www.google.com/",
     }])
   })

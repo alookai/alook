@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 394,
+    "composition": 396,
     "environment": 15,
     "direct": 178,
     "nonvisual": 33
@@ -1346,6 +1346,21 @@
       "kind": "environment",
       "examples": [],
       "reason": "Root html/head/body document initializes metadata, tracking, service worker and platform effects. Storybook owns its iframe document and reuses actual fonts/styles/theme/Tooltip providers; the application document is not embedded."
+    },
+    {
+      "source": "src/web/src/app/multiplayer-ai/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "Page"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Server route wrapper for MultiplayerAiPage reusing the LandingPage visual sections"
+        }
+      ],
+      "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
     },
     {
       "source": "src/web/src/app/not-found.tsx",
@@ -7178,6 +7193,21 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/home/multiplayer-ai-page.tsx",
+      "application": "Web",
+      "candidates": [
+        "MultiplayerAiPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Reuses the existing LandingPage visual sections with Multiplayer AI copy and no independent painted primitives"
+        }
+      ],
+      "reason": "The authored story mounts the original visual components reused by this landing variant. Use the indicated region; route-specific copy and session state require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/home/public-site-header.tsx",

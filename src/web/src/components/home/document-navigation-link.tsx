@@ -24,7 +24,7 @@ export function DocumentNavigationLink({ children, className, onClick, ...props 
       onClick={event => {
         onClick?.(event)
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-        if (!props.href || (props.target && props.target !== "_self") || (props.download !== undefined && props.download !== false)) return
+        if (!props.href || props.href.startsWith("#") || (props.target && props.target !== "_self") || (props.download !== undefined && props.download !== false)) return
         setPending(true)
       }}>
       <span className={styles.content} style={{ visibility: pending ? "hidden" : undefined }}>{children}</span>

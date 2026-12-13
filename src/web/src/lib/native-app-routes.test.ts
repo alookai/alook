@@ -82,6 +82,7 @@ describe("native app route allowlist", () => {
       "/agents",
       "/compare",
       "/discord-alternative",
+      "/multiplayer-ai",
       "/templates",
       "/c-fake",
       "/sign-in-fake",

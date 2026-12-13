@@ -3150,6 +3150,16 @@
     ],
     "reason": "The authored story mounts the original visual components reused by this landing variant. Use the indicated region; route-specific copy and session state require separate runtime evidence."
   },
+  "src/web/src/components/home/multiplayer-ai-page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--home",
+        "region": "Reuses the existing LandingPage visual sections with Multiplayer AI copy and no independent painted primitives"
+      }
+    ],
+    "reason": "The authored story mounts the original visual components reused by this landing variant. Use the indicated region; route-specific copy and session state require separate runtime evidence."
+  },
   "src/web/src/components/home/session-landing-page.tsx": {
     "kind": "nonvisual",
     "examples": [],
@@ -3763,6 +3773,16 @@
       {
         "story": "web-pages-public-pages--home",
         "region": "Server route wrapper for DiscordAlternativePage reusing the LandingPage visual sections"
+      }
+    ],
+    "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
+  },
+  "src/web/src/app/multiplayer-ai/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--home",
+        "region": "Server route wrapper for MultiplayerAiPage reusing the LandingPage visual sections"
       }
     ],
     "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."

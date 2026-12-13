@@ -287,6 +287,7 @@ describe("canonical execution plan", () => {
     ["src/app/src/index.ts", false],
     ["src/page-host/src/index.mjs", false],
     ["src/web/src/app/discord-alternative/page.tsx", false],
+    ["src/web/src/app/multiplayer-ai/page.tsx", false],
     ["src/web/src/lib/seo/public-page-metadata.ts", false],
     ["src/web/src/lib/root-sitemap.ts", false],
     ["src/web/src/lib/analytics-consent.ts", false],
@@ -419,6 +420,7 @@ describe("canonical execution plan", () => {
     ["src/web/src/components/community/bots/bot-list-card.tsx", "30-bot-lifecycle-audit-modal.spec.ts"],
     ["src/web/src/components/community/settings/create-server-dialog.tsx", "06-channel-member-admin.spec.ts"],
     ["src/web/src/app/discord-alternative/page.tsx", "19-marketing-seo.spec.ts"],
+    ["src/web/src/app/multiplayer-ai/page.tsx", "19-marketing-seo.spec.ts"],
     ["src/web/src/lib/root-sitemap.ts", "19-marketing-seo.spec.ts"],
   ])("scopes %s without full E2E or backend E2E", (path, expectedSpec) => {
     const result = plan([path])
