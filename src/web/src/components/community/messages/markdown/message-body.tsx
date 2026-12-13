@@ -11,6 +11,7 @@ import type { Attachment } from "@/lib/community/models/message"
 
 type MessageBodyProps = {
   messageId?: string
+  authorId?: string
   attachments?: readonly Attachment[]
   text: string
   onOpenProfile?: OpenProfile

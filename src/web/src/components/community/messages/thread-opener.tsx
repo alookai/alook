@@ -190,6 +190,7 @@ export function ThreadOpener({
               <MessageBody
                 key={msg.id}
                 messageId={msg.id}
+                authorId={msg.authorId}
                 text={visibleContent}
                 attachments={msg.attachments}
                 onOpenProfile={onOpenProfile}

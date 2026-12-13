@@ -399,6 +399,12 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
 
 
 
+  const navigationPush = navigation.push
+  const navigatePath = useCallback((href: string) => {
+    closeProfile?.()
+    navigationPush(href)
+  }, [closeProfile, navigationPush])
+
   useEffect(() => {
     getCommunityRuntime(queryClient).ui.actions.registerUiHandlers({
       previewImage: profile.previewImage,
@@ -407,12 +413,12 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
       openPage: profile.openPage,
       openProfile: profile.openProfile,
       goBackMobile,
-      navigatePath: navigation.push,
+      navigatePath,
       replacePath: navigation.replace,
       navigate: rail.navigate,
       cancelPendingNavigation: navigation.cancelPendingNavigation,
     })
-  }, [goBackMobile, profile.openPage, profile.openProfile, profile.previewAttachment, profile.previewForwardedMessages, profile.previewImage, rail.navigate, navigation.cancelPendingNavigation, navigation.push, navigation.replace, queryClient])
+  }, [goBackMobile, navigatePath, profile.openPage, profile.openProfile, profile.previewAttachment, profile.previewForwardedMessages, profile.previewImage, rail.navigate, navigation.cancelPendingNavigation, navigation.replace, queryClient])
 
   const routeContextValue = useMemo(
     () => ({ breakpoint, frame: committedFrame, navigation, ownerDeleteRouteScope, openInbox, notificationConsumer }),

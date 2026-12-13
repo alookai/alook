@@ -379,6 +379,11 @@ export function dmHref(dmId: string): string {
   return `/c/me/${encodeURIComponent(dmId)}`
 }
 
+export function privacyHref(botId?: string | null): string {
+  const trimmed = botId?.trim()
+  return trimmed ? `/c/me/privacy?bot=${encodeURIComponent(trimmed)}` : "/c/me/privacy"
+}
+
 export function channelHref(serverId: string, channelId: string): string {
   return `${serverRootHref(serverId)}/${channelId}`
 }

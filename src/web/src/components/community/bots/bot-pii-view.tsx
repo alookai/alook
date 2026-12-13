@@ -10,6 +10,7 @@ import { isPresenceOnline } from "@alook/shared"
 import { useBots } from "@/hooks/community/use-bots"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useBotPii } from "@/hooks/community/use-bot-pii"
+import { useRequestedBotSelection } from "@/hooks/community/use-requested-bot-selection"
 import { Button } from "@/components/ui/button"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -53,17 +54,23 @@ function OpenBotsButton() {
   return <Button onClick={() => { uiHandlers.cancelPendingNavigation?.(); router.push("/c/me/bots") }}>Open My Bots</Button>
 }
 
-export function BotPiiView() {
+export function BotPiiView({
+  requestedBotId,
+  onSelectBot,
+}: {
+  requestedBotId?: string
+  onSelectBot?: (id: string) => void
+} = {}) {
   const owner = useCommunityWsStore(state => `${state.profileViewerId}:${state.profileAccountEpoch}`)
   const bots = useBots()
   const machines = useMachines()
-  const [chosenId, setChosenId] = useAtom(useCreateAtom(""))
+  const { chosenId, selectBot } = useRequestedBotSelection(requestedBotId, onSelectBot)
   const selected = bots.bots.find(bot => bot.id === chosenId) ?? bots.bots[0]
   if (bots.isPending || bots.profilesPending) return <div role="status" aria-label="Loading bots" className="p-4 sm:p-8"><div data-slot="home-tab-column" className={HOME_TAB_COLUMN_CLASS}><Skeleton className="h-8 w-48" /></div></div>
   if (bots.isError && !bots.data) return <div className="flex min-h-0 flex-1 flex-col p-6"><div data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex min-h-0 flex-1 flex-col`}><ConversationResolutionErrorFrame as="div" title="Could not load your bots." retrying={bots.isFetching} onRetry={() => { void bots.refetch() }} /></div></div>
   const machine = machines.machines.find(item => item.id === selected?.machineId)
   return (
-    <BotPiiPanel bots={bots.bots} selectedId={selected?.id ?? ""} onSelect={setChosenId} emptyAction={<OpenBotsButton />}>
+    <BotPiiPanel bots={bots.bots} selectedId={selected?.id ?? ""} onSelect={selectBot} emptyAction={<OpenBotsButton />}>
       {selected && machines.isPending ? <Skeleton className="h-20 w-full" />
         : selected && machine?.status === undefined ? <div role="status" className="flex flex-col items-start gap-3"><p className="text-sm text-muted-foreground">Could not confirm this machine’s status.</p><Button variant="outline" onClick={() => { void machines.refetch() }}>Retry</Button></div>
         : selected ? <BotPipeline key={`${owner}:${selected.id}:${selected.machineId}`} botId={selected.id} botName={selected.name} machineId={selected.machineId} online={isPresenceOnline(machine?.status)} /> : null}

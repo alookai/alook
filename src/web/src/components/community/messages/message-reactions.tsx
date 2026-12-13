@@ -365,6 +365,7 @@ export function ReactionDetailsDialog({
                   <MessageBlockActionsContext value={false}>
                     <MessageBody
                       messageId={messageId}
+                      authorId={authorId}
                       text={visibleContent}
                       attachments={attachments}
                       onOpenProfile={onOpenProfile}

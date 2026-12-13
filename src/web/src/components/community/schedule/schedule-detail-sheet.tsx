@@ -103,6 +103,7 @@ function BoundMessageRendered({ message }: { message: ScheduleBoundMessage }) {
         {visibleContent ? (
           <MessageBody
             key={message.id}
+            authorId={message.authorId}
             text={visibleContent}
             attachments={message.attachments}
           />
