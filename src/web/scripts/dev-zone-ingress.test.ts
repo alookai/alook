@@ -389,6 +389,53 @@ describe("development zone selection", () => {
     }
   })
 
+  it("routes all migrated /api/work/* endpoints to api without hijacking unsupported methods or paths", () => {
+    const apiCases: Array<[string, string]> = [
+      ["/api/work/projects", "GET"],
+      ["/api/work/projects", "HEAD"],
+      ["/api/work/projects", "POST"],
+      ["/api/work/projects/p1", "PATCH"],
+      ["/api/work/projects/p1", "DELETE"],
+      ["/api/work/projects/check-cwd", "POST"],
+      ["/api/work/projects/list-dirs", "POST"],
+      ["/api/work/threads", "GET"],
+      ["/api/work/threads", "HEAD"],
+      ["/api/work/threads", "POST"],
+      ["/api/work/threads/wt1", "PATCH"],
+      ["/api/work/threads/wt1", "DELETE"],
+      ["/api/work/threads/wt1/live", "GET"],
+      ["/api/work/threads/wt1/live", "HEAD"],
+      ["/api/work/threads/wt1/queue/q1", "DELETE"],
+      ["/api/work/threads/wt1/respond", "POST"],
+      ["/api/work/threads/wt1/send", "POST"],
+      ["/api/work/threads/wt1/stop", "POST"],
+      ["/api/work/usage", "GET"],
+      ["/api/work/usage", "HEAD"],
+    ]
+    for (const [pathname, method] of apiCases) {
+      expect(selectZone(pathname, method), `${method} ${pathname}`).toBe("api")
+    }
+
+    const mainCases: Array<[string, string]> = [
+      ["/api/work", "GET"],
+      ["/api/work/projects/p1", "GET"],
+      ["/api/work/projects/check-cwd", "GET"],
+      ["/api/work/projects/check-cwd", "PATCH"],
+      ["/api/work/projects/list-dirs", "GET"],
+      ["/api/work/projects/list-dirs", "DELETE"],
+      ["/api/work/threads/wt1", "GET"],
+      ["/api/work/threads/wt1/live", "POST"],
+      ["/api/work/threads/wt1/queue/q1", "POST"],
+      ["/api/work/threads/wt1/respond", "GET"],
+      ["/api/work/threads/wt1/send", "GET"],
+      ["/api/work/threads/wt1/stop", "GET"],
+      ["/api/work/usage", "POST"],
+    ]
+    for (const [pathname, method] of mainCases) {
+      expect(selectZone(pathname, method), `${method} ${pathname}`).toBe("main")
+    }
+  })
+
   it("preserves HTTP behavior while dispatching to the selected backend", async () => {
     const makeBackend = (zone: string) =>
       http.createServer((request, response) => {
