@@ -68,7 +68,7 @@ export async function getConditionalR2Object(
 export async function getConditionalMediaResponse(
   bucket: Pick<R2Bucket, "get">,
   key: string,
-  req: Pick<Request, "headers">,
+  req: Pick<Request, "headers"> & { method?: string },
   options: {
     cacheControl: string
     defaultContentType?: string
@@ -90,12 +90,16 @@ export async function getConditionalMediaResponse(
     return new Response(null, { status: 304, headers })
   }
 
-  return new Response(result.object.body, {
-    headers: {
-      "Content-Type":
-        result.object.httpMetadata?.contentType ?? options.defaultContentType ?? "image/png",
-      "Cache-Control": options.cacheControl,
-      ...(result.etag ? { ETag: result.etag } : {}),
-    },
-  })
+  const headers = {
+    "Content-Type":
+      result.object.httpMetadata?.contentType ?? options.defaultContentType ?? "image/png",
+    "Cache-Control": options.cacheControl,
+    ...(result.etag ? { ETag: result.etag } : {}),
+  }
+  if (req.method === "HEAD") {
+    await result.object.body?.cancel?.().catch(() => undefined)
+    return new Response(null, { headers })
+  }
+
+  return new Response(result.object.body, { headers })
 }

@@ -46,6 +46,11 @@ it("mutates only the requested categories and keeps reorder atomic", async () =>
     const scoped = () => category.listCategoriesByServer(db, "here");
     const arranged = await scoped();
     expect(arranged.map(row => [row.id, row.position])).toEqual([[empty.id, 0], [privateCategory.id, 1]]);
+    const fullRows = await category.listServerCategoryRows(db, "here");
+    expect(fullRows).toEqual([
+      { id: empty.id, serverId: "here", name: "Empty", position: 0, private: 0, creatorId: null },
+      { id: privateCategory.id, serverId: "here", name: "Renamed", position: 1, private: 1, creatorId: "owner" },
+    ]);
     await expect(category.reorderCategories(db, "here", [privateCategory.id, foreign.id])).resolves.toEqual([]);
     await expect(category.reorderCategories(db, "here", [privateCategory.id, privateCategory.id])).resolves.toEqual([]);
     await expect(scoped()).resolves.toEqual(arranged);

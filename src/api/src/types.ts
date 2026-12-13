@@ -18,12 +18,22 @@ export interface ApiEnv {
   MIN_CLI_VERSION?: string
   ALOOK_PUBLIC_SHARE_ORIGIN?: string
   RATE_LIMIT_MAX_MULTIPLIER?: string
+  DEV_WS_DO_URL?: string
+  DEV_QUEUE_WORKER_URL?: string
 }
 
 export interface ApiHumanAuthContext {
   userId: string
   email: string
   user: { isBot: boolean }
+}
+
+type ApiWorkThreadMachineActor = {
+  kind: "work_thread_machine"
+  userId: string
+  ownerUserId: string
+  machineId: string
+  workThreadId: string
 }
 
 export type ApiCommunityActor =
@@ -41,8 +51,10 @@ export type ApiCommunityActor =
       isActive: boolean
       delegatedByUserId?: string
     }
+  | ApiWorkThreadMachineActor
 
 export type ApiBotActor = Extract<ApiCommunityActor, { kind: "bot" }>
+export type ApiBotOrWorkThreadActor = ApiBotActor | ApiWorkThreadMachineActor
 
 export interface RequestVariables {
   requestId: string

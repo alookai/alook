@@ -25,7 +25,13 @@ export default {
       server.close(1000, "done");
       return new Response(null, { status: 101, webSocket: client });
     }
-    return Response.json({ ok: true });
+    if (url.pathname === "/presence/users") {
+      return Response.json({ online: [], offline: [] });
+    }
+    if (url.pathname === "/broadcast/community/message-delivery") {
+      return Response.json({ failedUserIds: [] });
+    }
+    return Response.json({ ok: true, sent: 1 });
   },
 };
 `

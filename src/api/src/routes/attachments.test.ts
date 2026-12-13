@@ -1,12 +1,16 @@
 import { createHmac } from "node:crypto"
+import { WORK_THREAD_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
 
 const mockR2Get = vi.fn()
 const mockR2Head = vi.fn()
 const mockGetReadableAttachmentById = vi.fn()
+const mockGetWorkThreadAttachmentById = vi.fn()
 const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
+const mockFindActiveCredentialByBearer = vi.fn()
+const mockGetWorkThreadByChannelId = vi.fn()
 const mockGetUserInternal = vi.fn()
 const mockGetBotBinding = vi.fn()
 
@@ -34,6 +38,14 @@ vi.mock("@alook/shared", async () => {
         ...actual.queries.communityMachine,
         findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
           mockFindActiveAgentRunnerKeyByBearer(...args),
+        findActiveCredentialByBearer: (...args: unknown[]) =>
+          mockFindActiveCredentialByBearer(...args),
+      },
+      communityWorkThread: {
+        ...actual.queries.communityWorkThread,
+        getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args),
+        getWorkThreadAttachmentById: (...args: unknown[]) =>
+          mockGetWorkThreadAttachmentById(...args),
       },
       user: {
         ...actual.queries.user,
@@ -428,5 +440,72 @@ describe("GET attachment download and thumbnail routes", () => {
     expect(headThumb.headers.get("ETag")).toBe('"thumb-head"')
     expect(thumbCancel).toHaveBeenCalledOnce()
     expect(thumbArrayBuffer).not.toHaveBeenCalled()
+  })
+
+  it("allows work-thread machine actors on attachment downloads scoped to their thread and blocks thumbnails", async () => {
+    mockFindActiveCredentialByBearer.mockResolvedValue({
+      userId: "u1",
+      machineId: "m_1",
+    })
+    mockGetWorkThreadByChannelId.mockResolvedValue({
+      channelId: "wt_dl_1",
+      ownerUserId: "u1",
+      machineId: "m_1",
+    })
+    const payload = new TextEncoder().encode("work-thread-secret")
+    mockGetWorkThreadAttachmentById.mockResolvedValueOnce(
+      persistedRow({
+        id: "att_wt_1",
+        filename: "report.txt",
+        contentType: "text/plain",
+        size: payload.byteLength,
+      }),
+    )
+    mockR2Get.mockResolvedValueOnce(r2Object({}, payload))
+
+    const ok = await app.request(
+      "https://alook.ai/api/community/channels/wt_dl_1/attachments/att_wt_1",
+      {
+        headers: {
+          Authorization: "Bearer cmk_valid",
+          [WORK_THREAD_HEADER]: "wt_dl_1",
+        },
+      },
+      makeEnv(),
+    )
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get("X-Alook-Filename")).toBe("report.txt")
+    expect(await ok.text()).toBe("work-thread-secret")
+    expect(mockGetWorkThreadAttachmentById).toHaveBeenCalledWith(
+      expect.anything(),
+      "wt_dl_1",
+      "att_wt_1",
+    )
+    expect(mockGetReadableAttachmentById).not.toHaveBeenCalled()
+
+    mockGetWorkThreadAttachmentById.mockResolvedValueOnce(null)
+    const crossChannel = await app.request(
+      "https://alook.ai/api/community/channels/wt_dl_1/attachments/att_other",
+      {
+        headers: {
+          Authorization: "Bearer cmk_valid",
+          [WORK_THREAD_HEADER]: "wt_dl_1",
+        },
+      },
+      makeEnv(),
+    )
+    expect(crossChannel.status).toBe(404)
+
+    const thumbBlocked = await app.request(
+      "https://alook.ai/api/community/channels/wt_dl_1/attachments/att_wt_1/thumbnail",
+      {
+        headers: {
+          Authorization: "Bearer cmk_valid",
+          [WORK_THREAD_HEADER]: "wt_dl_1",
+        },
+      },
+      makeEnv(),
+    )
+    expect(thumbBlocked.status).toBe(403)
   })
 })

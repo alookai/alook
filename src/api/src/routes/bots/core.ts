@@ -1,0 +1,584 @@
+import {
+  canonicalCommunityUserImage,
+  communityBotAvatarUrl,
+  CommunityBotActivationRequestSchema,
+  CommunityBotPatchRequestSchema,
+  createLogger,
+  formatHandle,
+  makeRuntimeConfig,
+  queries,
+  requiresExplicitModel,
+  resolveModelConfig,
+  resolveReasoningEffort,
+  withD1Retry,
+  WS_EVENTS,
+  type CommunityMachineRuntime,
+} from "@alook/shared"
+import { Hono } from "hono"
+import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { validateJson } from "../../middleware/validation"
+import { buildBotAvatarKey, isOwnedBotAvatarObjectKey } from "../../services/bot-avatar-media"
+import {
+  fanOutBotIdentityUpdate,
+  fanOutBotPresenceUpdate,
+  fanOutBotProfileUpdate,
+} from "../../services/bot-fanout"
+import {
+  createBotForUser,
+  readCommunityBots,
+  readCommunityBotUsage,
+} from "../../services/bot-lifecycle"
+import { pushBotEventToMachine } from "../../services/bot-push"
+import {
+  pushAgentModelSwitchToMachine,
+  pushAgentProviderSwitchToMachine,
+  pushAgentRuntimeConfigUpdateToMachine,
+} from "../../services/bot-push-commands"
+import { BULK_BROADCAST_MAX_ACTIVE } from "../../services/broadcast"
+import { getDb, getPrimaryDb } from "../../services/db"
+import {
+  broadcastToUserSafe,
+  fanOutToChannel,
+  fanOutToServerMembers,
+} from "../../services/fanout"
+import { scheduleCommunityMediaCleanup } from "../../services/media-cleanup"
+import { generateApiId } from "../../services/member-dto"
+import type { AppEnv } from "../../types"
+import {
+  makeFanoutDeps,
+  parseJsonBody,
+  runBoundedTasks,
+  tryGetExecutionCtx,
+} from "../route-helpers"
+
+const log = createLogger({ service: "api-community-bots-core" })
+const WORKERS_MAX_SIMULTANEOUS_CONNECTIONS = 6
+const DELETE_FANOUT_MAX_ACTIVE = Math.max(
+  1,
+  Math.floor(WORKERS_MAX_SIMULTANEOUS_CONNECTIONS / BULK_BROADCAST_MAX_ACTIVE),
+)
+
+export const botsCoreRoutes = new Hono<AppEnv>()
+  .get("/usage", requireHumanAuth(), async (c) => {
+    const authUser = c.get("humanAuth")!
+    return c.json(await readCommunityBotUsage(getDb(c.env.DB), authUser.userId), 200)
+  })
+  .get("/", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+    const actor = c.get("actor")!
+    const db = getDb(c.env.DB)
+    if (actor.kind === "human") {
+      return c.json(await readCommunityBots(db, actor.userId), 200)
+    }
+    const bots = await withD1Retry(
+      () => queries.communityBot.listBotsForOwner(db, actor.ownerUserId),
+      { route: "community/bots:bot-list" },
+    )
+    return c.json(
+      {
+        bots: bots.map((bot) => ({
+          id: bot.id,
+          handle: `${bot.name}#${bot.discriminator}`,
+          name: bot.name,
+          machineId: bot.machineId,
+          backendId: bot.runtime,
+          model: bot.modelName,
+          reasoningEffort: bot.reasoningEffort,
+          isActive: bot.isActive,
+          presence: bot.presence,
+          ...(bot.modelObservation ? { modelObservation: bot.modelObservation } : {}),
+        })),
+      },
+      200,
+    )
+  })
+  .post("/", requireHumanAuth(), async (c) => {
+    const authUser = c.get("humanAuth")!
+    const [rawBody, bodyErr] = await parseJsonBody<unknown>(c.req.raw)
+    if (bodyErr) return bodyErr
+    return createBotForUser(c.env, getPrimaryDb(c.env.DB), authUser.userId, rawBody)
+  })
+  .patch("/:id", requireHumanAuth(), validateJson(CommunityBotPatchRequestSchema), async (c) => {
+    const authUser = c.get("humanAuth")!
+    const id = c.req.param("id")
+    const body = c.req.valid("json")
+    const db = getPrimaryDb(c.env.DB)
+
+    const before = await queries.communityBot.getBotOwnedBy(db, id, authUser.userId)
+    if (!before) return c.json({ error: "bot not found" }, 404)
+
+    const nameChanged = body.name !== undefined && body.name !== before.name
+    const descriptionChanged =
+      body.description !== undefined && body.description !== before.description
+    const imageProvided = "image" in body && body.image !== undefined
+    const imageChanged = imageProvided && body.image !== (before.image ?? null)
+    const runtimeChanged = body.runtime !== undefined && body.runtime !== before.runtime
+    const targetRuntime = body.runtime ?? before.runtime
+    if (runtimeChanged && targetRuntime === "codex") {
+      return c.json({ error: "Choose Codex App or Codex CLI" }, 400)
+    }
+    const nextModel =
+      body.model !== undefined
+        ? (body.model ?? null)
+        : runtimeChanged
+          ? null
+          : undefined
+    const modelChanged = nextModel !== undefined && nextModel !== (before.modelName ?? null)
+    const storedModel = nextModel !== undefined ? nextModel : (before.modelName ?? null)
+    if (requiresExplicitModel(targetRuntime) && !storedModel?.trim()) {
+      return c.json({ error: "Choose a model before saving" }, 400)
+    }
+    const restartChanged = runtimeChanged || modelChanged
+    const configRequested = restartChanged || "reasoningEffort" in body
+    let runtimeDescriptor: CommunityMachineRuntime | null = null
+    let botOnline = false
+
+    if (configRequested) {
+      if (!before.machineId || !targetRuntime || !before.runtime) {
+        return c.json({ error: "bot has no active runtime binding" }, 409)
+      }
+      botOnline = await queries.communityMachine.isBotOnline(db, id)
+      if (restartChanged && !botOnline) {
+        return c.json(
+          { error: "bot is offline — bring it online before changing provider or model" },
+          409,
+        )
+      }
+      const machine = await queries.communityBot.getMachineForOwner(
+        db,
+        before.machineId,
+        authUser.userId,
+      )
+      if (!machine) return c.json({ error: "machine not found" }, 404)
+      runtimeDescriptor = machine.availableRuntimes.find((item) => item.id === targetRuntime) ?? null
+      if (!runtimeDescriptor) {
+        return c.json({ error: `runtime ${targetRuntime} not available on this machine` }, 400)
+      }
+      if (restartChanged && runtimeDescriptor.status === "unhealthy") {
+        return c.json(
+          { error: `runtime ${targetRuntime} is currently unavailable on this machine` },
+          400,
+        )
+      }
+    }
+
+    const requestedEffort =
+      "reasoningEffort" in body ? (body.reasoningEffort ?? null) : before.reasoningEffort
+    const effortResolution = resolveReasoningEffort(runtimeDescriptor, storedModel, requestedEffort)
+    if (
+      "reasoningEffort" in body
+      && requestedEffort !== null
+      && !effortResolution.supported
+      && !restartChanged
+    ) {
+      return c.json(
+        { error: `reasoning effort ${requestedEffort} is not supported by this runtime/model` },
+        400,
+      )
+    }
+    const storedEffort = configRequested ? effortResolution.canonicalEffort : before.reasoningEffort
+    const effortChanged = storedEffort !== before.reasoningEffort
+
+    const willPush = before.isActive && (nameChanged || descriptionChanged) && Boolean(before.machineId)
+    const owner = willPush ? await queries.user.getUserPublic(db, before.ownerUserId) : null
+    if (willPush && !owner) {
+      return c.json(
+        {
+          error: "bot owner not resolvable — refusing to push a bot update with unresolved ownership",
+        },
+        500,
+      )
+    }
+    const publicProfile =
+      nameChanged || descriptionChanged
+        ? await queries.communityUserProfile.getProfile(db, id)
+        : null
+
+    const needsPrecheckAvatarCleanup =
+      imageChanged && (before.avatarObjectKey != null || before.image === communityBotAvatarUrl(id))
+    const executionCtx = tryGetExecutionCtx(c)
+    if (needsPrecheckAvatarCleanup && !executionCtx) {
+      return c.json({ error: "internal error" }, 500)
+    }
+
+    const updated = await queries.communityBot.updateBot(db, id, authUser.userId, {
+      name: body.name,
+      description: body.description,
+      ...(imageChanged ? { image: body.image } : {}),
+    })
+    if (!updated) return c.json({ error: "bot not found" }, 404)
+
+    if (imageChanged) {
+      const cleanupKeys: string[] = []
+      const previousObjectKey = updated.previousAvatarObjectKey ?? before.avatarObjectKey ?? null
+      const previousImage = updated.previousImage ?? before.image ?? null
+      if (previousObjectKey && isOwnedBotAvatarObjectKey(previousObjectKey, id)) {
+        cleanupKeys.push(previousObjectKey)
+      }
+      if (previousObjectKey || previousImage === communityBotAvatarUrl(id)) {
+        cleanupKeys.push(buildBotAvatarKey(id))
+      }
+      if (cleanupKeys.length > 0) {
+        if (executionCtx) {
+          scheduleCommunityMediaCleanup(c.env.COMMUNITY_MEDIA, executionCtx, {
+            db,
+            keys: cleanupKeys,
+            warning: {
+              event: "community_bot_avatar_cleanup_failed",
+              fields: { botId: id, phase: "bot_patch" },
+            },
+          })
+        } else {
+          log.warn("community_bot_avatar_cleanup_context_unavailable", {
+            botId: id,
+            phase: "bot_patch",
+          })
+        }
+      }
+      const nextAvatar = canonicalCommunityUserImage(id, updated.image, updated.avatarVersion)
+      void fanOutBotIdentityUpdate(
+        makeFanoutDeps(c, db),
+        id,
+        nextAvatar,
+        updated.avatarVersion,
+        before.ownerUserId,
+      )
+    }
+
+    if (nameChanged || descriptionChanged) {
+      await fanOutBotProfileUpdate(makeFanoutDeps(c, db), {
+        id,
+        name: updated.name,
+        discriminator: updated.discriminator,
+        aboutMe: updated.description,
+        bannerColor: publicProfile?.bannerColor ?? null,
+        ownerUserId: before.ownerUserId,
+      })
+    }
+
+    if (willPush && owner && before.machineId) {
+      await pushBotEventToMachine(c.env, before.machineId, {
+        type: "bot:updated",
+        botId: id,
+        name: updated.name,
+        discriminator: updated.discriminator,
+        description: updated.description || undefined,
+        ownerName: owner.name,
+        ownerDiscriminator: owner.discriminator,
+      })
+    }
+
+    let applied = false
+    let deliveryError = false
+    let application: "unchanged" | "next_turn" | "saved_not_applied" = "unchanged"
+    let runtimeConfigRevision = before.runtimeConfigRevision
+
+    if (restartChanged && before.machineId && before.runtime && targetRuntime) {
+      let wrote: Awaited<ReturnType<typeof queries.communityBot.updateBotRuntimeConfig>>
+      try {
+        wrote = await queries.communityBot.updateBotRuntimeConfig(db, id, authUser.userId, {
+          runtime: targetRuntime,
+          modelName: storedModel,
+          reasoningEffort: storedEffort,
+        })
+      } catch (persistErr) {
+        log.error("bot_runtime_switch_persist_failed", {
+          botId: id,
+          persistErr: String(persistErr),
+        })
+        return c.json({ error: "failed to persist runtime configuration" }, 500)
+      }
+      if (!wrote) {
+        return c.json({ error: "runtime binding disappeared before persistence" }, 409)
+      }
+      runtimeConfigRevision = wrote.runtimeConfigRevision
+      void broadcastToUserSafe(makeFanoutDeps(c, db), authUser.userId, {
+        type: WS_EVENTS.BOT_MODEL_CHANGED,
+        botId: id,
+        runtimeConfigRevision,
+      })
+      const config = makeRuntimeConfig({
+        runtime: targetRuntime,
+        model: resolveModelConfig(storedModel),
+        reasoningEffort: storedEffort ?? undefined,
+        runtimeConfigRevision,
+        agentName: updated.name,
+        agentHandle: `@${formatHandle(updated.name, updated.discriminator)}`,
+      })
+      const launchId = generateApiId()
+      let result = { sent: 0, deliveryError: true }
+      try {
+        result = runtimeChanged
+          ? await pushAgentProviderSwitchToMachine(c.env, before.machineId, {
+              agentId: id,
+              config,
+              launchId,
+              from: before.runtime,
+              to: targetRuntime,
+            })
+          : await pushAgentModelSwitchToMachine(c.env, before.machineId, {
+              agentId: id,
+              config,
+              launchId,
+              from: before.modelName ?? null,
+              to: storedModel,
+            })
+      } catch (pushErr) {
+        log.warn("bot_runtime_switch_delivery_deferred", {
+          botId: id,
+          machineId: before.machineId,
+          runtimeConfigRevision,
+          pushErr: String(pushErr),
+        })
+      }
+      deliveryError = result.deliveryError
+      applied = result.sent > 0
+      application = applied ? "next_turn" : "saved_not_applied"
+      if (!applied) {
+        log.warn("bot_runtime_switch_delivery_deferred", {
+          botId: id,
+          machineId: before.machineId,
+          runtimeFrom: before.runtime,
+          runtimeTo: targetRuntime,
+          modelFrom: before.modelName ?? null,
+          modelTo: storedModel,
+          runtimeConfigRevision,
+          deliveryError,
+        })
+      }
+    } else if (effortChanged && before.machineId && targetRuntime) {
+      let wrote: Awaited<ReturnType<typeof queries.communityBot.updateBotRuntimeConfig>>
+      try {
+        wrote = await queries.communityBot.updateBotRuntimeConfig(db, id, authUser.userId, {
+          runtime: targetRuntime,
+          modelName: storedModel,
+          reasoningEffort: storedEffort,
+        })
+      } catch (persistErr) {
+        log.error("bot_reasoning_effort_persist_failed", {
+          botId: id,
+          persistErr: String(persistErr),
+        })
+        return c.json({ error: "failed to persist reasoning effort" }, 500)
+      }
+      if (!wrote) {
+        return c.json({ error: "runtime binding disappeared before persistence" }, 409)
+      }
+      runtimeConfigRevision = wrote.runtimeConfigRevision
+      if (!botOnline) {
+        return c.json(
+          {
+            bot: {
+              id,
+              name: updated.name,
+              description: updated.description,
+              image: canonicalCommunityUserImage(id, updated.image, updated.avatarVersion),
+              avatarVersion: updated.avatarVersion,
+              runtime: targetRuntime,
+              modelName: storedModel,
+              reasoningEffort: storedEffort,
+              runtimeConfigRevision,
+            },
+            applied: false,
+            deliveryError: false,
+            application: "saved_not_applied" as const,
+          },
+          200,
+        )
+      }
+      let result = { sent: 0, deliveryError: true }
+      try {
+        result = await pushAgentRuntimeConfigUpdateToMachine(c.env, before.machineId, {
+          agentId: id,
+          config: makeRuntimeConfig({
+            runtime: targetRuntime,
+            model: resolveModelConfig(storedModel),
+            reasoningEffort: storedEffort ?? undefined,
+            runtimeConfigRevision,
+            agentName: updated.name,
+            agentHandle: `@${formatHandle(updated.name, updated.discriminator)}`,
+          }),
+        })
+      } catch (pushErr) {
+        log.warn("bot_reasoning_effort_delivery_deferred", {
+          botId: id,
+          machineId: before.machineId,
+          runtimeConfigRevision,
+          pushErr: String(pushErr),
+        })
+      }
+      deliveryError = result.deliveryError
+      applied = result.sent > 0
+      application = applied ? "next_turn" : "saved_not_applied"
+    }
+
+    return c.json(
+      {
+        bot: {
+          id,
+          name: updated.name,
+          description: updated.description,
+          image: canonicalCommunityUserImage(id, updated.image, updated.avatarVersion),
+          avatarVersion: updated.avatarVersion,
+          runtime: targetRuntime,
+          modelName: nextModel !== undefined ? nextModel : (before.modelName ?? null),
+          reasoningEffort: storedEffort,
+          runtimeConfigRevision,
+        },
+        applied,
+        deliveryError,
+        application,
+      },
+      200,
+    )
+  })
+  .delete("/:id", requireHumanAuth(), async (c) => {
+    const authUser = c.get("humanAuth")!
+    const id = c.req.param("id")
+    const db = getPrimaryDb(c.env.DB)
+
+    const before = await queries.communityBot.getBotOwnedBy(db, id, authUser.userId)
+    if (!before) return c.json({ error: "bot not found" }, 404)
+
+    const [priorMemberships, priorFollows] = await Promise.all([
+      queries.communityBot.listBotServerMemberships(db, id, authUser.userId),
+      queries.communityBot.listBotChannelFollowTargets(db, id, authUser.userId),
+    ])
+
+    const executionCtx = tryGetExecutionCtx(c)
+    if (!executionCtx) {
+      return c.json({ error: "internal error" }, 500)
+    }
+
+    const ok = await queries.communityBot.softDeleteBot(db, id, authUser.userId)
+    if (!ok) return c.json({ error: "bot not found" }, 404)
+
+    scheduleCommunityMediaCleanup(c.env.COMMUNITY_MEDIA, executionCtx, {
+      db,
+      keys: [
+        ...(before.avatarObjectKey && isOwnedBotAvatarObjectKey(before.avatarObjectKey, id)
+          ? [before.avatarObjectKey]
+          : []),
+        buildBotAvatarKey(id),
+      ],
+      warning: {
+        event: "community_bot_avatar_cleanup_failed",
+        fields: { botId: id, phase: "bot_delete" },
+      },
+    })
+
+    const fanoutDeps = makeFanoutDeps(c, db)
+    const followUpdatedAt = new Date().toISOString()
+    const fanoutTasks: Array<() => Promise<unknown>> = [
+      ...priorMemberships.map(
+        (serverId) => () =>
+          fanOutToServerMembers(fanoutDeps, serverId, {
+            type: WS_EVENTS.MEMBER_LEAVE,
+            serverId,
+            userId: id,
+          }),
+      ),
+      ...priorFollows.map(
+        (follow) => () =>
+          fanOutToChannel(fanoutDeps, follow.channelId, {
+            type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+            channelId: follow.channelId,
+            serverId: follow.serverId,
+            botId: id,
+            state: "unfollowed",
+            updatedAt: followUpdatedAt,
+          }),
+      ),
+    ]
+    if (fanoutTasks.length > 0) {
+      const fanoutWork = runBoundedTasks(fanoutTasks, DELETE_FANOUT_MAX_ACTIVE)
+      try {
+        executionCtx.waitUntil(fanoutWork)
+      } catch {
+        // Non-CF test context
+      }
+    }
+
+    if (before.machineId) {
+      await pushBotEventToMachine(c.env, before.machineId, {
+        type: "bot:removed",
+        botId: id,
+      })
+    }
+
+    return new Response(null, { status: 204 })
+  })
+  .patch(
+    "/:id/active",
+    requireHumanAuth(),
+    validateJson(CommunityBotActivationRequestSchema),
+    async (c) => {
+      const authUser = c.get("humanAuth")!
+      const id = c.req.param("id")
+      const body = c.req.valid("json")
+      const db = getPrimaryDb(c.env.DB)
+
+      const result = await queries.communityBot.setBotActive(db, id, authUser.userId, body.active)
+      if (result.state === "not_found") return c.json({ error: "bot not found" }, 404)
+      if (result.state === "capacity") {
+        return c.json(
+          {
+            error: "BOT_ACTIVE_LIMIT_REACHED",
+            plan: result.capacity.plan.id,
+            planDisplayName: result.capacity.plan.displayName,
+            limit: result.capacity.limit,
+            ownedCount: result.capacity.ownedCount,
+            activeCount: result.capacity.activeCount,
+          },
+          409,
+        )
+      }
+
+      const changed = result.state === "updated"
+      if (changed) {
+        const fanoutDeps = makeFanoutDeps(c, db)
+        if (body.active) {
+          try {
+            const owner = await queries.user.getUserPublic(db, authUser.userId)
+            if (owner && result.bot.machineId) {
+              await pushBotEventToMachine(c.env, result.bot.machineId, {
+                type: "bot:added",
+                botId: result.bot.id,
+                name: result.bot.name,
+                discriminator: result.bot.discriminator,
+                description: result.bot.description || undefined,
+                ownerName: owner.name,
+                ownerDiscriminator: owner.discriminator,
+              })
+            }
+            if (await queries.communityMachine.isBotOnline(db, result.bot.id)) {
+              await fanOutBotPresenceUpdate(
+                fanoutDeps,
+                result.bot.id,
+                true,
+                result.bot.ownerUserId,
+              )
+            }
+          } catch (err) {
+            log.warn("bot_activation_post_commit_delivery_failed", {
+              botId: result.bot.id,
+              err: String(err),
+            })
+          }
+        } else if (result.bot.machineId) {
+          await pushBotEventToMachine(c.env, result.bot.machineId, {
+            type: "bot:removed",
+            botId: result.bot.id,
+          })
+          await fanOutBotPresenceUpdate(fanoutDeps, result.bot.id, false, result.bot.ownerUserId)
+        }
+      }
+
+      return c.json(
+        {
+          bot: { id: result.bot.id, isActive: result.bot.isActive },
+          changed,
+        },
+        200,
+      )
+    },
+  )

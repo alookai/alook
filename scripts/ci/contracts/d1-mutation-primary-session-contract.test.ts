@@ -14,6 +14,10 @@ const root = resolve(import.meta.dirname, "../../..")
 // not add primary D1 load. Any D1-writing POST/PUT/PATCH/DELETE must use
 // `getPrimaryDb()`.
 const NON_D1_WRITE_MUTATION_ALLOWLIST: Readonly<Record<string, string>> = {
+  "src/api/src/routes/bots/session.ts:POST:/:id/reset-session":
+    "Reads bot wake context and dispatches WS agent:reset (zero D1 writes)",
+  "src/api/src/routes/bots/session.ts:POST:/me/nap":
+    "Reads bot wake context and dispatches WS agent:nap (zero D1 writes)",
   "src/web/src/app/api/community/bots/[id]/reset-session/route.ts:POST":
     "Reads bot wake context and dispatches WS agent:reset (zero D1 writes)",
   "src/web/src/app/api/community/bots/me/nap/route.ts:POST":
@@ -262,6 +266,10 @@ const INTENTIONAL_PRIMARY_GET_ALLOWLIST: Readonly<Record<string, string>> = {
     "Live primary attachment authorization + immediate post-upload download",
   "src/api/src/routes/attachments.ts:GET:/:id/attachments/:attachmentId/thumbnail":
     "Live primary attachment authorization + immediate post-upload thumbnail download",
+  "src/api/src/routes/servers/channels-and-categories.ts:GET:/:id/channels/admin":
+    "Live primary requireServerAdmin authorization for privileged private-channel directory",
+  "src/api/src/routes/servers/core.ts:GET:/":
+    "Primary-authoritative stateless server list + unread/mention badges immediately after writes",
   "src/api/src/routes/users.ts:GET:/me/read-state":
     "Monotonic sinceRevision read-state delta sync requires primary to prevent unread regression",
   "src/web/src/app/api/community/automation/access-codes/route.ts:GET":
