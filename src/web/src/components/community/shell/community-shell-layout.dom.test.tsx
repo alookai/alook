@@ -515,7 +515,7 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
     view.unmount()
   })
 
-  it("matches Technostalgia rail spacing (12px) and surface rules identically in default and Shipmas servers with zero cross-scope leakage", async () => {
+  it("keeps unified rail spacing (8px) and Technostalgia surface rules consistent across default and Shipmas servers with zero cross-scope leakage", async () => {
     const shipmasScope = createThemeScope({
       scopeId: "server:s-shipmas",
       packId: "shipmas",
@@ -584,8 +584,8 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
       const userBarOverlay = view.container.querySelector<HTMLElement>('[data-slot="community-user-bar-overlay"]')!
       const mainHeader = view.getByTestId("main-header")
 
-      // Shipmas server active: rail keeps Technostalgia 12px gap (overriding 8px) and nav isolation, while AppSurface stays isolated from Technostalgia rules.
-      expect(getComputedStyle(railList).gap).toBe("12px")
+      // Shipmas server active: rail keeps unified 8px gap and Technostalgia nav isolation, while AppSurface stays isolated from Technostalgia rules.
+      expect(getComputedStyle(railList).gap).toBe("8px")
       expect(getComputedStyle(railNav).position).toBe("relative")
       expect(getComputedStyle(railNav).isolation).toBe("isolate")
       expect(getComputedStyle(userBarOverlay).backgroundColor).toBe("rgba(0, 0, 0, 0)")
@@ -595,12 +595,12 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
       expect(mainHeader.closest(`.${tnClass}`)).toBeNull()
       expect(getComputedStyle(mainHeader).borderBottomColor).toBe("rgb(1, 2, 3)")
 
-      // Switch to default Technostalgia server: rail stays identical (12px gap) and AppSurface matches Technostalgia surface & header rules.
+      // Switch to default Technostalgia server: rail stays identical (8px gap) and AppSurface matches Technostalgia surface & header rules.
       await act(async () => {
         view.rerender(renderShell(null))
       })
 
-      expect(getComputedStyle(railList).gap).toBe("12px")
+      expect(getComputedStyle(railList).gap).toBe("8px")
       expect(getComputedStyle(railNav).position).toBe("relative")
       expect(getComputedStyle(railNav).isolation).toBe("isolate")
       expect(getComputedStyle(userBarOverlay).backgroundColor).toBe("rgba(0, 0, 0, 0)")

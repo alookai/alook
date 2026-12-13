@@ -1,0 +1,414 @@
+import "../preview/styles.css"
+import "../../web/src/components/brand/technostalgia-community.css"
+
+import { type ReactNode } from "react"
+import { flushSync } from "react-dom"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("@/hooks/community/mutations", () => ({
+  useServerRailCommit: () => ({
+    mutate: vi.fn(),
+    isPending: false,
+    isCommandPending: () => false,
+  }),
+}))
+
+vi.mock("@/hooks/community/mutations/forward", () => ({
+  useForwardMessages: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
+}))
+
+import shipmas from "@/components/brand/shipmas.module.css"
+import technostalgia from "@/components/brand/technostalgia-community"
+import { ForwardMessageDialog } from "@/components/community/messages/forward-message-dialog"
+import { ServerRail } from "@/components/community/shell/rail/server-rail"
+import { DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import type { ForwardServerOption, ForwardTarget } from "@/hooks/community/use-forward-picker"
+import type { RenderMsg } from "@/lib/community/models/message"
+import { tid } from "@/lib/community/testids"
+
+let activeRoot: Root | null = null
+let activeHost: HTMLDivElement | null = null
+
+const FORWARD_SAMPLE_MESSAGES: RenderMsg[] = [
+  {
+    id: "fwd-msg-1",
+    type: "chat",
+    authorId: "user-alice",
+    authorName: "Alice",
+    authorAvatar: "A",
+    content: "Checking destination rail spacing symmetry.",
+    createdAt: "2026-12-10T12:00:00.000Z",
+    grouped: false,
+  },
+]
+
+const FORWARD_SAMPLE_SERVERS: ForwardServerOption[] = [
+  { id: "srv-alpha", name: "Alpha", initial: "A", icon: null, writableCount: 1 },
+  { id: "srv-beta", name: "Beta", initial: "B", icon: null, writableCount: 1 },
+]
+
+const FORWARD_SAMPLE_DMS: ForwardTarget[] = [
+  {
+    id: "dm-claire",
+    kind: "dm",
+    label: "Claire",
+    subtitle: "@claire#1042",
+    href: "/c/me/dm-claire",
+    pinnedAt: null,
+    canWrite: true,
+    userId: "user-claire",
+    avatar: "C",
+    activityAt: "2026-12-10T12:00:00.000Z",
+    visitedRank: 0,
+  },
+]
+
+const FORWARD_SAMPLE_CHANNELS: Record<string, ForwardTarget[]> = {
+  "srv-alpha": [
+    {
+      id: "ch-general",
+      kind: "channel",
+      label: "general",
+      subtitle: "Alpha",
+      href: "/c/channels/srv-alpha/ch-general",
+      serverId: "srv-alpha",
+      serverName: "Alpha",
+      serverInitial: "A",
+      categoryId: "cat-public",
+      categoryName: "Public",
+      categoryPosition: 0,
+      position: 0,
+      canWrite: true,
+      activityAt: "2026-12-10T12:00:00.000Z",
+      visitedRank: 1,
+    },
+  ],
+  "srv-beta": [],
+}
+
+function settleFrames(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => resolve())
+    })
+  })
+}
+
+function mountRailSurface({
+  shellClassName,
+  railClassName,
+  surfaceClassName,
+  dark,
+  height = 480,
+  children,
+}: {
+  shellClassName?: string
+  railClassName?: string
+  surfaceClassName?: string
+  dark: boolean
+  height?: number
+  children: ReactNode
+}): HTMLDivElement {
+  document.documentElement.classList.toggle("dark", dark)
+  document.documentElement.classList.toggle("light", !dark)
+  document.documentElement.setAttribute("data-color-mode", dark ? "dark" : "light")
+  document.body.className = ""
+  document.body.style.margin = "0"
+
+  const host = document.createElement("div")
+  host.style.width = "320px"
+  host.style.height = `${height}px`
+  host.style.display = "flex"
+  host.style.overflow = "hidden"
+  if (shellClassName) host.className = shellClassName
+  host.setAttribute("data-alook", "app-shell")
+  host.setAttribute("data-slot", "community-shell-root")
+  host.setAttribute("data-theme-mode", dark ? "dark" : "light")
+  host.setAttribute("data-tn-mode", dark ? "dark" : "light")
+  document.body.appendChild(host)
+
+  const root = createRoot(host)
+  flushSync(() => {
+    root.render(
+      <TooltipProvider>
+        <div
+          data-community-rail=""
+          data-theme-mode={dark ? "dark" : "light"}
+          data-tn-mode={dark ? "dark" : "light"}
+          className={`flex min-h-0 ${railClassName ?? ""}`}
+        >
+          {children}
+        </div>
+        <div
+          data-alook="app-surface"
+          data-slot="community-app-surface"
+          className={`min-w-0 flex-1 ${surfaceClassName ?? ""}`}
+        />
+      </TooltipProvider>,
+    )
+  })
+  activeHost = host
+  activeRoot = root
+  return host
+}
+
+function measureRailGeometry(host: HTMLElement) {
+  const nav = host.querySelector<HTMLElement>('[data-alook="server-rail"]')!
+  const home = nav.querySelector<HTMLElement>(`[data-testid="${tid.homeButton}"]`)!
+  const divider = nav.querySelector<HTMLElement>('[data-slot="separator"]')!
+  const scrollViewport = nav.querySelector<HTMLElement>(`[data-testid="${tid.serverRailScroll}"]`)!
+  const serverBoxes = Array.from(
+    nav.querySelectorAll<HTMLElement>('[data-slot="community-server-rail-items"] [data-rail-active-tab-box]'),
+  )
+  const firstServerLink = nav.querySelector<HTMLElement>(
+    '[data-slot="community-server-rail-items"] [data-testid^="community-server-icon-"]',
+  )!
+  const endDrop = nav.querySelector<HTMLElement>(`[data-testid="${tid.serverRailEnd}"]`)!
+  const addButton = nav.querySelector<HTMLElement>(`[data-testid="${tid.serverAdd}"]`)!
+  const activeTab = nav.querySelector<HTMLElement>('[data-slot="community-server-rail-active-tab"]')!
+
+  const homeRect = home.getBoundingClientRect()
+  const dividerRect = divider.getBoundingClientRect()
+  const viewportRect = scrollViewport.getBoundingClientRect()
+  const firstRect = serverBoxes[0]!.getBoundingClientRect()
+  const secondRect = serverBoxes[1]!.getBoundingClientRect()
+  const lastRect = serverBoxes.at(-1)!.getBoundingClientRect()
+  const firstLinkRect = firstServerLink.getBoundingClientRect()
+  const endRect = endDrop.getBoundingClientRect()
+  const addRect = addButton.getBoundingClientRect()
+  const tabRect = activeTab.getBoundingClientRect()
+
+  return {
+    homeToDivider: Math.round((dividerRect.top - homeRect.bottom) * 100) / 100,
+    dividerToFirstServer: Math.round((firstRect.top - dividerRect.bottom) * 100) / 100,
+    firstToSecondServer: Math.round((secondRect.top - firstRect.bottom) * 100) / 100,
+    lastServerToEndDrop: Math.round((endRect.top - lastRect.bottom) * 100) / 100,
+    lastServerToViewportBottom: Math.round((viewportRect.bottom - lastRect.bottom) * 100) / 100,
+    viewportBottomToAddButton: Math.round((addRect.top - viewportRect.bottom) * 100) / 100,
+    lastServerToAddButton: Math.round((addRect.top - lastRect.bottom) * 100) / 100,
+    firstServerFocusRingClearance: Math.round((firstLinkRect.top - 2 - viewportRect.top) * 100) / 100,
+    activeTabClearanceAboveDivider: Math.round((dividerRect.top - tabRect.bottom) * 100) / 100,
+    activeTabClearanceBelowDivider: Math.round((tabRect.top - dividerRect.bottom) * 100) / 100,
+    activeTabFlushTop: activeTab.getAttribute("data-flush-top"),
+    activeTabOpacity: getComputedStyle(activeTab).opacity,
+  }
+}
+
+afterEach(() => {
+  if (activeRoot) {
+    flushSync(() => {
+      activeRoot?.unmount()
+    })
+    activeRoot = null
+  }
+  activeHost?.remove()
+  activeHost = null
+  document.body.className = ""
+  document.documentElement.classList.remove("dark", "light")
+  document.documentElement.removeAttribute("data-color-mode")
+})
+
+describe("ServerRail unified vertical spacing symmetry across themes", () => {
+  const cases = [
+    { label: "Default Light", dark: false },
+    { label: "Default Dark", dark: true },
+    { label: "Technostalgia Light", shellClassName: technostalgia.theme, dark: false },
+    { label: "Technostalgia Dark", shellClassName: technostalgia.theme, dark: true },
+    { label: "Shipmas isolated (Light outer mode)", shellClassName: shipmas.theme, dark: false },
+    { label: "Shipmas isolated (Dark outer mode)", shellClassName: shipmas.theme, dark: true },
+    {
+      label: "Shipmas server inside Technostalgia shell (Dark)",
+      railClassName: technostalgia.theme,
+      surfaceClassName: shipmas.theme,
+      dark: true,
+    },
+  ]
+
+  for (const themeCase of cases) {
+    for (const view of ["dm", "server"] as const) {
+      it(`keeps unified 8px gap and 12px/12px divider symmetry in ${themeCase.label} (${view === "dm" ? "Home active" : "Server active"})`, async () => {
+        const activeServerId = view === "server" ? DEMO_SERVERS[0]!.id : ""
+        const host = mountRailSurface({
+          shellClassName: themeCase.shellClassName,
+          railClassName: themeCase.railClassName,
+          surfaceClassName: themeCase.surfaceClassName,
+          dark: themeCase.dark,
+          children: (
+            <ServerRail
+              servers={DEMO_SERVERS.map((server) => ({
+                ...server,
+                active: view === "server" && server.id === activeServerId,
+              }))}
+              folders={[]}
+              activeServerId={activeServerId}
+              view={view}
+              bottomInset={0}
+              onHome={vi.fn()}
+              onServer={vi.fn()}
+              onServerNavigate={vi.fn()}
+            />
+          ),
+        })
+
+        await settleFrames()
+        window.dispatchEvent(new Event("resize"))
+        await settleFrames()
+
+        const metrics = measureRailGeometry(host)
+        expect(metrics.homeToDivider).toBe(12)
+        expect(metrics.dividerToFirstServer).toBe(12)
+        expect(metrics.homeToDivider - metrics.dividerToFirstServer).toBe(0)
+        expect(metrics.firstToSecondServer).toBe(8)
+        expect(metrics.lastServerToEndDrop).toBe(0)
+        expect(metrics.lastServerToViewportBottom).toBe(8)
+        expect(metrics.viewportBottomToAddButton).toBe(4)
+        expect(metrics.lastServerToAddButton).toBe(12)
+        expect(metrics.firstServerFocusRingClearance).toBe(4)
+        expect(metrics.activeTabOpacity).toBe("1")
+        if (view === "dm") {
+          expect(metrics.activeTabFlushTop).toBe("true")
+          expect(metrics.activeTabClearanceAboveDivider).toBe(8)
+        } else {
+          expect(metrics.activeTabFlushTop).toBeNull()
+          expect(metrics.activeTabClearanceBelowDivider).toBe(8)
+        }
+      })
+    }
+  }
+
+  it("preserves vertical scroll-fade behavior and top clearance under overflow in Technostalgia", async () => {
+    const host = mountRailSurface({
+      shellClassName: technostalgia.theme,
+      dark: false,
+      height: 220,
+      children: (
+        <ServerRail
+          servers={DEMO_SERVERS.map((server, index) => ({ ...server, active: index === 0 }))}
+          folders={[]}
+          activeServerId={DEMO_SERVERS[0]!.id}
+          view="server"
+          bottomInset={0}
+          onHome={vi.fn()}
+          onServer={vi.fn()}
+          onServerNavigate={vi.fn()}
+        />
+      ),
+    })
+
+    await settleFrames()
+    const viewport = host.querySelector<HTMLElement>(`[data-testid="${tid.serverRailScroll}"]`)!
+    expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight)
+    expect(getComputedStyle(viewport).getPropertyValue("--scroll-fade-t").trim()).toBe("0px")
+
+    viewport.scrollTop = 28
+    viewport.dispatchEvent(new Event("scroll"))
+    await settleFrames()
+    const scrolledFadeTop = Number.parseFloat(
+      getComputedStyle(viewport).getPropertyValue("--scroll-fade-t").trim(),
+    )
+    expect(scrolledFadeTop).toBeGreaterThan(0)
+  })
+
+  it("keeps open folder drawer padding and end-drop alignment at 8px in Technostalgia", async () => {
+    const folderId = "folder-projects"
+    const host = mountRailSurface({
+      shellClassName: technostalgia.theme,
+      dark: false,
+      children: (
+        <ServerRail
+          servers={DEMO_SERVERS}
+          folders={[{ id: folderId, name: "Projects", servers: DEMO_SERVERS.slice(0, 2) }]}
+          activeServerId={DEMO_SERVERS[0]!.id}
+          view="server"
+          bottomInset={0}
+          onHome={vi.fn()}
+          onServer={vi.fn()}
+          onServerNavigate={vi.fn()}
+        />
+      ),
+    })
+
+    await settleFrames()
+    const folderToggle = host.querySelector<HTMLButtonElement>(`[data-testid="${tid.serverRailFolder(folderId)}"]`)!
+    folderToggle.click()
+    await new Promise((resolve) => setTimeout(resolve, 220))
+    await settleFrames()
+
+    const drawer = host.querySelector<HTMLElement>("[data-rail-folder-drawer]")!
+    const childBoxes = Array.from(drawer.querySelectorAll<HTMLElement>("[data-rail-active-tab-box]"))
+    const folderEndDrop = drawer.querySelector<HTMLElement>(`[data-testid="${tid.serverRailFolderEnd(folderId)}"]`)!
+    expect(childBoxes).toHaveLength(2)
+
+    const drawerRect = drawer.getBoundingClientRect()
+    const child0 = childBoxes[0]!.getBoundingClientRect()
+    const child1 = childBoxes[1]!.getBoundingClientRect()
+    const endRect = folderEndDrop.getBoundingClientRect()
+
+    expect(Math.round(child0.top - drawerRect.top)).toBe(8)
+    expect(Math.round(child1.top - child0.bottom)).toBe(8)
+    expect(Math.round(endRect.top - child1.bottom)).toBe(0)
+  })
+
+  for (const themeCase of [
+    { label: "Default", bodyClassName: "" },
+    { label: "Technostalgia", bodyClassName: technostalgia.theme },
+  ]) {
+    it(`keeps ForwardMessageDialog companion server rail symmetric at 12px/12px in ${themeCase.label}`, async () => {
+      document.documentElement.classList.remove("dark")
+      document.documentElement.classList.add("light")
+      document.body.className = themeCase.bodyClassName
+      document.body.style.margin = "0"
+
+      const host = document.createElement("div")
+      document.body.appendChild(host)
+      const root = createRoot(host)
+      flushSync(() => {
+        root.render(
+          <TooltipProvider>
+            <ForwardMessageDialog
+              open
+              onOpenChange={vi.fn()}
+              sourceChannelId="ch-source"
+              messages={FORWARD_SAMPLE_MESSAGES}
+              previewData={{
+                quickPickTargets: [],
+                servers: FORWARD_SAMPLE_SERVERS,
+                dmTargets: FORWARD_SAMPLE_DMS,
+                channelsByServer: FORWARD_SAMPLE_CHANNELS,
+              }}
+            />
+          </TooltipProvider>,
+        )
+      })
+      activeHost = host
+      activeRoot = root
+
+      await settleFrames()
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      await settleFrames()
+
+      const nav = document.querySelector<HTMLElement>('[data-slot="forward-server-rail"]')!
+      const home = nav.querySelector<HTMLElement>('[data-testid="forward-rail-dms"]')!
+      const divider = nav.querySelector<HTMLElement>('[data-slot="separator"]')!
+      const firstServerBox = nav.querySelector<HTMLElement>(
+        '[data-slot="community-server-rail-viewport"] [data-rail-active-tab-box]',
+      )!
+
+      const homeRect = home.getBoundingClientRect()
+      const dividerRect = divider.getBoundingClientRect()
+      const firstRect = firstServerBox.getBoundingClientRect()
+
+      const homeToDivider = Math.round((dividerRect.top - homeRect.bottom) * 100) / 100
+      const dividerToFirstServer = Math.round((firstRect.top - dividerRect.bottom) * 100) / 100
+
+      expect(homeToDivider).toBe(12)
+      expect(dividerToFirstServer).toBe(12)
+      expect(homeToDivider - dividerToFirstServer).toBe(0)
+    })
+  }
+})

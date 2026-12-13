@@ -125,7 +125,7 @@ function ServerRailFrame({
         <ScrollAreaViewport
           ref={scrollRef}
           data-testid={tid.serverRailScroll}
-          className={`h-auto min-h-0 w-full shrink overflow-y-auto overflow-x-clip overscroll-contain scroll-fade-y scroll-fade-4 ${items ? "pt-2 pb-1 " : ""}thin-scrollbar`}
+          className={`h-auto min-h-0 w-full shrink overflow-y-auto overflow-x-clip overscroll-contain scroll-fade-y scroll-fade-4 ${items ? "py-2 " : ""}thin-scrollbar`}
         >
           {items}
         </ScrollAreaViewport>
@@ -133,7 +133,7 @@ function ServerRailFrame({
         {add && (
           <div
             data-slot="community-server-rail-add"
-            className="flex w-full shrink-0 flex-col items-center gap-2 pt-2 pb-[calc(var(--community-rail-bottom-inset)+0.5rem)] group-has-[[data-slot=community-server-rail-footer]:not(:empty)]/rail:pb-2"
+            className={`flex w-full shrink-0 flex-col items-center gap-2 ${items ? "pt-1" : "pt-2"} pb-[calc(var(--community-rail-bottom-inset)+0.5rem)] group-has-[[data-slot=community-server-rail-footer]:not(:empty)]/rail:pb-2`}
             style={bottomInsetStyle}
           >
             {add}
