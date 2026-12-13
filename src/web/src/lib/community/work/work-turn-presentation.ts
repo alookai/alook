@@ -1,22 +1,84 @@
-import type { WorkToolCallBlock, WorkTurnBlock } from "@alook/shared"
+import type { WorkTextBlock, WorkToolCallBlock, WorkTurnBlock } from "@alook/shared"
 
-const EMPTY_WORK_BLOCKS: readonly WorkTurnBlock[] = []
 const MAX_THOUGHT_LINE_LENGTH = 84
 const MAX_INLINE_TARGET_LENGTH = 56
+const SUBSTANTIVE_REPLY_MIN_CHARS = 240
 
 const SHELL_WRAPPER_RE =
   /^(?:\/(?:usr\/)?bin\/|\/usr\/local\/bin\/|\/opt\/homebrew\/bin\/)?(?:zsh|bash|sh|dash|fish)\s+-[a-zA-Z]*c[a-zA-Z]*\s+([\s\S]+)$/
 const LEADING_CD_RE = /^cd\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s*(?:&&|;)\s*([\s\S]+)$/
 const LINE_SUFFIX_RE = /(:\d+(?::\d+)?)$/
+const LINE_RANGE_SUFFIX_RE = /(:\d+(?:[-:]\d+)?)$/
 const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]*)$/
+const CODE_FENCE_RE = /(?:^|\n)\s*```/
+const MARKDOWN_HEADING_RE = /(?:^|\n)\s*#{1,6}\s+\S/
+const LIST_ITEM_LINE_RE = /^\s*(?:[-*+]\s+\S|\d+[.)]\s+\S)/
+const TRAILING_NARRATION_RE = /(?::|：|…|\.\.\.)\s*$/
 const COMPOUND_PROGRAMS = new Set(["git", "cargo", "docker", "kubectl", "gh", "go", "uv", "poetry"])
 const PACKAGE_RUNNERS = new Set(["pnpm", "npm", "yarn", "bun"])
 const DIRECT_EXEC_WRAPPERS = new Set(["npx", "bunx", "pnpx", "env", "sudo", "time"])
 
-export function partitionTurnBlocks(blocks: readonly WorkTurnBlock[]): {
-  workBlocks: readonly WorkTurnBlock[]
-  finalTextBlocks: Array<{ text: string; index: number }>
-} {
+type WorkTurnProseBlock = WorkTextBlock & { index: number }
+
+export type WorkTurnSegment =
+  | { kind: "work"; blocks: WorkTurnBlock[]; startIndex: number }
+  | { kind: "prose"; blocks: WorkTurnProseBlock[]; startIndex: number }
+
+export type WorkTraceDisplayEntry =
+  | { kind: "block"; block: WorkTurnBlock; index: number }
+  | {
+      kind: "tool_group"
+      category: "read" | "search"
+      calls: WorkToolCallBlock[]
+      label: string
+      key: string
+    }
+
+function hasMultiItemList(text: string): boolean {
+  let listItemCount = 0
+  for (const line of text.split(/\r?\n/)) {
+    if (LIST_ITEM_LINE_RE.test(line)) {
+      listItemCount += 1
+      if (listItemCount >= 2) return true
+    }
+  }
+  return false
+}
+
+function countSentences(text: string): number {
+  let count = 0
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!
+    if (ch === "。" || ch === "！" || ch === "？") {
+      count += 1
+      continue
+    }
+    if (ch === "." || ch === "!" || ch === "?") {
+      const prev = i > 0 ? text[i - 1] : ""
+      const next = text[i + 1]
+      if (ch === "." && /\d/.test(prev ?? "") && /\d/.test(next ?? "")) continue
+      if (ch === "." && (prev === "." || next === ".")) continue
+      if (next === undefined || /\s/.test(next)) {
+        count += 1
+      }
+    }
+  }
+  return count
+}
+
+export function isSubstantiveIntermediateReply(text: string): boolean {
+  const trimmed = text.trim()
+  if (!trimmed) return false
+  if (CODE_FENCE_RE.test(trimmed) || MARKDOWN_HEADING_RE.test(trimmed) || hasMultiItemList(trimmed)) {
+    return true
+  }
+  if (TRAILING_NARRATION_RE.test(trimmed)) return false
+  if (trimmed.length < SUBSTANTIVE_REPLY_MIN_CHARS) return false
+  if (/\n\s*\n/.test(trimmed)) return true
+  return countSentences(trimmed) >= 2
+}
+
+export function partitionTurnBlocks(blocks: readonly WorkTurnBlock[]): WorkTurnSegment[] {
   let lastWorkIdx = -1
   for (let i = blocks.length - 1; i >= 0; i -= 1) {
     if (blocks[i]!.kind !== "text") {
@@ -24,32 +86,64 @@ export function partitionTurnBlocks(blocks: readonly WorkTurnBlock[]): {
       break
     }
   }
-  const workBlocks = lastWorkIdx >= 0 ? blocks.slice(0, lastWorkIdx + 1) : EMPTY_WORK_BLOCKS
-  const finalTextBlocks: Array<{ text: string; index: number }> = []
-  for (let i = lastWorkIdx + 1; i < blocks.length; i += 1) {
-    const block = blocks[i]!
-    if (block.kind === "text" && block.text.trim().length > 0) {
-      finalTextBlocks.push({ text: block.text, index: i })
+
+  const segments: WorkTurnSegment[] = []
+  const pushWork = (block: WorkTurnBlock, index: number) => {
+    const prev = segments.at(-1)
+    if (prev?.kind === "work") {
+      prev.blocks.push(block)
+    } else {
+      segments.push({ kind: "work", blocks: [block], startIndex: index })
     }
   }
-  return { workBlocks, finalTextBlocks }
+  const pushProse = (block: WorkTextBlock, index: number) => {
+    const entry: WorkTurnProseBlock = { kind: "text", text: block.text, index }
+    const prev = segments.at(-1)
+    if (prev?.kind === "prose") {
+      prev.blocks.push(entry)
+    } else {
+      segments.push({ kind: "prose", blocks: [entry], startIndex: index })
+    }
+  }
+
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i]!
+    if (block.kind !== "text") {
+      pushWork(block, i)
+      continue
+    }
+    if (block.text.trim().length === 0) continue
+    if (i > lastWorkIdx || isSubstantiveIntermediateReply(block.text)) {
+      pushProse(block, i)
+    } else {
+      pushWork(block, i)
+    }
+  }
+
+  return segments
 }
 
 export function extractVisibleFinalText(blocks: readonly WorkTurnBlock[]): string {
-  const { finalTextBlocks } = partitionTurnBlocks(blocks)
-  if (finalTextBlocks.length === 0) return ""
-  return finalTextBlocks.map((seg) => seg.text.trim()).join("\n\n")
+  const segments = partitionTurnBlocks(blocks)
+  const proseTexts: string[] = []
+  for (const segment of segments) {
+    if (segment.kind !== "prose") continue
+    for (const block of segment.blocks) {
+      const trimmed = block.text.trim()
+      if (trimmed) proseTexts.push(trimmed)
+    }
+  }
+  return proseTexts.join("\n\n")
 }
 
 export function formatWorkTurnCopyText(
   blocks: readonly WorkTurnBlock[],
   fallbackText?: string | null,
 ): string {
-  const { workBlocks, finalTextBlocks } = partitionTurnBlocks(blocks)
-  if (finalTextBlocks.length > 0) {
-    return finalTextBlocks.map((seg) => seg.text.trim()).join("\n\n")
-  }
-  if (workBlocks.length === 0 && fallbackText?.trim()) {
+  const visible = extractVisibleFinalText(blocks)
+  if (visible) return visible
+  const segments = partitionTurnBlocks(blocks)
+  if (segments.length === 0 && fallbackText?.trim()) {
     return fallbackText.trim()
   }
   return ""
@@ -100,6 +194,89 @@ function formatWorkspaceRelativePath(
   }
 
   return `${normPath}${lineSuffix}`
+}
+
+function normalizeReadGroupPath(rawPath: string | undefined, workspaceCwd?: string | null): string {
+  if (!rawPath?.trim()) return ""
+  const trimmed = rawPath.trim()
+  const rangeMatch = LINE_RANGE_SUFFIX_RE.exec(trimmed)
+  const stripped = rangeMatch ? trimmed.slice(0, -rangeMatch[1]!.length) : trimmed
+  return formatWorkspaceRelativePath(stripped, workspaceCwd)
+}
+
+function formatToolGroupLabel(
+  category: "read" | "search",
+  calls: readonly WorkToolCallBlock[],
+  workspaceCwd?: string | null,
+): string {
+  if (category === "search") {
+    return `Searched ${calls.length} queries`
+  }
+  const uniqueFiles = new Set<string>()
+  let resolvedCount = 0
+  for (const call of calls) {
+    const normalized = normalizeReadGroupPath(call.target, workspaceCwd)
+    if (normalized) {
+      uniqueFiles.add(normalized)
+      resolvedCount += 1
+    }
+  }
+  if (uniqueFiles.size === 1 && resolvedCount === calls.length) {
+    return `Read ${calls.length} times`
+  }
+  const fileCount = uniqueFiles.size > 0 && resolvedCount === calls.length ? uniqueFiles.size : calls.length
+  return `Read ${fileCount} files`
+}
+
+function isGroupableReadOrSearch(
+  block: WorkTurnBlock,
+): block is WorkToolCallBlock & { category: "read" | "search" } {
+  return (
+    block.kind === "tool_call"
+    && block.status === "completed"
+    && (block.category === "read" || block.category === "search")
+  )
+}
+
+export function groupWorkTraceBlocks(
+  workBlocks: readonly WorkTurnBlock[],
+  workspaceCwd?: string | null,
+): WorkTraceDisplayEntry[] {
+  const entries: WorkTraceDisplayEntry[] = []
+  let i = 0
+  while (i < workBlocks.length) {
+    const block = workBlocks[i]!
+    if (!isGroupableReadOrSearch(block)) {
+      entries.push({ kind: "block", block, index: i })
+      i += 1
+      continue
+    }
+    const category = block.category
+    const run: WorkToolCallBlock[] = [block]
+    let cursor = i + 1
+    while (cursor < workBlocks.length) {
+      const next = workBlocks[cursor]!
+      if (isGroupableReadOrSearch(next) && next.category === category) {
+        run.push(next)
+        cursor += 1
+      } else {
+        break
+      }
+    }
+    if (run.length >= 2) {
+      entries.push({
+        kind: "tool_group",
+        category,
+        calls: run,
+        label: formatToolGroupLabel(category, run, workspaceCwd),
+        key: `group:${category}:${run[0]!.callId}`,
+      })
+    } else {
+      entries.push({ kind: "block", block, index: i })
+    }
+    i = cursor
+  }
+  return entries
 }
 
 function unwrapOuterQuotes(value: string): string {

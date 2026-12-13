@@ -390,4 +390,76 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
       HTMLElement.prototype.animate = originalAnimate
     }
   })
+
+  it("groups consecutive completed read and search tools inside expanded trace fold while keeping single/edit/running/error rows ungrouped", () => {
+    const view = render(
+      <WorkTurnBlocks
+        messageId="m_grouped"
+        status="completed"
+        workspaceCwd="/workspace/alook"
+        blocks={[
+          { kind: "tool_call", callId: "r1", name: "Read", category: "read", target: "/workspace/alook/src/a.ts", status: "completed" },
+          { kind: "tool_call", callId: "r2", name: "Read", category: "read", target: "src/b.ts:1:30", status: "completed" },
+          { kind: "tool_call", callId: "r3", name: "Read", category: "read", target: "src/a.ts:31:60", status: "completed" },
+          { kind: "tool_call", callId: "s1", name: "Grep", category: "search", target: "partitionTurnBlocks", status: "completed" },
+          { kind: "tool_call", callId: "s2", name: "Grep", category: "search", target: "WorkTurnTraceFold", status: "completed" },
+          { kind: "tool_call", callId: "e1", name: "Edit", category: "edit", target: "src/a.ts", diff: { added: 1, removed: 0, preview: "+x" }, status: "completed" },
+          { kind: "tool_call", callId: "r_solo", name: "Read", category: "read", target: "src/solo.ts", status: "completed" },
+          { kind: "text", text: "Done." },
+        ]}
+      />,
+    )
+
+    fireEvent.click(view.getByTestId("work-turn-fold-toggle"))
+
+    const readGroup = view.getByTestId("work-tool-group-read-r1")
+    const searchGroup = view.getByTestId("work-tool-group-search-s1")
+    expect(readGroup).toHaveTextContent("Read 2 files")
+    expect(searchGroup).toHaveTextContent("Searched 2 queries")
+    expect(view.queryByTestId("work-tool-call-r1")).toBeNull()
+    expect(view.queryByTestId("work-tool-call-s1")).toBeNull()
+
+    // Edit and single read remain individual rows
+    expect(view.getByTestId("work-tool-call-e1")).toBeInTheDocument()
+    expect(view.getByTestId("work-tool-call-r_solo")).toBeInTheDocument()
+
+    // Clicking read group expands its individual ToolCallRow items
+    const readGroupBtn = readGroup.querySelector("button")!
+    expect(readGroupBtn).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(readGroupBtn)
+    expect(readGroupBtn).toHaveAttribute("aria-expanded", "true")
+    expect(view.getByTestId("work-tool-call-r1")).toBeInTheDocument()
+    expect(view.getByTestId("work-tool-call-r2")).toBeInTheDocument()
+    expect(view.getByTestId("work-tool-call-r3")).toBeInTheDocument()
+  })
+
+  it("retains substantive intermediate replies outside work folds while keeping short intermediate notes folded", () => {
+    const substantive = "## Diagnosis\nFound the stale virtualizer height cache entry."
+    const view = render(
+      <WorkTurnBlocks
+        messageId="m_segments"
+        status="completed"
+        durationMs={5000}
+        blocks={[
+          { kind: "tool_call", callId: "c1", name: "Read", category: "read", target: "src/a.ts", status: "completed" },
+          { kind: "text", text: "Checking one more file…" },
+          { kind: "tool_call", callId: "c2", name: "Read", category: "read", target: "src/b.ts", status: "completed" },
+          { kind: "text", text: substantive },
+          { kind: "tool_call", callId: "c3", name: "Bash", category: "command", target: "pnpm test", status: "completed" },
+          { kind: "text", text: "Final answer." },
+        ]}
+      />,
+    )
+
+    // Both substantive intermediate reply and final answer render outside folds; short note stays folded
+    const bodies = view.getAllByTestId("mock-message-body")
+    expect(bodies.map((el) => el.textContent)).toEqual([substantive, "Final answer."])
+    expect(view.queryByText("Checking one more file…")).toBeNull()
+
+    // Two separate work folds surround the retained substantive reply
+    const toggles = view.getAllByTestId("work-turn-fold-toggle")
+    expect(toggles).toHaveLength(2)
+    expect(toggles[0]).toHaveTextContent("Worked")
+    expect(toggles[1]).toHaveTextContent("Worked for 5s")
+  })
 })

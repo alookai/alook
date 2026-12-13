@@ -685,4 +685,44 @@ describe("message-list-height-cache", () => {
     // Two compact rows (trace fold + interrupted status): each adds +8px on mobile (28 vs 20) -> +16px total delta.
     expect(mobileEstimate - desktopEstimate).toBe(16)
   })
+
+  it("estimates retained substantive intermediate replies and multiple work folds accurately while folding short notes", () => {
+    const shortNoteTurn = makeChatItem("wt-short-note", {
+      content: "",
+      workTurn: {
+        turnId: "turn-short",
+        runtime: "codex",
+        status: "completed",
+        blocks: [
+          { kind: "tool_call", callId: "c1", name: "Read", category: "read", target: "a.ts", status: "completed" },
+          { kind: "text", text: "Checking next file…" },
+          { kind: "tool_call", callId: "c2", name: "Bash", category: "command", target: "pnpm test", status: "completed" },
+          { kind: "text", text: "Done." },
+        ],
+      },
+    })
+    const substantiveTurn = makeChatItem("wt-substantive", {
+      content: "",
+      workTurn: {
+        turnId: "turn-sub",
+        runtime: "codex",
+        status: "completed",
+        blocks: [
+          { kind: "tool_call", callId: "c1", name: "Read", category: "read", target: "a.ts", status: "completed" },
+          { kind: "text", text: "## Root Cause\n- Mobile rows were 36px\n- Headers were 32px\n```ts\nconst height = 30\n```" },
+          { kind: "tool_call", callId: "c2", name: "Bash", category: "command", target: "pnpm test", status: "completed" },
+          { kind: "text", text: "Done." },
+        ],
+      },
+    })
+
+    const shortDesktop = estimateFlatItemSize(shortNoteTurn, 640, 1)
+    const substantiveDesktop = estimateFlatItemSize(substantiveTurn, 640, 1)
+    const substantiveMobile = estimateFlatItemSize(substantiveTurn, 390, 1)
+
+    // Substantive intermediate prose adds an extra work fold + prose height + segment gaps
+    expect(substantiveDesktop).toBeGreaterThan(shortDesktop + 100)
+    // Two work folds on mobile add +8px each (+16px) plus any narrower-width wrapping
+    expect(substantiveMobile).toBeGreaterThanOrEqual(substantiveDesktop + 16)
+  })
 })

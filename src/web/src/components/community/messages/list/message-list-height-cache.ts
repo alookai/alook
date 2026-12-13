@@ -8,6 +8,7 @@ import {
   summarizeMessageAttachments,
 } from "@/lib/community/messages/message-list-height-key"
 import { getCurrentTextScaleFactor } from "@/lib/theme/text-scale"
+import { partitionTurnBlocks } from "@/lib/community/work/work-turn-presentation"
 
 export { resolveItemCacheKey, resolveItemHeightFingerprint }
 
@@ -313,22 +314,16 @@ export function estimateFlatItemSize(
           bodyHeight += estimateTextHeight(m.content, workTextColumnWidth, scale)
         }
       } else {
-        let lastWorkIdx = -1
-        for (let i = blocks.length - 1; i >= 0; i -= 1) {
-          if (blocks[i]!.kind !== "text") {
-            lastWorkIdx = i
-            break
-          }
-        }
-        if (lastWorkIdx >= 0) {
-          visibleItemCount += 1
-          bodyHeight += compactRowHeight
-        }
-        for (let i = lastWorkIdx + 1; i < blocks.length; i += 1) {
-          const block = blocks[i]!
-          if (block.kind === "text" && block.text.trim().length > 0) {
+        const segments = partitionTurnBlocks(blocks)
+        for (const segment of segments) {
+          if (segment.kind === "work") {
             visibleItemCount += 1
-            bodyHeight += estimateTextHeight(block.text, workTextColumnWidth, scale)
+            bodyHeight += compactRowHeight
+          } else {
+            for (const block of segment.blocks) {
+              visibleItemCount += 1
+              bodyHeight += estimateTextHeight(block.text, workTextColumnWidth, scale)
+            }
           }
         }
       }

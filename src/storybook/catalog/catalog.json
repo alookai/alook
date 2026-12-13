@@ -6907,6 +6907,7 @@
       "candidates": [
         "Icon",
         "LiveIcon",
+        "ToolCallGroupRow",
         "ToolCallRow",
         "WorkTurnBlocks",
         "WorkTurnTraceFold"

@@ -8,6 +8,7 @@ import { MessageBody } from "@/components/community/messages/markdown/message-bo
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useWorkElapsedNow } from "@/hooks/community/use-work-threads"
+import { useWorkTraceFollowLive } from "@/hooks/community/use-work-trace-follow-live"
 import { useExpandRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import type { Attachment } from "@/lib/community/models/message"
 import {
@@ -15,6 +16,7 @@ import {
   formatLiveToolStatus,
   formatToolDisplayTarget,
   formatTurnDuration,
+  groupWorkTraceBlocks,
   partitionTurnBlocks,
 } from "@/lib/community/work/work-turn-presentation"
 import { FLIGHT_EASE } from "@/lib/motion/lightbox-flight"
@@ -190,6 +192,74 @@ const ToolCallRow = memo(function ToolCallRow({
   )
 })
 
+const ToolCallGroupRow = memo(function ToolCallGroupRow({
+  category,
+  calls,
+  label,
+  workspaceCwd,
+}: {
+  category: "read" | "search"
+  calls: readonly WorkToolCallBlock[]
+  label: string
+  workspaceCwd?: string | null
+}) {
+  const [open, setOpen] = useState(false)
+  const [hasOpened, setHasOpened] = useState(false)
+  const detailRef = useRef<HTMLDivElement | null>(null)
+  const Icon = toolCategoryIcon(category)
+  useExpandRevealMotion({ ref: detailRef, open, durationMs: 180, easing: FLIGHT_EASE })
+
+  return (
+    <div
+      data-slot="work-tool-group"
+      data-category={category}
+      data-testid={`work-tool-group-${category}-${calls[0]!.callId}`}
+      className="flex min-w-0 flex-col"
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => {
+          if (hasActiveTextSelection()) return
+          if (!hasOpened) setHasOpened(true)
+          setOpen((v) => !v)
+        }}
+        className={cn(MUTED_ROW_BTN, "group/tool -mx-1 w-fit")}
+      >
+        <span className="flex size-3.5 shrink-0 items-center justify-center">
+          <Icon className="size-3.5 text-muted-foreground/65" />
+        </span>
+        <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground">{label}</span>
+        <ChevronRight
+          className={cn(
+            "size-3 shrink-0 text-muted-foreground/65 transition duration-180 ease-continuity motion-reduce:transition-none",
+            open
+              ? "rotate-90 opacity-100"
+              : "opacity-0 group-hover/tool:opacity-100 group-focus-visible/tool:opacity-100 pointer-coarse:opacity-100",
+          )}
+        />
+      </button>
+
+      {hasOpened && (
+        <div
+          data-open={open ? "true" : "false"}
+          aria-hidden={!open || undefined}
+          inert={!open || undefined}
+          className="alook-work-expand-grid min-w-0"
+        >
+          <div className="alook-work-expand-inner">
+            <div ref={detailRef} className="mt-0.5 ml-[6.5px] flex min-w-0 flex-col gap-0.5 border-l border-border/50 pl-3">
+              {calls.map((call) => (
+                <ToolCallRow key={call.callId} block={call} workspaceCwd={workspaceCwd} />
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+})
+
 const WorkTurnTraceFold = memo(function WorkTurnTraceFold({
   messageId,
   workBlocks,
@@ -210,13 +280,23 @@ const WorkTurnTraceFold = memo(function WorkTurnTraceFold({
   const [expanded, setExpanded] = useState(false)
   const [hasExpanded, setHasExpanded] = useState(false)
   const listRef = useRef<HTMLDivElement | null>(null)
+  const traceViewportRef = useRef<HTMLDivElement | null>(null)
   const summary = useMemo(() => summarizeWorkTrace(workBlocks), [workBlocks])
+  const traceEntries = useMemo(
+    () => (hasExpanded ? groupWorkTraceBlocks(workBlocks, workspaceCwd) : null),
+    [hasExpanded, workBlocks, workspaceCwd],
+  )
   const isWorkActive = streaming && (!hasFinalText || summary.hasRunningTool)
   const needsLiveDuration = streaming && !isWorkActive && durationMs == null && startedAtMs != null
   const liveNowMs = useWorkElapsedNow(needsLiveDuration)
   const effectiveDurationMs =
     durationMs ?? (needsLiveDuration ? Math.max(0, liveNowMs - startedAtMs) : null)
   const formattedDuration = formatTurnDuration(effectiveDurationMs)
+
+  useWorkTraceFollowLive({
+    viewportRef: traceViewportRef,
+    active: expanded && streaming,
+  })
 
   useExpandRevealMotion({
     ref: listRef,
@@ -315,11 +395,24 @@ const WorkTurnTraceFold = memo(function WorkTurnTraceFold({
           <div className="alook-work-expand-inner">
             <div ref={listRef} className="mt-1 ml-[6.5px] min-w-0 border-l border-border/60 pl-3">
               <ScrollArea
+                viewportRef={traceViewportRef}
                 className="min-w-0 overflow-hidden"
                 viewportClassName="max-h-72 overscroll-contain scroll-fade-y scroll-fade-4"
                 contentClassName="flex min-w-0 flex-col gap-1 sm:gap-1.5"
               >
-                {workBlocks.map((block, idx) => {
+                {traceEntries?.map((entry) => {
+                  if (entry.kind === "tool_group") {
+                    return (
+                      <ToolCallGroupRow
+                        key={entry.key}
+                        category={entry.category}
+                        calls={entry.calls}
+                        label={entry.label}
+                        workspaceCwd={workspaceCwd}
+                      />
+                    )
+                  }
+                  const { block, index: idx } = entry
                   if (block.kind === "tool_call") {
                     return <ToolCallRow key={block.callId} block={block} workspaceCwd={workspaceCwd} />
                   }
@@ -396,7 +489,19 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
   retryDisabledReason?: string
 }) {
   const retryContext = useWorkTurnRetry()
-  const { workBlocks, finalTextBlocks } = useMemo(() => partitionTurnBlocks(blocks), [blocks])
+  const segments = useMemo(() => partitionTurnBlocks(blocks), [blocks])
+  const lastWorkSegmentIdx = useMemo(() => {
+    for (let i = segments.length - 1; i >= 0; i -= 1) {
+      if (segments[i]!.kind === "work") return i
+    }
+    return -1
+  }, [segments])
+  const lastProseSegmentIdx = useMemo(() => {
+    for (let i = segments.length - 1; i >= 0; i -= 1) {
+      if (segments[i]!.kind === "prose") return i
+    }
+    return -1
+  }, [segments])
   const showTopStreamingRow = streaming && blocks.length === 0 && !fallbackText
   const effectiveOnRetry = onRetry ?? (retryContext && retryContext.retryableMessageId === messageId ? retryContext.onRetry : undefined)
   const effectiveRetryDisabled = onRetry ? retryDisabled : Boolean(retryContext?.disabled)
@@ -427,32 +532,41 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
           </span>
         )
       )}
-      {workBlocks.length > 0 && (
-        <WorkTurnTraceFold
-          messageId={messageId}
-          workBlocks={workBlocks}
-          streaming={streaming}
-          hasFinalText={finalTextBlocks.length > 0}
-          durationMs={durationMs}
-          startedAtMs={startedAtMs}
-          workspaceCwd={effectiveWorkspaceCwd}
-        />
-      )}
-      {workBlocks.length === 0 && finalTextBlocks.length === 0 && fallbackText ? (
+      {segments.length === 0 && fallbackText ? (
         <div data-work-prose="" className={cn("min-w-0", streaming && "alook-work-block-enter")}>
           <MessageBody text={fallbackText} messageId={messageId} attachments={attachments} streaming={streaming} />
         </div>
       ) : (
-        finalTextBlocks.map((seg, idx) => (
-          <div key={`x-${seg.index}`} data-work-prose="" className={cn("min-w-0", streaming && "alook-work-block-enter")}>
-            <MessageBody
-              text={seg.text}
-              messageId={`${messageId}:${seg.index}`}
-              attachments={attachments}
-              streaming={streaming && idx === finalTextBlocks.length - 1}
-            />
-          </div>
-        ))
+        segments.map((segment, segIdx) => {
+          if (segment.kind === "work") {
+            const isLastWorkSegment = segIdx === lastWorkSegmentIdx
+            const hasProseAfter = lastProseSegmentIdx > segIdx
+            return (
+              <WorkTurnTraceFold
+                key={`w-${segment.startIndex}`}
+                messageId={`${messageId}:w:${segment.startIndex}`}
+                workBlocks={segment.blocks}
+                streaming={streaming && isLastWorkSegment}
+                hasFinalText={hasProseAfter}
+                durationMs={isLastWorkSegment ? durationMs : null}
+                startedAtMs={isLastWorkSegment ? startedAtMs : null}
+                workspaceCwd={effectiveWorkspaceCwd}
+              />
+            )
+          }
+          const isLastSegment = segIdx === segments.length - 1
+          const isLastProseSegment = segIdx === lastProseSegmentIdx
+          return segment.blocks.map((seg, blockIdx) => (
+            <div key={`x-${seg.index}`} data-work-prose="" className={cn("min-w-0", streaming && "alook-work-block-enter")}>
+              <MessageBody
+                text={seg.text}
+                messageId={`${messageId}:${seg.index}`}
+                attachments={isLastProseSegment ? attachments : undefined}
+                streaming={streaming && isLastSegment && blockIdx === segment.blocks.length - 1}
+              />
+            </div>
+          ))
+        })
       )}
       {status === "failed" && (
         <div
