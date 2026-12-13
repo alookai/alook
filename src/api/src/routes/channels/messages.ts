@@ -1,0 +1,246 @@
+import {
+  COMMUNITY_RESOURCE_CONTRACT_VERSION,
+  LOCAL_MACHINE_ID_HEADER,
+  MAX_FORUM_TAG_LENGTH,
+  queries,
+  requestedCommunityContract,
+  requestsCommunityContract,
+} from "@alook/shared"
+import { Hono } from "hono"
+import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { readCommunityConversationEntry } from "../../services/conversation-entry"
+import { getDb, getPrimaryDb } from "../../services/db"
+import { handleBotSend, handleHumanSend } from "../../services/message-send"
+import {
+  communityMessagesReadFromPage,
+  parseCommunityMessageWindow,
+  readCommunityMessageWindow,
+} from "../../services/message-window"
+import { requireChannelAccess, requireMessageSurfaceAccess } from "../../services/permissions"
+import { resolveMessageTarget, resolveTargetForMember } from "../../services/resolve-ref"
+import type { AppEnv } from "../../types"
+import { makeMessageSendDeps, writeCommunityContractJson } from "../route-helpers"
+
+const REF_PLACEHOLDER_ID = "resolve"
+const LOCAL_MACHINE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
+
+function parseLocalMachineIdHeader(headers: Headers): string | undefined {
+  const raw = headers.get(LOCAL_MACHINE_ID_HEADER)?.trim()
+  if (!raw || !LOCAL_MACHINE_ID_PATTERN.test(raw)) return undefined
+  return raw
+}
+
+function parseStrictIntParam(
+  raw: string | null,
+  min: 0 | 1,
+): { ok: true; value: number | undefined } | { ok: false } {
+  if (raw === null) return { ok: true, value: undefined }
+  const pattern = min === 1 ? /^[1-9]\d*$/ : /^(0|[1-9]\d*)$/
+  if (!pattern.test(raw)) return { ok: false }
+  const n = Number(raw)
+  return Number.isSafeInteger(n) ? { ok: true, value: n } : { ok: false }
+}
+
+export const channelMessagesRoutes = new Hono<AppEnv>()
+  .get("/:id/messages", requireCommunityActor(), async (c) => {
+    const actor = c.get("actor")!
+    const db = getDb(c.env.DB)
+    const params = new URL(c.req.url).searchParams
+    const pathId = c.req.param("id")
+
+    const refParam = params.get("ref")
+    const descriptor =
+      actor.kind === "bot" && refParam
+        ? { ref: refParam }
+        : { id: pathId === REF_PLACEHOLDER_ID ? "" : (pathId ?? "") }
+    if (descriptor.id !== undefined && !descriptor.id) {
+      return c.json({ error: "missing channel id" }, 400)
+    }
+
+    const resolved = await resolveMessageTarget(db, actor.userId, descriptor, actor.kind)
+    if (!resolved.ok) {
+      return Response.json(
+        { error: resolved.error, ...(resolved.hint ? { hint: resolved.hint } : {}) },
+        { status: resolved.status },
+      )
+    }
+    const channelId = resolved.value.target.channelId
+    if (
+      params.has("entry")
+      && (params.get("entry") !== "1"
+        || actor.kind !== "human"
+        || requestedCommunityContract(c.req.raw.headers) !== COMMUNITY_RESOURCE_CONTRACT_VERSION)
+    ) {
+      return c.json({ error: "entry requires current human resource contract" }, 400)
+    }
+
+    if (actor.kind === "bot" && !requestsCommunityContract(c.req.raw.headers)) {
+      const before = parseStrictIntParam(params.get("before"), 0)
+      if (!before.ok) return c.json({ error: "invalid before parameter" }, 400)
+      const after = parseStrictIntParam(params.get("after"), 0)
+      if (!after.ok) return c.json({ error: "invalid after parameter" }, 400)
+      const around = parseStrictIntParam(params.get("around"), 0)
+      if (!around.ok) return c.json({ error: "invalid around parameter" }, 400)
+      const limit = parseStrictIntParam(params.get("limit"), 1)
+      if (!limit.ok) return c.json({ error: "invalid limit parameter" }, 400)
+
+      const { items, hasMore, latestSeq } = await queries.communityAgentInbox.listMessagesBySeq(
+        db,
+        { channelId },
+        {
+          before: before.value,
+          after: after.value,
+          around: around.value,
+          limit: limit.value,
+        },
+      )
+      const messages = await queries.communityAgentInbox.toAgentMessages(db, items, actor.userId)
+      return c.json({
+        items: messages,
+        hasMore,
+        ...(latestSeq !== undefined ? { latestSeq } : {}),
+      })
+    }
+
+    const userId = actor.userId
+    let window
+    try {
+      window = parseCommunityMessageWindow(params)
+    } catch (error) {
+      return c.json(
+        { error: error instanceof Error ? error.message : "invalid message window" },
+        400,
+      )
+    }
+    const rawTag = params.get("tag")
+    const tag = rawTag?.trim().toLowerCase()
+    if (rawTag !== null && !tag) return c.json({ error: "tag must not be empty" }, 400)
+    if (tag && tag.length > MAX_FORUM_TAG_LENGTH) {
+      return c.json({ error: `tag must be ≤ ${MAX_FORUM_TAG_LENGTH} characters` }, 400)
+    }
+
+    const includeRefs = params.get("includeRefs") === "1"
+
+    if (params.get("entry") === "1") {
+      const boundary = params.get("newAfterSeq")
+      const newAfterSeq = boundary === null ? undefined : Number(boundary)
+      if (
+        boundary !== null
+        && (!/^(0|[1-9]\d*)$/.test(boundary) || !Number.isSafeInteger(newAfterSeq))
+      ) {
+        return c.json({ error: "invalid New snapshot" }, 400)
+      }
+      const result = await readCommunityConversationEntry(db, {
+        viewerId: userId,
+        target: resolved.value,
+        window,
+        tag,
+        preferTail: params.get("window") === "tail",
+        newAfterSeq,
+        includeRefs,
+      })
+      if (!result.ok) {
+        return Response.json(
+          { error: result.error, ...(result.details ? { details: result.details } : {}) },
+          { status: result.status },
+        )
+      }
+      return writeCommunityContractJson(result.entry, COMMUNITY_RESOURCE_CONTRACT_VERSION)
+    }
+
+    const result = await readCommunityMessageWindow(db, {
+      viewerId: userId,
+      target: resolved.value,
+      window,
+      tag,
+      contract: COMMUNITY_RESOURCE_CONTRACT_VERSION,
+      includeRefs,
+    })
+    if (!result.ok) {
+      return Response.json({ error: result.error, details: result.details }, { status: result.status })
+    }
+    return writeCommunityContractJson(
+      communityMessagesReadFromPage(channelId, result.page, COMMUNITY_RESOURCE_CONTRACT_VERSION),
+      COMMUNITY_RESOURCE_CONTRACT_VERSION,
+    )
+  })
+  .post("/:id/messages", requireCommunityActor(), async (c) => {
+    const actor = c.get("actor")!
+    const db = getPrimaryDb(c.env.DB)
+
+    let raw: unknown
+    try {
+      raw = await c.req.raw.json()
+    } catch {
+      return c.json({ error: "invalid request body" }, 400)
+    }
+
+    const sendDeps = makeMessageSendDeps(c, db)
+    const localMachineId = parseLocalMachineIdHeader(c.req.raw.headers)
+    if (actor.kind === "bot") {
+      return localMachineId
+        ? handleBotSend(sendDeps, actor.userId, raw, { localMachineId })
+        : handleBotSend(sendDeps, actor.userId, raw)
+    }
+    const pathId = c.req.param("id")
+    if (!pathId || pathId === REF_PLACEHOLDER_ID) {
+      return c.json({ error: "missing channel id" }, 400)
+    }
+    return handleHumanSend(
+      sendDeps,
+      actor.userId,
+      { id: pathId },
+      raw,
+      COMMUNITY_RESOURCE_CONTRACT_VERSION,
+      localMachineId ? { localMachineId } : undefined,
+    )
+  })
+  .get("/:id/messages/seq/:seq", requireCommunityActor(), async (c) => {
+    const actor = c.get("actor")!
+    const seqStr = c.req.param("seq")
+    if (typeof seqStr !== "string") return c.json({ error: "invalid_params" }, 400)
+
+    const seq = /^[1-9]\d*$/.test(seqStr) ? Number(seqStr) : NaN
+    if (!Number.isSafeInteger(seq)) return c.json({ error: "invalid_seq" }, 400)
+
+    const db = getDb(c.env.DB)
+    const userId = actor.userId
+
+    let channelId: string
+    const refParam = new URL(c.req.url).searchParams.get("ref")
+    if (actor.kind === "bot" && refParam) {
+      const resolved = await resolveTargetForMember(db, userId, refParam, {
+        createDmIfMissing: false,
+        createThreadIfMissing: false,
+        callerKind: "bot",
+      })
+      if ("error" in resolved) return Response.json({ error: resolved.message }, { status: resolved.error })
+      channelId = resolved.channelId
+    } else {
+      const pathId = c.req.param("id")
+      if (typeof pathId !== "string" || !pathId || pathId === REF_PLACEHOLDER_ID) {
+        return c.json({ error: "missing channel id" }, 400)
+      }
+      channelId = pathId
+    }
+
+    const access = await requireMessageSurfaceAccess(db, channelId, userId)
+    if (!access.ok) return c.json({ error: access.error }, access.status)
+
+    const message = await queries.communityMessage.getMessageByChannelAndSeq(db, { channelId }, seq)
+    if (!message) return c.json({ error: "not_found" }, 404)
+
+    return c.json({ id: message.id })
+  })
+  .get("/:id/messages/tags", requireHumanAuth(), async (c) => {
+    const channelId = c.req.param("id")
+    if (!channelId) return c.json({ error: "missing channel id" }, 400)
+    const userId = c.get("humanAuth")!.userId
+
+    const db = getDb(c.env.DB)
+    const access = await requireChannelAccess(db, channelId, userId)
+    if (!access.ok) return c.json({ error: access.error }, access.status)
+
+    const tags = await queries.communityMessageTag.listDistinctTagsForChannel(db, channelId)
+    return c.json({ tags })
+  })

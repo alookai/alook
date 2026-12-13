@@ -738,4 +738,582 @@ describe("alook-api workerd runtime", () => {
     )
     expect(delMachine.status).toBe(204)
   })
+
+  it("executes channel CRUD, attachment upload+Phase 1 GET, messages, read-state, pins, reactions, marks, presence, and soft-delete R2 cleanup in workerd", async () => {
+    const primaryDb = getPrimaryDb(runtimeEnv.DB)
+    const owner = await queries.user.createUser(primaryDb, {
+      name: "ChanOwner",
+      email: `${crypto.randomUUID()}@runtime.test`,
+    })
+    const member = await queries.user.createUser(primaryDb, {
+      name: "ChanMember",
+      email: `${crypto.randomUUID()}@runtime.test`,
+    })
+    const ownerToken = `rt_ch_own_${crypto.randomUUID()}`
+    const nowIso = new Date().toISOString()
+    await primaryDb.insert(schema.session).values({
+      id: `rt_sess_${crypto.randomUUID()}`,
+      userId: owner.id,
+      token: ownerToken,
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+    const ownerHeaders = {
+      Cookie: await signSessionCookie(ownerToken, runtimeEnv.BETTER_AUTH_SECRET),
+      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+    }
+
+    const serverRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/servers", {
+        method: "POST",
+        headers: { ...ownerHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: `chan-lab-${crypto.randomUUID().slice(0, 6)}` }),
+      }),
+    )
+    expect(serverRes.status).toBe(201)
+    const { server } = (await serverRes.json()) as { server: { id: string } }
+    await queries.communityMember.addMember(primaryDb, {
+      serverId: server.id,
+      userId: member.id,
+      role: "member",
+    })
+
+    const chanKey = `ch-${crypto.randomUUID()}`
+    const createChanBody = JSON.stringify({
+      type: "text",
+      serverId: server.id,
+      name: "general-ops",
+    })
+    const chanRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/channels", {
+        method: "POST",
+        headers: {
+          ...ownerHeaders,
+          "Content-Type": "application/json",
+          "Idempotency-Key": chanKey,
+        },
+        body: createChanBody,
+      }),
+    )
+    expect(chanRes.status).toBe(201)
+    const { channel } = (await chanRes.json()) as { channel: { id: string; name: string } }
+
+    const chanReplay = await worker.fetch(
+      new Request("https://alook.ai/api/community/channels", {
+        method: "POST",
+        headers: {
+          ...ownerHeaders,
+          "Content-Type": "application/json",
+          "Idempotency-Key": chanKey,
+        },
+        body: createChanBody,
+      }),
+    )
+    expect(chanReplay.status).toBe(201)
+    expect(chanReplay.headers.get("Idempotency-Replayed")).toBe("true")
+
+    const getChanRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channel.id}`, {
+        headers: ownerHeaders,
+      }),
+    )
+    expect(getChanRes.status).toBe(200)
+
+    const patchChanRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channel.id}`, {
+        method: "PATCH",
+        headers: { ...ownerHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ topic: "Ops channel" }),
+      }),
+    )
+    expect(patchChanRes.status).toBe(200)
+
+    const uploadForm = new FormData()
+    uploadForm.append("file", new File(["runtime attachment body"], "spec.txt", { type: "text/plain" }))
+    const uploadRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channel.id}/attachments`, {
+        method: "POST",
+        headers: ownerHeaders,
+        body: uploadForm,
+      }),
+    )
+    expect(uploadRes.status).toBe(200)
+    const uploaded = (await uploadRes.json()) as { id: string; filename: string }
+    expect(uploaded.filename).toBe("spec.txt")
+
+    const downloadRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channel.id}/attachments/${uploaded.id}`, {
+        headers: { Cookie: ownerHeaders.Cookie },
+      }),
+    )
+    expect(downloadRes.status).toBe(200)
+    expect(await downloadRes.text()).toBe("runtime attachment body")
+
+    const nonce = `nonce-${crypto.randomUUID()}`
+    const sendRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channel.id}/messages`, {
+        method: "POST",
+        headers: { ...ownerHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          content: "Hello workerd channel",
+          attachments: [uploaded.id],
+          nonce,
+        }),
+      }),
+    )
+    expect(sendRes.status).toBe(201)
+    const posted = (await sendRes.json()) as {
+      message: { id: string; seq: number; content: string }
+    }
+    expect(posted.message.seq).toBe(1)
+
+    const replaySend = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channel.id}/messages`, {
+        method: "POST",
+        headers: { ...ownerHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          content: "Hello workerd channel",
+          attachments: [uploaded.id],
+          nonce,
+        }),
+      }),
+    )
+    expect(replaySend.status).toBe(200)
+    const replayJson = (await replaySend.json()) as { deduped: boolean; message: { id: string } }
+    expect(replayJson.deduped).toBe(true)
+    expect(replayJson.message.id).toBe(posted.message.id)
+
+    const listRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channel.id}/messages`, {
+        headers: ownerHeaders,
+      }),
+    )
+    expect(listRes.status).toBe(200)
+
+    const entryRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channel.id}/messages?entry=1`, {
+        headers: ownerHeaders,
+      }),
+    )
+    expect(entryRes.status).toBe(200)
+
+    const seqRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channel.id}/messages/seq/1`, {
+        headers: ownerHeaders,
+      }),
+    )
+    expect(seqRes.status).toBe(200)
+    await expect(seqRes.json()).resolves.toEqual({ id: posted.message.id })
+
+    const readRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channel.id}/read`, {
+        method: "PUT",
+        headers: { ...ownerHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ lastReadMessageId: posted.message.id }),
+      }),
+    )
+    expect(readRes.status).toBe(200)
+
+    const pinRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channel.id}/pins`, {
+        method: "POST",
+        headers: { ...ownerHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ messageId: posted.message.id }),
+      }),
+    )
+    expect(pinRes.status).toBe(201)
+
+    const pinsListRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channel.id}/pins`, {
+        headers: ownerHeaders,
+      }),
+    )
+    expect(pinsListRes.status).toBe(200)
+
+    const unpinRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channel.id}/pins/${posted.message.id}`, {
+        method: "DELETE",
+        headers: ownerHeaders,
+      }),
+    )
+    expect(unpinRes.status).toBe(204)
+
+    const reactPut = await worker.fetch(
+      new Request(`https://alook.ai/api/community/messages/${posted.message.id}/reactions/%F0%9F%91%8D`, {
+        method: "PUT",
+        headers: ownerHeaders,
+      }),
+    )
+    expect(reactPut.status).toBe(200)
+
+    const reactList = await worker.fetch(
+      new Request(`https://alook.ai/api/community/messages/${posted.message.id}/reactions`, {
+        headers: ownerHeaders,
+      }),
+    )
+    expect(reactList.status).toBe(200)
+
+    const reactDel = await worker.fetch(
+      new Request(`https://alook.ai/api/community/messages/${posted.message.id}/reactions/%F0%9F%91%8D`, {
+        method: "DELETE",
+        headers: ownerHeaders,
+      }),
+    )
+    expect(reactDel.status).toBe(204)
+
+    const markPut = await worker.fetch(
+      new Request(`https://alook.ai/api/community/messages/${posted.message.id}/marks`, {
+        method: "PUT",
+        headers: { ...ownerHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ channelId: channel.id }),
+      }),
+    )
+    expect(markPut.status).toBe(200)
+
+    const markList = await worker.fetch(
+      new Request(`https://alook.ai/api/community/messages/${posted.message.id}/marks`, {
+        headers: ownerHeaders,
+      }),
+    )
+    expect(markList.status).toBe(200)
+    await expect(markList.json()).resolves.toEqual({ marked: true })
+
+    const markDel = await worker.fetch(
+      new Request(`https://alook.ai/api/community/messages/${posted.message.id}/marks`, {
+        method: "DELETE",
+        headers: ownerHeaders,
+      }),
+    )
+    expect(markDel.status).toBe(200)
+
+    const permPut = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channel.id}/permissions/${member.id}`, {
+        method: "PUT",
+        headers: { ...ownerHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ permission: "read" }),
+      }),
+    )
+    expect(permPut.status).toBe(200)
+
+    const permList = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channel.id}/permissions`, {
+        headers: ownerHeaders,
+      }),
+    )
+    expect(permList.status).toBe(200)
+
+    const permDel = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channel.id}/permissions/${member.id}`, {
+        method: "DELETE",
+        headers: ownerHeaders,
+      }),
+    )
+    expect(permDel.status).toBe(200)
+
+    const serverPresence = await worker.fetch(
+      new Request(`https://alook.ai/api/community/servers/${server.id}/presence`, {
+        headers: ownerHeaders,
+      }),
+    )
+    expect(serverPresence.status).toBe(200)
+
+    const channelPresence = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channel.id}/presence`, {
+        headers: ownerHeaders,
+      }),
+    )
+    expect(channelPresence.status).toBe(200)
+
+    const delMsg = await worker.fetch(
+      new Request(`https://alook.ai/api/community/messages/${posted.message.id}`, {
+        method: "DELETE",
+        headers: ownerHeaders,
+      }),
+    )
+    expect(delMsg.status).toBe(204)
+  })
+
+  it("executes forum post, threads listing, tags, batch reads, forward, and forum post hard-delete in workerd", async () => {
+    const primaryDb = getPrimaryDb(runtimeEnv.DB)
+    const owner = await queries.user.createUser(primaryDb, {
+      name: "ForumOwner",
+      email: `${crypto.randomUUID()}@runtime.test`,
+    })
+    const ownerToken = `rt_fm_${crypto.randomUUID()}`
+    const nowIso = new Date().toISOString()
+    await primaryDb.insert(schema.session).values({
+      id: `rt_sess_${crypto.randomUUID()}`,
+      userId: owner.id,
+      token: ownerToken,
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+    const headers = {
+      Cookie: await signSessionCookie(ownerToken, runtimeEnv.BETTER_AUTH_SECRET),
+      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+    }
+
+    const srvRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/servers", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: `forum-srv-${crypto.randomUUID().slice(0, 6)}` }),
+      }),
+    )
+    expect(srvRes.status).toBe(201)
+    const { server: srv } = (await srvRes.json()) as { server: { id: string } }
+
+    const forumRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/channels", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "forum", serverId: srv.id, name: "discussions" }),
+      }),
+    )
+    expect(forumRes.status).toBe(201)
+    const { channel: forum } = (await forumRes.json()) as { channel: { id: string } }
+
+    const targetRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/channels", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "text", serverId: srv.id, name: "digest" }),
+      }),
+    )
+    expect(targetRes.status).toBe(201)
+    const { channel: targetChan } = (await targetRes.json()) as { channel: { id: string } }
+
+    const postRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${forum.id}/messages`, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ content: "Forum opener title" }),
+      }),
+    )
+    expect(postRes.status).toBe(201)
+    const postJson = (await postRes.json()) as { message: { id: string }; threadId: string }
+    expect(postJson.threadId).toBeTruthy()
+
+    const threadsRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${forum.id}/threads?order=createdAt`, {
+        headers,
+      }),
+    )
+    expect(threadsRes.status).toBe(200)
+
+    const tagsPut = await worker.fetch(
+      new Request(`https://alook.ai/api/community/messages/${postJson.message.id}/tags`, {
+        method: "PUT",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ tags: ["release", "backend"] }),
+      }),
+    )
+    expect(tagsPut.status).toBe(200)
+
+    const forumTagsRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${forum.id}/messages/tags`, { headers }),
+    )
+    expect(forumTagsRes.status).toBe(200)
+    await expect(forumTagsRes.json()).resolves.toEqual({ tags: ["backend", "release"] })
+
+    const partBatch = await worker.fetch(
+      new Request("https://alook.ai/api/community/channels/participants/batch", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ parentChannelId: forum.id, channelIds: [postJson.threadId] }),
+      }),
+    )
+    expect(partBatch.status).toBe(200)
+
+    const msgBatch = await worker.fetch(
+      new Request("https://alook.ai/api/community/messages/batch", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          channelId: forum.id,
+          ids: [postJson.message.id],
+          firstInChannelIds: [postJson.threadId],
+        }),
+      }),
+    )
+    expect(msgBatch.status).toBe(200)
+
+    const tagBatch = await worker.fetch(
+      new Request("https://alook.ai/api/community/messages/tags/batch", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ channelId: forum.id, messageIds: [postJson.message.id] }),
+      }),
+    )
+    expect(tagBatch.status).toBe(200)
+    await expect(tagBatch.json()).resolves.toEqual({
+      tags: [
+        { messageId: postJson.message.id, tag: "backend" },
+        { messageId: postJson.message.id, tag: "release" },
+      ],
+    })
+
+    const fwdRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/messages/forward", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sourceChannelId: forum.id,
+          targetChannelId: targetChan.id,
+          messageIds: [postJson.message.id],
+          comment: "Sharing this post",
+        }),
+      }),
+    )
+    expect(fwdRes.status).toBe(201)
+
+    const delForumPost = await worker.fetch(
+      new Request(`https://alook.ai/api/community/messages/${postJson.message.id}`, {
+        method: "DELETE",
+        headers,
+      }),
+    )
+    expect(delForumPost.status).toBe(204)
+  })
+
+  it("executes bot crk_ token send, history read, properties mutation, and following-bots in workerd", async () => {
+    const primaryDb = getPrimaryDb(runtimeEnv.DB)
+    const owner = await queries.user.createUser(primaryDb, {
+      name: "BotLabOwner",
+      email: `${crypto.randomUUID()}@runtime.test`,
+    })
+    const ownerToken = `rt_bot_own_${crypto.randomUUID()}`
+    const nowIso = new Date().toISOString()
+    await primaryDb.insert(schema.session).values({
+      id: `rt_sess_${crypto.randomUUID()}`,
+      userId: owner.id,
+      token: ownerToken,
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+    const ownerHeaders = {
+      Cookie: await signSessionCookie(ownerToken, runtimeEnv.BETTER_AUTH_SECRET),
+      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+    }
+
+    const machineId = `cm_${crypto.randomUUID().slice(0, 12)}`
+    await runtimeEnv.DB.prepare(
+      "INSERT INTO community_machine (id, user_id, display_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+    )
+      .bind(machineId, owner.id, "rt-mac", nowIso, nowIso)
+      .run()
+    const bot = await queries.communityBot.createBot(primaryDb, {
+      ownerId: owner.id,
+      machineId,
+      name: "WorkerBot",
+      runtime: "claude-code",
+    })
+    const { runnerKey: rawRunnerKey } = await queries.communityMachine.mintAgentRunnerKey(
+      primaryDb,
+      {
+        userId: owner.id,
+        machineId,
+        agentId: bot.botId,
+      },
+    )
+    const botHeaders = { Authorization: `Bearer ${rawRunnerKey}` }
+
+    const srvRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/servers", {
+        method: "POST",
+        headers: { ...ownerHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "botops" }),
+      }),
+    )
+    expect(srvRes.status).toBe(201)
+    const { server: srv } = (await srvRes.json()) as {
+      server: { id: string; name: string; discriminator: string }
+    }
+    await queries.communityMember.addMember(primaryDb, {
+      serverId: srv.id,
+      userId: bot.botId,
+      role: "member",
+    })
+
+    const chanRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/channels", {
+        method: "POST",
+        headers: { ...ownerHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "text", serverId: srv.id, name: "alerts" }),
+      }),
+    )
+    expect(chanRes.status).toBe(201)
+    const { channel } = (await chanRes.json()) as { channel: { id: string; name: string } }
+    const channelRef = `/${srv.name}#${srv.discriminator}/${channel.name}`
+
+    const botSendRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/channels/resolve/messages", {
+        method: "POST",
+        headers: { ...botHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          channel: channelRef,
+          content: { text: "Bot online" },
+        }),
+      }),
+    )
+    expect(botSendRes.status).toBe(200)
+    const sent = (await botSendRes.json()) as {
+      state: string
+      message: { msg_ref: string; seq: string }
+    }
+    expect(sent.state).toBe("sent")
+    expect(sent.message.seq).toBe("#1")
+
+    const botReadRes = await worker.fetch(
+      new Request(
+        `https://alook.ai/api/community/channels/resolve/messages?ref=${encodeURIComponent(channelRef)}`,
+        { headers: botHeaders },
+      ),
+    )
+    expect(botReadRes.status).toBe(200)
+
+    const propPut = await worker.fetch(
+      new Request("https://alook.ai/api/community/messages/resolve/properties", {
+        method: "PUT",
+        headers: { ...botHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          channel: channelRef,
+          seq: 1,
+          property: { type: "emoji", value: "👍" },
+        }),
+      }),
+    )
+    expect(propPut.status).toBe(200)
+
+    const propGet = await worker.fetch(
+      new Request(
+        `https://alook.ai/api/community/messages/resolve/properties?ref=${encodeURIComponent(channelRef)}&seq=1`,
+        { headers: botHeaders },
+      ),
+    )
+    expect(propGet.status).toBe(200)
+
+    const propDel = await worker.fetch(
+      new Request("https://alook.ai/api/community/messages/resolve/properties", {
+        method: "DELETE",
+        headers: { ...botHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          channel: channelRef,
+          seq: 1,
+          property: { type: "emoji", value: "👍" },
+        }),
+      }),
+    )
+    expect(propDel.status).toBe(200)
+
+    const followingRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channel.id}/following-bots`, {
+        headers: ownerHeaders,
+      }),
+    )
+    expect(followingRes.status).toBe(200)
+  })
 })

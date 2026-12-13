@@ -42,9 +42,9 @@ async function sendHumanAutomationMessage(
   }
 
   const resolved = await resolveMessageTarget(
-    deps,
+    deps.db,
     userId,
-    { ref: targetRef, createDmIfMissing: true, createThreadIfMissing: true },
+    { ref: targetRef, createDmIfMissing: true, createThreadIfMissing: true, fanoutDeps: deps },
     "human",
     "communicate",
   )
@@ -141,9 +141,9 @@ async function sendBotAutomationMessage(
   }
   const body = parsed.data
   const resolved = await resolveMessageTarget(
-    deps,
+    deps.db,
     botUserId,
-    { ref: body.channel, createDmIfMissing: true, createThreadIfMissing: true },
+    { ref: body.channel, createDmIfMissing: true, createThreadIfMissing: true, fanoutDeps: deps },
     "bot",
     "communicate",
   )

@@ -28,10 +28,16 @@ export default {
     if (url.pathname === "/presence/users") {
       return Response.json({ online: [], offline: [] });
     }
+    if (url.pathname === "/presence/server") {
+      return Response.json({ onlineUserIds: [] });
+    }
+    if (url.pathname === "/rate-limit/check") {
+      return Response.json({ allowed: true, retryAfterSec: 0 });
+    }
     if (url.pathname === "/broadcast/community/message-delivery") {
       return Response.json({ failedUserIds: [] });
     }
-    if (url.pathname === "/rate-limit/automation" || url.pathname === "/rate-limit/check") {
+    if (url.pathname === "/rate-limit/automation") {
       return Response.json({ allowed: true });
     }
     if (url.pathname.endsWith("/forward-diagnostics-collect")) {
@@ -50,6 +56,7 @@ export default defineProject({
         bindings: {
           TEST_MIGRATIONS: migrations,
           BETTER_AUTH_SECRET: "api-runtime-test-secret",
+          ENCRYPTION_KEY: "api-runtime-encryption-key",
         },
         compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public", "enable_request_signal"],
         serviceBindings: {
