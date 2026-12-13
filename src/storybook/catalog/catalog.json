@@ -10,7 +10,7 @@
     "server-output": 7,
     "composition": 398,
     "environment": 15,
-    "direct": 182,
+    "direct": 183,
     "nonvisual": 33
   },
   "entries": [
@@ -2742,6 +2742,25 @@
         {
           "story": "web-pages-community-shell--direct-message",
           "region": "Original DM route owner with named local DM read fixture"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/channels/dm/dm-sidebar-bot-tasks.tsx",
+      "application": "Web",
+      "candidates": [
+        "DmSidebarBotTasksFolder"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-botworkingbadge--dm-sidebar-folder-specimen",
+          "region": "Collapsible DM sidebar parallel tasks folder"
+        },
+        {
+          "story": "web-business-botworkingbadge--all-live-surfaces-showcase",
+          "region": "DM sidebar with expanded owner bot folder"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -10600,6 +10619,12 @@
       "id": "web-business-botworkingbadge--parallel-tasks-list-specimen",
       "title": "Web/Business/BotWorkingBadge",
       "name": "Parallel Tasks List Specimen",
+      "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-botworkingbadge--dm-sidebar-folder-specimen",
+      "title": "Web/Business/BotWorkingBadge",
+      "name": "Dm Sidebar Folder Specimen",
       "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
     },
     {

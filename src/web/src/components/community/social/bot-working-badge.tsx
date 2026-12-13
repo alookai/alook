@@ -17,6 +17,7 @@ export type BotWorkingBadgeViewProps = {
   tasks: readonly BotCloneSummary[]
   ownedByViewer: boolean
   nowMs?: number
+  interactive?: boolean
   side?: "top" | "bottom" | "left" | "right"
   align?: "start" | "center" | "end"
   className?: string
@@ -30,6 +31,7 @@ export function BotWorkingBadgeView({
   tasks,
   ownedByViewer,
   nowMs,
+  interactive: allowInteractive = true,
   side = "bottom",
   align = "start",
   className,
@@ -40,7 +42,8 @@ export function BotWorkingBadgeView({
   const activeTaskCount = ownedByViewer
     ? tasks.reduce((count, task) => (task.status === "working" ? count + 1 : count), 0)
     : 0
-  const interactive = ownedByViewer && activeTaskCount > 0
+  const interactive = allowInteractive && ownedByViewer && activeTaskCount > 0
+  const showActiveCount = ownedByViewer && activeTaskCount > 0
 
   const badgeClasses = cn(
     "inline-flex min-h-5 max-w-full shrink-0 self-center items-center gap-1 rounded-full bg-transparent text-xs font-medium leading-normal whitespace-nowrap text-muted-foreground select-none",
@@ -64,11 +67,21 @@ export function BotWorkingBadgeView({
         data-slot="bot-working-badge"
         data-interactive="false"
         data-testid={tid.botWorkingHeaderBadge(botId)}
-        aria-label={`${authorName}: ${label}`}
+        aria-label={
+          showActiveCount
+            ? `${authorName}: ${label} · ${activeTaskCount} parallel ${activeTaskCount === 1 ? "task" : "tasks"}`
+            : `${authorName}: ${label}`
+        }
         className={badgeClasses}
       >
         {led}
         <span data-slot="bot-working-badge-label" className="max-w-36 truncate leading-normal">{label}</span>
+        {showActiveCount && (
+          <>
+            <span aria-hidden="true" className="shrink-0 font-normal opacity-45">·</span>
+            <span className="shrink-0 font-mono text-xs font-semibold leading-normal text-foreground/85 tabular-nums">{activeTaskCount}</span>
+          </>
+        )}
       </span>
     )
   }
@@ -132,6 +145,7 @@ export function BotWorkingBadge({
   userId,
   authorName,
   viewerUserId,
+  interactive,
   side,
   align,
   className,
@@ -139,6 +153,7 @@ export function BotWorkingBadge({
   userId: string | null | undefined
   authorName: string
   viewerUserId?: string | null
+  interactive?: boolean
   side?: "top" | "bottom" | "left" | "right"
   align?: "start" | "center" | "end"
   className?: string
@@ -153,6 +168,7 @@ export function BotWorkingBadge({
       statusLabel={statusLabel}
       tasks={tasks}
       ownedByViewer={ownedByViewer}
+      interactive={interactive}
       side={side}
       align={align}
       className={className}

@@ -2054,6 +2054,20 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/channels/dm/dm-sidebar-bot-tasks.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-botworkingbadge--dm-sidebar-folder-specimen",
+        "region": "Collapsible DM sidebar parallel tasks folder"
+      },
+      {
+        "story": "web-business-botworkingbadge--all-live-surfaces-showcase",
+        "region": "DM sidebar with expanded owner bot folder"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/channels/dm/dm-sidebar.tsx": {
     "kind": "composition",
     "examples": [

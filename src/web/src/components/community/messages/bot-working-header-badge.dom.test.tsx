@@ -290,22 +290,47 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(onOpenProfile).toHaveBeenCalledWith("Evan You", expect.anything(), undefined, "bot_evan")
   })
 
-  it("renders sibling badge on line 2 of DmSidebar (zero nested button in link) and inline in DmHeader", () => {
+  it("renders static line-2 badge and collapsible parallel tasks folder on DmSidebar for owner bots only, with Show more / Show fewer above 5 tasks", () => {
+    const sevenTasks = Array.from({ length: 7 }, (_, idx) => ({
+      id: `c_dm0000000000000${idx + 1}`,
+      purpose: idx < 3 ? `Active parallel task ${idx + 1}` : `Idle background task ${idx + 1}`,
+      status: (idx < 3 ? "working" : "idle") as "working" | "idle",
+      createdAt: "2026-12-13T10:00:00.000Z",
+      workingSince: idx < 3 ? "2026-12-13T10:01:00.000Z" : null,
+    }))
     const { registry } = createRegistryWithBot({
       viewerId: "u_owner",
       ownerId: "u_owner",
       working: true,
-      statusEmoji: "🌙",
-      statusText: "Wrapping up",
-      clones: [{
-        id: "c_dm00000000000001",
-        purpose: "DM sidebar live status task",
-        status: "working",
-        createdAt: "2026-12-13T10:00:00.000Z",
-      }],
+      statusEmoji: "🧠",
+      statusText: "Thinking",
+      clones: sevenTasks,
     })
+    writeCommunityCollectionChanges(registry, "profiles", [{
+      id: "bot_other",
+      name: "Alli",
+      discriminator: "6011",
+      avatar: null,
+      avatarVersion: 1,
+      statusEmoji: "🛠️",
+      statusText: "Cooking",
+      kind: "bot",
+      ownerUserId: "u_someone_else",
+      ownedByViewer: false,
+      botRuntime: "claude",
+      presence: "online",
+    }])
+    registry.runtime.ws.actions.setPresence("bot_other", "online")
+    registry.runtime.ws.actions.setBotActivity("bot_other", "🛠️", "Cooking")
+    registry.runtime.ws.actions.setBotClones("bot_other", [{
+      id: "c_private000000000",
+      purpose: "Should never leak to non-owner",
+      status: "working",
+      createdAt: "2026-12-13T10:00:00.000Z",
+    }])
+
     const onPickDm = vi.fn()
-    const botDm: DM = {
+    const ownerBotDm: DM = {
       id: "dm_evan",
       userId: "bot_evan",
       name: "Evan You",
@@ -315,19 +340,30 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
       status: "online",
       preview: "Old preview message",
     }
+    const otherBotDm: DM = {
+      id: "dm_alli",
+      userId: "bot_other",
+      name: "Alli",
+      discriminator: "6011",
+      avatar: "A",
+      avatarVersion: 1,
+      status: "online",
+      preview: "Other preview",
+    }
 
     const renderer = renderDom(
       <CommunityDbProvider registry={registry}>
         <DmSidebar
-          dms={[botDm]}
+          dms={[ownerBotDm, otherBotDm]}
           activeDm={null}
           onPickDm={onPickDm}
           onShowFriends={vi.fn()}
         />
-        <DmHeader dm={botDm} titleState="ready" />
+        <DmHeader dm={ownerBotDm} titleState="ready" />
       </CommunityDbProvider>,
     )
 
+    // Owner bot DM row: zero nested button inside <a>, static line-2 badge shows status + count
     const dmLink = renderer.getByTestId(tid.dmRow("dm_evan"))
     expect(dmLink.tagName).toBe("A")
     expect(dmLink.textContent).not.toContain("Old preview message")
@@ -335,14 +371,54 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
 
     const badges = renderer.getAllByTestId(tid.botWorkingHeaderBadge("bot_evan"))
     expect(badges).toHaveLength(2)
-    expect(badges[0]).toHaveTextContent("Wrapping up")
-    expect(badges[0]).toHaveTextContent("1")
-    expect(badges[1]).toHaveTextContent("Wrapping up")
-    expect(badges[1]).toHaveTextContent("1")
+    expect(badges[0]!.tagName).toBe("SPAN")
+    expect(badges[0]).toHaveAttribute("data-interactive", "false")
+    expect(badges[0]).toHaveTextContent("Thinking")
+    expect(badges[0]).toHaveTextContent("3")
+    expect(badges[1]!.tagName).toBe("BUTTON")
+    expect(badges[1]).toHaveAttribute("data-interactive", "true")
 
-    fireEvent.click(badges[0]!)
+    // Non-owner bot DM row: static Cooking badge, zero count, zero chevron, zero folder
+    const otherBadge = renderer.getByTestId(tid.botWorkingHeaderBadge("bot_other"))
+    expect(otherBadge.tagName).toBe("SPAN")
+    expect(otherBadge.textContent).toBe("Cooking")
+    expect(renderer.queryByTestId(tid.dmBotTasksToggle("bot_other"))).toBeNull()
+    expect(renderer.queryByTestId(tid.dmBotTasksFolder("bot_other"))).toBeNull()
+
+    // Owner bot chevron starts collapsed; clicking expands folder without navigating
+    const toggle = renderer.getByTestId(tid.dmBotTasksToggle("bot_evan"))
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(renderer.queryByTestId(tid.dmBotTasksFolder("bot_evan"))).toBeNull()
+
+    fireEvent.click(toggle)
     expect(onPickDm).not.toHaveBeenCalled()
-    expect(screen.getByTestId(tid.botWorkingPopover("bot_evan"))).toHaveTextContent("DM sidebar live status task")
+    expect(toggle).toHaveAttribute("aria-expanded", "true")
+
+    const folder = renderer.getByTestId(tid.dmBotTasksFolder("bot_evan"))
+    const initialRows = folder.querySelectorAll('[data-slot="dm-bot-tasks-row"]')
+    expect(initialRows).toHaveLength(5)
+    expect(initialRows[0]).toHaveAttribute("data-task-status", "working")
+    expect(initialRows[0]!.querySelector('[data-slot="dm-bot-task-spinner"]')).not.toBeNull()
+    expect(initialRows[3]).toHaveAttribute("data-task-status", "idle")
+    expect(initialRows[3]!.querySelector('[data-slot="dm-bot-task-idle-dot"]')).not.toBeNull()
+
+    // Show more expands from 5 -> 7; Show fewer collapses back to 5
+    const showMore = renderer.getByTestId(tid.dmBotTasksShowMore("bot_evan"))
+    expect(showMore).toHaveTextContent("Show more")
+    fireEvent.click(showMore)
+    expect(folder.querySelectorAll('[data-slot="dm-bot-tasks-row"]')).toHaveLength(7)
+    expect(showMore).toHaveTextContent("Show fewer")
+    fireEvent.click(showMore)
+    expect(folder.querySelectorAll('[data-slot="dm-bot-tasks-row"]')).toHaveLength(5)
+
+    // Clicking chevron again collapses folder cleanly
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(renderer.queryByTestId(tid.dmBotTasksFolder("bot_evan"))).toBeNull()
+
+    // DM header badge still opens Parallel tasks popover
+    fireEvent.click(badges[1]!)
+    expect(screen.getByTestId(tid.botWorkingPopover("bot_evan"))).toHaveTextContent("Active parallel task 1")
   })
 
   it("hides when idle, falls back to Working when statusLabel is empty, and keeps descender-safe leading-normal", () => {

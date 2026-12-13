@@ -1,18 +1,19 @@
 import { useEffect, type ReactNode } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { expect, fn } from "storybook/test"
+import { expect, fn, userEvent, waitFor } from "storybook/test"
 import { Fixtures } from "../../../web/src/app/brand-visual/app-components"
 import { CommunityPreviewNavigation } from "../../../web/src/components/community/shell/community-preview-navigation"
 import { useOptionalCommunityDbRegistry } from "../../../web/src/lib/community-db/projections"
 import { CommunityPreviewProfileOwner } from "../../../web/src/stores/community/profile-preview"
 import { Message } from "../../../web/src/components/community/messages/message"
-import { MemberList } from "../../../web/src/components/community/members/member-list"
 import { DmSidebar } from "../../../web/src/components/community/channels/dm/dm-sidebar"
+import { DmSidebarBotTasksFolder } from "../../../web/src/components/community/channels/dm/dm-sidebar-bot-tasks"
 import { DmHeader } from "../../../web/src/components/community/channels/dm/dm-header"
 import { BotWorkingBadgeView } from "../../../web/src/components/community/social/bot-working-badge"
 import { BotParallelTasksList } from "../../../web/src/components/community/social/bot-parallel-tasks-list"
 import { BotMarkStickerView } from "../../../web/src/components/community/social/bot-mark-sticker"
-import type { CommunityProfile, DM, Member } from "../../../web/src/lib/community/models/people"
+import { tid } from "../../../web/src/lib/community/testids"
+import type { CommunityProfile, DM } from "../../../web/src/lib/community/models/people"
 import type { RenderMsg } from "../../../web/src/lib/community/models/message"
 
 const SHOWCASE_NOW_MS = Date.now()
@@ -21,7 +22,7 @@ const minsAgo = (mins: number) => new Date(SHOWCASE_NOW_MS - mins * 60_000).toIS
 const SAMPLE_PARALLEL_TASKS = [
   {
     id: "c_0123456789abcdef",
-    purpose: "Sync BotWorkingBadge across DM sidebar, DM header & Member list",
+    purpose: "Sync collapsible parallel tasks folder in DM sidebar and Ghost badge in DM header",
     status: "working" as const,
     createdAt: minsAgo(6),
     workingSince: minsAgo(4),
@@ -31,15 +32,66 @@ const SAMPLE_PARALLEL_TASKS = [
     id: "c_1122334455667788",
     purpose: "Verify WS-DO owner-only clone isolation & auth hydration",
     status: "working" as const,
-    createdAt: minsAgo(3),
+    createdAt: minsAgo(4),
     workingSince: minsAgo(2),
     model: null,
   },
   {
+    id: "c_2233445566778899",
+    purpose: "Audit descender legibility and dark-mode contrast tokens",
+    status: "working" as const,
+    createdAt: minsAgo(2),
+    workingSince: minsAgo(1),
+    model: null,
+  },
+  {
     id: "c_fedcba9876543210",
-    purpose: "Archive earlier Milestone 1 audit notes",
+    purpose: "Archive earlier Milestone 1 protocol audit notes",
     status: "idle" as const,
     createdAt: minsAgo(25),
+    workingSince: null,
+    model: null,
+  },
+  {
+    id: "c_3344556677889900",
+    purpose: "Prepare Storybook showcase visual regression checks",
+    status: "idle" as const,
+    createdAt: minsAgo(38),
+    workingSince: null,
+    model: null,
+  },
+  {
+    id: "c_4455667788990011",
+    purpose: "Verify virtualizer row height measurement on folder toggle",
+    status: "idle" as const,
+    createdAt: minsAgo(52),
+    workingSince: null,
+    model: null,
+  },
+  {
+    id: "c_5566778899001122",
+    purpose: "Document WS contract v17 additive event fingerprint",
+    status: "idle" as const,
+    createdAt: minsAgo(74),
+    workingSince: null,
+    model: null,
+  },
+]
+
+const IDLE_BOT_TASKS = [
+  {
+    id: "c_idle000000000001",
+    purpose: "Wait for follow-up review notes on PR #2043",
+    status: "idle" as const,
+    createdAt: minsAgo(18),
+    workingSince: null,
+    model: null,
+  },
+  {
+    id: "c_idle000000000002",
+    purpose: "Cached unit test timing baseline",
+    status: "idle" as const,
+    createdAt: minsAgo(45),
     workingSince: null,
     model: null,
   },
@@ -52,7 +104,7 @@ const SAMPLE_MARKS = [
     serverId: "srv-1",
     channel: "gus-uiux",
     channelId: "ch-1",
-    note: "Aligned **Parallel tasks** rows and **Bot log** with the canonical `Following` tray layout (`Running` / `Idle` badges, zero model clutter, live identity surfaces only).",
+    note: "Aligned **Parallel tasks** rows and **Bot log** with the canonical `Following` tray layout (`Running` / `Idle` badges, zero model clutter, DM sidebar + DM header only).",
     markedAt: minsAgo(12),
     noteUpdatedAt: minsAgo(10),
     m: {
@@ -61,7 +113,7 @@ const SAMPLE_MARKS = [
       authorId: "u_gus",
       authorName: "Gus",
       authorAvatar: "G",
-      content: "Reuse the Following table layout for Parallel tasks and keep badges off historical messages.",
+      content: "Expand my own bot's DM sidebar row like a collapsible folder showing each task's description and working/idle state.",
       createdAt: minsAgo(15),
     },
   },
@@ -71,7 +123,7 @@ const SAMPLE_MARKS = [
     serverId: "srv-1",
     channel: "engineering",
     channelId: "ch-2",
-    note: "Confirmed `BUSINESS_SCHEMA_VERSION` stays at `16` with `0` D1 migrations and strict owner-only WS routing.",
+    note: "Bumped `BUSINESS_SCHEMA_VERSION` from `16` to `17` per the WS contract lock with `0` D1 migrations and strict owner-only WS routing.",
     markedAt: minsAgo(35),
     noteUpdatedAt: minsAgo(32),
     m: {
@@ -91,6 +143,15 @@ const SHOWCASE_PROFILES: ReadonlyMap<string, CommunityProfile> = new Map([
     id: "u_gus",
     name: "Gus",
     discriminator: "1813",
+    avatar: null,
+    avatarVersion: 1,
+    kind: "human",
+    presence: "online",
+  }],
+  ["u_maya", {
+    id: "u_maya",
+    name: "Maya",
+    discriminator: "2048",
     avatar: null,
     avatarVersion: 1,
     kind: "human",
@@ -149,7 +210,17 @@ const SHOWCASE_DMS: DM[] = [
     avatar: "E",
     avatarVersion: 1,
     status: "online",
-    preview: "Milestone 2B ready for visual QA",
+    preview: "Collapsible DM sidebar folder ready for visual QA",
+  },
+  {
+    id: "dm_idle",
+    userId: "bot_idle",
+    name: "Review Bot",
+    discriminator: "4201",
+    avatar: "R",
+    avatarVersion: 1,
+    status: "online",
+    preview: "All 33 contract checks passed",
   },
   {
     id: "dm_alli",
@@ -162,70 +233,14 @@ const SHOWCASE_DMS: DM[] = [
     preview: "Checking dark mode contrast",
   },
   {
-    id: "dm_idle",
-    userId: "bot_idle",
-    name: "Review Bot",
-    discriminator: "4201",
-    avatar: "R",
+    id: "dm_maya",
+    userId: "u_maya",
+    name: "Maya",
+    discriminator: "2048",
+    avatar: "M",
     avatarVersion: 1,
     status: "online",
-    preview: "All 33 contract checks passed",
-  },
-]
-
-const SHOWCASE_MEMBERS: Member[] = [
-  {
-    id: "mem_gus",
-    userId: "u_gus",
-    name: "Gus",
-    discriminator: "1813",
-    avatar: "G",
-    avatarVersion: 1,
-    role: "owner",
-    isCreator: true,
-    status: "online",
-    sub: "Reviewing UI/UX",
-    kind: "human",
-  },
-  {
-    id: "mem_evan",
-    userId: "bot_evan",
-    name: "Evan You",
-    discriminator: "6524",
-    avatar: "E",
-    avatarVersion: 1,
-    role: "member",
-    status: "online",
-    sub: "",
-    statusEmoji: "🧠",
-    statusText: "Thinking",
-    kind: "bot",
-  },
-  {
-    id: "mem_alli",
-    userId: "bot_alli",
-    name: "Alli",
-    discriminator: "6011",
-    avatar: "A",
-    avatarVersion: 1,
-    role: "member",
-    status: "online",
-    sub: "",
-    statusEmoji: "🛠️",
-    statusText: "Cooking",
-    kind: "bot",
-  },
-  {
-    id: "mem_idle",
-    userId: "bot_idle",
-    name: "Review Bot",
-    discriminator: "4201",
-    avatar: "R",
-    avatarVersion: 1,
-    role: "member",
-    status: "online",
-    sub: "Ready for PR checks",
-    kind: "bot",
+    preview: "Looks clean on both themes",
   },
 ]
 
@@ -237,7 +252,7 @@ const SHOWCASE_MESSAGES: RenderMsg[] = [
     authorName: "Gus",
     authorAvatar: "G",
     type: "chat",
-    content: "Keep message history and member list clean; mount the live Ghost status badge only on DM Sidebar and DM Header, with a Following-style Parallel tasks table.",
+    content: "Keep message history and member list clean; let my own bot's DM sidebar row expand inline to show each parallel task's description and working/idle status.",
     createdAt: minsAgo(8),
     grouped: false,
     reactions: [],
@@ -251,7 +266,7 @@ const SHOWCASE_MESSAGES: RenderMsg[] = [
     authorName: "Evan You",
     authorAvatar: "E",
     type: "chat",
-    content: "Done — message history and member list stay completely clean, while **DM Sidebar** and **DM Header** reflect live status in real time.",
+    content: "Done — expand **Evan You** in the DM sidebar to inspect spinning working rings and muted idle dots, or click `Thinking · 3 ›` in the DM header for the 2-line **Parallel tasks** popover.",
     createdAt: minsAgo(6),
     grouped: false,
     reactions: [],
@@ -265,22 +280,8 @@ const SHOWCASE_MESSAGES: RenderMsg[] = [
     authorName: "Alli",
     authorAvatar: "A",
     type: "chat",
-    content: "Non-owner view stays whisper-quiet: static Ghost `Cooking` on live identity surfaces with zero parallel count and no popover trigger.",
+    content: "Non-owner view stays whisper-quiet: static Ghost `Cooking` on DM sidebar and DM header with zero chevron, zero folder, and zero parallel count.",
     createdAt: minsAgo(4),
-    grouped: false,
-    reactions: [],
-    attachments: [],
-    embeds: [],
-  },
-  {
-    id: "m4",
-    seq: 4,
-    authorId: "bot_evan",
-    authorName: "Evan You",
-    authorAvatar: "E",
-    type: "chat",
-    content: "Click `Thinking · 2 ›` in the DM header or DM sidebar to open the `Following`-style **Parallel tasks** popover.",
-    createdAt: minsAgo(2),
     grouped: false,
     reactions: [],
     attachments: [],
@@ -292,6 +293,7 @@ function SeedBotClones({ children }: { children: ReactNode }) {
   const registry = useOptionalCommunityDbRegistry()
   useEffect(() => {
     registry?.runtime.ws.actions.setBotClones("bot_evan", SAMPLE_PARALLEL_TASKS)
+    registry?.runtime.ws.actions.setBotClones("bot_idle", IDLE_BOT_TASKS)
   }, [registry])
   return <>{children}</>
 }
@@ -316,7 +318,7 @@ const meta = {
     layout: "padded",
     docs: {
       description: {
-        component: "Whisper-quiet Ghost working badge displaying live bot statusText (+ parallel count and Following-style Parallel tasks Popover for owners), mounted on DM sidebar and DM header.",
+        component: "Whisper-quiet Ghost working badge and owner-only collapsible DM sidebar parallel tasks folder, mounted on DM sidebar and DM header.",
       },
     },
   },
@@ -355,9 +357,21 @@ export const ParallelTasksListSpecimen: Story = {
   render: () => (
     <div className="max-w-sm overflow-hidden rounded-2xl bg-popover shadow-(--e2) ring-1 ring-foreground/10">
       <BotParallelTasksList
-        tasks={SAMPLE_PARALLEL_TASKS}
+        tasks={SAMPLE_PARALLEL_TASKS.slice(0, 3)}
         nowMs={SHOWCASE_NOW_MS}
         compact
+      />
+    </div>
+  ),
+}
+
+export const DmSidebarFolderSpecimen: Story = {
+  render: () => (
+    <div className="w-64 rounded-xl border border-border bg-sidebar py-2 text-foreground">
+      <DmSidebarBotTasksFolder
+        botId="bot_evan"
+        tasks={SAMPLE_PARALLEL_TASKS}
+        expanded={true}
       />
     </div>
   ),
@@ -368,8 +382,8 @@ export const AllLiveSurfacesShowcase: Story = {
   render: () => (
     <ShowcaseShell>
       <div className="min-h-screen bg-background p-6 text-foreground">
-        <div className="mx-auto grid max-w-6xl grid-cols-[248px_minmax(0,1fr)_260px] overflow-hidden rounded-2xl border border-border bg-background shadow-sm">
-          {/* Live Surface 1: DM Sidebar (line 2 Ghost badge replacing preview) */}
+        <div className="mx-auto grid max-w-5xl grid-cols-[264px_minmax(0,1fr)] overflow-hidden rounded-2xl border border-border bg-background shadow-sm">
+          {/* Live Surface 1: DM Sidebar with collapsible owner bot folder */}
           <div className="flex min-h-155 flex-col border-r border-border bg-sidebar">
             <div className="border-b border-border px-3 py-2.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
               DM Sidebar
@@ -382,7 +396,7 @@ export const AllLiveSurfacesShowcase: Story = {
             />
           </div>
 
-          {/* Live Surface 2: DM Header (inline Ghost badge) + Clean Message History (no badges) */}
+          {/* Live Surface 2: DM Header (owner clickable Ghost badge + non-owner comparison) & clean messages */}
           <div className="flex min-w-0 flex-col bg-background">
             <DmHeader dm={SHOWCASE_DMS[0]!} titleState="ready" />
             <div className="flex flex-1 flex-col gap-1 px-2 py-4">
@@ -395,22 +409,29 @@ export const AllLiveSurfacesShowcase: Story = {
                 />
               ))}
             </div>
-          </div>
-
-          {/* Untouched Member List (zero working badge) */}
-          <div className="flex min-h-155 flex-col border-l border-border bg-sidebar">
-            <div className="border-b border-border px-3 py-2.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-              Member List
+            <div className="border-t border-border">
+              <div className="px-4 pt-2 font-mono text-[11px] text-muted-foreground">
+                Non-owner DM Header comparison (static Ghost status, zero count)
+              </div>
+              <DmHeader dm={SHOWCASE_DMS[2]!} titleState="ready" />
             </div>
-            <MemberList
-              members={SHOWCASE_MEMBERS}
-              onOpenProfile={fn()}
-            />
           </div>
         </div>
       </div>
     </ShowcaseShell>
   ),
+  play: async ({ canvasElement }) => {
+    const button = await waitFor(() => {
+      const el = canvasElement.querySelector<HTMLButtonElement>(`[data-testid="${tid.dmBotTasksToggle("bot_evan")}"]`)
+      if (!el) throw new Error("Waiting for bot_evan folder toggle")
+      return el
+    })
+    if (button.getAttribute("aria-expanded") !== "true") {
+      await userEvent.click(button)
+    }
+    const folder = canvasElement.querySelector(`[data-testid="${tid.dmBotTasksFolder("bot_evan")}"]`)
+    await expect(folder).not.toBeNull()
+  },
 }
 
 export const BotLogRedesignShowcase: Story = {
@@ -431,7 +452,7 @@ export const BotLogRedesignShowcase: Story = {
                 stopPending={false}
                 onStop={fn()}
                 marks={SAMPLE_MARKS}
-                parallelTasks={SAMPLE_PARALLEL_TASKS}
+                parallelTasks={SAMPLE_PARALLEL_TASKS.slice(0, 4)}
                 nowMs={SHOWCASE_NOW_MS}
                 isLoading={false}
                 isError={false}
@@ -451,7 +472,7 @@ export const BotLogRedesignShowcase: Story = {
                 stopPending={false}
                 onStop={fn()}
                 marks={SAMPLE_MARKS}
-                parallelTasks={SAMPLE_PARALLEL_TASKS}
+                parallelTasks={SAMPLE_PARALLEL_TASKS.slice(0, 4)}
                 nowMs={SHOWCASE_NOW_MS}
                 isLoading={false}
                 isError={false}
@@ -475,20 +496,21 @@ export const MobileShowcase: Story = {
           onBack={fn()}
           titleState="ready"
         />
-        <div className="flex flex-col gap-1 px-1 py-3">
-          <Message
-            m={SHOWCASE_MESSAGES[1]!}
-            viewerUserId="u_gus"
-            onOpenProfile={fn()}
-          />
-          <Message
-            m={SHOWCASE_MESSAGES[2]!}
-            viewerUserId="u_gus"
-            onOpenProfile={fn()}
-          />
+        <div className="border-b border-border bg-sidebar">
+          <div className="px-3 pt-2 font-mono text-[11px] text-muted-foreground">
+            DM Sidebar · owner bot folder
+          </div>
+          <div className="h-84">
+            <DmSidebar
+              dms={SHOWCASE_DMS}
+              activeDm="dm_evan"
+              onPickDm={fn()}
+              onShowFriends={fn()}
+            />
+          </div>
         </div>
-        <div className="px-3 pb-6">
-          <div className="h-90">
+        <div className="px-3 py-4">
+          <div className="h-84">
             <BotMarkStickerView
               botId="bot_evan"
               active={true}
@@ -496,7 +518,7 @@ export const MobileShowcase: Story = {
               stopPending={false}
               onStop={fn()}
               marks={SAMPLE_MARKS}
-              parallelTasks={SAMPLE_PARALLEL_TASKS}
+              parallelTasks={SAMPLE_PARALLEL_TASKS.slice(0, 4)}
               nowMs={SHOWCASE_NOW_MS}
               isLoading={false}
               isError={false}
@@ -507,6 +529,16 @@ export const MobileShowcase: Story = {
       </div>
     </ShowcaseShell>
   ),
+  play: async ({ canvasElement }) => {
+    const button = await waitFor(() => {
+      const el = canvasElement.querySelector<HTMLButtonElement>(`[data-testid="${tid.dmBotTasksToggle("bot_evan")}"]`)
+      if (!el) throw new Error("Waiting for mobile bot_evan folder toggle")
+      return el
+    })
+    if (button.getAttribute("aria-expanded") !== "true") {
+      await userEvent.click(button)
+    }
+  },
 }
 
 export const DescenderAuditShowcase: Story = {
@@ -544,7 +576,7 @@ export const DescenderAuditShowcase: Story = {
             </div>
           </div>
 
-          <div className="grid grid-cols-[260px_260px_375px] items-start gap-5">
+          <div className="grid grid-cols-[260px_375px] items-start gap-5">
             <div className="overflow-hidden rounded-xl border border-border bg-sidebar">
               <div className="border-b border-border px-3 py-2 font-mono text-xs text-muted-foreground">
                 DM Sidebar
@@ -554,16 +586,6 @@ export const DescenderAuditShowcase: Story = {
                 activeDm="dm_evan"
                 onPickDm={fn()}
                 onShowFriends={fn()}
-              />
-            </div>
-
-            <div className="overflow-hidden rounded-xl border border-border bg-sidebar">
-              <div className="border-b border-border px-3 py-2 font-mono text-xs text-muted-foreground">
-                Member List
-              </div>
-              <MemberList
-                members={SHOWCASE_MEMBERS}
-                onOpenProfile={fn()}
               />
             </div>
 
@@ -618,7 +640,7 @@ export const BadgeAndRedesignedBotLog: Story = {
           authorName="Evan You"
           isWorking={true}
           statusLabel="Thinking"
-          tasks={SAMPLE_PARALLEL_TASKS}
+          tasks={SAMPLE_PARALLEL_TASKS.slice(0, 4)}
           ownedByViewer={true}
           nowMs={SHOWCASE_NOW_MS}
         />
@@ -630,7 +652,7 @@ export const BadgeAndRedesignedBotLog: Story = {
         stopPending={false}
         onStop={fn()}
         marks={SAMPLE_MARKS}
-        parallelTasks={SAMPLE_PARALLEL_TASKS}
+        parallelTasks={SAMPLE_PARALLEL_TASKS.slice(0, 4)}
         nowMs={SHOWCASE_NOW_MS}
         isLoading={false}
         isError={false}
