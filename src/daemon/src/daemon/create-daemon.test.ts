@@ -3914,7 +3914,11 @@ describe("createDaemon — inactive bot PII management", () => {
       expect(listed.status).toBe("complete");
       expect(listed.snapshot?.plugins).toHaveLength(5);
       expect(await credentialProxyHarness.pii!.local("inactive", { action: "list" })).toMatchObject({ revision: 0, plugins: expect.any(Array) });
-      expect(await credentialProxyHarness.pii!.filterWithResult("inactive", "person@company.cn")).toEqual({ text: "[REDACTED_EMAIL]", triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }] });
+      expect(await credentialProxyHarness.pii!.filterWithResult("inactive", "person@company.cn")).toEqual({
+        text: "[REDACTED_EMAIL]",
+        triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }],
+        spans: [{ start: 0, end: 16, filterId: "builtin.emails", filterName: "Email addresses" }],
+      });
       const configFile = join(workingDirectoryBase, "inactive", "pii", "pipelines.json");
       const configuration = readFileSync(configFile, "utf8");
       expect(await manage("preview", { action: "preview", text: "person@company.cn", expectedRevision: 0 }))

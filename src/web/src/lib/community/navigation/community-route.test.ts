@@ -385,10 +385,14 @@ describe("complete authenticated route consumer selection", () => {
     expect(pending.sidebar).toEqual({ kind: "keep" })
   })
 
-  it("builds canonical Privacy deep links with optional encoded bot id", () => {
+  it("builds canonical Privacy deep links with optional encoded bot and filter ids", () => {
     expect(privacyHref()).toBe("/c/me/privacy")
     expect(privacyHref("  ")).toBe("/c/me/privacy")
     expect(privacyHref("bot_1")).toBe("/c/me/privacy?bot=bot_1")
     expect(privacyHref("bot/1?x")).toBe("/c/me/privacy?bot=bot%2F1%3Fx")
+    expect(privacyHref("bot_1", "builtin.emails")).toBe("/c/me/privacy?bot=bot_1&filter=builtin.emails")
+    expect(privacyHref("bot_1", "  ")).toBe("/c/me/privacy?bot=bot_1")
+    expect(privacyHref("bot_1", "filter/a&b")).toBe("/c/me/privacy?bot=bot_1&filter=filter%2Fa%26b")
+    expect(privacyHref(undefined, "f1")).toBe("/c/me/privacy?filter=f1")
   })
 })

@@ -47,4 +47,39 @@ describe("PII plugin controls", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete filter" }))
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
   })
+
+  it("highlights and scrolls matching filter row into view, dismisses on interaction, and no-ops cleanly when unknown", () => {
+    const scrollIntoView = vi.fn()
+    const onDismissHighlight = vi.fn()
+    const input = props()
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollIntoView
+    try {
+      const view = render(
+        <BotPiiList {...input} highlightedFilterId="email" onDismissHighlight={onDismissHighlight} />,
+      )
+      const emailRow = screen.getByTestId("pii-plugin-email")
+      const secretsRow = screen.getByTestId("pii-plugin-secrets")
+      expect(emailRow).toHaveAttribute("data-highlighted", "true")
+      expect(secretsRow).not.toHaveAttribute("data-highlighted")
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        behavior: expect.stringMatching(/^(smooth|auto)$/),
+        block: "center",
+      })
+
+      // Interacting with the highlighted filter dismisses highlight.
+      fireEvent.pointerDown(emailRow)
+      expect(onDismissHighlight).toHaveBeenCalledTimes(1)
+
+      // Unknown / deleted filter id is a graceful no-op (zero highlight, zero scroll).
+      scrollIntoView.mockClear()
+      view.rerender(<BotPiiList {...input} highlightedFilterId="deleted-filter" onDismissHighlight={onDismissHighlight} />)
+      expect(screen.getByTestId("pii-plugin-email")).not.toHaveAttribute("data-highlighted")
+      expect(screen.getByTestId("pii-plugin-secrets")).not.toHaveAttribute("data-highlighted")
+      expect(scrollIntoView).not.toHaveBeenCalled()
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView
+    }
+  })
 })

@@ -166,11 +166,12 @@ export async function filterPiiRequest(
   channel?: string;
 }> {
   const body = await readJson(request);
-  // Strip proxy-only `ack` and caller-supplied `ackCursors` before schema
+  // Strip proxy-only `ack` and caller-supplied `ackCursors`/`piiSpans` before schema
   // validation so `piiSend` and non-PII send handle them identically.
   const rawAck = body.ack;
   delete body.ack;
   delete body.ackCursors;
+  delete body.piiSpans;
   const channel = typeof body.channel === "string" && body.channel.trim().length > 0 ? body.channel : undefined;
   const content = body.content;
   if (!content || typeof content !== "object" || Array.isArray(content)
@@ -192,9 +193,12 @@ export async function filterPiiRequest(
       ...(channel ? { channel } : {}),
     };
   }
-  const { text, triggeredFilters } = await pii.filterWithResult(botId, (content as { text?: string }).text ?? "");
+  const { text, triggeredFilters, spans } = await pii.filterWithResult(botId, (content as { text?: string }).text ?? "");
   if (Buffer.byteLength(text, "utf8") > PII_TEXT_MAX_BYTES) throw new PiiError("PII_OUTPUT_TOO_LARGE");
   body.content = { ...content, text };
+  if (spans && spans.length > 0 && text.length > 0) {
+    body.piiSpans = spans;
+  }
   if (!CommunityAgentSendRequestSchema.safeParse(body).success) throw new PiiError("PII_INVALID_RESULT");
   return {
     bodyObj: body,

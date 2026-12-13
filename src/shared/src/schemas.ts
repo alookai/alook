@@ -6,6 +6,10 @@ import { DiagnosticReportIdSchema } from "./contracts/diagnostics-contract";
 import { AGENT_EVENT_PROMPT_MAX_LENGTH, BOT_AUDIT_TEXT_MAX_BYTES } from "./community/cli-contract";
 import { DecisionCardInputSchema } from "./community/decision-card";
 import {
+  PiiRedactionSpansInputSchema,
+  validatePiiRedactionSpansForContent,
+} from "./community/pii-redactions";
+import {
   DAILY_TOKEN_USAGE_WINDOW_DAYS,
   DailyUsageSnapshotSchema,
   ProviderQuotaSnapshotListSchema,
@@ -455,12 +459,20 @@ export const CommunityAgentSendRequestSchema = z
     replyToSeq: CommunityAgentPositiveSeqSchema.optional(),
     force: z.boolean().optional(),
     nonce: z.string().min(1).max(128).optional(),
+    piiSpans: PiiRedactionSpansInputSchema.optional(),
   })
   .superRefine((d, ctx) => {
     if (d.page && (!d.nonce || d.question)) {
       ctx.addIssue({ code: "custom", path: ["page"], message: "Page publication requires a nonce and cannot include a decision card" });
     }
     if (d.question !== undefined) {
+      if (d.piiSpans !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["piiSpans"],
+          message: "decision card messages cannot include piiSpans",
+        });
+      }
       if (d.attachments.length > 0) {
         ctx.addIssue({
           code: "custom",
@@ -476,6 +488,13 @@ export const CommunityAgentSendRequestSchema = z
         });
       }
       return;
+    }
+    if (d.piiSpans !== undefined && !validatePiiRedactionSpansForContent(d.piiSpans, d.content.text.length)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["piiSpans"],
+        message: "piiSpans must stay within content.text bounds",
+      });
     }
     if (d.content.text.trim().length === 0 && d.attachments.length === 0) {
       ctx.addIssue({

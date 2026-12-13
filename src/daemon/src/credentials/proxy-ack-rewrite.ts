@@ -173,14 +173,15 @@ export async function prepareRequestBodyAndAckState(params: {
         }
         const hasRawAck = "ack" in bodyObj;
         const hasRawAckCursors = "ackCursors" in bodyObj;
-        if (hasRawAck || hasRawAckCursors || hasUtf8Bom) {
+        const hasRawPiiSpans = isCommunitySend && "piiSpans" in bodyObj;
+        if (hasRawAck || hasRawAckCursors || hasRawPiiSpans || hasUtf8Bom) {
           const rawAck = bodyObj.ack;
           const rewritten: Record<string, unknown> = { ...bodyObj };
-          // Never pass caller-supplied raw `ackCursors` through the proxy;
-          // only daemon-managed beacons (gated on `"read"` capability) may
-          // populate `ackCursors`.
+          // Never pass caller-supplied raw `ackCursors` or `piiSpans` through the proxy;
+          // only daemon-managed beacons/PII filtering may populate them.
           delete rewritten.ack;
           delete rewritten.ackCursors;
+          if (isCommunitySend) delete rewritten.piiSpans;
           expandBeaconAck(rewritten, rawAck);
           filteredBody = Buffer.from(JSON.stringify(rewritten), "utf8");
         }

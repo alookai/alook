@@ -23,7 +23,15 @@ import {
 import { CodeBlockSheet } from "../media/code-block-sheet"
 import { useMessageMarkdownId } from "./message-markdown-blocks"
 
-import { REDACTED, parts, RedactedBadge } from "./redacted-text"
+import { REDACTED, parts, RedactedBadge, useRedactedContext } from "./redacted-text"
+import {
+  hasEscapedPuaLiteral,
+  hasPiiSentinel,
+  piiSpanOriginalSlice,
+  restorePiiSentinelsToOriginal,
+  splitPiiSentinels,
+  unescapeLiteralPua,
+} from "./pii-sentinel"
 export { RedactedBadge } from "./redacted-text"
 
 function codeText(node: Element | ElementContent): string {
@@ -68,26 +76,127 @@ export const redactedContentPlugin: Plugin<[], Root> = () => (tree) => {
   visit(tree)
 }
 
-function renderRedactedLines(text: string): ReactNode[] {
-  const normalized = text.endsWith("\n") ? text.slice(0, -1) : text
-  return normalized.split("\n").map((line) => (
-    line.length === 0
-      ? "\u200b"
-      : parts(line).map((value, index) => (
-          index % 2 ? <RedactedBadge key={index}>{value}</RedactedBadge> : value
+function unescapeNodeText(node: Element | ElementContent): void {
+  if (node.type === "text") {
+    node.value = unescapeLiteralPua(node.value)
+    return
+  }
+  if ("children" in node) {
+    for (const child of node.children) unescapeNodeText(child)
+  }
+}
+
+export const redactedSentinelContentPlugin: Plugin<[], Root> = () => (tree) => {
+  function visit(parent: Root | Element) {
+    const merged: Root["children"] = []
+    for (const node of parent.children) {
+      const previous = merged.at(-1)
+      if (node.type === "text" && previous?.type === "text") previous.value += node.value
+      else merged.push(node)
+    }
+    parent.children = merged.flatMap((node): ElementContent[] => {
+      if (node.type === "text") {
+        if (!hasPiiSentinel(node.value)) {
+          return [{ type: "text", value: unescapeLiteralPua(node.value) }]
+        }
+        return splitPiiSentinels(node.value).map((segment): ElementContent => (
+          segment.kind === "span"
+            ? {
+                type: "element",
+                tagName: "redacted",
+                properties: { dataPiiIdx: String(segment.index) },
+                children: [],
+              }
+            : { type: "text", value: segment.value }
         ))
+      }
+      if (node.type === "element") {
+        const classes = node.properties.className as string[] | undefined
+        if (["math", "annotation", "redacted", "redactedcode"].includes(node.tagName)) return [node]
+        if (node.tagName === "code" && classes?.some((name) => name === "language-mermaid" || name === "math-inline" || name === "math-display")) {
+          if (!classes.includes("language-mermaid")) {
+            const raw = codeText(node)
+            if (hasPiiSentinel(raw) || hasEscapedPuaLiteral(raw)) {
+              const replaced = splitPiiSentinels(raw)
+                .map((segment) => (segment.kind === "span" ? "\\text{redacted}" : segment.value))
+                .join("")
+              node.children = [{ type: "text", value: replaced }]
+            }
+          }
+          return [node]
+        }
+        if (node.tagName === "code") {
+          const raw = codeText(node)
+          if (hasPiiSentinel(raw)) {
+            const language = classes?.find((name) => name.startsWith("language-"))?.slice(9) ?? ""
+            node.tagName = "redactedcode"
+            node.properties = {
+              dataRedactedBlock: parent.type === "element" && parent.tagName === "pre" ? "1" : "0",
+              dataLanguage: language,
+              dataPiiMode: "1",
+            }
+          } else if (hasEscapedPuaLiteral(raw)) {
+            unescapeNodeText(node)
+          }
+        } else {
+          visit(node)
+        }
+        return [node]
+      }
+      return node.type === "comment" ? [node] : []
+    })
+  }
+  visit(tree)
+}
+
+function renderSentinelRedactedSegments(
+  raw: string,
+  piiSpans: ReturnType<typeof useRedactedContext>["piiSpans"],
+  originalText: string | undefined,
+): ReactNode[] {
+  return splitPiiSentinels(raw).map((segment, index) => (
+    segment.kind === "span"
+      ? (
+          <RedactedBadge key={index} piiIdx={segment.index}>
+            {piiSpanOriginalSlice(piiSpans, originalText, segment.index) ?? ""}
+          </RedactedBadge>
+        )
+      : segment.value
   ))
+}
+
+function renderRedactedLines(
+  text: string,
+  piiMode: boolean,
+  piiSpans: ReturnType<typeof useRedactedContext>["piiSpans"],
+  originalText: string | undefined,
+): ReactNode[] {
+  const normalized = text.endsWith("\n") ? text.slice(0, -1) : text
+  return normalized.split("\n").map((line) => {
+    if (line.length === 0) return "\u200b"
+    if (piiMode) {
+      return renderSentinelRedactedSegments(line, piiSpans, originalText)
+    }
+    return parts(line).map((value, index) => (
+      index % 2 ? <RedactedBadge key={index}>{value}</RedactedBadge> : value
+    ))
+  })
 }
 
 function RedactedCodeBlock({
   text,
+  rawText,
+  piiMode,
   language,
   content,
 }: {
   text: string
+  rawText: string
+  piiMode: boolean
   language: string
   content: ReactNode
 }) {
+  const { piiSpans, originalText } = useRedactedContext()
   const messageId = useMessageMarkdownId()
   const { enabled: actionsEnabled, onQuoteBlock } = useMessageBlockActions()
   const shareMode = useIsShareImage()
@@ -189,7 +298,7 @@ function RedactedCodeBlock({
         onOpenChange={setFullscreenOpen}
         code={text}
         language={language}
-        customLines={fullscreenOpen ? renderRedactedLines(text) : undefined}
+        customLines={fullscreenOpen ? renderRedactedLines(rawText, piiMode, piiSpans, originalText) : undefined}
         redacted
       />
     </div>
@@ -197,11 +306,18 @@ function RedactedCodeBlock({
 }
 
 export function RedactedCode({ children, ...props }: Record<string, unknown> & { children?: ReactNode }) {
-  const text = String(children ?? "")
-  const content = parts(text).map((value, index) => index % 2 ? <RedactedBadge key={index}>{value}</RedactedBadge> : value)
+  const { piiSpans, originalText } = useRedactedContext()
+  const rawText = String(children ?? "")
+  const piiMode = props["data-pii-mode"] === "1"
+  const restoredText = piiMode
+    ? restorePiiSentinelsToOriginal(rawText, piiSpans, originalText)
+    : rawText
+  const content = piiMode
+    ? renderSentinelRedactedSegments(rawText, piiSpans, originalText)
+    : parts(rawText).map((value, index) => index % 2 ? <RedactedBadge key={index}>{value}</RedactedBadge> : value)
   if (props["data-redacted-block"] !== "1") {
     return <code data-streamdown="inline-code" className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">{content}</code>
   }
   const language = String(props["data-language"] ?? "")
-  return <RedactedCodeBlock text={text} language={language} content={content} />
+  return <RedactedCodeBlock text={restoredText} rawText={rawText} piiMode={piiMode} language={language} content={content} />
 }

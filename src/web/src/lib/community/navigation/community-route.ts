@@ -379,9 +379,13 @@ export function dmHref(dmId: string): string {
   return `/c/me/${encodeURIComponent(dmId)}`
 }
 
-export function privacyHref(botId?: string | null): string {
-  const trimmed = botId?.trim()
-  return trimmed ? `/c/me/privacy?bot=${encodeURIComponent(trimmed)}` : "/c/me/privacy"
+export function privacyHref(botId?: string | null, filterId?: string | null): string {
+  const trimmedBot = botId?.trim()
+  const trimmedFilter = filterId?.trim()
+  const query: string[] = []
+  if (trimmedBot) query.push(`bot=${encodeURIComponent(trimmedBot)}`)
+  if (trimmedFilter) query.push(`filter=${encodeURIComponent(trimmedFilter)}`)
+  return query.length > 0 ? `/c/me/privacy?${query.join("&")}` : "/c/me/privacy"
 }
 
 export function channelHref(serverId: string, channelId: string): string {

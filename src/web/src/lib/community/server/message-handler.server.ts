@@ -633,6 +633,7 @@ export async function createCommunityMessage(params: {
       authorEmail: createdAuthorProfile.email,
       authorImage: createdAuthorProfile.image,
       authorAvatarVersion: createdAuthorProfile.avatarVersion,
+      authorOwnerUserId: createdAuthorProfile.resourceProfile.ownerUserId ?? null,
     }
   }
 

@@ -405,7 +405,7 @@ async function hydrateBrowserMessage(
     message.authorId,
     [],
     () => Promise.resolve(replyTarget ? [replyTarget] : []),
-    { skipEmpty: true },
+    { skipEmpty: true, preservePiiMetadataForWsDelivery: true },
   ))(message.channelId)
   const replyMap = relatedContext.replyMap
   const messageInput = {
