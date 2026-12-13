@@ -1,8 +1,9 @@
 "use client"
 
-import { useCallback, useMemo, useState } from "react"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react"
+import { hashKey, useMutation, useQuery, useQueryClient, type QueryState } from "@tanstack/react-query"
 import {
+  canManageServer,
   evaluateChannelCapability,
   permissionToOverrideRelation,
   resolveChannelPermission,
@@ -294,6 +295,44 @@ function useResetChannelPermission(channelId: string | null) {
   })
 }
 
+function isChannelPermissionsInvalidated(state: QueryState<unknown, unknown> | undefined): boolean {
+  if (!state?.isInvalidated) return false
+  // TanStack Query marks a query `isInvalidated: true` on any fetch error and
+  // preserves that flag when a subsequent retry resets `status` to `"pending"`.
+  // Treat the query as invalidated only when cached permissions data is stale
+  // (`data !== undefined`) or an un-errored initial pending fetch was explicitly
+  // invalidated (`status === "pending" && errorUpdateCount === 0`).
+  return state.data !== undefined || (state.status === "pending" && state.errorUpdateCount === 0)
+}
+
+function useIsChannelPermissionsInvalidated(channelId: string | null, enabled: boolean): boolean {
+  const queryClient = useQueryClient()
+  const queryKey = useMemo(
+    () => communityKeys.channelPermissions(channelId ?? "__none__"),
+    [channelId],
+  )
+  const keyHash = useMemo(() => hashKey(queryKey), [queryKey])
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!enabled || !channelId) return () => {}
+      let lastValue = isChannelPermissionsInvalidated(queryClient.getQueryState(queryKey))
+      return queryClient.getQueryCache().subscribe((event) => {
+        if (event.query.queryHash !== keyHash || event.type === "added") return
+        const nextValue = isChannelPermissionsInvalidated(event.query.state)
+        if (nextValue === lastValue) return
+        lastValue = nextValue
+        onStoreChange()
+      })
+    },
+    [channelId, enabled, keyHash, queryClient, queryKey],
+  )
+  const getSnapshot = useCallback(
+    () => Boolean(enabled && channelId && isChannelPermissionsInvalidated(queryClient.getQueryState(queryKey))),
+    [channelId, enabled, queryClient, queryKey],
+  )
+  return useSyncExternalStore(subscribe, getSnapshot, () => false)
+}
+
 export function useReadOnlyChannelPosters({
   anchorChannelId,
   postingPolicy,
@@ -302,6 +341,7 @@ export function useReadOnlyChannelPosters({
   isPrivate,
   viewerUserId,
   viewerRole,
+  entryCanSend,
   enabled,
   onSetBotDefaultPermission,
   botDefaultPermissionPending = false,
@@ -313,6 +353,7 @@ export function useReadOnlyChannelPosters({
   isPrivate: boolean
   viewerUserId: string
   viewerRole: CommunityRole | undefined
+  entryCanSend?: boolean
   enabled: boolean
   onSetBotDefaultPermission?: (permission: ChannelBotDefaultPermission) => void
   botDefaultPermissionPending?: boolean
@@ -325,20 +366,29 @@ export function useReadOnlyChannelPosters({
 
   const viewerOverride = permissionsQuery.overridesByUserId.get(viewerUserId)
   const viewerOverrideRelation = viewerOverride ? permissionToOverrideRelation(viewerOverride) : null
-  const canPost = viewerRole === undefined
-    ? true
-    : evaluateChannelCapability(
-        { userId: viewerUserId, role: viewerRole, isBot: false },
-        isChildChannel ? "channel.reply_thread" : "channel.post",
-        {
-          isPrivate,
-          isCreator: false,
-          isChannelMember: true,
-          postingPolicy,
-          botDefaultPermission,
-          permissionOverride: viewerOverrideRelation,
-        },
-      )
+  const permissionsInvalidated = useIsChannelPermissionsInvalidated(anchorChannelId, enabled)
+  const evaluateWriteCapability = (role: CommunityRole) => evaluateChannelCapability(
+    { userId: viewerUserId, role, isBot: false },
+    isChildChannel ? "channel.reply_thread" : "channel.post",
+    {
+      isPrivate,
+      isCreator: false,
+      isChannelMember: true,
+      postingPolicy,
+      botDefaultPermission,
+      permissionOverride: viewerOverrideRelation,
+    },
+  )
+  const canPost = (() => {
+    if (viewerRole !== undefined && canManageServer(viewerRole)) return true
+    if (enabled && permissionsInvalidated) return false
+    if (permissionsQuery.data !== undefined) {
+      return viewerRole === undefined ? entryCanSend === true : evaluateWriteCapability(viewerRole)
+    }
+    if (entryCanSend !== undefined) return entryCanSend
+    if (enabled) return false
+    return viewerRole === undefined ? false : evaluateWriteCapability(viewerRole)
+  })()
   // Channel permissions are anchored on top-level channels only; threads and
   // forum posts inherit them read-only so actions inside a post never silently
   // mutate the entire parent channel.

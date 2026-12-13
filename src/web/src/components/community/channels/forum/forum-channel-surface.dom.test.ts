@@ -216,6 +216,23 @@ describe("ForumChannelSurface ownership", () => {
     expect(forumProps.canDeletePost?.(otherPost)).toBe(true)
   })
 
+  it("gates canEditPostTags on canPost even for the post author or an admin", () => {
+    act(() => {
+      render(React.createElement(ForumChannelSurface, surfaceProps({ canPost: false, viewerRole: "member" })))
+    })
+    const memberProps = mockedForumSurface.mock.calls.at(-1)![0]
+    const ownPost = { id: "post_1", authorId: "viewer_1", openerMessageId: "opener_1" } as Parameters<NonNullable<typeof memberProps.canEditPostTags>>[0]
+    const otherPost = { id: "post_2", authorId: "other_1", openerMessageId: "opener_2" } as Parameters<NonNullable<typeof memberProps.canEditPostTags>>[0]
+    expect(memberProps.canEditPostTags?.(ownPost)).toBe(false)
+    expect(memberProps.canEditPostTags?.(otherPost)).toBe(false)
+
+    act(() => {
+      render(React.createElement(ForumChannelSurface, surfaceProps({ canPost: false, viewerRole: "admin" })))
+    })
+    const adminProps = mockedForumSurface.mock.calls.at(-1)![0]
+    expect(adminProps.canEditPostTags?.(otherPost)).toBe(false)
+  })
+
   it("keeps manager action slots during inactivity while retiring writes and following a real demotion", async () => {
     mocks.updatePostTags.mockImplementation(async ({ assertActive }) => { assertActive(); return { tags: [] } })
     mocks.deleteForumThread.mockImplementation(({ assertActive }) => { assertActive() })

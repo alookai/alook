@@ -1,7 +1,8 @@
-import { eq, and, inArray, asc, sql } from "drizzle-orm";
+import { eq, and, inArray, asc, isNull, isNotNull, sql } from "drizzle-orm";
 import { communityChannel, communityMessage, communityMessageTag } from "../../community-schema";
 import type { Database } from "../..";
 import { FORUM_ARCHIVE_TAG } from "../../../constants/community";
+import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
 import { buildDeleteChannelPinsForChannelStatement } from "./thread-pin";
 
@@ -155,10 +156,37 @@ export async function listDistinctTagsForChannel(
   db: Database,
   channelId: string
 ): Promise<string[]> {
-  const rows = await db
-    .selectDistinct({ tag: communityMessageTag.tag })
-    .from(communityMessageTag)
-    .where(eq(communityMessageTag.channelId, channelId))
-    .orderBy(asc(communityMessageTag.tag));
-  return rows.map((row) => row.tag);
+  const [directRows, nullProbe] = await Promise.all([
+    db
+      .selectDistinct({ tag: communityMessageTag.tag })
+      .from(communityMessageTag)
+      .where(eq(communityMessageTag.channelId, channelId))
+      .orderBy(asc(communityMessageTag.tag)),
+    db
+      .select({ tag: communityMessageTag.tag })
+      .from(communityMessageTag)
+      .where(isNull(communityMessageTag.channelId))
+      .limit(1),
+  ]);
+  if (nullProbe.length === 0) {
+    return directRows.map((row) => row.tag);
+  }
+  const threadOpenerRows = await db
+    .select({ tag: communityMessageTag.tag })
+    .from(communityChannel)
+    .innerJoin(
+      communityMessageTag,
+      eq(communityMessageTag.messageId, communityChannel.parentMessageId),
+    )
+    .where(
+      and(
+        eq(communityChannel.parentChannelId, channelId),
+        eq(communityChannel.type, "thread"),
+        isNotNull(communityChannel.parentMessageId),
+      ),
+    );
+  const tags = new Set<string>();
+  for (const row of directRows) tags.add(row.tag);
+  for (const row of threadOpenerRows) tags.add(row.tag);
+  return [...tags].sort(compareAsciiSqliteBinary);
 }

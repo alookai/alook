@@ -34,7 +34,6 @@ export function useVirtualCursorPagination({
     const requestWindow = fill?.window ?? requestKey
     const rows = virtualizer.getVirtualItems()
     const boundary = edge === "start" ? rows[0] : rows.at(-1)
-    if (isFetching && attempted.current?.legacy) attempted.current = null
     if ((!fill && (!enabled || !hasMore || isFetching)) || !boundary || count === 0
       || isError && !retry || retry && !isError || !loadPage) return
     let atStart = rows[0]?.index === 0

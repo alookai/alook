@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { useQueryClient } from "@tanstack/react-query"
+import { act, waitFor } from "@/test/react-dom-harness"
 import { renderCommunityHook } from "@/test/community-owner-harness"
+import { communityKeys } from "@/lib/query-keys"
+import { apiFetch } from "@/lib/api/client"
 import { useReadOnlyChannelPosters } from "./use-channel-posters"
+
+vi.mock("@/lib/api/client", () => ({
+  apiFetch: vi.fn(),
+  toastApiError: vi.fn(),
+}))
 
 describe("useReadOnlyChannelPosters permission management gating", () => {
   afterEach(() => {
@@ -103,5 +112,157 @@ describe("useReadOnlyChannelPosters permission management gating", () => {
     expect(topLevelMember.result.current.readOnlyPosters?.onSetBotDefaultPermission).toBeUndefined()
     expect(topLevelMember.result.current.readOnlyPosters?.botDefaultPermissionPending).toBeUndefined()
     topLevelMember.unmount()
+  })
+
+  it("prevents frame-1 write flash on perm_read, keeps warm write flicker-free, and fails closed while invalidated", async () => {
+    const apiMock = vi.mocked(apiFetch)
+    apiMock.mockReset()
+    apiMock.mockImplementation(() => new Promise(() => {}))
+
+    // Cold perm_read: entryCanSend=false fails closed on frame 1 before GET /permissions settles.
+    const coldReadOnly = await renderCommunityHook(() =>
+      useReadOnlyChannelPosters({
+        anchorChannelId: "ch_perm_read",
+        postingPolicy: "everyone",
+        isChildChannel: false,
+        isPrivate: false,
+        viewerUserId: "u_member",
+        viewerRole: "member",
+        entryCanSend: false,
+        enabled: true,
+      }),
+    )
+    expect(coldReadOnly.result.current.canPost).toBe(false)
+    coldReadOnly.unmount()
+
+    // Cold/warm write: entryCanSend=true stays flicker-free on frame 1 before GET /permissions settles.
+    let resolveInitialWrite!: (value: unknown) => void
+    apiMock.mockImplementationOnce(() => new Promise((resolve) => { resolveInitialWrite = resolve }))
+    const warmWrite = await renderCommunityHook(() => ({
+      queryClient: useQueryClient(),
+      posters: useReadOnlyChannelPosters({
+        anchorChannelId: "ch_write",
+        postingPolicy: "everyone",
+        isChildChannel: false,
+        isPrivate: false,
+        viewerUserId: "u_member",
+        viewerRole: "member",
+        entryCanSend: true,
+        enabled: true,
+      }),
+    }))
+    expect(warmWrite.result.current.posters.canPost).toBe(true)
+
+    await act(async () => {
+      resolveInitialWrite({
+        channelId: "ch_write",
+        postingPolicy: "everyone",
+        botDefaultPermission: "write",
+        overrides: [],
+        readOnlyUserIds: [],
+        noAccessUserIds: [],
+      })
+    })
+    await waitFor(() => expect(warmWrite.result.current.posters.canPost).toBe(true))
+
+    // After permission invalidation (e.g., WS write -> read), fail closed while refetching.
+    let resolveFresh!: (value: unknown) => void
+    apiMock.mockImplementationOnce(() => new Promise((resolve) => { resolveFresh = resolve }))
+    act(() => {
+      void warmWrite.result.current.queryClient.invalidateQueries({
+        queryKey: communityKeys.channelPermissions("ch_write"),
+        exact: true,
+      })
+    })
+    await waitFor(() => expect(warmWrite.result.current.posters.canPost).toBe(false))
+
+    await act(async () => {
+      resolveFresh({
+        channelId: "ch_write",
+        postingPolicy: "everyone",
+        botDefaultPermission: "write",
+        overrides: [{
+          userId: "u_member",
+          permission: "read",
+          name: "Member",
+          discriminator: "0001",
+          avatar: "",
+          avatarVersion: 0,
+          role: "member",
+          kind: "human",
+          addedBy: "u_admin",
+          addedAt: "2026-12-13T00:00:00.000Z",
+        }],
+        readOnlyUserIds: ["u_member"],
+        noAccessUserIds: [],
+      })
+    })
+    await waitFor(() => expect(warmWrite.result.current.posters.canPost).toBe(false))
+    warmWrite.unmount()
+
+    // Unknown entryCanSend + pending permissions fails closed for non-admin, stays true for human admin.
+    const pendingUnknown = await renderCommunityHook(() =>
+      useReadOnlyChannelPosters({
+        anchorChannelId: "ch_unknown",
+        postingPolicy: "everyone",
+        isChildChannel: false,
+        isPrivate: false,
+        viewerUserId: "u_member",
+        viewerRole: "member",
+        enabled: true,
+      }),
+    )
+    expect(pendingUnknown.result.current.canPost).toBe(false)
+    pendingUnknown.unmount()
+
+    const pendingAdmin = await renderCommunityHook(() =>
+      useReadOnlyChannelPosters({
+        anchorChannelId: "ch_admin",
+        postingPolicy: "everyone",
+        isChildChannel: false,
+        isPrivate: false,
+        viewerUserId: "u_admin",
+        viewerRole: "admin",
+        enabled: true,
+      }),
+    )
+    expect(pendingAdmin.result.current.canPost).toBe(true)
+    pendingAdmin.unmount()
+  })
+
+  it("keeps qualified cached entryCanSend true when an initial permissions fetch fails without prior cached permissions", async () => {
+    vi.mocked(apiFetch).mockRejectedValueOnce(new Error("offline"))
+    const cachedRoute = await renderCommunityHook(() => {
+      const queryClient = useQueryClient()
+      const posters = useReadOnlyChannelPosters({
+        anchorChannelId: "ch_cached_error",
+        postingPolicy: "everyone",
+        isChildChannel: true,
+        isPrivate: false,
+        viewerUserId: "u_member",
+        viewerRole: "member",
+        entryCanSend: true,
+        enabled: true,
+      })
+      return { queryClient, posters }
+    })
+
+    expect(cachedRoute.result.current.posters.canPost).toBe(true)
+    await waitFor(() =>
+      expect(
+        cachedRoute.result.current.queryClient.getQueryState(
+          communityKeys.channelPermissions("ch_cached_error"),
+        )?.status,
+      ).toBe("error"),
+    )
+    // TanStack Query marks errored queries `isInvalidated: true`; with no prior
+    // cached permissions data and no active refetch, cached entryCanSend stays intact.
+    expect(
+      cachedRoute.result.current.queryClient.getQueryState(
+        communityKeys.channelPermissions("ch_cached_error"),
+      )?.isInvalidated,
+    ).toBe(true)
+    expect(cachedRoute.result.current.posters.canPost).toBe(true)
+    cachedRoute.unmount()
   })
 })

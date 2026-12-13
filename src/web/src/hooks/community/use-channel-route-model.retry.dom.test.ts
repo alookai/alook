@@ -485,6 +485,7 @@ describe("verified archived forum route", () => {
     }
     const other = communityKeys.conversationEntry("other-post")
     const ordinary = communityKeys.conversationEntry("ordinary")
+    const taggedForum = communityKeys.conversationEntry("parent-1", { serverId: "server-1", tag: "bug" })
     await writeCommunityCollectionRows(owner, "channels", [
       canonicalChannelRow({ ...original.channel, id: "ordinary", archived: false, parentMessageId: "ordinary-opener" }),
       canonicalChannelRow({ ...original.parent, id: "other-forum" }),
@@ -492,6 +493,7 @@ describe("verified archived forum route", () => {
     ], row => row.id)
     client.setQueryData(other, { channelId: "other-post" })
     client.setQueryData(ordinary, { channelId: "ordinary" })
+    client.setQueryData(taggedForum, { channelId: "parent-1", tag: "bug" })
     await mount()
     for (let i = 0; i < 2; i++) {
       if (i) navigate("post-1")
@@ -512,7 +514,8 @@ describe("verified archived forum route", () => {
       viewerUserIdRef: { current: "viewer-1" }, matchesFocus: () => true,
     }))
     expect(client.getQueryState(other)).toMatchObject({ isInvalidated: false, data: { channelId: "other-post" } })
-    if (permission !== "none") expect(client.getQueryState(ordinary)).toMatchObject({ isInvalidated: false, data: { channelId: "ordinary" } })
+    expect(client.getQueryState(ordinary)).toBeUndefined()
+    expect(client.getQueryState(taggedForum)).toBeUndefined()
     expect(requests).toBe(before)
     const frames: Array<typeof current> = []
     navigate("post-1", model => frames.push(model))
@@ -555,6 +558,24 @@ describe("verified archived forum route", () => {
     await until(() => !current.routeHydrated)
     expect(current.windowReady).toBe(false)
     expect(mocks.replace).toHaveBeenCalledOnce()
+
+    // Restoring access (none -> read/write) invalidates server, sidebar, forum post counts, and ref directory, and lifts revoked scopes.
+    client.setQueryData(communityKeys.server("server-1"), { id: "server-1" })
+    client.setQueryData(communityKeys.forumSidebarThreads("server-1"), { threads: [] })
+    client.setQueryData(communityKeys.forumPostCounts("server-1"), { counts: {} })
+    client.setQueryData(communityKeys.channelRefDirectory(), { servers: [] })
+    expect(owner.runtime.ws.actions.isChannelAccessRevoked("parent-1", "server-1")).toBe(true)
+    mocks.apiFetch.mockImplementation(async (url: string) => url.includes("/parent-1/messages?")
+      ? { ...forumConversationEntryFixture("parent-1", "server-1", true), viewerId: "viewer-1" }
+      : forumPost(true, true))
+    await act(async () => change("write"))
+    await vi.waitFor(() => {
+      expect(owner.runtime.ws.actions.isChannelAccessRevoked("parent-1", "server-1")).toBe(false)
+      expect(client.getQueryState(communityKeys.server("server-1"))?.isInvalidated).toBe(true)
+      expect(client.getQueryState(communityKeys.forumSidebarThreads("server-1"))?.isInvalidated).toBe(true)
+      expect(client.getQueryState(communityKeys.forumPostCounts("server-1"))?.isInvalidated).toBe(true)
+      expect(client.getQueryState(communityKeys.channelRefDirectory())?.isInvalidated).toBe(true)
+    })
   })
 
   it("rechecks a focused post on synchronized archive and keeps the forum reply accessible", async () => {

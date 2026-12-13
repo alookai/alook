@@ -1,7 +1,7 @@
 "use client"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { memo, useCallback, useMemo, useRef } from "react"
+import { memo, useCallback, useMemo, useRef, useState } from "react"
 import { ArchiveRestore, Archive, PencilOff, Plus, Search, Tag, Trash2, X } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
@@ -212,13 +212,24 @@ export function ForumView({
     return [...ids]
   }, [posts])
   const profilesByUserId = useCanonicalIdentitiesByUserId(profileIds, profileIds.length > 0)
-  const [composing, setComposing] = useAtom(useCreateAtom(false))
+  const [composing, setComposing] = useState(false)
+  if (composing && readOnly) {
+    setComposing(false)
+  }
   const [searchQuery, setSearchQuery] = useAtom(useCreateAtom(""))
+  const hasSearchQuery = searchQuery.trim().length > 0
   const visiblePosts = useMemo(() => filterForumPosts(posts, searchQuery), [posts, searchQuery])
   const [deletingForId, setDeletingForId] = useAtom(useCreateAtom<string | null>(null))
-  const [editingTagsState, setEditingTagsState] = useAtom(useCreateAtom<{ postId: string; anchor: HTMLElement | null } | null>(null))
+  const [editingTagsState, setEditingTagsState] = useState<{ postId: string; anchor: HTMLElement | null } | null>(null)
   const deletingFor = posts.find((post) => post.id === deletingForId) ?? null
-  const editingTagsFor = editingTagsState ? (posts.find((post) => post.id === editingTagsState.postId) ?? null) : null
+  const editingTagsCandidate = editingTagsState ? (posts.find((post) => post.id === editingTagsState.postId) ?? null) : null
+  const editingTagsFor = editingTagsCandidate
+    && (savingTagsFor === editingTagsCandidate.id || !canEditPostTags || canEditPostTags(editingTagsCandidate) !== false)
+    ? editingTagsCandidate
+    : null
+  if (editingTagsState !== null && editingTagsFor === null) {
+    setEditingTagsState(null)
+  }
   const setDeletingFor = useCallback((post: ForumThread | null) => setDeletingForId(post?.id ?? null), [setDeletingForId])
   const handleEditTagsClick = useCallback((postId: string, anchor: HTMLElement) => {
     setEditingTagsState({ postId, anchor })
@@ -258,7 +269,7 @@ export function ForumView({
     <>
       {/* Composer OR filter bar in the same slot — swapping (not stacking)
           keeps the post list below anchored. */}
-      {composing ? (
+      {composing && !readOnly ? (
         <CreateForumThread
           forumChannelId={forumChannelId}
           members={members}
@@ -383,8 +394,8 @@ export function ForumView({
         forumChannelId={forumChannelId}
         tag={tag}
         posts={visiblePosts} loading={loading} positionScope={positionScope}
-        hasMore={hasMore} loadingMore={loadingMore} isFetching={isFetching} isError={isError}
-        onLoadMore={onLoadMore} onScrollRoot={onScrollRoot} onOpenPost={onOpenPost} loadingContent={<ForumListSkeleton />}
+        hasMore={hasSearchQuery ? false : hasMore} loadingMore={loadingMore} isFetching={isFetching} isError={isError}
+        onLoadMore={hasSearchQuery ? undefined : onLoadMore} onScrollRoot={onScrollRoot} onOpenPost={onOpenPost} loadingContent={<ForumListSkeleton />}
         renderPost={(p) => {
           const canEdit = onEditPostTags && canEditPostTags ? canEditPostTags(p) === true : false
           const canDelete = onDeletePost && canDeletePost ? canDeletePost(p) === true : false
@@ -398,8 +409,8 @@ export function ForumView({
               canDelete={canDelete}
               savingTags={savingTagsFor === p.id}
               deleting={deletingPost === p.id}
-              actionsVisible={deletingForId === p.id || editingTagsState?.postId === p.id}
-              editingTagsOpen={editingTagsState?.postId === p.id}
+              actionsVisible={deletingForId === p.id || editingTagsFor?.id === p.id}
+              editingTagsOpen={editingTagsFor?.id === p.id}
               postActionsClassName={postActionsClassName}
               onEditTagsClick={handleEditTagsClick}
               onToggleArchive={handleToggleArchive}

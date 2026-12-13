@@ -259,20 +259,31 @@ describe("Native forum tag transactions", () => {
     await act(async () => { newer.reject(new Error("newer failed")); await newerRequest })
     await waitFor(() => { expect(view.view.result.current.archived.map(({ id }) => id)).toEqual(["p2"]); expect(view.view.result.current.all).toEqual([]) })
   })
-  it("removes notify membership after archive success while retaining access", async () => {
+  it("preserves notify membership after archive success while hiding from sidebar via archived flag", async () => {
     const view = await setup(); mocks.api.mockResolvedValueOnce({ tags: ["bug", "archived"] })
     await act(async () => { await view.view.result.current.tags.mutateAsync(tagInput) })
     expect(getForumSidebarBase(view.client, "server_1").threads.map(({ id }) => id).sort()).toEqual(["after", "before"])
-    expect(view.memberships()).toEqual(["access"])
-    expect(view.registry.collections.channels.get("p2")?.archived).toBe(false)
+    expect(view.memberships()).toEqual(["access", "notify"])
+    expect(view.registry.collections.channels.get("p2")?.archived).toBe(true)
   })
-  it("restores notify on unarchive and derives ranking from current canonical activity", async () => {
+  it("restores a participant post on unarchive without fabricating notify for a non-participant", async () => {
     const view = await setup()
-    await act(() => { publishCommunityForumTags(view.client, "p2", ["bug", "archived"], { token: captureCommunityLiveSnapshotToken(view.client), signal: undefined }); removeCanonicalCommunityChannelMembership(view.client, "p2", "notify") })
+    await act(() => { publishCommunityForumTags(view.client, "p2", ["bug", "archived"], { token: captureCommunityLiveSnapshotToken(view.client), signal: undefined }) })
+    expect(getForumSidebarBase(view.client, "server_1").threads.map(({ id }) => id).sort()).toEqual(["after", "before"])
     mocks.api.mockResolvedValueOnce({ tags: ["bug"] })
     await act(async () => { await view.view.result.current.tags.mutateAsync({ ...tagInput, previousTags: ["bug", "archived"], tags: ["bug"] }) })
     expect(getForumSidebarBase(view.client, "server_1").threads.map(({ id }) => id).sort()).toEqual(["after", "before", "p2"])
     expect(view.memberships()).toEqual(["access", "notify"])
+
+    // Non-participant (no notify row) unarchiving must NOT fabricate notify or add to sidebar.
+    await act(() => {
+      publishCommunityForumTags(view.client, "p2", ["bug", "archived"], { token: captureCommunityLiveSnapshotToken(view.client), signal: undefined })
+      removeCanonicalCommunityChannelMembership(view.client, "p2", "notify")
+    })
+    mocks.api.mockResolvedValueOnce({ tags: ["bug"] })
+    await act(async () => { await view.view.result.current.tags.mutateAsync({ ...tagInput, previousTags: ["bug", "archived"], tags: ["bug"] }) })
+    expect(getForumSidebarBase(view.client, "server_1").threads.map(({ id }) => id).sort()).toEqual(["after", "before"])
+    expect(view.memberships()).toEqual(["access"])
   })
   it("uses normalized returned tags and leaves sidebar neutral without an authoritative transition", async () => {
     const view = await setup(), before = getForumSidebarBase(view.client, "server_1"), memberships = view.memberships()

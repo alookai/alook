@@ -431,4 +431,75 @@ describe("Suite 3: Forum archive sync, post counts, and migration 0145 round-tri
       sqlite.close()
     }
   })
+
+  it("enforces write permission on PUT /tags across active and archived forum posts for readers, writers, and admins", async () => {
+    const { sqlite, db } = createMigratedDb()
+    try {
+      fixture.db = db
+      const { server, forum } = await seedForum(sqlite, db)
+      sqlite.exec(`
+        INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt, isBot, discriminator) VALUES
+          ('u_writer_f3', 'Writer', 'writer@example.test', 1, '2026-01-01', '2026-01-01', 0, '1003');
+      `)
+      await queries.communityMember.addMember(db, { serverId: server.id, userId: "u_writer_f3" })
+
+      const post = await queries.communityMessage.createMessage(db, {
+        channelId: forum.id,
+        authorId: "u_reader_f3",
+        content: "Author post",
+        forumThread: { id: "th_sr1_perm", serverId: server.id, name: "Author post" },
+      })
+      const putTags = (actorId: string, tags: string[]) => {
+        fixture.actorId = actorId
+        return PUT_TAGS(
+          new NextRequest(`http://localhost/api/community/messages/${post.id}/tags`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ tags }),
+          }),
+          { params: Promise.resolve({ id: post.id }) } as any,
+        )
+      }
+
+      // Writer-author can archive while writable.
+      expect((await putTags("u_reader_f3", ["bug", "archived"])).status).toBe(200)
+
+      // Demote author to read-only (perm_read): cannot edit tags or unarchive their own archived post.
+      await queries.communityChannel.setChannelPermissionOverride(db, {
+        channelId: forum.id,
+        userId: "u_reader_f3",
+        permission: "read",
+        addedBy: "u_owner_f3",
+        targetIsBot: false,
+      })
+      const deniedReadOnly = await putTags("u_reader_f3", ["bug"])
+      expect(deniedReadOnly.status).toBe(403)
+      expect(await deniedReadOnly.json()).toEqual({ error: "This channel is read-only" })
+
+      // Non-author writer still gets 403 forbidden.
+      const deniedOtherWriter = await putTags("u_writer_f3", ["bug"])
+      expect(deniedOtherWriter.status).toBe(403)
+      expect(await deniedOtherWriter.json()).toEqual({ error: "forbidden" })
+
+      // Server owner/admin can still edit tags and unarchive the archived post.
+      expect((await putTags("u_owner_f3", ["bug", "triaged", "archived"])).status).toBe(200)
+      expect((await queries.communityMessageTag.listTagsForMessage(db, post.id)).sort()).toEqual(["archived", "bug", "triaged"])
+
+      // Restore author to write: author can now unarchive their own archived post.
+      await queries.communityChannel.clearChannelPermissionOverride(db, {
+        channelId: forum.id,
+        userId: "u_reader_f3",
+        targetIsBot: false,
+        resultingPermission: "write",
+      })
+      expect((await putTags("u_reader_f3", ["bug", "triaged"])).status).toBe(200)
+      expect(
+        (sqlite.prepare("SELECT archived FROM community_channel WHERE id = ?").get("th_sr1_perm") as { archived: number }).archived,
+      ).toBe(0)
+    } finally {
+      fixture.db = undefined
+      fixture.actorId = "u_owner_f3"
+      sqlite.close()
+    }
+  })
 })

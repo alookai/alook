@@ -164,7 +164,7 @@ export function ForumChannelSurface({
             onOpenPost={onOpenPost}
             readOnly={!canPost}
             onCreatePost={createForumThread}
-            canEditPostTags={(post) => post.authorId === viewer.id ? true : viewerRole === undefined ? undefined : canManage}
+            canEditPostTags={(post) => !canPost ? false : post.authorId === viewer.id ? true : viewerRole === undefined ? undefined : canManage}
             savingTagsFor={updatePostTagsMut.isPending ? updatePostTagsMut.variables?.threadId ?? null : null}
             onEditPostTags={async (post, tags) => {
               const assertActive = source.capture()

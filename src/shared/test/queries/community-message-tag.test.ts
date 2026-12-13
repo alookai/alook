@@ -46,6 +46,59 @@ describe("community/message-tag exports", () => {
   });
 });
 
+describe("listDistinctTagsForChannel", () => {
+  it("includes legacy null-channel_id opener tags for the forum without leaking unrelated forums or using temp B-trees", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await db.insert(user).values({ id: "author", name: "Author", email: "author@example.test" }).run();
+      await db.insert(communityServer).values({ id: "server", name: "Server", ownerId: "author" }).run();
+      await db.insert(communityChannel).values([
+        { id: "forum_a", name: "Forum A", type: "forum", serverId: "server" },
+        { id: "forum_b", name: "Forum B", type: "forum", serverId: "server" },
+      ]).run();
+      await db.insert(communityMessage).values([
+        { id: "op_a1", authorId: "author", channelId: "forum_a", seq: 1 },
+        { id: "op_a2", authorId: "author", channelId: "forum_a", seq: 2 },
+        { id: "op_b1", authorId: "author", channelId: "forum_b", seq: 1 },
+      ]).run();
+      await db.insert(communityChannel).values([
+        { id: "th_a1", name: "Post A1", type: "thread", serverId: "server", parentChannelId: "forum_a", parentMessageId: "op_a1" },
+        { id: "th_a2", name: "Post A2", type: "thread", serverId: "server", parentChannelId: "forum_a", parentMessageId: "op_a2", archived: 1 },
+        { id: "th_b1", name: "Post B1", type: "thread", serverId: "server", parentChannelId: "forum_b", parentMessageId: "op_b1", archived: 1 },
+      ]).run();
+
+      // Populated channel_id tag on op_a1
+      await tagQueries.addMessageTag(db, { messageId: "op_a1", channelId: "forum_a", tag: "bug" });
+      await expect(tagQueries.listDistinctTagsForChannel(db, "forum_a")).resolves.toEqual(["bug"]);
+
+      // Legacy null-channel_id tags on op_a2 (forum_a) and op_b1 (forum_b)
+      sqlite.prepare("INSERT INTO community_message_tag (id, message_id, channel_id, tag) VALUES (?, ?, NULL, ?)")
+        .run("tg_null_a", "op_a2", "archived");
+      sqlite.prepare("INSERT INTO community_message_tag (id, message_id, channel_id, tag) VALUES (?, ?, NULL, ?)")
+        .run("tg_null_a_dup", "op_a2", "bug");
+      sqlite.prepare("INSERT INTO community_message_tag (id, message_id, channel_id, tag) VALUES (?, ?, NULL, ?)")
+        .run("tg_null_b", "op_b1", "foreign-only");
+
+      await expect(tagQueries.listDistinctTagsForChannel(db, "forum_a")).resolves.toEqual(["archived", "bug"]);
+      await expect(tagQueries.listDistinctTagsForChannel(db, "forum_b")).resolves.toEqual(["foreign-only"]);
+
+      // Verify EXPLAIN QUERY PLAN for all three statements: no SCAN, no TEMP B-TREE
+      const plans = [
+        sqlite.prepare(`EXPLAIN QUERY PLAN SELECT DISTINCT "tag" FROM "community_message_tag" WHERE "community_message_tag"."channel_id" = ? ORDER BY "community_message_tag"."tag" ASC`).all("forum_a"),
+        sqlite.prepare(`EXPLAIN QUERY PLAN SELECT "tag" FROM "community_message_tag" WHERE "community_message_tag"."channel_id" IS NULL LIMIT 1`).all(),
+        sqlite.prepare(`EXPLAIN QUERY PLAN SELECT "community_message_tag"."tag" FROM "community_channel" INNER JOIN "community_message_tag" ON "community_message_tag"."message_id" = "community_channel"."parent_message_id" WHERE ("community_channel"."parent_channel_id" = ? AND "community_channel"."type" = 'thread' AND "community_channel"."parent_message_id" IS NOT NULL)`).all("forum_a"),
+      ] as Array<Array<{ detail: string }>>;
+      for (const plan of plans) {
+        const details = plan.map((row) => row.detail);
+        expect(details.some((line) => /\bSCAN\b/.test(line))).toBe(false);
+        expect(details.some((line) => /\bTEMP B-TREE\b/.test(line))).toBe(false);
+      }
+    } finally {
+      sqlite.close();
+    }
+  });
+});
+
 describe("replaceMessageTags", () => {
   function batchMock() {
     const deleteStatement = { kind: "delete" };

@@ -468,14 +468,15 @@ export function publishCommunityForumSidebar(
             tags: [...target.tags, FORUM_ARCHIVE_TAG],
           }, publication.proof)
         }
+      } else {
+        deleteRows(
+          registry,
+          "channelMemberships",
+          (row) => row.channelId === id
+            && row.userId === viewerId
+            && row.relation === "notify",
+        )
       }
-      deleteRows(
-        registry,
-        "channelMemberships",
-        (row) => row.channelId === id
-          && row.userId === viewerId
-          && row.relation === "notify",
-      )
       retireCommunityNotificationScope(registry, id)
 
     }
@@ -599,7 +600,14 @@ export function publishCommunityForumFeed(queryClient: QueryClient, forumChannel
 }
 
 export function publishCommunityForumTags(queryClient: QueryClient, threadId: string, tags: string[], proof: CommunityFreshQueryProof) {
-  return publishConfirmedFields(queryClient, "channels", threadId, { tags }, proof)
+  const archived = tags.includes(FORUM_ARCHIVE_TAG)
+  return publishConfirmedFields(
+    queryClient,
+    "channels",
+    threadId,
+    { tags, archived, ...(archived ? { pinnedAt: null } : {}) },
+    proof,
+  )
 }
 
 export function publishCommunityFriendships(queryClient: QueryClient, rows: FriendshipRow[], proof: CommunityFreshQueryProof) {
