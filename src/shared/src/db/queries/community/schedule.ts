@@ -229,7 +229,13 @@ export async function listOwnerScheduleEvents(
     slots.push({ eventId: event.id, latestIdx, rangeIdx })
   }
 
-  const batchResults = await runBatchDynamic(db, statements)
+  const MAX_BATCH_STATEMENTS = 100
+  const batchResults: unknown[] = []
+  for (let offset = 0; offset < statements.length; offset += MAX_BATCH_STATEMENTS) {
+    const slice = statements.slice(offset, offset + MAX_BATCH_STATEMENTS)
+    const part = await runBatchDynamic(db, slice)
+    batchResults.push(...part)
+  }
   for (const slot of slots) {
     const latestRows = batchResults[slot.latestIdx] as Array<typeof communityScheduleRun.$inferSelect>
     latestRunByEvent[slot.eventId] = latestRows[0] ? mapRunRow(latestRows[0]) : null

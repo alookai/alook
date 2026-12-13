@@ -24,13 +24,14 @@ type PropertyType = MessagePropertyMutation["type"]
 
 function runInBackground(work: Promise<void>): void {
   const safeWork = work.catch(() => {})
-  void getCloudflareContext({ async: true })
-    .then(({ ctx }) => {
-      if (typeof ctx?.waitUntil === "function") {
-        ctx.waitUntil(safeWork)
-      }
-    })
-    .catch(() => {})
+  try {
+    const { ctx } = getCloudflareContext()
+    if (typeof ctx?.waitUntil === "function") {
+      ctx.waitUntil(safeWork)
+    }
+  } catch {
+    // Non-CF test/runtime context
+  }
 }
 
 function buildFollowingBotSnapshot(

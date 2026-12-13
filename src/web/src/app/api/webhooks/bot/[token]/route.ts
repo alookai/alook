@@ -200,17 +200,25 @@ type WebhookExecutionContext = { waitUntil?: (promise: Promise<unknown>) => void
 
 const webhookLog = createLogger({ service: "bot-webhook-ingest" })
 
+const PENDING_RETRY_DEBOUNCE_MS = 30_000
+
 async function respondWithWebhookDispatch(
   db: ReturnType<typeof getPrimaryDb>,
   env: Env,
   executionContext: WebhookExecutionContext | undefined,
   delivery: Parameters<typeof dispatchBotWebhookDelivery>[2],
+  inserted = true,
 ) {
   // The delivery row is already durably persisted as `pending` in D1.
   // When Cloudflare `ctx.waitUntil` is available, dispatch off the critical
   // path and immediately return 202 so slow UserSessionDO/webhook wake RPCs
   // never stall provider webhooks (which typically enforce 3-10s timeouts).
   if (typeof executionContext?.waitUntil === "function") {
+    // On a fast provider retry while the initial waitUntil dispatch is still
+    // in-flight, return 202 without launching a duplicate wake dispatch.
+    if (!inserted && Date.now() - delivery.createdAtMs < PENDING_RETRY_DEBOUNCE_MS) {
+      return writeJSON({ ok: true, queued: true, deliveryId: delivery.id }, 202)
+    }
     executionContext.waitUntil(
       dispatchBotWebhookDelivery(db, env, delivery)
         .then(() => undefined)
@@ -397,16 +405,18 @@ async function handleCloudImInbound(
     return writeJSON({ ok: true, duplicate: true, deliveryId: delivery.id })
   }
 
-  await queries.communityBotWebhook.upsertBotImReplyRef(db, {
-    botUserId: webhook.botUserId,
-    ref,
-    ownerUserId: webhook.ownerUserId,
-    triggerId: webhook.id,
-    platform: msg.platform,
-    targetJson: JSON.stringify(msg.replyTarget),
-  })
+  if (inserted) {
+    await queries.communityBotWebhook.upsertBotImReplyRef(db, {
+      botUserId: webhook.botUserId,
+      ref,
+      ownerUserId: webhook.ownerUserId,
+      triggerId: webhook.id,
+      platform: msg.platform,
+      targetJson: JSON.stringify(msg.replyTarget),
+    })
+  }
 
-  return respondWithWebhookDispatch(db, env, executionContext, delivery)
+  return respondWithWebhookDispatch(db, env, executionContext, delivery, inserted)
 }
 
 export const POST = withEnv(async (req: NextRequest, ctx) => {
@@ -797,5 +807,5 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
     return writeJSON({ ok: true, duplicate: true, deliveryId: delivery.id })
   }
 
-  return respondWithWebhookDispatch(db, ctx.env, ctx.executionContext, delivery)
+  return respondWithWebhookDispatch(db, ctx.env, ctx.executionContext, delivery, inserted)
 })

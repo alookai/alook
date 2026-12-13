@@ -682,6 +682,21 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       .get(body.deliveryId) as { id: string; status: string } | undefined
     expect(beforeRow).toEqual({ id: body.deliveryId, status: "pending" })
 
+    // A fast provider retry with the same externalDeliveryId while waitUntil is in-flight
+    // returns 202 queued for the same deliveryId without launching a duplicate dispatch.
+    const waitUntilCountBeforeRetry = mocks.waitUntil.mock.calls.length
+    const retryRes = await postBotWebhook(
+      new NextRequest(`http://localhost:3000/api/webhooks/bot/${webhookToken}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-alook-delivery": "ext-w3-1" },
+        body: JSON.stringify({ event: "deploy", status: "ok" }),
+      }),
+      { params: Promise.resolve({ token: webhookToken }) },
+    )
+    expect(retryRes.status).toBe(202)
+    expect(await retryRes.json()).toEqual({ ok: true, queued: true, deliveryId: body.deliveryId })
+    expect(mocks.waitUntil.mock.calls.length).toBe(waitUntilCountBeforeRetry)
+
     dispatchGate.resolve()
     await flushWaitUntil()
     expect(wsDoCompleted).toBeGreaterThanOrEqual(1)
@@ -714,6 +729,10 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   })
 
   it("3C: PUT & DELETE /messages/resolve/properties drop redundant channel reads & post-write getMessageMark", async () => {
+    // Gate DO so we also prove !wasFollowing BOT_FOLLOW_UPDATE registers waitUntil synchronously
+    // and never blocks HTTP TTFB!
+    slowDoGate = createDeferred()
+
     // PUT mark set on msg-2 (new mark -> RETURNING gives following+updatedAt -> skips post-write getMessageMark)
     const putRes = await putMessageProperties(
       new NextRequest("http://localhost:3000/api/community/messages/resolve/properties", {
@@ -728,6 +747,8 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       { params: Promise.resolve({ id: "resolve" }) },
     )
     expect(putRes.status).toBe(200)
+    expect(wsDoCompleted).toBe(0)
+    expect(mocks.waitUntil).toHaveBeenCalled()
     const putBody = (await putRes.json()) as { type: string; following: boolean; changed: boolean; updatedAt: string | null }
     expect(putBody.type).toBe("mark")
     expect(putBody.following).toBe(true)
@@ -736,7 +757,10 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     // Auth(1) + resolveTarget(2) + parallel(access+msg)(1) + prevMark(1) + markMessage(1) + parallel(listOtherBotMarks + syncMarkChannelFollow(2)) + eager waitUntil(1) <= 10
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(10)
     expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
+    slowDoGate.resolve()
+    slowDoGate = null
     await flushWaitUntil()
+    expect(wsDoCompleted).toBeGreaterThanOrEqual(1)
 
     budgeted.reset()
     const delRes = await deleteMessageProperties(

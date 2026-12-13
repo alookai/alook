@@ -280,7 +280,7 @@ export async function resolveChannelRefTargetsBatch(
         continue
       }
       const fallbackName = group.channel.name
-        ?? (group.memberPreviews.slice(0, 3).map((m) => m.name).filter(Boolean).join(", ") || null)
+        || (group.memberPreviews.slice(0, 3).map((m) => m.name).filter(Boolean).join(", ") || null)
       const groupChannelForRef = { ...group.channel, name: fallbackName }
       if (destination.threadRootSeq === undefined) {
         channelsOut.set(group.id, communityChannelResourceFromStorage(groupChannelForRef))

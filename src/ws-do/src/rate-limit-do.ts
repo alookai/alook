@@ -23,6 +23,8 @@ export class RateLimitDurableObject extends DurableObject<Env> {
   private dirtyState = false
   private flushPromise: Promise<void> | null = null
   private scheduledAlarmMs: number | null = null
+  private mutationEpoch = 0
+  private lastAutomationExpiryMs: number | null = null
 
   private async ensureStateLoaded(): Promise<void> {
     if (this.stateLoaded) return
@@ -95,6 +97,9 @@ export class RateLimitDurableObject extends DurableObject<Env> {
     if (this.flushPromise) {
       await this.flushPromise
     }
+    // Cloudflare clears the stored alarm when firing `alarm()`.
+    this.scheduledAlarmMs = null
+    const startEpoch = this.mutationEpoch
     const now = Date.now()
     const shouldDeleteAll = await this.ctx.storage.transaction(async (transaction) => {
       const state = this.dirtyState
@@ -107,7 +112,7 @@ export class RateLimitDurableObject extends DurableObject<Env> {
       if (state) {
         if (state.windowEnd !== undefined && now >= state.windowEnd) {
           await transaction.delete(STATE_KEY)
-          if (!this.dirtyState || this.cachedState === state) {
+          if (this.mutationEpoch === startEpoch && (!this.dirtyState || this.cachedState === state)) {
             this.cachedState = null
             this.dirtyState = false
           }
@@ -115,15 +120,18 @@ export class RateLimitDurableObject extends DurableObject<Env> {
           stateActive = true
           if (this.dirtyState && this.cachedState === state) {
             await transaction.put<WindowState>(STATE_KEY, state)
-            this.dirtyState = false
-          } else if (!this.dirtyState) {
+            // Only clear dirtyState if no newer `/check` mutated cachedState while awaiting put().
+            if (this.cachedState === state) {
+              this.dirtyState = false
+            }
+          } else if (!this.dirtyState && this.mutationEpoch === startEpoch) {
             this.cachedState = state
           }
           if (state.windowEnd !== undefined) {
             nextExpiry = state.windowEnd
           }
         }
-      } else if (!this.dirtyState) {
+      } else if (!this.dirtyState && this.mutationEpoch === startEpoch) {
         this.cachedState = null
       }
 
@@ -132,12 +140,16 @@ export class RateLimitDurableObject extends DurableObject<Env> {
         const recentDay = timestamps.filter((time) => time > now - AUTOMATION_DAY_MS)
         if (recentDay.length === 0) {
           await transaction.delete(AUTOMATION_KEY)
+          if (this.mutationEpoch === startEpoch) {
+            this.lastAutomationExpiryMs = null
+          }
         } else {
           automationActive = true
           if (recentDay.length !== timestamps.length) {
             await transaction.put(AUTOMATION_KEY, recentDay)
           }
           const latestExpiry = recentDay[recentDay.length - 1]! + AUTOMATION_DAY_MS
+          this.lastAutomationExpiryMs = latestExpiry
           nextExpiry = nextExpiry === null ? latestExpiry : Math.max(nextExpiry, latestExpiry)
         }
       }
@@ -153,13 +165,26 @@ export class RateLimitDurableObject extends DurableObject<Env> {
       return false
     })
 
-    // Re-check in-memory state in case a fresh request arrived while the
-    // cleanup transaction was awaiting completion.
-    if (shouldDeleteAll && !this.dirtyState && this.cachedState === null) {
+    // Re-check mutationEpoch & in-memory state BEFORE deleteAlarm() AND AGAIN
+    // immediately BEFORE deleteAll() so a concurrent `/check` or `/check-automation`
+    // arriving while awaiting storage can never have its committed state wiped.
+    if (shouldDeleteAll && this.mutationEpoch === startEpoch && !this.dirtyState && this.cachedState === null) {
       await this.ctx.storage.deleteAlarm()
-      await this.ctx.storage.deleteAll()
       this.scheduledAlarmMs = null
-      this.stateLoaded = true
+      if (this.mutationEpoch === startEpoch && !this.dirtyState && this.cachedState === null) {
+        await this.ctx.storage.deleteAll()
+        this.scheduledAlarmMs = null
+        this.stateLoaded = true
+      } else {
+        // A concurrent request arrived while deleteAlarm() was suspended:
+        // abort deleteAll() and restore any alarm deleteAlarm() may have cleared.
+        if (this.cachedState !== null) {
+          this.scheduleFlush()
+        }
+        if (this.lastAutomationExpiryMs !== null && this.lastAutomationExpiryMs > Date.now()) {
+          await this.scheduleCleanupAlarm(this.ctx.storage, this.lastAutomationExpiryMs)
+        }
+      }
     }
   }
 
@@ -208,8 +233,11 @@ export class RateLimitDurableObject extends DurableObject<Env> {
       if (configured.length >= max) retryMs = Math.max(retryMs, configured[configured.length - max]! + (period === "hour" ? AUTOMATION_HOUR_MS : AUTOMATION_DAY_MS) - now)
       if (retryMs > 0) return { allowed: false, retryAfterSec: Math.max(1, Math.ceil(retryMs / 1000)) }
       day.push(now)
+      this.mutationEpoch += 1
+      const expiresAtMs = now + AUTOMATION_DAY_MS
+      this.lastAutomationExpiryMs = expiresAtMs
       await transaction.put(AUTOMATION_KEY, day)
-      await this.scheduleCleanupAlarm(transaction, now + AUTOMATION_DAY_MS)
+      await this.scheduleCleanupAlarm(transaction, expiresAtMs)
       return { allowed: true }
     })
   }
@@ -223,6 +251,7 @@ export class RateLimitDurableObject extends DurableObject<Env> {
 
     if (!state || now - state.windowStart >= windowMs) {
       const windowEnd = now + windowMs
+      this.mutationEpoch += 1
       this.cachedState = { count: 1, windowStart: now, windowEnd }
       this.scheduleFlush()
       return { allowed: true }
@@ -231,6 +260,7 @@ export class RateLimitDurableObject extends DurableObject<Env> {
     const windowEnd = state.windowEnd ?? state.windowStart + windowMs
     if (state.count >= max) {
       if (state.windowEnd === undefined) {
+        this.mutationEpoch += 1
         this.cachedState = { ...state, windowEnd }
         this.scheduleFlush()
       }
@@ -238,6 +268,7 @@ export class RateLimitDurableObject extends DurableObject<Env> {
       return { allowed: false, retryAfterSec: Math.max(retryAfterSec, 1) }
     }
 
+    this.mutationEpoch += 1
     this.cachedState = {
       count: state.count + 1,
       windowStart: state.windowStart,

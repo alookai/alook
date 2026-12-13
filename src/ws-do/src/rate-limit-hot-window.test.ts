@@ -19,6 +19,8 @@ function createMockDoState(initial?: { state?: unknown; automation?: number[]; a
   if (initial?.automation !== undefined) kv.set("automation", initial.automation)
   let alarmMs: number | null = initial?.alarm ?? null
   let putGate: Promise<void> | null = null
+  let deleteAlarmGate: Promise<void> | null = null
+  let onDeleteAlarmEntered: (() => void) | null = null
   const waitUntilPromises: Promise<unknown>[] = []
   const counts = { get: 0, put: 0, delete: 0, deleteAll: 0, setAlarm: 0, deleteAlarm: 0, transaction: 0 }
 
@@ -49,6 +51,8 @@ function createMockDoState(initial?: { state?: unknown; automation?: number[]; a
     },
     async deleteAlarm(): Promise<void> {
       counts.deleteAlarm += 1
+      onDeleteAlarmEntered?.()
+      if (deleteAlarmGate) await deleteAlarmGate
       alarmMs = null
     },
     async transaction<T>(fn: (tx: typeof storage) => Promise<T>): Promise<T> {
@@ -77,6 +81,10 @@ function createMockDoState(initial?: { state?: unknown; automation?: number[]; a
     counts,
     getAlarm: () => alarmMs,
     setPutGate: (gate: Promise<void> | null) => { putGate = gate },
+    setDeleteAlarmGate: (gate: Promise<void> | null, onEnter?: (() => void) | null) => {
+      deleteAlarmGate = gate
+      onDeleteAlarmEntered = onEnter ?? null
+    },
     waitUntilPromises,
     flushWaitUntil,
   }
@@ -176,5 +184,66 @@ describe("RateLimitDurableObject", () => {
     const third = await postAutomation(limiter2, { period: "day", max: 2 })
     expect(third.json.allowed).toBe(false)
     expect(third.json.retryAfterSec).toBeGreaterThan(0)
+  })
+
+  it("aborts alarm() deleteAll() and restores alarm if /check arrives during await deleteAlarm()", async () => {
+    const mock = createMockDoState()
+    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+
+    expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
+    await mock.flushWaitUntil()
+
+    vi.advanceTimersByTime(10_000)
+
+    let releaseDeleteAlarm!: () => void
+    let enteredDeleteAlarm!: () => void
+    const enteredPromise = new Promise<void>((r) => { enteredDeleteAlarm = r })
+    mock.setDeleteAlarmGate(new Promise<void>((r) => { releaseDeleteAlarm = r }), enteredDeleteAlarm)
+
+    const alarmPromise = limiter.alarm()
+    await enteredPromise
+
+    // A fresh /check arrives while alarm() is suspended inside await deleteAlarm().
+    expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
+
+    releaseDeleteAlarm()
+    mock.setDeleteAlarmGate(null)
+    await alarmPromise
+    await mock.flushWaitUntil()
+
+    // deleteAll() must be aborted and both state + cleanup alarm must survive!
+    expect(mock.counts.deleteAll).toBe(0)
+    expect(mock.kv.get("state")).toMatchObject({ count: 1 })
+    expect(mock.getAlarm()).toBe(Date.now() + 10_000)
+  })
+
+  it("aborts alarm() deleteAll() and restores alarm if /check-automation commits during await deleteAlarm()", async () => {
+    const mock = createMockDoState()
+    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+
+    expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
+    await mock.flushWaitUntil()
+
+    vi.advanceTimersByTime(10_000)
+
+    let releaseDeleteAlarm!: () => void
+    let enteredDeleteAlarm!: () => void
+    const enteredPromise = new Promise<void>((r) => { enteredDeleteAlarm = r })
+    mock.setDeleteAlarmGate(new Promise<void>((r) => { releaseDeleteAlarm = r }), enteredDeleteAlarm)
+
+    const alarmPromise = limiter.alarm()
+    await enteredPromise
+
+    // A rolling 24h automation quota commits while alarm() is suspended in deleteAlarm().
+    expect((await postAutomation(limiter, { period: "day", max: 1 })).json.allowed).toBe(true)
+
+    releaseDeleteAlarm()
+    mock.setDeleteAlarmGate(null)
+    await alarmPromise
+
+    // deleteAll() must be aborted and the 24h automation quota + cleanup alarm must survive!
+    expect(mock.counts.deleteAll).toBe(0)
+    expect(mock.kv.get("automation") as number[]).toHaveLength(1)
+    expect(mock.getAlarm()).toBe(Date.now() + 24 * 3_600_000)
   })
 })
