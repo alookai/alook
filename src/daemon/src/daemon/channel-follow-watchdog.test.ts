@@ -95,8 +95,17 @@ describe("ChannelFollowWatchdog", () => {
     expect(delivered).toHaveLength(1);
     expect(delivered[0]!.text).toContain("/Alook#5620/gus-infra (idle 1m)");
     expect(delivered[0]!.text).toContain("• /Alook#5620/gus-infra#3033");
-    expect(delivered[0]!.text).toContain("alook message property set -h");
-    expect(delivered[0]!.text).toContain("alook message property remove -h");
+    expect(delivered[0]!.text).toContain(
+      "If marked work is still progressing, follow up to ask for results or move it forward — do not cancel follow.",
+    );
+    expect(delivered[0]!.text).toContain(
+      "Only pause follow (`alook message property set -h`, `\"follow\":false`) after the blocker explicitly confirms to pause.",
+    );
+    expect(delivered[0]!.text).toContain(
+      "If finished, remove the mark (`alook message property remove -h`).",
+    );
+    expect(delivered[0]!.text).not.toContain("If a task needs a push");
+    expect(delivered[0]!.text).not.toContain("To pause or resume reminders");
     expect(clock.nextDelayMs()).toBe(5 * 60_000);
 
     await clock.advanceBy(5 * 60_000);

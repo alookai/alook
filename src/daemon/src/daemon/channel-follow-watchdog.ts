@@ -130,8 +130,8 @@ function buildFollowPrompt(items: readonly DueFollowReminderItem[]): string {
     header,
     lines.join("\n"),
     "",
-    "If a task needs a push, send a message to move it forward.",
-    "To pause or resume reminders while keeping a mark, check `alook message property set -h`.",
+    "If marked work is still progressing, follow up to ask for results or move it forward — do not cancel follow.",
+    "Only pause follow (`alook message property set -h`, `\"follow\":false`) after the blocker explicitly confirms to pause.",
     "If finished, remove the mark (`alook message property remove -h`).",
   ].join("\n");
 }
