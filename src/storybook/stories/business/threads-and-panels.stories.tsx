@@ -13,7 +13,7 @@ function PanelExample({ kind = "members" }: { kind?: "members" | "pinned" | "thr
 const meta = { title: "Web/Business/Threads and panels", tags: ["ai-generated"], decorators: [(Story) => <BusinessFixtures><Story /></BusinessFixtures>] } satisfies Meta
 export default meta
 type Story = StoryObj<typeof meta>
-export const ParallelThreads: Story = { render: () => <div className="h-160"><ThreadSplitView split parent={<div className="flex h-full flex-col"><ConversationResolutionPendingFrame subtype="text" /></div>} thread={<div className="flex h-full flex-col"><ThreadPanelActions onFullscreen={fn()} onClose={fn()} /><ConversationResolutionPendingFrame subtype="thread" /></div>} /></div> }
+export const ParallelThreads: Story = { render: () => <div className="h-160"><ThreadSplitView split parent={<div className="flex h-full flex-col"><ConversationResolutionPendingFrame subtype="text" /></div>} thread={<div className="flex h-full flex-col"><div className="flex h-12 shrink-0 items-center justify-end px-3"><ThreadPanelActions onFullscreen={fn()} onClose={fn()} /></div><ConversationResolutionPendingFrame subtype="thread" /></div>} /></div> }
 export const ResolvingParent: Story = { render: () => <div className="h-160"><ThreadSplitView split resolvingParent parent={null} thread={<ConversationResolutionPendingFrame subtype="thread" />} /></div> }
 export const Members: Story = { render: () => <PanelExample /> }
 export const Pins: Story = { render: () => <PanelExample kind="pinned" /> }

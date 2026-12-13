@@ -436,6 +436,11 @@
   background: color-mix(in oklab, var(--primary) 6%, var(--card));
 }
 
+.codeCopy:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
 .codeBlock pre,
 .prose pre {
   margin: 0;
@@ -568,6 +573,18 @@
 
 .tocLink:hover {
   color: var(--foreground);
+}
+
+.tocLink:focus-visible {
+  border-radius: 4px;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.prose input[type="checkbox"]:focus-visible {
+  border-radius: 3px;
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 .tocLinkSub {

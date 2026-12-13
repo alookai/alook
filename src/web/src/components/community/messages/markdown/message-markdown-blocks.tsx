@@ -712,7 +712,7 @@ function MarkdownCodeBlock({
       </MessageBlockActionBar>
 
       <CodeBlock
-        className={cn("focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}
+        className={cn(hasActionHeader ? "rounded-b-md" : "rounded-md", "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", className)}
         code={code}
         language={language}
         isIncomplete={isIncomplete}

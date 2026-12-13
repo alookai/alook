@@ -436,7 +436,7 @@ export function FriendsPage({
       defaultValue="all"
       value={activeTab}
       onValueChange={(value) => onActiveTabChange?.(value as "all" | "new")}
-      className="min-h-0 flex-1"
+      className="min-h-0 flex-1 alook-rounded-inherit"
     >
       <div className="shrink-0 px-4 max-sm:border-b max-sm:border-border/40">
         <header data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex h-12 items-center gap-2 sm:h-auto sm:min-h-12 sm:border-b sm:border-border/40 sm:pt-4 sm:pb-2.5`}>

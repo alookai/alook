@@ -157,6 +157,11 @@
 
 .wall:has(:focus-visible) .messages {
   animation: none;
+  padding-inline: 24px;
+}
+
+.wall:has(:focus-visible) .messages > [data-loop-copy] {
+  display: none;
 }
 
 .wall:has(:focus-visible) { overflow-x: auto; }

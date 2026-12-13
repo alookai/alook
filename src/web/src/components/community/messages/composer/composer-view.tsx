@@ -110,7 +110,7 @@ function PendingAttachmentChip({
             delay={150}
             closeDelay={100}
             nativeButton={false}
-            render={<span className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none sm:gap-2" />}
+            render={<span className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-none sm:gap-2" />}
           >
             {mediaAndName}
           </PopoverTrigger>

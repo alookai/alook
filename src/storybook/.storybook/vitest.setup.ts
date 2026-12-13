@@ -1,12 +1,15 @@
 import type { ReactRenderer } from "@storybook/nextjs-vite"
 import type { StoryContext } from "storybook/internal/types"
-import { page } from "vitest/browser"
+import { afterEach as vitestAfterEach } from "vitest"
+import { page, userEvent } from "vitest/browser"
 import {
   createPerformanceMetricsCollector,
   createRuntimeHygieneCollector,
   runUniversalStoryAudit,
+  type KeyboardFocusGeometryViolation,
   type PerformanceMetricsCollector,
   type RuntimeHygieneCollector,
+  type UniversalStoryAuditReport,
 } from "../audit/universal-story-audit"
 
 type StoryAuditParameters = {
@@ -14,9 +17,41 @@ type StoryAuditParameters = {
   skipHorizontalOverflowCheck?: boolean
   skipBrokenImageCheck?: boolean
   skipLucideIconBorderRadiusCheck?: boolean
+  skipKeyboardFocusGeometryCheck?: boolean
   skipThemeParity?: boolean
   allowConsoleErrorPatterns?: Array<string | RegExp>
   allowFailedAssetPatterns?: Array<string | RegExp>
+}
+
+async function primeChromiumKeyboardFocusVisible(): Promise<void> {
+  const sentinelA = document.createElement("button")
+  const sentinelB = document.createElement("button")
+  for (const node of [sentinelA, sentinelB]) {
+    node.type = "button"
+    node.setAttribute("data-storybook-focus-primer", "true")
+    node.setAttribute("aria-hidden", "true")
+    node.style.cssText =
+      "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;margin:0;padding:0;border:0;"
+    document.body.appendChild(node)
+  }
+  try {
+    sentinelA.focus({ preventScroll: true })
+    await userEvent.tab()
+  } finally {
+    sentinelA.remove()
+    sentinelB.remove()
+  }
+}
+
+function formatKeyboardFocusViolationSample(sample: KeyboardFocusGeometryViolation): string {
+  const targetId = sample.targetTestId
+    ? `[data-testid="${sample.targetTestId}"]`
+    : sample.targetSlot
+      ? `[data-slot="${sample.targetSlot}"]`
+      : sample.targetLabel
+        ? `("${sample.targetLabel}")`
+        : ""
+  return `[${sample.stage}] ${sample.kind}: ${sample.targetTag}${targetId} ring=${sample.focusRingSummary} (${sample.detail})`
 }
 
 type ActiveAuditState = {
@@ -36,6 +71,19 @@ function countExternalBodyNodes(canvas?: HTMLElement | null): number {
 const MAX_SAFE_DOM_NODES = 25_000
 
 let activeAudit: ActiveAuditState | null = null
+let lastStoryAuditReport: UniversalStoryAuditReport | null = null
+
+vitestAfterEach(({ task }) => {
+  if (!lastStoryAuditReport) return
+  const meta = task.meta as {
+    storyId?: string
+    alookAuditReport?: UniversalStoryAuditReport
+  }
+  if (!meta.storyId || meta.storyId === lastStoryAuditReport.storyId) {
+    meta.alookAuditReport = lastStoryAuditReport
+  }
+  lastStoryAuditReport = null
+})
 
 const EXPECTED_FRAMEWORK_CONSOLE_ERRORS: readonly RegExp[] = [
   /Encountered a script tag while rendering React component\./,
@@ -92,11 +140,13 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
       theme: context.globals?.theme === "dark" ? "dark" : "light",
       root: canvas,
       setViewport: (width, height) => page.viewport(width, height),
+      primeKeyboardFocus: primeChromiumKeyboardFocusVisible,
       initialViewport: { width: 1200, height: 800 },
       skipViewportPerturbations: auditParams.skipViewportPerturbations ?? hasPinnedViewport,
       skipHorizontalOverflowCheck: auditParams.skipHorizontalOverflowCheck ?? false,
       skipBrokenImageCheck: auditParams.skipBrokenImageCheck ?? false,
       skipLucideIconBorderRadiusCheck: auditParams.skipLucideIconBorderRadiusCheck ?? false,
+      skipKeyboardFocusGeometryCheck: auditParams.skipKeyboardFocusGeometryCheck ?? false,
       skipThemeParity: auditParams.skipThemeParity ?? false,
       mountDurationMs,
       runtimeCollector: state?.runtime,
@@ -159,6 +209,12 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
         `lucide icon border-radius (${report.geometry.lucideIconBorderRadiusViolations.length}): [${sample.stage}] svg.${sample.iconClass}${sample.testId ? `[data-testid="${sample.testId}"]` : ""} has border-radius=${sample.borderRadius}`,
       )
     }
+    if (report.geometry.keyboardFocusViolations.length > 0) {
+      const sample = report.geometry.keyboardFocusViolations[0]!
+      hardFailures.push(
+        `keyboard focus geometry (${report.geometry.keyboardFocusViolations.length}): ${formatKeyboardFocusViolationSample(sample)}`,
+      )
+    }
     if (report.performance.domNodeCount > MAX_SAFE_DOM_NODES) {
       hardFailures.push(
         `excessive DOM nodes: ${report.performance.domNodeCount} exceeds ceiling ${MAX_SAFE_DOM_NODES}`,
@@ -189,7 +245,15 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
           `dark theme lucide icon border-radius (${report.themeParity.darkLucideIconBorderRadiusViolations.length}): svg.${sample.iconClass}${sample.testId ? `[data-testid="${sample.testId}"]` : ""} has border-radius=${sample.borderRadius}`,
         )
       }
+      if (report.themeParity.darkKeyboardFocusViolations.length > 0) {
+        const sample = report.themeParity.darkKeyboardFocusViolations[0]!
+        hardFailures.push(
+          `dark theme keyboard focus geometry (${report.themeParity.darkKeyboardFocusViolations.length}): ${formatKeyboardFocusViolationSample(sample)}`,
+        )
+      }
     }
+
+    lastStoryAuditReport = report
 
     context.reporting.addReport({
       type: "alook-audit",

@@ -32,8 +32,8 @@ function SourceCatalog() {
       </div>
       <div className="flex flex-wrap items-end gap-3">
         <label className="min-w-48 flex-1 text-sm">Search source or component<Input className="mt-1" value={query} placeholder="For example: ProfileCard" onChange={(event) => { setQuery(event.target.value); setLimit(40) }} /></label>
-        <label className="text-sm">Application<select className="mt-1 block h-8 rounded-lg border border-input bg-background px-2" value={application} onChange={(event) => { setApplication(event.target.value); setLimit(40) }}><option value="all">Web and Blog</option><option value="Web">Web</option><option value="Blog">Blog</option></select></label>
-        <label className="text-sm">Exposure<select className="mt-1 block h-8 rounded-lg border border-input bg-background px-2" value={kind} onChange={(event) => { setKind(event.target.value); setLimit(40) }}><option value="all">All exposures</option>{Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        <label className="text-sm">Application<select className="mt-1 block h-8 rounded-lg border border-input bg-background px-2 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50" value={application} onChange={(event) => { setApplication(event.target.value); setLimit(40) }}><option value="all">Web and Blog</option><option value="Web">Web</option><option value="Blog">Blog</option></select></label>
+        <label className="text-sm">Exposure<select className="mt-1 block h-8 rounded-lg border border-input bg-background px-2 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50" value={kind} onChange={(event) => { setKind(event.target.value); setLimit(40) }}><option value="all">All exposures</option>{Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       </div>
       <p role="status" className="text-sm text-muted-foreground">{entries.length} matching source files. Showing {Math.min(limit, entries.length)}.</p>
       <ul className="divide-y divide-border">

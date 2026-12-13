@@ -1159,7 +1159,10 @@
 .faqItem summary {
   display: grid;
   min-height: 72px;
+  margin-inline: -12px;
   padding-block: 16px;
+  padding-inline: 12px;
+  border-radius: var(--radius-md);
   cursor: pointer;
   list-style: none;
   grid-template-columns: minmax(0, 1fr) 44px;
@@ -1182,7 +1185,7 @@
 
 .faqItem summary:focus-visible {
   outline: 2px solid var(--landing-text);
-  outline-offset: 4px;
+  outline-offset: -4px;
 }
 
 .faqMarker {

@@ -73,7 +73,7 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
                 type="button"
                 aria-label="Choose bot avatar"
                 data-testid={tid.botAvatarPickerTrigger}
-                className="rounded-full bg-background p-2 shadow-sm border border-border hover:border-primary/40 transition-colors cursor-pointer"
+                className="rounded-full bg-background p-2 shadow-sm border border-border hover:border-primary/40 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
             }
           >

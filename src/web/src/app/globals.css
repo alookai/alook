@@ -1333,6 +1333,12 @@
     @apply border-border outline-ring/50;
   }
 
+  :where(a[href]):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+    border-radius: var(--radius-xs, 4px);
+  }
+
   body {
     @apply text-foreground;
     font-kerning: normal;
@@ -3167,5 +3173,21 @@ html[data-community-startup-active] body {
     forced-color-adjust: none;
     background-color: Highlight;
     color: HighlightText;
+  }
+}
+
+@layer components {
+  .alook-rounded-inherit {
+    border-radius: inherit;
+  }
+
+  .alook-rounded-t-inherit {
+    border-top-left-radius: inherit;
+    border-top-right-radius: inherit;
+  }
+
+  .alook-rounded-b-inherit-last:last-child {
+    border-bottom-left-radius: inherit;
+    border-bottom-right-radius: inherit;
   }
 }
