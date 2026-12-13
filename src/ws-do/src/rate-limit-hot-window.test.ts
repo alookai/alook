@@ -21,6 +21,10 @@ function createMockDoState(initial?: { state?: unknown; automation?: number[]; a
   let getGate: Promise<void> | null = null
   let onGetEntered: ((key: string) => void) | null = null
   let putGate: Promise<void> | null = null
+  let putFailNext = false
+  let setAlarmGate: Promise<void> | null = null
+  let onSetAlarmEntered: (() => void) | null = null
+  let txFailAfterBody = false
   let deleteAlarmGate: Promise<void> | null = null
   let onDeleteAlarmEntered: (() => void) | null = null
   const waitUntilPromises: Promise<unknown>[] = []
@@ -31,11 +35,16 @@ function createMockDoState(initial?: { state?: unknown; automation?: number[]; a
       counts.get += 1
       onGetEntered?.(key)
       if (getGate) await getGate
-      return kv.get(key) as T | undefined
+      const value = kv.get(key)
+      return value === undefined ? undefined : (structuredClone(value) as T)
     },
     async put<T>(key: string, value: T): Promise<void> {
       counts.put += 1
       if (putGate) await putGate
+      if (putFailNext) {
+        putFailNext = false
+        throw new Error("transient storage.put failure")
+      }
       kv.set(key, structuredClone(value))
     },
     async delete(key: string): Promise<boolean> {
@@ -51,6 +60,8 @@ function createMockDoState(initial?: { state?: unknown; automation?: number[]; a
     },
     async setAlarm(scheduledTime: number): Promise<void> {
       counts.setAlarm += 1
+      onSetAlarmEntered?.()
+      if (setAlarmGate) await setAlarmGate
       alarmMs = scheduledTime
     },
     async deleteAlarm(): Promise<void> {
@@ -61,7 +72,21 @@ function createMockDoState(initial?: { state?: unknown; automation?: number[]; a
     },
     async transaction<T>(fn: (tx: typeof storage) => Promise<T>): Promise<T> {
       counts.transaction += 1
-      return fn(storage)
+      const snapKv = new Map(Array.from(kv.entries(), ([k, v]) => [k, structuredClone(v)]))
+      const snapAlarm = alarmMs
+      try {
+        const result = await fn(storage)
+        if (txFailAfterBody) {
+          txFailAfterBody = false
+          throw new Error("simulated transaction commit rollback")
+        }
+        return result
+      } catch (err) {
+        kv.clear()
+        for (const [k, v] of snapKv) kv.set(k, v)
+        alarmMs = snapAlarm
+        throw err
+      }
     },
   }
 
@@ -89,6 +114,12 @@ function createMockDoState(initial?: { state?: unknown; automation?: number[]; a
       onGetEntered = onEnter ?? null
     },
     setPutGate: (gate: Promise<void> | null) => { putGate = gate },
+    failNextPut: () => { putFailNext = true },
+    setSetAlarmGate: (gate: Promise<void> | null, onEnter?: (() => void) | null) => {
+      setAlarmGate = gate
+      onSetAlarmEntered = onEnter ?? null
+    },
+    failNextTransactionCommit: () => { txFailAfterBody = true },
     setDeleteAlarmGate: (gate: Promise<void> | null, onEnter?: (() => void) | null) => {
       deleteAlarmGate = gate
       onDeleteAlarmEntered = onEnter ?? null
@@ -321,6 +352,124 @@ describe("RateLimitDurableObject", () => {
 
     expect(mock.counts.deleteAll).toBe(0)
     expect(mock.kv.get("state")).toMatchObject({ count: 1, windowStart: Date.now() })
+    expect(mock.getAlarm()).toBe(Date.now() + 10_000)
+  })
+
+  it("serializes cold ensureStateLoaded() vs alarm() so concurrent checks never clobber cachedState", async () => {
+    const now = Date.now()
+    const mock = createMockDoState({
+      state: { count: 1, windowStart: now - 10_000, windowEnd: now },
+      alarm: now,
+    })
+    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+
+    let releaseGet!: () => void
+    let enteredStateGet!: () => void
+    const enteredPromise = new Promise<void>((r) => { enteredStateGet = r })
+    mock.setGetGate(new Promise<void>((r) => { releaseGet = r }), (key) => {
+      if (key === "state") enteredStateGet()
+    })
+
+    // Cold /check #1 suspends inside ensureStateLoaded()
+    const check1 = postCheck(limiter, { windowMs: 10_000, max: 2 })
+    await enteredPromise
+
+    // alarm() fires concurrently while cold hydration is still in flight;
+    // alarm() must await hydratePromise instead of flipping stateLoaded=true early.
+    const alarmPromise = limiter.alarm()
+    const check2 = postCheck(limiter, { windowMs: 10_000, max: 2 })
+    const check3 = postCheck(limiter, { windowMs: 10_000, max: 2 })
+
+    releaseGet()
+    mock.setGetGate(null)
+    const [r1, r2, r3] = await Promise.all([check1, check2, check3])
+    await alarmPromise
+    await mock.flushWaitUntil()
+
+    expect([r1, r2, r3].filter((r) => r.json.allowed)).toHaveLength(2)
+    expect([r1, r2, r3].filter((r) => !r.json.allowed)).toHaveLength(1)
+    expect(mock.kv.get("state")).toMatchObject({ count: 2 })
+  })
+
+  it("restores cleanup alarm when deleteAlarm() races with scheduleFlush() suspended at setAlarm()", async () => {
+    const mock = createMockDoState()
+    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+
+    expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
+    await mock.flushWaitUntil()
+
+    vi.advanceTimersByTime(10_000)
+
+    let releaseDeleteAlarm!: () => void
+    let enteredDeleteAlarm!: () => void
+    const enteredDeleteAlarmPromise = new Promise<void>((r) => { enteredDeleteAlarm = r })
+    mock.setDeleteAlarmGate(new Promise<void>((r) => { releaseDeleteAlarm = r }), enteredDeleteAlarm)
+
+    const alarmPromise = limiter.alarm()
+    await enteredDeleteAlarmPromise
+
+    // Gate setAlarm() so scheduleFlush() suspends right before setting T2.
+    let releaseSetAlarm!: () => void
+    let enteredSetAlarm!: () => void
+    const enteredSetAlarmPromise = new Promise<void>((r) => { enteredSetAlarm = r })
+    mock.setSetAlarmGate(new Promise<void>((r) => { releaseSetAlarm = r }), enteredSetAlarm)
+
+    expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
+    await enteredSetAlarmPromise
+
+    // Let setAlarm(T2) execute, then let deleteAlarm() wipe storage alarm to null!
+    releaseSetAlarm()
+    mock.setSetAlarmGate(null)
+    await Promise.resolve()
+    releaseDeleteAlarm()
+    mock.setDeleteAlarmGate(null)
+
+    await alarmPromise
+    await mock.flushWaitUntil()
+
+    expect(mock.counts.deleteAll).toBe(0)
+    expect(mock.kv.get("state")).toMatchObject({ count: 1 })
+    expect(mock.getAlarm()).toBe(Date.now() + 10_000)
+  })
+
+  it("clears expired dirty state on alarm() after a transient storage.put failure and retries on cap-denied check", async () => {
+    const mock = createMockDoState()
+    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+
+    // Transient put failure on the cap-reaching check leaves dirtyState = true and no storage row.
+    mock.failNextPut()
+    expect((await postCheck(limiter, { windowMs: 10_000, max: 1 })).json.allowed).toBe(true)
+    await mock.flushWaitUntil()
+    expect(mock.kv.has("state")).toBe(false)
+
+    // Subsequent cap-denied check retries persistence cleanly!
+    expect((await postCheck(limiter, { windowMs: 10_000, max: 1 })).json.allowed).toBe(false)
+    await mock.flushWaitUntil()
+    expect(mock.kv.get("state")).toMatchObject({ count: 1 })
+
+    // Now test expired dirty state cleanup on alarm() after another transient put failure.
+    vi.advanceTimersByTime(10_000)
+    mock.failNextPut()
+    expect((await postCheck(limiter, { windowMs: 10_000, max: 1 })).json.allowed).toBe(true)
+    await mock.flushWaitUntil()
+
+    vi.advanceTimersByTime(10_000)
+    await limiter.alarm()
+    expect(mock.counts.deleteAll).toBe(1)
+    expect(mock.kv.has("state")).toBe(false)
+  })
+
+  it("preserves dirtyState and scheduledAlarmMs if a storage.transaction() rolls back", async () => {
+    const mock = createMockDoState()
+    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+
+    // Rolled-back automation transaction must not poison scheduledAlarmMs for future /check calls.
+    mock.failNextTransactionCommit()
+    await expect(postAutomation(limiter, { period: "day", max: 1 })).rejects.toThrow("rollback")
+    expect(mock.getAlarm()).toBeNull()
+
+    expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
+    await mock.flushWaitUntil()
     expect(mock.getAlarm()).toBe(Date.now() + 10_000)
   })
 })
