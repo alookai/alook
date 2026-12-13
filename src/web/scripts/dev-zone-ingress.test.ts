@@ -237,6 +237,70 @@ describe("development zone selection", () => {
     }
   })
 
+  it("routes all migrated community daemon, machines, and automation endpoints to api without hijacking unmigrated routes", () => {
+    const apiCases: Array<[string, string]> = [
+      ["/api/community/daemon/activate", "POST"],
+      ["/api/community/daemon/bots", "GET"],
+      ["/api/community/daemon/diagnostics/rep1", "PATCH"],
+      ["/api/community/daemon/diagnostics/rep1/bundle", "PUT"],
+      ["/api/community/daemon/enroll-agent", "POST"],
+      ["/api/community/daemon/follow", "GET"],
+      ["/api/community/daemon/follow", "DELETE"],
+      ["/api/community/daemon/identity", "GET"],
+      ["/api/community/daemon/im-deliveries", "POST"],
+      ["/api/community/daemon/im-triggers", "GET"],
+      ["/api/community/daemon/resync-diagnostics", "POST"],
+      ["/api/community/daemon/resync-wakes", "POST"],
+      ["/api/community/machines", "GET"],
+      ["/api/community/machines/pair", "POST"],
+      ["/api/community/machines/m1", "GET"],
+      ["/api/community/machines/m1", "DELETE"],
+      ["/api/community/machines/m1/discover-models", "POST"],
+      ["/api/community/machines/m1/models", "GET"],
+      ["/api/community/machines/m1/reconnect", "POST"],
+      ["/api/community/machines/m1/refresh", "POST"],
+      ["/api/community/machines/m1/reset-agents", "POST"],
+      ["/api/community/machines/m1/stop", "POST"],
+      ["/api/community/machines/m1/update", "POST"],
+      ["/api/community/automation/access-codes", "GET"],
+      ["/api/community/automation/access-codes", "POST"],
+      ["/api/community/automation/access-codes/code1", "PATCH"],
+      ["/api/community/automation/access-codes/code1", "DELETE"],
+      ["/api/community/automation/bots", "POST"],
+      ["/api/community/automation/expire", "POST"],
+      ["/api/community/automation/friends", "GET"],
+      ["/api/community/automation/machines", "GET"],
+      ["/api/community/automation/machines/m1/discover-models", "POST"],
+      ["/api/community/automation/messages", "POST"],
+      ["/api/community/automation/onboard-setup", "POST"],
+      ["/api/community/automation/servers", "GET"],
+      ["/api/community/automation/servers", "POST"],
+      ["/api/community/automation/servers/demo%230001/invites", "POST"],
+      ["/api/community/automation/servers/demo%230001/members", "GET"],
+    ]
+    for (const [pathname, method] of apiCases) {
+      expect(selectZone(pathname, method), `${method} ${pathname}`).toBe("api")
+    }
+
+    const mainCases: Array<[string, string]> = [
+      ["/api/community/daemon/heartbeat", "POST"],
+      ["/api/community/diagnostics/rep1", "GET"],
+      ["/api/community/machines/pair", "GET"],
+      ["/api/community/machines/m1", "POST"],
+      ["/api/community/automation/access-codes", "DELETE"],
+      ["/api/community/automation/bots", "GET"],
+      ["/api/community/bots/b1", "GET"],
+      ["/api/community/users/me/profile", "GET"],
+      ["/api/community/invites/tok1", "GET"],
+      ["/api/community/notifications/devices", "POST"],
+      ["/api/community/schedule/events", "GET"],
+      ["/api/daemon/latest-version", "GET"],
+    ]
+    for (const [pathname, method] of mainCases) {
+      expect(selectZone(pathname, method), `${method} ${pathname}`).toBe("main")
+    }
+  })
+
   it("preserves HTTP behavior while dispatching to the selected backend", async () => {
     const makeBackend = (zone: string) =>
       http.createServer((request, response) => {

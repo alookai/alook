@@ -37,11 +37,26 @@ export function rejectUnknownCommunityContract(
       )
 }
 
+function bypassesCommunityJsonProtection(request: Request): boolean {
+  const path = new URL(request.url).pathname
+  if (path === "/api/community/daemon" || path.startsWith("/api/community/daemon/")) {
+    return true
+  }
+  if (path === "/api/community/automation" || path.startsWith("/api/community/automation/")) {
+    const isAccessCodesManagement =
+      path === "/api/community/automation/access-codes"
+      || path.startsWith("/api/community/automation/access-codes/")
+    return !isAccessCodesManagement || request.headers.has("Authorization")
+  }
+  return false
+}
+
 async function protectCommunityJsonResponse(
   request: Request,
   response: Response,
 ): Promise<Response> {
   if (!new URL(request.url).pathname.startsWith("/api/community/")) return response
+  if (bypassesCommunityJsonProtection(request)) return response
   const contentType = response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase()
   if (response.status !== 204 && contentType !== "application/json" && !contentType?.endsWith("+json")) {
     return response

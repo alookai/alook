@@ -20,6 +20,14 @@ const NON_D1_WRITE_MUTATION_ALLOWLIST: Readonly<Record<string, string>> = {
     "Reads bot wake context and dispatches WS agent:nap (zero D1 writes)",
   "src/api/src/routes/channels/participants-batch.ts:POST:/participants/batch":
     "Hot UI pure-read batch lookup for thread participants",
+  "src/api/src/routes/machines/control.ts:POST:/:id/refresh":
+    "Reads machine status and dispatches WS machine:refresh (zero D1 writes)",
+  "src/api/src/routes/machines/control.ts:POST:/:id/reset-agents":
+    "Reads machine/bots and dispatches WS batch reset (zero D1 writes)",
+  "src/api/src/routes/machines/control.ts:POST:/:id/stop":
+    "Reads machine status and dispatches WS machine:stop (zero D1 writes)",
+  "src/api/src/routes/machines/control.ts:POST:/:id/update":
+    "Reads machine status and dispatches WS machine:update (zero D1 writes)",
   "src/api/src/routes/messages/batch.ts:POST:/batch":
     "Hot UI pure-read batch lookup for messages and thread openers",
   "src/api/src/routes/messages/batch.ts:POST:/tags/batch":
@@ -272,6 +280,12 @@ const INTENTIONAL_PRIMARY_GET_ALLOWLIST: Readonly<Record<string, string>> = {
     "Live primary attachment authorization + immediate post-upload download",
   "src/api/src/routes/attachments.ts:GET:/:id/attachments/:attachmentId/thumbnail":
     "Live primary attachment authorization + immediate post-upload thumbnail download",
+  "src/api/src/routes/automation/access-codes.ts:GET:/access-codes":
+    "Primary-authoritative security credential listing after access-code create/revoke",
+  "src/api/src/routes/daemon/lifecycle.ts:GET:/bots":
+    "Uses getDb() on normal polls; switches to getPrimaryDb() only when ?includeInactive=true",
+  "src/api/src/routes/daemon/lifecycle.ts:GET:/follow":
+    "Daemon follow-state reconciliation immediately after follow/unfollow writes requires primary",
   "src/api/src/routes/servers/channels-and-categories.ts:GET:/:id/channels/admin":
     "Live primary requireServerAdmin authorization for privileged private-channel directory",
   "src/api/src/routes/servers/core.ts:GET:/":
