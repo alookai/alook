@@ -164,6 +164,10 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       if (usageSealed) return;
       return trackTelemetry(dailyTokenUsage.recordActiveDuration(botId, startMs, endMs, attribution));
     },
+    recordSegments: (botId, segments) => {
+      if (usageSealed) return;
+      return trackTelemetry(dailyTokenUsage.recordActiveDurations(botId, segments));
+    },
     resolveAttribution: (botId, workerKey) => {
       if (workerKey !== parentRuntimeWorkerKey(botId)) return undefined;
       return {

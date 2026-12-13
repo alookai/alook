@@ -1,5 +1,5 @@
 import type { AgentActivityState } from "@alook/shared";
-import type { ActiveRuntimeAttribution } from "./daily-token-usage.js";
+import type { ActiveRuntimeAttribution, ActiveRuntimeSegment } from "./daily-token-usage.js";
 
 export const DEFAULT_ACTIVE_RUNTIME_CHECKPOINT_MS = 30_000;
 export const DEFAULT_SLEEP_JUMP_TOLERANCE_MS = 15_000;
@@ -22,6 +22,10 @@ export interface ActiveRuntimeTrackerOptions {
     startMs: number,
     endMs: number,
     attribution: ActiveRuntimeAttribution,
+  ) => Promise<void> | void;
+  recordSegments?: (
+    botId: string,
+    segments: readonly ActiveRuntimeSegment[],
   ) => Promise<void> | void;
   resolveAttribution?: (botId: string, workerKey: string) => ActiveRuntimeAttribution | undefined;
   onError?: (botId: string, error: unknown) => void;
@@ -122,16 +126,25 @@ export class ActiveRuntimeTracker {
   ): Promise<void> {
     const entry = this.active.get(workerKey);
     if (!entry || entry.botId !== botId) return Promise.resolve();
-    return this.checkpointEntry(entry, this.nowWallMs(), this.nowMonoMs());
+    const segment = this.advanceEntryForCheckpoint(entry, this.nowWallMs(), this.nowMonoMs());
+    return segment ? this.flushSegment(entry.botId, segment) : Promise.resolve();
   }
 
   checkpointAll(): Promise<void> {
     if (this.active.size === 0) return Promise.resolve();
     const wallNow = this.nowWallMs();
     const monoNow = this.nowMonoMs();
-    const tasks: Promise<void>[] = [];
+    const byBot = new Map<string, ActiveRuntimeSegment[]>();
     for (const entry of this.active.values()) {
-      tasks.push(this.checkpointEntry(entry, wallNow, monoNow));
+      const segment = this.advanceEntryForCheckpoint(entry, wallNow, monoNow);
+      if (!segment) continue;
+      const list = byBot.get(entry.botId);
+      if (list) list.push(segment);
+      else byBot.set(entry.botId, [segment]);
+    }
+    const tasks: Promise<void>[] = [];
+    for (const [botId, segments] of byBot) {
+      tasks.push(this.flushBotSegments(botId, segments));
     }
     return Promise.all(tasks).then(() => undefined);
   }
@@ -142,10 +155,23 @@ export class ActiveRuntimeTracker {
     const monoNow = this.nowMonoMs();
     const entries = [...this.active.values()];
     this.active.clear();
+    const byBot = new Map<string, ActiveRuntimeSegment[]>();
     for (const entry of entries) {
       const resolved = this.opts.resolveAttribution?.(entry.botId, entry.workerKey);
       entry.attribution = mergeAttribution(entry.attribution, resolved);
-      void this.flushEntry(entry.botId, entry, wallNow, monoNow);
+      const window = this.computeCreditedWindow(entry, wallNow, monoNow);
+      if (!window || window.endMs <= window.startMs) continue;
+      const segment: ActiveRuntimeSegment = {
+        startMs: window.startMs,
+        endMs: window.endMs,
+        attribution: { ...entry.attribution },
+      };
+      const list = byBot.get(entry.botId);
+      if (list) list.push(segment);
+      else byBot.set(entry.botId, [segment]);
+    }
+    for (const [botId, segments] of byBot) {
+      void this.flushBotSegments(botId, segments);
     }
     await Promise.allSettled([...this.inFlight]);
   }
@@ -161,21 +187,16 @@ export class ActiveRuntimeTracker {
     return false;
   }
 
-  private checkpointEntry(
+  private advanceEntryForCheckpoint(
     entry: ActiveRunEntry,
     wallNow: number,
     monoNow: number,
-  ): Promise<void> {
+  ): ActiveRuntimeSegment | null {
     const resolved = this.opts.resolveAttribution?.(entry.botId, entry.workerKey);
     const attributionForSegment = didAttributionChange(entry.attribution, resolved)
-      ? entry.attribution
+      ? { ...entry.attribution }
       : mergeAttribution(entry.attribution, resolved);
-    const task = this.flushEntry(
-      entry.botId,
-      { ...entry, attribution: attributionForSegment },
-      wallNow,
-      monoNow,
-    );
+    const window = this.computeCreditedWindow(entry, wallNow, monoNow);
     entry.wallStartMs = wallNow;
     entry.monoStartMs = monoNow;
     if (resolved) {
@@ -184,7 +205,12 @@ export class ActiveRuntimeTracker {
         model: resolved.model ?? entry.attribution.model ?? null,
       };
     }
-    return task;
+    if (!window || window.endMs <= window.startMs) return null;
+    return {
+      startMs: window.startMs,
+      endMs: window.endMs,
+      attribution: attributionForSegment,
+    };
   }
 
   private computeCreditedWindow(
@@ -216,9 +242,34 @@ export class ActiveRuntimeTracker {
   ): Promise<void> {
     const window = this.computeCreditedWindow(entry, wallNow, monoNow);
     if (!window || window.endMs <= window.startMs) return Promise.resolve();
+    return this.flushSegment(botId, {
+      startMs: window.startMs,
+      endMs: window.endMs,
+      attribution: entry.attribution,
+    });
+  }
+
+  private flushSegment(botId: string, segment: ActiveRuntimeSegment): Promise<void> {
+    return this.trackWrite(botId, () => this.opts.recordSegment(
+      botId,
+      segment.startMs,
+      segment.endMs,
+      segment.attribution ?? {},
+    ));
+  }
+
+  private flushBotSegments(botId: string, segments: readonly ActiveRuntimeSegment[]): Promise<void> {
+    if (segments.length === 0) return Promise.resolve();
+    if (this.opts.recordSegments) {
+      return this.trackWrite(botId, () => this.opts.recordSegments!(botId, segments));
+    }
+    return Promise.all(segments.map((segment) => this.flushSegment(botId, segment))).then(() => undefined);
+  }
+
+  private trackWrite(botId: string, run: () => Promise<void> | void): Promise<void> {
     let result: Promise<void> | void;
     try {
-      result = this.opts.recordSegment(botId, window.startMs, window.endMs, entry.attribution);
+      result = run();
     } catch (error) {
       this.opts.onError?.(botId, error);
       return Promise.resolve();

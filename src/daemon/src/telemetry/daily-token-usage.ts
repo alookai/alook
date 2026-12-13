@@ -26,6 +26,12 @@ export interface ActiveRuntimeAttribution {
   model?: string | null;
 }
 
+export interface ActiveRuntimeSegment {
+  startMs: number;
+  endMs: number;
+  attribution?: ActiveRuntimeAttribution;
+}
+
 interface TokenUsageAttribution {
   backendId: string;
   model?: string | null;
@@ -410,9 +416,22 @@ export class DailyTokenUsageStore {
     endMs: number,
     attribution?: ActiveRuntimeAttribution,
   ): Promise<void> {
-    const start = Math.round(startMs);
-    const end = Math.round(endMs);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+    return this.recordActiveDurations(botId, [{ startMs, endMs, attribution }]);
+  }
+
+  recordActiveDurations(
+    botId: string,
+    segments: readonly ActiveRuntimeSegment[],
+  ): Promise<void> {
+    const normalized: Array<{ start: number; end: number; attribution?: ActiveRuntimeAttribution }> = [];
+    for (const segment of segments) {
+      const start = Math.round(segment.startMs);
+      const end = Math.round(segment.endMs);
+      if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+        normalized.push({ start, end, attribution: segment.attribution });
+      }
+    }
+    if (normalized.length === 0) {
       return Promise.resolve();
     }
     return this.enqueue(async () => {
@@ -421,7 +440,13 @@ export class DailyTokenUsageStore {
       const previous = this.data;
       this.data = structuredClone(previous);
       try {
-        if (this.applyActiveDuration(botId, start, end, attribution)) {
+        let changed = false;
+        for (const segment of normalized) {
+          if (this.applyActiveDuration(botId, segment.start, segment.end, segment.attribution)) {
+            changed = true;
+          }
+        }
+        if (changed) {
           await this.persist();
         }
       } catch (error) {

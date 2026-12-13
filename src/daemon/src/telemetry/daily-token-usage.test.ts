@@ -9,7 +9,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ActiveRuntimeTracker } from "./active-runtime-tracker.js";
 import { DailyTokenUsageStore, splitIntervalByLocalDay } from "./daily-token-usage.js";
 
 const roots: string[] = [];
@@ -568,5 +569,62 @@ describe("DailyTokenUsageStore active runtime tracking", () => {
     expect(todaySnap?.metrics.activeMs).toBe(600_000 + 2 * fifteenHoursMs);
     expect(todaySnap?.breakdowns?.[0]?.metrics.activeMs).toBe(600_000 + 2 * fifteenHoursMs);
     expect(await reloaded.trackedBotIds()).toEqual(["bot-1"]);
+  });
+
+  it("persists 32 concurrent workers (parent + 31 clones) with 1 atomic disk write per checkpointAll and flushAll", async () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-usage-batched-32-"));
+    roots.push(root);
+    const now = new Date("2026-11-30T12:00:00Z");
+    const store = new DailyTokenUsageStore(root, () => now, "UTC");
+    const persistSpy = vi.spyOn(store as unknown as { persist: () => Promise<void> }, "persist");
+
+    let wall = Date.parse("2026-11-30T11:00:00Z");
+    let mono = 0;
+    const tracker = new ActiveRuntimeTracker({
+      recordSegment: (botId, startMs, endMs, attribution) => store.recordActiveDuration(botId, startMs, endMs, attribution),
+      recordSegments: (botId, segments) => store.recordActiveDurations(botId, segments),
+      nowWallMs: () => wall,
+      nowMonoMs: () => mono,
+      checkpointIntervalMs: 0,
+    });
+
+    await tracker.observeActivity("bot-1", "running", { backendId: "claude", model: "claude-opus-4-6" });
+    for (let i = 1; i <= 31; i += 1) {
+      const attr = i <= 15
+        ? { backendId: "codex-cli", model: "gpt-5.4" }
+        : { backendId: "claude", model: "claude-sonnet-4-6" };
+      await tracker.observeActivity("bot-1", "running", attr, `clone:bot-1:Clone#${String(i).padStart(4, "0")}`);
+    }
+
+    wall += 30_000;
+    mono += 30_000;
+    await tracker.checkpointAll();
+    expect(persistSpy).toHaveBeenCalledTimes(1);
+
+    wall += 15_000;
+    mono += 15_000;
+    await tracker.flushAll();
+    expect(persistSpy).toHaveBeenCalledTimes(2);
+
+    const reloaded = new DailyTokenUsageStore(root, () => now, "UTC");
+    const snap = (await reloaded.snapshots("bot-1"))[0];
+    expect(snap?.metrics.activeMs).toBe(32 * 45_000);
+    expect(snap?.breakdowns).toEqual([
+      {
+        backendId: "claude",
+        model: "claude-opus-4-6",
+        metrics: { input: null, output: null, cache: null, activeMs: 45_000 },
+      },
+      {
+        backendId: "claude",
+        model: "claude-sonnet-4-6",
+        metrics: { input: null, output: null, cache: null, activeMs: 16 * 45_000 },
+      },
+      {
+        backendId: "codex-cli",
+        model: "gpt-5.4",
+        metrics: { input: null, output: null, cache: null, activeMs: 15 * 45_000 },
+      },
+    ]);
   });
 });

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ActiveRuntimeTracker, parentRuntimeWorkerKey } from "./active-runtime-tracker.js";
-import type { ActiveRuntimeAttribution } from "./daily-token-usage.js";
+import type { ActiveRuntimeAttribution, ActiveRuntimeSegment } from "./daily-token-usage.js";
 
 type RecordedSegment = {
   botId: string;
@@ -246,5 +246,54 @@ describe("ActiveRuntimeTracker", () => {
         attribution: { backendId: "claude", model: "claude-sonnet-4-6" },
       },
     ]);
+  });
+
+  it("coalesces 32 concurrent workers (parent + 31 clones) into 1 batched recordSegments call per bot on checkpointAll and flushAll", async () => {
+    let wall = 1_700_000_000_000;
+    let mono = 0;
+    const singleCalls = vi.fn();
+    const batches: Array<{ botId: string; segments: readonly ActiveRuntimeSegment[] }> = [];
+    const tracker = new ActiveRuntimeTracker({
+      recordSegment: singleCalls,
+      recordSegments: (botId, segments) => {
+        batches.push({ botId, segments: [...segments] });
+      },
+      nowWallMs: () => wall,
+      nowMonoMs: () => mono,
+      checkpointIntervalMs: 0,
+    });
+
+    await tracker.observeActivity("bot-1", "running", { backendId: "claude", model: "claude-opus-4-6" });
+    for (let i = 1; i <= 31; i += 1) {
+      const attr = i <= 15
+        ? { backendId: "codex-cli", model: "gpt-5.4" }
+        : { backendId: "claude", model: "claude-sonnet-4-6" };
+      await tracker.observeActivity("bot-1", "running", attr, `clone:bot-1:Clone#${String(i).padStart(4, "0")}`);
+    }
+    await tracker.observeActivity("bot-2", "running", { backendId: "cursor", model: null });
+
+    wall += 30_000;
+    mono += 30_000;
+    await tracker.checkpointAll();
+
+    expect(singleCalls).not.toHaveBeenCalled();
+    expect(batches).toHaveLength(2);
+    const bot1Checkpoint = batches.find((b) => b.botId === "bot-1")!;
+    const bot2Checkpoint = batches.find((b) => b.botId === "bot-2")!;
+    expect(bot1Checkpoint.segments).toHaveLength(32);
+    expect(bot1Checkpoint.segments.reduce((sum, s) => sum + (s.endMs - s.startMs), 0)).toBe(32 * 30_000);
+    expect(bot2Checkpoint.segments).toHaveLength(1);
+
+    wall += 10_000;
+    mono += 10_000;
+    await tracker.flushAll();
+
+    expect(singleCalls).not.toHaveBeenCalled();
+    expect(batches).toHaveLength(4);
+    const bot1Flush = batches.slice(2).find((b) => b.botId === "bot-1")!;
+    expect(bot1Flush.segments).toHaveLength(32);
+    expect(bot1Flush.segments.reduce((sum, s) => sum + (s.endMs - s.startMs), 0)).toBe(32 * 10_000);
+    expect(tracker.isRunning("bot-1")).toBe(false);
+    expect(tracker.isRunning("bot-2")).toBe(false);
   });
 });
