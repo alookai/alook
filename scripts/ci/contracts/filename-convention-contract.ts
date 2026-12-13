@@ -18,6 +18,7 @@ export interface FilenameConventionReport {
 export const GUARDED_ROOTS = [
   "src/web",
   "src/shared",
+  "src/db-query-check",
   "src/daemon",
   "src/ws-do",
   "src/queue-worker",

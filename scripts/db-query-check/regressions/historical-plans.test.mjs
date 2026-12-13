@@ -1,0 +1,338 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
+import { analyzeQuery, openMigratedDatabase } from '@alook/db-query-check'
+import { alookConfig } from '../config.mjs'
+
+function openAlookDb(t) {
+  const db = openMigratedDatabase(resolve(alookConfig.root, alookConfig.migrationsDir), {
+    root: alookConfig.root,
+    sqliteResolveFrom: alookConfig.sqlite.resolveFrom,
+  })
+  t.after(() => db.close())
+  return db
+}
+
+test('historical regression: detects origin/main unread partition scans and correlated mention scans, passes fixed plans', t => {
+  const db = openAlookDb(t)
+
+  const oldAgentUnread = `
+    SELECT m.id, m.author_id, m.content, m.created_at, m.channel_id, m.seq, COALESCE(rs.last_read_seq, 0)
+    FROM community_channel c
+    INNER JOIN community_message m ON m.channel_id = c.id
+    LEFT JOIN community_read_state rs ON rs.user_id = ? AND rs.channel_id = c.id
+    LEFT JOIN community_channel_member cm ON cm.channel_id = c.id AND cm.user_id = ? AND cm.relation = 'access'
+    LEFT JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
+    WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+      AND m.author_id <> ?
+      AND m.seq > COALESCE(rs.last_read_seq, 0)
+      AND m.created_at > COALESCE(cm.added_at, sm.joined_at, '')
+    ORDER BY m.channel_id ASC, m.seq ASC LIMIT ?
+  `
+  const oldAgentRes = analyzeQuery(db, oldAgentUnread, ['b1', 'b1', 'b1', '["c1"]', 'b1', 50])
+  assert.equal(oldAgentRes.error, undefined)
+  assert.equal(oldAgentRes.unscopedSearches.some(r => r.table === 'community_message' && r.index === 'idx_message_channel_seq' && r.unboundedColumn === 'seq'), true)
+
+  const fixedAgentUnread = `
+    SELECT m.id, m.author_id, m.content, m.created_at, m.channel_id, m.seq, COALESCE(rs.last_read_seq, 0)
+    FROM community_channel c
+    LEFT JOIN community_read_state rs ON rs.user_id = ? AND rs.channel_id = c.id
+    LEFT JOIN community_channel_member cm ON cm.channel_id = c.id AND cm.user_id = ? AND cm.relation = 'access'
+    LEFT JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
+    CROSS JOIN community_message m
+    WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+      AND m.author_id <> ?
+      AND (
+        (rs.id IS NOT NULL AND m.channel_id = c.id AND m.seq > COALESCE(rs.last_read_seq, 0) AND m.created_at > COALESCE(cm.added_at, sm.joined_at, ''))
+        OR
+        (rs.id IS NULL AND m.channel_id = c.id AND +m.seq > 0 AND m.created_at > COALESCE(cm.added_at, sm.joined_at, ''))
+      )
+    ORDER BY m.channel_id ASC, m.seq ASC LIMIT ?
+  `
+  const fixedAgentRes = analyzeQuery(db, fixedAgentUnread, ['b1', 'b1', 'b1', '["c1"]', 'b1', 50])
+  assert.equal(fixedAgentRes.error, undefined)
+  assert.deepEqual(fixedAgentRes.scans, [])
+  assert.deepEqual(fixedAgentRes.unscopedSearches, [])
+
+  const oldAttention = `
+    SELECT c.id,
+      SUM(CASE WHEN EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id AND cm.read = 0) THEN 1 ELSE 0 END),
+      MAX(CASE WHEN EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id AND cm.read = 0) THEN m.seq ELSE NULL END)
+    FROM community_channel c
+    INNER JOIN community_message m ON m.channel_id = c.id
+    INNER JOIN community_server s ON s.id = c.server_id
+    INNER JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
+    LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+    WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+      AND c.archived = 0
+      AND m.author_id <> ?
+      AND ((rs.id IS NOT NULL AND m.seq > COALESCE(rs.last_read_seq, 0)) OR (rs.id IS NULL AND m.created_at > sm.joined_at))
+    GROUP BY c.id
+  `
+  const oldAttentionRes = analyzeQuery(db, oldAttention, ['u1', 'u1', 'u1', 'u1', '["c1"]', 'u1'])
+  assert.equal(oldAttentionRes.error, undefined)
+  assert.equal(oldAttentionRes.unscopedSearches.some(r => r.table === 'community_message' && r.unboundedColumn === 'seq'), true)
+  assert.equal(oldAttentionRes.unscopedSearches.filter(r => r.table === 'community_mention' && /^idx_mention_user_read/.test(r.index ?? '')).length, 2)
+
+  const fixedAttention = `
+    SELECT c.id,
+      SUM(CASE WHEN EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id AND +cm.read = 0) THEN 1 ELSE 0 END),
+      MAX(CASE WHEN EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id AND +cm.read = 0) THEN m.seq ELSE NULL END)
+    FROM community_channel c
+    INNER JOIN community_server s ON s.id = c.server_id
+    INNER JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
+    LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+    CROSS JOIN community_message m
+    WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+      AND c.archived = 0
+      AND m.author_id <> ?
+      AND (
+        (rs.id IS NOT NULL AND m.channel_id = c.id AND m.seq > COALESCE(rs.last_read_seq, 0))
+        OR
+        (rs.id IS NULL AND m.channel_id = c.id AND m.created_at > sm.joined_at)
+      )
+    GROUP BY c.id
+  `
+  const fixedAttentionRes = analyzeQuery(db, fixedAttention, ['u1', 'u1', 'u1', 'u1', '["c1"]', 'u1'])
+  assert.equal(fixedAttentionRes.error, undefined)
+  assert.deepEqual(fixedAttentionRes.scans, [])
+  assert.deepEqual(fixedAttentionRes.unscopedSearches, [])
+  assert.equal(fixedAttentionRes.correlatedExistsRisks.length, 2)
+
+  const oldDmUnread = `
+    SELECT c.id, COUNT(*)
+    FROM community_channel c
+    INNER JOIN community_message m ON m.channel_id = c.id
+    INNER JOIN community_channel_member cm ON cm.channel_id = c.id AND cm.relation = 'access' AND cm.user_id <> ?
+    INNER JOIN user u ON u.id = cm.user_id
+    LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+    WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+      AND u.deletedAt IS NULL AND m.author_id <> ? AND m.seq > COALESCE(rs.last_read_seq, 0)
+    GROUP BY c.id, u.id
+  `
+  const oldDmRes = analyzeQuery(db, oldDmUnread, ['u1', 'u1', '["dm1"]', 'u1'])
+  assert.equal(oldDmRes.unscopedSearches.some(r => r.table === 'community_message' && r.unboundedColumn === 'seq'), true)
+
+  const fixedDmUnread = `
+    SELECT c.id, COUNT(*)
+    FROM community_channel c
+    INNER JOIN community_channel_member cm ON cm.channel_id = c.id AND cm.relation = 'access' AND cm.user_id <> ?
+    INNER JOIN user u ON u.id = cm.user_id
+    LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+    CROSS JOIN community_message m
+    WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+      AND u.deletedAt IS NULL AND m.channel_id = c.id AND m.author_id <> ? AND m.seq > COALESCE(rs.last_read_seq, 0)
+    GROUP BY c.id, u.id
+  `
+  const fixedDmRes = analyzeQuery(db, fixedDmUnread, ['u1', 'u1', '["dm1"]', 'u1'])
+  assert.deepEqual(fixedDmRes.scans, [])
+  assert.deepEqual(fixedDmRes.unscopedSearches, [])
+})
+
+test('dropped cursor range bounds and full-partition GROUP BY MAX/MIN are flagged while bounded forms pass', t => {
+  const db = openAlookDb(t)
+
+  const badCursor = `
+    SELECT id FROM community_message
+    WHERE channel_id = ? AND (created_at > ? OR (created_at = ? AND id > ?))
+    ORDER BY created_at ASC, id ASC LIMIT ?
+  `
+  const badCursorRes = analyzeQuery(db, badCursor, ['c1', '2026-12-01', '2026-12-01', 'm1', 51])
+  assert.equal(badCursorRes.unscopedSearches.some(r => r.index === 'idx_message_channel_created' && r.unboundedColumn === 'created_at'), true)
+
+  const goodCursor = `
+    SELECT id FROM community_message
+    WHERE channel_id = ? AND created_at >= ? AND (created_at > ? OR (created_at = ? AND id > ?))
+    ORDER BY created_at ASC, id ASC LIMIT ?
+  `
+  const goodCursorRes = analyzeQuery(db, goodCursor, ['c1', '2026-12-01', '2026-12-01', '2026-12-01', 'm1', 51])
+  assert.deepEqual(goodCursorRes.unscopedSearches, [])
+
+  const badGroupMax = `
+    SELECT channel_id, MAX(created_at) FROM community_message WHERE channel_id IN (?, ?) GROUP BY channel_id
+  `
+  assert.equal(analyzeQuery(db, badGroupMax, ['c1', 'c2']).unscopedSearches.some(r => r.unboundedColumn === 'created_at'), true)
+
+  const goodScalarMax = `
+    SELECT CAST(t.value AS TEXT) AS cid,
+      (SELECT MAX(m.created_at) FROM community_message m WHERE m.channel_id = CAST(t.value AS TEXT))
+    FROM json_each(?) AS t
+  `
+  assert.deepEqual(analyzeQuery(db, goodScalarMax, ['["c1","c2"]']).unscopedSearches, [])
+
+  const goodEarlyExitMax = `SELECT MAX(created_at) FROM community_message WHERE channel_id = ? AND id != ?`
+  assert.deepEqual(analyzeQuery(db, goodEarlyExitMax, ['c1', 'm1']).unscopedSearches, [])
+
+  const coalesceCorrelated = `
+    SELECT m.id FROM community_message m
+    LEFT JOIN community_read_state rs ON rs.user_id = ? AND rs.channel_id = ?
+    WHERE m.id = ? AND NOT EXISTS (
+      SELECT 1 FROM community_message om
+      WHERE om.channel_id = ? AND om.seq > COALESCE(rs.last_read_seq, 0)
+    )
+  `
+  assert.deepEqual(analyzeQuery(db, coalesceCorrelated, ['u1', 'c1', 'm1', 'c1']).unscopedSearches, [])
+})
+
+test('historical regression (Batch 2): detects OFFSET, post-seek PK, Cartesian join, open-ended upper bound, STAT4 partial-index bind-peek, DISTINCT/GROUP BY ordered-stream scans, and top-N TEMP B-TREE while passing fixed plans', t => {
+  const db = openAlookDb(t)
+
+  const badOffset = `
+    DELETE FROM community_bot_activity_event
+    WHERE bot_id = ? AND id IN (
+      SELECT id FROM community_bot_activity_event
+      WHERE bot_id = ? ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET 500
+    )
+  `
+  assert.equal(
+    analyzeQuery(db, badOffset, ['b1', 'b1']).unscopedSearches.some(r => r.opcode === 'OffsetLimit'),
+    true,
+  )
+  const goodCutoffProbe = `
+    SELECT created_at, id FROM community_bot_activity_event
+    WHERE bot_id = ? ORDER BY created_at DESC, id DESC LIMIT 501
+  `
+  assert.deepEqual(analyzeQuery(db, goodCutoffProbe, ['b1']).unscopedSearches, [])
+  const goodCutoffDelete = `
+    DELETE FROM community_bot_activity_event
+    WHERE bot_id = ? AND (created_at, id) <= (?, ?)
+  `
+  assert.deepEqual(analyzeQuery(db, goodCutoffDelete, ['b1', '2026-01-01', 'e1']).unscopedSearches, [])
+
+  const badPostSeekPk = `
+    SELECT id, channel_id, content FROM community_message
+    WHERE id IN (?, ?, ?) AND channel_id IN (?)
+  `
+  assert.equal(
+    analyzeQuery(db, badPostSeekPk, ['m1', 'm2', 'm3', 'c1']).unscopedSearches.some(r => /filters primary key id post-seek/.test(r.reason)),
+    true,
+  )
+  const goodPkLookup = `
+    SELECT id, channel_id, content FROM community_message
+    WHERE id IN (?, ?, ?) AND +channel_id IN (?)
+  `
+  assert.deepEqual(analyzeQuery(db, goodPkLookup, ['m1', 'm2', 'm3', 'c1']).unscopedSearches, [])
+
+  const badMentionMark = `
+    UPDATE community_mention SET read = 1 WHERE id IN (
+      SELECT cm.id FROM community_mention cm
+      INNER JOIN community_message m ON m.id = cm.message_id
+      WHERE cm.user_id = ? AND cm.read = 0 AND m.channel_id = ? AND m.seq <= ?
+    )
+  `
+  const badMentionRes = analyzeQuery(db, badMentionMark, ['u1', 'c1', 42])
+  assert.equal(badMentionRes.unscopedSearches.some(r => /open-ended upper-bound range on seq/.test(r.reason)), true)
+  assert.equal(badMentionRes.unscopedSearches.some(r => /Cartesian product/.test(r.reason)), true)
+
+  const goodMentionMark = `
+    UPDATE community_mention SET read = 1 WHERE id IN (
+      SELECT cm.id FROM community_mention cm
+      CROSS JOIN community_message m
+      WHERE cm.user_id = ? AND cm.read = 0 AND m.id = cm.message_id AND m.channel_id = ? AND m.seq <= ?
+    )
+  `
+  assert.deepEqual(analyzeQuery(db, goodMentionMark, ['u1', 'c1', 42]).unscopedSearches, [])
+
+  const badPartialParam = `
+    SELECT id FROM community_diagnostic_report
+    WHERE owner_user_id = ? AND agent_id = ? AND status = ? LIMIT ?
+  `
+  assert.equal(
+    analyzeQuery(db, badPartialParam, ['u1', 'a1', 'pending', 1]).unscopedSearches.some(r => /STAT4 bind-peeking/.test(r.reason)),
+    true,
+  )
+  const goodPartialLiteral = `
+    SELECT id FROM community_diagnostic_report
+    WHERE owner_user_id = ? AND agent_id = ? AND status = 'pending' LIMIT ?
+  `
+  assert.deepEqual(analyzeQuery(db, goodPartialLiteral, ['u1', 'a1', 1]).unscopedSearches, [])
+
+  const equivalentFallback = `SELECT id FROM community_message WHERE channel_id = ? AND seq = ? LIMIT 1`
+  assert.deepEqual(analyzeQuery(db, equivalentFallback, ['c1', 5]).unscopedSearches, [])
+
+  const badForumInbox = `
+    WITH forum_ids(value) AS (SELECT CAST(value AS TEXT) FROM json_each(?))
+    SELECT m.id, m.created_at
+    FROM forum_ids
+    CROSS JOIN community_channel c
+    CROSS JOIN community_message m
+    INNER JOIN community_channel child ON child.parent_channel_id = c.id AND child.parent_message_id = m.id
+    INNER JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
+    LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+    WHERE c.id = forum_ids.value AND m.channel_id = c.id
+      AND c.parent_channel_id IS NULL AND c.type = 'forum' AND c.archived = 0 AND child.archived = 0
+      AND ((rs.id IS NOT NULL AND m.seq > COALESCE(rs.last_read_seq, 0))
+        OR (rs.id IS NULL AND m.created_at > sm.joined_at))
+    ORDER BY m.created_at DESC, m.seq DESC, m.id DESC
+    LIMIT ?
+  `
+  assert.equal(
+    analyzeQuery(db, badForumInbox, ['["f1"]', 'u1', 'u1', 20]).unscopedSearches.some(r => /USE TEMP B-TREE FOR ORDER BY with LIMIT/.test(r.reason)),
+    true,
+  )
+  const goodForumInbox = `
+    WITH forum_ids(value) AS (SELECT CAST(value AS TEXT) FROM json_each(?))
+    SELECT m.id, m.created_at
+    FROM forum_ids
+    CROSS JOIN community_channel c
+    INNER JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
+    LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+    CROSS JOIN community_message m
+    CROSS JOIN community_channel child
+    WHERE c.id = forum_ids.value
+      AND child.parent_channel_id = c.id AND child.parent_message_id = m.id
+      AND c.parent_channel_id IS NULL AND c.type = 'forum' AND c.archived = 0 AND child.archived = 0
+      AND ((rs.id IS NOT NULL AND m.channel_id = c.id AND m.seq > COALESCE(rs.last_read_seq, 0))
+        OR (rs.id IS NULL AND m.channel_id = c.id AND m.created_at > sm.joined_at))
+    ORDER BY m.created_at DESC, m.seq DESC, m.id DESC
+    LIMIT ?
+  `
+  assert.deepEqual(analyzeQuery(db, goodForumInbox, ['["f1"]', 'u1', 'u1', 20]).unscopedSearches, [])
+
+  const badDistinctTags = `
+    SELECT DISTINCT t.tag
+    FROM community_message_tag t
+    INNER JOIN community_message m ON m.id = t.message_id
+    WHERE m.channel_id = ?
+    ORDER BY t.tag ASC
+  `
+  assert.equal(
+    analyzeQuery(db, badDistinctTags, ['c1']).unscopedSearches.some(r => /USE TEMP B-TREE FOR DISTINCT\/GROUP BY/.test(r.reason)),
+    true,
+  )
+  const goodDistinctTags = `
+    SELECT DISTINCT tag FROM community_message_tag WHERE channel_id = ? ORDER BY tag ASC
+  `
+  assert.deepEqual(analyzeQuery(db, goodDistinctTags, ['c1']).unscopedSearches, [])
+
+  const joinedPlanLookup = `
+    SELECT p.id, e.value_json
+    FROM product_plan p
+    INNER JOIN product_plan_entitlement e ON e.plan_id = p.id AND e.entitlement_key = ?
+    WHERE p.is_default = ? AND p.is_active = ?
+    LIMIT ?
+  `
+  assert.deepEqual(analyzeQuery(db, joinedPlanLookup, ['bots.max', 1, 1, 1]).unscopedSearches, [])
+
+  const badChannelServerIn = `
+    SELECT c.id
+    FROM community_channel c
+    LEFT JOIN community_category cat ON cat.id = c.category_id
+    WHERE c.server_id IN (?) AND c.parent_channel_id IS NULL
+  `
+  assert.equal(
+    analyzeQuery(db, badChannelServerIn, ['srv_1']).unscopedSearches.some(r => /multi-element IN \(\.\.\.\) with IS NULL/.test(r.reason)),
+    true,
+  )
+  const goodChannelServerJsonEach = `
+    SELECT c.id
+    FROM (SELECT CAST(value AS TEXT) AS sid FROM json_each(?)) s
+    CROSS JOIN community_channel c
+    LEFT JOIN community_category cat ON cat.id = c.category_id
+    WHERE c.server_id = s.sid AND c.parent_channel_id IS NULL
+  `
+  assert.deepEqual(
+    analyzeQuery(db, goodChannelServerJsonEach, ['["srv_1","srv_2","srv_3","srv_4"]']).unscopedSearches,
+    [],
+  )
+})

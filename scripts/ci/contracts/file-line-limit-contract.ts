@@ -6,6 +6,7 @@ export const MAX_PRODUCTION_FILE_LINES = 1_000
 export const GUARDED_PRODUCTION_ROOTS = [
   "src/web",
   "src/shared",
+  "src/db-query-check",
   "src/daemon",
   "src/desktop",
   "src/ws-do",

@@ -300,6 +300,7 @@ describe("canonical execution plan", () => {
     ["src/shared/src/db/queries/community/inbox.ts", true],
     ["src/ws-do/src/ws-durable/provider-telemetry-persistence.ts", true],
     ["scripts/db-query-check/run.mjs", true],
+    ["src/db-query-check/src/analyzer/analyze.mjs", true],
     ["pnpm-lock.yaml", true],
     ["unknown-new-package/read-data.ts", true],
   ])("selects the DB check for %s as %s", (path, expected) => {

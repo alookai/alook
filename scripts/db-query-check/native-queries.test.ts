@@ -1,25 +1,24 @@
 import { expect, it } from "vitest"
 import { readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
+import { compileSourceDrizzle, sourceHook } from "@alook/db-query-check"
 import * as operators from "../../src/shared/node_modules/drizzle-orm"
 import { createDb } from "../../src/shared/src/db"
-import { compileSourceDrizzle } from "./source-compile.mjs"
 import { createMigratedDb } from "../../src/shared/test/helpers/migrated-db"
 import { deleteForumPost } from "../../src/shared/src/db/queries/community/forum-post-delete"
 import { deleteChannelWithMedia, deleteServerWithMedia } from "../../src/shared/src/db/queries/community/delete-media"
 
 it("loads a real query module as exact raw bytes without constructing a query", async () => {
-  const hook = Symbol.for("alook.db-query-check.source")
   const hooks = globalThis as typeof globalThis & { [key: symbol]: ((...args: unknown[]) => unknown) | undefined }
-  const previous = hooks[hook]
+  const previous = hooks[sourceHook]
   let constructions = 0
-  hooks[hook] = (...args) => { constructions++; return previous?.(...args) ?? args[0] }
+  hooks[sourceHook] = (...args) => { constructions++; return previous?.(...args) ?? args[0] }
   try {
     const { default: raw } = await import("../../src/shared/src/db/queries/community/bot.ts?raw")
-    expect(raw).toBe(readFileSync(resolve(process.env.ALOOK_DB_QUERY_ROOT!, "src/shared/src/db/queries/community/bot.ts"), "utf8"))
+    expect(raw).toBe(readFileSync(resolve(process.env.DB_QUERY_CHECK_ROOT!, "src/shared/src/db/queries/community/bot.ts"), "utf8"))
     expect(constructions).toBe(0)
   } finally {
-    hooks[hook] = previous
+    hooks[sourceHook] = previous
   }
 })
 
@@ -48,10 +47,9 @@ it.each(["forum", "channel", "server"] as const)("executes the real %s guard for
   }
 })
 
-
 it("compiles statically discovered source expressions without executing their queries", () => {
-  const inventory = JSON.parse(readFileSync(process.env.ALOOK_DB_QUERY_INVENTORY!, "utf8"))
+  const inventory = JSON.parse(readFileSync(process.env.DB_QUERY_CHECK_INVENTORY!, "utf8"))
   const db = createDb({ prepare() { throw new Error("Source compilation cannot execute SQL") } } as unknown as Parameters<typeof createDb>[0])
   const source = compileSourceDrizzle(inventory.sourceDrizzlePlans, db, operators)
-  writeFileSync(resolve(process.env.ALOOK_DB_QUERY_CAPTURE_DIR!, "source-drizzle.data"), JSON.stringify(source), { mode: 0o600 })
+  writeFileSync(resolve(process.env.DB_QUERY_CHECK_CAPTURE_DIR!, "source-drizzle.data"), JSON.stringify(source), { mode: 0o600 })
 })

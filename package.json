@@ -55,6 +55,7 @@
     "pre-commit": "pnpm check"
   },
   "devDependencies": {
+    "@alook/db-query-check": "workspace:*",
     "@vitest/coverage-istanbul": "5.1.2",
     "@vitest/coverage-v8": "5.1.2",
     "badge-maker": "6.0.0",
