@@ -4,6 +4,7 @@ import { useState } from "react"
 import type { BotCloneSummary } from "@alook/shared"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
+import styles from "./dm-sidebar-bot-tasks.module.css"
 
 export const DM_SIDEBAR_BOT_TASKS_DEFAULT_LIMIT = 5
 
@@ -35,9 +36,9 @@ export function DmSidebarBotTasksFolder({
       data-testid={tid.dmBotTasksFolder(botId)}
       role="region"
       aria-label="Parallel tasks"
-      className={cn("flex flex-col pt-0.5 pr-2 pb-1 pl-9", className)}
+      className={cn(styles.folder, className)}
     >
-      <ul className="flex flex-col">
+      <ul className={styles.list}>
         {visibleTasks.map((task) => {
           const working = task.status === "working"
           return (
@@ -47,18 +48,15 @@ export function DmSidebarBotTasksFolder({
               data-task-status={task.status}
               data-testid={tid.dmBotTasksRow(task.id)}
               title={`${working ? "Working" : "Idle"} — ${task.purpose}`}
-              className="flex h-5.5 items-center gap-1.5 rounded px-1"
+              className={styles.row}
             >
-              <span
-                aria-hidden="true"
-                className="flex size-3 shrink-0 items-center justify-center"
-              >
+              <span aria-hidden="true" className={styles.indicator}>
                 {working ? (
                   <svg
                     data-slot="dm-bot-task-spinner"
                     viewBox="0 0 14 14"
                     fill="none"
-                    className="size-2.5 text-status-online"
+                    className={styles.spinner}
                   >
                     <circle
                       cx="7"
@@ -78,7 +76,7 @@ export function DmSidebarBotTasksFolder({
                 ) : (
                   <span
                     data-slot="dm-bot-task-idle-dot"
-                    className="size-1.25 rounded-full bg-muted-foreground/45"
+                    className={styles.idleDot}
                   />
                 )}
               </span>
@@ -86,8 +84,8 @@ export function DmSidebarBotTasksFolder({
               <span
                 data-slot="dm-bot-tasks-purpose"
                 className={cn(
-                  "min-w-0 flex-1 truncate text-xs leading-normal",
-                  working ? "font-medium text-foreground/90" : "text-muted-foreground",
+                  styles.purpose,
+                  working ? styles.purposeWorking : styles.purposeIdle,
                 )}
               >
                 {task.purpose}
@@ -102,7 +100,7 @@ export function DmSidebarBotTasksFolder({
           data-slot="dm-bot-tasks-show-more"
           data-testid={tid.dmBotTasksShowMore(botId)}
           onClick={() => setShowAll((prev) => !prev)}
-          className="self-start rounded px-1 py-0.5 text-xs font-medium leading-tight text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className={styles.showMore}
         >
           {showAll ? "Show fewer" : "Show more"}
         </button>
