@@ -91,7 +91,7 @@ describe("ws-do router", () => {
       }), env as any)
 
       expect(rateLimitMock.idFromName).toHaveBeenCalledWith("message:user-1")
-      expect(rateLimitMock.get).toHaveBeenCalledWith("mock-do-id")
+      expect(rateLimitMock.get).toHaveBeenCalledWith("mock-do-id", { locationHint: "wnam" })
       const internal = rateLimitMock.stubFetch.mock.calls[0][0] as Request
       expect(internal.url).toBe("http://internal/check")
       expect(internal.method).toBe("POST")

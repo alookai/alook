@@ -2,6 +2,7 @@ import { eq, ne, or, isNull, isNotNull, and, count, inArray, desc, asc, sql } fr
 import { communityMessageMark, communityMessage, communityChannel } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
+import { runBatch } from "../../batch";
 import { channelReadableSql } from "./channel";
 import { dmPeerReadableSql } from "./dm";
 import { formatHandle } from "../../../lib/discriminator";
@@ -88,27 +89,28 @@ export async function listFollowingMarksForUserInChannel(
   data: { userId: string; channelId: string; forumOpenerMessageId?: string | null; limit?: number },
 ): Promise<FollowingMarkRow[]> {
   const limit = Math.max(1, data.limit ?? MAX_FOLLOW_MARKS_PER_CHANNEL);
-  const [channelRows, openerRows] = await Promise.all([
-    db
-      .select({
-        messageId: communityMessageMark.messageId,
-        channelId: communityMessageMark.channelId,
-        seq: communityMessage.seq,
-        createdAt: communityMessageMark.createdAt,
-      })
-      .from(communityMessageMark)
-      .innerJoin(communityMessage, eq(communityMessageMark.messageId, communityMessage.id))
-      .where(
-        and(
-          eq(communityMessageMark.userId, data.userId),
-          eq(communityMessageMark.following, 1),
-          eq(communityMessageMark.channelId, data.channelId),
-        ),
-      )
-      .orderBy(desc(communityMessageMark.createdAt))
-      .limit(limit),
-    data.forumOpenerMessageId
-      ? db
+  const channelQuery = db
+    .select({
+      messageId: communityMessageMark.messageId,
+      channelId: communityMessageMark.channelId,
+      seq: communityMessage.seq,
+      createdAt: communityMessageMark.createdAt,
+    })
+    .from(communityMessageMark)
+    .innerJoin(communityMessage, eq(communityMessageMark.messageId, communityMessage.id))
+    .where(
+      and(
+        eq(communityMessageMark.userId, data.userId),
+        eq(communityMessageMark.following, 1),
+        eq(communityMessageMark.channelId, data.channelId),
+      ),
+    )
+    .orderBy(desc(communityMessageMark.createdAt))
+    .limit(limit);
+  const [channelRows, openerRows] = data.forumOpenerMessageId
+    ? await runBatch(db, [
+        channelQuery,
+        db
           .select({
             messageId: communityMessageMark.messageId,
             channelId: communityMessageMark.channelId,
@@ -124,9 +126,9 @@ export async function listFollowingMarksForUserInChannel(
               eq(communityMessageMark.following, 1),
             ),
           )
-          .limit(1)
-      : Promise.resolve([]),
-  ]);
+          .limit(1),
+      ])
+    : [await channelQuery, []];
   const byMessageId = new Map<string, FollowingMarkRow>();
   for (const row of [...openerRows, ...channelRows]) {
     byMessageId.set(row.messageId, row);
@@ -310,6 +312,29 @@ export async function listMarksForUser(
   return opts.limit !== undefined ? merged.slice(0, opts.limit) : merged;
 }
 
+export function buildCountMarksForUserAnchorScopedQuery(
+  db: Database,
+  userId: string,
+  uniqueAnchorIds: readonly string[],
+) {
+  return db
+    .select({ count: count().as("mark_count") })
+    .from(communityMessageMark)
+    .innerJoin(
+      communityChannel,
+      eq(communityChannel.id, communityMessageMark.channelId),
+    )
+    .where(
+      and(
+        eq(communityMessageMark.userId, userId),
+        inArray(
+          sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
+          jsonTextSet(db, uniqueAnchorIds),
+        ),
+      ),
+    );
+}
+
 export async function countMarksForUser(
   db: Database,
   userId: string,
@@ -318,22 +343,7 @@ export async function countMarksForUser(
   if (opts.visibleAnchorChannelIds !== undefined) {
     const uniqueAnchorIds = [...new Set(opts.visibleAnchorChannelIds)];
     if (uniqueAnchorIds.length === 0) return 0;
-    const rows = await db
-      .select({ count: count() })
-      .from(communityMessageMark)
-      .innerJoin(
-        communityChannel,
-        eq(communityChannel.id, communityMessageMark.channelId),
-      )
-      .where(
-        and(
-          eq(communityMessageMark.userId, userId),
-          inArray(
-            sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
-            jsonTextSet(db, uniqueAnchorIds),
-          ),
-        ),
-      );
+    const rows = await buildCountMarksForUserAnchorScopedQuery(db, userId, uniqueAnchorIds);
     return rows[0]?.count ?? 0;
   }
 

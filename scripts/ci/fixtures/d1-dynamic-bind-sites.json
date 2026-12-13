@@ -204,6 +204,45 @@
     "key": "src/shared/src/db/queries/community/batch-reads.ts:countVisibleUnarchivedForumPosts:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:resolveChannelRefsBatch:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:resolveChannelRefsBatch:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:resolveChannelRefsBatch:inArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:resolveChannelRefsBatch:inArray:4"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:resolveChannelRefsBatch:inArray:5"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-resync.ts:buildLatestUnreadPolicyQuery:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-resync.ts:listAccessVisibleAnchorScopesForUsers:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-resync.ts:listAccessVisibleAnchorScopesForUsers:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-resync.ts:listAccessVisibleAnchorScopesForUsers:inArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-resync.ts:listAccessVisibleAnchorScopesForUsers:inArray:4"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-resync.ts:listAccessVisibleAnchorScopesForUsers:inArray:5"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-resync.ts:listAccessVisibleAnchorScopesForUsers:inArray:6"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-resync.ts:listAccessVisibleAnchorScopesForUsers:inArray:7"
+  },
+  {
     "key": "src/shared/src/db/queries/community/bot-creation.ts:hydrateCreationRequestsForDmMessages:inArray:1"
   },
   {
@@ -546,10 +585,10 @@
     "key": "src/shared/src/db/queries/community/machine.ts:resetStaleBotActivityPresets:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/mark.ts:countMarksForUser:inArray:1"
+    "key": "src/shared/src/db/queries/community/mark.ts:buildCountMarksForUserAnchorScopedQuery:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/mark.ts:countMarksForUser:inArray:2"
+    "key": "src/shared/src/db/queries/community/mark.ts:countMarksForUser:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/mark.ts:listMarksForUser:inArray:1"

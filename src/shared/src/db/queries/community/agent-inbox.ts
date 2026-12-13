@@ -509,13 +509,12 @@ async function getServerHandle(db: Database, serverId: string): Promise<string |
 }
 
 export async function toAgentMessage(
-  db: Database,
-  row: RawAgentMessage,
-  viewerId: string,
-  attachments?: AgentAttachmentRef[]
+  db: Database, row: RawAgentMessage, viewerId: string,
+  attachments?: AgentAttachmentRef[],
+  prefetchedChannels?: ReadonlyMap<string, PrefetchedScopeChannel>,
 ): Promise<Message> {
   const map = attachments && attachments.length > 0 ? new Map([[row.id, attachments]]) : undefined;
-  const [msg] = await toAgentMessages(db, [row], viewerId, map);
+  const [msg] = await toAgentMessages(db, [row], viewerId, map, prefetchedChannels ? { prefetchedChannels } : undefined);
   return msg!;
 }
 
@@ -701,7 +700,7 @@ const channelJoinBaselineGuard = sql`${communityMessage.createdAt} > COALESCE(${
  * - Without a read cursor (`rs.id IS NULL`), seeks `idx_message_channel_created(channel_id=? AND created_at>?)`
  *   using the join baseline (with `+seq > 0` keeping the created_at index choice while filtering seq=0).
  */
-const agentUnreadMessageWindow = or(
+export const agentUnreadMessageWindow = or(
   and(
     isNotNull(communityReadState.id),
     eq(communityMessage.channelId, communityChannel.id),

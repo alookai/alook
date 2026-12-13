@@ -31,7 +31,9 @@ export async function handleRateLimit(
     return new Response("key required", { status: 400 })
   }
   const doId = env.RATE_LIMIT_DO.idFromName((automation ? "automation:" : "") + name + ":" + key)
-  const stub = env.RATE_LIMIT_DO.get(doId)
+  // Pin new rate-limit DOs near D1/primary region (wnam) to avoid cross-region
+  // RTT penalties on warm rate-limit checks.
+  const stub = env.RATE_LIMIT_DO.get(doId, { locationHint: "wnam" })
   try {
     return await stub.fetch(
       new Request(automation ? "http://internal/check-automation" : "http://internal/check", {

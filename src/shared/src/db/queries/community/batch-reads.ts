@@ -9,12 +9,17 @@ import {
   communityForumPostCount,
   communityMessage,
   communityMessageAttachment,
+  communityServer,
   communityServerMember,
 } from "../../community-schema";
+import { communityBotBinding } from "../../community-machine-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { runBatchDynamic } from "../../batch";
 import { jsonTextSet } from "../json-set";
+import { formatCanonicalRef } from "../../../community/cli-contract";
+import { formatHandle } from "../../../lib/discriminator";
+import type { StoredChannelType } from "../../../lib/community-roles";
 import { CHANNEL_COLUMNS, type listChildChannelsByParentMessageIds } from "./channel";
 import {
   buildSummarizeReactionQueries,
@@ -141,21 +146,25 @@ export async function batchLoadMessageContext(
     includeReactions: boolean;
     replyMessageIds?: readonly string[];
     replyChannelIds?: readonly string[];
+    authorProfileIds?: readonly string[];
   },
 ): Promise<{
   attachments: BatchedAttachmentRow[];
   reactionsByMessage: Record<string, SummarizedReaction[]>;
   replyRows: BatchedMessageRow[];
+  initialProfiles: ReturnType<typeof parseResourceProfileRows>;
 }> {
   const uniqueMessageIds = [...new Set(input.messageIds.filter((id) => id.length > 0))];
   const uniqueReplyIds = [...new Set((input.replyMessageIds ?? []).filter((id) => id.length > 0))];
   const uniqueReplyChannelIds = [...new Set((input.replyChannelIds ?? []).filter((id) => id.length > 0))];
+  const uniqueProfileIds = [...new Set((input.authorProfileIds ?? []).filter((id) => id.length > 0))];
 
   const statements: BatchItem<"sqlite">[] = [];
   let attIdx = -1;
   let aggIdx = -1;
   let sampleIdx = -1;
   let replyIdx = -1;
+  let profileIdx = -1;
   let boundedSample = 10;
 
   if (input.includeAttachments && uniqueMessageIds.length > 0) {
@@ -174,6 +183,10 @@ export async function batchLoadMessageContext(
     replyIdx = statements.length;
     statements.push(buildMessagesByIdsInChannelsQuery(db, uniqueReplyIds, uniqueReplyChannelIds));
   }
+  if (uniqueProfileIds.length > 0) {
+    profileIdx = statements.length;
+    statements.push(buildResourceProfilesQuery(db, uniqueProfileIds));
+  }
 
   const results = await runBatchDynamic(db, statements);
   const attachments = attIdx >= 0 ? (results[attIdx] as BatchedAttachmentRow[]) : [];
@@ -188,8 +201,11 @@ export async function batchLoadMessageContext(
   const replyRows = replyIdx >= 0
     ? mapParsedMessages(results[replyIdx] as RawBatchedMessageRow[])
     : [];
+  const initialProfiles = profileIdx >= 0
+    ? parseResourceProfileRows(results[profileIdx] as JoinedResourceProfileRow[])
+    : [];
 
-  return { attachments, reactionsByMessage, replyRows };
+  return { attachments, reactionsByMessage, replyRows, initialProfiles };
 }
 
 /**
@@ -606,4 +622,251 @@ export async function countVisibleUnarchivedForumPosts(
     counts[channelId] = ch.unarchivedCount;
   }
   return counts;
+}
+
+/**
+ * Single-query lookup for `POST /api/community/daemon/enroll-agent`:
+ * loads the target bot user row and its binding in one `LEFT JOIN` instead of
+ * two sequential D1 reads (`getUserInternal` + `getBotBinding`).
+ */
+export async function getEnrollableBotForMachine(
+  db: Database,
+  agentId: string,
+): Promise<{
+  id: string;
+  isBot: boolean;
+  ownerUserId: string | null;
+  deletedAt: string | null;
+  binding: { machineId: string; isActive: boolean } | null;
+} | null> {
+  const rows = await db
+    .select({
+      id: user.id,
+      isBot: user.isBot,
+      ownerUserId: user.ownerUserId,
+      deletedAt: user.deletedAt,
+      bindingMachineId: communityBotBinding.machineId,
+      bindingIsActive: communityBotBinding.isActive,
+    })
+    .from(user)
+    .leftJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
+    .where(eq(user.id, agentId))
+    .limit(1);
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    id: row.id,
+    isBot: row.isBot,
+    ownerUserId: row.ownerUserId,
+    deletedAt: row.deletedAt,
+    binding: row.bindingMachineId !== null
+      ? { machineId: row.bindingMachineId, isActive: Boolean(row.bindingIsActive) }
+      : null,
+  };
+}
+
+export type BatchRefChannelInput = {
+  id: string;
+  name: string | null;
+  type: string | null;
+  serverId: string | null;
+  parentChannelId: string | null;
+  parentMessageId: string | null;
+};
+
+/**
+ * O(1)-wave batch canonical channel-ref resolver for callers holding a list of
+ * already-loaded channels (e.g. `GET /api/community/schedule/events`).
+ * Preserves the exact strict null-on-missing-field contract of `resolveChannelRef`.
+ */
+export async function resolveChannelRefsBatch(
+  db: Database,
+  viewerId: string,
+  channels: readonly BatchRefChannelInput[],
+): Promise<Map<string, string>> {
+  const uniqueById = new Map<string, BatchRefChannelInput>();
+  for (const ch of channels) uniqueById.set(ch.id, ch);
+  const list = [...uniqueById.values()];
+  const out = new Map<string, string>();
+  if (list.length === 0) return out;
+
+  const dmChannelIds: string[] = [];
+  const parentChannelIds: string[] = [];
+  const parentMessageIds: string[] = [];
+  const serverIds = new Set<string>();
+
+  for (const ch of list) {
+    const storedType = (ch.type ?? "text") as StoredChannelType;
+    if (storedType === "dm") {
+      dmChannelIds.push(ch.id);
+    } else if (storedType === "group_dm") {
+      const ref = formatCanonicalRef({ type: "group_dm", groupId: ch.id });
+      if (ref) out.set(ch.id, ref);
+    } else if (ch.parentChannelId && ch.parentMessageId) {
+      parentChannelIds.push(ch.parentChannelId);
+      parentMessageIds.push(ch.parentMessageId);
+      if (ch.serverId) serverIds.add(ch.serverId);
+    } else if (ch.serverId) {
+      serverIds.add(ch.serverId);
+    }
+  }
+
+  const uniqueParentChannelIds = [...new Set(parentChannelIds)];
+  const uniqueParentMessageIds = [...new Set(parentMessageIds)];
+  const uniqueServerIds = [...serverIds];
+
+  const statements: BatchItem<"sqlite">[] = [];
+  let dmIdx = -1;
+  let parentChIdx = -1;
+  let parentMsgIdx = -1;
+  let serverIdx = -1;
+
+  if (dmChannelIds.length > 0) {
+    dmIdx = statements.length;
+    statements.push(
+      db
+        .select({
+          channelId: communityChannelMember.channelId,
+          name: user.name,
+          discriminator: user.discriminator,
+        })
+        .from(communityChannelMember)
+        .innerJoin(user, eq(user.id, communityChannelMember.userId))
+        .where(
+          and(
+            inArray(communityChannelMember.channelId, jsonTextSet(db, dmChannelIds)),
+            eq(communityChannelMember.relation, "access"),
+            ne(communityChannelMember.userId, viewerId),
+          ),
+        ),
+    );
+  }
+  if (uniqueParentChannelIds.length > 0) {
+    parentChIdx = statements.length;
+    statements.push(
+      db
+        .select({
+          id: communityChannel.id,
+          type: communityChannel.type,
+          name: communityChannel.name,
+          serverId: communityChannel.serverId,
+        })
+        .from(communityChannel)
+        .where(inArray(communityChannel.id, jsonTextSet(db, uniqueParentChannelIds))),
+    );
+  }
+  if (uniqueParentMessageIds.length > 0) {
+    parentMsgIdx = statements.length;
+    statements.push(
+      db
+        .select({
+          id: communityMessage.id,
+          seq: communityMessage.seq,
+        })
+        .from(communityMessage)
+        .where(inArray(communityMessage.id, jsonTextSet(db, uniqueParentMessageIds))),
+    );
+  }
+  if (uniqueServerIds.length > 0) {
+    serverIdx = statements.length;
+    statements.push(
+      db
+        .select({
+          id: communityServer.id,
+          name: communityServer.name,
+          discriminator: communityServer.discriminator,
+        })
+        .from(communityServer)
+        .where(inArray(communityServer.id, jsonTextSet(db, uniqueServerIds))),
+    );
+  }
+
+  const results = statements.length > 0 ? await runBatchDynamic(db, statements) : [];
+
+  const dmPeerByChannel = new Map<string, string>();
+  if (dmIdx >= 0) {
+    for (const row of results[dmIdx] as Array<{ channelId: string; name: string; discriminator: string }>) {
+      if (!dmPeerByChannel.has(row.channelId)) {
+        dmPeerByChannel.set(row.channelId, formatHandle(row.name, row.discriminator));
+      }
+    }
+  }
+
+  const parentChannelById = new Map<string, { id: string; type: string | null; name: string | null; serverId: string | null }>();
+  if (parentChIdx >= 0) {
+    for (const row of results[parentChIdx] as Array<{ id: string; type: string | null; name: string | null; serverId: string | null }>) {
+      parentChannelById.set(row.id, row);
+    }
+  }
+
+  const parentSeqById = new Map<string, number>();
+  if (parentMsgIdx >= 0) {
+    for (const row of results[parentMsgIdx] as Array<{ id: string; seq: number }>) {
+      parentSeqById.set(row.id, row.seq);
+    }
+  }
+
+  const serverHandleById = new Map<string, string>();
+  if (serverIdx >= 0) {
+    for (const row of results[serverIdx] as Array<{ id: string; name: string; discriminator: string }>) {
+      serverHandleById.set(row.id, formatHandle(row.name, row.discriminator));
+    }
+  }
+
+  // Edge case: thread whose parent channel belongs to a serverId not on the child row.
+  const extraServerIds = [
+    ...new Set(
+      [...parentChannelById.values()]
+        .map((p) => p.serverId)
+        .filter((sid): sid is string => sid !== null && sid.length > 0 && !serverHandleById.has(sid)),
+    ),
+  ];
+  if (extraServerIds.length > 0) {
+    const extraServers = await db
+      .select({
+        id: communityServer.id,
+        name: communityServer.name,
+        discriminator: communityServer.discriminator,
+      })
+      .from(communityServer)
+      .where(inArray(communityServer.id, jsonTextSet(db, extraServerIds)));
+    for (const row of extraServers) {
+      serverHandleById.set(row.id, formatHandle(row.name, row.discriminator));
+    }
+  }
+
+  for (const ch of list) {
+    if (out.has(ch.id)) continue;
+    const storedType = (ch.type ?? "text") as StoredChannelType;
+    if (storedType === "dm") {
+      const peerSegment = dmPeerByChannel.get(ch.id);
+      if (!peerSegment) continue;
+      const ref = formatCanonicalRef({ type: "dm", peerSegment });
+      if (ref) out.set(ch.id, ref);
+      continue;
+    }
+    if (ch.parentChannelId && ch.parentMessageId) {
+      const parent = parentChannelById.get(ch.parentChannelId);
+      const rootSeq = parentSeqById.get(ch.parentMessageId);
+      if (!parent || rootSeq === undefined) continue;
+      if (parent.type === "group_dm") {
+        const ref = formatCanonicalRef({ type: "thread", groupId: parent.id, rootSeq });
+        if (ref) out.set(ch.id, ref);
+        continue;
+      }
+      if (!parent.serverId) continue;
+      const serverHandle = serverHandleById.get(parent.serverId);
+      if (!serverHandle) continue;
+      const ref = formatCanonicalRef({ type: "thread", serverHandle, parentName: parent.name ?? undefined, rootSeq });
+      if (ref) out.set(ch.id, ref);
+      continue;
+    }
+    if (!ch.serverId) continue;
+    const serverHandle = serverHandleById.get(ch.serverId);
+    if (!serverHandle) continue;
+    const ref = formatCanonicalRef({ type: storedType, serverHandle, name: ch.name ?? undefined });
+    if (ref) out.set(ch.id, ref);
+  }
+
+  return out;
 }

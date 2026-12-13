@@ -1,5 +1,9 @@
 
+<<<<<<< HEAD
 import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, communityMessageProfileIds, DECISION_CARD_MESSAGE_TYPE, hasPiiAttachmentMetadata, parsePiiAttachmentFiltersJson, queries, stripPiiFilterMetadataFromAttachment, stripPiiRedactionFilterMetadataFromEmbeds, type CommunityContract, type Database, type MentionType, type CommunityMessageResource, type CommunityMessageAttachment } from "@alook/shared"
+=======
+import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, communityMessageProfileIds, DECISION_CARD_MESSAGE_TYPE, queries, stripPiiRedactionFilterMetadataFromEmbeds, type CommunityContract, type CommunityResourceProfile, type Database, type MentionType, type CommunityMessageResource, type CommunityMessageAttachment } from "@alook/shared"
+>>>>>>> fc98a6644 (perf(api): Issue #364 Wave 3 — RateLimitDO hot window, waitUntil broadcasts, and O(1) write/CLI/daemon paths)
 import type { BotCreationPayload, BotTriggerRequestPayload, FriendApprovalPayload, ServerSetupPayload } from "@alook/shared"
 
 import { readCommunityResourceProfiles, type CommunityResourceProfileReader } from "./resource-profiles.server"
@@ -73,6 +77,7 @@ export type ApiMessageContext = {
   botTriggerByMessageId?: Map<string, BotTriggerRequestPayload>
   respondedUserIdsByMessageId?: ReadonlyMap<string, readonly string[]>
   dismissedQuestionMessageIds?: ReadonlySet<string>
+  prefetchedProfiles?: CommunityResourceProfile[]
 }
 
 export type PrefetchedMessageContext = {
@@ -88,6 +93,7 @@ type MessageContextOptions = {
   preservePiiMetadataForWsDelivery?: boolean
   prefetchedContext?: PrefetchedMessageContext
   replyTarget?: { replyIds: readonly string[]; channelIds: readonly string[] }
+  authorProfileIds?: readonly string[]
 }
 
 async function hydrateDecisionCardRespondersByChannel(
@@ -139,6 +145,7 @@ export async function loadApiMessageContext(db: Database, userId: string, ids: s
   let attachments: Parameters<typeof groupAttachments>[0]
   let rootReactionsByMessage: Record<string, Reaction[] | undefined>
   let replyRows: Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>>
+  let prefetchedProfiles: CommunityResourceProfile[] | undefined
 
   if (options.prefetchedContext) {
     attachments = options.prefetchedContext.attachments
@@ -152,25 +159,29 @@ export async function loadApiMessageContext(db: Database, userId: string, ids: s
       includeReactions: includeRootReactions,
       replyMessageIds: options.replyTarget.replyIds,
       replyChannelIds: options.replyTarget.channelIds,
+      authorProfileIds: options.authorProfileIds,
     })
     attachments = batched.attachments
     rootReactionsByMessage = batched.reactionsByMessage
     replyRows = batched.replyRows
+    if (options.authorProfileIds?.length) prefetchedProfiles = batched.initialProfiles
   } else if (canBatch) {
     const [batched, fetchedReplies] = await Promise.all([
-      includeRootAttachments || includeRootReactions
+      includeRootAttachments || includeRootReactions || Boolean(options.authorProfileIds?.length)
         ? queries.communityBatchReads.batchLoadMessageContext(db, {
             viewerId: userId,
             messageIds: ids,
             includeAttachments: includeRootAttachments,
             includeReactions: includeRootReactions,
+            authorProfileIds: options.authorProfileIds,
           })
-        : Promise.resolve({ attachments: [], reactionsByMessage: {}, replyRows: [] }),
+        : Promise.resolve({ attachments: [], reactionsByMessage: {}, replyRows: [], initialProfiles: [] }),
       readReplies(),
     ])
     attachments = batched.attachments
     rootReactionsByMessage = batched.reactionsByMessage
     replyRows = fetchedReplies
+    if (options.authorProfileIds?.length) prefetchedProfiles = batched.initialProfiles
   } else {
     ;[attachments, rootReactionsByMessage, replyRows] = await Promise.all([
       includeRootAttachments ? queries.communityAttachment.listByMessageIds(db, ids) : Promise.resolve([]),
@@ -221,7 +232,7 @@ export async function loadApiMessageContext(db: Database, userId: string, ids: s
   const reactionsByMessage: Record<string, Reaction[] | undefined> = { ...rootReactionsByMessage, ...relatedMedia.reactionsByMessage }
   return (channelId: string): ApiMessageContext => {
     const replyMap = new Map(replies.filter(reply => reply.channelId === channelId).map(reply => [reply.id, reply]))
-    const context: ApiMessageContext = { viewerId: userId, attachmentsByMessage, attachmentOwnerById, reactionsByMessage, replyMap, approvalByMessageId, botCreationByMessageId, serverSetupByMessageId, botTriggerByMessageId, respondedUserIdsByMessageId, dismissedQuestionMessageIds }
+    const context: ApiMessageContext = { viewerId: userId, attachmentsByMessage, attachmentOwnerById, reactionsByMessage, replyMap, approvalByMessageId, botCreationByMessageId, serverSetupByMessageId, botTriggerByMessageId, respondedUserIdsByMessageId, dismissedQuestionMessageIds, ...(prefetchedProfiles ? { prefetchedProfiles } : {}) }
     context.relatedMessages = [...replyMap.values()].filter(reply => !reply.deletedAt && !ids.includes(reply.id)).map(reply => {
       const resource = options.preservePiiMetadataForWsDelivery
         ? mapMessageResource(reply, context, channelId, null, { stripPiiFilterMetadata: false })
@@ -235,9 +246,19 @@ export async function loadApiMessageContext(db: Database, userId: string, ids: s
 
 export async function readCommunityMessageResource(db: Database, userId: string, message: Parameters<typeof mapMessageForApi>[0] & { channelId: string }, contract: CommunityContract, options: MessageContextOptions = {}) {
   const context = await loadApiMessageContext(db, userId, [message.id], () => message.replyToId
-    ? queries.communityMessage.getMessagesByIdsInScope(db, [message.replyToId], { channelId: message.channelId }) : Promise.resolve([]), { ...options, rootMessages: [message] })
+    ? queries.communityMessage.getMessagesByIdsInScope(db, [message.replyToId], { channelId: message.channelId }) : Promise.resolve([]), {
+      ...options,
+      rootMessages: [message],
+      ...(options.replyTarget === undefined && message.replyToId
+        ? { replyTarget: { replyIds: [message.replyToId], channelIds: [message.channelId] } }
+        : {}),
+    })
   const ctx = context(message.channelId)
-  return { message: mapMessageForApi(message, ctx, contract, message.channelId), relatedMessages: ctx.relatedMessages ?? [] }
+  return {
+    message: mapMessageForApi(message, ctx, contract, message.channelId),
+    relatedMessages: ctx.relatedMessages ?? [],
+    ...(ctx.prefetchedProfiles ? { prefetchedProfiles: ctx.prefetchedProfiles } : {}),
+  }
 }
 
 // Splits the DB's `type` column value into the wire's `{ type, systemKind }`

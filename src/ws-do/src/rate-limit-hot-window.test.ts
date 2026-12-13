@@ -1,0 +1,180 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class {
+    ctx: unknown
+    env: unknown
+    constructor(ctx: unknown, env: unknown) {
+      this.ctx = ctx
+      this.env = env
+    }
+  },
+}))
+
+import { RateLimitDurableObject } from "./rate-limit-do"
+
+function createMockDoState(initial?: { state?: unknown; automation?: number[]; alarm?: number | null }) {
+  const kv = new Map<string, unknown>()
+  if (initial?.state !== undefined) kv.set("state", initial.state)
+  if (initial?.automation !== undefined) kv.set("automation", initial.automation)
+  let alarmMs: number | null = initial?.alarm ?? null
+  let putGate: Promise<void> | null = null
+  const waitUntilPromises: Promise<unknown>[] = []
+  const counts = { get: 0, put: 0, delete: 0, deleteAll: 0, setAlarm: 0, deleteAlarm: 0, transaction: 0 }
+
+  const storage = {
+    async get<T>(key: string): Promise<T | undefined> {
+      counts.get += 1
+      return kv.get(key) as T | undefined
+    },
+    async put<T>(key: string, value: T): Promise<void> {
+      counts.put += 1
+      if (putGate) await putGate
+      kv.set(key, structuredClone(value))
+    },
+    async delete(key: string): Promise<boolean> {
+      counts.delete += 1
+      return kv.delete(key)
+    },
+    async deleteAll(): Promise<void> {
+      counts.deleteAll += 1
+      kv.clear()
+    },
+    async getAlarm(): Promise<number | null> {
+      return alarmMs
+    },
+    async setAlarm(scheduledTime: number): Promise<void> {
+      counts.setAlarm += 1
+      alarmMs = scheduledTime
+    },
+    async deleteAlarm(): Promise<void> {
+      counts.deleteAlarm += 1
+      alarmMs = null
+    },
+    async transaction<T>(fn: (tx: typeof storage) => Promise<T>): Promise<T> {
+      counts.transaction += 1
+      return fn(storage)
+    },
+  }
+
+  const ctx = {
+    storage,
+    waitUntil(promise: Promise<unknown>) {
+      waitUntilPromises.push(promise)
+    },
+  }
+
+  const flushWaitUntil = async () => {
+    while (waitUntilPromises.length > 0) {
+      const next = waitUntilPromises.splice(0, waitUntilPromises.length)
+      await Promise.all(next)
+    }
+  }
+
+  return {
+    ctx,
+    kv,
+    counts,
+    getAlarm: () => alarmMs,
+    setPutGate: (gate: Promise<void> | null) => { putGate = gate },
+    waitUntilPromises,
+    flushWaitUntil,
+  }
+}
+
+async function postCheck(doObj: RateLimitDurableObject, body: Record<string, unknown>) {
+  const res = await doObj.fetch(new Request("http://internal/check", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }))
+  return { status: res.status, json: (await res.json()) as { allowed: boolean; retryAfterSec?: number } }
+}
+
+async function postAutomation(doObj: RateLimitDurableObject, body: Record<string, unknown>) {
+  const res = await doObj.fetch(new Request("http://internal/check-automation", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }))
+  return { status: res.status, json: (await res.json()) as { allowed: boolean; retryAfterSec?: number } }
+}
+
+describe("RateLimitDurableObject", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-13T12:00:00.000Z"))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("hydrates once on cold start, enforces exact cap under concurrent bursts, and flushes asynchronously via waitUntil", async () => {
+    const now = Date.now()
+    const mock = createMockDoState({
+      state: { count: 1, windowStart: now - 5_000, windowEnd: now + 55_000 },
+      alarm: now + 55_000,
+    })
+    let releasePut!: () => void
+    mock.setPutGate(new Promise<void>((r) => { releasePut = r }))
+
+    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+
+    // 10 concurrent checks against remaining cap of 2 (max=3, hydrated count=1)
+    // must resolve BEFORE storage.put completes and allow exact 2 / deny 8.
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () => postCheck(limiter, { windowMs: 60_000, max: 3 })),
+    )
+
+    expect(results.filter((r) => r.json.allowed)).toHaveLength(2)
+    expect(results.filter((r) => !r.json.allowed)).toHaveLength(8)
+    expect(mock.counts.get).toBe(1)
+    expect(mock.counts.transaction).toBe(0)
+    expect(mock.waitUntilPromises.length).toBeGreaterThanOrEqual(1)
+    // Storage still holds the old count until put gate releases (proves non-blocking hot path).
+    expect(mock.kv.get("state")).toEqual({ count: 1, windowStart: now - 5_000, windowEnd: now + 55_000 })
+
+    releasePut()
+    mock.setPutGate(null)
+    await mock.flushWaitUntil()
+
+    expect(mock.kv.get("state")).toEqual({ count: 3, windowStart: now - 5_000, windowEnd: now + 55_000 })
+  })
+
+  it("rolls over expired fixed windows and cleans up idle DO storage on alarm()", async () => {
+    const mock = createMockDoState()
+    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+
+    expect((await postCheck(limiter, { windowMs: 10_000, max: 1 })).json.allowed).toBe(true)
+    expect((await postCheck(limiter, { windowMs: 10_000, max: 1 })).json.allowed).toBe(false)
+    await mock.flushWaitUntil()
+    expect(mock.getAlarm()).toBe(Date.now() + 10_000)
+
+    vi.advanceTimersByTime(10_000)
+    await limiter.alarm()
+    expect(mock.counts.deleteAll).toBe(1)
+    expect(mock.kv.has("state")).toBe(false)
+
+    // Fresh window starts cleanly after cleanup.
+    expect((await postCheck(limiter, { windowMs: 10_000, max: 1 })).json.allowed).toBe(true)
+    await mock.flushWaitUntil()
+    expect(mock.kv.get("state")).toMatchObject({ count: 1 })
+  })
+
+  it("persists rolling 24h automation quotas durably before returning and survives DO restart", async () => {
+    const mock = createMockDoState()
+    const limiter1 = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+
+    expect((await postAutomation(limiter1, { period: "day", max: 2 })).json.allowed).toBe(true)
+    expect((await postAutomation(limiter1, { period: "day", max: 2 })).json.allowed).toBe(true)
+    // Already persisted synchronously in transaction before returning (no waitUntil needed).
+    expect((mock.kv.get("automation") as number[])).toHaveLength(2)
+
+    // Simulate cold DO restart sharing the same durable storage.
+    const limiter2 = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+    const third = await postAutomation(limiter2, { period: "day", max: 2 })
+    expect(third.json.allowed).toBe(false)
+    expect(third.json.retryAfterSec).toBeGreaterThan(0)
+  })
+})

@@ -59,6 +59,52 @@ function serverResourceFromRow(
 export async function resolveChannelRefTarget(db: Database, userId: string, ref: string): Promise<ChannelRefTargetResult> {
   const destination = parseChannelRefDestination(ref)
   if (!destination) return { error: 400 }
+
+  if (typeof (db as { select?: unknown })?.select === "function") {
+    const batch = await resolveChannelRefTargetsBatch(db, userId, [destination.ref])
+    const outcome = batch.resolvedRefs[0]
+    if (!outcome || outcome.status === "missing") return { error: 404 }
+    if (outcome.status === "forbidden") return { error: 403 }
+    if (outcome.status !== "ready") return { error: 404 }
+    const channel = batch.channels.find((c) => c.id === outcome.channelId)
+    if (!channel) return { error: 404 }
+    if (destination.isGroup) {
+      const parentChannel = channel.parentChannelId
+        ? batch.channels.find((c) => c.id === channel.parentChannelId)
+        : channel
+      const groupDisplayName = parentChannel?.name || "Group"
+      const channelName = channel.id === parentChannel?.id
+        ? groupDisplayName
+        : (channel.name ?? groupDisplayName)
+      return {
+        target: {
+          server: null,
+          channel: { id: channel.id, name: channelName, parentChannelId: channel.parentChannelId },
+        },
+        resources: {
+          servers: [],
+          channels: batch.channels,
+        },
+      }
+    }
+    const server = outcome.serverId ? batch.servers.find((s) => s.id === outcome.serverId) : undefined
+    const serverName = server?.name ?? destination.serverName
+    return {
+      target: {
+        server: { id: outcome.serverId!, name: serverName },
+        channel: { id: channel.id, name: channel.name ?? "", parentChannelId: channel.parentChannelId },
+      },
+      ...(server
+        ? {
+            resources: {
+              servers: [{ ...server, position: 0 }],
+              channels: batch.channels,
+            },
+          }
+        : {}),
+    }
+  }
+
   const base = await resolveTargetForMember(db, userId, formatRef({
     server: destination.server, channel: destination.channel,
   }), { createDmIfMissing: false, createThreadIfMissing: false })
