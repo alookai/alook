@@ -64,7 +64,7 @@ describe("workTurn presentation & estimation (Route B)", () => {
       formatTime: () => "08:00",
     })
     expect(copied).toContain("Gus (08:00):\nFix it")
-    expect(copied).toContain("Codex (automatic) (08:00):\nFixed the issue.")
+    expect(copied).toContain("Codex (automatic) (08:00):\nFixed the issue and verified tests pass.")
 
     const replyTarget: CommunityMessageResource = {
       id: "m_wt",

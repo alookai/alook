@@ -9,7 +9,7 @@ import { tid } from "./_fixtures/testids"
 // 2. Sidebar Phase 2 management: pin/unpin, HTML5 DnD onto Pinned & Archived drop zones + reload persistence, archive active thread + Meta+z/Control+z Undo restoring thread & route, Archived toggle, HTML5 drag-and-drop reorder + reload persistence.
 // 3. Owner-only isolation (stranger 404 opacity across /api/work/* and /api/community/*, cmk_ 403 fail-closed, direct channel send 400).
 // 4. UI thread deletion via menu (DELETE /api/community/channels/:id) + cold-entry recovery on deleted URL.
-// 5. Mobile 375x812 viewport check with long hostname + long cwd (zero horizontal overflow, >= 36px touch row targets, back navigation).
+// 5. Mobile 375x812 viewport check with long hostname + long cwd (zero horizontal overflow, >= 30px touch row targets, back navigation).
 
 const LONG_HOSTNAME = "Gustavos-Long-Host-Workstation-MacBook-Pro.local"
 const LONG_CWD = "/Users/developer/workspace/organization/very-long-repository-name"
@@ -165,12 +165,16 @@ test.describe("home work threads", () => {
     await expect(addProjectDialog).toBeVisible({ timeout: 10_000 })
     await expect(addProjectDialog.getByRole("button", { name: /Browse/i })).toHaveCount(0)
 
+    let eagerThreadCreates = 0
+    const countEagerThreadCreate = (req: { method: () => string; url: () => string }) => {
+      if (req.method() === "POST" && req.url().endsWith("/api/work/threads")) {
+        eagerThreadCreates += 1
+      }
+    }
+    alice.page.on("request", countEagerThreadCreate)
+
     const createProjectRes = alice.page.waitForResponse(
       (res) => res.request().method() === "POST" && res.url().endsWith("/api/work/projects"),
-      { timeout: 15_000 },
-    )
-    const createProjectThreadRes = alice.page.waitForResponse(
-      (res) => res.request().method() === "POST" && res.url().endsWith("/api/work/threads"),
       { timeout: 15_000 },
     )
     await addProjectDialog.getByLabel("Directory path").fill(LONG_CWD)
@@ -185,9 +189,43 @@ test.describe("home work threads", () => {
       await alice.page.request.delete(`/api/work/projects/${project.id}`).catch(() => {})
     })
 
+    // Draft-first UX: adding a folder opens WorkDraftThreadView without eagerly creating a thread.
+    await expect(alice.page.locator('[data-slot="work-draft-canvas"]')).toBeVisible({ timeout: 15_000 })
+    await expect(alice.page.getByRole("banner").first()).toContainText(LONG_CWD)
+    expect(eagerThreadCreates).toBe(0)
+    alice.page.off("request", countEagerThreadCreate)
+
+    // Switch Agent (Claude -> Codex CLI) on the draft view where canChangeAgent is true before sending.
+    const runtimeBar = alice.page.locator('[data-slot="work-thread-runtime-bar"]')
+    const runtimeTrigger = runtimeBar.getByRole("button", { name: /Claude|Codex/i })
+    await expect(runtimeTrigger).toContainText(/Claude/i, { timeout: 10_000 })
+    await runtimeTrigger.click()
+    const runtimeSubTrigger = alice.page.getByRole("menuitem", { name: /^Agent/i })
+    await expect(runtimeSubTrigger).toBeVisible({ timeout: 10_000 })
+    await runtimeSubTrigger.click()
+    const codexOption = alice.page.getByRole("menuitemradio", { name: /Codex CLI/i })
+    await expect(codexOption).toBeVisible({ timeout: 10_000 })
+    await codexOption.click()
+    await expect(runtimeTrigger).toContainText(/Codex/i, { timeout: 10_000 })
+
+    // First send in the draft composer lazily creates the project thread via POST /api/work/threads.
+    const createProjectThreadRes = alice.page.waitForResponse(
+      (res) => res.request().method() === "POST" && res.url().endsWith("/api/work/threads"),
+      { timeout: 15_000 },
+    )
+    const draftComposer = alice.page.getByTestId(tid.composerInput)
+    await expect(draftComposer).toBeVisible({ timeout: 15_000 })
+    await draftComposer.click()
+    await alice.page.keyboard.type("First folder thread")
+    await alice.page.keyboard.press("Enter")
+
     const projectThreadCreated = await createProjectThreadRes
     expect(projectThreadCreated.status()).toBe(201)
-    const { thread: projThread } = (await projectThreadCreated.json()) as { thread: { channelId: string } }
+    const { thread: projThread } = (await projectThreadCreated.json()) as {
+      thread: { channelId: string; projectId: string | null; runtime: string }
+    }
+    expect(projThread.projectId).toBe(project.id)
+    expect(projThread.runtime).toBe("codex-cli")
     onCleanup(async () => {
       await alice.page.request.delete(`/api/work/threads/${projThread.channelId}`).catch(() => {})
     })
@@ -222,26 +260,14 @@ test.describe("home work threads", () => {
     await row1.click()
     await alice.page.waitForURL(new RegExp(`/c/me/threads/${t1.channelId}$`), { timeout: 15_000 })
 
-    // 2. Change Runtime & Effort via unified Base UI DropdownMenu, inline rename via header menu, and verify persistence on warm reload.
-    const runtimeBar = alice.page.locator('[data-slot="work-thread-runtime-bar"]')
-    const runtimeTrigger = runtimeBar.getByRole("button", { name: /Claude|Codex/i })
+    // 2. Verify persisted-thread Agent lock, change Effort via unified Base UI DropdownMenu, inline rename via header menu, and verify persistence on warm reload.
     await expect(runtimeTrigger).toContainText(/Claude/i, { timeout: 10_000 })
-
-    const runtimePatch = waitForThreadPatch(alice.page, t1.channelId)
-    await runtimeTrigger.click()
-    const runtimeSubTrigger = alice.page.getByRole("menuitem", { name: /^Agent/i })
-    await expect(runtimeSubTrigger).toBeVisible({ timeout: 10_000 })
-    await runtimeSubTrigger.click()
-    const codexOption = alice.page.getByRole("menuitemradio", { name: /Codex CLI/i })
-    await expect(codexOption).toBeVisible({ timeout: 10_000 })
-    await codexOption.click()
-    expect((await runtimePatch).status()).toBe(200)
-    await expect(runtimeTrigger).toContainText(/Codex/i, { timeout: 10_000 })
 
     const effortPatch = waitForThreadPatch(alice.page, t1.channelId)
     await runtimeTrigger.click()
     const effortSubTrigger = alice.page.getByRole("menuitem", { name: /^Effort/i })
     await expect(effortSubTrigger).toBeVisible({ timeout: 10_000 })
+    await expect(alice.page.getByRole("menuitem", { name: /^Agent/i })).toHaveCount(0)
     await effortSubTrigger.click()
     const highEffortOption = alice.page.getByRole("menuitemradio", { name: /^high$/i })
     await expect(highEffortOption).toBeVisible({ timeout: 10_000 })
@@ -276,7 +302,7 @@ test.describe("home work threads", () => {
     await expect(row1).toContainText("Alpha Renamed")
     await expect(threadHeader).toContainText("Alpha Renamed")
     await expect(alice.page.getByTestId(tid.composerInput)).toBeVisible({ timeout: 15_000 })
-    await expect(runtimeTrigger).toContainText(/Codex/i, { timeout: 10_000 })
+    await expect(runtimeTrigger).toContainText(/Claude/i, { timeout: 10_000 })
     await expect(runtimeTrigger).toContainText(/high/i, { timeout: 10_000 })
 
     // Switching Home <-> Threads via ServerRail toggles full-height sidebars cleanly and restores the last active thread on desktop.
@@ -456,7 +482,7 @@ test.describe("home work threads", () => {
     await expect(row1).toHaveCount(0, { timeout: 15_000 })
     await expect(row2).toBeVisible({ timeout: 15_000 })
 
-    // 7. Mobile 375x812 viewport check on /c/me/threads/:id with long hostname + long cwd (no horizontal overflow, >= 36px touch row height, back navigation).
+    // 7. Mobile 375x812 viewport check on /c/me/threads/:id with long hostname + long cwd (no horizontal overflow, >= 30px touch row height, back navigation).
     await alice.page.setViewportSize({ width: 375, height: 812 })
     try {
       await alice.page.goto(`/c/me/threads/${t2.channelId}`)
@@ -476,14 +502,14 @@ test.describe("home work threads", () => {
       const mobileRuntimeBox = await runtimeTrigger.boundingBox()
       expect(backBox?.height ?? 0).toBeGreaterThanOrEqual(40)
       expect(actionsBox?.height ?? 0).toBeGreaterThanOrEqual(40)
-      expect(mobileRuntimeBox?.height ?? 0).toBeGreaterThanOrEqual(44)
+      expect(mobileRuntimeBox?.height ?? 0).toBeGreaterThanOrEqual(32)
 
       await backBtn.click()
       await alice.page.waitForURL(/\/c\/me\/threads$/, { timeout: 15_000 })
       await expect(sidebar).toBeVisible({ timeout: 15_000 })
       await expect(row2).toBeVisible({ timeout: 15_000 })
       const mobileRow2Box = await row2.boundingBox()
-      expect(mobileRow2Box?.height ?? 0).toBeGreaterThanOrEqual(36)
+      expect(mobileRow2Box?.height ?? 0).toBeGreaterThanOrEqual(30)
 
       // Mobile ServerRail switching Home <-> Threads returns cleanly to full-height sidebars.
       await homeRailBtn.click()

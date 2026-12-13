@@ -108,4 +108,30 @@ describe("cwd-check: expandHomePath, listWorkDirs, and resolveScratchDir", () =>
     expect(fs.existsSync(path.join(fakeHome, ".alook", "ideas", "wt_legacy_1"))).toBe(false);
     expect(fs.readFileSync(path.join(resolvedLegacy, "notes.txt"), "utf8")).toBe("keep me");
   });
+
+  it("caps opendirSync directory scanning at 2,000 entries and always closes the directory handle", () => {
+    let readCount = 0;
+    let closed = false;
+    const fakeHandle = {
+      readSync: () => {
+        readCount += 1;
+        if (readCount > 5_000) return null;
+        return {
+          name: `file-${readCount}.txt`,
+          isDirectory: () => false,
+          isSymbolicLink: () => false,
+        } as fs.Dirent;
+      },
+      closeSync: () => {
+        closed = true;
+      },
+    } as unknown as fs.Dir;
+    const res = listWorkDirs("/tmp/huge-dir/", {
+      opendirSync: (() => fakeHandle) as unknown as typeof fs.opendirSync,
+    });
+    expect(res.ok).toBe(true);
+    expect(res.entries).toEqual([]);
+    expect(readCount).toBe(2_000);
+    expect(closed).toBe(true);
+  });
 });

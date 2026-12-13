@@ -938,7 +938,9 @@ describe("machine-work DO streaming and lifecycle", () => {
     mocks.completeWorkTurn.mockResolvedValueOnce(null)
     mocks.reconcileUnsyncedLocalWorkTurn.mockResolvedValueOnce({
       alreadyPersisted: false,
-      userAttachments: [],
+      userAttachments: [
+        { id: "att-u-1", filename: "notes.txt", contentType: "text/plain", size: 42 },
+      ],
       userMessage: {
         id: "msg-user-1",
         channelId: "wt-local",
@@ -993,7 +995,18 @@ describe("machine-work DO streaming and lifecycle", () => {
     expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
       type: "community:message.create",
       channelId: "wt-local",
-      message: expect.objectContaining({ id: "msg-user-1", content: "Recovered prompt", clientNonce: "cn-local-1" }),
+      message: expect.objectContaining({
+        id: "msg-user-1",
+        content: "Recovered prompt",
+        clientNonce: "cn-local-1",
+        attachments: [
+          expect.objectContaining({
+            id: "att-u-1",
+            name: "notes.txt",
+            url: "/api/community/channels/wt-local/attachments/att-u-1",
+          }),
+        ],
+      }),
     }))
     expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
       type: "community:message.create",

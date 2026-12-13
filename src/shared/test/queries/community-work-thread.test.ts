@@ -17,6 +17,7 @@ import {
   type WorkTurnEmbed,
 } from "../../src/community/work-threads";
 import * as workThread from "../../src/db/queries/community/work-thread";
+import { createAssistantWorkMessageWithAttachmentFallback } from "../../src/db/queries/community/work-thread-local-sync";
 import { computeRetainedMetaWindow } from "../../src/db/queries/community/work-thread-meta-retention";
 import * as messageQueries from "../../src/db/queries/community/message";
 import * as channelQueries from "../../src/db/queries/community/channel";
@@ -1955,6 +1956,128 @@ describe("work threads on migrated SQLite", () => {
       expect(parsedEmbeds[0]?.durationMs).toBe(1_900);
       const linked = await attachmentQueries.listMessageAttachments(db, localDone.assistantMessage.id);
       expect(linked.map((a) => a.id)).toEqual([att3.id]);
+    }
+  });
+
+  it("filters unowned/missing attachments, recovers from attachment conflicts without leaving thread running, and locks runtime atomically in startWorkTurn", async () => {
+    const { db } = database;
+    const thread = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "codex-app",
+    });
+
+    const ownedAtt = await attachmentQueries.createAttachment(db, {
+      uploaderId: "owner",
+      r2Key: "wt/att-owned-conflict.txt",
+      filename: "owned.txt",
+      contentType: "text/plain",
+      size: 16,
+    });
+    const strangerAtt = await attachmentQueries.createAttachment(db, {
+      uploaderId: "stranger",
+      r2Key: "wt/att-stranger.txt",
+      filename: "stranger.txt",
+      contentType: "text/plain",
+      size: 16,
+    });
+
+    // Turn 1: binds ownedAtt while filtering out strangerAtt and missing-id.
+    const started1 = await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_guard_1",
+      runtime: "claude", // allowed before thread has started
+    });
+    expect(started1 && "thread" in started1).toBe(true);
+    if (started1 && "thread" in started1) {
+      expect(started1.thread.runtime).toBe("claude");
+    }
+
+    const done1 = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_guard_1",
+      status: "completed",
+      finalText: "Attached owned file",
+      blocks: [{ kind: "text", text: "Attached owned file" }],
+      attachmentIds: [ownedAtt.id, strangerAtt.id, "missing-att-id"],
+    });
+    expect(done1 && !done1.isDuplicate).toBe(true);
+    if (done1 && !done1.isDuplicate) {
+      const linked1 = await attachmentQueries.listMessageAttachments(db, done1.message.id);
+      expect(linked1.map((a) => a.id)).toEqual([ownedAtt.id]);
+    }
+
+    // Started thread: startWorkTurn atomically rejects changing runtime -> { rejected: "thread_started" }.
+    const rejectedStart = await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_guard_reject",
+      runtime: "codex-app",
+    });
+    expect(rejectedStart).toEqual({ rejected: "thread_started" });
+    const afterReject = await workThread.getWorkThreadForOwner(db, "owner", thread.channelId);
+    expect(afterReject?.status).toBe("idle");
+    expect(afterReject?.runtime).toBe("claude");
+
+    // Same-runtime startWorkTurn with updated model/effort succeeds.
+    const started2 = await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_guard_2",
+      runtime: "claude",
+      model: "claude-opus-4-6",
+      effort: "high",
+    });
+    expect(started2 && "thread" in started2).toBe(true);
+
+    // Turn 2: conflict fallback drops conflicted attachmentIds when createMessage hits isMessageAttachmentConflict,
+    // and completeWorkTurn settles cleanly when only unowned/missing attachmentIds are passed.
+    const fallbackMsg = await createAssistantWorkMessageWithAttachmentFallback(db, {
+      id: "msg_att_conflict_fallback",
+      authorId: "owner",
+      authorKind: "bot",
+      channelId: thread.channelId,
+      content: "Settled after SQL attachment conflict",
+      type: "default",
+      attachmentIds: [strangerAtt.id],
+    });
+    expect(fallbackMsg?.id).toBe("msg_att_conflict_fallback");
+    expect(await attachmentQueries.listMessageAttachments(db, "msg_att_conflict_fallback")).toEqual([]);
+
+    const done2 = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_guard_2",
+      status: "completed",
+      finalText: "Settled despite invalid attachments",
+      blocks: [{ kind: "text", text: "Settled despite invalid attachments" }],
+      attachmentIds: [strangerAtt.id, "missing-att-2"],
+    });
+    expect(done2 && !done2.isDuplicate).toBe(true);
+    if (done2 && !done2.isDuplicate) {
+      expect(done2.thread.status).toBe("idle");
+      expect(done2.thread.activeTurnId).toBeNull();
+      const linked2 = await attachmentQueries.listMessageAttachments(db, done2.message.id);
+      expect(linked2).toEqual([]);
+    }
+
+    // Local-win reconcile with unowned/missing attachmentIds also settles cleanly to idle.
+    const localDone = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_guard_local_3",
+      status: "completed",
+      finalText: "Local settled despite invalid attachments",
+      blocks: [{ kind: "text", text: "Local settled despite invalid attachments" }],
+      attachmentIds: [strangerAtt.id, "missing-att-3"],
+      localOrigin: { prompt: "Local prompt", clientNonce: "local-guard-3" },
+    });
+    expect(localDone && !localDone.alreadyPersisted && localDone.assistantMessage).toBeTruthy();
+    if (localDone && !localDone.alreadyPersisted && localDone.assistantMessage) {
+      expect(localDone.thread.status).toBe("idle");
+      const linked3 = await attachmentQueries.listMessageAttachments(db, localDone.assistantMessage.id);
+      expect(linked3).toEqual([]);
     }
   });
 });

@@ -555,13 +555,12 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
             )
           }
           const isLastSegment = segIdx === segments.length - 1
-          const isLastProseSegment = segIdx === lastProseSegmentIdx
           return segment.blocks.map((seg, blockIdx) => (
             <div key={`x-${seg.index}`} data-work-prose="" className={cn("min-w-0", streaming && "alook-work-block-enter")}>
               <MessageBody
                 text={seg.text}
                 messageId={`${messageId}:${seg.index}`}
-                attachments={isLastProseSegment ? attachments : undefined}
+                attachments={attachments}
                 streaming={streaming && isLastSegment && blockIdx === segment.blocks.length - 1}
               />
             </div>

@@ -22,6 +22,7 @@ import { useUploadFile } from "@/hooks/community/mutations"
 import {
   pickDefaultWorkRuntime,
   useCreateWorkThread,
+  useIsMountedRef,
   useSendWorkTurn,
   useWorkThreads,
 } from "@/hooks/community/use-work-threads"
@@ -31,6 +32,7 @@ import { clearComposerDraft } from "@/lib/community/messages/composer-draft"
 import { acceptMessageIntent } from "@/lib/community/messages/message-send-intent"
 import { toastApiError } from "@/lib/api/client"
 import {
+  getWorkDraftRevision,
   patchWorkDraft,
   readCachedWorkDraftOptions,
   resetWorkDraft,
@@ -75,6 +77,7 @@ export function WorkDraftThreadView({
   const uploadFile = useUploadFile()
 
   const composerRef = useRef<ComposerHandle | null>(null)
+  const mountedRef = useIsMountedRef()
   const submittingRef = useRef(false)
   const createdChannelRef = useRef<{ revision: number; channelId: string } | null>(null)
   const uploadedIdsRef = useRef<{ channelId: string; map: WeakMap<File, string> }>({
@@ -169,7 +172,9 @@ export function WorkDraftThreadView({
     async (markdown: string, attachments?: SendAttachment[]) => {
       const trimmed = markdown.trim()
       if (!trimmed && (!attachments || attachments.length === 0)) return
-      if (submittingRef.current) return
+      if (submittingRef.current) {
+        throw new Error("Already submitting")
+      }
       if (!resolvedMachine) {
         const message = "Connect a machine before starting a thread."
         toast.error(message)
@@ -181,11 +186,12 @@ export function WorkDraftThreadView({
         throw new Error(message)
       }
 
+      const submitRevision = draft.revision
       submittingRef.current = true
       setCreating(true)
       try {
         let targetChannelId =
-          createdChannelRef.current?.revision === draft.revision
+          createdChannelRef.current?.revision === submitRevision
             ? createdChannelRef.current.channelId
             : null
 
@@ -203,7 +209,10 @@ export function WorkDraftThreadView({
             effort: resolvedEffort,
           })
           targetChannelId = thread.channelId
-          createdChannelRef.current = { revision: draft.revision, channelId: targetChannelId }
+          createdChannelRef.current = {
+            revision: submitRevision,
+            channelId: targetChannelId,
+          }
         }
 
         let attachmentIds: string[] | undefined
@@ -252,6 +261,9 @@ export function WorkDraftThreadView({
           channelId: targetChannelId,
           content: trimmed,
           clientNonce,
+          runtime: resolvedRuntime,
+          model: resolvedModel,
+          effort: resolvedEffort,
           ...(attachmentIds?.length ? { attachments: attachmentIds } : {}),
           ...(attachmentRefs?.length ? { attachmentRefs } : {}),
         })
@@ -282,14 +294,16 @@ export function WorkDraftThreadView({
         if (composerDraftStorageScope !== draftScopeKey) {
           clearComposerDraft(draftScopeKey)
         }
-        onCreatedThread(targetChannelId)
-        resetWorkDraft()
+        if (mountedRef.current && getWorkDraftRevision() === submitRevision) {
+          onCreatedThread(targetChannelId)
+          resetWorkDraft()
+        }
       } catch (err) {
         toastApiError(err, "Failed to start thread")
         throw err
       } finally {
         submittingRef.current = false
-        setCreating(false)
+        if (mountedRef.current) setCreating(false)
       }
     },
     [
@@ -300,6 +314,7 @@ export function WorkDraftThreadView({
       currentUser.name,
       draft.revision,
       draftScopeKey,
+      mountedRef,
       onCreatedThread,
       project?.id,
       registry?.runtime,

@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CredentialBroker, startCredentialProxy } from "../credentials/index.js";
 import { createProxyServerApi } from "../cli/proxy-server-api.js";
+import { PiiStore } from "../pii/store.js";
 
 const tempDirs: string[] = [];
 
@@ -164,6 +165,49 @@ describe("Work Thread scoped credential proxy (Route B — zero new CLI commands
       expect(fs.existsSync(reg.voucherFile)).toBe(false);
     } finally {
       await proxy.close();
+      await new Promise<void>((r) => upstream.close(() => r()));
+    }
+  });
+
+  it("skips bot PII attachment filtering for work-thread <= 64 KiB .html uploads with real PiiStore", async () => {
+    let seenHeaders: http.IncomingHttpHeaders | undefined;
+    const upstream = http.createServer((req, res) => {
+      seenHeaders = req.headers;
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ id: "att_html_1", filename: "demo.html", contentType: "text/html", size: 64 }));
+      });
+    });
+
+    await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
+    const port = (upstream.address() as { port: number }).port;
+    const piiStore = new PiiStore(makeTempDir("alook-wt-pii-"));
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${port}`, voucherDir: makeTempDir("alook-wt-v2-") });
+    const uploadedHooks: Array<{ channelId: string; attachmentId: string }> = [];
+    const proxy = await startCredentialProxy(broker, {
+      localServices: { pii: piiStore },
+      onWorkThreadAttachmentUploaded: (channelId, attachmentId) => {
+        uploadedHooks.push({ channelId, attachmentId });
+      },
+    });
+
+    try {
+      const reg = broker.mintWorkThread("ch_wt_html", "cmk_owner_secret");
+      const api = createProxyServerApi({ proxyUrl: proxy.url, voucher: reg.voucher });
+      const htmlBytes = new TextEncoder().encode("<!doctype html><html><body><h1>OK</h1></body></html>");
+      const uploaded = await api.attachmentUpload({
+        agentId: "ch_wt_html",
+        file: { data: htmlBytes, filename: "demo.html", contentType: "text/html" },
+      });
+      expect(uploaded.id).toBe("att_html_1");
+      expect(uploadedHooks).toEqual([{ channelId: "ch_wt_html", attachmentId: "att_html_1" }]);
+      expect(seenHeaders?.["x-work-thread-id"]).toBe("ch_wt_html");
+      expect(seenHeaders?.["x-alook-pii-attachment-filters"]).toBeUndefined();
+      broker.revoke(reg.voucher);
+    } finally {
+      await proxy.close();
+      piiStore.close();
       await new Promise<void>((r) => upstream.close(() => r()));
     }
   });

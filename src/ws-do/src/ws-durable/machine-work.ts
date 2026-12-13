@@ -356,7 +356,7 @@ async function broadcastUserWorkMessage(
   const formattedAttachments = attachments?.map((att) => ({
     id: att.id,
     name: att.filename,
-    url: `/api/community/attachments/${att.id}`,
+    url: `/api/community/channels/${channelId}/attachments/${att.id}`,
     thumbnailUrl: null,
     contentType: att.contentType,
     sizeBytes: att.size,

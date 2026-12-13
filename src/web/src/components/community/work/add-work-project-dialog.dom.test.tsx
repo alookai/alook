@@ -392,4 +392,51 @@ describe("AddWorkProjectDialog Browse directory picker", () => {
       queryClient.clear()
     }
   })
+
+  it("closes freshly opened dialog on first Escape, while dismissing an opened autocomplete dropdown on first Escape and dialog on second", async () => {
+    runtime.apiFetch.mockResolvedValue({
+      ok: true,
+      baseDir: "~",
+      entries: [{ name: "Desktop", path: "~/Desktop", isGitRepo: false }],
+    })
+    const onOpenChange = vi.fn()
+    const view = renderWithQueryClient(
+      <AddWorkProjectDialog
+        open
+        onOpenChange={onOpenChange}
+        machines={MACHINES}
+        currentUserId="u_owner"
+      />,
+    )
+
+    const cwdInput = view.getByLabelText("Directory path") as HTMLInputElement
+    // Freshly opened dialog must NOT force the suggestion panel open or swallow Escape.
+    expect(view.queryByTestId("work-project-cwd-candidates")).toBeNull()
+    await act(async () => {
+      fireEvent.keyDown(cwdInput, { key: "Escape" })
+    })
+    expect(onOpenChange).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+    onOpenChange.mockClear()
+
+    // Pressing ArrowDown opens the autocomplete dropdown; first Escape dismisses only the dropdown (dialog stays open).
+    await act(async () => {
+      fireEvent.keyDown(cwdInput, { key: "ArrowDown" })
+      await Promise.resolve()
+    })
+    expect(view.getByTestId("work-project-cwd-candidates")).toBeInTheDocument()
+
+    await act(async () => {
+      fireEvent.keyDown(cwdInput, { key: "Escape" })
+    })
+    expect(view.queryByTestId("work-project-cwd-candidates")).toBeNull()
+    expect(onOpenChange).not.toHaveBeenCalled()
+
+    // Second Escape closes the dialog.
+    await act(async () => {
+      fireEvent.keyDown(cwdInput, { key: "Escape" })
+    })
+    expect(onOpenChange).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+  })
 })

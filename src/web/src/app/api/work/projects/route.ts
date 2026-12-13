@@ -4,10 +4,10 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
-import { getDb, getPrimaryDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 
 export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const projects = await queries.communityWorkThread.listWorkProjectsForOwner(db, ctx.userId)
   return writeJSON({ projects })
 })

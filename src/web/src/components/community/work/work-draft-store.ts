@@ -188,6 +188,10 @@ export function resetWorkDraft(): void {
   }))
 }
 
+export function getWorkDraftRevision(): number {
+  return workDraftStore.state.revision
+}
+
 export function useWorkDraft(): WorkDraftTarget {
   return useSelector(workDraftStore, (state) => state)
 }

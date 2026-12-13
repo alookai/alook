@@ -21,6 +21,7 @@ import {
 } from "@alook/shared/community-cli-contract";
 import { readCredentialFile, writeCredentialFile } from "../cli/daemon-state.js";
 import { createDaemon } from "../daemon/create-daemon.js";
+import { resolveLocalBridgePath } from "../credentials/local-paths.js";
 import { LocalWinCoordinator } from "./local-win-coordinator.js";
 import { WorkThreadManager, type WorkSession } from "./manager.js";
 
@@ -496,7 +497,7 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
 
   it("wires lazy getWorkThreads and ownerUserId through createDaemon local bridge end-to-end", async () => {
     const dir = makeTempDir("alook-daemon-lw-");
-    const socketPath = path.join(dir, "local-bridge.sock");
+    const socketPath = resolveLocalBridgePath({ daemonDataDir: dir, env: {} });
     const ws = new MockSocket();
     const session = new FakeWorkSession();
 

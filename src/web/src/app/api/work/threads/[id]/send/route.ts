@@ -252,6 +252,9 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
       model: parsed.data.model,
       effort: parsed.data.effort,
     })
+    if (claimed && "rejected" in claimed) {
+      return writeError("Cannot change agent after a thread has started", 400)
+    }
     if (!claimed) {
       const [completedTurn, refreshed] = await Promise.all([
         getCommunityMessageReplay({
@@ -322,6 +325,9 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
     model: parsed.data.model,
     effort: parsed.data.effort,
   })
+  if (claimed && "rejected" in claimed) {
+    return writeError("Cannot change agent after a thread has started", 400)
+  }
   if (!claimed) return writeError("A turn is already running in this work thread", 409)
   let updated = claimed.thread
   const { previous } = claimed

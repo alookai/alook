@@ -1,4 +1,4 @@
-import { and, desc, eq, exists, inArray, isNotNull, isNull, notExists, or, sql } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, isNull, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import type { Database } from "../..";
 import { communityAttachment, communityChannel, communityChannelMember, communityMessage, communityMessageAttachment } from "../../community-schema";
@@ -17,7 +17,17 @@ import {
   type WorkTurnTerminalStatus,
 } from "../../../community/work-threads";
 import { createMessage, getMessageByAuthorAndNonce } from "./message";
-import { parseQueuedPrompts, toWorkThreadRecord, type WorkThreadRecord } from "./work-thread-local-sync";
+import {
+  createAssistantWorkMessageWithAttachmentFallback,
+  getWorkThreadForOwner,
+  parseQueuedPrompts,
+  resolveOwnedWorkAttachmentIds,
+  startWorkTurn,
+  toWorkThreadRecord,
+  type StartWorkTurnPrevious,
+  type StartWorkTurnResult,
+  type WorkThreadRecord,
+} from "./work-thread-local-sync";
 import { planWorkTurnMetaRetention } from "./work-thread-meta-retention";
 import { buildAccumulateTotalUsageSql } from "./work-thread-usage";
 
@@ -80,24 +90,12 @@ export async function listWorkThreadsForOwner(
   return rows.map((row) => toWorkThreadSummary(toWorkThreadRecord(row.meta, { name: row.name, lastMessageAt: row.lastMessageAt })));
 }
 
-export async function getWorkThreadForOwner(
-  db: Database,
-  ownerUserId: string,
-  channelId: string,
-): Promise<WorkThreadRecord | null> {
-  const rows = await db
-    .select({
-      meta: workThreadMeta,
-      name: communityChannel.name,
-      lastMessageAt: communityChannel.lastMessageAt,
-    })
-    .from(workThreadMeta)
-    .innerJoin(communityChannel, eq(communityChannel.id, workThreadMeta.channelId))
-    .where(and(eq(workThreadMeta.channelId, channelId), eq(workThreadMeta.ownerUserId, ownerUserId)))
-    .limit(1);
-  const row = rows[0];
-  return row ? toWorkThreadRecord(row.meta, { name: row.name, lastMessageAt: row.lastMessageAt }) : null;
-}
+export {
+  getWorkThreadForOwner,
+  startWorkTurn,
+  type StartWorkTurnPrevious,
+  type StartWorkTurnResult,
+};
 
 async function selectWorkThreadRowByChannelId(
   db: Database,
@@ -342,101 +340,6 @@ export async function updateWorkThreadMeta(
   };
 }
 
-export interface StartWorkTurnPrevious {
-  status: "idle" | "failed";
-  lastError: string | null;
-  runtime: string;
-  model: string | null;
-  effort: string | null;
-  externalSessionId: string | null;
-}
-
-export interface StartWorkTurnResult {
-  thread: WorkThreadRecord;
-  previous: StartWorkTurnPrevious;
-}
-
-export async function startWorkTurn(
-  db: Database,
-  input: {
-    channelId: string;
-    ownerUserId: string;
-    turnId: string;
-    runtime?: string;
-    model?: string | null;
-    effort?: string | null;
-  },
-): Promise<StartWorkTurnResult | null> {
-  const now = new Date().toISOString();
-  const turnNonce = `${WORK_TURN_NONCE_PREFIX}${input.turnId}`;
-  const turnNotCompleted = notExists(
-    db
-      .select({ id: communityMessage.id })
-      .from(communityMessage)
-      .where(
-        and(
-          eq(communityMessage.authorId, input.ownerUserId),
-          eq(communityMessage.clientNonce, turnNonce),
-          isNotNull(communityMessage.clientNonce),
-        ),
-      ),
-  );
-  const [prevRows, claimed] = await db.batch([
-    db
-      .select({
-        status: workThreadMeta.status,
-        lastError: workThreadMeta.lastError,
-        runtime: workThreadMeta.runtime,
-        model: workThreadMeta.model,
-        effort: workThreadMeta.effort,
-        externalSessionId: workThreadMeta.externalSessionId,
-      })
-      .from(workThreadMeta)
-      .where(and(eq(workThreadMeta.channelId, input.channelId), eq(workThreadMeta.ownerUserId, input.ownerUserId)))
-      .limit(1),
-    db
-      .update(workThreadMeta)
-      .set({
-        status: "running",
-        activeTurnId: input.turnId,
-        lastError: null,
-        ...(input.runtime !== undefined
-          ? {
-              runtime: input.runtime,
-              externalSessionId: sql`CASE WHEN ${workThreadMeta.runtime} != ${input.runtime} THEN NULL ELSE ${workThreadMeta.externalSessionId} END`,
-            }
-          : {}),
-        ...(input.model !== undefined ? { model: input.model } : {}),
-        ...(input.effort !== undefined ? { effort: input.effort } : {}),
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(workThreadMeta.channelId, input.channelId),
-          eq(workThreadMeta.ownerUserId, input.ownerUserId),
-          sql`${workThreadMeta.status} NOT IN ('running', 'waiting_input')`,
-          turnNotCompleted,
-        ),
-      )
-      .returning({ channelId: workThreadMeta.channelId }),
-  ]);
-  const prev = prevRows[0];
-  if (!prev || claimed.length === 0) return null;
-  const thread = await getWorkThreadForOwner(db, input.ownerUserId, input.channelId);
-  if (!thread) return null;
-  return {
-    thread,
-    previous: {
-      status: prev.status === "failed" ? "failed" : "idle",
-      lastError: prev.lastError,
-      runtime: prev.runtime,
-      model: prev.model,
-      effort: prev.effort,
-      externalSessionId: prev.externalSessionId,
-    },
-  };
-}
-
 export async function recordWorkSession(
   db: Database,
   input: {
@@ -622,10 +525,10 @@ export async function completeWorkTurn(
       ]
     : [];
 
-  const attachmentIds = [...new Set((input.attachmentIds ?? []).map((id) => id.trim()).filter(Boolean))].slice(0, 10);
+  const attachmentIds = await resolveOwnedWorkAttachmentIds(db, existing.ownerUserId, input.attachmentIds);
 
   try {
-    const message = await createMessage(db, {
+    const message = await createAssistantWorkMessageWithAttachmentFallback(db, {
       id: assistantMessageId,
       authorId: existing.ownerUserId,
       authorKind: "bot",

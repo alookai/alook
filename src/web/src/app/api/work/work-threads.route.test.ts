@@ -986,5 +986,23 @@ describe("work thread actor auth and /api/work/* routes", () => {
       "mach-1",
       expect.objectContaining({ type: "work:list_dirs", prefix: "～/Des" }),
     )
+
+    // 5. Racing startWorkTurn atomic rejection ({ rejected: "thread_started" }) returns HTTP 400.
+    mocks.getWorkThreadForOwner.mockResolvedValueOnce({
+      ...sampleThread,
+      externalSessionId: null,
+      lastMessageAt: null,
+    })
+    mocks.startWorkTurn.mockResolvedValueOnce({ rejected: "thread_started" })
+    const raceReject = await sendTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content: "race switch agent", runtime: "codex-app" }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(raceReject.status).toBe(400)
+    expect(await raceReject.json()).toEqual({ error: "Cannot change agent after a thread has started" })
   })
 })

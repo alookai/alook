@@ -1,5 +1,6 @@
 import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem, type LeadingItemState } from "./message-list-items"
 import type { RenderMsg } from "../models/message"
+import { extractVisibleFinalText } from "../work/work-turn-presentation"
 
 const CACHE_KEY_SEPARATOR = "\0"
 const MAX_HTML_PREVIEW_BYTES = 2 * 1024 * 1024
@@ -52,7 +53,11 @@ export function summarizeMessageAttachments(message: RenderMsg): MessageAttachme
     }
   }
 
-  const content = hasStructuredMessageCard(message) ? "" : (message.content ?? "")
+  const content = message.workTurn
+    ? (extractVisibleFinalText(message.workTurn.blocks) || message.content || "")
+    : hasStructuredMessageCard(message)
+      ? ""
+      : (message.content ?? "")
   const checkHtmlPreviews = content.includes(HTML_PREVIEW_MARKER)
   let seenHtmlIds: Set<string> | undefined
   let imageCount = 0

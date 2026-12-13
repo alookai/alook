@@ -202,6 +202,17 @@ function isHttpNotFoundError(error: unknown): boolean {
   )
 }
 
+export function useIsMountedRef(): { readonly current: boolean } {
+  const ref = useRef(true)
+  useEffect(() => {
+    ref.current = true
+    return () => {
+      ref.current = false
+    }
+  }, [])
+  return ref
+}
+
 export function useWorkThreads(options?: { enabled?: boolean }) {
   const queryClient = useQueryClient()
   return useQuery<WorkThreadsListData>({

@@ -4,8 +4,14 @@ import { WorkTurnBlocks } from "./work-turn-blocks"
 import { WorkTurnRetryContext } from "./work-turn-retry-context"
 
 vi.mock("@/components/community/messages/markdown/message-body", () => ({
-  MessageBody: ({ text, streaming }: { text: string; streaming?: boolean }) => (
-    <div data-testid="mock-message-body" data-streaming={streaming ? "true" : "false"}>{text}</div>
+  MessageBody: ({ text, streaming, attachments }: { text: string; streaming?: boolean; attachments?: Array<{ id?: string }> }) => (
+    <div
+      data-testid="mock-message-body"
+      data-streaming={streaming ? "true" : "false"}
+      data-attachment-ids={(attachments ?? []).map((a) => a.id ?? "").filter(Boolean).join(",")}
+    >
+      {text}
+    </div>
   ),
 }))
 
@@ -461,5 +467,38 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
     expect(toggles).toHaveLength(2)
     expect(toggles[0]).toHaveTextContent("Worked")
     expect(toggles[1]).toHaveTextContent("Worked for 5s")
+  })
+
+  it("passes attachments to mid-turn substantive prose segments so inline [alook-html-preview] renders before trailing tools and final summary", () => {
+    const midPreview = "## Preview\n[alook-html-preview](att-html-mid)"
+    const view = render(
+      <WorkTurnBlocks
+        messageId="m_mid_html"
+        status="completed"
+        attachments={[
+          {
+            id: "att-html-mid",
+            kind: "file",
+            name: "demo.html",
+            size: "1 KB",
+            contentType: "text/html",
+            url: "/api/community/channels/wt-1/attachments/att-html-mid",
+          },
+        ]}
+        blocks={[
+          { kind: "tool_call", callId: "c1", name: "Bash", category: "command", target: "upload demo.html", status: "completed" },
+          { kind: "text", text: midPreview },
+          { kind: "tool_call", callId: "c2", name: "Bash", category: "command", target: "verify output", status: "completed" },
+          { kind: "text", text: "All checks passed." },
+        ]}
+      />,
+    )
+
+    const bodies = view.getAllByTestId("mock-message-body")
+    expect(bodies).toHaveLength(2)
+    expect(bodies[0]?.textContent).toBe(midPreview)
+    expect(bodies[0]).toHaveAttribute("data-attachment-ids", "att-html-mid")
+    expect(bodies[1]?.textContent).toBe("All checks passed.")
+    expect(bodies[1]).toHaveAttribute("data-attachment-ids", "att-html-mid")
   })
 })

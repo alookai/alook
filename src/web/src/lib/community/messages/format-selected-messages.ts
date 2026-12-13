@@ -2,7 +2,7 @@ import type { WorkTurnEmbed } from "@alook/shared"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { formatMessageTime } from "@/lib/community/format-time"
 import type { Attachment, RenderMsg } from "@/lib/community/models/message"
-import { extractVisibleFinalText } from "@/lib/community/work/work-turn-presentation"
+import { extractVisibleFinalText, formatWorkTurnCopyText } from "@/lib/community/work/work-turn-presentation"
 
 export function formatWorkTurnFallbackText(workTurn: WorkTurnEmbed): string {
   const finalAnswer = extractVisibleFinalText(workTurn.blocks)
@@ -21,8 +21,9 @@ function formatAttachmentSummary(attachment: Attachment): string {
 }
 
 function formatMessageBody(message: RenderMsg): string {
-  const rawText = (message.content ?? "").trim()
-  const text = rawText || (message.workTurn ? formatWorkTurnFallbackText(message.workTurn) : "")
+  const text = message.workTurn
+    ? formatWorkTurnCopyText(message.workTurn.blocks, message.content) || formatWorkTurnFallbackText(message.workTurn)
+    : (message.content ?? "").trim()
   const attachmentLines = (message.attachments ?? [])
     .map(formatAttachmentSummary)
     .filter(Boolean)

@@ -65,8 +65,7 @@ export function AddWorkProjectDialog({ open, onOpenChange, machines, currentUser
   const [name, setName] = useState("")
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [cwdFocused, setCwdFocused] = useState(false)
-  const [candidatesDismissed, setCandidatesDismissed] = useState(false)
+  const [candidatesOpen, setCandidatesOpen] = useState(false)
   const [highlightState, setHighlightState] = useState<{ scopeKey: string; index: number }>({ scopeKey: "", index: 0 })
   const cwdInputRef = useRef<HTMLInputElement | null>(null)
   const rowElsRef = useRef<Map<string, HTMLDivElement>>(new Map())
@@ -78,7 +77,7 @@ export function AddWorkProjectDialog({ open, onOpenChange, machines, currentUser
   const machineOnline = Boolean(selectedMachine && isPresenceOnline(selectedMachine.status))
   const normalizedPrefix = normalizeWorkCwdInput(cwd)
   const candidateScopeKey = `${effectiveMachineId}\0${normalizedPrefix}`
-  const canQueryDirs = open && cwdFocused && !candidatesDismissed && Boolean(effectiveMachineId) && machineOnline
+  const canQueryDirs = open && candidatesOpen && Boolean(effectiveMachineId) && machineOnline
 
   const dirsQuery = useQuery<WorkListDirsResult>({
     queryKey: ["work-project-list-dirs", effectiveMachineId, normalizedPrefix],
@@ -116,7 +115,7 @@ export function AddWorkProjectDialog({ open, onOpenChange, machines, currentUser
   const drillIntoCandidate = (entry: WorkDirCandidate) => {
     const nextCwd = appendTrailingSlash(entry.path)
     setCwd(nextCwd)
-    setCandidatesDismissed(false)
+    setCandidatesOpen(true)
     setError(null)
     setHighlightState({ scopeKey: `${effectiveMachineId}\0${normalizeWorkCwdInput(nextCwd)}`, index: 0 })
     cwdInputRef.current?.focus()
@@ -124,13 +123,19 @@ export function AddWorkProjectDialog({ open, onOpenChange, machines, currentUser
 
   const handleCwdKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (isImeComposingKeyEvent(e)) return
-    if (!showCandidatePanel) return
+    if (!showCandidatePanel) {
+      if ((e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey)) && Boolean(effectiveMachineId) && machineOnline) {
+        e.preventDefault()
+        setCandidatesOpen(true)
+      }
+      return
+    }
 
     if (e.key === "Escape") {
       e.preventDefault()
       e.stopPropagation()
       e.nativeEvent.stopImmediatePropagation()
-      setCandidatesDismissed(true)
+      setCandidatesOpen(false)
       return
     }
 
@@ -215,8 +220,7 @@ export function AddWorkProjectDialog({ open, onOpenChange, machines, currentUser
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
       invalidatePick()
-      setCwdFocused(false)
-      setCandidatesDismissed(false)
+      setCandidatesOpen(false)
     }
     setError(null)
     onOpenChange(nextOpen)
@@ -278,15 +282,11 @@ export function AddWorkProjectDialog({ open, onOpenChange, machines, currentUser
                   }
                   autoComplete="off"
                   value={cwd}
-                  onFocus={() => {
-                    setCwdFocused(true)
-                    setCandidatesDismissed(false)
-                  }}
-                  onBlur={() => setCwdFocused(false)}
+                  onBlur={() => setCandidatesOpen(false)}
                   onKeyDown={handleCwdKeyDown}
                   onChange={(e) => {
                     setCwd(e.target.value.replace(/^(\s*)\uFF5E/, "$1~"))
-                    setCandidatesDismissed(false)
+                    setCandidatesOpen(true)
                     setError(null)
                   }}
                   placeholder="~/work/my-repo"

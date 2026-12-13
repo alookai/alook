@@ -83,7 +83,10 @@ export function checkWorkCwd(rawCwd: string): WorkCwdCheckResult {
   }
 }
 
-export function listWorkDirs(rawPrefix: string): WorkListDirsResult {
+export function listWorkDirs(
+  rawPrefix: string,
+  deps?: { opendirSync?: typeof fs.opendirSync },
+): WorkListDirsResult {
   const normalized = rawPrefix.trim().replace(/^～(?=$|[\\/])/, "~");
   let parent: string;
   let partial: string;
@@ -105,39 +108,54 @@ export function listWorkDirs(rawPrefix: string): WorkListDirsResult {
     }
   }
   const baseDir = truncateUtf8(formatHomeShorthand(parent), WORK_CWD_MAX_LENGTH);
-  let dirents: fs.Dirent[];
+  const openDir = deps?.opendirSync ?? fs.opendirSync;
+  let dirHandle: fs.Dir;
   try {
-    dirents = fs.readdirSync(parent, { withFileTypes: true });
+    dirHandle = openDir(parent);
   } catch {
     return { ok: true, baseDir, entries: [] };
   }
   const showDotfiles = partial.startsWith(".");
   const partialLower = partial.toLowerCase();
   const matched: WorkDirEntry[] = [];
-  for (const dirent of dirents) {
-    const name = dirent.name;
-    if (!showDotfiles && name.startsWith(".")) continue;
-    if (partialLower && !name.toLowerCase().startsWith(partialLower)) continue;
-    const fullPath = path.join(parent, name);
-    let isDir = dirent.isDirectory();
-    if (!isDir && dirent.isSymbolicLink()) {
-      try {
-        isDir = fs.statSync(fullPath).isDirectory();
-      } catch {
-        isDir = false;
+  const MAX_TOTAL_DIRENTS = 2_000;
+  let scanned = 0;
+  try {
+    while (scanned < MAX_TOTAL_DIRENTS && matched.length < WORK_LIST_DIRS_MAX_SCAN) {
+      const dirent = dirHandle.readSync();
+      if (!dirent) break;
+      scanned += 1;
+      const name = dirent.name;
+      if (!showDotfiles && name.startsWith(".")) continue;
+      if (partialLower && !name.toLowerCase().startsWith(partialLower)) continue;
+      const fullPath = path.join(parent, name);
+      let isDir = dirent.isDirectory();
+      if (!isDir && dirent.isSymbolicLink()) {
+        try {
+          isDir = fs.statSync(fullPath).isDirectory();
+        } catch {
+          isDir = false;
+        }
       }
+      if (!isDir) continue;
+      const displayPath = formatHomeShorthand(fullPath);
+      if (displayPath.length > WORK_CWD_MAX_LENGTH) continue;
+      let isGitRepo = false;
+      try {
+        isGitRepo = fs.existsSync(path.join(fullPath, ".git"));
+      } catch {
+        isGitRepo = false;
+      }
+      matched.push({ name: name.slice(0, 256), path: displayPath, isGitRepo });
     }
-    if (!isDir) continue;
-    const displayPath = formatHomeShorthand(fullPath);
-    if (displayPath.length > WORK_CWD_MAX_LENGTH) continue;
-    let isGitRepo = false;
+  } catch {
+    // Return best-effort partial entries collected before read error.
+  } finally {
     try {
-      isGitRepo = fs.existsSync(path.join(fullPath, ".git"));
+      dirHandle.closeSync();
     } catch {
-      isGitRepo = false;
+      // Ignore close error.
     }
-    matched.push({ name: name.slice(0, 256), path: displayPath, isGitRepo });
-    if (matched.length >= WORK_LIST_DIRS_MAX_SCAN) break;
   }
   matched.sort((a, b) => {
     if (a.isGitRepo !== b.isGitRepo) return a.isGitRepo ? -1 : 1;
