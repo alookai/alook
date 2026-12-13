@@ -1,0 +1,310 @@
+import {
+  COMMUNITY_CONTRACT_HEADER,
+  COMMUNITY_RESOURCE_CONTRACT_VERSION,
+  CommunityMessagePostedSchema,
+  communityMessageProfileIds,
+  createLogger,
+  queries,
+  type AgentWakeCommand,
+  type CommunityContract,
+  type CommunityMessageResource,
+  type CommunityResourceProfile,
+  type Database,
+} from "@alook/shared"
+import { createMessageWithThread } from "./create-channels"
+import {
+  createCommunityMessage,
+  getCommunityMessageReplay,
+  type ApiMessageTarget,
+} from "./message-create"
+import { buildLocalMachineWakeCommands } from "./message-dispatcher"
+import {
+  mapPostedMessageForApi,
+  readCommunityMessageProfiles,
+} from "./message-payload"
+import type { ApiMessageSendDeps } from "./message-send-bot-helpers"
+import { checkRateLimit } from "./rate-limit"
+import {
+  resolveMessageTarget,
+  type ApiMessageTargetDescriptor,
+} from "./resolve-ref"
+
+export { handleBotSend } from "./message-send-bot"
+export type { ApiMessageSendDeps } from "./message-send-bot-helpers"
+
+const log = createLogger({ service: "api-community-message-send" })
+
+async function resolveHumanLocalWakes(
+  db: Database,
+  userId: string,
+  messageId: string,
+  localMachineId?: string,
+): Promise<AgentWakeCommand[] | undefined> {
+  if (!localMachineId) return undefined
+  try {
+    const owned = await queries.communityMachine.getMachineByIdForUser(db, userId, localMachineId)
+    if (!owned) return undefined
+    const wakes = await buildLocalMachineWakeCommands(db, messageId, localMachineId)
+    return wakes.length > 0 ? wakes : undefined
+  } catch (err) {
+    log.warn("human_local_wakes_failed", { messageId, err: String(err) })
+    return undefined
+  }
+}
+
+async function humanMessageConfirmation(
+  db: Database,
+  contract: CommunityContract,
+  channelId: string,
+  payload: {
+    message: unknown
+    relatedMessages?: CommunityMessageResource[]
+    deduped?: boolean
+    threadId?: string
+    localWakes?: AgentWakeCommand[]
+  },
+  status: number,
+  prefetchedAuthorProfile?: CommunityResourceProfile,
+): Promise<Response> {
+  const message = CommunityMessagePostedSchema.shape.message.parse(payload.message)
+  const allMessages = [message, ...(payload.relatedMessages ?? [])]
+  const requiredProfileIds = communityMessageProfileIds(allMessages)
+  const profiles =
+    prefetchedAuthorProfile
+    && requiredProfileIds.length === 1
+    && requiredProfileIds[0] === prefetchedAuthorProfile.id
+      ? [prefetchedAuthorProfile]
+      : await readCommunityMessageProfiles(db, allMessages)
+  return Response.json(
+    CommunityMessagePostedSchema.parse({
+      contractVersion: contract,
+      channelId,
+      ...payload,
+      profiles,
+      deduped: payload.deduped === true,
+    }),
+    {
+      status,
+      headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_RESOURCE_CONTRACT_VERSION) },
+    },
+  )
+}
+
+export async function handleHumanSend(
+  deps: ApiMessageSendDeps,
+  userId: string,
+  descriptor: ApiMessageTargetDescriptor,
+  raw: unknown,
+  contract: CommunityContract,
+  options: {
+    prepare?: () => Promise<{ content: string; attachments: string[] }>
+    localMachineId?: string
+  } = {},
+): Promise<Response> {
+  const { db, env } = deps
+  const body = raw as { nonce?: unknown; attachments?: unknown; preserveReadState?: unknown }
+  const clientNonce = typeof body?.nonce === "string" ? body.nonce : undefined
+  const preserveReadState = body?.preserveReadState === true
+  const isDirectChannelId = descriptor.ref === undefined
+  const canParallelizeTargetResolve =
+    isDirectChannelId || (!descriptor.createDmIfMissing && !descriptor.createThreadIfMissing)
+  let rateLimit: Awaited<ReturnType<typeof checkRateLimit>>
+  let resolved: Awaited<ReturnType<typeof resolveMessageTarget>>
+  let prefetchedReplay: Awaited<ReturnType<typeof getCommunityMessageReplay>> = null
+  let prefetchedSeq: number | undefined
+  if (isDirectChannelId) {
+    ;[rateLimit, resolved, prefetchedReplay, prefetchedSeq] = await Promise.all([
+      checkRateLimit(env, "community:msgSend", userId),
+      resolveMessageTarget(db, userId, descriptor, "human", "communicate"),
+      clientNonce !== undefined
+        ? getCommunityMessageReplay({
+            db,
+            authorId: userId,
+            channelId: descriptor.id,
+            clientNonce,
+          })
+        : Promise.resolve(null),
+      typeof queries.communityMessage.getIssuedSeq === "function"
+      && typeof (db as unknown as { select?: unknown })?.select === "function"
+        ? queries.communityMessage.getIssuedSeq(db, descriptor.id)
+        : Promise.resolve(undefined),
+    ])
+  } else if (canParallelizeTargetResolve) {
+    ;[rateLimit, resolved] = await Promise.all([
+      checkRateLimit(env, "community:msgSend", userId),
+      resolveMessageTarget(db, userId, descriptor, "human", "communicate"),
+    ])
+  } else {
+    rateLimit = await checkRateLimit(env, "community:msgSend", userId)
+    if (!rateLimit.allowed) {
+      return Response.json(
+        { error: "rate limited" },
+        { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSec) } },
+      )
+    }
+    resolved = await resolveMessageTarget(db, userId, descriptor, "human", "communicate")
+  }
+  if (!rateLimit.allowed) {
+    return Response.json(
+      { error: "rate limited" },
+      { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSec) } },
+    )
+  }
+  if (!resolved.ok) return Response.json({ error: resolved.error }, { status: resolved.status })
+
+  const target = resolved.value.target
+  let attachmentIds = Array.isArray(body.attachments)
+    ? (body.attachments as unknown[]).filter((x): x is string => typeof x === "string")
+    : []
+
+  if (target.kind === "forum") {
+    const forumBody = raw as { content?: unknown; mentionType?: unknown }
+    const content = typeof forumBody.content === "string" ? forumBody.content : ""
+    if (!content.trim()) return Response.json({ error: "content is required" }, { status: 400 })
+    const created = await createMessageWithThread(deps, {
+      authorId: userId,
+      authorKind: "human",
+      parentChannelId: target.channelId,
+      serverId: target.serverId,
+      body: { content, mentionType: forumBody.mentionType },
+      clientNonce,
+      ...(prefetchedSeq !== undefined ? { initialSeq: prefetchedSeq } : {}),
+      source: "web",
+    })
+    if (!created.ok) return Response.json({ error: created.error }, { status: created.status })
+    const [mapped, localWakes] = await Promise.all([
+      mapPostedMessageForApi(db, target.channelId, { ...created.message, clientNonce }, contract, {
+        hasAttachments: created.deduped === true,
+      }),
+      created.deduped
+        ? Promise.resolve(undefined)
+        : resolveHumanLocalWakes(db, userId, created.message.id, options.localMachineId),
+    ])
+    return humanMessageConfirmation(
+      db,
+      contract,
+      target.channelId,
+      {
+        ...mapped,
+        threadId: created.thread.id,
+        deduped: created.deduped,
+        ...(localWakes ? { localWakes } : {}),
+      },
+      created.deduped ? 200 : 201,
+      created.deduped ? undefined : created.authorResourceProfile,
+    )
+  }
+
+  const replay = isDirectChannelId
+    ? prefetchedReplay
+    : await getCommunityMessageReplay({
+        db,
+        authorId: userId,
+        channelId: target.channelId,
+        clientNonce,
+      })
+  if (replay) {
+    return humanMessageConfirmation(
+      db,
+      contract,
+      target.channelId,
+      {
+        ...(await mapPostedMessageForApi(
+          db,
+          target.channelId,
+          { ...replay.row, clientNonce },
+          contract,
+        )),
+        deduped: true,
+      },
+      200,
+    )
+  }
+
+  if (options.prepare) {
+    const prepared = await options.prepare()
+    raw = { ...(raw && typeof raw === "object" ? raw : {}), ...prepared }
+    attachmentIds = prepared.attachments
+  }
+
+  const resolvedChannel = resolved.value.access.channel
+  const result = await createCommunityMessage(deps, {
+    authorId: userId,
+    authorKind: "human",
+    target,
+    body: raw as Record<string, unknown>,
+    source: "web",
+    clientNonce,
+    skipNoncePrecheck: true,
+    ...(resolvedChannel ? { resolvedChannel } : {}),
+    ...(prefetchedSeq !== undefined ? { initialSeq: prefetchedSeq } : {}),
+    attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
+    ...(preserveReadState ? { preserveReadState: true } : {}),
+  })
+  if (!result.ok) return Response.json({ error: result.error }, { status: result.status })
+  const [mapped, localWakes] = await Promise.all([
+    mapPostedMessageForApi(db, target.channelId, { ...result.row, clientNonce }, contract, {
+      hasAttachments: result.deduped === true || attachmentIds.length > 0,
+    }),
+    result.deduped
+      ? Promise.resolve(undefined)
+      : resolveHumanLocalWakes(db, userId, result.row.id, options.localMachineId),
+  ])
+  return humanMessageConfirmation(
+    db,
+    contract,
+    target.channelId,
+    {
+      ...mapped,
+      deduped: result.deduped,
+      ...(localWakes ? { localWakes } : {}),
+    },
+    201,
+    result.deduped ? undefined : result.authorResourceProfile,
+  )
+}
+
+export async function sendHumanForwardedMessage(
+  deps: ApiMessageSendDeps,
+  params: {
+    authorId: string
+    target: ApiMessageTarget
+    content: string
+    embeds: string
+    attachmentIds?: string[]
+    clientNonce?: string
+    contract: CommunityContract
+  },
+): Promise<Response> {
+  const created = await createCommunityMessage(deps, {
+    authorId: params.authorId,
+    authorKind: "human",
+    target: params.target,
+    body: { content: params.content },
+    source: "web",
+    clientNonce: params.clientNonce,
+    attachmentIds: params.attachmentIds,
+    embeds: params.embeds,
+    allowEmbedOnly: true,
+  })
+  if (!created.ok) {
+    return Response.json({ error: created.error }, { status: created.status })
+  }
+
+  const mapped = await mapPostedMessageForApi(
+    deps.db,
+    params.target.channelId,
+    { ...created.row, clientNonce: params.clientNonce },
+    params.contract,
+    { hasAttachments: created.deduped === true || (params.attachmentIds?.length ?? 0) > 0 },
+  )
+
+  return humanMessageConfirmation(
+    deps.db,
+    params.contract,
+    params.target.channelId,
+    { ...mapped, deduped: created.deduped },
+    created.deduped ? 200 : 201,
+    created.deduped ? undefined : created.authorResourceProfile,
+  )
+}

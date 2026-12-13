@@ -8,6 +8,7 @@ import {
   serverPreferencesAndOnboardRoutes,
   serverSetupRequestRoutes,
 } from "./servers/preferences-and-setup"
+import { serverPresenceRoutes } from "./servers/presence"
 
 export const serversRoutes = new Hono<AppEnv>()
   .route("/", serverSetupRequestRoutes)
@@ -16,3 +17,4 @@ export const serversRoutes = new Hono<AppEnv>()
   .route("/", serverMembersAndBansRoutes)
   .route("/", serverInvitesAndIconRoutes)
   .route("/", serverPreferencesAndOnboardRoutes)
+  .route("/", serverPresenceRoutes)
