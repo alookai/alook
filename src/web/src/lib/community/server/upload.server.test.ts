@@ -360,6 +360,62 @@ describe("handleAttachmentUpload", () => {
     expect(del).not.toHaveBeenCalled()
   })
 
+  it("4A: uploads original and thumbnail to R2 in parallel", async () => {
+    let inFlight = 0
+    let maxInFlight = 0
+    const resolvers: Array<() => void> = []
+    const put = vi.fn().mockImplementation((_key: string, file: File, opts?: { sha256?: string }) => {
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      return new Promise((resolve) => {
+        resolvers.push(() => {
+          inFlight -= 1
+          resolve({
+            size: file.size,
+            checksums: { sha256: opts?.sha256 ? Buffer.from(opts.sha256, "hex") : new ArrayBuffer(0) },
+          })
+        })
+        // Release both only once BOTH puts have entered concurrently
+        if (resolvers.length === 2) {
+          for (const done of resolvers) done()
+        }
+      })
+    })
+    const res = await handleAttachmentUpload(
+      reqWithUpload(fakeFile("hi.png", "image/png", 10), fakeJpegFile()),
+      envWithR2(put),
+    )
+    expect(res.ok).toBe(true)
+    expect(maxInFlight).toBe(2)
+    expect(put).toHaveBeenCalledTimes(2)
+  })
+
+  it("4A: waits for both parallel R2 puts to settle on partial failure and never deletes shared blobs", async () => {
+    const mainFailure = new Error("r2 main failed")
+    let thumbSettled = false
+    const put = vi.fn().mockImplementation((key: string, file: File, opts?: { sha256?: string }) => {
+      if (key.startsWith("attachments/")) {
+        return Promise.reject(mainFailure)
+      }
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          thumbSettled = true
+          resolve({
+            size: file.size,
+            checksums: { sha256: opts?.sha256 ? Buffer.from(opts.sha256, "hex") : new ArrayBuffer(0) },
+          })
+        }, 10)
+      })
+    })
+    const del = vi.fn()
+    await expect(
+      handleAttachmentUpload(reqWithUpload(fakeFile("hi.png", "image/png", 10), fakeJpegFile()), envWithR2(put, del)),
+    ).rejects.toBe(mainFailure)
+    // Both R2 puts settled before handleAttachmentUpload rejected (no dangling in-flight write)
+    expect(thumbSettled).toBe(true)
+    expect(del).not.toHaveBeenCalled()
+  })
+
   it("passes a known-length File body to R2", async () => {
     const put = vi.fn().mockResolvedValue(undefined)
     const file = fakeFile("hi.png", "image/png", 10)
@@ -795,6 +851,31 @@ describe("runAttachmentUpload", () => {
     )
     expect(response.status).toBe(500)
     expect(del).not.toHaveBeenCalled()
+  })
+
+  it("4A: overlaps rateLimitPromise with D1 access check and enforces 429 before 403/storage", async () => {
+    let rateResolved = false
+    let authStartedBeforeRateResolved = false
+    let resolveRate!: (v: { allowed: false; retryAfterSec: number }) => void
+    const rateLimitPromise = new Promise<{ allowed: false; retryAfterSec: number }>((resolve) => {
+      resolveRate = resolve
+    })
+    mockRequireMessageSurfaceCommunicationAccess.mockImplementationOnce(async () => {
+      authStartedBeforeRateResolved = !rateResolved
+      rateResolved = true
+      resolveRate({ allowed: false, retryAfterSec: 12 })
+      return { ok: false, error: "Forbidden", status: 403 }
+    })
+    const put = vi.fn()
+    const response = await runAttachmentUpload(
+      reqWithFile(fakeFile("hi.png", "image/png", 10)),
+      { ...ctxWith(envWithR2(put), { id: "c1" }), rateLimitPromise },
+    )
+    expect(authStartedBeforeRateResolved).toBe(true)
+    expect(response.status).toBe(429)
+    expect(response.headers.get("Retry-After")).toBe("12")
+    expect(put).not.toHaveBeenCalled()
+    expect(mockCreateAttachment).not.toHaveBeenCalled()
   })
 })
 

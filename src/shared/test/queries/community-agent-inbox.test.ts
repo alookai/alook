@@ -213,17 +213,12 @@ describe("toAgentMessages", () => {
   });
 
   it("hydrates a DM message, addressing the OTHER party (as a name#0042 handle) relative to viewerId", async () => {
-    // A DM is a type=dm channel now, so it flows through the SAME `channels`
-    // query as any other scope. Call order: 1. channels query (returns the
-    // type=dm channel), 2. author names (outer Promise.all's 2nd slot), 3. the
-    // DM-peer access-member lookup (the OTHER relation='access' member),
-    // 4. that peer's name+discriminator lookup. servers/parentChannels/
-    // parentMessages stay skipped (DM has serverId null, no parent).
+    // Call order: 1. channels query (returns the type=dm channel), 2. author
+    // names, 3. single-query DM-peer access-member INNER JOIN user lookup.
     const db = createSequentialDb([
       [{ id: "dm_ch_1", name: null, type: "dm", serverId: null, parentChannelId: null, parentMessageId: null }],
       [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ channelId: "dm_ch_1", userId: "peer_1" }],
-      [{ id: "peer_1", name: "Bob", discriminator: "9999" }],
+      [{ channelId: "dm_ch_1", id: "peer_1", name: "Bob", discriminator: "9999" }],
     ]);
     const [msg] = await agentInbox.toAgentMessages(
       db,
@@ -248,8 +243,7 @@ describe("toAgentMessages", () => {
     const db = createSequentialDb([
       [{ id: "dm_ch_1", name: null, type: "dm", serverId: null, parentChannelId: null, parentMessageId: null }],
       [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ channelId: "dm_ch_1", userId: "peer_internal_1" }],
-      [], // peer user lookup misses
+      [], // DM peer INNER JOIN user lookup misses
     ]);
     const delivery = agentInbox.toAgentMessages(db, [rawMsg({ channelId: "dm_ch_1" })], "viewer_1");
     await expect(delivery).rejects.toThrow("DM peer identity unavailable");
@@ -264,9 +258,8 @@ describe("toAgentMessages", () => {
         { id: "dm_orphan", name: null, type: "dm", serverId: null, parentChannelId: null, parentMessageId: null },
       ],
       [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ channelId: "dm_orphan", userId: "peer_internal_1" }],
+      [], // DM peer INNER JOIN user misses for dm_orphan
       [{ id: "srv_1", name: "studio", discriminator: "0042" }],
-      [],
     ]);
     await expect(agentInbox.toAgentMessages(db, rows, "viewer_1"))
       .rejects.toThrow("DM peer identity unavailable");
@@ -331,12 +324,12 @@ describe("toAgentMessages", () => {
   });
 
   it("read/resolvable: a channel reply gets content.replyTo = { seq, sender } from the in-scope target", async () => {
-    // Call order (synchronous phase): 0 channels, 1 author names, 2 reply-scope
-    // getMessagesByIdsInScope query; then (post-await) 3 servers.
+    // Call order (synchronous phase): 0 channels, 1 author names, 2 batched
+    // reply-scope query; then (post-await) 3 servers.
     const db = createSequentialDb([
       [{ id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null }],
       [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ id: "m_target", seq: 37, authorName: "Ana", discriminator: "0012" }],
+      [{ id: "m_target", channelId: "ch_1", seq: 37, authorName: "Ana", discriminator: "0012" }],
       [{ id: "srv_1", name: "studio", discriminator: "0042" }],
     ]);
     const [msg] = await agentInbox.toAgentMessages(
@@ -348,16 +341,13 @@ describe("toAgentMessages", () => {
   });
 
   it("read/DM scope: a DM reply resolves the peer's seq + handle correctly", async () => {
-    // A DM is a type=dm channel. Synchronous call phase: 0 channels (returns
-    // the type=dm channel), 1 author names, 2 reply-scope query; then
-    // resolveScopeRefs resumes: 3 DM-peer access-member lookup, 4 that peer's
-    // name+discriminator lookup.
+    // Call order: 0 channels, 1 author names, 2 batched reply-scope query,
+    // 3 single-query DM-peer INNER JOIN user lookup.
     const db = createSequentialDb([
       [{ id: "dm_ch_1", name: null, type: "dm", serverId: null, parentChannelId: null, parentMessageId: null }],
       [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ id: "m_target", seq: 8, authorName: "Bob", discriminator: "9999" }],
-      [{ channelId: "dm_ch_1", userId: "peer_1" }],
-      [{ id: "peer_1", name: "Bob", discriminator: "9999" }],
+      [{ id: "m_target", channelId: "dm_ch_1", seq: 8, authorName: "Bob", discriminator: "9999" }],
+      [{ channelId: "dm_ch_1", id: "peer_1", name: "Bob", discriminator: "9999" }],
     ]);
     const [msg] = await agentInbox.toAgentMessages(
       db,
@@ -430,12 +420,12 @@ describe("toAgentMessages", () => {
   it("read/cited-author-not-in-batch: sender comes from the scoped target row, not the batch", async () => {
     // The only row's author is u_1/Alice; the cited target's author is Ana,
     // who authored no row in this batch. replyTo.sender must still resolve to
-    // Ana's handle — proving it's read off getMessagesByIdsInScope, not the
+    // Ana's handle — proving it's read off getMessagesByIdsInChannels, not the
     // `users` batch lookup.
     const db = createSequentialDb([
       [{ id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null }],
       [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ id: "m_target", seq: 4, authorName: "Ana", discriminator: "0012" }],
+      [{ id: "m_target", channelId: "ch_1", seq: 4, authorName: "Ana", discriminator: "0012" }],
       [{ id: "srv_1", name: "studio", discriminator: "0042" }],
     ]);
     const [msg] = await agentInbox.toAgentMessages(
@@ -448,17 +438,18 @@ describe("toAgentMessages", () => {
 
   it("read/cross-scope batch: two channels each with a reply resolve within their own scope", async () => {
     // Two rows in two channels, each replying to a target in its OWN channel.
-    // resolveReplyRefs groups by scope and issues one query per scope.
-    // Sync call phase: 0 channels, 1 authors, 2 reply-scope(ch_1), 3
-    // reply-scope(ch_2); then 4 servers.
+    // resolveReplyRefs issues a single multi-channel query keyed by (channelId, id).
+    // Sync call phase: 0 channels, 1 authors, 2 batched reply targets; then 3 servers.
     const db = createSequentialDb([
       [
         { id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
         { id: "ch_2", name: "random", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
       ],
       [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ id: "t_1", seq: 11, authorName: "Ana", discriminator: "0012" }],
-      [{ id: "t_2", seq: 22, authorName: "Ben", discriminator: "3456" }],
+      [
+        { id: "t_1", channelId: "ch_1", seq: 11, authorName: "Ana", discriminator: "0012" },
+        { id: "t_2", channelId: "ch_2", seq: 22, authorName: "Ben", discriminator: "3456" },
+      ],
       [{ id: "srv_1", name: "studio", discriminator: "0042" }],
     ]);
     const msgs = await agentInbox.toAgentMessages(
@@ -498,7 +489,7 @@ describe("toAgentMessages", () => {
     const db = createSequentialDb([
       [{ id: "ch_1", name: "general", serverId: "srv_1", parentChannelId: null, parentMessageId: null }],
       [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ id: "m_prev", seq: 4, authorName: "Gus", discriminator: "1813" }],
+      [{ id: "m_prev", channelId: "ch_1", seq: 4, authorName: "Gus", discriminator: "1813" }],
       [{ id: "srv_1", name: "studio", discriminator: "0042" }],
     ]);
 
@@ -578,24 +569,22 @@ describe("toAgentMessage", () => {
 describe("listUnreadMessagesForAgent", () => {
   // Call order (top-level anchor scope + unread candidate pruning BEFORE the
   // messages SQL so `.limit(max)` operates on already-allowed unread candidates):
-  //  1. `listVisibleTopLevelChannelsForUser` → server-memberships query
-  //  2. `listReadableDmAndGroupAnchorChannelsForUser` → blocked-DM anti-join inner builder
-  //  3. `listReadableDmAndGroupAnchorChannelsForUser` → DM/group_dm access channels
-  //  4. `loadUserNotificationSettingLookup` → preloaded notification settings
-  //  5. `loadUserNotificationSettingLookup` → server default notification levels
-  //  6. `listVisibleTopLevelChannelsForUser` → top-level channels + category join
-  //  7. `listVisibleTopLevelChannelsForUser` → viewer access channel-member rows
-  //  8. `filterChannelIdsWithPotentialUnread` → non-thread unread candidate IDs
-  //  9. `listParticipatingUnreadCandidateThreads` → participating unread thread metadata
-  // 10. The messages SQL itself
+  //  1. `listVisibleTopLevelChannelsForUser` → top-level channels joined with server membership + category
+  //  2. `listVisibleTopLevelChannelsForUser` → viewer access channel-member rows
+  //  3. `listReadableDmAndGroupAnchorChannelsForUser` → blocked-DM anti-join inner builder
+  //  4. `listReadableDmAndGroupAnchorChannelsForUser` → DM/group_dm access channels
+  //  5. `loadUserNotificationSettingLookup` → preloaded notification settings
+  //  6. `loadUserNotificationSettingLookup` → server default notification levels
+  //  7. `filterChannelIdsWithPotentialUnread` → non-thread unread candidate IDs
+  //  8. `listParticipatingUnreadCandidateThreads` → participating unread thread metadata
+  //  9. The messages SQL itself
   it("strips the internal lastReadSeq column before returning rows", async () => {
     const db = createSequentialDb([
-      [{ serverId: "srv_1" }],
-      [],
-      [],
-      [],
-      [],
       [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
+      [],
+      [],
+      [],
       [],
       [{ channelId: "ch_1" }],
       [],
@@ -608,12 +597,11 @@ describe("listUnreadMessagesForAgent", () => {
 
   it("passes opts.max through to .limit()", async () => {
     const db = createSequentialDb([
-      [{ serverId: "srv_1" }],
-      [],
-      [],
-      [],
-      [],
       [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
+      [],
+      [],
+      [],
       [],
       [{ channelId: "ch_1" }],
       [],
@@ -628,12 +616,11 @@ describe("listUnreadMessagesForAgent", () => {
 
   it("joins read-state + channel + channel-member + server-member on the messages SQL (visibility & participation are pre-narrowed)", async () => {
     const db = createSequentialDb([
-      [{ serverId: "srv_1" }],
-      [],
-      [],
-      [],
-      [],
       [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
+      [],
+      [],
+      [],
       [],
       [{ channelId: "ch_1" }],
       [],
@@ -656,12 +643,11 @@ describe("listUnreadMessagesForAgent", () => {
 
   it("excludes thread channels the bot isn't a participant of from the allowed set", async () => {
     const db = createSequentialDb([
-      [{ serverId: "srv_1" }],
-      [],
-      [],
-      [],
-      [],
       [{ id: "ch_a", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
+      [],
+      [],
+      [],
       [],
       [{ channelId: "ch_a" }],
       [], // bot is not a participant of any thread
@@ -693,12 +679,11 @@ describe("listUnreadMessagesForAgent", () => {
 
   it("keeps thread channels when the bot IS a participant", async () => {
     const db = createSequentialDb([
-      [{ serverId: "srv_1" }],
-      [],
-      [],
-      [],
-      [],
       [{ id: "ch_a", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
+      [],
+      [],
+      [],
       [],
       [{ channelId: "ch_a" }],
       [{ id: "ch_b_thread", type: "thread", serverId: "srv_1", parentChannelId: "ch_a", archived: 0 }],
@@ -715,6 +700,7 @@ describe("listUnreadMessagesForAgent", () => {
       [],
       [],
       [],
+      [],
     ]);
     const result = await agentInbox.listUnreadMessagesForAgent(db, "bot_1", { max: 50 });
     expect(result).toEqual([]);
@@ -724,12 +710,11 @@ describe("listUnreadMessagesForAgent", () => {
 describe("getLatestUnreadMessageForAgent", () => {
   it("returns null when there's no unread anywhere", async () => {
     const db = createSequentialDb([
-      [{ serverId: "srv_1" }],
-      [],
-      [],
-      [],
-      [],
       [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
+      [],
+      [],
+      [],
       [],
       [{ channelId: "ch_1" }],
       [],
@@ -741,12 +726,11 @@ describe("getLatestUnreadMessageForAgent", () => {
 
   it("returns the single most-recent unread message id", async () => {
     const db = createSequentialDb([
-      [{ serverId: "srv_1" }],
-      [],
-      [],
-      [],
-      [],
       [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
+      [],
+      [],
+      [],
       [],
       [{ channelId: "ch_1" }],
       [],
@@ -758,12 +742,11 @@ describe("getLatestUnreadMessageForAgent", () => {
 
   it("excludes thread channels the bot isn't a participant of from the messages SQL entirely", async () => {
     const db = createSequentialDb([
-      [{ serverId: "srv_1" }],
-      [],
-      [],
-      [],
-      [],
       [{ id: "ch_text", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
+      [],
+      [],
+      [],
       [],
       [{ channelId: "ch_text" }],
       [], // bot isn't a participant of ch_thread
@@ -775,12 +758,11 @@ describe("getLatestUnreadMessageForAgent", () => {
 
   it("orders by createdAt desc and asks for a single row (allowed-set is pre-narrowed, no post-filter window needed)", async () => {
     const db = createSequentialDb([
-      [{ serverId: "srv_1" }],
-      [],
-      [],
-      [],
-      [],
       [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
+      [],
+      [],
+      [],
       [],
       [{ channelId: "ch_1" }],
       [],
@@ -796,12 +778,11 @@ describe("getLatestUnreadMessageForAgent", () => {
 
   it("joins read-state + channel + channel-member + server-member on the messages SQL (visibility & participation are pre-narrowed)", async () => {
     const db = createSequentialDb([
-      [{ serverId: "srv_1" }],
-      [],
-      [],
-      [],
-      [],
       [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
+      [],
+      [],
+      [],
       [],
       [{ channelId: "ch_1" }],
       [],
@@ -901,12 +882,11 @@ describe("resolveUnreadNoticeChannel", () => {
 describe("getInboxSnapshotForAgent", () => {
   it("returns [] when the joined snapshot has no pending unread", async () => {
     const db = createSequentialDb([
-      [{ serverId: "srv_1" }],
-      [],
-      [],
-      [],
-      [],
       [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null }],
+      [],
+      [],
+      [],
+      [],
       [],
       [{ channelId: "ch_1" }],
       [],
@@ -967,12 +947,11 @@ describe("getInboxSnapshotForAgent", () => {
 
   it("excludes thread channels the bot isn't a participant of from the allowed set", async () => {
     const db = createSequentialDb([
-      [{ serverId: "srv_1" }],
-      [],
-      [],
-      [],
-      [],
       [{ id: "ch_thread", type: "thread", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
+      [],
+      [],
+      [],
       [],
       [], // no non-thread candidates
       [], // no participating thread candidates
@@ -983,12 +962,11 @@ describe("getInboxSnapshotForAgent", () => {
 
   it("joins read-state + channel + channel-member + server-member on the aggregation SQL (visibility & participation are pre-narrowed)", async () => {
     const db = createSequentialDb([
-      [{ serverId: "srv_1" }],
-      [],
-      [],
-      [],
-      [],
       [{ id: "ch_1", type: "text", serverId: "srv_1", categoryId: null, categoryPrivate: null, creatorId: "u_other", parentChannelId: null, archived: 0 }],
+      [],
+      [],
+      [],
+      [],
       [],
       [{ channelId: "ch_1" }],
       [],
@@ -1047,11 +1025,10 @@ describe("toInboxRows", () => {
         { id: "dm_ch_1", name: null, type: "dm", serverId: null, parentChannelId: null, parentMessageId: null },
         { id: "thread_1", name: "thread-x", type: "thread", serverId: "srv_1", parentChannelId: "ch_parent", parentMessageId: "m_root" },
       ],
-      [{ channelId: "dm_ch_1", userId: "peer_1" }],
+      [{ channelId: "dm_ch_1", id: "peer_1", name: "Bob", discriminator: "9999" }],
       [{ id: "ch_parent", name: "general" }],
       [{ id: "srv_1", name: "studio", discriminator: "0042" }],
       [{ id: "m_root", seq: 3 }],
-      [{ id: "peer_1", name: "Bob", discriminator: "9999" }],
     ]);
     const result = await agentInbox.toInboxRows(db, rows, "viewer_1");
     expect(result[0]).toMatchObject({

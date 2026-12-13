@@ -67,6 +67,65 @@ describe("machine queries on migrated SQLite", () => {
     await expect(q.findActiveAgentRunnerKeyByBearer(db, otherRunner.runnerKey)).resolves.toMatchObject({ machineId: "neighbor" });
   });
 
+  it("joins owner, bot user, and bot binding in a single query for findActiveAgentRunnerKeyByBearer", async () => {
+    const { db, sqlite } = database;
+    await db.insert(communityBotBinding).values({
+      userId: "bot",
+      machineId: "target",
+      runtime: "claude",
+      isActive: true,
+    }).run();
+    const minted = await q.mintAgentRunnerKey(db, { userId: "owner", machineId: "target", agentId: "bot" });
+
+    const active = await q.findActiveAgentRunnerKeyByBearer(db, minted.runnerKey);
+    expect(active).toMatchObject({
+      userId: "owner",
+      machineId: "target",
+      agentId: "bot",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "target", isActive: true },
+    });
+
+    await db.update(communityBotBinding).set({ isActive: false }).where(eq(communityBotBinding.userId, "bot")).run();
+    const inactive = await q.findActiveAgentRunnerKeyByBearer(db, minted.runnerKey);
+    expect(inactive?.binding).toEqual({ machineId: "target", isActive: false });
+
+    sqlite.prepare("UPDATE user SET deletedAt = ? WHERE id = ?").run("2026-12-01T00:00:00.000Z", "bot");
+    const deletedBot = await q.findActiveAgentRunnerKeyByBearer(db, minted.runnerKey);
+    expect(deletedBot?.botUser).toEqual({ isBot: true, deletedAt: "2026-12-01T00:00:00.000Z" });
+
+    sqlite.prepare("UPDATE user SET deletedAt = ? WHERE id = ?").run("2026-12-01T00:00:00.000Z", "owner");
+    await expect(q.findActiveAgentRunnerKeyByBearer(db, minted.runnerKey)).resolves.toBeNull();
+  });
+
+  it("returns binding=null when bot has no binding and preserves isBot=false when agentId is not a bot", async () => {
+    const { db } = database;
+    await db.insert(user).values([
+      { id: "unbound-bot", name: "Unbound", email: "unbound@example.test", isBot: true, ownerUserId: "owner" },
+      { id: "plain-human", name: "Human", email: "human@example.test", isBot: false },
+    ]).run();
+
+    const unboundMint = await q.mintAgentRunnerKey(db, { userId: "owner", machineId: "target", agentId: "unbound-bot" });
+    const unboundRow = await q.findActiveAgentRunnerKeyByBearer(db, unboundMint.runnerKey);
+    expect(unboundRow).toMatchObject({
+      userId: "owner",
+      machineId: "target",
+      agentId: "unbound-bot",
+      botUser: { isBot: true, deletedAt: null },
+      binding: null,
+    });
+
+    const nonBotMint = await q.mintAgentRunnerKey(db, { userId: "owner", machineId: "target", agentId: "plain-human" });
+    const nonBotRow = await q.findActiveAgentRunnerKeyByBearer(db, nonBotMint.runnerKey);
+    expect(nonBotRow).toMatchObject({
+      userId: "owner",
+      machineId: "target",
+      agentId: "plain-human",
+      botUser: { isBot: false, deletedAt: null },
+      binding: null,
+    });
+  });
+
   it("persists token transitions, quota scope, active presence and owner-only machine removal", async () => {
     const { db } = database;
     await db.insert(communityMachineToken).values([
@@ -1416,10 +1475,12 @@ describe("findActiveAgentRunnerKeyByBearer", () => {
     chain.select = vi.fn(() => chain);
     chain.from = vi.fn(() => chain);
     chain.innerJoin = vi.fn(() => chain);
+    chain.leftJoin = vi.fn(() => chain);
     chain.where = vi.fn(() => chain);
     chain.limit = vi.fn(() => Promise.resolve([]));
     await q.findActiveAgentRunnerKeyByBearer(chain, "crk_x");
-    expect(chain.innerJoin).toHaveBeenCalled();
+    expect(chain.innerJoin).toHaveBeenCalledOnce();
+    expect(chain.leftJoin).toHaveBeenCalledTimes(2);
     expect(whereRefsColumn(chain.where.mock.calls[0][0], "deletedAt")).toBe(true);
   });
 });

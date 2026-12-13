@@ -154,6 +154,9 @@ export function createAuth(env: Env) {
     advanced: {
       database: {
         validateSchema: false,
+        // Enable native SQL JOINs (e.g. `session LEFT JOIN user` in `findSession`)
+        // so live session validation executes in 1 D1 round trip with 0 staleness.
+        joins: true,
       },
     },
     // Signed session-data cookie lets getSession() validate without hitting D1.

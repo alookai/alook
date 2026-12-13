@@ -24,9 +24,10 @@ function quotaHistoryDayWindow(now: Date, timeZone: string | null | undefined): 
 }
 
 export async function readCommunityMachines(db: Database, userId: string) {
-    const [machines, entitlement] = await Promise.all([
+    const [machines, entitlement, quotaByMachine] = await Promise.all([
       queries.communityMachine.listMachinesForUser(db, userId),
       queries.productPlan.resolveMachinesMaxForUser(db, userId),
+      queries.communityMachine.listMachineBackendQuotasForUser(db, userId),
     ])
     const machineCapacity = {
       plan: entitlement.plan,
@@ -35,7 +36,6 @@ export async function readCommunityMachines(db: Database, userId: string) {
       ownedCount: machines.length,
       onlineCount: machines.filter((machine) => machine.status === "online").length,
     }
-    const quotaByMachine = await queries.communityMachine.listMachineBackendQuotasForUser(db, userId)
     const nowDate = new Date()
     const now = nowDate.getTime()
     const withQuota = machines.map((machine) => {

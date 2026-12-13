@@ -1,6 +1,8 @@
 import { and, asc, desc, eq, gt, isNotNull, lt, lte } from "drizzle-orm"
+import type { BatchItem } from "drizzle-orm/batch"
 import { nanoid } from "nanoid"
 import type { Database } from "../.."
+import { runBatchDynamic } from "../../batch"
 import { communityBotPrivateInbox } from "../../community-bot-private-inbox-schema"
 import { communityScheduleEvent, communityScheduleRun } from "../../community-schedule-schema"
 import {
@@ -126,28 +128,6 @@ export async function getLatestRunForEvent(
   return rows[0] ? mapRunRow(rows[0]) : null
 }
 
-export async function listRunsForEventInRange(
-  db: Database,
-  eventId: string,
-  minScheduledMsExclusive: number,
-  maxScheduledMsExclusive: number,
-  limit = RUNS_PER_EVENT_LIMIT,
-): Promise<StoredScheduleRun[]> {
-  const rows = await db
-    .select()
-    .from(communityScheduleRun)
-    .where(
-      and(
-        eq(communityScheduleRun.eventId, eventId),
-        gt(communityScheduleRun.scheduledAtMs, minScheduledMsExclusive),
-        lt(communityScheduleRun.scheduledAtMs, maxScheduledMsExclusive),
-      ),
-    )
-    .orderBy(asc(communityScheduleRun.scheduledAtMs))
-    .limit(limit)
-  return rows.map(mapRunRow)
-}
-
 export async function listOwnerScheduleEvents(
   db: Database,
   ownerUserId: string,
@@ -189,21 +169,59 @@ export async function listOwnerScheduleEvents(
     && Number.isFinite(opts.fromMs)
     && Number.isFinite(opts.toMs)
 
-  await Promise.all(
-    events.map(async (event) => {
-      const latest = await getLatestRunForEvent(db, event.id)
-      latestRunByEvent[event.id] = latest
-      if (hasRange) {
-        const durationMs = event.durationMinutes * 60_000
-        runsByEvent[event.id] = await listRunsForEventInRange(
-          db,
-          event.id,
-          opts.fromMs! - durationMs,
-          opts.toMs!,
-        )
-      }
-    }),
-  )
+  if (events.length === 0) {
+    return { events, runsByEvent, latestRunByEvent }
+  }
+
+  const statements: BatchItem<"sqlite">[] = []
+  const slots: Array<{ eventId: string; latestIdx: number; rangeIdx: number }> = []
+  for (const event of events) {
+    const latestIdx = statements.length
+    statements.push(
+      db
+        .select()
+        .from(communityScheduleRun)
+        .where(eq(communityScheduleRun.eventId, event.id))
+        .orderBy(desc(communityScheduleRun.scheduledAtMs))
+        .limit(1),
+    )
+    let rangeIdx = -1
+    if (hasRange) {
+      const durationMs = event.durationMinutes * 60_000
+      rangeIdx = statements.length
+      statements.push(
+        db
+          .select()
+          .from(communityScheduleRun)
+          .where(
+            and(
+              eq(communityScheduleRun.eventId, event.id),
+              gt(communityScheduleRun.scheduledAtMs, opts.fromMs! - durationMs),
+              lt(communityScheduleRun.scheduledAtMs, opts.toMs!),
+            ),
+          )
+          .orderBy(asc(communityScheduleRun.scheduledAtMs))
+          .limit(RUNS_PER_EVENT_LIMIT),
+      )
+    }
+    slots.push({ eventId: event.id, latestIdx, rangeIdx })
+  }
+
+  const MAX_BATCH_STATEMENTS = 100
+  const batchResults: unknown[] = []
+  for (let offset = 0; offset < statements.length; offset += MAX_BATCH_STATEMENTS) {
+    const slice = statements.slice(offset, offset + MAX_BATCH_STATEMENTS)
+    const part = await runBatchDynamic(db, slice)
+    batchResults.push(...part)
+  }
+  for (const slot of slots) {
+    const latestRows = batchResults[slot.latestIdx] as Array<typeof communityScheduleRun.$inferSelect>
+    latestRunByEvent[slot.eventId] = latestRows[0] ? mapRunRow(latestRows[0]) : null
+    if (slot.rangeIdx >= 0) {
+      const rangeRows = batchResults[slot.rangeIdx] as Array<typeof communityScheduleRun.$inferSelect>
+      runsByEvent[slot.eventId] = rangeRows.map(mapRunRow)
+    }
+  }
 
   return { events, runsByEvent, latestRunByEvent }
 }
@@ -718,6 +736,37 @@ export async function listPendingRunsForBot(
     .orderBy(asc(communityScheduleRun.scheduledAtMs))
     .limit(limit)
   return rows.map(mapRunRow)
+}
+
+export async function listPendingRunsForBots(
+  db: Database,
+  ownerUserId: string,
+  botUserIds: readonly string[],
+  limitPerBot = 50,
+): Promise<Map<string, StoredScheduleRun[]>> {
+  const uniqueBotIds = [...new Set(botUserIds.filter((id) => id.length > 0))]
+  const out = new Map<string, StoredScheduleRun[]>()
+  if (uniqueBotIds.length === 0) return out
+  const statements: BatchItem<"sqlite">[] = uniqueBotIds.map((botUserId) =>
+    db
+      .select()
+      .from(communityScheduleRun)
+      .where(
+        and(
+          eq(communityScheduleRun.ownerUserId, ownerUserId),
+          eq(communityScheduleRun.botUserId, botUserId),
+          eq(communityScheduleRun.status, "pending"),
+        ),
+      )
+      .orderBy(asc(communityScheduleRun.scheduledAtMs))
+      .limit(limitPerBot),
+  )
+  const results = await runBatchDynamic(db, statements)
+  for (let i = 0; i < uniqueBotIds.length; i++) {
+    const rows = results[i] as Array<typeof communityScheduleRun.$inferSelect>
+    out.set(uniqueBotIds[i]!, rows.map(mapRunRow))
+  }
+  return out
 }
 
 export async function updatePendingRunStatus(

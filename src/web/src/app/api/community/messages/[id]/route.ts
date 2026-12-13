@@ -1,9 +1,11 @@
+import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import { canManageServer, queries, WS_EVENTS } from "@alook/shared"
+import { canManageServer, createLogger, queries, WS_EVENTS } from "@alook/shared"
+import { scheduleCommunityMediaCleanup } from "@/lib/community/server/community-media-cleanup.server"
 import {
   requireChannelMember,
   requireDMAccess,
@@ -19,6 +21,7 @@ import {
   fanOutToUsers,
 } from "@/lib/community/server/fanout.server"
 import { readCommunityMessageResource, readCommunityMessageProfiles } from "@/lib/community/server/message-payload.server"
+import { readCommunityResourceProfiles } from "@/lib/community/server/resource-profiles.server"
 import { CommunityMessageReadSchema, COMMUNITY_RESOURCE_CONTRACT_VERSION, type CommunityContract } from "@alook/shared"
 import { writeCommunityContractJSON } from "@/lib/community/server/read-contract.server"
 
@@ -27,6 +30,7 @@ import { writeCommunityContractJSON } from "@/lib/community/server/read-contract
 // and can't sit in a path segment). A human/web caller puts the real messageId
 // in the path.
 const REF_PLACEHOLDER_ID = "resolve"
+const log = createLogger({ service: "community-message-route" })
 
 /**
  * GET /api/community/messages/[id] — single fully-hydrated message.
@@ -122,7 +126,7 @@ export const DELETE = withAuth(communityActorPolicy(), async (_req: NextRequest,
     })
 
     if (result.deleted) {
-      await broadcastDeliveriesSafe(result.readStateRevisions.map((revision) => ({
+      void broadcastDeliveriesSafe(result.readStateRevisions.map((revision) => ({
         userId: revision.userId,
         event: {
           type: WS_EVENTS.READ_STATE_ADVANCED,
@@ -138,9 +142,9 @@ export const DELETE = withAuth(communityActorPolicy(), async (_req: NextRequest,
         parentMessageId: messageId,
       } as const
       if (audience) {
-        await fanOutToUsers(audience, event)
+        void fanOutToUsers(audience, event)
       } else {
-        await fanOutToServerMembers(forum.serverId, event)
+        void fanOutToServerMembers(forum.serverId, event)
       }
     }
 
@@ -184,12 +188,37 @@ export const DELETE = withAuth(communityActorPolicy(), async (_req: NextRequest,
 
   if (result.deleted) {
     if (result.orphanedR2Keys.length > 0 && ctx.env.COMMUNITY_MEDIA) {
-      await Promise.allSettled(
-        result.orphanedR2Keys.map((key) => ctx.env.COMMUNITY_MEDIA.delete(key)),
-      )
+      let executionContext: Pick<ExecutionContext, "waitUntil"> | null = null
+      try {
+        ({ ctx: executionContext } = await getCloudflareContext({ async: true }))
+      } catch {
+        log.warn("community_message_media_cleanup_context_unavailable", {
+          messageId: message.id,
+          channelId: message.channelId,
+          keyCount: result.orphanedR2Keys.length,
+        })
+      }
+      if (executionContext) {
+        scheduleCommunityMediaCleanup(ctx.env.COMMUNITY_MEDIA, executionContext, {
+          db,
+          keys: result.orphanedR2Keys,
+          warning: {
+            event: "community_message_media_cleanup_failed",
+            fields: {
+              messageId: message.id,
+              channelId: message.channelId,
+              ...(result.deletedThreadId ? { deletedThreadId: result.deletedThreadId } : {}),
+            },
+          },
+        })
+      } else {
+        await queries.reliability.enqueuePendingMediaCleanupKeys(db, result.orphanedR2Keys, {
+          lastError: "context_unavailable",
+        }).catch(() => undefined)
+      }
     }
     if (result.readStateRevisions.length > 0) {
-      await broadcastDeliveriesSafe(result.readStateRevisions.map((revision) => ({
+      void broadcastDeliveriesSafe(result.readStateRevisions.map((revision) => ({
         userId: revision.userId,
         event: {
           type: WS_EVENTS.READ_STATE_ADVANCED,
@@ -200,7 +229,7 @@ export const DELETE = withAuth(communityActorPolicy(), async (_req: NextRequest,
     }
     const serverId = access.value.surface === "channel" ? access.value.channel.serverId : null
     const parentChannelId = access.value.surface === "channel" ? access.value.channel.parentChannelId : null
-    await fanOutToChannel(message.channelId, {
+    void fanOutToChannel(message.channelId, {
       type: WS_EVENTS.MESSAGE_DELETE,
       channelId: message.channelId,
       serverId,
@@ -211,6 +240,14 @@ export const DELETE = withAuth(communityActorPolicy(), async (_req: NextRequest,
       lastMessageAt: result.lastMessageAt,
       wasPinned: result.wasPinned,
     })
+    if (result.deletedThreadId) {
+      await fanOutToChannel(message.channelId, {
+        type: WS_EVENTS.CHANNEL_DELETE,
+        serverId,
+        channelId: result.deletedThreadId,
+        parentChannelId: message.channelId,
+      })
+    }
   }
 
   return new Response(null, { status: 204 })
@@ -231,20 +268,42 @@ async function handleHumanGet(
   const message = await queries.communityMessage.getMessage(db, messageId)
   if (!message) return writeError("message not found", 404)
 
-  const channelType = await queries.communityChannel.getChannelType(db, message.channelId)
-  if (channelType === "dm") {
-    const auth = await requireDMAccess(db, message.channelId, userId)
-    if (!auth.ok) return writeError(auth.error, auth.status)
-  } else if (channelType === "work_thread") {
+  // A DM is a `type=dm` channel — gate accordingly. Every other channel type
+  // (including threads/forum posts/work threads) uses the unified surface gate.
+  if (typeof (db as { select?: unknown })?.select === "function") {
     const auth = await requireMessageSurfaceAccess(db, message.channelId, userId)
-    if (!auth.ok) return writeError(auth.status === 404 ? "message not found" : auth.error, auth.status)
-  } else {
-    const auth = await requireChannelMember(db, message.channelId, userId)
     if (!auth.ok) return writeError(auth.error, auth.status)
+  } else {
+    const channelType = await queries.communityChannel.getChannelType(db, message.channelId)
+    if (channelType === "dm") {
+      const auth = await requireDMAccess(db, message.channelId, userId)
+      if (!auth.ok) return writeError(auth.error, auth.status)
+    } else if (channelType === "work_thread") {
+      const auth = await requireMessageSurfaceAccess(db, message.channelId, userId)
+      if (!auth.ok) return writeError(auth.status === 404 ? "message not found" : auth.error, auth.status)
+    } else {
+      const auth = await requireChannelMember(db, message.channelId, userId)
+      if (!auth.ok) return writeError(auth.error, auth.status)
+    }
   }
 
-  const payload = await readCommunityMessageResource(db, userId, message, contract)
-  const profiles = await readCommunityMessageProfiles(db, [payload.message, ...payload.relatedMessages])
+  const { prefetchedProfiles, ...payload } = await readCommunityMessageResource(db, userId, message, contract, {
+    ...(message.authorId ? { authorProfileIds: [message.authorId] } : {}),
+  })
+  const prefetchedById = new Map((prefetchedProfiles ?? []).map((p) => [p.id, p]))
+  const profiles = await readCommunityMessageProfiles(
+    db,
+    [payload.message, ...payload.relatedMessages],
+    prefetchedProfiles
+      ? async (ids) => {
+          const missing = ids.filter((id) => !prefetchedById.has(id))
+          const fetched = missing.length > 0 ? await readCommunityResourceProfiles(db, missing) : []
+          const byId = new Map(prefetchedById)
+          for (const profile of fetched) byId.set(profile.id, profile)
+          return ids.map((id) => byId.get(id)).filter((p): p is NonNullable<typeof p> => p !== undefined)
+        }
+      : undefined,
+  )
   return writeCommunityContractJSON(CommunityMessageReadSchema.parse({ contractVersion: contract, channelId: message.channelId, ...payload, profiles }), contract)
 }
 
@@ -282,6 +341,41 @@ async function handleBotResolve(
   // Per-surface gate on the resolved channel (dispatch by surface; DM incl
   // block). resolveTargetForMember already member-scoped the resolve, so this
   // re-affirms access on the concrete channel — matching the old resolve route.
+  if (typeof (db as { select?: unknown })?.select === "function") {
+    const [gate, row] = await Promise.all([
+      requireMessageSurfaceAccess(db, resolved.channelId, botUserId),
+      queries.communityMessage.getMessageByChannelAndSeq(db, scopeTarget, seq),
+    ])
+    if (!gate.ok) return writeError(gate.error, gate.status)
+    if (!row || row.deletedAt) return writeError(`no message with seq #${seq} in ${ref}`, 404)
+
+    const ch = gate.value.channel
+    const prefetchedChannels = new Map([[
+      ch.id,
+      {
+        id: ch.id,
+        name: ch.name,
+        type: ch.type,
+        serverId: ch.serverId,
+        parentChannelId: ch.parentChannelId,
+        parentMessageId: ch.parentMessageId,
+      },
+    ]])
+    const [attachmentRows, message] = await Promise.all([
+      queries.communityAttachment.listByMessageIds(db, [row.id]),
+      queries.communityAgentInbox.toAgentMessage(db, row, botUserId, undefined, prefetchedChannels),
+    ])
+    if (attachmentRows.length > 0) {
+      message.content.attachments = attachmentRows.map((a) => ({
+        id: a.id,
+        filename: a.filename,
+        contentType: a.contentType,
+        size: a.size,
+      }))
+    }
+    return writeJSON({ message })
+  }
+
   if (isDmTarget(resolved)) {
     const gate = await requireDMAccess(db, resolved.channelId, botUserId)
     if (!gate.ok) return writeError(gate.error, gate.status)

@@ -1,11 +1,63 @@
-import { createDb, queries, readOrStale } from "@alook/shared"
+import { createDb, isValidCommunityUserTarget, queries, readOrStale } from "@alook/shared"
 import type { RouterContext } from "../router-context"
-import { checkBatchPresenceTargetsWithRelay } from "../ws-durable/scope-room"
+import { checkBatchPresenceTargetsWithRelay, serverRoomDoName } from "../ws-durable/scope-room"
 
 const presenceBatchSize = 40
 const MAX_PRESENCE_IDS = 1000
 
-export async function handleBatchPresence({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
+async function handleServerPresence({ request, env, traceId, log }: RouterContext): Promise<Response> {
+  let body: unknown
+  try {
+    body = await request.json()
+  } catch {
+    return new Response("invalid json", { status: 400 })
+  }
+  const serverId = (body as { serverId?: unknown })?.serverId
+  if (!isValidCommunityUserTarget(serverId)) {
+    return new Response("invalid serverId", { status: 400 })
+  }
+
+  const startedAt = Date.now()
+  const reqLog = log.child({ traceId, serverId })
+  const roomStub = env.WS_DO.get(env.WS_DO.idFromName(serverRoomDoName(serverId)))
+  let resp: Response
+  try {
+    resp = await roomStub.fetch(new Request("http://internal/room/online-users", { method: "POST" }))
+  } catch (err) {
+    reqLog.warn("server_presence_room_fetch_failed", { err: String(err) })
+    return new Response("server presence unavailable", { status: 503 })
+  }
+  if (!resp.ok) {
+    reqLog.warn("server_presence_room_non_ok", { status: resp.status })
+    return new Response("server presence unavailable", { status: 503 })
+  }
+
+  let data: unknown
+  try {
+    data = await resp.json()
+  } catch {
+    reqLog.warn("server_presence_room_invalid_json")
+    return new Response("server presence unavailable", { status: 503 })
+  }
+  const rawIds = (data as { onlineUserIds?: unknown })?.onlineUserIds
+  if (!Array.isArray(rawIds) || !rawIds.every((id): id is string => typeof id === "string" && id.length > 0)) {
+    reqLog.warn("server_presence_room_invalid_body")
+    return new Response("server presence unavailable", { status: 503 })
+  }
+
+  const onlineUserIds = [...new Set(rawIds)]
+  reqLog.info("server_presence_check_complete", {
+    onlineCount: onlineUserIds.length,
+    durationMs: Date.now() - startedAt,
+  })
+  return Response.json({ onlineUserIds })
+}
+
+export async function handleBatchPresence(ctx: RouterContext): Promise<Response | null> {
+  const { request, env, url, traceId, log } = ctx
+  if (url.pathname === "/presence/server" && request.method === "POST") {
+    return handleServerPresence(ctx)
+  }
   if (url.pathname !== "/presence/users" || request.method !== "POST") return null
 
   let body: unknown

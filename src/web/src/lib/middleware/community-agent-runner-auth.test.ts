@@ -32,12 +32,12 @@ describe("resolveBotActor active entitlement gate", () => {
       userId: "owner_1",
       machineId: "machine_1",
       agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "machine_1", isActive: true },
     })
-    mockGetUserInternal.mockResolvedValue({ isBot: true, deletedAt: null })
-    mockGetBotBinding.mockResolvedValue({ machineId: "machine_1", isActive: true })
   })
 
-  it("resolves an active bot runner key", async () => {
+  it("resolves an active bot runner key in a single lookup", async () => {
     await expect(resolveBotActor({} as never, "Bearer crk_valid")).resolves.toEqual({
       kind: "bot",
       actor: {
@@ -47,10 +47,19 @@ describe("resolveBotActor active entitlement gate", () => {
         isActive: true,
       },
     })
+    expect(mockFindRunnerKey).toHaveBeenCalledOnce()
+    expect(mockGetUserInternal).not.toHaveBeenCalled()
+    expect(mockGetBotBinding).not.toHaveBeenCalled()
   })
 
   it("rejects a stale runner key after its bot becomes inactive", async () => {
-    mockGetBotBinding.mockResolvedValue({ machineId: "machine_1", isActive: false })
+    mockFindRunnerKey.mockResolvedValue({
+      userId: "owner_1",
+      machineId: "machine_1",
+      agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "machine_1", isActive: false },
+    })
 
     const result = await resolveBotActor({} as never, "Bearer crk_valid")
 
@@ -61,7 +70,13 @@ describe("resolveBotActor active entitlement gate", () => {
   })
 
   it("carries inactive binding state only when the caller explicitly allows it", async () => {
-    mockGetBotBinding.mockResolvedValue({ machineId: "machine_1", isActive: false })
+    mockFindRunnerKey.mockResolvedValue({
+      userId: "owner_1",
+      machineId: "machine_1",
+      agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "machine_1", isActive: false },
+    })
 
     await expect(resolveBotActor(
       {} as never,
@@ -78,21 +93,14 @@ describe("resolveBotActor active entitlement gate", () => {
     })
   })
 
-  it("queries user and bot binding in parallel while preserving error precedence", async () => {
-    let releaseUser!: (value: unknown) => void
-    mockGetUserInternal.mockImplementationOnce(() => new Promise((resolve) => { releaseUser = resolve }))
-
-    const pending = resolveBotActor({} as never, "Bearer crk_valid")
-    await vi.waitFor(() => expect(mockGetBotBinding).toHaveBeenCalledWith({}, "bot_1"))
-    expect(mockGetUserInternal).toHaveBeenCalledWith({}, "bot_1")
-
-    releaseUser({ isBot: true, deletedAt: null })
-    await expect(pending).resolves.toMatchObject({ kind: "bot", actor: { botUserId: "bot_1" } })
-  })
-
-  it("preserves bot-user 401 precedence even if binding lookup also fails with 503", async () => {
-    mockGetUserInternal.mockResolvedValue({ isBot: false, deletedAt: null })
-    mockGetBotBinding.mockRejectedValue(new Error("D1 unavailable"))
+  it("preserves bot-user 401 precedence over binding mismatch", async () => {
+    mockFindRunnerKey.mockResolvedValue({
+      userId: "owner_1",
+      machineId: "machine_1",
+      agentId: "bot_1",
+      botUser: { isBot: false, deletedAt: null },
+      binding: null,
+    })
 
     const result = await resolveBotActor({} as never, "Bearer crk_valid")
     expect(result.kind).toBe("error")
@@ -101,18 +109,41 @@ describe("resolveBotActor active entitlement gate", () => {
     await expect(result.response.json()).resolves.toEqual({ error: "bot not found or inactive" })
   })
 
-  it("returns 503 when user lookup or binding lookup fails", async () => {
-    mockGetUserInternal.mockRejectedValueOnce(new Error("D1 unavailable"))
-    const userErr = await resolveBotActor({} as never, "Bearer crk_valid")
-    expect(userErr.kind).toBe("error")
-    if (userErr.kind !== "error") throw new Error("expected auth error")
-    expect(userErr.response.status).toBe(503)
+  it("rejects soft-deleted bots, missing bindings, and machine mismatches", async () => {
+    mockFindRunnerKey.mockResolvedValueOnce({
+      userId: "owner_1",
+      machineId: "machine_1",
+      agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: "2026-12-01T00:00:00.000Z" },
+      binding: { machineId: "machine_1", isActive: true },
+    })
+    const deleted = await resolveBotActor({} as never, "Bearer crk_valid")
+    expect(deleted.kind).toBe("error")
+    if (deleted.kind !== "error") throw new Error("expected auth error")
+    expect(deleted.response.status).toBe(401)
+    await expect(deleted.response.json()).resolves.toEqual({ error: "bot not found or inactive" })
 
-    mockGetBotBinding.mockRejectedValueOnce(new Error("D1 unavailable"))
-    const bindingErr = await resolveBotActor({} as never, "Bearer crk_valid")
-    expect(bindingErr.kind).toBe("error")
-    if (bindingErr.kind !== "error") throw new Error("expected auth error")
-    expect(bindingErr.response.status).toBe(503)
+    mockFindRunnerKey.mockResolvedValueOnce({
+      userId: "owner_1",
+      machineId: "machine_1",
+      agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "machine_other", isActive: true },
+    })
+    const mismatched = await resolveBotActor({} as never, "Bearer crk_valid")
+    expect(mismatched.kind).toBe("error")
+    if (mismatched.kind !== "error") throw new Error("expected auth error")
+    expect(mismatched.response.status).toBe(401)
+    await expect(mismatched.response.json()).resolves.toEqual({ error: "bot binding mismatch" })
+  })
+
+  it("returns 503 with Retry-After when the single joined lookup fails", async () => {
+    mockFindRunnerKey.mockRejectedValueOnce(new Error("D1 unavailable"))
+    const lookupErr = await resolveBotActor({} as never, "Bearer crk_valid")
+    expect(lookupErr.kind).toBe("error")
+    if (lookupErr.kind !== "error") throw new Error("expected auth error")
+    expect(lookupErr.response.status).toBe(503)
+    expect(lookupErr.response.headers.get("Retry-After")).toBe("1")
   })
 })
 

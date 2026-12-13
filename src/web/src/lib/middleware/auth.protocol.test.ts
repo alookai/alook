@@ -6,20 +6,19 @@ import { communityActorPolicy } from "./community-actor"
 import { apiFetch } from "@/lib/api/client"
 import { humanAuthPolicy, cookieHumanAuthPolicy, optionalAuthPolicy } from "./auth"
 
-const mocks = vi.hoisted(() => ({ session: vi.fn(), signOut: vi.fn(), user: vi.fn(), machine: vi.fn(), bump: vi.fn(), bot: vi.fn() }))
+const mocks = vi.hoisted(() => ({ session: vi.fn(), signOut: vi.fn(), machine: vi.fn(), bump: vi.fn(), bot: vi.fn() }))
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn(async () => ({ env: { DB: {} }, ctx: { waitUntil: vi.fn() } })) }))
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 vi.mock("./community-agent-runner-auth", () => ({ resolveBotActor: mocks.bot }))
 vi.mock("@/lib/auth", () => ({ getAuth: vi.fn(() => ({ api: { getSession: mocks.session, signOut: mocks.signOut } })) }))
 vi.mock("@alook/shared", async original => {
   const actual = await original<typeof import("@alook/shared")>()
-  return { ...actual, createDb: vi.fn(() => ({})), queries: { ...actual.queries, user: { ...actual.queries.user, getUserInternal: mocks.user } } }
+  return { ...actual, createDb: vi.fn(() => ({})) }
 })
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mocks.session.mockResolvedValue({ headers: new Headers({ "Set-Cookie": "better-auth.session_data=refreshed; HttpOnly" }), response: { user: { id: "viewer", email: "cached@example.test" } } })
-  mocks.user.mockResolvedValue({ id: "viewer", email: "current@example.test", isBot: false, deletedAt: null })
+  mocks.session.mockResolvedValue({ headers: new Headers({ "Set-Cookie": "better-auth.session_data=refreshed; HttpOnly" }), response: { user: { id: "viewer", email: "current@example.test" } } })
 })
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 

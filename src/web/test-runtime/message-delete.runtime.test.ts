@@ -190,7 +190,7 @@ describe("softDeleteMessage real D1 batch & triggers", () => {
     expect(chanAfterRepeat?.message_count).toBe(2);
   });
 
-  it("0152 trigger clears community_channel_member.has_unread when tail unread message is soft-deleted and preserves side threads", async () => {
+  it("0152 trigger clears community_channel_member.has_unread when tail unread message is soft-deleted and cascades attached side thread deletion", async () => {
     const { id, t2, t3 } = await seedChannel();
     await run(
       `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
@@ -204,7 +204,7 @@ describe("softDeleteMessage real D1 batch & triggers", () => {
       `rs_r_${id.channel}`, id.reader, id.channel, t2, id.msg2,
       `rs_b_${id.channel}`, id.bot, id.channel, t2, id.msg1,
     );
-    // Attach a side thread to msg3 so we also verify side thread survival.
+    // Attach a side thread to msg3 so we verify atomic cascade deletion.
     await run(
       `INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, parent_message_id, creator_id, message_count, last_message_at, created_at)
        VALUES (?, ?, 'side-thread', 'thread', ?, ?, ?, 1, ?, ?)`,
@@ -214,12 +214,45 @@ describe("softDeleteMessage real D1 batch & triggers", () => {
       "INSERT INTO community_message (id, author_id, content, created_at, channel_id, seq) VALUES (?, ?, 'inside thread', ?, ?, 1)",
       id.threadMsg, id.reader, t3, id.thread,
     );
+    await run(
+      `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
+       VALUES (?, ?, ?, 'notify', 'spoke', ?, 1)`,
+      `cm_r_${id.thread}`, id.thread, id.reader, t3,
+    );
+    // Two distinct attachment rows sharing content-addressed SHA-256 keys (one on thread reply, one on surviving msg1)
+    // plus one thread-only unreferenced attachment.
+    const dupThreadAtt = `att_dup_th_${id.thread}`;
+    const dupSurvivingAtt = `att_dup_keep_${id.msg1}`;
+    const uniqThreadAtt = `att_uniq_th_${id.thread}`;
+    const sharedKey = `attachments/sha256/shared_${id.thread}`;
+    const sharedThumb = `attachments/sha256/shared_thumb_${id.thread}`;
+    await run(
+      `INSERT INTO community_attachment (id, uploader_id, r2_key, thumbnail_r2_key, filename, created_at)
+       VALUES (?, ?, ?, ?, 'dup.png', ?), (?, ?, ?, ?, 'dup2.png', ?), (?, ?, ?, ?, 'uniq.png', ?)`,
+      dupThreadAtt, id.author, sharedKey, sharedThumb, t3,
+      dupSurvivingAtt, id.author, sharedKey, sharedThumb, t3,
+      uniqThreadAtt, id.author, `${id.thread}/uniq.png`, `${id.thread}/uniq-thumb.png`, t3,
+    );
+    await run(
+      `INSERT INTO community_message_attachment (message_id, attachment_id, position)
+       VALUES (?, ?, 0), (?, ?, 0), (?, ?, 1)`,
+      id.msg1, dupSurvivingAtt,
+      id.threadMsg, dupThreadAtt,
+      id.threadMsg, uniqThreadAtt,
+    );
 
     const db = createDb(runtimeEnv.DB);
-    await queries.communityMessageDelete.softDeleteMessage(db, {
+    const res = await queries.communityMessageDelete.softDeleteMessage(db, {
       messageId: id.msg3,
       channelId: id.channel,
     });
+    expect(res.deleted).toBe(true);
+    expect(res.deletedThreadId).toBe(id.thread);
+    expect(res.readStateRevisions).toEqual([{ userId: id.reader, revision: 1 }]);
+    expect(res.orphanedR2Keys.sort()).toEqual([
+      `${id.thread}/uniq-thumb.png`,
+      `${id.thread}/uniq.png`,
+    ]);
 
     // Reader was at seq 2 -> only seq 3 was unread -> trigger clears has_unread to 0.
     const readerMember = await first<{ has_unread: number }>(
@@ -235,9 +268,14 @@ describe("softDeleteMessage real D1 batch & triggers", () => {
     );
     expect(botMember?.has_unread).toBe(1);
 
-    // Side thread and its message survive untouched.
-    expect(await first("SELECT id FROM community_channel WHERE id = ?", id.thread)).not.toBeNull();
-    expect(await first("SELECT id FROM community_message WHERE id = ?", id.threadMsg)).not.toBeNull();
+    // Attached side thread, its replies, and its notify rows are cascade-deleted.
+    expect(await first("SELECT id FROM community_channel WHERE id = ?", id.thread)).toBeNull();
+    expect(await first("SELECT id FROM community_message WHERE id = ?", id.threadMsg)).toBeNull();
+    expect(await first("SELECT id FROM community_channel_member WHERE channel_id = ?", id.thread)).toBeNull();
+    // Content-addressed duplicate row on deleted thread is removed, while surviving sibling row remains intact.
+    expect(await first("SELECT id FROM community_attachment WHERE id = ?", dupThreadAtt)).toBeNull();
+    expect(await first("SELECT id FROM community_attachment WHERE id = ?", uniqThreadAtt)).toBeNull();
+    expect(await first("SELECT id FROM community_attachment WHERE id = ?", dupSurvivingAtt)).not.toBeNull();
   });
 
   it("excludes soft-deleted tail messages from bot inbox alignment and human unread queries", async () => {

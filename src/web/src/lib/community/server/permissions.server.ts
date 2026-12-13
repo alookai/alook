@@ -401,7 +401,10 @@ function evaluateMessageSurfaceAccessContext(
   const anchorExists = channel.parentChannelId ? ctx.parentExists : true
   const anchorServerId = channel.parentChannelId ? ctx.parentServerId : channel.serverId
   const anchorCreatorId = channel.parentChannelId ? ctx.parentCreatorId : channel.creatorId
-  const serverMemberOk = channel.serverId === null || ctx.serverMemberRole !== null
+  const hasServerMembership = ctx.serverMemberId !== undefined
+    ? ctx.serverMemberId !== null
+    : ctx.serverMemberRole !== null
+  const serverMemberOk = channel.serverId === null || hasServerMembership
   const anchorReadable = anchorExists && (
     (anchorServerId !== null && !ctx.anchorCategoryPrivate)
     || anchorCreatorId === userId
@@ -416,7 +419,7 @@ function evaluateMessageSurfaceAccessContext(
 
   if (!canRead) return err(403, "forbidden")
 
-  if (channel.serverId && ctx.serverMemberRole !== null) {
+  if (channel.serverId && hasServerMembership) {
     const rawPolicy = channel.parentChannelId && ctx.parentExists
       ? ctx.parentPostingPolicy
       : channel.postingPolicy
@@ -426,16 +429,17 @@ function evaluateMessageSurfaceAccessContext(
     const effectivePostingPolicy = normalizeChannelPostingPolicy(rawPolicy)
     const effectiveBotDefault = normalizeChannelBotDefaultPermission(rawBotDefault)
     const effectiveOverride = ctx.permissionOverride ?? (ctx.isAllowedPoster ? "poster" : null)
+    const normalizedRole = ctx.serverMemberRole ?? "member"
     const resolvedPermission = resolveChannelPermission(
       { postingPolicy: effectivePostingPolicy, botDefaultPermission: effectiveBotDefault },
-      { userId, role: ctx.serverMemberRole, isBot: ctx.isBot },
+      { userId, role: normalizedRole, isBot: ctx.isBot },
       effectiveOverride,
     )
     if (resolvedPermission === "none") return err(404, "not found")
 
     if (opts.checkCommunication && opts.enforcePostingPolicy) {
       const allowed = evaluateChannelCapability(
-        { userId, role: ctx.serverMemberRole, isBot: ctx.isBot },
+        { userId, role: normalizedRole, isBot: ctx.isBot },
         channel.parentChannelId ? "channel.reply_thread" : "channel.post",
         {
           isPrivate: false,

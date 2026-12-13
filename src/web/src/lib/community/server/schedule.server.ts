@@ -144,11 +144,29 @@ export async function hydrateScheduleEvents(
       .map((event) => event.createdByUserId)
       .filter((id) => !creatorMap.has(id)),
   )]
-  if (missingCreatorIds.length > 0) {
-    const extraUsers = await withD1Retry(
-      () => queries.user.getUsersByIds(db, missingCreatorIds),
-      { route: "schedule:extra-creators" },
-    )
+  const distinctChannelIds = [...new Set(storedEvents.map((e) => e.sourceChannelId))]
+  const distinctMessageIds = [...new Set(storedEvents.map((e) => e.sourceMessageId))]
+
+  const channelAccessMap = new Map<string, { accessible: boolean; channelRef: string | null; serverId: string | null }>()
+  const messageMap = new Map<string, { id: string; channelId: string; seq: number; content: string }>()
+
+  const isRealDb = typeof (db as { select?: unknown })?.select === "function"
+  if (isRealDb) {
+    // O(1) waves regardless of distinctChannelIds.length:
+    // Wave 1: missing creators + batch readable channel visibility check.
+    // Wave 2: batch canonical channel-ref resolution + source messages.
+    const [extraUsers, readableChannels] = await Promise.all([
+      missingCreatorIds.length > 0
+        ? withD1Retry(
+            () => queries.user.getUsersByIds(db, missingCreatorIds),
+            { route: "schedule:extra-creators" },
+          )
+        : Promise.resolve([]),
+      withD1Retry(
+        () => queries.communityChannel.listReadableMessageChannelsForUser(db, callerUserId, distinctChannelIds),
+        { route: "schedule:readable-channels" },
+      ),
+    ])
     for (const u of extraUsers) {
       creatorMap.set(u.id, {
         id: u.id,
@@ -158,54 +176,96 @@ export async function hydrateScheduleEvents(
         isBot: u.id !== ownerUserId,
       })
     }
-  }
 
-  const distinctChannelIds = [...new Set(storedEvents.map((e) => e.sourceChannelId))]
-  const distinctMessageIds = [...new Set(storedEvents.map((e) => e.sourceMessageId))]
+    const readableById = new Map(readableChannels.map((ch) => [ch.id, ch]))
+    const accessibleChannelIds = distinctChannelIds.filter((id) => readableById.has(id))
+    const [refByChannelId, msgRows] = accessibleChannelIds.length > 0
+      ? await Promise.all([
+          withD1Retry(
+            () => queries.communityBatchReads.resolveChannelRefsBatch(db, callerUserId, readableChannels),
+            { route: "schedule:channel-refs" },
+          ),
+          withD1Retry(
+            () => queries.communityMessage.getMessagesByIdsInChannels(db, distinctMessageIds, accessibleChannelIds),
+            { route: "schedule:source-messages" },
+          ),
+        ])
+      : [new Map<string, string>(), []]
 
-  const channelAccessMap = new Map<string, { accessible: boolean; channelRef: string | null; serverId: string | null }>()
-  await Promise.all(
-    distinctChannelIds.map(async (channelId) => {
-      const channelType = await withD1Retry(
-        () => queries.communityChannel.getChannelType(db, channelId),
-        { route: "schedule:channel-type" },
-      )
-      if (!channelType) {
+    for (const channelId of distinctChannelIds) {
+      const ch = readableById.get(channelId)
+      if (!ch) {
         channelAccessMap.set(channelId, { accessible: false, channelRef: null, serverId: null })
-        return
-      }
-      let serverId: string | null = null
-      if (channelType === "dm") {
-        const gate = await requireDMAccess(db, channelId, callerUserId)
-        if (!gate.ok) {
-          channelAccessMap.set(channelId, { accessible: false, channelRef: null, serverId: null })
-          return
-        }
       } else {
-        const gate = await requireChannelMember(db, channelId, callerUserId)
-        if (!gate.ok) {
-          channelAccessMap.set(channelId, { accessible: false, channelRef: null, serverId: null })
-          return
-        }
-        serverId = gate.value.serverId ?? null
+        channelAccessMap.set(channelId, {
+          accessible: true,
+          channelRef: refByChannelId.get(channelId) ?? null,
+          serverId: ch.type === "dm" ? null : (ch.serverId ?? null),
+        })
       }
-      const channelRef = await withD1Retry(
-        () => queries.communityAgentInbox.resolveUnreadNoticeChannel(db, { channelId }, callerUserId),
-        { route: "schedule:channel-ref" },
-      )
-      channelAccessMap.set(channelId, { accessible: true, channelRef, serverId })
-    }),
-  )
-
-  const accessibleChannelIds = distinctChannelIds.filter((id) => channelAccessMap.get(id)?.accessible)
-  const messageMap = new Map<string, { id: string; channelId: string; seq: number; content: string }>()
-  if (accessibleChannelIds.length > 0) {
-    const msgRows = await withD1Retry(
-      () => queries.communityMessage.getMessagesByIdsInChannels(db, distinctMessageIds, accessibleChannelIds),
-      { route: "schedule:source-messages" },
-    )
+    }
     for (const row of msgRows) {
       messageMap.set(row.id, row)
+    }
+  } else {
+    if (missingCreatorIds.length > 0) {
+      const extraUsers = await withD1Retry(
+        () => queries.user.getUsersByIds(db, missingCreatorIds),
+        { route: "schedule:extra-creators" },
+      )
+      for (const u of extraUsers) {
+        creatorMap.set(u.id, {
+          id: u.id,
+          handle: `@${formatHandle(u.name, u.discriminator)}`,
+          name: u.name,
+          avatarVersion: u.avatarVersion,
+          isBot: u.id !== ownerUserId,
+        })
+      }
+    }
+
+    await Promise.all(
+      distinctChannelIds.map(async (channelId) => {
+        const channelType = await withD1Retry(
+          () => queries.communityChannel.getChannelType(db, channelId),
+          { route: "schedule:channel-type" },
+        )
+        if (!channelType) {
+          channelAccessMap.set(channelId, { accessible: false, channelRef: null, serverId: null })
+          return
+        }
+        let serverId: string | null = null
+        if (channelType === "dm") {
+          const gate = await requireDMAccess(db, channelId, callerUserId)
+          if (!gate.ok) {
+            channelAccessMap.set(channelId, { accessible: false, channelRef: null, serverId: null })
+            return
+          }
+        } else {
+          const gate = await requireChannelMember(db, channelId, callerUserId)
+          if (!gate.ok) {
+            channelAccessMap.set(channelId, { accessible: false, channelRef: null, serverId: null })
+            return
+          }
+          serverId = gate.value.serverId ?? null
+        }
+        const channelRef = await withD1Retry(
+          () => queries.communityAgentInbox.resolveUnreadNoticeChannel(db, { channelId }, callerUserId),
+          { route: "schedule:channel-ref" },
+        )
+        channelAccessMap.set(channelId, { accessible: true, channelRef, serverId })
+      }),
+    )
+
+    const accessibleChannelIds = distinctChannelIds.filter((id) => channelAccessMap.get(id)?.accessible)
+    if (accessibleChannelIds.length > 0) {
+      const msgRows = await withD1Retry(
+        () => queries.communityMessage.getMessagesByIdsInChannels(db, distinctMessageIds, accessibleChannelIds),
+        { route: "schedule:source-messages" },
+      )
+      for (const row of msgRows) {
+        messageMap.set(row.id, row)
+      }
     }
   }
 

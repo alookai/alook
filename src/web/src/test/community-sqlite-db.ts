@@ -54,17 +54,17 @@ export function createCommunitySqliteDb() {
         async raw() { return execute(true) },
         async all() { return { success: true, results: execute(false) } },
         async run() { record.invocations++; record.statements.push({ sql, bindings: [...values] }); return { success: true, meta: sqlite.prepare(sql).run(...values) } },
-        async batchResult() { return { success: true, results: execute(false, true) } },
+        batchResult() { return { success: true, results: execute(false, true) } },
       }
       return prepared
     },
-    async batch(statements: Array<{ batchResult: () => Promise<unknown> }>) {
+    async batch(statements: Array<{ batchResult: () => unknown }>) {
       record.invocations++
       record.batches.push(statements.length)
       sqlite.exec("BEGIN")
       try {
         const results = []
-        for (const statement of statements) results.push(await statement.batchResult())
+        for (const statement of statements) results.push(statement.batchResult())
         sqlite.exec("COMMIT")
         return results
       } catch (error) { sqlite.exec("ROLLBACK"); throw error }

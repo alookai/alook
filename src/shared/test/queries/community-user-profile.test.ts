@@ -311,52 +311,21 @@ describe("updateBotProfileAboutMe", () => {
 });
 
 describe("getResourceProfiles", () => {
-  it("runs user and profile lookups in parallel and short-circuits empty input", async () => {
+  it("loads user and profile data in a single LEFT JOIN query and short-circuits empty input", async () => {
     await withDatabase(async store => {
-      let queryCount = 0;
+      const executedSql: string[] = [];
       const origPrepare = store.sqlite.prepare.bind(store.sqlite);
       store.sqlite.prepare = ((sqlText: string) => {
-        queryCount += 1;
+        executedSql.push(sqlText);
         return origPrepare(sqlText);
       }) as typeof store.sqlite.prepare;
 
       await expect(profileQueries.getResourceProfiles(store.db, [])).resolves.toEqual([]);
-      expect(queryCount).toBe(0);
+      expect(executedSql).toHaveLength(0);
 
-      const startedTables: string[] = [];
-      let releaseFirst!: () => void;
-      const firstStarted = new Promise<void>((resolve) => { releaseFirst = resolve; });
-      let unblockFirst!: () => void;
-      const gateFirst = new Promise<void>((resolve) => { unblockFirst = resolve; });
-
-      const baseClient = {
-        prepare(sql: string) {
-          return {
-            bind(...params: unknown[]) {
-              const runAsync = async <T>(fn: () => T): Promise<T> => {
-                startedTables.push(sql);
-                if (startedTables.length === 1) {
-                  releaseFirst();
-                  await gateFirst;
-                }
-                return fn();
-              };
-              return {
-                raw: () => runAsync(() => origPrepare(sql).raw(true).all(...params)),
-                all: () => runAsync(() => ({ success: true, results: origPrepare(sql).all(...params) })),
-              };
-            },
-          };
-        },
-      };
-      const asyncDb = drizzle(baseClient as never) as unknown as Database;
-      const pending = profileQueries.getResourceProfiles(asyncDb, ["bot_1", "human_1", "bot_1"]);
-      await firstStarted;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      expect(startedTables.length).toBe(2);
-      unblockFirst();
-
-      const profiles = await pending;
+      const profiles = await profileQueries.getResourceProfiles(store.db, ["bot_1", "human_1", "bot_1"]);
+      expect(executedSql).toHaveLength(1);
+      expect(executedSql[0]).toMatch(/left join/i);
       expect(profiles).toHaveLength(2);
       expect(profiles.find((p) => p.id === "bot_1")).toMatchObject({
         id: "bot_1",
@@ -372,6 +341,7 @@ describe("getResourceProfiles", () => {
         name: "Human",
         discriminator: "0002",
       });
+      expect(profiles.find((p) => p.id === "human_1")).not.toHaveProperty("aboutMe");
     });
   });
 });

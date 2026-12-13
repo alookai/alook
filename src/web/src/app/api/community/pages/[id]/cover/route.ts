@@ -4,7 +4,7 @@ import { NextResponse } from "next/server"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
-import { getPrimaryDb } from "@/lib/db"
+import { getDb, getPrimaryDb } from "@/lib/db"
 import { pageCoverKey, readPageCoverBody } from "@/lib/community/server/page-cover.server"
 
 const cacheHeaders = { "Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff" }
@@ -13,9 +13,12 @@ const failure = (status: number, error: string) => NextResponse.json({ error }, 
 export const GET = withAuth(humanAuthPolicy, async (request, ctx) => {
   const source = AlookPageSourceSchema.safeParse(Object.fromEntries(new URL(request.url).searchParams))
   if (!source.success) return failure(400, "Invalid Page source")
-  const db = getPrimaryDb(ctx.env.DB)
-  const page = await queries.communityPage.getReadablePage(db, ctx.params!.id!, ctx.userId, source.data.sourceMessageId)
-    ?? (!source.data.sourceMessageId ? await queries.communityPage.getOwnedPage(db, ctx.params!.id!, ctx.userId) : null)
+  const findPage = async (targetDb: ReturnType<typeof getDb>) =>
+    await queries.communityPage.getReadablePage(targetDb, ctx.params!.id!, ctx.userId, source.data.sourceMessageId)
+    ?? (!source.data.sourceMessageId ? await queries.communityPage.getOwnedPage(targetDb, ctx.params!.id!, ctx.userId) : null)
+  // Read from replica-capable session first; fall back to primary only on miss
+  // so freshly published Page covers never 404 on a lagging replica.
+  const page = await findPage(getDb(ctx.env.DB)) ?? await findPage(getPrimaryDb(ctx.env.DB))
   if (!page) return failure(404, "Page cover not found")
   if (!ctx.env.COMMUNITY_MEDIA) return failure(503, "Page cover storage unavailable")
   const image = await ctx.env.COMMUNITY_MEDIA.get(pageCoverKey(page.id))

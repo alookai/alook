@@ -20,6 +20,7 @@ import {
   isFeishuFamilyProvider,
   matchesWebhookEventFilter,
   resolveFeishuRegion,
+  createLogger,
   queries,
   type BotImAttachmentRef,
   type FormattedWebhookEvent,
@@ -195,11 +196,58 @@ async function sendImPairingConfirmation(
   }
 }
 
+type WebhookExecutionContext = { waitUntil?: (promise: Promise<unknown>) => void }
+
+const webhookLog = createLogger({ service: "bot-webhook-ingest" })
+
+const PENDING_RETRY_DEBOUNCE_MS = 30_000
+
+async function respondWithWebhookDispatch(
+  db: ReturnType<typeof getPrimaryDb>,
+  env: Env,
+  executionContext: WebhookExecutionContext | undefined,
+  delivery: Parameters<typeof dispatchBotWebhookDelivery>[2],
+  inserted = true,
+) {
+  // The delivery row is already durably persisted as `pending` in D1.
+  // When Cloudflare `ctx.waitUntil` is available, dispatch off the critical
+  // path and immediately return 202 so slow UserSessionDO/webhook wake RPCs
+  // never stall provider webhooks (which typically enforce 3-10s timeouts).
+  if (typeof executionContext?.waitUntil === "function") {
+    // On a fast provider retry while the initial waitUntil dispatch is still
+    // in-flight, return 202 without launching a duplicate wake dispatch.
+    if (!inserted && Date.now() - delivery.createdAtMs < PENDING_RETRY_DEBOUNCE_MS) {
+      return writeJSON({ ok: true, queued: true, deliveryId: delivery.id }, 202)
+    }
+    executionContext.waitUntil(
+      dispatchBotWebhookDelivery(db, env, delivery)
+        .then(() => undefined)
+        .catch((err) => {
+          webhookLog.warn("webhook_async_dispatch_failed", { deliveryId: delivery.id, err })
+        }),
+    )
+    return writeJSON({ ok: true, queued: true, deliveryId: delivery.id }, 202)
+  }
+
+  const dispatched = await dispatchBotWebhookDelivery(db, env, delivery)
+  if (dispatched.outcome === "dispatched") {
+    return writeJSON({ ok: true, delivered: true, deliveryId: dispatched.delivery.id })
+  }
+  if (dispatched.outcome === "pending") {
+    return writeJSON({ ok: true, queued: true, deliveryId: dispatched.delivery.id }, 202)
+  }
+  return writeJSON(
+    { ok: false, error: dispatched.delivery.lastError ?? "bot_unavailable", deliveryId: dispatched.delivery.id },
+    202,
+  )
+}
+
 async function handleCloudImInbound(
   db: ReturnType<typeof getPrimaryDb>,
   env: Env,
   webhook: StoredBotWebhook,
   msg: ParsedInboundImMessage,
+  executionContext?: WebhookExecutionContext,
 ) {
   const chatLabel = msg.chatType === "group" ? (msg.chatName ?? msg.chatId) : "DM"
   const summary = summarizeImMessage(
@@ -357,26 +405,18 @@ async function handleCloudImInbound(
     return writeJSON({ ok: true, duplicate: true, deliveryId: delivery.id })
   }
 
-  await queries.communityBotWebhook.upsertBotImReplyRef(db, {
-    botUserId: webhook.botUserId,
-    ref,
-    ownerUserId: webhook.ownerUserId,
-    triggerId: webhook.id,
-    platform: msg.platform,
-    targetJson: JSON.stringify(msg.replyTarget),
-  })
+  if (inserted) {
+    await queries.communityBotWebhook.upsertBotImReplyRef(db, {
+      botUserId: webhook.botUserId,
+      ref,
+      ownerUserId: webhook.ownerUserId,
+      triggerId: webhook.id,
+      platform: msg.platform,
+      targetJson: JSON.stringify(msg.replyTarget),
+    })
+  }
 
-  const dispatched = await dispatchBotWebhookDelivery(db, env, delivery)
-  if (dispatched.outcome === "dispatched") {
-    return writeJSON({ ok: true, delivered: true, deliveryId: dispatched.delivery.id })
-  }
-  if (dispatched.outcome === "pending") {
-    return writeJSON({ ok: true, queued: true, deliveryId: dispatched.delivery.id }, 202)
-  }
-  return writeJSON(
-    { ok: false, error: dispatched.delivery.lastError ?? "bot_unavailable", deliveryId: dispatched.delivery.id },
-    202,
-  )
+  return respondWithWebhookDispatch(db, env, executionContext, delivery, inserted)
 }
 
 export const POST = withEnv(async (req: NextRequest, ctx) => {
@@ -429,7 +469,7 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
     if (inbound.kind === "ignore") {
       return writeJSON({ ok: true, ignored: inbound.reason })
     }
-    return handleCloudImInbound(db, ctx.env, webhook, inbound.message)
+    return handleCloudImInbound(db, ctx.env, webhook, inbound.message, ctx.executionContext)
   }
 
   if (meta.protocol === "feishu") {
@@ -507,7 +547,7 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
     return handleCloudImInbound(db, ctx.env, webhook, {
       ...inbound.message,
       platform: effectivePlatform,
-    })
+    }, ctx.executionContext)
   }
 
   let signingSecret: string | null = null
@@ -565,7 +605,7 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
     if (inbound.kind === "ignore") {
       return writeJSON({ ok: true, ignored: inbound.reason })
     }
-    return handleCloudImInbound(db, ctx.env, webhook, inbound.message)
+    return handleCloudImInbound(db, ctx.env, webhook, inbound.message, ctx.executionContext)
   }
 
   let formatted: FormattedWebhookEvent
@@ -767,15 +807,5 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
     return writeJSON({ ok: true, duplicate: true, deliveryId: delivery.id })
   }
 
-  const dispatched = await dispatchBotWebhookDelivery(db, ctx.env, delivery)
-  if (dispatched.outcome === "dispatched") {
-    return writeJSON({ ok: true, delivered: true, deliveryId: dispatched.delivery.id })
-  }
-  if (dispatched.outcome === "pending") {
-    return writeJSON({ ok: true, queued: true, deliveryId: dispatched.delivery.id }, 202)
-  }
-  return writeJSON(
-    { ok: false, error: dispatched.delivery.lastError ?? "bot_unavailable", deliveryId: dispatched.delivery.id },
-    202,
-  )
+  return respondWithWebhookDispatch(db, ctx.env, ctx.executionContext, delivery, inserted)
 })

@@ -9,6 +9,13 @@ import { queries, WS_EVENTS, withD1Retry } from "@alook/shared"
 import { requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
 import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 
+function parseLastReadMessageId(body: unknown): string | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null
+  if (Object.keys(body).length !== 1 || !("lastReadMessageId" in body)) return null
+  if (typeof body.lastReadMessageId !== "string" || body.lastReadMessageId.length === 0) return null
+  return body.lastReadMessageId
+}
+
 /**
  * PUT /api/community/channels/:id/read
  *
@@ -23,37 +30,53 @@ export const PUT = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
 
   const db = getPrimaryDb(ctx.env.DB)
 
-  // Unified id-in-path access gate: preserves the 404-vs-403 human split
-  // (unknown → 404, known non-member → 403) AND, for a DM id, runs the DM block
-  // gate — closing the incidental P0 where a blocked-but-still-DM-member could
-  // mark a DM read through this bare-channel route (the old path ran only the
-  // access-member check, never the block).
-  const auth = await withD1Retry(
-    () => requireMessageSurfaceAccess(db, channelId, ctx.userId),
-    { route: "community/channel-read:access" }
-  )
-  if (!auth.ok) return writeError(auth.error, auth.status)
+  // Parse the JSON body up front (zero I/O) so valid requests can execute
+  // `requireMessageSurfaceAccess` and `getMessage` in the same D1 wave while
+  // strictly preserving auth-error precedence (404/403 before 400).
   let body: unknown
+  let bodyParseOk = true
   try {
     body = await req.json()
   } catch {
-    return writeError("invalid read target", 400)
+    bodyParseOk = false
   }
-  if (
-    body === null
-    || typeof body !== "object"
-    || Array.isArray(body)
-    || Object.keys(body).length !== 1
-    || !("lastReadMessageId" in body)
-    || typeof body.lastReadMessageId !== "string"
-    || body.lastReadMessageId.length === 0
-  ) return writeError("invalid read target", 400)
-  const lastReadMessageId = body.lastReadMessageId
+  const lastReadMessageId = bodyParseOk ? parseLastReadMessageId(body) : null
 
-  const message = await withD1Retry(
-    () => queries.communityMessage.getMessage(db, lastReadMessageId),
-    { route: "community/channel-read:message" }
-  )
+  const canBatchReadPreflight =
+    lastReadMessageId !== null
+    && typeof (db as unknown as { select?: unknown })?.select === "function"
+
+  // Unified id-in-path access gate: preserves the 404-vs-403 human split
+  // (unknown → 404, known non-member → 403) AND, for a DM id, runs the DM block
+  // gate — closing the incidental P0 where a blocked-but-still-DM-member could
+  // mark a DM read through this bare-channel route.
+  const [auth, prefetchedMessage] = canBatchReadPreflight
+    ? await Promise.all([
+        withD1Retry(
+          () => requireMessageSurfaceAccess(db, channelId, ctx.userId),
+          { route: "community/channel-read:access" },
+        ),
+        withD1Retry(
+          () => queries.communityMessage.getMessage(db, lastReadMessageId),
+          { route: "community/channel-read:message" },
+        ),
+      ])
+    : [
+        await withD1Retry(
+          () => requireMessageSurfaceAccess(db, channelId, ctx.userId),
+          { route: "community/channel-read:access" },
+        ),
+        undefined,
+      ]
+  if (!auth.ok) return writeError(auth.error, auth.status)
+  if (lastReadMessageId === null) return writeError("invalid read target", 400)
+
+  const message = prefetchedMessage !== undefined
+    ? prefetchedMessage
+    : await withD1Retry(
+        () => queries.communityMessage.getMessage(db, lastReadMessageId),
+        { route: "community/channel-read:message" },
+      )
   if (!message) return writeError("message not found", 404)
   if (message.channelId !== channelId) {
     const targetAccess = await withD1Retry(
@@ -119,7 +142,9 @@ export const PUT = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const revision = (results[3] as Array<{ revision: number }> | undefined)?.[0]?.revision ?? 0
 
   if (changed) {
-    await broadcastToUserSafe(ctx.userId, {
+    // Non-blocking: broadcastToUserSafe registers with ctx.waitUntil so TTFB
+    // does not wait for the WS-DO RPC.
+    void broadcastToUserSafe(ctx.userId, {
       type: WS_EVENTS.READ_STATE_ADVANCED,
       revision,
       inboxChanged: true,

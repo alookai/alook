@@ -20,7 +20,8 @@ import type {
   WsDurableContext,
 } from "./internal"
 import {
-  broadcastPresence,
+  FOCUS_RENEW_INTERVAL_MS,
+  enqueueUserPresenceTransition,
   evictRevokedFocusForControlEvents,
   handleClientFocusSet,
   handleClientTypingStart,
@@ -52,10 +53,29 @@ const USER_SESSION_CHECK_INTERVAL_MS = 60_000
 
 type SessionRefreshResult = "ok" | "revoked" | "transient-error"
 
+function retainBackground(context: WsDurableContext, promise: Promise<unknown>): void {
+  const safe = promise.catch(() => { })
+  if (typeof context.ctx.waitUntil === "function") {
+    context.ctx.waitUntil(safe)
+  }
+}
+
+async function deactivateUserSocket(context: WsDurableContext, ws: WebSocket): Promise<void> {
+  const state = ws.deserializeAttachment() as ConnectionState
+  if (state?.type !== "user" || !state.authenticated) return
+  ws.serializeAttachment({ ...state, authenticated: false } as ConnectionState)
+  // Drain in-flight focus updates before emitting offline presence so an
+  // in-flight `focus({ markOnline: true })` cannot re-insert the closed user.
+  await unregisterSocketFocus(context, ws, state).catch(() => { })
+  if (!hasOtherAuthenticatedUserConnection(context, ws, state.userId)) {
+    await enqueueUserPresenceTransition(context, state.userId, false).catch(() => { })
+  }
+}
+
 async function refreshUserSession(context: WsDurableContext, ws: WebSocket): Promise<SessionRefreshResult> {
   const state = ws.deserializeAttachment() as ConnectionState
   if (state?.type !== "user" || !state.authenticated) return "ok"
-  if (!isCurrentBusinessSocket(ws, state) || (state.sessionValidUntil ?? 0) > Date.now()) return "ok"
+  if (!isCurrentBusinessSocket(context, ws, state) || (state.sessionValidUntil ?? 0) > Date.now()) return "ok"
   if (state.sessionId) {
     try {
       const session = await withD1Retry(
@@ -79,8 +99,12 @@ async function refreshUserSession(context: WsDurableContext, ws: WebSocket): Pro
   }
   const current = ws.deserializeAttachment() as ConnectionState
   if (current?.type !== "user" || current.sessionId !== state.sessionId) return "revoked"
-  ws.serializeAttachment({ ...current, authenticated: false })
-  ws.close(1008, "Session expired or revoked")
+  if (current.sessionId && (!current.targetUserId || current.userId === current.targetUserId)) {
+    await deactivateUserSocket(context, ws)
+  } else {
+    ws.serializeAttachment({ ...current, authenticated: false })
+  }
+  try { ws.close(1008, "Session expired or revoked") } catch { }
   return "revoked"
 }
 
@@ -254,7 +278,7 @@ export async function handleWebSocketMessage(
   try { parsed = JSON.parse(message) } catch { ws.close(1008, "Invalid JSON"); return }
 
   const originalState = ws.deserializeAttachment() as ConnectionState
-  if (originalState?.type === "user" && originalState.authenticated && !isCurrentBusinessSocket(ws, originalState)) return
+  if (originalState?.type === "user" && originalState.authenticated && !isCurrentBusinessSocket(context, ws, originalState)) return
   const sessionRefresh = await refreshUserSession(context, ws)
 
   const state = ws.deserializeAttachment() as ConnectionState
@@ -270,7 +294,7 @@ export async function handleWebSocketMessage(
     if (state.type === "user" && isUserWsConnectionPing(parsed)) {
       ws.send(JSON.stringify({ type: "connection.pong", nonce: parsed.nonce }))
       if (sessionRefresh === "ok") {
-        renewSocketRoomsIfDue(context, ws, state).catch(() => { })
+        retainBackground(context, renewSocketRoomsIfDue(context, ws, state))
       }
     }
     return
@@ -318,7 +342,8 @@ export async function handleWebSocketMessage(
       ws.close(1008, "Unauthorized")
       return
     }
-    const wasOnline = countAuthenticatedUserConnections(context, userId) > 0
+    const now = Date.now()
+    const hasFreshOnlineConnection = hasFreshAuthenticatedUserConnection(context, userId, now)
     if (msg.communityContract !== BUSINESS_SCHEMA_VERSION
       || (state?.type === "user" && state.authenticated && state.communityContract !== BUSINESS_SCHEMA_VERSION)) {
       ws.send(JSON.stringify({ type: "auth.error", error: "Unsupported community contract", communityContract: BUSINESS_SCHEMA_VERSION }))
@@ -332,21 +357,21 @@ export async function handleWebSocketMessage(
       targetUserId,
       authenticated: true,
       sessionId: identity.sessionId,
-      sessionValidUntil: Math.min(Date.now() + USER_SESSION_CHECK_INTERVAL_MS, Date.parse(identity.expiresAt)),
+      sessionValidUntil: Math.min(now + USER_SESSION_CHECK_INTERVAL_MS, Date.parse(identity.expiresAt)),
       name,
       discriminator,
       communityContract,
-      focusRenewedAt: Date.now(),
+      focusRenewedAt: now,
       ...(state?.type === "user" && state.communityDeliveryProgress
         ? { communityDeliveryProgress: state.communityDeliveryProgress }
         : {}),
     } as ConnectionState)
     context.log.debug("websocket authenticated", { userId })
     ws.send(JSON.stringify({ type: "auth.ok", communityContract }))
-    if (!wasOnline) {
-      broadcastPresence(context, userId, true).catch(() => { })
+    if (!hasFreshOnlineConnection) {
+      retainBackground(context, enqueueUserPresenceTransition(context, userId, true, ws))
     }
-    sendPresenceSnapshot(context, ws, userId).catch(() => { })
+    retainBackground(context, sendPresenceSnapshot(context, ws, userId))
     return
   }
 
@@ -357,7 +382,7 @@ export async function handleWebSocketMessage(
 
   if (sessionRefresh === "transient-error") return
 
-  if (state.type === "user" && !isCurrentBusinessSocket(ws, state)) return
+  if (state.type === "user" && !isCurrentBusinessSocket(context, ws, state)) return
   if (state.type === "user" && msg.type.startsWith("community:") && (parsed as Record<string, unknown>).schemaVersion !== BUSINESS_SCHEMA_VERSION) {
     ws.close(1008, "Unsupported community contract")
     return
@@ -389,10 +414,7 @@ export async function handleWebSocketClose(
 ): Promise<void> {
   const state = ws.deserializeAttachment() as ConnectionState
   if (state?.type === "user" && state.authenticated) {
-    unregisterSocketFocus(context, ws, state).catch(() => { })
-    if (!hasOtherAuthenticatedUserConnection(context, ws, state.userId)) {
-      broadcastPresence(context, state.userId, false).catch(() => { })
-    }
+    await deactivateUserSocket(context, ws)
   }
   if (state?.type === "community-machine" && state.authenticated) {
     await handleCommunityMachineClose(state)
@@ -405,6 +427,7 @@ export async function handleWebSocketError(
   error: unknown,
 ): Promise<void> {
   context.log.error("websocket error", { err: error instanceof Error ? error : String(error) })
+  await deactivateUserSocket(context, ws)
   try { ws.close(1011, "Internal error") } catch { }
 }
 
@@ -453,7 +476,7 @@ function broadcastCommunity(
   for (const ws of context.ctx.getWebSockets()) {
     const state = ws.deserializeAttachment() as ConnectionState
     if (state?.type !== "user" || !state.authenticated || state.userId !== targetUserId) continue
-    if (!isCurrentBusinessSocket(ws, state)) continue
+    if (!isCurrentBusinessSocket(context, ws, state)) continue
     targetSockets.push(ws)
   }
   if (targetSockets.length === 0) return 0
@@ -472,9 +495,13 @@ function broadcastCommunity(
   return sent
 }
 
-function isCurrentBusinessSocket(ws: WebSocket, state: Extract<ConnectionState, { type: "user" }>): boolean {
+function isCurrentBusinessSocket(
+  context: WsDurableContext,
+  ws: WebSocket,
+  state: Extract<ConnectionState, { type: "user" }>,
+): boolean {
   if (state.communityContract === BUSINESS_SCHEMA_VERSION) return true
-  ws.serializeAttachment({ ...state, authenticated: false })
+  retainBackground(context, deactivateUserSocket(context, ws))
   try {
     ws.send(JSON.stringify({ type: "auth.error", error: "Unsupported community contract", communityContract: BUSINESS_SCHEMA_VERSION }))
     ws.close(1008, "Unsupported community contract")
@@ -553,7 +580,7 @@ async function deliverCommunityBundle(
       }
       continue
     }
-    if (isCurrentBusinessSocket(ws, state)) targetSockets.push({ ws, state })
+    if (isCurrentBusinessSocket(context, ws, state)) targetSockets.push({ ws, state })
   }
 
   if (targetSockets.length === 0) {
@@ -733,15 +760,20 @@ function invalidateMismatchedUserSocket(
   } catch { }
 }
 
-function countAuthenticatedUserConnections(context: WsDurableContext, userId: string): number {
-  let count = 0
-  for (const ws of context.ctx.getWebSockets()) {
+function hasFreshAuthenticatedUserConnection(
+  context: WsDurableContext,
+  userId: string,
+  now: number,
+): boolean {
+  return context.ctx.getWebSockets().some((ws) => {
     const state = ws.deserializeAttachment() as ConnectionState
-    if (state?.type === "user" && state.authenticated && state.userId === userId) {
-      count++
-    }
-  }
-  return count
+    return state?.type === "user"
+      && state.authenticated
+      && state.userId === userId
+      && typeof state.focusRenewedAt === "number"
+      && state.focusRenewedAt > 0
+      && now - state.focusRenewedAt < FOCUS_RENEW_INTERVAL_MS
+  })
 }
 
 function hasOtherAuthenticatedUserConnection(

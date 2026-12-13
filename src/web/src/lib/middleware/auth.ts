@@ -3,8 +3,7 @@ import { isCookieHumanSameOrigin } from "@/lib/server/request-security"
 import type { AuthPolicy, AuthResolution } from "./auth-policy"
 import { NextRequest, NextResponse } from "next/server"
 import { getCloudflareContext } from "@opennextjs/cloudflare"
-import { COMMUNITY_BOT_ACTOR_HEADER, queries } from "@alook/shared"
-import { getPrimaryDb } from "@/lib/db"
+import { COMMUNITY_BOT_ACTOR_HEADER } from "@alook/shared"
 import { getAuth } from "@/lib/auth"
 import { isCommunityMediaReadRequest, protectCommunityJsonResponse, rejectUnknownCommunityContract, varyPrivateResponseByCredentials } from "./response-cache"
 
@@ -63,23 +62,26 @@ type SessionResolution =
       setCookies: string[]
     }
   | { kind: "error" }
-  | { kind: "none" }
+  | { kind: "none"; setCookies: string[] }
   | { kind: "invalid" }
 
 async function resolveSession(
   req: NextRequest,
   cloudflareEnv: Env,
+  options?: { forceLive?: boolean },
 ): Promise<SessionResolution | Response> {
   const auth = getAuth(cloudflareEnv)
   let sessionResult: { headers: Headers; response: Awaited<ReturnType<typeof auth.api.getSession>> } | null = null
   let lastErr: unknown
+  const disableCookieCache = options?.forceLive === true
+    || (new URL(req.url).pathname.startsWith("/api/community/") && !isCommunityMediaReadRequest(req))
 
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       sessionResult = await auth.api.getSession({
         headers: req.headers,
         query: {
-          disableCookieCache: new URL(req.url).pathname.startsWith("/api/community/") && !isCommunityMediaReadRequest(req),
+          disableCookieCache,
         },
         returnHeaders: true,
       }) as { headers: Headers; response: Awaited<ReturnType<typeof auth.api.getSession>> }
@@ -91,7 +93,9 @@ async function resolveSession(
   }
 
   if (lastErr) return { kind: "error" }
-  if (!sessionResult?.response) return { kind: "none" }
+  if (!sessionResult?.response) {
+    return { kind: "none", setCookies: sessionResult?.headers?.getSetCookie?.() ?? [] }
+  }
 
   const guardUser = sessionResult.response.user as { isBot?: boolean | null; deletedAt?: string | null }
   const sessionUserIsBot = guardUser.isBot === true
@@ -111,7 +115,7 @@ async function resolveSession(
     const response = NextResponse.json({ error: "Request account no longer matches session" }, {
       status: 409, headers: { [SESSION_ACCOUNT_MISMATCH_HEADER]: "1" },
     })
-    return varyPrivateResponseByCredentials(forwardSetCookies(response, sessionResult.headers.getSetCookie()))
+    return varyPrivateResponseByCredentials(forwardSetCookies(response, sessionResult.headers?.getSetCookie?.() ?? []))
   }
 
   return {
@@ -121,7 +125,7 @@ async function resolveSession(
       email: sessionResult.response.user.email,
       isBot: sessionUserIsBot,
     },
-    setCookies: sessionResult.headers.getSetCookie(),
+    setCookies: sessionResult.headers?.getSetCookie?.() ?? [],
   }
 }
 
@@ -185,30 +189,22 @@ async function resolveCookieHuman(req: NextRequest): Promise<AuthResolution<Cook
 
   const cloudflare = await getCloudflareContext({ async: true })
   const cloudflareEnv = cloudflare.env as Env
-  const resolved = await resolveSession(req, cloudflareEnv)
+  // Sensitive cookie-only routes always bypass the signed cookie cache so the
+  // Better Auth `session LEFT JOIN user` query reads live primary D1 state in
+  // 1 wave without a redundant follow-up `getUserInternal` lookup.
+  const resolved = await resolveSession(req, cloudflareEnv, { forceLive: true })
   if (resolved instanceof Response) return resolved
   if (resolved.kind === "error") {
     return accountDeletionAuthError("SESSION_VALIDATION_FAILED", 503)
   }
   if (resolved.kind === "none") {
-    return accountDeletionAuthError("UNAUTHORIZED", 401)
-  }
-  if (resolved.kind === "invalid") {
     const response = accountDeletionAuthError("UNAUTHORIZED", 401)
-    clearCookieHumanAuthCookies(response)
+    if (resolved.setCookies.length > 0) {
+      clearCookieHumanAuthCookies(response)
+    }
     return response
   }
-
-  let liveUser: Awaited<ReturnType<typeof queries.user.getUserInternal>>
-  try {
-    liveUser = await queries.user.getUserInternal(
-      getPrimaryDb(cloudflareEnv.DB),
-      resolved.user.id,
-    )
-  } catch {
-    return accountDeletionAuthError("SESSION_VALIDATION_FAILED", 503)
-  }
-  if (!liveUser || liveUser.isBot || liveUser.deletedAt !== null) {
+  if (resolved.kind === "invalid") {
     const response = accountDeletionAuthError("UNAUTHORIZED", 401)
     clearCookieHumanAuthCookies(response)
     return response
@@ -218,8 +214,8 @@ async function resolveCookieHuman(req: NextRequest): Promise<AuthResolution<Cook
     context: {
       env: cloudflareEnv,
       executionContext: cloudflare.ctx,
-      userId: liveUser.id,
-      email: liveUser.email,
+      userId: resolved.user.id,
+      email: resolved.user.email,
       user: { isBot: false },
     },
     finish: response => forwardSetCookies(response, resolved.setCookies),

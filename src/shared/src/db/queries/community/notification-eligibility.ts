@@ -11,6 +11,7 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
+import { runBatch } from "../../batch";
 import type { NotificationLevelValue } from "../../../constants/community";
 import { jsonTextSet } from "../json-set";
 import { channelCanWriteSql, channelReadableSql } from "./channel";
@@ -38,26 +39,27 @@ export async function loadUserNotificationSettingLookup(
   userId: string,
   opts?: { includeServerDefaults?: boolean },
 ): Promise<NotificationSettingLookup> {
-  const [rows, serverDefaultRows] = await Promise.all([
-    db
-      .select({
-        serverId: communityNotificationSetting.serverId,
-        channelId: communityNotificationSetting.channelId,
-        level: communityNotificationSetting.level,
-      })
-      .from(communityNotificationSetting)
-      .where(eq(communityNotificationSetting.userId, userId)),
-    opts?.includeServerDefaults
-      ? db
+  const settingsQuery = db
+    .select({
+      serverId: communityNotificationSetting.serverId,
+      channelId: communityNotificationSetting.channelId,
+      level: communityNotificationSetting.level,
+    })
+    .from(communityNotificationSetting)
+    .where(eq(communityNotificationSetting.userId, userId));
+  const [rows, serverDefaultRows] = opts?.includeServerDefaults
+    ? await runBatch(db, [
+        settingsQuery,
+        db
           .select({
             serverId: communityServer.id,
             defaultNotificationLevel: communityServer.defaultNotificationLevel,
           })
           .from(communityServerMember)
           .innerJoin(communityServer, eq(communityServer.id, communityServerMember.serverId))
-          .where(eq(communityServerMember.userId, userId))
-      : Promise.resolve([]),
-  ]);
+          .where(eq(communityServerMember.userId, userId)),
+      ])
+    : [await settingsQuery, []];
   const byChannelId = new Map<string, NotificationLevelValue>();
   const byServerId = new Map<string, NotificationLevelValue>();
   const serverDefaultByServerId = new Map<string, NotificationLevelValue>();
@@ -89,18 +91,19 @@ export async function loadNotificationSettingLookupsForUsers(
     result.set(userId, { byChannelId: new Map(), byServerId: new Map() });
   }
   if (uniqueUserIds.length === 0) return result;
-  const [rows, serverDefaultRows] = await Promise.all([
-    db
-      .select({
-        userId: communityNotificationSetting.userId,
-        serverId: communityNotificationSetting.serverId,
-        channelId: communityNotificationSetting.channelId,
-        level: communityNotificationSetting.level,
-      })
-      .from(communityNotificationSetting)
-      .where(inArray(communityNotificationSetting.userId, jsonTextSet(db, uniqueUserIds))),
-    opts?.includeServerDefaults
-      ? db
+  const settingsQuery = db
+    .select({
+      userId: communityNotificationSetting.userId,
+      serverId: communityNotificationSetting.serverId,
+      channelId: communityNotificationSetting.channelId,
+      level: communityNotificationSetting.level,
+    })
+    .from(communityNotificationSetting)
+    .where(inArray(communityNotificationSetting.userId, jsonTextSet(db, uniqueUserIds)));
+  const [rows, serverDefaultRows] = opts?.includeServerDefaults
+    ? await runBatch(db, [
+        settingsQuery,
+        db
           .select({
             userId: communityServerMember.userId,
             serverId: communityServer.id,
@@ -108,9 +111,9 @@ export async function loadNotificationSettingLookupsForUsers(
           })
           .from(communityServerMember)
           .innerJoin(communityServer, eq(communityServer.id, communityServerMember.serverId))
-          .where(inArray(communityServerMember.userId, jsonTextSet(db, uniqueUserIds)))
-      : Promise.resolve([]),
-  ]);
+          .where(inArray(communityServerMember.userId, jsonTextSet(db, uniqueUserIds))),
+      ])
+    : [await settingsQuery, []];
   for (const row of rows) {
     const lookup = result.get(row.userId);
     if (!lookup) continue;

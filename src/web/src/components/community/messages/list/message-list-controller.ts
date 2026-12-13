@@ -1,7 +1,7 @@
 "use client"
 
 import { createStore, useAtom, useCreateAtom, useSelector } from "@tanstack/react-store";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { RenderMsg } from "@/lib/community/models/message"
 import { flattenMessageItems, stabilizeFirstRowGrouping, type FirstMessageGrouping, type LeadingItemState } from "@/lib/community/messages/message-list-items"
 import { useConversationScroll, type NewDividerVisibility, type VirtualizerScrollBridge } from "@/hooks/community/use-conversation-scroll"
@@ -9,7 +9,8 @@ import { useBoundaryLoadingVisible, useSyncScrollRef } from "@/hooks/community/u
 import { useNeighborhoodPageTrigger } from "@/hooks/community/use-neighborhood-page-trigger"
 import { useInitialPositionTransition } from "./initial-position-transition"
 import type { ResolvedMessageListProps } from "./message-list-types"
-import { hashKey } from "@tanstack/react-query"
+import { hashKey, QueryClientContext } from "@tanstack/react-query"
+import { getCanonicalCommunityChannels } from "@/lib/community-db/sync"
 import { messageRailTailPaddingEnd } from "@/lib/community/navigation/conversation-layout"
 import {
   MESSAGE_ID_SELECTOR,
@@ -788,6 +789,7 @@ export function useMessageListController({
     exitSelect()
   }, [exitSelect, setForwardOpen])
 
+  const queryClient = useContext(QueryClientContext)
   const [deletingMessageId, setDeletingMessageId] = useState<string | null>(null)
   const [deletingPending, setDeletingPending] = useState(false)
   const [deletingError, setDeletingError] = useState<string | null>(null)
@@ -795,6 +797,17 @@ export function useMessageListController({
     () => (deletingMessageId ? messages.find((message) => message.id === deletingMessageId) ?? null : null),
     [deletingMessageId, messages],
   )
+  const deletingMessageHasThread = useMemo(() => {
+    if (!deletingMessage) return false
+    if (deletingMessage.thread) return true
+    if (!queryClient) return false
+    return getCanonicalCommunityChannels(queryClient).some(
+      (channel) =>
+        channel.type === "thread"
+        && channel.parentMessageId === deletingMessage.id
+        && (!resolvedChannelId || channel.parentChannelId === resolvedChannelId),
+    )
+  }, [deletingMessage, queryClient, resolvedChannelId])
   const requestDeleteMessage = useCallback((id: string) => {
     setDeletingError(null)
     setDeletingMessageId(id)
@@ -838,6 +851,7 @@ export function useMessageListController({
     closeShare,
     closeForward,
     deletingMessage,
+    deletingMessageHasThread,
     deletingPending,
     deletingError,
     requestDeleteMessage,

@@ -3,7 +3,7 @@ import {
   BotWebhookCreateSchema,
   queries,
 } from "@alook/shared"
-import { getPrimaryDb } from "@/lib/db"
+import { getDb, getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { withAuth } from "@/lib/middleware/auth-policy"
@@ -16,7 +16,7 @@ import {
 } from "@/lib/community/server/bot-webhook-mutations.server"
 
 export const GET = withAuth(communityActorPolicy(), async (_req: NextRequest, ctx) => {
-  const db = getPrimaryDb(ctx.env.DB)
+  const db = getDb(ctx.env.DB)
   const target = await resolveBotTriggerTarget(db, ctx.actor, ctx.params?.id as string)
   if (!target.ok) return writeError(target.error, target.status)
 

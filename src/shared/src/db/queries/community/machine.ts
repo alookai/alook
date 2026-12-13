@@ -1,4 +1,4 @@
-import { and, eq, gt, lt, or, desc, inArray, isNull, exists, sql } from "drizzle-orm"
+import { aliasedTable, and, eq, gt, lt, or, desc, inArray, isNull, exists, sql } from "drizzle-orm"
 import { jsonTextSet } from "../json-set";
 import {
   communityMachineToken,
@@ -610,29 +610,64 @@ export async function findActiveAgentRunnerKeyByBearer(
   agentId: string;
   runnerKeyHash: string;
   doName: string;
+  botUser: { isBot: boolean; deletedAt: string | null } | null;
+  binding: { machineId: string; isActive: boolean } | null;
 } | null> {
   if (!bearer.startsWith(RUNNER_KEY_PREFIX)) return null;
   const hash = await hashCredential(bearer);
-  const rows = await db
+  type RunnerKeyAuthRow = {
+    userId: string;
+    machineId: string;
+    agentId: string;
+    runnerKeyHash: string;
+    doName: string;
+    botId: string | null;
+    botIsBot: boolean | null;
+    botDeletedAt: string | null;
+    bindingMachineId: string | null;
+    bindingIsActive: boolean | null;
+  };
+  const botUser = aliasedTable(user, "bot_user");
+  const rows = (await db
     .select({
       userId: communityAgentRunnerKey.userId,
       machineId: communityAgentRunnerKey.machineId,
       agentId: communityAgentRunnerKey.agentId,
       runnerKeyHash: communityAgentRunnerKey.runnerKeyHash,
       doName: communityAgentRunnerKey.doName,
+      botId: botUser.id,
+      botIsBot: botUser.isBot,
+      botDeletedAt: botUser.deletedAt,
+      bindingMachineId: communityBotBinding.machineId,
+      bindingIsActive: communityBotBinding.isActive,
     })
     .from(communityAgentRunnerKey)
     .innerJoin(user, eq(user.id, communityAgentRunnerKey.userId))
+    .leftJoin(botUser, eq(botUser.id, communityAgentRunnerKey.agentId))
+    .leftJoin(communityBotBinding, eq(communityBotBinding.userId, communityAgentRunnerKey.agentId))
     .where(
       and(
         eq(communityAgentRunnerKey.runnerKeyHash, hash),
         isNull(communityAgentRunnerKey.revokedAt),
-        isNull(user.deletedAt)
+        isNull(user.deletedAt),
       )
     )
-    .limit(1);
+    .limit(1)) as RunnerKeyAuthRow[];
   if (rows.length === 0) return null;
-  return rows[0]!;
+  const row = rows[0]!;
+  return {
+    userId: row.userId,
+    machineId: row.machineId,
+    agentId: row.agentId,
+    runnerKeyHash: row.runnerKeyHash,
+    doName: row.doName,
+    botUser: row.botId === null
+      ? null
+      : { isBot: Boolean(row.botIsBot), deletedAt: row.botDeletedAt ?? null },
+    binding: row.bindingMachineId === null
+      ? null
+      : { machineId: row.bindingMachineId, isActive: Boolean(row.bindingIsActive) },
+  };
 }
 
 // ---------------------------------------------------------------------------

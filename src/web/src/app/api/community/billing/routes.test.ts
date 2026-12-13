@@ -44,7 +44,14 @@ const getRequest = (headers: Record<string, string> = {}) => new NextRequest("ht
 
 beforeEach(() => {
   vi.resetAllMocks()
-  mocks.session.mockResolvedValue({ headers: new Headers(), response: { user: { ...owner, email: "stale@example.test" } } })
+  mocks.session.mockImplementation(async (args?: { query?: { disableCookieCache?: boolean } }) => ({
+    headers: new Headers(),
+    response: {
+      user: args?.query?.disableCookieCache
+        ? { ...owner }
+        : { ...owner, email: "stale@example.test" },
+    },
+  }))
   mocks.owner.mockResolvedValue(owner)
   mocks.summary.mockResolvedValue(summary)
   mocks.checkout.mockResolvedValue(redirect)
@@ -172,9 +179,9 @@ describe("billing HTTP route boundaries", () => {
     ["cancel", cancel, mocks.cancel, "{}"],
   ] as const)("%s authentication and failures", (_name, handler, service, body) => {
     it.each(["cross-origin", "authorization", "anonymous", "deleted", "bot"] as const)("blocks %s before reaching billing service", async (kind) => {
-      if (kind === "anonymous") mocks.session.mockResolvedValue({ response: null })
-      if (kind === "deleted") mocks.owner.mockResolvedValue({ ...owner, deletedAt: "2026-01-01" })
-      if (kind === "bot") mocks.owner.mockResolvedValue({ ...owner, isBot: true })
+      if (kind === "anonymous") mocks.session.mockResolvedValue({ headers: new Headers(), response: null })
+      if (kind === "deleted") mocks.session.mockResolvedValue({ headers: new Headers(), response: { user: { ...owner, deletedAt: "2026-01-01" } } })
+      if (kind === "bot") mocks.session.mockResolvedValue({ headers: new Headers(), response: { user: { ...owner, isBot: true } } })
       const headers: Record<string, string> = kind === "cross-origin" ? { origin: "https://evil.example" } : kind === "authorization" ? { Authorization: "Bearer machine" } : {}
       expect((await handler(request(body, headers))).status).toBe(kind === "cross-origin" ? 403 : 401)
       expect(service).not.toHaveBeenCalled()

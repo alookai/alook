@@ -13,6 +13,7 @@ vi.mock("../owner-schedule-do", () => ({
 }))
 
 const sharedMocks = vi.hoisted(() => {
+  const createDb = vi.fn(() => ({}))
   const hashCredential = vi.fn(async (bearer: string) => `sha256:${bearer}`)
   const doNameFromHash = vi.fn((hash: string) => hash.slice(0, 32))
   const getActiveDoNamesForMachine = vi.fn(async (_db: unknown, _machineId: string) => [] as string[])
@@ -25,6 +26,7 @@ const sharedMocks = vi.hoisted(() => {
   const child = vi.fn(() => logger)
   logger.child = child
   return {
+    createDb,
     hashCredential,
     doNameFromHash,
     getActiveDoNamesForMachine,
@@ -42,7 +44,7 @@ vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return {
     ...actual,
-    createDb: () => ({}),
+    createDb: (d1?: unknown) => sharedMocks.createDb(d1),
     createLogger: () => sharedMocks.logger,
     withD1Retry: <T>(fn: () => Promise<T>, opts?: unknown): Promise<T> => (
       sharedMocks.withD1Retry(fn, opts) as Promise<T>

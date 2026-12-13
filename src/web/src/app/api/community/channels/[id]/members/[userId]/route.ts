@@ -133,21 +133,23 @@ export const DELETE = withAuth(communityActorPolicy({ allowInactiveBot: true }),
   } as const))
   const updatedAt = new Date().toISOString()
   const removedFollows = result.removedFollows ?? []
-  await Promise.all([
-    ...membershipEvents.flatMap((event) => notifyUsers.map((uid) => broadcastToUserSafe(uid, event))),
-    ...removedFollows.flatMap((follow) =>
-      notifyUsers.map((uid) =>
-        broadcastToUserSafe(uid, {
-          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
-          channelId: follow.channelId,
-          serverId: follow.serverId,
-          botId: follow.botId,
-          state: "unfollowed",
-          updatedAt,
-        })
-      )
-    ),
-  ])
+  for (const event of membershipEvents) {
+    for (const uid of notifyUsers) {
+      void broadcastToUserSafe(uid, event)
+    }
+  }
+  for (const follow of removedFollows) {
+    for (const uid of notifyUsers) {
+      void broadcastToUserSafe(uid, {
+        type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+        channelId: follow.channelId,
+        serverId: follow.serverId,
+        botId: follow.botId,
+        state: "unfollowed",
+        updatedAt,
+      })
+    }
+  }
 
   if (isGroup && newCreatorId && newCreatorId !== targetUserId && recipients.length > 0) {
     const updateEvent = {
@@ -156,7 +158,9 @@ export const DELETE = withAuth(communityActorPolicy({ allowInactiveBot: true }),
       channelId,
       changes: { creatorId: newCreatorId },
     } as const
-    await Promise.all(recipients.map((uid) => broadcastToUserSafe(uid, updateEvent)))
+    for (const uid of recipients) {
+      void broadcastToUserSafe(uid, updateEvent)
+    }
   }
 
   return new Response(null, { status: 204 })

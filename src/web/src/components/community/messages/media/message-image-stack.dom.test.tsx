@@ -284,13 +284,23 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     expect(stack).toHaveAttribute("data-stack-drag-x", "-24")
     expect(countPill().textContent).toBe("1 / 5")
     expect(stack.querySelector<HTMLElement>('[data-stack-card-slot="0"]')?.style.transform).toContain("translate3d(-24px")
+    expect(stack.querySelector<HTMLElement>('[data-stack-card-slot="1"]')?.style.transform).toBe("translate3d(6.6px, 0.8px, 0) rotate(2.1deg)")
 
     fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 176, clientY: 82 }] })
     expect(stack).not.toHaveAttribute("data-stack-dragging")
     expect(stack).toHaveAttribute("data-stack-active-index", "0")
     expect(stack.querySelector<HTMLElement>('[data-stack-card-slot="0"]')?.style.transform).toBe("translate3d(0px, 0px, 0) rotate(0deg)")
 
-    // Swipe left past threshold throws top card, cycles 0 -> 1, updates pill to 2 / 5, and suppresses trailing click
+    // Live drag right below threshold shifts back cards deeper rather than promoting slot 1, then snaps back
+    fireEvent.touchStart(stack, { touches: [{ clientX: 100, clientY: 80 }] })
+    fireEvent.touchMove(stack, { touches: [{ clientX: 124, clientY: 82 }] })
+    expect(stack).toHaveAttribute("data-stack-drag-x", "24")
+    expect(stack.querySelector<HTMLElement>('[data-stack-card-slot="0"]')?.style.transform).toContain("translate3d(24px")
+    expect(stack.querySelector<HTMLElement>('[data-stack-card-slot="1"]')?.style.transform).toBe("translate3d(9.2px, 1.3px, 0) rotate(2.9deg)")
+    fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 124, clientY: 82 }] })
+    expect(stack).toHaveAttribute("data-stack-active-index", "0")
+
+    // Swipe left past threshold throws top card left, cycles 0 -> 1, updates pill to 2 / 5, and suppresses trailing click
     fireEvent.touchStart(stack, { touches: [{ clientX: 200, clientY: 80 }] })
     fireEvent.touchMove(stack, { touches: [{ clientX: 120, clientY: 84 }] })
     fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 120, clientY: 84 }] })
@@ -298,6 +308,7 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     expect(stack).toHaveAttribute("data-stack-throwing", "true")
     expect(countPill().textContent).toBe("2 / 5")
     expect(stack.querySelector<HTMLElement>('[data-stack-card-slot="0"]')).toHaveAttribute("data-stack-card-index", "1")
+    expect(stack.querySelector<HTMLElement>('[data-stack-card-index="0"]')?.style.transform).toContain("translate3d(-160px")
 
     act(() => { vi.advanceTimersByTime(160) })
     expect(stack).not.toHaveAttribute("data-stack-throwing")
@@ -306,30 +317,43 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     fireEvent.click(topImageAfterLeft.closest("[data-remote-image-frame]")!.querySelector("button")!)
     expect(onPreviewImage).not.toHaveBeenCalled()
 
-    // Swipe right also advances forward 1 -> 2 -> 3 to match the rising slot-1 card
+    // Swipe right cycles back 1 -> 0, throws card 1 right, and settles it silently at slot 1 even for >4 cards
     fireEvent.touchStart(stack, { touches: [{ clientX: 100, clientY: 80 }] })
     fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 180, clientY: 82 }] })
-    expect(stack).toHaveAttribute("data-stack-active-index", "2")
-    expect(countPill().textContent).toBe("3 / 5")
-    expect(stack.querySelector<HTMLElement>('[data-stack-card-slot="0"]')).toHaveAttribute("data-stack-card-index", "2")
+    expect(stack).toHaveAttribute("data-stack-active-index", "0")
+    expect(countPill().textContent).toBe("1 / 5")
+    expect(stack.querySelector<HTMLElement>('[data-stack-card-slot="0"]')).toHaveAttribute("data-stack-card-index", "0")
+    const returnedCard = stack.querySelector<HTMLElement>('[data-stack-card-index="1"]')!
+    expect(returnedCard).toHaveAttribute("data-stack-card-slot", "1")
+    expect(returnedCard).toHaveAttribute("data-stack-card-throwing", "true")
+    expect(returnedCard.style.transform).toContain("translate3d(160px")
 
+    act(() => { vi.advanceTimersByTime(150) })
+    expect(returnedCard).toHaveAttribute("data-stack-card-throwing", "settle")
+    expect(returnedCard.className).toContain("opacity-0")
+    expect(returnedCard.className).toContain("transition-none")
+    act(() => { vi.advanceTimersByTime(50) })
+    expect(stack).not.toHaveAttribute("data-stack-throwing")
+
+    // Swipe right at first image wraps around 0 -> 4 and updates pill to 5 / 5
     fireEvent.touchStart(stack, { touches: [{ clientX: 100, clientY: 80 }] })
     fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 180, clientY: 82 }] })
-    expect(stack).toHaveAttribute("data-stack-active-index", "3")
-    expect(countPill().textContent).toBe("4 / 5")
+    expect(stack).toHaveAttribute("data-stack-active-index", "4")
+    expect(countPill().textContent).toBe("5 / 5")
+    expect(stack.querySelector<HTMLElement>('[data-stack-card-slot="0"]')).toHaveAttribute("data-stack-card-index", "4")
 
-    act(() => { vi.advanceTimersByTime(160) })
+    act(() => { vi.advanceTimersByTime(220) })
 
     // A fresh tap opens Lightbox at the clicked image with full gallery of all 5 images
     fireEvent.touchStart(stack, { touches: [{ clientX: 120, clientY: 80 }] })
     fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 122, clientY: 81 }] })
-    const topCardImage = view.getByTestId(tid.messageImage("m-touch", 3))
+    const topCardImage = view.getByTestId(tid.messageImage("m-touch", 4))
     fireEvent.click(topCardImage.closest("[data-remote-image-frame]")!.querySelector("button")!)
 
     expect(onPreviewImage).toHaveBeenCalledTimes(1)
     const preview = onPreviewImage.mock.calls[0]?.[0] as ImagePreview
-    expect(preview.key).toBe("m-touch:3")
-    expect(preview.originalUrl).toBe("https://example.test/image-3.webp")
+    expect(preview.key).toBe("m-touch:4")
+    expect(preview.originalUrl).toBe("https://example.test/image-4.webp")
     expect(preview.images).toHaveLength(5)
     expect(preview.images?.map((item) => item.key)).toEqual([
       "m-touch:0",
@@ -339,8 +363,15 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
       "m-touch:4",
     ])
 
+    // Swipe left at last image wraps around 4 -> 0
+    fireEvent.touchStart(stack, { touches: [{ clientX: 200, clientY: 80 }] })
+    fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 120, clientY: 82 }] })
+    expect(stack).toHaveAttribute("data-stack-active-index", "0")
+    expect(countPill().textContent).toBe("1 / 5")
+    act(() => { vi.advanceTimersByTime(220) })
+
     // Focus restored to the clicked card after closing Lightbox never expands on touch devices
-    const restoredButton = view.getByTestId(tid.messageImage("m-touch", 3)).closest("[data-remote-image-frame]")!.querySelector("button")!
+    const restoredButton = view.getByTestId(tid.messageImage("m-touch", 0)).closest("[data-remote-image-frame]")!.querySelector("button")!
     spyFocusVisible(restoredButton, false)
     fireEvent.focus(restoredButton)
     expect(stack).toHaveAttribute("data-stack-state", "stacked")
@@ -449,17 +480,17 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     expect(cards.every((card) => card.className.includes("will-change-transform"))).toBe(true)
   })
 
-  it.each([3, 4])("settles a %i-card stack smoothly via hidden back-slot reposition without zIndex flash on both left and right swipes", (count) => {
+  it.each([3, 4])("settles a %i-card stack smoothly via hidden reposition without zIndex flash on both left and right swipes", (count) => {
     vi.useFakeTimers()
     vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: false }))
     const attachments = Array.from({ length: count }, (_, i) => makeImage(i))
     const view = renderEmbedList(attachments, { id: `m-settle-${count}` })
     const stack = view.getByTestId(tid.messageImageStack(`m-settle-${count}`, 0))
 
-    // Swipe right: advances 0 -> 1 (matching rising slot 1) and throws card 0 out while fading to opacity-0
-    fireEvent.touchStart(stack, { touches: [{ clientX: 80, clientY: 60 }] })
-    fireEvent.touchMove(stack, { touches: [{ clientX: 160, clientY: 62 }] })
-    fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 160, clientY: 62 }] })
+    // Swipe left: advances 0 -> 1 and throws card 0 left while fading to opacity-0
+    fireEvent.touchStart(stack, { touches: [{ clientX: 200, clientY: 60 }] })
+    fireEvent.touchMove(stack, { touches: [{ clientX: 120, clientY: 62 }] })
+    fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 120, clientY: 62 }] })
 
     expect(stack).toHaveAttribute("data-stack-active-index", "1")
     expect(stack).toHaveAttribute("data-stack-throwing", "true")
@@ -469,7 +500,7 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     expect(thrownCard.className).toContain("opacity-0")
     expect(thrownCard.className).toContain("duration-150")
     expect(Number(thrownCard.style.zIndex)).toBe(count + 2)
-    expect(thrownCard.style.transform).toContain("translate3d(160px")
+    expect(thrownCard.style.transform).toContain("translate3d(-160px")
 
     // After throw-out finishes (150ms), card snaps to back slot + zIndex=1 while still hidden (opacity-0, transition-none)
     act(() => { vi.advanceTimersByTime(150) })
@@ -478,7 +509,7 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     expect(thrownCard.className).toContain("opacity-0")
     expect(thrownCard.className).toContain("transition-none")
     expect(Number(thrownCard.style.zIndex)).toBe(1)
-    expect(thrownCard.style.transform).not.toContain("160px")
+    expect(thrownCard.style.transform).not.toContain("-160px")
 
     // After two animation frames, throw clears and card fades back in at the back slot without remounting
     act(() => { vi.advanceTimersByTime(50) })
@@ -489,14 +520,20 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     expect(Number(thrownCard.style.zIndex)).toBe(1)
     expect(stack.querySelector('[data-stack-card-index="0"]')).toBe(thrownCard)
 
-    // Swipe left next: advances 1 -> 2 cleanly
-    fireEvent.touchStart(stack, { touches: [{ clientX: 200, clientY: 60 }] })
-    fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 120, clientY: 62 }] })
-    expect(stack).toHaveAttribute("data-stack-active-index", "2")
+    // Swipe right next: returns 1 -> 0, throws card 1 right, and settles silently at slot 1
+    fireEvent.touchStart(stack, { touches: [{ clientX: 80, clientY: 60 }] })
+    fireEvent.touchMove(stack, { touches: [{ clientX: 160, clientY: 62 }] })
+    fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 160, clientY: 62 }] })
+    expect(stack).toHaveAttribute("data-stack-active-index", "0")
     const secondThrown = stack.querySelector<HTMLElement>('[data-stack-card-index="1"]')!
-    expect(secondThrown.style.transform).toContain("translate3d(-160px")
-    act(() => { vi.advanceTimersByTime(220) })
+    expect(secondThrown).toHaveAttribute("data-stack-card-slot", "1")
+    expect(secondThrown.style.transform).toContain("translate3d(160px")
+    act(() => { vi.advanceTimersByTime(150) })
+    expect(secondThrown).toHaveAttribute("data-stack-card-throwing", "settle")
+    expect(Number(secondThrown.style.zIndex)).toBe(count - 1)
+    act(() => { vi.advanceTimersByTime(50) })
     expect(stack).not.toHaveAttribute("data-stack-throwing")
+    expect(stack.querySelector('[data-stack-card-index="1"]')).toBe(secondThrown)
   })
 
   it.each([

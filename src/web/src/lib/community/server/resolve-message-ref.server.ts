@@ -3,8 +3,16 @@ import type { Database } from "@alook/shared"
 import { resolveTargetForMember } from "@/lib/community/server/resolve-ref.server"
 import { requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
 
+type ResolvedMessageChannel = {
+  id: string
+  type: string | null
+  serverId: string | null
+  parentChannelId: string | null
+  parentMessageId: string | null
+}
+
 type ResolveMessageRefResult =
-  | { ok: true; messageId: string; channelId: string }
+  | { ok: true; messageId: string; channelId: string; channel?: ResolvedMessageChannel }
   | { ok: false; status: number; error: string }
 
 export async function resolveMessageRefForBot(
@@ -30,6 +38,35 @@ export async function resolveMessageRefForBot(
     return { ok: false, status: resolved.error, error: resolved.message }
   }
 
+  const isRealDb = typeof (db as { select?: unknown })?.select === "function"
+  if (opts.requireSurfaceAccess && isRealDb) {
+    const [access, message] = await Promise.all([
+      requireMessageSurfaceAccess(db, resolved.channelId, userId),
+      queries.communityMessage.getMessageIdentityByChannelAndSeq(
+        db,
+        { channelId: resolved.channelId },
+        seq,
+      ),
+    ])
+    if (!access.ok) {
+      return { ok: false, status: access.status, error: access.error }
+    }
+    if (!message) return { ok: false, status: 404, error: "message not found" }
+    return {
+      ok: true,
+      messageId: message.id,
+      channelId: message.channelId,
+      channel: {
+        id: access.value.channel.id,
+        type: access.value.channel.type,
+        serverId: access.value.channel.serverId,
+        parentChannelId: access.value.channel.parentChannelId,
+        parentMessageId: access.value.channel.parentMessageId,
+      },
+    }
+  }
+
+  let channel: ResolvedMessageChannel | undefined
   if (opts.requireSurfaceAccess) {
     const access = await requireMessageSurfaceAccess(
       db,
@@ -38,6 +75,15 @@ export async function resolveMessageRefForBot(
     )
     if (!access.ok) {
       return { ok: false, status: access.status, error: access.error }
+    }
+    if (access.value?.channel) {
+      channel = {
+        id: access.value.channel.id,
+        type: access.value.channel.type,
+        serverId: access.value.channel.serverId,
+        parentChannelId: access.value.channel.parentChannelId,
+        parentMessageId: access.value.channel.parentMessageId,
+      }
     }
   }
 
@@ -51,5 +97,6 @@ export async function resolveMessageRefForBot(
     ok: true,
     messageId: message.id,
     channelId: message.channelId,
+    ...(channel ? { channel } : {}),
   }
 }

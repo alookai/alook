@@ -53,7 +53,7 @@ function req(headers: Record<string, string> = { Authorization: "Bearer crk_abc"
 describe("GET /api/community/friends/accepted — bot arm (folds listFriends accepted bucket)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({ userId: "owner_1", machineId: "m_1", agentId: BOT })
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({ userId: "owner_1", machineId: "m_1", agentId: BOT, botUser: { isBot: true, deletedAt: null }, binding: { machineId: "m_1", isActive: true } })
     mockGetUserInternal.mockResolvedValue({ id: BOT, isBot: true, deletedAt: null, ownerUserId: "owner_1" })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", runtime: "claude", isActive: true })
     mockWsDoFetch.mockResolvedValue({ ok: true, json: async () => ({ online: ["u_alice"] }) })

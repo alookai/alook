@@ -111,12 +111,12 @@ export function renderMessageListView(
           alert
           open
           onOpenChange={(open) => { if (!open) controller.closeDeleteDialog() }}
-          title="Delete message?"
-          description={controller.deletingMessage.thread
-            ? "This permanently deletes the message content and attachments. Its side thread replies will remain accessible."
+          title={controller.deletingMessageHasThread ? "Delete message and thread?" : "Delete message?"}
+          description={controller.deletingMessageHasThread
+            ? "This will permanently delete this message and its entire side thread, including all replies inside it. This action cannot be undone."
             : "This permanently deletes the message for everyone in this conversation."}
           error={controller.deletingError}
-          confirmLabel="Delete message"
+          confirmLabel={controller.deletingMessageHasThread ? "Delete message & thread" : "Delete message"}
           loadingLabel="Deleting…"
           loading={controller.deletingPending}
           onConfirm={controller.confirmDeleteMessage}
