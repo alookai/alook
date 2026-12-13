@@ -19,10 +19,10 @@
 }
 
 .sheet h1 {
-  font-family: var(--font-crt);
-  font-size: clamp(56px, 7vw, 80px);
-  font-weight: 400;
-  line-height: 1;
+  font-family: var(--font-heading);
+  font-size: clamp(2.5rem, 5vw, 3.75rem);
+  font-weight: 600;
+  line-height: 1.1;
   text-wrap: balance;
 }
 
@@ -213,9 +213,8 @@
 .kicker {
   color: var(--landing-text-muted);
   font-family: var(--font-dm-mono), var(--font-mono), monospace;
-  font-size: 11px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  font-size: 12px;
+  letter-spacing: 0.02em;
 }
 .sheet .kicker + h1 { margin-top: 12px; }
 

@@ -3,7 +3,7 @@
 .hero { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); align-items: center; gap: 32px; padding-block: 64px 80px; }
 .heroCopy { min-width: 0; }
 .eyebrow { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; color: var(--landing-text-muted); font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.02em; }
-.hero h1 { font-family: var(--font-crt); font-size: clamp(56px, 6.6vw, 96px); font-weight: 400; line-height: 0.98; letter-spacing: -0.025em; }
+.hero h1 { font-family: var(--font-heading); font-size: clamp(2.25rem, 4.4vw, 3.5rem); font-weight: 600; line-height: 1.12; letter-spacing: -0.025em; }
 .intro { max-width: 38ch; margin-top: 24px; font-size: 19px; line-height: 1.6; color: var(--landing-text-muted); }
 .heroActions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-block: 32px 24px; }
 .textLink { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; color: var(--landing-text-muted); font-size: 13px; text-underline-offset: 4px; }
@@ -11,7 +11,7 @@
 .heroMedia { position: relative; isolation: isolate; min-width: 0; padding-block: 48px 24px; }
 .desktop { padding-block: 80px; background: var(--landing-section-bg); scroll-margin-top: 24px; }
 .sectionLead { max-width: 64ch; margin-bottom: 40px; }
-.sectionLead h2, .mobile h2, .browser h2 { font-family: var(--font-crt); font-size: clamp(40px, 4.4vw, 64px); font-weight: 400; line-height: 1.05; letter-spacing: -0.02em; text-wrap: balance; }
+.sectionLead h2, .mobile h2, .browser h2 { font-family: var(--font-heading); font-size: clamp(2rem, 3.6vw, 3rem); font-weight: 600; line-height: 1.14; letter-spacing: -0.02em; text-wrap: balance; }
 .sectionLead > p:last-child, .mobileCopy > p, .browser p:not(.eyebrow) { max-width: 52ch; margin-top: 16px; color: var(--landing-text-muted); line-height: 1.7; }
 .desktopBody { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); align-items: start; gap: 48px; }
 .desktopMedia { position: sticky; top: 32px; overflow: hidden; border: 1px solid var(--landing-border); border-radius: var(--radius); background: var(--background); }
@@ -52,7 +52,7 @@
 }
 @media (max-width: 639px) {
   .hero { grid-template-columns: 1fr; gap: 32px; padding-block: 32px 48px; }
-  .hero h1 { font-size: clamp(48px, 11vw, 72px); }
+  .hero h1 { font-size: clamp(2rem, 8.2vw, 2.375rem); }
   .intro { font-size: 16px; }
   .heroActions { align-items: stretch; flex-direction: column; }
   .heroMedia { margin-inline: -8px; }

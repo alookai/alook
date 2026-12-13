@@ -21,7 +21,12 @@ vi.mock("@/lib/analytics", () => ({
 describe("Compare marketing pages", () => {
   it("renders every comparison entry on /compare with JSON-LD", () => {
     const { container } = render(<CompareHubView />)
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Alook vs\. other AI agents/i)
+    const heading = screen.getByRole("heading", { level: 1 })
+    expect(heading).toHaveTextContent(/Alook vs other agent workspaces/i)
+    expect(heading.querySelector('[data-slot="hand-accent"]')?.textContent).toBe("Alook")
+    expect(container.textContent).not.toMatch(/no credit card needed/i)
+    const hubSublineWords = (container.querySelector("section p:nth-of-type(2)")?.textContent ?? "").trim().split(/\s+/).filter(Boolean)
+    expect(hubSublineWords.length).toBeLessThanOrEqual(20)
     for (const item of COMPARE_PAGES) {
       const link = container.querySelector(`a[href="/compare/${item.slug}"]`)
       expect(link).not.toBeNull()
@@ -39,7 +44,9 @@ describe("Compare marketing pages", () => {
     const page = getComparisonPage("alook-vs-myclaw")!
     const { container } = render(<CompareDetailView page={page} />)
 
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Alook vs MyClaw")
+    const heading = screen.getByRole("heading", { level: 1 })
+    expect(heading).toHaveTextContent("Alook vs MyClaw")
+    expect(heading.querySelector('[data-slot="hand-accent"]')?.textContent).toBe("Alook")
     expect(screen.getByText("Choose Alook when")).toBeVisible()
     expect(screen.getByText("Choose MyClaw when")).toBeVisible()
 
@@ -68,6 +75,8 @@ describe("Compare marketing pages", () => {
       const { container, unmount } = render(<CompareDetailView page={page} />)
       const text = container.textContent ?? ""
       expect(text).not.toContain("`")
+      expect(container.querySelector('h1 [data-slot="hand-accent"]')?.textContent).toBe("Alook")
+      expect(page.heroDescription.trim().split(/\s+/).filter(Boolean).length).toBeLessThanOrEqual(20)
       if (plainEnglishSlugs.has(page.slug)) {
         expect(page.verdictHeading.toLowerCase()).not.toContain("runtime")
         for (const row of page.rows) {

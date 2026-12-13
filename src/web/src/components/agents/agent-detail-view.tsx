@@ -105,7 +105,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
             <span>{agent.vendor} · {agent.category}</span>
           </p>
           <h1 id="agent-hero-heading">
-            {agent.heroLead} <HandAccent>{agent.heroAccent}</HandAccent>
+            Bring <HandAccent>{agent.name.replaceAll(" ", "\u00A0")}</HandAccent> into team chat
           </h1>
           <p className={shared.heroLead}>{agent.heroDescription}</p>
           <div className={shared.heroActions}>
@@ -131,7 +131,6 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
               </Badge>
             ))}
           </div>
-          <p className={styles.heroNote}>Free to use, no credit card needed. Teammates join in any browser.</p>
         </div>
 
         <div className={styles.appPreviewFrame} role="img" aria-label={`Alook channel conversation with ${agent.name}`}>

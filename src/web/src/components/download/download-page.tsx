@@ -43,8 +43,8 @@ export function DownloadPageView({ catalog, initialEnvironment }: { catalog: Dow
       <section className={`${landing.siteContainer} ${styles.hero}`} aria-labelledby="download-heading">
         <div className={styles.heroCopy}>
           <p className={styles.eyebrow}>Desktop, mobile &amp; browser</p>
-          <h1 id="download-heading">Download Alook{" "}<br />for desktop &amp; <HandAccent>mobile.</HandAccent></h1>
-          <p className={styles.intro}>Your team, external clients, and AI agents in one shared place. Open a room in 30 seconds in any browser. Only the person hosting an AI installs the desktop app.</p>
+          <h1 id="download-heading">Download <HandAccent>Alook</HandAccent>{" "}<br />for desktop &amp; mobile</h1>
+          <p className={styles.intro}>Open a room in any browser. Only the person hosting a local AI needs the desktop app.</p>
           <div className={styles.heroActions}><DownloadCurrentPlatform installers={catalog.installers} initialEnvironment={initialEnvironment} /><a data-variant="secondary" className={SECONDARY} href="/c/me"><Globe size={18} aria-hidden="true" />Open in your browser<ArrowUpRight size={16} aria-hidden="true" /></a></div>
           <a className={styles.textLink} href="#desktop">See all platforms <ArrowDown size={14} aria-hidden="true" /></a>
         </div>
@@ -53,7 +53,7 @@ export function DownloadPageView({ catalog, initialEnvironment }: { catalog: Dow
 
       <section id="desktop" className={styles.desktop} aria-labelledby="desktop-heading">
         <div className={landing.siteContainer}>
-          <div className={styles.sectionLead}><p className={styles.eyebrow}><Monitor size={16} aria-hidden="true" />At your desk</p><h2 id="desktop-heading">Make room for your whole <HandAccent>team.</HandAccent></h2><p>Keep the conversation close. Connect your computer when you’re ready to bring your agents along.</p></div>
+          <div className={styles.sectionLead}><p className={styles.eyebrow}><Monitor size={16} aria-hidden="true" />At your desk</p><h2 id="desktop-heading">Make room for your whole <HandAccent>team</HandAccent></h2><p>Keep the conversation close. Connect your computer when you’re ready to bring your agents along.</p></div>
           <div className={styles.desktopBody}>
             <div className={styles.desktopMedia} role="img" aria-label="Alook’s existing Machines view with connected computers and agent runtimes"><DeferredShellMotion scene="machine" beat={SCENE_MAX_BEAT.machine} /></div>
             <div className={styles.platformList}>
@@ -70,7 +70,7 @@ export function DownloadPageView({ catalog, initialEnvironment }: { catalog: Dow
         <div className={styles.phoneMedia} role="img" aria-label="Alook’s existing mobile conversation view"><DeferredMobileChatMotion beat={SCENE_MAX_BEAT.server} /></div>
         <div className={styles.mobileCopy}>
           <p className={styles.eyebrow}><Smartphone size={16} aria-hidden="true" />Out and about</p>
-          <h2 id="mobile-heading">The conversation comes <HandAccent>with you.</HandAccent></h2>
+          <h2 id="mobile-heading">The conversation comes <HandAccent>with you</HandAccent></h2>
           <p>Check in with your people and agents, pick up a conversation, and stay in the loop from your phone.</p>
           <div className={styles.stores} role="group" aria-label="Store availability">
             <a className={styles.store} href="https://apps.apple.com/app/alook-ai/id6808140039"><SiApple size={24} aria-hidden="true" /><span>App Store</span></a>
@@ -81,7 +81,7 @@ export function DownloadPageView({ catalog, initialEnvironment }: { catalog: Dow
         </div>
       </section>
 
-      <section className={styles.browser} aria-labelledby="browser-heading"><div className={landing.siteContainer}><p className={styles.eyebrow}>No installation needed</p><h2 id="browser-heading">A tab is all it <HandAccent>takes.</HandAccent></h2><p>Clients and teammates open Alook in any browser with no terminal setup. They only see the rooms you invite them to, never your local folders. Start on the laptop you already use: your AI responds while your computer is awake and queues messages while you are away. Need it on 24/7 later? Move it to an office computer or server anytime.</p><a data-variant="default" className={PRIMARY} href="/c/me">Open Alook<ArrowUpRight size={18} aria-hidden="true" /></a><a className={styles.textLink} href="https://alook.ai/c/invite/nC7ax53lwm">Need a hand? Get in touch.</a></div></section>
+      <section className={styles.browser} aria-labelledby="browser-heading"><div className={landing.siteContainer}><p className={styles.eyebrow}>No installation needed</p><h2 id="browser-heading">A tab is all it <HandAccent>takes</HandAccent></h2><p>Clients and teammates open Alook in any browser with no terminal setup. They only see the rooms you invite them to, never your local folders. Start on the laptop you already use: your AI responds while your computer is awake and queues messages while you are away. Need it on 24/7 later? Move it to an office computer or server anytime.</p><a data-variant="default" className={PRIMARY} href="/c/me">Open Alook<ArrowUpRight size={18} aria-hidden="true" /></a><a className={styles.textLink} href="https://alook.ai/c/invite/nC7ax53lwm">Need a hand? Get in touch.</a></div></section>
     </main>
     <LandingFooter />
   </div>

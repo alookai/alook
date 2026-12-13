@@ -32,6 +32,14 @@ describe("complete server-rendered download page", () => {
     const { window } = new JSDOM(html)
     try {
       const document = window.document
+      const heading = document.querySelector("h1")!
+      expect(heading.textContent?.replace(/\s+/g, " ").trim()).toBe("Download Alook for desktop & mobile")
+      expect(heading.querySelector('[data-slot="hand-accent"]')?.textContent).toBe("Alook")
+      for (const accent of document.querySelectorAll('h2 [data-slot="hand-accent"]')) {
+        expect(accent.textContent).not.toMatch(/\.$/)
+      }
+      const introWords = (document.querySelector("section p:nth-of-type(2)")?.textContent ?? "").trim().split(/\s+/).filter(Boolean)
+      expect(introWords.length).toBeLessThanOrEqual(20)
       const devices = document.querySelector('[role="group"][aria-label="Alook on desktop and mobile"]')!
       expect(devices.querySelectorAll('img[src^="/download/character-"]')).toHaveLength(4)
       expect(document.querySelectorAll('img[src^="/download/character-"]')).toHaveLength(4)

@@ -11,13 +11,6 @@
   padding-top: 28px;
 }
 
-.heroNote {
-  margin-top: 12px;
-  color: var(--landing-text-muted);
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
 /* Real Alook app shell preview frame matching /download */
 .appPreviewFrame {
   min-width: 0;

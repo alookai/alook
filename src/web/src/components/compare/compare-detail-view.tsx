@@ -59,7 +59,7 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
         <div className={shared.heroCopy}>
           <p className={shared.eyebrow}>Side-by-side comparison</p>
           <h1 id="compare-hero-heading">
-            {page.heroLead} <HandAccent>{page.heroAccent}</HandAccent>
+            <HandAccent>Alook</HandAccent> vs {page.competitorName}
           </h1>
           <p className={shared.heroLead}>{page.heroDescription}</p>
           <div className={shared.heroActions}>
