@@ -1,5 +1,5 @@
 
-import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, communityMessageProfileIds, DECISION_CARD_MESSAGE_TYPE, queries, type CommunityContract, type Database, type MentionType, type CommunityMessageResource, type CommunityMessageAttachment } from "@alook/shared"
+import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, communityMessageProfileIds, DECISION_CARD_MESSAGE_TYPE, queries, stripPiiRedactionFilterMetadataFromEmbeds, type CommunityContract, type Database, type MentionType, type CommunityMessageResource, type CommunityMessageAttachment } from "@alook/shared"
 import type { BotCreationPayload, BotTriggerRequestPayload, FriendApprovalPayload, ServerSetupPayload } from "@alook/shared"
 
 import { readCommunityResourceProfiles, type CommunityResourceProfileReader } from "./resource-profiles.server"
@@ -9,7 +9,7 @@ import { groupAttachments, groupReactions } from "../messages/messages"
 import type { Reaction } from "../models/message"
 
 export type MessagePayloadRow = Pick<Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInScope>>[number],
-  "id" | "authorId" | "authorName" | "authorImage" | "authorAvatarVersion" | "mentionType" | "replyToId" | "seq" | "createdAt"> & { content: string | null; type: string | null; embeds: unknown; clientNonce?: string | null; friendshipId?: string | null; deletedAt?: string | null }
+  "id" | "authorId" | "authorName" | "authorImage" | "authorAvatarVersion" | "mentionType" | "replyToId" | "seq" | "createdAt"> & { content: string | null; type: string | null; embeds: unknown; authorOwnerUserId?: string | null; clientNonce?: string | null; friendshipId?: string | null; deletedAt?: string | null }
 
 type ReplyIdentity = Pick<MessagePayloadRow, "id" | "authorId" | "authorName" | "deletedAt">
 
@@ -74,7 +74,12 @@ export type ApiMessageContext = {
   dismissedQuestionMessageIds?: ReadonlySet<string>
 }
 
-type MessageContextOptions = { skipEmpty?: boolean; rootReactions?: boolean; rootMessages?: readonly (Pick<MessagePayloadRow, "id" | "type" | "friendshipId"> & { channelId?: string })[] }
+type MessageContextOptions = {
+  skipEmpty?: boolean
+  rootReactions?: boolean
+  rootMessages?: readonly (Pick<MessagePayloadRow, "id" | "type" | "friendshipId"> & { channelId?: string })[]
+  preservePiiMetadataForWsDelivery?: boolean
+}
 
 async function hydrateDecisionCardRespondersByChannel(
   db: Database,
@@ -145,7 +150,9 @@ export async function loadApiMessageContext(db: Database, userId: string, ids: s
     const replyMap = new Map(replies.filter(reply => reply.channelId === channelId).map(reply => [reply.id, reply]))
     const context: ApiMessageContext = { viewerId: userId, attachmentsByMessage, reactionsByMessage, replyMap, approvalByMessageId, botCreationByMessageId, serverSetupByMessageId, botTriggerByMessageId, respondedUserIdsByMessageId, dismissedQuestionMessageIds }
     context.relatedMessages = [...replyMap.values()].filter(reply => !reply.deletedAt && !ids.includes(reply.id)).map(reply => {
-      const resource = mapMessageForApi(reply, context, BUSINESS_SCHEMA_VERSION, channelId)
+      const resource = options.preservePiiMetadataForWsDelivery
+        ? mapMessageResource(reply, context, channelId, null, { stripPiiFilterMetadata: false })
+        : mapMessageForApi(reply, context, BUSINESS_SCHEMA_VERSION, channelId)
       delete resource.replyTo
       return resource
     })
@@ -174,12 +181,39 @@ export async function readCommunityMessageResource(db: Database, userId: string,
 // in message-wire-type so cross-scope feeds (Mentions/Marked) use the exact
 // same DB-to-wire normalization as channel message responses.
 
-export function mapMessageForApi(row: MessagePayloadRow, ctx: ApiMessageContext, contract: number = BUSINESS_SCHEMA_VERSION, channelId?: string) {
-  if (contract !== BUSINESS_SCHEMA_VERSION) throw new Error("Message resource protocol mismatch")
-  return mapMessageResource(row, ctx, channelId, row.authorId === ctx.viewerId ? row.clientNonce ?? null : null)
+function canViewerSeePiiFilterMetadata(
+  row: { authorOwnerUserId?: string | null },
+  viewerId: string | undefined,
+): boolean {
+  return Boolean(viewerId && row.authorOwnerUserId && row.authorOwnerUserId === viewerId)
 }
 
-function mapMessageResource(row: MessagePayloadRow, ctx: Omit<ApiMessageContext, "viewerId">, channelId: string | undefined, clientNonce: string | null) {
+export function stripMessageRowPiiFilterMetadataForViewer<
+  T extends { authorOwnerUserId?: string | null; embeds?: unknown },
+>(row: T, viewerId: string | undefined): Omit<T, "authorOwnerUserId"> {
+  const { authorOwnerUserId, ...rest } = row
+  if (!Array.isArray(rest.embeds) || canViewerSeePiiFilterMetadata({ authorOwnerUserId }, viewerId)) {
+    return rest
+  }
+  const stripped = stripPiiRedactionFilterMetadataFromEmbeds(rest.embeds)
+  return stripped === rest.embeds ? rest : { ...rest, embeds: stripped }
+}
+
+export function mapMessageForApi(row: MessagePayloadRow, ctx: ApiMessageContext, contract: number = BUSINESS_SCHEMA_VERSION, channelId?: string) {
+  if (contract !== BUSINESS_SCHEMA_VERSION) throw new Error("Message resource protocol mismatch")
+  const canViewPiiFilterMetadata = canViewerSeePiiFilterMetadata(row, ctx.viewerId)
+  return mapMessageResource(row, ctx, channelId, row.authorId === ctx.viewerId ? row.clientNonce ?? null : null, {
+    stripPiiFilterMetadata: !canViewPiiFilterMetadata,
+  })
+}
+
+function mapMessageResource(
+  row: MessagePayloadRow,
+  ctx: Omit<ApiMessageContext, "viewerId">,
+  channelId: string | undefined,
+  clientNonce: string | null,
+  options?: { stripPiiFilterMetadata?: boolean },
+) {
   const checkedResponders = row.type === DECISION_CARD_MESSAGE_TYPE && ctx.respondedUserIdsByMessageId?.has(row.id)
     ? (ctx.respondedUserIdsByMessageId.get(row.id) ?? []).filter((uid) => uid !== row.authorId)
     : undefined
@@ -187,6 +221,9 @@ function mapMessageResource(row: MessagePayloadRow, ctx: Omit<ApiMessageContext,
     ? ctx.dismissedQuestionMessageIds.has(row.id)
     : undefined
   let embeds: unknown[] | undefined = Array.isArray(row.embeds) ? row.embeds : undefined
+  if (embeds !== undefined && options?.stripPiiFilterMetadata !== false) {
+    embeds = stripPiiRedactionFilterMetadataFromEmbeds(embeds)
+  }
   if (embeds !== undefined && checkedResponders !== undefined) {
     embeds = attachDecisionCardResponders(embeds, checkedResponders)
   }
@@ -262,7 +299,7 @@ export function mapMessageForWs(row: MessagePayloadRow, ctx: WsMessageContext, c
     botCreationByMessageId: ctx.botCreation ? new Map([[row.id, ctx.botCreation]]) : undefined,
     serverSetupByMessageId: ctx.serverSetup ? new Map([[row.id, ctx.serverSetup]]) : undefined,
     botTriggerByMessageId: ctx.botTrigger ? new Map([[row.id, ctx.botTrigger]]) : undefined,
-  }, channelId, ctx.clientNonce ?? row.clientNonce ?? null)
+  }, channelId, ctx.clientNonce ?? row.clientNonce ?? null, { stripPiiFilterMetadata: false })
 }
 
 export async function readCommunityMessageProfiles(db: Database, messages: readonly CommunityMessageResource[], readProfiles: CommunityResourceProfileReader = ids => readCommunityResourceProfiles(db, ids)) {

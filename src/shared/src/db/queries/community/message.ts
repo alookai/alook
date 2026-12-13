@@ -473,12 +473,8 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
   const selectAuthorProfile = data.includeAuthorProfile
     ? db
         .select({
-          id: user.id,
-          name: user.name,
-          email: user.email,
-          discriminator: user.discriminator,
-          image: user.image,
-          avatarVersion: user.avatarVersion,
+          id: user.id, name: user.name, email: user.email, discriminator: user.discriminator,
+          image: user.image, avatarVersion: user.avatarVersion, isBot: user.isBot, ownerUserId: user.ownerUserId,
           profileUserId: communityUserProfile.userId,
           aboutMe: communityUserProfile.aboutMe,
           bannerColor: communityUserProfile.bannerColor,
@@ -513,6 +509,7 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
           : {}),
         avatar: canonicalCommunityUserImage(author.id, author.image, author.avatarVersion),
         avatarVersion: author.avatarVersion,
+        ...(author.isBot ? { kind: "bot" as const, ownerUserId: author.ownerUserId ?? null } : {}),
       }),
     };
   };
@@ -585,6 +582,7 @@ const messageProjection = {
   authorName: user.name,
   authorImage: user.image,
   authorAvatarVersion: user.avatarVersion,
+  authorOwnerUserId: user.ownerUserId,
 } as const;
 
 const listedMessageProjection = {

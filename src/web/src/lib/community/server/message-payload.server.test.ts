@@ -279,3 +279,52 @@ describe("single-message creation payload hydration", () => {
     }
   })
 })
+
+describe("pii_redactions server-side non-owner privacy stripping", () => {
+  const botRow: MessagePayloadRow = {
+    ...baseRow,
+    id: "m_pii",
+    authorId: "bot_cecilia",
+    authorName: "Cecilia",
+    authorOwnerUserId: "u_owner",
+    content: "Contact [REDACTED_EMAIL] and ***",
+    embeds: [
+      {
+        kind: "pii_redactions",
+        spans: [
+          { start: 8, end: 24, filterId: "builtin.emails", filterName: "Email addresses" },
+          { start: 29, end: 32, filterId: "custom.secret", filterName: "Project X Secret" },
+        ],
+      },
+    ],
+  }
+
+  it("preserves filterId and filterName for the bot owner on HTTP reads", () => {
+    const out = mapMessageForApi(botRow, { ...emptyApiCtx, viewerId: "u_owner" }, BUSINESS_SCHEMA_VERSION, "channel")
+    expect(out.embeds).toEqual(botRow.embeds)
+  })
+
+  it("strips filterId and filterName for non-owners, the bot itself, and rows missing authorOwnerUserId (fail-closed)", () => {
+    const expectedStripped = [
+      {
+        kind: "pii_redactions",
+        spans: [
+          { start: 8, end: 24 },
+          { start: 29, end: 32 },
+        ],
+      },
+    ]
+
+    for (const [row, viewerId] of [
+      [botRow, "u_stranger"],
+      [botRow, "bot_cecilia"],
+      [{ ...botRow, authorOwnerUserId: null }, "u_owner"],
+      [{ ...botRow, authorOwnerUserId: undefined }, "u_owner"],
+    ] as const) {
+      const out = mapMessageForApi(row, { ...emptyApiCtx, viewerId }, BUSINESS_SCHEMA_VERSION, "channel")
+      expect(out.embeds).toEqual(expectedStripped)
+      expect(JSON.stringify(out)).not.toContain("Project X Secret")
+      expect(JSON.stringify(out)).not.toContain("custom.secret")
+    }
+  })
+})

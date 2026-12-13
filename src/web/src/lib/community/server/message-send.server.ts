@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { flattenError } from "zod"
-import { queries, withD1Retry, createLogger, CommunityAgentSendRequestSchema, WS_EVENTS, PARTICIPANT_SOURCE, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, communityMessageProfileIds, type AgentWakeCommand, type CommunityAgentCursor, type CommunityCliAckResponse, type CommunityContract, type CommunityResourceProfile } from "@alook/shared"
+import { queries, withD1Retry, createLogger, buildPiiRedactionsEmbed, CommunityAgentSendRequestSchema, WS_EVENTS, PARTICIPANT_SOURCE, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, communityMessageProfileIds, type AgentWakeCommand, type CommunityAgentCursor, type CommunityCliAckResponse, type CommunityContract, type CommunityResourceProfile } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { applyBotAckCursors, mergeAckCursorResults } from "./bot-inbox-ack.server"
 import { mapPostedMessageForApi, readCommunityMessageProfiles } from "./message-payload.server"
@@ -14,6 +14,12 @@ import { preparePagePublication } from "./page-publish.server"
 import { prepareBotDecisionCard } from "./decision-card.server"
 
 const log = createLogger({ service: "community-message-send" })
+
+function mergeSerializedEmbeds(existingJson: string | undefined, extraEmbed: unknown): string {
+  if (!existingJson) return JSON.stringify([extraEmbed])
+  const parsed: unknown = JSON.parse(existingJson)
+  return JSON.stringify(Array.isArray(parsed) ? [...parsed, extraEmbed] : [extraEmbed])
+}
 
 async function resolveHumanLocalWakes(
   db: ReturnType<typeof getDb>,
@@ -320,6 +326,7 @@ export async function handleBotSend(
   })
 
   let pagePublication: Extract<Awaited<ReturnType<typeof preparePagePublication>>, { ok: true }> | undefined
+  let botEmbedsJson: string | undefined
   const createForumOpener = (serverId: string, expectedSeq?: number, skipNoncePrecheck = false) =>
     createMessageWithThread({
       db,
@@ -332,7 +339,8 @@ export async function handleBotSend(
       ...(skipNoncePrecheck ? { skipNoncePrecheck: true } : {}),
       ...(expectedSeq !== undefined ? { expectedSeq } : {}),
       source: "cli",
-      ...(pagePublication ? { embeds: pagePublication.embeds, extraStatementsForMessage: pagePublication.statements } : {}),
+      ...(botEmbedsJson ? { embeds: botEmbedsJson } : {}),
+      ...(pagePublication ? { extraStatementsForMessage: pagePublication.statements } : {}),
     })
 
   const replayResponse = async () => {
@@ -425,6 +433,12 @@ export async function handleBotSend(
     pagePublication = prepared
   }
 
+  botEmbedsJson = pagePublication?.embeds
+  if (!preparedQuestion && body.piiSpans && body.piiSpans.length > 0) {
+    const piiEmbed = buildPiiRedactionsEmbed(body.piiSpans, effectiveContent.length)
+    botEmbedsJson = mergeSerializedEmbeds(botEmbedsJson, piiEmbed)
+  }
+
   if (target.kind === "forum") {
     const created = await createForumOpener(target.serverId, latestSeq, true)
     if (!created.ok) {
@@ -487,7 +501,7 @@ export async function handleBotSend(
       embeds: preparedQuestion.embeds,
       explicitMentionedUserIds: preparedQuestion.explicitMentionedUserIds,
     } : {}),
-    ...(pagePublication ? { embeds: pagePublication.embeds } : {}),
+    ...(!preparedQuestion && botEmbedsJson ? { embeds: botEmbedsJson } : {}),
     ...(extraStatementsForMessage ? { extraStatementsForMessage } : {}),
   })
   if (!result.ok) {

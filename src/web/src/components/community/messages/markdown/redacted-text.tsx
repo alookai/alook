@@ -1,6 +1,7 @@
 "use client"
 
-import { createContext, useCallback, useContext, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react"
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react"
+import type { PiiRedactionSpan } from "@alook/shared"
 import { REDACTED } from "@alook/shared/redaction"
 import { ArrowUpRight } from "@/components/icons/lucide"
 import { Tooltip, TooltipContent } from "@/components/ui/tooltip"
@@ -14,33 +15,62 @@ import {
 import { useCanonicalCommunityIdentity, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { privacyHref } from "@/lib/community/navigation/community-route"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
+import { piiSpanOriginalSlice } from "./pii-sentinel"
 
 export { REDACTED } from "@alook/shared/redaction"
 
 const INTERACTIVE_HOVER_CLOSE_DELAY_MS = 150
 
-const RedactedAuthorContext = createContext<string | undefined>(undefined)
+type RedactedContextValue = {
+  authorId?: string
+  piiSpans?: readonly PiiRedactionSpan[]
+  originalText?: string
+}
+
+const RedactedAuthorContext = createContext<RedactedContextValue>({})
+
+export function useRedactedContext(): RedactedContextValue {
+  return useContext(RedactedAuthorContext)
+}
 
 export function RedactedAuthorProvider({
   authorId,
+  piiSpans,
+  originalText,
   children,
 }: {
   authorId?: string
+  piiSpans?: readonly PiiRedactionSpan[]
+  originalText?: string
   children: ReactNode
 }) {
+  const value = useMemo<RedactedContextValue>(
+    () => ({ authorId, piiSpans, originalText }),
+    [authorId, piiSpans, originalText],
+  )
   return (
-    <RedactedAuthorContext.Provider value={authorId}>
+    <RedactedAuthorContext.Provider value={value}>
       {children}
     </RedactedAuthorContext.Provider>
   )
 }
 
-export function RedactedBadge({ children, authorId }: { children?: ReactNode; authorId?: string }) {
+export function RedactedBadge({
+  children,
+  authorId,
+  piiIdx,
+  "data-pii-idx": dataPiiIdx,
+}: {
+  children?: ReactNode
+  authorId?: string
+  piiIdx?: number
+  "data-pii-idx"?: string
+}) {
   const shareMode = useIsShareImage()
   const canHover = useHoverCapable()
   const registry = useOptionalCommunityDbRegistry()
-  const contextAuthorId = useContext(RedactedAuthorContext)
-  const resolvedAuthorId = authorId ?? contextAuthorId
+  const context = useContext(RedactedAuthorContext)
+  const resolvedAuthorId = authorId ?? context.authorId
   const authorProfile = useCanonicalCommunityIdentity(resolvedAuthorId)
   const { schedule, scheduleAfter, cancel } = useHoverTooltipDelay()
   const [anchorEl, setAnchorEl] = useState<HTMLSpanElement | null>(null)
@@ -55,13 +85,25 @@ export function RedactedBadge({ children, authorId }: { children?: ReactNode; au
     setInsideInteractive(Boolean(el?.closest("a, button")))
   }, [])
 
+  const resolvedPiiIndex = piiIdx !== undefined
+    ? piiIdx
+    : (typeof dataPiiIdx === "string" && /^\d+$/.test(dataPiiIdx) ? Number(dataPiiIdx) : undefined)
+  const piiSpan = resolvedPiiIndex !== undefined ? context.piiSpans?.[resolvedPiiIndex] : undefined
+  const originalSlice = resolvedPiiIndex !== undefined
+    ? piiSpanOriginalSlice(context.piiSpans, context.originalText, resolvedPiiIndex)
+    : undefined
+  const restoredChildren = originalSlice ?? children
+  const canonicalText = originalSlice ?? (typeof children === "string" && children.length > 0 ? children : undefined)
+
   const ownedBotId =
     resolvedAuthorId && isViewerOwnedBotProfile(authorProfile, registry?.accountId)
       ? resolvedAuthorId
       : null
 
   const canTurnOff = !shareMode && Boolean(registry) && Boolean(ownedBotId)
-  const privacyTargetHref = canTurnOff && ownedBotId ? privacyHref(ownedBotId) : null
+  const ownerFilterName = canTurnOff ? piiSpan?.filterName : undefined
+  const ownerFilterId = canTurnOff ? piiSpan?.filterId : undefined
+  const privacyTargetHref = canTurnOff && ownedBotId ? privacyHref(ownedBotId, ownerFilterId) : null
   const keyboardInteractive = canTurnOff && !insideInteractive
 
   const closeTooltip = useCallback(() => {
@@ -168,6 +210,7 @@ export function RedactedBadge({ children, authorId }: { children?: ReactNode; au
       <span
         ref={handleAnchorRef}
         data-redacted
+        data-canonical-text={canonicalText}
         role={keyboardInteractive ? "button" : "img"}
         aria-label="redacted"
         tabIndex={keyboardInteractive ? 0 : undefined}
@@ -191,7 +234,7 @@ export function RedactedBadge({ children, authorId }: { children?: ReactNode; au
               : "",
         ].filter(Boolean).join(" ")}
       >
-        <span aria-hidden className="sr-only">{children}</span>
+        <span aria-hidden className="sr-only">{restoredChildren}</span>
       </span>
       {!shareMode && tooltipOpen && anchorEl && (
         <Tooltip open>
@@ -214,7 +257,9 @@ export function RedactedBadge({ children, authorId }: { children?: ReactNode; au
               canTurnOff ? "pointer-events-auto" : "",
             ].filter(Boolean).join(" ")}
           >
-            <span className="font-medium">Hidden by Privacy Filters</span>
+            <span className="font-medium">
+              {ownerFilterName ? `Hidden by ${ownerFilterName}` : "Hidden by Privacy Filters"}
+            </span>
             <span className="opacity-80">Filtered locally before sending.</span>
             {privacyTargetHref && (
               <a

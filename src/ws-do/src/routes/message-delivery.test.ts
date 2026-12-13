@@ -764,4 +764,132 @@ describe("message delivery route", () => {
       }),
     ])
   })
+
+  it("delivers pii_redactions filterId/filterName ONLY to the bot owner and strips them for all non-owners over WS", async () => {
+    const delivered = new Map<string, InternalBundleBody>()
+    doMock.stubFetch.mockImplementation(async (request: Request) => {
+      const target = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
+      delivered.set(target, await request.clone().json() as InternalBundleBody)
+      return successfulReceipt(request)
+    })
+
+    const piiEmbed = {
+      kind: "pii_redactions",
+      spans: [
+        { start: 6, end: 9, filterId: "custom.proj-x", filterName: "Project X Secret" },
+      ],
+    }
+    const relatedPiiEmbed = {
+      kind: "pii_redactions",
+      spans: [
+        { start: 0, end: 3, filterId: "custom.other-bot", filterName: "Other Owner Secret" },
+      ],
+    }
+    const piiBatch: MessageDeliveryBatch = {
+      communityContract: BUSINESS_SCHEMA_VERSION,
+      messageId: "m-pii-ws",
+      messageEvent: {
+        type: "community:message.create",
+        channelId: "ch-1",
+        serverId: "srv-1",
+        profiles: [
+          { id: "bot-a", name: "BotA", discriminator: "0001", avatar: null, avatarVersion: 0, kind: "bot", ownerUserId: "owner-a" },
+          { id: "bot-b", name: "BotB", discriminator: "0002", avatar: null, avatarVersion: 0, kind: "bot", ownerUserId: "owner-b" },
+        ],
+        message: {
+          id: "m-pii-ws",
+          channelId: "ch-1",
+          seq: 10,
+          authorId: "bot-a",
+          authorName: "BotA",
+          authorAvatarVersion: 0,
+          content: "Value *** redacted",
+          type: "chat",
+          createdAt: "2026-12-13T04:00:00.000Z",
+          replyToId: "m-prev",
+          clientNonce: null,
+          attachments: [],
+          embeds: [piiEmbed],
+        },
+        relatedMessages: [
+          {
+            id: "m-prev",
+            channelId: "ch-1",
+            seq: 9,
+            authorId: "bot-b",
+            authorName: "BotB",
+            authorAvatarVersion: 0,
+            content: "*** prev",
+            type: "chat",
+            createdAt: "2026-12-13T03:59:00.000Z",
+            replyToId: null,
+            clientNonce: null,
+            attachments: [],
+            embeds: [relatedPiiEmbed],
+          },
+        ],
+      },
+      contentUserIds: ["owner-a", "owner-b", "stranger-1", "stranger-2"],
+      unreadPlainUserIds: [],
+      unreadMentionUserIds: [],
+      mentionUserIds: [],
+    }
+
+    const res = await handler.fetch(await deliveryRequest(piiBatch), env as never)
+    expect(res.status).toBe(200)
+
+    const getMsgEvent = (uid: string) =>
+      delivered.get(uid)!.events.find((e) => e.type === "community:message.create") as {
+        message: { embeds?: unknown[] }
+        relatedMessages?: Array<{ embeds?: unknown[] }>
+      }
+
+    // owner-a sees BotA's filterName/filterId, but NOT BotB's filterName/filterId on relatedMessages.
+    expect(getMsgEvent("owner-a").message.embeds).toEqual([piiEmbed])
+    expect(getMsgEvent("owner-a").relatedMessages?.[0]?.embeds).toEqual([
+      { kind: "pii_redactions", spans: [{ start: 0, end: 3 }] },
+    ])
+    expect(JSON.stringify(getMsgEvent("owner-a"))).not.toContain("Other Owner Secret")
+
+    // owner-b sees BotB's relatedMessage metadata, but NOT BotA's main message metadata.
+    expect(getMsgEvent("owner-b").message.embeds).toEqual([
+      { kind: "pii_redactions", spans: [{ start: 6, end: 9 }] },
+    ])
+    expect(getMsgEvent("owner-b").relatedMessages?.[0]?.embeds).toEqual([relatedPiiEmbed])
+    expect(JSON.stringify(getMsgEvent("owner-b"))).not.toContain("Project X Secret")
+
+    // Non-owners never receive ANY filterId/filterName.
+    for (const stranger of ["stranger-1", "stranger-2"]) {
+      const ev = getMsgEvent(stranger)
+      expect(ev.message.embeds).toEqual([{ kind: "pii_redactions", spans: [{ start: 6, end: 9 }] }])
+      expect(ev.relatedMessages?.[0]?.embeds).toEqual([{ kind: "pii_redactions", spans: [{ start: 0, end: 3 }] }])
+      const serialized = JSON.stringify(ev)
+      expect(serialized).not.toContain("Project X Secret")
+      expect(serialized).not.toContain("Other Owner Secret")
+      expect(serialized).not.toContain("custom.proj-x")
+    }
+
+    // Fail-closed: when ownerUserId is missing on profile, NOBODY gets filter metadata.
+    delivered.clear()
+    const missingOwnerBatch: MessageDeliveryBatch = {
+      ...piiBatch,
+      messageId: "m-pii-ws-no-owner",
+      messageEvent: {
+        ...piiBatch.messageEvent,
+        profiles: [
+          { id: "bot-a", name: "BotA", discriminator: "0001", avatar: null, avatarVersion: 0, kind: "bot", ownerUserId: null },
+          { id: "bot-b", name: "BotB", discriminator: "0002", avatar: null, avatarVersion: 0 },
+        ],
+        message: { ...piiBatch.messageEvent.message, id: "m-pii-ws-no-owner" },
+      },
+      contentUserIds: ["owner-a", "stranger-1"],
+    }
+    const failClosedRes = await handler.fetch(await deliveryRequest(missingOwnerBatch), env as never)
+    expect(failClosedRes.status).toBe(200)
+    for (const uid of ["owner-a", "stranger-1"]) {
+      const serialized = JSON.stringify(getMsgEvent(uid))
+      expect(serialized).not.toContain("Project X Secret")
+      expect(serialized).not.toContain("Other Owner Secret")
+    }
+  })
 })

@@ -184,7 +184,9 @@ export function BotMarkStickerView({
                   const location = locationChannel
                     ? `${locationPrefix} · ${locationChannel}`
                     : locationPrefix
-                  const content = mark.m.content?.trim() ? mark.m.content : "Empty message"
+                  const rawContent = mark.m.content
+                  const hasContent = typeof rawContent === "string" && rawContent.trim().length > 0
+                  const content = hasContent ? rawContent : "Empty message"
                   const noteText = mark.note?.trim() ?? ""
                   const hasLongNote = noteText ? isLongNote(noteText) : false
                   const noteExpanded = expandedNotes.has(mark.id)
@@ -260,7 +262,7 @@ export function BotMarkStickerView({
                           </div>
                         </div>
                         <div className={styles.markedBody}>
-                          <MessageBody text={content} authorId={mark.m.authorId} />
+                          <MessageBody text={content} authorId={mark.m.authorId} piiSpans={hasContent ? mark.m.piiSpans : undefined} />
                         </div>
                       </div>
                     </article>

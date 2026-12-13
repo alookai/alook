@@ -2,9 +2,10 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, sta
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { PiiPluginSchema, PiiPreviewTextSchema, PiiErrorCodeSchema, PII_MAX_PLUGINS, PII_SOURCE_MAX_BYTES, PII_TEXT_MAX_BYTES, type PiiLocalRequest, type PiiOperation, type PiiResult, type PiiSnapshot } from "@alook/shared";
+import { PiiPluginSchema, PiiPreviewTextSchema, PiiErrorCodeSchema, PII_MAX_PLUGINS, PII_SOURCE_MAX_BYTES, PII_TEXT_MAX_BYTES, type PiiLocalRequest, type PiiOperation, type PiiRedactionInputSpan, type PiiResult, type PiiSnapshot } from "@alook/shared";
 import { PII_DEFAULTS } from "./defaults.js";
 import { compilePiiSource, PiiError, PiiRunner } from "./evaluator.js";
+import { computePiiSpans } from "./span-attribution.js";
 
 const storedPlugin = PiiPluginSchema.extend({ source: z.string().min(1).max(PII_SOURCE_MAX_BYTES) });
 const storedPipeline = z.strictObject({ version: z.literal(1), revision: z.number().int().nonnegative(), plugins: z.array(storedPlugin).max(PII_MAX_PLUGINS) });
@@ -119,7 +120,7 @@ export class PiiStore {
     return this.run(pipeline, text);
   }
 
-  async filterWithResult(botId: string, text: string): Promise<{ text: string; triggeredFilters: { id: string; name: string }[] }> {
+  async filterWithResult(botId: string, text: string): Promise<{ text: string; triggeredFilters: { id: string; name: string }[]; spans?: PiiRedactionInputSpan[] }> {
     const pipeline = this.read(botId);
     return this.filterPipelineWithResult(pipeline, text);
   }
@@ -143,10 +144,30 @@ export class PiiStore {
 
   private async filterPipelineWithResult(pipeline: Pipeline, text: string) {
     const result = await this.runWithResult(pipeline, text);
-    return { text: result.text, triggeredFilters: result.triggers.filter(trigger => trigger.triggered).map(trigger => {
-      const plugin = pipeline.plugins.find(plugin => plugin.id === trigger.pluginId)!;
-      return { id: plugin.id, name: plugin.name };
-    }) };
+    const pluginById = new Map(pipeline.plugins.map((plugin) => [plugin.id, plugin]));
+    const triggeredFilters = result.triggers
+      .filter((trigger) => trigger.triggered)
+      .map((trigger) => {
+        const plugin = pluginById.get(trigger.pluginId)!;
+        return { id: plugin.id, name: plugin.name };
+      });
+    const steps = result.steps && result.steps.length > 0
+      ? result.steps.map((step) => {
+          const plugin = pluginById.get(step.pluginId)!;
+          return {
+            pluginId: plugin.id,
+            pluginName: plugin.name,
+            triggered: step.triggered,
+            after: step.after,
+          };
+        })
+      : [];
+    const spans = steps.length > 0 ? computePiiSpans(text, steps) : [];
+    return {
+      text: result.text,
+      triggeredFilters,
+      ...(spans.length > 0 ? { spans } : {}),
+    };
   }
 
   private run(pipeline: Pipeline, text: string): Promise<string> {
@@ -166,6 +187,6 @@ export class PiiStore {
   }
 
   private runWithResult(pipeline: Pipeline, text: string) {
-    return this.runner.evaluateWithResult(this.compiledPlugins(pipeline), text);
+    return this.runner.evaluateWithSteps(this.compiledPlugins(pipeline), text);
   }
 }

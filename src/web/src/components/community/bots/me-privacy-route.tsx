@@ -10,14 +10,21 @@ export default function MePrivacyPage() {
   const handlers = useUiHandlers()
   const { router, searchParams } = useCommunityModuleLocation()
   const requestedBotId = searchParams.get("bot")?.trim() || undefined
+  const requestedFilterId = searchParams.get("filter")?.trim() || undefined
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <HomeMobileHeader title="Privacy" onBack={() => handlers.goBackMobile?.()} />
       <BotPiiView
         requestedBotId={requestedBotId}
+        requestedFilterId={requestedFilterId}
         onSelectBot={(botId) => {
-          if (botId !== requestedBotId) {
+          if (botId !== requestedBotId || requestedFilterId) {
             router.replace(privacyHref(botId))
+          }
+        }}
+        onDismissFilterHighlight={(botId) => {
+          if (requestedFilterId) {
+            router.replace(privacyHref(botId ?? requestedBotId))
           }
         }}
       />

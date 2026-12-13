@@ -34,6 +34,8 @@ import { cn } from "@/lib/utils"
 import { OpenAILogo } from "@/components/brand/provider-logo"
 import { AlookLogoMark } from "../../../brand/alook-logo-mark"
 import { MessageExternalLink } from "./message-external-link"
+import { restorePiiSentinelsInHref, restorePiiSentinelsToOriginal } from "./pii-sentinel"
+import { useRedactedContext } from "./redacted-text"
 
 const ICONS = {
   github: SiGithub,
@@ -71,20 +73,29 @@ type PlatformLinkBadgeProps = ComponentPropsWithoutRef<"a"> & {
 export function PlatformLinkBadge({
   children,
   className,
-  href,
+  href: rawHref,
+  title: rawTitle,
   node: _node,
   ...props
 }: PlatformLinkBadgeProps) {
+  const { piiSpans, originalText } = useRedactedContext()
+  const href = restorePiiSentinelsInHref(rawHref, piiSpans, originalText)
+  const title = typeof rawTitle === "string"
+    ? restorePiiSentinelsToOriginal(rawTitle, piiSpans, originalText)
+    : rawTitle
   const platform = matchPlatformLink(href)
   const visibleLabel = typeof children === "string" ? children.trim() : ""
   if (!platform) {
-    const fallbackLabel = visibleLabel && visibleLabel !== href
-      ? `${visibleLabel} — Link: ${href}`
-      : `Link: ${href}`
+    const fallbackLabel = href
+      ? visibleLabel && visibleLabel !== href
+        ? `${visibleLabel} — Link: ${href}`
+        : `Link: ${href}`
+      : (visibleLabel || undefined)
     return (
       <MessageExternalLink
         {...props}
         href={href}
+        title={title}
         className={cn("platform-link-badge", className)}
         data-platform-link="generic"
         aria-label={props["aria-label"] ?? fallbackLabel}
@@ -124,6 +135,7 @@ export function PlatformLinkBadge({
     <MessageExternalLink
       {...props}
       href={href}
+      title={title}
       className={cn("platform-link-badge", className)}
       data-platform-link={platform.kind}
       aria-label={props["aria-label"] ?? platformAriaLabel}

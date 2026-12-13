@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, extractBotErrorFromEmbeds, extractDecisionCardFromEmbeds, extractForwardedMessageFromEmbeds, messagePreview, type CommunityMessageResource } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, extractBotErrorFromEmbeds, extractDecisionCardFromEmbeds, extractForwardedMessageFromEmbeds, extractPiiRedactionsFromEmbeds, messagePreview, type CommunityMessageResource } from "@alook/shared"
 import { MessageEmbedSchema, type Msg, type CanonicalMessage } from "@/lib/community/models/message"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { presentMessageAttachment } from "@/lib/community/media/attachment-presentation"
@@ -21,7 +21,7 @@ function projectEmbed(value: unknown): UiEmbed | undefined {
   return parsed.success ? omitUndefined(parsed.data) : undefined
 }
 
-type RichContentProjection = Pick<Msg, "attachments" | "embeds" | "pages" | "decisionCard" | "botError" | "forwarded">
+type RichContentProjection = Pick<Msg, "attachments" | "embeds" | "pages" | "decisionCard" | "botError" | "forwarded" | "piiSpans">
 const NO_REPLY_TARGET: object = {}
 const richContentCache = new WeakMap<CommunityMessageResource, RichContentProjection>()
 const presentedMessageCache = new WeakMap<CommunityMessageResource, WeakMap<object, Msg>>()
@@ -34,7 +34,8 @@ function projectMessageRichContent(value: CommunityMessageResource): RichContent
   const extractedPages = extractAlookPagesFromEmbeds(extracted.otherEmbeds)
   const extractedBotError = extractBotErrorFromEmbeds(extractedPages.otherEmbeds)
   const extractedForward = extractForwardedMessageFromEmbeds(extractedBotError.otherEmbeds)
-  const genericEmbeds = extractedForward.otherEmbeds.flatMap((entry) => {
+  const extractedPii = extractPiiRedactionsFromEmbeds(extractedForward.otherEmbeds)
+  const genericEmbeds = extractedPii.otherEmbeds.flatMap((entry) => {
     const embed = projectEmbed(entry)
     return embed ? [embed] : []
   })
@@ -47,6 +48,7 @@ function projectMessageRichContent(value: CommunityMessageResource): RichContent
     ...(extracted.card ? { decisionCard: extracted.card } : {}),
     ...(extractedBotError.card ? { botError: extractedBotError.card } : {}),
     ...(extractedForward.card ? { forwarded: extractedForward.card } : {}),
+    ...(extractedPii.redactions ? { piiSpans: extractedPii.redactions.spans } : {}),
   }
   richContentCache.set(value, projected)
   return projected

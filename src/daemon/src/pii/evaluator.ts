@@ -96,9 +96,10 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
       throw 0;
     }
   };
-  const runOne = (plugins, input, send) => {
+  const runOne = (plugins, input, send, includeSteps) => {
     let text = input;
     const triggers = [];
+    const steps = includeSteps ? [] : undefined;
     for (const plugin of plugins) {
       send({ active: plugin.id });
       let entry;
@@ -136,8 +137,12 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
         if (output.dirty) {
           disposeSandbox(plugin.code);
         }
+        const prevText = text;
         text = output.text;
         triggers.push({ pluginId: plugin.id, triggered: output.triggered, ...(output.legacy ? { legacy: true } : {}) });
+        if (steps && text !== prevText) {
+          steps.push({ pluginId: plugin.id, triggered: output.triggered, after: text });
+        }
         if (Buffer.byteLength(text, "utf8") > 64 * 1024) {
           disposeSandbox(plugin.code);
           send({ error: "PII_OUTPUT_TOO_LARGE", pluginId: plugin.id });
@@ -156,21 +161,21 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
         }
       }
     }
-    return { text, triggers };
+    return steps ? { text, triggers, steps } : { text, triggers };
   };
-  parentPort.on("message", ({ taskId, plugins, text: input, texts }) => {
+  parentPort.on("message", ({ taskId, plugins, text: input, texts, includeSteps }) => {
     const send = message => parentPort.postMessage({ ...message, taskId });
     if (Array.isArray(texts)) {
       const results = [];
       for (const item of texts) {
-        const res = runOne(plugins, item, send);
+        const res = runOne(plugins, item, send, false);
         if (!res) return;
         results.push(res);
       }
       send({ results });
       return;
     }
-    const res = runOne(plugins, input, send);
+    const res = runOne(plugins, input, send, Boolean(includeSteps));
     if (!res) return;
     send(res);
   });
@@ -179,7 +184,12 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
 `;
 
 type CompiledPlugin = { id: string; code: string };
-export type PiiEvaluation = { text: string; triggers: { pluginId: string; triggered: boolean; legacy?: true }[] };
+export type PiiEvaluationStep = { pluginId: string; triggered: boolean; after: string };
+export type PiiEvaluation = {
+  text: string;
+  triggers: { pluginId: string; triggered: boolean; legacy?: true }[];
+  steps?: PiiEvaluationStep[];
+};
 
 export class PiiRunner {
   private worker: Worker | undefined;
@@ -195,7 +205,13 @@ export class PiiRunner {
 
   evaluateWithResult(plugins: readonly CompiledPlugin[], text: string): Promise<PiiEvaluation> {
     return this.enqueue(() =>
-      plugins.length === 0 ? Promise.resolve({ text, triggers: [] }) : this.execute(plugins, text),
+      plugins.length === 0 ? Promise.resolve({ text, triggers: [] }) : this.execute(plugins, text, false),
+    );
+  }
+
+  evaluateWithSteps(plugins: readonly CompiledPlugin[], text: string): Promise<PiiEvaluation> {
+    return this.enqueue(() =>
+      plugins.length === 0 ? Promise.resolve({ text, triggers: [], steps: [] }) : this.execute(plugins, text, true),
     );
   }
 
@@ -236,11 +252,11 @@ export class PiiRunner {
     await this.tail;
   }
 
-  private execute(plugins: readonly CompiledPlugin[], text: string): Promise<PiiEvaluation> {
+  private execute(plugins: readonly CompiledPlugin[], text: string, includeSteps: boolean): Promise<PiiEvaluation> {
     return this.runWorkerTask(
-      (taskId) => ({ taskId, plugins, text }),
+      (taskId) => ({ taskId, plugins, text, ...(includeSteps ? { includeSteps: true } : {}) }),
       (message) => (typeof message.text === "string" && Array.isArray(message.triggers)
-        ? { text: message.text, triggers: message.triggers }
+        ? { text: message.text, triggers: message.triggers, ...(includeSteps && Array.isArray(message.steps) ? { steps: message.steps } : {}) }
         : undefined),
     );
   }
@@ -268,6 +284,7 @@ export class PiiRunner {
       pluginId?: string;
       text?: string;
       triggers?: PiiEvaluation["triggers"];
+      steps?: PiiEvaluationStep[];
       results?: PiiEvaluation[];
     }) => T | undefined,
   ): Promise<T> {
@@ -327,6 +344,7 @@ export class PiiRunner {
         pluginId?: string;
         text?: string;
         triggers?: PiiEvaluation["triggers"];
+        steps?: PiiEvaluationStep[];
         results?: PiiEvaluation[];
       }) => {
         if (message.ready) { this.ready = true; start(); }

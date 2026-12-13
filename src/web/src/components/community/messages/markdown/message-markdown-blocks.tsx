@@ -24,14 +24,7 @@ import {
   type StreamdownProps,
 } from "streamdown"
 import { ChevronsDownUp, ChevronsUpDown, Quote } from "lucide-react"
-import {
-  Check,
-  Copy,
-  Maximize2,
-  MinusIcon,
-  PlusIcon,
-  RotateCcwIcon,
-} from "@/components/icons/lucide"
+import { Check, Copy, Maximize2, MinusIcon, PlusIcon, RotateCcwIcon } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { IconButton } from "@/components/ui/icon-button"
@@ -57,6 +50,8 @@ import { cn } from "@/lib/utils"
 import { useUiHandlers } from "@/stores/community"
 import { ChannelRefPill } from "./channel-ref-pill"
 import { CodeBlockSheet } from "../media/code-block-sheet"
+import { restorePiiSentinelsToOriginal } from "./pii-sentinel"
+import { useRedactedContext } from "./redacted-text"
 import {
   classifyInlineTableOneLineColumns,
   TableBlockSheet,
@@ -825,12 +820,9 @@ function MermaidFullscreenCanvas({
   )
 }
 
-function MarkdownMermaidBlock({
-  chart,
-  plugin,
-  storageKey,
-}: {
+function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
   chart: string
+  restoredChart: string
   plugin: DiagramPlugin
   storageKey: string | null
 }) {
@@ -842,13 +834,7 @@ function MarkdownMermaidBlock({
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const { copied, copyText } = useCopyFeedback()
   const { svg, error, loading, retry } = useMermaidDiagram(plugin, chart, shareMode)
-  const hasOverflow = useBlockVerticalOverflow(
-    viewportRef,
-    effectiveExpanded,
-    undefined,
-    svg ?? chart,
-    MERMAID_COLLAPSED_MAX_HEIGHT_PX,
-  )
+  const hasOverflow = useBlockVerticalOverflow(viewportRef, effectiveExpanded, undefined, svg ?? restoredChart, MERMAID_COLLAPSED_MAX_HEIGHT_PX)
   const markup = useMemo(() => (svg ? { __html: svg } : null), [svg])
 
   return (
@@ -869,7 +855,7 @@ function MarkdownMermaidBlock({
           <MessageBlockActionButton
             label="Quote block"
             onClick={() => {
-              const payload = buildMermaidBlockQuote(chart)
+              const payload = buildMermaidBlockQuote(restoredChart)
               if (payload) onQuoteBlock(payload)
             }}
           >
@@ -878,7 +864,7 @@ function MarkdownMermaidBlock({
         )}
         <MessageBlockActionButton
           label={copied ? "Copied" : "Copy diagram source"}
-          onClick={() => void copyText(chart)}
+          onClick={() => void copyText(restoredChart)}
         >
           {copied ? <Check /> : <Copy />}
         </MessageBlockActionButton>
@@ -942,7 +928,7 @@ function MarkdownMermaidBlock({
               contentClassName="w-max min-w-full p-2"
             >
               <pre className="font-mono text-xs text-foreground">
-                {chart}
+                {restoredChart}
               </pre>
             </ScrollArea>
           </div>
@@ -977,6 +963,7 @@ export function MarkdownCodeOrMermaidBlock({
   const { plugins, messageId } = useContext(MessageMarkdownContext)
   const { lineNumbers: defaultLineNumbers } = useContext(StreamdownContext)
   const isIncomplete = useIsCodeFenceIncomplete()
+  const { piiSpans, originalText } = useRedactedContext()
 
   if (!("data-block" in props)) {
     return (
@@ -993,10 +980,11 @@ export function MarkdownCodeOrMermaidBlock({
   const languageMatch = className?.match(LANGUAGE_RE)
   const language = languageMatch?.[1] ?? ""
   const code = extractCodeText(children)
+  const restoredCode = restorePiiSentinelsToOriginal(code, piiSpans, originalText)
 
   if (language === "mermaid" && plugins?.mermaid) {
-    const storageKey = resolveBlockStorageKey(messageId, "mermaid", node, code)
-    return <MarkdownMermaidBlock chart={code} plugin={plugins.mermaid} storageKey={storageKey} />
+    const storageKey = resolveBlockStorageKey(messageId, "mermaid", node, restoredCode)
+    return <MarkdownMermaidBlock chart={code} restoredChart={restoredCode} plugin={plugins.mermaid} storageKey={storageKey} />
   }
 
   const metastring = typeof node?.properties?.metastring === "string"
@@ -1007,11 +995,11 @@ export function MarkdownCodeOrMermaidBlock({
   const startLine = parsedStartLine !== undefined && parsedStartLine >= 1 ? parsedStartLine : undefined
   const lineNumbers = !(metastring ? NO_LINE_NUMBERS_RE.test(metastring) : false) && defaultLineNumbers !== false
   const { "data-block": _dataBlock, ...rest } = props
-  const storageKey = resolveBlockStorageKey(messageId, "code", node, `${language}\0${code}`)
+  const storageKey = resolveBlockStorageKey(messageId, "code", node, `${language}\0${restoredCode}`)
 
   return (
     <MarkdownCodeBlock
-      code={code}
+      code={restoredCode}
       language={language}
       className={className}
       isIncomplete={isIncomplete}

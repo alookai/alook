@@ -44,7 +44,13 @@ vi.mock("@/hooks/community/use-bot-pii", () => ({
   useBotPii: (botId: string, machineId: string, online: boolean) => {
     mocks.useBotPii(botId, machineId, online)
     return {
-      snapshot: { revision: 0, plugins: [] },
+      snapshot: {
+        revision: 0,
+        plugins: [
+          { id: "builtin.emails", name: "Email addresses", description: "Masks emails", enabled: true },
+          { id: "custom.secret", name: "Project X Secret", description: "Masks secret", enabled: true },
+        ],
+      },
       pending: false,
       previewPending: false,
       preview: vi.fn(),
@@ -117,6 +123,35 @@ describe("MePrivacyPage", () => {
 
     view.rerender(renderAt("/c/me/privacy?bot=deleted-bot"))
     expect(screen.getByTestId("pii-bot-select")).toHaveTextContent("Alli")
+    view.unmount()
+  })
+
+  it("deep-links via ?bot=&filter=, highlights exact filter, clears highlight on toggle or bot switch, and ignores unknown filters", async () => {
+    const user = setupUser()
+    const view = render(renderAt("/c/me/privacy?bot=bot-moose&filter=custom.secret"))
+
+    expect(screen.getByTestId("pii-bot-select")).toHaveTextContent("Moose")
+    expect(screen.getByTestId("pii-plugin-custom.secret")).toHaveAttribute("data-highlighted", "true")
+    expect(screen.getByTestId("pii-plugin-builtin.emails")).not.toHaveAttribute("data-highlighted")
+
+    // Switching bots clears ?filter= from URL and removes highlight.
+    await user.click(screen.getByTestId("pii-bot-select"))
+    await user.click(await screen.findByRole("option", { name: "Alli" }))
+    expect(mocks.replace).toHaveBeenLastCalledWith("/c/me/privacy?bot=bot-alli")
+    view.rerender(renderAt("/c/me/privacy?bot=bot-alli"))
+    expect(screen.getByTestId("pii-plugin-custom.secret")).not.toHaveAttribute("data-highlighted")
+
+    // Re-navigating to the same ?bot=&filter= re-arms highlight cleanly, then interacting clears it.
+    view.rerender(renderAt("/c/me/privacy?bot=bot-moose&filter=custom.secret"))
+    expect(screen.getByTestId("pii-plugin-custom.secret")).toHaveAttribute("data-highlighted", "true")
+    await user.click(screen.getByTestId("pii-plugin-custom.secret-switch"))
+    expect(mocks.replace).toHaveBeenLastCalledWith("/c/me/privacy?bot=bot-moose")
+    expect(screen.getByTestId("pii-plugin-custom.secret")).not.toHaveAttribute("data-highlighted")
+
+    // Unknown filter id is a graceful no-op.
+    view.rerender(renderAt("/c/me/privacy?bot=bot-moose&filter=nonexistent"))
+    expect(screen.getByTestId("pii-plugin-custom.secret")).not.toHaveAttribute("data-highlighted")
+    expect(screen.getByTestId("pii-plugin-builtin.emails")).not.toHaveAttribute("data-highlighted")
     view.unmount()
   })
 })

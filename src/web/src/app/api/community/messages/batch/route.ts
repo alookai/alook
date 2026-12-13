@@ -5,6 +5,7 @@ import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
 import { queries } from "@alook/shared"
 import { requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
+import { stripMessageRowPiiFilterMetadataForViewer } from "@/lib/community/server/message-payload.server"
 
 export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   let body: { channelId?: unknown; ids?: unknown; firstInChannelIds?: unknown }
@@ -19,7 +20,8 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const db = getDb(ctx.env.DB)
   const parentAccess = await requireMessageSurfaceAccess(db, body.channelId, ctx.userId)
   if (!parentAccess.ok) return writeError(parentAccess.error, parentAccess.status)
-  const messages = await queries.communityMessage.getMessagesByIdsInScope(db, ids, { channelId: body.channelId })
+  const rawMessages = await queries.communityMessage.getMessagesByIdsInScope(db, ids, { channelId: body.channelId })
+  const messages = rawMessages.map((row) => stripMessageRowPiiFilterMetadataForViewer(row, ctx.userId))
   const childThreads = await queries.communityChannel.getDirectChildThreadsByIds(db, body.channelId, firstInChannelIds)
   if (childThreads.length !== firstInChannelIds.length) return writeError("thread not found", 404)
   const firstMessages = await queries.communityMessage.getFirstMessageResourcesByChannelIds(db, firstInChannelIds).then((rows) => rows.map(({ channelId, content }) => ({ channelId, content })))

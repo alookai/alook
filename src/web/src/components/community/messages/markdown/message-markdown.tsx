@@ -45,8 +45,8 @@ export function extractInviteTokens(text: string): string[] {
 // the first match) and @everyone loses its styling flag.
 export const MD_ALLOWED_TAGS = {
   htmlpreview: ["dataAttachmentId"],
-  redacted: [],
-  redactedcode: ["dataRedactedBlock", "dataLanguage"],
+  redacted: ["dataPiiIdx"],
+  redactedcode: ["dataRedactedBlock", "dataLanguage", "dataPiiMode"],
   spoiler: [],
   mention: ["dataEveryone", "dataTag"],
   channelref: [],

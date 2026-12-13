@@ -1,5 +1,6 @@
 import "./streamdown-message.css"
 import { createContext, useContext, useMemo, useRef, type ComponentProps } from "react"
+import type { PiiRedactionSpan } from "@alook/shared"
 import { Code2Icon } from "@/components/icons/lucide"
 import { useIsShareImage } from "@/components/remote-image/share-image-context"
 import { HtmlAttachmentPreview } from "../media/html-attachment-preview"
@@ -24,7 +25,8 @@ import {
   MarkdownTableBlock,
   MessageMarkdownPluginsProvider,
 } from "./message-markdown-blocks"
-import { redactedContentPlugin } from "./redacted-content"
+import { redactedContentPlugin, redactedSentinelContentPlugin } from "./redacted-content"
+import { encodePiiSpanSentinels } from "./pii-sentinel"
 import { RedactedAuthorProvider } from "./redacted-text"
 import { CommunityInviteCard } from "../../social/community-invite-card"
 import type { MessagePerspective } from "@/components/community/messages/message-presentation-types"
@@ -112,6 +114,12 @@ const REHYPE_PLUGINS: PluggableList = [
   [harden, HARDEN_CONFIG],
 ]
 
+const REHYPE_PLUGINS_EXPLICIT: PluggableList = [
+  redactedSentinelContentPlugin,
+  [rehypeSanitize, SANITIZE_SCHEMA],
+  [harden, HARDEN_CONFIG],
+]
+
 // Message body renderer. Standard markdown (bold/italic/strike/code/codeblock/quote)
 // plus GFM constructs (tables, task lists, autolinks, strikethrough) render via
 // `remarkGfm` in the remarkPlugins array below — it MUST be listed explicitly
@@ -135,6 +143,7 @@ export function MessageBodyView({
   messageId,
   authorId,
   text,
+  piiSpans,
   attachments,
   plugins,
   pendingPlugins = false,
@@ -144,6 +153,7 @@ export function MessageBodyView({
   messageId?: string
   authorId?: string
   text: string
+  piiSpans?: readonly PiiRedactionSpan[]
   attachments?: readonly Attachment[]
   plugins: ComponentProps<typeof Streamdown>["plugins"]
   pendingPlugins?: boolean
@@ -151,6 +161,10 @@ export function MessageBodyView({
   perspective?: MessagePerspective
 }) {
   const bodyRef = useRef<HTMLDivElement>(null)
+  const { encoded: markdownText, active: hasExplicitPii } = useMemo(
+    () => encodePiiSpanSentinels(text, piiSpans),
+    [text, piiSpans],
+  )
   const inviteTokens = useMemo(() => extractInviteTokens(text), [text])
   const selected = useMemo(() => selectHtmlPreviews(text, attachments), [text, attachments])
   const remarkPlugins = useMemo<PluggableList>(() => selected.size
@@ -173,7 +187,11 @@ export function MessageBodyView({
       className="markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-[15px] leading-snug text-foreground"
     >
       <MessageMarkdownPluginsProvider plugins={plugins} messageId={messageId}>
-        <RedactedAuthorProvider authorId={authorId}>
+        <RedactedAuthorProvider
+          authorId={authorId}
+          piiSpans={hasExplicitPii ? piiSpans : undefined}
+          originalText={hasExplicitPii ? text : undefined}
+        >
           <HtmlPreviewAttachments.Provider value={selected}>
             <Streamdown
               className="message-markdown-blocks flex flex-col gap-2 space-y-0"
@@ -182,7 +200,7 @@ export function MessageBodyView({
               plugins={plugins}
               remarkPlugins={remarkPlugins}
               remarkRehypeOptions={{ handlers: chatSyntaxHandlers }}
-              rehypePlugins={REHYPE_PLUGINS}
+              rehypePlugins={hasExplicitPii ? REHYPE_PLUGINS_EXPLICIT : REHYPE_PLUGINS}
               // Deliberately skips the AI-content confirm-before-navigating modal
               // — that feature exists for LLM-generated content where a model
               // could be prompt-injected into emitting a malicious-looking link;
@@ -195,7 +213,7 @@ export function MessageBodyView({
               literalTagContent={MD_LITERAL_TAGS}
               components={components}
             >
-              {text}
+              {markdownText}
             </Streamdown>
           </HtmlPreviewAttachments.Provider>
         </RedactedAuthorProvider>

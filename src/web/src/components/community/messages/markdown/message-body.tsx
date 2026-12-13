@@ -1,6 +1,7 @@
 "use client"
 
 import { Fragment, memo, useEffect, useState } from "react"
+import type { PiiRedactionSpan } from "@alook/shared"
 import { cjk } from "@/lib/streamdown-cjk"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import type { OpenProfile } from "../../social/profile-types"
@@ -14,6 +15,7 @@ type MessageBodyProps = {
   authorId?: string
   attachments?: readonly Attachment[]
   text: string
+  piiSpans?: readonly PiiRedactionSpan[]
   onOpenProfile?: OpenProfile
   perspective?: MessagePerspective
 }
@@ -90,7 +92,7 @@ function RichMessageBody(props: MessageBodyProps) {
 }
 
 export const MessageBody = memo(function MessageBody(props: MessageBodyProps) {
-  if (isPlainTextMessageBody(props.text)) {
+  if (!props.piiSpans?.length && isPlainTextMessageBody(props.text)) {
     return <PlainTextMessageBody text={props.text} />
   }
   return <RichMessageBody {...props} />
