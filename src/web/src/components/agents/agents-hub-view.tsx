@@ -78,7 +78,7 @@ export function AgentsHubView() {
             Bring your local <HandAccent>agents</HandAccent> into one room
           </h1>
           <p className={shared.heroLead}>
-            Connect Claude Code, Codex, Cursor, and 6 more local AI tools from your own computer. Your local folders stay private, your existing AI plans work as-is, and teammates or clients join in any browser.
+            Connect Claude Code, Codex, Cursor, and 6 more local agents into one shared team room.
           </p>
           <div className={shared.heroActions}>
             <DocumentNavigationLink
@@ -96,7 +96,6 @@ export function AgentsHubView() {
               Download desktop app
             </Link>
           </div>
-          <p className={styles.heroNote}>Free to use, no credit card needed.</p>
         </div>
 
         <div className={styles.appPreviewFrame} role="img" aria-label="Alook Machines and My Bots view with connected local agent runtimes">

@@ -17,6 +17,7 @@ describe("use case pages", () => {
     const { container } = render(await UseCasePage({ params }));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(useCase.title);
     expect(screen.getByText(useCase.description)).toBeVisible();
+    expect(container.textContent).not.toMatch(/no credit card needed/i);
     expect(container.querySelector("header img")?.getAttribute("src")).toContain(encodeURIComponent(useCase.image));
     expect(container.querySelector(".blog-prose h2")).not.toBeNull();
     const demos = [

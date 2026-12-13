@@ -96,10 +96,10 @@ export default function SecurityPage() {
         <header className={styles.hero}>
           <p className={styles.eyebrow}>Security &amp; Self-Hosting</p>
           <h1>
-            Your files stay on your <HandAccent>machine</HandAccent>.
+            Your files stay on your <HandAccent>machine</HandAccent>
           </h1>
           <p className={styles.subline}>
-            Clients and teammates only see the rooms you invite them to. Your local folders stay private, passwords and emails are stripped on your computer before anything is sent, and sensitive actions wait for your approval.
+            Your folders stay local, privacy filters scrub secrets before anything sends, and teammates only see invited rooms.
           </p>
           <div className={styles.heroLinks}>
             <GithubOutboundLink

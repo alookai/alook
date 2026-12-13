@@ -3,7 +3,7 @@
 .breadcrumb a:hover, .contents a:hover { color: var(--foreground); }
 .layout { display: grid; grid-template-columns: minmax(0, 720px) 180px; gap: 64px; align-items: start; }
 .article { min-width: 0; }
-.header h1 { font-size: clamp(2rem, 3.5vw, 2.75rem); line-height: 1.16; font-weight: 600; letter-spacing: -0.025em; text-wrap: balance; }
+.header h1 { font-size: clamp(2rem, 3.5vw, 2.75rem); line-height: 1.22; font-weight: 600; letter-spacing: -0.025em; text-wrap: balance; }
 .intro { font-size: 18px; line-height: 1.65; margin-top: 24px; max-width: 60ch; color: var(--muted-foreground); text-wrap: pretty; }
 .prerequisites { margin-top: 32px; font-size: 14px; line-height: 1.7; color: var(--muted-foreground); }
 .prerequisites strong { color: var(--foreground); font-weight: 500; }
@@ -111,7 +111,7 @@
 
 .titleProduct { display: inline-flex; align-items: center; gap: 0.1em; margin-inline: 0.12em; white-space: nowrap; vertical-align: baseline; }
 .titleIcon { display: inline-block; width: 0.78em; height: 0.78em; vertical-align: -0.05em; flex-shrink: 0; }
-.titleBrand { font-family: var(--font-brand); font-weight: 900; font-size: 1.1em; line-height: 1; }
+.titleBrand { font-family: var(--font-brand); font-weight: 700; font-size: 1.1em; line-height: 1; }
 
 /* Technostalgia (Gus #2477–2478): step numbers are keycaps, the demo sits in a
  * hairline paper frame, contents links answer hover/press. CSS only. */

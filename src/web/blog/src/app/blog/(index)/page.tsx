@@ -47,11 +47,11 @@ export default async function BlogPage() {
       <div className="mx-auto max-w-270 px-4 pb-24 pt-12 sm:px-6 sm:pt-20">
         <header className="grid gap-8 lg:grid-cols-[1fr_1.15fr] lg:items-center">
           <div>
-            <h1 className="font-sans text-3xl font-semibold leading-none tracking-tight sm:text-[2.5rem] sm:leading-12">
-              <HandAccent>Blog</HandAccent>
+            <h1 className="font-sans text-3xl font-semibold leading-tight tracking-tight sm:text-[2.5rem] sm:leading-12">
+              Alook <HandAccent>Blog</HandAccent>
             </h1>
             <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-              Connect your team&apos;s AI once, then invite teammates and clients by link in any browser. Free to use, no credit card needed.
+              Essays and guides on multi-agent workflows, shared context, and running local AI with teams.
             </p>
             <div className={`${technostalgia.theme} mt-5 flex flex-wrap items-center gap-3`}>
               <ZoneLink

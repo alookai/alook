@@ -32,8 +32,13 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 it("executes the actual index loader and renders ordered featured and recent links", async () => {
-  render(await BlogPage());
-  expect(screen.getByRole("heading", { level: 1, name: "Blog" })).toBeVisible();
+  const { container } = render(await BlogPage());
+  const heading = screen.getByRole("heading", { level: 1, name: "Alook Blog" });
+  expect(heading).toBeVisible();
+  expect(heading.querySelector('[data-slot="hand-accent"]')?.textContent).toBe("Blog");
+  expect(container.textContent).not.toMatch(/no credit card needed/i);
+  const introWords = (container.querySelector("header p")?.textContent ?? "").trim().split(/\s+/).filter(Boolean);
+  expect(introWords.length).toBeLessThanOrEqual(20);
   expect(screen.getByRole("region", { name: "Featured article" })).toHaveTextContent("Local AI agents");
   for (const link of screen.getAllByRole("link", { name: /Human-AI Collaboration/ })) expect(link).toHaveAttribute("href", "/blog/introducing-alook");
 });

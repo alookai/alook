@@ -4,6 +4,7 @@ import { HandAccent } from "@/components/brand/hand-accent"
 import { useSession } from "@/lib/auth-client"
 import { LandingHeroBackendBadge } from "./landing-hero-backend-badge"
 import { LandingPageShell } from "./landing-page"
+import { LANDING_HERO } from "./landing-content"
 import {
   DISCORD_ALTERNATIVE_FAQS,
   DISCORD_ALTERNATIVE_HERO,
@@ -35,6 +36,7 @@ export function DiscordAlternativePage() {
         subline: DISCORD_ALTERNATIVE_HERO.subline,
         loggedOutCta: DISCORD_ALTERNATIVE_HERO.loggedOutCta,
         loggedInCta: DISCORD_ALTERNATIVE_HERO.loggedInCta,
+        trustPoints: LANDING_HERO.trustPoints,
       }}
       secondaryCta={{
         kind: "link",

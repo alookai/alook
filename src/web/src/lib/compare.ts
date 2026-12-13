@@ -20,8 +20,6 @@ export type ComparisonPage = {
   competitorMark: "myclaw" | "openclaw" | "grok" | "slack" | "buzz" | "paperclip"
   category: "Cloud Agent Hosting" | "Local & Open-Source" | "Team Chat"
   cardSummary: string
-  heroLead: string
-  heroAccent: string
   heroDescription: string
   keyFactors: readonly string[]
   visualCompare: {
@@ -69,9 +67,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     competitorMark: "myclaw",
     category: "Cloud Agent Hosting",
     cardSummary: "Your own computers and existing AI plans in shared team rooms vs. managed cloud-hosted agent boxes.",
-    heroLead: "Alook vs",
-    heroAccent: "MyClaw",
-    heroDescription: "MyClaw rents managed cloud computers for personal AI agents. Alook puts your team, clients, and your existing AI tools in one shared room on your own computer. Teammates join in any browser with no per-seat fees.",
+    heroDescription: "MyClaw rents cloud boxes for solo agents. Alook runs your local agents in shared team rooms.",
     keyFactors: ["Runs on your computer", "Keep existing AI plans", "Teammates join free"],
     visualCompare: {
       alookBadge: "Runs on your computer",
@@ -211,9 +207,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     competitorMark: "openclaw",
     category: "Local & Open-Source",
     cardSummary: "Shared team rooms for multiple humans and AI tools vs. a single-owner personal AI assistant.",
-    heroLead: "Alook vs",
-    heroAccent: "OpenClaw",
-    heroDescription: "OpenClaw is an open-source personal AI assistant you run for yourself. Alook is a shared team and client workspace where people work with local AI tools (like Claude Code, Codex, or Cursor) in one room, and teammates join free in any browser.",
+    heroDescription: "OpenClaw is a solo personal assistant. Alook puts your team, clients, and local agents in one room.",
     keyFactors: ["Shared team workspace", "Teammates & clients free", "Mix 9+ AI tools"],
     visualCompare: {
       alookBadge: "Shared team workspace",
@@ -334,9 +328,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     competitorMark: "grok",
     category: "Cloud Agent Hosting",
     cardSummary: "Any local AI tool on your own computer in shared team rooms vs. a cloud computer inside the xAI & Cursor ecosystem.",
-    heroLead: "Alook vs",
-    heroAccent: "Grok Bot",
-    heroDescription: "Grok Bot is xAI and Cursor's cloud computer for running one user's AI agent. Alook is a shared team and client workspace where your AI tools (including Grok Build, Claude Code, Codex, and Cursor) run on your own computer while teammates join free in any browser.",
+    heroDescription: "Grok Bot runs one user's agent in the cloud. Alook runs Grok Build locally for whole teams.",
     keyFactors: ["Runs on your computer", "Works with 9+ AI tools", "Teammates join free"],
     visualCompare: {
       alookBadge: "Your computer · Shared rooms",
@@ -457,9 +449,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     competitorMark: "slack",
     category: "Team Chat",
     cardSummary: "Dedicated team rooms for local AI agents with approval cards vs. company chat apps with custom bot glue.",
-    heroLead: "Alook vs",
-    heroAccent: "Slack AI Agents",
-    heroDescription: "Slack is built for company-wide chat and cloud plugins. Alook is a shared team and client workspace where your computer's AI tools (like Claude Code, Codex, and Cursor) sit right beside your teammates, with free browser access and no per-seat fees.",
+    heroDescription: "Slack charges per seat for cloud plugins. Alook brings your local AI agents into free shared rooms.",
     keyFactors: ["Runs on your computer", "No custom bot server", "Teammates & clients free"],
     visualCompare: {
       alookBadge: "Dedicated team AI rooms",
@@ -575,9 +565,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     competitorMark: "buzz",
     category: "Cloud Agent Hosting",
     cardSummary: "Open-source shared team rooms on your own computer vs. a hosted cloud agent chat app.",
-    heroLead: "Alook vs",
-    heroAccent: "Buzz",
-    heroDescription: "Buzz is a hosted cloud chat platform for talking to vendor-hosted AI agents. Alook is an open-source team and client workspace where your AI tools run on your own computer while teammates and clients join free in any browser with no per-seat fees.",
+    heroDescription: "Buzz hosts vendor cloud bots. Alook is open source and runs your own local agents with teammates.",
     keyFactors: ["Runs on your computer", "Works with 9+ AI tools", "Teammates join free"],
     visualCompare: {
       alookBadge: "Your computer · Open source",
@@ -688,9 +676,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     competitorMark: "paperclip",
     category: "Local & Open-Source",
     cardSummary: "Live shared team rooms with human approval vs. structured org-chart task queues.",
-    heroLead: "Alook vs",
-    heroAccent: "Paperclip",
-    heroDescription: "Paperclip organizes AI agents like a company org chart with formal task queues and budgets. Alook puts teammates, clients, and your computer's AI tools in natural shared rooms where you steer and approve work live in chat.",
+    heroDescription: "Paperclip manages formal org-chart queues. Alook puts humans and local agents in live shared chat rooms.",
     keyFactors: ["Shared team chat", "Human approval in-loop", "Teammates join free"],
     visualCompare: {
       alookBadge: "Conversation-first rooms",
