@@ -4,6 +4,7 @@ import { apiErrorHandler, requestIdMiddleware } from "./middleware/error-handler
 import { privateMediaCacheMiddleware } from "./middleware/private-media-cache"
 import { attachmentsRoutes } from "./routes/attachments"
 import { automationRoutes } from "./routes/automation"
+import { botsRoutes } from "./routes/bots"
 import { daemonRoutes } from "./routes/daemon"
 import { friendsRoutes } from "./routes/friends"
 import { healthRoutes } from "./routes/health"
@@ -23,6 +24,7 @@ const app = new Hono<AppEnv>()
   .route("/community/users", usersRoutes)
   .route("/community/servers", serversRoutes)
   .route("/community/friends", friendsRoutes)
+  .route("/community/bots", botsRoutes)
   .route("/community/daemon", daemonRoutes)
   .route("/community/machines", machinesRoutes)
   .route("/community/automation", automationRoutes)

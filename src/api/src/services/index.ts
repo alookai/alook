@@ -71,10 +71,8 @@ export {
   syncOwnerScheduleAlarm,
 } from "./daemon-im-audit"
 export { getDb, getPrimaryDb, withD1Retry } from "./db"
-export {
-  pushDiagnosticReportToMachine,
-  type ApiDiagnosticDeliveryOutcome,
-} from "./diagnostic-report-push"
+export type { ApiDiagnosticDeliveryOutcome } from "./bot-push-commands"
+export { pushDiagnosticReportToMachine } from "./diagnostic-report-push"
 export {
   createDiagnosticUploadQueryPort,
   createDiagnosticUploadService,

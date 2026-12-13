@@ -1,10 +1,6 @@
 import { parseAttemptedCountReceipt, type DiagnosticCollectPayload } from "@alook/shared"
+import type { ApiDiagnosticDeliveryOutcome } from "./bot-push-commands"
 import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
-
-export type ApiDiagnosticDeliveryOutcome =
-  | { kind: "attempted"; attempted: number }
-  | { kind: "offline" }
-  | { kind: "ambiguous" }
 
 export async function pushDiagnosticReportToMachine(
   env: ApiWsDoEnv,
