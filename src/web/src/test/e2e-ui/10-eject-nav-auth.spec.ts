@@ -40,23 +40,32 @@ test.describe("eject, navigation & logout", () => {
     page.on("request", request => {
       if (new URL(request.url()).pathname === "/api/auth/sign-out") signOutStarted = true
     })
-    await page.route("**/api/community/friends/pending", async route => {
-      if (intercepted) { await route.continue(); return }
-      intercepted = true
-      const response = await fetch(route.request().url(), { headers: await route.request().allHeaders() })
-      const body = Buffer.from(await response.arrayBuffer())
-      expect(response.status).toBe(200)
-      expect(response.headers.getSetCookie().some(value => value.startsWith("better-auth.session_data="))).toBe(true)
-      ready()
-      await released
-      const headers = Object.fromEntries(response.headers)
-      delete headers["content-encoding"]
-      delete headers["content-length"]
-      await route.fulfill({ status: response.status, headers, body })
-    })
+    await page.route(
+      url => url.pathname === "/api/auth/get-session" && url.searchParams.get("disableCookieCache") === "true",
+      async route => {
+        if (intercepted) { await route.continue(); return }
+        intercepted = true
+        const response = await fetch(route.request().url(), { headers: await route.request().allHeaders() })
+        const body = Buffer.from(await response.arrayBuffer())
+        expect(response.status).toBe(200)
+        expect(response.headers.getSetCookie().some(value => value.startsWith("better-auth.session_data="))).toBe(true)
+        ready()
+        await released
+        const headers = Object.fromEntries(response.headers)
+        delete headers["content-encoding"]
+        delete headers["content-length"]
+        await route.fulfill({ status: response.status, headers, body })
+      },
+    )
     try {
       await page.goto("/c")
       await page.waitForURL(/\/c/, { timeout: 20_000 , waitUntil: "commit" })
+      await page.getByRole("button", { name: "User settings" }).waitFor({ timeout: 20_000 })
+      // Start an in-flight Better Auth session refresh that emits `better-auth.session_data`
+      // so logout must drain it before issuing `/api/auth/sign-out`.
+      await page.evaluate(() => {
+        void fetch("/api/auth/get-session?disableCookieCache=true").catch(() => {})
+      })
       await held
       await page.getByRole("button", { name: "User settings" }).click()
       await page.getByRole("button", { name: "Log Out" }).click()
