@@ -293,7 +293,7 @@ describe("POST /api/community/channels/[id]/attachments — bot arm (folds attac
   it("persists validated X-Alook-Pii-Filters on bot uploads and fails closed (400) on malformed headers", async () => {
     const filters = [
       { filterId: "builtin.emails", filterName: "Email addresses" },
-      { filterId: "custom.cn", filterName: "自定义隐私" },
+      { filterId: "custom.cn", filterName: "自定义隐私" }, // cjk-fixture
     ]
     const header = encodePiiAttachmentFiltersHeader(filters)
     const okRes = await POST(

@@ -171,21 +171,21 @@ describe("pii-redactions schema and helpers", () => {
     const input = [
       { filterId: "builtin.emails", filterName: "Email addresses" },
       { filterId: "builtin.emails", filterName: "Duplicate ignored" },
-      { filterId: "custom.zh", filterName: "自定义敏感词" },
+      { filterId: "custom.zh", filterName: "自定义敏感词" }, // cjk-fixture
     ];
     const header = encodePiiAttachmentFiltersHeader(input);
     expect(decodePiiAttachmentFiltersHeader(header)).toEqual({
       ok: true,
       filters: [
         { filterId: "builtin.emails", filterName: "Email addresses" },
-        { filterId: "custom.zh", filterName: "自定义敏感词" },
+        { filterId: "custom.zh", filterName: "自定义敏感词" }, // cjk-fixture
       ],
     });
 
     const json = serializePiiAttachmentFilters(input);
     expect(parsePiiAttachmentFiltersJson(json)).toEqual([
       { filterId: "builtin.emails", filterName: "Email addresses" },
-      { filterId: "custom.zh", filterName: "自定义敏感词" },
+      { filterId: "custom.zh", filterName: "自定义敏感词" }, // cjk-fixture
     ]);
 
     expect(decodePiiAttachmentFiltersHeader("")).toEqual({ ok: false });
@@ -210,14 +210,14 @@ describe("pii-redactions schema and helpers", () => {
       {
         id: "att-1",
         piiFiltered: true as const,
-        piiFilters: [{ filterId: "custom.zh", filterName: "自定义敏感词" }],
+        piiFilters: [{ filterId: "custom.zh", filterName: "自定义敏感词" }], // cjk-fixture
         piiBotId: "bot-1",
       },
     ];
     expect(hasPiiAttachmentMetadata(filteredAttachments)).toBe(true);
     const stripped = stripPiiFilterMetadataFromAttachments(filteredAttachments);
     expect(stripped).toEqual([{ id: "att-1", piiFiltered: true }]);
-    expect(JSON.stringify(stripped)).not.toContain("自定义敏感词");
+    expect(JSON.stringify(stripped)).not.toContain("自定义敏感词"); // cjk-fixture
     expect(JSON.stringify(stripped)).not.toContain("bot-1");
 
     const batchResult = parseMessageDeliveryBatch({
@@ -250,7 +250,7 @@ describe("pii-redactions schema and helpers", () => {
               width: null,
               height: null,
               piiFiltered: true,
-              piiFilters: [{ filterId: "custom.zh", filterName: "自定义敏感词" }],
+              piiFilters: [{ filterId: "custom.zh", filterName: "自定义敏感词" }], // cjk-fixture
               piiBotId: "bot-1",
             },
           ],
