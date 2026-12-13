@@ -1,10 +1,13 @@
-import { and, asc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { aliasedTable, and, asc, eq, exists, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   communityChannel,
   communityServerMember,
 } from "../../community-schema";
+import { communityBotBinding, communityMachine } from "../../community-machine-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
+import { PRESENCE_MEMBER_CAP } from "../../../constants/community";
+import { isPresenceOnline } from "../../../lib/status";
 import { jsonTextSet } from "../json-set";
 import { escapeLikePattern } from "../../../lib/sql-like";
 import type { CommunityRole } from "../../../lib/community-roles";
@@ -341,4 +344,95 @@ export async function resolveScopeMembers(
     role: roleByUser.get(userId) ?? "member",
     source: "explicit",
   }));
+}
+
+export type ServerPresenceRoster = {
+  humanUserIds: string[];
+  onlineBotUserIds: string[];
+  offlineBotUserIds: string[];
+  truncated: boolean;
+};
+
+/**
+ * Scope-first single-query server presence roster for `GET /servers/[id]/presence`.
+ *
+ * Enforces caller membership via an uncorrelated `EXISTS` seek on
+ * `uq_server_member_server_user(server_id, user_id)` so non-members read 0
+ * member rows and receive `null` (-> 403). For authorized members (who are
+ * guaranteed to have >= 1 member row in the server), returns at most `cap`
+ * member IDs split into human IDs (checked against `room:server:<id>`) and
+ * D1-authoritative bot online/offline IDs in one D1 round trip.
+ */
+export async function getServerPresenceRoster(
+  db: Database,
+  serverId: string,
+  callerUserId: string,
+  cap = PRESENCE_MEMBER_CAP,
+): Promise<ServerPresenceRoster | null> {
+  const callerMembership = aliasedTable(communityServerMember, "caller_membership");
+  const rows = await db
+    .select({
+      userId: communityServerMember.userId,
+      isBot: user.isBot,
+      deletedAt: user.deletedAt,
+      botBindingIsActive: communityBotBinding.isActive,
+      machineStatus: communityMachine.status,
+    })
+    .from(communityServerMember)
+    .leftJoin(user, eq(user.id, communityServerMember.userId))
+    .leftJoin(
+      communityBotBinding,
+      and(
+        eq(communityBotBinding.userId, communityServerMember.userId),
+        eq(communityBotBinding.isActive, true),
+      ),
+    )
+    .leftJoin(
+      communityMachine,
+      eq(communityMachine.id, communityBotBinding.machineId),
+    )
+    .where(
+      and(
+        eq(communityServerMember.serverId, serverId),
+        exists(
+          db
+            .select({ one: sql<number>`1` })
+            .from(callerMembership)
+            .where(
+              and(
+                eq(callerMembership.serverId, serverId),
+                eq(callerMembership.userId, callerUserId),
+              ),
+            ),
+        ),
+      ),
+    )
+    .limit(cap + 1);
+
+  if (rows.length === 0) return null;
+
+  const truncated = rows.length > cap;
+  const capped = truncated ? rows.slice(0, cap) : rows;
+  const humanUserIds: string[] = [];
+  const onlineBotUserIds: string[] = [];
+  const offlineBotUserIds: string[] = [];
+
+  for (const row of capped) {
+    if (row.isBot) {
+      if (
+        row.deletedAt === null
+        && row.botBindingIsActive === true
+        && row.machineStatus !== null
+        && isPresenceOnline(row.machineStatus)
+      ) {
+        onlineBotUserIds.push(row.userId);
+      } else {
+        offlineBotUserIds.push(row.userId);
+      }
+    } else {
+      humanUserIds.push(row.userId);
+    }
+  }
+
+  return { humanUserIds, onlineBotUserIds, offlineBotUserIds, truncated };
 }

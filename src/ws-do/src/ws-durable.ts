@@ -4,7 +4,7 @@ import type { WsDurableContext } from "./ws-durable/internal"
 import { ChannelAccessCache } from "./ws-durable/channel-access-cache"
 import { QuotaPersistenceCache } from "./ws-durable/quota-persistence-cache"
 import { MachineTelemetryCache } from "./ws-durable/telemetry-cache"
-import { createScopeRoomState, handleScopeRoomFetch } from "./ws-durable/scope-room"
+import { createScopeRoomState, handleScopeRoomAlarm, handleScopeRoomFetch } from "./ws-durable/scope-room"
 import {
   acceptUserWebSocket,
   handleUserFetch,
@@ -40,6 +40,9 @@ export class WebSocketDurableObject extends DurableObject<Env> {
   /** Preserve start/stop delivery order independently for each user and scope. */
   private typingFanoutChains = new Map<string, Promise<void>>()
 
+  /** Preserve online/offline presence transitions per user across multi-tab / reconnect races. */
+  private presenceChains = new Map<string, Promise<void>>()
+
   private channelAccessCache = new ChannelAccessCache()
 
   private quotaPersistenceCache = new QuotaPersistenceCache()
@@ -57,6 +60,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
       log,
       typingDedup: this.typingDedup,
       typingFanoutChains: this.typingFanoutChains,
+      presenceChains: this.presenceChains,
       typingDedupMs: TYPING_INDICATOR_THROTTLE_MS,
       subrequestBatchSize: WebSocketDurableObject.SUBREQUEST_BATCH_SIZE,
       channelAccessCache: this.channelAccessCache,
@@ -145,7 +149,9 @@ export class WebSocketDurableObject extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
-    await handleMachineAlarm(this.domainContext())
+    const context = this.domainContext()
+    if (await handleScopeRoomAlarm(context)) return
+    await handleMachineAlarm(context)
   }
 
   private async notifyUserDO(userId: string, payload: unknown): Promise<void> {

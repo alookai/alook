@@ -39,7 +39,13 @@ beforeEach(() => {
   vi.resetAllMocks()
   m.session.mockImplementation(async () => ({ headers: new Headers({ "Set-Cookie": "better-auth.session_data=fresh; HttpOnly" }), response: { user: { id: "owner", email: "owner@example.test" } } }))
   m.user.mockImplementation(async (_db, id) => ({ id, email: "owner@example.test", isBot: id === "bot", deletedAt: null }))
-  m.runner.mockResolvedValue({ userId: "owner", machineId: "machine", agentId: "bot" })
+  m.runner.mockResolvedValue({
+    userId: "owner",
+    machineId: "machine",
+    agentId: "bot",
+    botUser: { isBot: true, deletedAt: null },
+    binding: { machineId: "machine", isActive: true },
+  })
   m.binding.mockResolvedValue({ machineId: "machine", isActive: true })
   m.owned.mockResolvedValue({ id: "bot", machineId: "machine", isActive: true })
   m.machine.mockResolvedValue({ userId: "owner", machineId: "machine", credentialId: "credential" })
@@ -56,7 +62,7 @@ const cases = [
   { name: "human", policy: humanAuthPolicy, headers: {}, calls: [1, 0, 0, 0, 0, 0], protected: 1 },
   { name: "human actor", policy: communityActorPolicy(), headers: {}, calls: [1, 0, 0, 0, 0, 0], protected: 1 },
   { name: "delegated bot", policy: communityActorPolicy(), headers: { [COMMUNITY_BOT_ACTOR_HEADER]: "bot" }, calls: [1, 0, 0, 0, 1, 0], protected: 1 },
-  { name: "runner", policy: communityActorPolicy(), headers: { Authorization: "Bearer crk_test" }, calls: [0, 1, 1, 1, 0, 0], protected: 1 },
+  { name: "runner", policy: communityActorPolicy(), headers: { Authorization: "Bearer crk_test" }, calls: [0, 0, 1, 0, 0, 0], protected: 1 },
   { name: "sensitive human", policy: cookieHumanAuthPolicy, headers: {}, calls: [1, 1, 0, 0, 0, 0], protected: 1 },
   { name: "optional human", policy: optionalAuthPolicy, headers: {}, calls: [1, 0, 0, 0, 0, 0], protected: 1 },
   { name: "machine", policy: machineAuthPolicy, headers: { Authorization: "Bearer cmk_test" }, calls: [0, 0, 0, 0, 0, 1], protected: 0 },

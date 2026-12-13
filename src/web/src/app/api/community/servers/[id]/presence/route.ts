@@ -1,39 +1,59 @@
+import { NextResponse } from "next/server"
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { queries, PRESENCE_MEMBER_CAP, readOrStale } from "@alook/shared"
+import { queries, PRESENCE_MEMBER_CAP, withD1Retry } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
-import { requireServerMember } from "@/lib/community/server/permissions.server"
-import { fetchUserPresence } from "@/lib/community/social/member-presence"
+import { fetchServerOnlineUserIds } from "@/lib/community/social/member-presence"
 
 export const GET = withAuth(humanAuthPolicy, async (_req, ctx) => {
   const serverId = ctx.params?.id
   if (!serverId) return writeError("missing server id", 400)
 
   const db = getDb(ctx.env.DB)
-  const auth = await requireServerMember(db, serverId, ctx.userId)
-  if (!auth.ok) return writeError(auth.error, auth.status)
+  let roster: Awaited<ReturnType<typeof queries.communityMembersResolver.getServerPresenceRoster>>
+  try {
+    roster = await withD1Retry(
+      () => queries.communityMembersResolver.getServerPresenceRoster(
+        db,
+        serverId,
+        ctx.userId,
+        PRESENCE_MEMBER_CAP,
+      ),
+      { route: "community/servers/presence" },
+    )
+  } catch {
+    return NextResponse.json(
+      { error: "database temporarily unavailable" },
+      { status: 503, headers: { "Retry-After": "1" } },
+    )
+  }
+  if (!roster) return writeError("not a member of this server", 403)
 
-  // Cap the fan-out: a 10k-member server would otherwise spawn 10k Worker
-  // subrequests and time out. Client paginates if it needs more.
-  const { value, stale } = await readOrStale<{ userIds: string[]; truncated: boolean }>(
-    async () => {
-      const allUserIds = await queries.communityMember.listMemberUserIds(db, serverId)
-      return {
-        userIds: allUserIds.slice(0, PRESENCE_MEMBER_CAP),
-        truncated: allUserIds.length > PRESENCE_MEMBER_CAP,
-      }
-    },
-    { userIds: [], truncated: false },
-    { route: "community/servers/presence" },
-  )
+  const roomOnlineIds = roster.humanUserIds.length > 0
+    ? await fetchServerOnlineUserIds(ctx.env, serverId)
+    : new Set<string>()
+  if (!roomOnlineIds) {
+    return writeJSON({
+      online: [],
+      offline: [],
+      truncated: roster.truncated,
+      limit: PRESENCE_MEMBER_CAP,
+      stale: true,
+    })
+  }
 
-  // Single subrequest — the ws-do worker fans out to each member's DO
-  // internally, keeping the web-worker subrequest budget constant.
-  const presence = stale ? undefined : await fetchUserPresence(ctx.env, value.userIds, serverId)
+  const online = [...roster.onlineBotUserIds]
+  const offline = [...roster.offlineBotUserIds]
+  for (const humanId of roster.humanUserIds) {
+    if (roomOnlineIds.has(humanId)) online.push(humanId)
+    else offline.push(humanId)
+  }
+
   return writeJSON({
-    ...(presence ?? { online: [], offline: [] }),
-    truncated: value.truncated, limit: PRESENCE_MEMBER_CAP,
-    ...(!presence ? { stale: true } : {}),
+    online,
+    offline,
+    truncated: roster.truncated,
+    limit: PRESENCE_MEMBER_CAP,
   })
 })

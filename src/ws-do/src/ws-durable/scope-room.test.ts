@@ -24,6 +24,7 @@ const { WebSocketDurableObject } = await import("../ws-durable")
 const openDbs: Array<{ close: () => void }> = []
 
 afterEach(() => {
+  vi.useRealTimers()
   for (const sqlite of openDbs) sqlite.close()
   openDbs.length = 0
 })
@@ -960,5 +961,558 @@ describe("scope room coordination", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it("handles /room/online-users cold-start hydration, 503 fail-closed storage errors, and alarm TTL expiration broadcast", async () => {
+    vi.useFakeTimers()
+    try {
+      const startMs = Date.UTC(2026, 11, 13, 10, 0, 0)
+      vi.setSystemTime(startMs)
+
+      const backing = new Map<string, unknown>()
+      let alarmAt: number | null = null
+      let failGet = false
+      const deliveredToViewers: Array<{ target: string; body: Record<string, unknown> }> = []
+
+      const makeRoomDo = () => {
+        const { ctx } = createMockCtx()
+        const storage = {
+          get: vi.fn(async (key: string) => {
+            if (failGet) throw new Error("storage offline")
+            return backing.get(key)
+          }),
+          put: vi.fn(async (key: string, value: unknown) => { backing.set(key, value) }),
+          delete: vi.fn(async (key: string) => { backing.delete(key) }),
+          getAlarm: vi.fn(async () => alarmAt),
+          setAlarm: vi.fn(async (ts: number) => { alarmAt = ts }),
+          deleteAlarm: vi.fn(async () => { alarmAt = null }),
+        }
+        const env = {
+          WS_DO: {
+            idFromName: vi.fn((name: string) => name),
+            get: vi.fn((id: string) => ({
+              fetch: vi.fn(async (req: Request) => {
+                deliveredToViewers.push({ target: id, body: await req.clone().json() as Record<string, unknown> })
+                return Response.json({ sent: 1 })
+              }),
+            })),
+          },
+        } as unknown as Env
+        return new WebSocketDurableObject({ ...ctx, storage } as unknown as DurableObjectState, env)
+      }
+
+      // User-1 connects and user-2 focuses server room at t = 0.
+      await makeRoomDo().fetch(new Request("http://internal/room/presence-change", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-1", online: true }),
+      }))
+      await makeRoomDo().fetch(new Request("http://internal/room/focus", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-2", active: true, markOnline: true }),
+      }))
+      expect(alarmAt).toBe(startMs + 30 * 60_000)
+
+      // Cold-start instance recovers onlineUsers from ctx.storage via /room/online-users.
+      const hydrated = await makeRoomDo().fetch(new Request("http://internal/room/online-users", { method: "POST" }))
+      expect(hydrated.status).toBe(200)
+      expect(await hydrated.json()).toEqual({ ok: true, onlineUserIds: ["user-1", "user-2"] })
+
+      // Storage failure fails closed with 503 instead of returning empty (false-offline).
+      failGet = true
+      const failed = await makeRoomDo().fetch(new Request("http://internal/room/online-users", { method: "POST" }))
+      expect(failed.status).toBe(503)
+      failGet = false
+
+      // Renew user-2 at t = 15m; user-1 crashes abnormally and never renews.
+      vi.setSystemTime(startMs + 15 * 60_000)
+      await makeRoomDo().fetch(new Request("http://internal/room/focus", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-2", active: true, markOnline: true }),
+      }))
+
+      // Advance to user-1's exact 30m TTL boundary (t = 30m) and trigger DO alarm on a cold-started instance.
+      // Verifies exact-boundary pruning (<= cutoff) with no spin loop: alarmAt must immediately advance to user-2's expiry.
+      vi.setSystemTime(startMs + 30 * 60_000)
+      deliveredToViewers.length = 0
+      await makeRoomDo().alarm()
+
+      // User-1 is pruned and active viewer user-2 receives PRESENCE_UPDATE(offline) for user-1.
+      const afterAlarm = await makeRoomDo().fetch(new Request("http://internal/room/online-users", { method: "POST" }))
+      expect(await afterAlarm.json()).toEqual({ ok: true, onlineUserIds: ["user-2"] })
+      expect(deliveredToViewers).toEqual([
+        {
+          target: "user:user-2",
+          body: expect.objectContaining({
+            type: WS_EVENTS.PRESENCE_UPDATE,
+            userId: "user-1",
+            online: false,
+          }),
+        },
+      ])
+      expect(alarmAt).toBe(startMs + 45 * 60_000)
+
+      // Advance to user-2's exact TTL boundary -> alarm sweeps everything and deletes the alarm.
+      vi.setSystemTime(startMs + 45 * 60_000)
+      await makeRoomDo().alarm()
+      const empty = await makeRoomDo().fetch(new Request("http://internal/room/online-users", { method: "POST" }))
+      expect(await empty.json()).toEqual({ ok: true, onlineUserIds: [] })
+      expect(alarmAt).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("skips stale offline broadcast when a user reconnects during alarm fan-out and caches empty hydration on non-room DO alarms", async () => {
+    vi.useFakeTimers()
+    try {
+      const startMs = Date.UTC(2026, 11, 13, 11, 0, 0)
+      vi.setSystemTime(startMs)
+
+      // Part A: Non-room DO (empty storage) pays storage.get once on first alarm, then 0 on subsequent alarms.
+      const emptyBacking = new Map<string, unknown>()
+      const emptyStorage = {
+        get: vi.fn(async (key: string) => emptyBacking.get(key)),
+        put: vi.fn(async (key: string, val: unknown) => { emptyBacking.set(key, val) }),
+        delete: vi.fn(async (key: string) => { emptyBacking.delete(key) }),
+        getAlarm: vi.fn(async () => null),
+        setAlarm: vi.fn(async () => {}),
+        deleteAlarm: vi.fn(async () => {}),
+      }
+      const { ctx: machineCtx } = createMockCtx()
+      const machineDo = new WebSocketDurableObject(
+        { ...machineCtx, storage: emptyStorage } as unknown as DurableObjectState,
+        {} as unknown as Env,
+      )
+      await machineDo.alarm()
+      expect(emptyStorage.get).toHaveBeenCalledWith("scope-room:active-viewers")
+      expect(emptyStorage.get).toHaveBeenCalledWith("scope-room:online-users")
+      emptyStorage.get.mockClear()
+      await machineDo.alarm()
+      expect(emptyStorage.get).not.toHaveBeenCalledWith("scope-room:active-viewers")
+      expect(emptyStorage.get).not.toHaveBeenCalledWith("scope-room:online-users")
+
+      // Part B: Concurrent reconnect while alarm() is fanning out offline notifications.
+      const backing = new Map<string, unknown>()
+      const delivered: Array<{ target: string; body: Record<string, unknown> }> = []
+      let releaseFirstBroadcast!: () => void
+      const firstBroadcastGate = new Promise<void>((resolve) => { releaseFirstBroadcast = resolve })
+      let firstBroadcastStarted!: () => void
+      const firstBroadcastStartedPromise = new Promise<void>((resolve) => { firstBroadcastStarted = resolve })
+      let broadcastCount = 0
+
+      const { ctx: roomCtx } = createMockCtx()
+      const storage = {
+        get: vi.fn(async (key: string) => backing.get(key)),
+        put: vi.fn(async (key: string, val: unknown) => { backing.set(key, val) }),
+        delete: vi.fn(async (key: string) => { backing.delete(key) }),
+        getAlarm: vi.fn(async () => null),
+        setAlarm: vi.fn(async () => {}),
+        deleteAlarm: vi.fn(async () => {}),
+      }
+      const env = {
+        WS_DO: {
+          idFromName: vi.fn((name: string) => name),
+          get: vi.fn((id: string) => ({
+            fetch: vi.fn(async (req: Request) => {
+              const body = await req.clone().json() as Record<string, unknown>
+              delivered.push({ target: id, body })
+              broadcastCount += 1
+              if (broadcastCount === 1) {
+                firstBroadcastStarted()
+                await firstBroadcastGate
+              }
+              return Response.json({ sent: 1 })
+            }),
+          })),
+        },
+      } as unknown as Env
+      const roomDo = new WebSocketDurableObject({ ...roomCtx, storage } as unknown as DurableObjectState, env)
+
+      // Seed expired user-1 and user-2, plus fresh active viewer user-3.
+      await roomDo.fetch(new Request("http://internal/room/presence-change", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-1", online: true }),
+      }))
+      await roomDo.fetch(new Request("http://internal/room/presence-change", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-2", online: true }),
+      }))
+      vi.setSystemTime(startMs + 15 * 60_000)
+      await roomDo.fetch(new Request("http://internal/room/focus", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-3", active: true, markOnline: true }),
+      }))
+
+      // Fire alarm at t = 30m: user-1 and user-2 expire; pause while broadcasting user-1 offline,
+      // and reconnect user-2 before alarm reaches user-2's offline broadcast.
+      vi.setSystemTime(startMs + 30 * 60_000)
+      delivered.length = 0
+      const alarmPromise = roomDo.alarm()
+      await firstBroadcastStartedPromise
+
+      await roomDo.fetch(new Request("http://internal/room/presence-change", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-2", online: true }),
+      }))
+      releaseFirstBroadcast()
+      await alarmPromise
+
+      // user-2 must NOT receive a stale offline broadcast after reconnecting, and must remain online!
+      const offlineUsersBroadcast = delivered
+        .filter((d) => d.body.type === WS_EVENTS.PRESENCE_UPDATE && d.body.online === false)
+        .map((d) => d.body.userId)
+      expect(offlineUsersBroadcast).toEqual(["user-1"])
+      const snap = await roomDo.fetch(new Request("http://internal/room/online-users", { method: "POST" }))
+      expect(((await snap.json()) as { onlineUserIds: string[] }).onlineUserIds.sort()).toEqual(["user-2", "user-3"])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("prunes room:server presence on MEMBER_LEAVE/SERVER_DELETE even with 0 open sockets, and serializes focus/renewal races against disconnect", async () => {
+    vi.useFakeTimers()
+    try {
+      const startMs = Date.UTC(2026, 11, 13, 12, 0, 0)
+      vi.setSystemTime(startMs)
+
+      const db = createCountingSqliteD1(openDbs as never)
+      seedServerWithMembers(db.sqlite, 3)
+
+      const roomInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
+      let deferFocusRpc = false
+      let releaseFocusRpc!: () => void
+      let focusRpcStarted!: () => void
+      const focusRpcStartedPromise = new Promise<void>((resolve) => { focusRpcStarted = resolve })
+      const focusRpcGate = new Promise<void>((resolve) => { releaseFocusRpc = resolve })
+
+      const getRoom = (id: string) => {
+        let inst = roomInstances.get(id)
+        if (!inst) {
+          const { ctx } = createMockCtx()
+          inst = new WebSocketDurableObject(ctx, env)
+          roomInstances.set(id, inst)
+        }
+        return inst
+      }
+      const readRoomOnline = async (serverId: string) => {
+        const res = await getRoom(`room:server:${serverId}`).fetch(new Request("http://internal/room/online-users", { method: "POST" }))
+        return ((await res.json()) as { onlineUserIds: string[] }).onlineUserIds
+      }
+
+      const env = {
+        DB: db.d1,
+        WS_DO: {
+          idFromName: vi.fn((name: string) => name),
+          get: vi.fn((id: string) => ({
+            fetch: vi.fn(async (request: Request) => {
+              const url = new URL(request.url)
+              if (deferFocusRpc && id === "room:server:srv-1" && url.pathname === "/room/focus") {
+                deferFocusRpc = false
+                focusRpcStarted()
+                await focusRpcGate
+              }
+              if (id.startsWith("room:")) return getRoom(id).fetch(request)
+              return Response.json({ sent: 0 })
+            }),
+          })),
+        },
+      } as unknown as Env
+
+      // 1. Offline / bot user with 0 open sockets is still removed from room:server on MEMBER_LEAVE and SERVER_DELETE.
+      await getRoom("room:server:srv-1").fetch(new Request("http://internal/room/presence-change", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-1", online: true }),
+      }))
+      await getRoom("room:server:srv-1").fetch(new Request("http://internal/room/presence-change", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-2", online: true }),
+      }))
+      const { ctx: zeroCtx1 } = createMockCtx()
+      const zeroDo1 = new WebSocketDurableObject(zeroCtx1, env)
+      await zeroDo1.fetch(createInternalBrowserBroadcastRequest("user-1", {
+        type: WS_EVENTS.MEMBER_LEAVE,
+        serverId: "srv-1",
+        userId: "user-1",
+      }))
+      expect(await readRoomOnline("srv-1")).toEqual(["user-2"])
+
+      const { ctx: zeroCtx2 } = createMockCtx()
+      const zeroDo2 = new WebSocketDurableObject(zeroCtx2, env)
+      await zeroDo2.fetch(createInternalBrowserBroadcastRequest("user-2", {
+        type: WS_EVENTS.SERVER_DELETE,
+        serverId: "srv-1",
+      }))
+      expect(await readRoomOnline("srv-1")).toEqual([])
+
+      // 2. In-flight handleClientFocusSet (markOnline: true) racing webSocketClose must finish offline.
+      const { ctx: raceCtx, webSockets } = createMockCtx()
+      const raceDo = new WebSocketDurableObject(raceCtx, env)
+      const ws = createUserSocket({
+        userId: "user-0",
+        targetUserId: "user-0",
+        sessionId: "sess-0",
+        sessionValidUntil: startMs + 2 * 60 * 60_000,
+        communityContract: BUSINESS_SCHEMA_VERSION,
+        focusRenewedAt: startMs,
+      })
+      webSockets.push(ws)
+
+      deferFocusRpc = true
+      const focusPromise = raceDo.webSocketMessage(
+        ws as unknown as WebSocket,
+        JSON.stringify({
+          type: COMMUNITY_FOCUS_SET_EVENT,
+          serverId: "srv-1",
+          channelIds: ["ch-1"],
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+        }),
+      )
+      await focusRpcStartedPromise
+
+      const closePromise = raceDo.webSocketClose(ws as unknown as WebSocket, 1000, "closed", true)
+      releaseFocusRpc()
+      await Promise.all([focusPromise, closePromise])
+      expect(await readRoomOnline("srv-1")).toEqual([])
+
+      // 3. Stale connection.ping renewal racing webSocketClose must NOT resurrect the closed user.
+      let deferServerList = false
+      let releaseServerList!: () => void
+      let serverListStarted!: () => void
+      const serverListStartedPromise = new Promise<void>((resolve) => { serverListStarted = resolve })
+      const serverListGate = new Promise<void>((resolve) => { releaseServerList = resolve })
+      const wrappedD1: D1Database = {
+        ...db.d1,
+        withSession() { return wrappedD1 },
+        prepare(sql: string) {
+          const stmt = db.d1.prepare(sql)
+          if (deferServerList && sql.includes("community_server_member") && sql.includes("server_id")) {
+            return {
+              ...stmt,
+              bind(...args: unknown[]) {
+                const bound = stmt.bind(...args)
+                const gate = async () => {
+                  if (deferServerList) {
+                    deferServerList = false
+                    serverListStarted()
+                    await serverListGate
+                  }
+                }
+                return {
+                  ...bound,
+                  async raw() {
+                    await gate()
+                    return bound.raw()
+                  },
+                  async all() {
+                    await gate()
+                    return bound.all()
+                  },
+                }
+              },
+            }
+          }
+          return stmt
+        },
+      } as unknown as D1Database
+      const { ctx: renewCtx, webSockets: renewSockets } = createMockCtx()
+      const renewDo = new WebSocketDurableObject(renewCtx, { ...env, DB: wrappedD1 } as unknown as Env)
+      const renewWs = createUserSocket({
+        userId: "user-0",
+        targetUserId: "user-0",
+        sessionId: "sess-0",
+        sessionValidUntil: startMs + 2 * 60 * 60_000,
+        communityContract: BUSINESS_SCHEMA_VERSION,
+        focusRenewedAt: startMs,
+      })
+      renewSockets.push(renewWs)
+
+      vi.setSystemTime(startMs + 10 * 60_000)
+      deferServerList = true
+      const pingPromise = renewDo.webSocketMessage(
+        renewWs as unknown as WebSocket,
+        JSON.stringify({ type: "connection.ping", nonce: "race-renew" }),
+      )
+      await serverListStartedPromise
+
+      const renewClosePromise = renewDo.webSocketClose(renewWs as unknown as WebSocket, 1000, "closed", true)
+      releaseServerList()
+      await Promise.all([pingPromise, renewClosePromise])
+      await vi.advanceTimersByTimeAsync(10)
+      expect(await readRoomOnline("srv-1")).toEqual([])
+
+      // 4. Transient D1 failure in listDirectPresencePeerIds does not block server room presence,
+      // and transient D1 failure in listServerIdsForUser during renewal resets focusRenewedAt to 0.
+      let failFriendsQuery = true
+      let failServerListQuery = false
+      const flakyD1: D1Database = {
+        ...db.d1,
+        withSession() { return flakyD1 },
+        prepare(sql: string) {
+          const stmt = db.d1.prepare(sql)
+          const shouldFail = (failFriendsQuery && sql.includes("community_friendship"))
+            || (failServerListQuery && sql.includes("community_server_member"))
+          if (!shouldFail) return stmt
+          return {
+            ...stmt,
+            bind(..._args: unknown[]) {
+              return {
+                all: async () => { throw new Error("D1_ERROR: SQLITE_BUSY") },
+                first: async () => { throw new Error("D1_ERROR: SQLITE_BUSY") },
+                run: async () => { throw new Error("D1_ERROR: SQLITE_BUSY") },
+                raw: async () => { throw new Error("D1_ERROR: SQLITE_BUSY") },
+              }
+            },
+          }
+        },
+      } as unknown as D1Database
+      const { ctx: flakyCtx, webSockets: flakySockets } = createMockCtx()
+      const flakyDo = new WebSocketDurableObject(flakyCtx, { ...env, DB: flakyD1 } as unknown as Env)
+      const flakyWs = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
+      flakySockets.push(flakyWs)
+
+      await flakyDo.webSocketMessage(
+        flakyWs as unknown as WebSocket,
+        JSON.stringify({ type: "auth", token: "token-0", communityContract: BUSINESS_SCHEMA_VERSION }),
+      )
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(await readRoomOnline("srv-1")).toEqual(["user-0"])
+
+      failFriendsQuery = false
+      failServerListQuery = true
+      vi.setSystemTime(startMs + 25 * 60_000)
+      await flakyDo.webSocketMessage(
+        flakyWs as unknown as WebSocket,
+        JSON.stringify({ type: "connection.ping", nonce: "flaky-renew" }),
+      )
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect((flakyWs.deserializeAttachment() as { focusRenewedAt?: number }).focusRenewedAt).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("clears presence on session revocation & webSocketError, serializes multi-tab races, and syncs cross-server join/leave", async () => {
+    const db = createCountingSqliteD1(openDbs as never)
+    seedServerWithMembers(db.sqlite, 3)
+    const nowIso = "2026-12-13T10:00:00.000Z"
+    db.sqlite.prepare(
+      "INSERT INTO community_server (id, name, discriminator, description, owner_id, created_at) VALUES ('srv-2', 'Srv2', '0002', '', 'user-0', ?)",
+    ).run(nowIso)
+
+    const roomInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
+    const getRoom = (serverId: string) => {
+      const id = `room:server:${serverId}`
+      let inst = roomInstances.get(id)
+      if (!inst) {
+        const { ctx } = createMockCtx()
+        inst = new WebSocketDurableObject(ctx, env)
+        roomInstances.set(id, inst)
+      }
+      return inst
+    }
+    const readRoomOnline = async (serverId: string) => {
+      const res = await getRoom(serverId).fetch(new Request("http://internal/room/online-users", { method: "POST" }))
+      return ((await res.json()) as { onlineUserIds: string[] }).onlineUserIds
+    }
+
+    const env = {
+      DB: db.d1,
+      WS_DO: {
+        idFromName: vi.fn((name: string) => name),
+        get: vi.fn((id: string) => ({
+          fetch: vi.fn(async (request: Request) => {
+            if (id.startsWith("room:server:")) {
+              return getRoom(id.slice("room:server:".length)).fetch(request)
+            }
+            return Response.json({ sent: 0 })
+          }),
+        })),
+      },
+    } as unknown as Env
+
+    const { ctx: userCtx, webSockets } = createMockCtx()
+    const userDo = new WebSocketDurableObject(userCtx, env)
+
+    // Tab 1 authenticates -> user-0 is online in srv-1.
+    const tab1 = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
+    webSockets.push(tab1)
+    await userDo.webSocketMessage(
+      tab1 as unknown as WebSocket,
+      JSON.stringify({ type: "auth", token: "token-0", communityContract: BUSINESS_SCHEMA_VERSION }),
+    )
+    await flush()
+    expect(await readRoomOnline("srv-1")).toEqual(["user-0"])
+
+    // Cross-server: user-0 joins srv-2 while already online -> member.join immediately marks user-0 online in srv-2.
+    db.sqlite.prepare(
+      "INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES ('m-s2', 'srv-2', 'user-0', 'member', ?)",
+    ).run(nowIso)
+    await userDo.fetch(createInternalBrowserBroadcastRequest("user-0", {
+      type: WS_EVENTS.MEMBER_JOIN,
+      serverId: "srv-2",
+      online: true,
+      member: {
+        id: "m-s2",
+        userId: "user-0",
+        name: "User 0",
+        discriminator: "0000",
+        avatar: null,
+        avatarVersion: 0,
+        role: "member",
+        joinedAt: nowIso,
+      },
+    }))
+    expect(await readRoomOnline("srv-2")).toEqual(["user-0"])
+
+    // Cross-server: user-0 leaves srv-1 -> removed from srv-1, remains online in srv-2.
+    db.sqlite.prepare("DELETE FROM community_server_member WHERE server_id = 'srv-1' AND user_id = 'user-0'").run()
+    await userDo.fetch(createInternalBrowserBroadcastRequest("user-0", {
+      type: WS_EVENTS.MEMBER_LEAVE,
+      serverId: "srv-1",
+      userId: "user-0",
+    }))
+    expect(await readRoomOnline("srv-1")).toEqual([])
+    expect(await readRoomOnline("srv-2")).toEqual(["user-0"])
+
+    // Multi-tab: Tab 2 connects; closing Tab 1 keeps user-0 online in srv-2.
+    const tab2 = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
+    webSockets.push(tab2)
+    await userDo.webSocketMessage(
+      tab2 as unknown as WebSocket,
+      JSON.stringify({ type: "auth", token: "token-0", communityContract: BUSINESS_SCHEMA_VERSION }),
+    )
+    await flush()
+    await userDo.webSocketClose(tab1 as unknown as WebSocket, 1000, "closed", true)
+    expect(await readRoomOnline("srv-2")).toEqual(["user-0"])
+
+    // Abnormal error on last socket (Tab 2) immediately marks user-0 offline without waiting for webSocketClose.
+    await userDo.webSocketError(tab2 as unknown as WebSocket, new Error("network reset"))
+    expect(await readRoomOnline("srv-2")).toEqual([])
+
+    // Reconnect Tab 3, then revoke session in D1 and expire sessionValidUntil -> refreshUserSession clears presence.
+    const tab3 = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
+    webSockets.length = 0
+    webSockets.push(tab3)
+    await userDo.webSocketMessage(
+      tab3 as unknown as WebSocket,
+      JSON.stringify({ type: "auth", token: "token-0", communityContract: BUSINESS_SCHEMA_VERSION }),
+    )
+    await flush()
+    expect(await readRoomOnline("srv-2")).toEqual(["user-0"])
+
+    db.sqlite.prepare("DELETE FROM session WHERE userId = 'user-0'").run()
+    const att = tab3.deserializeAttachment() as Record<string, unknown>
+    tab3.serializeAttachment({ ...att, sessionValidUntil: 0 })
+    await userDo.fetch(new Request("http://internal/check-user-online?userId=user-0"))
+    expect(await readRoomOnline("srv-2")).toEqual([])
   })
 })

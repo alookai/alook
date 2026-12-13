@@ -134,16 +134,81 @@ async function persistScopeRoomMap<T>(
   } catch { }
 }
 
-function pruneStale(map: Map<string, number>, now: number): boolean {
+function pruneStale(map: Map<string, number>, now: number): string[] {
   const cutoff = now - ROOM_ENTRY_TTL_MS
-  let changed = false
+  const expired: string[] = []
   for (const [id, updatedAt] of map) {
-    if (updatedAt < cutoff) {
+    if (updatedAt <= cutoff) {
       map.delete(id)
-      changed = true
+      expired.push(id)
     }
   }
-  return changed
+  return expired
+}
+
+function earliestRoomEntryTimestamp(room: ScopeRoomState): number | null {
+  let earliest: number | null = null
+  for (const ts of room.activeViewers.values()) {
+    if (earliest === null || ts < earliest) earliest = ts
+  }
+  for (const ts of room.onlineUsers.values()) {
+    if (earliest === null || ts < earliest) earliest = ts
+  }
+  return earliest
+}
+
+async function scheduleScopeRoomAlarm(context: WsDurableContext, room: ScopeRoomState): Promise<void> {
+  const storage = context.ctx.storage
+  if (typeof storage?.setAlarm !== "function") return
+  try {
+    const earliest = earliestRoomEntryTimestamp(room)
+    if (earliest === null) {
+      if (typeof storage.deleteAlarm === "function") await storage.deleteAlarm()
+      return
+    }
+    const targetMs = Math.max(Date.now() + 1_000, earliest + ROOM_ENTRY_TTL_MS)
+    const current = typeof storage.getAlarm === "function" ? await storage.getAlarm() : null
+    if (current == null || current !== targetMs) {
+      await storage.setAlarm(targetMs)
+    }
+  } catch { }
+}
+
+export async function handleScopeRoomAlarm(context: WsDurableContext): Promise<boolean> {
+  // Scope rooms never accept WebSockets; skip storage reads on active user/machine DO alarms.
+  if (context.ctx.getWebSockets().length > 0) return false
+  const room = await ensureScopeRoomHydrated(context)
+  if (room.activeViewers.size === 0 && room.onlineUsers.size === 0) {
+    return false
+  }
+
+  const now = Date.now()
+  const expiredViewers = pruneStale(room.activeViewers, now)
+  const expiredOnline = pruneStale(room.onlineUsers, now)
+
+  if (expiredViewers.length > 0) {
+    await persistScopeRoomMap(context, SCOPE_ROOM_ACTIVE_VIEWERS_KEY, room.activeViewers)
+  }
+  if (expiredOnline.length > 0) {
+    await persistScopeRoomMap(context, SCOPE_ROOM_ONLINE_USERS_KEY, room.onlineUsers)
+    if (room.activeViewers.size > 0) {
+      for (const expiredUserId of expiredOnline) {
+        // Re-check live state before broadcasting offline: the user may have
+        // reconnected while an earlier fan-out awaited network I/O.
+        if (room.onlineUsers.has(expiredUserId)) continue
+        const recipients = [...room.activeViewers.keys()].filter((id) => id !== expiredUserId)
+        if (recipients.length === 0) continue
+        await fanOutToRecipientsWithRelay(context, recipients, {
+          type: WS_EVENTS.PRESENCE_UPDATE,
+          userId: expiredUserId,
+          online: false,
+        })
+      }
+    }
+  }
+
+  await scheduleScopeRoomAlarm(context, room)
+  return true
 }
 
 export async function fanOutToRecipientsWithRelay(
@@ -413,8 +478,27 @@ export async function handleScopeRoomFetch(
 ): Promise<Response | null> {
   if (request.method !== "POST") return null
 
+  if (url.pathname === "/room/online-users") {
+    const now = Date.now()
+    const hydrated = await hydrateScopeRoomOr503(context, url.pathname)
+    if (!hydrated.ok) return hydrated.response
+    const { room } = hydrated
+    const onlinePruned = pruneStale(room.onlineUsers, now)
+    if (onlinePruned.length > 0) {
+      await persistScopeRoomMap(context, SCOPE_ROOM_ONLINE_USERS_KEY, room.onlineUsers)
+      await scheduleScopeRoomAlarm(context, room)
+    }
+    return Response.json({ ok: true, onlineUserIds: [...room.onlineUsers.keys()] })
+  }
+
   if (url.pathname === "/room/focus") {
-    const parsed = await readJsonBody<{ userId?: unknown; active?: unknown; includeSnapshot?: unknown }>(request)
+    const parsed = await readJsonBody<{
+      userId?: unknown
+      active?: unknown
+      includeSnapshot?: unknown
+      markOnline?: unknown
+      removeOnline?: unknown
+    }>(request)
     if (!parsed.ok) return parsed.response
     const { body } = parsed
     if (!isValidCommunityUserTarget(body.userId) || typeof body.active !== "boolean") {
@@ -425,16 +509,24 @@ export async function handleScopeRoomFetch(
     if (!hydrated.ok) return hydrated.response
     const { room } = hydrated
     pruneStale(room.activeViewers, now)
-    const onlinePruned = pruneStale(room.onlineUsers, now)
+    let onlineChanged = pruneStale(room.onlineUsers, now).length > 0
     if (body.active) {
       room.activeViewers.set(body.userId, now)
+      if (body.markOnline === true) {
+        room.onlineUsers.set(body.userId, now)
+        onlineChanged = true
+      }
     } else {
       room.activeViewers.delete(body.userId)
+      if (body.removeOnline === true && room.onlineUsers.delete(body.userId)) {
+        onlineChanged = true
+      }
     }
     await persistScopeRoomMap(context, SCOPE_ROOM_ACTIVE_VIEWERS_KEY, room.activeViewers)
-    if (onlinePruned) {
+    if (onlineChanged) {
       await persistScopeRoomMap(context, SCOPE_ROOM_ONLINE_USERS_KEY, room.onlineUsers)
     }
+    await scheduleScopeRoomAlarm(context, room)
     if (body.includeSnapshot !== true) {
       return Response.json({ ok: true })
     }
@@ -453,7 +545,7 @@ export async function handleScopeRoomFetch(
     const hydrated = await hydrateScopeRoomOr503(context, url.pathname)
     if (!hydrated.ok) return hydrated.response
     const { room } = hydrated
-    const viewersPruned = pruneStale(room.activeViewers, now)
+    const viewersPruned = pruneStale(room.activeViewers, now).length > 0
     pruneStale(room.onlineUsers, now)
     if (body.online) {
       room.onlineUsers.set(body.userId, now)
@@ -464,6 +556,7 @@ export async function handleScopeRoomFetch(
     if (viewersPruned) {
       await persistScopeRoomMap(context, SCOPE_ROOM_ACTIVE_VIEWERS_KEY, room.activeViewers)
     }
+    await scheduleScopeRoomAlarm(context, room)
     const recipients = [...room.activeViewers.keys()].filter((id) => id !== body.userId)
     const event = {
       type: WS_EVENTS.PRESENCE_UPDATE,
@@ -488,6 +581,7 @@ export async function handleScopeRoomFetch(
     pruneStale(room.onlineUsers, now)
     room.onlineUsers.set(body.userId, now)
     await persistScopeRoomMap(context, SCOPE_ROOM_ONLINE_USERS_KEY, room.onlineUsers)
+    await scheduleScopeRoomAlarm(context, room)
     return Response.json({ ok: true })
   }
 
@@ -506,9 +600,10 @@ export async function handleScopeRoomFetch(
     const hydrated = await hydrateScopeRoomOr503(context, url.pathname)
     if (!hydrated.ok) return hydrated.response
     const { room } = hydrated
-    const viewersPruned = pruneStale(room.activeViewers, now)
+    const viewersPruned = pruneStale(room.activeViewers, now).length > 0
     if (viewersPruned) {
       await persistScopeRoomMap(context, SCOPE_ROOM_ACTIVE_VIEWERS_KEY, room.activeViewers)
+      await scheduleScopeRoomAlarm(context, room)
     }
     const recipients = [...room.activeViewers.keys()].filter((id) => id !== body.userId)
     const notified = await fanOutToRecipientsWithRelay(context, recipients, normalized.event)
@@ -530,8 +625,9 @@ export async function handleScopeRoomFetch(
     const hydrated = await hydrateScopeRoomOr503(context, url.pathname)
     if (!hydrated.ok) return hydrated.response
     const { room } = hydrated
-    if (pruneStale(room.activeViewers, now)) {
+    if (pruneStale(room.activeViewers, now).length > 0) {
       await persistScopeRoomMap(context, SCOPE_ROOM_ACTIVE_VIEWERS_KEY, room.activeViewers)
+      await scheduleScopeRoomAlarm(context, room)
     }
     const recipients = [...room.activeViewers.keys()].filter((id) => id !== body.senderUserId)
     const notified = await fanOutToRecipientsWithRelay(context, recipients, normalized.event)

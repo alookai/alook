@@ -72,7 +72,7 @@ async function lookupOr503<T>(
  * is the BOT's own user id. `row.doName` is the runner key's own DO-hash,
  * unrelated to wake dispatch — never threaded through.
  *
- * D1-transient failure semantics: each of the 3 D1 reads runs through
+ * D1-transient failure semantics: the single joined D1 read runs through
  * `withD1Retry`; on retry-exhaust we return 503 + `Retry-After: 1` (RFC 9110
  * §15.6.4). 401 is reserved for real auth failures (bad token, revoked runner
  * key, bot deleted, binding mismatch) — so a transient D1 blip surfaces as
@@ -105,18 +105,11 @@ export async function resolveBotActor(
     return { kind: "error", response: NextResponse.json({ error: "runner key revoked or unrecognized" }, { status: 401 }) }
   }
 
-  const [botLookup, bindingLookup] = await Promise.all([
-    lookupOr503("getUserInternal", () => queries.user.getUserInternal(db, row.agentId)),
-    lookupOr503("getBotBinding", () => queries.communityBot.getBotBinding(db, row.agentId)),
-  ])
-  if (!botLookup.ok) return { kind: "error", response: botLookup.response }
-  const botUser = botLookup.value
+  const { botUser, binding } = row
   if (!botUser || !botUser.isBot || botUser.deletedAt !== null) {
     return { kind: "error", response: NextResponse.json({ error: "bot not found or inactive" }, { status: 401 }) }
   }
 
-  if (!bindingLookup.ok) return { kind: "error", response: bindingLookup.response }
-  const binding = bindingLookup.value
   if (!binding || binding.machineId !== row.machineId) {
     return { kind: "error", response: NextResponse.json({ error: "bot binding mismatch" }, { status: 401 }) }
   }

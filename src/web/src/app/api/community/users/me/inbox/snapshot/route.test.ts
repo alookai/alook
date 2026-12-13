@@ -44,7 +44,13 @@ function req(headers: Record<string, string> = {}): NextRequest {
 describe("GET /api/community/users/me/inbox/snapshot — bot arm (folds inboxSnapshot)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({ userId: "owner_1", machineId: "m_1", agentId: "bot_1" })
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
+      userId: "owner_1",
+      machineId: "m_1",
+      agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "m_1", isActive: true },
+    })
     mockGetUserInternal.mockResolvedValue({ isBot: true, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", runtime: "claude", isActive: true })
   })
@@ -76,7 +82,13 @@ describe("GET /api/community/users/me/inbox/snapshot — bot arm (folds inboxSna
   })
 
   it("reports zero pending work for an inactive bot without reading or hydrating the inbox", async () => {
-    mockGetBotBinding.mockResolvedValue({ machineId: "m_1", runtime: "claude", isActive: false })
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
+      userId: "owner_1",
+      machineId: "m_1",
+      agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "m_1", isActive: false },
+    })
 
     const res = await GET(req({ Authorization: "Bearer crk_abc" }))
 
@@ -84,7 +96,7 @@ describe("GET /api/community/users/me/inbox/snapshot — bot arm (folds inboxSna
     await expect(res.json()).resolves.toEqual({ rows: [], pendingChannels: 0, pendingMessages: 0 })
     expect(mockGetInboxSnapshotForAgent).not.toHaveBeenCalled()
     expect(mockToInboxRows).not.toHaveBeenCalled()
-    expect(mockGetBotBinding).toHaveBeenCalledOnce()
+    expect(mockFindActiveAgentRunnerKeyByBearer).toHaveBeenCalledOnce()
   })
 
   it("loudly rejects an orphan scope without leaking internal ids", async () => {
