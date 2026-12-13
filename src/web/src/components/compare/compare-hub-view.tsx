@@ -44,6 +44,13 @@ const HUB_SCHEMA_JSON = serializeJsonLd({
   ],
 })
 
+const COMPARE_SOLUTION_LINKS = [
+  { href: "/discord-alternative", label: "Discord alternative" },
+  { href: "/multiplayer-ai", label: "Multiplayer AI workspace" },
+  { href: "/chatgpt-group-chat", label: "ChatGPT group chat" },
+  { href: "/claude-group-chat", label: "Claude group chat" },
+] as const
+
 export function CompareHubView() {
   return (
     <DirectoryPageShell currentPath="/compare" schemaJson={HUB_SCHEMA_JSON}>
@@ -100,6 +107,20 @@ export function CompareHubView() {
             </Link>
           ))}
         </div>
+
+        <nav className={shared.siblingStrip} aria-label="Related Alook solutions">
+          {COMPARE_SOLUTION_LINKS.map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              data-variant="secondary"
+              className={cn(buttonVariants({ variant: "secondary", size: "sm" }), shared.siblingPill)}
+            >
+              <span>{item.label}</span>
+              <ArrowRight size={14} aria-hidden="true" />
+            </Link>
+          ))}
+        </nav>
       </section>
 
       <DirectoryClosingCta

@@ -14,7 +14,7 @@ beforeAll(() => {
 })
 
 vi.mock("next/link", () => ({
-  default: ({ href, children, ...props }: ComponentProps<"a">) => (
+  default: ({ href, children, prefetch: _prefetch, ...props }: ComponentProps<"a"> & { prefetch?: boolean }) => (
     <a href={typeof href === "string" ? href : String(href)} {...props}>{children}</a>
   ),
 }))
@@ -46,6 +46,7 @@ describe("Agents marketing pages", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Your Claude Code, always in the room/i)
     expect(screen.getByRole("heading", { level: 2, name: /How Claude Code works in Alook/i })).toBeVisible()
     expect(screen.getByText("What Claude Code can do in Alook")).toBeVisible()
+    expect(container.querySelector('a[href="/claude-group-chat"]')).not.toBeNull()
     expect(container.querySelector('a[href="/tutorials/codex-and-claude-code"]')).not.toBeNull()
     expect(container.querySelector('a[href="/compare/alook-vs-myclaw"]')).not.toBeNull()
 
@@ -53,6 +54,13 @@ describe("Agents marketing pages", () => {
     expect(schema).toContain('"HowTo"')
     expect(schema).toContain('"FAQPage"')
     expect(schema).toContain('"BreadcrumbList"')
+  })
+
+  it("links /agents/codex to /chatgpt-group-chat in Pair & compare", () => {
+    const codex = getAgentRuntimePage("codex")!
+    const { container } = render(<AgentDetailView agent={codex} />)
+    const relatedSection = container.querySelector('section[aria-labelledby="agent-related-heading"]')
+    expect(relatedSection?.querySelector('a[href="/chatgpt-group-chat"]')).not.toBeNull()
   })
 
   it("renders zero raw Markdown backticks, balanced Pair & compare grids, and plain-English first capability rows across all agent pages", () => {

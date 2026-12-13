@@ -57,15 +57,25 @@ describe("landing identity profile preview", () => {
           { name: "Follow us on X", href: "https://x.com/alook_ai" },
           { name: "GitHub", href: "https://github.com/alookai/alook" },
         ])
+      expect(Array.from(navigation!.querySelectorAll('[role="group"] > p'), heading => heading.textContent?.trim()))
+        .toEqual(["Product", "Solutions", "Resources", "Company"])
       expect(Array.from(navigation!.querySelectorAll("a"), link => ({ name: link.textContent?.trim(), href: link.getAttribute("href") })))
         .toEqual([
-          { name: "Use Cases", href: "/usecases" },
           { name: "Download", href: "/download" },
           { name: "Pricing", href: "/pricing" },
+          { name: "Agents", href: "/agents" },
+          { name: "Security", href: "/security" },
+          { name: "Multiplayer AI", href: "/multiplayer-ai" },
+          { name: "ChatGPT Group Chat", href: "/chatgpt-group-chat" },
+          { name: "Claude Group Chat", href: "/claude-group-chat" },
+          { name: "Discord Alternative", href: "/discord-alternative" },
+          { name: "Use Cases", href: "/usecases" },
+          { name: "Tutorials", href: "/tutorials" },
           { name: "Blog", href: "/blog" },
           { name: "Compare", href: "/compare" },
-          { name: "Security", href: "/security" },
           { name: "Contact", href: "/contact" },
+          { name: "Privacy Policy", href: "/privacy" },
+          { name: "Terms of Service", href: "/terms" },
         ])
       const ordered = [brand!, slogan!, social!, navigation!]
       for (let index = 1; index < ordered.length; index++) {

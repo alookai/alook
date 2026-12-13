@@ -4,7 +4,7 @@ import { render, screen, within } from "@/test/react-dom-harness";
 import TutorialsLayout from "./layout";
 
 vi.mock("next/link", () => ({
-  default: ({ href, children, ...props }: ComponentProps<"a">) => (
+  default: ({ href, children, prefetch: _prefetch, ...props }: ComponentProps<"a"> & { prefetch?: boolean }) => (
     <a data-next-link="true" href={href} {...props}>{children}</a>
   ),
 }));
@@ -33,11 +33,41 @@ describe("Tutorials layout", () => {
 
     const navigation = within(footer.getByRole("navigation", { name: "Footer navigation" }));
     expect(navigation.getAllByRole("link").map((link) => link.getAttribute("href")))
-      .toEqual(["/usecases", "/download", "/pricing", "/blog", "/compare", "/security", "/contact"]);
-    expect(navigation.getByRole("link", { name: "Blog", exact: true })).toHaveAttribute("data-next-link", "true");
-    for (const name of ["Download", "Pricing", "Compare", "Security", "Contact"]) {
+      .toEqual([
+        "/download",
+        "/pricing",
+        "/agents",
+        "/security",
+        "/multiplayer-ai",
+        "/chatgpt-group-chat",
+        "/claude-group-chat",
+        "/discord-alternative",
+        "/usecases",
+        "/tutorials",
+        "/blog",
+        "/compare",
+        "/contact",
+        "/privacy",
+        "/terms",
+      ]);
+    for (const name of ["Use Cases", "Tutorials", "Blog"]) {
+      expect(navigation.getByRole("link", { name, exact: true })).toHaveAttribute("data-next-link", "true");
+    }
+    for (const name of [
+      "Download",
+      "Pricing",
+      "Agents",
+      "Security",
+      "Multiplayer AI",
+      "ChatGPT Group Chat",
+      "Claude Group Chat",
+      "Discord Alternative",
+      "Compare",
+      "Contact",
+      "Privacy Policy",
+      "Terms of Service",
+    ]) {
       expect(navigation.getByRole("link", { name, exact: true })).not.toHaveAttribute("data-next-link");
     }
-    expect(navigation.getByRole("link", { name: "Use Cases", exact: true })).toHaveAttribute("data-next-link", "true");
   });
 });

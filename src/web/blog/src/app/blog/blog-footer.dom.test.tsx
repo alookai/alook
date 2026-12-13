@@ -13,7 +13,29 @@ describe("Blog footer", () => {
     expect(doc.querySelectorAll("footer")).toHaveLength(1);
     expect(doc.querySelector("main footer")).toBeNull();
     expect(doc.querySelector("main")?.nextElementSibling?.tagName).toBe("FOOTER");
-    expect([...doc.querySelectorAll("footer nav a")].map((a) => a.getAttribute("href"))).toEqual(["/usecases", "/download", "/pricing", "/blog", "/compare", "/security", "/contact"]);
+    expect([...doc.querySelectorAll("footer nav [role=group] > p")].map((p) => p.textContent)).toEqual([
+      "Product",
+      "Solutions",
+      "Resources",
+      "Company",
+    ]);
+    expect([...doc.querySelectorAll("footer nav a")].map((a) => a.getAttribute("href"))).toEqual([
+      "/download",
+      "/pricing",
+      "/agents",
+      "/security",
+      "/multiplayer-ai",
+      "/chatgpt-group-chat",
+      "/claude-group-chat",
+      "/discord-alternative",
+      "/usecases",
+      "/tutorials",
+      "/blog",
+      "/compare",
+      "/contact",
+      "/privacy",
+      "/terms",
+    ]);
     expect(doc.querySelector("footer")?.textContent).toContain("MEMODB PTE. LTD.");
     expect(doc.querySelector("a[aria-label=Discord]")?.getAttribute("href")).toBe("https://discord.com/invite/24PHyEHU3M");
     expect(doc.querySelectorAll('[aria-label="Alook social links"] a')).toHaveLength(3);

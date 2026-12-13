@@ -210,11 +210,8 @@ test("homepage header, body, and footer share responsive content edges", async (
     expect(geometry.socialTargets).toHaveLength(3)
     expect(geometry.socialTargets.every((target) => target.width >= 44 && target.height >= 44)).toBe(true)
 
-    const footerCenter = (geometry.footer.left + geometry.footer.right) / 2
-    const navigationCenter = (geometry.navigation.left + geometry.navigation.right) / 2
-    expect(Math.abs(navigationCenter - footerCenter)).toBeLessThanOrEqual(1)
-    const sloganCenter = (geometry.slogan.left + geometry.slogan.right) / 2
-    expect(Math.abs(sloganCenter - footerCenter)).toBeLessThanOrEqual(1)
+    expect(geometry.brand.left).toBeGreaterThanOrEqual(geometry.footer.left - 1)
+    expect(geometry.navigation.right).toBeLessThanOrEqual(geometry.footer.right + 1)
 
     if (viewport.stacked) {
       expect(geometry.brand.bottom).toBeLessThanOrEqual(geometry.slogan.top)
@@ -223,14 +220,14 @@ test("homepage header, body, and footer share responsive content edges", async (
       expect(geometry.sloganWhiteSpace).toBe("normal")
       expect(geometry.sloganContent.scrollWidth).toBeLessThanOrEqual(geometry.sloganContent.clientWidth)
       expect(geometry.sloganContent.scrollHeight).toBeLessThanOrEqual(geometry.sloganContent.clientHeight)
-      for (const group of [geometry.brand, geometry.slogan, geometry.social]) {
-        expect(Math.abs((group.left + group.right) / 2 - footerCenter)).toBeLessThanOrEqual(1)
-      }
+    } else if (viewport.width >= 1100) {
+      expect(Math.max(geometry.brand.right, geometry.slogan.right, geometry.social.right))
+        .toBeLessThanOrEqual(geometry.navigation.left + 1)
+      expect(geometry.brand.bottom).toBeLessThanOrEqual(geometry.slogan.top)
+      expect(geometry.slogan.bottom).toBeLessThanOrEqual(geometry.social.top)
     } else {
-      expect(geometry.brand.right).toBeLessThanOrEqual(geometry.slogan.left)
-      expect(geometry.slogan.right).toBeLessThanOrEqual(geometry.social.left)
       expect(Math.max(geometry.brand.bottom, geometry.slogan.bottom, geometry.social.bottom))
-        .toBeLessThanOrEqual(geometry.navigation.top)
+        .toBeLessThanOrEqual(geometry.navigation.top + 1)
     }
   }
 })
@@ -261,13 +258,21 @@ test("homepage keeps Tutorials in the footer and collapses mobile header links",
     { href: "/contact", label: "Contact" },
   ]
   const expectedFooterLinks = [
-    { href: "/usecases", label: "Use Cases" },
     { href: "/download", label: "Download" },
     { href: "/pricing", label: "Pricing" },
+    { href: "/agents", label: "Agents" },
+    { href: "/security", label: "Security" },
+    { href: "/multiplayer-ai", label: "Multiplayer AI" },
+    { href: "/chatgpt-group-chat", label: "ChatGPT Group Chat" },
+    { href: "/claude-group-chat", label: "Claude Group Chat" },
+    { href: "/discord-alternative", label: "Discord Alternative" },
+    { href: "/usecases", label: "Use Cases" },
+    { href: "/tutorials", label: "Tutorials" },
     { href: "/blog", label: "Blog" },
     { href: "/compare", label: "Compare" },
-    { href: "/security", label: "Security" },
     { href: "/contact", label: "Contact" },
+    { href: "/privacy", label: "Privacy Policy" },
+    { href: "/terms", label: "Terms of Service" },
   ]
   const linkContract = (elements: Element[]) => elements.map((element) => ({
     href: element.getAttribute("href"),

@@ -6,7 +6,7 @@ import { CompareDetailView } from "./compare-detail-view"
 import { CompareHubView } from "./compare-hub-view"
 
 vi.mock("next/link", () => ({
-  default: ({ href, children, ...props }: ComponentProps<"a">) => (
+  default: ({ href, children, prefetch: _prefetch, ...props }: ComponentProps<"a"> & { prefetch?: boolean }) => (
     <a href={typeof href === "string" ? href : String(href)} {...props}>{children}</a>
   ),
 }))
@@ -25,6 +25,9 @@ describe("Compare marketing pages", () => {
     for (const item of COMPARE_PAGES) {
       const link = container.querySelector(`a[href="/compare/${item.slug}"]`)
       expect(link).not.toBeNull()
+    }
+    for (const href of ["/discord-alternative", "/multiplayer-ai", "/chatgpt-group-chat", "/claude-group-chat"]) {
+      expect(container.querySelector(`nav[aria-label="Related Alook solutions"] a[href="${href}"]`)).not.toBeNull()
     }
     const schema = container.querySelector('script[type="application/ld+json"]')?.textContent ?? ""
     expect(schema).toContain('"CollectionPage"')
