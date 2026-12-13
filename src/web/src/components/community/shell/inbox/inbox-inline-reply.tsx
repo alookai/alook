@@ -83,17 +83,18 @@ export function InboxInlineReply({
   return (
     <form
       onSubmit={handleSubmit}
+      data-slot="inbox-reply-composer"
       data-message-controls=""
       data-swipe-ignore=""
       className={cn("flex min-w-0 flex-col gap-1.5", className)}
     >
       <div
-        data-slot="inbox-reply-composer"
+        data-slot="community-composer-base"
         className={cn(
-          "relative rounded-full bg-background/80 ring-1 transition-[background-color,box-shadow] duration-150 motion-reduce:transition-none dark:bg-background/60",
+          "pointer-events-auto relative rounded-(--community-composer-top-radius) bg-muted shadow-(--e1) ring-1 transition-shadow motion-reduce:transition-none",
           errorMessage
-            ? "ring-destructive/60 focus-within:bg-background focus-within:ring-2 focus-within:ring-destructive/50"
-            : "ring-border/50 focus-within:bg-background focus-within:ring-2 focus-within:ring-ring/55 dark:focus-within:bg-background/90",
+            ? "ring-destructive/60 focus-within:ring-2 focus-within:ring-destructive/50"
+            : "ring-border/40 focus-within:ring-2 focus-within:ring-ring/60",
         )}
       >
         <div className="py-3 pl-4 pr-16 sm:pr-14">
