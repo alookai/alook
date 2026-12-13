@@ -440,7 +440,7 @@ export async function runHeavyWorkTurnExpandAndScrollProbe({
   withCdpTraceFn,
   scenarioTraces,
 }) {
-  const groupToggle = page.locator('[data-testid="work-tool-group-toggle"]').first()
+  const groupToggle = page.locator('[data-testid="work-turn-fold-toggle"]').first()
   await groupToggle.waitFor({ state: 'visible', timeout: 15000 })
   if ((await groupToggle.count()) === 0) {
     throw new Error(`[work-threads-probe] Heavy workTurn tool group toggle missing on ${wt1Id}`)

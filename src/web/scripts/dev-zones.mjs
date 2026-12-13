@@ -133,7 +133,7 @@ function waitForPort(port, timeoutMs = 60_000) {
   })
 }
 
-async function waitForHttpOk(url, timeoutMs = 60_000, headers = undefined) {
+async function waitForHttpOk(url, timeoutMs = 60_000, headers = undefined, attemptTimeoutMs = 3_000) {
   const deadline = Date.now() + timeoutMs
   let lastResult = "unreachable"
 
@@ -143,7 +143,7 @@ async function waitForHttpOk(url, timeoutMs = 60_000, headers = undefined) {
       const response = await fetch(url, {
         redirect: "manual",
         headers,
-        signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(Math.max(1, Math.min(3_000, deadline - Date.now())))]),
+        signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(Math.max(1, Math.min(attemptTimeoutMs, deadline - Date.now())))]),
       })
       await response.body?.cancel()
       assertLive(deadline)
@@ -389,7 +389,11 @@ try {
   await ingress.listen()
   assertLive()
   if (manifest) phaseTimer = setInterval(() => { void pollPhase() }, 100)
-  if (!workerMode) await waitForHttpOk("http://127.0.0.1:3000/")
+  if (!workerMode) {
+    await waitForHttpOk("http://127.0.0.1:3000/", 120_000, undefined, 30_000).catch((err) => {
+      console.warn("[dev-zones] initial / warmup skipped:", err instanceof Error ? err.message : String(err))
+    })
+  }
   console.log(
     `Alook multi-zone ${workerMode ? "Worker" : "Next"} development ready at http://127.0.0.1:3000`,
   )

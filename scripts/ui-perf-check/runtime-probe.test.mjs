@@ -638,7 +638,7 @@ test('runWorkThreadsProbe exercises virtualized scrolling, heavy 2-tier expand, 
   // Heavy workTurn 2-tier expand & scroll assertions
   const heavyStart = events.indexOf('trace:start:work_threads_heavy_turn')
   const heavyTraced = events.slice(heavyStart + 1, events.indexOf('trace:end:work_threads_heavy_turn'))
-  assert.ok(heavyTraced.includes('click:[data-testid="work-tool-group-toggle"]'))
+  assert.ok(heavyTraced.includes('click:[data-testid="work-turn-fold-toggle"]'))
   assert.ok(heavyTraced.includes('click:[data-testid="work-tool-call-perf-tool-03"] button'))
   assert.ok(heavyTraced.includes('click:[data-testid="work-tool-call-perf-tool-04"] button'))
   assert.ok(heavyTraced.includes('mouse.wheel:0,-260'))
