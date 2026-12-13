@@ -1,7 +1,6 @@
 import type { DaemonFollowedChannelEntry } from "@alook/shared";
 
 export const FOLLOW_BACKOFF_SCHEDULE_MS = [
-  60_000,
   5 * 60_000,
   15 * 60_000,
   30 * 60_000,
