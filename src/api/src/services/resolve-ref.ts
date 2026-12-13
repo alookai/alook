@@ -402,6 +402,17 @@ export async function resolveMessageTarget(
     }
   }
 
+  if (access.value.surface === "work_thread") {
+    return {
+      ok: true,
+      value: {
+        target: { kind: "work_thread", channelId },
+        isDm: false,
+        access: access.value,
+      },
+    }
+  }
+
   const channel = access.value.channel
   const bearing = requireMessageBearingSurface(channel.type)
   if (!bearing.ok) return { ok: false, status: bearing.status, error: bearing.error }

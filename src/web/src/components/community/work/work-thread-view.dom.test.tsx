@@ -1,0 +1,1241 @@
+import { useEffect, type ReactElement } from "react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { EditorContent } from "@tiptap/react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render as rawRender, waitFor } from "@/test/react-dom-harness"
+import type { WorkThreadSummary } from "@alook/shared"
+import { useComposerController } from "@/components/community/messages/composer/use-composer-controller"
+import { createCommunityDbRegistry } from "@/lib/community-db/collections"
+import { CommunityDbProvider } from "@/lib/community-db/projections"
+import {
+  applyLocalWorkTurnDone,
+  applyWorkStreamEvent,
+  getWorkPendingTerminalTurns,
+  patchWorkLiveTurnMeta,
+  resetWorkStreamStore,
+  startOptimisticWorkLiveTurn,
+  workStreamStore,
+} from "@/stores/community/work-stream"
+import { WorkThreadView } from "./work-thread-view"
+
+const mocks = vi.hoisted(() => ({
+  apiFetch: vi.fn(),
+  sendTurn: vi.fn(),
+  dequeuePrompt: vi.fn(),
+  respondInput: vi.fn(),
+  stopThread: vi.fn(),
+  updateThread: vi.fn(),
+  updateThreadAsync: vi.fn(),
+  deleteThread: vi.fn(),
+  uploadFile: vi.fn(),
+  deleteMessage: vi.fn(),
+  toast: vi.fn(),
+  toastDismiss: vi.fn(),
+  toastError: vi.fn(),
+  navigatePath: vi.fn(),
+  machineStatus: "online" as "online" | "offline",
+  wsStatus: "connected" as "connected" | "reconnecting" | "failed",
+  messages: [] as Array<{ id: string; content?: string; workTurn?: { turnId: string; runtime: string } }>,
+  threads: [] as WorkThreadSummary[],
+  lastSubmit: null as null | ((markdown: string, attachments?: unknown[], mentionType?: "everyone", meta?: { inferredReplyToId?: string }) => Promise<void>),
+  surfaceRenderCount: 0,
+  runtimeBarRenderCount: 0,
+  composerRenderCount: 0,
+  composerMountCount: 0,
+  useRealComposerController: false,
+  latestComposerController: null as ReturnType<typeof useComposerController> | null,
+}))
+
+vi.mock("@/lib/api/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/client")>()
+  return {
+    ...actual,
+    apiFetch: (...args: unknown[]) => mocks.apiFetch(...args),
+  }
+})
+
+vi.mock("sonner", () => {
+  const toastFn = Object.assign(
+    (...args: unknown[]) => mocks.toast(...args),
+    {
+      dismiss: (...args: unknown[]) => mocks.toastDismiss(...args),
+      error: (...args: unknown[]) => mocks.toastError(...args),
+    },
+  )
+  return { toast: toastFn }
+})
+
+function runningThread(overrides: Partial<WorkThreadSummary> = {}): WorkThreadSummary {
+  return {
+    channelId: "ch_wt_1",
+    title: "Fix mobile jump",
+    projectId: "proj_1",
+    machineId: "m_1",
+    cwd: "~/work/alook",
+    gitBranch: "fix/scroll",
+    runtime: "codex",
+    model: "gpt-5.4",
+    effort: "high",
+    status: "running",
+    activeTurnId: "turn_live",
+    lastError: null,
+    lastMessageAt: "2026-12-12T08:00:00.000Z",
+    createdAt: "2026-12-12T08:00:00.000Z",
+    updatedAt: "2026-12-12T08:00:00.000Z",
+    ...overrides,
+  }
+}
+
+vi.mock("@/contexts/community/current-user", () => ({
+  useCurrentUser: () => ({ id: "u_owner", email: "owner@alook.ai" }),
+}))
+vi.mock("@/contexts/view-activity", () => ({
+  useConversationActivity: () => true,
+}))
+vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop" }))
+vi.mock("@/stores/community", () => ({
+  useUiHandlers: () => ({
+    previewImage: vi.fn(),
+    previewAttachment: vi.fn(),
+    openProfile: vi.fn(),
+    goBackMobile: vi.fn(),
+    navigatePath: mocks.navigatePath,
+  }),
+}))
+vi.mock("@/hooks/community/use-machines", () => ({
+  useMachines: () => ({
+    machines: [{ id: "m_1", displayName: "mac-studio", status: mocks.machineStatus, availableRuntimes: [{ id: "codex", status: "healthy" }] }],
+  }),
+}))
+vi.mock("@/hooks/community/use-runtime-models", () => ({
+  useRuntimeModels: () => {
+    mocks.runtimeBarRenderCount += 1
+    return { isPending: false, error: null, onOpenChange: vi.fn(), retry: vi.fn() }
+  },
+}))
+vi.mock("@/hooks/community/use-messages", () => ({
+  useDmMessages: () => ({
+    messages: mocks.messages,
+    isLoading: false,
+    isFetching: false,
+    hasMore: false,
+    historyStartKnown: true,
+    isFetchingOlder: false,
+    hasMoreNewer: false,
+    isFetchingNewer: false,
+    presentPending: false,
+  }),
+}))
+vi.mock("@/hooks/community/mutations", () => ({
+  useUploadFile: () => ({ mutateAsync: mocks.uploadFile }),
+  useDeleteMessage: () => ({ mutateAsync: mocks.deleteMessage }),
+}))
+vi.mock("@/hooks/community/use-community-ws", () => ({
+  communityWsSubscribe: vi.fn(),
+  communityWsUnsubscribe: vi.fn(),
+}))
+vi.mock("@/components/community/channels/conversation-surface", () => ({
+  ConversationSurface: ({
+    header,
+    messageListProps,
+    footer,
+  }: {
+    header: React.ReactNode
+    messageListProps?: { alignTop?: boolean; trailingContent?: React.ReactNode }
+    footer: React.ReactNode
+  }) => {
+    mocks.surfaceRenderCount += 1
+    return (
+      <div
+        data-testid="mock-conversation-surface"
+        data-align-top={String(Boolean(messageListProps?.alignTop))}
+      >
+        {header}
+        {messageListProps?.trailingContent}
+        {footer}
+      </div>
+    )
+  },
+}))
+vi.mock("@/components/community/messages/markdown/message-body", () => ({
+  MessageBody: ({ text }: { text: string }) => <div>{text}</div>,
+}))
+function RealComposerControllerHarness({
+  channel,
+  placeholder,
+  draftKey,
+  onDeferredSubmit,
+}: {
+  channel: string
+  placeholder?: string
+  draftKey?: string
+  onDeferredSubmit: (md: string, atts?: unknown[], mentionType?: "everyone", meta?: { inferredReplyToId?: string }) => Promise<void>
+}) {
+  const ctrl = useComposerController(
+    {
+      channel,
+      context: "dm",
+      members: [],
+      sendContract: "deferred",
+      hideAttach: false,
+      hideEmoji: true,
+      autoFocus: false,
+      draftKey,
+      placeholder,
+      onDeferredSubmit,
+    },
+    null,
+  )
+  useEffect(() => {
+    mocks.latestComposerController = ctrl
+  }, [ctrl])
+  return (
+    <div data-testid="mock-composer" data-channel={channel} data-placeholder={placeholder}>
+      <EditorContent editor={ctrl.editor} />
+      <button type="button" data-testid="real-composer-send" onClick={ctrl.onSend}>Send</button>
+    </div>
+  )
+}
+
+vi.mock("@/components/community/messages/composer/composer", () => ({
+  Composer: ({
+    channel,
+    placeholder,
+    draftKey,
+    hideAttach,
+    onDeferredSubmit,
+  }: {
+    channel: string
+    placeholder?: string
+    draftKey?: string
+    hideAttach?: boolean
+    onDeferredSubmit: (md: string, atts?: unknown[], mentionType?: "everyone", meta?: { inferredReplyToId?: string }) => Promise<void>
+  }) => {
+    useEffect(() => {
+      mocks.composerMountCount += 1
+    }, [])
+    mocks.composerRenderCount += 1
+    mocks.lastSubmit = onDeferredSubmit
+    if (mocks.useRealComposerController) {
+      return (
+        <RealComposerControllerHarness
+          channel={channel}
+          placeholder={placeholder}
+          draftKey={draftKey}
+          onDeferredSubmit={onDeferredSubmit}
+        />
+      )
+    }
+    return (
+      <div
+        data-testid="mock-composer"
+        data-channel={channel}
+        data-placeholder={placeholder}
+        data-hide-attach={String(Boolean(hideAttach))}
+      />
+    )
+  },
+}))
+vi.mock("@/hooks/community/use-work-threads", async () => {
+  const actual = await vi.importActual<typeof import("@/hooks/community/use-work-threads")>("@/hooks/community/use-work-threads")
+  return {
+    ...actual,
+    useWorkThreadChannelSubscription: vi.fn(),
+    useWorkWsConnectionStatus: () => mocks.wsStatus,
+    useWorkThreads: () => ({
+      isPending: false,
+      isFetching: false,
+      isError: false,
+      refetch: vi.fn(),
+      data: {
+        projects: [],
+        threads: mocks.threads,
+      },
+    }),
+    useSendWorkTurn: () => ({ mutateAsync: mocks.sendTurn }),
+    useDequeueWorkPrompt: () => ({ mutate: mocks.dequeuePrompt }),
+    useRespondWorkInput: () => ({ isPending: false, mutateAsync: mocks.respondInput }),
+    useStopWorkThread: () => ({ isPending: false, mutate: mocks.stopThread }),
+    useUpdateWorkThread: () => ({ mutate: mocks.updateThread, mutateAsync: mocks.updateThreadAsync }),
+    useDeleteWorkThread: () => ({ mutate: mocks.deleteThread }),
+  }
+})
+
+let activeQueryClient: QueryClient | null = null
+let activeRegistry: ReturnType<typeof createCommunityDbRegistry> | null = null
+
+function render(ui: ReactElement) {
+  const queryClient = activeQueryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const registry = activeRegistry ?? createCommunityDbRegistry(queryClient, "u_owner")
+  activeQueryClient = queryClient
+  activeRegistry = registry
+  const wrap = (node: ReactElement) => (
+    <QueryClientProvider client={queryClient}>
+      <CommunityDbProvider registry={registry}>{node}</CommunityDbProvider>
+    </QueryClientProvider>
+  )
+  const result = rawRender(wrap(ui))
+  return {
+    ...result,
+    rerender: (nextUi: ReactElement) => result.rerender(wrap(nextUi)),
+  }
+}
+
+describe("WorkThreadView (Route B)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resetWorkStreamStore()
+    mocks.apiFetch.mockResolvedValue({ live: null })
+    mocks.lastSubmit = null
+    mocks.machineStatus = "online"
+    mocks.wsStatus = "connected"
+    mocks.messages = []
+    mocks.threads = [runningThread()]
+    mocks.surfaceRenderCount = 0
+    mocks.runtimeBarRenderCount = 0
+    mocks.composerRenderCount = 0
+    mocks.composerMountCount = 0
+    mocks.useRealComposerController = false
+    mocks.latestComposerController = null
+  })
+
+  afterEach(async () => {
+    if (activeRegistry) {
+      await activeRegistry.cleanup()
+      activeRegistry = null
+    }
+    if (activeQueryClient) {
+      activeQueryClient.clear()
+      activeQueryClient = null
+    }
+  })
+
+  it("mounts ConversationSurface, streams live turn, stops running turn, supports steer/queue, and uploads attachments via useUploadFile", async () => {
+    applyWorkStreamEvent({
+      type: "community:work.stream",
+      channelId: "ch_wt_1",
+      turnId: "turn_live",
+      streamSeq: 0,
+      patch: { op: "text_delta", blockIndex: 0, text: "Streaming live token…" },
+    })
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const surface = view.getByTestId("mock-conversation-surface")
+    expect(surface).toBeInTheDocument()
+    expect(surface).toHaveAttribute("data-align-top", "true")
+    expect(view.getByText("Streaming live token…")).toBeInTheDocument()
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Steer active turn…")
+
+    fireEvent.click(view.getByTestId("work-thread-stop-button"))
+    expect(mocks.stopThread).toHaveBeenCalledWith("ch_wt_1", expect.any(Object))
+
+    const file = new File(["img"], "shot.png", { type: "image/png" })
+    const thumbnailBlob = new Blob(["jpg"], { type: "image/jpeg" })
+    mocks.uploadFile.mockResolvedValueOnce({ id: "att_1" })
+    mocks.sendTurn.mockRejectedValueOnce(new Error("transient"))
+    mocks.sendTurn.mockResolvedValueOnce({})
+
+    await act(async () => {
+      await expect(mocks.lastSubmit?.("Check shot", [{ file, thumbnailBlob, width: 640, height: 480 }], undefined, { inferredReplyToId: "m_prev" })).rejects.toThrow("transient")
+    })
+    const firstNonce = (mocks.sendTurn.mock.calls[0]?.[0] as { clientNonce?: string })?.clientNonce
+    expect(firstNonce).toBeTruthy()
+
+    await act(async () => {
+      await mocks.lastSubmit?.("Check shot", [{ file, thumbnailBlob, width: 640, height: 480 }], undefined, { inferredReplyToId: "m_prev" })
+    })
+    expect(mocks.uploadFile).toHaveBeenCalledTimes(1)
+    expect(mocks.sendTurn).toHaveBeenLastCalledWith({
+      channelId: "ch_wt_1",
+      content: "Check shot",
+      clientNonce: firstNonce,
+      mode: "steer",
+      attachments: ["att_1"],
+      attachmentRefs: [{ id: "att_1", filename: "shot.png", contentType: "image/png", size: 3 }],
+      replyToId: "m_prev",
+    })
+
+    // Switching to Queue mode routes follow-up prompt with mode: "queue"
+    fireEvent.click(view.getByTestId("work-send-mode-select"))
+    fireEvent.click(view.getByTestId("work-send-mode-queue"))
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Queue follow-up prompt…")
+    mocks.sendTurn.mockResolvedValueOnce({})
+    await act(async () => {
+      await mocks.lastSubmit?.("Run lint next")
+    })
+    expect(mocks.sendTurn).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        channelId: "ch_wt_1",
+        content: "Run lint next",
+        mode: "queue",
+      }),
+    )
+  })
+
+  it("preserves live turn blocks and shows a quiet banner when machine is offline or WS is reconnecting", async () => {
+    applyWorkStreamEvent({
+      type: "community:work.stream",
+      channelId: "ch_wt_1",
+      turnId: "turn_live",
+      streamSeq: 0,
+      patch: { op: "text_delta", blockIndex: 0, text: "Preserved live output" },
+    })
+    mocks.machineStatus = "offline"
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByText("Preserved live output")).toBeInTheDocument()
+    const offlineBanner = view.getByTestId("work-connection-banner")
+    expect(offlineBanner).toHaveTextContent("mac-studio is offline — live session preserved until reconnect")
+    expect(offlineBanner.classList.contains("items-start")).toBe(true)
+    expect(offlineBanner.classList.contains("sm:items-center")).toBe(true)
+    const offlineSpan = offlineBanner.querySelector("span")!
+    expect(offlineSpan.classList.contains("truncate")).toBe(false)
+    expect(offlineSpan.classList.contains("sm:truncate")).toBe(true)
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Queue follow-up prompt…")
+
+    mocks.machineStatus = "online"
+    mocks.wsStatus = "reconnecting"
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByText("Preserved live output")).toBeInTheDocument()
+    const reconnectingBanner = view.getByTestId("work-connection-banner")
+    expect(reconnectingBanner).toHaveTextContent("Reconnecting to live session…")
+    const reconnectingSpan = reconnectingBanner.querySelector("span")!
+    expect(reconnectingSpan.classList.contains("truncate")).toBe(false)
+    expect(reconnectingSpan.classList.contains("sm:truncate")).toBe(true)
+  })
+
+  it("suppresses approval cards while rendering waiting_input cards for question (multi-select + custom) and plan, and wires respond API", async () => {
+    mocks.respondInput.mockResolvedValue({ ok: true })
+
+    // 1. Approval pendingInput is suppressed (no permission card UI)
+    mocks.threads = [
+      runningThread({
+        status: "waiting_input",
+        pendingInput: {
+          requestId: "req_approval",
+          turnId: "turn_live",
+          kind: "approval",
+          title: "Allow running tests?",
+          toolName: "Bash",
+          target: "pnpm test",
+          options: [
+            { id: "approve", label: "Approve", style: "primary" },
+            { id: "deny", label: "Deny", style: "danger" },
+          ],
+          createdAt: "2026-12-12T08:00:02.000Z",
+        },
+      }),
+    ]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.queryByTestId("work-pending-input-card")).toBeNull()
+    expect(view.queryByTestId("work-header-waiting-badge")).toBeNull()
+
+    // 2. Question card (multi-select submission without duplicate card input, plus real Composer routing for free-text answer)
+    mocks.threads = [
+      runningThread({
+        status: "waiting_input",
+        pendingInput: {
+          requestId: "req_question",
+          turnId: "turn_live",
+          kind: "question",
+          title: "Which targets should we update?",
+          options: [
+            { id: "web", label: "Web UI", description: "Next.js client" },
+            { id: "mobile", label: "Mobile", description: "iOS and Android" },
+          ],
+          allowFreeText: true,
+          createdAt: "2026-12-12T08:00:05.000Z",
+        },
+      }),
+    ]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("work-pending-input-card")).toHaveAttribute("data-kind", "question")
+    expect(view.queryByTestId("work-pending-input-text")).toBeNull()
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Type your answer…")
+    fireEvent.click(view.getByTestId("work-pending-option-web"))
+    fireEvent.click(view.getByTestId("work-pending-option-mobile"))
+    await act(async () => {
+      fireEvent.click(view.getByTestId("work-pending-submit-button"))
+    })
+    expect(mocks.respondInput).toHaveBeenLastCalledWith({
+      channelId: "ch_wt_1",
+      requestId: "req_question",
+      turnId: "turn_live",
+      optionId: "web",
+      text: "Web UI\nMobile",
+    })
+
+    // 3. Plan card: ZERO duplicate input inside card; real bottom Composer routes free-text feedback directly to respondInput
+    mocks.threads = [
+      runningThread({
+        status: "waiting_input",
+        pendingInput: {
+          requestId: "req_plan",
+          turnId: "turn_live",
+          kind: "plan",
+          title: "Ready to execute Phase 2 plan",
+          description: "Updates sidebar and composer controls.",
+          options: [
+            { id: "approve", label: "Approve plan", style: "primary" },
+            { id: "reject", label: "Reject", style: "danger" },
+          ],
+          allowFreeText: true,
+          createdAt: "2026-12-12T08:00:10.000Z",
+        },
+      }),
+    ]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("work-pending-input-card")).toHaveAttribute("data-kind", "plan")
+    expect(view.queryByTestId("work-pending-input-text")).toBeNull()
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Request plan changes…")
+    await act(async () => {
+      await mocks.lastSubmit?.("Keep existing testids")
+    })
+    expect(mocks.respondInput).toHaveBeenLastCalledWith({
+      channelId: "ch_wt_1",
+      requestId: "req_plan",
+      turnId: "turn_live",
+      approved: false,
+      text: "Keep existing testids",
+    })
+  })
+
+  it("default-collapses queued prompts and subagents into slim chips and expands with dequeue action", () => {
+    mocks.threads = [
+      runningThread({
+        sessionPhase: "compacting",
+        subagents: [
+          { id: "sub_1", label: "Researcher", status: "running", detail: "Inspecting store" },
+          { id: "sub_2", label: "Verifier", status: "completed", detail: "Checks green" },
+        ],
+        queuedPrompts: [
+          { id: "q_1", content: "Then update docs", createdAt: "2026-12-12T08:01:00.000Z" },
+        ],
+      }),
+    ]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+
+    expect(view.getByTestId("work-live-status")).toHaveTextContent("Compacting…")
+    // Zero-height absolute bottom-full overlay eliminates streaming CLS while trailing spacer prevents message occlusion
+    const footerOverlay = view.container.querySelector('[data-slot="work-footer-overlay"]')!
+    expect(footerOverlay).toBeTruthy()
+    expect(footerOverlay.className).toContain("absolute")
+    expect(footerOverlay.className).toContain("bottom-full")
+    expect(footerOverlay.className).toContain("h-0")
+    expect(footerOverlay.className).toContain("flex-col")
+    expect(footerOverlay.className).toContain("justify-end")
+    expect(view.container.querySelector('[data-slot="work-footer-tray-spacer"]')).toBeTruthy()
+
+    // Default-collapsed: both Subagents and Queued show opaque slim toggle chips without mounting scrollable tray wrapper yet
+    const chipsRow = view.container.querySelector('[data-slot="work-footer-tray-chips"]')!
+    expect(chipsRow).toBeTruthy()
+    expect(chipsRow.parentElement).toBe(footerOverlay)
+    expect(view.container.querySelector('[data-slot="work-footer-trays"]')).toBeNull()
+    const subagentsToggle = view.getByTestId("work-subagents-toggle")
+    const queuedToggle = view.getByTestId("work-queued-toggle")
+    expect(subagentsToggle.compareDocumentPosition(queuedToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(subagentsToggle.className).toContain("bg-card")
+    expect(subagentsToggle.className).toContain("dark:bg-card")
+    expect(queuedToggle.className).toContain("bg-card")
+    expect(queuedToggle.className).toContain("dark:bg-card")
+    expect(queuedToggle).toHaveAttribute("aria-expanded", "false")
+    expect(queuedToggle).toHaveTextContent("Queued")
+    expect(queuedToggle).toHaveTextContent("1")
+    expect(subagentsToggle).toHaveAttribute("aria-expanded", "false")
+    expect(subagentsToggle).toHaveTextContent("2 subagents · 1 running")
+    expect(view.queryByTestId("work-queued-prompts")).toBeNull()
+    expect(view.queryByTestId("work-live-subagents")).toBeNull()
+
+    // Expanding Subagents mounts ScrollArea max-h-[42vh] with scroll-fade-y scroll-fade-4 ABOVE chips row
+    fireEvent.click(subagentsToggle)
+    const footerTrays = view.container.querySelector('[data-slot="work-footer-trays"]')!
+    const footerViewport = view.getByTestId("work-footer-trays-viewport")
+    expect(footerTrays).toBeTruthy()
+    expect(footerTrays.parentElement).toBe(footerOverlay)
+    expect(footerTrays.compareDocumentPosition(chipsRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(footerViewport.className).toContain("max-h-[42vh]")
+    expect(footerViewport.className).toContain("overflow-y-auto")
+    expect(footerViewport.className).toContain("scroll-fade-y")
+    expect(footerViewport.className).toContain("scroll-fade-4")
+    const subagentsList = view.getByTestId("work-live-subagents")
+    expect(footerTrays.contains(subagentsList)).toBe(true)
+    expect(subagentsList.closest('[data-slot="card"]')?.classList.contains("alook-work-tray-unfold")).toBe(true)
+    expect(view.getByTestId("work-subagent-sub_1")).toHaveTextContent("Researcher")
+    expect(view.getByTestId("work-subagent-sub_2")).toHaveTextContent("Verifier")
+
+    // Expanding Queued reveals numbered prompts + GPU unfold continuity class + compact 32px mobile rows
+    fireEvent.click(queuedToggle)
+    const queuedCard = view.getByTestId("work-queued-prompts")
+    expect(footerTrays.contains(queuedCard)).toBe(true)
+    expect(queuedCard.classList.contains("alook-work-tray-unfold")).toBe(true)
+    const queuedRow = view.getByTestId("work-queued-prompt-q_1")
+    expect(queuedRow).toHaveTextContent("Then update docs")
+    expect(queuedRow.classList.contains("min-h-8")).toBe(true)
+    expect(queuedRow.classList.contains("sm:min-h-7")).toBe(true)
+    const removeBtn = view.getByTestId("work-queued-remove-q_1")
+    expect(removeBtn.classList.contains("size-7")).toBe(true)
+    expect(removeBtn.classList.contains("sm:size-5")).toBe(true)
+
+    fireEvent.click(removeBtn)
+    expect(mocks.dequeuePrompt).toHaveBeenCalledWith(
+      { channelId: "ch_wt_1", queueId: "q_1" },
+      expect.any(Object),
+    )
+  })
+
+  it("suppresses ghost live row when activeTurnId is already persisted and invokes onDeleted on remote removal", () => {
+    mocks.messages = [{ id: "m_done", content: "Done", workTurn: { turnId: "turn_live", runtime: "codex" } }]
+    const onDeleted = vi.fn()
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={onDeleted} />)
+    expect(view.queryByTestId("work-live-turn")).toBeNull()
+
+    mocks.threads = []
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={onDeleted} />)
+    expect(onDeleted).toHaveBeenCalledTimes(1)
+  })
+
+  it("invokes onColdEntryMissing when cold-entering a missing thread", () => {
+    mocks.threads = []
+    const onDeleted = vi.fn()
+    const onColdEntryMissing = vi.fn()
+    render(
+      <WorkThreadView
+        channelId="ch_wt_missing"
+        onMobileBack={vi.fn()}
+        onDeleted={onDeleted}
+        onColdEntryMissing={onColdEntryMissing}
+      />,
+    )
+    expect(onColdEntryMissing).toHaveBeenCalledTimes(1)
+    expect(onDeleted).not.toHaveBeenCalled()
+  })
+
+  it("blocks synchronous double-click on pending input, restores controls on rejection, and infers approved:false for reject_once", async () => {
+    let resolveFirst!: (val: { ok: boolean }) => void
+    mocks.respondInput.mockImplementationOnce(
+      () => new Promise<{ ok: boolean }>((resolve) => { resolveFirst = resolve }),
+    )
+
+    mocks.threads = [
+      runningThread({
+        status: "waiting_input",
+        pendingInput: {
+          requestId: "req_double",
+          turnId: "turn_live",
+          kind: "plan",
+          title: "Run deploy script?",
+          options: [
+            { id: "approve_once", label: "Approve once", style: "primary" },
+            { id: "reject_once", label: "Reject once", style: "default" },
+          ],
+          createdAt: "2026-12-12T08:00:02.000Z",
+        },
+      }),
+    ]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("work-header-waiting-badge")).toHaveTextContent("Needs input")
+
+    const rejectBtn = view.getByTestId("work-pending-option-reject_once")
+    const approveBtn = view.getByTestId("work-pending-option-approve_once")
+
+    // Synchronous double-click fires respondInput strictly once and only clicked button shows "Sending…"
+    fireEvent.click(rejectBtn)
+    fireEvent.click(rejectBtn)
+    expect(mocks.respondInput).toHaveBeenCalledTimes(1)
+    expect(mocks.respondInput).toHaveBeenCalledWith({
+      channelId: "ch_wt_1",
+      requestId: "req_double",
+      turnId: "turn_live",
+      optionId: "reject_once",
+      approved: false,
+    })
+    expect(rejectBtn).toHaveTextContent("Sending…")
+    expect(approveBtn).toHaveTextContent("Approve once")
+
+    await act(async () => {
+      resolveFirst({ ok: true })
+    })
+
+    // Rejection restores controls and allows retry
+    mocks.respondInput.mockRejectedValueOnce(new Error("network blip"))
+    mocks.respondInput.mockResolvedValueOnce({ ok: true })
+    mocks.threads = [
+      runningThread({
+        status: "waiting_input",
+        pendingInput: {
+          requestId: "req_retry",
+          turnId: "turn_live",
+          kind: "plan",
+          title: "Retry check?",
+          options: [
+            { id: "approve", label: "Approve", style: "primary" },
+            { id: "deny_once", label: "Deny once", style: "default" },
+          ],
+          createdAt: "2026-12-12T08:00:08.000Z",
+        },
+      }),
+    ]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId("work-pending-option-deny_once"))
+    })
+    expect(view.getByTestId("work-pending-option-deny_once")).not.toBeDisabled()
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId("work-pending-option-deny_once"))
+    })
+    expect(mocks.respondInput).toHaveBeenCalledTimes(3)
+    expect(mocks.respondInput).toHaveBeenLastCalledWith({
+      channelId: "ch_wt_1",
+      requestId: "req_retry",
+      turnId: "turn_live",
+      optionId: "deny_once",
+      approved: false,
+    })
+  })
+
+  it("tracks concurrent queued prompt removals independently via removingIds", () => {
+    const callbacks = new Map<string, () => void>()
+    mocks.dequeuePrompt.mockImplementation((input: { queueId: string }, opts?: { onSettled?: () => void }) => {
+      if (opts?.onSettled) callbacks.set(input.queueId, opts.onSettled)
+    })
+    mocks.threads = [
+      runningThread({
+        queuedPrompts: [
+          { id: "q_1", content: "First queued", createdAt: "2026-12-12T08:01:00.000Z" },
+          { id: "q_2", content: "Second queued", createdAt: "2026-12-12T08:01:05.000Z" },
+        ],
+      }),
+    ]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+
+    fireEvent.click(view.getByTestId("work-queued-toggle"))
+    fireEvent.click(view.getByTestId("work-queued-remove-q_1"))
+    fireEvent.click(view.getByTestId("work-queued-remove-q_2"))
+    expect(view.getByTestId("work-queued-remove-q_1")).toBeDisabled()
+    expect(view.getByTestId("work-queued-remove-q_2")).toBeDisabled()
+
+    act(() => {
+      callbacks.get("q_1")?.()
+    })
+    expect(view.getByTestId("work-queued-remove-q_1")).not.toBeDisabled()
+    expect(view.getByTestId("work-queued-remove-q_2")).toBeDisabled()
+
+    act(() => {
+      callbacks.get("q_2")?.()
+    })
+    expect(view.getByTestId("work-queued-remove-q_2")).not.toBeDisabled()
+  })
+
+  it("keeps archive undo working via toast Undo and Ctrl+Z after WorkThreadView unmounts within 5s", async () => {
+    mocks.toast.mockImplementation((_label: string, opts?: { action?: { onClick?: () => void } }) => {
+      void opts
+      return "toast_undo_1"
+    })
+    mocks.updateThread.mockImplementation((_input: unknown, opts?: { onSuccess?: () => void }) => {
+      opts?.onSuccess?.()
+    })
+    mocks.updateThreadAsync.mockResolvedValue({})
+
+    // 1. Archive -> unmount -> Ctrl+Z restores thread via mutateAsync
+    const view1 = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    fireEvent.click(view1.getByLabelText("Thread actions"))
+    fireEvent.click(view1.getByText("Archive thread"))
+    expect(mocks.updateThread).toHaveBeenCalledWith(
+      { channelId: "ch_wt_1", archived: true },
+      expect.any(Object),
+    )
+
+    view1.unmount()
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "z", ctrlKey: true })
+      await Promise.resolve()
+    })
+    expect(mocks.updateThreadAsync).toHaveBeenLastCalledWith({ channelId: "ch_wt_1", archived: false })
+    expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/threads/ch_wt_1")
+
+    // 2. Archive -> unmount -> toast Undo button click restores thread and surfaces errors via .catch without navigating
+    mocks.navigatePath.mockClear()
+    let lastUndoClick: (() => void) | undefined
+    mocks.toast.mockImplementation((_label: string, opts?: { action?: { onClick?: () => void } }) => {
+      lastUndoClick = opts?.action?.onClick
+      return "toast_undo_2"
+    })
+    mocks.updateThreadAsync.mockRejectedValueOnce(new Error("restore failed"))
+    const view2 = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    fireEvent.click(view2.getByLabelText("Thread actions"))
+    fireEvent.click(view2.getByText("Archive thread"))
+    view2.unmount()
+
+    expect(lastUndoClick).toBeTypeOf("function")
+    await act(async () => {
+      lastUndoClick?.()
+      await Promise.resolve()
+    })
+    expect(mocks.updateThreadAsync).toHaveBeenLastCalledWith({ channelId: "ch_wt_1", archived: false })
+    expect(mocks.toastDismiss).toHaveBeenCalledWith("toast_undo_2")
+    expect(mocks.toastError).toHaveBeenCalled()
+    expect(mocks.navigatePath).not.toHaveBeenCalled()
+  })
+
+  it("keeps Composer channel prop stable on channelId across Turn 1 auto-title rename", () => {
+    mocks.threads = [runningThread({ title: "New thread", status: "idle", activeTurnId: null })]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-channel", "ch_wt_1")
+
+    // Turn 1 auto-title arrives while composer is mounted
+    mocks.threads = [runningThread({ title: "Investigate mobile scroll jump", status: "running", activeTurnId: "turn_1" })]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-channel", "ch_wt_1")
+  })
+
+  it("renders local terminal work:turn_done immediately with unlocked composer and atomically hides it when cloud message lands", () => {
+    mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
+    applyLocalWorkTurnDone("ch_wt_1", {
+      turnId: "wt_local_done_1",
+      status: "completed",
+      blocks: [{ kind: "text", text: "Instant local terminal answer" }],
+      finalText: "Instant local terminal answer",
+    })
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const liveRow = view.getByTestId("work-live-turn")
+    expect(liveRow).toHaveAttribute("data-terminal", "completed")
+    expect(view.getByText("Instant local terminal answer")).toBeInTheDocument()
+    // No running status pill while locally terminal, and composer is unlocked back to normal prompt mode
+    expect(view.queryByTestId("work-live-status")).not.toBeInTheDocument()
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Ask Codex…")
+
+    // Once cloud message (srv:work-turn:<turnId>) lands in dmFeed.messages, live terminal row disappears atomically with zero duplicate
+    mocks.messages = [{ id: "m_persisted_1", workTurn: { turnId: "wt_local_done_1", runtime: "codex" } }]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.queryByTestId("work-live-turn")).not.toBeInTheDocument()
+    expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
+  })
+
+  it("keeps unpersisted Turn 1 visible above active Turn 2 until Turn 1 persists on cloud", () => {
+    mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
+    applyLocalWorkTurnDone("ch_wt_1", {
+      turnId: "wt_turn_1",
+      status: "completed",
+      blocks: [{ kind: "text", text: "Turn 1 unpersisted reply" }],
+      finalText: "Turn 1 unpersisted reply",
+    })
+
+    // Immediately start Turn 2 before Turn 1 persists
+    startOptimisticWorkLiveTurn("ch_wt_1", "wt_turn_2", { sessionPhase: "running", localPendingSync: true })
+    applyWorkStreamEvent({
+      type: "community:work.stream",
+      channelId: "ch_wt_1",
+      turnId: "wt_turn_2",
+      streamSeq: 0,
+      patch: { op: "text_delta", blockIndex: 0, text: "Turn 2 streaming reply" },
+    })
+    mocks.threads = [runningThread({ status: "running", activeTurnId: "wt_turn_2" })]
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const pendingRow = view.getByTestId("work-pending-terminal-wt_turn_1")
+    const liveRow = view.getByTestId("work-live-turn")
+    expect(pendingRow).toHaveAttribute("data-terminal", "completed")
+    expect(pendingRow).toHaveTextContent("Turn 1 unpersisted reply")
+    expect(liveRow).toHaveTextContent("Turn 2 streaming reply")
+    // Turn 1 renders ABOVE Turn 2 in document order
+    expect(pendingRow.compareDocumentPosition(liveRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    // When cloud message for Turn 1 lands, pending row disappears while Turn 2 stays streaming
+    mocks.messages = [{ id: "m_persisted_t1", workTurn: { turnId: "wt_turn_1", runtime: "codex" } }]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.queryByTestId("work-pending-terminal-wt_turn_1")).not.toBeInTheDocument()
+    expect(getWorkPendingTerminalTurns("ch_wt_1")).toEqual([])
+    expect(view.getByTestId("work-live-turn")).toHaveTextContent("Turn 2 streaming reply")
+  })
+
+  it("streams 12 text_delta frames and work:session usage/phase/pendingInput ticks without re-rendering outer WorkThreadView or Composer (with real useWorkLiveSnapshot)", async () => {
+    applyWorkStreamEvent({
+      type: "community:work.stream",
+      channelId: "ch_wt_1",
+      turnId: "turn_live",
+      streamSeq: 0,
+      patch: { op: "text_delta", blockIndex: 0, text: "Token-0" },
+    })
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("work-live-turn")).toHaveTextContent("Token-0")
+    // Allow real useWorkLiveSnapshot initial /live query to settle
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const initialSurfaceRenders = mocks.surfaceRenderCount
+    const initialRuntimeBarRenders = mocks.runtimeBarRenderCount
+    const initialComposerRenders = mocks.composerRenderCount
+    expect(initialSurfaceRenders).toBeGreaterThan(0)
+    expect(initialRuntimeBarRenders).toBeGreaterThan(0)
+    expect(initialComposerRenders).toBeGreaterThan(0)
+
+    for (let seq = 1; seq <= 12; seq += 1) {
+      act(() => {
+        applyWorkStreamEvent({
+          type: "community:work.stream",
+          channelId: "ch_wt_1",
+          turnId: "turn_live",
+          streamSeq: seq,
+          patch: { op: "text_delta", blockIndex: 0, text: ` ${seq}` },
+        })
+      })
+    }
+
+    expect(view.getByTestId("work-live-turn")).toHaveTextContent(
+      "Token-0 1 2 3 4 5 6 7 8 9 10 11 12",
+    )
+    expect(mocks.surfaceRenderCount).toBe(initialSurfaceRenders)
+    expect(mocks.runtimeBarRenderCount).toBe(initialRuntimeBarRenders)
+    expect(mocks.composerRenderCount).toBe(initialComposerRenders)
+
+    // work:session usage/phase + pendingInput updates only re-render isolated leaf subscribers (0 outer WorkThreadView / Composer rerenders)
+    act(() => {
+      patchWorkLiveTurnMeta("ch_wt_1", "turn_live", {
+        sessionPhase: "compacting",
+        usage: {
+          inputTokens: 18_000,
+          outputTokens: 2_000,
+          contextTokens: 136_000,
+          contextWindow: 200_000,
+          contextPercent: 68,
+        },
+        pendingInput: {
+          requestId: "req_live_leaf",
+          turnId: "turn_live",
+          kind: "approval",
+          title: "Approve leaf check?",
+          options: [{ id: "approve", label: "Approve", style: "primary" }],
+          createdAt: "2026-12-12T08:02:00.000Z",
+        },
+      })
+    })
+
+    expect(view.getByTestId("work-session-phase")).toHaveTextContent("Compacting…")
+    expect(view.getByTestId("work-usage-indicator")).toHaveTextContent("68%")
+    expect(view.getByTestId("work-header-waiting-badge")).toHaveTextContent("Needs input")
+    expect(mocks.surfaceRenderCount).toBe(initialSurfaceRenders)
+    expect(mocks.composerRenderCount).toBe(initialComposerRenders)
+  })
+
+  it("keeps Composer mounted without remounting when switching channelId and resets per-thread rename state", () => {
+    mocks.threads = [
+      runningThread({ channelId: "ch_wt_1", title: "Thread One", status: "idle", activeTurnId: null }),
+      runningThread({ channelId: "ch_wt_2", title: "Thread Two", status: "idle", activeTurnId: null }),
+    ]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(mocks.composerMountCount).toBe(1)
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-channel", "ch_wt_1")
+
+    // Start inline rename on ch_wt_1
+    fireEvent.click(view.getByLabelText("Thread actions"))
+    fireEvent.click(view.getByText("Rename"))
+    expect(view.container.querySelector("input")).toBeInTheDocument()
+
+    // Switch to ch_wt_2 without key={channelId} remount -> Composer stays mounted & rename closes cleanly
+    view.rerender(<WorkThreadView channelId="ch_wt_2" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(mocks.composerMountCount).toBe(1)
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-channel", "ch_wt_2")
+    expect(view.container.querySelector("input")).toBeNull()
+    expect(view.getByText("Thread Two")).toBeInTheDocument()
+  })
+
+  it("clears the real useComposerController editor cleanly when Turn-1 submit resolves after mid-flight thread.title mutation", async () => {
+    mocks.useRealComposerController = true
+    mocks.threads = [runningThread({ title: "New thread", status: "idle", activeTurnId: null })]
+
+    let resolveSend!: (val: unknown) => void
+    mocks.sendTurn.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSend = resolve }),
+    )
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    await waitFor(() => expect(mocks.latestComposerController?.editor).toBeTruthy())
+    const editor = mocks.latestComposerController!.editor!
+
+    act(() => {
+      editor.commands.setContent("Investigate mobile scroll jump")
+    })
+    expect(editor.getText()).toContain("Investigate mobile scroll jump")
+
+    act(() => {
+      fireEvent.click(view.getByTestId("real-composer-send"))
+    })
+    await waitFor(() => expect(mocks.sendTurn).toHaveBeenCalledTimes(1))
+
+    // Mid-flight Turn-1 auto-title arrives while sendTurn is still pending
+    mocks.threads = [
+      runningThread({ title: "Investigate mobile scroll jump", status: "running", activeTurnId: "turn_1" }),
+    ]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+
+    await act(async () => {
+      resolveSend({ ok: true })
+      await Promise.resolve()
+    })
+
+    expect(mocks.sendTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channelId: "ch_wt_1",
+        content: "Investigate mobile scroll jump",
+      }),
+    )
+    await waitFor(() => expect(editor.isEmpty).toBe(true))
+  })
+
+  it("resets useWorkThreadDeletedSync refs when switching channelId without remounting (Thread A -> missing Thread B fires onColdEntryMissing, and Thread A deleted -> Thread C deleted fires onDeleted)", () => {
+    const onDeleted = vi.fn()
+    const onColdEntryMissing = vi.fn()
+    mocks.threads = [
+      runningThread({ channelId: "ch_a", title: "Thread A", status: "idle", activeTurnId: null }),
+      runningThread({ channelId: "ch_c", title: "Thread C", status: "idle", activeTurnId: null }),
+    ]
+
+    const view = render(
+      <WorkThreadView
+        channelId="ch_a"
+        onMobileBack={vi.fn()}
+        onDeleted={onDeleted}
+        onColdEntryMissing={onColdEntryMissing}
+      />,
+    )
+    expect(onDeleted).not.toHaveBeenCalled()
+    expect(onColdEntryMissing).not.toHaveBeenCalled()
+
+    // Switch loaded Thread A -> missing Thread B without remounting: must call onColdEntryMissing, NOT onDeleted
+    view.rerender(
+      <WorkThreadView
+        channelId="ch_b_missing"
+        onMobileBack={vi.fn()}
+        onDeleted={onDeleted}
+        onColdEntryMissing={onColdEntryMissing}
+      />,
+    )
+    expect(onColdEntryMissing).toHaveBeenCalledTimes(1)
+    expect(onDeleted).not.toHaveBeenCalled()
+
+    // Switch back to Thread A, then delete Thread A -> fires onDeleted (1)
+    view.rerender(
+      <WorkThreadView
+        channelId="ch_a"
+        onMobileBack={vi.fn()}
+        onDeleted={onDeleted}
+        onColdEntryMissing={onColdEntryMissing}
+      />,
+    )
+    mocks.threads = [
+      runningThread({ channelId: "ch_c", title: "Thread C", status: "idle", activeTurnId: null }),
+    ]
+    view.rerender(
+      <WorkThreadView
+        channelId="ch_a"
+        onMobileBack={vi.fn()}
+        onDeleted={onDeleted}
+        onColdEntryMissing={onColdEntryMissing}
+      />,
+    )
+    expect(onDeleted).toHaveBeenCalledTimes(1)
+
+    // Switch to loaded Thread C, then delete Thread C -> must fire onDeleted again (2)
+    view.rerender(
+      <WorkThreadView
+        channelId="ch_c"
+        onMobileBack={vi.fn()}
+        onDeleted={onDeleted}
+        onColdEntryMissing={onColdEntryMissing}
+      />,
+    )
+    mocks.threads = []
+    view.rerender(
+      <WorkThreadView
+        channelId="ch_c"
+        onMobileBack={vi.fn()}
+        onDeleted={onDeleted}
+        onColdEntryMissing={onColdEntryMissing}
+      />,
+    )
+    expect(onDeleted).toHaveBeenCalledTimes(2)
+  })
+
+  it("supports header double-click rename, concise mobile subtitle, Esc stop shortcut with guards, and failed-turn Retry", async () => {
+    mocks.sendTurn.mockResolvedValue({ ok: true })
+    mocks.threads = [runningThread()]
+    mocks.messages = [{ id: "m_user_1", content: "Fix the failing spec" }]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+
+    // Mobile header subtitle shows online dot + leaf folder without double truncation; desktop keeps machine + cwd + branch
+    const mobileSub = view.getByTestId("work-header-subtitle-mobile")
+    expect(mobileSub).toHaveTextContent("alook")
+    expect(mobileSub).not.toHaveTextContent("~/work/alook")
+    const desktopSub = view.getByTestId("work-header-subtitle-desktop")
+    expect(desktopSub).toHaveTextContent("~/work/alook")
+    expect(desktopSub).toHaveTextContent("fix/scroll")
+
+    // Pressing Escape stops the active turn when no overlay/rename/input is active
+    fireEvent.keyDown(window, { key: "Escape" })
+    expect(mocks.stopThread).toHaveBeenCalledTimes(1)
+    expect(mocks.stopThread).toHaveBeenCalledWith("ch_wt_1", expect.any(Object))
+
+    // Double-clicking the header title enters inline rename; Escape inside rename cancels instead of stopping the turn
+    fireEvent.doubleClick(view.getByTestId("work-thread-header-title"))
+    const renameInput = view.getByRole("textbox")
+    expect(renameInput).toHaveValue("Fix mobile jump")
+    fireEvent.keyDown(renameInput, { key: "Escape" })
+    expect(mocks.stopThread).toHaveBeenCalledTimes(1)
+    expect(view.queryByRole("textbox")).toBeNull()
+
+    // Re-enter rename via double-click and commit new title with Enter
+    fireEvent.doubleClick(view.getByTestId("work-thread-header-title"))
+    const renameInput2 = view.getByRole("textbox")
+    fireEvent.change(renameInput2, { target: { value: "Polish footer flow" } })
+    fireEvent.keyDown(renameInput2, { key: "Enter" })
+    expect(mocks.updateThread).toHaveBeenCalledWith(
+      { channelId: "ch_wt_1", title: "Polish footer flow" },
+      expect.any(Object),
+    )
+
+    // Failed thread error banner has symmetric composer margins and one-click Retry re-dispatches last user message
+    mocks.threads = [
+      runningThread({ status: "failed", activeTurnId: null, lastError: "Daemon timed out" }),
+    ]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const errBanner = view.getByTestId("work-thread-error-banner")
+    expect(errBanner.className).toContain("ml-(--community-composer-inline-start)")
+    expect(errBanner.className).toContain("mr-(--community-composer-inline-end)")
+    const retryBtn = view.getByTestId("work-turn-retry-button")
+    expect(retryBtn).not.toBeDisabled()
+    await act(async () => {
+      fireEvent.click(retryBtn)
+    })
+    expect(mocks.sendTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ channelId: "ch_wt_1", content: "Fix the failing spec" }),
+    )
+
+    // Offline machine disables Retry
+    mocks.machineStatus = "offline"
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("work-turn-retry-button")).toBeDisabled()
+  })
+
+  it("ignores IME composing Escape/Enter in global Esc stop and header inline rename", () => {
+    mocks.threads = [runningThread()]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+
+    // Global Esc stop must ignore IME composition events (isComposing, Process, legacy keyCode 229)
+    fireEvent.keyDown(window, { key: "Escape", isComposing: true })
+    fireEvent.keyDown(window, { key: "Process" })
+    fireEvent.keyDown(window, { key: "Escape", keyCode: 229 })
+    expect(mocks.stopThread).not.toHaveBeenCalled()
+
+    // Non-composing Escape still stops the active turn
+    fireEvent.keyDown(window, { key: "Escape" })
+    expect(mocks.stopThread).toHaveBeenCalledTimes(1)
+
+    // Header inline rename must ignore IME Enter and Escape
+    fireEvent.doubleClick(view.getByTestId("work-thread-header-title"))
+    const renameInput = view.getByRole("textbox")
+    fireEvent.change(renameInput, { target: { value: "IME draft title" } })
+    fireEvent.keyDown(renameInput, { key: "Enter", isComposing: true })
+    fireEvent.keyDown(renameInput, { key: "Enter", keyCode: 229 })
+    fireEvent.keyDown(renameInput, { key: "Process" })
+    fireEvent.keyDown(renameInput, { key: "Escape", isComposing: true })
+    fireEvent.keyDown(renameInput, { key: "Escape", keyCode: 229 })
+    expect(mocks.updateThread).not.toHaveBeenCalled()
+    expect(view.getByRole("textbox")).toHaveValue("IME draft title")
+
+    // Real Enter commits cleanly
+    fireEvent.keyDown(renameInput, { key: "Enter" })
+    expect(mocks.updateThread).toHaveBeenCalledWith(
+      { channelId: "ch_wt_1", title: "IME draft title" },
+      expect.any(Object),
+    )
+  })
+
+  it("resets expanded WorkFooterTrays state when switching channelId without remounting Composer", () => {
+    mocks.threads = [
+      runningThread({
+        channelId: "ch_wt_1",
+        title: "Thread One",
+        queuedPrompts: [{ id: "q1", content: "Queued on thread 1", createdAt: "2026-12-12T08:01:00.000Z" }],
+        subagents: [{ id: "sub_1", label: "Auditor 1", status: "running" }],
+      }),
+      runningThread({
+        channelId: "ch_wt_2",
+        title: "Thread Two",
+        queuedPrompts: [{ id: "q2", content: "Queued on thread 2", createdAt: "2026-12-12T08:02:00.000Z" }],
+        subagents: [{ id: "sub_2", label: "Auditor 2", status: "running" }],
+      }),
+    ]
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(mocks.composerMountCount).toBe(1)
+
+    fireEvent.click(view.getByTestId("work-queued-toggle"))
+    fireEvent.click(view.getByTestId("work-subagents-toggle"))
+    expect(view.getByTestId("work-queued-prompts")).toHaveTextContent("Queued on thread 1")
+    expect(view.getByTestId("work-live-subagents")).toHaveTextContent("Auditor 1")
+
+    view.rerender(<WorkThreadView channelId="ch_wt_2" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(mocks.composerMountCount).toBe(1)
+    expect(view.getByTestId("work-queued-toggle")).toHaveAttribute("aria-expanded", "false")
+    expect(view.getByTestId("work-subagents-toggle")).toHaveAttribute("aria-expanded", "false")
+    expect(view.queryByTestId("work-queued-prompts")).toBeNull()
+    expect(view.queryByTestId("work-live-subagents")).toBeNull()
+  })
+
+  it("sets hideAttach on Composer and hides Steer/Queue send mode during waiting_input while keeping Stop visible", () => {
+    mocks.threads = [runningThread({ status: "running", activeTurnId: "turn_1" })]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-hide-attach", "false")
+    expect(view.getByTestId("work-send-mode-select")).toBeInTheDocument()
+    expect(view.getByTestId("work-thread-stop-button")).toBeInTheDocument()
+
+    mocks.threads = [
+      runningThread({
+        status: "waiting_input",
+        activeTurnId: "turn_1",
+        pendingInput: {
+          requestId: "req_q1",
+          turnId: "turn_1",
+          kind: "question",
+          title: "Pick target environment",
+          allowFreeText: true,
+          options: [{ id: "staging", label: "Staging", style: "primary" }],
+          createdAt: "2026-12-12T08:03:00.000Z",
+        },
+      }),
+    ]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-hide-attach", "true")
+    expect(view.queryByTestId("work-send-mode-select")).toBeNull()
+    expect(view.getByTestId("work-thread-stop-button")).toBeInTheDocument()
+  })
+
+  it("renders Bedrock short label with shrink-0 author and min-w-0 truncate metadata on live turn headers", () => {
+    const bedrockId = "anthropic.claude-haiku-4-5-20251001-v1:0"
+    mocks.threads = [
+      runningThread({
+        runtime: "claude",
+        model: bedrockId,
+        effort: "high",
+        status: "running",
+        activeTurnId: "turn_bedrock_live",
+      }),
+    ]
+    startOptimisticWorkLiveTurn("ch_wt_1", "turn_bedrock_live")
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const liveRow = view.getByTestId("work-live-turn")
+    const author = liveRow.querySelector('[title="Claude"]')!
+    const metadata = liveRow.querySelector("[data-message-author-metadata]")!
+
+    expect(author).toHaveClass("shrink-0", "whitespace-nowrap")
+    expect(metadata).toHaveClass("min-w-0", "truncate")
+    expect(metadata).toHaveAttribute("title", bedrockId)
+    expect(metadata).toHaveTextContent("Haiku 4.5 · high")
+    expect(liveRow.querySelector("time")).toBeNull()
+  })
+})

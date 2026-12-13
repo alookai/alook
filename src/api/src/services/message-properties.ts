@@ -54,6 +54,16 @@ async function authorizeForumTagTarget(
   const message = await queries.communityMessage.getMessage(db, messageId)
   if (!message) return { ok: false, status: 404, error: "message not found" }
 
+  const surface = await requireMessageSurfaceAccess(db, message.channelId, userId)
+  if (!surface.ok) {
+    return surface.status === 404
+      ? { ok: false, status: 404, error: "message not found" }
+      : surface
+  }
+  if (surface.value.surface !== "channel") {
+    return { ok: false, status: 400, error: "tags are only supported on forum opener messages" }
+  }
+
   const access = await requireChannelAccess(db, message.channelId, userId)
   if (!access.ok) return access
   if (!supportsMessageProperty(access.value.channel.type, "tag")) {
@@ -213,7 +223,7 @@ export async function authorizeReaction(
   intent: "read-or-remove" | "add" = "read-or-remove",
 ): Promise<ApiReactionAccessResult> {
   const message = await queries.communityMessage.getMessage(db, messageId)
-  if (!message || message.deletedAt) return { ok: false, status: 404, error: "message not found" }
+  if (!message || message.deletedAt) return { ok: false, status: 404, error: "not found" }
 
   const access =
     intent === "add"

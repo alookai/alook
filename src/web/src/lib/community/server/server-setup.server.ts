@@ -47,7 +47,7 @@ export async function completeServerSetupApproval(
     broadcastToUserSafe(ownerId, { type: WS_EVENTS.SERVER_RAIL_CHANGED }),
   ])
 
-  try {
+  if (requesterId !== ownerId) try {
     const wakeContext = await queries.communityBot.getBotWakeContext(db, requesterId)
     if (wakeContext.state === "ready") {
       const channelLines = created.channels.map((ch) => `- ${ch.ref} (${ch.type}, ${ch.visibility})`).join("\n")

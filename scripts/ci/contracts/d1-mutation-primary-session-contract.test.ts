@@ -324,6 +324,12 @@ const INTENTIONAL_PRIMARY_GET_ALLOWLIST: Readonly<Record<string, string>> = {
     "Primary-authoritative stateless DM/Group-DM unread & block state immediately after writes",
   "src/web/src/app/api/community/users/me/read-state/route.ts:GET":
     "Monotonic sinceRevision read-state delta sync requires primary to prevent unread regression",
+  "src/web/src/app/api/work/projects/route.ts:GET":
+    "Immediate post-create/delete work project sidebar snapshot requires primary to avoid replica-lag omission",
+  "src/web/src/app/api/work/threads/[id]/live/route.ts:GET":
+    "Immediate post-create/send live work-turn poll requires primary so replica lag never 404s or skips running turn recovery",
+  "src/web/src/app/api/work/threads/route.ts:GET":
+    "Immediate post-create/send work threads list requires primary so replica lag never triggers useWorkThreadDeletedSync eviction",
 }
 
 describe("D1 read-only GET session contract", () => {

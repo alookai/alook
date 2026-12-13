@@ -1,9 +1,24 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
-import { daemonStatus } from "./daemon-start";
+
+const mockRunPreparedDaemon = vi.hoisted(() => vi.fn());
+
+vi.mock("./daemon-runner", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./daemon-runner")>(),
+  runPreparedDaemon: mockRunPreparedDaemon,
+}));
+
+vi.mock("../discovery", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../discovery")>(),
+  detectRuntimes: vi.fn(async () => []),
+  resolveAlookCliPathWithFallback: vi.fn(() => undefined),
+}));
+
+import { daemonStart, daemonStatus } from "./daemon-start";
 import { credentialFilePathByMachineId, savedDaemonMachineIds } from "./daemon-state";
+import { readDaemonVersion } from "../version";
 
 describe("daemonStart — credentialFilePath by machineId", () => {
   let baseDir: string;
@@ -170,5 +185,84 @@ describe("daemonStatus — reads snapshot + always flags freshness (batch E2)", 
     expect(r.found).toBe(true);
     expect(r.ambiguous).toBeUndefined();
     expect(r.agents[0]?.agentId).toBe("a1");
+  });
+});
+
+describe("daemonStart — best-effort ownerUserId backfill for legacy saved machines", () => {
+  let baseDir: string;
+
+  beforeEach(() => {
+    baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-backfill-test-"));
+    mockRunPreparedDaemon.mockReset();
+    mockRunPreparedDaemon.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(baseDir, { recursive: true, force: true });
+  });
+
+  function writeLegacyCredential(machineId: string, credential: string): string {
+    const credPath = credentialFilePathByMachineId(baseDir, machineId);
+    fs.mkdirSync(path.dirname(credPath), { recursive: true });
+    fs.writeFileSync(credPath, JSON.stringify({
+      schemaVersion: 1,
+      credential,
+      machineId,
+      serverUrl: "http://server.local",
+      wsUrl: "ws://server.local",
+      daemonVersion: readDaemonVersion(),
+    }), { mode: 0o600 });
+    return credPath;
+  }
+
+  it("backfills ownerUserId from /api/community/daemon/identity and persists it for already-paired machines", async () => {
+    const machineId = "cm_legacy_pair_1";
+    const credPath = writeLegacyCredential(machineId, "cmk_legacy_secret_1");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(
+      JSON.stringify({ machineId, ownerUserId: "u_owner_backfilled" }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ));
+
+    await daemonStart({
+      machineKey: "cmk_legacy_secret_1",
+      serverUrl: "http://server.local",
+      wsUrl: "ws://server.local",
+      baseDir,
+      foreground: true,
+    });
+
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe("http://server.local/api/community/daemon/identity");
+    expect(mockRunPreparedDaemon).toHaveBeenCalledWith(
+      expect.objectContaining({ machineId, ownerUserId: "u_owner_backfilled" }),
+      expect.any(Object),
+    );
+    const persisted = JSON.parse(fs.readFileSync(credPath, "utf8")) as Record<string, unknown>;
+    expect(persisted.machineId).toBe(machineId);
+    expect(persisted.ownerUserId).toBe("u_owner_backfilled");
+  });
+
+  it("never blocks daemon startup when best-effort /identity backfill fails offline", async () => {
+    const machineId = "cm_legacy_pair_2";
+    const credPath = writeLegacyCredential(machineId, "cmk_legacy_secret_2");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("ECONNREFUSED offline"));
+
+    await daemonStart({
+      machineKey: "cmk_legacy_secret_2",
+      serverUrl: "http://server.local",
+      wsUrl: "ws://server.local",
+      baseDir,
+      foreground: true,
+    });
+
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    expect(mockRunPreparedDaemon).toHaveBeenCalledOnce();
+    const preparedArg = mockRunPreparedDaemon.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(preparedArg.machineId).toBe(machineId);
+    expect(preparedArg.ownerUserId).toBeUndefined();
+    const persisted = JSON.parse(fs.readFileSync(credPath, "utf8")) as Record<string, unknown>;
+    expect(persisted.machineId).toBe(machineId);
+    expect(persisted.ownerUserId).toBeUndefined();
   });
 });

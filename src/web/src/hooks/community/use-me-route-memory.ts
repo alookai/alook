@@ -8,7 +8,12 @@ import { commitLastCommunityRoute } from "@/lib/community/navigation/last-commun
 export function useMeRouteMemory(pathname: string, active: boolean) {
   const currentUser = useCurrentUser()
   useEffect(() => {
-    if (!active || !["/c/me/friends", "/c/me/machines", "/c/me/bots", "/c/me/privacy", "/c/me/schedule"].includes(pathname)
+    if (!active) return
+    if (pathname === "/c/me/threads") {
+      commitLastCommunityRoute(currentUser.id, pathname)
+      return
+    }
+    if (!["/c/me/friends", "/c/me/machines", "/c/me/bots", "/c/me/privacy", "/c/me/schedule"].includes(pathname)
       || !isRememberableMeLocation(pathname)) return
     setLastMeLocation(pathname)
     commitLastCommunityRoute(currentUser.id, pathname)

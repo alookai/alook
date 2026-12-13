@@ -60,12 +60,60 @@ async function authorizeBotUploadTarget(
 
 export const channelAttachmentsUploadRoutes = new Hono<AppEnv>().post(
   "/:id/attachments",
-  requireCommunityActor(),
+  requireCommunityActor({ allowWorkThreadMachine: true }),
   async (c) => {
     const actor = c.get("actor")!
-    const ownerId = actor.kind === "bot" ? actor.ownerUserId : actor.userId
+    const ownerId = actor.kind === "human" ? actor.userId : actor.ownerUserId
     const rateLimitPromise = checkRateLimit(c.env, "community:upload", ownerId)
     void rateLimitPromise.catch(() => undefined)
+
+    if (actor.kind === "work_thread_machine") {
+      try {
+        const rate = await rateLimitPromise
+        if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec)
+
+        const rawPiiFiltersHeader = c.req.header(PII_ATTACHMENT_FILTERS_HEADER) ?? null
+        let piiFiltersJson: string | undefined
+        if (rawPiiFiltersHeader !== null) {
+          const decoded = decodePiiAttachmentFiltersHeader(rawPiiFiltersHeader)
+          if (!decoded.ok) {
+            return c.json({ error: "invalid pii filters" }, 400)
+          }
+          piiFiltersJson = serializePiiAttachmentFilters(decoded.filters)
+        }
+
+        const db = getPrimaryDb(c.env.DB)
+        const result = await handleAttachmentUpload(c.req.raw, c.env.COMMUNITY_MEDIA)
+        if (!result.ok) return c.json({ error: result.error }, result.status)
+
+        const row = await queries.communityAttachment.createAttachment(db, {
+          uploaderId: actor.ownerUserId,
+          r2Key: result.r2Key,
+          thumbnailR2Key: result.thumbnailR2Key,
+          filename: result.filename,
+          contentType: result.contentType,
+          size: result.size,
+          width: result.width,
+          height: result.height,
+          ...(piiFiltersJson ? { piiFilters: piiFiltersJson } : {}),
+        })
+
+        return c.json({
+          id: row.id,
+          filename: row.filename,
+          contentType: result.contentType || "application/octet-stream",
+          size: result.size,
+          hasThumbnail: result.thumbnailR2Key !== null,
+        })
+      } catch (err) {
+        log.error("attachment_route_failure", {
+          route: "channels/[id]/attachments",
+          workThreadId: actor.workThreadId,
+          cause: err instanceof Error ? err.stack ?? err.message : String(err),
+        })
+        return c.json({ error: "internal error", code: "internal" }, 500)
+      }
+    }
 
     if (actor.kind === "bot") {
       const gate0 = requireBotActor(actor)

@@ -68,21 +68,20 @@ const START_LINE_RE = /startLine=(\d+)/
 const NO_LINE_NUMBERS_RE = /\bnoLineNumbers\b/
 const LANGUAGE_RE = /language-([^\s]+)/
 
-const MessageMarkdownContext = createContext<{
+type MessageMarkdownContextValue = {
   plugins: StreamdownProps["plugins"]
   messageId?: string
-}>({ plugins: undefined })
+  streaming?: boolean
+}
+const MessageMarkdownContext = createContext<MessageMarkdownContextValue>({ plugins: undefined })
 
 export function MessageMarkdownPluginsProvider({
   plugins,
   messageId,
+  streaming = false,
   children,
-}: {
-  plugins: StreamdownProps["plugins"]
-  messageId?: string
-  children: ReactNode
-}) {
-  const value = useMemo(() => ({ plugins, messageId }), [plugins, messageId])
+}: MessageMarkdownContextValue & { children: ReactNode }) {
+  const value = useMemo(() => ({ plugins, messageId, streaming }), [plugins, messageId, streaming])
   return (
     <MessageMarkdownContext.Provider value={value}>
       {children}
@@ -503,7 +502,7 @@ export function MarkdownTableBlock({
   node,
   ...rest
 }: ComponentProps<"table"> & ExtraProps) {
-  const { messageId } = useContext(MessageMarkdownContext)
+  const { messageId, streaming } = useContext(MessageMarkdownContext)
   const { enabled: actionsEnabled, onQuoteBlock } = useMessageBlockActions()
   const shareMode = useIsShareImage()
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -596,7 +595,7 @@ export function MarkdownTableBlock({
               ? undefined
               : { maxHeight: `${TABLE_COLLAPSED_MAX_HEIGHT_PX}px` },
         }}
-        contentClassName={shareMode ? "w-full min-w-0" : "min-w-fit"}
+        contentClassName={shareMode || streaming ? "w-full min-w-0" : "min-w-fit"}
       >
         <table
           ref={tableRef}
@@ -604,6 +603,7 @@ export function MarkdownTableBlock({
           data-one-line-columns={oneLineColumns.length > 0 ? oneLineColumns.join(" ") : undefined}
           className={cn(
             "w-full border-collapse",
+            streaming && "table-fixed",
             shareMode && "max-w-full table-auto [&_td]:whitespace-normal [&_td]:wrap-anywhere [&_th]:whitespace-normal [&_th]:wrap-anywhere",
             className,
           )}

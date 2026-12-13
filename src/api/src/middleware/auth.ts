@@ -1,6 +1,10 @@
-import { COMMUNITY_BOT_ACTOR_HEADER } from "@alook/shared"
+import { COMMUNITY_BOT_ACTOR_HEADER, WORK_THREAD_HEADER } from "@alook/shared"
 import type { MiddlewareHandler } from "hono"
-import { resolveBotActor, resolveOwnedBotActor } from "../services/bot-auth"
+import {
+  resolveBotActor,
+  resolveOwnedBotActor,
+  resolveWorkThreadMachineActor,
+} from "../services/bot-auth"
 import { getPrimaryDb } from "../services/db"
 import {
   API_SESSION_ACCOUNT_MISMATCH_HEADER,
@@ -14,6 +18,12 @@ import {
   rejectUnknownCommunityContract,
   varyPrivateResponseByCredentials,
 } from "./community-contract"
+
+function isMachineKeyBearer(authHeader: string | null): boolean {
+  return Boolean(
+    authHeader?.startsWith("Bearer ") && authHeader.slice(7).trim().startsWith("cmk_"),
+  )
+}
 
 function isRunnerKeyBearer(authHeader: string | null): boolean {
   return Boolean(
@@ -112,6 +122,12 @@ async function authenticateHumanRequest(
 
 export function requireHumanAuth(): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
+    if (isMachineKeyBearer(c.req.raw.headers.get("Authorization"))) {
+      return Response.json(
+        { error: "forbidden: not available to work threads" },
+        { status: 403 },
+      )
+    }
     if (c.req.raw.headers.has(COMMUNITY_BOT_ACTOR_HEADER)) {
       return Response.json(
         { error: "bot selection is not supported by this endpoint" },
@@ -135,11 +151,62 @@ export function requireHumanAuth(): MiddlewareHandler<AppEnv> {
 }
 
 export function requireCommunityActor(
-  options: { allowInactiveBot?: boolean } = {},
+  options: { allowInactiveBot?: boolean; allowWorkThreadMachine?: boolean } = {},
 ): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const request = c.req.raw
     const authHeader = request.headers.get("Authorization")
+
+    if (isMachineKeyBearer(authHeader)) {
+      if (!options.allowWorkThreadMachine) {
+        return Response.json(
+          { error: "forbidden: not available to work threads" },
+          { status: 403 },
+        )
+      }
+      if (request.headers.has(COMMUNITY_BOT_ACTOR_HEADER)) {
+        return Response.json(
+          { error: "machine keys cannot select a bot" },
+          { status: 403 },
+        )
+      }
+      const workThreadId = request.headers.get(WORK_THREAD_HEADER)?.trim() ?? ""
+      if (!workThreadId) {
+        return Response.json(
+          { error: "missing X-Work-Thread-Id header" },
+          { status: 400 },
+        )
+      }
+      const rawToken = authHeader!.slice(7).trim()
+      const resolved = await resolveWorkThreadMachineActor(
+        getPrimaryDb(c.env.DB),
+        rawToken,
+        workThreadId,
+      )
+      if (resolved.kind === "error") {
+        return resolved.response
+      }
+
+      const unsupported = rejectUnknownCommunityContract(request, true)
+      if (unsupported) {
+        return unsupported
+      }
+
+      c.set("actor", {
+        kind: "work_thread_machine",
+        userId: resolved.actor.userId,
+        ownerUserId: resolved.actor.ownerUserId,
+        machineId: resolved.actor.machineId,
+        workThreadId: resolved.actor.workThreadId,
+      })
+      await next()
+      const varied = varyPrivateResponseByCredentials(c.res)
+      if (varied !== c.res) {
+        c.res = undefined
+        c.res = varied
+      }
+      return
+    }
 
     if (isRunnerKeyBearer(authHeader)) {
       if (request.headers.has(COMMUNITY_BOT_ACTOR_HEADER)) {

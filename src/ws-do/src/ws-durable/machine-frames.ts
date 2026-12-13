@@ -1,6 +1,7 @@
 import { handlePiiResultFrame } from "./machine-pii"
 import { handleImStatusFrame } from "./machine-im"
 import { handleRuntimeModelsFrame } from "./machine-models"
+import { handleWorkUplinkFrame } from "./machine-work"
 import { IDENTITY_KEY } from "./internal"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import { handleReadyFrame } from "./machine-ready"
@@ -17,6 +18,7 @@ import type { MachineRestartHooks } from "./machine-restart"
 import {
   handleActivityFrame,
   handleAuditFrame,
+  handleMachineTelemetryFrame,
 } from "./machine-telemetry"
 
 export async function handleCommunityMachineMessage(
@@ -55,6 +57,11 @@ export async function handleCommunityMachineMessage(
     parsed,
     identity,
   )) return
+  if (await handleMachineTelemetryFrame(
+    context,
+    parsed,
+    identity,
+  )) return
   if (await handleAgentSessionFrame(
     context,
     parsed,
@@ -70,6 +77,7 @@ export async function handleCommunityMachineMessage(
   if (await handlePiiResultFrame(context, parsed, identity)) return
   if (await handleImStatusFrame(context, parsed, identity)) return
   if (await handleRuntimeModelsFrame(context, parsed, identity)) return
+  if (await handleWorkUplinkFrame(context, parsed, identity, ws)) return
   await handleReadyFrame(
     context,
     parsed,

@@ -122,8 +122,11 @@ export interface ClosedLaneTombstone {
 export interface LogicalSessionLaunch {
   workingDirectory: string;
   instructions: string;
+  instructionDelivery?: "workspace_file" | "append_only";
   resumeSessionId?: string;
   launchId: string;
+  streamDeltas?: boolean;
+  interactivePermissions?: boolean;
 }
 
 export interface LogicalSessionOps {

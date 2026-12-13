@@ -455,6 +455,7 @@ export interface DaemonLaunchRecord {
   schemaVersion: 1;
   credential: string;
   machineId: string;
+  ownerUserId?: string;
   serverUrl: string;
   wsUrl: string;
   daemonVersion: string;
@@ -486,7 +487,7 @@ export function savedDaemonMachineIds(opts: { baseDir?: string } = {}): string[]
     .sort();
 }
 
-export function readCredentialFile(filePath: string): (DaemonLaunchRecord | { credential: string; machineId: string }) | null {
+export function readCredentialFile(filePath: string): (DaemonLaunchRecord | { credential: string; machineId: string; ownerUserId?: string }) | null {
   if (!fs.existsSync(filePath)) return null;
   const stat = fs.lstatSync(filePath);
   if (!stat.isFile()) throw new Error("unsafe daemon credential file type");
@@ -498,6 +499,9 @@ export function readCredentialFile(filePath: string): (DaemonLaunchRecord | { cr
       content.credential.startsWith("cmk_") &&
       typeof content.machineId === "string"
     ) {
+      const ownerUserId = typeof content.ownerUserId === "string" && content.ownerUserId.trim().length > 0
+        ? content.ownerUserId.trim()
+        : undefined;
       if (
         content.schemaVersion === 1
         && typeof content.serverUrl === "string"
@@ -508,12 +512,13 @@ export function readCredentialFile(filePath: string): (DaemonLaunchRecord | { cr
           schemaVersion: 1,
           credential: content.credential,
           machineId: content.machineId,
+          ...(ownerUserId ? { ownerUserId } : {}),
           serverUrl: content.serverUrl,
           wsUrl: content.wsUrl,
           daemonVersion: content.daemonVersion,
         };
       }
-      return { credential: content.credential, machineId: content.machineId };
+      return { credential: content.credential, machineId: content.machineId, ...(ownerUserId ? { ownerUserId } : {}) };
     }
   } catch { /* malformed */ }
   return null;
@@ -546,7 +551,7 @@ export function readDaemonLaunchRecord(baseDir: string, machineId: string): Daem
 export function findExistingCredentialForBearer(
   baseDir: string,
   bearer: string
-): { credential: string; machineId: string } | null {
+): { credential: string; machineId: string; ownerUserId?: string } | null {
   const dir = daemonsDir(baseDir);
   if (!fs.existsSync(dir)) return null;
   for (const file of fs.readdirSync(dir)) {

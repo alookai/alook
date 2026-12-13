@@ -74,6 +74,7 @@ it.runIf(process.platform !== "win32").each([100, 1000])("refreshes a real CLI r
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
     writeFileSync(recordPath, JSON.stringify({ schemaVersion: 1, credential: machineKey, machineId,
+      ownerUserId: "u_refresh_fixture",
       serverUrl: origin, wsUrl: origin.replace("http:", "ws:"), daemonVersion: readDaemonVersion() }), { mode: 0o600 });
     const result = await cliRun(["start", "--machine-key", machineKey, "--server-url", origin,
       "--ws-url", origin.replace("http:", "ws:"), "--base-dir", baseDir]);

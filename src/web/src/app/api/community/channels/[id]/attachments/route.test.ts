@@ -36,6 +36,9 @@ vi.mock("@/lib/auth", () => ({
 }))
 
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
+const mockFindActiveCredentialByBearer = vi.fn()
+const mockGetWorkThreadByChannelId = vi.fn()
+const mockCreateMessage = vi.fn()
 const mockGetUserInternal = vi.fn()
 const mockGetUserByNameAndDiscriminator = vi.fn()
 const mockGetBotBinding = vi.fn()
@@ -56,7 +59,16 @@ vi.mock("@alook/shared", async () => {
     createLogger: () => ({ error: (...args: unknown[]) => mockLogError(...args) }),
     queries: {
       ...actual.queries,
-      communityMachine: { findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a) },
+      communityMachine: {
+        findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a),
+        findActiveCredentialByBearer: (...a: unknown[]) => mockFindActiveCredentialByBearer(...a),
+      },
+      communityWorkThread: {
+        getWorkThreadByChannelId: (...a: unknown[]) => mockGetWorkThreadByChannelId(...a),
+      },
+      communityMessage: {
+        createMessage: (...a: unknown[]) => mockCreateMessage(...a),
+      },
       user: {
         getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a),
         getUserByNameAndDiscriminator: (...a: unknown[]) =>
@@ -383,5 +395,62 @@ describe("POST /api/community/channels/[id]/attachments — human arm (re-homes 
     expect(args[1]).toMatchObject({ userId: "u1", params: { id: "c1" } })
     // Bot-only pending-row insert never runs on the human arm.
     expect(mockCreateAttachment).not.toHaveBeenCalled()
+  })
+})
+
+describe("POST /api/community/channels/[id]/attachments — work_thread_machine arm", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("uploads attachment owned by ownerUserId without posting a duplicate standalone empty message", async () => {
+    mockFindActiveCredentialByBearer.mockResolvedValueOnce({
+      credentialId: "cred_1",
+      userId: "owner_1",
+      machineId: "mach_1",
+      credentialHash: "h1",
+      doName: "do_1",
+    })
+    mockGetWorkThreadByChannelId.mockResolvedValueOnce({
+      channelId: "wt_1",
+      ownerUserId: "owner_1",
+      machineId: "mach_1",
+    })
+    mockHandleAttachmentUpload.mockResolvedValueOnce({
+      ok: true,
+      r2Key: "wt/demo.html",
+      thumbnailR2Key: null,
+      filename: "demo.html",
+      contentType: "text/html",
+      size: 96,
+    })
+    mockCreateAttachment.mockResolvedValueOnce({
+      id: "att_wt_1",
+      filename: "demo.html",
+    })
+
+    const req = new NextRequest("http://localhost/api/community/channels/resolve/attachments", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer cmk_machine_secret",
+        "X-Work-Thread-Id": "wt_1",
+      },
+    })
+    const res = await POST(req, botCtx)
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body).toEqual({
+      id: "att_wt_1",
+      filename: "demo.html",
+      contentType: "text/html",
+      size: 96,
+      hasThumbnail: false,
+    })
+    expect(body.messageId).toBeUndefined()
+    expect(mockCreateAttachment).toHaveBeenCalledWith(primaryDb, expect.objectContaining({
+      uploaderId: "owner_1",
+      r2Key: "wt/demo.html",
+    }))
+    expect(mockCreateMessage).not.toHaveBeenCalled()
   })
 })

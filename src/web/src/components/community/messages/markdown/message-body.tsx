@@ -15,6 +15,7 @@ type MessageBodyProps = {
   authorId?: string
   attachments?: readonly Attachment[]
   text: string
+  streaming?: boolean
   piiSpans?: readonly PiiRedactionSpan[]
   onOpenProfile?: OpenProfile
   perspective?: MessagePerspective
@@ -92,7 +93,7 @@ function RichMessageBody(props: MessageBodyProps) {
 }
 
 export const MessageBody = memo(function MessageBody(props: MessageBodyProps) {
-  if (!props.piiSpans?.length && isPlainTextMessageBody(props.text)) {
+  if (!props.streaming && !props.piiSpans?.length && isPlainTextMessageBody(props.text)) {
     return <PlainTextMessageBody text={props.text} />
   }
   return <RichMessageBody {...props} />

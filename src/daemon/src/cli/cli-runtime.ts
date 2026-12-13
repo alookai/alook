@@ -46,7 +46,7 @@ export function getApi(): ServerApi {
 }
 
 export function agentId(opts: Record<string, unknown>): string {
-  const id = (opts.agent as string) || process.env.ALOOK_AGENT_ID || process.env.ALOOK_ID;
+  const id = (opts.agent as string) || process.env.ALOOK_AGENT_ID || process.env.ALOOK_ID || process.env.ALOOK_WORK_THREAD_ID;
   if (!id) throw new CliError("agent identity required — pass --agent <id> or set ALOOK_AGENT_ID");
   return id;
 }

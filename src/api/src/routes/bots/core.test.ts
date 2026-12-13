@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto"
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_CONTRACT_HEADER,
+  WORK_THREAD_HEADER,
   WS_EVENTS,
 } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -9,6 +10,8 @@ import type { ApiEnv } from "../../types"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
+const mockFindActiveCredentialByBearer = vi.fn()
+const mockGetWorkThreadByChannelId = vi.fn()
 const mockIsBotOnline = vi.fn()
 const mockListBotsForOwner = vi.fn()
 const mockGetBotDailyTokenUsageForOwner = vi.fn()
@@ -57,7 +60,13 @@ vi.mock("@alook/shared", async () => {
         ...actual.queries.communityMachine,
         findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
           mockFindActiveAgentRunnerKeyByBearer(...args),
+        findActiveCredentialByBearer: (...args: unknown[]) =>
+          mockFindActiveCredentialByBearer(...args),
         isBotOnline: (...args: unknown[]) => mockIsBotOnline(...args),
+      },
+      communityWorkThread: {
+        ...actual.queries.communityWorkThread,
+        getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args),
       },
       communityBot: {
         ...actual.queries.communityBot,
@@ -551,5 +560,73 @@ describe("community bots core routes", () => {
     })
     const bodies = wsFetch.mock.calls.map(([, init]) => String(init?.body ?? ""))
     expect(bodies.some((text) => text.includes(WS_EVENTS.PRESENCE_UPDATE))).toBe(true)
+  })
+
+  it("honors allowWorkThreadMachine on GET /api/community/bots and fails closed on POST /api/community/bots", async () => {
+    mockFindActiveCredentialByBearer.mockResolvedValue({
+      userId: "owner-1",
+      machineId: "mach-1",
+    })
+    mockGetWorkThreadByChannelId.mockResolvedValue({
+      channelId: "wt-1",
+      ownerUserId: "owner-1",
+      machineId: "mach-1",
+    })
+    mockListBotsForOwner.mockResolvedValueOnce([
+      {
+        id: "bot-1",
+        name: "Coder",
+        discriminator: "1234",
+        machineId: "mach-1",
+        runtime: "claude",
+        modelName: "claude-sonnet-4-6",
+        reasoningEffort: "medium",
+        isActive: true,
+        presence: "online",
+      },
+    ])
+
+    const listRes = await app.request(
+      "https://alook.ai/api/community/bots",
+      {
+        headers: {
+          Authorization: "Bearer cmk_valid",
+          [WORK_THREAD_HEADER]: "wt-1",
+        },
+      },
+      makeEnv(),
+    )
+    expect(listRes.status).toBe(200)
+    await expect(listRes.json()).resolves.toEqual({
+      bots: [
+        {
+          id: "bot-1",
+          handle: "Coder#1234",
+          name: "Coder",
+          machineId: "mach-1",
+          backendId: "claude",
+          model: "claude-sonnet-4-6",
+          reasoningEffort: "medium",
+          isActive: true,
+          presence: "online",
+        },
+      ],
+    })
+
+    const createBlocked = await app.request(
+      "https://alook.ai/api/community/bots",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer cmk_valid",
+          Cookie: makeCookie(),
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+        body: JSON.stringify({ name: "Nope" }),
+      },
+      makeEnv(),
+    )
+    expect(createBlocked.status).toBe(403)
   })
 })

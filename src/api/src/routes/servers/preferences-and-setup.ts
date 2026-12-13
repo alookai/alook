@@ -36,15 +36,16 @@ import {
   makeDispatchDeps,
   makeFanoutDeps,
   parseJsonBody,
-  requireBotActor,
+  requireBotOrWorkThreadActor,
   runBoundedTasks,
 } from "../route-helpers"
 
 export const serverSetupRequestRoutes = new Hono<AppEnv>()
-  .post("/setup-requests", requireCommunityActor(), async (c) => {
-    const actor = c.get("actor")!
-    const gate = requireBotActor(actor)
+  .post("/setup-requests", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+    const gate = requireBotOrWorkThreadActor(c.get("actor")!)
     if (!gate.ok) return gate.response
+    const actor = gate.actor
+    const workThreadId = actor.kind === "work_thread_machine" ? actor.workThreadId : undefined
 
     const raw = await readBoundedJsonRequest(c.req.raw, SERVER_SETUP_BODY_MAX_BYTES)
     if (!raw.ok && raw.reason === "oversized") {
@@ -72,16 +73,24 @@ export const serverSetupRequestRoutes = new Hono<AppEnv>()
 
     const db = getPrimaryDb(c.env.DB)
     try {
-      const result = await queries.communityServerSetup.submitServerSetupRequest(
-        db,
-        gate.bot.ownerUserId,
-        gate.bot.userId,
-        parsed.data,
-      )
+      const result = workThreadId
+        ? await queries.communityServerSetup.submitServerSetupRequest(
+            db,
+            actor.ownerUserId,
+            actor.userId,
+            parsed.data,
+            { targetChannelId: workThreadId },
+          )
+        : await queries.communityServerSetup.submitServerSetupRequest(
+            db,
+            actor.ownerUserId,
+            actor.userId,
+            parsed.data,
+          )
       if (result.isNew) {
         await dispatchCommittedMessage(makeDispatchDeps(c, db), result.row.messageId)
       }
-      const owner = await queries.user.getUserPublic(db, gate.bot.ownerUserId)
+      const owner = workThreadId ? null : await queries.user.getUserPublic(db, actor.ownerUserId)
       const channelCount = result.row.spec.categories.reduce(
         (sum, category) => sum + category.channels.length,
         0,
@@ -96,7 +105,9 @@ export const serverSetupRequestRoutes = new Hono<AppEnv>()
           memberCount: result.row.spec.members.length,
           cardMessageId: result.row.messageId,
           dmRef: owner ? `/.dm/${formatHandle(owner.name, owner.discriminator)}` : null,
-          hint: "Your owner must approve this request in DM before the server is created.",
+          hint: workThreadId
+            ? "Your owner must approve this request in the work thread before the server is created."
+            : "Your owner must approve this request in DM before the server is created.",
         },
         result.isNew ? 201 : 200,
       )

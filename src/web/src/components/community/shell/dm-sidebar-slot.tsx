@@ -1,12 +1,14 @@
 "use client"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 
-import { dmHref, normalizeCommunityHref, resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
+import { dmHref, normalizeCommunityHref, resolveCommunityModulePlan, workThreadHref, workThreadsHref } from "@/lib/community/navigation/community-route"
+import { clearLastWorkThreadId, setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
 import { Activity, useCallback, useMemo, useState } from "react"
 import { useCommunityRouteFrame } from "./community-route-context"
 import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
 import { DmFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
 import { CreateGroupDmDialog } from "@/components/community/channels/dm/create-group-dm-dialog"
+import { WorkThreadsSidebar } from "@/components/community/work/work-threads-sidebar"
 import { useDms } from "@/hooks/community/use-dms"
 import { usePinDm } from "@/hooks/community/mutations/dm"
 import { useFriends, useFriendsPresence } from "@/hooks/community/use-friends"
@@ -39,6 +41,8 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
   const friendRequestCount = useInboxUnreads().friendRequests.length
   const main = resolveCommunityModulePlan(pathname).main
   const routeDmId = main.kind === "dm" ? main.dmId : null
+  const routeThreadId = main.kind === "work-thread" ? main.channelId : null
+  const routeIsThreads = main.kind === "work-threads" || main.kind === "work-thread"
   const routeChannel = useRouteChannelProjection(routeDmId)
   const currentChannelId = routeChannel?.serverId === null && routeChannel.parentChannelId
     ? routeChannel.parentChannelId
@@ -58,6 +62,21 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
   // both optimistic clearing and the durable cursor write.
   const enterDm = useCallback((id: string) => {
     communityRuntime.ui.get().uiHandlers.navigatePath?.(dmHref(id))
+  }, [communityRuntime.ui])
+
+  const enterWorkThread = useCallback((id: string) => {
+    communityRuntime.ui.actions.setCurrentChannelId(null)
+    communityRuntime.ui.get().uiHandlers.navigatePath?.(workThreadHref(id))
+  }, [communityRuntime.ui])
+
+  const handleDeletedActiveThread = useCallback((nextChannelId: string | null) => {
+    if (nextChannelId) setLastWorkThreadId(nextChannelId)
+    else clearLastWorkThreadId()
+    communityRuntime.ui.actions.setCurrentChannelId(null)
+    const targetHref = nextChannelId ? workThreadHref(nextChannelId) : workThreadsHref()
+    const handlers = communityRuntime.ui.get().uiHandlers
+    if (handlers.replacePath) handlers.replacePath(targetHref)
+    else handlers.navigatePath?.(targetHref)
   }, [communityRuntime.ui])
 
   const onShowFriends = useCallback(() => {
@@ -102,7 +121,17 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
   const retryDms = useCallback(() => { void refetch({ cancelRefetch: false }) }, [refetch])
   const openCreateGroup = useCallback(() => setCreateGroupOpen(true), [])
 
-  const sidebar = useCallback(() => (
+  if (routeIsThreads) {
+    return (
+      <WorkThreadsSidebar
+        activeChannelId={routeThreadId}
+        onSelectThread={enterWorkThread}
+        onDeletedActiveThread={handleDeletedActiveThread}
+      />
+    )
+  }
+
+  return (
     <DmFollowingBotsProvider enabled={routeCommitted && isDisplayReady && dms.length > 0}>
       <DmSidebar
         dms={dms}
@@ -133,7 +162,5 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
         />
       )}
     </DmFollowingBotsProvider>
-  ), [routeCommitted, isDisplayReady, dms, currentChannelId, dmsLoading, initialError, isFetching, retryDms, blockedUserIds, enterDm, handleTogglePinDm, openCreateGroup, createGroupOpen, onShowFriends, friendRequestCount, onShowMachines, onShowBots, onShowPrivacy, onShowSchedule, privacyActive, scheduleActive, friendsActive, machinesActive, botsActive])
-
-  return sidebar()
+  )
 }

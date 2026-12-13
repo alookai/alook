@@ -43,6 +43,9 @@
       "inbox_popover",
       "mobile_viewport"
     ],
+    "overlay:src/web/src/components/community/work/add-work-project-dialog.tsx": [
+      "work_threads"
+    ],
     "route-module:community-root-redirect": [
       "channel_message_list"
     ],
@@ -66,6 +69,12 @@
     ],
     "route-module:me-schedule": [
       "home_module_routes"
+    ],
+    "route-module:me-thread-detail": [
+      "work_threads"
+    ],
+    "route-module:me-threads": [
+      "work_threads"
     ],
     "route-module:server-detail": [
       "channel_message_list",

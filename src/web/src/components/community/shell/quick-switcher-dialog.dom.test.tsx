@@ -1,6 +1,10 @@
-import { describe, expect, it, vi } from "vitest"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import type { WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { openQuickSwitcher, useQuickSwitcherShortcut } from "@/hooks/community/use-quick-switcher-shortcut"
+import { communityKeys } from "@/lib/query-keys"
+import type { WorkThreadsListData } from "@/lib/community/ws/work-events"
 import {
   filterQuickSwitcherItems,
   QuickSwitcherDialog,
@@ -8,12 +12,31 @@ import {
   type QuickSwitcherItem,
 } from "./quick-switcher-dialog"
 
+const mockRouterPush = vi.fn()
+const mockUseWorkThreads = vi.fn<
+  (options?: { enabled?: boolean }) => {
+    data?: WorkThreadsListData
+    isPending: boolean
+    isError: boolean
+    error: Error | null
+  }
+>()
+const mockSetLastWorkThreadId = vi.fn()
+
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: mockRouterPush }),
 }))
 
 vi.mock("@/hooks/community/use-channel-ref-directory", () => ({
   useChannelRefDirectory: () => ({ directory: [] }),
+}))
+
+vi.mock("@/hooks/community/use-work-threads", () => ({
+  useWorkThreads: (options?: { enabled?: boolean }) => mockUseWorkThreads(options),
+}))
+
+vi.mock("@/lib/community/navigation/last-work-thread", () => ({
+  setLastWorkThreadId: (channelId: string) => mockSetLastWorkThreadId(channelId),
 }))
 
 vi.mock("@/lib/community-db/projections", () => ({
@@ -32,6 +55,115 @@ const SAMPLE_ITEMS: QuickSwitcherItem[] = [
   { id: "gdm:1", kind: "group_dm", label: "Design Crew", memberCount: 4, href: "/c/me/gdm1" },
   { id: "server:1", kind: "server", label: "Alook", discriminator: "5620", serverId: "s1", serverInitial: "A", href: "/c/channels/s1" },
 ]
+
+function makeProject(overrides: Partial<WorkProjectSummary> & Pick<WorkProjectSummary, "id" | "name" | "cwd">): WorkProjectSummary {
+  return {
+    machineId: "mach-1",
+    gitBranch: "main",
+    defaultRuntime: "claude",
+    defaultModel: null,
+    defaultEffort: null,
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-10T00:00:00.000Z",
+    ...overrides,
+  }
+}
+
+function makeThread(
+  overrides: Partial<WorkThreadSummary> & Pick<WorkThreadSummary, "channelId" | "title" | "runtime">,
+): WorkThreadSummary {
+  return {
+    projectId: null,
+    machineId: "mach-1",
+    cwd: null,
+    gitBranch: null,
+    model: null,
+    effort: null,
+    status: "idle",
+    activeTurnId: null,
+    lastError: null,
+    pinnedAt: null,
+    archivedAt: null,
+    lastMessageAt: "2026-12-12T10:00:00.000Z",
+    createdAt: "2026-12-10T00:00:00.000Z",
+    updatedAt: "2026-12-12T10:00:00.000Z",
+    ...overrides,
+  }
+}
+
+const SAMPLE_WORK_THREADS_DATA: WorkThreadsListData = {
+  projects: [
+    makeProject({ id: "proj-alook", name: "Alook Web", cwd: "/Users/gus/Desktop/alook-app" }),
+  ],
+  threads: [
+    makeThread({
+      channelId: "wt-running",
+      title: "Fix Spotlight focus trap",
+      projectId: "proj-alook",
+      cwd: "/Users/gus/Desktop/alook-app",
+      gitBranch: "feat/spotlight-work",
+      runtime: "claude",
+      status: "running",
+      lastMessageAt: "2026-12-13T09:30:00.000Z",
+    }),
+    makeThread({
+      channelId: "wt-waiting",
+      title: "Migrate D1 retention index",
+      cwd: "/Users/gus/repos/memobase-core/",
+      gitBranch: "fix/d1-cursor",
+      runtime: "codex",
+      status: "waiting_input",
+      lastMessageAt: "2026-12-13T09:20:00.000Z",
+    }),
+    makeThread({
+      channelId: "wt-gemini",
+      title: "Audit streaming virtualizer",
+      cwd: "/Users/gus/repos/bench-suite",
+      gitBranch: "perf/virtual-list",
+      runtime: "gemini",
+      machineId: "mach-2",
+      status: "idle",
+      lastMessageAt: "2026-12-13T09:10:00.000Z",
+    }),
+    makeThread({
+      channelId: "wt-opencode",
+      title: "Refactor CLI socket bridge",
+      cwd: "/Users/gus/repos/daemon-cli",
+      runtime: "opencode",
+      status: "idle",
+      lastMessageAt: "2026-12-13T09:05:00.000Z",
+    }),
+    makeThread({
+      channelId: "wt-custom",
+      title: "Scratch unknown runtime task",
+      runtime: "custom-shell",
+      status: "idle",
+      lastMessageAt: "2026-12-13T09:00:00.000Z",
+    }),
+    makeThread({
+      channelId: "wt-archived",
+      title: "Fix Spotlight legacy archive",
+      projectId: "proj-alook",
+      gitBranch: "old/archive-branch",
+      runtime: "claude",
+      status: "idle",
+      archivedAt: "2026-12-11T00:00:00.000Z",
+      lastMessageAt: "2026-12-13T09:40:00.000Z",
+    }),
+  ],
+}
+
+beforeEach(() => {
+  mockRouterPush.mockReset()
+  mockSetLastWorkThreadId.mockReset()
+  mockUseWorkThreads.mockReset()
+  mockUseWorkThreads.mockReturnValue({
+    data: undefined,
+    isPending: false,
+    isError: false,
+    error: null,
+  })
+})
 
 describe("QuickSwitcherPalette", () => {
   it("supports multi-token queries, prefix sigils (/, #, @), threads, and keyword matches", () => {
@@ -240,5 +372,151 @@ describe("QuickSwitcherPalette", () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(trigger)
     })
+  })
+})
+
+describe("QuickSwitcherDialog Work Threads integration", () => {
+  it("gates useWorkThreads with enabled: false on cold boot when open={false} or uncontrolled closed", () => {
+    const view = render(<QuickSwitcherDialog open={false} />)
+    expect(mockUseWorkThreads).toHaveBeenCalled()
+    for (const [options] of mockUseWorkThreads.mock.calls) {
+      expect(options).toEqual({ enabled: false })
+    }
+    expect(screen.queryByRole("combobox", { name: "Jump to server, channel, or conversation" })).toBeNull()
+    view.unmount()
+
+    mockUseWorkThreads.mockClear()
+    render(<QuickSwitcherDialog />)
+    expect(mockUseWorkThreads).toHaveBeenCalled()
+    for (const [options] of mockUseWorkThreads.mock.calls) {
+      expect(options).toEqual({ enabled: false })
+    }
+  })
+
+  it("indexes the Threads workspace entry and active work threads when open={true}, hiding archived threads by default", () => {
+    mockUseWorkThreads.mockReturnValue({
+      data: SAMPLE_WORK_THREADS_DATA,
+      isPending: false,
+      isError: false,
+      error: null,
+    })
+
+    const onOpenChange = vi.fn()
+    render(<QuickSwitcherDialog open onOpenChange={onOpenChange} />)
+
+    expect(mockUseWorkThreads).toHaveBeenCalledWith({ enabled: true })
+
+    // Workspace entry + non-archived threads appear, archived thread stays hidden on empty query
+    expect(screen.getByText("Workbench")).toBeInTheDocument()
+    expect(screen.getByText("Work Threads")).toBeInTheDocument()
+    expect(screen.getByText("Fix Spotlight focus trap")).toBeInTheDocument()
+    expect(screen.getByText("Migrate D1 retention index")).toBeInTheDocument()
+    expect(screen.getByText("Running")).toBeInTheDocument()
+    expect(screen.getByText("Needs input")).toBeInTheDocument()
+    expect(screen.queryByText("Fix Spotlight legacy archive")).toBeNull()
+
+    // Known runtimes render ProviderLogo; unknown runtimes fall back cleanly without Monitor
+    const listbox = screen.getByRole("listbox", { name: "Quick Switcher results" })
+    expect(listbox.querySelector('[data-provider-logo="claude"]')).not.toBeNull()
+    expect(listbox.querySelector('[data-provider-logo="codex"]')).not.toBeNull()
+
+    // Selecting the Workbench workspace entry navigates to /c/me/threads and closes Spotlight
+    fireEvent.click(screen.getByText("Workbench").closest("button")!)
+    expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith("/c/me/threads")
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false)
+  })
+
+  it("filters work threads by title, project/cwd folder, gitBranch, runtime, and cached machineName, ranking archived matches lower", () => {
+    mockUseWorkThreads.mockReturnValue({
+      data: SAMPLE_WORK_THREADS_DATA,
+      isPending: false,
+      isError: false,
+      error: null,
+    })
+
+    const queryClient = new QueryClient()
+    queryClient.setQueryData(communityKeys.machines(), {
+      complete: true,
+      machines: [
+        { id: "mach-1", displayName: "MacBook Pro M4", hostname: "gus-mbp.local" },
+        { id: "mach-2", displayName: "Studio-Linux-Box", hostname: "linux-dev-01" },
+      ],
+    })
+
+    const onOpenChange = vi.fn()
+    render(
+      <QueryClientProvider client={queryClient}>
+        <QuickSwitcherDialog open onOpenChange={onOpenChange} />
+      </QueryClientProvider>,
+    )
+
+    const input = screen.getByRole("combobox", { name: "Jump to server, channel, or conversation" })
+
+    // 1. Search by title: active match ranks above archived match
+    fireEvent.change(input, { target: { value: "Fix Spotlight" } })
+    const titleOptions = screen.getAllByRole("option")
+    expect(titleOptions.map((opt) => opt.id)).toEqual([
+      "quick-switcher-opt-wt:wt-running",
+      "quick-switcher-opt-wt:wt-archived",
+    ])
+    expect(titleOptions[1]?.textContent).toContain("Archived")
+
+    // 2. Search by cwd leaf folder (even when no projectId exists)
+    fireEvent.change(input, { target: { value: "memobase-core" } })
+    expect(screen.getAllByRole("option").map((opt) => opt.id)).toEqual([
+      "quick-switcher-opt-wt:wt-waiting",
+    ])
+
+    // 3. Search by cwd leaf when projectName differs from folder leaf
+    fireEvent.change(input, { target: { value: "alook-app" } })
+    expect(screen.getAllByRole("option").map((opt) => opt.id)).toEqual([
+      "quick-switcher-opt-wt:wt-running",
+      "quick-switcher-opt-wt:wt-archived",
+    ])
+
+    // 4. Search by gitBranch
+    fireEvent.change(input, { target: { value: "fix/d1-cursor" } })
+    expect(screen.getAllByRole("option").map((opt) => opt.id)).toEqual([
+      "quick-switcher-opt-wt:wt-waiting",
+    ])
+
+    // 5. Search by runtime (Gemini & OpenCode)
+    fireEvent.change(input, { target: { value: "Gemini" } })
+    expect(screen.getAllByRole("option").map((opt) => opt.id)).toEqual([
+      "quick-switcher-opt-wt:wt-gemini",
+    ])
+
+    fireEvent.change(input, { target: { value: "OpenCode" } })
+    expect(screen.getAllByRole("option").map((opt) => opt.id)).toEqual([
+      "quick-switcher-opt-wt:wt-opencode",
+    ])
+
+    // 6. Search by cached machineName
+    fireEvent.change(input, { target: { value: "Studio-Linux-Box" } })
+    expect(screen.getAllByRole("option").map((opt) => opt.id)).toEqual([
+      "quick-switcher-opt-wt:wt-gemini",
+    ])
+
+    // 7. Pressing Enter navigates directly to /c/me/threads/<channelId>, syncs lastWorkThreadId, and closes dialog
+    fireEvent.keyDown(input, { key: "Enter" })
+    expect(mockSetLastWorkThreadId).toHaveBeenCalledExactlyOnceWith("wt-gemini")
+    expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith("/c/me/threads/wt-gemini")
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false)
+  })
+
+  it("handles work-thread loading and error states gracefully without breaking Spotlight", () => {
+    mockUseWorkThreads.mockReturnValue({
+      data: undefined,
+      isPending: false,
+      isError: true,
+      error: new Error("Network offline"),
+    })
+
+    render(<QuickSwitcherDialog open />)
+
+    expect(screen.getByRole("combobox", { name: "Jump to server, channel, or conversation" })).toBeInTheDocument()
+    expect(screen.getByText("Workbench")).toBeInTheDocument()
+    expect(screen.getByText("Friends")).toBeInTheDocument()
+    expect(screen.queryByText(/Network offline/i)).toBeNull()
   })
 })

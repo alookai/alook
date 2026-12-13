@@ -22,6 +22,7 @@ export function messageCanShare(m: RenderMsg, compact?: boolean): boolean {
     && !m.botTrigger
     && !m.decisionCard
     && !m.botError
+    && !m.workTurn
     && (
       !!(m.content ?? "").trim()
       || !!m.forwarded

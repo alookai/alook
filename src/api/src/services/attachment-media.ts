@@ -1,4 +1,5 @@
 import { queries, withD1Retry, type Database } from "@alook/shared"
+import type { ApiCommunityActor } from "../types"
 
 export const API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE = "private, max-age=31536000, immutable"
 export const API_BUFFERED_ATTACHMENT_MAX_BYTES = 8 * 1024 * 1024
@@ -176,10 +177,22 @@ export function createAbortableStream(
 }
 
 export async function authorizeAttachment(
-  actor: { userId: string },
+  actor: Pick<ApiCommunityActor, "userId"> | ApiCommunityActor,
   db: Database,
   attachmentId: string,
 ) {
+  if ("kind" in actor && actor.kind === "work_thread_machine") {
+    const row = await withD1Retry(
+      () =>
+        queries.communityWorkThread.getWorkThreadAttachmentById(
+          db,
+          actor.workThreadId,
+          attachmentId,
+        ),
+      { route: "community/attachment-media:work-thread" },
+    )
+    return row ? { ok: true as const, row } : { ok: false as const }
+  }
   const row = await withD1Retry(
     () => queries.communityAttachment.getReadableAttachmentById(db, attachmentId, actor.userId),
     { route: "community/attachment-media" },

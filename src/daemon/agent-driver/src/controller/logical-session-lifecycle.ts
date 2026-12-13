@@ -123,6 +123,21 @@ export function completeSessionTurn<Specs, Id extends BackendId<Specs>>(
     "Turn completed before command acceptance",
     active,
   );
+  // Purge any un-flushed steer_only messages (e.g. safe_boundary_queue) before
+  // startNextQueued() can launch an untracked ghost turn.
+  for (let i = ctx.queued.length - 1; i >= 0; i -= 1) {
+    const queued = ctx.queued[i]!;
+    if (queued.message.delivery !== "steer_only") continue;
+    ctx.queued.splice(i, 1);
+    ctx.commandAdmittedAt.delete(queued.message.id);
+    emitSessionEvent(ctx, {
+      type: "command_failed",
+      scope: "input",
+      commandId: queued.message.id,
+      turnId: active.turnId,
+      error: driverError("cancelled", "turn_completed_before_command_acceptance", "Turn completed before command acceptance"),
+    });
+  }
   if (sessionId && ctx.backendSessionId !== sessionId) {
     ctx.backendSessionId = sessionId;
     emitSessionEvent(ctx, { type: "session_started", backendSessionId: sessionId });

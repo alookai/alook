@@ -32,7 +32,7 @@ export interface ActiveRuntimeSegment {
   attribution?: ActiveRuntimeAttribution;
 }
 
-interface TokenUsageAttribution {
+export interface TokenUsageAttribution {
   backendId: string;
   model?: string | null;
   byModel?: readonly TokenUsageModelDelta[];
@@ -373,10 +373,11 @@ export class DailyTokenUsageStore {
     workingDirectoryBase: string,
     private readonly now: () => Date = () => new Date(),
     timeZone: string | (() => string) = () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+    fileName = "daily-token-usage.json",
   ) {
     this.resolveTimeZone = typeof timeZone === "string" ? () => timeZone : timeZone;
     void this.timeZone;
-    this.filePath = join(workingDirectoryBase, ".telemetry", "daily-token-usage.json");
+    this.filePath = join(workingDirectoryBase, ".telemetry", fileName);
   }
 
   get timeZone(): string {

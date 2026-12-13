@@ -5,12 +5,15 @@ import {
   COMMUNITY_CONTRACT_HEADER,
   fingerprintRuntimeModelCatalog,
   SELF_UPDATE_MIN_DAEMON_VERSION,
+  WORK_THREAD_HEADER,
 } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../../types"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
+const mockFindActiveCredentialByBearer = vi.fn()
+const mockGetWorkThreadByChannelId = vi.fn()
 const mockGetUserInternal = vi.fn()
 const mockGetBotBinding = vi.fn()
 const mockListMachinesForUser = vi.fn()
@@ -60,6 +63,8 @@ vi.mock("@alook/shared", async () => {
         ...actual.queries.communityMachine,
         findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
           mockFindActiveAgentRunnerKeyByBearer(...args),
+        findActiveCredentialByBearer: (...args: unknown[]) =>
+          mockFindActiveCredentialByBearer(...args),
         listMachinesForUser: (...args: unknown[]) => mockListMachinesForUser(...args),
         listMachineBackendQuotasForUser: (...args: unknown[]) =>
           mockListMachineBackendQuotasForUser(...args),
@@ -93,6 +98,10 @@ vi.mock("@alook/shared", async () => {
         ...actual.queries.communityMembersResolver,
         resolveChannelContentRecipientUserIds: (...args: unknown[]) =>
           mockResolveChannelContentRecipientUserIds(...args),
+      },
+      communityWorkThread: {
+        ...actual.queries.communityWorkThread,
+        getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args),
       },
     },
   }
@@ -558,5 +567,99 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
         message: "machine is offline — bring its daemon online before resetting",
       },
     })
+  })
+
+  it("allows work_thread_machine actors on platform machine read/model/discover routes and blocks control mutations", async () => {
+    mockFindActiveCredentialByBearer.mockResolvedValue({
+      userId: "u_owner",
+      machineId: "m_1",
+    })
+    mockGetWorkThreadByChannelId.mockResolvedValue({
+      channelId: "wt_mach_1",
+      ownerUserId: "u_owner",
+      machineId: "m_1",
+    })
+    const runtime = {
+      id: "claude",
+      name: "Claude Code",
+      available: true,
+      models: [{ id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" }],
+    }
+    mockListMachinesForUser.mockResolvedValueOnce([
+      {
+        id: "m_1",
+        hostname: "devbox.local",
+        displayName: "Dev Box",
+        platform: "darwin",
+        arch: "arm64",
+        osRelease: "24.0",
+        daemonVersion: "0.1.94",
+        lastSeenAt: "2026-01-01T00:00:00.000Z",
+        status: "online",
+        availableRuntimes: [runtime],
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ])
+    mockGetMachineForOwner.mockResolvedValue({
+      id: "m_1",
+      status: "online",
+      availableRuntimes: [runtime],
+    })
+
+    const wtHeaders = {
+      Authorization: "Bearer cmk_valid",
+      [WORK_THREAD_HEADER]: "wt_mach_1",
+    }
+
+    const listRes = await app.request(
+      "https://alook.ai/api/community/machines",
+      { headers: wtHeaders },
+      makeEnv(),
+    )
+    expect(listRes.status).toBe(200)
+    await expect(listRes.json()).resolves.toEqual({
+      machines: [
+        {
+          id: "m_1",
+          name: "Dev Box",
+          status: "online",
+          daemonVersion: "0.1.94",
+        },
+      ],
+      requesterMachineId: "m_1",
+    })
+
+    const detailRes = await app.request(
+      "https://alook.ai/api/community/machines/m_1",
+      { headers: wtHeaders },
+      makeEnv(),
+    )
+    expect(detailRes.status).toBe(200)
+    await expect(detailRes.json()).resolves.toMatchObject({
+      machineId: "m_1",
+      status: "online",
+    })
+
+    const modelsRes = await app.request(
+      "https://alook.ai/api/community/machines/m_1/models?backend=claude",
+      { headers: wtHeaders },
+      makeEnv(),
+    )
+    expect(modelsRes.status).toBe(200)
+    await expect(modelsRes.json()).resolves.toMatchObject({
+      machineId: "m_1",
+      backendId: "claude",
+    })
+
+    const stopBlocked = await app.request(
+      "https://alook.ai/api/community/machines/m_1/stop",
+      {
+        method: "POST",
+        headers: { ...HUMAN_HEADERS, ...wtHeaders },
+      },
+      makeEnv(),
+    )
+    expect(stopBlocked.status).toBe(403)
   })
 })

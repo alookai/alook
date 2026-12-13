@@ -8,9 +8,9 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 398,
-    "environment": 15,
-    "direct": 180,
+    "composition": 402,
+    "environment": 19,
+    "direct": 188,
     "nonvisual": 33
   },
   "entries": [
@@ -877,7 +877,8 @@
         "Fixtures",
         "ReactionDetailsLauncher",
         "ShareImageLauncher",
-        "Specimen"
+        "Specimen",
+        "WorkTurnBlocksSpecimen"
       ],
       "kind": "composition",
       "examples": [
@@ -4007,6 +4008,21 @@
       "reason": "The story mounts InlineQuoteRefPill through MessageBody inside the MessageList workbench; hover preview and jump interactions are exercised in DOM and E2E tests."
     },
     {
+      "source": "src/web/src/components/community/messages/markdown/local-file-link.tsx",
+      "application": "Web",
+      "candidates": [
+        "LocalFileLinkPill"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-full-message-markdown--rich",
+          "region": "Full markdown plugin/local file link pill integration; no independent renderer outside message body"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/community/messages/markdown/message-block-action-bar.tsx",
       "application": "Web",
       "candidates": [
@@ -6041,6 +6057,7 @@
         "ConnectedQuickSwitcherBody",
         "HighlightMatch",
         "QuickSwitcherDialog",
+        "QuickSwitcherDialogLive",
         "QuickSwitcherLeading",
         "QuickSwitcherPalette",
         "QuickSwitcherPaletteBody",
@@ -6685,6 +6702,224 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/work/add-work-project-dialog.tsx",
+      "application": "Web",
+      "candidates": [
+        "AddWorkProjectDialog"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-work-threads--runtime-bar-and-dialog",
+          "region": "AddWorkProjectDialog modal trigger and folder validation form"
+        }
+      ],
+      "reason": "The authored story mounts AddWorkProjectDialog directly inside AccountFixtures."
+    },
+    {
+      "source": "src/web/src/components/community/work/me-work-threads-route.tsx",
+      "application": "Web",
+      "candidates": [
+        "MeWorkThreadsRoute"
+      ],
+      "kind": "environment",
+      "examples": [],
+      "reason": "Community route host wiring /c/me/threads and /c/me/threads/:id to live route sync, cold-entry recovery, and WorkThreadView."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-draft-thread-view.tsx",
+      "application": "Web",
+      "candidates": [
+        "WorkDraftThreadView"
+      ],
+      "kind": "environment",
+      "examples": [],
+      "reason": "Live draft Workbench composer host wiring /c/me/threads to the local draft store, project/runtime selection, and first-message thread creation; its underlying WorkThreadRuntimeBar renders directly in Work Threads stories."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-pending-input-card.tsx",
+      "application": "Web",
+      "candidates": [
+        "WorkPendingInputCard"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-work-threads--pending-input-and-queue",
+          "region": "WorkPendingInputCard approval, question, and plan waiting-for-input cards"
+        }
+      ],
+      "reason": "The authored story mounts WorkPendingInputCard directly in approval, question, and plan modes inside AccountFixtures."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-queued-prompts-strip.tsx",
+      "application": "Web",
+      "candidates": [
+        "WorkQueuedPromptsList"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-work-threads--pending-input-and-queue",
+          "region": "WorkQueuedPromptsList numbered queued follow-up prompts with dequeue actions"
+        }
+      ],
+      "reason": "The authored story mounts WorkQueuedPromptsList directly inside AccountFixtures with sample queued prompts."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-running-bars.tsx",
+      "application": "Web",
+      "candidates": [
+        "WorkMachineLabel",
+        "WorkRunningBars"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-work-threads--turn-blocks-and-indicators",
+          "region": "WorkRunningBars sm and md live activity indicators"
+        }
+      ],
+      "reason": "The authored story mounts WorkRunningBars directly in sm and md sizes."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-thread-runtime-bar.tsx",
+      "application": "Web",
+      "candidates": [
+        "WorkThreadRuntimeBar"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-work-threads--runtime-bar-and-dialog",
+          "region": "WorkThreadRuntimeBar runtime, model, effort, and stop controls"
+        }
+      ],
+      "reason": "The authored story mounts WorkThreadRuntimeBar directly inside AccountFixtures."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-thread-view-sections.tsx",
+      "application": "Web",
+      "candidates": [
+        "WorkElapsedText",
+        "WorkFooterTrays",
+        "WorkHeaderWaitingBadge",
+        "WorkLiveSnapshotSync",
+        "WorkLiveTurnRow",
+        "WorkPendingTerminalTurnRow",
+        "WorkSubagentsStrip",
+        "WorkThreadComposer",
+        "WorkTurnCopyActionBar"
+      ],
+      "kind": "environment",
+      "examples": [],
+      "reason": "Live-store-subscribed footer trays, header waiting badge, and pending/live turn row helpers rendered inside WorkThreadView; their underlying WorkPendingInputCard, WorkQueuedPromptsStrip, and WorkTurnBlocks render directly in Work Threads stories."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-thread-view.tsx",
+      "application": "Web",
+      "candidates": [
+        "WorkThreadView"
+      ],
+      "kind": "environment",
+      "examples": [],
+      "reason": "Conversation host wiring /c/me/threads/:id to ConversationSurface, live WebSocket streaming, message queries, WorkSubagentsStrip, and work-turn send mutations; its blocks, pending input cards, queued prompts strip, runtime bar, and running indicator render directly in Work Threads stories."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-threads-sidebar-rows.tsx",
+      "application": "Web",
+      "candidates": [
+        "ActiveThreadRow",
+        "ArchivedThreadRow",
+        "DraftThreadRow",
+        "ProjectHeaderRow",
+        "ThreadRow",
+        "ThreadRowInner",
+        "WorkSidebarDragBinding",
+        "WorkSidebarDropBinding"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-work-threads--threads-sidebar",
+          "region": "ThreadRow and ProjectGroup rows rendered inside WorkThreadsSidebar"
+        }
+      ],
+      "reason": "WorkThreadsSidebar renders ThreadRow and ProjectGroup directly inside the ThreadsSidebar story."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-threads-sidebar-sections.tsx",
+      "application": "Web",
+      "candidates": [
+        "ArchivedDropZoneRow",
+        "ArchivedSectionHeaderRow",
+        "PinnedDropZoneRow",
+        "PinnedSectionHeaderRow",
+        "ProjectsSectionHeaderRow",
+        "ScratchSectionHeaderRow",
+        "WorkingSectionHeaderRow"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-work-threads--threads-sidebar",
+          "region": "Working, Pinned, Projects, Scratch, and Archived section header and drop-zone rows inside WorkThreadsSidebar"
+        }
+      ],
+      "reason": "WorkThreadsSidebar renders section header and drop-zone rows from work-threads-sidebar-sections directly inside the ThreadsSidebar story."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-threads-sidebar-virtual-list.tsx",
+      "application": "Web",
+      "candidates": [
+        "WorkThreadsSidebarVirtualList"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-work-threads--threads-sidebar",
+          "region": "WorkThreadsSidebarVirtualList virtualized rows rendered inside WorkThreadsSidebar"
+        }
+      ],
+      "reason": "WorkThreadsSidebar renders WorkThreadsSidebarVirtualList directly inside the ThreadsSidebar story."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-threads-sidebar.tsx",
+      "application": "Web",
+      "candidates": [
+        "WorkThreadsSidebar",
+        "WorkThreadsSidebarBody"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-work-threads--threads-sidebar",
+          "region": "WorkThreadsSidebar grouped project folders, scratch section, and running thread rows"
+        }
+      ],
+      "reason": "The authored story mounts WorkThreadsSidebar directly inside AccountFixtures with mocked projects and threads."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-turn-blocks.tsx",
+      "application": "Web",
+      "candidates": [
+        "Icon",
+        "LiveIcon",
+        "ToolCallGroupRow",
+        "ToolCallRow",
+        "WorkTurnBlocks",
+        "WorkTurnTraceFold"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-work-threads--turn-blocks-and-indicators",
+          "region": "WorkTurnBlocks reasoning, compact tool-call group, and final text"
+        }
+      ],
+      "reason": "The authored story mounts WorkTurnBlocks directly with reasoning, grouped tool calls, diff preview, command output, and final text."
     },
     {
       "source": "src/web/src/components/compare/compare-detail-view.tsx",
@@ -8579,6 +8814,21 @@
         {
           "story": "web-foundations-icons--all-identities",
           "region": "plus row; current 16px and 24px icons"
+        }
+      ],
+      "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/icons/animateicons/pointer.tsx",
+      "application": "Web",
+      "candidates": [
+        "PointerIcon"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-foundations-icons--all-identities",
+          "region": "pointer row; current 16px and 24px icons"
         }
       ],
       "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
@@ -11488,6 +11738,36 @@
       "title": "Web/Business/User bar machine update",
       "name": "Retry",
       "source": "src/storybook/stories/business/user-bar-update.stories.tsx"
+    },
+    {
+      "id": "web-business-work-threads--turn-blocks-and-indicators",
+      "title": "Web/Business/Work Threads",
+      "name": "Turn Blocks And Indicators",
+      "source": "src/storybook/stories/business/work-threads.stories.tsx"
+    },
+    {
+      "id": "web-business-work-threads--runtime-bar-and-dialog",
+      "title": "Web/Business/Work Threads",
+      "name": "Runtime Bar And Dialog",
+      "source": "src/storybook/stories/business/work-threads.stories.tsx"
+    },
+    {
+      "id": "web-business-work-threads--threads-sidebar",
+      "title": "Web/Business/Work Threads",
+      "name": "Threads Sidebar",
+      "source": "src/storybook/stories/business/work-threads.stories.tsx"
+    },
+    {
+      "id": "web-business-work-threads--rail-threads-workbench",
+      "title": "Web/Business/Work Threads",
+      "name": "Rail Threads Workbench",
+      "source": "src/storybook/stories/business/work-threads.stories.tsx"
+    },
+    {
+      "id": "web-business-work-threads--pending-input-and-queue",
+      "title": "Web/Business/Work Threads",
+      "name": "Pending Input And Queue",
+      "source": "src/storybook/stories/business/work-threads.stories.tsx"
     },
     {
       "id": "catalog-source-catalog--browse",

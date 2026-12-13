@@ -15,6 +15,7 @@ const mockDeleteChannel = vi.fn()
 const mockListMessageAttachments = vi.fn()
 const mockGetMessage = vi.fn()
 const mockRequireChannelMember = vi.fn()
+const mockRequireMessageSurfaceAccess = vi.fn()
 const mockRequireServerMember = vi.fn()
 const mockGetCategory = vi.fn()
 const mockGetServer = vi.fn()
@@ -35,6 +36,7 @@ vi.mock("@/lib/community/server/fanout.server", () => ({
 vi.mock("@/lib/community/server/permissions.server", () => ({
   requireServerMember: (...a: unknown[]) => mockRequireServerMember(...a),
   requireChannelMember: (...a: unknown[]) => mockRequireChannelMember(...a),
+  requireMessageSurfaceAccess: (...a: unknown[]) => mockRequireMessageSurfaceAccess(...a),
   canCommunicateInServerChannel: (...a: unknown[]) => mockCanCommunicateInServerChannel(...a),
 }))
 
@@ -116,12 +118,11 @@ describe("createThreadForUser", () => {
       authorId: "source_author",
       content: `  ${"x".repeat(60)}  `,
     })
-    mockRequireChannelMember
-      .mockResolvedValueOnce({
-        ok: true,
-        value: { id: "parent_1", serverId: "s1", parentChannelId: null, type: "text" },
-      })
-      .mockResolvedValueOnce({ ok: true, value: {} })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: { surface: "channel", channel: { id: "parent_1", serverId: "s1", parentChannelId: null, type: "text" } },
+    })
+    mockRequireChannelMember.mockResolvedValueOnce({ ok: true, value: {} })
     mockCreateChannel.mockImplementation(async () => {
       order.push("create")
       return { ...channelResourceFixture({ id: "thread_1", name: "x".repeat(40), createdAt: "t0", creatorId: "cli_author", type: "thread", serverId: "s1", parentChannelId: "parent_1", parentMessageId: "m1" }), archived: 0 }
@@ -156,9 +157,9 @@ describe("createThreadForUser", () => {
       authorId: "same_actor",
       content: "root",
     })
-    mockRequireChannelMember.mockResolvedValue({
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
       ok: true,
-      value: { id: "parent_1", serverId: "s1", parentChannelId: null, type: "text" },
+      value: { surface: "channel", channel: { id: "parent_1", serverId: "s1", parentChannelId: null, type: "text" } },
     })
     mockCreateChannel.mockRejectedValue(
       Object.assign(new Error("UNIQUE constraint failed"), { code: "SQLITE_CONSTRAINT" }),

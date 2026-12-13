@@ -145,6 +145,23 @@ async function admitFreshCommand<Specs, Id extends BackendId<Specs>>(
     return startSessionTurn(ctx, [message], "prompt");
   }
   if (!ctx.startedAdmitted) return { status: "rejected", reason: "not_started" };
+  if (message.delivery === "steer_only") {
+    if (ctx.state !== "working" || !ctx.activeTurn || !ctx.lane) {
+      return { status: "rejected", reason: "not_running" };
+    }
+    if (ctx.behavior.midTurnDelivery === "steer") {
+      return deliverSteer(ctx, message, ctx.activeTurn);
+    }
+    if (ctx.behavior.midTurnDelivery === "safe_boundary_queue") {
+      if (ctx.toolBoundaryFlushDisabled) {
+        return { status: "rejected", reason: "not_running" };
+      }
+      const receipt = queueCommand(ctx, message, "unsafe_boundary");
+      void flushSafeBoundaryQueue(ctx);
+      return receipt;
+    }
+    return { status: "rejected", reason: "unsupported" };
+  }
   if (ctx.state === "awaiting_first_message") {
     if (message.kind === "system") return queueCommand(ctx, message, "waiting_for_message");
     const prefix = ctx.queued.splice(0).map((item) => {
@@ -316,8 +333,16 @@ export async function startNextQueuedTurn<Specs, Id extends BackendId<Specs>>(
     || ctx.processTurnEnded
     || ctx.retiringLane
   ) return;
-  const items = takeBatch(ctx.queued, (entry) => entry.message);
-  if (items.length === 0) return;
-  for (const item of items) recordQueueDwell(ctx, item);
-  await startSessionTurn(ctx, items.map((item) => item.message), "prompt");
+  while (ctx.queued.length > 0) {
+    const items = takeBatch(ctx.queued, (entry) => entry.message)
+      .filter((entry) => {
+        if (entry.message.delivery !== "steer_only") return true;
+        ctx.commandAdmittedAt.delete(entry.message.id);
+        return false;
+      });
+    if (items.length === 0) continue;
+    for (const item of items) recordQueueDwell(ctx, item);
+    await startSessionTurn(ctx, items.map((item) => item.message), "prompt");
+    return;
+  }
 }

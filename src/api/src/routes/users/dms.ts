@@ -263,7 +263,7 @@ export const usersDmsRoutes = new Hono<AppEnv>()
     const sysMsg = await postGroupDmSystemMessage(makeDispatchDeps(c, db), {
       channelId: created.id,
       authorId: creatorId,
-      authorKind: actor.kind,
+      authorKind: actor.kind === "human" ? "human" : "bot",
       content: sysContent,
     })
 

@@ -69,7 +69,7 @@ export const usersNotificationsRoutes = new Hono<AppEnv>()
       userId,
       channelId,
       level,
-      actorKind: actor.kind,
+      actorKind: actor.kind === "human" ? "human" : "bot",
     })
     if (actor.kind === "human") {
       await broadcastNotificationPolicyRevision(
@@ -113,7 +113,7 @@ export const usersNotificationsRoutes = new Hono<AppEnv>()
     const result = await queries.communityNotificationSetting.removeChannelOverride(db, {
       userId,
       channelId,
-      actorKind: actor.kind,
+      actorKind: actor.kind === "human" ? "human" : "bot",
     })
     if (actor.kind === "human") {
       await broadcastNotificationPolicyRevision(
@@ -161,7 +161,7 @@ export const usersNotificationsRoutes = new Hono<AppEnv>()
       userId,
       serverId,
       level,
-      actorKind: actor.kind,
+      actorKind: actor.kind === "human" ? "human" : "bot",
     })
     if (actor.kind === "human") {
       await broadcastNotificationPolicyRevision(
@@ -205,7 +205,7 @@ export const usersNotificationsRoutes = new Hono<AppEnv>()
     const result = await queries.communityNotificationSetting.removeServerOverride(db, {
       userId,
       serverId,
-      actorKind: actor.kind,
+      actorKind: actor.kind === "human" ? "human" : "bot",
     })
     if (actor.kind === "human") {
       await broadcastNotificationPolicyRevision(

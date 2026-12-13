@@ -486,7 +486,7 @@ function activationCursorCatchupBuilder(
         or(notInArray(channel.type, participantTypes), inArray(channel.id, notifyChannelIds)),
         channelReadableSql(botId, {
           id: channel.id, type: channel.type,
-          serverId: channel.serverId, parentChannelId: channel.parentChannelId,
+          serverId: channel.serverId, parentChannelId: channel.parentChannelId, creatorId: channel.creatorId,
         }),
         or(ne(channel.type, "dm"), dmPeerReadableSql(db, botId, channel.id)),
       ),

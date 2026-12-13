@@ -471,6 +471,20 @@ test('analyzeCommunityBootApis passes clean channel boot and fails on excess fan
   assert.ok(regressed.hazards.every(h => h.severity === 'error'))
 })
 
+test('analyzeCommunityBootApis rejects eager /api/work/* fetches on /c/channels/* cold boot as error hazards', () => {
+  const leaked = analyzeCommunityBootApis({
+    route: '/c/channels/*',
+    requests: [
+      { method: 'GET', pathname: '/api/community/servers', search: '' },
+      { method: 'GET', pathname: '/api/work/threads', search: '?includeArchived=1' },
+    ],
+  })
+  assert.equal(leaked.forbidden.length, 1)
+  assert.equal(leaked.forbidden[0].key, 'GET /api/work/threads?includeArchived=1')
+  assert.deepEqual(leaked.hazards.map(h => h.ruleId), ['runtime-community-boot-api-forbidden'])
+  assert.equal(leaked.hazards[0].severity, 'error')
+})
+
 test('analyzeDocsSheetProbe passes fast isolated 50KB Docs open and catches >500ms, /cover, iframe, Tiptap, and micromark leaks', () => {
   const clean = analyzeDocsSheetProbe({
     docBytes: 51 * 1024,

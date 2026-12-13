@@ -554,6 +554,7 @@ describe("daemon lifecycle ownership cleanup", () => {
       schemaVersion: 1,
       credential: "cmk_test",
       machineId,
+      ownerUserId: "u_saved_owner",
       serverUrl: "http://server",
       wsUrl: "ws://server",
       daemonVersion: readDaemonVersion(),

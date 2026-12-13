@@ -63,6 +63,14 @@ async function handleHumanGet(
     if (channelType === "dm") {
       const auth = await requireDMAccess(db, message.channelId, userId)
       if (!auth.ok) return Response.json({ error: auth.error }, { status: auth.status })
+    } else if (channelType === "work_thread") {
+      const auth = await requireMessageSurfaceAccess(db, message.channelId, userId)
+      if (!auth.ok) {
+        return Response.json(
+          { error: auth.status === 404 ? "message not found" : auth.error },
+          { status: auth.status },
+        )
+      }
     } else {
       const auth = await requireChannelMember(db, message.channelId, userId)
       if (!auth.ok) return Response.json({ error: auth.error }, { status: auth.status })
@@ -215,7 +223,12 @@ export const messageItemRoutes = new Hono<AppEnv>()
     if (!message) return c.json({ error: "message not found" }, 404)
 
     const access = await requireMessageSurfaceAccess(db, message.channelId, actor.userId)
-    if (!access.ok) return c.json({ error: access.error }, access.status)
+    if (!access.ok) {
+      return c.json(
+        { error: access.status === 404 ? "message not found" : access.error },
+        access.status,
+      )
+    }
 
     if (access.value.surface === "channel" && access.value.channel.type === "forum") {
       const forum = access.value.channel

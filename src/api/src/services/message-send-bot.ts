@@ -63,6 +63,15 @@ export async function handleBotSend(
     )
   }
   const target = resolved.value.target
+  if (target.kind === "work_thread") {
+    return Response.json(
+      { error: "use /api/work/threads/[id]/send for work threads" },
+      { status: 400 },
+    )
+  }
+  if (body.nonce?.startsWith("srv:")) {
+    return Response.json({ error: "invalid nonce" }, { status: 400 })
+  }
   const channelId = target.channelId
   const normalizedBodyChannel = body.channel.trim().toLowerCase()
   const requestAckCursors = body.ackCursors ?? []

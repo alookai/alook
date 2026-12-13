@@ -14,6 +14,7 @@ import {
   DailyUsageSnapshotSchema,
   ProviderQuotaSnapshotListSchema,
   ProviderQuotaSnapshotSchema,
+  WorkThreadDailyUsageListSchema,
 } from "./models/provider-telemetry";
 import {
   ALLOWED_ICON_MIME_TYPES,
@@ -230,10 +231,18 @@ export const AgentActivityMessageSchema = z.object({
   usageTimeZone: z.string().min(1).max(128).optional(),
   usageDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   dailyUsage: z.array(DailyUsageSnapshotSchema).max(DAILY_TOKEN_USAGE_WINDOW_DAYS).optional(),
+  workThreadUsage: WorkThreadDailyUsageListSchema.optional(),
   quota: ProviderQuotaSnapshotSchema.optional(),
   modelObservation: AgentModelReportSchema.optional(),
 });
 export type AgentActivityMessage = z.infer<typeof AgentActivityMessageSchema>;
+
+export const MachineTelemetryMessageSchema = z.object({
+  type: z.literal("machine_telemetry"),
+  usageTimeZone: z.string().min(1).max(128).optional(),
+  usageDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  workThreadUsage: WorkThreadDailyUsageListSchema.optional(),
+});
 
 /**
  * `agent_session` frame — daemon → server. Emitted per live agent once it is
@@ -284,6 +293,7 @@ export type CommunityDaemonActivateRequest = z.infer<typeof CommunityDaemonActiv
 export const CommunityDaemonActivateResponseSchema = z.object({
   credential: z.string(),
   machineId: z.string(),
+  ownerUserId: z.string().optional(),
   expiresAt: z.string().nullable(),
   sessionOutcome: z.literal("committed"),
 });

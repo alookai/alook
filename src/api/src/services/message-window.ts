@@ -208,7 +208,7 @@ export interface ApiMessagePage {
   newerCursor?: string
   surfaceReceipt?: {
     channelId: string
-    surfaceKind: "channel" | "thread" | "dm" | "group_dm" | "forum"
+    surfaceKind: "channel" | "thread" | "dm" | "group_dm" | "forum" | "work_thread"
   }
 }
 
@@ -242,6 +242,7 @@ export function communityMessagesReadFromPage(
 interface ApiEnrichMessageScope {
   channelId: string
   isDm?: boolean
+  isWorkThread?: boolean
   isForum?: boolean
   contract?: CommunityContract
 }
@@ -259,6 +260,8 @@ async function enrichMessages(
   latestSeq: number
 }> {
   const isDm = scope.isDm === true
+  const isWorkThread = scope.isWorkThread === true
+  const hydrateApprovalCards = isDm || isWorkThread
   const messageIds = items.map((m) => m.id)
   const creationMessageIds = items
     .filter((message) => message.type === "bot_creation_request")
@@ -319,7 +322,7 @@ async function enrichMessages(
             viewerId: userId,
             messageIds,
             replyToIds,
-            includeChildChannels: !isDm,
+            includeChildChannels: !isDm && !isWorkThread,
             childChannelType: scope.isForum ? "thread" : null,
             initialProfileIds,
           }),
@@ -328,14 +331,14 @@ async function enrichMessages(
       isDm && messageIds.length > 0
         ? queries.communityFriendship.hydrateApprovalsForDmMessages(db, messageIds, userId)
         : Promise.resolve(new Map()),
-      isDm && creationMessageIds.length > 0
+      hydrateApprovalCards && creationMessageIds.length > 0
         ? queries.communityBotCreation.hydrateCreationRequestsForDmMessages(
             db,
             creationMessageIds,
             userId,
           )
         : Promise.resolve(new Map()),
-      isDm && serverSetupMessageIds.length > 0
+      hydrateApprovalCards && serverSetupMessageIds.length > 0
         ? queries.communityServerSetup.hydrateServerSetupRequestsForDmMessages(
             db,
             serverSetupMessageIds,
@@ -417,7 +420,7 @@ async function enrichMessages(
             : Promise.resolve([]),
         { skipEmpty: true },
       ),
-      !isDm
+      !isDm && !isWorkThread
         ? scope.isForum
           ? queries.communityChannel.listChildChannelsByParentMessageIds(
               db,
@@ -435,14 +438,14 @@ async function enrichMessages(
       isDm && messageIds.length > 0
         ? queries.communityFriendship.hydrateApprovalsForDmMessages(db, messageIds, userId)
         : Promise.resolve(new Map()),
-      isDm && creationMessageIds.length > 0
+      hydrateApprovalCards && creationMessageIds.length > 0
         ? queries.communityBotCreation.hydrateCreationRequestsForDmMessages(
             db,
             creationMessageIds,
             userId,
           )
         : Promise.resolve(new Map()),
-      isDm && serverSetupMessageIds.length > 0
+      hydrateApprovalCards && serverSetupMessageIds.length > 0
         ? queries.communityServerSetup.hydrateServerSetupRequestsForDmMessages(
             db,
             serverSetupMessageIds,
@@ -605,7 +608,13 @@ export async function readCommunityMessageWindow(
     includeRefs,
   } = input
   const channelId = target.target.channelId
-  const scope = { channelId, isDm: target.isDm, isForum: target.target.kind === "forum", contract }
+  const scope = {
+    channelId,
+    isDm: target.isDm,
+    isWorkThread: target.target.kind === "work_thread",
+    isForum: target.target.kind === "forum",
+    contract,
+  }
   const surfaceReceipt = { channelId, surfaceKind: target.target.kind }
 
   if (anchorId || anchorSeq !== undefined) {

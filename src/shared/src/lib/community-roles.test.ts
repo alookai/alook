@@ -52,6 +52,7 @@ describe("CHANNEL_TRAITS (B0 trait model)", () => {
       thread: { addressing: "by-root-seq", visibility: "inherit-parent", reach: "participant-set", creation: "get-or-create", messageProperties: ["emoji", "mark"] },
       dm: { addressing: "by-peer-identity", visibility: "dm-participant", reach: "dm-pair", creation: "get-or-create", messageProperties: ["emoji", "mark"] },
       group_dm: { addressing: "by-group-id", visibility: "group-member", reach: "group-roster", creation: "reject-on-collision", messageProperties: ["emoji", "mark"] },
+      work_thread: { addressing: "unaddressable", visibility: "owner-only", reach: "owner-only", creation: "reject-on-collision", messageProperties: [] },
     })
   })
 
@@ -65,7 +66,7 @@ describe("CHANNEL_TRAITS (B0 trait model)", () => {
   })
 
   it("covers every stored channel type (no type left un-traited)", () => {
-    const types: StoredChannelType[] = ["text", "forum", "thread", "dm", "group_dm"]
+    const types: StoredChannelType[] = ["text", "forum", "thread", "dm", "group_dm", "work_thread"]
     for (const t of types) expect(CHANNEL_TRAITS[t]).toBeDefined()
     expect(Object.keys(CHANNEL_TRAITS).sort()).toEqual([...types].sort())
   })

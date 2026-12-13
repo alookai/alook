@@ -4,7 +4,7 @@ import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/
 import { CONVERSATION_TAIL_SPACE_PX, MESSAGE_RAIL_TAIL_PADDING_END_PX } from "@/lib/community/navigation/conversation-layout"
 import {
   COMPOSER_ACCESSORY_SLOT, COMPOSER_BASE_SELECTOR, CONVERSATION_FOOTER_SELECTOR, CONVERSATION_SURFACE_SELECTOR,
-  FOOTER_SELECTION_ACTIVE_ATTR, MESSAGE_LIST_CONTENT_SELECTOR, MESSAGE_ROWS_SELECTOR, READ_POSITION_READY_ATTR,
+  FOOTER_SELECTION_ACTIVE_ATTR, MESSAGE_LIST_CONTENT_SELECTOR, MESSAGE_ROWS_SELECTOR, MESSAGE_TRAILING_CONTENT_SELECTOR, READ_POSITION_READY_ATTR,
   SELECTION_FOOTER_SLOT, queryMessageBodyById,
 } from "@/lib/community/navigation/conversation-dom-contract"
 import type { MessagePositionState, MessageRequest, MessageRequestResult, NewPositionRequest, NewPositionResult } from "@/lib/community/messages/message-position"
@@ -1374,18 +1374,18 @@ function createScrollEngine(
         else syncIndicators(false)
       })
       ro.observe(root)
-      let rowsEl = root.querySelector<HTMLElement>(MESSAGE_ROWS_SELECTOR)
-      if (rowsEl) ro.observe(rowsEl)
+      const syncObserved = (prev: HTMLElement | null, sel: string) => {
+        const next = root.querySelector<HTMLElement>(sel)
+        if (next !== prev) { if (prev) ro.unobserve(prev); if (next) ro.observe(next) }
+        return next
+      }
+      let rowsEl = syncObserved(null, MESSAGE_ROWS_SELECTOR), trailingEl = syncObserved(null, MESSAGE_TRAILING_CONTENT_SELECTOR)
       let contentEl = root.querySelector<HTMLElement>(MESSAGE_LIST_CONTENT_SELECTOR)
       const mo = new MutationObserver(() => {
         if (!props.visible) return
         const nextContent = root.querySelector<HTMLElement>(MESSAGE_LIST_CONTENT_SELECTOR)
         if (nextContent && nextContent !== contentEl) { contentEl = nextContent; mo.observe(nextContent, { childList: true }) }
-        const nextRows = root.querySelector<HTMLElement>(MESSAGE_ROWS_SELECTOR)
-        if (nextRows === rowsEl) return
-        if (rowsEl) ro.unobserve(rowsEl)
-        rowsEl = nextRows
-        if (rowsEl) ro.observe(rowsEl)
+        rowsEl = syncObserved(rowsEl, MESSAGE_ROWS_SELECTOR); trailingEl = syncObserved(trailingEl, MESSAGE_TRAILING_CONTENT_SELECTOR)
       })
       mo.observe(root, { childList: true })
       if (contentEl) mo.observe(contentEl, { childList: true })

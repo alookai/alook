@@ -28,7 +28,7 @@ function request(authorization?: string): NextRequest {
 describe("GET /api/community/daemon/identity", () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it("returns only the authenticated machine id", async () => {
+  it("returns the authenticated machine id and owner user id", async () => {
     mockFindActiveCredential.mockResolvedValue({
       credentialId: "cred_1",
       userId: "user_1",
@@ -36,7 +36,7 @@ describe("GET /api/community/daemon/identity", () => {
     })
     const response = await GET(request("Bearer cmk_valid"))
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ machineId: "machine_1" })
+    expect(await response.json()).toEqual({ machineId: "machine_1", ownerUserId: "user_1" })
   })
 
   it("rejects missing, pairing, and unknown credentials", async () => {

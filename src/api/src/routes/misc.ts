@@ -22,7 +22,7 @@ import {
 import { checkRateLimit } from "../services/rate-limit"
 import { resolveChannelRefTarget } from "../services/channel-ref-target"
 import type { AppEnv } from "../types"
-import { requireBotActor } from "./route-helpers"
+import { requireBotOrWorkThreadActor } from "./route-helpers"
 
 export const channelRefRoutes = new Hono<AppEnv>().get("/", requireHumanAuth(), async (c) => {
   const auth = c.get("humanAuth")!
@@ -131,12 +131,12 @@ export const diagnosticsRoutes = new Hono<AppEnv>().get(
 
 export const platformRoutes = new Hono<AppEnv>().post(
   "/feedback",
-  requireCommunityActor(),
+  requireCommunityActor({ allowWorkThreadMachine: true }),
   async (c) => {
-    const gate = requireBotActor(c.get("actor")!)
+    const gate = requireBotOrWorkThreadActor(c.get("actor")!)
     if (!gate.ok) return gate.response
 
-    const rate = await checkRateLimit(c.env, "community:feedback", gate.bot.ownerUserId)
+    const rate = await checkRateLimit(c.env, "community:feedback", gate.actor.ownerUserId)
     if (!rate.allowed) {
       return Response.json(
         {
@@ -182,8 +182,8 @@ export const platformRoutes = new Hono<AppEnv>().post(
 
     const result = await queries.communityFeedback.submitFeedback(
       getPrimaryDb(c.env.DB),
-      gate.bot.ownerUserId,
-      gate.bot.userId,
+      gate.actor.ownerUserId,
+      gate.actor.userId,
       parsed.data,
     )
     return c.json({ kind: "bot_feedback", createdAt: result.createdAt }, 201)

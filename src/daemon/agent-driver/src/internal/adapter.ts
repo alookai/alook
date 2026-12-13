@@ -16,6 +16,8 @@ import type {
   RecentContextDiscoveryData,
   RecentContextDiscoveryRequest,
   SessionActivityObservation,
+  AgentInteractiveInputRequest,
+  AgentInteractiveInputResponse,
 } from "../contract.js";
 import type { ProviderQuotaObservation, TokenUsageDelta, TokenUsageIdentity, TokenUsageModelDelta } from "../contract.js";
 
@@ -79,6 +81,8 @@ type AdapterEventPayload =
   | { kind: "compaction_finished" }
   | { kind: "review_started" }
   | { kind: "review_finished" }
+  | { kind: "input_requested"; request: AgentInteractiveInputRequest }
+  | { kind: "input_resolved"; requestId: string }
   | { kind: "internal_progress"; source?: string; itemType?: string; payloadBytes?: number }
   | { kind: "runtime_diagnostic"; severity?: string; source?: string; message: string }
   | { kind: "runtime_recovery"; stage: "retrying" | "recovered"; source?: string }
@@ -134,6 +138,7 @@ export interface RuntimeLane {
   start(input: LaneStartInput): Promise<LaneAdmission>;
   send(input: LaneSendInput): Promise<LaneAdmission>;
   interrupt(input: LaneInterruptInput): Promise<boolean>;
+  respondToInput?(input: AgentInteractiveInputResponse): Promise<boolean>;
   updateSettings?(input: RuntimeSettingsUpdate): Promise<RuntimeSettingsUpdateResult>;
   stop(input: LaneStopInput): Promise<void>;
   on<K extends keyof RuntimeLaneEventMap>(
@@ -175,6 +180,8 @@ export interface AdapterLaunchContext<Id extends string = BuiltinBackendId, Conf
   launchId: string;
   workingDirectory: string;
   standingPrompt: string;
+  instructionDelivery?: "workspace_file" | "append_only";
+  interactivePermissions?: boolean;
   prompt: string;
   prepared: PreparedExecutionResource;
   config: AdapterLaunchConfig<Config>;
@@ -224,6 +231,7 @@ export interface BackendAdapter<Id extends string = BuiltinBackendId, Config = B
   readonly instructionDelivery:
     | { readonly kind: "native" }
     | { readonly kind: "workspace_file"; readonly canonical: string; readonly aliases: readonly string[] };
+  readonly nativeAppendPrompt?: boolean;
   readonly execution: BackendExecution;
   probe(command?: string, includeModels?: boolean): ProbeResult | Promise<ProbeResult>;
   discoverRecentContext?(input: RecentContextDiscoveryRequest): Promise<RecentContextDiscoveryData>;

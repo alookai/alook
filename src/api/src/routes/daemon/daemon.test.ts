@@ -259,6 +259,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     await expect(ok.json()).resolves.toEqual({
       credential: "cmk_new",
       machineId: "m_new",
+      ownerUserId: "u_owner",
       expiresAt: null,
       sessionOutcome: "committed",
     })
@@ -301,7 +302,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       env,
     )
     expect(idRes.status).toBe(200)
-    await expect(idRes.json()).resolves.toEqual({ machineId: "m_1" })
+    await expect(idRes.json()).resolves.toEqual({ machineId: "m_1", ownerUserId: "u_owner" })
 
     mockListBotsForMachine.mockResolvedValue([{ id: "bot_1", name: "Helper" }])
     const normalBots = await app.request(

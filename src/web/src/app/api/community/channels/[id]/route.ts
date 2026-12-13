@@ -13,6 +13,7 @@ import {
   isForum,
   isGroupDm,
   isThread,
+  isWorkThread,
   isUniqueConstraintError,
   MAX_CHANNEL_NAME_LENGTH,
   MAX_CHANNEL_TOPIC_LENGTH,
@@ -28,6 +29,7 @@ import { canCommunicateInServerChannel, requireChannelAccess, requireMessageSurf
 import { readArchivedForumPost } from "@/lib/community/server/archived-forum-entry.server"
 import { writeCommunityChannelRead } from "@/lib/community/server/read-contract.server"
 import { parseGroupDmName, postGroupDmSystemMessage } from "@/lib/community/server/group-dm.server"
+import { scheduleWorkSessionClose } from "@/lib/community/server/work-thread.server"
 
 export const GET = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const channelId = ctx.params?.id
@@ -66,6 +68,9 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   if (!access.value.canManage) return writeError("forbidden", 403)
 
   const isGroup = isGroupDm(channel.type)
+  if (isWorkThread(channel.type)) {
+    return writeError("use /api/work/threads/[id] to update a work thread", 400)
+  }
   const [body, bodyErr] = await parseJsonBody<{
     name?: unknown
     topic?: string
@@ -315,11 +320,18 @@ export const DELETE = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) =
     ? await queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
     : null
 
+  const workThreadRow = isWorkThread(channel.type)
+    ? await queries.communityWorkThread.getWorkThreadForOwner(db, ctx.userId, channelId)
+    : null
+
   const result = await queries.communityDeleteMedia.deleteChannelWithMedia(db, {
     channelId,
     serverId: channel.serverId,
   })
   if (!result.deleted) return writeError("channel not found", 404)
+  if (workThreadRow) {
+    scheduleWorkSessionClose(ctx.env, workThreadRow.machineId, channelId)
+  }
 
   await broadcastDeliveriesSafe(result.readStateRevisions.map((revision) => ({
     userId: revision.userId,
@@ -340,6 +352,14 @@ export const DELETE = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) =
     await fanOutToUsers(audience, event)
   } else if (channel.serverId) {
     await fanOutToServerMembers(channel.serverId, event)
+  }
+  if (workThreadRow) {
+    await fanOutToUsers([ctx.userId], {
+      type: WS_EVENTS.WORK_THREAD_UPDATED,
+      channelId,
+      thread: null,
+      deleted: true,
+    })
   }
 
   return new Response(null, { status: 204 })

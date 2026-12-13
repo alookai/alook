@@ -26,7 +26,7 @@ export async function piDurableWorker(init: SdkWorkerInit, emit: (event: Adapter
   } } : {}) };
   const { mkdirSync } = await load("node:fs");
   const { join } = await load("node:path");
-  const directory = join(init.cwd, ".alook", "pi-durable");
+  const directory = join(init.storageDir ?? join(init.cwd, ".alook"), "pi-durable");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const owner = new DatabaseSync(join(directory, "owner.sqlite"));
   try { owner.exec("BEGIN EXCLUSIVE"); }

@@ -1,10 +1,16 @@
 import { createHmac } from "node:crypto"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import {
+  BUSINESS_SCHEMA_VERSION,
+  COMMUNITY_CONTRACT_HEADER,
+  WORK_THREAD_HEADER,
+} from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../../types"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
+const mockFindActiveCredentialByBearer = vi.fn()
+const mockGetWorkThreadByChannelId = vi.fn()
 const mockGetUserInternal = vi.fn()
 const mockGetUserPublic = vi.fn()
 const mockGetUsersByIds = vi.fn()
@@ -48,7 +54,13 @@ vi.mock("@alook/shared", async () => {
         ...actual.queries.communityMachine,
         findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
           mockFindActiveAgentRunnerKeyByBearer(...args),
+        findActiveCredentialByBearer: (...args: unknown[]) =>
+          mockFindActiveCredentialByBearer(...args),
         getBotPresenceStates: (...args: unknown[]) => mockGetBotPresenceStates(...args),
+      },
+      communityWorkThread: {
+        ...actual.queries.communityWorkThread,
+        getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args),
       },
       user: {
         ...actual.queries.user,
@@ -378,5 +390,84 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
     await expect(approveRes.json()).resolves.toEqual({
       serverSetup: { id: "req_1", status: "approved" },
     })
+  })
+
+  it("allows work-thread machine actors on POST /setup-requests and fails closed on GET /servers", async () => {
+    mockFindActiveCredentialByBearer.mockResolvedValue({
+      userId: "human_1",
+      machineId: "mach_1",
+    })
+    mockGetWorkThreadByChannelId.mockResolvedValue({
+      channelId: "wt_srv_1",
+      ownerUserId: "human_1",
+      machineId: "mach_1",
+    })
+    mockSubmitServerSetupRequest.mockResolvedValueOnce({
+      isNew: true,
+      row: {
+        id: "req_wt_1",
+        status: "pending",
+        messageId: "msg_wt_card_1",
+        spec: {
+          name: "Ops Space",
+          categories: [{ name: "Core", channels: [{ name: "general", type: "text" }] }],
+          members: [],
+        },
+      },
+    })
+
+    const setupRes = await app.request(
+      "https://alook.ai/api/community/servers/setup-requests",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer cmk_valid",
+          [WORK_THREAD_HEADER]: "wt_srv_1",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          requestId: "req_wt_1",
+          reason: "Create an ops workspace",
+          name: "Ops Space",
+          categories: [{ name: "Core", channels: [{ name: "general", type: "text" }] }],
+          bots: [],
+        }),
+      },
+      makeEnv(),
+    )
+    expect(setupRes.status).toBe(201)
+    expect(mockSubmitServerSetupRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      "human_1",
+      "human_1",
+      expect.objectContaining({ name: "Ops Space" }),
+      { targetChannelId: "wt_srv_1" },
+    )
+    expect(mockGetUserPublic).not.toHaveBeenCalled()
+    await expect(setupRes.json()).resolves.toEqual({
+      kind: "server_setup_request",
+      requestId: "req_wt_1",
+      status: "pending",
+      serverName: "Ops Space",
+      channelCount: 1,
+      memberCount: 0,
+      cardMessageId: "msg_wt_card_1",
+      dmRef: null,
+      hint: "Your owner must approve this request in the work thread before the server is created.",
+    })
+
+    const serversBlocked = await app.request(
+      "https://alook.ai/api/community/servers",
+      {
+        headers: {
+          Authorization: "Bearer cmk_invalid_probe",
+          Cookie: makeCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      },
+      makeEnv(),
+    )
+    expect(serversBlocked.status).toBe(403)
+    expect(mockGetSessionWithUserByToken).not.toHaveBeenCalled()
   })
 })

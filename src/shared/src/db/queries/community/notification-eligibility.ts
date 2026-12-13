@@ -292,6 +292,7 @@ export async function resolveNotificationEligibilityForUsers(
         type: communityChannel.type,
         serverId: communityChannel.serverId,
         parentChannelId: communityChannel.parentChannelId,
+        creatorId: communityChannel.creatorId,
       }),
       canWrite: channelCanWriteSql(user.id, {
         id: communityChannel.id,

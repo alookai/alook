@@ -10,7 +10,7 @@ const ME_SCOPE_ID = "me"
 export const ME_ROOT = "/c/me"
 
 function isSafeMeLeaf(leaf: string): boolean {
-  return leaf !== "." && leaf !== ".." && !/[\/\\?#\s]/.test(leaf)
+  return leaf !== "." && leaf !== ".." && leaf !== "threads" && !/[\/\\?#\s]/.test(leaf)
 }
 
 export function lastMeLocationKey(): string {
@@ -34,7 +34,12 @@ export function isRememberableMeLocation(pathname: string): boolean {
 }
 
 export function getLastMeLeaf(): string | null {
-  return getLastChannel(ME_SCOPE_ID)
+  const leaf = getLastChannel(ME_SCOPE_ID)
+  if (leaf === "threads") {
+    clearLastChannel(ME_SCOPE_ID)
+    return null
+  }
+  return leaf
 }
 
 export function setLastMeLocation(pathname: string): void {
@@ -48,5 +53,6 @@ export function clearLastMeLocation(): void {
 }
 
 export function pickMeLandingLocation(lastLeaf: string | null): string {
-  return resolveCommunityLandingHref({ serverId: null, last: lastLeaf })
+  const safeLeaf = lastLeaf && isSafeMeLeaf(lastLeaf) ? lastLeaf : null
+  return resolveCommunityLandingHref({ serverId: null, last: safeLeaf })
 }

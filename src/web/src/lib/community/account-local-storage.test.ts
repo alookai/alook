@@ -8,6 +8,7 @@ import { draftStorageKey, readComposerDraft, scheduleComposerDraftWrite } from "
 import { getLastChannel, lastChannelKey, setLastChannel } from "./navigation/last-channel"
 import { commitLastCommunityRoute, lastCommunityRouteKey } from "./navigation/last-community-route"
 import { getLastMeLeaf, setLastMeLocation } from "./navigation/last-me-location"
+import { getLastWorkThreadId, lastWorkThreadKey, setLastWorkThreadId } from "./navigation/last-work-thread"
 
 describe("account-local-storage", () => {
   let backing: Map<string, string>
@@ -36,9 +37,13 @@ describe("account-local-storage", () => {
     bindAccountLocalStorageOwner("user-a")
     setLastChannel("srv_1", "ch_1")
     setLastMeLocation("/c/me/dm_1")
+    setLastWorkThreadId("wt_thread_b")
     commitLastCommunityRoute("user-a", "/c/channels/srv_1/ch_1")
     backing.set(draftStorageKey("ch_1"), JSON.stringify({ type: "doc", content: [] }))
     backing.set("community:collapsedCategories:server%3Asrv_1", JSON.stringify(["cat_1"]))
+    backing.set("alook:work-threads:collapsed:user-a", JSON.stringify(["proj_1"]))
+    backing.set("alook:work-threads:unread:user-a", JSON.stringify({ unread: { ch_wt_1: true }, seenAt: {} }))
+    backing.set("alook:work-threads:order:user-a", JSON.stringify({ projects: ["proj_1"], threads: {} }))
     backing.set("alook-theme", "dark")
     scheduleComposerDraftWrite("ch_2", { type: "doc", content: [{ type: "paragraph" }] }, 500)
 
@@ -47,11 +52,16 @@ describe("account-local-storage", () => {
 
     expect(getLastChannel("srv_1")).toBeNull()
     expect(getLastMeLeaf()).toBeNull()
+    expect(getLastWorkThreadId()).toBeNull()
+    expect(backing.has(lastWorkThreadKey())).toBe(false)
     expect(backing.has(lastChannelKey("srv_1"))).toBe(false)
     expect(backing.has(lastCommunityRouteKey("user-a"))).toBe(false)
     expect(backing.has(draftStorageKey("ch_1"))).toBe(false)
     expect(backing.has(draftStorageKey("ch_2"))).toBe(false)
     expect(backing.has("community:collapsedCategories:server%3Asrv_1")).toBe(false)
+    expect(backing.has("alook:work-threads:collapsed:user-a")).toBe(false)
+    expect(backing.has("alook:work-threads:unread:user-a")).toBe(false)
+    expect(backing.has("alook:work-threads:order:user-a")).toBe(false)
     expect(readComposerDraft("ch_2")).toBeNull()
     expect(backing.has(LOCAL_STORAGE_OWNER_KEY)).toBe(false)
     expect(backing.get("alook-theme")).toBe("dark")
@@ -60,14 +70,20 @@ describe("account-local-storage", () => {
   it("purges previous account localStorage when a different account binds on startup", () => {
     bindAccountLocalStorageOwner("user-a")
     setLastChannel("srv_1", "ch_secret")
+    setLastWorkThreadId("wt_secret")
     backing.set(draftStorageKey("dm_secret"), JSON.stringify({ type: "doc", content: [] }))
+    backing.set("alook:work-threads:order:user-a", JSON.stringify({ projects: ["proj_secret"], threads: {} }))
 
     bindAccountLocalStorageOwner("user-a")
     expect(getLastChannel("srv_1")).toBe("ch_secret")
+    expect(getLastWorkThreadId()).toBe("wt_secret")
 
     bindAccountLocalStorageOwner("user-b")
     expect(getLastChannel("srv_1")).toBeNull()
+    expect(getLastWorkThreadId()).toBeNull()
+    expect(backing.has(lastWorkThreadKey())).toBe(false)
     expect(backing.has(draftStorageKey("dm_secret"))).toBe(false)
+    expect(backing.has("alook:work-threads:order:user-a")).toBe(false)
     expect(backing.get(LOCAL_STORAGE_OWNER_KEY)).toBe("user-b")
   })
 })
