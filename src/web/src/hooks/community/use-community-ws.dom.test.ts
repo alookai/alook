@@ -422,3 +422,59 @@ it("qualifies overlapping full machine updates at their serialized accepted row"
     joined.mockRestore()
   }
 })
+
+it("stops draining funnel-events on human messages and repeated bot replies while keeping first owned-bot reply trigger reliable", async () => {
+  await mountHook({ viewerUserId: "u_me" })
+  const connected = vi.spyOn(funnel, "drainCommunityFunnelEvents").mockResolvedValue(undefined)
+  const joined = vi.spyOn(funnel, "drainInvitedHumanJoined").mockResolvedValue(undefined)
+  try {
+    const makeMessageEvent = (id: string, authorId: string, kind: "human" | "bot", ownerUserId: string | null) =>
+      currentCommunityEventFixture({
+        type: "community:message.create",
+        channelId: "ch_funnel",
+        message: {
+          id,
+          channelId: "ch_funnel",
+          seq: 1,
+          authorId,
+          authorName: authorId,
+          authorAvatar: null,
+          authorAvatarVersion: 0,
+          createdAt: "2026-12-13T00:00:00.000Z",
+          type: "chat",
+          content: "hello",
+          replyToId: null,
+          clientNonce: null,
+          attachments: [],
+        },
+        profiles: [
+          { id: authorId, name: authorId, discriminator: "0001", avatar: null, avatarVersion: 0, kind, ownerUserId },
+        ],
+      })
+
+    // 1. Human messages never trigger either funnel drain.
+    await act(async () => { await capturedOnMessage!(makeMessageEvent("m1", "u_other", "human", null)) })
+    await act(async () => { await capturedOnMessage!(makeMessageEvent("m2", "u_me", "human", null)) })
+    expect(connected).not.toHaveBeenCalled()
+    expect(joined).not.toHaveBeenCalled()
+
+    // 2. Another user's bot message never triggers either funnel drain.
+    await act(async () => { await capturedOnMessage!(makeMessageEvent("m3", "bot_foreign", "bot", "u_other")) })
+    expect(connected).not.toHaveBeenCalled()
+    expect(joined).not.toHaveBeenCalled()
+
+    // 3. First reply from viewer's own bot drains legacy funnel events ONCE (never invited_human_joined).
+    await act(async () => { await capturedOnMessage!(makeMessageEvent("m4", "bot_mine", "bot", "u_me")) })
+    expect(connected).toHaveBeenCalledTimes(1)
+    expect(joined).not.toHaveBeenCalled()
+
+    // 4. Subsequent replies from viewer's own bot do NOT drain again in steady state.
+    await act(async () => { await capturedOnMessage!(makeMessageEvent("m5", "bot_mine", "bot", "u_me")) })
+    await act(async () => { await capturedOnMessage!(makeMessageEvent("m6", "bot_mine", "bot", "u_me")) })
+    expect(connected).toHaveBeenCalledTimes(1)
+    expect(joined).not.toHaveBeenCalled()
+  } finally {
+    connected.mockRestore()
+    joined.mockRestore()
+  }
+})

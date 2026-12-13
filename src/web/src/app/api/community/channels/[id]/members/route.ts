@@ -55,6 +55,7 @@ export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx
     req.nextUrl.searchParams.get("relation"),
     COMMUNITY_RESOURCE_CONTRACT_VERSION,
     { limit, ...(cursor ? { cursor } : {}), ...(q ? { q } : {}) },
+    resolved.value.access,
   )
 })
 

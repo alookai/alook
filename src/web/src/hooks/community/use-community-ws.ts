@@ -59,8 +59,22 @@ export type {
 
 function hasCommunityFunnelTrigger(events: readonly CommunityWsEvent[]) {
   return events.some((event) => event.type === "community:machine.status"
-    || event.type === "community:message.create"
     || event.type === "community:member.join")
+}
+
+function hasOwnedBotMessageCreate(
+  events: readonly CommunityWsEvent[],
+  viewerUserId: string | null,
+) {
+  return events.some((event) => {
+    if (event.type !== "community:message.create") return false
+    const author = event.profiles.find((profile) => profile.id === event.message.authorId)
+    if (!author || author.kind !== "bot") return false
+    if (viewerUserId && author.ownerUserId !== undefined) {
+      return author.ownerUserId === viewerUserId
+    }
+    return true
+  })
 }
 
 export function communityWsSubscribe(
@@ -150,10 +164,12 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
   const viewerUserId = options?.viewerUserId ?? null
   const viewToken = useMemo(() => ({ queryClient, runtime, viewerUserId }), [queryClient, runtime, viewerUserId])
   const activeViewRef = useRef<typeof viewToken | null>(null)
+  const firstAgentReplyDrainedRef = useRef(false)
 
   useLayoutEffect(() => {
     viewerUserIdRef.current = viewerUserId
     activeViewRef.current = viewToken
+    firstAgentReplyDrainedRef.current = false
     return () => { if (activeViewRef.current === viewToken) activeViewRef.current = null }
   }, [viewerUserId, viewToken])
 
@@ -268,8 +284,12 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
           decoded.batch.operationDigest,
         )
         if (machineBecameOnline || hasCommunityFunnelTrigger(decoded.events)) {
+          if (machineBecameOnline) firstAgentReplyDrainedRef.current = false
           void drainCommunityFunnelEvents(runtime.lifecycle)
           void drainInvitedHumanJoined(runtime.lifecycle)
+        } else if (!firstAgentReplyDrainedRef.current && hasOwnedBotMessageCreate(decoded.events, viewerUserIdRef.current)) {
+          firstAgentReplyDrainedRef.current = true
+          void drainCommunityFunnelEvents(runtime.lifecycle)
         }
         return
       }
@@ -289,8 +309,12 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
       }
       await dispatchCommunityWsEvent(decoded.event, context("single"))
       if (machineBecameOnline || hasCommunityFunnelTrigger([decoded.event])) {
+        if (machineBecameOnline) firstAgentReplyDrainedRef.current = false
         void drainCommunityFunnelEvents(runtime.lifecycle)
         void drainInvitedHumanJoined(runtime.lifecycle)
+      } else if (!firstAgentReplyDrainedRef.current && hasOwnedBotMessageCreate([decoded.event], viewerUserIdRef.current)) {
+        firstAgentReplyDrainedRef.current = true
+        void drainCommunityFunnelEvents(runtime.lifecycle)
       }
     },
     [queryClient, runtime.lifecycle, runtime.ui, runtime.ws, viewToken],

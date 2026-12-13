@@ -9,6 +9,7 @@ import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "@/lib/s
 
 const mocks = vi.hoisted(() => ({
   env: null as Env | null,
+  auth: null as ReturnType<typeof import("@/lib/auth").createAuth> | null,
   waitUntil: vi.fn(),
 }))
 
@@ -18,6 +19,14 @@ vi.mock("@opennextjs/cloudflare", () => ({
     ctx: { waitUntil: mocks.waitUntil },
   })),
 }))
+
+vi.mock("@/lib/auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/auth")>()
+  return {
+    ...actual,
+    getAuth: (env: Env) => mocks.auth ?? actual.getAuth(env),
+  }
+})
 
 import { createAuth } from "@/lib/auth"
 import { withAuth } from "@/lib/middleware/auth-policy"
@@ -141,7 +150,49 @@ function createBudgetedD1(sqlite: DatabaseSync) {
     waveOpen = false
   }
 
-  return { d1, counters, reset }
+  const enterAuthOp = async <T>(label: string, fn: () => Promise<T>): Promise<T> => {
+    if (!waveOpen) {
+      counters.d1Waves += 1
+      waveOpen = true
+    }
+    inFlight += 1
+    await Promise.resolve()
+    try {
+      counters.d1Queries += 1
+      counters.sqlLog.push(label)
+      return await fn()
+    } finally {
+      inFlight -= 1
+      if (inFlight === 0) waveOpen = false
+    }
+  }
+
+  return { d1, counters, reset, enterAuthOp }
+}
+
+async function createBudgetedAuth(
+  sqlite: DatabaseSync,
+  env: Env,
+  budgeted: ReturnType<typeof createBudgetedD1>,
+) {
+  const auth = createAuth({ ...env, DB: sqlite } as unknown as Env)
+  const ctx = await auth.$context
+  const adapter = ctx.adapter as unknown as Record<string, ((arg: Record<string, unknown>) => Promise<unknown>) | undefined>
+  for (const op of ["findOne", "findMany", "create", "update", "delete", "deleteMany"] as const) {
+    const orig = adapter[op]?.bind(adapter)
+    if (!orig) continue
+    adapter[op] = (arg: Record<string, unknown>) => {
+      const model = typeof arg?.model === "string" ? arg.model : "unknown"
+      const join = arg?.join && typeof arg.join === "object" ? Object.keys(arg.join as Record<string, unknown>) : []
+      const label = op === "delete" || op === "deleteMany"
+        ? `DELETE FROM "${model}"`
+        : join.length > 0
+          ? `SELECT "${model}" LEFT JOIN ${join.map((j) => `"${j}"`).join(", ")}`
+          : `SELECT "${model}"`
+      return budgeted.enterAuthOp(label, () => orig(arg))
+    }
+  }
+  return { auth, ctx }
 }
 
 describe("Issue #364 Wave 1 hard D1-wave / D1-query / DO-RPC budget gates", () => {
@@ -233,8 +284,8 @@ describe("Issue #364 Wave 1 hard D1-wave / D1-query / DO-RPC budget gates", () =
     } as unknown as Env
     mocks.env = env
 
-    const auth = createAuth(env)
-    const ctx = await auth.$context
+    const { auth, ctx } = await createBudgetedAuth(sqlite, env, budgeted)
+    mocks.auth = auth
     sessionCookieName = ctx.authCookies.sessionToken.name
 
     const minted = await queries.communityMachine.mintAgentRunnerKey(createDb(budgeted.d1), {
@@ -343,8 +394,7 @@ describe("Issue #364 Wave 1 hard D1-wave / D1-query / DO-RPC budget gates", () =
 
   it("cookieHumanAuthPolicy enforces exact 1 primary D1 wave/query, bypasses cookie cache off /api/community/*, and clears cookies on revoked/bot/deleted sessions", async () => {
     // First obtain a valid signed session_data cookie cache via Better Auth.
-    const auth = createAuth(env)
-    const seeded = await auth.api.getSession({
+    const seeded = await mocks.auth!.api.getSession({
       headers: new Headers({ Cookie: signCookie("tok-human-0") }),
       returnHeaders: true,
     })

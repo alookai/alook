@@ -9,31 +9,51 @@ import { withIdempotency } from "@/lib/middleware/idempotency"
 
 export const GET = withAuth(communityActorPolicy(), async (_req, ctx) => {
   const db = getPrimaryDb(ctx.env.DB)
-  const rows = await withD1Retry(
-    () => queries.communityServer.listUserServers(db, ctx.actor.userId),
-    { route: "community/servers:list" },
-  )
-  const servers = rows.map((row) => ({ ...row, icon: serverIconUrl(row) }))
-  if (ctx.actor.kind === "bot") return writeJSON({ servers })
+  if (ctx.actor.kind === "bot") {
+    const rows = await withD1Retry(
+      () => queries.communityServer.listUserServers(db, ctx.actor.userId),
+      { route: "community/servers:list" },
+    )
+    return writeJSON({ servers: rows.map((row) => ({ ...row, icon: serverIconUrl(row) })) })
+  }
 
-  const [visibleTopLevelChannels, mentionSourceRows] = await Promise.all([
+  const canPreloadSettings = typeof (db as unknown as { select?: unknown })?.select === "function"
+    && typeof queries.communityNotificationEligibility?.loadUserNotificationSettingLookup === "function"
+  const [rows, allVisibleTopLevelChannels, mentionSourceRows, notificationSettings] = await Promise.all([
     withD1Retry(
-      () => queries.communityChannel.listVisibleTopLevelChannelsForUser(db, ctx.actor.userId, {
-        serverIds: rows.map((row) => row.id),
-      }),
+      () => queries.communityServer.listUserServers(db, ctx.actor.userId),
+      { route: "community/servers:list" },
+    ),
+    withD1Retry(
+      () => queries.communityChannel.listVisibleTopLevelChannelsForUser(db, ctx.actor.userId),
       { route: "community/servers:visible-channels" },
     ),
     withD1Retry(
       () => queries.communityServer.listUnreadMentionSources(db, ctx.actor.userId),
       { route: "community/servers:mention-sources" },
     ),
+    canPreloadSettings
+      ? withD1Retry(
+          () => queries.communityNotificationEligibility.loadUserNotificationSettingLookup(
+            db,
+            ctx.actor.userId,
+            { includeServerDefaults: true },
+          ),
+          { route: "community/servers:notification-settings" },
+        )
+      : Promise.resolve(undefined),
   ])
+  const servers = rows.map((row) => ({ ...row, icon: serverIconUrl(row) }))
+  const serverIdSet = new Set(rows.map((row) => row.id))
+  const visibleTopLevelChannels = allVisibleTopLevelChannels.filter(
+    (ch) => ch.serverId !== null && serverIdSet.has(ch.serverId),
+  )
   const unreadRows = await withD1Retry(
     () => queries.communityInbox.listEligibleUnreadChannels(
       db,
       ctx.actor.userId,
       [],
-      { visibleTopLevelChannels },
+      { visibleTopLevelChannels, ...(notificationSettings ? { settings: notificationSettings } : {}) },
     ),
     { route: "community/servers:unread" },
   )

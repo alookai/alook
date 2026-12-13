@@ -1,5 +1,5 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { readCommunityResourceBundle } from "@/lib/community/server/attention-resources.server"
+import { readCommunityResourceBundle, type PrefetchedBundleChannel, type PrefetchedBundleMessage } from "@/lib/community/server/attention-resources.server"
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
@@ -9,6 +9,15 @@ import { queries, isUniqueConstraintError, WS_EVENTS } from "@alook/shared"
 import { fanOutToChannel } from "@/lib/community/server/fanout.server"
 import { requireChannelMember, requireServerAdmin } from "@/lib/community/server/permissions.server"
 import { requirePinnableSurface } from "@/lib/community/channels/channel-write-guard"
+
+function parsePinEmbeds(raw: unknown): unknown {
+  if (typeof raw !== "string") return raw ?? undefined
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+}
 
 export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   const channelId = ctx.params?.id
@@ -20,7 +29,47 @@ export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
 
   const rows = await queries.communityPin.listPins(db, channelId)
   const pins = rows.map(row => ({ id: row.message.id }))
-  const resources = await readCommunityResourceBundle(db, ctx.userId, { channelIds: [channelId], messageIds: pins.map(row => row.id) })
+  const canPrefetch = typeof (db as unknown as { select?: unknown })?.select === "function"
+  const channelRow = auth.value
+  const prefetchedChannels: PrefetchedBundleChannel[] | undefined =
+    canPrefetch && channelRow && "type" in channelRow && "createdAt" in channelRow
+      ? [channelRow]
+      : undefined
+  const canPrefetchMessages = canPrefetch && rows.length > 0 && rows.every((row) => (
+    row.message
+    && row.author
+    && typeof row.message.channelId === "string"
+    && typeof row.message.authorId === "string"
+    && typeof row.message.seq === "number"
+    && typeof row.author.name === "string"
+  ))
+  const prefetchedMessages: PrefetchedBundleMessage[] | undefined = canPrefetchMessages
+    ? rows.map((row) => ({
+        id: row.message.id,
+        channelId: row.message.channelId,
+        authorId: row.message.authorId,
+        authorName: row.author.name,
+        authorImage: row.author.image,
+        authorAvatarVersion: row.author.avatarVersion,
+        authorOwnerUserId: row.author.ownerUserId,
+        content: row.message.content,
+        type: row.message.type,
+        mentionType: row.message.mentionType,
+        replyToId: row.message.replyToId,
+        embeds: parsePinEmbeds(row.message.embeds),
+        seq: row.message.seq,
+        createdAt: row.message.createdAt,
+        clientNonce: row.message.clientNonce,
+        friendshipId: row.message.friendshipId,
+        deletedAt: row.message.deletedAt,
+      }))
+    : undefined
+  const resources = await readCommunityResourceBundle(db, ctx.userId, {
+    channelIds: [channelId],
+    messageIds: pins.map(row => row.id),
+    ...(prefetchedChannels ? { prefetchedChannels } : {}),
+    ...(prefetchedMessages ? { prefetchedMessages } : {}),
+  })
   return writeJSON({ pins, resources })
 })
 

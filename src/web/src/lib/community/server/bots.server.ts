@@ -26,9 +26,18 @@ export function tokenUsageDayWindow(now: Date, timeZone: string | null | undefin
 }
 
 export async function readCommunityBots(db: Database, userId: string) {
+  const useEntitlementOnly = typeof queries.productPlan.resolveBotsMaxForUser === "function"
   const [bots, capacity] = await Promise.all([
     queries.communityBot.listBotsForOwner(db, userId),
-    queries.productPlan.getBotCapacitySummary(db, userId),
+    useEntitlementOnly
+      ? queries.productPlan.resolveBotsMaxForUser(db, userId).then((entitlement) => ({
+          plan: entitlement.plan,
+          isFounder: entitlement.isFounder,
+          limit: entitlement.value,
+          ownedCount: undefined as number | undefined,
+          activeCount: undefined as number | undefined,
+        }))
+      : queries.productPlan.getBotCapacitySummary(db, userId),
   ])
   const publicBots = bots.map((bot) => {
     const { tokenUsageTimeZone: _tokenUsageTimeZone, ...publicBot } = bot
@@ -42,8 +51,8 @@ export async function readCommunityBots(db: Database, userId: string) {
     plan: capacity.plan,
     isFounder: capacity.isFounder,
     limit: capacity.limit,
-    ownedCount: capacity.ownedCount,
-    activeCount: capacity.activeCount,
+    ownedCount: capacity.ownedCount ?? bots.length,
+    activeCount: capacity.activeCount ?? bots.filter((bot) => bot.isActive).length,
   }
   parseCommunityBotsProfileRead(result, userId)
   return result

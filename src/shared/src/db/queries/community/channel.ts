@@ -21,6 +21,7 @@ import {
   communityMessage,
 } from "../../community-schema";
 import type { Database } from "../..";
+import { runBatch } from "../../batch";
 import { nanoid } from "nanoid";
 import { PARTICIPANT_SOURCE, type ParticipantSource } from "../../../constants/community";
 import { canManageServer, visibilityIsDmParticipant, visibilityIsGroupMember, ROLES } from "../../../lib/community-roles"
@@ -473,6 +474,7 @@ export async function getChannelForMember(db: Database, channelId: string, userI
 
 export type MessageSurfaceAccessContext = {
   channel: NonNullable<Awaited<ReturnType<typeof getChannel>>>;
+  parentChannel: NonNullable<Awaited<ReturnType<typeof getChannel>>> | null;
   serverMemberRole: string | null;
   parentExists: boolean;
   parentServerId: string | null;
@@ -543,8 +545,17 @@ export async function getMessageSurfaceAccessContext(
   );
   const dmBlockedExpr = sql<number>`CASE WHEN ${communityChannel.type} = 'dm' AND ${dmPeer.userId} IS NOT NULL THEN (${hasBlockForward} OR ${hasBlockReverse}) ELSE 0 END`;
 
+  const parentChannelColumns = {
+    id: parentChannel.id, serverId: parentChannel.serverId, categoryId: parentChannel.categoryId, name: parentChannel.name,
+    type: parentChannel.type, topic: parentChannel.topic, position: parentChannel.position, parentChannelId: parentChannel.parentChannelId,
+    creatorId: parentChannel.creatorId, messageCount: parentChannel.messageCount, archived: parentChannel.archived,
+    postingPolicy: parentChannel.postingPolicy, botDefaultPermission: parentChannel.botDefaultPermission,
+    parentMessageId: parentChannel.parentMessageId, lastMessageAt: parentChannel.lastMessageAt, createdAt: parentChannel.createdAt,
+  } as const;
+
   const baseSelection = {
     channel: CHANNEL_COLUMNS,
+    parentChannel: parentChannelColumns,
     serverMemberRole: serverMember.role,
     parentId: parentChannel.id,
     parentServerId: parentChannel.serverId,
@@ -603,6 +614,7 @@ export async function getMessageSurfaceAccessContext(
       : null;
     return {
       channel: row.channel,
+      parentChannel: row.parentId !== null ? row.parentChannel : null,
       serverMemberRole: row.serverMemberRole,
       parentExists: row.parentId !== null,
       parentServerId: row.parentServerId as string | null,
@@ -697,6 +709,7 @@ export async function getMessageSurfaceAccessContext(
   );
   return {
     channel: row.channel,
+    parentChannel: row.parentId !== null ? row.parentChannel : null,
     serverMemberRole: row.serverMemberRole,
     parentExists: row.parentId !== null,
     parentServerId: row.parentServerId as string | null,
@@ -1807,29 +1820,55 @@ export async function filterChannelVisibleUserIds(
  * `resolveVisibleChannelIdSet`, then the top-level rows are filtered by it in id
  * space.
  */
+export type CommunityChannelRow = NonNullable<Awaited<ReturnType<typeof getChannel>>>;
+
 export async function listServerChannelsForViewer(
   db: Database,
   serverId: string,
   userId: string
 ) {
-  const base = and(
-    eq(communityChannel.serverId, serverId),
-    isNull(communityChannel.parentChannelId)
-  );
-
-  // No admin fast-path: admins have NO special visibility into private content
-  // (they manage via admin-gated routes / the future Browse Channels surface).
-  // Everyone — admins included — sees public channels + the private ones they
-  // belong to.
-  const [rows, visibleSet] = await Promise.all([
+  const [rows, memberRows] = await runBatch(db, [
     db
-      .select(CHANNEL_COLUMNS)
+      .select({
+        ...CHANNEL_COLUMNS,
+        categoryPrivate: communityCategory.private,
+        memberRole: communityServerMember.role,
+        viewerIsBot: user.isBot,
+      })
       .from(communityChannel)
-      .where(base)
+      .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
+      .leftJoin(
+        communityServerMember,
+        and(
+          eq(communityServerMember.serverId, communityChannel.serverId),
+          eq(communityServerMember.userId, userId),
+        ),
+      )
+      .leftJoin(user, eq(user.id, userId))
+      .where(
+        and(
+          eq(communityChannel.serverId, serverId),
+          isNull(communityChannel.parentChannelId),
+        ),
+      )
       .orderBy(asc(communityChannel.position)),
-    resolveVisibleChannelIdSet(db, userId, { serverIds: [serverId], topLevelOnly: true }),
+    buildUserChannelAccessAndOverridesQuery(db, userId),
   ]);
-  return rows.filter((r) => visibleSet.has(r.id));
+  const { accessChannelIds, overrideByChannelId } = foldUserChannelAccessAndOverrides(memberRows);
+  const out: CommunityChannelRow[] = [];
+  for (const r of rows) {
+    const { categoryPrivate, memberRole, viewerIsBot, ...ch } = r;
+    const isPrivate = ch.categoryId != null && categoryPrivate === 1;
+    if (!isPrivate || ch.creatorId === userId || accessChannelIds.has(ch.id)) {
+      const permission = resolveChannelPermission(
+        { postingPolicy: ch.postingPolicy, botDefaultPermission: ch.botDefaultPermission },
+        { userId, role: memberRole, isBot: Boolean(viewerIsBot) },
+        overrideByChannelId.get(ch.id),
+      );
+      if (permission !== "none") out.push(ch);
+    }
+  }
+  return out;
 }
 
 export type ChannelRefDirectoryRow = {
@@ -1957,14 +1996,8 @@ export type VisibleTopLevelChannel = {
   permission?: ChannelPermission;
 };
 
-async function listUserChannelAccessAndOverrides(
-  db: Database,
-  userId: string,
-): Promise<{
-  accessChannelIds: Set<string>;
-  overrideByChannelId: Map<string, ChannelPermissionOverrideRelation>;
-}> {
-  const memberRows = await db
+function buildUserChannelAccessAndOverridesQuery(db: Database, userId: string) {
+  return db
     .select({
       channelId: communityChannelMember.channelId,
       relation: communityChannelMember.relation,
@@ -1976,6 +2009,14 @@ async function listUserChannelAccessAndOverrides(
         inArray(communityChannelMember.relation, ["access", ...CHANNEL_PERMISSION_OVERRIDE_RELATIONS]),
       ),
     );
+}
+
+function foldUserChannelAccessAndOverrides(
+  memberRows: ReadonlyArray<{ channelId: string; relation: string }>,
+): {
+  accessChannelIds: Set<string>;
+  overrideByChannelId: Map<string, ChannelPermissionOverrideRelation>;
+} {
   const accessChannelIds = new Set<string>();
   const overrideByChannelId = new Map<string, ChannelPermissionOverrideRelation>();
   for (const row of memberRows) {
@@ -1999,7 +2040,7 @@ async function resolveVisibleChannelIdSet(
 
   const uniqueServerIds = [...new Set(serverIds)];
   const serverIdSet = jsonTextSet(db, uniqueServerIds).as("visible_server_ids");
-  const [rows, { accessChannelIds, overrideByChannelId }] = await Promise.all([
+  const [rows, memberRows] = await runBatch(db, [
     db
       .select({
         id: communityChannel.id,
@@ -2030,8 +2071,9 @@ async function resolveVisibleChannelIdSet(
           ...(topLevelOnly ? [isNull(communityChannel.parentChannelId)] : [])
         )
       ),
-    listUserChannelAccessAndOverrides(db, userId),
+    buildUserChannelAccessAndOverridesQuery(db, userId),
   ]);
+  const { accessChannelIds, overrideByChannelId } = foldUserChannelAccessAndOverrides(memberRows);
 
   const byId = new Map(rows.map((r) => [r.id, r]));
 
@@ -2071,34 +2113,29 @@ export async function listVisibleTopLevelChannelsForUser(
   userId: string,
   opts?: { serverIds?: string[] },
 ): Promise<VisibleTopLevelChannel[]> {
-  const uniqueServerIds = opts?.serverIds
-    ? [...new Set(opts.serverIds)]
-    : (
-        await db
-          .select({ serverId: communityServerMember.serverId })
-          .from(communityServerMember)
-          .where(eq(communityServerMember.userId, userId))
-      ).map((m) => m.serverId);
-  if (uniqueServerIds.length === 0) return [];
+  const selection = {
+    id: communityChannel.id,
+    name: communityChannel.name,
+    type: communityChannel.type,
+    serverId: communityChannel.serverId,
+    categoryId: communityChannel.categoryId,
+    categoryPrivate: communityCategory.private,
+    creatorId: communityChannel.creatorId,
+    parentChannelId: communityChannel.parentChannelId,
+    archived: communityChannel.archived,
+    postingPolicy: communityChannel.postingPolicy,
+    botDefaultPermission: communityChannel.botDefaultPermission,
+    memberRole: communityServerMember.role,
+    viewerIsBot: user.isBot,
+  } as const;
 
-  const serverIdSet = jsonTextSet(db, uniqueServerIds).as("top_level_server_ids");
-  const [rows, { accessChannelIds, overrideByChannelId }] = await Promise.all([
-    db
-      .select({
-        id: communityChannel.id,
-        name: communityChannel.name,
-        type: communityChannel.type,
-        serverId: communityChannel.serverId,
-        categoryId: communityChannel.categoryId,
-        categoryPrivate: communityCategory.private,
-        creatorId: communityChannel.creatorId,
-        parentChannelId: communityChannel.parentChannelId,
-        archived: communityChannel.archived,
-        postingPolicy: communityChannel.postingPolicy,
-        botDefaultPermission: communityChannel.botDefaultPermission,
-        memberRole: communityServerMember.role,
-        viewerIsBot: user.isBot,
-      })
+  let channelsQuery;
+  if (opts?.serverIds !== undefined) {
+    const uniqueServerIds = [...new Set(opts.serverIds)];
+    if (uniqueServerIds.length === 0) return [];
+    const serverIdSet = jsonTextSet(db, uniqueServerIds).as("top_level_server_ids");
+    channelsQuery = db
+      .select(selection)
       .from(serverIdSet)
       .crossJoin(communityChannel)
       .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
@@ -2115,9 +2152,28 @@ export async function listVisibleTopLevelChannelsForUser(
           eq(communityChannel.serverId, serverIdSet.value),
           isNull(communityChannel.parentChannelId),
         ),
-      ),
-    listUserChannelAccessAndOverrides(db, userId),
+      );
+  } else {
+    channelsQuery = db
+      .select(selection)
+      .from(communityServerMember)
+      .crossJoin(communityChannel)
+      .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
+      .leftJoin(user, eq(user.id, userId))
+      .where(
+        and(
+          eq(communityServerMember.userId, userId),
+          eq(communityChannel.serverId, communityServerMember.serverId),
+          isNull(communityChannel.parentChannelId),
+        ),
+      );
+  }
+
+  const [rows, memberRows] = await runBatch(db, [
+    channelsQuery,
+    buildUserChannelAccessAndOverridesQuery(db, userId),
   ]);
+  const { accessChannelIds, overrideByChannelId } = foldUserChannelAccessAndOverrides(memberRows);
 
   const out: VisibleTopLevelChannel[] = [];
   for (const r of rows) {
@@ -2190,22 +2246,12 @@ export async function resolveChannelAccessContext(
   channelId: string,
   userId: string
 ) {
-  const target = await db
-    .select(CHANNEL_COLUMNS)
-    .from(communityChannel)
-    .where(eq(communityChannel.id, channelId))
-    .limit(1);
-  if (target.length === 0) return null;
-  const channel = target[0]!;
-  const anchorId = channel.parentChannelId ?? channel.id;
+  const ctx = await getMessageSurfaceAccessContext(db, channelId, userId);
+  if (!ctx) return null;
+  const { channel } = ctx;
 
-  // DM (type=dm, server_id NULL) — access iff the user has a relation='access'
-  // member row, no server walk. Keyed on the VISIBILITY trait (B3), the SAME
-  // `visibilityIsDmParticipant` source `getChannelForMember` uses for its DM
-  // path — the DM access rule now lives in one place, not re-tested per function.
   if (visibilityIsDmParticipant(channel.type)) {
-    const isMember = await isChannelMember(db, channel.id, userId, "access");
-    if (!isMember) return null;
+    if (!ctx.hasAnchorAccess) return null;
     return {
       channel,
       anchor: channel,
@@ -2220,8 +2266,7 @@ export async function resolveChannelAccessContext(
   }
 
   if (visibilityIsGroupMember(channel.type)) {
-    const isMember = await isChannelMember(db, channel.id, userId, "access");
-    if (!isMember) return null;
+    if (!ctx.hasAnchorAccess) return null;
     return {
       channel,
       anchor: channel,
@@ -2236,10 +2281,8 @@ export async function resolveChannelAccessContext(
   }
 
   if (channel.serverId === null && channel.parentChannelId !== null) {
-    const anchor = await getChannel(db, anchorId);
-    if (!anchor || anchor.type !== "group_dm") return null;
-    const isMember = await isChannelMember(db, anchor.id, userId, "access");
-    if (!isMember) return null;
+    const anchor = ctx.parentChannel;
+    if (!anchor || anchor.type !== "group_dm" || !ctx.hasAnchorAccess) return null;
     return {
       channel,
       anchor,
@@ -2253,78 +2296,26 @@ export async function resolveChannelAccessContext(
     };
   }
 
-  // Server-membership gate against the target's server.
-  const member = await db
-    .select({ role: communityServerMember.role, isBot: user.isBot })
-    .from(communityServerMember)
-    .leftJoin(user, eq(user.id, communityServerMember.userId))
-    .where(
-      and(
-        eq(communityServerMember.serverId, channel.serverId),
-        eq(communityServerMember.userId, userId)
-      )
-    )
-    .limit(1);
-  if (member.length === 0) return null;
+  if (channel.serverId === null || ctx.serverMemberRole === null) return null;
+  const anchor = channel.parentChannelId !== null ? ctx.parentChannel : channel;
+  if (!anchor) return null;
 
-  const anchorRows =
-    anchorId === channel.id
-      ? [target[0]!]
-      : await db
-          .select(CHANNEL_COLUMNS)
-          .from(communityChannel)
-          .where(eq(communityChannel.id, anchorId))
-          .limit(1);
-  if (anchorRows.length === 0) return null;
-  const anchor = anchorRows[0]!;
-
-  // Unified model — privacy anchor == roster anchor == `parentChannelId ?? id`.
-  let categoryPrivate = 0;
-  if (anchor.categoryId) {
-    const cat = await db
-      .select({ private: communityCategory.private })
-      .from(communityCategory)
-      .where(eq(communityCategory.id, anchor.categoryId))
-      .limit(1);
-    categoryPrivate = cat[0]?.private ?? 0;
-  }
-
-  const anchorRelations = await db
-    .select({ relation: communityChannelMember.relation })
-    .from(communityChannelMember)
-    .where(
-      and(
-        eq(communityChannelMember.channelId, anchorId),
-        eq(communityChannelMember.userId, userId),
-        inArray(communityChannelMember.relation, ["access", ...CHANNEL_PERMISSION_OVERRIDE_RELATIONS]),
-      ),
-    );
-  const memberFlag = categoryPrivate === 1 && anchorRelations.some((r) => r.relation === "access");
-  const overrideRow = anchorRelations.find((r) => isChannelPermissionOverrideRelation(r.relation));
-  const permissionOverride = overrideRow && isChannelPermissionOverrideRelation(overrideRow.relation)
-    ? overrideRow.relation
-    : null;
-  const isBot = Boolean(member[0]!.isBot);
   const permission = resolveChannelPermission(
     { postingPolicy: anchor.postingPolicy, botDefaultPermission: anchor.botDefaultPermission },
-    { userId, role: member[0]!.role, isBot },
-    permissionOverride,
+    { userId, role: ctx.serverMemberRole, isBot: ctx.isBot },
+    ctx.permissionOverride,
   );
   if (permission === "none") return null;
 
   return {
     channel,
     anchor,
-    role: member[0]!.role,
-    isPrivate: categoryPrivate === 1,
-    isChannelMember: memberFlag,
-    // ACCESS creator = the ANCHOR creator (the forum/parent-channel creator for a
-    // post/thread). Feeds canSeePrivateChannel/canManage. Post-manage rights
-    // (edit tags / delete) are derived at the route from `channel.creatorId`, NOT
-    // this flag.
+    role: ctx.serverMemberRole,
+    isPrivate: ctx.anchorCategoryPrivate,
+    isChannelMember: ctx.anchorCategoryPrivate && ctx.hasAnchorAccess,
     isCreator: anchor.creatorId === userId,
-    isBot,
-    permissionOverride,
+    isBot: ctx.isBot,
+    permissionOverride: ctx.permissionOverride,
     permission,
   };
 }

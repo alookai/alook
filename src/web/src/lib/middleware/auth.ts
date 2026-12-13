@@ -94,7 +94,7 @@ async function resolveSession(
 
   if (lastErr) return { kind: "error" }
   if (!sessionResult?.response) {
-    return { kind: "none", setCookies: sessionResult?.headers.getSetCookie() ?? [] }
+    return { kind: "none", setCookies: sessionResult?.headers?.getSetCookie?.() ?? [] }
   }
 
   const guardUser = sessionResult.response.user as { isBot?: boolean | null; deletedAt?: string | null }
@@ -115,7 +115,7 @@ async function resolveSession(
     const response = NextResponse.json({ error: "Request account no longer matches session" }, {
       status: 409, headers: { [SESSION_ACCOUNT_MISMATCH_HEADER]: "1" },
     })
-    return varyPrivateResponseByCredentials(forwardSetCookies(response, sessionResult.headers.getSetCookie()))
+    return varyPrivateResponseByCredentials(forwardSetCookies(response, sessionResult.headers?.getSetCookie?.() ?? []))
   }
 
   return {
@@ -125,7 +125,7 @@ async function resolveSession(
       email: sessionResult.response.user.email,
       isBot: sessionUserIsBot,
     },
-    setCookies: sessionResult.headers.getSetCookie(),
+    setCookies: sessionResult.headers?.getSetCookie?.() ?? [],
   }
 }
 

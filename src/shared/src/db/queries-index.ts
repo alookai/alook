@@ -37,6 +37,7 @@ export * as communityServerFolder from "./queries/community/server-folder";
 export * as communityServerRail from "./queries/community/server-rail";
 export * as communityInbox from "./queries/community/inbox";
 export * as communityAttention from "./queries/community/attention";
+export * as communityBatchReads from "./queries/community/batch-reads";
 export * as communityMachine from "./queries/community/machine";
 export * as communityMachineSession from "./queries/community/machine-session-epoch";
 export * as communityBot from "./queries/community/bot";
