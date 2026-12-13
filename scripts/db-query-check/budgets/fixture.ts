@@ -2,7 +2,7 @@ import type Sqlite from "better-sqlite3"
 import type { DailyUsageSnapshot, ProviderQuotaSnapshot } from "../../../src/shared/src/models/provider-telemetry"
 import type { HotPathPresetName } from "./runner"
 
-export interface HotPathPreset {
+interface HotPathPreset {
   readonly name: HotPathPresetName
   readonly servers: number
   readonly topChannelsPerServer: number

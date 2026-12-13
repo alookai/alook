@@ -15,9 +15,6 @@ importers:
 
   .:
     devDependencies:
-      '@alook/db-query-check':
-        specifier: workspace:*
-        version: link:src/db-query-check
       '@vitest/coverage-istanbul':
         specifier: 5.1.2
         version: 5.1.2(vitest@5.1.2)

@@ -193,7 +193,17 @@ function collectLoopBodySegments(bytecode, loop, ranges, rangeByStart, programEn
   return segments
 }
 
-function resolvePositiveLimitRegister(bytecode, programStart, programEnd, loopOffset, ranges, coroutineRanges, register, params) {
+function resolvePositiveLimitRegister(
+  bytecode,
+  programStart,
+  programEnd,
+  loopOffset,
+  ranges,
+  coroutineRanges,
+  register,
+  params,
+  maxStreamLimit = MAX_CORRELATED_EXISTS_STREAM_LIMIT,
+) {
   const initTarget = bytecode[programStart]?.opcode === 'Init' ? bytecode[programStart].p2 : -1
   const epilogueStart = initTarget > 0
     ? bytecode.findIndex((row, idx) => idx > programStart && idx < programEnd && row.addr === initTarget)
@@ -228,7 +238,7 @@ function resolvePositiveLimitRegister(bytecode, programStart, programEnd, loopOf
       ?? (epilogueStart > 0 ? searchBackward(programEnd - 1, epilogueStart, currentReg) : null)
     if (!found) return undefined
     if ('value' in found) {
-      return Number.isSafeInteger(found.value) && found.value >= 1 && found.value <= MAX_CORRELATED_EXISTS_STREAM_LIMIT
+      return Number.isSafeInteger(found.value) && found.value >= 1 && found.value <= maxStreamLimit
         ? found.value
         : undefined
     }
@@ -296,7 +306,7 @@ function gosubDecrExitsLoop(bytecode, loop, seg, decrOp, ranges, addrToOffset) {
   return false
 }
 
-function offsetHasBoundedStreamLimit(bytecode, loop, seg, afterOffset, ranges, coroutineRanges, programStart, programEnd, params, addrToOffset) {
+function offsetHasBoundedStreamLimit(bytecode, loop, seg, afterOffset, ranges, coroutineRanges, programStart, programEnd, params, addrToOffset, maxStreamLimit) {
   const stepAddr = bytecode[loop.stepOffset].addr
   for (let i = afterOffset + 1; i < seg.end; i++) {
     if (insideNestedSubroutine(i, seg.outerStart, seg.outerEnd, ranges)) continue
@@ -306,7 +316,7 @@ function offsetHasBoundedStreamLimit(bytecode, loop, seg, afterOffset, ranges, c
       ? gosubDecrExitsLoop(bytecode, loop, seg, op, ranges, addrToOffset)
       : op.p2 > stepAddr
     if (!exitsLoop) continue
-    const limit = resolvePositiveLimitRegister(bytecode, programStart, programEnd, loop.offset, ranges, coroutineRanges, op.p1, params)
+    const limit = resolvePositiveLimitRegister(bytecode, programStart, programEnd, loop.offset, ranges, coroutineRanges, op.p1, params, maxStreamLimit)
     if (limit !== undefined && hasUnconditionalPathTo(bytecode, seg, afterOffset, i, ranges)) {
       return true
     }
@@ -327,7 +337,7 @@ function offsetHasUnconditionalEarlyExit(bytecode, loop, seg, afterOffset, range
   return false
 }
 
-function isTopNBoundedEphemeralInsert(bytecode, loop, seg, insertOffset, ranges, coroutineRanges, programStart, programEnd, params) {
+function isTopNBoundedEphemeralInsert(bytecode, loop, seg, insertOffset, ranges, coroutineRanges, programStart, programEnd, params, maxStreamLimit) {
   const insertOp = bytecode[insertOffset]
   const cursor = insertOp.p1
   const insertAddr = insertOp.addr
@@ -361,6 +371,7 @@ function isTopNBoundedEphemeralInsert(bytecode, loop, seg, insertOffset, ranges,
     coroutineRanges,
     bytecode[ifNotZeroOffset].p1,
     params,
+    maxStreamLimit,
   )
   if (limit === undefined) return false
 
@@ -410,7 +421,8 @@ function choosePreferredFeeder(feeders) {
   return feeders.find(loop => loop.isFullScan || ['SeekGT', 'SeekLT'].includes(loop.opcode) || !loop.exactEquality) ?? feeders[0]
 }
 
-export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params) {
+export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params, options = {}) {
+  const maxStreamLimit = options.maxStreamLimit ?? MAX_CORRELATED_EXISTS_STREAM_LIMIT
   if (!plan.some(row => /^CORRELATED\b/.test(row.detail))) return []
   const ranges = findSubroutineRanges(bytecode)
   if (!ranges.length) return []
@@ -535,6 +547,7 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params) {
           coroutineProducers,
           op.p1,
           params,
+          maxStreamLimit,
         )
         if (limit !== undefined && hasUnconditionalPathTo(bytecode, blockSeg, siteOffset, i, ranges)) {
           return true
@@ -675,6 +688,7 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params) {
         programEnd,
         params,
         addrToOffset,
+        maxStreamLimit,
       )
     }
 
@@ -696,6 +710,7 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params) {
           programStart,
           programEnd,
           params,
+          maxStreamLimit,
         )
       if (!bounded) {
         enqueueDerived(`eph:${site.ephKey}`, ephemeralFeeders, feederLoop, ephemeralLoopsByProgramCursor.get(site.ephKey))

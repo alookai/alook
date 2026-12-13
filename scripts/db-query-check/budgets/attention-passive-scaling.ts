@@ -1,5 +1,5 @@
 import type Sqlite from "better-sqlite3"
-import { measureSqlCost } from "@alook/db-query-check"
+import { measureSqlCost } from "../lib.mjs"
 import { createMigratedDb } from "../../../src/shared/test/helpers/migrated-db"
 import { getAccountAttentionProjection } from "../../../src/shared/src/db/queries/community/attention"
 import { listVisibleTopLevelChannelsForUser } from "../../../src/shared/src/db/queries/community/channel"
@@ -14,7 +14,7 @@ import { loadUserNotificationSettingLookup } from "../../../src/shared/src/db/qu
 export const PASSIVE_SCALING_SMALL_N = 20
 export const PASSIVE_SCALING_LARGE_N = 200
 
-export interface CapturedQuery {
+interface CapturedQuery {
   readonly sql: string
   readonly params: unknown[]
 }
@@ -48,7 +48,7 @@ export interface AttentionPassiveScalingSample {
   }
 }
 
-export interface AttentionPassiveScalingResult {
+interface AttentionPassiveScalingResult {
   readonly small: AttentionPassiveScalingSample
   readonly large: AttentionPassiveScalingSample
   readonly failures: string[]

@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import { replacePositionalPlaceholders } from "@alook/db-query-check"
+import { replacePositionalPlaceholders } from "../lib.mjs"
 import {
   PASSIVE_SCALING_LARGE_N,
   PASSIVE_SCALING_SMALL_N,

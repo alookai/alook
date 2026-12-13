@@ -11,7 +11,7 @@ import {
   loadCorrelatedExistsRatchet,
   markdownReport,
   openMigratedDatabase,
-} from '@alook/db-query-check'
+} from '../lib.mjs'
 import { alookConfig } from '../config.mjs'
 
 const repoRoot = alookConfig.root

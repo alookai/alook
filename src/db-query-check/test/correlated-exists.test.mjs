@@ -87,6 +87,26 @@ test('flags correlated EXISTS inside range, aggregate, CTE, UNION/INTERSECT/EXCE
   )
   assert.equal(overCap.correlatedExistsRisks.length, 1)
 
+  const customCapFlags = analyzeQuery(
+    db,
+    `SELECT e.id, EXISTS(SELECT 1 FROM flag f WHERE f.actor_id = ? AND f.entry_id = e.id)
+     FROM entry e WHERE e.room_id = ? AND e.seq > ? LIMIT 10`,
+    ['a1', 'r1', 0],
+    undefined,
+    { maxCorrelatedExistsStreamLimit: 5 },
+  )
+  assert.equal(customCapFlags.correlatedExistsRisks.length, 1)
+
+  const customCapAllows = analyzeQuery(
+    db,
+    `SELECT e.id, EXISTS(SELECT 1 FROM flag f WHERE f.actor_id = ? AND f.entry_id = e.id)
+     FROM entry e WHERE e.room_id = ? AND e.seq > ? LIMIT 5`,
+    ['a1', 'r1', 0],
+    undefined,
+    { maxCorrelatedExistsStreamLimit: 5 },
+  )
+  assert.deepEqual(customCapAllows.correlatedExistsRisks, [])
+
   for (const op of ['UNION', 'INTERSECT', 'EXCEPT']) {
     const unboundedCompound = analyzeQuery(
       db,

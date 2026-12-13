@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { runInThisContext } from 'node:vm'
@@ -12,7 +12,7 @@ import {
   instrumentKyselyBetterAuthQueries,
   resolveDependencyVersions,
   sourceFrames,
-} from '@alook/db-query-check'
+} from '../lib.mjs'
 import { alookConfig } from '../config.mjs'
 
 test('resolveDependencyVersions, collectBackendTestFiles, and recursive discovery match the live Alook repository', () => {
@@ -25,6 +25,10 @@ test('resolveDependencyVersions, collectBackendTestFiles, and recursive discover
     'kysely',
     'typescript',
     'vitest',
+    '@alook/db-query-check:better-sqlite3',
+    '@alook/db-query-check:drizzle-orm',
+    '@alook/db-query-check:typescript',
+    '@alook/db-query-check:vitest',
   ]) {
     assert.match(versions[name], /^\d+\.\d+\.\d+/, `expected semver for ${name}, got ${versions[name]}`)
   }
@@ -36,14 +40,19 @@ test('resolveDependencyVersions, collectBackendTestFiles, and recursive discover
   assert.ok(backendTests.every(file => !file.startsWith('src/web/src/test/e2e-ui/')))
 
   const checkerFiles = collectCheckerFiles(alookConfig.root, alookConfig.cache)
+  assert.ok(checkerFiles.includes('src/db-query-check/package.json'))
   assert.ok(checkerFiles.includes('src/db-query-check/src/analyzer/analyze.mjs'))
   assert.ok(checkerFiles.includes('src/db-query-check/src/harness/cache.mjs'))
   assert.ok(checkerFiles.includes('scripts/db-query-check/config.mjs'))
+  assert.ok(checkerFiles.includes('scripts/db-query-check/lib.mjs'))
   assert.ok(checkerFiles.includes('scripts/db-query-check/budgets/hot-path-budgets.ts'))
 
   const selfTests = discoverSelfTests(alookConfig.root, alookConfig.selfTestDirs)
-  assert.ok(selfTests.some(file => file.endsWith('/src/db-query-check/test/analyze.test.mjs')))
-  assert.ok(selfTests.some(file => file.endsWith('/scripts/db-query-check/regressions/historical-plans.test.mjs')))
+  const normalizedSelfTests = selfTests.map(file => file.replaceAll('\\', '/'))
+  assert.ok(selfTests.includes(resolve(alookConfig.root, 'src/db-query-check/test/analyze.test.mjs')))
+  assert.ok(selfTests.includes(resolve(alookConfig.root, 'scripts/db-query-check/regressions/historical-plans.test.mjs')))
+  assert.ok(normalizedSelfTests.some(file => file.endsWith('/src/db-query-check/test/analyze.test.mjs')))
+  assert.ok(normalizedSelfTests.some(file => file.endsWith('/scripts/db-query-check/regressions/historical-plans.test.mjs')))
 })
 
 test('repository SQL through the Better Auth SQLite dialect keeps its own unknown origin', async t => {

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest"
 import { readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { compileSourceDrizzle, sourceHook } from "@alook/db-query-check"
+import { compileSourceDrizzle, sourceHook } from "./lib.mjs"
 import * as operators from "../../src/shared/node_modules/drizzle-orm"
 import { createDb } from "../../src/shared/src/db"
 import { createMigratedDb } from "../../src/shared/test/helpers/migrated-db"

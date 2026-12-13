@@ -58,16 +58,17 @@ export function resolveDependencyVersions(root, dependencyManifests = []) {
   const versions = {}
   for (const spec of dependencyManifests) {
     const fromManifest = resolve(root, spec.from)
+    const keyFor = packageName => (spec.keyPrefix ? `${spec.keyPrefix}:${packageName}` : packageName)
     if (Array.isArray(spec.packages)) {
       for (const packageName of spec.packages) {
-        versions[packageName] = resolveVersionFrom(fromManifest, packageName)
+        versions[keyFor(packageName)] = resolveVersionFrom(fromManifest, packageName)
       }
     }
     if (Array.isArray(spec.chain) && spec.chain.length > 0) {
       let currentRequire = createRequire(fromManifest)
       for (const packageName of spec.chain) {
         const entry = currentRequire.resolve(packageName)
-        versions[packageName] = readPackageVersionFromEntry(entry, packageName)
+        versions[keyFor(packageName)] = readPackageVersionFromEntry(entry, packageName)
         currentRequire = createRequire(entry)
       }
     }

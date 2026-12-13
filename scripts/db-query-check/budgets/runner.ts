@@ -1,5 +1,5 @@
 import type Sqlite from "better-sqlite3"
-import { explainQueryPlan } from "@alook/db-query-check"
+import { explainQueryPlan } from "../lib.mjs"
 
 export type HotPathPresetName = "ci" | "bench"
 

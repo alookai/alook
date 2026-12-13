@@ -284,7 +284,9 @@ export function analyzeQuery(
     const prefixes = unscopedSearches(db, sql, result.plan, schema, bytecode, params, roots, options)
     result.unscopedSearches = prefixes.risks
     if (prefixes.bounded.length) result.boundedSearches = prefixes.bounded
-    result.correlatedExistsRisks = correlatedExistsInScanRisks(db, bytecode, roots, result.plan, params)
+    result.correlatedExistsRisks = correlatedExistsInScanRisks(db, bytecode, roots, result.plan, params, {
+      maxStreamLimit: options.maxCorrelatedExistsStreamLimit,
+    })
     const firstSubprogram = bytecode.findIndex((row, index) => index > 0 && row.addr === 0)
     const subprogramCanIncrement = firstSubprogram >= 0 && bytecode.slice(firstSubprogram).some(row => row.opcode === 'FkCounter' && row.p2 > 0)
     let cursors = new Map()

@@ -1,13 +1,10 @@
 export {
-  DEFAULT_EXPECTED_SQLITE_VERSION,
   defineDbQueryCheckConfig,
   loadSqlite,
-  walkMatchingFiles,
 } from './config.mjs'
 
 export {
   analyzeQuery,
-  bindShape,
   foreignKeyQueries,
   normalizedSql,
   openMigratedDatabase,
@@ -26,16 +23,15 @@ export {
   replacePositionalPlaceholders,
 } from './scaling-probe.mjs'
 
-export { inventoryQueries, productionFile, sourceFrames } from './harness/inventory.mjs'
+export { inventoryQueries, sourceFrames } from './harness/inventory.mjs'
 export { compileSourceDrizzle } from './harness/source-compile.mjs'
 export { sourceHook, instrumentModule, registerQuerySource, querySource } from './harness/source-context.mjs'
-export { batchSourceHook, createCapture, instrumentDatabase, prepareBatchStatement } from './harness/capture.mjs'
+export { createCapture, instrumentDatabase, prepareBatchStatement } from './harness/capture.mjs'
 export { createKyselyBetterAuthTracer, instrumentKyselyBetterAuthQueries } from './harness/kysely-tracer.mjs'
 export { selectFilteredDbTestFiles } from './harness/select-tests.mjs'
 export { createVitestConfig } from './harness/vitest-config.mjs'
 export { verifyWorkspacePackages } from './harness/workspace.mjs'
 export {
-  CACHE_SCHEMA_VERSION,
   collectBackendTestFiles,
   collectCheckerFiles,
   computeInputFingerprint,
@@ -44,7 +40,6 @@ export {
   materializeCachedOutput,
   readValidCacheHit,
   resolveDependencyVersions,
-  resolveSqliteCliVersion,
   writeCacheEntry,
 } from './harness/cache.mjs'
 export { buildReport, markdownReport } from './harness/report.mjs'

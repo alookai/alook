@@ -1,4 +1,4 @@
-import { createVitestConfig } from '@alook/db-query-check'
+import { createVitestConfig } from './lib.mjs'
 import shared from '../../src/shared/vitest.config.mts'
 import web from '../../src/web/vitest.config.mts'
 import auth from '../../src/web/auth/vitest.config.mts'

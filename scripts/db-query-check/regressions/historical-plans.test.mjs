@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
-import { analyzeQuery, openMigratedDatabase } from '@alook/db-query-check'
+import { analyzeQuery, openMigratedDatabase } from '../lib.mjs'
 import { alookConfig } from '../config.mjs'
 
 function openAlookDb(t) {

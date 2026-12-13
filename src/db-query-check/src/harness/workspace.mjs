@@ -19,10 +19,16 @@ export function verifyWorkspacePackages(root) {
   if (!packages.length || byName.size !== packages.length) {
     throw new Error('Workspace manifest must identify distinct local packages')
   }
+  const consumers = [...packages]
+  const rootManifestPath = resolve(root, 'package.json')
+  if (existsSync(rootManifestPath)) {
+    consumers.unshift({ directory: '.', ...JSON.parse(readFileSync(rootManifestPath, 'utf8')) })
+  }
   const links = []
   const failures = []
-  for (const pkg of packages) {
-    const require = createRequire(resolve(root, pkg.directory, 'package.json'))
+  for (const pkg of consumers) {
+    const manifestFile = pkg.directory === '.' ? rootManifestPath : resolve(root, pkg.directory, 'package.json')
+    const require = createRequire(manifestFile)
     const dependencies = { ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies, ...pkg.peerDependencies }
     for (const name of Object.keys(dependencies).filter(dep => byName.has(dep))) {
       const expected = byName.get(name).directory

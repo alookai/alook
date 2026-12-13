@@ -1,10 +1,10 @@
 import { fileURLToPath } from 'node:url'
-import { createKyselyBetterAuthTracer, defineDbQueryCheckConfig } from '@alook/db-query-check'
+import { createKyselyBetterAuthTracer, defineDbQueryCheckConfig } from './lib.mjs'
 import { isDbQueryCheckPath } from '../ci/runners/changed-scopes.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 
-export function isWebNodeTestFile(relPath) {
+function isWebNodeTestFile(relPath) {
   return (
     /^src\/web\/src\/.+\.test\.tsx?$/.test(relPath)
     && !/\.dom\.test\.tsx?$/.test(relPath)
@@ -74,6 +74,7 @@ export const alookConfig = defineDbQueryCheckConfig({
       'scripts/db-query-check',
     ],
     extraCheckerFiles: [
+      'src/db-query-check/package.json',
       'scripts/ci/runners/changed-scopes.mjs',
       'scripts/workspace-packages.mjs',
       'vitest.shared.mts',
@@ -101,6 +102,7 @@ export const alookConfig = defineDbQueryCheckConfig({
     dependencyManifests: [
       { from: 'package.json', packages: ['typescript', 'vitest'] },
       { from: 'src/shared/package.json', packages: ['better-sqlite3', 'drizzle-orm'] },
+      { from: 'src/db-query-check/package.json', keyPrefix: '@alook/db-query-check', packages: ['better-sqlite3', 'drizzle-orm', 'typescript', 'vitest'] },
       { from: 'src/web/package.json', chain: ['better-auth', '@better-auth/kysely-adapter', 'kysely'] },
     ],
   },
