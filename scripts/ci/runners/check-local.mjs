@@ -45,7 +45,7 @@ export function localCheckCommands(plan) {
   if (plan.suites.unit_tasks.length || plan.suites.ci_contracts?.length) {
     commands.push(["node", "scripts/ci/runners/run-unit-tests.mjs", "--plan", ".ci/local-execution-plan.json"])
   }
-  if (plan.suites.static.some((name) => ["@alook/web", "@alook/shared", "@alook/ws-do"].includes(name))) {
+  if (plan.suites.static.some((name) => ["@alook/web", "@alook/api", "@alook/shared", "@alook/ws-do"].includes(name))) {
     commands.push(["pnpm", "typegrep:ws"])
   }
   if (plan.suites.static.some((name) => ["@alook/agent-driver", "@alook/daemon"].includes(name))) {

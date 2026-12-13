@@ -23,6 +23,6 @@ The command writes `.ci/db-query-check/report.json` and `report.md`. It exits no
 
 ## What it checks
 
-- **Source inventory & coverage**: TypeScript typechecker enumerates DB method calls across backend packages (`src/shared`, `src/web`, `src/web/auth`, `src/ws-do`, `src/email-worker`, `src/queue-worker`) while keeping raw/URL imports and optional chains safe.
+- **Source inventory & coverage**: TypeScript typechecker enumerates DB method calls across backend packages (`src/shared`, `src/web`, `src/web/auth`, `src/api`, `src/ws-do`, `src/email-worker`, `src/queue-worker`) while keeping raw/URL imports and optional chains safe.
 - **VDBE bytecode & D1 parity**: Applies repository migrations to in-memory SQLite (`3.53.2`), inspects physical B-tree cursors, rejects full table/index scans, low-cardinality / literal-NULL prefix seeks, `OFFSET`, post-seek PK filters, Cartesian joins, STAT4 partial-index bind-peeking regressions, `IN (...) + IS NULL` planner traps, and correlated `EXISTS` inside unbounded scans.
 - **Scaling probe**: Uses generic `TEMP VIEW` row-read counters with plan-parity verification plus `sqlite3 .stats` VM step counters to verify O(1) scaling independent of backlog size.

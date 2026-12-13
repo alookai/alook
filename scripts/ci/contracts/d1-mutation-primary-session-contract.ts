@@ -3,10 +3,25 @@ import { dirname, relative, resolve, sep } from "node:path"
 import ts from "typescript"
 
 export const MUTATION_HTTP_METHODS = ["POST", "PUT", "PATCH", "DELETE"] as const
-export type MutationHttpMethod = (typeof MUTATION_HTTP_METHODS)[number]
+export type MutationHttpMethod = (typeof MUTATION_HTTP_METHODS)[number] | "ALL"
 
-const DB_MODULE_REPO_PATH = "src/web/src/lib/db.ts"
+const MUTATION_METHOD_SET = new Set<string>([...MUTATION_HTTP_METHODS, "ALL"])
+const HONO_MUTATION_CALL_METHODS: Readonly<Record<string, MutationHttpMethod>> = {
+  post: "POST",
+  put: "PUT",
+  patch: "PATCH",
+  delete: "DELETE",
+  all: "ALL",
+}
+
+const DB_MODULE_REPO_PATHS = new Set<string>([
+  "src/web/src/lib/db.ts",
+  "src/api/src/services/db.ts",
+  "src/api/src/services/index.ts",
+])
 const WEB_SRC_REPO_PREFIX = "src/web/src/"
+const API_ROUTES_REPO_PREFIX = "src/api/src/routes/"
+const TEST_OR_DECL_RE = /\.(?:test|spec)\.tsx?$|\.d\.ts$/
 
 export interface MutationReadSessionSite {
   key: string
@@ -31,11 +46,22 @@ function toPosixPath(filePath: string): string {
   return filePath.split(sep).join("/")
 }
 
-function listRouteFiles(directory: string): string[] {
+function listNextRouteFiles(directory: string): string[] {
+  if (!existsSync(directory)) return []
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const fullPath = resolve(directory, entry.name)
-    if (entry.isDirectory()) return listRouteFiles(fullPath)
+    if (entry.isDirectory()) return listNextRouteFiles(fullPath)
     return entry.isFile() && entry.name === "route.ts" ? [fullPath] : []
+  })
+}
+
+function listHonoRouteFiles(directory: string): string[] {
+  if (!existsSync(directory)) return []
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const fullPath = resolve(directory, entry.name)
+    if (entry.isDirectory()) return listHonoRouteFiles(fullPath)
+    if (!entry.isFile() || !entry.name.endsWith(".ts") || TEST_OR_DECL_RE.test(entry.name)) return []
+    return [fullPath]
   })
 }
 
@@ -51,6 +77,9 @@ function resolveImportToRepoPath(
   virtualFiles?: Readonly<Record<string, string>>,
 ): string | null {
   let candidateBase: string | null = null
+  if (specifier === "@alook/api/services") {
+    return "src/api/src/services/index.ts"
+  }
   if (specifier.startsWith("@/")) {
     candidateBase = `${WEB_SRC_REPO_PREFIX}${specifier.slice(2)}`
   } else if (specifier.startsWith(".")) {
@@ -71,8 +100,11 @@ function resolveImportToRepoPath(
     if (virtualFiles && Object.hasOwn(virtualFiles, candidate)) return candidate
     if (!virtualFiles && existsSync(resolve(root, candidate))) return candidate
   }
-  if (candidateBase === "src/web/src/lib/db" || candidateBase === DB_MODULE_REPO_PATH) {
-    return DB_MODULE_REPO_PATH
+  if (candidateBase === "src/web/src/lib/db" || candidateBase === "src/web/src/lib/db.ts") {
+    return "src/web/src/lib/db.ts"
+  }
+  if (candidateBase === "src/api/src/services/db" || candidateBase === "src/api/src/services/db.ts") {
+    return "src/api/src/services/db.ts"
   }
   return null
 }
@@ -85,11 +117,20 @@ export const READ_ONLY_BROADCAST_SERVER_HELPERS = new Set<string>([
 ])
 
 function isServerHelperRepoPath(repoPath: string): boolean {
-  return (
-    repoPath.startsWith("src/web/src/lib/community/")
-    && repoPath.endsWith(".server.ts")
-    && !READ_ONLY_BROADCAST_SERVER_HELPERS.has(repoPath)
-  )
+  if (READ_ONLY_BROADCAST_SERVER_HELPERS.has(repoPath)) return false
+  if (repoPath.startsWith("src/web/src/lib/community/") && repoPath.endsWith(".server.ts")) {
+    return true
+  }
+  if (
+    (repoPath.startsWith("src/api/src/services/")
+      || repoPath.startsWith("src/api/src/middleware/")
+      || repoPath.startsWith(API_ROUTES_REPO_PREFIX))
+    && repoPath.endsWith(".ts")
+    && !TEST_OR_DECL_RE.test(repoPath)
+  ) {
+    return true
+  }
+  return false
 }
 
 function parseModule(
@@ -119,23 +160,22 @@ function parseModule(
       )
       if (!targetRepoPath) continue
 
-      if (targetRepoPath === DB_MODULE_REPO_PATH && clause.namedBindings) {
+      const isDbModule = DB_MODULE_REPO_PATHS.has(targetRepoPath)
+      const isServerHelper = isServerHelperRepoPath(targetRepoPath)
+
+      if (clause.namedBindings) {
         if (ts.isNamedImports(clause.namedBindings)) {
           for (const element of clause.namedBindings.elements) {
             if (element.isTypeOnly) continue
             const importedName = (element.propertyName ?? element.name).text
-            if (importedName === "getDb") {
+            if (isDbModule && importedName === "getDb") {
               getDbAliases.add(element.name.text)
+            } else if (isServerHelper) {
+              importedServerSymbols.set(element.name.text, { targetRepoPath, importedName })
             }
           }
-        } else if (ts.isNamespaceImport(clause.namedBindings)) {
+        } else if (isDbModule && ts.isNamespaceImport(clause.namedBindings)) {
           dbNamespaceAliases.add(clause.namedBindings.name.text)
-        }
-      } else if (isServerHelperRepoPath(targetRepoPath) && clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
-        for (const element of clause.namedBindings.elements) {
-          if (element.isTypeOnly) continue
-          const importedName = (element.propertyName ?? element.name).text
-          importedServerSymbols.set(element.name.text, { targetRepoPath, importedName })
         }
       }
       continue
@@ -245,6 +285,84 @@ function isNonExecutableIdentifier(node: ts.Identifier): boolean {
   return false
 }
 
+function extractStaticString(node: ts.Expression | undefined): string | null {
+  if (!node) return null
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text
+  return null
+}
+
+function extractHonoOnMutationMethods(node: ts.Expression | undefined): MutationHttpMethod[] {
+  if (!node) return []
+  const single = extractStaticString(node)
+  if (single) {
+    const upper = single.toUpperCase()
+    return MUTATION_METHOD_SET.has(upper) ? [upper as MutationHttpMethod] : []
+  }
+  if (ts.isArrayLiteralExpression(node)) {
+    const methods: MutationHttpMethod[] = []
+    for (const element of node.elements) {
+      if (!ts.isExpression(element)) continue
+      const text = extractStaticString(element)
+      if (!text) continue
+      const upper = text.toUpperCase()
+      if (MUTATION_METHOD_SET.has(upper) && !methods.includes(upper as MutationHttpMethod)) {
+        methods.push(upper as MutationHttpMethod)
+      }
+    }
+    return methods
+  }
+  return []
+}
+
+interface MutationEntryPoint {
+  key: string
+  method: MutationHttpMethod
+  mod: ParsedModuleInfo
+  nodes: ts.Node[]
+  symbolName: string
+}
+
+function collectHonoMutationEntryPoints(routeFile: string, mod: ParsedModuleInfo): MutationEntryPoint[] {
+  const entries: MutationEntryPoint[] = []
+
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const calleeName = node.expression.name.text
+      const directMethod = HONO_MUTATION_CALL_METHODS[calleeName]
+      if (directMethod) {
+        const staticPath = extractStaticString(node.arguments[0])
+        const handlerArgs = staticPath !== null ? node.arguments.slice(1) : [...node.arguments]
+        if (handlerArgs.length > 0) {
+          entries.push({
+            key: staticPath ? `${routeFile}:${directMethod}:${staticPath}` : `${routeFile}:${directMethod}`,
+            method: directMethod,
+            mod,
+            nodes: handlerArgs,
+            symbolName: staticPath ? `.${calleeName}("${staticPath}")` : `.${calleeName}()`,
+          })
+        }
+      } else if (calleeName === "on" && node.arguments.length >= 3) {
+        const methods = extractHonoOnMutationMethods(node.arguments[0])
+        const staticPath = extractStaticString(node.arguments[1])
+        const handlerArgs = node.arguments.slice(2)
+        for (const method of methods) {
+          entries.push({
+            key: staticPath ? `${routeFile}:${method}:${staticPath}` : `${routeFile}:${method}`,
+            method,
+            mod,
+            nodes: handlerArgs,
+            symbolName: staticPath ? `.on("${method}", "${staticPath}")` : `.on("${method}")`,
+          })
+        }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+
+  visit(mod.sourceFile)
+  return entries
+}
+
 export function scanMutationReadSessionSites(
   root: string,
   virtualFiles?: Readonly<Record<string, string>>,
@@ -269,113 +387,134 @@ export function scanMutationReadSessionSites(
     return parsed
   }
 
-  const routeRepoPaths = virtualFiles
+  const nextRouteRepoPaths = virtualFiles
     ? Object.keys(virtualFiles)
         .filter((file) => file.startsWith("src/web/src/app/api/") && file.endsWith("/route.ts"))
         .sort()
-    : listRouteFiles(resolve(root, "src/web/src/app/api"))
+    : listNextRouteFiles(resolve(root, "src/web/src/app/api"))
         .map((fullPath) => toPosixPath(relative(root, fullPath)))
         .sort()
 
-  const sites: MutationReadSessionSite[] = []
+  const honoRouteRepoPaths = virtualFiles
+    ? Object.keys(virtualFiles)
+        .filter((file) => file.startsWith(API_ROUTES_REPO_PREFIX) && file.endsWith(".ts") && !TEST_OR_DECL_RE.test(file))
+        .sort()
+    : listHonoRouteFiles(resolve(root, API_ROUTES_REPO_PREFIX))
+        .map((fullPath) => toPosixPath(relative(root, fullPath)))
+        .sort()
 
-  for (const routeFile of routeRepoPaths) {
-    const routeModule = loadModule(routeFile)
-    if (!routeModule) continue
+  const sitesByKey = new Map<string, MutationReadSessionSite>()
 
-    const mutationEntryPoints: Array<{ method: MutationHttpMethod; mod: ParsedModuleInfo; node: ts.Node; symbolName: string }> = []
+  const resolveExportTarget = (
+    mod: ParsedModuleInfo,
+    exportName: string,
+    seen = new Set<string>(),
+  ): { mod: ParsedModuleInfo; node: ts.Node; symbolName: string } | null => {
+    const key = `${mod.repoPath}:${exportName}`
+    if (seen.has(key)) return null
+    seen.add(key)
 
-    const resolveExportTarget = (
-      mod: ParsedModuleInfo,
-      exportName: string,
-      seen = new Set<string>(),
-    ): { mod: ParsedModuleInfo; node: ts.Node; symbolName: string } | null => {
-      const key = `${mod.repoPath}:${exportName}`
-      if (seen.has(key)) return null
-      seen.add(key)
+    const localNode = mod.exportedDeclarations.get(exportName)
+    if (localNode) return { mod, node: localNode, symbolName: exportName }
 
-      const localNode = mod.exportedDeclarations.get(exportName)
-      if (localNode) return { mod, node: localNode, symbolName: exportName }
+    const reexport = mod.reexportedSymbols.get(exportName)
+    if (!reexport) return null
+    const targetMod = loadModule(reexport.targetRepoPath)
+    if (!targetMod) return null
+    return resolveExportTarget(targetMod, reexport.exportedName, seen)
+  }
 
-      const reexport = mod.reexportedSymbols.get(exportName)
-      if (!reexport) return null
-      const targetMod = loadModule(reexport.targetRepoPath)
-      if (!targetMod) return null
-      return resolveExportTarget(targetMod, reexport.exportedName, seen)
+  const inspectEntryPoint = (routeFile: string, entry: MutationEntryPoint) => {
+    const visitedNodes = new Set<string>()
+    let match: { sourceFile: string; via: string } | null = null
+
+    const inspectNode = (mod: ParsedModuleInfo, node: ts.Node, symbolName: string) => {
+      const visitKey = `${mod.repoPath}:${symbolName}:${node.pos}`
+      if (visitedNodes.has(visitKey) || match) return
+      visitedNodes.add(visitKey)
+
+      const walk = (current: ts.Node) => {
+        if (match) return
+        if (ts.isTypeNode(current) || ts.isTypeAliasDeclaration(current) || ts.isInterfaceDeclaration(current)) {
+          return
+        }
+
+        if (ts.isCallExpression(current)) {
+          if (isGetDbCall(current, mod)) {
+            match = { sourceFile: mod.repoPath, via: `${symbolName} -> getDb()` }
+            return
+          }
+          if (isFirstUnconstrainedCall(current)) {
+            match = { sourceFile: mod.repoPath, via: `${symbolName} -> withSession("first-unconstrained")` }
+            return
+          }
+        }
+
+        if (ts.isIdentifier(current) && !isNonExecutableIdentifier(current)) {
+          const name = current.text
+          const localTarget = mod.localDeclarations.get(name)
+          if (localTarget && localTarget !== node) {
+            inspectNode(mod, localTarget, name)
+            if (match) return
+          }
+          const importedServer = mod.importedServerSymbols.get(name)
+          if (importedServer) {
+            const targetMod = loadModule(importedServer.targetRepoPath)
+            const resolved = targetMod ? resolveExportTarget(targetMod, importedServer.importedName) : null
+            if (resolved) {
+              inspectNode(resolved.mod, resolved.node, resolved.symbolName)
+              if (match) return
+            }
+          }
+        }
+
+        ts.forEachChild(current, walk)
+      }
+
+      walk(node)
     }
 
+    for (const node of entry.nodes) {
+      inspectNode(entry.mod, node, entry.symbolName)
+      if (match) break
+    }
+
+    if (match && !sitesByKey.has(entry.key)) {
+      const found = match as { sourceFile: string; via: string }
+      sitesByKey.set(entry.key, {
+        key: entry.key,
+        routeFile,
+        method: entry.method,
+        sourceFile: found.sourceFile,
+        via: found.via,
+      })
+    }
+  }
+
+  for (const routeFile of nextRouteRepoPaths) {
+    const routeModule = loadModule(routeFile)
+    if (!routeModule) continue
     for (const method of MUTATION_HTTP_METHODS) {
       const target = resolveExportTarget(routeModule, method)
       if (target) {
-        mutationEntryPoints.push({ method, ...target })
-      }
-    }
-
-    for (const entry of mutationEntryPoints) {
-      const { method } = entry
-      const visitedNodes = new Set<string>()
-      let match: { sourceFile: string; via: string } | null = null
-
-      const inspectNode = (mod: ParsedModuleInfo, node: ts.Node, symbolName: string) => {
-        const visitKey = `${mod.repoPath}:${symbolName}:${node.pos}`
-        if (visitedNodes.has(visitKey) || match) return
-        visitedNodes.add(visitKey)
-
-        const walk = (current: ts.Node) => {
-          if (match) return
-          if (ts.isTypeNode(current) || ts.isTypeAliasDeclaration(current) || ts.isInterfaceDeclaration(current)) {
-            return
-          }
-
-          if (ts.isCallExpression(current)) {
-            if (isGetDbCall(current, mod)) {
-              match = { sourceFile: mod.repoPath, via: `${symbolName} -> getDb()` }
-              return
-            }
-            if (isFirstUnconstrainedCall(current)) {
-              match = { sourceFile: mod.repoPath, via: `${symbolName} -> withSession("first-unconstrained")` }
-              return
-            }
-          }
-
-          if (ts.isIdentifier(current) && !isNonExecutableIdentifier(current)) {
-            const name = current.text
-            const localTarget = mod.localDeclarations.get(name)
-            if (localTarget && localTarget !== node) {
-              inspectNode(mod, localTarget, name)
-              if (match) return
-            }
-            const importedServer = mod.importedServerSymbols.get(name)
-            if (importedServer) {
-              const targetMod = loadModule(importedServer.targetRepoPath)
-              const resolved = targetMod ? resolveExportTarget(targetMod, importedServer.importedName) : null
-              if (resolved) {
-                inspectNode(resolved.mod, resolved.node, resolved.symbolName)
-                if (match) return
-              }
-            }
-          }
-
-          ts.forEachChild(current, walk)
-        }
-
-        walk(node)
-      }
-
-      inspectNode(entry.mod, entry.node, entry.symbolName)
-
-      if (match) {
-        const found = match as { sourceFile: string; via: string }
-        sites.push({
+        inspectEntryPoint(routeFile, {
           key: `${routeFile}:${method}`,
-          routeFile,
           method,
-          sourceFile: found.sourceFile,
-          via: found.via,
+          mod: target.mod,
+          nodes: [target.node],
+          symbolName: target.symbolName,
         })
       }
     }
   }
 
-  return sites.sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0))
+  for (const routeFile of honoRouteRepoPaths) {
+    const routeModule = loadModule(routeFile)
+    if (!routeModule) continue
+    for (const entry of collectHonoMutationEntryPoints(routeFile, routeModule)) {
+      inspectEntryPoint(routeFile, entry)
+    }
+  }
+
+  return [...sitesByKey.values()].sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0))
 }

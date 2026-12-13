@@ -13,6 +13,7 @@ export const SERVICE_FAILURE_CLAIM_PATH = resolve(AUTH_DIR, "service-failure-cla
 
 export const SINGLE_RUNTIME = true
 export const WEB_URL = process.env.ALOOK_SERVER_URL || "http://localhost:3000"
+export const API_URL = process.env.DEV_API_URL || "http://localhost:8791"
 export const QUEUE_URL = "http://localhost:8790"
 
 export function resolveWsUrl({
@@ -55,9 +56,9 @@ export const MACHINE_WS_URL = resolveMachineWsUrl({
   singleRuntime: SINGLE_RUNTIME,
 })
 
-export function requiredE2EZones(input = process.env.ALOOK_E2E_ZONES): Array<"web" | "blog"> {
-  const zones: unknown = input === undefined ? ["web", "blog"] : JSON.parse(input)
+export function requiredE2EZones(input = process.env.ALOOK_E2E_ZONES): Array<"web" | "blog" | "api"> {
+  const zones: unknown = input === undefined ? ["web", "blog", "api"] : JSON.parse(input)
   if (!Array.isArray(zones) || !zones.includes("web") || new Set(zones).size !== zones.length
-    || zones.some(zone => zone !== "web" && zone !== "blog")) throw new Error("Invalid E2E service zones")
+    || zones.some(zone => zone !== "web" && zone !== "blog" && zone !== "api")) throw new Error("Invalid E2E service zones")
   return zones
 }

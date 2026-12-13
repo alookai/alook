@@ -3,6 +3,7 @@ import net from "node:net"
 import type { AddressInfo } from "node:net"
 import { afterEach, describe, expect, it } from "vitest"
 import {
+  API_EXACT_ROUTES,
   BLOG_ROUTE_PREFIXES,
   createZoneIngress,
   selectZone,
@@ -28,6 +29,8 @@ async function listen(server: http.Server): Promise<number> {
 describe("development zone selection", () => {
   it("matches the approved Cloudflare route prefixes exactly", () => {
     expect(BLOG_ROUTE_PREFIXES).toEqual(["/blog", "/og/blog", "/guides", "/tutorials", "/usecases"])
+    expect(API_EXACT_ROUTES).toEqual(["/api/health"])
+    expect(selectZone("/api/health")).toBe("api")
     expect([
       "/blog",
       "/blog/post?draft=1",
@@ -150,5 +153,47 @@ describe("development zone selection", () => {
 
     expect(result).toContain("101 Switching Protocols")
     expect(result).toContain("ping")
+  })
+
+  it("dispatches /api/health to the api backend when configured and falls back to main when omitted", async () => {
+    const makeHealthBackend = (owner: string) =>
+      http.createServer((_request, response) => {
+        response.writeHead(200, { "content-type": "application/json", "x-owner": owner })
+        response.end(JSON.stringify({ status: "ok" }))
+      })
+
+    const mainPort = await listen(makeHealthBackend("main"))
+    const blogPort = await listen(makeHealthBackend("blog"))
+    const apiPort = await listen(makeHealthBackend("api"))
+
+    const withApi = createZoneIngress({
+      port: 0,
+      backends: {
+        main: { hostname: "127.0.0.1", port: mainPort },
+        blog: { hostname: "127.0.0.1", port: blogPort },
+        api: { hostname: "127.0.0.1", port: apiPort },
+      },
+    })
+    await withApi.listen()
+    closers.push(() => withApi.close())
+    const withApiPort = (withApi.server.address() as AddressInfo).port
+    const apiRes = await fetch(`http://127.0.0.1:${withApiPort}/api/health`)
+    expect(apiRes.status).toBe(200)
+    expect(apiRes.headers.get("x-owner")).toBe("api")
+    await expect(apiRes.json()).resolves.toEqual({ status: "ok" })
+
+    const withoutApi = createZoneIngress({
+      port: 0,
+      backends: {
+        main: { hostname: "127.0.0.1", port: mainPort },
+        blog: { hostname: "127.0.0.1", port: blogPort },
+      },
+    })
+    await withoutApi.listen()
+    closers.push(() => withoutApi.close())
+    const withoutApiPort = (withoutApi.server.address() as AddressInfo).port
+    const fallbackRes = await fetch(`http://127.0.0.1:${withoutApiPort}/api/health`)
+    expect(fallbackRes.status).toBe(200)
+    expect(fallbackRes.headers.get("x-owner")).toBe("main")
   })
 })

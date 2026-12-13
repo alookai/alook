@@ -18,6 +18,7 @@ export default defineConfig({
       "src/ws-do",
       "src/page-host",
       "src/queue-worker",
+      "src/api",
       "src/app",
       "tests/utils",
       "scripts/ci",
@@ -26,6 +27,7 @@ export default defineConfig({
       "src/email-worker/vitest.runtime.config.mts",
       "src/queue-worker/vitest.runtime.config.mts",
       "src/web/vitest.runtime.config.mts",
+      "src/api/vitest.runtime.config.mts",
     ],
     coverage: {
       provider: "istanbul",

@@ -552,7 +552,7 @@ function planClass({ full, benchmarkOnly, docsOnly, blogPathsOnly, authPathsOnly
 
 function browserZonesForSpecs(specs, manifest) {
   const names = specs.map(spec => spec.replace(/^src\/test\/e2e-ui\//, ""))
-  return names.length ? ["web", ...(names.includes(manifest.ui.all) || names.some(spec => manifest.ui.contracts.blog.includes(spec)) ? ["blog"] : [])] : []
+  return names.length ? ["web", ...(names.includes(manifest.ui.all) || names.some(spec => manifest.ui.contracts.blog.includes(spec)) ? ["blog"] : []), "api"] : []
 }
 
 export function buildExecutionPlan(inputChanges, options = {}) {

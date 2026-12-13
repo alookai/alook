@@ -20,11 +20,11 @@ import { readFileSync } from "node:fs"
 const ROOT = new URL("../../..", import.meta.url).pathname.replace(/\/$/, "")
 
 const PATTERN_LITERAL = 'type:\\s*"community:'
-const LITERAL_PATHS = ["src/web/src/app/api/community", "src/ws-do/src"]
+const LITERAL_PATHS = ["src/web/src/app/api/community", "src/api/src", "src/ws-do/src"]
 
 const PATTERN_AS_NEVER =
   "(broadcastToUser(?:Safe)?|fanOutToChannel|fanOutToDM|fanOutToServerMembers)\\([^)]*as never"
-const AS_NEVER_PATHS = ["src/web/src"]
+const AS_NEVER_PATHS = ["src/web/src", "src/api/src"]
 
 function runRg(pattern, paths, { multiline = false } = {}) {
   const args = [

@@ -24,6 +24,7 @@ const ALLOWED_EXTERNAL_SPECIFIER_PATTERNS = [
 const FORBIDDEN_LITERALS = [
   "src/shared",
   "src/web",
+  "src/api",
   "src/ws-do",
   "src/email-worker",
   "src/queue-worker",
