@@ -12,8 +12,9 @@ export type InlineMarkdownNode =
 const INLINE_MD_TRIGGER_RE = /[`*_~\\]/
 const DISABLED_CONSTRUCTS = [
   "autolink", "blockQuote", "characterReference", "codeFenced", "codeIndented", "definition",
-  "gfmAutolinkLiteral", "gfmTable", "gfmTaskListItemCheck", "hardBreakEscape", "headingAtx",
-  "htmlFlow", "htmlText", "labelStartImage", "labelStartLink", "list", "setextUnderline", "thematicBreak",
+  "gfmFootnoteCall", "gfmFootnoteDefinition", "gfmPotentialFootnoteCall", "hardBreakEscape",
+  "headingAtx", "htmlFlow", "htmlText", "labelEnd", "labelStartImage", "labelStartLink",
+  "list", "setextUnderline", "table", "tasklistCheck", "thematicBreak",
 ]
 const inlineOnlyDisablePlugin: Plugin<[], Root> = function (this: import("unified").Processor) {
   ;((this.data() as { micromarkExtensions?: unknown[] }).micromarkExtensions ??= []).push({ disable: { null: DISABLED_CONSTRUCTS } })
@@ -47,8 +48,9 @@ export function hasInlineMarkdownSyntax(text: string): boolean {
 export function parseInlineMarkdown(text: string): InlineMarkdownNode[] {
   if (!text) return []
   if (!INLINE_MD_TRIGGER_RE.test(text)) return [{ type: "text", value: text }]
-  const tree = processor.runSync(processor.parse(text.replace(/\r?\n+/g, " "))) as MdastLike
+  const normalized = text.replace(/\r?\n+/g, " ")
+  const tree = processor.runSync(processor.parse(normalized)) as MdastLike
   const out: InlineMarkdownNode[] = []
   if (tree.children) collectInlineNodes(tree.children, out)
-  return out
+  return out.length > 0 ? out : [{ type: "text", value: normalized }]
 }

@@ -185,12 +185,6 @@ describe("ForumPostItem layout", () => {
     expect(titleText.querySelector("strong")).toHaveTextContent("OpenNext")
     expect(titleText.querySelector("em")).toHaveTextContent("worker")
     expect(titleText.querySelector("del")).toHaveTextContent("legacy")
-    expect(Array.from(titleText.querySelectorAll("*"), (el) => el.tagName)).toEqual([
-      "CODE",
-      "STRONG",
-      "CODE",
-      "EM",
-      "DEL",
-    ])
+    expect(Array.from(titleText.querySelectorAll("*"), (el) => el.tagName)).toEqual(["CODE", "STRONG", "CODE", "EM", "DEL"])
   })
 })

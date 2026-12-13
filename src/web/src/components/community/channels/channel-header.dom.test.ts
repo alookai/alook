@@ -358,12 +358,7 @@ describe("ChannelHeader hierarchy navigation", () => {
       expect(label.querySelector("strong")).toHaveTextContent("OpenNext")
       expect(label.querySelector("em")).toHaveTextContent("alook-web")
       expect(label.querySelector("del")).toHaveTextContent("legacy")
-      expect(Array.from(label.querySelectorAll("*"), (el) => el.tagName)).toEqual([
-        "CODE",
-        "STRONG",
-        "EM",
-        "DEL",
-      ])
+      expect(Array.from(label.querySelectorAll("*"), (el) => el.tagName)).toEqual(["CODE", "STRONG", "EM", "DEL"])
       view.unmount()
     }
     for (const kind of ["text", "forum"] as const) {
