@@ -305,15 +305,7 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
 }) {
   const retryContext = useWorkTurnRetry()
   const segments = useMemo(() => groupTurnSegments(blocks), [blocks])
-  const hasLiveChildIndicator = useMemo(() => {
-    if (!streaming) return false
-    return segments.some(
-      (seg) =>
-        (seg.kind === "reasoning" && seg.isLast)
-        || (seg.kind === "tool_group" && seg.calls.some((call) => call.status === "running")),
-    )
-  }, [segments, streaming])
-  const showTopStreamingRow = streaming && (blocks.length === 0 || !hasLiveChildIndicator)
+  const showTopStreamingRow = streaming && blocks.length === 0
   const effectiveOnRetry = onRetry ?? (retryContext && retryContext.retryableMessageId === messageId ? retryContext.onRetry : undefined)
   const effectiveRetryDisabled = onRetry ? retryDisabled : Boolean(retryContext?.disabled)
   const effectiveRetryDisabledReason = onRetry ? retryDisabledReason : retryContext?.disabledReason

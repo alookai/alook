@@ -141,12 +141,15 @@ vi.mock("@/components/community/channels/conversation-surface", () => ({
     footer,
   }: {
     header: React.ReactNode
-    messageListProps?: { trailingContent?: React.ReactNode }
+    messageListProps?: { alignTop?: boolean; trailingContent?: React.ReactNode }
     footer: React.ReactNode
   }) => {
     mocks.surfaceRenderCount += 1
     return (
-      <div data-testid="mock-conversation-surface">
+      <div
+        data-testid="mock-conversation-surface"
+        data-align-top={String(Boolean(messageListProps?.alignTop))}
+      >
         {header}
         {messageListProps?.trailingContent}
         {footer}
@@ -317,7 +320,9 @@ describe("WorkThreadView (Route B)", () => {
     })
 
     const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
-    expect(view.getByTestId("mock-conversation-surface")).toBeInTheDocument()
+    const surface = view.getByTestId("mock-conversation-surface")
+    expect(surface).toBeInTheDocument()
+    expect(surface).toHaveAttribute("data-align-top", "true")
     expect(view.getByText("Streaming live token…")).toBeInTheDocument()
     expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Steer active turn…")
 

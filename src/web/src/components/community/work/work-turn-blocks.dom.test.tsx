@@ -145,6 +145,45 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
     expect(streamingRow.classList.contains("sm:h-5")).toBe(true)
   })
 
+  it("never prepends work-turn-streaming above existing blocks across reasoning, tools, text_delta, and waiting_input transitions", () => {
+    const view = render(
+      <WorkTurnBlocks
+        messageId="m_cls_guard"
+        streaming
+        blocks={[]}
+      />,
+    )
+    expect(view.container.querySelector('[data-slot="work-turn-streaming"]')).toBeTruthy()
+
+    const reasoning = { kind: "reasoning" as const, text: "Inspecting streaming layout stability." }
+    const runningTool1 = { kind: "tool_call" as const, callId: "t1", name: "Read", category: "read" as const, target: "a.ts", status: "running" as const }
+    const runningTool2 = { kind: "tool_call" as const, callId: "t2", name: "Bash", category: "command" as const, target: "pnpm test", status: "running" as const }
+    const doneTool1 = { ...runningTool1, status: "completed" as const, durationMs: 25 }
+    const doneTool2 = { ...runningTool2, status: "completed" as const, durationMs: 40 }
+    const prose = { kind: "text" as const, text: "Streaming answer prose." }
+
+    const phases: Array<{ streaming: boolean; blocks: Parameters<typeof WorkTurnBlocks>[0]["blocks"] }> = [
+      { streaming: true, blocks: [reasoning] },
+      { streaming: true, blocks: [reasoning, runningTool1, runningTool2] },
+      { streaming: true, blocks: [reasoning, doneTool1, doneTool2] },
+      { streaming: true, blocks: [reasoning, doneTool1, doneTool2, prose] },
+      { streaming: false, blocks: [reasoning, doneTool1, doneTool2, prose] },
+    ]
+
+    for (const phase of phases) {
+      view.rerender(
+        <WorkTurnBlocks
+          messageId="m_cls_guard"
+          streaming={phase.streaming}
+          blocks={phase.blocks}
+        />,
+      )
+      expect(view.container.querySelector('[data-slot="work-turn-streaming"]')).toBeNull()
+      const root = view.container.firstElementChild!
+      expect(root.firstElementChild).toHaveAttribute("data-slot", "work-reasoning")
+    }
+  })
+
   it("clamps >240 char reasoning with Show full thought toggle and collapses reasoning body", () => {
     const longThought = "Inspecting work-thread layout geometry across every mobile breakpoint. ".repeat(6)
     expect(longThought.length).toBeGreaterThan(240)
