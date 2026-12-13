@@ -5,6 +5,7 @@ import { z } from "zod";
 import { PiiPluginSchema, PiiPreviewTextSchema, PiiErrorCodeSchema, PII_MAX_PLUGINS, PII_SOURCE_MAX_BYTES, PII_TEXT_MAX_BYTES, type PiiLocalRequest, type PiiOperation, type PiiRedactionInputSpan, type PiiResult, type PiiSnapshot } from "@alook/shared";
 import { PII_DEFAULTS } from "./defaults.js";
 import { compilePiiSource, PiiError, PiiRunner } from "./evaluator.js";
+import { isTrustedNativeBuiltinSource } from "./native-builtins.js";
 import { computePiiSpans } from "./span-attribution.js";
 
 const storedPlugin = PiiPluginSchema.extend({ source: z.string().min(1).max(PII_SOURCE_MAX_BYTES) });
@@ -178,6 +179,9 @@ export class PiiStore {
     let plugins = this.compiled.get(pipeline);
     if (!plugins) {
       plugins = pipeline.plugins.filter((plugin) => plugin.enabled).map((plugin) => {
+        if (isTrustedNativeBuiltinSource(plugin.id, plugin.source)) {
+          return { id: plugin.id, code: plugin.source };
+        }
         try { return { id: plugin.id, code: compilePiiSource(plugin.source) }; }
         catch { throw new PiiError("PII_INVALID_SOURCE", plugin.id); }
       });
