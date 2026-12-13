@@ -60,6 +60,7 @@ import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-sele
 import { buildTextSelectionQuote, type BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
 import type { ReplyTarget } from "@/lib/community/models/message"
 import { isImeComposingKeyEvent, useWorkEscapeStop } from "@/hooks/community/use-work-escape-stop"
+import { useWorkFooterTrayInset } from "@/hooks/community/use-work-footer-tray-inset"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 import { toastApiError } from "@/lib/api/client"
 import { useUiHandlers } from "@/stores/community"
@@ -143,6 +144,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   })
 
   const composerRef = useRef<ComposerHandle | null>(null)
+  const { bindOverlay: bindFooterOverlay, bindSpacer: bindFooterTraySpacer } = useWorkFooterTrayInset()
   const channelIdRef = useLatestRef(channelId)
   const uploadedIdsRef = useRef<{ channelId: string; map: WeakMap<File, string> }>({ channelId, map: new WeakMap() })
   const pendingNonceRef = useRef<{ channelId: string; fingerprint: string; clientNonce: string } | null>(null)
@@ -644,36 +646,41 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
           active: routeCommitted,
           positioningActive: true,
           alignTop: true,
-          trailingContent:
-            visiblePendingTerminals.length > 0 || showLiveTurn ? (
-              <>
-                {visiblePendingTerminals.map((turn, idx) => (
-                  <WorkPendingTerminalTurnRow
-                    key={turn.turnId}
-                    turn={turn}
-                    thread={thread}
-                    isMobile={isMobile}
-                    onRetryFailed={
-                      !isActive && !showLiveTurn && idx === visiblePendingTerminals.length - 1 && lastRetryableUserPrompt
-                        ? handleRetryFailedTurn
-                        : undefined
-                    }
-                    retryDisabled={retryDisabled}
-                    retryDisabledReason={retryDisabledReason}
-                  />
-                ))}
-                {showLiveTurn && (
-                  <WorkLiveTurnRow
-                    channelId={channelId}
-                    thread={thread}
-                    isMobile={isMobile}
-                    onRetryFailed={lastRetryableUserPrompt ? handleRetryFailedTurn : undefined}
-                    retryDisabled={retryDisabled}
-                    retryDisabledReason={retryDisabledReason}
-                  />
-                )}
-              </>
-            ) : undefined,
+          trailingContent: (
+            <>
+              {visiblePendingTerminals.map((turn, idx) => (
+                <WorkPendingTerminalTurnRow
+                  key={turn.turnId}
+                  turn={turn}
+                  thread={thread}
+                  isMobile={isMobile}
+                  onRetryFailed={
+                    !isActive && !showLiveTurn && idx === visiblePendingTerminals.length - 1 && lastRetryableUserPrompt
+                      ? handleRetryFailedTurn
+                      : undefined
+                  }
+                  retryDisabled={retryDisabled}
+                  retryDisabledReason={retryDisabledReason}
+                />
+              ))}
+              {showLiveTurn && (
+                <WorkLiveTurnRow
+                  channelId={channelId}
+                  thread={thread}
+                  isMobile={isMobile}
+                  onRetryFailed={lastRetryableUserPrompt ? handleRetryFailedTurn : undefined}
+                  retryDisabled={retryDisabled}
+                  retryDisabledReason={retryDisabledReason}
+                />
+              )}
+              <div
+                ref={bindFooterTraySpacer}
+                aria-hidden="true"
+                data-slot="work-footer-tray-spacer"
+                className="pointer-events-none shrink-0"
+              />
+            </>
+          ),
           hero: (
             <div className="flex flex-col items-start gap-2 py-4">
               <div className="grid size-12 place-items-center rounded-xl bg-secondary text-foreground"><ProviderLogo provider={thread.runtime} className="size-6" /></div>
@@ -687,74 +694,84 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
         footer={
           <>
             <WorkLiveSnapshotSync channelId={channelId} thread={thread} machineOnline={machineOnline} currentUserId={currentUser.id} />
-            {(showOfflineBanner || showReconnectingBanner) && (
-              <div
-                role="status"
-                data-testid="work-connection-banner"
-                className="mb-1.5 ml-(--community-composer-inline-start) mr-(--community-composer-inline-end) flex items-start gap-2 rounded-lg border border-warning/40 bg-card px-3 py-1.5 text-xs text-warning shadow-(--e1) sm:items-center"
-              >
-                {showOfflineBanner ? (
-                  <>
-                    <WifiOff className="mt-0.5 size-3.5 shrink-0 sm:mt-0" aria-hidden="true" />
-                    <span className="min-w-0 wrap-break-word sm:truncate">
-                      {activeMachine?.displayName ?? "Machine"} is offline — live session preserved until reconnect
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <RefreshCw className="mt-0.5 size-3.5 shrink-0 animate-spin motion-reduce:animate-none sm:mt-0" aria-hidden="true" />
-                    <span className="min-w-0 wrap-break-word sm:truncate">Reconnecting to live session…</span>
-                  </>
-                )}
-              </div>
-            )}
-            {showThreadError && (
-              <div
-                role="alert"
-                data-testid="work-thread-error-banner"
-                className="mb-1.5 ml-(--community-composer-inline-start) mr-(--community-composer-inline-end) flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border/75 bg-card px-3 py-2.5 text-xs text-card-foreground shadow-(--e1)"
-              >
-                <div className="flex min-w-0 flex-1 items-start gap-2">
-                  <span
-                    aria-hidden="true"
-                    className="grid size-5 shrink-0 place-items-center rounded-md bg-destructive/10 text-destructive"
+            <div
+              ref={bindFooterOverlay}
+              data-slot="work-footer-overlay"
+              className="pointer-events-none absolute inset-x-0 bottom-full z-20 flex h-0 flex-col justify-end overflow-visible"
+            >
+              {(showOfflineBanner || showReconnectingBanner) && (
+                <div className="pointer-events-none pb-1.5">
+                  <div
+                    role="status"
+                    data-testid="work-connection-banner"
+                    className="pointer-events-auto ml-(--community-composer-inline-start) mr-(--community-composer-inline-end) flex items-start gap-2 rounded-lg border border-warning/40 bg-card px-3 py-1.5 text-xs text-warning shadow-(--e1) sm:items-center"
                   >
-                    <AlertCircle className="size-3" />
-                  </span>
-                  <span className="min-w-0 pt-0.5 leading-snug wrap-break-word text-foreground/90">{thread.lastError}</span>
+                    {showOfflineBanner ? (
+                      <>
+                        <WifiOff className="mt-0.5 size-3.5 shrink-0 sm:mt-0" aria-hidden="true" />
+                        <span className="min-w-0 wrap-break-word sm:truncate">
+                          {activeMachine?.displayName ?? "Machine"} is offline — live session preserved until reconnect
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <RefreshCw className="mt-0.5 size-3.5 shrink-0 animate-spin motion-reduce:animate-none sm:mt-0" aria-hidden="true" />
+                        <span className="min-w-0 wrap-break-word sm:truncate">Reconnecting to live session…</span>
+                      </>
+                    )}
+                  </div>
                 </div>
-                {lastRetryableUserPrompt && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    disabled={retryDisabled}
-                    title={retryDisabled ? (retryDisabledReason ?? "Machine offline") : "Retry last prompt"}
-                    data-testid="work-turn-retry-button"
-                    onClick={handleRetryFailedTurn}
-                    className="min-h-11 shrink-0 gap-1 px-2.5 text-xs sm:min-h-7"
+              )}
+              {showThreadError && (
+                <div className="pointer-events-none pb-1.5">
+                  <div
+                    role="alert"
+                    data-testid="work-thread-error-banner"
+                    className="pointer-events-auto ml-(--community-composer-inline-start) mr-(--community-composer-inline-end) flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border/75 bg-card px-3 py-2.5 text-xs text-card-foreground shadow-(--e1)"
                   >
-                    <RotateCcw className="size-3" aria-hidden="true" />
-                    <span>Retry</span>
-                  </Button>
-                )}
-              </div>
-            )}
-            <WorkFooterTrays
-              key={channelId}
-              channelId={channelId}
-              isActive={isActive}
-              isWaitingInput={isWaitingInput}
-              activeTurnId={thread.activeTurnId}
-              queuedPrompts={queuedPrompts}
-              removingQueueIds={removingQueueIds}
-              threadPendingInput={thread.pendingInput}
-              threadSubagents={thread.subagents}
-              respondingPendingInput={respondInput.isPending}
-              machineOnline={machineOnline}
-              onRemoveQueuedPrompt={handleRemoveQueuedPrompt}
-              onRespondPendingInput={handleRespondPendingInput}
-            />
+                    <div className="flex min-w-0 flex-1 items-start gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="grid size-5 shrink-0 place-items-center rounded-md bg-destructive/10 text-destructive"
+                      >
+                        <AlertCircle className="size-3" />
+                      </span>
+                      <span className="min-w-0 pt-0.5 leading-snug wrap-break-word text-foreground/90">{thread.lastError}</span>
+                    </div>
+                    {lastRetryableUserPrompt && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        disabled={retryDisabled}
+                        title={retryDisabled ? (retryDisabledReason ?? "Machine offline") : "Retry last prompt"}
+                        data-testid="work-turn-retry-button"
+                        onClick={handleRetryFailedTurn}
+                        className="min-h-11 shrink-0 gap-1 px-2.5 text-xs sm:min-h-7"
+                      >
+                        <RotateCcw className="size-3" aria-hidden="true" />
+                        <span>Retry</span>
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
+              <WorkFooterTrays
+                key={channelId}
+                channelId={channelId}
+                isActive={isActive}
+                isWaitingInput={isWaitingInput}
+                activeTurnId={thread.activeTurnId}
+                queuedPrompts={queuedPrompts}
+                removingQueueIds={removingQueueIds}
+                threadPendingInput={thread.pendingInput}
+                threadSubagents={thread.subagents}
+                respondingPendingInput={respondInput.isPending}
+                machineOnline={machineOnline}
+                onRemoveQueuedPrompt={handleRemoveQueuedPrompt}
+                onRespondPendingInput={handleRespondPendingInput}
+              />
+            </div>
             <WorkThreadRuntimeBar
               thread={thread}
               machines={machines}

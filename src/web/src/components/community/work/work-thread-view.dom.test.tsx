@@ -523,22 +523,28 @@ describe("WorkThreadView (Route B)", () => {
     const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
 
     expect(view.getByTestId("work-live-status")).toHaveTextContent("Compacting…")
-    // No floating absolute overlay slicing MessageList; interactive trays live in normal flex flow inside ScrollArea max-h-[42vh]
-    expect(view.container.querySelector('[data-slot="work-footer-overlay"]')).toBeNull()
-    const footerTrays = view.container.querySelector('[data-slot="work-footer-trays"]')!
-    const footerViewport = view.getByTestId("work-footer-trays-viewport")
-    expect(footerTrays).toBeTruthy()
-    expect(footerTrays.className).not.toContain("absolute")
-    expect(footerTrays.className).not.toContain("bottom-full")
-    expect(footerTrays.className).not.toContain("h-0")
-    expect(footerViewport.className).toContain("max-h-[42vh]")
-    expect(footerViewport.className).toContain("overflow-y-auto")
-    expect(footerViewport.className).toContain("scroll-fade-y")
-    expect(footerViewport.className).toContain("scroll-fade-4")
+    // Zero-height absolute bottom-full overlay eliminates streaming CLS while trailing spacer prevents message occlusion
+    const footerOverlay = view.container.querySelector('[data-slot="work-footer-overlay"]')!
+    expect(footerOverlay).toBeTruthy()
+    expect(footerOverlay.className).toContain("absolute")
+    expect(footerOverlay.className).toContain("bottom-full")
+    expect(footerOverlay.className).toContain("h-0")
+    expect(footerOverlay.className).toContain("flex-col")
+    expect(footerOverlay.className).toContain("justify-end")
+    expect(view.container.querySelector('[data-slot="work-footer-tray-spacer"]')).toBeTruthy()
 
-    // Default-collapsed: both Queued and Subagents show slim toggle chips, hiding detailed trays until clicked
-    const queuedToggle = view.getByTestId("work-queued-toggle")
+    // Default-collapsed: both Subagents and Queued show opaque slim toggle chips without mounting scrollable tray wrapper yet
+    const chipsRow = view.container.querySelector('[data-slot="work-footer-tray-chips"]')!
+    expect(chipsRow).toBeTruthy()
+    expect(chipsRow.parentElement).toBe(footerOverlay)
+    expect(view.container.querySelector('[data-slot="work-footer-trays"]')).toBeNull()
     const subagentsToggle = view.getByTestId("work-subagents-toggle")
+    const queuedToggle = view.getByTestId("work-queued-toggle")
+    expect(subagentsToggle.compareDocumentPosition(queuedToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(subagentsToggle.className).toContain("bg-card")
+    expect(subagentsToggle.className).toContain("dark:bg-card")
+    expect(queuedToggle.className).toContain("bg-card")
+    expect(queuedToggle.className).toContain("dark:bg-card")
     expect(queuedToggle).toHaveAttribute("aria-expanded", "false")
     expect(queuedToggle).toHaveTextContent("Queued")
     expect(queuedToggle).toHaveTextContent("1")
@@ -547,8 +553,17 @@ describe("WorkThreadView (Route B)", () => {
     expect(view.queryByTestId("work-queued-prompts")).toBeNull()
     expect(view.queryByTestId("work-live-subagents")).toBeNull()
 
-    // Expanding Subagents reveals subagent rows with GPU unfold continuity class
+    // Expanding Subagents mounts ScrollArea max-h-[42vh] with scroll-fade-y scroll-fade-4 ABOVE chips row
     fireEvent.click(subagentsToggle)
+    const footerTrays = view.container.querySelector('[data-slot="work-footer-trays"]')!
+    const footerViewport = view.getByTestId("work-footer-trays-viewport")
+    expect(footerTrays).toBeTruthy()
+    expect(footerTrays.parentElement).toBe(footerOverlay)
+    expect(footerTrays.compareDocumentPosition(chipsRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(footerViewport.className).toContain("max-h-[42vh]")
+    expect(footerViewport.className).toContain("overflow-y-auto")
+    expect(footerViewport.className).toContain("scroll-fade-y")
+    expect(footerViewport.className).toContain("scroll-fade-4")
     const subagentsList = view.getByTestId("work-live-subagents")
     expect(footerTrays.contains(subagentsList)).toBe(true)
     expect(subagentsList.closest('[data-slot="card"]')?.classList.contains("alook-work-tray-unfold")).toBe(true)

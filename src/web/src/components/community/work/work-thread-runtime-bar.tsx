@@ -204,6 +204,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                     <ScrollArea className="max-h-56">
                       <DropdownMenuRadioItem
                         value={DEFAULT_OPTION_VALUE}
+                        closeOnClick
                         data-testid="work-model-option-default"
                       >
                         <span className="truncate">Default</span>
@@ -212,6 +213,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                         <DropdownMenuRadioItem
                           key={m.id}
                           value={m.id}
+                          closeOnClick
                           data-testid={`work-model-option-${m.id}`}
                         >
                           <span className="truncate">{formatWorkModelShortLabel(m.displayName || m.id)}</span>
@@ -222,6 +224,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                     <>
                       <DropdownMenuRadioItem
                         value={DEFAULT_OPTION_VALUE}
+                        closeOnClick
                         data-testid="work-model-option-default"
                       >
                         <span className="truncate">Default</span>
@@ -230,6 +233,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                         <DropdownMenuRadioItem
                           key={m.id}
                           value={m.id}
+                          closeOnClick
                           data-testid={`work-model-option-${m.id}`}
                         >
                           <span className="truncate">{formatWorkModelShortLabel(m.displayName || m.id)}</span>
@@ -256,6 +260,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                 >
                   <DropdownMenuRadioItem
                     value={DEFAULT_OPTION_VALUE}
+                    closeOnClick
                     data-testid="work-model-option-default"
                   >
                     <span className="truncate">Default</span>
@@ -287,6 +292,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                     <DropdownMenuRadioItem
                       key={opt.id}
                       value={opt.id}
+                      closeOnClick
                       disabled={opt.unhealthy}
                       title={runtimeLabel(opt.id)}
                       data-testid={`work-runtime-option-${opt.id}`}
@@ -317,6 +323,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                 >
                   <DropdownMenuRadioItem
                     value={DEFAULT_OPTION_VALUE}
+                    closeOnClick
                     data-testid="work-effort-option-default"
                   >
                     <span className="truncate">Default</span>
@@ -325,6 +332,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                     <DropdownMenuRadioItem
                       key={level}
                       value={level}
+                      closeOnClick
                       data-testid={`work-effort-option-${level}`}
                     >
                       <span className="truncate capitalize">{level}</span>
@@ -427,6 +435,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                   >
                     <DropdownMenuRadioItem
                       value="steer"
+                      closeOnClick
                       disabled={!machineOnline}
                       data-testid="work-send-mode-steer"
                       className="flex-col items-start gap-0.5 py-2"
@@ -438,6 +447,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                     </DropdownMenuRadioItem>
                     <DropdownMenuRadioItem
                       value="queue"
+                      closeOnClick
                       data-testid="work-send-mode-queue"
                       className="flex-col items-start gap-0.5 py-2"
                     >

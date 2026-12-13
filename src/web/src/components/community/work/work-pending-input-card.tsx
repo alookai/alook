@@ -118,7 +118,7 @@ export const WorkPendingInputCard = memo(function WorkPendingInputCard({
           : []
 
   return (
-    <div className="mb-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)">
+    <div className="pb-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)">
       <Card
         key={pendingInput.requestId}
         size="sm"

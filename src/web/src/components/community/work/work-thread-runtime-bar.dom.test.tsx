@@ -139,11 +139,10 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     expect(codexOption).not.toHaveTextContent("Codex App")
     fireEvent.click(codexOption)
     expect(onUpdateThread).toHaveBeenCalledWith({ runtime: "codex-app", model: null, effort: null })
+    expect(view.queryByTestId("work-runtime-popover")).toBeNull()
 
-    // Ensure menu is open (Base UI RadioItem may keep or close root depending on closeOnClick) and pick Effort via native submenu
-    if (!view.queryByRole("menuitem", { name: /^Effort/i })) {
-      fireEvent.click(trigger)
-    }
+    // Re-open menu and pick Effort via native submenu; selecting Effort closes both submenu and parent popover
+    fireEvent.click(trigger)
     const effortSubTrigger = view.getByRole("menuitem", { name: /^Effort/i })
     expect(effortSubTrigger.firstElementChild?.textContent).toBe("Effort")
     fireEvent.click(effortSubTrigger)
@@ -151,6 +150,71 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     expect(mediumOption.getAttribute("data-slot")).toBe("dropdown-menu-radio-item")
     fireEvent.click(mediumOption)
     expect(onUpdateThread).toHaveBeenCalledWith({ effort: "medium" })
+    expect(view.queryByTestId("work-runtime-popover")).toBeNull()
+  })
+
+  it("closes the menu immediately via closeOnClick when selecting Model, Agent submenu, Effort submenu, or Steer/Queue radio items", () => {
+    const onUpdateThread = vi.fn()
+    const onChangeSendMode = vi.fn()
+    const view = render(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, runtime: "claude", model: "claude-sonnet-4-6", effort: "high" }}
+        machines={MACHINES}
+        onUpdateThread={onUpdateThread}
+        onChangeSendMode={onChangeSendMode}
+        onStop={vi.fn()}
+      />,
+    )
+
+    const trigger = view.getByTestId("work-runtime-trigger")
+
+    // 1. Selecting a Model closes work-runtime-popover
+    fireEvent.click(trigger)
+    expect(view.getByTestId("work-runtime-popover")).toBeInTheDocument()
+    fireEvent.click(view.getByTestId("work-model-option-default"))
+    expect(onUpdateThread).toHaveBeenCalledWith({ model: null })
+    expect(view.queryByTestId("work-runtime-popover")).toBeNull()
+
+    // 2. Selecting an Agent inside the Agent > submenu closes both submenu and work-runtime-popover
+    fireEvent.click(trigger)
+    expect(view.getByTestId("work-runtime-popover")).toBeInTheDocument()
+    fireEvent.click(view.getByRole("menuitem", { name: /^Agent/i }))
+    fireEvent.click(view.getByTestId("work-runtime-option-codex-app"))
+    expect(onUpdateThread).toHaveBeenCalledWith({ runtime: "codex-app", model: null, effort: null })
+    expect(view.queryByTestId("work-runtime-option-codex-app")).toBeNull()
+    expect(view.queryByTestId("work-runtime-popover")).toBeNull()
+
+    // 3. Selecting an Effort inside the Effort > submenu closes both submenu and work-runtime-popover
+    fireEvent.click(trigger)
+    expect(view.getByTestId("work-runtime-popover")).toBeInTheDocument()
+    fireEvent.click(view.getByRole("menuitem", { name: /^Effort/i }))
+    fireEvent.click(view.getByTestId("work-effort-option-low"))
+    expect(onUpdateThread).toHaveBeenCalledWith({ effort: "low" })
+    expect(view.queryByTestId("work-effort-option-low")).toBeNull()
+    expect(view.queryByTestId("work-runtime-popover")).toBeNull()
+
+    // 4. Selecting Steer / Queue closes the send-mode menu
+    view.rerender(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, status: "running", activeTurnId: "turn_close_check" }}
+        machines={MACHINES}
+        activeSendMode="steer"
+        onUpdateThread={onUpdateThread}
+        onChangeSendMode={onChangeSendMode}
+        onStop={vi.fn()}
+      />,
+    )
+    const sendModeTrigger = view.getByTestId("work-send-mode-select")
+    fireEvent.click(sendModeTrigger)
+    expect(view.getByTestId("work-send-mode-queue")).toBeInTheDocument()
+    fireEvent.click(view.getByTestId("work-send-mode-queue"))
+    expect(onChangeSendMode).toHaveBeenCalledWith("queue")
+    expect(view.queryByTestId("work-send-mode-queue")).toBeNull()
+
+    fireEvent.click(sendModeTrigger)
+    expect(view.getByTestId("work-send-mode-steer")).toBeInTheDocument()
+    fireEvent.click(view.getByTestId("work-send-mode-steer"))
+    expect(view.queryByTestId("work-send-mode-steer")).toBeNull()
   })
 
   it("formats Claude model slugs cleanly and invokes discovered.retry when model discovery fails", () => {

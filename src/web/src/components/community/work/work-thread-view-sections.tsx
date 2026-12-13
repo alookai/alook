@@ -268,94 +268,111 @@ export const WorkFooterTrays = memo(function WorkFooterTrays({
         ? `${subagents.length} ${subagents.length === 1 ? "agent" : "agents"} · ${failedSubagentsCount} failed`
         : `${subagents.length} ${subagents.length === 1 ? "agent" : "agents"} done`
 
+  const hasScrollableTrays = Boolean(
+    activePendingInput
+    || (hasQueued && queuedExpanded)
+    || (hasSubagents && subagentsExpanded),
+  )
+
   return (
-    <ScrollAreaRoot data-slot="work-footer-trays" className="min-w-0">
-      <ScrollAreaViewport
-        data-testid="work-footer-trays-viewport"
-        className="max-h-[42vh] overflow-x-hidden overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4"
-      >
-        <ScrollAreaContent className="flex min-w-0 flex-col">
-          {(hasQueued || hasSubagents) && (
-            <div className="mb-1.5 flex min-w-0 flex-col gap-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {hasQueued && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    aria-expanded={queuedExpanded}
-                    data-testid="work-queued-toggle"
-                    onClick={() => setQueuedExpanded((prev) => !prev)}
-                    className="h-11 min-h-11 gap-1 px-2 text-xs font-medium text-muted-foreground hover:text-foreground sm:h-7 sm:min-h-0 sm:gap-1.5 sm:px-2.5"
-                  >
-                    <ListOrdered className="size-3.5 shrink-0" aria-hidden="true" />
-                    <span>Queued</span>
-                    <span aria-hidden="true" className="opacity-45">·</span>
-                    <span className="font-mono tabular-nums">{queuedPrompts.length}</span>
-                    <ChevronDown
-                      className={cn(
-                        "size-3 shrink-0 transition-transform duration-180 ease-continuity motion-reduce:transition-none",
-                        queuedExpanded && "rotate-180",
-                      )}
-                      aria-hidden="true"
-                    />
-                  </Button>
-                )}
-                {hasSubagents && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    aria-expanded={subagentsExpanded}
-                    data-testid="work-subagents-toggle"
-                    onClick={() => setSubagentsExpanded((prev) => !prev)}
-                    className="h-11 min-h-11 gap-1 px-2 text-xs font-medium text-muted-foreground hover:text-foreground sm:h-7 sm:min-h-0 sm:gap-1.5 sm:px-2.5"
-                  >
-                    <span className="flex size-3.5 shrink-0 items-center justify-center">
-                      {runningSubagentsCount > 0 ? (
-                        <WorkRunningBars size="sm" />
-                      ) : failedSubagentsCount > 0 ? (
-                        <AlertCircle className="size-3.5 text-destructive" aria-hidden="true" />
-                      ) : (
-                        <Check className="size-3 text-(--status-online)" aria-hidden="true" />
-                      )}
-                    </span>
-                    <span className="font-mono tabular-nums sm:hidden">{mobileSubagentSummary}</span>
-                    <span className="hidden font-mono tabular-nums sm:inline">{subagentSummary}</span>
-                    <ChevronDown
-                      className={cn(
-                        "size-3 shrink-0 transition-transform duration-180 ease-continuity motion-reduce:transition-none",
-                        subagentsExpanded && "rotate-180",
-                      )}
-                      aria-hidden="true"
-                    />
-                  </Button>
-                )}
-              </div>
+    <>
+      {hasScrollableTrays && (
+        <ScrollAreaRoot data-slot="work-footer-trays" className="pointer-events-auto min-w-0">
+          <ScrollAreaViewport
+            data-testid="work-footer-trays-viewport"
+            className="max-h-[42vh] overflow-x-hidden overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4"
+          >
+            <ScrollAreaContent className="flex min-w-0 flex-col">
               {hasQueued && queuedExpanded && (
-                <WorkQueuedPromptsList
-                  prompts={queuedPrompts}
-                  removingIds={removingQueueIds}
-                  onRemove={onRemoveQueuedPrompt}
+                <div className="pb-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)">
+                  <WorkQueuedPromptsList
+                    prompts={queuedPrompts}
+                    removingIds={removingQueueIds}
+                    onRemove={onRemoveQueuedPrompt}
+                  />
+                </div>
+              )}
+              {hasSubagents && subagentsExpanded && (
+                <div className="pb-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)">
+                  <WorkSubagentsStrip subagents={subagents} />
+                </div>
+              )}
+              {activePendingInput && (
+                <WorkPendingInputCard
+                  key={activePendingInput.requestId}
+                  pendingInput={activePendingInput}
+                  submitting={respondingPendingInput}
+                  disabled={!machineOnline}
+                  disabledHint={!machineOnline ? "Machine offline" : undefined}
+                  onRespond={onRespondPendingInput}
                 />
               )}
-              {hasSubagents && subagentsExpanded && <WorkSubagentsStrip subagents={subagents} />}
-            </div>
+            </ScrollAreaContent>
+          </ScrollAreaViewport>
+          <ScrollBar orientation="vertical" />
+        </ScrollAreaRoot>
+      )}
+      {(hasSubagents || hasQueued) && (
+        <div
+          data-slot="work-footer-tray-chips"
+          className="pointer-events-none flex min-w-0 flex-wrap items-center gap-1.5 pb-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)"
+        >
+          {hasSubagents && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              aria-expanded={subagentsExpanded}
+              data-testid="work-subagents-toggle"
+              onClick={() => setSubagentsExpanded((prev) => !prev)}
+              className="pointer-events-auto h-11 min-h-11 gap-1 bg-card px-2 text-xs font-medium text-muted-foreground shadow-(--e1) hover:text-foreground sm:h-7 sm:min-h-0 sm:gap-1.5 sm:px-2.5 dark:bg-card"
+            >
+              <span className="flex size-3.5 shrink-0 items-center justify-center">
+                {runningSubagentsCount > 0 ? (
+                  <WorkRunningBars size="sm" />
+                ) : failedSubagentsCount > 0 ? (
+                  <AlertCircle className="size-3.5 text-destructive" aria-hidden="true" />
+                ) : (
+                  <Check className="size-3 text-(--status-online)" aria-hidden="true" />
+                )}
+              </span>
+              <span className="font-mono tabular-nums sm:hidden">{mobileSubagentSummary}</span>
+              <span className="hidden font-mono tabular-nums sm:inline">{subagentSummary}</span>
+              <ChevronDown
+                className={cn(
+                  "size-3 shrink-0 transition-transform duration-180 ease-continuity motion-reduce:transition-none",
+                  subagentsExpanded && "rotate-180",
+                )}
+                aria-hidden="true"
+              />
+            </Button>
           )}
-          {activePendingInput && (
-            <WorkPendingInputCard
-              key={activePendingInput.requestId}
-              pendingInput={activePendingInput}
-              submitting={respondingPendingInput}
-              disabled={!machineOnline}
-              disabledHint={!machineOnline ? "Machine offline" : undefined}
-              onRespond={onRespondPendingInput}
-            />
+          {hasQueued && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              aria-expanded={queuedExpanded}
+              data-testid="work-queued-toggle"
+              onClick={() => setQueuedExpanded((prev) => !prev)}
+              className="pointer-events-auto h-11 min-h-11 gap-1 bg-card px-2 text-xs font-medium text-muted-foreground shadow-(--e1) hover:text-foreground sm:h-7 sm:min-h-0 sm:gap-1.5 sm:px-2.5 dark:bg-card"
+            >
+              <ListOrdered className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>Queued</span>
+              <span aria-hidden="true" className="opacity-45">·</span>
+              <span className="font-mono tabular-nums">{queuedPrompts.length}</span>
+              <ChevronDown
+                className={cn(
+                  "size-3 shrink-0 transition-transform duration-180 ease-continuity motion-reduce:transition-none",
+                  queuedExpanded && "rotate-180",
+                )}
+                aria-hidden="true"
+              />
+            </Button>
           )}
-        </ScrollAreaContent>
-      </ScrollAreaViewport>
-      <ScrollBar orientation="vertical" />
-    </ScrollAreaRoot>
+        </div>
+      )}
+    </>
   )
 })
 
