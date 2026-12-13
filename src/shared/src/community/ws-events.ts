@@ -469,6 +469,22 @@ const communityBotImStatusSchema = z.strictObject({
   error: nullableString.optional(),
 })
 
+export const BotCloneSummarySchema = z.strictObject({
+  id: string,
+  purpose: z.string().min(1).max(500),
+  status: z.enum(["working", "idle"]),
+  createdAt: z.string().min(1).max(64),
+  workingSince: z.string().min(1).max(64).nullable().optional(),
+  model: z.string().min(1).max(128).nullable().optional(),
+})
+export type BotCloneSummary = z.infer<typeof BotCloneSummarySchema>
+
+const communityBotClonesUpdateSchema = z.strictObject({
+  type: z.literal("community:bot.clones_update"),
+  botId: string,
+  clones: z.array(BotCloneSummarySchema).max(32),
+})
+
 const communityScheduleChangedSchema = z.strictObject({
   type: z.literal("community:schedule.changed"),
   eventId: string,
@@ -523,6 +539,7 @@ const commonCommunityEventSchemas = [
   communityMachineRemovedSchema,
   communityBotModelChangedSchema,
   communityBotAuditEventSchema,
+  communityBotClonesUpdateSchema,
   communityScheduleChangedSchema,
 ] as const
 
@@ -598,6 +615,7 @@ export type CommunityRuntimeModels = Extract<CommunityWsEvent, { type: "communit
 export type CommunityMachineUpdated = Extract<CommunityWsEvent, { type: "community:machine.updated" }>
 export type CommunityMachineRemoved = Extract<CommunityWsEvent, { type: "community:machine.removed" }>
 export type CommunityBotAuditEvent = Extract<CommunityWsEvent, { type: "community:bot.audit_event" }>
+export type CommunityBotClonesUpdate = Extract<CommunityWsEvent, { type: "community:bot.clones_update" }>
 export type CommunityBotImStatus = Extract<CommunityWsEvent, { type: "community:bot.im_status" }>
 export type CommunityScheduleChanged = Extract<CommunityWsEvent, { type: "community:schedule.changed" }>
 
@@ -679,6 +697,7 @@ export const WS_EVENTS = {
   MACHINE_REMOVED: "community:machine.removed",
   BOT_MODEL_CHANGED: "community:bot.model_changed",
   BOT_AUDIT_EVENT: "community:bot.audit_event",
+  BOT_CLONES_UPDATE: "community:bot.clones_update",
   SCHEDULE_CHANGED: "community:schedule.changed",
 } as const satisfies Record<string, CommunityWsEvent["type"]>
 

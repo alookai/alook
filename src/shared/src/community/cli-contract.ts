@@ -1136,6 +1136,7 @@ export interface HostAgentActivity {
   dailyUsage?: DailyUsageSnapshot[];
   quota?: ProviderQuotaSnapshot;
   modelObservation?: import("../models/model-observation").AgentModelReport;
+  clones?: import("../schemas").HostAgentCloneSnapshot[];
 }
 
 /**

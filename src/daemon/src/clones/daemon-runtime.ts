@@ -33,6 +33,7 @@ export interface CreateDaemonLocalClonesRuntimeDeps {
   deliverLocalMessage: (agentId: string, message: AgentMsg) => Promise<boolean>;
   getManager: () => AgentProcessManager | null;
   onCloneActivityChange?: (clone: CloneActivityChangeEvent, working: boolean) => void;
+  onClonesChanged?: (agentId: string) => void;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
   idleTimeoutMs?: number;
@@ -158,6 +159,7 @@ export function createDaemonLocalCloneRuntime(deps: CreateDaemonLocalClonesRunti
       });
     },
     onCloneActivityChange: deps.onCloneActivityChange,
+    onClonesChanged: deps.onClonesChanged,
     onCloneTokenUsage: deps.onCloneTokenUsage,
     onCloneProviderQuota: deps.onCloneProviderQuota,
     onError: (agentId, cloneHandle, error) => {

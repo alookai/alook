@@ -8,6 +8,7 @@ import {
   isValidCommunityUserTarget,
   queries,
   withD1Retry,
+  WS_EVENTS,
 } from "@alook/shared"
 import {
   createCommunityDeliveryReceipt,
@@ -193,6 +194,13 @@ export async function handleUserFetch(
       context.log.info("community_content_access_denied", { targetUserId, type: event.event.type })
       return jsonResponse({ sent: 0 }, 200)
     }
+    if (event.event.type === WS_EVENTS.BOT_CLONES_UPDATE) {
+      if (event.event.clones.length > 0) {
+        context.ownedBotClonesByBotId?.set(event.event.botId, event.event.clones)
+      } else {
+        context.ownedBotClonesByBotId?.delete(event.event.botId)
+      }
+    }
     return Response.json({ sent: broadcastCommunity(context, event.event, targetUserId, event.contract, event.body) })
   }
 
@@ -347,6 +355,7 @@ export async function handleWebSocketMessage(
       broadcastPresence(context, userId, true).catch(() => { })
     }
     sendPresenceSnapshot(context, ws, userId).catch(() => { })
+    sendOwnedBotClonesSnapshot(context, ws)
     return
   }
 
@@ -406,6 +415,28 @@ export async function handleWebSocketError(
 ): Promise<void> {
   context.log.error("websocket error", { err: error instanceof Error ? error : String(error) })
   try { ws.close(1011, "Internal error") } catch { }
+}
+
+function sendOwnedBotClonesSnapshot(
+  context: WsDurableContext,
+  ws: WebSocket,
+): void {
+  const clonesByBotId = context.ownedBotClonesByBotId
+  if (!clonesByBotId || clonesByBotId.size === 0) return
+  for (const [botId, clones] of clonesByBotId) {
+    if (clones.length === 0) continue
+    const encoded = encodeCommunityBrowserEvent({
+      type: WS_EVENTS.BOT_CLONES_UPDATE,
+      botId,
+      clones: [...clones],
+    })
+    if (!encoded.ok) continue
+    try {
+      ws.send(encoded.body)
+    } catch {
+      break
+    }
+  }
 }
 
 function hasAuthenticatedTargetSocket(context: WsDurableContext, targetUserId: string): boolean {

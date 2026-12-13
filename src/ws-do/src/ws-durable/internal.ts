@@ -1,4 +1,4 @@
-import type { CommunityContract, Logger } from "@alook/shared"
+import type { BotCloneSummary, CommunityContract, Logger } from "@alook/shared"
 import type { ChannelAccessCache } from "./channel-access-cache"
 import type { QuotaPersistenceCache } from "./quota-persistence-cache"
 import type { MachineTelemetryCache } from "./telemetry-cache"
@@ -90,4 +90,5 @@ export interface WsDurableContext {
   readonly quotaPersistenceCache?: QuotaPersistenceCache
   readonly telemetryCache?: MachineTelemetryCache
   readonly scopeRoom: ScopeRoomState
+  readonly ownedBotClonesByBotId?: Map<string, readonly BotCloneSummary[]>
 }

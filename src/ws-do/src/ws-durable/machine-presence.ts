@@ -29,6 +29,13 @@ export async function publishMachinePresence(
   try {
     const bots = await queries.communityBot.listBotsForMachine(createDb(context.env.DB), status.machineId)
     await Promise.allSettled(bots.map((bot) => broadcastPresence(context, bot.id, status.online)))
+    if (!status.online) {
+      await Promise.allSettled(bots.map((bot) => notifyUserDO(context, userId, {
+        type: WS_EVENTS.BOT_CLONES_UPDATE,
+        botId: bot.id,
+        clones: [],
+      })))
+    }
   } catch (err) {
     context.log.error("machine presence fan-out failed", { err: String(err), userId })
   }

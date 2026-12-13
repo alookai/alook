@@ -309,6 +309,20 @@ export const communityWsEventFixtures = {
     payload: { text: "thinking" },
     createdAt: "2026-01-01T00:00:00.000Z",
   },
+  "community:bot.clones_update": {
+    type: "community:bot.clones_update",
+    botId: "bot-1",
+    clones: [
+      {
+        id: "c_0123456789abcdef",
+        purpose: "Audit avatar pulse",
+        status: "working",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        workingSince: "2026-01-01T00:00:05.000Z",
+        model: "gpt-5.4",
+      },
+    ],
+  },
   "community:schedule.changed": {
     type: "community:schedule.changed",
     eventId: "sch_1",
@@ -377,6 +391,7 @@ export const requiredFixturePaths = {
   "community:machine.removed": ["machineId"],
   "community:bot.model_changed": ["runtimeConfigRevision"],
   "community:bot.audit_event": ["payload"],
+  "community:bot.clones_update": ["clones"],
   "community:schedule.changed": ["eventId"],
   "community:channel_pin.changed": ["channelId"],
 } satisfies Record<CommunityWsEvent["type"], readonly [] | readonly [string, ...string[]]>

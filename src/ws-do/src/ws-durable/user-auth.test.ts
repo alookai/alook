@@ -1443,4 +1443,65 @@ describe("current socket frame version admission", () => {
     expect(ws.send).not.toHaveBeenCalled()
     expect(ws.deserializeAttachment()).toEqual(state)
   })
+
+  it("caches BOT_CLONES_UPDATE in owner DO memory for auth hydration and clears when empty", async () => {
+    const { durable, getWebSockets } = createDO()
+    getWebSockets.mockReturnValue([])
+    const clonesEvent = {
+      type: "community:bot.clones_update",
+      botId: "bot_1",
+      clones: [{
+        id: "c_0123456789abcdef",
+        purpose: "Hydrate on refresh",
+        status: "working",
+        createdAt: "2026-12-13T10:00:00.000Z",
+        workingSince: "2026-12-13T10:01:00.000Z",
+        model: "gpt-5.4",
+      }],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }
+    const postBroadcast = (body: Record<string, unknown>) => durable.fetch(new Request("http://internal/community-broadcast", {
+      method: "POST",
+      headers: {
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        [INTERNAL_USER_TARGET_HEADER]: "u_owner",
+      },
+      body: JSON.stringify(body),
+    }))
+
+    // Arrives while 0 owner tabs are open
+    expect((await postBroadcast(clonesEvent)).status).toBe(200)
+
+    // Owner refreshes and authenticates -> immediately receives cached BOT_CLONES_UPDATE
+    mockGetValidSessionWithIdentity.mockResolvedValue({
+      userId: "u_owner",
+      name: "gus",
+      discriminator: "1813",
+    })
+    const ws1 = createMockWebSocket()
+    ws1.serializeAttachment({ type: "user", userId: "", targetUserId: "u_owner", authenticated: false })
+    getWebSockets.mockReturnValue([ws1])
+    await durable.webSocketMessage(ws1 as unknown as WebSocket, JSON.stringify({
+      type: "auth",
+      token: "valid-token",
+      communityContract: BUSINESS_SCHEMA_VERSION,
+    }))
+
+    const sentFrames1 = (ws1.send as ReturnType<typeof vi.fn>).mock.calls.map(([raw]) => JSON.parse(String(raw)))
+    expect(sentFrames1).toContainEqual(clonesEvent)
+
+    // Empty clones clears the ephemeral cache so future reconnects get zero stale clones
+    expect((await postBroadcast({ ...clonesEvent, clones: [] })).status).toBe(200)
+
+    const ws2 = createMockWebSocket()
+    ws2.serializeAttachment({ type: "user", userId: "", targetUserId: "u_owner", authenticated: false })
+    getWebSockets.mockReturnValue([ws2])
+    await durable.webSocketMessage(ws2 as unknown as WebSocket, JSON.stringify({
+      type: "auth",
+      token: "valid-token",
+      communityContract: BUSINESS_SCHEMA_VERSION,
+    }))
+    const sentFrames2 = (ws2.send as ReturnType<typeof vi.fn>).mock.calls.map(([raw]) => JSON.parse(String(raw)))
+    expect(sentFrames2.some((frame) => frame.type === "community:bot.clones_update")).toBe(false)
+  })
 })

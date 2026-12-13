@@ -25,6 +25,7 @@ export interface ActiveCloneEntry {
   unsubscribe: () => void;
   busy: boolean;
   workingReported: boolean;
+  workingSince: string | null;
   turnStartedForCurrentSend: boolean;
   dirty: boolean;
   stopping: boolean;

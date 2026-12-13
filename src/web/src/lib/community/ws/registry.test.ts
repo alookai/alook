@@ -71,6 +71,7 @@ vi.mock("./social-events", () => ({
 vi.mock("./presence-machine-events", () => ({
   handleBotModelChanged: handlers.handleBotModelChanged,
   handleBotAuditEvent: handlers.handleBotAuditEvent,
+  handleBotClonesUpdate: handlers.handleBotClonesUpdate,
   handleMachineCreated: handlers.handleMachineCreated,
   handleMachineRemoved: handlers.handleMachineRemoved,
   handleMachineStatus: handlers.handleMachineStatus,
@@ -97,7 +98,7 @@ describe("community WebSocket registry", () => {
   it("has exactly one entry for each runtime event type", () => {
     const eventTypes = Object.values(WS_EVENTS).sort()
     const registryTypes = Object.keys(communityWsRegistry).sort()
-    expect(eventTypes).toHaveLength(55)
+    expect(eventTypes).toHaveLength(56)
     expect(eventTypes).not.toContain("community:channel.member_add")
     expect(eventTypes).not.toContain("community:channel.member_remove")
     expect(registryTypes).toEqual(eventTypes)

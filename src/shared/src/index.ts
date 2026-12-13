@@ -117,6 +117,9 @@ export {
   HostRuntimeModelsFrameSchema,
   RuntimeModelDiscoveryResultSchema,
   SessionErrorFrameSchema,
+  MAX_AGENT_CLONE_SNAPSHOTS,
+  MAX_AGENT_CLONE_PURPOSE_CHARS,
+  HostAgentCloneSnapshotSchema,
   AgentActivityMessageSchema,
   AgentSessionMessageSchema,
   MachineHeartbeatAckMessageSchema,
@@ -289,6 +292,7 @@ export {
 export type {
   CommunityMachineSummary,
   CommunityMachineRuntime,
+  HostAgentCloneSnapshot,
 } from "./schemas";
 export type {
   BotAddedFrame,
@@ -345,6 +349,8 @@ export type {
   CommunityMachineUpdated,
   CommunityMachineRemoved,
   CommunityBotAuditEvent,
+  CommunityBotClonesUpdate,
+  BotCloneSummary,
   CommunityBotFollowUpdate,
   CommunityBotImStatus,
   CommunityWsEvent,
@@ -368,6 +374,7 @@ export {
   decodeCommunityBrowserEvent,
   encodeCommunityBrowserEvent,
   COMMUNITY_FOCUS_SET_EVENT,
+  BotCloneSummarySchema,
   WS_EVENTS,
 } from "./community/ws-events";
 export type {

@@ -397,6 +397,14 @@ export class LocalClonesStore {
     return [...state.clones.values()].map((c) => ({ ...c }));
   }
 
+  loadedAgentIdsWithClones(): string[] {
+    const ids: string[] = [];
+    for (const [agentId, state] of this.agents) {
+      if (state.clones.size > 0) ids.push(agentId);
+    }
+    return ids;
+  }
+
   setCloneStatus(agentId: string, handle: string, status: LocalCloneStatus): void {
     const state = this.agents.get(agentId);
     const clone = state?.clones.get(normalizeHandle(handle).toLowerCase());

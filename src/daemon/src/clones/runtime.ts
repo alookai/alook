@@ -2,6 +2,11 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { BuiltinBackendId } from "@alook/agent-driver";
+import {
+  MAX_AGENT_CLONE_PURPOSE_CHARS,
+  MAX_AGENT_CLONE_SNAPSHOTS,
+  type HostAgentCloneSnapshot,
+} from "@alook/shared";
 import type { CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
@@ -84,6 +89,7 @@ export interface LocalCloneRuntimeOptions {
   openSession: (input: OpenCloneSessionInput) => Promise<CloneManagedSession>;
   deliverToMain: (agentId: string, message: AgentMsg) => boolean | void | Promise<boolean | void>;
   onCloneActivityChange?: (clone: CloneActivityChangeEvent, working: boolean) => void;
+  onClonesChanged?: (agentId: string) => void;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
   onError?: (agentId: string, cloneHandle: string, error: unknown) => void;
@@ -196,6 +202,45 @@ export class LocalCloneRuntime {
     return [...ids];
   }
 
+  loadedCloneAgentIds(): string[] {
+    const ids = new Set<string>(this.store.loadedAgentIdsWithClones());
+    for (const entry of this.entries.values()) {
+      if (!entry.stopping) ids.add(entry.agentId);
+    }
+    return [...ids];
+  }
+
+  listCloneSnapshots(agentId: string): HostAgentCloneSnapshot[] {
+    const records = this.store.listClones(agentId);
+    if (records.length === 0) return [];
+    const snapshots: HostAgentCloneSnapshot[] = records.map((record) => {
+      const entry = this.entries.get(entryKey(agentId, record.handle));
+      const isLive = Boolean(entry && !entry.stopping);
+      const isWorking = Boolean(isLive && entry!.busy);
+      const model = isLive ? (entry!.observedModel ?? entry!.configuredModel ?? null) : null;
+      const workingSince = isWorking ? (entry!.workingSince ?? null) : null;
+      return {
+        handle: record.handle,
+        purpose: record.purpose.slice(0, MAX_AGENT_CLONE_PURPOSE_CHARS),
+        status: isWorking ? "working" : "idle",
+        createdAt: record.createdAt,
+        ...(workingSince !== null ? { workingSince } : { workingSince: null }),
+        ...(model !== null ? { model } : { model: null }),
+      };
+    });
+    snapshots.sort((a, b) => {
+      if (a.status !== b.status) return a.status === "working" ? -1 : 1;
+      const aTime = a.status === "working" ? (a.workingSince ?? a.createdAt) : a.createdAt;
+      const bTime = b.status === "working" ? (b.workingSince ?? b.createdAt) : b.createdAt;
+      const cmp = aTime.localeCompare(bTime);
+      if (cmp !== 0) return cmp;
+      const createdCmp = a.createdAt.localeCompare(b.createdAt);
+      if (createdCmp !== 0) return createdCmp;
+      return a.handle.localeCompare(b.handle);
+    });
+    return snapshots.slice(0, MAX_AGENT_CLONE_SNAPSHOTS);
+  }
+
   activeBackendId(agentId: string): BuiltinBackendId | null {
     let fallback: BuiltinBackendId | null = null;
     for (const entry of this.entries.values()) {
@@ -237,6 +282,7 @@ export class LocalCloneRuntime {
   }
 
   private setCloneWorking(entry: ActiveCloneEntry, working: boolean): void {
+    entry.workingSince = working ? (entry.workingSince ?? new Date().toISOString()) : null;
     this.store.setCloneStatus(entry.agentId, entry.handle, working ? "working" : "idle");
     if (entry.workingReported === working) return;
     entry.workingReported = working;
@@ -420,6 +466,7 @@ export class LocalCloneRuntime {
         unsubscribe: () => {},
         busy: false,
         workingReported: false,
+        workingSince: null,
         turnStartedForCurrentSend: false,
         dirty: false,
         stopping: false,
@@ -506,6 +553,7 @@ export class LocalCloneRuntime {
     this.expireInactiveClones(agentId);
     const record = this.store.createClone(agentId, main.handle, purpose);
     await this.launchCloneSession({ agentId, record, isCreate: true, initialPendingWake: false });
+    this.opts.onClonesChanged?.(agentId);
     return {
       handle: record.handle,
       purpose: record.purpose,
@@ -533,6 +581,7 @@ export class LocalCloneRuntime {
         inFlight.rewakeAfterCancel = false;
       }
       const entry = this.entries.get(key);
+      const wasReportedWorking = Boolean(entry?.workingReported);
       const entryStop = entry ? this.stopEntry(entry) : null;
       const pendingHibernation = this.inFlightHibernations.get(key);
 
@@ -566,6 +615,9 @@ export class LocalCloneRuntime {
         }
         cleanupCloneWorkspace(cloneWorkspaceDir(this.workspaceRootDir, agentId, resolvedHandle));
         try { fs.rmdirSync(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId)); } catch { /* ignore */ }
+      }
+      if (!wasReportedWorking) {
+        this.opts.onClonesChanged?.(agentId);
       }
       return { deleted: true, handle: resolvedHandle };
     } finally {
@@ -604,6 +656,7 @@ export class LocalCloneRuntime {
     }
     const active = [...this.entries.values()].filter((e) => e.agentId === agentId);
     const existingStops = [...(this.inFlightStops.get(agentId) ?? [])];
+    const hadClones = this.store.listClones(agentId).length > 0 || active.length > 0;
     const stopPromises = active.map((entry) => this.stopEntry(entry));
     this.opts.broker.revokeAllClones(agentId);
     this.store.wipeAgent(agentId);
@@ -611,6 +664,9 @@ export class LocalCloneRuntime {
     this.clearAgentGcTimers(agentId);
     this.store.wipeAgent(agentId);
     cleanupCloneWorkspace(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId));
+    if (hadClones && !this.closing) {
+      this.opts.onClonesChanged?.(agentId);
+    }
   }
 
   async closeAll(): Promise<void> {
@@ -815,6 +871,7 @@ export class LocalCloneRuntime {
     entry.stopping = true;
     entry.busy = false;
     entry.workingReported = false;
+    entry.workingSince = null;
     entry.flushGen += 1;
     entry.pendingCommit = null;
     clearEntryTimers(entry);
@@ -836,6 +893,8 @@ export class LocalCloneRuntime {
         },
         false,
       );
+    } else if (!opts.deleteFromStore && !this.closing) {
+      this.opts.onClonesChanged?.(entry.agentId);
     }
     const stopPromise: Promise<void> = Promise.resolve().then(async () => {
       try {
@@ -981,8 +1040,11 @@ export class LocalCloneRuntime {
       }
       expiredAny = true;
     }
-    if (expiredAny && this.store.listClones(agentId).length === 0) {
-      try { fs.rmdirSync(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId)); } catch { /* ignore */ }
+    if (expiredAny) {
+      if (this.store.listClones(agentId).length === 0) {
+        try { fs.rmdirSync(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId)); } catch { /* ignore */ }
+      }
+      this.opts.onClonesChanged?.(agentId);
     }
   }
 }

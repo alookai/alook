@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
 import {
   cleanupHarness,
   createDO,
@@ -1321,6 +1322,35 @@ describe("WebSocketDurableObject", () => {
             isBot: true,
           }))
         }
+      })
+
+      it("clears owned bot clones to [] on owner DO when machine transitions offline", async () => {
+        const { durable } = createMachineDO()
+        mockMarkMachineOffline.mockResolvedValueOnce({
+          id: "cm_1",
+          userId: "u_1",
+          status: "offline",
+          lastSeenAt: "2026-12-13T10:00:00.000Z",
+        })
+        mockListBotsForMachine.mockResolvedValueOnce([{ id: "bot_1" }, { id: "bot_2" }])
+
+        const ws = createMachineSocket()
+        await durable.webSocketClose(ws as any, 1000, "daemon quit", true)
+
+        const cloneClears = (await Promise.all(
+          mockStubFetch.mock.calls.map(async ([req]) => {
+            const r = req as Request
+            if (!r.url.endsWith("/community-broadcast")) return null
+            const body = JSON.parse(await r.clone().text()) as { type?: string; botId?: string; clones?: unknown[] }
+            if (body.type !== "community:bot.clones_update") return null
+            return { target: r.headers.get(INTERNAL_USER_TARGET_HEADER), botId: body.botId, clones: body.clones }
+          }),
+        )).filter(Boolean)
+
+        expect(cloneClears).toEqual(expect.arrayContaining([
+          { target: "u_1", botId: "bot_1", clones: [] },
+          { target: "u_1", botId: "bot_2", clones: [] },
+        ]))
       })
     })
 })

@@ -1,5 +1,5 @@
 import type { Presence as CommunityPresence } from "@/lib/community/models/people"
-import { isBotActivityActive } from "@alook/shared"
+import { isBotActivityActive, type BotCloneSummary } from "@alook/shared"
 import { createStore } from "@tanstack/store"
 import type { CommunityApiError } from "@/lib/errors"
 
@@ -61,6 +61,7 @@ export type CommunityWsStoreState = {
   presenceByUserId: Map<string, CommunityPresence>
   presenceRevisionsByUserId: Map<string, number>
   botActivityById: Map<string, LiveBotActivity | null>
+  botClonesById: Map<string, readonly BotCloneSummary[]>
   seenMessageIds: Set<string>
   seenDeliveryOperations: Map<string, DeliveryOperationState>
 
@@ -76,6 +77,7 @@ export type CommunityWsStoreState = {
   ) => boolean
   forgetPresence: (userId: string) => void
   setBotActivity: (userId: string, statusEmoji: string | null, statusText: string | null) => void
+  setBotClones: (botId: string, clones: readonly BotCloneSummary[]) => void
   applyBotActivitySnapshot: (
     coveredUserIds: Iterable<string>,
     entries: ReadonlyArray<{ userId: string; statusEmoji: string | null; statusText: string | null }>,
@@ -101,7 +103,7 @@ export type CommunityWsStoreState = {
 const initialState = (): Pick<
   CommunityWsStoreState,
   "profileViewerId" | "profileAccountEpoch" | "presenceRevision"
-  | "presenceByUserId" | "presenceRevisionsByUserId" | "botActivityById"
+  | "presenceByUserId" | "presenceRevisionsByUserId" | "botActivityById" | "botClonesById"
   | "seenMessageIds" | "seenDeliveryOperations"
   | "accessEpoch" | "accessConnected" | "channelAccessScopes" | "revokedServerIds" | "serverAccessGenerations"
   | "connectionStatus" | "reconnectNow"
@@ -119,6 +121,7 @@ const initialState = (): Pick<
   presenceByUserId: new Map(),
   presenceRevisionsByUserId: new Map(),
   botActivityById: new Map(),
+  botClonesById: new Map(),
   seenMessageIds: new Set(),
   seenDeliveryOperations: new Map(),
 })
@@ -233,6 +236,7 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
         presenceByUserId: livePresenceByUserId,
         presenceRevisionsByUserId: livePresenceRevisions,
         botActivityById: new Map(),
+        botClonesById: new Map(),
       } }))
       return profileAccountEpoch
     },
@@ -254,16 +258,32 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       livePresenceRevisions.set(userId, livePresenceRevision)
       liveBotActivityRevision += 1
       liveBotActivityRevisions.set(userId, liveBotActivityRevision)
-      if (get().botActivityById.has(userId)) {
-        const next = new Map(get().botActivityById)
-        next.delete(userId)
-        setState((state) => ({ ...state, botActivityById: next }))
+      if (get().botActivityById.has(userId) || get().botClonesById.has(userId)) {
+        const nextActivity = new Map(get().botActivityById)
+        nextActivity.delete(userId)
+        const nextClones = new Map(get().botClonesById)
+        nextClones.delete(userId)
+        setState((state) => ({ ...state, botActivityById: nextActivity, botClonesById: nextClones }))
       }
       commitPresenceNow()
     },
 
     setBotActivity: (userId, statusEmoji, statusText) => {
       store.actions.applyBotActivitySnapshot([], [{ userId, statusEmoji, statusText }])
+    },
+
+    setBotClones: (botId, clones) => {
+      const current = get().botClonesById
+      if (clones.length === 0) {
+        if (!current.has(botId)) return
+        const next = new Map(current)
+        next.delete(botId)
+        setState((state) => ({ ...state, botClonesById: next }))
+        return
+      }
+      const next = new Map(current)
+      next.set(botId, clones)
+      setState((state) => ({ ...state, botClonesById: next }))
     },
 
     applyBotActivitySnapshot: (coveredUserIds, entries) => {
