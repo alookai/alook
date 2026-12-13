@@ -97,6 +97,7 @@ jobs:
             contains(fromJSON(steps.scope.outputs.windows_suites || '[]'), 'app') }}
       run_e2e: ${{ steps.scope.outputs.run_e2e }}
       run_ui_e2e: ${{ steps.scope.outputs.run_ui_e2e }}
+      run_ui_perf_budget: ${{ steps.scope.outputs.run_ui_perf_budget }}
       run_resizable_panels_compat: ${{ steps.scope.outputs.run_resizable_panels_compat }}
       run_rust: ${{ steps.scope.outputs.run_rust }}
       run_knip: ${{ steps.scope.outputs.run_knip }}
@@ -1367,10 +1368,10 @@ jobs:
   ui-perf-budget:
     name: UI Performance Budget
     needs: [scope, ui-e2e-build]
-    if: needs.scope.outputs.run_ui_e2e == 'true'
+    if: needs.scope.outputs.run_ui_perf_budget == 'true'
     runs-on: ubuntu-latest
     container:
-      image: ${{ fromJSON(needs.scope.outputs.e2e_matrix).include[0].image }}
+      image: ${{ needs.scope.outputs.worker_build_image }}
       options: --init --ipc=host --user 1001
     defaults:
       run:
@@ -1394,8 +1395,8 @@ jobs:
         env:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
-          CI_PROJECTION_NAME: e2e_matrix
-          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).e2e_matrix }}
+          CI_PROJECTION_NAME: worker_zones
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).worker_zones }}
         run: node scripts/ci/runners/validate-execution-plan.mjs
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -1627,7 +1628,7 @@ jobs:
           {"name":"ui-e2e-build","expected":${{ needs.scope.outputs.run_worker_build == 'true' }},"result":"${{ needs.ui-e2e-build.result }}"},
           {"name":"e2e-ui","expected":${{ needs.scope.outputs.run_ui_e2e == 'true' }},"result":"${{ needs.e2e-ui.result }}"},
           {"name":"resizable-panels-compat","expected":${{ needs.scope.outputs.run_resizable_panels_compat == 'true' }},"result":"${{ needs.resizable-panels-compat.result }}"},
-          {"name":"ui-perf-budget","expected":${{ needs.scope.outputs.run_ui_e2e == 'true' }},"result":"${{ needs.ui-perf-budget.result }}"},
+          {"name":"ui-perf-budget","expected":${{ needs.scope.outputs.run_ui_perf_budget == 'true' }},"result":"${{ needs.ui-perf-budget.result }}"},
           {"name":"merge-reports","expected":${{ needs.scope.outputs.run_ui_e2e == 'true' }},"result":"${{ needs.merge-reports.result }}"}
         ]
     steps:

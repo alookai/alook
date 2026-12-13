@@ -1,11 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { analyzeSourceContent } from './source-analyzer.mjs'
+import {
+  analyzeSourceContent,
+  analyzeSourceTree,
+  isProductionUiSourceFile,
+} from '../src/index.mjs'
 
-test('catches ThemeColorSync-class global document.body subtree MutationObserver and root style observer', () => {
+test('catches global document.body subtree MutationObserver, root style observer, and sync getComputedStyle', () => {
   const tsx = `
 import { useEffect } from "react"
-export function BadThemeSync() {
+export function BadObserverSync() {
   useEffect(() => {
     const observer = new MutationObserver(() => {
       const bg = getComputedStyle(document.body).backgroundColor
@@ -18,7 +22,7 @@ export function BadThemeSync() {
   return null
 }
 `
-  const res = analyzeSourceContent('src/web/src/components/bad-theme-sync.tsx', tsx)
+  const res = analyzeSourceContent('ui/components/bad-observer.tsx', tsx)
   const ids = res.hazards.map(h => h.ruleId)
   assert.ok(ids.includes('ts-global-subtree-mutation-observer'))
   assert.ok(ids.includes('ts-root-style-mutation-observer'))
@@ -36,7 +40,7 @@ export function GoodThemeListener() {
   return <div className="transition-colors duration-150">{iframeTemplate}</div>
 }
 `
-  const res = analyzeSourceContent('src/web/src/components/good-theme.tsx', tsx)
+  const res = analyzeSourceContent('ui/components/good-theme.tsx', tsx)
   assert.equal(res.hazards.length, 0)
   assert.equal(res.mutationObservers.length, 1)
 })
@@ -56,7 +60,7 @@ export function Indicator({ open }: { open: boolean }) {
   )
 }
 `
-  const res = analyzeSourceContent('src/web/src/components/indicator.tsx', tsx)
+  const res = analyzeSourceContent('ui/components/indicator.tsx', tsx)
   assert.equal(res.hazards.length, 3)
   assert.deepEqual(res.hazards.map(h => h.ruleId), [
     'ts-transition-all-class',
@@ -66,14 +70,14 @@ export function Indicator({ open }: { open: boolean }) {
   assert.deepEqual(res.hazards.map(h => h.line), [3, 4, 8])
 })
 
-test('catches synchronous layout reads and root CSS variable writes inside onResize callbacks', () => {
+test('catches synchronous layout reads and configured extraRootContainerRefs CSS var writes inside onResize callbacks', () => {
   const tsx = `
 import { useCallback, useRef } from "react"
 export function BadShell() {
-  const shellBodyRef = useRef<HTMLDivElement>(null)
+  const frameRef = useRef<HTMLDivElement>(null)
   const sidebarRef = useRef<HTMLDivElement>(null)
   const applyWidth = useCallback((w: number) => {
-    shellBodyRef.current?.style.setProperty("--community-desktop-sidebar-width", \`\${w}px\`)
+    frameRef.current?.style.setProperty("--desktop-sidebar-width", \`\${w}px\`)
   }, [])
   const onSidebarResize = useCallback(() => {
     const w = sidebarRef.current?.getBoundingClientRect().width ?? 0
@@ -82,36 +86,42 @@ export function BadShell() {
   return <ResizablePanel onResize={onSidebarResize} />
 }
 export function GoodShell() {
-  const shellBodyRef = useRef<HTMLDivElement>(null)
-  const userBarRef = useRef<HTMLDivElement>(null)
+  const frameRef = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
   const isResizingRef = useRef(false)
   const onSidebarResize = useCallback((size: { inPixels: number }) => {
     if (isResizingRef.current) {
-      userBarRef.current?.style.setProperty("--local-width", \`\${size.inPixels}px\`)
+      panelRef.current?.style.setProperty("--local-width", \`\${size.inPixels}px\`)
       return
     }
-    shellBodyRef.current?.style.setProperty("--settled-width", \`\${size.inPixels}px\`)
+    frameRef.current?.style.setProperty("--settled-width", \`\${size.inPixels}px\`)
   }, [])
   return <ResizablePanel onResize={onSidebarResize} />
 }
 `
-  const res = analyzeSourceContent('src/web/src/components/shell.tsx', tsx)
-  assert.deepEqual(res.hazards.map(h => h.ruleId), [
+  const withoutExtra = analyzeSourceContent('ui/components/shell.tsx', tsx)
+  assert.deepEqual(withoutExtra.hazards.map(h => h.ruleId), [
+    'ts-sync-layout-read-in-resize-callback',
+  ])
+
+  const withExtra = analyzeSourceContent('ui/components/shell.tsx', tsx, {
+    extraRootContainerRefs: ['frameRef.current'],
+  })
+  assert.deepEqual(withExtra.hazards.map(h => h.ruleId), [
     'ts-sync-layout-read-in-resize-callback',
     'ts-root-css-var-in-resize-callback',
   ])
 })
 
-test('catches synchronous layout reads and root CSS variable writes inside pointermove listeners while allowing viewport resize geometry reads', () => {
+test('catches synchronous layout reads and root CSS variable writes inside pointermove listeners while allowing viewport resize reads', () => {
   const tsx = `
 import { useEffect, useRef } from "react"
 export function DragListeners() {
-  const shellBodyRef = useRef<HTMLDivElement>(null)
   const boxRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const onMove = () => {
       const w = boxRef.current?.getBoundingClientRect().width ?? 0
-      shellBodyRef.current?.style.setProperty("--sidebar-w", \`\${w}px\`)
+      document.documentElement.style.setProperty("--sidebar-w", \`\${w}px\`)
     }
     const onViewportResize = () => {
       boxRef.current?.getBoundingClientRect()
@@ -126,9 +136,26 @@ export function DragListeners() {
   return null
 }
 `
-  const res = analyzeSourceContent('src/web/src/components/drag-listeners.tsx', tsx)
+  const res = analyzeSourceContent('ui/components/drag-listeners.tsx', tsx)
   assert.deepEqual(res.hazards.map(h => h.ruleId), [
     'ts-sync-layout-read-in-resize-callback',
     'ts-root-css-var-in-resize-callback',
   ])
+})
+
+test('analyzeSourceTree scans override maps and filters test/story files', () => {
+  assert.equal(isProductionUiSourceFile('ui/components/panel.tsx'), true)
+  assert.equal(isProductionUiSourceFile('ui/components/panel.dom.test.tsx'), false)
+  assert.equal(isProductionUiSourceFile('ui/stories/panel.stories.tsx'), false)
+
+  const tree = analyzeSourceTree(
+    '/repo',
+    {
+      'ui/a.tsx': 'export const A = () => <div className="transition-opacity" />',
+      'ui/b.tsx': 'export const B = () => <div className="transition-all" />',
+    },
+  )
+  assert.equal(tree.filesScanned, 2)
+  assert.equal(tree.hazards.length, 1)
+  assert.equal(tree.hazards[0].ruleId, 'ts-transition-all-class')
 })

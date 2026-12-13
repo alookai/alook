@@ -2,13 +2,11 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import ts from 'typescript'
 
-export const uiSourceRoots = ['src/web/src']
-
 export function isProductionUiSourceFile(relPath) {
   return !/(?:^|\/)(?:node_modules|dist|\.next|\.open-next|test|tests|__tests__|test-runtime|test-integration|e2e|e2e-ui|__mocks__|fixtures|stories)(?:\/|$)|\.(?:test|spec|dom\.test|stories|d)\.[cm]?[jt]sx?$/i.test(relPath)
 }
 
-export function discoverUiSourceFiles(root, roots = uiSourceRoots) {
+export function discoverUiSourceFiles(root, roots = []) {
   const results = []
   function walk(dir) {
     if (!existsSync(dir)) return
@@ -152,7 +150,6 @@ const TAILWIND_TRANSITION_ALL_RE = /(?:^|\s)(?:[a-z0-9_[\]:/-]+:)?transition-all
 function containsDirectCall(fnNode, targetFnNames) {
   const found = []
   function walk(n) {
-    // Do not descend into nested requestAnimationFrame / setTimeout callbacks (deferred reads)
     if (ts.isCallExpression(n)) {
       const callee = n.expression.getText()
       if (/^(?:window\.)?(?:requestAnimationFrame|setTimeout|queueMicrotask)$/.test(callee)) {
@@ -227,17 +224,40 @@ function isResizingEarlyReturnIf(stmt) {
   return false
 }
 
-function collectOnResizeHazards(sf, filePath, fnNode, localFns, hazards, seen, { checkSyncReads = true } = {}, visitedFns = new Set(), depth = 0) {
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function buildRootContainerRegex(extraRootContainerRefs = []) {
+  const baseRefs = ['document\\.documentElement', 'document\\.body']
+  const extras = extraRootContainerRefs
+    .map(entry => {
+      if (entry instanceof RegExp) return entry.source
+      const text = String(entry).trim()
+      return text ? escapeRegExp(text) : null
+    })
+    .filter(Boolean)
+  return new RegExp(`^(?:${[...baseRefs, ...extras].join('|')})$`)
+}
+
+function collectOnResizeHazards(
+  sf,
+  filePath,
+  fnNode,
+  localFns,
+  hazards,
+  seen,
+  { checkSyncReads = true, rootContainerRe } = {},
+  visitedFns = new Set(),
+  depth = 0,
+) {
   if (!fnNode || !fnNode.body || depth > 2 || visitedFns.has(fnNode)) return
   visitedFns.add(fnNode)
-
-  const rootContainerRe = /^(?:document\.documentElement|document\.body|shellBodyRef\.current|shellRef\.current|rootRef\.current|body|shellBody|shellRoot)$/
 
   function walk(n) {
     if (ts.isBlock(n)) {
       for (const stmt of n.statements) {
         if (isResizingEarlyReturnIf(stmt)) {
-          // Inspect the active-resize branch itself, then stop: statements after an active-resize early return do not run on drag frames.
           walk(stmt.thenStatement)
           return
         }
@@ -299,7 +319,7 @@ function collectOnResizeHazards(sf, filePath, fnNode, localFns, hazards, seen, {
       if (ts.isIdentifier(n.expression)) {
         const targetFn = resolveLocalFn(localFns, n.expression.text, n)
         if (targetFn) {
-          collectOnResizeHazards(sf, filePath, targetFn, localFns, hazards, seen, { checkSyncReads }, visitedFns, depth + 1)
+          collectOnResizeHazards(sf, filePath, targetFn, localFns, hazards, seen, { checkSyncReads, rootContainerRe }, visitedFns, depth + 1)
         }
       }
     }
@@ -309,7 +329,7 @@ function collectOnResizeHazards(sf, filePath, fnNode, localFns, hazards, seen, {
   walk(fnNode.body)
 }
 
-export function analyzeSourceContent(filePath, content) {
+export function analyzeSourceContent(filePath, content, options = {}) {
   const scriptKind = filePath.endsWith('.tsx')
     ? ts.ScriptKind.TSX
     : filePath.endsWith('.jsx')
@@ -318,6 +338,7 @@ export function analyzeSourceContent(filePath, content) {
         ? ts.ScriptKind.JS
         : ts.ScriptKind.TS
   const sf = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true, scriptKind)
+  const rootContainerRe = buildRootContainerRegex(options.extraRootContainerRefs ?? [])
 
   const hazards = []
   const seenClassHazards = new Set()
@@ -325,11 +346,8 @@ export function analyzeSourceContent(filePath, content) {
   const resizeObservers = []
   const layoutReadSites = []
 
-  // Track simple local aliases: `const root = document.documentElement`, `const body = document.body`
   const rootAliases = new Map()
-  // Track identifiers assigned `new MutationObserver(cb)`
   const mutationObserverVars = new Map()
-  // Track local functions/callbacks for onResize inspection
   const localFns = new Map()
   const onResizeHandlers = []
   const seenResizeHazards = new Set()
@@ -370,7 +388,6 @@ export function analyzeSourceContent(filePath, content) {
       }
     }
 
-    // Track `new ResizeObserver(...)`
     if (
       ts.isNewExpression(node) &&
       node.expression.getText().replace(/^(?:window|globalThis)\./, '') === 'ResizeObserver'
@@ -382,7 +399,6 @@ export function analyzeSourceContent(filePath, content) {
       })
     }
 
-    // Track synchronous layout/style read APIs for inventory
     if (ts.isCallExpression(node)) {
       const callee = node.expression.getText().replace(/^(?:window|globalThis)\./, '')
       if (callee === 'getComputedStyle' || callee.endsWith('.getBoundingClientRect')) {
@@ -395,7 +411,6 @@ export function analyzeSourceContent(filePath, content) {
       }
     }
 
-    // Inspect `*.observe(target, options)` for MutationObserver
     if (
       ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) &&
@@ -446,7 +461,7 @@ export function analyzeSourceContent(filePath, content) {
               line,
               target: rootTarget,
               options: optsObj.getText().replace(/\s+/g, ' '),
-              reason: `MutationObserver on ${rootTarget} with { subtree: true, childList: true } fires on every DOM insertion/removal across the entire app (ThemeColorSync regression class).`,
+              reason: `MutationObserver on ${rootTarget} with { subtree: true, childList: true } fires on every DOM insertion/removal across the entire app.`,
             })
           } else if (subtree && attributes && (!attributeFilter || attributeFilter.includes('class') || attributeFilter.includes('style'))) {
             hazards.push({
@@ -482,7 +497,7 @@ export function analyzeSourceContent(filePath, content) {
                 file: filePath,
                 line: lineOf(sf, read.node),
                 target: rootTarget,
-                reason: `Synchronous getComputedStyle() directly inside root MutationObserver callback forces synchronous style recalculation on DOM mutations.`,
+                reason: 'Synchronous getComputedStyle() directly inside root MutationObserver callback forces synchronous style recalculation on DOM mutations.',
               })
             }
           }
@@ -490,7 +505,6 @@ export function analyzeSourceContent(filePath, content) {
       }
     }
 
-    // Collect JSX onResize={...} and high-frequency addEventListener("pointermove"|"mousemove"|"touchmove"|"resize", ...) handlers
     if (ts.isJsxAttribute(node) && node.name.getText() === 'onResize' && node.initializer && ts.isJsxExpression(node.initializer) && node.initializer.expression) {
       onResizeHandlers.push({ expr: node.initializer.expression, checkSyncReads: true })
     }
@@ -509,7 +523,6 @@ export function analyzeSourceContent(filePath, content) {
       }
     }
 
-    // Check JSX className, cva()/cn() calls, and string constants holding class lists for transition-all
     if (ts.isJsxAttribute(node) && node.name.getText() === 'className' && node.initializer) {
       const classStrings = []
       collectClassStringsFromExpr(node.initializer, classStrings)
@@ -535,11 +548,11 @@ export function analyzeSourceContent(filePath, content) {
   for (const { expr, checkSyncReads } of onResizeHandlers) {
     const inlineFn = unwrapCallbackExpr(expr)
     if (inlineFn) {
-      collectOnResizeHazards(sf, filePath, inlineFn, localFns, hazards, seenResizeHazards, { checkSyncReads })
+      collectOnResizeHazards(sf, filePath, inlineFn, localFns, hazards, seenResizeHazards, { checkSyncReads, rootContainerRe })
     } else if (ts.isIdentifier(expr)) {
       const targetFn = resolveLocalFn(localFns, expr.text, expr)
       if (targetFn) {
-        collectOnResizeHazards(sf, filePath, targetFn, localFns, hazards, seenResizeHazards, { checkSyncReads })
+        collectOnResizeHazards(sf, filePath, targetFn, localFns, hazards, seenResizeHazards, { checkSyncReads, rootContainerRe })
       }
     }
   }
@@ -573,20 +586,20 @@ function inspectClassStrings(filePath, sf, classStrings, hazards, seen) {
   }
 }
 
-export function analyzeSourceTree(root, override) {
+export function analyzeSourceTree(root, override = null, options = {}) {
+  const roots = options.roots ?? []
   const files = override
     ? Object.keys(override).filter(f => /\.[cm]?[jt]sx?$/.test(f)).sort()
-    : discoverUiSourceFiles(root).map(f => relative(root, f).replaceAll('\\', '/'))
+    : discoverUiSourceFiles(root, roots).map(f => relative(root, f).replaceAll('\\', '/'))
 
   const hazards = []
-  const seenClassHazards = new Set()
   const mutationObservers = []
   const resizeObservers = []
   const layoutReadSites = []
 
   for (const relPath of files) {
     const content = override ? override[relPath] : readFileSync(resolve(root, relPath), 'utf8')
-    const result = analyzeSourceContent(relPath, content)
+    const result = analyzeSourceContent(relPath, content, options)
     hazards.push(...result.hazards)
     mutationObservers.push(...result.mutationObservers)
     resizeObservers.push(...result.resizeObservers)

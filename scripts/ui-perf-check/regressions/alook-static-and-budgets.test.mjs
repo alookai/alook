@@ -1,0 +1,254 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  analyzeBootApis,
+  analyzeBootBundle,
+  analyzeCssContent,
+  analyzeSourceContent,
+  buildReport,
+  markdownReport,
+} from '../lib.mjs'
+import {
+  ALL_DECLARED_SURFACES,
+  alookConfig,
+  COMMUNITY_BOOT_API_BUDGET,
+  COMMUNITY_BOOT_API_RULE_IDS,
+  COMMUNITY_BOOT_BUNDLE_RULE_ID,
+  COMMUNITY_BOOT_JS_BUDGET,
+} from '../config.mjs'
+import {
+  analyzeSurfaceCoverage,
+  LEGACY_BACKLOG_HARD_CEILING,
+  PRIMITIVE_WRAPPER_HARD_CEILING,
+} from '../surface-inventory.mjs'
+import { analyzeDocsSheetProbe } from '../probes/docs-sheet-probe.mjs'
+
+test('Alook CSS rules catch community shell :has() and hot virtualized message-row :has()', () => {
+  const css = `
+[data-community-shell]:has(.modal) { overflow: hidden; }
+[data-community-startup-frame="ready"]:has(.spinner) { opacity: 0; }
+[data-message-list-content] [data-index]:has([data-streamdown="code-block-actions"] .absolute) { z-index: 2; }
+`
+  const res = analyzeCssContent('src/web/src/app/globals.css', css, alookConfig.css)
+  assert.deepEqual(
+    res.hazards.map(h => h.ruleId),
+    ['css-root-has-selector', 'css-root-has-selector', 'css-hot-list-has-selector'],
+  )
+  assert.match(res.hazards[2].reason, /hot virtualized message rows/)
+})
+
+test('Alook source rules catch shellBodyRef.current CSS var writes in onResize callbacks', () => {
+  const tsx = `
+import { useCallback, useRef } from "react"
+export function BadShell() {
+  const shellBodyRef = useRef<HTMLDivElement>(null)
+  const sidebarRef = useRef<HTMLDivElement>(null)
+  const onSidebarResize = useCallback(() => {
+    const w = sidebarRef.current?.getBoundingClientRect().width ?? 0
+    shellBodyRef.current?.style.setProperty("--community-desktop-sidebar-width", \`\${w}px\`)
+  }, [])
+  return <ResizablePanel onResize={onSidebarResize} />
+}
+`
+  const res = analyzeSourceContent('src/web/src/components/community/shell.tsx', tsx, alookConfig.source)
+  assert.deepEqual(res.hazards.map(h => h.ruleId), [
+    'ts-sync-layout-read-in-resize-callback',
+    'ts-root-css-var-in-resize-callback',
+  ])
+})
+
+test('Alook surface-inventory enforces community overlays, /c routes, and frozen ceilings', () => {
+  assert.equal(ALL_DECLARED_SURFACES.length, 22)
+  assert.equal(LEGACY_BACKLOG_HARD_CEILING, 55)
+  assert.equal(PRIMITIVE_WRAPPER_HARD_CEILING, 6)
+
+  const override = {
+    'src/web/src/components/community/shell/settings-overlay.tsx': `
+import { Dialog, DialogContent } from "@/components/ui/dialog"
+export function SettingsOverlay({ open }: { open: boolean }) {
+  return <Dialog open={open}><DialogContent>Settings</DialogContent></Dialog>
+}
+`,
+    'src/web/src/components/community/shell/community-sheet.tsx': `
+import { Sheet, SheetContent } from "@/components/ui/sheet"
+export function CommunitySheet() { return <Sheet><SheetContent /></Sheet> }
+`,
+    'src/web/src/app/c/page.tsx': `export default function CommunityPage() { return null }`,
+    'src/web/src/app/c/[...path]/page.tsx': `export default function CatchAll() { return null }`,
+    'src/web/src/lib/community/navigation/community-route.ts': `
+type CommunityModuleRoute =
+  | "community-root-redirect"
+  | "server-detail"
+  | "unknown"
+`,
+  }
+  const manifest = {
+    schemaVersion: 1,
+    maxLegacyBacklogCount: 0,
+    maxPrimitiveWrapperCount: 1,
+    runtimeMapped: {
+      'overlay:src/web/src/components/community/shell/settings-overlay.tsx': ['settings_modal'],
+      'route-page:src/web/src/app/c/page.tsx': ['channel_message_list'],
+      'route-module:community-root-redirect': ['channel_message_list'],
+      'route-module:server-detail': ['channel_switch'],
+    },
+    primitiveWrappers: {
+      'overlay:src/web/src/components/community/shell/community-sheet.tsx': 'Shared wrapper',
+    },
+    legacyBacklog: {},
+  }
+  const res = analyzeSurfaceCoverage(alookConfig.root, {
+    manifest,
+    declaredRuntimeSurfaces: ALL_DECLARED_SURFACES,
+    coveredRuntimeSurfaces: ['settings_modal', 'channel_message_list', 'channel_switch'],
+    override,
+  })
+  assert.equal(res.hazards.length, 0)
+  assert.equal(res.summary.totalDiscovered, 5)
+})
+
+test('Alook boot JS and API budgets reject bloated chunks and eager /friends/* or /api/work/* fetches', () => {
+  const cleanBundle = analyzeBootBundle({
+    route: '/c',
+    chunks: [
+      { name: 'a.js', decodedBytes: 120 * 1024, transferBytes: 40 * 1024 },
+      { name: 'b.js', decodedBytes: 180 * 1024, transferBytes: 60 * 1024 },
+    ],
+    budget: COMMUNITY_BOOT_JS_BUDGET,
+    ruleId: COMMUNITY_BOOT_BUNDLE_RULE_ID,
+  })
+  assert.equal(cleanBundle.hazards.length, 0)
+
+  const leakedApis = analyzeBootApis({
+    route: '/c/channels/*',
+    apiLabel: '/api/community/*',
+    budget: COMMUNITY_BOOT_API_BUDGET,
+    ruleIds: COMMUNITY_BOOT_API_RULE_IDS,
+    requests: [
+      { method: 'GET', pathname: '/api/community/servers', search: '' },
+      { method: 'GET', pathname: '/api/community/friends/accepted', search: '' },
+      { method: 'GET', pathname: '/api/work/threads', search: '?includeArchived=1' },
+    ],
+  })
+  assert.equal(leakedApis.forbidden.length, 2)
+  assert.deepEqual(leakedApis.hazards.map(h => h.ruleId), [
+    'runtime-community-boot-api-forbidden',
+    'runtime-community-boot-api-forbidden',
+  ])
+})
+
+test('analyzeDocsSheetProbe passes fast isolated 50KB Docs open and catches >500ms, /cover, iframe, Tiptap, and micromark leaks', () => {
+  const clean = analyzeDocsSheetProbe({
+    docBytes: 51 * 1024,
+    openToPaintMs: 123.4,
+    sheetMountMs: 38.2,
+    readerDomMs: 92.1,
+    coverRequests: [],
+    iframeCount: 0,
+    tiptapReadChunks: [],
+    micromarkReadChunks: [],
+  })
+  assert.equal(clean.hazards.length, 0)
+  assert.equal(clean.openToPaintMs, 123.4)
+
+  const regressed = analyzeDocsSheetProbe({
+    docBytes: 51 * 1024,
+    openToPaintMs: 4334.3,
+    sheetMountMs: 324.1,
+    readerDomMs: 4278.7,
+    coverRequests: ['http://localhost:3000/api/community/pages/pg_1/cover'],
+    iframeCount: 1,
+    tiptapReadChunks: ['http://localhost:3000/_next/static/chunks/tiptap.js'],
+    micromarkReadChunks: ['http://localhost:3000/_next/static/chunks/micromark.js'],
+  })
+  assert.deepEqual(regressed.hazards.map(h => h.ruleId), [
+    'runtime-docs-open-budget',
+    'runtime-docs-cover-fetch',
+    'runtime-docs-read-iframe',
+    'runtime-docs-read-tiptap-leak',
+    'runtime-docs-read-micromark-leak',
+  ])
+  assert.ok(regressed.hazards.every(h => h.severity === 'error'))
+})
+
+test('Alook report configuration preserves Community (/c), Alook Docs 50KB, UserBar, and CommunityModuleRoute headings', () => {
+  const report = buildReport({
+    head: 'cafebabe',
+    css: { filesScanned: 56, totalRules: 100, hasSelectors: [], containerQueries: [], containerDeclarations: [], hazards: [] },
+    source: { filesScanned: 1563, mutationObservers: [], resizeObservers: [], layoutReadSites: [], hazards: [] },
+    declaredSurfaces: ALL_DECLARED_SURFACES,
+    limitations: alookConfig.report.limitations,
+    extraRuntimeHazards: alookConfig.report.extraRuntimeHazards,
+    surfaceInventory: {
+      summary: {
+        totalDiscovered: 90,
+        overlaysDiscovered: 74,
+        routePagesDiscovered: 3,
+        routeModulesDiscovered: 13,
+        runtimeMapped: 29,
+        primitiveWrappers: 6,
+        legacyBacklog: 55,
+        maxLegacyBacklogCount: 55,
+        uncoveredCount: 0,
+        staleCount: 0,
+        unexercisedCount: 0,
+      },
+      hazards: [],
+    },
+    runtime: {
+      webUrl: 'http://localhost:3160',
+      runtimeErrors: [],
+      cssomAnalysis: { route: '/c', rootHasCount: 0, leakedContainerCount: 0, hazards: [] },
+      communityBootBundle: {
+        route: '/c',
+        chunkCount: 25,
+        totalDecodedBytes: 1500 * 1024,
+        totalTransferBytes: 450 * 1024,
+        largestChunk: { name: 'shell.js', decodedBytes: 220 * 1024, transferBytes: 70 * 1024 },
+        budget: COMMUNITY_BOOT_JS_BUDGET,
+        hazards: [],
+      },
+      communityBootApis: {
+        route: '/c/channels/*',
+        totalRequests: 8,
+        uniqueRequests: 8,
+        requestCounts: [{ key: 'GET /api/community/servers', count: 1 }],
+        duplicates: [],
+        forbidden: [],
+        budget: { maxApiRequests: 21, maxDuplicateRequestCount: 1, forbiddenCount: 2 },
+        hazards: [],
+      },
+      scalingProbes: [],
+      leakProbes: [],
+      resizeGeometry: { sidebarBounceMaxPx: 0, shellTopDriftPx: 0, userBarDesyncMaxPx: 0, hazards: [] },
+      sidebarDragGeometry: { edgeDragDeltaPx: 36, returnDragDeltaPx: 32, userBarDesyncMaxPx: 0, postSwitchUserBarDesyncPx: 0, hazards: [] },
+      docsSheetProbe: {
+        surface: 'docs_sheet',
+        docBytes: 51 * 1024,
+        openToPaintMs: 120,
+        sheetMountMs: 30,
+        readerDomMs: 90,
+        coverRequestCount: 0,
+        iframeCount: 0,
+        tiptapReadChunkCount: 0,
+        micromarkReadChunkCount: 0,
+        budget: { maxOpenToPaintMs: 500, maxCoverRequests: 0, maxIframeCount: 0, maxTiptapReadChunks: 0, maxMicromarkReadChunks: 0 },
+        hazards: [],
+      },
+      scenarioTraces: [],
+      surfaceCoverage: {
+        declared: ALL_DECLARED_SURFACES.length,
+        covered: [...ALL_DECLARED_SURFACES],
+        uncovered: [],
+        coveragePercent: 100,
+      },
+    },
+  })
+  assert.equal(report.outcome, 'passed')
+  const md = markdownReport(report, alookConfig.report)
+  assert.match(md, /Community \(`\/c`\) Authenticated Boot JS Bundle/)
+  assert.match(md, /Community \(`\/c\/channels\/\*`\) Authenticated Boot API Requests/)
+  assert.match(md, /Sidebar Drag & Post-Drag UserBar Alignment/)
+  assert.match(md, /Alook Docs 50KB Sheet Open & Read Isolation/)
+  assert.match(md, /`CommunityModuleRoute` entries/)
+})

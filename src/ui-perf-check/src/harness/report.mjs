@@ -1,6 +1,19 @@
-import { ALL_DECLARED_SURFACES } from './runtime-probe.mjs'
+const DEFAULT_LIMITATIONS = [
+  'Static CSS and TypeScript AST scans cover 100% of configured production UI files, but cannot see dynamic runtime styles injected by third-party bundles.',
+  'Runtime Chrome CDP Trace proves Chromium Blink engine invariants (forced synchronous layout, style/layout blast radius, O(1) vs O(N) list scaling, K-cycle leak monotonicity, CLS/resize geometry, and LoAF script attribution). WebKit/Safari engine differences are not covered.',
+  'Uncovered interactive surfaces are listed explicitly and are not certified hazard-free.',
+]
 
-export function buildReport({ head, css, source, surfaceInventory = null, runtime = null }) {
+export function buildReport({
+  head,
+  css,
+  source,
+  surfaceInventory = null,
+  runtime = null,
+  declaredSurfaces = [],
+  limitations = null,
+  extraRuntimeHazards = null,
+}) {
   const surfaceHazards = surfaceInventory?.hazards ?? []
   const staticSurfaceHazards = surfaceHazards.filter(h => !String(h.ruleId).startsWith('runtime-'))
   const runtimeSurfaceHazards = surfaceHazards.filter(h => String(h.ruleId).startsWith('runtime-'))
@@ -8,14 +21,17 @@ export function buildReport({ head, css, source, surfaceInventory = null, runtim
   const runtimeHazards = [...runtimeSurfaceHazards]
   if (runtime) {
     if (runtime.cssomAnalysis?.hazards) runtimeHazards.push(...runtime.cssomAnalysis.hazards)
-    if (runtime.communityBootBundle?.hazards) runtimeHazards.push(...runtime.communityBootBundle.hazards)
-    if (runtime.communityBootApis?.hazards) runtimeHazards.push(...runtime.communityBootApis.hazards)
+    if (runtime.bootBundle?.hazards) runtimeHazards.push(...runtime.bootBundle.hazards)
+    if (runtime.bootApis?.hazards) runtimeHazards.push(...runtime.bootApis.hazards)
     for (const p of runtime.scalingProbes ?? []) runtimeHazards.push(...p.hazards)
     for (const p of runtime.leakProbes ?? []) runtimeHazards.push(...p.hazards)
     if (runtime.resizeGeometry?.hazards) runtimeHazards.push(...runtime.resizeGeometry.hazards)
     if (runtime.sidebarDragGeometry?.hazards) runtimeHazards.push(...runtime.sidebarDragGeometry.hazards)
-    if (runtime.docsSheetProbe?.hazards) runtimeHazards.push(...runtime.docsSheetProbe.hazards)
     for (const t of runtime.scenarioTraces ?? []) runtimeHazards.push(...t.hazards)
+    if (typeof extraRuntimeHazards === 'function') {
+      const extra = extraRuntimeHazards(runtime)
+      if (Array.isArray(extra)) runtimeHazards.push(...extra)
+    }
   }
 
   const allHazards = [...staticHazards, ...runtimeHazards]
@@ -24,9 +40,9 @@ export function buildReport({ head, css, source, surfaceInventory = null, runtim
   const runtimeErrors = runtime?.runtimeErrors ?? []
 
   const surfaceCoverage = runtime?.surfaceCoverage ?? {
-    declared: ALL_DECLARED_SURFACES.length,
+    declared: declaredSurfaces.length,
     covered: [],
-    uncovered: [...ALL_DECLARED_SURFACES],
+    uncovered: [...declaredSurfaces],
     coveragePercent: 0,
   }
 
@@ -65,11 +81,7 @@ export function buildReport({ head, css, source, surfaceInventory = null, runtim
       astLegacyBacklog: surfaceInventory?.summary?.legacyBacklog ?? 0,
       hazardsByRule,
     },
-    limitations: [
-      'Static CSS and TypeScript AST scans cover 100% of production files under src/web/src, but cannot see dynamic runtime styles injected by third-party bundles.',
-      'Runtime Chrome CDP Trace proves Chromium Blink engine invariants (forced synchronous layout, style/layout blast radius, O(1) vs O(N) list scaling, K-cycle leak monotonicity, CLS/resize geometry, and LoAF script attribution). WebKit/Safari engine differences are not covered.',
-      'Uncovered interactive surfaces are listed explicitly and are not certified hazard-free.',
-    ],
+    limitations: Array.isArray(limitations) && limitations.length > 0 ? [...limitations] : [...DEFAULT_LIMITATIONS],
     staticInventory: {
       cssFilesScanned: css?.filesScanned ?? 0,
       cssRulesScanned: css?.totalRules ?? 0,
@@ -90,10 +102,21 @@ export function buildReport({ head, css, source, surfaceInventory = null, runtim
   }
 }
 
-export function markdownReport(report) {
+export function markdownReport(report, options = {}) {
+  const companionLabel = options.companionLabel ?? 'companion panel'
+  const postDragSwitchLabel = options.postDragSwitchLabel ?? 'route-switch'
+  const bootBundleHeading = options.bootBundleHeading ?? 'Authenticated Boot JS Bundle'
+  const bootApisHeading = options.bootApisHeading ?? 'Authenticated Boot API Requests'
+  const bootApisLabel = options.bootApisLabel ?? 'API'
+  const surfaceLabels = {
+    overlays: options.surfaceInventoryLabels?.overlays ?? 'interactive overlays',
+    routePages: options.surfaceInventoryLabels?.routePages ?? 'App Router pages',
+    routeModules: options.surfaceInventoryLabels?.routeModules ?? 'route module entries',
+  }
+
   const s = report.summary
   const lines = [
-    `# UI Performance Structural & Engine Check`,
+    '# UI Performance Structural & Engine Check',
     '',
     `- **Outcome**: \`${report.outcome}\``,
     `- **Commit**: \`${report.head}\``,
@@ -115,33 +138,33 @@ export function markdownReport(report) {
   if (!report.runtime) {
     lines.push('_Runtime probe was not executed in this run (static-only mode)._', '')
   } else {
-    if (report.runtime.communityBootBundle) {
-      const b = report.runtime.communityBootBundle
-      const largest = b.largestChunk
-        ? `${b.largestChunk.name} (${(b.largestChunk.decodedBytes / 1024).toFixed(1)} KiB decoded)`
+    const bootBundle = report.runtime.bootBundle ?? options.getBootBundle?.(report.runtime) ?? null
+    if (bootBundle) {
+      const largest = bootBundle.largestChunk
+        ? `${bootBundle.largestChunk.name} (${(bootBundle.largestChunk.decodedBytes / 1024).toFixed(1)} KiB decoded)`
         : 'none'
       lines.push(
-        '### Community (`/c`) Authenticated Boot JS Bundle',
-        `- JS chunks loaded: **${b.chunkCount}** (budget: ≤ ${b.budget.maxJsChunkCount})`,
-        `- Total decoded JS: **${(b.totalDecodedBytes / 1024).toFixed(1)} KiB** (budget: ≤ ${(b.budget.maxJsDecodedBytes / 1024).toFixed(1)} KiB)`,
-        `- Total transferred JS: **${(b.totalTransferBytes / 1024).toFixed(1)} KiB**`,
-        `- Largest JS chunk: **${largest}** (budget: ≤ ${(b.budget.maxSingleJsChunkDecodedBytes / 1024).toFixed(1)} KiB)`,
+        `### ${bootBundleHeading}`,
+        `- JS chunks loaded: **${bootBundle.chunkCount}** (budget: ≤ ${bootBundle.budget.maxJsChunkCount})`,
+        `- Total decoded JS: **${(bootBundle.totalDecodedBytes / 1024).toFixed(1)} KiB** (budget: ≤ ${(bootBundle.budget.maxJsDecodedBytes / 1024).toFixed(1)} KiB)`,
+        `- Total transferred JS: **${(bootBundle.totalTransferBytes / 1024).toFixed(1)} KiB**`,
+        `- Largest JS chunk: **${largest}** (budget: ≤ ${(bootBundle.budget.maxSingleJsChunkDecodedBytes / 1024).toFixed(1)} KiB)`,
         '',
       )
     }
 
-    if (report.runtime.communityBootApis) {
-      const a = report.runtime.communityBootApis
+    const bootApis = report.runtime.bootApis ?? options.getBootApis?.(report.runtime) ?? null
+    if (bootApis) {
       lines.push(
-        '### Community (`/c/channels/*`) Authenticated Boot API Requests',
-        `- Total \`/api/community/*\` requests: **${a.totalRequests}** (${a.uniqueRequests} unique, budget: ≤ ${a.budget.maxApiRequests})`,
-        `- Duplicate identical requests: **${a.duplicates.length}** (budget: max ${a.budget.maxDuplicateRequestCount}x per URL)`,
-        `- Forbidden non-channel boot requests: **${a.forbidden.length}**`,
+        `### ${bootApisHeading}`,
+        `- Total ${bootApisLabel} requests: **${bootApis.totalRequests}** (${bootApis.uniqueRequests} unique, budget: ≤ ${bootApis.budget.maxApiRequests})`,
+        `- Duplicate identical requests: **${bootApis.duplicates.length}** (budget: max ${bootApis.budget.maxDuplicateRequestCount}x per URL)`,
+        `- Forbidden boot requests: **${bootApis.forbidden.length}**`,
         '',
       )
-      if (a.requestCounts?.length) {
+      if (bootApis.requestCounts?.length) {
         lines.push('| Request | Count |', '|---|---:|')
-        for (const item of a.requestCounts) {
+        for (const item of bootApis.requestCounts) {
           lines.push(`| \`${item.key}\` | ${item.count} |`)
         }
         lines.push('')
@@ -165,7 +188,7 @@ export function markdownReport(report) {
         '### Resize Geometry Stability',
         `- Sidebar bounce max: **${g.sidebarBounceMaxPx}px** (invariant: ≤ 1px)`,
         `- Shell top drift max: **${g.shellTopDriftPx}px** (invariant: ≤ 1px)`,
-        `- UserBar desync max: **${g.userBarDesyncMaxPx}px**`,
+        `- ${companionLabel} desync max: **${g.userBarDesyncMaxPx}px**`,
         '',
       )
     }
@@ -173,23 +196,21 @@ export function markdownReport(report) {
     if (report.runtime.sidebarDragGeometry) {
       const d = report.runtime.sidebarDragGeometry
       lines.push(
-        '### Sidebar Drag & Post-Drag UserBar Alignment',
+        `### Sidebar Drag & Post-Drag ${companionLabel} Alignment`,
         `- Off-center handle drag Δ: forward **${d.edgeDragDeltaPx}px**, return **${d.returnDragDeltaPx}px** (invariant: ≥ 20px)`,
-        `- Mid-drag UserBar desync max: **${d.userBarDesyncMaxPx}px** (invariant: ≤ 1px)`,
-        `- Post-drag channel-switch UserBar desync max: **${d.postSwitchUserBarDesyncPx}px** (invariant: ≤ 1px)`,
+        `- Mid-drag ${companionLabel} desync max: **${d.userBarDesyncMaxPx}px** (invariant: ≤ 1px)`,
+        `- Post-drag ${postDragSwitchLabel} ${companionLabel} desync max: **${d.postSwitchUserBarDesyncPx}px** (invariant: ≤ 1px)`,
         '',
       )
     }
 
-    if (report.runtime.docsSheetProbe) {
-      const d = report.runtime.docsSheetProbe
-      lines.push(
-        '### Alook Docs 50KB Sheet Open & Read Isolation',
-        `- Document size: **${(d.docBytes / 1024).toFixed(1)} KiB**`,
-        `- Click -> Reader paint: **${d.openToPaintMs}ms** (sheet=${d.sheetMountMs}ms, dom=${d.readerDomMs}ms; budget: ≤ ${d.budget.maxOpenToPaintMs}ms)`,
-        `- Read isolation: \`/cover\`=**${d.coverRequestCount}**, \`iframe\`=**${d.iframeCount}**, Tiptap chunks=**${d.tiptapReadChunkCount}**, micromark chunks=**${d.micromarkReadChunkCount}**`,
-        '',
-      )
+    if (typeof options.extraRuntimeSections === 'function') {
+      const extraLines = options.extraRuntimeSections(report)
+      if (Array.isArray(extraLines) && extraLines.length > 0) {
+        lines.push(...extraLines)
+      }
+    } else if (Array.isArray(options.extraRuntimeSections) && options.extraRuntimeSections.length > 0) {
+      lines.push(...options.extraRuntimeSections)
     }
 
     if (report.runtime.leakProbes?.length) {
@@ -269,7 +290,7 @@ export function markdownReport(report) {
     lines.push(
       '## AST Interactive Surface Auto-Discovery',
       '',
-      `- **Discovered**: ${si.totalDiscovered} (${si.overlaysDiscovered} community overlays, ${si.routePagesDiscovered} \`/c\` App Router pages, ${si.routeModulesDiscovered} \`CommunityModuleRoute\` entries)`,
+      `- **Discovered**: ${si.totalDiscovered} (${si.overlaysDiscovered} ${surfaceLabels.overlays}, ${si.routePagesDiscovered} ${surfaceLabels.routePages}, ${si.routeModulesDiscovered} ${surfaceLabels.routeModules})`,
       `- **Mapped to runtime CDP probes**: ${si.runtimeMapped}`,
       `- **Primitive shell wrappers**: ${si.primitiveWrappers}`,
       `- **Frozen legacy backlog**: ${si.legacyBacklog}/${si.maxLegacyBacklogCount}`,

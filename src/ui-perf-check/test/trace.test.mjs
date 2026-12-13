@@ -1,0 +1,312 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  analyzeScenarioTrace,
+  isTimingOnlyFailure,
+  LOAF_FORCED_LAYOUT_ERROR_MS,
+  LOAF_FORCED_LAYOUT_WARN_MS,
+  LOAF_INP_ERROR_MS,
+  LOAF_INP_WARN_MS,
+  selectMedianTimingAnalysis,
+} from '../src/index.mjs'
+
+const TRACE_OPTS = {
+  localO1Scenarios: ['row_hover_sweep', 'editor_typing', 'row_click', 'sidebar_drag_resize'],
+  zeroFullLayoutScenarios: ['row_hover_sweep', 'editor_typing'],
+  switchScenarios: ['warm_room_switch', 'warm_workspace_switch'],
+  forcedReflowLoopScenarios: ['warm_room_switch', 'warm_workspace_switch'],
+}
+
+test('catches forced synchronous layout with exact JS stack trace and ignores normal frame commits', () => {
+  const res = analyzeScenarioTrace({
+    scenario: 'row_hover_sweep',
+    totalDomNodes: 1100,
+    options: TRACE_OPTS,
+    traceEvents: [
+      { ph: 'X', name: 'UpdateLayoutTree', dur: 2500, args: { elementCount: 18 } },
+      { ph: 'X', name: 'Layout', dur: 1800, args: { beginData: { dirtyObjects: 6, totalObjects: 800 } } },
+      {
+        ph: 'X',
+        name: 'UpdateLayoutTree',
+        dur: 6400,
+        args: {
+          elementCount: 950,
+          beginData: {
+            stackTrace: [
+              { functionName: 'syncThemePalette', url: 'http://localhost:3000/_next/static/chunks/app.js', lineNumber: 41, columnNumber: 12 },
+            ],
+          },
+        },
+      },
+      {
+        ph: 'X',
+        name: 'Layout',
+        dur: 4200,
+        args: {
+          beginData: {
+            dirtyObjects: 320,
+            totalObjects: 800,
+            stackTrace: [
+              { functionName: 'measureSafeArea', url: 'http://localhost:3000/_next/static/chunks/shell.js', lineNumber: 88, columnNumber: 4 },
+            ],
+          },
+        },
+      },
+    ],
+  })
+
+  const ids = res.hazards.map(h => h.ruleId)
+  assert.ok(ids.includes('runtime-forced-synchronous-layout'))
+  assert.ok(ids.includes('runtime-style-recalc-blast-radius'))
+  assert.ok(ids.includes('runtime-layout-blast-radius'))
+  const fsl = res.hazards.filter(h => h.ruleId === 'runtime-forced-synchronous-layout')
+  assert.equal(fsl.length, 2)
+  assert.match(fsl[0].topFrame, /syncThemePalette @ \/_next\/static\/chunks\/app\.js:42:13/)
+})
+
+test('ignores inline automation harness frames and small local library reads while recording telemetry', () => {
+  const res = analyzeScenarioTrace({
+    scenario: 'warm_room_switch',
+    totalDomNodes: 1100,
+    options: TRACE_OPTS,
+    traceEvents: [
+      {
+        ph: 'X',
+        name: 'Layout',
+        dur: 2000,
+        args: {
+          beginData: {
+            dirtyObjects: 50,
+            totalObjects: 800,
+            stackTrace: [{ functionName: 'expectHitTarget', url: '', lineNumber: 7845, columnNumber: 29 }],
+          },
+        },
+      },
+      {
+        ph: 'X',
+        name: 'UpdateLayoutTree',
+        dur: 1200,
+        args: {
+          elementCount: 40,
+          beginData: {
+            stackTrace: [{ functionName: 'measureElement', url: 'http://localhost:3000/_next/static/chunks/virt.js', lineNumber: 10, columnNumber: 4 }],
+          },
+        },
+      },
+    ],
+  })
+  assert.equal(res.hazards.length, 0)
+  assert.equal(res.forcedReflowDiagnostics.length, 1)
+  assert.match(res.forcedReflowDiagnostics[0].topFrame, /measureElement/)
+})
+
+test('does not falsely flag non-O(1) list scroll initial row style compute as local blast radius', () => {
+  const res = analyzeScenarioTrace({
+    scenario: 'list_scroll',
+    totalDomNodes: 1200,
+    options: TRACE_OPTS,
+    traceEvents: [
+      { ph: 'X', name: 'UpdateLayoutTree', dur: 4500, args: { elementCount: 900 } },
+    ],
+  })
+  assert.equal(res.hazards.length, 0)
+})
+
+test('attributes LoAF forced-layout stalls, INP breaches, and unexpected CLS shifts', () => {
+  const traceRes = analyzeScenarioTrace({
+    scenario: 'split_panel_toggle',
+    totalDomNodes: 1100,
+    loafEntries: [
+      {
+        duration: 240,
+        blockingDuration: 190,
+        scripts: [
+          {
+            invoker: 'EventTarget.addEventListener:click',
+            invokerType: 'event-listener',
+            sourceURL: 'http://localhost:3000/_next/static/chunks/panel.js',
+            sourceFunctionName: 'openSplitPanel',
+            duration: 185,
+            forcedStyleAndLayoutDuration: 62,
+          },
+        ],
+      },
+    ],
+    layoutShifts: [
+      { hadRecentInput: false, value: 0.08, sources: ['aside[data-sidebar]'] },
+    ],
+  })
+  assert.deepEqual(traceRes.hazards.map(h => h.ruleId), [
+    'runtime-loaf-forced-layout-stall',
+    'runtime-loaf-inp-breach',
+    'runtime-layout-shift',
+  ])
+  assert.ok(traceRes.hazards.every(h => h.severity === 'error'))
+})
+
+test('blocks switch forced-reflow loops, timer storms, and drag O(1) style blast radius as errors', () => {
+  const loopEvents = Array.from({ length: 6 }, () => ({
+    ph: 'X',
+    name: 'UpdateLayoutTree',
+    dur: 3200,
+    args: {
+      elementCount: 45,
+      beginData: {
+        stackTrace: [
+          { functionName: 'measureElement', url: 'http://localhost:3000/_next/static/chunks/virt.js', lineNumber: 12, columnNumber: 4 },
+        ],
+      },
+    },
+  }))
+  const timerEvents = Array.from({ length: 120 }, () => ({ ph: 'X', name: 'TimerFire', dur: 150 }))
+
+  const switchRes = analyzeScenarioTrace({
+    scenario: 'warm_workspace_switch',
+    totalDomNodes: 1100,
+    options: TRACE_OPTS,
+    traceEvents: [...loopEvents, ...timerEvents],
+    loafEntries: [{ duration: 245, blockingDuration: 195, scripts: [] }],
+  })
+  const switchRules = new Map(switchRes.hazards.map(h => [h.ruleId, h.severity]))
+  assert.equal(switchRules.get('runtime-forced-reflow-loop'), 'error')
+  assert.equal(switchRules.get('runtime-loaf-inp-breach'), 'error')
+  assert.equal(switchRules.get('runtime-timer-fire-storm'), 'error')
+  assert.equal(switchRes.metrics.timerFireCount, 120)
+
+  const dragTrace = analyzeScenarioTrace({
+    scenario: 'sidebar_drag_resize',
+    totalDomNodes: 1000,
+    options: TRACE_OPTS,
+    traceEvents: [
+      {
+        ph: 'X',
+        name: 'UpdateLayoutTree',
+        dur: 8000,
+        args: {
+          elementCount: 600,
+          beginData: {
+            stackTrace: [
+              { functionName: 'syncCompanionWidth', url: 'http://localhost:3000/_next/static/chunks/shell.js', lineNumber: 20, columnNumber: 2 },
+            ],
+          },
+        },
+      },
+    ],
+    loafEntries: [{ duration: 225, blockingDuration: 175, scripts: [] }],
+  })
+  const dragRules = new Map(dragTrace.hazards.map(h => [h.ruleId, h.severity]))
+  assert.equal(dragRules.get('runtime-forced-synchronous-layout'), 'error')
+  assert.equal(dragRules.get('runtime-style-recalc-blast-radius'), 'error')
+  assert.equal(dragRules.get('runtime-loaf-inp-breach'), 'error')
+})
+
+test('confirm-on-timing-breach median suppresses 1/3 runner spikes while blocking 2/3 regressions and deterministic errors', () => {
+  const passSample = analyzeScenarioTrace({
+    scenario: 'sidebar_toggle',
+    totalDomNodes: 1000,
+    traceEvents: [],
+    loafEntries: [{ duration: 72, blockingDuration: 22, scripts: [] }],
+  })
+  const timingSpike = analyzeScenarioTrace({
+    scenario: 'sidebar_toggle',
+    totalDomNodes: 1000,
+    traceEvents: [],
+    loafEntries: [{
+      duration: 108,
+      blockingDuration: 58,
+      scripts: [{ invoker: 'click', invokerType: 'event-listener', sourceURL: '/a.js', sourceFunctionName: 'toggle', duration: 90, forcedStyleAndLayoutDuration: 56 }],
+    }],
+  })
+  const detFail = analyzeScenarioTrace({
+    scenario: 'warm_room_switch',
+    totalDomNodes: 1000,
+    options: TRACE_OPTS,
+    traceEvents: Array.from({ length: 120 }, () => ({ ph: 'X', name: 'TimerFire', dur: 100 })),
+    loafEntries: [{ duration: 220, blockingDuration: 170, scripts: [] }],
+  })
+
+  assert.equal(isTimingOnlyFailure(passSample), false)
+  assert.equal(isTimingOnlyFailure(timingSpike), true)
+  assert.equal(isTimingOnlyFailure(detFail), false)
+
+  const transient = selectMedianTimingAnalysis([timingSpike, passSample, passSample])
+  assert.equal(transient.hazards.length, 0)
+  assert.equal(transient.confirmationSamples.length, 3)
+
+  const sustained = selectMedianTimingAnalysis([timingSpike, passSample, timingSpike])
+  assert.equal(sustained.hazards.some(h => h.ruleId === 'runtime-loaf-forced-layout-stall' && h.severity === 'error'), true)
+
+  const neverMasked = selectMedianTimingAnalysis([passSample, detFail, passSample])
+  assert.equal(neverMasked.hazards.some(h => h.ruleId === 'runtime-timer-fire-storm' && h.severity === 'error'), true)
+})
+
+test('applies +10% jitter buffer warning band (50-55ms forced layout, 200-220ms INP) and hard-fails above ceiling', () => {
+  assert.equal(LOAF_FORCED_LAYOUT_WARN_MS, 50)
+  assert.equal(LOAF_FORCED_LAYOUT_ERROR_MS, 55)
+  assert.equal(LOAF_INP_WARN_MS, 200)
+  assert.equal(LOAF_INP_ERROR_MS, 220)
+
+  const atBaseline = analyzeScenarioTrace({
+    scenario: 'sheet_open',
+    totalDomNodes: 800,
+    loafEntries: [{
+      duration: 200,
+      blockingDuration: 150,
+      scripts: [{ invoker: 'click', invokerType: 'event-listener', sourceURL: '/sheet.js', sourceFunctionName: 'open', duration: 150, forcedStyleAndLayoutDuration: 50 }],
+    }],
+  })
+  assert.equal(atBaseline.hazards.length, 0)
+
+  const inBuffer = analyzeScenarioTrace({
+    scenario: 'sheet_open',
+    totalDomNodes: 800,
+    loafEntries: [{
+      duration: 215,
+      blockingDuration: 165,
+      scripts: [{ invoker: 'click', invokerType: 'event-listener', sourceURL: '/sheet.js', sourceFunctionName: 'open', duration: 170, forcedStyleAndLayoutDuration: 54.9 }],
+    }],
+  })
+  assert.deepEqual(
+    inBuffer.hazards.map(h => [h.ruleId, h.severity]),
+    [
+      ['runtime-loaf-forced-layout-stall', 'warning'],
+      ['runtime-loaf-inp-breach', 'warning'],
+    ],
+  )
+  assert.equal(isTimingOnlyFailure(inBuffer), false)
+
+  const atUpperEdge = analyzeScenarioTrace({
+    scenario: 'sheet_open',
+    totalDomNodes: 800,
+    loafEntries: [{
+      duration: 220,
+      blockingDuration: 170,
+      scripts: [{ invoker: 'click', invokerType: 'event-listener', sourceURL: '/sheet.js', sourceFunctionName: 'open', duration: 180, forcedStyleAndLayoutDuration: 55 }],
+    }],
+  })
+  assert.deepEqual(
+    atUpperEdge.hazards.map(h => [h.ruleId, h.severity]),
+    [
+      ['runtime-loaf-forced-layout-stall', 'warning'],
+      ['runtime-loaf-inp-breach', 'warning'],
+    ],
+  )
+
+  const aboveBuffer = analyzeScenarioTrace({
+    scenario: 'sheet_open',
+    totalDomNodes: 800,
+    loafEntries: [{
+      duration: 220.1,
+      blockingDuration: 170.1,
+      scripts: [{ invoker: 'click', invokerType: 'event-listener', sourceURL: '/sheet.js', sourceFunctionName: 'open', duration: 180, forcedStyleAndLayoutDuration: 55.1 }],
+    }],
+  })
+  assert.deepEqual(
+    aboveBuffer.hazards.map(h => [h.ruleId, h.severity]),
+    [
+      ['runtime-loaf-forced-layout-stall', 'error'],
+      ['runtime-loaf-inp-breach', 'error'],
+    ],
+  )
+  assert.equal(isTimingOnlyFailure(aboveBuffer), true)
+})

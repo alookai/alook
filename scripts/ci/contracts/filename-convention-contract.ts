@@ -20,6 +20,7 @@ export const GUARDED_ROOTS = [
   "src/api",
   "src/shared",
   "src/db-query-check",
+  "src/ui-perf-check",
   "src/daemon",
   "src/ws-do",
   "src/queue-worker",

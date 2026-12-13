@@ -1,4 +1,4 @@
-import { analyzeListScaling, analyzeNavigationLeak } from './trace-analyzer.mjs'
+import { analyzeListScaling, analyzeNavigationLeak } from '../lib.mjs'
 import {
   connectWorkMockDaemon,
   pairPerfWorkMachine,

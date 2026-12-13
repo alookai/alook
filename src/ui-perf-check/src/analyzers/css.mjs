@@ -1,13 +1,11 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 
-export const cssRoots = ['src/web/src']
-
 export function isProductionCssFile(relPath) {
   return !/(?:^|\/)(?:node_modules|dist|\.next|\.open-next|test|tests|__tests__|test-runtime|test-integration|e2e|e2e-ui|__mocks__|fixtures|stories)(?:\/|$)|\.(?:test|spec|stories)\.css$/i.test(relPath)
 }
 
-export function discoverCssFiles(root, roots = cssRoots) {
+export function discoverCssFiles(root, roots = []) {
   const results = []
   function walk(dir) {
     if (!existsSync(dir)) return
@@ -23,9 +21,6 @@ export function discoverCssFiles(root, roots = cssRoots) {
   return [...new Set(results)].sort()
 }
 
-/**
- * Strip CSS block comments while preserving newline counts so line numbers stay exact.
- */
 function stripCommentsPreservingLines(css) {
   let out = ''
   let i = 0
@@ -104,10 +99,6 @@ function splitTopLevel(str, delimiter) {
   return parts
 }
 
-/**
- * Lightweight, comment/string-safe CSS parser that extracts style rules, @container rules,
- * and declarations with exact 1-based line numbers.
- */
 export function parseCss(source) {
   const clean = stripCommentsPreservingLines(source)
   const rules = []
@@ -136,7 +127,6 @@ export function parseCss(source) {
       if (ch === ']') { depthBracket = Math.max(0, depthBracket - 1); i += 1; continue }
 
       if (ch === ';' && depthParen === 0 && depthBracket === 0) {
-        // Standalone declaration or at-rule statement (@import, @charset, etc.)
         stmtStart = i + 1
         i += 1
         continue
@@ -149,7 +139,6 @@ export function parseCss(source) {
         const preludeOffset = stmtStart + preludeLeadingWs
         const line = lineNumberAt(clean, preludeOffset)
 
-        // Find matching '}'
         let braceDepth = 1
         let j = i + 1
         let q2 = null
@@ -311,14 +300,51 @@ function parseDeclarations(bodyText, bodyStartOffset, fullClean) {
 }
 
 const BROAD_TRANSITION_ALL_PROPS = new Set(['all'])
-
-const ROOT_HAS_RE = /(?:^|[\s>+~,(])(?::global\(\s*(?:html|body|:root|\*)\s*\)|html|body|:root|\*|\[data-community-shell[^\]]*\]|\[data-community-startup-frame[^\]]*\])(?:\[[^\]]*\]|\.[a-zA-Z0-9_-]+|:[a-zA-Z-]+(?:\([^)]*\))?)*:has\(/i
+const BASE_ROOT_HAS_TARGETS = ':global\\(\\s*(?:html|body|:root|\\*)\\s*\\)|html|body|:root|\\*'
 const BROAD_GROUP_HAS_RE = /(?:^|[\s>+~,(])\.group(?::[a-zA-Z-]+(?:\([^)]*\))?)*:has\(/i
-const HOT_LIST_HAS_RE = /(?:\[data-message-list-content\]|\[data-index\]|\[data-community-message-body\]|\[data-streamdown=)/i
+
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function selectorEntryToPattern(entry) {
+  if (entry instanceof RegExp) return entry.source
+  const text = String(entry).trim()
+  if (!text) return null
+  if (text.startsWith('[') && text.endsWith(']')) {
+    const inner = text.slice(1, -1)
+    return `\\[${escapeRegExp(inner)}[^\\]]*\\]`
+  }
+  return escapeRegExp(text)
+}
+
+function buildRootHasRegex(extraRootHasSelectors = []) {
+  const extras = extraRootHasSelectors
+    .map(selectorEntryToPattern)
+    .filter(Boolean)
+  const targetGroup = extras.length > 0
+    ? `${BASE_ROOT_HAS_TARGETS}|${extras.join('|')}`
+    : BASE_ROOT_HAS_TARGETS
+  return new RegExp(
+    `(?:^|[\\s>+~,(])(?:${targetGroup})(?:\\[[^\\]]*\\]|\\.[a-zA-Z0-9_-]+|:[a-zA-Z-]+(?:\\([^)]*\\))?)*:has\\(`,
+    'i',
+  )
+}
+
+function matchesHotListSelector(selector, hotListSelectorPatterns = []) {
+  if (!hotListSelectorPatterns || hotListSelectorPatterns.length === 0) return false
+  const lower = selector.toLowerCase()
+  for (const entry of hotListSelectorPatterns) {
+    if (entry instanceof RegExp) {
+      if (entry.test(selector)) return true
+    } else if (typeof entry === 'string' && entry.length > 0) {
+      if (lower.includes(entry.toLowerCase())) return true
+    }
+  }
+  return false
+}
 
 function isUniversalLeadingHas(selector) {
-  // Check whether any top-level `:has(` (NOT nested inside `:not(...)` / `:is(...)` / `:where(...)`)
-  // has no compound subject (i.e. starts the selector or immediately follows a combinator).
   let depth = 0
   let quote = null
   for (let i = 0; i < selector.length; i++) {
@@ -351,7 +377,6 @@ function extractTransitionProperties(property, value) {
   if (property === 'transition-property') {
     return value.split(',').map(p => p.trim().toLowerCase()).filter(Boolean)
   }
-  // Shorthand `transition`: first non-time/non-easing token in each comma-separated item, or implicit 'all' if omitted
   const items = splitTopLevel(value, ',').map(p => p.text.trim()).filter(Boolean)
   const props = []
   for (const item of items) {
@@ -371,8 +396,11 @@ function extractTransitionProperties(property, value) {
   return props
 }
 
-export function analyzeCssContent(filePath, content) {
+export function analyzeCssContent(filePath, content, options = {}) {
   const parsed = parseCss(content)
+  const rootHasRe = buildRootHasRegex(options.extraRootHasSelectors ?? [])
+  const hotListPatterns = options.hotListSelectorPatterns ?? []
+  const hotListLabel = options.hotListLabel ?? 'hot virtualized list rows'
   const hazards = []
   const hasSelectors = []
 
@@ -384,7 +412,7 @@ export function analyzeCssContent(filePath, content) {
       if (hasCount > 0) {
         hasSelectors.push({ file: filePath, line: sel.line, selector: sel.selector, hasCount })
 
-        if (ROOT_HAS_RE.test(sel.selector) || isUniversalLeadingHas(sel.selector)) {
+        if (rootHasRe.test(sel.selector) || isUniversalLeadingHas(sel.selector)) {
           hazards.push({
             ruleId: 'css-root-has-selector',
             category: 'cssom-invalidation',
@@ -414,7 +442,7 @@ export function analyzeCssContent(filePath, content) {
             selector: sel.selector,
             reason: 'Multi-branch :not(:has(...)) selector multiplies style invalidation work on every subtree change.',
           })
-        } else if (HOT_LIST_HAS_RE.test(sel.selector)) {
+        } else if (matchesHotListSelector(sel.selector, hotListPatterns)) {
           hazards.push({
             ruleId: 'css-hot-list-has-selector',
             category: 'cssom-invalidation',
@@ -422,7 +450,7 @@ export function analyzeCssContent(filePath, content) {
             file: filePath,
             line: sel.line,
             selector: sel.selector,
-            reason: 'Descendant :has() inside hot virtualized message rows forces repeated style invalidation on row mount/hover/scroll.',
+            reason: `Descendant :has() inside ${hotListLabel} forces repeated style invalidation on row mount/hover/scroll.`,
           })
         }
       }
@@ -443,7 +471,7 @@ export function analyzeCssContent(filePath, content) {
               selector: rule.selectors.map(s => s.selector).join(', '),
               declaration: `${decl.property}: ${decl.value}`,
               offendingProperties: [...new Set(offending)],
-              reason: `Broad "transition: all" (or implicit-all shorthand) animates layout geometry on unrelated reflows/resizes; specify explicit properties instead.`,
+              reason: 'Broad "transition: all" (or implicit-all shorthand) animates layout geometry on unrelated reflows/resizes; specify explicit properties instead.',
             })
           }
         }
@@ -461,10 +489,11 @@ export function analyzeCssContent(filePath, content) {
   }
 }
 
-export function analyzeCssTree(root, override) {
+export function analyzeCssTree(root, override = null, options = {}) {
+  const roots = options.roots ?? []
   const files = override
     ? Object.keys(override).filter(f => f.endsWith('.css')).sort()
-    : discoverCssFiles(root).map(f => relative(root, f).replaceAll('\\', '/'))
+    : discoverCssFiles(root, roots).map(f => relative(root, f).replaceAll('\\', '/'))
 
   const hazards = []
   const hasSelectors = []
@@ -474,7 +503,7 @@ export function analyzeCssTree(root, override) {
 
   for (const relPath of files) {
     const content = override ? override[relPath] : readFileSync(resolve(root, relPath), 'utf8')
-    const result = analyzeCssContent(relPath, content)
+    const result = analyzeCssContent(relPath, content, options)
     totalRules += result.ruleCount
     hazards.push(...result.hazards)
     hasSelectors.push(...result.hasSelectors)
