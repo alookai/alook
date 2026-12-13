@@ -24,7 +24,7 @@ import { ForwardedMessageCard } from "./forwarded-message-card"
 import { DecisionCard } from "./decision-card"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { WorkTurnBlocks } from "../work/work-turn-blocks"
-import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
+import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bots/runtime-label"
 import { EmojiPickerPopover } from "./emoji-picker"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { hasMessageMenu } from "./message-menu"
@@ -519,31 +519,34 @@ function useMessageRowView({
             )}
           </>,
           header: <>
-            {!m.grouped && (!hideAuthorName || Boolean(m.createdAt)) && (
-              <div className={`relative flex items-baseline gap-2${selectable ? " pr-6" : ""}`}>
-                <MessageAuthorLine
-                  authorName={m.workTurn ? compactRuntimeLabel(m.workTurn.runtime) : authorName}
-                  hideAuthor={hideAuthorName}
-                  onAuthorClick={readOnly || m.workTurn ? undefined : (e) => onOpenProfile?.(authorName, e, undefined, m.authorId)}
-                  color={m.color ?? "var(--foreground)"}
-                  variant={avatarSize < 40 ? "compact" : "message"}
-                  timestamp={m.workTurn
-                    ? `${m.workTurn.model ?? "default"}${m.workTurn.effort ? ` · ${m.workTurn.effort}` : ""} · ${formatMessageTime(m.createdAt)}`
-                    : formatMessageTime(m.createdAt)}
-                  timestampProps={{ dateTime: m.createdAt }}
-                />
-                {selectable && (
-                  <Checkbox
-                    checked={selected}
-                    readOnly
-                    tabIndex={-1}
-                    aria-hidden
-                    data-message-selection-checkbox=""
-                    className="pointer-events-none absolute top-1/2 right-0 z-20 -translate-y-1/2 border-foreground/35 bg-background/90 after:hidden dark:border-white/40 dark:bg-white/10 data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground"
+            {!m.grouped && (!hideAuthorName || Boolean(m.createdAt)) && (() => {
+              const workTurnMeta = m.workTurn ? formatWorkTurnMetadata(m.workTurn.model, m.workTurn.effort) : null
+              return (
+                <div className={`relative flex min-w-0 items-baseline gap-2${selectable ? " pr-6" : ""}`}>
+                  <MessageAuthorLine
+                    authorName={m.workTurn ? compactRuntimeLabel(m.workTurn.runtime) : authorName}
+                    hideAuthor={hideAuthorName}
+                    onAuthorClick={readOnly || m.workTurn ? undefined : (e) => onOpenProfile?.(authorName, e, undefined, m.authorId)}
+                    color={m.color ?? "var(--foreground)"}
+                    variant={avatarSize < 40 ? "compact" : "message"}
+                    metadata={workTurnMeta?.label}
+                    metadataTitle={workTurnMeta?.title}
+                    timestamp={formatMessageTime(m.createdAt)}
+                    timestampProps={{ dateTime: m.createdAt }}
                   />
-                )}
-              </div>
-            )}
+                  {selectable && (
+                    <Checkbox
+                      checked={selected}
+                      readOnly
+                      tabIndex={-1}
+                      aria-hidden
+                      data-message-selection-checkbox=""
+                      className="pointer-events-none absolute top-1/2 right-0 z-20 -translate-y-1/2 border-foreground/35 bg-background/90 after:hidden dark:border-white/40 dark:bg-white/10 data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground"
+                    />
+                  )}
+                </div>
+              )
+            })()}
           </>,
           content: <>
             {m.botCreation ? (

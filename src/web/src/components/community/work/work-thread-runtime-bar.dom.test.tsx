@@ -8,8 +8,9 @@ import {
   resetWorkStreamStore,
   startOptimisticWorkLiveTurn,
 } from "@/stores/community/work-stream"
+import { formatWorkModelShortLabel } from "@/lib/community/bots/runtime-label"
 import { formatWorkUsageSummary, WorkMachineLabel } from "./work-running-bars"
-import { formatWorkModelShortLabel, WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
+import { WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
 
 const mocks = vi.hoisted(() => ({
   isPending: false,
@@ -112,6 +113,7 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     expect(trigger).toHaveTextContent("Claude")
     expect(trigger).toHaveTextContent("Sonnet 4.6")
     expect(trigger).toHaveTextContent("high")
+    expect(trigger.querySelector(".font-mono")).toBeNull()
     expect(trigger.classList.contains("min-h-11")).toBe(true)
     expect(trigger.classList.contains("sm:h-7")).toBe(true)
     expect(trigger.classList.contains("-ml-2")).toBe(false)
@@ -215,6 +217,71 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     expect(view.getByTestId("work-send-mode-steer")).toBeInTheDocument()
     fireEvent.click(view.getByTestId("work-send-mode-steer"))
     expect(view.queryByTestId("work-send-mode-steer")).toBeNull()
+  })
+
+  it("clips >6 model lists inside overflow-hidden ScrollArea with max-h-56 viewport so Agent and Effort submenus stay unobstructed", () => {
+    const tenModels = Array.from({ length: 10 }, (_, idx) => ({
+      id: idx === 0 ? "anthropic.claude-haiku-4-5-20251001-v1:0" : `openai/gpt-5.${idx}`,
+      displayName: idx === 0 ? "anthropic.claude-haiku-4-5-20251001-v1:0" : `openai/gpt-5.${idx}`,
+      supportedReasoningEfforts: [{ value: "low" }, { value: "medium" }, { value: "high" }],
+    }))
+    const machinesTenModels: MachineSummary[] = [
+      {
+        ...MACHINES[0]!,
+        availableRuntimes: [
+          {
+            id: "codex",
+            status: "healthy",
+            reasoning: {
+              updateMode: "live_next_turn",
+              defaultModelId: tenModels[0]!.id,
+              models: tenModels,
+            },
+          },
+        ],
+      },
+    ]
+
+    const view = render(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, runtime: "codex", model: tenModels[0]!.id }}
+        machines={machinesTenModels}
+        onUpdateThread={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    )
+
+    const trigger = view.getByTestId("work-runtime-trigger")
+    expect(trigger).toHaveTextContent("Haiku 4.5")
+    expect(trigger.querySelector(".font-mono")).toBeNull()
+
+    fireEvent.click(trigger)
+    const popover = view.getByTestId("work-runtime-popover")
+    const modelGroup = popover.querySelector('[data-slot="dropdown-menu-radio-group"]')!
+    const scrollRoot = modelGroup.querySelector('[data-slot="scroll-area"]')!
+    const scrollViewport = modelGroup.querySelector('[data-slot="scroll-area-viewport"]')!
+
+    expect(scrollRoot).toBeTruthy()
+    expect(scrollRoot.classList.contains("overflow-hidden")).toBe(true)
+    expect(scrollRoot.classList.contains("min-w-0")).toBe(true)
+    expect(scrollViewport).toBeTruthy()
+    expect(scrollViewport.classList.contains("max-h-56")).toBe(true)
+    expect(scrollViewport.classList.contains("overflow-y-auto")).toBe(true)
+    expect(scrollViewport.classList.contains("overscroll-contain")).toBe(true)
+    expect(scrollViewport.classList.contains("scroll-fade-y")).toBe(true)
+    expect(scrollViewport.classList.contains("scroll-fade-4")).toBe(true)
+
+    // Bedrock and provider-prefixed slugs are shortened in menu rows while retaining full ID in title
+    const bedrockItem = view.getByTestId("work-model-option-anthropic.claude-haiku-4-5-20251001-v1:0")
+    expect(bedrockItem).toHaveTextContent("Haiku 4.5")
+    expect(bedrockItem.querySelector('[title="anthropic.claude-haiku-4-5-20251001-v1:0"]')).toBeTruthy()
+    expect(view.getByTestId("work-model-option-openai/gpt-5.9")).toHaveTextContent("gpt-5.9")
+
+    // Agent > and Effort > stay outside the model ScrollArea
+    const agentSub = view.getByTestId("work-runtime-sub-trigger")
+    const effortSub = view.getByTestId("work-effort-sub-trigger")
+    expect(scrollRoot.contains(agentSub)).toBe(false)
+    expect(scrollRoot.contains(effortSub)).toBe(false)
   })
 
   it("formats Claude model slugs cleanly and invokes discovered.retry when model discovery fails", () => {

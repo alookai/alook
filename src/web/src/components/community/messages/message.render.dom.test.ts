@@ -1862,4 +1862,36 @@ describe("Message selected-text menu focus", () => {
     await closeMenu()
   })
 
+  it("shortens Bedrock workTurn model metadata and keeps author + timestamp shrink-0 while truncating metadata", () => {
+    const bedrockId = "anthropic.claude-haiku-4-5-20251001-v1:0"
+    const view = mount({
+      m: baseMsg({
+        id: "m_work_bedrock",
+        seq: 10,
+        authorName: "Assistant",
+        content: "Done",
+        workTurn: {
+          turnId: "turn_bedrock_1",
+          runtime: "claude",
+          model: bedrockId,
+          effort: "high",
+          status: "completed",
+          blocks: [{ type: "text", text: "Done" }],
+        },
+      }),
+    })
+    const authorLine = view.container.querySelector("[data-message-author-line]")!
+    const author = within(authorLine as HTMLElement).getByTitle("Claude")
+    const metadata = authorLine.querySelector("[data-message-author-metadata]")!
+    const time = authorLine.querySelector("time")!
+
+    expect(author).toHaveClass("shrink-0", "whitespace-nowrap")
+    expect(metadata).toHaveClass("min-w-0", "truncate")
+    expect(metadata).toHaveAttribute("title", bedrockId)
+    expect(metadata).toHaveTextContent("Haiku 4.5 · high")
+    expect(time).toHaveClass("shrink-0", "whitespace-nowrap")
+    expect(time.textContent).not.toContain(bedrockId)
+    expect(time.textContent).not.toContain("Haiku")
+  })
+
 })

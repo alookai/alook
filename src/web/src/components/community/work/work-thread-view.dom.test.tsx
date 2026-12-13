@@ -1226,4 +1226,28 @@ describe("WorkThreadView (Route B)", () => {
     expect(view.queryByTestId("work-send-mode-select")).toBeNull()
     expect(view.getByTestId("work-thread-stop-button")).toBeInTheDocument()
   })
+
+  it("renders Bedrock short label with shrink-0 author and min-w-0 truncate metadata on live turn headers", () => {
+    const bedrockId = "anthropic.claude-haiku-4-5-20251001-v1:0"
+    mocks.threads = [
+      runningThread({
+        runtime: "claude",
+        model: bedrockId,
+        effort: "high",
+        status: "running",
+        activeTurnId: "turn_bedrock_live",
+      }),
+    ]
+    startOptimisticWorkLiveTurn("ch_wt_1", "turn_bedrock_live")
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const liveRow = view.getByTestId("work-live-turn")
+    const author = liveRow.querySelector('[title="Claude"]')!
+    const metadata = liveRow.querySelector("[data-message-author-metadata]")!
+
+    expect(author).toHaveClass("shrink-0", "whitespace-nowrap")
+    expect(metadata).toHaveClass("min-w-0", "truncate")
+    expect(metadata).toHaveAttribute("title", bedrockId)
+    expect(metadata).toHaveTextContent("Haiku 4.5 · high")
+    expect(liveRow.querySelector("time")).toBeNull()
+  })
 })

@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { useWorkElapsedNow, useWorkLiveSnapshot } from "@/hooks/community/use-work-threads"
-import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
+import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bots/runtime-label"
 import type { ReplyTarget } from "@/lib/community/models/message"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 import {
@@ -392,6 +392,7 @@ export const WorkPendingTerminalTurnRow = memo(function WorkPendingTerminalTurnR
   retryDisabledReason?: string
 }) {
   if (!turn.terminal) return null
+  const workMeta = formatWorkTurnMetadata(thread.model, thread.effort)
   return (
     <div
       data-testid={`work-pending-terminal-${turn.turnId}`}
@@ -409,10 +410,11 @@ export const WorkPendingTerminalTurnRow = memo(function WorkPendingTerminalTurnR
           ),
         }}
       >
-        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
           <MessageAuthorLine
             authorName={compactRuntimeLabel(thread.runtime)}
-            timestamp={`${thread.model ?? "default"}${thread.effort ? ` · ${thread.effort}` : ""}`}
+            metadata={workMeta.label}
+            metadataTitle={workMeta.title}
             variant={isMobile ? "compact" : "message"}
           />
         </div>
@@ -465,6 +467,8 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
         ? phaseLabel
         : undefined
 
+  const workMeta = formatWorkTurnMetadata(thread.model, thread.effort)
+
   return (
     <div data-testid="work-live-turn" data-terminal={terminal ? terminal.status : undefined} className="py-2">
       <MessageCellLayout
@@ -478,13 +482,18 @@ export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
           ),
         }}
       >
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-          <MessageAuthorLine authorName={compactRuntimeLabel(thread.runtime)} timestamp={`${thread.model ?? "default"}${thread.effort ? ` · ${thread.effort}` : ""}`} variant={isMobile ? "compact" : "message"} />
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+          <MessageAuthorLine
+            authorName={compactRuntimeLabel(thread.runtime)}
+            metadata={workMeta.label}
+            metadataTitle={workMeta.title}
+            variant={isMobile ? "compact" : "message"}
+          />
           {!terminal && (
             <span
               data-testid="work-live-status"
               className={cn(
-                "inline-flex items-center gap-1.5 font-mono text-xs font-medium",
+                "inline-flex shrink-0 items-center gap-1.5 font-mono text-xs font-medium",
                 isWaitingInput ? "text-warning" : "text-(--status-online)",
               )}
             >

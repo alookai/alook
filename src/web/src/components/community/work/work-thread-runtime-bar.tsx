@@ -30,7 +30,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { useRuntimeModels } from "@/hooks/community/use-runtime-models"
 import { normalizeRuntimes } from "@/lib/community/bots/machines"
-import { compactRuntimeLabel, runtimeLabel } from "@/lib/community/bots/runtime-label"
+import { compactRuntimeLabel, formatWorkModelShortLabel, runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 import {
   useWorkLiveTurnId,
@@ -45,18 +45,6 @@ export type WorkActiveSendMode = "steer" | "queue"
 const DEFAULT_OPTION_VALUE = "__default__"
 const USAGE_VISIBLE_THRESHOLD_PERCENT = 60
 const USAGE_CRITICAL_THRESHOLD_PERCENT = 95
-
-export function formatWorkModelShortLabel(raw: string): string {
-  const trimmed = raw.trim()
-  if (!trimmed) return "Default"
-  const claudeMatch = /^claude-(sonnet|opus|haiku)-(\d+)(?:-(\d+))?(?:-\d{8})?$/i.exec(trimmed)
-  if (claudeMatch) {
-    const family = claudeMatch[1]!.charAt(0).toUpperCase() + claudeMatch[1]!.slice(1).toLowerCase()
-    const version = claudeMatch[3] ? `${claudeMatch[2]}.${claudeMatch[3]}` : claudeMatch[2]!
-    return `${family} ${version}`
-  }
-  return trimmed
-}
 
 export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
   thread,
@@ -165,7 +153,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
             <ProviderLogo provider={thread.runtime} className="size-3.5 shrink-0" />
             <span className="truncate">{compactAgentLabel}</span>
             <span aria-hidden="true" className="hidden text-muted-foreground/45 sm:inline">·</span>
-            <span className="hidden truncate font-mono text-xs text-muted-foreground sm:inline sm:max-w-48">
+            <span className="hidden truncate text-xs text-muted-foreground sm:inline sm:max-w-48">
               {shortModelLabel}
             </span>
             {effortSupported && (
@@ -201,7 +189,10 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                   }}
                 >
                   {models.length > 6 ? (
-                    <ScrollArea className="max-h-56">
+                    <ScrollArea
+                      className="min-w-0 overflow-hidden"
+                      viewportClassName="max-h-56 overscroll-contain scroll-fade-y scroll-fade-4"
+                    >
                       <DropdownMenuRadioItem
                         value={DEFAULT_OPTION_VALUE}
                         closeOnClick
@@ -216,7 +207,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                           closeOnClick
                           data-testid={`work-model-option-${m.id}`}
                         >
-                          <span className="truncate">{formatWorkModelShortLabel(m.displayName || m.id)}</span>
+                          <span className="truncate" title={m.id}>{formatWorkModelShortLabel(m.displayName || m.id)}</span>
                         </DropdownMenuRadioItem>
                       ))}
                     </ScrollArea>
@@ -236,7 +227,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                           closeOnClick
                           data-testid={`work-model-option-${m.id}`}
                         >
-                          <span className="truncate">{formatWorkModelShortLabel(m.displayName || m.id)}</span>
+                          <span className="truncate" title={m.id}>{formatWorkModelShortLabel(m.displayName || m.id)}</span>
                         </DropdownMenuRadioItem>
                       ))}
                     </>
