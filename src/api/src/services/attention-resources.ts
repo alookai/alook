@@ -1,4 +1,5 @@
 import {
+  AccountAttentionSnapshotSchema,
   COMMUNITY_RESOURCE_CONTRACT_VERSION,
   CommunityCategoryResourceSchema,
   CommunityChannelMembershipResourceSchema,
@@ -9,6 +10,8 @@ import {
   isServerOwner,
   queries,
   withD1Retry,
+  type AccountAttentionProjection,
+  type AccountAttentionSnapshot,
   type CommunityResourceBundle,
   type Database,
 } from "@alook/shared"
@@ -25,6 +28,35 @@ export type ApiPrefetchedBundleChannel = NonNullable<
   Awaited<ReturnType<typeof queries.communityChannel.getChannel>>
 >
 export type ApiPrefetchedBundleMessage = ApiMessagePayloadRow & { channelId: string }
+
+export async function hydrateAttentionResources(
+  db: Database,
+  viewerId: string,
+  projection: AccountAttentionProjection,
+  includeCategories = false,
+  prefetchedChannels?: readonly ApiPrefetchedBundleChannel[],
+): Promise<AccountAttentionSnapshot> {
+  const resources = await readCommunityResourceBundle(db, viewerId, {
+    channelIds: [
+      ...projection.included.channels.map((row) => row.id),
+      ...projection.included.dms.map((row) => row.id),
+      ...(projection.included.groupDms ?? []).map((row) => row.id),
+      ...projection.included.messages.map((row) => row.channelId),
+    ],
+    profileIds: projection.included.profiles.map((row) => row.userId),
+    messageIds: projection.included.messages.map((row) => row.id),
+    serverIds: projection.included.servers.map((row) => row.id),
+    includeCategories,
+    ...(prefetchedChannels ? { prefetchedChannels } : {}),
+  })
+  return AccountAttentionSnapshotSchema.parse({
+    ...projection,
+    resources: {
+      ...resources,
+      memberships: resources.memberships.filter((row) => row.relation === "access"),
+    },
+  })
+}
 
 export async function readCommunityResourceBundle(
   db: Database,
@@ -190,6 +222,7 @@ export async function readCommunityResourceBundle(
     dmPeerRows = fetchedDmPeers
     initialProfiles = fetchedProfiles
   }
+
   if (input.messageIds?.some((id) => !messageRows.some((row) => row.id === id))) {
     throw new Error("Requested message resource missing from scope")
   }

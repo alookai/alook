@@ -23,6 +23,8 @@ vi.mock("@alook/shared", async () => {
 import {
   API_SESSION_ACCOUNT_HEADER,
   buildClearAuthCookies,
+  buildClearSessionDataCookies,
+  isCookieHumanSameOrigin,
   parseCookieHeader,
   resolveHumanSession,
   verifyCompactSessionDataCookie,
@@ -411,5 +413,39 @@ describe("session-auth WebCrypto Better Auth verification", () => {
     expect(parsed.get("a")).toBe("1 2")
     expect(parsed.get("bad")).toBe("%E0%A4%A")
     expect(parsed.get("empty")).toBe("")
+  })
+
+  it("enforces same-origin cookie checks and clears chunked session_data cookies", () => {
+    expect(
+      isCookieHumanSameOrigin(
+        new Request("https://alook.ai/api/test", { headers: { Origin: "https://alook.ai" } }),
+      ),
+    ).toBe(true)
+    expect(
+      isCookieHumanSameOrigin(
+        new Request("https://alook.ai/api/test", { headers: { Origin: "https://evil.test" } }),
+      ),
+    ).toBe(false)
+    expect(
+      isCookieHumanSameOrigin(
+        new Request("http://127.0.0.1:3000/api/test", {
+          headers: { Origin: "http://localhost:3000", Host: "localhost:3000" },
+        }),
+      ),
+    ).toBe(true)
+
+    const cleared = buildClearSessionDataCookies(
+      new Request("https://alook.ai/api/community/users/me/profile", {
+        headers: {
+          Cookie:
+            "better-auth.session_data.0=a; __Secure-better-auth.session_data.0=b; __Secure-better-auth.session_data.1=c",
+        },
+      }),
+    )
+    expect(cleared).toContain("better-auth.session_data=; Max-Age=0; Path=/")
+    expect(cleared).toContain("__Secure-better-auth.session_data=; Max-Age=0; Path=/; Secure")
+    expect(cleared).toContain("better-auth.session_data.0=; Max-Age=0; Path=/")
+    expect(cleared).toContain("__Secure-better-auth.session_data.0=; Max-Age=0; Path=/; Secure")
+    expect(cleared).toContain("__Secure-better-auth.session_data.1=; Max-Age=0; Path=/; Secure")
   })
 })

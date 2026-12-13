@@ -1,10 +1,17 @@
 import {
+  canonicalCommunityUserImage,
+  communityChannelResourceFromStorage,
+  CommunityGroupDmReadItemSchema,
+  CommunityResourceProfileSchema,
   MAX_GROUP_DM_NAME_LENGTH,
   queries,
+  type CommunityGroupDmReadItem,
   type Database,
 } from "@alook/shared"
 import { createCommunityMessage } from "./message-create"
 import type { ApiDispatchDeps } from "./message-dispatcher"
+
+const MAX_INVITEE_CHECK_CONCURRENCY = 3
 
 export type ApiGroupDmNameResult =
   | { ok: true; value: string | null }
@@ -50,19 +57,29 @@ export async function validateGroupDmInvitees(
     }
   }
 
-  const checks = await Promise.all(
-    uniqueIds.map(async (targetId) => {
-      const target = userById.get(targetId)!
-      const isOwnActiveBot = Boolean(target.isBot && target.ownerUserId === inviterId)
-      const [blocked, friends] = await Promise.all([
-        queries.communityFriendship.isBlocked(db, inviterId, targetId),
-        isOwnActiveBot
-          ? Promise.resolve(true)
-          : queries.communityFriendship.areFriends(db, inviterId, targetId),
-      ])
-      return { targetId, blocked, allowed: isOwnActiveBot || friends }
-    }),
+  const checks: Array<{ targetId: string; blocked: boolean; allowed: boolean }> = new Array(
+    uniqueIds.length,
   )
+  let next = 0
+  const workers = Array.from(
+    { length: Math.min(MAX_INVITEE_CHECK_CONCURRENCY, uniqueIds.length) },
+    async () => {
+      while (next < uniqueIds.length) {
+        const index = next++
+        const targetId = uniqueIds[index]!
+        const target = userById.get(targetId)!
+        const isOwnActiveBot = Boolean(target.isBot && target.ownerUserId === inviterId)
+        const [blocked, friends] = await Promise.all([
+          queries.communityFriendship.isBlocked(db, inviterId, targetId),
+          isOwnActiveBot
+            ? Promise.resolve(true)
+            : queries.communityFriendship.areFriends(db, inviterId, targetId),
+        ])
+        checks[index] = { targetId, blocked, allowed: isOwnActiveBot || friends }
+      }
+    },
+  )
+  await Promise.all(workers)
 
   for (const check of checks) {
     if (check.blocked) return { ok: false, status: 403, error: "blocked" }
@@ -76,6 +93,50 @@ export async function validateGroupDmInvitees(
   }
 
   return { ok: true, users: uniqueIds.map((id) => userById.get(id)!) }
+}
+
+export function serializeGroupDmConversation(
+  row: Awaited<ReturnType<typeof queries.communityGroupDm.listGroupDMs>>[number] & {
+    preview?: string
+  },
+  viewerId: string,
+  lastUnreadSeq?: number,
+  pinnedAt?: string | null,
+): CommunityGroupDmReadItem {
+  return CommunityGroupDmReadItemSchema.parse({
+    kind: "group_dm",
+    id: row.id,
+    channel: communityChannelResourceFromStorage(row.channel),
+    name: row.channel.name ?? null,
+    creatorId: row.channel.creatorId ?? null,
+    memberCount: row.memberCount,
+    memberPreviews: row.memberPreviews.map((m) =>
+      CommunityResourceProfileSchema.parse({
+        id: m.userId,
+        name: m.name,
+        discriminator: m.discriminator,
+        avatar: canonicalCommunityUserImage(m.userId, m.image, m.avatarVersion),
+        avatarVersion: m.avatarVersion,
+        statusEmoji: m.statusEmoji ?? null,
+        statusText: m.statusText ?? null,
+        ...(m.isBot === true
+          ? {
+              kind: "bot" as const,
+              ...(m.ownerUserId === viewerId
+                ? { ownerUserId: viewerId, ownedByViewer: true }
+                : {}),
+            }
+          : m.isBot === false
+            ? { kind: "human" as const }
+            : {}),
+      }),
+    ),
+    preview: row.preview ?? "",
+    activityAt: row.lastMessageAt ?? row.createdAt,
+    ...(pinnedAt !== undefined ? { pinnedAt } : {}),
+    unread: lastUnreadSeq !== undefined,
+    ...(lastUnreadSeq !== undefined ? { lastUnreadSeq } : {}),
+  })
 }
 
 export async function postGroupDmSystemMessage(

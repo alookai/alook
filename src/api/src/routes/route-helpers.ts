@@ -5,6 +5,8 @@ import {
   communityChannelResourceFromStorage,
   communityReadSchemas,
   isDmRef,
+  NOTIFICATION_LEVEL_VALUES,
+  WS_EVENTS,
   type CommunityAccessDecision,
   type CommunityContract,
   type Database,
@@ -12,7 +14,7 @@ import {
 } from "@alook/shared"
 import type { Context } from "hono"
 import type { ApiExecutionContextLike } from "../services/broadcast"
-import type { ApiFanoutDeps } from "../services/fanout"
+import { broadcastToUserSafe, type ApiFanoutDeps } from "../services/fanout"
 import type { ApiDispatchDeps } from "../services/message-dispatcher"
 import type { ApiMessageSendDeps } from "../services/message-send"
 import { resolveTargetForMember } from "../services/resolve-ref"
@@ -202,4 +204,35 @@ export function formatFollowingBotsByChannel(rows: readonly ApiFollowingBotChann
     })
   }
   return { channels }
+}
+
+export async function parseNotificationLevelBody(
+  req: Request,
+): Promise<[string, null] | [null, Response]> {
+  const [body, err] = await parseJsonBody<{ level?: string }>(req)
+  if (err) return [null, err]
+  if (!body.level || !(NOTIFICATION_LEVEL_VALUES as readonly string[]).includes(body.level)) {
+    return [
+      null,
+      Response.json(
+        { error: `level must be one of: ${NOTIFICATION_LEVEL_VALUES.join(", ")}` },
+        { status: 400 },
+      ),
+    ]
+  }
+  return [body.level, null]
+}
+
+export async function broadcastNotificationPolicyRevision(
+  deps: ApiFanoutDeps,
+  userId: string,
+  revision: number | null,
+): Promise<void> {
+  if (revision === null) return
+  await broadcastToUserSafe(deps, userId, {
+    type: WS_EVENTS.INBOX_CHANGED,
+    revision,
+    inboxChanged: true,
+    reason: "notification_policy",
+  })
 }

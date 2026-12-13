@@ -21,7 +21,6 @@ import {
   formatHandle,
   formatRef,
   makeRuntimeConfig,
-  OwnerDiagnosticReportSchema,
   parseCommunityBotsProfileRead,
   queries,
   requiresExplicitModel,
@@ -36,8 +35,6 @@ import {
   type DailyUsageBreakdownEntry,
   type DailyUsageMetric,
   type Database,
-  type DiagnosticReportFailureCode,
-  type OwnerDiagnosticReport,
 } from "@alook/shared"
 import { pushBotEventToMachine } from "./bot-push"
 import { generateApiId } from "./member-dto"
@@ -58,19 +55,6 @@ type ApiBotUsageDay = {
 export type ApiBotTokenUsage = {
   capability: "supported" | "unsupported" | "unknown"
   days: ApiBotUsageDay[]
-}
-
-export type ApiOwnerDiagnosticReportSource = Readonly<{
-  id: string
-  status: "pending" | "uploaded" | "failed"
-  failureCode: DiagnosticReportFailureCode | null
-  deadlineAt: number
-  completedAt: number | null
-  objectExpiresAt: number | null
-}>
-
-export function avatarInitial(name: string): string {
-  return (name.trim().charAt(0) || "?").toUpperCase()
 }
 
 function tokenUsageDayWindow(now: Date, timeZone: string | null | undefined): string[] {
@@ -538,21 +522,4 @@ export function parseAuditLogPayload(kind: string, raw: string): unknown {
     default:
       return null
   }
-}
-
-export function projectOwnerDiagnosticReport(
-  report: ApiOwnerDiagnosticReportSource,
-  nowMs: number,
-): OwnerDiagnosticReport {
-  return OwnerDiagnosticReportSchema.parse({
-    reportId: report.id,
-    status: report.status,
-    deadlineAt: report.deadlineAt,
-    completedAt: report.completedAt,
-    failureCode: report.failureCode,
-    objectExpired:
-      report.status === "uploaded"
-      && report.objectExpiresAt !== null
-      && report.objectExpiresAt <= nowMs,
-  })
 }

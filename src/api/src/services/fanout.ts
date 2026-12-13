@@ -236,3 +236,116 @@ export function publishServerMemberLeaves(
   trackLifetime(deps, work)
   return work
 }
+
+async function getProfileAudience(
+  db: Database,
+  userId: string,
+  ownerUserId?: string | null,
+): Promise<string[]> {
+  const [coMembers, friends, dmPeers, groupDmPeers] = await Promise.all([
+    withD1Retry(() => queries.communityMember.getCoMemberUserIds(db, userId), {
+      route: "fanout:co-members",
+    }),
+    withD1Retry(() => queries.communityFriendship.getFriendUserIds(db, userId), {
+      route: "fanout:friends",
+    }),
+    withD1Retry(() => queries.communityDm.listDmPeerUserIds(db, userId), {
+      route: "fanout:dm-peers",
+    }),
+    withD1Retry(() => queries.communityDm.listGroupDmPeerUserIds(db, userId), {
+      route: "fanout:group-dm-peers",
+    }),
+  ])
+  return [
+    ...new Set([
+      userId,
+      ...coMembers,
+      ...friends,
+      ...dmPeers,
+      ...groupDmPeers,
+      ...(ownerUserId ? [ownerUserId] : []),
+    ]),
+  ]
+}
+
+export function fanOutIdentityUpdate(
+  deps: ApiFanoutDeps,
+  userId: string,
+  avatar: string | null,
+  avatarVersion: number,
+  ownerUserId?: string | null,
+): Promise<void> {
+  const work = (async () => {
+    try {
+      const audience = await getProfileAudience(deps.db, userId, ownerUserId)
+      await broadcastToRecipients(deps, audience, {
+        type: WS_EVENTS.IDENTITY_UPDATE,
+        userId,
+        avatar,
+        avatarVersion,
+      })
+    } catch (error) {
+      log.warn("fanout_identity_update_failed", {
+        subjectId: userId,
+        errorCategory: error instanceof Error ? error.name : "NonError",
+      })
+    }
+  })()
+  trackLifetime(deps, work)
+  return work
+}
+
+export async function fanOutStatusUpdate(
+  deps: ApiFanoutDeps,
+  userId: string,
+  statusEmoji: string | null,
+  statusText: string | null,
+  ownerUserId?: string | null,
+): Promise<void> {
+  try {
+    const audience = await getProfileAudience(deps.db, userId, ownerUserId)
+    await broadcastToRecipients(deps, audience, {
+      type: WS_EVENTS.STATUS_UPDATE,
+      userId,
+      statusEmoji,
+      statusText,
+    })
+  } catch (err) {
+    log.warn("fanout_status_update_failed", { userId, err: String(err) })
+  }
+}
+
+export async function fanOutProfileUpdate(
+  deps: ApiFanoutDeps,
+  profile: {
+    id: string
+    name: string
+    discriminator: string
+    aboutMe: string
+    bannerColor: string | null
+    identity:
+      | { kind: "human" }
+      | {
+          kind: "bot"
+          ownerProfile: { id: string }
+        }
+  },
+): Promise<void> {
+  try {
+    const kind = profile.identity.kind
+    const ownerUserId = kind === "bot" ? profile.identity.ownerProfile.id : null
+    const audience = await getProfileAudience(deps.db, profile.id, ownerUserId)
+    await broadcastToRecipients(deps, audience, {
+      type: WS_EVENTS.PROFILE_UPDATE,
+      userId: profile.id,
+      name: profile.name,
+      discriminator: profile.discriminator,
+      aboutMe: profile.aboutMe,
+      bannerColor: profile.bannerColor,
+      kind,
+      ownerUserId,
+    })
+  } catch (err) {
+    log.warn("fanout_profile_update_failed", { userId: profile.id, err: String(err) })
+  }
+}

@@ -20,8 +20,20 @@ export interface ApiEnv {
   MIN_CLI_VERSION?: string
   ALOOK_PUBLIC_SHARE_ORIGIN?: string
   RATE_LIMIT_MAX_MULTIPLIER?: string
+  AUTH_OTP_RATE_LIMIT_MAX?: string
+  AUTH_OTP_RATE_LIMIT_WINDOW_SEC?: string
   DEV_WS_DO_URL?: string
   DEV_QUEUE_WORKER_URL?: string
+  DEV_EMAIL_WORKER_URL?: string
+  NODE_ENV?: string
+  RESEND_API_KEY?: string
+  STRIPE_SECRET_KEY?: string
+  GITHUB_CLIENT_ID?: string
+  GITHUB_CLIENT_SECRET?: string
+  APPLE_CLIENT_ID?: string
+  APPLE_TEAM_ID?: string
+  APPLE_KEY_ID?: string
+  APPLE_PRIVATE_KEY?: string
 }
 
 export interface ApiHumanAuthContext {

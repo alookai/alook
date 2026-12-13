@@ -12,13 +12,12 @@ import {
 } from "@alook/shared"
 import { Hono } from "hono"
 import { flattenError } from "zod"
-import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
-import { requireCookieHumanAuth } from "../../middleware/cookie-human-auth"
-import { validateJson } from "../../middleware/validation"
 import {
-  projectOwnerDiagnosticReport,
-  type ApiOwnerDiagnosticReportSource,
-} from "../../services/bot-lifecycle"
+  requireCommunityActor,
+  requireCookieHumanAuth,
+  requireHumanAuth,
+} from "../../middleware/auth"
+import { validateJson } from "../../middleware/validation"
 import {
   pushAgentNapToMachine,
   pushAgentResetToMachine,
@@ -26,6 +25,10 @@ import {
 } from "../../services/bot-push-commands"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { generateApiId } from "../../services/member-dto"
+import {
+  projectOwnerDiagnosticReport,
+  type ApiOwnerDiagnosticReportSource,
+} from "../../services/misc-domain"
 import { wsDoFetch } from "../../services/ws-do-client"
 import type { AppEnv } from "../../types"
 import { requireBotActor } from "../route-helpers"

@@ -69,6 +69,15 @@ export interface ApiHydratedMessageContext {
   prefetchedProfiles?: CommunityResourceProfile[]
 }
 
+export interface ApiWsMessageContext {
+  replyMap: ReadonlyMap<string, ReplyIdentity>
+  resourceAttachments: CommunityMessageAttachment[]
+  clientNonce?: string
+  botCreation?: BotCreationPayload
+  serverSetup?: ServerSetupPayload
+  botTrigger?: BotTriggerRequestPayload
+}
+
 type MessageAttachmentRow = Parameters<typeof groupAttachments>[0][number] & {
   uploaderOwnerUserId?: string | null
 }
@@ -77,15 +86,6 @@ export interface ApiPrefetchedMessageContext {
   attachments: MessageAttachmentRow[]
   reactionsByMessage: Record<string, ApiReactionSummary[] | undefined>
   replyRows: Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>>
-}
-
-export interface ApiWsMessageContext {
-  replyMap: ReadonlyMap<string, ReplyIdentity>
-  resourceAttachments: CommunityMessageAttachment[]
-  clientNonce?: string
-  botCreation?: BotCreationPayload
-  serverSetup?: ServerSetupPayload
-  botTrigger?: BotTriggerRequestPayload
 }
 
 export interface ApiMessageContextOptions {
@@ -422,9 +422,7 @@ export async function loadApiMessageContext(
     if (options.authorProfileIds?.length) prefetchedProfiles = batched.initialProfiles
   } else if (canBatch) {
     const [batched, fetchedReplies] = await Promise.all([
-      includeRootAttachments
-      || includeRootReactions
-      || Boolean(options.authorProfileIds?.length)
+      includeRootAttachments || includeRootReactions || Boolean(options.authorProfileIds?.length)
         ? queries.communityBatchReads.batchLoadMessageContext(db, {
             viewerId: userId,
             messageIds: ids,
@@ -433,10 +431,12 @@ export async function loadApiMessageContext(
             authorProfileIds: options.authorProfileIds,
           })
         : Promise.resolve({
-            attachments: [],
-            reactionsByMessage: {},
-            replyRows: [],
-            initialProfiles: [],
+            attachments: [] as MessageAttachmentRow[],
+            reactionsByMessage: {} as Record<string, ApiReactionSummary[] | undefined>,
+            replyRows: [] as Awaited<
+              ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>
+            >,
+            initialProfiles: [] as CommunityResourceProfile[],
           }),
       readReplies(),
     ])

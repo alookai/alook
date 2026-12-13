@@ -6,12 +6,13 @@ import {
 } from "@alook/shared"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
-import { avatarInitial, parseAuditLogPayload } from "../../services/bot-lifecycle"
+import { parseAuditLogPayload } from "../../services/bot-lifecycle"
 import {
   parseBotNotificationLevelBody,
   requireBotMessageSurfaceAccess,
 } from "../../services/bot-notification-access"
 import { getDb, getPrimaryDb } from "../../services/db"
+import { avatarInitial } from "../../services/misc-domain"
 import { requireServerMember } from "../../services/permissions"
 import type { AppEnv } from "../../types"
 
