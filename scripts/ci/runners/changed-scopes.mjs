@@ -43,12 +43,9 @@ const FRONTEND_ONLY_WEB_DIRECTORIES = [
   "src/web/src/test/e2e-ui",
 ]
 const DB_QUERY_SKIP_DIRECTORIES = [
-  "src/app",
-  "src/daemon",
-  "src/desktop",
+  "src/app", "src/daemon", "src/desktop",
   "src/page-host", "src/ui-perf-check",
-  "src/videos",
-  "src/web/blog",
+  "src/videos", "src/web/blog",
   "src/web/src/test/e2e",
   ...FRONTEND_ONLY_WEB_DIRECTORIES,
 ]
@@ -156,6 +153,7 @@ export function isDbQueryCheckPath(path) {
     && !DB_QUERY_SKIP_FILES.some(pattern => pattern.test(path))
     && !DB_QUERY_SKIP_DIRECTORIES.some(directory => pathWithin(path, directory))
 }
+export function isUiPerfCheckPath(path) { return !isMarkdown(path) && (pathWithin(path, "src/ui-perf-check") || pathWithin(path, "scripts/ui-perf-check")) }
 
 function isFrontendOnlyWebPath(path) {
   return FRONTEND_ONLY_WEB_FILES.some(pattern => pattern.test(path))
@@ -484,7 +482,7 @@ function emptyJobs() {
     storybook_audit: false,
     test_linux: false,
     test_windows: false,
-    ui_e2e: false,
+    ui_e2e: false, ui_perf_budget: false,
   }
 }
 
@@ -694,10 +692,11 @@ export function buildExecutionPlan(inputChanges, options = {}) {
   jobs.e2e = suites.integration.length > 0
   jobs.rust = rust
   jobs.ui_e2e = uiSpecs.length > 0
+  jobs.ui_perf_budget = jobs.ui_e2e || (!mainSmoke && paths.some(isUiPerfCheckPath))
   jobs.merge_reports = jobs.ui_e2e
   const browserZones = browserZonesForSpecs(uiSpecs, manifest)
   const workerZones = ["web", "blog"].filter(zone => browserZones.includes(zone)
-    || (zone === "web" ? suites.build_tasks.includes("@alook/web#build") : blogBuild))
+    || (zone === "web" ? (suites.build_tasks.includes("@alook/web#build") || jobs.ui_perf_budget) : blogBuild))
   jobs.worker_build = workerZones.length > 0
   jobs.resizable_panels_compat = options.resizablePanelsChanged === true && !mainSmoke
 
@@ -779,7 +778,7 @@ export function validateExecutionPlan(plan, options = {}) {
       || sourcePlan.full || stablePlanJson(plan.packages) !== stablePlanJson(sourcePlan.packages)
       || !plan.jobs.test_linux || plan.jobs.static_checks || plan.jobs.storybook_audit || plan.jobs.test_windows
       || plan.jobs.e2e || plan.jobs.resizable_panels_compat
-      || plan.jobs.ui_e2e !== (expectedUi.length > 0) || plan.jobs.merge_reports !== (expectedUi.length > 0)) {
+      || plan.jobs.ui_e2e !== (expectedUi.length > 0) || plan.jobs.ui_perf_budget !== (expectedUi.length > 0) || plan.jobs.merge_reports !== (expectedUi.length > 0)) {
       throw new Error("main smoke jobs must execute the complete selected behavior checks")
     }
   }
@@ -888,6 +887,7 @@ export function projectPlan(plan) {
     run_windows: String(plan.jobs.test_windows),
     run_e2e: String(plan.jobs.e2e),
     run_ui_e2e: String(plan.jobs.ui_e2e),
+    run_ui_perf_budget: String(plan.jobs.ui_perf_budget),
     run_resizable_panels_compat: String(plan.jobs.resizable_panels_compat),
     run_rust: String(plan.jobs.rust),
     run_knip: String(plan.suites.knip.length > 0),

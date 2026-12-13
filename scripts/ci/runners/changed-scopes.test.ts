@@ -714,7 +714,7 @@ describe("canonical execution plan", () => {
     expect(result.jobs.app_packed_artifact).toBe(false)
   })
 
-  it("scopes @alook/ui-perf-check library edits without fanning out to unrelated product packages", () => {
+  it("scopes @alook/ui-perf-check library edits to lint, boundary contract, and UI Performance Budget without triggering 30 Playwright shards", () => {
     const result = plan(["src/ui-perf-check/src/analyzers/css.mjs"])
 
     expect(result.full).toBe(false)
@@ -731,10 +731,22 @@ describe("canonical execution plan", () => {
     expect(result.jobs.test_windows).toBe(false)
     expect(result.jobs.e2e).toBe(false)
     expect(result.jobs.ui_e2e).toBe(false)
-    expect(result.jobs.worker_build).toBe(false)
+    expect(result.jobs.ui_perf_budget).toBe(true)
+    expect(result.jobs.worker_build).toBe(true)
+    expect(result.artifacts.worker_zones).toEqual(["web"])
     expect(result.jobs.blog_build).toBe(false)
     expect(result.jobs.auth_build).toBe(false)
     expect(result.jobs.app_packed_artifact).toBe(false)
+
+    const projected = projectPlan(result)
+    expect(projected.run_ui_perf_budget).toBe("true")
+    expect(projected.run_ui_e2e).toBe("false")
+    expect(projected.run_worker_build).toBe("true")
+    expect(JSON.parse(projected.worker_zones)).toEqual(["web"])
+
+    const adapterEdit = plan(["scripts/ui-perf-check/config.mjs"])
+    expect(adapterEdit.jobs.ui_perf_budget).toBe(true)
+    expect(projectPlan(adapterEdit).run_ui_perf_budget).toBe("true")
   })
 
   it("selects the active app package without retired CLI suites", () => {

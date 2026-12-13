@@ -487,17 +487,20 @@ describe("E2E UI workflow", () => {
     expect(gate).toContain('{"name":"ui-e2e-build"')
   })
 
-  it("enforces production UI performance structural ratchet budgets on UI changes", () => {
+  it("enforces production UI performance structural ratchet budgets on UI and checker changes", () => {
+    const scope = ciJob("scope")
     const perfJob = ciJob("ui-perf-budget")
     const gate = ciJob("ui-e2e-gate")
 
-    expect(perfJob).toContain("needs.scope.outputs.run_ui_e2e == 'true'")
+    expect(scope).toContain("run_ui_perf_budget: ${{ steps.scope.outputs.run_ui_perf_budget }}")
+    expect(perfJob).toContain("needs.scope.outputs.run_ui_perf_budget == 'true'")
+    expect(perfJob).toContain("image: ${{ needs.scope.outputs.worker_build_image }}")
     expect(perfJob).toContain("needs: [scope, ui-e2e-build]")
     expect(perfJob).toContain("e2e-build-artifact.mjs verify")
     expect(perfJob).toContain('ALOOK_E2E_PREBUILT: "1"')
     expect(perfJob).toContain("pnpm --filter @alook/web perf:ui:ci")
     expect(perfJob).not.toContain("opennextjs-cloudflare build")
-    expect(gate).toContain('{"name":"ui-perf-budget"')
+    expect(gate).toContain('{"name":"ui-perf-budget","expected":${{ needs.scope.outputs.run_ui_perf_budget == \'true\' }},"result":"${{ needs.ui-perf-budget.result }}"}')
   })
 
   it("gates isolated resizable-panels upgrades on responsive shell journeys", () => {

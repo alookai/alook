@@ -310,3 +310,64 @@ test('defineUiPerfCheckConfig validates inputs and runUiPerfCheck writes report.
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('runUiPerfCheck returns exit code 1 on error hazards, --require-complete gaps, missing runtime runner, and thrown errors writing failure.json', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ui-perf-check-fail-'))
+  try {
+    mkdirSync(join(dir, 'ui/components'), { recursive: true })
+    writeFileSync(join(dir, 'ui/components/clean.css'), '.panel { transition: opacity 150ms ease; }\n')
+    writeFileSync(join(dir, 'ui/components/clean.tsx'), 'export const Panel = () => <div className="transition-opacity" />\n')
+
+    const baseCfg = defineUiPerfCheckConfig({
+      root: dir,
+      outputDir: '.out',
+      declaredSurfaces: ['shell_cssom', 'room_list'],
+      css: { roots: ['ui'] },
+      source: { roots: ['ui'] },
+    })
+
+    // 1. --require-complete fails when declared surfaces are uncovered (static-only coverage gap)
+    const gapExit = await runUiPerfCheck(baseCfg, ['--static-only', '--require-complete', '--skip-self-tests'])
+    assert.equal(gapExit, 1)
+    const gapReport = JSON.parse(readFileSync(join(dir, '.out/report.json'), 'utf8'))
+    assert.equal(gapReport.outcome, 'observed-surfaces-passed-with-coverage-gaps')
+    assert.equal(gapReport.surfaceCoverage.uncovered.length, 2)
+
+    // 2. Non-zero error hazards return exit code 1 with outcome "failed"
+    writeFileSync(join(dir, 'ui/components/hazard.css'), 'body:has(.modal) { overflow: hidden; }\n')
+    const hazardExit = await runUiPerfCheck(baseCfg, ['--static-only', '--skip-self-tests'])
+    assert.equal(hazardExit, 1)
+    const hazardReport = JSON.parse(readFileSync(join(dir, '.out/report.json'), 'utf8'))
+    assert.equal(hazardReport.outcome, 'failed')
+    assert.equal(hazardReport.summary.errorHazards, 1)
+    assert.equal(hazardReport.staticHazards[0].ruleId, 'css-root-has-selector')
+
+    // 3. --runtime without config.runtime.run fails and writes failure.json
+    const missingRuntimeExit = await runUiPerfCheck(baseCfg, ['--runtime', '--skip-self-tests'])
+    assert.equal(missingRuntimeExit, 1)
+    const missingFailure = JSON.parse(readFileSync(join(dir, '.out/failure.json'), 'utf8'))
+    assert.equal(typeof missingFailure.error, 'string')
+    assert.match(missingFailure.error, /config\.runtime\.run is not configured/)
+
+    // 4. Runtime callback throwing an error writes failure.json and returns exit code 1
+    const throwingCfg = defineUiPerfCheckConfig({
+      root: dir,
+      outputDir: '.out',
+      declaredSurfaces: ['shell_cssom'],
+      css: { roots: ['ui'] },
+      source: { roots: ['ui'] },
+      runtime: {
+        run: async () => {
+          throw new Error('simulated browser probe crash')
+        },
+      },
+    })
+    const crashExit = await runUiPerfCheck(throwingCfg, ['--runtime', '--skip-self-tests'])
+    assert.equal(crashExit, 1)
+    const crashFailure = JSON.parse(readFileSync(join(dir, '.out/failure.json'), 'utf8'))
+    assert.equal(typeof crashFailure.error, 'string')
+    assert.match(crashFailure.error, /simulated browser probe crash/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
