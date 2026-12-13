@@ -211,6 +211,175 @@ test('PR #2005 R1 regression: flags correlated EXISTS inside grouped and non-gro
   assert.equal(materializedCte.correlatedExistsRisks.length, 1)
   assert.equal(materializedCte.correlatedExistsRisks[0].accessKind, 'materialized-scan')
   assert.equal(materializedCte.correlatedExistsRisks[0].table, 'community_message')
+
+  // 9. Post-CI P1-1 regression: filtered extremum (MAX/MIN) with NOT EXISTS or (a OR EXISTS) can walk O(N) rows
+  const maxWhereNotExists = analyzeQuery(
+    db,
+    `SELECT MAX(m.seq)
+     FROM community_message m
+     WHERE m.channel_id = ?
+       AND NOT EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id)`,
+    ['c1', 'u1'],
+  )
+  assert.equal(maxWhereNotExists.error, undefined)
+  assert.equal(maxWhereNotExists.correlatedExistsRisks.length, 1)
+  assert.equal(maxWhereNotExists.correlatedExistsRisks[0].table, 'community_message')
+
+  const maxWhereOrExists = analyzeQuery(
+    db,
+    `SELECT MAX(m.seq)
+     FROM community_message m
+     WHERE m.channel_id = ?
+       AND (m.author_id = ? OR EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id))`,
+    ['c1', 'a1', 'u1'],
+  )
+  assert.equal(maxWhereOrExists.error, undefined)
+  assert.equal(maxWhereOrExists.correlatedExistsRisks.length, 1)
+  assert.equal(maxWhereOrExists.correlatedExistsRisks[0].table, 'community_message')
+
+  // 10. Post-CI P1-2 regression: non-materialized coroutine CTEs and derived subqueries (DISTINCT / ORDER BY / GROUP BY / nested)
+  const cteDistinctCoro = analyzeQuery(
+    db,
+    `WITH distinct_msgs AS (
+       SELECT DISTINCT m.id, m.channel_id FROM community_message m WHERE m.channel_id = ?
+     )
+     SELECT d.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = d.id)
+     FROM distinct_msgs d`,
+    ['c1', 'u1'],
+  )
+  assert.equal(cteDistinctCoro.error, undefined)
+  assert.equal(cteDistinctCoro.correlatedExistsRisks.length, 1)
+  assert.equal(cteDistinctCoro.correlatedExistsRisks[0].table, 'community_message')
+
+  const derivedOrderByCoro = analyzeQuery(
+    db,
+    `SELECT d.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = d.id)
+     FROM (
+       SELECT m.id, m.created_at FROM community_message m WHERE m.channel_id = ? ORDER BY m.created_at DESC
+     ) d`,
+    ['u1', 'c1'],
+  )
+  assert.equal(derivedOrderByCoro.error, undefined)
+  assert.equal(derivedOrderByCoro.correlatedExistsRisks.length, 1)
+  assert.equal(derivedOrderByCoro.correlatedExistsRisks[0].table, 'community_message')
+
+  const derivedSorterOrderByCoro = analyzeQuery(
+    db,
+    `SELECT d.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = d.id)
+     FROM (
+       SELECT m.id, m.content FROM community_message m WHERE m.channel_id = ? ORDER BY m.content
+     ) d`,
+    ['u1', 'c1'],
+  )
+  assert.equal(derivedSorterOrderByCoro.error, undefined)
+  assert.equal(derivedSorterOrderByCoro.correlatedExistsRisks.length, 1)
+  assert.equal(derivedSorterOrderByCoro.correlatedExistsRisks[0].table, 'community_message')
+
+  const cteGroupByCoro = analyzeQuery(
+    db,
+    `WITH grouped AS (
+       SELECT m.author_id, MAX(m.id) AS last_id FROM community_message m WHERE m.channel_id = ? GROUP BY m.author_id
+     )
+     SELECT g.author_id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = g.last_id)
+     FROM grouped g`,
+    ['c1', 'u1'],
+  )
+  assert.equal(cteGroupByCoro.error, undefined)
+  assert.equal(cteGroupByCoro.correlatedExistsRisks.length, 1)
+  assert.equal(cteGroupByCoro.correlatedExistsRisks[0].table, 'community_message')
+
+  const nestedCteCoro = analyzeQuery(
+    db,
+    `WITH a AS (
+       SELECT DISTINCT m.id, m.channel_id FROM community_message m WHERE m.channel_id = ?
+     ), b AS (
+       SELECT DISTINCT a.id FROM a
+     )
+     SELECT b.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = b.id)
+     FROM b`,
+    ['c1', 'u1'],
+  )
+  assert.equal(nestedCteCoro.error, undefined)
+  assert.equal(nestedCteCoro.correlatedExistsRisks.length, 1)
+  assert.equal(nestedCteCoro.correlatedExistsRisks[0].table, 'community_message')
+
+  const coroConsumerNotExistsLimit10 = analyzeQuery(
+    db,
+    `WITH distinct_msgs AS (
+       SELECT DISTINCT m.id, m.channel_id FROM community_message m WHERE m.channel_id = ?
+     )
+     SELECT d.id
+     FROM distinct_msgs d
+     WHERE NOT EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = d.id)
+     LIMIT 10`,
+    ['c1', 'u1'],
+  )
+  assert.equal(coroConsumerNotExistsLimit10.error, undefined)
+  assert.equal(coroConsumerNotExistsLimit10.correlatedExistsRisks.length, 1)
+
+  // 11. Post-CI P2-1 regression: aggregate-less GROUP BY (index-ordered & sorter) and GROUP BY ... HAVING EXISTS
+  const aggLessGroupByIndex = analyzeQuery(
+    db,
+    `SELECT m.channel_id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id)
+     FROM community_message m
+     WHERE m.channel_id = ?
+     GROUP BY m.seq`,
+    ['u1', 'c1'],
+  )
+  assert.equal(aggLessGroupByIndex.error, undefined)
+  assert.equal(aggLessGroupByIndex.correlatedExistsRisks.length, 1)
+  assert.equal(aggLessGroupByIndex.correlatedExistsRisks[0].table, 'community_message')
+
+  const aggLessGroupBySorter = analyzeQuery(
+    db,
+    `SELECT m.author_id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id)
+     FROM community_message m
+     WHERE m.channel_id = ?
+     GROUP BY m.author_id`,
+    ['u1', 'c1'],
+  )
+  assert.equal(aggLessGroupBySorter.error, undefined)
+  assert.equal(aggLessGroupBySorter.correlatedExistsRisks.length, 1)
+  assert.equal(aggLessGroupBySorter.correlatedExistsRisks[0].table, 'community_message')
+
+  const groupByHavingSorter = analyzeQuery(
+    db,
+    `SELECT m.author_id, COUNT(*)
+     FROM community_message m
+     WHERE m.channel_id = ?
+     GROUP BY m.author_id
+     HAVING EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id)`,
+    ['c1', 'u1'],
+  )
+  assert.equal(groupByHavingSorter.error, undefined)
+  assert.equal(groupByHavingSorter.correlatedExistsRisks.length, 1)
+  assert.equal(groupByHavingSorter.correlatedExistsRisks[0].table, 'community_message')
+
+  const groupByHavingIndex = analyzeQuery(
+    db,
+    `SELECT m.seq, COUNT(*)
+     FROM community_message m
+     WHERE m.channel_id = ?
+     GROUP BY m.seq
+     HAVING EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id)`,
+    ['c1', 'u1'],
+  )
+  assert.equal(groupByHavingIndex.error, undefined)
+  assert.equal(groupByHavingIndex.correlatedExistsRisks.length, 1)
+  assert.equal(groupByHavingIndex.correlatedExistsRisks[0].table, 'community_message')
+
+  const groupByHavingLimit10 = analyzeQuery(
+    db,
+    `SELECT m.author_id, COUNT(*)
+     FROM community_message m
+     WHERE m.channel_id = ?
+     GROUP BY m.author_id
+     HAVING EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id)
+     LIMIT 10`,
+    ['c1', 'u1'],
+  )
+  assert.equal(groupByHavingLimit10.error, undefined)
+  assert.equal(groupByHavingLimit10.correlatedExistsRisks.length, 1)
 })
 
 test('safe queries with PK/unique lookups, small streaming LIMIT, non-correlated EXISTS, and WHERE semi-join do not false-positive', t => {
@@ -305,6 +474,96 @@ test('safe queries with PK/unique lookups, small streaming LIMIT, non-correlated
   )
   assert.equal(whereSemiJoin.error, undefined)
   assert.deepEqual(whereSemiJoin.correlatedExistsRisks, [])
+
+  // 7. Safe extremum queries (plain MAX(seq) and MAX(seq) with post-AggFinal SELECT EXISTS)
+  const safeMax = analyzeQuery(
+    db,
+    `SELECT MAX(seq) FROM community_message WHERE channel_id = ?`,
+    ['c1'],
+  )
+  assert.equal(safeMax.error, undefined)
+  assert.deepEqual(safeMax.correlatedExistsRisks, [])
+
+  const safeMaxWithSelectExists = analyzeQuery(
+    db,
+    `SELECT MAX(m.seq), EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id)
+     FROM community_message m WHERE m.channel_id = ?`,
+    ['u1', 'c1'],
+  )
+  assert.equal(safeMaxWithSelectExists.error, undefined)
+  assert.deepEqual(safeMaxWithSelectExists.correlatedExistsRisks, [])
+
+  // 8. Safe bounded coroutine CTEs / derived subqueries (producer LIMIT 10 or consumer LIMIT 10)
+  const coroDistinctProducerLimit10 = analyzeQuery(
+    db,
+    `WITH distinct_msgs AS (
+       SELECT DISTINCT m.id, m.channel_id FROM community_message m WHERE m.channel_id = ? LIMIT 10
+     )
+     SELECT d.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = d.id)
+     FROM distinct_msgs d`,
+    ['c1', 'u1'],
+  )
+  assert.equal(coroDistinctProducerLimit10.error, undefined)
+  assert.deepEqual(coroDistinctProducerLimit10.correlatedExistsRisks, [])
+
+  const coroDistinctConsumerLimit10 = analyzeQuery(
+    db,
+    `WITH distinct_msgs AS (
+       SELECT DISTINCT m.id, m.channel_id FROM community_message m WHERE m.channel_id = ?
+     )
+     SELECT d.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = d.id)
+     FROM distinct_msgs d
+     LIMIT 10`,
+    ['c1', 'u1'],
+  )
+  assert.equal(coroDistinctConsumerLimit10.error, undefined)
+  assert.deepEqual(coroDistinctConsumerLimit10.correlatedExistsRisks, [])
+
+  const coroOrderByProducerLimit10 = analyzeQuery(
+    db,
+    `SELECT d.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = d.id)
+     FROM (
+       SELECT m.id, m.created_at FROM community_message m WHERE m.channel_id = ? ORDER BY m.created_at DESC LIMIT 10
+     ) d`,
+    ['u1', 'c1'],
+  )
+  assert.equal(coroOrderByProducerLimit10.error, undefined)
+  assert.deepEqual(coroOrderByProducerLimit10.correlatedExistsRisks, [])
+
+  const coroTopNOrderByLimit10 = analyzeQuery(
+    db,
+    `SELECT d.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = d.id)
+     FROM (
+       SELECT m.id, m.content FROM community_message m WHERE m.channel_id = ? ORDER BY m.content LIMIT 10
+     ) d`,
+    ['u1', 'c1'],
+  )
+  assert.equal(coroTopNOrderByLimit10.error, undefined)
+  assert.deepEqual(coroTopNOrderByLimit10.correlatedExistsRisks, [])
+
+  const coroGroupByLimit10 = analyzeQuery(
+    db,
+    `WITH grouped AS (
+       SELECT m.author_id, MAX(m.id) AS last_id FROM community_message m WHERE m.channel_id = ? GROUP BY m.author_id LIMIT 10
+     )
+     SELECT g.author_id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = g.last_id)
+     FROM grouped g`,
+    ['c1', 'u1'],
+  )
+  assert.equal(coroGroupByLimit10.error, undefined)
+  assert.deepEqual(coroGroupByLimit10.correlatedExistsRisks, [])
+
+  // 9. Safe ungrouped HAVING EXISTS (executes once after AggFinal, outside scan loop)
+  const safeUngroupedHaving = analyzeQuery(
+    db,
+    `SELECT COUNT(*)
+     FROM community_message m
+     WHERE m.channel_id = ?
+     HAVING EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id)`,
+    ['c1', 'u1'],
+  )
+  assert.equal(safeUngroupedHaving.error, undefined)
+  assert.deepEqual(safeUngroupedHaving.correlatedExistsRisks, [])
 })
 
 test('correlated-EXISTS ratchet allows exact baseline entries, rejects new or grown entries, and enforces monotonic shrinking', t => {
