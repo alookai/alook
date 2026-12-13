@@ -17,6 +17,7 @@ export async function createAttachment(db: Database, data: typeof communityAttac
     size: sql<number | null>`${data.size ?? null}`.as("size"),
     width: sql<number | null>`${data.width ?? null}`.as("width"),
     height: sql<number | null>`${data.height ?? null}`.as("height"),
+    piiFilters: sql<string | null>`${data.piiFilters ?? null}`.as("pii_filters"),
     createdAt: sql<string>`${data.createdAt ?? new Date().toISOString()}`.as("created_at"),
   }).from(user).where(and(eq(user.id, data.uploaderId), isNull(user.deletedAt)))).returning();
   if (!row) throw new Error("attachment uploader no longer exists");
@@ -51,11 +52,12 @@ function messageAttachments(db: Database, ids: string[]) {
   // Force SQLite to probe `community_message_attachment` first via CROSS JOIN so
   // sparse-attachment message pages (e.g. 50 messages with 0-2 attachments) do
   // not read all 50 full `community_message` rows before discovering zero hits.
-  return db.select({ ...getTableColumns(communityAttachment), messageId: communityMessageAttachment.messageId,
+  return db.select({ ...getTableColumns(communityAttachment), uploaderOwnerUserId: user.ownerUserId, messageId: communityMessageAttachment.messageId,
     position: communityMessageAttachment.position, targetId: communityMessage.channelId })
     .from(communityMessageAttachment)
     .crossJoin(communityAttachment)
     .crossJoin(communityMessage)
+    .leftJoin(user, and(eq(user.id, communityAttachment.uploaderId), isNull(user.deletedAt)))
     .where(and(
       inArray(communityMessageAttachment.messageId, ids),
       eq(communityAttachment.id, communityMessageAttachment.attachmentId),

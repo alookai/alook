@@ -1,4 +1,11 @@
-vi.mock("../media/upload-body", () => ({ readUploadFormData: (req: Request) => req.formData(), UploadTooLargeError: class extends Error {} }))
+vi.mock("../media/upload-body", () => ({
+  readUploadFormData: (req: Request) => req.formData(),
+  readUploadFormDataWithMeta: async (req: Request) => ({
+    formData: await req.formData(),
+    rawBytes: Number(req.headers.get("content-length")) || 0,
+  }),
+  UploadTooLargeError: class extends Error {},
+}))
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
 import { structuredJpegFixture } from "@/test/fixtures/media"
@@ -910,5 +917,20 @@ describe("R2 transient (10001) retry in upload paths", () => {
     )
     expect(avatarResult.ok).toBe(true)
     expect(avatarPut).toHaveBeenCalledTimes(2)
+  })
+
+  it("rejects small text uploads padded with >64 KiB multipart preamble/epilogue overhead before touching R2", async () => {
+    const put = vi.fn()
+    const file = fakeFile("secret.txt", "text/plain", 32)
+    const paddedReq = reqWithFile(file)
+    // Simulate a <= 64 KiB text file wrapped in > 384 KiB of multipart preamble/epilogue padding.
+    paddedReq.headers.set("content-length", String(400 * 1024))
+    const result = await handleAttachmentUpload(paddedReq, envWithR2(put))
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.response.status).toBe(400)
+      expect(await result.response.json()).toEqual({ error: "multipart overhead too large" })
+    }
+    expect(put).not.toHaveBeenCalled()
   })
 })

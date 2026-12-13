@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
-import { MAX_ATTACHMENT_SIZE_BYTES } from "@alook/shared"
-import { readUploadFormData, UploadTooLargeError } from "./upload-body"
+import { MAX_ATTACHMENT_SIZE_BYTES, PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES } from "@alook/shared"
+import { readUploadFormData, readUploadFormDataWithMeta, UploadTooLargeError } from "./upload-body"
 
 describe("bounded multipart upload", () => {
   it("accepts the advertised maximum file with multipart overhead", async () => {
@@ -32,4 +32,21 @@ describe("bounded multipart upload", () => {
 
 it("preserves malformed multipart errors instead of reporting overflow", async () => {
   await expect(readUploadFormData(new Request("http://upload", { method: "POST", body: "not multipart" }))).rejects.not.toBeInstanceOf(UploadTooLargeError)
+})
+
+it("measures raw multipart bytes including oversized multipart header padding", async () => {
+  const boundary = "----AlookPaddingBoundary"
+  const padding = "p".repeat(PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES + 8 * 1024)
+  const fileText = "secret email: alice@example.com"
+  const rawBody = `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="note.txt"\r\nX-Pad: ${padding}\r\nContent-Type: text/plain\r\n\r\n${fileText}\r\n--${boundary}--\r\n`
+  const req = new Request("http://upload", {
+    method: "POST",
+    headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
+    body: rawBody,
+  })
+  const parsed = await readUploadFormDataWithMeta(req)
+  const file = parsed.formData.get("file") as File
+  expect(file.size).toBe(fileText.length)
+  expect(parsed.rawBytes).toBe(Buffer.byteLength(rawBody, "utf8"))
+  expect(parsed.rawBytes - file.size).toBeGreaterThan(PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES)
 })

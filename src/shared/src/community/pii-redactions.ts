@@ -4,9 +4,36 @@ export const PII_REDACTIONS_EMBED_KIND = "pii_redactions" as const;
 export const PII_REDACTIONS_MAX_SPANS = 32;
 export const PII_REDACTIONS_MAX_FILTER_ID_LENGTH = 128;
 export const PII_REDACTIONS_MAX_FILTER_NAME_LENGTH = 64;
+export const PII_ATTACHMENT_MAX_BYTES = 64 * 1024;
+export const PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES = 64 * 1024;
+export const PII_ATTACHMENT_MAX_FILTERS = 32;
+export const PII_ATTACHMENT_FILTERS_HEADER = "x-alook-pii-filters" as const;
+export const PII_ATTACHMENT_FILTERED_HEADER = "x-alook-pii-filtered" as const;
+const PII_ATTACHMENT_FILTERS_HEADER_MAX_BYTES = 16 * 1024;
 
 const filterIdSchema = z.string().trim().min(1).max(PII_REDACTIONS_MAX_FILTER_ID_LENGTH);
 const filterNameSchema = z.string().trim().min(1).max(PII_REDACTIONS_MAX_FILTER_NAME_LENGTH);
+
+export const PiiAttachmentFilterSchema = z.strictObject({
+  filterId: filterIdSchema,
+  filterName: filterNameSchema,
+});
+export type PiiAttachmentFilter = z.infer<typeof PiiAttachmentFilterSchema>;
+
+export const PiiAttachmentFiltersSchema = z
+  .array(PiiAttachmentFilterSchema)
+  .min(1)
+  .max(PII_ATTACHMENT_MAX_FILTERS)
+  .transform((filters) => {
+    const seen = new Set<string>();
+    const deduped: PiiAttachmentFilter[] = [];
+    for (const filter of filters) {
+      if (seen.has(filter.filterId)) continue;
+      seen.add(filter.filterId);
+      deduped.push(filter);
+    }
+    return deduped;
+  });
 
 export const PiiRedactionSpanSchema = z
   .strictObject({
@@ -155,4 +182,104 @@ export function stripPiiRedactionFilterMetadataFromEmbeds(
     });
   }
   return next;
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/u, "");
+}
+
+function base64UrlToBytes(raw: string): Uint8Array | null {
+  if (!/^[A-Za-z0-9_-]+$/u.test(raw)) return null;
+  const padded = raw.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (raw.length % 4)) % 4);
+  try {
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+export function encodePiiAttachmentFiltersHeader(filters: readonly PiiAttachmentFilter[]): string {
+  const parsed = PiiAttachmentFiltersSchema.parse(filters);
+  const encoded = bytesToBase64Url(new TextEncoder().encode(JSON.stringify(parsed)));
+  if (encoded.length > PII_ATTACHMENT_FILTERS_HEADER_MAX_BYTES) {
+    throw new Error("PII attachment filters header exceeds size limit");
+  }
+  return encoded;
+}
+
+export function decodePiiAttachmentFiltersHeader(
+  rawHeader: string | null | undefined,
+): { ok: true; filters: PiiAttachmentFilter[] } | { ok: false } {
+  if (typeof rawHeader !== "string") return { ok: false };
+  const trimmed = rawHeader.trim();
+  if (trimmed.length === 0 || trimmed.length > PII_ATTACHMENT_FILTERS_HEADER_MAX_BYTES) {
+    return { ok: false };
+  }
+  const bytes = base64UrlToBytes(trimmed);
+  if (!bytes) return { ok: false };
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes));
+  } catch {
+    return { ok: false };
+  }
+  const parsed = PiiAttachmentFiltersSchema.safeParse(decoded);
+  if (!parsed.success) return { ok: false };
+  return { ok: true, filters: parsed.data };
+}
+
+export function serializePiiAttachmentFilters(filters: readonly PiiAttachmentFilter[]): string {
+  return JSON.stringify(PiiAttachmentFiltersSchema.parse(filters));
+}
+
+export function parsePiiAttachmentFiltersJson(
+  raw: string | null | undefined,
+): PiiAttachmentFilter[] | undefined {
+  if (typeof raw !== "string" || raw.length === 0) return undefined;
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  const parsed = PiiAttachmentFiltersSchema.safeParse(parsedJson);
+  return parsed.success ? parsed.data : undefined;
+}
+
+export function hasPiiAttachmentMetadata(
+  attachments: readonly { piiFilters?: unknown; piiBotId?: unknown }[] | undefined,
+): boolean {
+  if (!attachments || attachments.length === 0) return false;
+  return attachments.some((attachment) => (
+    (attachment.piiFilters !== undefined && (!Array.isArray(attachment.piiFilters) || attachment.piiFilters.length > 0))
+    || attachment.piiBotId !== undefined
+  ));
+}
+
+export function stripPiiFilterMetadataFromAttachment<
+  T extends { piiFiltered?: true; piiFilters?: unknown; piiBotId?: unknown },
+>(attachment: T): T {
+  if (attachment.piiFilters === undefined && attachment.piiBotId === undefined) {
+    return attachment;
+  }
+  const { piiFilters: _filters, piiBotId: _botId, ...rest } = attachment;
+  return rest as T;
+}
+
+export function stripPiiFilterMetadataFromAttachments<
+  T extends { piiFiltered?: true; piiFilters?: unknown; piiBotId?: unknown },
+>(attachments: readonly T[] | undefined): T[] | undefined {
+  if (!attachments || attachments.length === 0 || !hasPiiAttachmentMetadata(attachments)) {
+    return attachments as T[] | undefined;
+  }
+  return attachments.map(stripPiiFilterMetadataFromAttachment);
 }

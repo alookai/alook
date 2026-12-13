@@ -1,5 +1,5 @@
 
-import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, communityMessageProfileIds, DECISION_CARD_MESSAGE_TYPE, queries, stripPiiRedactionFilterMetadataFromEmbeds, type CommunityContract, type Database, type MentionType, type CommunityMessageResource, type CommunityMessageAttachment } from "@alook/shared"
+import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, communityMessageProfileIds, DECISION_CARD_MESSAGE_TYPE, hasPiiAttachmentMetadata, parsePiiAttachmentFiltersJson, queries, stripPiiFilterMetadataFromAttachment, stripPiiRedactionFilterMetadataFromEmbeds, type CommunityContract, type Database, type MentionType, type CommunityMessageResource, type CommunityMessageAttachment } from "@alook/shared"
 import type { BotCreationPayload, BotTriggerRequestPayload, FriendApprovalPayload, ServerSetupPayload } from "@alook/shared"
 
 import { readCommunityResourceProfiles, type CommunityResourceProfileReader } from "./resource-profiles.server"
@@ -62,6 +62,7 @@ export type ApiMessageContext = {
   relatedMessages?: CommunityMessageResource[]
   replyMap: ReadonlyMap<string, ReplyIdentity>
   attachmentsByMessage: Record<string, CommunityMessageAttachment[] | undefined>
+  attachmentOwnerById?: ReadonlyMap<string, string | null>
   reactionsByMessage: Record<string, Reaction[] | undefined>
   /** Optional: only channel GET surfaces a thread child; DM/thread don't. */
   threadByMessageId?: Map<string, ThreadPreview>
@@ -144,11 +145,18 @@ export async function loadApiMessageContext(db: Database, userId: string, ids: s
     questionCardIds.length > 0 ? hydrateDecisionCardRespondersByChannel(db, cardRows) : Promise.resolve(new Map<string, string[]>()),
     questionCardIds.length > 0 ? queries.communityInbox.listDismissedQuestionMessageIdsForUser(db, userId, questionCardIds) : Promise.resolve(undefined),
   ])
-  const attachmentsByMessage = groupAttachments([...attachments, ...replyAttachments])
+  const allAttachmentRows = [...attachments, ...replyAttachments]
+  const attachmentsByMessage = groupAttachments(allAttachmentRows)
+  const attachmentOwnerById = new Map<string, string | null>()
+  for (const att of allAttachmentRows) {
+    if (parsePiiAttachmentFiltersJson(att.piiFilters)) {
+      attachmentOwnerById.set(att.id, att.uploaderOwnerUserId ?? null)
+    }
+  }
   const reactionsByMessage: Record<string, Reaction[] | undefined> = { ...rootReactionsByMessage, ...replyReactionsByMessage }
   return (channelId: string): ApiMessageContext => {
     const replyMap = new Map(replies.filter(reply => reply.channelId === channelId).map(reply => [reply.id, reply]))
-    const context: ApiMessageContext = { viewerId: userId, attachmentsByMessage, reactionsByMessage, replyMap, approvalByMessageId, botCreationByMessageId, serverSetupByMessageId, botTriggerByMessageId, respondedUserIdsByMessageId, dismissedQuestionMessageIds }
+    const context: ApiMessageContext = { viewerId: userId, attachmentsByMessage, attachmentOwnerById, reactionsByMessage, replyMap, approvalByMessageId, botCreationByMessageId, serverSetupByMessageId, botTriggerByMessageId, respondedUserIdsByMessageId, dismissedQuestionMessageIds }
     context.relatedMessages = [...replyMap.values()].filter(reply => !reply.deletedAt && !ids.includes(reply.id)).map(reply => {
       const resource = options.preservePiiMetadataForWsDelivery
         ? mapMessageResource(reply, context, channelId, null, { stripPiiFilterMetadata: false })
@@ -204,6 +212,21 @@ export function mapMessageForApi(row: MessagePayloadRow, ctx: ApiMessageContext,
   const canViewPiiFilterMetadata = canViewerSeePiiFilterMetadata(row, ctx.viewerId)
   return mapMessageResource(row, ctx, channelId, row.authorId === ctx.viewerId ? row.clientNonce ?? null : null, {
     stripPiiFilterMetadata: !canViewPiiFilterMetadata,
+    viewerId: ctx.viewerId,
+    scopeAttachmentPii: true,
+  })
+}
+
+function scopeAttachmentsPiiForViewer(
+  attachments: CommunityMessageAttachment[],
+  attachmentOwnerById: ReadonlyMap<string, string | null> | undefined,
+  viewerId: string | undefined,
+): CommunityMessageAttachment[] {
+  if (!hasPiiAttachmentMetadata(attachments)) return attachments
+  return attachments.map((attachment) => {
+    if (attachment.piiFilters === undefined && attachment.piiBotId === undefined) return attachment
+    const canView = Boolean(viewerId && attachmentOwnerById?.get(attachment.id) === viewerId)
+    return canView ? attachment : stripPiiFilterMetadataFromAttachment(attachment)
   })
 }
 
@@ -212,7 +235,7 @@ function mapMessageResource(
   ctx: Omit<ApiMessageContext, "viewerId">,
   channelId: string | undefined,
   clientNonce: string | null,
-  options?: { stripPiiFilterMetadata?: boolean },
+  options?: { stripPiiFilterMetadata?: boolean; viewerId?: string; scopeAttachmentPii?: boolean },
 ) {
   const checkedResponders = row.type === DECISION_CARD_MESSAGE_TYPE && ctx.respondedUserIdsByMessageId?.has(row.id)
     ? (ctx.respondedUserIdsByMessageId.get(row.id) ?? []).filter((uid) => uid !== row.authorId)
@@ -230,11 +253,15 @@ function mapMessageResource(
   if (embeds !== undefined && checkedDismissed !== undefined) {
     embeds = attachDecisionCardViewerDismissed(embeds, checkedDismissed)
   }
+  const rawAttachments = ctx.attachmentsByMessage[row.id] ?? []
+  const attachments = options?.scopeAttachmentPii
+    ? scopeAttachmentsPiiForViewer(rawAttachments, ctx.attachmentOwnerById, options.viewerId)
+    : rawAttachments
   return CommunityMessageResourceSchema.parse({
     ...coreFields(row, ctx.replyMap), channelId,
     authorAvatar: canonicalUserImage(row.authorId, row.authorImage, row.authorAvatarVersion),
     clientNonce: clientNonce && !clientNonce.startsWith("srv:") ? clientNonce : null,
-    attachments: ctx.attachmentsByMessage[row.id] ?? [],
+    attachments,
     ...(embeds !== undefined ? { embeds } : {}),
     reactions: ctx.reactionsByMessage[row.id], thread: ctx.threadByMessageId?.get(row.id),
     approval: ctx.approvalByMessageId?.get(row.id),

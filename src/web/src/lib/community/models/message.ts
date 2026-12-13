@@ -11,6 +11,9 @@ type AttachmentMetadata = Pick<CommunityMessageAttachment, "name" | "url"> & {
   id?: CommunityMessageAttachment["id"]
   contentType?: NonNullable<CommunityMessageAttachment["contentType"]>
   sizeBytes?: NonNullable<CommunityMessageAttachment["sizeBytes"]>
+  piiFiltered?: CommunityMessageAttachment["piiFiltered"]
+  piiFilters?: CommunityMessageAttachment["piiFilters"]
+  piiBotId?: CommunityMessageAttachment["piiBotId"]
 }
 
 export type FileAttachment = AttachmentMetadata & { kind: "file"; size: string }

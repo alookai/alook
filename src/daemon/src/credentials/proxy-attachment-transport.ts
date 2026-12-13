@@ -9,7 +9,6 @@ import {
   extractUploadedFileFromMultipart,
   firstHeaderValue,
   joinPath,
-  normalizeContentEncoding,
 } from "./proxy-body-helpers.js";
 import {
   DEFAULT_UPSTREAM_TIMEOUT_MS,
@@ -37,12 +36,10 @@ export interface UpstreamFetchResponse {
 
 export interface SelfUploadCapture {
   readonly active: boolean;
+  setBufferedBody(body: Buffer, contentType?: string): void;
+  feedChunk(chunk: Buffer): void;
   attachRequestStream(req: http.IncomingMessage): void;
-  tryHandleResponse(
-    upstreamRes: http.IncomingMessage,
-    res: http.ServerResponse,
-    agentId: string,
-  ): boolean;
+  observeJsonBody(parsed: Record<string, unknown>, agentId: string): void;
 }
 
 export function resolveUpstreamTimeoutMs(
@@ -187,11 +184,11 @@ export function createSelfUploadCapture(
   observer: ProxyRouteSpec["responseObserver"],
   selfUploads: DaemonLocalServices["selfUploads"] | undefined,
 ): SelfUploadCapture {
-  const reqContentType = firstHeaderValue(req.headers["content-type"]) ?? "";
+  let activeContentType = firstHeaderValue(req.headers["content-type"]) ?? "";
   const shouldCaptureSelfUpload = Boolean(
     observer === "selfUploadCache"
     && selfUploads
-    && reqContentType.toLowerCase().includes("multipart/form-data"),
+    && activeContentType.toLowerCase().includes("multipart/form-data"),
   );
   const maxUploadCaptureBytes = selfUploads
     ? selfUploads.maxEntryBytes + SELF_UPLOAD_MULTIPART_OVERHEAD_BYTES
@@ -202,70 +199,59 @@ export function createSelfUploadCapture(
   const uploadReqChunks: Buffer[] = [];
   let uploadCapturedBytes = 0;
 
+  const pushChunk = (chunk: Buffer): void => {
+    if (!captureSelfUpload) return;
+    uploadCapturedBytes += chunk.byteLength;
+    if (uploadCapturedBytes > maxUploadCaptureBytes) {
+      captureSelfUpload = false;
+      uploadReqChunks.length = 0;
+    } else {
+      uploadReqChunks.push(Buffer.from(chunk));
+    }
+  };
+
   return {
     get active(): boolean {
       return captureSelfUpload;
     },
+    setBufferedBody(body: Buffer, contentType?: string): void {
+      if (!shouldCaptureSelfUpload) return;
+      if (contentType) activeContentType = contentType;
+      uploadReqChunks.length = 0;
+      uploadCapturedBytes = 0;
+      if (body.byteLength > maxUploadCaptureBytes) {
+        captureSelfUpload = false;
+        return;
+      }
+      captureSelfUpload = true;
+      uploadReqChunks.push(body);
+      uploadCapturedBytes = body.byteLength;
+    },
+    feedChunk(chunk: Buffer): void {
+      pushChunk(chunk);
+    },
     attachRequestStream(incomingReq: http.IncomingMessage): void {
       if (!captureSelfUpload) return;
-      incomingReq.on("data", (chunk: Buffer) => {
-        if (!captureSelfUpload) return;
-        uploadCapturedBytes += chunk.byteLength;
-        if (uploadCapturedBytes > maxUploadCaptureBytes) {
-          captureSelfUpload = false;
-          uploadReqChunks.length = 0;
-        } else {
-          uploadReqChunks.push(Buffer.from(chunk));
-        }
-      });
+      incomingReq.on("data", pushChunk);
     },
-    tryHandleResponse(
-      upstreamRes: http.IncomingMessage,
-      res: http.ServerResponse,
-      agentId: string,
-    ): boolean {
-      if (
-        !captureSelfUpload
-        || !selfUploads
-        || uploadReqChunks.length === 0
-        || upstreamRes.statusCode === undefined
-        || upstreamRes.statusCode < 200
-        || upstreamRes.statusCode >= 300
-        || normalizeContentEncoding(upstreamRes.headers["content-encoding"]) !== "identity"
-      ) {
-        return false;
-      }
-      const chunks: Buffer[] = [];
-      upstreamRes.on("data", (chunk: Buffer) => chunks.push(chunk));
-      upstreamRes.on("end", () => {
-        const body = Buffer.concat(chunks);
-        try {
-          const parsed = JSON.parse(body.toString("utf8")) as {
-            id?: unknown;
-            filename?: unknown;
-            contentType?: unknown;
-          };
-          if (typeof parsed?.id === "string" && parsed.id.length > 0) {
-            const extracted = extractUploadedFileFromMultipart(
-              Buffer.concat(uploadReqChunks, uploadCapturedBytes),
-              reqContentType,
-              parsed,
-            );
-            if (extracted) {
-              selfUploads.set(agentId, parsed.id, extracted);
-            }
+    observeJsonBody(parsed: Record<string, unknown>, agentId: string): void {
+      if (!captureSelfUpload || !selfUploads || uploadReqChunks.length === 0) return;
+      try {
+        if (typeof parsed.id === "string" && parsed.id.length > 0) {
+          const extracted = extractUploadedFileFromMultipart(
+            Buffer.concat(uploadReqChunks, uploadCapturedBytes),
+            activeContentType,
+            parsed,
+          );
+          if (extracted) {
+            selfUploads.set(agentId, parsed.id, extracted);
           }
-        } catch {
-          // Best-effort cache population — never disrupt upload response.
-        } finally {
-          uploadReqChunks.length = 0;
         }
-        if (!res.destroyed && !res.writableEnded) {
-          res.writeHead(upstreamRes.statusCode!, upstreamRes.headers);
-          res.end(body);
-        }
-      });
-      return true;
+      } catch {
+        // Best-effort cache population — never disrupt upload response.
+      } finally {
+        uploadReqChunks.length = 0;
+      }
     },
   };
 }

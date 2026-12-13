@@ -4261,6 +4261,7 @@
       "candidates": [
         "ActionIcon",
         "AttachmentCard",
+        "AttachmentPiiBadge",
         "FileAttachmentCard",
         "Icon",
         "LazyVideoAttachmentBlock",

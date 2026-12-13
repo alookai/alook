@@ -1,6 +1,12 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextResponse, type NextRequest } from "next/server"
-import { queries, createLogger } from "@alook/shared"
+import {
+  PII_ATTACHMENT_FILTERS_HEADER,
+  createLogger,
+  decodePiiAttachmentFiltersHeader,
+  queries,
+  serializePiiAttachmentFilters,
+} from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, requireBot, type CommunityActor } from "@/lib/middleware/community-actor"
 import { resolveTargetForMember, resolveErrorResponse } from "@/lib/community/server/resolve-ref.server"
@@ -71,6 +77,16 @@ async function handleBotAttachmentUpload(
       }
     }
 
+    const rawPiiFiltersHeader = req.headers.get(PII_ATTACHMENT_FILTERS_HEADER)
+    let piiFiltersJson: string | undefined
+    if (rawPiiFiltersHeader !== null) {
+      const decoded = decodePiiAttachmentFiltersHeader(rawPiiFiltersHeader)
+      if (!decoded.ok) {
+        return NextResponse.json({ error: "invalid pii filters" }, { status: 400 })
+      }
+      piiFiltersJson = serializePiiAttachmentFilters(decoded.filters)
+    }
+
     const result = await handleAttachmentUpload(req, ctx.env)
     if (!result.ok) return result.response
 
@@ -83,6 +99,7 @@ async function handleBotAttachmentUpload(
       size: result.size,
       width: result.width,
       height: result.height,
+      ...(piiFiltersJson ? { piiFilters: piiFiltersJson } : {}),
     })
 
     return NextResponse.json({

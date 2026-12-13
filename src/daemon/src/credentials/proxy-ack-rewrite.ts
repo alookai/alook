@@ -1,5 +1,9 @@
 import type * as http from "http";
 import {
+  filterPiiAttachmentUploadRequest,
+  type PausedRequestErrorGuard,
+} from "../pii/attachment-filter.js";
+import {
   filterPiiDocUpdateRequest,
   filterPiiExternalSendRequest,
   filterPiiRequest,
@@ -30,6 +34,10 @@ export type PreparedRequestBodyResult =
   | {
     handled: false;
     filteredBody: Buffer | undefined;
+    filteredContentType: string | undefined;
+    filteredPrefix: Buffer | undefined;
+    pausedRequestGuard: PausedRequestErrorGuard | undefined;
+    piiAttachmentFiltersHeader: string | undefined;
     filteredSendChannel: string | undefined;
     piiTriggeredFilters: { id: string; name: string }[];
     extFiltered: ExternalSendFilterResult | undefined;
@@ -58,6 +66,10 @@ export async function prepareRequestBodyAndAckState(params: {
 }): Promise<PreparedRequestBodyResult> {
   const { req, res, reg, matched, piiProxy, ackBeacons } = params;
   let filteredBody: Buffer | undefined;
+  let filteredContentType: string | undefined;
+  let filteredPrefix: Buffer | undefined;
+  let pausedRequestGuard: PausedRequestErrorGuard | undefined;
+  let piiAttachmentFiltersHeader: string | undefined;
   let filteredSendChannel: string | undefined;
   let piiTriggeredFilters: { id: string; name: string }[] = [];
   let extFiltered: ExternalSendFilterResult | undefined;
@@ -119,6 +131,23 @@ export async function prepareRequestBodyAndAckState(params: {
       const filtered = await filterPiiDocUpdateRequest(req, reg.agentId, piiProxy);
       filteredBody = filtered.body;
       piiTriggeredFilters = filtered.triggeredFilters;
+    } catch (error) {
+      writePiiError(res, error);
+      return { handled: true };
+    }
+    if (res.destroyed) return { handled: true };
+  } else if (piiProxy && matched?.spec.requestTransform === "piiAttachmentUpload") {
+    try {
+      const filtered = await filterPiiAttachmentUploadRequest(req, reg.agentId, piiProxy);
+      if (filtered.kind === "buffered") {
+        filteredBody = filtered.body;
+        filteredContentType = filtered.contentType;
+        piiAttachmentFiltersHeader = filtered.piiFiltersHeader;
+        piiTriggeredFilters = filtered.triggeredFilters;
+      } else if (filtered.prefix) {
+        filteredPrefix = filtered.prefix;
+        pausedRequestGuard = filtered.pausedRequestGuard;
+      }
     } catch (error) {
       writePiiError(res, error);
       return { handled: true };
@@ -194,6 +223,10 @@ export async function prepareRequestBodyAndAckState(params: {
   return {
     handled: false,
     filteredBody,
+    filteredContentType,
+    filteredPrefix,
+    pausedRequestGuard,
+    piiAttachmentFiltersHeader,
     filteredSendChannel,
     piiTriggeredFilters,
     extFiltered,

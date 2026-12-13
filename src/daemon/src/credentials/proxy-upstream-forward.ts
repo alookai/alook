@@ -1,4 +1,8 @@
-import { LOCAL_MACHINE_ID_HEADER } from "@alook/shared";
+import {
+  LOCAL_MACHINE_ID_HEADER,
+  PII_ATTACHMENT_FILTERED_HEADER,
+  PII_ATTACHMENT_FILTERS_HEADER,
+} from "@alook/shared";
 import type * as http from "http";
 import type * as https from "https";
 import type { URL } from "url";
@@ -23,6 +27,7 @@ import {
   handleInboxPullOrAckResponse,
   type InboxPullObservationFailure,
 } from "./proxy-inbox-observer.js";
+import type { PausedRequestErrorGuard } from "../pii/attachment-filter.js";
 import type { CredentialProxyOptions } from "./proxy-types.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
 import type { MatchedProxyRoute } from "./route-policy.js";
@@ -47,6 +52,10 @@ export interface ForwardProxyRequestParams {
   shouldTrackInboxPullStart: boolean;
   inboxPullObservationToken: unknown;
   filteredBody: Buffer | undefined;
+  filteredContentType?: string | undefined;
+  filteredPrefix?: Buffer | undefined;
+  pausedRequestGuard?: PausedRequestErrorGuard | undefined;
+  piiAttachmentFiltersHeader?: string | undefined;
   piiTriggeredFilters: { id: string; name: string }[];
   requestHasAckCursors: boolean;
   requestAckPulled: boolean;
@@ -90,6 +99,10 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     shouldTrackInboxPullStart,
     inboxPullObservationToken,
     filteredBody,
+    filteredContentType,
+    filteredPrefix,
+    pausedRequestGuard,
+    piiAttachmentFiltersHeader,
     piiTriggeredFilters,
     requestHasAckCursors,
     requestAckPulled,
@@ -107,6 +120,14 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     reportInboxPullObservationError,
     appendLocalInboxPull,
   } = params;
+
+  if (
+    res.destroyed
+    || pausedRequestGuard?.hasError()
+    || (!filteredBody && !req.complete && req.destroyed)
+  ) {
+    return;
+  }
 
   // ── 7. Response transforms & self-upload cache capture setup ─────────────
   const observer = matched?.spec.responseObserver;
@@ -145,6 +166,14 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   }
 
   const uploadCapture = createSelfUploadCapture(req, observer, selfUploads);
+  if (filteredBody) {
+    uploadCapture.setBufferedBody(filteredBody, filteredContentType);
+  }
+  if (uploadCapture.active) {
+    responseTransforms.push((ctx) => {
+      uploadCapture.observeJsonBody(ctx.body, reg.agentId);
+    });
+  }
 
   // ── 8. Build upstream request headers & forward ──────────────────────────
   const outHeaders: http.OutgoingHttpHeaders = { ...req.headers };
@@ -154,12 +183,20 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   delete outHeaders["keep-alive"];
   delete outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()];
   delete outHeaders["x-alook-shell-ppid"];
+  delete outHeaders[PII_ATTACHMENT_FILTERS_HEADER];
+  delete outHeaders[PII_ATTACHMENT_FILTERED_HEADER];
   outHeaders["authorization"] = `Bearer ${reg.runnerKey}`;
   outHeaders[broker.headerNames.agentId.toLowerCase()] = reg.agentId;
   outHeaders[broker.headerNames.client.toLowerCase()] = broker.clientLabel;
   outHeaders[broker.headerNames.capabilities.toLowerCase()] = [...reg.capabilities].join(",");
   if (isCommunitySend && selfMachineId) {
     outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()] = selfMachineId;
+  }
+  if (piiAttachmentFiltersHeader) {
+    outHeaders[PII_ATTACHMENT_FILTERS_HEADER] = piiAttachmentFiltersHeader;
+  }
+  if (filteredContentType) {
+    outHeaders["content-type"] = filteredContentType;
   }
   if (isInboxPull || isInboxAck || responseTransforms.length > 0 || uploadCapture.active) {
     outHeaders["accept-encoding"] = "identity";
@@ -248,10 +285,6 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
       }
       releaseInFlightPull?.();
 
-      if (uploadCapture.tryHandleResponse(res_, res, reg.agentId)) {
-        return;
-      }
-
       pipeJsonResponse(res_, res, {
         ...(isCommunitySend && requestHasAckCursors ? { maxBufferBytes: 1024 * 1024 } : {}),
         transforms: responseTransforms,
@@ -331,8 +364,30 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   });
 
   if (filteredBody) {
+    pausedRequestGuard?.release();
     upstreamReq.end(filteredBody);
+  } else if (filteredPrefix) {
+    const abortUpstream = () => {
+      upstreamReq.destroy();
+    };
+    req.on("error", abortUpstream);
+    req.on("close", () => {
+      if (!req.complete) abortUpstream();
+    });
+    pausedRequestGuard?.release();
+    uploadCapture.feedChunk(filteredPrefix);
+    uploadCapture.attachRequestStream(req);
+    upstreamReq.write(filteredPrefix);
+    req.pipe(upstreamReq);
   } else {
+    const abortUpstream = () => {
+      upstreamReq.destroy();
+    };
+    req.on("error", abortUpstream);
+    req.on("close", () => {
+      if (!req.complete) abortUpstream();
+    });
+    pausedRequestGuard?.release();
     uploadCapture.attachRequestStream(req);
     req.pipe(upstreamReq);
   }

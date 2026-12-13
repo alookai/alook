@@ -60,6 +60,7 @@ function toFallbackFileAttachment(summary: ForwardedMessageAttachmentSummary): F
     contentType: summary.contentType,
     sizeBytes: summary.size,
     size: formatAttachmentSize(summary.size),
+    ...(summary.piiFiltered ? { piiFiltered: true as const } : {}),
   }
 }
 

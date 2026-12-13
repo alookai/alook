@@ -1,4 +1,4 @@
-import { readUploadFormData, UploadTooLargeError } from "../media/upload-body"
+import { readUploadFormDataWithMeta, UploadTooLargeError } from "../media/upload-body"
 import { createHash } from "node:crypto"
 import { NextRequest, NextResponse } from "next/server"
 import {
@@ -7,6 +7,7 @@ import {
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
   MAX_SERVER_ICON_SIZE_BYTES,
   ALLOWED_ICON_MIME_TYPES,
+  PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES,
   queries,
   createLogger,
 } from "@alook/shared"
@@ -183,8 +184,11 @@ function jpegDimensions(bytes: Uint8Array): { width: number; height: number } | 
 
 async function readFile(req: NextRequest): Promise<ParsedUpload | UploadErr> {
   let formData: FormData
+  let rawBytes = 0
   try {
-    formData = await readUploadFormData(req)
+    const parsedBody = await readUploadFormDataWithMeta(req)
+    formData = parsedBody.formData
+    rawBytes = parsedBody.rawBytes
   } catch (error) {
     if (error instanceof UploadTooLargeError) {
       return { ok: false, response: writeError("upload request too large", 413) }
@@ -214,6 +218,12 @@ async function readFile(req: NextRequest): Promise<ParsedUpload | UploadErr> {
   const thumbnailEntry = formData.get("thumbnail")
   if (thumbnailEntry !== null && !isFileLike(thumbnailEntry)) {
     return { ok: false, response: writeError("invalid thumbnail", 400) }
+  }
+  // Bound non-file multipart preamble/epilogue/padding overhead so a <= 64 KiB
+  // text file cannot pad a request past the daemon proxy's 384 KiB buffer limit.
+  const payloadBytes = file.size + (isFileLike(thumbnailEntry) ? thumbnailEntry.size : 0)
+  if (rawBytes > payloadBytes + PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES) {
+    return { ok: false, response: writeError("multipart overhead too large", 400) }
   }
   return {
     file,

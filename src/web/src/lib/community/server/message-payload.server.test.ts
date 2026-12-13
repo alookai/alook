@@ -327,4 +327,141 @@ describe("pii_redactions server-side non-owner privacy stripping", () => {
       expect(JSON.stringify(out)).not.toContain("custom.secret")
     }
   })
+
+  it("scopes attachment piiFilters/piiBotId by original uploader owner across direct, forwarded, and reused messages", () => {
+    const filteredAttachment = {
+      id: "att_secret",
+      name: "report.md",
+      url: "/api/community/channels/channel/attachments/att_secret",
+      thumbnailUrl: null,
+      contentType: "text/markdown",
+      sizeBytes: 120,
+      width: null,
+      height: null,
+      piiFiltered: true as const,
+      piiFilters: [
+        { filterId: "custom.secret", filterName: "Project X Secret" },
+        { filterId: "builtin.emails", filterName: "Email addresses" },
+      ],
+      piiBotId: "bot_cecilia",
+    }
+    const cleanAttachment = {
+      id: "att_clean",
+      name: "readme.md",
+      url: "/api/community/channels/channel/attachments/att_clean",
+      thumbnailUrl: null,
+      contentType: "text/markdown",
+      sizeBytes: 64,
+      width: null,
+      height: null,
+    }
+
+    // 1. Direct message from Bot Cecilia (owner: u_owner)
+    const directCtx = {
+      ...emptyApiCtx,
+      attachmentsByMessage: { [botRow.id]: [filteredAttachment, cleanAttachment] },
+      attachmentOwnerById: new Map([["att_secret", "u_owner"]]),
+    }
+    const ownerView = mapMessageForApi(botRow, { ...directCtx, viewerId: "u_owner" }, BUSINESS_SCHEMA_VERSION, "channel")
+    expect(ownerView.attachments).toEqual([filteredAttachment, cleanAttachment])
+
+    const strangerView = mapMessageForApi(botRow, { ...directCtx, viewerId: "u_stranger" }, BUSINESS_SCHEMA_VERSION, "channel")
+    expect(strangerView.attachments).toEqual([
+      {
+        id: "att_secret",
+        name: "report.md",
+        url: "/api/community/channels/channel/attachments/att_secret",
+        thumbnailUrl: null,
+        contentType: "text/markdown",
+        sizeBytes: 120,
+        width: null,
+        height: null,
+        piiFiltered: true,
+      },
+      cleanAttachment,
+    ])
+    expect(JSON.stringify(strangerView.attachments)).not.toContain("Project X Secret")
+    expect(JSON.stringify(strangerView.attachments)).not.toContain("bot_cecilia")
+
+    // 2. Forwarded by a different human (u_forwarder) — owner STILL sees filter names & bot_cecilia, forwarder gets stripped!
+    const forwardedRow: MessagePayloadRow = {
+      ...baseRow,
+      id: "m_forwarded",
+      authorId: "u_forwarder",
+      authorName: "Forwarder",
+      authorOwnerUserId: null,
+      content: "",
+    }
+    const forwardedCtx = {
+      ...emptyApiCtx,
+      attachmentsByMessage: { m_forwarded: [filteredAttachment] },
+      attachmentOwnerById: new Map([["att_secret", "u_owner"]]),
+    }
+    const ownerForwardedView = mapMessageForApi(forwardedRow, { ...forwardedCtx, viewerId: "u_owner" }, BUSINESS_SCHEMA_VERSION, "channel")
+    expect(ownerForwardedView.attachments[0]).toEqual(filteredAttachment)
+
+    const forwarderView = mapMessageForApi(forwardedRow, { ...forwardedCtx, viewerId: "u_forwarder" }, BUSINESS_SCHEMA_VERSION, "channel")
+    expect(forwarderView.attachments[0]).toEqual({
+      id: "att_secret",
+      name: "report.md",
+      url: "/api/community/channels/channel/attachments/att_secret",
+      thumbnailUrl: null,
+      contentType: "text/markdown",
+      sizeBytes: 120,
+      width: null,
+      height: null,
+      piiFiltered: true,
+    })
+    expect(JSON.stringify(forwarderView)).not.toContain("Project X Secret")
+
+    // 3. Reused by Bot B2 (owned by u_other_owner): u_other_owner must NOT see Bot Cecilia's filter names!
+    const otherBotRow: MessagePayloadRow = {
+      ...baseRow,
+      id: "m_other_bot",
+      authorId: "bot_other",
+      authorName: "OtherBot",
+      authorOwnerUserId: "u_other_owner",
+      content: "reused",
+    }
+    const reusedCtx = {
+      ...emptyApiCtx,
+      attachmentsByMessage: { m_other_bot: [filteredAttachment] },
+      attachmentOwnerById: new Map([["att_secret", "u_owner"]]),
+    }
+    const otherOwnerView = mapMessageForApi(otherBotRow, { ...reusedCtx, viewerId: "u_other_owner" }, BUSINESS_SCHEMA_VERSION, "channel")
+    expect(otherOwnerView.attachments[0]?.piiFiltered).toBe(true)
+    expect(otherOwnerView.attachments[0]?.piiFilters).toBeUndefined()
+    expect(otherOwnerView.attachments[0]?.piiBotId).toBeUndefined()
+
+    // 4. Strictly fail-closed: missing or null attachmentOwnerById strips piiFilters/piiBotId
+    // even when row.authorOwnerUserId === viewerId and attachment.piiBotId === row.authorId!
+    const missingMapView = mapMessageForApi(
+      botRow,
+      {
+        ...emptyApiCtx,
+        viewerId: "u_owner",
+        attachmentsByMessage: { [botRow.id]: [filteredAttachment] },
+      },
+      BUSINESS_SCHEMA_VERSION,
+      "channel",
+    )
+    expect(missingMapView.attachments[0]?.piiFiltered).toBe(true)
+    expect(missingMapView.attachments[0]?.piiFilters).toBeUndefined()
+    expect(missingMapView.attachments[0]?.piiBotId).toBeUndefined()
+
+    const nullOwnerView = mapMessageForApi(
+      botRow,
+      {
+        ...emptyApiCtx,
+        viewerId: "u_owner",
+        attachmentsByMessage: { [botRow.id]: [filteredAttachment] },
+        attachmentOwnerById: new Map([["att_secret", null]]),
+      },
+      BUSINESS_SCHEMA_VERSION,
+      "channel",
+    )
+    expect(nullOwnerView.attachments[0]?.piiFiltered).toBe(true)
+    expect(nullOwnerView.attachments[0]?.piiFilters).toBeUndefined()
+    expect(nullOwnerView.attachments[0]?.piiBotId).toBeUndefined()
+  })
 })
