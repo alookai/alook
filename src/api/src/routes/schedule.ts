@@ -8,6 +8,7 @@ import {
 } from "@alook/shared"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../middleware/auth"
+import { syncOwnerScheduleAlarm } from "../services/daemon-im-audit"
 import { getDb, getPrimaryDb } from "../services/db"
 import { withIdempotency } from "../services/idempotency"
 import { requireMessageSurfaceAccess } from "../services/permissions"
@@ -20,7 +21,6 @@ import {
   parseFullMessageRef,
   parseScheduleRange,
   scheduleOwnerUserId,
-  syncOwnerScheduleAlarm,
   validateScheduleFields,
 } from "../services/schedule"
 import type { AppEnv } from "../types"

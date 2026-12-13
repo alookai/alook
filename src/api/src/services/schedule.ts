@@ -22,7 +22,6 @@ import {
 } from "@alook/shared"
 import type { ApiCommunityActor } from "../types"
 import { requireChannelMember, requireDMAccess } from "./permissions"
-import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
 
 export { parseFullMessageRef }
 
@@ -30,34 +29,6 @@ const MAX_FALLBACK_CHANNEL_CONCURRENCY = 6
 
 export function scheduleOwnerUserId(actor: ApiCommunityActor): string {
   return actor.kind === "human" ? actor.userId : actor.ownerUserId
-}
-
-export async function syncOwnerScheduleAlarm(
-  env: ApiWsDoEnv,
-  ownerUserId: string,
-  change?: {
-    eventId: string
-    reason: "created" | "updated" | "deleted" | "run_updated"
-  },
-): Promise<void> {
-  try {
-    const path = `/owner-schedule/${encodeURIComponent(ownerUserId)}/sync-alarm`
-    await wsDoFetch(
-      env,
-      path,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          ownerUserId,
-          ...(change ? { eventId: change.eventId, reason: change.reason } : {}),
-        }),
-      },
-      { label: ownerUserId, type: "owner-schedule" },
-    )
-  } catch {
-    // Best-effort alarm & WS sync; D1 already holds the authoritative state.
-  }
 }
 
 export function parseScheduleRange(

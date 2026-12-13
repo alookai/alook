@@ -339,3 +339,21 @@ export function optionalHumanAuth(): MiddlewareHandler<AppEnv> {
     }
   }
 }
+
+export function requireAutomationManagementAuth(): MiddlewareHandler<AppEnv> {
+  const humanMiddleware = requireHumanAuth()
+  return async (c, next) => {
+    if (c.req.raw.headers.has("Authorization")) {
+      return Response.json({ error: "Sign in to manage access codes" }, { status: 401 })
+    }
+    return humanMiddleware(c, next)
+  }
+}
+
+export {
+  requireAutomationAuth,
+  requireAutomationExpiryAuth,
+  requireAutomationSetupAuth,
+  requireDaemonAuth,
+  requirePairingToken,
+} from "./daemon-automation-auth"

@@ -12,8 +12,9 @@ import {
 } from "./broadcast"
 import { getPrimaryDb } from "./db"
 import { broadcastToUserSafe, fanOutToUsers } from "./fanout"
+import { forceCloseCommunityMachinesByDoNames } from "./machine-disconnect"
 import { deleteCommunityMediaObjects } from "./media-cleanup"
-import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
+import type { ApiWsDoEnv } from "./ws-do-client"
 
 const log = createLogger({ service: "api-account-deletion" })
 
@@ -73,35 +74,6 @@ async function runBoundedStrict(
         await tasks[index]!()
       }
     }),
-  )
-}
-
-export async function forceCloseCommunityMachineByDoName(
-  env: ApiWsDoEnv,
-  doName: string,
-  required = false,
-): Promise<void> {
-  const path = `/community-machine/${encodeURIComponent(doName)}/force-close`
-  try {
-    const res = await wsDoFetch(env, path, { method: "POST" }, { label: doName })
-    if (!res.ok) {
-      log.warn("force_close_non_ok", { status: res.status, doName })
-      if (required) throw new Error("Machine disconnect failed")
-    }
-  } catch (err) {
-    log.warn("force_close_fetch_failed", { err: String(err), doName })
-    if (required) throw err
-  }
-}
-
-export async function forceCloseCommunityMachinesByDoNames(
-  env: ApiWsDoEnv,
-  doNames: readonly string[],
-  required = false,
-): Promise<void> {
-  await runBoundedStrict(
-    doNames.map((name) => () => forceCloseCommunityMachineByDoName(env, name, required)),
-    WORKERS_MAX_CONNECTIONS,
   )
 }
 

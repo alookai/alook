@@ -1,8 +1,6 @@
 export {
   deleteAccountStorage,
   executeAccountDeletion,
-  forceCloseCommunityMachineByDoName,
-  forceCloseCommunityMachinesByDoNames,
   type ApiAccountDeletionEnv,
   type ApiExecuteAccountDeletionResult,
 } from "./account-deletion"
@@ -52,6 +50,20 @@ export {
   type ApiPrefetchedBundleChannel,
   type ApiPrefetchedBundleMessage,
 } from "./attention-resources"
+export { hashAutomationSecret, newAutomationSecret } from "./automation-crypto"
+export {
+  inviteAutomationFriend,
+  type ApiAutomationInviteContext,
+} from "./automation-invite"
+export {
+  sendAutomationMessage,
+  type ApiAutomationMessageContext,
+  type ApiAutomationMessageEnv,
+} from "./automation-message"
+export {
+  runAutomationSetup,
+  type ApiAutomationSetupRunnerContext,
+} from "./automation-setup"
 export {
   cleanupAvatarCandidate,
   ensureAvatarAliasPresent,
@@ -68,8 +80,26 @@ export {
   type ApiResolveBotActorOptions,
   type ApiResolvedBotActor,
 } from "./bot-auth"
+export {
+  botGreetingWakePrompt,
+  completeBotCreation,
+  createBotForUser,
+  parseJsonWithSchema,
+  type ApiCompleteBotCreationOptions,
+  type ApiCompleteBotCreationResult,
+  type ApiResourceCreationContext,
+} from "./bot-creation"
 export { applyBotAckCursors, mergeAckCursorResults } from "./bot-inbox-ack"
-export { pushBotEventToMachine, type ApiBotEventFrame } from "./bot-push"
+export {
+  pushBatchResetToMachine,
+  pushBotEventToMachine,
+  pushMachineRefresh,
+  pushMachineStop,
+  pushMachineUpdate,
+  type ApiBotEventFrame,
+  type ApiMachineLifecyclePushResult,
+  type ApiMachineUpdatePushResult,
+} from "./bot-push"
 export {
   broadcastCommunityDeliveries,
   broadcastToUser,
@@ -85,7 +115,26 @@ export {
   type ApiInFlightCommittedDispatch,
 } from "./committed-dispatch-cache"
 export { contentDisposition, encodeRfc5987 } from "./content-disposition"
+export {
+  broadcastBotAuditEvent,
+  resyncSystemPrivateInboxForBots,
+  syncOwnerScheduleAlarm,
+} from "./daemon-im-audit"
 export { getDb, getPrimaryDb, withD1Retry } from "./db"
+export type { ApiDiagnosticDeliveryOutcome } from "./bot-push-commands"
+export { pushDiagnosticReportToMachine } from "./diagnostic-report-push"
+export {
+  createDiagnosticUploadQueryPort,
+  createDiagnosticUploadService,
+  type ApiDiagnosticUploadQueryPort,
+  type ApiDiagnosticUploadResult,
+} from "./diagnostic-upload"
+export {
+  discoverModels,
+  discoverRuntimeModels,
+  discoveryFailure,
+  type ApiDiscoveryContext,
+} from "./discover-models"
 export {
   broadcastDeliveriesSafe,
   broadcastToUserSafe,
@@ -141,6 +190,16 @@ export {
   type ApiMediaCleanupWarning,
 } from "./media-cleanup"
 export {
+  forceCloseCommunityMachineByDoName,
+  forceCloseCommunityMachinesByDoNames,
+} from "./machine-disconnect"
+export {
+  readCommunityMachineList,
+  readCommunityMachineObservations,
+  readCommunityMachines,
+  readPlatformMachines,
+} from "./machines-read"
+export {
   attachmentThumbnailUrl,
   attachmentUrl,
   buildMemberPaginatedResponse,
@@ -162,12 +221,25 @@ export {
 } from "./member-dto"
 export {
   createCommunityMessage,
+  getCommunityMessageReplay,
   postChannelSystemMessage,
   type ApiCreatedAttachment,
   type ApiCreateMessageResult,
   type ApiIncomingMessageBody,
   type ApiMessageTarget,
 } from "./message-create"
+export {
+  createMessageWithThread,
+  createThreadForUser,
+  guardDmOpen,
+  resolveMessageTarget,
+  resolveTargetForMember,
+  type ApiCreateMessageWithThreadResult,
+  type ApiDoorTarget,
+  type ApiGuardDmOpenResult,
+  type ApiMessageTargetDescriptor,
+  type ApiTargetResolution,
+} from "./message-target"
 export { sendMessageDeliveryBatch } from "./message-delivery-transport"
 export {
   dispatchCommittedMessage,
@@ -224,10 +296,13 @@ export {
 } from "./notification-settings"
 export {
   annotateRestrictedPrivateChannelMembers,
+  canCommunicateInServerChannel,
   requireChannelAccess,
   requireChannelMember,
   requireDMAccess,
+  requireDMCommunicationAccess,
   requireMessageSurfaceAccess,
+  requireMessageSurfaceCommunicationAccess,
   requireNotBlocked,
   requireServerAdmin,
   requireServerCapabilities,
@@ -283,9 +358,7 @@ export {
 export {
   resolveMessageRefForBot,
   resolveTargetErrorResponse,
-  resolveTargetForMember,
   type ApiResolveMessageRefResult,
-  type ApiTargetResolution,
 } from "./resolve-ref"
 export {
   buildScheduleOccurrences,
@@ -295,7 +368,6 @@ export {
   parseFullMessageRef,
   parseScheduleRange,
   scheduleOwnerUserId,
-  syncOwnerScheduleAlarm,
   validateScheduleFields,
 } from "./schedule"
 export {
