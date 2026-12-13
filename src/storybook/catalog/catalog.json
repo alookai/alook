@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 396,
+    "composition": 399,
     "environment": 15,
     "direct": 178,
     "nonvisual": 33
@@ -1221,6 +1221,36 @@
         }
       ],
       "reason": "Authenticated IndexedDB persistence, restoration and account retirement owner. The workbench deliberately uses the existing isolated preview Fixtures instead; QueryProvider itself is not mounted or accepted."
+    },
+    {
+      "source": "src/web/src/app/chatgpt-group-chat/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "Page"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Server route wrapper for CampaignLandingPage (chatgpt-group-chat) reusing the LandingPage visual sections"
+        }
+      ],
+      "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
+    },
+    {
+      "source": "src/web/src/app/claude-group-chat/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "Page"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Server route wrapper for CampaignLandingPage (claude-group-chat) reusing the LandingPage visual sections"
+        }
+      ],
+      "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
     },
     {
       "source": "src/web/src/app/compare/[slug]/page.tsx",
@@ -6756,6 +6786,21 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/home/campaign-landing-page.tsx",
+      "application": "Web",
+      "candidates": [
+        "CampaignLandingPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Shared data-driven campaign landing wrapper reusing the existing LandingPage visual sections with no independent painted primitives"
+        }
+      ],
+      "reason": "The authored story mounts the original visual components reused by campaign landing variants. Use the indicated region; route-specific copy and session state require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/home/deferred-landing-media.tsx",

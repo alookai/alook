@@ -291,6 +291,8 @@
           "src/web/src/app/(home)/",
           "src/web/src/app/discord-alternative/",
           "src/web/src/app/multiplayer-ai/",
+          "src/web/src/app/chatgpt-group-chat/",
+          "src/web/src/app/claude-group-chat/",
           "src/web/src/app/download/",
           "src/web/src/app/contact/",
           "src/web/src/app/og/",

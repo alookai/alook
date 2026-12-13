@@ -83,6 +83,8 @@ describe("native app route allowlist", () => {
       "/compare",
       "/discord-alternative",
       "/multiplayer-ai",
+      "/chatgpt-group-chat",
+      "/claude-group-chat",
       "/templates",
       "/c-fake",
       "/sign-in-fake",
