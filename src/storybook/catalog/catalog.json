@@ -3974,6 +3974,7 @@
       "application": "Web",
       "candidates": [
         "ChannelPill",
+        "InlineMarkdown",
         "InlineQuotePill",
         "MentionPill",
         "ServerPill",

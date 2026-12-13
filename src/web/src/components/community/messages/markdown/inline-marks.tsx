@@ -2,12 +2,30 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
+import { Fragment, memo, useMemo, type ReactNode } from "react"
 import type React from "react"
 import { Quote } from "lucide-react"
 import { Link2Off, CircleAlert, LoaderCircle, LockKeyhole, Users } from "@/components/icons/lucide";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { hasInlineMarkdownSyntax, parseInlineMarkdown, type InlineMarkdownNode } from "@/lib/community/messages/inline-markdown"
 import styles from "./inline-marks.module.css"
 import { ChannelIcon } from "../../channels/channel-icon"
+
+function renderInlineNodes(nodes: readonly InlineMarkdownNode[], prefix = ""): ReactNode {
+  return nodes.map((node, index) => {
+    const key = `${prefix}${index}`
+    if (node.type === "text") return <Fragment key={key}>{node.value}</Fragment>
+    if (node.type === "code") return <code key={key} data-slot="inline-markdown-code" className={styles.inlineCode}>{node.value}</code>
+    const children = renderInlineNodes(node.children, `${key}-`)
+    return node.type === "strong" ? <strong key={key} className="font-bold">{children}</strong> : node.type === "em" ? <em key={key} className="italic">{children}</em> : <del key={key} className="line-through">{children}</del>
+  })
+}
+
+export const InlineMarkdown = memo(function InlineMarkdown({ text }: { text: string }) {
+  const nodes = useMemo(() => (hasInlineMarkdownSyntax(text) ? parseInlineMarkdown(text) : null), [text])
+  if (!nodes) return text
+  return nodes.length === 1 && nodes[0]!.type === "text" ? nodes[0]!.value : <>{renderInlineNodes(nodes)}</>
+})
 
 export function Spoiler({ children }: { children?: React.ReactNode }) {
   const [shown, setShown] = useAtom(useCreateAtom(false))

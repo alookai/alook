@@ -169,4 +169,22 @@ describe("ForumPostItem layout", () => {
     fireEvent.contextMenu(archivedCard)
     expect(screen.queryByRole("menuitem", { name: /pin/i })).toBeNull()
   })
+
+  it("renders inline markdown in forum titles while preserving truncation and strictly inline non-interactive DOM", () => {
+    const title = "Evaluate migrating `/api/*` from **OpenNext** (`alook-web` and *worker*) ~~legacy~~ [link](https://example.com)"
+    const view = render(<ForumPostItem post={makePost({ id: "post-md", name: title })} profilesByUserId={profiles} onOpen={vi.fn()} />)
+    const heading = view.getByTestId(tid.forumThreadTitle("post-md"))
+    expect(heading).toHaveAttribute("title", title)
+    expect(heading).toHaveAttribute("aria-label", `${title} #42`)
+    const titleText = view.getByTestId(tid.forumThreadTitleText("post-md"))
+    expect(titleText).toHaveClass("min-w-0", "truncate", "py-0.5", "-my-0.5")
+    const codes = titleText.querySelectorAll('code[data-slot="inline-markdown-code"]')
+    expect(codes).toHaveLength(2)
+    expect(codes[0]).toHaveTextContent("/api/*")
+    expect(codes[1]).toHaveTextContent("alook-web")
+    expect(titleText.querySelector("strong")).toHaveTextContent("OpenNext")
+    expect(titleText.querySelector("em")).toHaveTextContent("worker")
+    expect(titleText.querySelector("del")).toHaveTextContent("legacy")
+    expect(Array.from(titleText.querySelectorAll("*"), (el) => el.tagName)).toEqual(["CODE", "STRONG", "CODE", "EM", "DEL"])
+  })
 })
