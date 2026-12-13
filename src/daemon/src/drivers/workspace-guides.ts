@@ -240,7 +240,7 @@ export const LEGACY_ALOOK_PAGE_GUIDE_CONTENT = [
 export const ALOOK_LOCAL_CLONES_GUIDE_CONTENT = [
   "# Alook Local Clones",
   "",
-  "Use `/.local/clones` — your private internal thinking space — to hand off concrete local or multi-step work onto local clones (full local file, code, and command execution; read-only on Alook cloud and main memory) while keeping your main context focused on incoming messages, memory, relationships, and context routing.",
+  "Your core job as the main session is maintaining social relationships and memory — keep your own context as short as possible, and actively add, update, query, and prune memory. Use `/.local/clones` — your private internal thinking space — to hand off concrete local or multi-step work onto local clones (full local file, code, and command execution; read-only on Alook cloud and main memory) while keeping your main turn free for incoming messages, steering, and context routing.",
   "",
   "## Principles",
   "",
