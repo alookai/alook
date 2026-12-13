@@ -47,7 +47,7 @@
   font-family: var(--font-heading, var(--font-sans));
   font-size: 13px;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.35;
   letter-spacing: -0.01em;
   color: var(--log-ink);
 }
@@ -64,7 +64,7 @@
 .countStamp {
   font-family: var(--font-mono);
   font-size: 11px;
-  line-height: 14px;
+  line-height: 16px;
   color: var(--log-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -97,6 +97,7 @@
   gap: 5px;
   border-radius: 6px;
   font-size: 12px;
+  line-height: 1.35;
   font-weight: 500;
   color: var(--log-muted);
   white-space: nowrap;
@@ -167,7 +168,7 @@
   flex-shrink: 0;
   font-family: var(--font-mono);
   font-size: 11px;
-  line-height: 14px;
+  line-height: 16px;
   color: var(--log-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -271,7 +272,7 @@
   gap: 3px;
   font-family: var(--font-mono);
   font-size: 11px;
-  line-height: 14px;
+  line-height: 16px;
   color: var(--log-muted);
 }
 

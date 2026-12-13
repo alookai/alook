@@ -40,7 +40,7 @@ export function DmHeader({ dm, onBack, titleAs: Title = "h1", titleState = "read
           <Avatar label={dm.avatar} seed={dm.userId} size={24} presence={dm.status} />
           {titleState === "ready" ? (
             <>
-              <Title data-testid={tid.dmHeaderTitle} className="min-w-0 truncate font-heading text-base font-medium leading-[1.15] tracking-[-0.015em]">
+              <Title data-testid={tid.dmHeaderTitle} className="min-w-0 truncate font-heading text-base font-medium leading-snug tracking-tight">
                 {dm.name}
                 {dm.discriminator && (
                   <span className="ml-1 text-xs font-normal tracking-wide text-muted-foreground">

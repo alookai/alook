@@ -38,7 +38,7 @@ export function MemberIdentityRow({
         ringColor={ringColor}
       />
       <div className="min-w-0 flex-1 space-y-0.5 text-left">
-        <div className={cn("truncate text-sm leading-tight", dim && "text-muted-foreground")}>
+        <div className={cn("truncate text-sm leading-snug", dim && "text-muted-foreground")}>
           {name}
           {discriminator && (
             <span className="ml-1 text-xs font-normal tracking-wide text-muted-foreground">#{discriminator}</span>
@@ -46,8 +46,8 @@ export function MemberIdentityRow({
         </div>
         {secondary && (
           typeof secondary === "string"
-            ? <div className="truncate text-xs leading-tight text-muted-foreground">{secondary}</div>
-            : <div className="min-w-0 pt-0.5 text-xs leading-tight text-muted-foreground">{secondary}</div>
+            ? <div className="truncate text-xs leading-normal text-muted-foreground">{secondary}</div>
+            : <div className="min-w-0 pt-0.5 text-xs leading-normal text-muted-foreground">{secondary}</div>
         )}
       </div>
     </div>

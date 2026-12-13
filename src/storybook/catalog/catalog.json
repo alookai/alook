@@ -10621,6 +10621,12 @@
       "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
     },
     {
+      "id": "web-business-botworkingbadge--descender-audit-showcase",
+      "title": "Web/Business/BotWorkingBadge",
+      "name": "Descender Audit Showcase",
+      "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
+    },
+    {
       "id": "web-business-botworkingbadge--badge-and-redesigned-bot-log",
       "title": "Web/Business/BotWorkingBadge",
       "name": "Badge And Redesigned Bot Log",

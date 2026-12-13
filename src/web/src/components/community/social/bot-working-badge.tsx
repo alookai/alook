@@ -42,7 +42,7 @@ export function BotWorkingBadgeView({
   const interactive = ownedByViewer && activeTaskCount > 0
 
   const badgeClasses = cn(
-    "inline-flex h-5 max-w-full shrink-0 self-center items-center gap-1 rounded-full bg-transparent text-xs font-medium leading-none whitespace-nowrap text-muted-foreground select-none",
+    "inline-flex min-h-5 max-w-full shrink-0 self-center items-center gap-1 rounded-full bg-transparent text-xs font-medium leading-normal whitespace-nowrap text-muted-foreground select-none",
     interactive
       ? "cursor-pointer px-1.5 transition-colors duration-120 hover:bg-accent/70 hover:text-foreground active:bg-accent/90 data-popup-open:bg-accent/80 data-popup-open:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       : "px-0.5",
@@ -67,7 +67,7 @@ export function BotWorkingBadgeView({
         className={badgeClasses}
       >
         {led}
-        <span className="max-w-36 truncate">{label}</span>
+        <span data-slot="bot-working-badge-label" className="max-w-36 truncate leading-normal">{label}</span>
       </span>
     )
   }
@@ -94,9 +94,9 @@ export function BotWorkingBadgeView({
         }
       >
         {led}
-        <span className="max-w-32 truncate">{label}</span>
+        <span data-slot="bot-working-badge-label" className="max-w-32 truncate leading-normal">{label}</span>
         <span aria-hidden="true" className="shrink-0 font-normal opacity-45">·</span>
-        <span className="shrink-0 font-mono text-xs font-semibold text-foreground/85 tabular-nums">{activeTaskCount}</span>
+        <span className="shrink-0 font-mono text-xs font-semibold leading-normal text-foreground/85 tabular-nums">{activeTaskCount}</span>
         <ChevronRight className="size-3 shrink-0 opacity-55" aria-hidden="true" />
       </PopoverTrigger>
       <PopoverContent
@@ -108,10 +108,10 @@ export function BotWorkingBadgeView({
         onClick={(event) => { event.stopPropagation() }}
       >
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3 py-2">
-          <span className="truncate text-xs font-medium text-foreground">
+          <span className="truncate text-xs font-medium leading-normal text-foreground">
             Parallel tasks
           </span>
-          <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+          <span className="shrink-0 font-mono text-xs leading-normal text-muted-foreground tabular-nums">
             {activeTaskCount} active
           </span>
         </header>

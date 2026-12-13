@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { fn } from "storybook/test"
+import { expect, fn } from "storybook/test"
 import { Fixtures } from "../../../web/src/app/brand-visual/app-components"
 import { CommunityPreviewNavigation } from "../../../web/src/components/community/shell/community-preview-navigation"
 import { useOptionalCommunityDbRegistry } from "../../../web/src/lib/community-db/projections"
@@ -506,6 +506,108 @@ export const MobileShowcase: Story = {
       </div>
     </ShowcaseShell>
   ),
+}
+
+export const DescenderAuditShowcase: Story = {
+  parameters: { layout: "fullscreen" },
+  render: () => (
+    <ShowcaseShell>
+      <div className="min-h-screen bg-background p-6 text-foreground">
+        <div className="mx-auto flex max-w-5xl flex-col gap-5">
+          {/* Row 1: Close-up preset strip covering every descender glyph (g, p, y, q, j) */}
+          <div className="rounded-xl border border-border bg-card p-4">
+            <div className="mb-3 font-mono text-xs text-muted-foreground">
+              All running &amp; lifecycle presets · descender audit (g / p / y)
+            </div>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
+              {[
+                { id: "p_think", label: "Thinking", owner: true },
+                { id: "p_cook", label: "Cooking", owner: false },
+                { id: "p_build", label: "Building", owner: true },
+                { id: "p_craft", label: "Crafting", owner: false },
+                { id: "p_tinker", label: "Tinkering", owner: true },
+                { id: "p_wrap", label: "Wrapping up", owner: false },
+              ].map((item) => (
+                <div key={item.id} className="inline-flex items-baseline gap-2">
+                  <span className="text-sm font-semibold text-foreground">Evan You</span>
+                  <span className="text-xs text-muted-foreground tabular-nums">6:01 PM</span>
+                  <BotWorkingBadgeView
+                    botId={item.id}
+                    authorName="Evan You"
+                    isWorking={true}
+                    statusLabel={item.label}
+                    tasks={item.owner ? SAMPLE_PARALLEL_TASKS : []}
+                    ownedByViewer={item.owner}
+                    nowMs={FIXED_NOW_MS}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Row 2: DM Sidebar + Member List + Mobile 375px column */}
+          <div className="grid grid-cols-[248px_248px_375px] items-start gap-5">
+            <div className="overflow-hidden rounded-xl border border-border bg-sidebar">
+              <div className="border-b border-border px-3 py-2 font-mono text-xs text-muted-foreground">
+                DM Sidebar
+              </div>
+              <DmSidebar
+                dms={SHOWCASE_DMS}
+                activeDm="dm_evan"
+                onPickDm={fn()}
+                onShowFriends={fn()}
+              />
+            </div>
+
+            <div className="overflow-hidden rounded-xl border border-border bg-sidebar">
+              <div className="border-b border-border px-3 py-2 font-mono text-xs text-muted-foreground">
+                Member List
+              </div>
+              <MemberList
+                members={SHOWCASE_MEMBERS}
+                onOpenProfile={fn()}
+              />
+            </div>
+
+            <div className="overflow-hidden rounded-xl border border-border bg-background">
+              <div className="border-b border-border px-3 py-2 font-mono text-xs text-muted-foreground">
+                Mobile 375px
+              </div>
+              <DmHeader
+                dm={{ ...SHOWCASE_DMS[0]!, name: "Evan You — Frontend Architect" }}
+                onBack={fn()}
+                titleState="ready"
+              />
+              <div className="flex flex-col gap-1 px-1 py-2">
+                <Message
+                  m={SHOWCASE_MESSAGES[1]!}
+                  viewerUserId="u_gus"
+                  onOpenProfile={fn()}
+                />
+                <Message
+                  m={SHOWCASE_MESSAGES[2]!}
+                  viewerUserId="u_gus"
+                  onOpenProfile={fn()}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </ShowcaseShell>
+  ),
+  play: async ({ canvasElement }) => {
+    await document.fonts.ready
+    const labels = canvasElement.querySelectorAll<HTMLElement>('[data-slot="bot-working-badge-label"]')
+    expect(labels.length).toBeGreaterThanOrEqual(6)
+    for (const label of labels) {
+      expect(label.scrollHeight).toBeLessThanOrEqual(label.clientHeight)
+    }
+    const badges = canvasElement.querySelectorAll<HTMLElement>('[data-slot="bot-working-badge"]')
+    for (const badge of badges) {
+      expect(badge.scrollHeight).toBeLessThanOrEqual(badge.clientHeight)
+    }
+  },
 }
 
 export const BadgeAndRedesignedBotLog: Story = {

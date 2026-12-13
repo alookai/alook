@@ -370,5 +370,9 @@ describe("BotWorkingBadge across all surfaces", () => {
     const badge = fallbackRenderer.getByTestId(tid.botWorkingHeaderBadge("bot_evan"))
     expect(badge.tagName).toBe("SPAN")
     expect(badge.textContent).toBe("Working")
+    expect(badge).toHaveClass("leading-normal")
+    expect(badge).not.toHaveClass("leading-none")
+    const label = badge.querySelector('[data-slot="bot-working-badge-label"]')!
+    expect(label).toHaveClass("leading-normal")
   })
 })
