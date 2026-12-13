@@ -128,28 +128,6 @@ export async function getLatestRunForEvent(
   return rows[0] ? mapRunRow(rows[0]) : null
 }
 
-export async function listRunsForEventInRange(
-  db: Database,
-  eventId: string,
-  minScheduledMsExclusive: number,
-  maxScheduledMsExclusive: number,
-  limit = RUNS_PER_EVENT_LIMIT,
-): Promise<StoredScheduleRun[]> {
-  const rows = await db
-    .select()
-    .from(communityScheduleRun)
-    .where(
-      and(
-        eq(communityScheduleRun.eventId, eventId),
-        gt(communityScheduleRun.scheduledAtMs, minScheduledMsExclusive),
-        lt(communityScheduleRun.scheduledAtMs, maxScheduledMsExclusive),
-      ),
-    )
-    .orderBy(asc(communityScheduleRun.scheduledAtMs))
-    .limit(limit)
-  return rows.map(mapRunRow)
-}
-
 export async function listOwnerScheduleEvents(
   db: Database,
   ownerUserId: string,
