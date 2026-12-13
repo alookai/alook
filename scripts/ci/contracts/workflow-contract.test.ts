@@ -294,6 +294,30 @@ describe("E2E UI workflow", () => {
     return next === -1 ? dependabotConfig.slice(start) : dependabotConfig.slice(start, start + marker.length + next)
   }
 
+  it("isolates Next.js/OpenNext and Tauri JS npm groups with sufficient PR limit headroom", () => {
+    const npmBlock = dependabotUpdateBlock("npm")
+    const limitMatch = npmBlock.match(/^[ ]{4}open-pull-requests-limit: (\d+)$/m)
+    expect(limitMatch).not.toBeNull()
+    expect(Number(limitMatch![1])).toBeGreaterThanOrEqual(6)
+
+    expect(npmBlock).toMatch(
+      /^[ ]{6}nextjs-opennext:\n[ ]{8}patterns:\n[ ]{10}- "next"\n[ ]{10}- "@next\/\*"\n[ ]{10}- "eslint-config-next"\n[ ]{10}- "@opennextjs\/\*"$/m,
+    )
+    expect(npmBlock).toMatch(/^[ ]{6}tauri-js:\n[ ]{8}patterns:\n[ ]{10}- "@tauri-apps\/\*"$/m)
+
+    const excludeMatch = npmBlock.match(
+      /^[ ]{6}dependencies:\n[ ]{8}patterns:\n[ ]{10}- "\*"\n[ ]{8}exclude-patterns:\n((?:[ ]{10}- "[^"]+"\n)+)/m,
+    )
+    expect(excludeMatch).not.toBeNull()
+    const excludedPatterns = [...excludeMatch![1].matchAll(/^[ ]{10}- "([^"]+)"$/gm)].map(match => match[1])
+    for (const pattern of ["next", "@next/*", "eslint-config-next", "@opennextjs/*", "@tauri-apps/*"]) {
+      expect(excludedPatterns).toContain(pattern)
+    }
+
+    expect(npmBlock).toContain('dependency-name: "*"')
+    expect(npmBlock).toContain('update-types: ["version-update:semver-major"]')
+  })
+
   it("enables weekly grouped Cargo Dependabot updates for desktop Tauri without majors", () => {
     const cargoBlock = dependabotUpdateBlock("cargo")
     expect(cargoBlock).toContain('package-ecosystem: "cargo"')
