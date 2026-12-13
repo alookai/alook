@@ -1116,11 +1116,6 @@ body[data-tn-page-mode="dark"] {
   filter: brightness(0.86);
 }
 
-.alook-tn [data-community-rail] nav [class~="gap-2"],
-.alook-tn[data-community-rail] nav [class~="gap-2"] {
-  gap: 12px !important;
-}
-
 .alook-tn [data-community-rail] > nav,
 .alook-tn[data-community-rail] > nav {
   position: relative;
