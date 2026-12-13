@@ -1,0 +1,612 @@
+"use client"
+
+import { memo, useState, type RefObject } from "react"
+import { toast } from "sonner"
+import { useSelector } from "@tanstack/react-store"
+import type {
+  WorkPendingInput,
+  WorkQueuedPrompt,
+  WorkSubagentProgress,
+  WorkThreadSummary,
+  WorkTurnBlock,
+} from "@alook/shared"
+import { ListOrdered } from "lucide-react"
+import { AlertCircle, Check, ChevronDown, CircleHelp, Copy } from "@/components/icons/lucide"
+import { ProviderLogo } from "@/components/brand/provider-logo"
+import { Composer, type ComposerHandle, type ComposerSendMeta, type SendAttachment } from "@/components/community/messages/composer/composer"
+import { MessageCellLayout } from "@/components/community/messages/markdown/renderers/message-cell-layout"
+import { MessageAuthorLine } from "@/components/community/messages/message-author-line"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
+import { IconButton } from "@/components/ui/icon-button"
+import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
+import { useWorkElapsedNow, useWorkLiveSnapshot } from "@/hooks/community/use-work-threads"
+import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bots/runtime-label"
+import type { ReplyTarget } from "@/lib/community/models/message"
+import { formatWorkTurnCopyText } from "@/lib/community/work/work-turn-presentation"
+import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
+import {
+  useWorkLiveTurn,
+  useWorkLiveTurnId,
+  useWorkLiveTurnPendingInput,
+  useWorkLiveTurnSubagents,
+  useWorkLiveTurnTerminalId,
+  workStreamStore,
+  type WorkLiveTurnState,
+} from "@/stores/community/work-stream"
+import { cn } from "@/lib/utils"
+import { WorkPendingInputCard, type WorkPendingInputResponse } from "./work-pending-input-card"
+import { WorkQueuedPromptsList } from "./work-queued-prompts-strip"
+import {
+  formatElapsedWorkDuration,
+  formatWorkSessionPhase,
+  WorkRunningBars,
+} from "./work-running-bars"
+import { WorkTurnBlocks } from "./work-turn-blocks"
+
+const EMPTY_BLOCKS: readonly WorkTurnBlock[] = []
+const EMPTY_SUBAGENTS: readonly WorkSubagentProgress[] = []
+const EMPTY_COMPOSER_MEMBERS: never[] = []
+
+export function resolvePendingInputAllowsFreeText(pendingInput: WorkPendingInput | null | undefined): boolean {
+  if (!pendingInput) return false
+  return pendingInput.kind === "approval"
+    ? Boolean(pendingInput.allowFreeText)
+    : pendingInput.allowFreeText !== false
+}
+
+function formatPendingInputPlaceholder(pendingInput: WorkPendingInput | null | undefined): string | null {
+  if (!resolvePendingInputAllowsFreeText(pendingInput)) return null
+  if (pendingInput!.kind === "plan") return "Request plan changes…"
+  if (pendingInput!.kind === "question") return "Type your answer…"
+  return "Reply with instructions…"
+}
+
+export const WorkThreadComposer = memo(function WorkThreadComposer({
+  composerRef,
+  channelId,
+  isWaitingInput,
+  activeTurnId,
+  threadPendingInput,
+  basePlaceholder,
+  replyTo,
+  onCancelReply,
+  autoFocus,
+  deferEditorMount,
+  onDeferredSubmit,
+}: {
+  composerRef: RefObject<ComposerHandle | null>
+  channelId: string
+  isWaitingInput: boolean
+  activeTurnId: string | null
+  threadPendingInput: WorkPendingInput | null | undefined
+  basePlaceholder: string
+  replyTo: ReplyTarget | null
+  onCancelReply: () => void
+  autoFocus: boolean
+  deferEditorMount: boolean
+  onDeferredSubmit: (
+    markdown: string,
+    attachments?: SendAttachment[],
+    mentionType?: "everyone",
+    meta?: ComposerSendMeta,
+  ) => Promise<void>
+}) {
+  const pendingInputPlaceholder = useSelector(workStreamStore, (state) => {
+    if (!isWaitingInput) return null
+    const live = state.get(channelId)
+    const liveMatches = Boolean(live?.turnId && (!activeTurnId || live.turnId === activeTurnId))
+    const active = (liveMatches ? live?.pendingInput : null) ?? threadPendingInput ?? null
+    return formatPendingInputPlaceholder(active)
+  })
+
+  return (
+    <Composer
+      ref={composerRef}
+      channel={channelId}
+      context="dm"
+      members={EMPTY_COMPOSER_MEMBERS}
+      sendContract="deferred"
+      hideAttach={isWaitingInput}
+      hideEmoji={true}
+      replyingTo={replyTo ?? undefined}
+      onCancelReply={onCancelReply}
+      autoFocus={autoFocus}
+      deferEditorMount={deferEditorMount}
+      draftKey={`work-thread/${channelId}`}
+      placeholder={pendingInputPlaceholder ?? basePlaceholder}
+      onDeferredSubmit={onDeferredSubmit}
+    />
+  )
+})
+
+const WorkElapsedText = memo(function WorkElapsedText({
+  startedAtMs,
+  active,
+}: {
+  startedAtMs: number | null
+  active: boolean
+}) {
+  const nowMs = useWorkElapsedNow(active)
+  return <>{formatElapsedWorkDuration(startedAtMs ?? nowMs, nowMs)}</>
+})
+
+export const WorkLiveSnapshotSync = memo(function WorkLiveSnapshotSync({
+  channelId,
+  thread,
+  machineOnline,
+  currentUserId,
+}: {
+  channelId: string
+  thread: WorkThreadSummary | null
+  machineOnline: boolean
+  currentUserId: string
+}) {
+  useWorkLiveSnapshot(channelId, thread, machineOnline, currentUserId)
+  return null
+})
+
+export const WorkHeaderWaitingBadge = memo(function WorkHeaderWaitingBadge({
+  channelId,
+  isWaitingInput,
+  activeTurnId,
+}: {
+  channelId: string
+  isWaitingInput: boolean
+  activeTurnId: string | null
+}) {
+  const liveTurnId = useWorkLiveTurnId(channelId)
+  const livePendingInput = useWorkLiveTurnPendingInput(channelId)
+  const liveMatches = Boolean(liveTurnId && (!activeTurnId || liveTurnId === activeTurnId))
+  if (!isWaitingInput && !(liveMatches && livePendingInput)) return null
+  return (
+    <span
+      data-testid="work-header-waiting-badge"
+      className="inline-flex h-4.5 shrink-0 items-center gap-1 rounded bg-warning/15 px-1.5 text-xs font-medium leading-none text-warning"
+    >
+      <CircleHelp className="size-3 shrink-0" aria-hidden="true" />
+      <span>Needs input</span>
+    </span>
+  )
+})
+
+const WorkSubagentsStrip = memo(function WorkSubagentsStrip({
+  subagents,
+}: {
+  subagents: readonly WorkSubagentProgress[]
+}) {
+  if (subagents.length === 0) return null
+  return (
+    <Card size="sm" className="alook-work-tray-unfold gap-1 border border-border/75 bg-card py-1.5 ring-0 shadow-(--e1)">
+      <CardContent data-testid="work-live-subagents" className="flex min-w-0 flex-col gap-0.5 px-3">
+        {subagents.map((sub) => (
+          <div
+            key={sub.id}
+            data-testid={`work-subagent-${sub.id}`}
+            className="flex h-6 min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+          >
+            <span className="flex size-3.5 shrink-0 items-center justify-center">
+              {sub.status === "running" ? (
+                <WorkRunningBars size="sm" />
+              ) : sub.status === "error" ? (
+                <AlertCircle className="size-3.5 text-destructive" aria-label="Subagent error" />
+              ) : (
+                <Check className="size-3 text-(--status-online)" aria-label="Subagent completed" />
+              )}
+            </span>
+            <span className={cn("shrink-0 whitespace-nowrap font-medium text-foreground/90", sub.status === "error" && "text-destructive")}>
+              {sub.label}
+            </span>
+            {sub.detail && (
+              <span className="min-w-0 truncate text-muted-foreground/80">{sub.detail}</span>
+            )}
+          </div>
+        ))}
+      </CardContent>
+    </Card>
+  )
+})
+
+export const WorkFooterTrays = memo(function WorkFooterTrays({
+  channelId,
+  isActive,
+  isWaitingInput,
+  activeTurnId,
+  queuedPrompts,
+  removingQueueIds,
+  threadPendingInput,
+  threadSubagents,
+  respondingPendingInput,
+  machineOnline,
+  onRemoveQueuedPrompt,
+  onRespondPendingInput,
+}: {
+  channelId: string
+  isActive: boolean
+  isWaitingInput: boolean
+  activeTurnId: string | null
+  queuedPrompts: readonly WorkQueuedPrompt[]
+  removingQueueIds: ReadonlySet<string>
+  threadPendingInput: WorkPendingInput | null | undefined
+  threadSubagents: readonly WorkSubagentProgress[] | undefined
+  respondingPendingInput: boolean
+  machineOnline: boolean
+  onRemoveQueuedPrompt: (queueId: string) => void
+  onRespondPendingInput: (payload: WorkPendingInputResponse) => Promise<void>
+}) {
+  const [queuedExpanded, setQueuedExpanded] = useState(false)
+  const [subagentsExpanded, setSubagentsExpanded] = useState(false)
+  const liveTurnId = useWorkLiveTurnId(channelId)
+  const liveTerminalId = useWorkLiveTurnTerminalId(channelId)
+  const livePendingInput = useWorkLiveTurnPendingInput(channelId)
+  const liveSubagents = useWorkLiveTurnSubagents(channelId)
+  const liveMatches = Boolean(liveTurnId && (!activeTurnId || liveTurnId === activeTurnId))
+
+  const activePendingInput = isWaitingInput
+    ? ((liveMatches ? livePendingInput : null) ?? threadPendingInput ?? null)
+    : null
+  const showSubagents = (isActive || liveMatches) && !(liveMatches && liveTerminalId === liveTurnId)
+  const subagents = showSubagents
+    ? ((liveMatches ? liveSubagents : undefined) ?? threadSubagents ?? EMPTY_SUBAGENTS)
+    : EMPTY_SUBAGENTS
+
+  const hasQueued = queuedPrompts.length > 0
+  const hasSubagents = subagents.length > 0
+  if (!hasQueued && !activePendingInput && !hasSubagents) {
+    return null
+  }
+
+  const runningSubagentsCount = subagents.filter((sub) => sub.status === "running").length
+  const failedSubagentsCount = subagents.filter((sub) => sub.status === "error").length
+  const subagentSummary =
+    runningSubagentsCount > 0
+      ? `${subagents.length} ${subagents.length === 1 ? "subagent" : "subagents"} · ${runningSubagentsCount} running`
+      : failedSubagentsCount > 0
+        ? `${subagents.length} ${subagents.length === 1 ? "subagent" : "subagents"} · ${failedSubagentsCount} failed`
+        : `${subagents.length} ${subagents.length === 1 ? "subagent" : "subagents"} done`
+  const mobileSubagentSummary =
+    runningSubagentsCount > 0
+      ? `${subagents.length} ${subagents.length === 1 ? "agent" : "agents"} · ${runningSubagentsCount} running`
+      : failedSubagentsCount > 0
+        ? `${subagents.length} ${subagents.length === 1 ? "agent" : "agents"} · ${failedSubagentsCount} failed`
+        : `${subagents.length} ${subagents.length === 1 ? "agent" : "agents"} done`
+
+  const hasScrollableTrays = Boolean(
+    activePendingInput
+    || (hasQueued && queuedExpanded)
+    || (hasSubagents && subagentsExpanded),
+  )
+
+  return (
+    <>
+      {hasScrollableTrays && (
+        <ScrollAreaRoot data-slot="work-footer-trays" className="pointer-events-auto min-w-0">
+          <ScrollAreaViewport
+            data-testid="work-footer-trays-viewport"
+            className="max-h-[42vh] overflow-x-hidden overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4"
+          >
+            <ScrollAreaContent className="flex min-w-0 flex-col">
+              {hasQueued && queuedExpanded && (
+                <div className="pb-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)">
+                  <WorkQueuedPromptsList
+                    prompts={queuedPrompts}
+                    removingIds={removingQueueIds}
+                    onRemove={onRemoveQueuedPrompt}
+                  />
+                </div>
+              )}
+              {hasSubagents && subagentsExpanded && (
+                <div className="pb-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)">
+                  <WorkSubagentsStrip subagents={subagents} />
+                </div>
+              )}
+              {activePendingInput && (
+                <WorkPendingInputCard
+                  key={activePendingInput.requestId}
+                  pendingInput={activePendingInput}
+                  submitting={respondingPendingInput}
+                  disabled={!machineOnline}
+                  disabledHint={!machineOnline ? "Machine offline" : undefined}
+                  onRespond={onRespondPendingInput}
+                />
+              )}
+            </ScrollAreaContent>
+          </ScrollAreaViewport>
+          <ScrollBar orientation="vertical" />
+        </ScrollAreaRoot>
+      )}
+      {(hasSubagents || hasQueued) && (
+        <div
+          data-slot="work-footer-tray-chips"
+          className="pointer-events-none flex min-w-0 flex-wrap items-center gap-1.5 pb-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)"
+        >
+          {hasSubagents && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              aria-expanded={subagentsExpanded}
+              data-testid="work-subagents-toggle"
+              onClick={() => setSubagentsExpanded((prev) => !prev)}
+              className="pointer-events-auto h-8 min-h-8 gap-1 bg-card px-2 text-xs font-medium text-muted-foreground shadow-(--e1) hover:text-foreground sm:h-7 sm:min-h-0 sm:gap-1.5 sm:px-2.5 dark:bg-card"
+            >
+              <span className="flex size-3.5 shrink-0 items-center justify-center">
+                {runningSubagentsCount > 0 ? (
+                  <WorkRunningBars size="sm" />
+                ) : failedSubagentsCount > 0 ? (
+                  <AlertCircle className="size-3.5 text-destructive" aria-hidden="true" />
+                ) : (
+                  <Check className="size-3 text-(--status-online)" aria-hidden="true" />
+                )}
+              </span>
+              <span className="font-mono tabular-nums sm:hidden">{mobileSubagentSummary}</span>
+              <span className="hidden font-mono tabular-nums sm:inline">{subagentSummary}</span>
+              <ChevronDown
+                className={cn(
+                  "size-3 shrink-0 transition-transform duration-180 ease-continuity motion-reduce:transition-none",
+                  subagentsExpanded && "rotate-180",
+                )}
+                aria-hidden="true"
+              />
+            </Button>
+          )}
+          {hasQueued && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              aria-expanded={queuedExpanded}
+              data-testid="work-queued-toggle"
+              onClick={() => setQueuedExpanded((prev) => !prev)}
+              className="pointer-events-auto h-8 min-h-8 gap-1 bg-card px-2 text-xs font-medium text-muted-foreground shadow-(--e1) hover:text-foreground sm:h-7 sm:min-h-0 sm:gap-1.5 sm:px-2.5 dark:bg-card"
+            >
+              <ListOrdered className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>Queued</span>
+              <span aria-hidden="true" className="opacity-45">·</span>
+              <span className="font-mono tabular-nums">{queuedPrompts.length}</span>
+              <ChevronDown
+                className={cn(
+                  "size-3 shrink-0 transition-transform duration-180 ease-continuity motion-reduce:transition-none",
+                  queuedExpanded && "rotate-180",
+                )}
+                aria-hidden="true"
+              />
+            </Button>
+          )}
+        </div>
+      )}
+    </>
+  )
+})
+
+function WorkTurnCopyActionBar({
+  copyText,
+  testId,
+}: {
+  copyText: string
+  testId: string
+}) {
+  if (!copyText) return null
+  return (
+    <div
+      data-message-controls=""
+      className="pointer-events-none absolute -top-2 right-2 z-20 flex translate-y-0.5 items-center gap-1 rounded-lg border border-border/60 bg-card px-1.5 py-1 opacity-0 shadow-(--e1) transition delay-100 duration-150 ease-out motion-reduce:transition-none group-hover/work-turn:pointer-events-auto group-hover/work-turn:translate-y-0 group-hover/work-turn:opacity-100 group-hover/work-turn:delay-0 group-focus-within/work-turn:pointer-events-auto group-focus-within/work-turn:translate-y-0 group-focus-within/work-turn:opacity-100 group-focus-within/work-turn:delay-0 pointer-coarse:pointer-events-auto pointer-coarse:translate-y-0 pointer-coarse:opacity-100"
+    >
+      <IconButton
+        variant="ghost"
+        size="icon-sm"
+        data-testid={testId}
+        onClick={() => {
+          void navigator.clipboard?.writeText(copyText)
+          toast("Copied to clipboard")
+        }}
+        className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        tooltip="Copy text"
+      >
+        <Copy className="size-4" />
+      </IconButton>
+    </div>
+  )
+}
+
+export const WorkPendingTerminalTurnRow = memo(function WorkPendingTerminalTurnRow({
+  turn,
+  thread,
+  isMobile: _isMobile,
+  onRetryFailed,
+  retryDisabled = false,
+  retryDisabledReason,
+}: {
+  turn: WorkLiveTurnState
+  thread: WorkThreadSummary
+  isMobile: boolean
+  onRetryFailed?: () => void
+  retryDisabled?: boolean
+  retryDisabledReason?: string
+}) {
+  if (!turn.terminal) return null
+  const workMeta = formatWorkTurnMetadata(thread.model, thread.effort)
+  const turnDurationMs = turn.terminal.durationMs ?? Math.max(0, turn.terminal.finishedAtMs - turn.startedAtMs)
+  const copyText = formatWorkTurnCopyText(turn.blocks, turn.terminal.finalText)
+  return (
+    <div
+      data-testid={`work-pending-terminal-${turn.turnId}`}
+      data-terminal={turn.terminal.status}
+      className="flow-root pt-4 pb-0"
+    >
+      <div className="group/work-turn relative -mx-2 -my-1 flex gap-2 rounded-md px-2 py-1 transition-colors hover:bg-accent/40">
+        <MessageCellLayout
+          renderer="current"
+          slots={{
+            actions: (
+              <WorkTurnCopyActionBar
+                copyText={copyText}
+                testId={`work-pending-copy-${turn.turnId}`}
+              />
+            ),
+            reply: null, selection: null, footer: null, header: null, content: null,
+            avatar: (
+              <div className="grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground">
+                <ProviderLogo provider={thread.runtime} className="size-5" />
+              </div>
+            ),
+          }}
+        >
+          <div className="relative flex min-w-0 items-baseline gap-2">
+            <MessageAuthorLine
+              authorName={compactRuntimeLabel(thread.runtime)}
+              color="var(--foreground)"
+              metadata={workMeta.label}
+              metadataTitle={workMeta.title}
+              variant="message"
+            />
+          </div>
+          <WorkTurnBlocks
+            messageId={`live:${turn.turnId}`}
+            blocks={turn.blocks}
+            fallbackText={turn.terminal.finalText}
+            status={turn.terminal.status}
+            error={turn.terminal.error}
+            durationMs={turnDurationMs}
+            workspaceCwd={thread.cwd}
+            streaming={false}
+            onRetry={turn.terminal.status === "failed" ? onRetryFailed : undefined}
+            retryDisabled={retryDisabled}
+            retryDisabledReason={retryDisabledReason}
+          />
+        </MessageCellLayout>
+      </div>
+    </div>
+  )
+})
+
+export const WorkLiveTurnRow = memo(function WorkLiveTurnRow({
+  channelId,
+  thread,
+  isMobile: _isMobile,
+  onRetryFailed,
+  retryDisabled = false,
+  retryDisabledReason,
+}: {
+  channelId: string
+  thread: WorkThreadSummary
+  isMobile: boolean
+  onRetryFailed?: () => void
+  retryDisabled?: boolean
+  retryDisabledReason?: string
+}) {
+  const liveTurn = useWorkLiveTurn(channelId)
+  const isActive = isWorkThreadActiveStatus(thread.status)
+  const isWaitingInput = thread.status === "waiting_input"
+  const matching = liveTurn && (!thread.activeTurnId || liveTurn.turnId === thread.activeTurnId) ? liveTurn : null
+  const terminal = matching?.terminal ?? null
+  const isLiveRunning = Boolean(!terminal && (isActive || matching))
+  const fallbackStartedMs = Date.parse(thread.updatedAt)
+  const startedAtMs = matching?.startedAtMs ?? (Number.isFinite(fallbackStartedMs) ? fallbackStartedMs : null)
+  if (!isActive && !matching) return null
+  const effectivePhase = matching?.sessionPhase ?? thread.sessionPhase
+  const phaseLabel = formatWorkSessionPhase(effectivePhase, thread.status)
+  const blocks = matching?.blocks ?? EMPTY_BLOCKS
+  const hasVisibleContent =
+    blocks.some((b) => b.kind !== "text" || b.text.trim().length > 0)
+    || Boolean(terminal?.finalText)
+  const isWaitingForContent = Boolean(isLiveRunning && !isWaitingInput && !hasVisibleContent)
+  const terminalDurationMs = terminal
+    ? (terminal.durationMs ?? (startedAtMs !== null ? Math.max(0, terminal.finishedAtMs - startedAtMs) : undefined))
+    : undefined
+  const terminalCopyText = terminal ? formatWorkTurnCopyText(blocks, terminal.finalText) : ""
+
+  const workMeta = formatWorkTurnMetadata(thread.model, thread.effort)
+
+  return (
+    <div data-testid="work-live-turn" data-terminal={terminal ? terminal.status : undefined} className="alook-work-turn-enter flow-root pt-4 pb-0">
+      <div className={cn("group/work-turn relative -mx-2 -my-1 flex gap-2 rounded-md px-2 py-1 transition-colors", terminal && "hover:bg-accent/40")}>
+        <MessageCellLayout
+          renderer="current"
+          slots={{
+            actions: terminal ? (
+              <WorkTurnCopyActionBar
+                copyText={terminalCopyText}
+                testId={`work-live-copy-${matching?.turnId ?? thread.activeTurnId ?? "turn"}`}
+              />
+            ) : null,
+            reply: null, selection: null, footer: null, header: null, content: null,
+            avatar: (
+              <div
+                data-slot="work-live-avatar"
+                data-loading={isWaitingForContent ? "true" : undefined}
+                className={cn(
+                  "relative grid size-10 shrink-0 place-items-center self-start rounded-xl bg-secondary text-foreground",
+                  isWaitingForContent && "alook-work-avatar-loading",
+                )}
+              >
+                {isWaitingForContent && (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      data-slot="work-avatar-loading-ring"
+                      className="alook-work-avatar-ring pointer-events-none absolute inset-0"
+                    />
+                    <span
+                      aria-hidden="true"
+                      data-slot="work-avatar-loading-halo"
+                      className="alook-work-avatar-halo pointer-events-none absolute -inset-px"
+                    />
+                  </>
+                )}
+                <span
+                  className={cn(
+                    "relative z-10 grid place-items-center",
+                    isWaitingForContent && "alook-work-avatar-icon",
+                  )}
+                >
+                  <ProviderLogo provider={thread.runtime} className="size-5" />
+                </span>
+              </div>
+            ),
+          }}
+        >
+          <div className="relative flex min-w-0 items-baseline gap-2">
+            <MessageAuthorLine
+              authorName={compactRuntimeLabel(thread.runtime)}
+              color="var(--foreground)"
+              metadata={workMeta.label}
+              metadataTitle={workMeta.title}
+              variant="message"
+            />
+            {!terminal && (
+              <span
+                data-testid="work-live-status"
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap font-mono text-xs leading-none font-medium",
+                  isWaitingInput ? "text-warning" : "text-(--status-online)",
+                )}
+              >
+                {isWaitingInput ? (
+                  <CircleHelp className="size-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <WorkRunningBars size="sm" />
+                )}
+                <span>{phaseLabel} · <WorkElapsedText startedAtMs={startedAtMs} active={isLiveRunning} /></span>
+              </span>
+            )}
+          </div>
+          <WorkTurnBlocks
+            messageId={`live:${matching?.turnId ?? thread.activeTurnId ?? "turn"}`}
+            blocks={blocks}
+            fallbackText={terminal?.finalText}
+            status={terminal?.status}
+            error={terminal?.error}
+            durationMs={terminalDurationMs}
+            startedAtMs={startedAtMs}
+            workspaceCwd={thread.cwd}
+            streaming={!terminal && isActive && !isWaitingInput}
+            onRetry={terminal?.status === "failed" && !isActive ? onRetryFailed : undefined}
+            retryDisabled={retryDisabled}
+            retryDisabledReason={retryDisabledReason}
+          />
+        </MessageCellLayout>
+      </div>
+    </div>
+  )
+})

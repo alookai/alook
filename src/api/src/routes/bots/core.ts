@@ -63,7 +63,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     const authUser = c.get("humanAuth")!
     return c.json(await readCommunityBotUsage(getDb(c.env.DB), authUser.userId), 200)
   })
-  .get("/", requireCommunityActor(), async (c) => {
+  .get("/", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
     const db = getDb(c.env.DB)
     if (actor.kind === "human") {

@@ -1,5 +1,5 @@
 import { z } from "zod"
-import type { BotErrorEmbed, CommunityChannelResource, CommunityMessageResource, CommunityMessageAttachment, CommunityMessagesRead, DecisionCardEmbed, ForwardedMessageEmbed, PiiRedactionSpan } from "@alook/shared"
+import type { BotErrorEmbed, CommunityChannelResource, CommunityMessageResource, CommunityMessageAttachment, CommunityMessagesRead, DecisionCardEmbed, ForwardedMessageEmbed, PiiRedactionSpan, WorkTurnEmbed } from "@alook/shared"
 import type { InfiniteData } from "@tanstack/react-query"
 import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
 import type { FlightRect } from "@/lib/motion/lightbox-flight"
@@ -71,6 +71,7 @@ export type Msg = Pick<CommunityMessageResource, "id" | "type"> & Partial<Omit<C
   decisionCard?: DecisionCardEmbed
   botError?: BotErrorEmbed
   forwarded?: ForwardedMessageEmbed
+  workTurn?: WorkTurnEmbed
   piiSpans?: PiiRedactionSpan[]
   authorAvatar?: string
   thread?: CommunityMessageResource["thread"]

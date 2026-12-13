@@ -772,6 +772,10 @@ export const COMMUNITY_BOOT_API_BUDGET = {
       pattern: /^\/api\/community\/friends\/(?:accepted|blocked|pending)$/,
       label: 'eager /api/community/friends/* fetch on server channel boot',
     },
+    {
+      pattern: /^\/api\/work\//,
+      label: 'eager /api/work/* fetch on server channel boot',
+    },
   ],
 }
 

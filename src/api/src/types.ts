@@ -52,6 +52,14 @@ export interface ApiHumanAuthContext {
   user: { isBot: boolean }
 }
 
+type ApiWorkThreadMachineActor = {
+  kind: "work_thread_machine"
+  userId: string
+  ownerUserId: string
+  machineId: string
+  workThreadId: string
+}
+
 export type ApiCommunityActor =
   | {
       kind: "human"
@@ -67,8 +75,10 @@ export type ApiCommunityActor =
       isActive: boolean
       delegatedByUserId?: string
     }
+  | ApiWorkThreadMachineActor
 
 export type ApiBotActor = Extract<ApiCommunityActor, { kind: "bot" }>
+export type ApiBotOrWorkThreadActor = ApiBotActor | ApiWorkThreadMachineActor
 
 export interface ApiPairingTokenContext {
   rawTokenId: string

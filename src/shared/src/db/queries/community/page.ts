@@ -5,7 +5,7 @@ import { communityChannel, communityMessage } from "../../community-schema";
 import { user } from "../../schema";
 import { messageChannelReadableSql } from "./channel";
 
-const channelColumns = { id: communityChannel.id, type: communityChannel.type, serverId: communityChannel.serverId, parentChannelId: communityChannel.parentChannelId };
+const channelColumns = { id: communityChannel.id, type: communityChannel.type, serverId: communityChannel.serverId, parentChannelId: communityChannel.parentChannelId, creatorId: communityChannel.creatorId };
 
 export async function publicShareTokenHash(token: string): Promise<string> {
   const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)));

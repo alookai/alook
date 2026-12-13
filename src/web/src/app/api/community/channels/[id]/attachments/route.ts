@@ -25,14 +25,17 @@ const log = createLogger({ service: "community-attachments-upload" })
 // which the bot arm ignores — it resolves the ref itself. A human/web caller
 // puts the real channelId in the path. Mirrors the channels/[id]/members
 // dual-actor door.
-export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ctx) => {
-  const ownerId = ctx.actor.kind === "bot" ? ctx.actor.ownerUserId : ctx.actor.userId
+export const POST = withAuth(communityActorPolicy({ allowWorkThreadMachine: true }), async (req: NextRequest, ctx) => {
+  const ownerId = ctx.actor.kind === "human" ? ctx.actor.userId : ctx.actor.ownerUserId
   const rateLimitPromise = checkRateLimit(ctx.env, "community:upload", ownerId)
   // Attach a passive observer so synchronous throws before Promise.allSettled never
   // surface as unhandled rejections; callers still inspect rateLimitPromise directly.
   void rateLimitPromise.catch(() => {})
   if (ctx.actor.kind === "bot") {
     return handleBotAttachmentUpload(req, ctx, rateLimitPromise)
+  }
+  if (ctx.actor.kind === "work_thread_machine") {
+    return handleWorkThreadAttachmentUpload(req, ctx.env, ctx.actor, rateLimitPromise)
   }
   // Human arm — id-in-path, shared upload trunk (surface dispatch +
   // per-surface guard + DM accepted-friend communication gate live inside
@@ -144,6 +147,59 @@ async function handleBotAttachmentUpload(
     log.error("attachment_route_failure", {
       route: "channels/[id]/attachments",
       botUserId,
+      cause: err instanceof Error ? err.stack ?? err.message : String(err),
+    })
+    return NextResponse.json({ error: "internal error", code: "internal" }, { status: 500 })
+  }
+}
+
+async function handleWorkThreadAttachmentUpload(
+  req: NextRequest,
+  env: Env,
+  actor: Extract<CommunityActor, { kind: "work_thread_machine" }>,
+  rateLimitPromise: Promise<{ allowed: true } | { allowed: false; retryAfterSec: number }>,
+): Promise<NextResponse | Response> {
+  try {
+    const rate = await rateLimitPromise
+    if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec)
+
+    const rawPiiFiltersHeader = req.headers.get(PII_ATTACHMENT_FILTERS_HEADER)
+    let piiFiltersJson: string | undefined
+    if (rawPiiFiltersHeader !== null) {
+      const decoded = decodePiiAttachmentFiltersHeader(rawPiiFiltersHeader)
+      if (!decoded.ok) {
+        return NextResponse.json({ error: "invalid pii filters" }, { status: 400 })
+      }
+      piiFiltersJson = serializePiiAttachmentFilters(decoded.filters)
+    }
+
+    const db = getPrimaryDb(env.DB)
+    const result = await handleAttachmentUpload(req, env)
+    if (!result.ok) return result.response
+
+    const row = await queries.communityAttachment.createAttachment(db, {
+      uploaderId: actor.ownerUserId,
+      r2Key: result.r2Key,
+      thumbnailR2Key: result.thumbnailR2Key,
+      filename: result.filename,
+      contentType: result.contentType,
+      size: result.size,
+      width: result.width,
+      height: result.height,
+      ...(piiFiltersJson ? { piiFilters: piiFiltersJson } : {}),
+    })
+
+    return NextResponse.json({
+      id: row.id,
+      filename: row.filename,
+      contentType: result.contentType || "application/octet-stream",
+      size: result.size,
+      hasThumbnail: result.thumbnailR2Key !== null,
+    })
+  } catch (err) {
+    log.error("attachment_route_failure", {
+      route: "channels/[id]/attachments",
+      workThreadId: actor.workThreadId,
       cause: err instanceof Error ? err.stack ?? err.message : String(err),
     })
     return NextResponse.json({ error: "internal error", code: "internal" }, { status: 500 })

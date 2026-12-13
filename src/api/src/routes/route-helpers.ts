@@ -18,7 +18,12 @@ import { broadcastToUserSafe, type ApiFanoutDeps } from "../services/fanout"
 import type { ApiDispatchDeps } from "../services/message-dispatcher"
 import type { ApiMessageSendDeps } from "../services/message-send"
 import { resolveTargetForMember } from "../services/resolve-ref"
-import type { ApiBotActor, ApiCommunityActor, AppEnv } from "../types"
+import type {
+  ApiBotActor,
+  ApiBotOrWorkThreadActor,
+  ApiCommunityActor,
+  AppEnv,
+} from "../types"
 
 const REF_PLACEHOLDER_ID = "resolve"
 
@@ -42,10 +47,22 @@ export async function parseJsonBody<T = Record<string, unknown>>(
 }
 
 export function rejectBotResponse(actor: ApiCommunityActor): Response | null {
-  if (actor.kind === "bot") {
+  if (actor.kind === "bot" || actor.kind === "work_thread_machine") {
     return Response.json({ error: "forbidden: not available to bots" }, { status: 403 })
   }
   return null
+}
+
+export function requireBotOrWorkThreadActor(
+  actor: ApiCommunityActor,
+): { ok: true; actor: ApiBotOrWorkThreadActor } | { ok: false; response: Response } {
+  if (actor.kind === "bot" || actor.kind === "work_thread_machine") {
+    return { ok: true, actor }
+  }
+  return {
+    ok: false,
+    response: Response.json({ error: "forbidden: bot or work thread required" }, { status: 403 }),
+  }
 }
 
 export function requireBotActor(

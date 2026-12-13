@@ -80,7 +80,7 @@ function requireBotActor(
 }
 
 function buildHumanDocAst(
-  actor: { kind: "human" | "bot" },
+  actor: Pick<ApiCommunityActor, "kind">,
   markdown: string,
   title: string,
 ) {

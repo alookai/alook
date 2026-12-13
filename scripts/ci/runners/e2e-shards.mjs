@@ -63,6 +63,7 @@ export const E2E_CALIBRATED_WEIGHTS = {
   "07-invite.spec.ts": 2.9,
   "27-canonical-forum-post-delete.spec.ts": 2.7,
   "65-group-dm.spec.ts": 2.5,
+  "71-work-threads.spec.ts": 4.0,
   "10-eject-nav-auth.spec.ts": 1.9,
   "01-auth.spec.ts": 1.7,
   "12-friends.spec.ts": 1.4,

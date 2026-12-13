@@ -53,10 +53,15 @@ vi.mock("@/hooks/community/mutations/dm", () => ({
   usePinDm: () => ({ mutate: vi.fn() }),
 }))
 vi.mock("@/components/community/channels/dm/dm-sidebar", () => ({
-  DmSidebar: ({ dms, activeDm }: { dms: Array<{ userId: string; avatar: string }>; activeDm?: string | null }) => <aside data-active-dm={activeDm ?? ""}>
+  DmSidebar: ({ dms, activeDm }: { dms: Array<{ userId: string; avatar: string }>; activeDm?: string | null }) => <aside data-testid="dm-sidebar-mock" data-active-dm={activeDm ?? ""}>
     <input aria-label="Sidebar state" defaultValue="retained" />
     <RemoteIdentityImage src={dms[0].avatar} identityKey={dms[0].userId} alt="Peer" />
   </aside>,
+}))
+vi.mock("@/components/community/work/work-threads-sidebar", () => ({
+  WorkThreadsSidebar: ({ activeChannelId }: { activeChannelId: string | null }) => (
+    <aside data-testid="work-threads-sidebar" data-active-thread={activeChannelId ?? ""} />
+  ),
 }))
 
 beforeEach(() => {
@@ -166,4 +171,27 @@ it("shows the selected Me sidebar before the committed server frame moves and ke
   view.rerender(<DmSidebarSlot href="/c/me/friends" routeCommitted />)
   expect(view.getByRole("textbox")).toBe(input)
   expect(input).toHaveValue("Target sidebar state")
+})
+
+it("renders full-height DmSidebar on Home routes and full-height WorkThreadsSidebar on Threads routes without DMs/Threads tabs", () => {
+  mocks.scope = "me"
+  const view = render(<DmSidebarSlot href="/c/me/friends" routeCommitted />)
+  expect(view.queryByRole("tab")).toBeNull()
+  expect(view.getByTestId("dm-sidebar-mock")).toBeInTheDocument()
+  expect(view.queryByTestId("work-threads-sidebar")).toBeNull()
+
+  view.rerender(<DmSidebarSlot href="/c/me/threads" routeCommitted />)
+  expect(view.getByTestId("work-threads-sidebar")).toBeInTheDocument()
+  expect(view.getByTestId("work-threads-sidebar")).toHaveAttribute("data-active-thread", "")
+  expect(view.queryByTestId("dm-sidebar-mock")).toBeNull()
+  expect(view.queryByRole("tab")).toBeNull()
+
+  view.rerender(<DmSidebarSlot href="/c/me/threads/wt-42" routeCommitted />)
+  expect(view.getByTestId("work-threads-sidebar")).toHaveAttribute("data-active-thread", "wt-42")
+  expect(view.queryByRole("tab")).toBeNull()
+
+  view.rerender(<DmSidebarSlot href="/c/me/dm-a" routeCommitted />)
+  expect(view.getByTestId("dm-sidebar-mock")).toHaveAttribute("data-active-dm", "dm-a")
+  expect(view.queryByTestId("work-threads-sidebar")).toBeNull()
+  expect(view.queryByRole("tab")).toBeNull()
 })

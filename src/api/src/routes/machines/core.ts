@@ -30,10 +30,10 @@ import type { AppEnv } from "../../types"
 import { makeFanoutDeps, runBoundedTasks, tryGetExecutionCtx } from "../route-helpers"
 
 export const machineCoreRoutes = new Hono<AppEnv>()
-  .get("/", requireCommunityActor(), async (c) => {
+  .get("/", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
     const db = getDb(c.env.DB)
-    if (actor.kind === "bot") {
+    if (actor.kind === "bot" || actor.kind === "work_thread_machine") {
       return c.json(await readPlatformMachines(db, actor.ownerUserId, actor.machineId), 200)
     }
     try {
@@ -74,10 +74,10 @@ export const machineCoreRoutes = new Hono<AppEnv>()
       throw error
     }
   })
-  .get("/:id", requireCommunityActor(), async (c) => {
+  .get("/:id", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
     const id = c.req.param("id")
-    const ownerId = actor.kind === "bot" ? actor.ownerUserId : actor.userId
+    const ownerId = actor.kind === "human" ? actor.userId : actor.ownerUserId
     const machine = await queries.communityBot.getMachineForOwner(getDb(c.env.DB), id, ownerId)
     if (!machine) {
       return c.json({ error: "machine not found", code: "MACHINE_NOT_FOUND", machineId: id }, 404)
@@ -203,10 +203,10 @@ export const machineCoreRoutes = new Hono<AppEnv>()
 
     return c.body(null, 204)
   })
-  .get("/:id/models", requireCommunityActor(), async (c) => {
+  .get("/:id/models", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
     const actor = c.get("actor")!
     const id = c.req.param("id")
-    const ownerId = actor.kind === "bot" ? actor.ownerUserId : actor.userId
+    const ownerId = actor.kind === "human" ? actor.userId : actor.ownerUserId
     const machine = await queries.communityBot.getMachineForOwner(getDb(c.env.DB), id, ownerId)
     if (!machine) {
       return c.json({ error: "machine not found", code: "MACHINE_NOT_FOUND", machineId: id }, 404)
@@ -232,12 +232,16 @@ export const machineCoreRoutes = new Hono<AppEnv>()
     }
     return c.json(projectModelOptions(machine.id, runtime, c.req.query("model") ?? null), 200)
   })
-  .post("/:id/discover-models", requireCommunityActor(), async (c) => {
-    const actor = c.get("actor")!
-    return discoverModels(c.req.raw, {
-      env: c.env,
-      machineId: c.req.param("id"),
-      kind: actor.kind,
-      userId: actor.kind === "bot" ? actor.ownerUserId : actor.userId,
-    })
-  })
+  .post(
+    "/:id/discover-models",
+    requireCommunityActor({ allowWorkThreadMachine: true }),
+    async (c) => {
+      const actor = c.get("actor")!
+      return discoverModels(c.req.raw, {
+        env: c.env,
+        machineId: c.req.param("id"),
+        kind: actor.kind === "human" ? "human" : "bot",
+        userId: actor.kind === "human" ? actor.userId : actor.ownerUserId,
+      })
+    },
+  )

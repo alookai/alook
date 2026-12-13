@@ -98,6 +98,7 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
       const body: CommunityDaemonActivateResponse = {
         credential: result.credential,
         machineId: result.machineId,
+        ownerUserId: result.userId,
         expiresAt: null,
         sessionOutcome: "committed",
       }
@@ -144,7 +145,7 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
   })
   .get("/identity", requireDaemonAuth(), (c) => {
     const daemon = c.get("daemonAuth")!
-    return c.json({ machineId: daemon.machineId }, 200)
+    return c.json({ machineId: daemon.machineId, ownerUserId: daemon.userId }, 200)
   })
   .get("/bots", requireDaemonAuth(), async (c) => {
     const daemon = c.get("daemonAuth")!

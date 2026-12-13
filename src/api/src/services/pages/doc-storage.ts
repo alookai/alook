@@ -13,7 +13,7 @@ import {
   withD1Retry,
   type Database,
 } from "@alook/shared"
-import type { ApiEnv } from "../../types"
+import type { ApiCommunityActor, ApiEnv } from "../../types"
 
 export interface ApiStoredDocContent {
   markdown: string
@@ -245,10 +245,11 @@ async function hasChannelCommunicationAccess(
 export async function resolveDocAccess(
   db: Database,
   pageId: string,
-  actor: { kind: "human"; userId: string } | { kind: "bot"; userId: string; ownerUserId: string },
+  actor: ApiCommunityActor,
   sourceMessageId?: string,
   fallbackDb?: Database,
 ) {
+  if (actor.kind === "work_thread_machine") return null
   const find = async (targetDb: Database) => {
     if (sourceMessageId) {
       const linked = await queries.communityPage.getReadablePage(targetDb, pageId, actor.userId, sourceMessageId)

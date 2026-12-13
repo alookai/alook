@@ -339,10 +339,16 @@ export const friendsMutationRoutes = new Hono<AppEnv>()
         userId: actor.userId,
         routeScope: "/api/community/friends/request",
       },
-      () => {
+      async () => {
         const db = getPrimaryDb(c.env.DB)
         if (actor.kind === "bot") {
           return handleBotFriendRequest(c.req.raw, db, broadcastDeps, actor)
+        }
+        if (actor.kind !== "human") {
+          return Response.json(
+            { error: "forbidden: not available to work threads" },
+            { status: 403 },
+          )
         }
         return handleHumanFriendRequest(c.req.raw, db, broadcastDeps, actor)
       },
@@ -358,6 +364,12 @@ export const friendsMutationRoutes = new Hono<AppEnv>()
     const id = c.req.param("id")
     if (actor.kind === "bot") {
       return handleBotFriendRemove(c.req.raw, db, broadcastDeps, actor, id)
+    }
+    if (actor.kind !== "human") {
+      return Response.json(
+        { error: "forbidden: not available to work threads" },
+        { status: 403 },
+      )
     }
     return handleHumanFriendRemove(db, broadcastDeps, actor, id)
   })

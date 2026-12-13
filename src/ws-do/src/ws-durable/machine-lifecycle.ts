@@ -4,6 +4,7 @@ import {
   renewMachineBotsPresence,
 } from "./machine-presence"
 import { clearAllPendingRestarts, pruneExpiredPendingRestarts } from "./machine-restart"
+import { clearWorkStateOnMachineOffline } from "./machine-work"
 import { broadcastToAudience } from "./presence-typing"
 import {
   COMMUNITY_MACHINE_HEARTBEAT_MS,
@@ -211,6 +212,7 @@ export async function markIdentityOffline(
     lastSeenAt: result.machine.lastSeenAt ?? new Date().toISOString(),
   }).catch(() => { })
   if (!hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets)) {
+    await clearWorkStateOnMachineOffline(context, identity)
     await clearLocalMachineLifecycle(context, { clearCaches: true })
   }
   return true

@@ -57,6 +57,7 @@ it("arms ALOOK_DAEMON_TEST_RECEIPT_TIMEOUT_MS only after daemon:accepted arrives
     schemaVersion: 1,
     credential: "cmk_coldstart_timeout_fixture",
     machineId,
+    ownerUserId: "u_coldstart_fixture",
     serverUrl: "http://fixture.invalid",
     wsUrl: "ws://fixture.invalid",
     daemonVersion: readDaemonVersion(),

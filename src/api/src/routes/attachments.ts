@@ -34,7 +34,10 @@ type ThumbnailLoadResult =
   | { kind: "body"; buffer: ArrayBuffer | null; etag: string | null }
 
 export const attachmentsRoutes = new Hono<AppEnv>()
-  .get("/:id/attachments/:attachmentId", requireCommunityActor(), async (c) => {
+  .get(
+    "/:id/attachments/:attachmentId",
+    requireCommunityActor({ allowWorkThreadMachine: true }),
+    async (c) => {
     const attachmentId = c.req.param("attachmentId")
     if (!attachmentId) {
       return c.json({ error: "attachment not found" }, 404)
@@ -127,6 +130,7 @@ export const attachmentsRoutes = new Hono<AppEnv>()
           const expectedLength = parsedRange?.length ?? knownSize ?? row.size ?? obj.size
           const shouldBuffer =
             actor.kind === "bot"
+            || actor.kind === "work_thread_machine"
             || (typeof expectedLength === "number"
               && expectedLength <= API_BUFFERED_ATTACHMENT_MAX_BYTES)
           if (shouldBuffer) {
@@ -165,7 +169,7 @@ export const attachmentsRoutes = new Hono<AppEnv>()
         row.contentType || obj.httpMetadata?.contentType || "application/octet-stream"
       const contentType = resolveMediaContentType(row.filename, storedContentType) ?? storedContentType
 
-      if (actor.kind === "bot") {
+      if (actor.kind === "bot" || actor.kind === "work_thread_machine") {
         const size = row.size ?? obj.size
         const headers: Record<string, string> = {
           "Content-Type": contentType,

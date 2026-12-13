@@ -12,6 +12,7 @@ import {
   type CommunityPinAdd,
   type CommunityPinRemove,
 } from "@alook/shared"
+import { runWorkMessagePersistedHooks } from "@/lib/community/work/work-lifecycle-hooks"
 import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account-attention"
 
 import {
@@ -76,6 +77,12 @@ export function handleMessageCreate(
   const projected = projectCommunityWsEventToDb(queryClient, event, contract)
   if (!projected) return
   appendContiguousTailMessageToWindow(queryClient, event.channelId, projected)
+  runWorkMessagePersistedHooks(queryClient, {
+    channelId: event.channelId,
+    clientNonce: event.message.clientNonce,
+    embeds: event.message.embeds,
+    createdAt: event.message.createdAt,
+  })
   if (isForeignFocused && !hasSeenMessage) {
     armInboxReadReservationCandidate(queryClient, {
       channelId: event.channelId,

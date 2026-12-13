@@ -21,6 +21,7 @@ import { supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
 import { FORUM_ARCHIVE_TAG } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { getCanonicalCommunityChannels } from "@/lib/community-db/sync"
+import { runWorkPruneChannelHooks } from "@/lib/community/work/work-lifecycle-hooks"
 import {
   grantForumSidebarChild,
   getForumSidebarBase,
@@ -201,6 +202,7 @@ export function handleChannelEvent(
         parentChannelId: event.parentChannelId,
         serverId: event.serverId,
       })
+      if (event.serverId === null) runWorkPruneChannelHooks(queryClient, event.channelId)
     }
 
     if (event.parentChannelId && !openerMessageId) {

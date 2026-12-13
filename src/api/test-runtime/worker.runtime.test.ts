@@ -751,9 +751,11 @@ describe("alook-api workerd runtime", () => {
     const activated = (await activateRes.json()) as {
       credential: string
       machineId: string
+      ownerUserId: string
       sessionOutcome: string
     }
     expect(activated.credential.startsWith("cmk_")).toBe(true)
+    expect(activated.ownerUserId).toBe(owner.id)
     expect(activated.sessionOutcome).toBe("committed")
 
     const daemonHeaders = { Authorization: `Bearer ${activated.credential}` }
@@ -761,7 +763,10 @@ describe("alook-api workerd runtime", () => {
       new Request("https://alook.ai/api/community/daemon/identity", { headers: daemonHeaders }),
     )
     expect(identityRes.status).toBe(200)
-    await expect(identityRes.json()).resolves.toEqual({ machineId: activated.machineId })
+    await expect(identityRes.json()).resolves.toEqual({
+      machineId: activated.machineId,
+      ownerUserId: owner.id,
+    })
 
     const botsRes = await worker.fetch(
       new Request("https://alook.ai/api/community/daemon/bots", { headers: daemonHeaders }),

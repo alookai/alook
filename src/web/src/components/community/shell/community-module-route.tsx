@@ -10,6 +10,7 @@ import { ServerConversationRoute } from "../channels/server-conversation-route"
 import FriendsRoute from "../social/friends-route"
 import BotsRoute from "../bots/me-bots-route"
 import MachinesRoute from "../machines/me-machines-route"
+import WorkThreadsRoute from "../work/me-work-threads-route"
 import CommunityRootRoute from "./community-root-route"
 import MeRootRoute from "./me-root-route"
 import ServerLandingRoute from "./server-landing-route"
@@ -41,6 +42,8 @@ export function CommunityModuleRoute({ href, routeCommitted }: { href: string; r
   ) : plan.main.kind === "friends" ? <FriendsRoute />
     : plan.main.kind === "privacy" ? <PrivacyRoute />
     : plan.main.kind === "schedule" ? <ScheduleRoute />
+    : plan.main.kind === "work-threads" ? <WorkThreadsRoute routeCommitted={routeCommitted} />
+    : plan.main.kind === "work-thread" ? <WorkThreadsRoute channelId={plan.main.channelId} routeCommitted={routeCommitted} />
     : plan.main.kind === "bots" ? <BotsRoute />
       : plan.main.kind === "machines" ? <MachinesRoute />
         : plan.main.kind === "me-root" ? <MeRootRoute />

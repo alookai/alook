@@ -137,7 +137,11 @@ export function renderMessageListView(
             data-initial-position-phase={controller.initialPosition.phase}
             data-read-position-ready={controller.readPositionReady ? "true" : "false"}
             aria-hidden="false"
-            className={showError ? "flex min-h-full flex-col" : `flex min-h-full flex-col ${isEmpty ? "pt-8" : ""} pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)`}
+            className={
+              showError
+                ? "flex min-h-full flex-col"
+                : `${props.alignTop ? "min-h-full" : "flex min-h-full flex-col"} ${isEmpty ? "pt-8" : ""} pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)`
+            }
           >
           {showError ? (
             <ConversationResolutionErrorFrame as="div" retrying={!!props.retryingInitialLoad}
@@ -147,15 +151,25 @@ export function renderMessageListView(
           ) : (
             <>
               {isEmpty
-                ? <div className="mt-auto flex flex-col">
-                    {!props.historyStartKnown && props.isFetchingOlder ? (
-                      <div className="flex h-8 items-center justify-center text-xs text-muted-foreground">
-                        <span role="status">Loading older messages…</span>
-                      </div>
-                    ) : props.historyStartKnown ? <div className="mb-6">{renderMessageListHero(props)}</div> : null}
+                ? <>
+                    <div className="mt-auto flex flex-col">
+                      {!props.historyStartKnown && props.isFetchingOlder ? (
+                        <div className="flex h-8 items-center justify-center text-xs text-muted-foreground">
+                          <span role="status">Loading older messages…</span>
+                        </div>
+                      ) : props.historyStartKnown ? <div className="mb-6">{renderMessageListHero(props)}</div> : null}
+                    </div>
+                    {props.trailingContent ? <div data-message-trailing-content="">{props.trailingContent}</div> : null}
                     <div aria-hidden="true" data-message-empty-tail className="shrink-0" style={{ height: capsuleHeight }} />
-                  </div>
-                : renderRows()}
+                  </>
+                : <>
+                    {renderRows()}
+                    {props.trailingContent ? (
+                      <div data-message-trailing-content="" style={capsuleHeight > 0 ? { marginTop: -capsuleHeight, paddingBottom: capsuleHeight } : undefined}>
+                        {props.trailingContent}
+                      </div>
+                    ) : null}
+                  </>}
             </>
           )}
           </ScrollAreaContent>

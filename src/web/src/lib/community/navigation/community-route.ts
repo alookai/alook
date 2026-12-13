@@ -9,6 +9,8 @@ type CommunityModuleRoute =
   | "me-bots"
   | "me-privacy"
   | "me-schedule"
+  | "me-threads"
+  | "me-thread-detail"
   | "dm-detail"
   | "message-resolution"
   | "server-root"
@@ -24,6 +26,8 @@ type CommunityModuleMain =
   | { kind: "bots" }
   | { kind: "privacy" }
   | { kind: "schedule" }
+  | { kind: "work-threads" }
+  | { kind: "work-thread"; channelId: string }
   | { kind: "dm"; dmId: string }
   | { kind: "server-landing"; serverId: string }
   | { kind: "server-conversation"; serverId: string; leafId: string }
@@ -71,12 +75,12 @@ export type CommunityCheckpointPlan = {
   targetHref: string
   rail:
     | { kind: "keep" }
-    | { kind: "target"; view: "dm" | "server"; activeServerId?: string }
+    | { kind: "target"; view: "dm" | "threads" | "server"; activeServerId?: string }
   sidebar:
     | { kind: "keep" }
     | { kind: "server-skeleton"; serverId: string }
     | { kind: "me-skeleton" }
-  main: { kind: "keep" } | { kind: "server-route"; href: string } | { kind: "module-route"; href: string; module: "friends" | "bots" | "privacy" | "schedule" | "machines" | "me-root" | "server-landing" | "route-resolution" } | { kind: "dm-route"; href: string; dmId: string } | {
+  main: { kind: "keep" } | { kind: "server-route"; href: string } | { kind: "module-route"; href: string; module: "friends" | "bots" | "privacy" | "schedule" | "machines" | "me-root" | "work-threads" | "work-thread" | "server-landing" | "route-resolution" } | { kind: "dm-route"; href: string; dmId: string } | {
     kind: "target-skeleton"
     href: string
   }
@@ -159,8 +163,26 @@ export function resolveCommunityModulePlan(href: string): CommunityModulePlan {
         main: { kind: "me-root" },
       }
     }
+    if (segments.length === 4 && segments[2] === "threads") {
+      return {
+        route: "me-thread-detail",
+        surface: "detail",
+        rail: "community",
+        sidebar: { kind: "me" },
+        main: { kind: "work-thread", channelId: segments[3]! },
+      }
+    }
     if (segments.length !== 3) return unknownCommunityModulePlan()
     const leaf = segments[2]!
+    if (leaf === "threads") {
+      return {
+        route: "me-threads",
+        surface: "list",
+        rail: "community",
+        sidebar: { kind: "me" },
+        main: { kind: "work-threads" },
+      }
+    }
     if (leaf === "friends") {
       return {
         route: "me-friends",
@@ -303,6 +325,27 @@ export function advanceCommunityCommittedFrame(
   return { ...next, revision: current.revision + 1 }
 }
 
+function railTargetFromPlan(
+  plan: CommunityModulePlan,
+): { view: "dm" | "threads" | "server"; activeServerId?: string } | null {
+  if (plan.sidebar.kind === "server") {
+    return { view: "server", activeServerId: plan.sidebar.serverId }
+  }
+  if (plan.sidebar.kind === "me") {
+    const isThreads = plan.route === "me-threads" || plan.route === "me-thread-detail"
+    return { view: isThreads ? "threads" : "dm" }
+  }
+  return null
+}
+
+function sameRailTarget(
+  left: { view: "dm" | "threads" | "server"; activeServerId?: string } | null,
+  right: { view: "dm" | "threads" | "server"; activeServerId?: string } | null,
+): boolean {
+  if (!left || !right) return left === right
+  return left.view === right.view && left.activeServerId === right.activeServerId
+}
+
 export function resolveCommunityCheckpointPlan({
   committedFrame,
   targetHref,
@@ -319,8 +362,11 @@ export function resolveCommunityCheckpointPlan({
   }
 
   const target = normalizeCommunityHref(targetHref)
-  if (resolveCommunityModulePlan(target.href).route === "unknown" || target.leafKey === committedFrame.leafKey) return committedPlan(committedFrame, target.href)
+  const targetPlan = resolveCommunityModulePlan(target.href)
+  if (targetPlan.route === "unknown" || target.leafKey === committedFrame.leafKey) return committedPlan(committedFrame, target.href)
   const sameScope = communityScopeEqual(committedFrame.scope, target.scope)
+  const committedRail = railTargetFromPlan(resolveCommunityModulePlan(committedFrame.href))
+  const targetRail = railTargetFromPlan(targetPlan)
   const plan = committedPlan({ ...target, revision: committedFrame.revision })
   if (plan.main.kind === "keep") return {
     ...plan,
@@ -330,9 +376,9 @@ export function resolveCommunityCheckpointPlan({
   return {
     ...plan,
     mode: sameScope ? "same-scope-leaf" : targetReady ? "warm-scope" : "cold-scope",
-    rail: sameScope ? { kind: "keep" } : target.scope.kind === "server"
-      ? { kind: "target", view: "server", activeServerId: target.scope.serverId }
-      : target.scope.kind === "me" ? { kind: "target", view: "dm" } : { kind: "keep" },
+    rail: !targetRail || sameRailTarget(committedRail, targetRail)
+      ? { kind: "keep" }
+      : { kind: "target", ...targetRail },
   }
 }
 
@@ -358,6 +404,9 @@ function committedPlan(
 
 export function resolveCommunityRoute(pathname: string): CommunityRoute {
   const plan = resolveCommunityModulePlan(pathname)
+  if (plan.route === "me-thread-detail") {
+    return { surface: "detail", parentPath: workThreadsHref() }
+  }
   if (plan.route === "dm-detail" || plan.route.startsWith("me-")) {
     return plan.surface === "detail"
       ? { surface: "detail", parentPath: "/c/me" }
@@ -377,6 +426,14 @@ export function serverRootHref(serverId: string): string {
 
 export function dmHref(dmId: string): string {
   return `/c/me/${encodeURIComponent(dmId)}`
+}
+
+export function workThreadsHref(): string {
+  return "/c/me/threads"
+}
+
+export function workThreadHref(channelId: string): string {
+  return `/c/me/threads/${encodeURIComponent(channelId)}`
 }
 
 export function privacyHref(botId?: string | null, filterId?: string | null): string {

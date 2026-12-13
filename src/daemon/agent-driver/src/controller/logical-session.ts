@@ -1,6 +1,8 @@
 import type {
   AgentDriverHost,
   AgentEvent,
+  AgentInteractiveInputResponse,
+  AgentInteractiveInputResponseResult,
   AgentMessage,
   AgentSession,
   AgentSessionResult,
@@ -184,6 +186,15 @@ implements AgentSession<Specs, Id> {
 
   interrupt(input: { readonly requestId: string; readonly reason: string }): Promise<InterruptResult> {
     return interruptSessionTurn(this.ctx, input);
+  }
+
+  async respondToInput(input: AgentInteractiveInputResponse): Promise<AgentInteractiveInputResponseResult> {
+    if (this.ctx.state === "closed" || this.ctx.state === "stopping" || this.ctx.finishing) {
+      return { status: "closed" };
+    }
+    if (!this.ctx.lane?.respondToInput) return { status: "unsupported" };
+    const handled = await this.ctx.lane.respondToInput(input);
+    return handled ? { status: "accepted" } : { status: "not_found" };
   }
 
   stop(input: StopInput): Promise<StopReceipt> {

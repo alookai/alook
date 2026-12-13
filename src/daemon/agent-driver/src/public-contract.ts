@@ -12,6 +12,7 @@ export type {
   QoderConfig, CopilotConfig, CursorSdkConfig, PiDurableConfig, QoderCapabilities, CopilotCapabilities, CursorSdkCapabilities, PiDurableCapabilities,
   GrokCapabilities, OpenCodeCapabilities, PiCapabilities, BackendExtensionSpec, BackendTypeSpec, BuiltinBackendSpecs, BackendId,
   FixedCapabilities, ConfigOf, CapabilitiesOf, ExtensionsOf, ExtraEventOf, AgentInstructions, AgentLaunchContext, AgentMessage,
+  AgentInteractiveOption, AgentInteractiveInputRequest, AgentInteractiveInputResponse, AgentInteractiveInputResponseResult,
   AgentDriverError, OpenSessionResult, DeliveryReceipt, InterruptResult, StopInput, StopReceipt, HostCleanupResult,
   AgentSessionResult, AgentTurnResult, TokenMetricDelta, TokenUsageDelta, TokenUsageModelDelta, TokenUsageIdentity, QuotaErrorCode,
   QuotaProductIdentity, QuotaModelIdentity, QuotaWindowIdentity, QuotaLimit,

@@ -12,6 +12,7 @@ import {
   isGroupDm,
   isThread,
   isUniqueConstraintError,
+  isWorkThread,
   MAX_CHANNEL_NAME_LENGTH,
   MAX_CHANNEL_TOPIC_LENGTH,
   MAX_FORUM_TAG_LENGTH,
@@ -49,11 +50,13 @@ import {
 } from "../../services/permissions"
 import { fetchUserPresence } from "../../services/presence"
 import { readArchivedForumPost } from "../../services/resolve-ref"
+import { wsDoFetch } from "../../services/ws-do-client"
 import type { AppEnv } from "../../types"
 import {
   makeDispatchDeps,
   makeFanoutDeps,
   parseJsonBody,
+  tryGetExecutionCtx,
   writeCommunityChannelRead,
   writeCommunityContractJson,
 } from "../route-helpers"
@@ -132,6 +135,9 @@ export const channelItemRoutes = new Hono<AppEnv>()
     if (!access.value.canManage) return c.json({ error: "forbidden" }, 403)
 
     const isGroup = isGroupDm(channel.type)
+    if (isWorkThread(channel.type)) {
+      return c.json({ error: "use /api/work/threads/[id] to update a work thread" }, 400)
+    }
     const [body, bodyErr] = await parseJsonBody<{
       name?: unknown
       topic?: string
@@ -374,11 +380,31 @@ export const channelItemRoutes = new Hono<AppEnv>()
       ? await queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
       : null
 
+    const workThreadRow = isWorkThread(channel.type)
+      ? await queries.communityWorkThread.getWorkThreadForOwner(db, userId, channelId)
+      : null
+
     const result = await queries.communityDeleteMedia.deleteChannelWithMedia(db, {
       channelId,
       serverId: channel.serverId,
     })
     if (!result.deleted) return c.json({ error: "channel not found" }, 404)
+
+    if (workThreadRow?.machineId) {
+      const closeTask = wsDoFetch(
+        c.env,
+        `/community-machine/by-id/${encodeURIComponent(workThreadRow.machineId)}/work/command`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type: "work:session_close", channelId }),
+        },
+        { label: "work-session-close", type: "work:session_close" },
+      ).catch(() => undefined)
+      const execCtx = tryGetExecutionCtx(c)
+      if (execCtx) execCtx.waitUntil(closeTask)
+      else void closeTask
+    }
 
     await broadcastDeliveriesSafe(
       fanoutDeps,
@@ -402,6 +428,14 @@ export const channelItemRoutes = new Hono<AppEnv>()
       await fanOutToUsers(fanoutDeps, audience, event)
     } else if (channel.serverId) {
       await fanOutToServerMembers(fanoutDeps, channel.serverId, event)
+    }
+    if (workThreadRow) {
+      await fanOutToUsers(fanoutDeps, [userId], {
+        type: WS_EVENTS.WORK_THREAD_UPDATED,
+        channelId,
+        thread: null,
+        deleted: true,
+      })
     }
 
     return new Response(null, { status: 204 })
@@ -526,7 +560,12 @@ export const channelItemRoutes = new Hono<AppEnv>()
         () => requireMessageSurfaceAccess(db, message.channelId, userId),
         { route: "community/channel-read:target-access" },
       )
-      if (!targetAccess.ok) return c.json({ error: targetAccess.error }, targetAccess.status)
+      if (!targetAccess.ok) {
+        return c.json(
+          { error: targetAccess.status === 404 ? "message not found" : targetAccess.error },
+          targetAccess.status,
+        )
+      }
       return c.json({ error: "message not in channel" }, 400)
     }
     const target = {

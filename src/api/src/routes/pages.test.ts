@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, type Database } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
 
@@ -53,6 +53,7 @@ vi.mock("@alook/shared", async () => {
 })
 
 import { app } from "../app"
+import { resolveDocAccess } from "../services/pages/doc-storage"
 
 const SECRET = "pages-test-secret"
 const PAGE_HOST_KEY = "page-host-service-key-32-bytes-ok"
@@ -399,5 +400,35 @@ describe("pages & public-pages routes", () => {
     }
     expect(viewerData.directUrl).toMatch(/^https:\/\/alook\.page\//)
     expect(viewerData.title).toBe("Shared HTML")
+  })
+
+  it("fails closed for work_thread_machine actors in resolveDocAccess and pages routes", async () => {
+    const access = await resolveDocAccess(
+      {} as Database,
+      "page_doc_1",
+      {
+        kind: "work_thread_machine",
+        userId: "wt_actor_1",
+        ownerUserId: "owner_1",
+        machineId: "machine_1",
+        workThreadId: "wt_1",
+      },
+    )
+    expect(access).toBeNull()
+    expect(mockGetReadableResource).not.toHaveBeenCalled()
+    expect(mockGetReadablePage).not.toHaveBeenCalled()
+
+    const forbidden = await app.request(
+      "https://alook.ai/api/community/pages/page_doc_1/doc",
+      {
+        method: "GET",
+        headers: {
+          Authorization: "Bearer cmk_work_thread_machine_token",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      },
+      env,
+    )
+    expect(forbidden.status).toBe(403)
   })
 })

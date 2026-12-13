@@ -27,6 +27,7 @@ export class ClaudeDriver implements BackendAdapter {
   readonly id = "claude";
   readonly modelCatalogOrigin = "adapter_suggestions" as const;
   readonly instructionDelivery = { kind: "workspace_file", canonical: "AGENTS.md", aliases: ["CLAUDE.md"] } as const;
+  readonly nativeAppendPrompt = true;
   readonly execution = {
     lifetime: "session",
     transport: { kind: "stdio_stream", protocol: "claude.stream-json.v1" },
@@ -73,7 +74,6 @@ export class ClaudeDriver implements BackendAdapter {
     // The core materializes AGENTS.md (+ CLAUDE.md symlink) before opening the
     // lane; Claude Code auto-reads CLAUDE.md from cwd, so no CLI flag is needed.
     const { spawnEnv } = await prepareCliTransport(ctx, buildClaudeProviderIsolationEnv(ctx));
-    const args = buildClaudeArgs(ctx.config);
 
     // Let Claude detect it is NOT nested in another Claude Code session.
     delete spawnEnv.CLAUDECODE;
@@ -93,16 +93,24 @@ export class ClaudeDriver implements BackendAdapter {
     // from PATH-probing a path `resolveClaudeCommand` just resolved.
     const override = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig).command?.trim();
     const claudeCommand = override || resolveClaudeCommand() || "claude";
-    const spec = resolveSpawnSpec("claude", args, claudeCommand);
-    const proc = spawnAgentProcess(spec.command, spec.args, {
+    const probeSpec = resolveSpawnSpec("claude", [], claudeCommand);
+    const appendPrompt = ctx.instructionDelivery === "append_only" ? ctx.standingPrompt.trim() : "";
+    // Never pass raw multiline append prompts through cmd.exe (`shell: true` on Windows `.cmd` shims);
+    // fall back to JSON stdin `<alook_context>` framing on fresh sessions instead.
+    const useArgvAppend = Boolean(appendPrompt && !probeSpec.shell);
+    const args = buildClaudeArgs(ctx.config, useArgvAppend ? appendPrompt : undefined);
+    const proc = spawnAgentProcess(probeSpec.command, args, {
       cwd: ctx.workingDirectory,
       env: spawnEnv,
-      shell: spec.shell,
+      shell: probeSpec.shell,
     });
 
+    const promptText = appendPrompt && !useArgvAppend && !ctx.config.sessionId
+      ? `<alook_context>\n${appendPrompt}\n</alook_context>\n\n${ctx.prompt}`
+      : ctx.prompt;
     const stdinMsg = JSON.stringify({
       type: "user",
-      message: { role: "user", content: [{ type: "text", text: ctx.prompt }] },
+      message: { role: "user", content: [{ type: "text", text: promptText }] },
       uuid: this.turnProtocol.rootInputUuid(ctx.inputs),
       ...(ctx.config.sessionId ? { session_id: ctx.config.sessionId } : {}),
     });

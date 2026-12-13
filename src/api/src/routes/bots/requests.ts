@@ -38,6 +38,7 @@ import {
   makeFanoutDeps,
   parseJsonBody,
   requireBotActor,
+  requireBotOrWorkThreadActor,
 } from "../route-helpers"
 
 function formatZodIssues(
@@ -47,9 +48,11 @@ function formatZodIssues(
 }
 
 export const botsRequestRoutes = new Hono<AppEnv>()
-  .post("/creation-requests", requireCommunityActor(), async (c) => {
-    const gate = requireBotActor(c.get("actor")!)
+  .post("/creation-requests", requireCommunityActor({ allowWorkThreadMachine: true }), async (c) => {
+    const gate = requireBotOrWorkThreadActor(c.get("actor")!)
     if (!gate.ok) return gate.response
+    const actor = gate.actor
+    const workThreadId = actor.kind === "work_thread_machine" ? actor.workThreadId : undefined
 
     const raw = await readBoundedJsonRequest(c.req.raw, BOT_CREATION_BODY_MAX_BYTES)
     if (!raw.ok && raw.reason === "oversized") {
@@ -78,16 +81,24 @@ export const botsRequestRoutes = new Hono<AppEnv>()
 
     const db = getPrimaryDb(c.env.DB)
     try {
-      const result = await queries.communityBotCreation.submitCreationRequest(
-        db,
-        gate.bot.ownerUserId,
-        gate.bot.userId,
-        parsed.data,
-      )
+      const result = workThreadId
+        ? await queries.communityBotCreation.submitCreationRequest(
+            db,
+            actor.ownerUserId,
+            actor.userId,
+            parsed.data,
+            { targetChannelId: workThreadId },
+          )
+        : await queries.communityBotCreation.submitCreationRequest(
+            db,
+            actor.ownerUserId,
+            actor.userId,
+            parsed.data,
+          )
       if (result.isNew) {
         await dispatchCommittedMessage(makeDispatchDeps(c, db), result.row.messageId)
       }
-      const owner = await queries.user.getUserPublic(db, gate.bot.ownerUserId)
+      const owner = workThreadId ? null : await queries.user.getUserPublic(db, actor.ownerUserId)
       return c.json(
         {
           kind: "bot_creation_request",
@@ -96,7 +107,9 @@ export const botsRequestRoutes = new Hono<AppEnv>()
           count: result.row.bots.length,
           cardMessageId: result.row.messageId,
           dmRef: owner ? `/.dm/${formatHandle(owner.name, owner.discriminator)}` : null,
-          hint: "Your owner must approve this request in DM before any bots are created.",
+          hint: workThreadId
+            ? "Your owner must approve this request in the work thread before any bots are created."
+            : "Your owner must approve this request in DM before any bots are created.",
         },
         result.isNew ? 201 : 200,
       )

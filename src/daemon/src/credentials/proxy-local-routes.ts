@@ -90,6 +90,14 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     req.resume();
     return;
   }
+  if (localVerdict.reg.workThread) {
+    writeJson(res, 403, {
+      error: "work thread voucher cannot access local bot routes",
+      code: "work_thread_scope_denied",
+    });
+    req.resume();
+    return;
+  }
   if (localVerdict.reg.clone && matched.spec.locality.handler !== "clonesChat") {
     writeJson(res, 403, {
       error: "local clone cannot perform Alook cloud writes or main-bot management actions",
@@ -215,7 +223,7 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
   };
   if (!matched.spec.locality.shouldHandleLocally(predicateCtx)) return false;
 
-  if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
+  if (!reg.clone && !reg.workThread) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
   switch (matched.spec.locality.handler) {
     case "localExternalSend": {
       if (!extFiltered) {

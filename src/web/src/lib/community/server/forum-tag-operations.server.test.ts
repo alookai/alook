@@ -8,6 +8,7 @@ const mockAddTag = vi.fn()
 const mockRemoveTag = vi.fn()
 const mockReplaceTags = vi.fn()
 const mockRequireAccess = vi.fn()
+const mockRequireSurfaceAccess = vi.fn()
 const mockFanOut = vi.fn()
 
 vi.mock("@alook/shared", async () => {
@@ -32,6 +33,7 @@ vi.mock("@alook/shared", async () => {
 })
 vi.mock("@/lib/community/server/permissions.server", () => ({
   requireChannelAccess: (...args: unknown[]) => mockRequireAccess(...args),
+  requireMessageSurfaceAccess: (...args: unknown[]) => mockRequireSurfaceAccess(...args),
 }))
 vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToChannel: (...args: unknown[]) => mockFanOut(...args),
@@ -47,6 +49,10 @@ describe("forum tag operations", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockGetMessage.mockResolvedValue({ id: "m1", channelId: "forum1", authorId: "bot1" })
+    mockRequireSurfaceAccess.mockResolvedValue({
+      ok: true,
+      value: { surface: "channel", channel: { id: "forum1", type: "forum" } },
+    })
     mockRequireAccess.mockResolvedValue({
       ok: true,
       value: { channel: { id: "forum1", type: "forum" }, member: { role: "member" } },

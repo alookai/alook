@@ -1,5 +1,6 @@
 import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem, type LeadingItemState } from "./message-list-items"
 import type { RenderMsg } from "../models/message"
+import { extractVisibleFinalText } from "../work/work-turn-presentation"
 
 const CACHE_KEY_SEPARATOR = "\0"
 const MAX_HTML_PREVIEW_BYTES = 2 * 1024 * 1024
@@ -26,7 +27,8 @@ export function hasStructuredMessageCard(message: RenderMsg): boolean {
     || message.botTrigger
     || message.approval
     || message.decisionCard
-    || message.botError,
+    || message.botError
+    || message.workTurn,
   )
 }
 
@@ -51,7 +53,11 @@ export function summarizeMessageAttachments(message: RenderMsg): MessageAttachme
     }
   }
 
-  const content = hasStructuredMessageCard(message) ? "" : (message.content ?? "")
+  const content = message.workTurn
+    ? (extractVisibleFinalText(message.workTurn.blocks) || message.content || "")
+    : hasStructuredMessageCard(message)
+      ? ""
+      : (message.content ?? "")
   const checkHtmlPreviews = content.includes(HTML_PREVIEW_MARKER)
   let seenHtmlIds: Set<string> | undefined
   let imageCount = 0
@@ -154,6 +160,37 @@ function structuredCardSignature(message: RenderMsg): string {
     const hasScope = message.botError.scope ? 1 : 0
     const hasModel = message.botError.model ? 1 : 0
     return `be:${codeLen}:${msgLen}:${hasScope}:${hasModel}`
+  }
+  if (message.workTurn) {
+    const blocks = message.workTurn.blocks
+    let textChars = 0
+    let reasoningChars = 0
+    let toolGroups = 0
+    let inToolGroup = false
+    let hash = 2166136261
+    for (let i = 0; i < blocks.length; i += 1) {
+      const block = blocks[i]!
+      if (block.kind === "tool_call") {
+        if (!inToolGroup) {
+          inToolGroup = true
+          toolGroups += 1
+        }
+        hash = Math.imul(hash ^ 1, 16777619) >>> 0
+      } else {
+        inToolGroup = false
+        const len = block.text.length
+        if (block.kind === "text") {
+          textChars += len
+          hash = Math.imul(hash ^ (2 + len), 16777619) >>> 0
+        } else {
+          reasoningChars += len
+          hash = Math.imul(hash ^ (3 + len), 16777619) >>> 0
+        }
+      }
+    }
+    const fallbackSig = blocks.length === 0 ? contentSignature(message.content ?? "") : "0"
+    const errLen = message.workTurn.error?.length ?? 0
+    return `wt:${message.workTurn.status}:${blocks.length}:${toolGroups}:${textChars}:${reasoningChars}:${hash.toString(36)}:${errLen}:${fallbackSig}`
   }
   return ""
 }

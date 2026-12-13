@@ -181,7 +181,7 @@ function effectivePolicyChangesCondition(
     .where(
       and(
         affectedChannelWhere(scope),
-        channelReadableSql(userId, { ...channelSql, type: communityChannel.type }),
+        channelReadableSql(userId, { ...channelSql, type: communityChannel.type, creatorId: communityChannel.creatorId }),
         sql`${currentEffectiveLevelSql(userId, channelSql)} <> ${nextEffectiveLevelSql(userId, change)}`,
       ),
     ));

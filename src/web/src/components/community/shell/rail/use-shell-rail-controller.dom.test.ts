@@ -10,6 +10,8 @@ import { act, render as rtlRender } from "@/test/react-dom-harness"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
+import { clearAccountLocalStorage } from "@/lib/community/account-local-storage"
+import { clearLastWorkThreadId, setLastWorkThreadId } from "@/lib/community/navigation/last-work-thread"
 import { useShellRailController } from "./use-shell-rail-controller"
 
 const canonicalChannelFixture = (fields: Parameters<typeof channelResourceFixture>[0]) => canonicalChannelRow(channelResourceFixture(fields))
@@ -149,6 +151,8 @@ describe("useShellRailController", () => {
     mocks.lastChannel.current = null
     mocks.lastMeLeaf.current = null
     mocks.communityDb.current = null
+    localStorage.clear()
+    clearLastWorkThreadId()
   })
 
   it("commits cold server navigation synchronously without waiting for detail", async () => {
@@ -264,6 +268,49 @@ describe("useShellRailController", () => {
     })
     expect(hook.pushed).toEqual(["/c/channels/s2", "/c/me/friends"])
     expect(hook.queryClient.query).not.toHaveBeenCalled()
+  })
+
+  it("exposes threadsHref and restores remembered thread on desktop while keeping /c/me/threads on mobile", async () => {
+    const desktop = await renderController({ projectedView: "threads", projectedActiveServerId: undefined })
+    expect(desktop.current.railProps.threadsHref).toBe("/c/me/threads")
+    expect(desktop.current.railProps.view).toBe("threads")
+    expect(desktop.current.railProps.servers.every((server) => !server.active)).toBe(true)
+
+    await act(async () => {
+      desktop.current.railProps.onThreads()
+    })
+    expect(desktop.pushed).toEqual(["/c/me/threads"])
+
+    desktop.pushed.length = 0
+    await act(async () => {
+      setLastWorkThreadId("ThreadB")
+    })
+    expect(desktop.current.railProps.threadsHref).toBe("/c/me/threads/ThreadB")
+
+    await act(async () => {
+      desktop.current.railProps.onHome()
+      desktop.current.railProps.onThreads()
+    })
+    expect(desktop.pushed).toEqual(["/c/me/friends", "/c/me/threads/ThreadB"])
+
+    for (const breakpoint of ["mobile", "unknown"] as const) {
+      const mobile = await renderController({ breakpoint })
+      expect(mobile.current.railProps.threadsHref).toBe("/c/me/threads")
+      await act(async () => {
+        mobile.current.railProps.onThreads()
+      })
+      expect(mobile.pushed).toEqual(["/c/me/threads"])
+    }
+
+    await act(async () => {
+      clearAccountLocalStorage("viewer")
+    })
+    expect(desktop.current.railProps.threadsHref).toBe("/c/me/threads")
+    desktop.pushed.length = 0
+    await act(async () => {
+      desktop.current.railProps.onThreads()
+    })
+    expect(desktop.pushed).toEqual(["/c/me/threads"])
   })
 
   it("restores the remembered server target directly on desktop", async () => {

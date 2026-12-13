@@ -1,10 +1,16 @@
 import { createHmac } from "node:crypto"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import {
+  BUSINESS_SCHEMA_VERSION,
+  COMMUNITY_CONTRACT_HEADER,
+  WORK_THREAD_HEADER,
+} from "@alook/shared"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
+const mockFindActiveCredentialByBearer = vi.fn()
+const mockGetWorkThreadByChannelId = vi.fn()
 const mockGetUserInternal = vi.fn()
 const mockGetUsersByIds = vi.fn()
 const mockGetBotBinding = vi.fn()
@@ -58,7 +64,13 @@ vi.mock("@alook/shared", async () => {
         ...actual.queries.communityMachine,
         findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
           mockFindActiveAgentRunnerKeyByBearer(...args),
+        findActiveCredentialByBearer: (...args: unknown[]) =>
+          mockFindActiveCredentialByBearer(...args),
         isBotOnline: (...args: unknown[]) => mockIsBotOnline(...args),
+      },
+      communityWorkThread: {
+        ...actual.queries.communityWorkThread,
+        getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args),
       },
       user: {
         ...actual.queries.user,
@@ -598,5 +610,36 @@ describe("community misc routes (invites, devices, schedule, channel-ref, share-
       kind: "bot_feedback",
       createdAt: "2026-12-14T00:00:00.000Z",
     })
+
+    mockFindActiveCredentialByBearer.mockResolvedValueOnce({
+      userId: "u_owner",
+      machineId: "m_1",
+    })
+    mockGetWorkThreadByChannelId.mockResolvedValueOnce({
+      channelId: "wt_1",
+      ownerUserId: "u_owner",
+      machineId: "m_1",
+    })
+    mockSubmitFeedback.mockClear()
+    const wtFeedback = await app.request(
+      "https://alook.ai/api/community/platform/feedback",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer cmk_valid",
+          [WORK_THREAD_HEADER]: "wt_1",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ text: "Work Thread feedback!" }),
+      },
+      env,
+    )
+    expect(wtFeedback.status).toBe(201)
+    expect(mockSubmitFeedback).toHaveBeenCalledWith(
+      { kind: "primary-db" },
+      "u_owner",
+      "u_owner",
+      { text: "Work Thread feedback!" },
+    )
   })
 })

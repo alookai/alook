@@ -1,1 +1,1 @@
-export type View = "server" | "dm" | "settings"
+export type View = "server" | "dm" | "threads" | "settings"

@@ -1,10 +1,16 @@
 import { createHmac } from "node:crypto"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import {
+  BUSINESS_SCHEMA_VERSION,
+  COMMUNITY_CONTRACT_HEADER,
+  WORK_THREAD_HEADER,
+} from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../../types"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
+const mockFindActiveCredentialByBearer = vi.fn()
+const mockGetWorkThreadByChannelId = vi.fn()
 const mockGetUserInternal = vi.fn()
 const mockGetBotBinding = vi.fn()
 const mockGetMember = vi.fn()
@@ -52,6 +58,12 @@ vi.mock("@alook/shared", async () => {
         ...actual.queries.communityMachine,
         findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
           mockFindActiveAgentRunnerKeyByBearer(...args),
+        findActiveCredentialByBearer: (...args: unknown[]) =>
+          mockFindActiveCredentialByBearer(...args),
+      },
+      communityWorkThread: {
+        ...actual.queries.communityWorkThread,
+        getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args),
       },
       user: {
         ...actual.queries.user,
@@ -397,5 +409,97 @@ describe("community/channels members, access, pins, posters, and attachment uplo
       env,
     )
     expect(botRes.status).toBe(200)
+  })
+
+  it("uploads attachments for work_thread_machine actors with owner uploaderId and rejects pins on work_thread", async () => {
+    mockFindActiveCredentialByBearer.mockResolvedValue({
+      userId: "human_1",
+      machineId: "mach_1",
+    })
+    mockGetWorkThreadByChannelId.mockResolvedValue({
+      channelId: "wt_1",
+      ownerUserId: "human_1",
+      machineId: "mach_1",
+    })
+    mockCreateAttachment.mockResolvedValueOnce({
+      id: "att_wt_1",
+      uploaderId: "human_1",
+      r2Key: "attachments/att_wt_1/demo.html",
+      thumbnailR2Key: null,
+      filename: "demo.html",
+      contentType: "text/html",
+      size: 20,
+      width: null,
+      height: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    })
+
+    const env = makeEnv()
+    const wtForm = new FormData()
+    wtForm.append("file", new File(["<h1>hello</h1>"], "demo.html", { type: "text/html" }))
+    const uploadRes = await app.request(
+      "https://alook.ai/api/community/channels/resolve/attachments",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer cmk_valid",
+          [WORK_THREAD_HEADER]: "wt_1",
+        },
+        body: wtForm,
+      },
+      env,
+    )
+    expect(uploadRes.status).toBe(200)
+    await expect(uploadRes.json()).resolves.toEqual({
+      id: "att_wt_1",
+      filename: "demo.html",
+      contentType: "text/html",
+      size: 14,
+      hasThumbnail: false,
+    })
+    expect(mockCreateAttachment).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        uploaderId: "human_1",
+        filename: "demo.html",
+      }),
+    )
+
+    mockGetChannel.mockResolvedValueOnce({
+      id: "wt_1",
+      type: "work_thread",
+      creatorId: "other_user",
+      serverId: null,
+    })
+    const pinNonOwner = await app.request(
+      "https://alook.ai/api/community/channels/wt_1/pins",
+      {
+        method: "POST",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ messageId: "msg_1" }),
+      },
+      env,
+    )
+    expect(pinNonOwner.status).toBe(404)
+
+    mockGetChannel.mockResolvedValueOnce({
+      id: "wt_1",
+      type: "work_thread",
+      creatorId: "human_1",
+      serverId: null,
+    })
+    const pinOwner = await app.request(
+      "https://alook.ai/api/community/channels/wt_1/pins",
+      {
+        method: "POST",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ messageId: "msg_1" }),
+      },
+      env,
+    )
+    expect(pinOwner.status).toBe(400)
+    await expect(pinOwner.json()).resolves.toMatchObject({
+      error: { message: "this surface does not support pinning" },
+    })
   })
 })

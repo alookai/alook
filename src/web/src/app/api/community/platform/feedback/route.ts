@@ -3,13 +3,13 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { withAuth } from "@/lib/middleware/auth-policy";
 import { BotFeedbackSchema, BOT_FEEDBACK_BODY_MAX_BYTES, BOT_FEEDBACK_MAX_BYTES, queries, readBoundedJsonRequest } from "@alook/shared";
 import { getPrimaryDb } from "@/lib/db";
-import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor";
+import { communityActorPolicy, requireBotOrWorkThread } from "@/lib/middleware/community-actor";
 import { writeJSON } from "@/lib/middleware/helpers";
 
-export const POST = withAuth(communityActorPolicy(), async (req, ctx) => {
-  const gate = requireBot(ctx.actor);
+export const POST = withAuth(communityActorPolicy({ allowWorkThreadMachine: true }), async (req, ctx) => {
+  const gate = requireBotOrWorkThread(ctx.actor);
   if (!gate.ok) return gate.response;
-  const rate = await checkRateLimit(ctx.env, "community:feedback", gate.bot.ownerUserId);
+  const rate = await checkRateLimit(ctx.env, "community:feedback", gate.actor.ownerUserId);
   if (!rate.allowed) return NextResponse.json({
     error: "Feedback limit reached (10 submissions per owner per hour)",
     code: "RATE_LIMIT_EXCEEDED",
@@ -23,6 +23,6 @@ export const POST = withAuth(communityActorPolicy(), async (req, ctx) => {
   }
   const parsed = BotFeedbackSchema.safeParse(raw.ok ? raw.value : null);
   if (!parsed.success) return writeJSON({ error: "Provide non-empty feedback text only (max 10 KiB UTF-8)", code: "INVALID_FEEDBACK" }, 400);
-  const result = await queries.communityFeedback.submitFeedback(getPrimaryDb(ctx.env.DB), gate.bot.ownerUserId, gate.bot.userId, parsed.data);
+  const result = await queries.communityFeedback.submitFeedback(getPrimaryDb(ctx.env.DB), gate.actor.ownerUserId, gate.actor.userId, parsed.data);
   return writeJSON({ kind: "bot_feedback", createdAt: result.createdAt }, 201);
 });

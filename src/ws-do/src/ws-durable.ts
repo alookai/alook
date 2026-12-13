@@ -5,6 +5,7 @@ import { ChannelAccessCache } from "./ws-durable/channel-access-cache"
 import { QuotaPersistenceCache } from "./ws-durable/quota-persistence-cache"
 import { MachineTelemetryCache } from "./ws-durable/telemetry-cache"
 import { createScopeRoomState, handleScopeRoomAlarm, handleScopeRoomFetch } from "./ws-durable/scope-room"
+import { createWorkMachineState } from "./ws-durable/machine-work"
 import {
   acceptUserWebSocket,
   handleUserFetch,
@@ -51,6 +52,8 @@ export class WebSocketDurableObject extends DurableObject<Env> {
 
   private scopeRoom = createScopeRoomState()
 
+  private workState = createWorkMachineState()
+
   private static readonly SUBREQUEST_BATCH_SIZE = 40
 
   private domainContext(): WsDurableContext {
@@ -67,6 +70,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
       quotaPersistenceCache: this.quotaPersistenceCache,
       telemetryCache: this.telemetryCache,
       scopeRoom: this.scopeRoom,
+      workState: this.workState,
     }
   }
 

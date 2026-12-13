@@ -3,12 +3,15 @@ import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_CONTRACT_HEADER,
   DEFAULT_BOT_IM_CONFIG,
+  WORK_THREAD_HEADER,
 } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../../types"
 
 const mockGetSessionWithUserByToken = vi.fn()
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
+const mockFindActiveCredentialByBearer = vi.fn()
+const mockGetWorkThreadByChannelId = vi.fn()
 const mockSubmitCreationRequest = vi.fn()
 const mockDecideCreationRequest = vi.fn()
 const mockProjectCreationRequest = vi.fn()
@@ -55,7 +58,13 @@ vi.mock("@alook/shared", async () => {
         ...actual.queries.communityMachine,
         findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
           mockFindActiveAgentRunnerKeyByBearer(...args),
+        findActiveCredentialByBearer: (...args: unknown[]) =>
+          mockFindActiveCredentialByBearer(...args),
         getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args),
+      },
+      communityWorkThread: {
+        ...actual.queries.communityWorkThread,
+        getWorkThreadByChannelId: (...args: unknown[]) => mockGetWorkThreadByChannelId(...args),
       },
       user: {
         ...actual.queries.user,
@@ -431,6 +440,71 @@ describe("community bots creation-requests and trigger-requests routes", () => {
     await expect(approved.json()).resolves.toMatchObject({
       botTrigger: { id: "tr-1", status: "approved" },
       webhook: { id: "wh-new" },
+    })
+  })
+
+  it("allows work-thread machine actors on POST /api/community/bots/creation-requests with work-thread targeting", async () => {
+    mockFindActiveCredentialByBearer.mockResolvedValue({
+      userId: "owner-1",
+      machineId: "mach-1",
+    })
+    mockGetWorkThreadByChannelId.mockResolvedValue({
+      channelId: "wt-99",
+      ownerUserId: "owner-1",
+      machineId: "mach-1",
+    })
+    mockSubmitCreationRequest.mockResolvedValueOnce({
+      isNew: true,
+      row: {
+        id: "cr-wt-1",
+        status: "pending",
+        bots: [{ name: "Helper" }],
+        messageId: "msg-cr-wt-1",
+      },
+    })
+
+    const res = await app.request(
+      "https://alook.ai/api/community/bots/creation-requests",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer cmk_valid",
+          [WORK_THREAD_HEADER]: "wt-99",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          requestId: "req-cr-wt-1",
+          bots: [
+            {
+              name: "Helper",
+              machineId: "mach-1",
+              backendId: "claude",
+              model: "claude-sonnet-4-6",
+              reason: "Need a dedicated bot for nightly checks",
+            },
+          ],
+        }),
+      },
+      makeEnv(),
+    )
+
+    expect(res.status).toBe(201)
+    expect(mockSubmitCreationRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      "owner-1",
+      "owner-1",
+      expect.objectContaining({ requestId: "req-cr-wt-1" }),
+      { targetChannelId: "wt-99" },
+    )
+    expect(mockGetUserPublic).not.toHaveBeenCalled()
+    await expect(res.json()).resolves.toEqual({
+      kind: "bot_creation_request",
+      requestId: "cr-wt-1",
+      status: "pending",
+      count: 1,
+      cardMessageId: "msg-cr-wt-1",
+      dmRef: null,
+      hint: "Your owner must approve this request in the work thread before any bots are created.",
     })
   })
 })

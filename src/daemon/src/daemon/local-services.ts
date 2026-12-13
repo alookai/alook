@@ -10,6 +10,7 @@ import type { ChannelFollowMutation } from "./channel-follow-watchdog.js";
 import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import type { LocalMachineService } from "./local-machine-service.js";
 import type { LocalSelfUploadCache, CachedSelfUploadAttachment } from "./local-self-upload-cache.js";
+import type { WorkThreadManager } from "../work-threads/index.js";
 
 export interface LocalMemoryService {
   commit: (
@@ -42,6 +43,7 @@ export type {
 
 export interface DaemonLocalServices {
   machineId?: string;
+  ownerUserId?: string;
   machine: LocalMachineService;
   pii: PiiProxy;
   im: LocalImService;
@@ -53,4 +55,5 @@ export interface DaemonLocalServices {
   wakeIngress: (frame: unknown) => Promise<LocalWakeIngressOutcome>;
   getWakeCounters?: () => LocalWakeBoundaryCounters;
   recordLocalWakeError?: () => void;
+  getWorkThreads?: () => WorkThreadManager | null;
 }

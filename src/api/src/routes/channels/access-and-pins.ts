@@ -389,7 +389,9 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     const db = getPrimaryDb(c.env.DB)
     const fanoutDeps = makeFanoutDeps(c, db)
     const channel = await queries.communityChannel.getChannel(db, channelId)
-    if (!channel) return c.json({ error: "channel not found" }, 404)
+    if (!channel || (channel.type === "work_thread" && channel.creatorId !== userId)) {
+      return c.json({ error: "channel not found" }, 404)
+    }
 
     const pinnable = requirePinnableSurface(channel.type)
     if (!pinnable.ok) return c.json({ error: pinnable.error }, pinnable.status)
@@ -438,7 +440,9 @@ export const channelAccessAndPinsRoutes = new Hono<AppEnv>()
     const db = getPrimaryDb(c.env.DB)
     const fanoutDeps = makeFanoutDeps(c, db)
     const channel = await queries.communityChannel.getChannel(db, channelId)
-    if (!channel) return c.json({ error: "channel not found" }, 404)
+    if (!channel || (channel.type === "work_thread" && channel.creatorId !== userId)) {
+      return c.json({ error: "channel not found" }, 404)
+    }
 
     const pinnable = requirePinnableSurface(channel.type)
     if (!pinnable.ok) return c.json({ error: pinnable.error }, pinnable.status)

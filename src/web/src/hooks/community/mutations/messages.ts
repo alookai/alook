@@ -816,8 +816,14 @@ export type DeleteMessageArgs = {
 }
 
 export function useDeleteMessage() {
+  const queryClient = useQueryClient()
   const origin = useCommunityMutationOrigin()
   type Original = ReturnType<typeof origin.begin>["token"]
+  const captureToken = (channelId: string): Original => {
+    const token = captureCommunityLiveSnapshotToken(queryClient, channelId)
+    origin.assert(token)
+    return token
+  }
   const mutation = useMutation<
     void,
     Error,
@@ -877,7 +883,9 @@ export function useDeleteMessage() {
   })
   return {
     ...mutation,
-    mutate: (input: DeleteMessageArgs, options?: Parameters<typeof mutation.mutate>[1]) => mutation.mutate({ input, original: origin.begin().token }, options),
-    mutateAsync: (input: DeleteMessageArgs, options?: Parameters<typeof mutation.mutateAsync>[1]) => mutation.mutateAsync({ input, original: origin.begin().token }, options),
+    mutate: (input: DeleteMessageArgs, options?: Parameters<typeof mutation.mutate>[1]) =>
+      mutation.mutate({ input, original: captureToken(input.channelId) }, options),
+    mutateAsync: (input: DeleteMessageArgs, options?: Parameters<typeof mutation.mutateAsync>[1]) =>
+      mutation.mutateAsync({ input, original: captureToken(input.channelId) }, options),
   }
 }

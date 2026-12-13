@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useLayoutEffect, useRef, type RefObject } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { FLIGHT_EASE } from "@/lib/motion/lightbox-flight"
 
 function isReducedMotion(): boolean {
@@ -174,7 +174,11 @@ export function useSplitPanelRevealMotion({
  */
 export function animateExpandReveal(
   element: HTMLElement | null,
-  { offsetY = -4, durationMs = 180 }: { offsetY?: number; durationMs?: number } = {},
+  {
+    offsetY = -4,
+    durationMs = 180,
+    easing = "cubic-bezier(0.2, 0, 0, 1)",
+  }: { offsetY?: number; durationMs?: number; easing?: string } = {},
 ): Animation | null {
   if (!element || typeof element.animate !== "function") return null
   const reduced = isReducedMotion()
@@ -188,7 +192,7 @@ export function animateExpandReveal(
           { opacity: 0.25, transform: `translate3d(0, ${offsetY}px, 0)` },
           { opacity: 1, transform: "translate3d(0, 0, 0)" },
         ],
-        { duration: durationMs, easing: "cubic-bezier(0.2, 0, 0, 1)" },
+        { duration: durationMs, easing },
       )
 }
 
@@ -202,30 +206,82 @@ export function useExpandRevealMotion({
   enabled = true,
   offsetY = -4,
   durationMs = 180,
+  easing = "cubic-bezier(0.2, 0, 0, 1)",
 }: {
   ref: RefObject<HTMLElement | null>
   open: boolean
   enabled?: boolean
   offsetY?: number
   durationMs?: number
+  easing?: string
 }) {
   const prevOpenRef = useRef<boolean | null>(null)
   const activeAnimationRef = useRef<TrackedAnimation | null>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const prev = prevOpenRef.current
     prevOpenRef.current = open
-    if (!enabled || prev !== false || !open) return
+    if (!enabled || !open) {
+      detachAndCancel(activeAnimationRef)
+      return
+    }
+    if (prev !== false) return
 
     const element = ref.current
-    const animation = animateExpandReveal(element, { offsetY, durationMs })
+    const animation = animateExpandReveal(element, { offsetY, durationMs, easing })
     if (!animation) return
     trackAnimation(activeAnimationRef, animation, element ?? undefined, isReducedMotion() ? "opacity" : "transform, opacity")
-  }, [durationMs, enabled, offsetY, open, ref])
+  }, [durationMs, easing, enabled, offsetY, open, ref])
 
   useEffect(() => () => {
     detachAndCancel(activeAnimationRef)
   }, [])
+}
+
+/**
+ * Tracks a single just-expanded scope key for a bounded reveal window
+ * (e.g. virtualized sidebar folder expansion). Clears automatically after
+ * `windowMs`, on scroll of `scrollElementRef`, on manual clear, or on unmount
+ * so virtualized rows scrolling into view never replay entrance motion.
+ */
+export function useTransientRevealScope({
+  scrollElementRef,
+  windowMs = 280,
+}: {
+  scrollElementRef: RefObject<HTMLElement | null>
+  windowMs?: number
+}) {
+  const [revealState, setRevealState] = useState<{ key: string; seq: number } | null>(null)
+
+  const triggerReveal = useCallback((key: string) => {
+    setRevealState((current) => ({ key, seq: (current?.seq ?? 0) + 1 }))
+  }, [])
+
+  const clearReveal = useCallback((key?: string) => {
+    setRevealState((current) => {
+      if (current === null) return null
+      if (key !== undefined && current.key !== key) return current
+      return null
+    })
+  }, [])
+
+  useEffect(() => {
+    if (revealState === null) return
+    const clear = () => setRevealState(null)
+    const timer = window.setTimeout(clear, windowMs)
+    const scrollEl = scrollElementRef.current
+    scrollEl?.addEventListener("scroll", clear, { passive: true })
+    return () => {
+      window.clearTimeout(timer)
+      scrollEl?.removeEventListener("scroll", clear)
+    }
+  }, [revealState, scrollElementRef, windowMs])
+
+  return {
+    revealingKey: revealState?.key ?? null,
+    triggerReveal,
+    clearReveal,
+  }
 }
 
 /**

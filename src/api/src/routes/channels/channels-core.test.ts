@@ -27,10 +27,15 @@ const mockListParticipantsForChannels = vi.fn()
 const mockClaimIdempotencyKey = vi.fn()
 const mockCompleteIdempotencyKey = vi.fn()
 const mockCountServerChannels = vi.fn()
+const mockCheckRateLimit = vi.fn()
 
 vi.mock("../../services/db", () => ({
   getDb: vi.fn(() => ({ kind: "read-db", select: vi.fn() })),
   getPrimaryDb: vi.fn(() => ({ kind: "primary-db", select: vi.fn() })),
+}))
+
+vi.mock("../../services/rate-limit", () => ({
+  checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args),
 }))
 
 vi.mock("@alook/shared", async () => {
@@ -97,6 +102,8 @@ vi.mock("@alook/shared", async () => {
       communityMessage: {
         ...actual.queries.communityMessage,
         getMessage: (...args: unknown[]) => mockGetMessage(...args),
+        getIssuedSeq: vi.fn(async () => 0),
+        getMessageByAuthorAndNonce: vi.fn(async () => null),
       },
       communityReadState: {
         ...actual.queries.communityReadState,
@@ -419,6 +426,138 @@ describe("community/channels core & presence routes", () => {
     expect(okRes.status).toBe(200)
     await expect(okRes.json()).resolves.toEqual({
       participants: { thr_1: [{ userId: "human_1", name: "Alice" }] },
+    })
+  })
+
+  it("blocks direct message send, forward, and generic PATCH on work_thread channels and enforces owner-only access", async () => {
+    mockCheckRateLimit.mockResolvedValue({ allowed: true })
+    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce({
+      ...makeSurfaceContext(),
+      channel: {
+        ...makeSurfaceContext().channel,
+        id: "wt_1",
+        serverId: null,
+        type: "work_thread",
+        creatorId: "other_user",
+      },
+    })
+    const nonOwnerSend = await app.request(
+      "https://alook.ai/api/community/channels/wt_1/messages",
+      {
+        method: "POST",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ content: "sneak" }),
+      },
+      makeEnv(),
+    )
+    expect(nonOwnerSend.status).toBe(404)
+
+    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce({
+      ...makeSurfaceContext(),
+      channel: {
+        ...makeSurfaceContext().channel,
+        id: "wt_1",
+        serverId: null,
+        type: "work_thread",
+        creatorId: "human_1",
+      },
+    })
+    const directSend = await app.request(
+      "https://alook.ai/api/community/channels/wt_1/messages",
+      {
+        method: "POST",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ content: "hello" }),
+      },
+      makeEnv(),
+    )
+    expect(directSend.status).toBe(400)
+    await expect(directSend.json()).resolves.toMatchObject({
+      error: { message: "use /api/work/threads/[id]/send for work threads" },
+    })
+
+    mockGetMessageSurfaceAccessContext.mockResolvedValueOnce(makeSurfaceContext())
+    const reservedNonce = await app.request(
+      "https://alook.ai/api/community/channels/ch_1/messages",
+      {
+        method: "POST",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ content: "hello", nonce: "srv:fake" }),
+      },
+      makeEnv(),
+    )
+    expect(reservedNonce.status).toBe(400)
+    await expect(reservedNonce.json()).resolves.toMatchObject({
+      error: { message: "invalid clientNonce" },
+    })
+
+    mockResolveChannelAccessContext.mockResolvedValueOnce({
+      channel: {
+        id: "wt_1",
+        serverId: null,
+        name: "My thread",
+        type: "work_thread",
+        creatorId: "human_1",
+        parentChannelId: null,
+      },
+      anchor: {
+        id: "wt_1",
+        serverId: null,
+        name: "My thread",
+        type: "work_thread",
+        creatorId: "human_1",
+        categoryId: null,
+      },
+      role: "owner",
+      isCreator: true,
+      isPrivate: true,
+      isChannelMember: true,
+    })
+    const patchWorkThread = await app.request(
+      "https://alook.ai/api/community/channels/wt_1",
+      {
+        method: "PATCH",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ name: "Renamed" }),
+      },
+      makeEnv(),
+    )
+    expect(patchWorkThread.status).toBe(400)
+    await expect(patchWorkThread.json()).resolves.toMatchObject({
+      error: { message: "use /api/work/threads/[id] to update a work thread" },
+    })
+
+    mockGetMessageSurfaceAccessContext
+      .mockResolvedValueOnce(makeSurfaceContext())
+      .mockResolvedValueOnce({
+        ...makeSurfaceContext(),
+        channel: {
+          ...makeSurfaceContext().channel,
+          id: "wt_1",
+          serverId: null,
+          type: "work_thread",
+          creatorId: "human_1",
+        },
+      })
+    const forwardToWork = await app.request(
+      "https://alook.ai/api/community/messages/forward",
+      {
+        method: "POST",
+        headers: humanHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          sourceChannelId: "ch_1",
+          targetChannelId: "wt_1",
+          messageIds: ["msg_1"],
+        }),
+      },
+      makeEnv(),
+    )
+    expect(forwardToWork.status).toBe(400)
+    await expect(forwardToWork.json()).resolves.toMatchObject({
+      error: {
+        message:
+          "cannot forward directly into a forum or work thread; choose a channel, thread, or direct message",
+      },
     })
   })
 })

@@ -15,8 +15,9 @@ import * as communityScheduleSchema from "./community-schedule-schema";
 import * as communityBotPrivateInboxSchema from "./community-bot-private-inbox-schema";
 import * as communityBotWebhookSchema from "./community-bot-webhook-schema";
 import * as reliabilitySchema from "./reliability-schema";
+import * as workThreadsSchema from "./work-threads-schema";
 
-const allSchema = { ...schema, ...communitySchema, ...communityMachineSchema, ...productPlanSchema, ...billingSchema, ...communityFunnelAnalyticsSchema, ...botCreationSchema, ...serverSetupSchema, ...botTriggerRequestSchema, ...automationSchema, ...feedbackSchema, ...pageSchema, ...communityScheduleSchema, ...communityBotPrivateInboxSchema, ...communityBotWebhookSchema, ...reliabilitySchema };
+const allSchema = { ...schema, ...communitySchema, ...communityMachineSchema, ...productPlanSchema, ...billingSchema, ...communityFunnelAnalyticsSchema, ...botCreationSchema, ...serverSetupSchema, ...botTriggerRequestSchema, ...automationSchema, ...feedbackSchema, ...pageSchema, ...communityScheduleSchema, ...communityBotPrivateInboxSchema, ...communityBotWebhookSchema, ...reliabilitySchema, ...workThreadsSchema };
 
 export function createDb(d1: AnyD1Database) {
   return drizzle(d1, { schema: allSchema });

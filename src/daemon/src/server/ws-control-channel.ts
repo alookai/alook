@@ -1,5 +1,6 @@
 
-import { AgentWakeCommandSchema, type PiiResultFrame, BotAuditEventAckFrameSchema } from "@alook/shared";
+import { AgentWakeCommandSchema, type HostMachineTelemetry, type PiiResultFrame, BotAuditEventAckFrameSchema } from "@alook/shared";
+import type { WorkUplinkFrame } from "@alook/shared/community-cli-contract";
 import type {
   HostControlChannel,
   HostCommand,
@@ -112,6 +113,7 @@ type OutboundFrame =
   | ({ type: "ready" } & HostReady)
   | { type: "agent_session"; agentId: AgentId; sessionId: string; launchId: string }
   | ({ type: "agent_activity" } & HostAgentActivity)
+  | ({ type: "machine_telemetry" } & HostMachineTelemetry)
   | {
       type: "agent_wake_ack";
       agentId: AgentId;
@@ -132,6 +134,7 @@ type OutboundFrame =
   | HostRuntimeModelsFrame
   | PiiResultFrame
   | ImStatusFrame
+  | WorkUplinkFrame
   | SessionErrorFrame;
 
 type ResyncProvider = () => {
@@ -139,6 +142,8 @@ type ResyncProvider = () => {
   sessions: AgentSessionReport[];
   activities?: HostAgentActivity[] | Promise<HostAgentActivity[]>;
 };
+type WorkReconcileFrame = Extract<WorkUplinkFrame, { type: "work:reconcile" }>;
+type WorkReconcileProvider = () => WorkReconcileFrame | null;
 
 function describeErr(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -157,8 +162,10 @@ export class WsControlChannel implements HostControlChannel {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private auditRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly pendingWorkTurnDone: Array<Extract<WorkUplinkFrame, { type: "work:turn_done" }>> = [];
   private pongDeadline = 0;
   private resyncProvider: ResyncProvider | null = null;
+  private workReconcileProvider: WorkReconcileProvider | null = null;
   private readonly pendingBotAuditEvents = new Map<string, HostBotAuditEventFrame>();
   private readonly log: Logger;
   private readonly wakeCoordinator = new WakeCoordinator();
@@ -190,6 +197,7 @@ export class WsControlChannel implements HostControlChannel {
 
   close(): void {
     this.closedByUser = true;
+    this.pendingWorkTurnDone.length = 0;
     this.clearReconnect();
     this.clearHeartbeat();
     this.clearAuditRetry();
@@ -322,6 +330,10 @@ export class WsControlChannel implements HostControlChannel {
     this.resyncProvider = provider;
   }
 
+  onWorkReconcile(provider: WorkReconcileProvider): void {
+    this.workReconcileProvider = provider;
+  }
+
   /**
    * Register a side-effect hook fired every time the channel opens and
    * completes its resync — including the FIRST open, not just reconnects. Used
@@ -368,6 +380,14 @@ export class WsControlChannel implements HostControlChannel {
     this.sendFrame({ type: "agent_activity", ...info });
   }
 
+  reportMachineTelemetry(info: HostMachineTelemetry): boolean {
+    if (this.closedByUser || this.authRejected || this.statusValue !== "open" || !this.ws) {
+      return false;
+    }
+    this.sendFrame({ type: "machine_telemetry", ...info });
+    return true;
+  }
+
   /**
    * Emit a bot audit event upward. Automatic idle-reset completions are
    * reliable: assign a stable id, retain before the first send, replay on
@@ -396,6 +416,24 @@ export class WsControlChannel implements HostControlChannel {
   reportPiiResult(frame: PiiResultFrame): void { this.sendFrame(frame); }
 
   reportImStatus(frame: ImStatusFrame): void { this.sendFrame(frame); }
+
+  reportWorkFrame(frame: WorkUplinkFrame): void {
+    if (this.pendingWorkTurnDone.length === 0 && this.trySendWorkFrame(frame)) return;
+    if (frame.type === "work:turn_done" && !this.closedByUser && !this.authRejected) {
+      if (this.pendingWorkTurnDone.length >= 64) this.pendingWorkTurnDone.shift();
+      this.pendingWorkTurnDone.push(frame);
+    }
+  }
+
+  private trySendWorkFrame(frame: WorkUplinkFrame): boolean {
+    if (this.closedByUser || this.authRejected || this.statusValue !== "open" || !this.ws) return false;
+    try {
+      this.ws.send(JSON.stringify(frame));
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   reportRuntimeModels(frame: HostRuntimeModelsFrame): void {
     this.sendFrame(frame);
@@ -507,6 +545,18 @@ export class WsControlChannel implements HostControlChannel {
         // Hooks are fire-and-forget; a hook failure must not block resync.
       }
     }
+    while (this.ownsSocket(socket) && this.pendingWorkTurnDone.length > 0) {
+      if (!this.trySendWorkFrame(this.pendingWorkTurnDone[0]!)) break;
+      this.pendingWorkTurnDone.shift();
+    }
+    if (this.ownsSocket(socket) && this.pendingWorkTurnDone.length === 0 && this.workReconcileProvider) {
+      try {
+        const frame = this.workReconcileProvider();
+        if (frame) this.trySendWorkFrame(frame);
+      } catch (err) {
+        this.log.warn("work reconcile provider failed", { err: describeErr(err) });
+      }
+    }
   }
 
   private ownsSocket(socket: WebSocketLike): boolean {
@@ -550,6 +600,7 @@ export class WsControlChannel implements HostControlChannel {
 
     if (frame.type === "error" && frame.code === "AUTH_REJECTED") {
       this.authRejected = true;
+      this.pendingWorkTurnDone.length = 0;
       this.log.error("AUTH_REJECTED received — machine key rejected, not reconnecting");
       this.opts.onAuthRejected?.();
       return;

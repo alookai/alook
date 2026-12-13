@@ -153,6 +153,15 @@ export async function handleHumanSend(
   if (!resolved.ok) return Response.json({ error: resolved.error }, { status: resolved.status })
 
   const target = resolved.value.target
+  if (target.kind === "work_thread") {
+    return Response.json(
+      { error: "use /api/work/threads/[id]/send for work threads" },
+      { status: 400 },
+    )
+  }
+  if (clientNonce?.startsWith("srv:")) {
+    return Response.json({ error: "invalid clientNonce" }, { status: 400 })
+  }
   let attachmentIds = Array.isArray(body.attachments)
     ? (body.attachments as unknown[]).filter((x): x is string => typeof x === "string")
     : []
@@ -276,6 +285,9 @@ export async function sendHumanForwardedMessage(
     contract: CommunityContract
   },
 ): Promise<Response> {
+  if (params.clientNonce?.startsWith("srv:")) {
+    return Response.json({ error: "invalid clientNonce" }, { status: 400 })
+  }
   const created = await createCommunityMessage(deps, {
     authorId: params.authorId,
     authorKind: "human",
