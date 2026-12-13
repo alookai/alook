@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto"
-import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path"
 import { createRequire } from "node:module"
 import ts from "typescript"
+
+export const DEV_ZONE_HEADER = "x-alook-dev-zone"
 
 export const LOCAL_WORKER_ENDPOINTS = Object.freeze({
   main: Object.freeze({
@@ -21,6 +24,71 @@ export const LOCAL_WORKER_ENDPOINTS = Object.freeze({
     persistTo: ".wrangler/state",
   }),
 })
+
+export function mainWorkerConfigPaths({ withWsDo = false, withApi = false, routerConfigPath } = {}) {
+  const configs = []
+  if (withApi) {
+    if (!routerConfigPath) throw new Error("routerConfigPath is required when withApi is enabled")
+    configs.push(routerConfigPath)
+  }
+  configs.push("wrangler.toml")
+  if (withApi) configs.push("../api/wrangler.toml")
+  if (withWsDo) configs.push("../ws-do/wrangler.toml", "../queue-worker/wrangler.toml")
+  return configs
+}
+
+export function createDevZoneRouterConfig(parentDir = tmpdir()) {
+  const dir = mkdtempSync(resolve(parentDir, "alook-dev-zone-router-"))
+  const entryPath = resolve(dir, "router.mjs")
+  const configPath = resolve(dir, "wrangler.toml")
+  writeFileSync(
+    entryPath,
+    [
+      `const ZONE_HEADER = ${JSON.stringify(DEV_ZONE_HEADER)}`,
+      "export default {",
+      "  async fetch(request, env) {",
+      "    const zone = request.headers.get(ZONE_HEADER)",
+      "    const headers = new Headers(request.headers)",
+      "    headers.delete(ZONE_HEADER)",
+      '    const forwarded = new Request(request, { headers, redirect: "manual" })',
+      '    return zone === "api"',
+      "      ? env.API_WORKER.fetch(forwarded)",
+      "      : env.WEB_WORKER.fetch(forwarded)",
+      "  },",
+      "}",
+      "",
+    ].join("\n"),
+    "utf8",
+  )
+  writeFileSync(
+    configPath,
+    [
+      'name = "alook-dev-zone-router"',
+      'main = "router.mjs"',
+      'compatibility_date = "2026-09-07"',
+      "",
+      "[[services]]",
+      'binding = "WEB_WORKER"',
+      'service = "alook-web"',
+      "",
+      "[[services]]",
+      'binding = "API_WORKER"',
+      'service = "alook-api"',
+      "",
+    ].join("\n"),
+    "utf8",
+  )
+  let cleaned = false
+  return {
+    dir,
+    configPath,
+    cleanup() {
+      if (cleaned) return
+      cleaned = true
+      rmSync(dir, { recursive: true, force: true })
+    },
+  }
+}
 
 export function wranglerDevArgs(configPaths, endpoint) {
   const configs = Array.isArray(configPaths) ? configPaths : [configPaths]

@@ -1,7 +1,11 @@
+import { existsSync, readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import {
+  createDevZoneRouterConfig,
+  DEV_ZONE_HEADER,
   exactWorkerDevArgs,
   LOCAL_WORKER_ENDPOINTS,
+  mainWorkerConfigPaths,
   workerDevArgs,
 } from "./dev-zone-processes.mjs"
 
@@ -70,5 +74,56 @@ describe("development zone Worker processes", () => {
       "9229",
       "--show-interactive-dev-session=false",
     ])
+  })
+
+  it("keeps main, api, ws-do and queue consumer in one exact Wrangler runtime when --with-api is enabled", () => {
+    const router = createDevZoneRouterConfig()
+    try {
+      expect(existsSync(router.configPath)).toBe(true)
+      const configText = readFileSync(router.configPath, "utf8")
+      expect(configText).toContain('service = "alook-web"')
+      expect(configText).toContain('service = "alook-api"')
+      expect(DEV_ZONE_HEADER).toBe("x-alook-dev-zone")
+
+      const configs = mainWorkerConfigPaths({
+        withWsDo: true,
+        withApi: true,
+        routerConfigPath: router.configPath,
+      })
+      expect(configs).toEqual([
+        router.configPath,
+        "wrangler.toml",
+        "../api/wrangler.toml",
+        "../ws-do/wrangler.toml",
+        "../queue-worker/wrangler.toml",
+      ])
+      expect(exactWorkerDevArgs("/wrangler/bin/wrangler.js", configs, LOCAL_WORKER_ENDPOINTS.main)).toEqual([
+        "/wrangler/bin/wrangler.js",
+        "dev",
+        "--config",
+        router.configPath,
+        "--config",
+        "wrangler.toml",
+        "--config",
+        "../api/wrangler.toml",
+        "--config",
+        "../ws-do/wrangler.toml",
+        "--config",
+        "../queue-worker/wrangler.toml",
+        "--local",
+        "--persist-to",
+        ".wrangler/state",
+        "--ip",
+        "127.0.0.1",
+        "--port",
+        "3001",
+        "--inspector-port",
+        "9229",
+        "--show-interactive-dev-session=false",
+      ])
+    } finally {
+      router.cleanup()
+    }
+    expect(existsSync(router.dir)).toBe(false)
   })
 })

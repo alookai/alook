@@ -374,7 +374,7 @@ describe("session-auth WebCrypto Better Auth verification", () => {
     ).toEqual({ kind: "none" })
 
     mockGetSessionWithUserByToken
-      .mockRejectedValueOnce(new Error("transient"))
+      .mockRejectedValueOnce(new Error("D1_ERROR: SQLITE_BUSY_SNAPSHOT: database is locked"))
       .mockResolvedValueOnce({
         sessionId: "sess_1",
         userId: "user_1",

@@ -1,4 +1,4 @@
-import { queries, type Database } from "@alook/shared"
+import { queries, withD1Retry, type Database } from "@alook/shared"
 
 export const API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE = "private, max-age=31536000, immutable"
 export const API_BUFFERED_ATTACHMENT_MAX_BYTES = 8 * 1024 * 1024
@@ -180,10 +180,9 @@ export async function authorizeAttachment(
   db: Database,
   attachmentId: string,
 ) {
-  const row = await queries.communityAttachment.getReadableAttachmentById(
-    db,
-    attachmentId,
-    actor.userId,
+  const row = await withD1Retry(
+    () => queries.communityAttachment.getReadableAttachmentById(db, attachmentId, actor.userId),
+    { route: "community/attachment-media" },
   )
   return row ? { ok: true as const, row } : { ok: false as const }
 }

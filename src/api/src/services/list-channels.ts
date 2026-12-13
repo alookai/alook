@@ -3,11 +3,14 @@ import {
   formatHandle,
   isServerOwner,
   queries,
+  withD1Retry,
   type ChannelListItem,
   type CommunityCliChannelGroup,
   type Database,
   type StoredChannelType,
 } from "@alook/shared"
+
+const SERVERS_CHANNELS_RETRY_OPTS = { route: "community/servers-channels" }
 
 export function serverIconUrl(server: { id: string; icon: string | null }): string | null {
   if (!server.icon) return null
@@ -21,8 +24,14 @@ export async function buildServerChannelGroups(
   includeResourceIds = false,
 ): Promise<CommunityCliChannelGroup[]> {
   const [rows, categories] = await Promise.all([
-    queries.communityChannel.listChannelsForMember(db, server.id, memberUserId),
-    queries.communityCategory.listCategoriesByServer(db, server.id),
+    withD1Retry(
+      () => queries.communityChannel.listChannelsForMember(db, server.id, memberUserId),
+      SERVERS_CHANNELS_RETRY_OPTS,
+    ),
+    withD1Retry(
+      () => queries.communityCategory.listCategoriesByServer(db, server.id),
+      SERVERS_CHANNELS_RETRY_OPTS,
+    ),
   ])
 
   const categoryById = new Map<
@@ -78,7 +87,10 @@ export async function buildGroupDmChannelGroups(
   memberUserId: string,
   includeResourceIds = false,
 ): Promise<CommunityCliChannelGroup[]> {
-  const groupDms = await queries.communityGroupDm.listGroupDMs(db, memberUserId)
+  const groupDms = await withD1Retry(
+    () => queries.communityGroupDm.listGroupDMs(db, memberUserId),
+    SERVERS_CHANNELS_RETRY_OPTS,
+  )
   if (groupDms.length === 0) return []
   const channels: ChannelListItem[] = groupDms.map((group) => {
     const fallbackName =
@@ -111,7 +123,10 @@ export async function listBotServerChannels(
   botUserId: string,
 ): Promise<ApiBotChannelsSummary> {
   const [servers, groupDmGroups] = await Promise.all([
-    queries.communityServer.listUserServers(db, botUserId),
+    withD1Retry(
+      () => queries.communityServer.listUserServers(db, botUserId),
+      SERVERS_CHANNELS_RETRY_OPTS,
+    ),
     buildGroupDmChannelGroups(db, botUserId, true),
   ])
 

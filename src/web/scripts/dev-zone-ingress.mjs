@@ -1,6 +1,8 @@
 import http from "node:http"
 import { STATUS_CODES } from "node:http"
 
+export const DEV_ZONE_HEADER = "x-alook-dev-zone"
+
 export const ZONE_BACKENDS = Object.freeze({
   main: Object.freeze({ hostname: "127.0.0.1", port: 3001 }),
   blog: Object.freeze({ hostname: "127.0.0.1", port: 3002 }),
@@ -84,10 +86,11 @@ function targetForRequest(request, backends, options = {}) {
   return backends[zone] ?? backends.main
 }
 
-function forwardedHeaders(request, publicPort) {
+function forwardedHeaders(request, publicPort, extraHeaders) {
   const headers = { ...request.headers }
   const publicHost = request.headers.host ?? `127.0.0.1:${publicPort}`
 
+  delete headers[DEV_ZONE_HEADER]
   headers.host = publicHost
   headers["x-forwarded-host"] = publicHost
   headers["x-forwarded-port"] = String(publicPort)
@@ -95,6 +98,12 @@ function forwardedHeaders(request, publicPort) {
   // explicit HTTP forwarding protocol as a canonical HTTPS redirect, which
   // would otherwise loop back to the same local URL.
   headers["x-forwarded-proto"] = "https"
+
+  if (extraHeaders) {
+    for (const [name, value] of Object.entries(extraHeaders)) {
+      headers[name.toLowerCase()] = value
+    }
+  }
 
   return headers
 }
@@ -138,7 +147,7 @@ export function createZoneIngress({
       port: target.port,
       method: request.method,
       path: request.url,
-      headers: forwardedHeaders(request, port),
+      headers: forwardedHeaders(request, port, target.headers),
     })
 
     proxy.on("response", (backendResponse) => {
@@ -170,7 +179,7 @@ export function createZoneIngress({
       port: target.port,
       method: request.method,
       path: request.url,
-      headers: forwardedHeaders(request, port),
+      headers: forwardedHeaders(request, port, target.headers),
     })
 
     proxy.on("upgrade", (backendResponse, backendSocket, backendHead) => {

@@ -6,6 +6,7 @@ import {
   API_EXACT_ROUTES,
   BLOG_ROUTE_PREFIXES,
   createZoneIngress,
+  DEV_ZONE_HEADER,
   selectZone,
 } from "./dev-zone-ingress.mjs"
 
@@ -292,5 +293,66 @@ describe("development zone selection", () => {
     expect(wsUpgrade).toContain("101 Switching Protocols")
     expect(wsUpgrade).toContain("X-Owner: api")
     expect(wsUpgrade).toContain("X-Path: /api/ws/user?userId=u1")
+  })
+
+  it("supports shared-port single-runtime api dispatch via header while stripping client-supplied zone headers", async () => {
+    const shared = http.createServer((request, response) => {
+      const zone = request.headers[DEV_ZONE_HEADER] ?? "main"
+      response.writeHead(200, { "content-type": "application/json", "x-resolved-zone": String(zone) })
+      response.end(JSON.stringify({ zone, url: request.url }))
+    })
+    shared.on("upgrade", (request, socket, head) => {
+      const zone = request.headers[DEV_ZONE_HEADER] ?? "main"
+      socket.write(
+        `HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nX-Resolved-Zone: ${zone}\r\n\r\n`,
+      )
+      if (head.length > 0) socket.write(head)
+      socket.pipe(socket)
+    })
+
+    const sharedPort = await listen(shared)
+    const blogPort = await listen(http.createServer())
+    const ingress = createZoneIngress({
+      port: 0,
+      backends: {
+        main: { hostname: "127.0.0.1", port: sharedPort },
+        blog: { hostname: "127.0.0.1", port: blogPort },
+        api: { hostname: "127.0.0.1", port: sharedPort, headers: { [DEV_ZONE_HEADER]: "api" } },
+      },
+    })
+    await ingress.listen()
+    closers.push(() => ingress.close())
+    const ingressPort = (ingress.server.address() as AddressInfo).port
+
+    const apiRes = await fetch(`http://127.0.0.1:${ingressPort}/api/health`)
+    expect(apiRes.headers.get("x-resolved-zone")).toBe("api")
+
+    // A client attempting to spoof the internal dev-zone header on a main route must be stripped.
+    const spoofedMain = await fetch(`http://127.0.0.1:${ingressPort}/api/community/channels/c1/attachments`, {
+      method: "POST",
+      headers: { [DEV_ZONE_HEADER]: "api" },
+    })
+    expect(spoofedMain.headers.get("x-resolved-zone")).toBe("main")
+
+    const wsUpgrade = await new Promise<string>((resolve, reject) => {
+      const socket = net.createConnection({ host: "127.0.0.1", port: ingressPort })
+      let received = ""
+      socket.setTimeout(2_000, () => reject(new Error("shared-port ws upgrade timed out")))
+      socket.on("connect", () => {
+        socket.write(
+          `GET /api/ws/user?userId=u2 HTTP/1.1\r\nHost: 127.0.0.1:${ingressPort}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\nping`,
+        )
+      })
+      socket.on("data", (chunk) => {
+        received += chunk.toString()
+        if (received.includes("ping")) {
+          socket.end()
+          resolve(received)
+        }
+      })
+      socket.on("error", reject)
+    })
+    expect(wsUpgrade).toContain("101 Switching Protocols")
+    expect(wsUpgrade).toContain("X-Resolved-Zone: api")
   })
 })

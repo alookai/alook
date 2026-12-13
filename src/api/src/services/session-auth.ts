@@ -1,4 +1,4 @@
-import { queries, type Database } from "@alook/shared"
+import { queries, withD1Retry, type Database } from "@alook/shared"
 import { createLogger } from "@alook/shared/logger"
 
 const log = createLogger({ service: "api-session-auth" })
@@ -340,17 +340,12 @@ export async function resolveHumanSession(
   }
 
   let row: Awaited<ReturnType<typeof queries.session.getSessionWithUserByToken>> = null
-  let lastErr: unknown
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      row = await queries.session.getSessionWithUserByToken(deps.primaryDb, verifiedToken)
-      lastErr = undefined
-      break
-    } catch (err) {
-      lastErr = err
-    }
-  }
-  if (lastErr) {
+  try {
+    row = await withD1Retry(
+      () => queries.session.getSessionWithUserByToken(deps.primaryDb, verifiedToken),
+      { route: "api-session-auth" },
+    )
+  } catch {
     return { kind: "error" }
   }
   if (!row) {
