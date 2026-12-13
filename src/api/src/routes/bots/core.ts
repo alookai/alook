@@ -17,7 +17,7 @@ import {
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { validateJson } from "../../middleware/validation"
-import { buildBotAvatarKey, isOwnedBotAvatarObjectKey } from "../../services/bot-avatar-media"
+import { buildBotAvatarKey, isOwnedBotAvatarObjectKey } from "../../services/media-cleanup"
 import {
   fanOutBotIdentityUpdate,
   fanOutBotPresenceUpdate,

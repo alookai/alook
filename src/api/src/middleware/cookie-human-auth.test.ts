@@ -6,8 +6,9 @@ import {
 } from "@alook/shared"
 import { Hono } from "hono"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { requireCookieHumanAuth } from "./auth"
 import { communityResponseMiddleware } from "./community-contract"
-import { isCookieHumanSameOrigin, requireCookieHumanAuth } from "./cookie-human-auth"
+import { isCookieHumanSameOrigin } from "../services/session-auth"
 import type { AppEnv } from "../types"
 
 const mockGetSessionWithUserByToken = vi.fn()

@@ -9,15 +9,14 @@ import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import { API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "../../services/attachment-media"
 import {
-  buildBotAvatarKey,
-  ensureBotAvatarAliasPresent,
+  ensureAvatarAliasPresent,
   handleBotAvatarUpload,
-  isOwnedBotAvatarObjectKey,
   persistUploadedBotAvatar,
-  scheduleBotAvatarMediaReconciliation,
-} from "../../services/bot-avatar-media"
+  scheduleAvatarMediaReconciliation,
+} from "../../services/avatar-media"
 import { fanOutBotIdentityUpdate } from "../../services/bot-fanout"
 import { getDb, getPrimaryDb } from "../../services/db"
+import { buildBotAvatarKey, isOwnedBotAvatarObjectKey } from "../../services/media-cleanup"
 import { getConditionalMediaResponse } from "../../services/r2-conditional-media"
 import type { AppEnv } from "../../types"
 import { makeFanoutDeps, tryGetExecutionCtx } from "../route-helpers"
@@ -102,16 +101,16 @@ export const botsAvatarRoutes = new Hono<AppEnv>()
     if (persisted.kind === "not_found") return c.json({ error: "bot not found" }, 404)
     if (persisted.kind === "failed") return c.json({ error: "internal error" }, 500)
 
-    if (!(await ensureBotAvatarAliasPresent(db, c.env.COMMUNITY_MEDIA, botId))) {
+    if (!(await ensureAvatarAliasPresent(db, c.env.COMMUNITY_MEDIA, { kind: "bot", id: botId }))) {
       log.warn("community_bot_avatar_alias_unavailable", { phase: "before_response" })
       return c.json({ error: "internal error" }, 500)
     }
-    void scheduleBotAvatarMediaReconciliation(
+    void scheduleAvatarMediaReconciliation(
       db,
       c.env.COMMUNITY_MEDIA,
       tryGetExecutionCtx(c),
       {
-        botId,
+        subject: { kind: "bot", id: botId },
         candidates: [persisted.previousObjectKey, persisted.avatarObjectKey],
       },
     )

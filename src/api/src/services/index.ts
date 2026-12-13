@@ -1,4 +1,38 @@
 export {
+  deleteAccountStorage,
+  executeAccountDeletion,
+  type ApiAccountDeletionEnv,
+  type ApiExecuteAccountDeletionResult,
+} from "./account-deletion"
+export {
+  ApiBillingError,
+  closeAccountBilling,
+  type ApiStripeEnv,
+} from "./account-deletion-billing"
+export {
+  deletionChallengeId,
+  deletionChallengeIdentifier,
+  generateDeletionOtp,
+  getAuthOtpRateLimitPolicy,
+  restoreVerifiedDeletionCode,
+  sendAccountDeletionOtpEmail,
+  sendDeletionCode,
+  verifyDeletionCode,
+  type ApiDeletionChallengeEnv,
+  type ApiSendDeletionCodeResult,
+  type ApiVerifiedDeletionChallenge,
+  type ApiVerifyDeletionCodeResult,
+} from "./account-deletion-challenge"
+export {
+  ApiAppleAuthConfigurationError,
+  generateAppleClientSecret,
+  resolveAppleAuthConfig,
+  revokeProviderAccount,
+  unsubscribeResendContact,
+  type ApiAppleAuthConfig,
+  type ApiProviderRevocationEnv,
+} from "./account-deletion-providers"
+export {
   API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
   API_BUFFERED_ATTACHMENT_MAX_BYTES,
   API_MEDIA_RANGE_MAX_BYTES,
@@ -10,7 +44,12 @@ export {
   resolveMediaContentType,
   type ApiParsedByteRange,
 } from "./attachment-media"
-export { readCommunityResourceBundle } from "./attention-resources"
+export {
+  hydrateAttentionResources,
+  readCommunityResourceBundle,
+  type ApiPrefetchedBundleChannel,
+  type ApiPrefetchedBundleMessage,
+} from "./attention-resources"
 export { hashAutomationSecret, newAutomationSecret } from "./automation-crypto"
 export {
   inviteAutomationFriend,
@@ -26,6 +65,16 @@ export {
   type ApiAutomationSetupRunnerContext,
 } from "./automation-setup"
 export {
+  cleanupAvatarCandidate,
+  ensureAvatarAliasPresent,
+  handleBotAvatarUpload,
+  handleUserAvatarUpload,
+  persistUploadedBotAvatar,
+  scheduleAvatarMediaReconciliation,
+  type ApiAvatarSubject,
+  type ApiBotAvatarPersistenceOutcome,
+} from "./avatar-media"
+export {
   resolveBotActor,
   resolveOwnedBotActor,
   type ApiResolveBotActorOptions,
@@ -40,6 +89,7 @@ export {
   type ApiCompleteBotCreationResult,
   type ApiResourceCreationContext,
 } from "./bot-creation"
+export { applyBotAckCursors, mergeAckCursorResults } from "./bot-inbox-ack"
 export {
   pushBatchResetToMachine,
   pushBotEventToMachine,
@@ -88,12 +138,23 @@ export {
 export {
   broadcastDeliveriesSafe,
   broadcastToUserSafe,
+  fanOutIdentityUpdate,
+  fanOutProfileUpdate,
+  fanOutStatusUpdate,
   fanOutToChannel,
   fanOutToServerMembers,
   fanOutToUsers,
   publishServerMemberLeaves,
   type ApiFanoutDeps,
 } from "./fanout"
+export {
+  parseGroupDmName,
+  postGroupDmSystemMessage,
+  serializeGroupDmConversation,
+  validateGroupDmInvitees,
+  type ApiGroupDmNameResult,
+  type ApiInviteeValidationResult,
+} from "./group-dm"
 export { getApiHealthPayload } from "./health"
 export {
   API_HTML_PREVIEW_CSP,
@@ -115,11 +176,15 @@ export {
 export {
   API_COMMUNITY_MEDIA_DELETE_BATCH_SIZE,
   buildBotAvatarKey,
+  buildBotAvatarObjectKey,
   buildServerIconKey,
+  buildUserAvatarKey,
+  buildUserAvatarObjectKey,
   communityMediaCleanupErrorCategory,
   deleteCommunityMediaObjects,
   isOwnedBotAvatarObjectKey,
   isOwnedServerIconKey,
+  isOwnedUserAvatarObjectKey,
   scheduleCommunityMediaCleanup,
   type ApiMediaCleanupErrorCategory,
   type ApiMediaCleanupWarning,
@@ -203,10 +268,32 @@ export {
   readCommunityResourceProfiles,
   type ApiHydratedMessageContext,
   type ApiMessagePayloadRow,
+  type ApiPrefetchedMessageContext,
   type ApiReactionSummary,
   type ApiResourceProfileReader,
   type ApiWsMessageContext,
 } from "./message-payload"
+export {
+  allowedExternalAvatarUrl,
+  avatarInitial,
+  fetchExternalAvatarImage,
+  hashProviderToken,
+  notificationDeviceInstallationIdSchema,
+  notificationDeviceRegistrationSchema,
+  notificationDeviceUnregistrationSchema,
+  projectOwnerDiagnosticReport,
+  PUSH_INSTALLATION_ID_HEADER,
+  readAnalyticsConsent,
+  type ApiAnalyticsConsentDecision,
+  type ApiOwnerDiagnosticReportSource,
+} from "./misc-domain"
+export {
+  buildChannelNotificationSettingResult,
+  buildServerNotificationSettingResult,
+  resolveBotChannelId,
+  resolveBotServerId,
+  resolveNotificationSettingByRef,
+} from "./notification-settings"
 export {
   annotateRestrictedPrivateChannelMembers,
   canCommunicateInServerChannel,
@@ -261,6 +348,29 @@ export {
 } from "./rate-limit"
 export { getAccountReadState, parseSinceRevision } from "./read-state"
 export {
+  parseChannelRefDestination,
+  resolveChannelRefTarget,
+  resolveChannelRefTargetsBatch,
+  type ApiChannelRefResources,
+  type ApiChannelRefTarget,
+  type ApiChannelRefTargetResult,
+} from "./channel-ref-target"
+export {
+  resolveMessageRefForBot,
+  resolveTargetErrorResponse,
+  type ApiResolveMessageRefResult,
+} from "./resolve-ref"
+export {
+  buildScheduleOccurrences,
+  hydrateScheduleEvents,
+  listHouseholdCreators,
+  normalizeHandleInput,
+  parseFullMessageRef,
+  parseScheduleRange,
+  scheduleOwnerUserId,
+  validateScheduleFields,
+} from "./schedule"
+export {
   addOwnedBotToServer,
   completeServerSetupApproval,
   createServerForUser,
@@ -275,6 +385,7 @@ export {
   ApiUploadTooLargeError,
   handleServerIconUpload,
   readUploadFormDataWithMeta,
+  uploadCommunityImageFile,
   type ApiReadUploadFormDataResult,
   type ApiServerIconUploadResult,
 } from "./server-icon-upload"
@@ -282,6 +393,8 @@ export {
   API_SESSION_ACCOUNT_HEADER,
   API_SESSION_ACCOUNT_MISMATCH_HEADER,
   buildClearAuthCookies,
+  buildClearSessionDataCookies,
+  isCookieHumanSameOrigin,
   parseCookieHeader,
   resolveHumanSession,
   verifyCompactSessionDataCookie,

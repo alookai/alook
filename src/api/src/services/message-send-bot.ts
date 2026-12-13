@@ -10,6 +10,7 @@ import {
   type CommunityCliAckResponse,
 } from "@alook/shared"
 import { flattenError } from "zod"
+import { applyBotAckCursors, mergeAckCursorResults } from "./bot-inbox-ack"
 import { createMessageWithThread } from "./create-channels"
 import { fanOutToUsers } from "./fanout"
 import {
@@ -17,8 +18,6 @@ import {
   getCommunityMessageReplay,
 } from "./message-create"
 import {
-  applyBotAckCursors,
-  mergeAckCursorResults,
   mergeSerializedEmbeds,
   prepareBotDecisionCard,
   preparePagePublication,

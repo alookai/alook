@@ -9,8 +9,18 @@ import { channelsRoutes } from "./routes/channels"
 import { daemonRoutes } from "./routes/daemon"
 import { friendsRoutes } from "./routes/friends"
 import { healthRoutes } from "./routes/health"
+import { invitesRoutes } from "./routes/invites"
 import { machinesRoutes } from "./routes/machines"
 import { messagesRoutes } from "./routes/messages"
+import {
+  analyticsRoutes,
+  channelRefRoutes,
+  diagnosticsRoutes,
+  platformRoutes,
+  shareImageRoutes,
+} from "./routes/misc"
+import { notificationsDevicesRoutes } from "./routes/notifications-devices"
+import { scheduleRoutes } from "./routes/schedule"
 import { serversRoutes } from "./routes/servers"
 import { usersRoutes } from "./routes/users"
 import type { AppEnv } from "./types"
@@ -32,6 +42,14 @@ const app = new Hono<AppEnv>()
   .route("/community/daemon", daemonRoutes)
   .route("/community/machines", machinesRoutes)
   .route("/community/automation", automationRoutes)
+  .route("/community/invites", invitesRoutes)
+  .route("/community/notifications", notificationsDevicesRoutes)
+  .route("/community/schedule", scheduleRoutes)
+  .route("/community/channel-ref", channelRefRoutes)
+  .route("/community/share-image", shareImageRoutes)
+  .route("/community/analytics", analyticsRoutes)
+  .route("/community/diagnostics", diagnosticsRoutes)
+  .route("/community/platform", platformRoutes)
 
 export type AppType = typeof app
 export { app }

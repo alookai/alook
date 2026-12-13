@@ -20,14 +20,50 @@ import {
   type Database,
 } from "@alook/shared"
 import { serverIconUrl } from "./list-channels"
+import { requireChannelAccess } from "./permissions"
+import { resolveTargetForMember } from "./resolve-ref"
 
 const MAX_BATCH_CHANNEL_REFS = 100
+const MAX_BATCH_CONCURRENCY = 6
+
+export interface ApiChannelRefResources {
+  servers: CommunityServerResource[]
+  channels: CommunityChannelResource[]
+}
+
+export interface ApiChannelRefTarget {
+  server: { id: string; name: string } | null
+  channel: { id: string; name: string; parentChannelId: string | null }
+}
+
+export type ApiChannelRefTargetResult =
+  | { target: ApiChannelRefTarget; resources?: ApiChannelRefResources }
+  | { error: 400 | 403 | 404 }
 
 function asciiNoCase(value: string): string {
   return value.replace(/[A-Z]/g, (char) => char.toLowerCase())
 }
 
-function parseChannelRefDestination(ref: string) {
+async function mapBounded<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return []
+  const results = new Array<R>(items.length)
+  let next = 0
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const index = next++
+        results[index] = await fn(items[index]!)
+      }
+    }),
+  )
+  return results
+}
+
+export function parseChannelRefDestination(ref: string) {
   try {
     const parsed = parseRef(ref)
     if (parsed.server === DM_SERVER) return null
@@ -87,7 +123,7 @@ function serverResourceFromRow(
   })
 }
 
-async function resolveChannelRefTargetsBatch(
+export async function resolveChannelRefTargetsBatch(
   db: Database,
   viewerId: string,
   rawRefs: readonly string[],
@@ -153,8 +189,10 @@ async function resolveChannelRefTargetsBatch(
   >[number]
   const parentByServerAndName = new Map<string, ParentAccessEntry>()
   if (channelNamesByServerId.size > 0) {
-    const parentBatches = await Promise.all(
-      [...channelNamesByServerId.entries()].map(([serverId, names]) =>
+    const parentBatches = await mapBounded(
+      [...channelNamesByServerId.entries()],
+      MAX_BATCH_CONCURRENCY,
+      ([serverId, names]) =>
         withD1Retry(
           () =>
             queries.communityChannel.resolveTopLevelChannelsForRefBatch(db, serverId, viewerId, [
@@ -162,7 +200,6 @@ async function resolveChannelRefTargetsBatch(
             ]),
           { route: "community/messages:refs-channels" },
         ),
-      ),
     )
     for (const batch of parentBatches) {
       for (const entry of batch) {
@@ -283,14 +320,15 @@ async function resolveChannelRefTargetsBatch(
   }
 
   if (pendingThreads.length > 0) {
-    const rootBatches = await Promise.all(
-      [...seqsByParentChannelId.entries()].map(([parentChannelId, seqs]) =>
+    const rootBatches = await mapBounded(
+      [...seqsByParentChannelId.entries()],
+      MAX_BATCH_CONCURRENCY,
+      ([parentChannelId, seqs]) =>
         withD1Retry(
           () =>
             queries.communityMessage.listMessagesByChannelAndSeqs(db, parentChannelId, [...seqs]),
           { route: "community/messages:refs-roots" },
         ),
-      ),
     )
     const rootIdByChannelAndSeq = new Map<string, string>()
     const rootIdsByParentChannelId = new Map<string, Set<string>>()
@@ -311,8 +349,10 @@ async function resolveChannelRefTargetsBatch(
       Awaited<ReturnType<typeof queries.communityChannel.listChildChannelsByParentMessageIds>>[number]
     >()
     if (rootIdsByParentChannelId.size > 0) {
-      const threadBatches = await Promise.all(
-        [...rootIdsByParentChannelId.entries()].map(([parentChannelId, messageIds]) =>
+      const threadBatches = await mapBounded(
+        [...rootIdsByParentChannelId.entries()],
+        MAX_BATCH_CONCURRENCY,
+        ([parentChannelId, messageIds]) =>
           withD1Retry(
             () =>
               queries.communityChannel.listChildChannelsByParentMessageIds(
@@ -323,7 +363,6 @@ async function resolveChannelRefTargetsBatch(
               ),
             { route: "community/messages:refs-threads" },
           ),
-        ),
       )
       for (const batch of threadBatches) {
         for (const thread of batch) {
@@ -387,4 +426,138 @@ export function resolveMessagePageRefs(
     }
   }
   return resolveChannelRefTargetsBatch(db, viewerId, rawRefs)
+}
+
+export async function resolveChannelRefTarget(
+  db: Database,
+  userId: string,
+  ref: string,
+): Promise<ApiChannelRefTargetResult> {
+  const destination = parseChannelRefDestination(ref)
+  if (!destination) return { error: 400 }
+
+  if (typeof (db as { select?: unknown })?.select === "function") {
+    const batch = await resolveChannelRefTargetsBatch(db, userId, [destination.ref])
+    const outcome = batch.resolvedRefs[0]
+    if (!outcome || outcome.status === "missing") return { error: 404 }
+    if (outcome.status === "forbidden") return { error: 403 }
+    if (outcome.status !== "ready") return { error: 404 }
+    const channel = batch.channels.find((c) => c.id === outcome.channelId)
+    if (!channel) return { error: 404 }
+    if (destination.isGroup) {
+      const parentChannel = channel.parentChannelId
+        ? batch.channels.find((c) => c.id === channel.parentChannelId)
+        : channel
+      const groupDisplayName = parentChannel?.name || "Group"
+      const channelName =
+        channel.id === parentChannel?.id ? groupDisplayName : (channel.name ?? groupDisplayName)
+      return {
+        target: {
+          server: null,
+          channel: { id: channel.id, name: channelName, parentChannelId: channel.parentChannelId },
+        },
+        resources: { servers: [], channels: batch.channels },
+      }
+    }
+    const server = outcome.serverId
+      ? batch.servers.find((s) => s.id === outcome.serverId)
+      : undefined
+    const serverName = server?.name ?? destination.serverName
+    return {
+      target: {
+        server: { id: outcome.serverId!, name: serverName },
+        channel: { id: channel.id, name: channel.name ?? "", parentChannelId: channel.parentChannelId },
+      },
+      ...(server
+        ? { resources: { servers: [{ ...server, position: 0 }], channels: batch.channels } }
+        : {}),
+    }
+  }
+
+  const base = await resolveTargetForMember(
+    db,
+    userId,
+    formatRef({ server: destination.server, channel: destination.channel }),
+  )
+  if ("error" in base) return { error: base.error }
+  if (base.kind !== "channel") return { error: 400 }
+  const parentAccess = await requireChannelAccess(db, base.channelId, userId)
+  if (!parentAccess.ok) return { error: 403 }
+  const parentChannel = parentAccess.value.channel
+  let channel = parentChannel
+  let role = parentAccess.value.member.role
+  if (destination.threadRootSeq !== undefined) {
+    if (destination.threadRootSeq === 0) return { error: 404 }
+    const root = await withD1Retry(
+      () =>
+        queries.communityMessage.getMessageByChannelAndSeq(
+          db,
+          { channelId: parentChannel.id },
+          destination.threadRootSeq!,
+        ),
+      { route: "community/channel-ref:root" },
+    )
+    if (!root) return { error: 404 }
+    const thread = await withD1Retry(
+      () => queries.communityChannel.getThreadChannelByParentMessage(db, parentChannel.id, root.id),
+      { route: "community/channel-ref:thread" },
+    )
+    if (!thread) return { error: 404 }
+    const access = await requireChannelAccess(db, thread.id, userId)
+    if (!access.ok) return { error: 403 }
+    channel = access.value.channel
+    role = access.value.member.role
+  }
+  if (destination.isGroup) {
+    const rawChannels = channel.id === parentChannel.id ? [channel] : [parentChannel, channel]
+    let groupDisplayName = parentChannel.name
+    if (!groupDisplayName) {
+      const members = await withD1Retry(
+        () => queries.communityGroupDm.listGroupDmMembersWithMeta(db, parentChannel.id),
+        { route: "community/channel-ref:group-members" },
+      )
+      groupDisplayName =
+        members
+          .slice(0, 3)
+          .map((m) => m.name)
+          .filter(Boolean)
+          .join(", ") || "Group"
+    }
+    const channelName =
+      channel.id === parentChannel.id ? groupDisplayName : (channel.name ?? groupDisplayName)
+    return {
+      target: {
+        server: null,
+        channel: { id: channel.id, name: channelName, parentChannelId: channel.parentChannelId },
+      },
+      resources: {
+        servers: [],
+        channels: rawChannels.map((raw) => communityChannelResourceFromStorage(raw)),
+      },
+    }
+  }
+  const serverRow = await withD1Retry(
+    () => queries.communityServer.getServer(db, channel.serverId!),
+    { route: "community/channel-ref:server" },
+  )
+  const serverName = serverRow?.name ?? destination.serverName
+  const channels = new Map<string, CommunityChannelResource>()
+  const rawChannels = channel.id === parentChannel.id ? [channel] : [parentChannel, channel]
+  let resources: ApiChannelRefResources | undefined
+  if (serverRow) {
+    for (const raw of rawChannels) {
+      channels.set(raw.id, communityChannelResourceFromStorage(raw))
+    }
+    resources = {
+      servers: [serverResourceFromRow(serverRow, 0, role)],
+      channels: [...channels.values()],
+    }
+  }
+  return {
+    target: {
+      server: { id: channel.serverId!, name: serverName },
+      channel: { id: channel.id, name: channel.name, parentChannelId: channel.parentChannelId },
+    },
+    ...(resources ? { resources } : {}),
+  }
 }

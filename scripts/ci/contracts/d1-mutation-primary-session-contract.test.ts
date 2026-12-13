@@ -292,6 +292,10 @@ const INTENTIONAL_PRIMARY_GET_ALLOWLIST: Readonly<Record<string, string>> = {
     "Primary-authoritative stateless server list + unread/mention badges immediately after writes",
   "src/api/src/routes/users.ts:GET:/me/read-state":
     "Monotonic sinceRevision read-state delta sync requires primary to prevent unread regression",
+  "src/api/src/routes/users/dms.ts:GET:/me/dms":
+    "Primary-authoritative stateless DM/Group-DM unread & block state immediately after writes",
+  "src/api/src/routes/users/inbox.ts:GET:/me/attention":
+    "Primary-authoritative stateless unread/attention snapshot after PUT /read and POST /inbox/ack",
   "src/web/src/app/api/community/automation/access-codes/route.ts:GET":
     "Primary-authoritative security credential listing after access-code create/revoke",
   "src/web/src/app/api/community/billing/route.ts:GET":

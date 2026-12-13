@@ -63,7 +63,12 @@ vi.mock("@alook/shared", async () => {
   }
 })
 
-import { requireCommunityActor, requireHumanAuth } from "./auth"
+import {
+  optionalHumanAuth,
+  requireCommunityActor,
+  requireCookieHumanAuth,
+  requireHumanAuth,
+} from "./auth"
 import { communityResponseMiddleware } from "./community-contract"
 
 const SECRET = "auth-middleware-test-secret"
@@ -92,6 +97,12 @@ function buildApp() {
       "/community/work-thread-allowed",
       requireCommunityActor({ allowWorkThreadMachine: true }),
       (c) => c.json(c.get("actor")!, 200),
+    )
+    .post("/community/cookie-human", requireCookieHumanAuth(), (c) =>
+      c.json(c.get("humanAuth")!, 200),
+    )
+    .get("/community/optional", optionalHumanAuth(), (c) =>
+      c.json({ userId: c.get("humanAuth")?.userId ?? null }, 200),
     )
 }
 
@@ -449,5 +460,108 @@ describe("Hono community auth middleware", () => {
       machineId: "machine_1",
       workThreadId: "wt_1",
     })
+  })
+
+  it("enforces requireCookieHumanAuth CSRF, no Authorization, live session, and invalid cookie clear", async () => {
+    const app = buildApp()
+
+    const crossOrigin = await app.request(
+      "https://alook.ai/api/community/cookie-human",
+      {
+        method: "POST",
+        headers: { Origin: "https://evil.example", Cookie: cookieFor("tok_1"), ...VALID_CONTRACT },
+      },
+      testEnv,
+    )
+    expect(crossOrigin.status).toBe(403)
+
+    const withAuthHeader = await app.request(
+      "https://alook.ai/api/community/cookie-human",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://alook.ai",
+          Authorization: "Bearer something",
+          Cookie: cookieFor("tok_1"),
+          ...VALID_CONTRACT,
+        },
+      },
+      testEnv,
+    )
+    expect(withAuthHeader.status).toBe(401)
+
+    const okRes = await app.request(
+      "https://alook.ai/api/community/cookie-human",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://alook.ai",
+          Cookie: cookieFor("tok_1"),
+          ...VALID_CONTRACT,
+        },
+      },
+      testEnv,
+    )
+    expect(okRes.status).toBe(200)
+
+    mockGetSessionWithUserByToken.mockResolvedValueOnce({
+      sessionId: "sess_del",
+      userId: "user_1",
+      email: "alice@example.test",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      isBot: false,
+      deletedAt: "2026-12-01T00:00:00.000Z",
+    })
+    const deletedRes = await app.request(
+      "https://alook.ai/api/community/cookie-human",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://alook.ai",
+          Cookie: cookieFor("tok_1"),
+          ...VALID_CONTRACT,
+        },
+      },
+      testEnv,
+    )
+    expect(deletedRes.status).toBe(401)
+    expect(deletedRes.headers.getSetCookie().length).toBeGreaterThanOrEqual(4)
+  })
+
+  it("allows anonymous and authenticated callers through optionalHumanAuth while clearing invalid sessions", async () => {
+    const app = buildApp()
+
+    const anon = await app.request(
+      "https://alook.ai/api/community/optional",
+      { headers: VALID_CONTRACT },
+      testEnv,
+    )
+    expect(anon.status).toBe(200)
+    await expect(anon.json()).resolves.toEqual({ userId: null })
+
+    const signedIn = await app.request(
+      "https://alook.ai/api/community/optional",
+      { headers: { Cookie: cookieFor("tok_1"), ...VALID_CONTRACT } },
+      testEnv,
+    )
+    expect(signedIn.status).toBe(200)
+    await expect(signedIn.json()).resolves.toEqual({ userId: "user_1" })
+
+    mockGetSessionWithUserByToken.mockResolvedValueOnce({
+      sessionId: "sess_bot",
+      userId: "bot_1",
+      email: "bot@bots.local",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      isBot: true,
+      deletedAt: null,
+    })
+    const invalidDegraded = await app.request(
+      "https://alook.ai/api/community/optional",
+      { headers: { Cookie: cookieFor("tok_bot"), ...VALID_CONTRACT } },
+      testEnv,
+    )
+    expect(invalidDegraded.status).toBe(200)
+    await expect(invalidDegraded.json()).resolves.toEqual({ userId: null })
+    expect(invalidDegraded.headers.getSetCookie().length).toBeGreaterThanOrEqual(4)
   })
 })

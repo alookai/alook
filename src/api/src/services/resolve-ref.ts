@@ -35,6 +35,15 @@ export interface ApiResolveTargetOpts {
   fanoutDeps?: ApiFanoutDeps
 }
 
+export function resolveTargetErrorResponse(
+  resolved: Extract<ApiTargetResolution, { error: 400 | 403 | 404 }>,
+): Response {
+  return Response.json(
+    { error: resolved.message, ...(resolved.hint ? { hint: resolved.hint } : {}) },
+    { status: resolved.error },
+  )
+}
+
 export async function resolveTargetForMember(
   db: Database,
   userId: string,
