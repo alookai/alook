@@ -180,7 +180,7 @@ function ThreadRowInner({
         data-section={section}
         data-active={active ? "true" : undefined}
         data-testid={rowTestId}
-        className="flex min-h-9 w-full items-center gap-2 rounded-md bg-sidebar-accent/50 px-2 py-1 sm:min-h-7.5"
+        className="flex min-h-7.5 w-full items-center gap-2 rounded-md bg-sidebar-accent/50 px-2 py-0.5 sm:py-1"
       >
         <span className="flex size-3.5 shrink-0 items-center justify-center">
           <ProviderLogo provider={thread.runtime} className="size-3.5 opacity-75" />
@@ -208,7 +208,7 @@ function ThreadRowInner({
               onCancelRename()
             }
           }}
-          className="h-7 min-w-0 flex-1 border-0 bg-transparent px-0 text-xs font-medium text-foreground shadow-none focus-visible:ring-0"
+          className="h-6.5 min-w-0 flex-1 border-0 bg-transparent px-0 text-xs font-medium text-foreground shadow-none focus-visible:ring-0 sm:h-7"
         />
       </div>
     )
@@ -231,7 +231,7 @@ function ThreadRowInner({
         data-testid={rowTestId}
         onActivate={onActivate}
         className={cn(
-          "flex min-h-9 w-full items-center gap-2 rounded-md px-2 py-1 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7.5",
+          "flex min-h-7.5 w-full items-center gap-2 rounded-md px-2 py-0.5 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:py-1",
           active && !secondaryActive
             ? "bg-sidebar-accent text-foreground"
             : active && secondaryActive
@@ -307,7 +307,7 @@ function ThreadRowInner({
         tooltip={isArchived ? "Unarchive thread" : "Archive thread"}
         data-testid={variant === "canonical" ? `work-thread-archive-action-${thread.channelId}` : undefined}
         onClick={() => onToggleArchive(thread)}
-        className="pointer-events-none absolute right-0.5 size-8 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover/thread:pointer-events-auto group-hover/thread:opacity-100 group-focus-within/thread:pointer-events-auto group-focus-within/thread:opacity-100 sm:right-1.5 sm:size-5"
+        className="pointer-events-none absolute right-0.5 size-7 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover/thread:pointer-events-auto group-hover/thread:opacity-100 group-focus-within/thread:pointer-events-auto group-focus-within/thread:opacity-100 sm:right-1.5 sm:size-5"
       >
         {isArchived ? <ArchiveRestore className="size-3.5" /> : <Archive className="size-3.5" />}
       </IconButton>
@@ -660,7 +660,7 @@ export const DraftThreadRow = memo(function DraftThreadRow({
       data-draft="true"
       data-testid="work-draft-sidebar-row"
       onActivate={handleActivate}
-      className="flex min-h-9 w-full items-center gap-2 rounded-md bg-sidebar-accent px-2 py-1 text-left text-foreground transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7.5"
+      className="flex min-h-7.5 w-full items-center gap-2 rounded-md bg-sidebar-accent px-2 py-0.5 text-left text-foreground transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:py-1"
     >
       <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
         <Pointer className="size-3.5" aria-hidden="true" />
@@ -794,7 +794,7 @@ export const ProjectHeaderRow = memo(function ProjectHeaderRow({
           }
         >
           {dropLineSide && <DropLine side={dropLineSide} />}
-          <div className="group flex min-h-9 min-w-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent/60 hover:text-foreground sm:min-h-7.5">
+          <div className="group flex min-h-7.5 min-w-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent/60 hover:text-foreground">
             <button
               type="button"
               data-dnd-drag-activator=""
@@ -802,7 +802,7 @@ export const ProjectHeaderRow = memo(function ProjectHeaderRow({
               onClick={() => {
                 if (!suppressClick()) onToggleCollapse(project.id)
               }}
-              className="flex min-h-9 min-w-0 flex-1 items-center gap-2 py-1 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7.5"
+              className="flex min-h-7.5 min-w-0 flex-1 items-center gap-2 py-0.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:py-1"
             >
               <ChevronRight
                 className={cn(
@@ -863,7 +863,7 @@ export const ProjectHeaderRow = memo(function ProjectHeaderRow({
                 size="icon-xs"
                 tooltip={`New thread in ${project.name}`}
                 disabled={createDisabled}
-                className="-mr-1 hidden size-8 shrink-0 text-muted-foreground group-focus-within:inline-flex group-hover:inline-flex hover:text-foreground sm:-mr-0.75 sm:size-5"
+                className="-mr-1 hidden size-7 shrink-0 text-muted-foreground group-focus-within:inline-flex group-hover:inline-flex hover:text-foreground sm:-mr-0.75 sm:size-5"
                 onClick={() => onNewThread(project)}
               >
                 <Plus className="size-3.5" />

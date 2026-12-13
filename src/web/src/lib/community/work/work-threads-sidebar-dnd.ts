@@ -606,28 +606,31 @@ export function estimateWorkSidebarItemSize(
     case "pinned-header":
     case "projects-header":
     case "scratch-header":
+      if (isMobile) return item.hasTopGap ? 32 : 28
+      return item.hasTopGap ? 38 : 30
     case "archived-header":
-      if (isMobile) return item.hasTopGap ? 42 : 34
+      if (isMobile) return item.hasTopGap ? 34 : 28
       return item.hasTopGap ? 38 : 30
     case "pinned-drop-zone":
     case "archived-drop-zone":
+      if (isMobile) return item.hasTopGap ? 36 : 32
       return item.hasTopGap ? 42 : 34
     case "projects-empty":
     case "scratch-empty":
-      return isMobile ? 38 : 34
+      return isMobile ? 32 : 34
     case "project-header":
     case "project-draft":
     case "project-thread":
     case "scratch-draft":
-      return isMobile ? 38 : 32
+      return 32
     case "scratch-thread":
-      return multiMachine && item.thread.machineId ? 40 : (isMobile ? 38 : 32)
+      return multiMachine && item.thread.machineId ? (isMobile ? 37 : 40) : 32
     case "working-thread":
     case "pinned-thread":
     case "archived-thread":
-      return 40
+      return isMobile ? 37 : 40
     case "project-cap-toggle":
     case "scratch-cap-toggle":
-      return isMobile ? 34 : 30
+      return 30
   }
 }

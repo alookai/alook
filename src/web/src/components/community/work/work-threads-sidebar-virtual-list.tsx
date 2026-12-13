@@ -151,7 +151,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
   const estimateSize = useCallback(
     (index: number) => {
       const item = flatItems[index]
-      return item ? estimateWorkSidebarItemSize(item, props.multiMachine, isMobile) : (isMobile ? 38 : 32)
+      return item ? estimateWorkSidebarItemSize(item, props.multiMachine, isMobile) : 32
     },
     [flatItems, isMobile, props.multiMachine],
   )
@@ -256,7 +256,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
             <button
               type="button"
               onClick={props.onOpenAddProject}
-              className="flex min-h-9 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground sm:min-h-8"
+              className="flex min-h-7.5 w-full items-center gap-2 rounded-md px-2 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground sm:min-h-8 sm:py-1"
             >
               <FolderPlus className="size-3.5 shrink-0 opacity-75" />
               <span>Add a folder…</span>
@@ -355,7 +355,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
               type="button"
               onClick={() => props.onToggleCap(item.projectId)}
               className={cn(
-                "flex min-h-8 w-full items-center rounded-md px-2 text-left text-xs font-medium transition-colors hover:bg-sidebar-accent/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-7 sm:min-h-0",
+                "flex h-7 min-h-7 w-full items-center rounded-md px-2 text-left text-xs font-medium transition-colors hover:bg-sidebar-accent/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                 item.mode === "more" ? "text-muted-foreground/80" : "text-muted-foreground/75",
               )}
             >
@@ -380,7 +380,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
               type="button"
               disabled={props.createDisabled || !props.hasDefaultMachine}
               onClick={props.onNewScratchThread}
-              className="flex min-h-9 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground disabled:opacity-50 sm:min-h-8"
+              className="flex min-h-7.5 w-full items-center gap-2 rounded-md px-2 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground disabled:opacity-50 sm:min-h-8 sm:py-1"
             >
               <Plus className="size-3.5 shrink-0 opacity-75" />
               <span>{props.hasDefaultMachine ? "Start a quick idea…" : "Connect a machine first…"}</span>
@@ -422,7 +422,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
               type="button"
               onClick={() => props.onToggleScratchExpanded(item.mode === "more")}
               className={cn(
-                "flex min-h-8 w-full items-center rounded-md px-2 text-left text-xs font-medium transition-colors hover:bg-sidebar-accent/40 hover:text-foreground sm:h-7 sm:min-h-0",
+                "flex h-7 min-h-7 w-full items-center rounded-md px-2 text-left text-xs font-medium transition-colors hover:bg-sidebar-accent/40 hover:text-foreground",
                 item.mode === "more" ? "text-muted-foreground/80" : "text-muted-foreground/75",
               )}
             >

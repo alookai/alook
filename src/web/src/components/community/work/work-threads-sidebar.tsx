@@ -467,7 +467,7 @@ function WorkThreadsSidebarBody({
       </header>
 
       {showFilterBar && !isPending && !isError && (
-        <div className="flex shrink-0 items-center gap-1.5 px-2 pt-2 pb-1">
+        <div className="flex shrink-0 items-center gap-1.5 px-2 pt-1.5 pb-0.5 sm:pt-2 sm:pb-1">
           <div className="relative flex min-w-0 flex-1 items-center">
             <Search className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground/70" aria-hidden="true" />
             <input
@@ -477,7 +477,7 @@ function WorkThreadsSidebarBody({
               placeholder="Filter threads…"
               aria-label="Filter threads"
               data-testid="work-threads-filter-input"
-              className="h-8 min-h-8 w-full rounded-md border border-border/70 bg-background/60 pr-8 pl-7 text-xs text-foreground placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none sm:h-7 sm:min-h-0 sm:pr-6"
+              className="h-7.5 min-h-7.5 w-full rounded-md border border-border/70 bg-background/60 pr-7 pl-7 text-xs text-foreground placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none sm:h-7 sm:min-h-0 sm:pr-6"
             />
             {searchQuery.length > 0 && (
               <IconButton
@@ -486,7 +486,7 @@ function WorkThreadsSidebarBody({
                 size="icon-xs"
                 tooltip="Clear filter"
                 onClick={() => setSearchQuery("")}
-                className="absolute right-0.5 size-7 text-muted-foreground hover:text-foreground sm:right-1 sm:size-5"
+                className="absolute right-0.5 size-6 text-muted-foreground hover:text-foreground sm:right-1 sm:size-5"
               >
                 <X className="size-3" />
               </IconButton>
@@ -499,7 +499,7 @@ function WorkThreadsSidebarBody({
               data-testid="work-threads-running-filter"
               onClick={() => setRunningOnly((prev) => !prev)}
               className={cn(
-                "inline-flex h-8 min-h-8 shrink-0 items-center gap-1 rounded-md border px-2.5 font-mono text-xs tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-7 sm:min-h-0 sm:px-2",
+                "inline-flex h-7.5 min-h-7.5 shrink-0 items-center gap-1 rounded-md border px-2 font-mono text-xs tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-7 sm:min-h-0",
                 runningOnly
                   ? "border-(--status-online)/50 bg-(--status-online)/15 text-(--status-online)"
                   : "border-border/70 bg-background/50 text-muted-foreground hover:text-foreground",
@@ -522,7 +522,7 @@ function WorkThreadsSidebarBody({
           <ScrollAreaViewport
             ref={scrollViewportRef}
             data-testid="work-threads-sidebar-scroll"
-            className="min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 pt-2 pb-4"
+            className="min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 pt-1 pb-3 sm:pt-2 sm:pb-4"
           >
             <ScrollAreaContent className="flex min-h-full shrink-0 flex-col">
               {isError ? (

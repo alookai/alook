@@ -59,8 +59,8 @@ export const ProjectsSectionHeaderRow = memo(function ProjectsSectionHeaderRow({
   onOpenAddProject: () => void
 }) {
   return (
-    <div className={cn("pb-0.5", hasTopGap && "pt-2")}>
-      <div data-slot="dm-sidebar-contacts-header" className="flex min-h-8 items-center justify-between px-2 py-0.5 text-xs font-semibold text-muted-foreground/80 select-none sm:min-h-7">
+    <div className={cn("pb-0.5", hasTopGap && "pt-1 sm:pt-2")}>
+      <div data-slot="dm-sidebar-contacts-header" className="flex min-h-6.5 items-center justify-between px-2 py-0 text-xs font-semibold text-muted-foreground/80 select-none sm:min-h-7 sm:py-0.5">
         <span>Folders</span>
         <IconButton
           type="button"
@@ -68,7 +68,7 @@ export const ProjectsSectionHeaderRow = memo(function ProjectsSectionHeaderRow({
           size="icon-xs"
           data-testid="work-add-project-button"
           tooltip="Add folder"
-          className="-mr-1 size-7 rounded-md text-muted-foreground hover:text-foreground sm:-mr-1.25 sm:size-6"
+          className="-mr-1.25 size-6 rounded-md text-muted-foreground hover:text-foreground"
           onClick={onOpenAddProject}
         >
           <FolderPlus className="size-3.5" />
@@ -87,7 +87,7 @@ export const PinnedSectionHeaderRow = memo(function PinnedSectionHeaderRow({
 }) {
   const { connectDropZone, isOver } = useWorkSidebarDropZone({ target: PINNED_ZONE_TARGET })
   return (
-    <div className={cn("pb-0.5", hasTopGap && "pt-2")}>
+    <div className={cn("pb-0.5", hasTopGap && "pt-1 sm:pt-2")}>
       <div
         ref={connectDropZone}
         data-testid="work-pinned-section"
@@ -95,7 +95,7 @@ export const PinnedSectionHeaderRow = memo(function PinnedSectionHeaderRow({
         data-drop-over={isOver ? "true" : undefined}
         data-slot="dm-sidebar-contacts-header"
         className={cn(
-          "flex min-h-8 items-center justify-between rounded-md px-2 py-0.5 text-xs font-semibold text-muted-foreground/80 transition-colors select-none sm:min-h-7",
+          "flex min-h-6.5 items-center justify-between rounded-md px-2 py-0 text-xs font-semibold text-muted-foreground/80 transition-colors select-none sm:min-h-7 sm:py-0.5",
           isOver && "bg-primary/5 ring-1 ring-primary/50",
         )}
       >
@@ -109,14 +109,14 @@ export const PinnedSectionHeaderRow = memo(function PinnedSectionHeaderRow({
 export const PinnedDropZoneRow = memo(function PinnedDropZoneRow({ hasTopGap }: { hasTopGap: boolean }) {
   const { connectDropZone, isOver } = useWorkSidebarDropZone({ target: PINNED_ZONE_TARGET })
   return (
-    <div className={cn("pb-0.5", hasTopGap && "pt-2")}>
+    <div className={cn("pb-0.5", hasTopGap && "pt-1 sm:pt-2")}>
       <div
         ref={connectDropZone}
         data-testid="work-pinned-drop-zone"
         data-drop-zone="pinned"
         data-drop-over={isOver ? "true" : undefined}
         className={cn(
-          "flex min-h-8 items-center gap-1.5 rounded-md border border-dashed px-2 py-1 text-xs transition-colors",
+          "flex min-h-7.5 items-center gap-1.5 rounded-md border border-dashed px-2 py-0.5 text-xs transition-colors sm:min-h-8 sm:py-1",
           isOver
             ? "border-primary bg-primary/10 text-foreground ring-1 ring-primary/50"
             : "border-border/80 bg-muted/20 text-muted-foreground",
@@ -142,7 +142,7 @@ export const ScratchSectionHeaderRow = memo(function ScratchSectionHeaderRow({
 }) {
   const { connectDropZone, isOver } = useWorkSidebarDropZone({ target: SCRATCH_ZONE_TARGET })
   return (
-    <div className={cn("pb-0.5", hasTopGap && "pt-2")}>
+    <div className={cn("pb-0.5", hasTopGap && "pt-1 sm:pt-2")}>
       <div
         ref={connectDropZone}
         data-testid="work-scratch-section"
@@ -150,7 +150,7 @@ export const ScratchSectionHeaderRow = memo(function ScratchSectionHeaderRow({
         data-drop-over={isOver ? "true" : undefined}
         data-slot="dm-sidebar-contacts-header"
         className={cn(
-          "flex min-h-8 items-center justify-between rounded-md px-2 py-0.5 text-xs font-semibold text-muted-foreground/80 transition-colors select-none sm:min-h-7",
+          "flex min-h-6.5 items-center justify-between rounded-md px-2 py-0 text-xs font-semibold text-muted-foreground/80 transition-colors select-none sm:min-h-7 sm:py-0.5",
           isOver && "bg-primary/5 ring-1 ring-primary/50",
         )}
       >
@@ -163,7 +163,7 @@ export const ScratchSectionHeaderRow = memo(function ScratchSectionHeaderRow({
           tooltip={hasDefaultMachine ? "New idea" : "Connect a machine first"}
           tooltipWhenDisabled
           disabled={createDisabled || !hasDefaultMachine}
-          className="-mr-1 size-7 rounded-md text-muted-foreground hover:text-foreground sm:-mr-1.25 sm:size-6"
+          className="-mr-1.25 size-6 rounded-md text-muted-foreground hover:text-foreground"
           onClick={onNewThread}
         >
           <Plus className="size-3.5" />
@@ -186,7 +186,7 @@ export const ArchivedSectionHeaderRow = memo(function ArchivedSectionHeaderRow({
 }) {
   const { connectDropZone, isOver } = useWorkSidebarDropZone({ target: ARCHIVED_ZONE_TARGET })
   return (
-    <div className={cn(hasTopGap && "pt-2 pb-0.5")}>
+    <div className={cn(hasTopGap && "pt-1 pb-0.5 sm:pt-2")}>
       <div
         ref={connectDropZone}
         data-testid="work-archived-section"
@@ -203,7 +203,7 @@ export const ArchivedSectionHeaderRow = memo(function ArchivedSectionHeaderRow({
           data-testid="work-archived-toggle"
           data-slot="dm-sidebar-contacts-header"
           onClick={onToggleOpen}
-          className="flex min-h-8 w-full items-center justify-between rounded-md px-2 py-1 text-left text-xs font-semibold text-muted-foreground/80 transition-colors hover:bg-sidebar-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7"
+          className="flex min-h-7 w-full items-center justify-between rounded-md px-2 py-0.5 text-left text-xs font-semibold text-muted-foreground/80 transition-colors hover:bg-sidebar-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:py-1"
         >
           <span className="inline-flex items-center gap-2">
             <ChevronRight
@@ -224,14 +224,14 @@ export const ArchivedSectionHeaderRow = memo(function ArchivedSectionHeaderRow({
 export const ArchivedDropZoneRow = memo(function ArchivedDropZoneRow({ hasTopGap }: { hasTopGap: boolean }) {
   const { connectDropZone, isOver } = useWorkSidebarDropZone({ target: ARCHIVED_ZONE_TARGET })
   return (
-    <div className={cn("pb-0.5", hasTopGap && "pt-2")}>
+    <div className={cn("pb-0.5", hasTopGap && "pt-1 sm:pt-2")}>
       <div
         ref={connectDropZone}
         data-testid="work-archived-drop-zone"
         data-drop-zone="archived"
         data-drop-over={isOver ? "true" : undefined}
         className={cn(
-          "flex min-h-8 items-center gap-1.5 rounded-md border border-dashed px-2 py-1 text-xs transition-colors",
+          "flex min-h-7.5 items-center gap-1.5 rounded-md border border-dashed px-2 py-0.5 text-xs transition-colors sm:min-h-8 sm:py-1",
           isOver
             ? "border-primary bg-primary/10 text-foreground ring-1 ring-primary/50"
             : "border-border/80 bg-muted/20 text-muted-foreground",

@@ -125,7 +125,7 @@ describe("WorkThreadsSidebar (Route B)", () => {
     const projectButton = view.getByText("alook").closest("button")
     expect(projectButton?.className).toContain("min-w-0")
     expect(projectButton?.className).toContain("flex-1")
-    expect(projectButton?.className).toContain("min-h-9")
+    expect(projectButton?.className).toContain("min-h-7.5")
     // Sidebar top header matches ChannelSidebar header (h-12 px-2 border-b, inner px-2 + font-brand 1.75rem Workbench, sm:size-7 ghost + button)
     const topHeader = view.container.querySelector('[data-slot="work-threads-sidebar-header"]')!
     expect(topHeader.tagName).toBe("HEADER")
@@ -160,7 +160,7 @@ describe("WorkThreadsSidebar (Route B)", () => {
     const row1 = view.getByTestId("work-thread-row-ch_wt_1")
     expect(row1).toHaveAttribute("data-slot", "work-thread-row")
     expect(row1).toHaveAttribute("data-active", "true")
-    expect(row1.classList.contains("min-h-9")).toBe(true)
+    expect(row1.classList.contains("min-h-7.5")).toBe(true)
     // No jumping Working shelf: active running thread stays stably highlighted in its folder
     expect(view.queryByTestId("work-working-shelf")).toBeNull()
     expect(view.queryByTestId("work-working-row-ch_wt_1")).toBeNull()
@@ -367,10 +367,10 @@ describe("WorkThreadsSidebar (Route B)", () => {
     fireEvent.click(view.getByText("beta").closest("button")!)
     expect(view.getByTestId("work-project-waiting-proj_b")).toHaveTextContent("1")
 
-    // Archived bottom drawer toggle shares section header slot & compact 32px mobile height
+    // Archived bottom drawer toggle shares section header slot & compact 28px height
     const archivedToggle = view.getByTestId("work-archived-toggle")
     expect(archivedToggle).toHaveAttribute("data-slot", "dm-sidebar-contacts-header")
-    expect(archivedToggle.classList.contains("min-h-8")).toBe(true)
+    expect(archivedToggle.classList.contains("min-h-7")).toBe(true)
     expect(archivedToggle).toHaveAttribute("aria-expanded", "false")
     // Archived drawer starts collapsed (aria-hidden) and expands smoothly on click
     expect(view.getByTestId("work-archived-section")).toHaveAttribute("data-drop-zone", "archived")
