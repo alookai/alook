@@ -1,11 +1,10 @@
-import { constantTimeStringEqual } from "./bot-webhook-crypto"
+import { constantTimeStringEqual } from "../bot-webhook-crypto"
 import {
   asNumber,
   asString,
   extFromContentType,
   isRecord,
   readBoundedResponseBytes,
-  type ApiCloudImReplyTarget,
   type ApiParsedInboundImMedia,
   type ApiParsedInboundImMessage,
 } from "./bot-im-shared"
@@ -211,43 +210,6 @@ export function parseTelegramInboundUpdate(
         ...(messageThreadId !== undefined ? { messageThreadId } : {}),
       },
     },
-  }
-}
-
-export async function sendTelegramMessage(
-  botToken: string,
-  target: Extract<ApiCloudImReplyTarget, { platform: "telegram" }>,
-  text: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string }> {
-  try {
-    const res = await telegramApiCall<{ ok?: boolean; description?: string; result?: { message_id?: number } }>(
-      botToken,
-      "sendMessage",
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          chat_id: target.chatId,
-          text,
-          ...(target.messageThreadId !== undefined
-            ? { message_thread_id: target.messageThreadId }
-            : {}),
-          ...(target.replyToMessageId !== undefined
-            ? { reply_to_message_id: target.replyToMessageId, allow_sending_without_reply: true }
-            : {}),
-        }),
-      },
-      "sendMessage",
-      fetchImpl,
-    )
-    if (!res.ok) return res
-    return {
-      ok: true,
-      messageId: res.json.result?.message_id !== undefined ? String(res.json.result.message_id) : null,
-    }
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Telegram send failed" }
   }
 }
 

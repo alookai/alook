@@ -8,7 +8,7 @@ import {
   API_GA4_SESSION_ID_METADATA,
 } from "../analytics-consent"
 import { getOffers, requireOffer } from "./catalog"
-import { ApiBillingError, assertStripeMode, billingClient, billingOrigin, stripeId } from "./client"
+import { ApiBillingError, assertStripeMode, billingOrigin, stripeId } from "./client"
 import { currentSubscription, reconcileBilling } from "./reconcile"
 
 type BillingServiceEnv = Pick<
@@ -326,29 +326,4 @@ export async function cancelScheduledChange(
     }
   }
   return getBillingSummary(db, () => stripe, env, userId)
-}
-
-export async function closeAccountBilling(
-  db: Database,
-  env: Pick<ApiEnv, "STRIPE_SECRET_KEY">,
-  userId: string,
-) {
-  const row = await queries.billing.getBilling(db, userId)
-  if (!row) return
-  if (!row.customerId && !row.checkoutAttempt) return
-  const stripe = billingClient(env)
-  const session = await sessionForAttempt(stripe, env, row)
-  if (session?.status === "open") {
-    await stripe.checkout.sessions.expire(session.id)
-  } else if (
-    !session
-    && row.checkoutAttempt
-    && Date.now() / 1000 < row.checkoutAttempt.startedAt + 24 * 3600
-  ) {
-    throw new ApiBillingError("BILLING_CHECKOUT_UNRESOLVED", 503)
-  }
-  const subscription = await currentSubscription(stripe, env, row)
-  if (subscription && !["canceled", "incomplete_expired"].includes(subscription.status)) {
-    await stripe.subscriptions.cancel(subscription.id)
-  }
 }

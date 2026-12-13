@@ -9,15 +9,17 @@ import {
   DEV_EMAIL_WORKER_URL,
   isValidEmail,
   queries,
-  RATE_LIMITS,
   resolveMode,
   sanitizeCommunityName,
 } from "@alook/shared"
+import { getAuthOtpRateLimitPolicy } from "./account-deletion-challenge"
+import {
+  generateAppleClientSecret,
+  resolveAppleAuthConfig,
+} from "./account-deletion-providers"
 import {
   API_APPLE_ISSUER,
-  generateAppleClientSecret,
   mapAppleProfileToUser,
-  resolveAppleAuthConfig,
 } from "./apple-auth"
 import { appleOauthHardeningPlugin } from "./apple-oauth-hardening"
 import type { ApiExecutionContextLike } from "./broadcast"
@@ -34,10 +36,6 @@ import type { ApiEnv } from "../types"
 
 const log = createLogger({ service: "auth" })
 
-const DEFAULT_OTP_RATE_LIMIT_MAX = RATE_LIMITS["auth:otpSend"].max
-const DEFAULT_OTP_RATE_LIMIT_WINDOW_SEC = Math.round(
-  RATE_LIMITS["auth:otpSend"].windowMs / 1000,
-)
 const APP_REVIEW_OTP_PATTERN = /^\d{6}$/u
 const APP_REVIEW_OTP_UNAVAILABLE = "Verification code unavailable"
 const APP_REVIEW_RATE_LIMIT_KEY = "app-review"
@@ -153,25 +151,6 @@ function resolveAppReviewSignInOtp(
     throw new Error(APP_REVIEW_OTP_UNAVAILABLE)
   }
   return reviewOtp
-}
-
-function parsePositiveInt(raw: string | undefined, fallback: number): number {
-  if (!raw) return fallback
-  const n = Number.parseInt(raw, 10)
-  return Number.isFinite(n) && n > 0 ? n : fallback
-}
-
-export function getAuthOtpRateLimitPolicy(env: Pick<ApiBetterAuthEnv, "AUTH_OTP_RATE_LIMIT_MAX" | "AUTH_OTP_RATE_LIMIT_WINDOW_SEC">): {
-  max: number
-  windowMs: number
-} {
-  return {
-    max: parsePositiveInt(env.AUTH_OTP_RATE_LIMIT_MAX, DEFAULT_OTP_RATE_LIMIT_MAX),
-    windowMs: parsePositiveInt(
-      env.AUTH_OTP_RATE_LIMIT_WINDOW_SEC,
-      DEFAULT_OTP_RATE_LIMIT_WINDOW_SEC,
-    ) * 1000,
-  }
 }
 
 export async function sendOtpEmail(

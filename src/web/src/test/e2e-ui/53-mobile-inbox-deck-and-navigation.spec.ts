@@ -1115,6 +1115,7 @@ test.describe("mobile Inbox deck and navigation", () => {
     await expect(inboxSurface).toBeVisible()
 
     const activeSlot = bob.page.getByTestId(tid.inboxUnreadDeck).locator('[data-deck-slot="0"]')
+    await expect(activeSlot).toBeVisible()
     if (await activeSlot.getByTestId(tid.inboxUnreadCard(targetChId)).count() === 0) {
       await bob.page.getByTestId(tid.inboxDeckNext).click()
     }
@@ -1183,6 +1184,7 @@ test.describe("mobile Inbox deck and navigation", () => {
     await waitForElementMotion(mobileSurface)
 
     const mobileActiveSlot = mobileBob.page.getByTestId(tid.inboxUnreadDeck).locator('[data-deck-slot="0"]')
+    await expect(mobileActiveSlot).toBeVisible()
     if (await mobileActiveSlot.getByTestId(tid.inboxUnreadCard(targetChId)).count() === 0) {
       await mobileBob.page.getByTestId(tid.inboxDeckNext).click()
     }

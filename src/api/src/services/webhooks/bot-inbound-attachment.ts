@@ -1,7 +1,7 @@
 import { MAX_ATTACHMENT_SIZE_BYTES, queries, type Database } from "@alook/shared"
 import type { ApiEnv } from "../../types"
 import { withR2Retry } from "../r2-retry"
-import { bytesToHex } from "./bot-webhook-crypto"
+import { bytesToHex } from "../bot-webhook-crypto"
 
 async function putAttachmentContent(
   bucket: R2Bucket,

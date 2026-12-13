@@ -4,11 +4,26 @@ import { apiErrorHandler, requestIdMiddleware } from "./middleware/error-handler
 import { privateMediaCacheMiddleware } from "./middleware/private-media-cache"
 import { attachmentsRoutes } from "./routes/attachments"
 import { authRoutes } from "./routes/auth"
+import { automationRoutes } from "./routes/automation"
 import { billingRoutes } from "./routes/billing"
+import { botsRoutes } from "./routes/bots"
+import { channelsRoutes } from "./routes/channels"
+import { daemonRoutes } from "./routes/daemon"
 import { friendsRoutes } from "./routes/friends"
 import { healthRoutes } from "./routes/health"
 import { internalRoutes } from "./routes/internal"
+import { invitesRoutes } from "./routes/invites"
+import { machinesRoutes } from "./routes/machines"
 import { newsletterRoutes, pricingRoutes, privacyRoutes } from "./routes/marketing"
+import { messagesRoutes } from "./routes/messages"
+import {
+  analyticsRoutes,
+  channelRefRoutes,
+  diagnosticsRoutes,
+  platformRoutes,
+  shareImageRoutes,
+} from "./routes/misc"
+import { notificationsDevicesRoutes } from "./routes/notifications-devices"
 import { pagesRoutes } from "./routes/pages"
 import { publicPagesRoutes } from "./routes/public-pages"
 import {
@@ -16,6 +31,7 @@ import {
   desktopUpdateRoutes,
   releasesSyncRoutes,
 } from "./routes/releases"
+import { scheduleRoutes } from "./routes/schedule"
 import { serversRoutes } from "./routes/servers"
 import { stripeWebhookRoutes } from "./routes/stripe-webhook"
 import { usersRoutes } from "./routes/users"
@@ -33,9 +49,23 @@ const app = new Hono<AppEnv>()
   .route("/auth", authRoutes)
   .route("/ws", wsTokenRoutes)
   .route("/community/channels", attachmentsRoutes)
+  .route("/community/channels", channelsRoutes)
+  .route("/community/messages", messagesRoutes)
   .route("/community/users", usersRoutes)
   .route("/community/servers", serversRoutes)
   .route("/community/friends", friendsRoutes)
+  .route("/community/bots", botsRoutes)
+  .route("/community/daemon", daemonRoutes)
+  .route("/community/machines", machinesRoutes)
+  .route("/community/automation", automationRoutes)
+  .route("/community/invites", invitesRoutes)
+  .route("/community/notifications", notificationsDevicesRoutes)
+  .route("/community/schedule", scheduleRoutes)
+  .route("/community/channel-ref", channelRefRoutes)
+  .route("/community/share-image", shareImageRoutes)
+  .route("/community/analytics", analyticsRoutes)
+  .route("/community/diagnostics", diagnosticsRoutes)
+  .route("/community/platform", platformRoutes)
   .route("/community/pages", pagesRoutes)
   .route("/community/billing", billingRoutes)
   .route("/public/pages", publicPagesRoutes)

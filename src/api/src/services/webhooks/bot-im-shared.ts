@@ -4,27 +4,8 @@ import {
   type BotImConfig,
   type BotImProvider,
 } from "@alook/shared"
-import type { ApiEnv } from "../../types"
-import {
-  constantTimeStringEqual,
-  decryptBotWebhookSecret,
-} from "./bot-webhook-crypto"
-
-export type ApiOutboundImCreds =
-  | { platform: "telegram"; botToken: string }
-  | {
-      platform: "feishu"
-      appId: string
-      appSecret: string
-      verificationToken?: string | null
-      encryptKey?: string | null
-    }
-  | { platform: "slack"; botToken: string }
-
-export type ApiCloudImReplyTarget =
-  | { platform: "telegram"; chatId: string; replyToMessageId?: number; messageThreadId?: number }
-  | { platform: "feishu"; chatId: string; messageId?: string }
-  | { platform: "slack"; channel: string; threadTs?: string }
+import type { ApiCloudImReplyTarget } from "../bot-external-send"
+import { constantTimeStringEqual } from "../bot-webhook-crypto"
 
 export type ApiParsedInboundImMedia =
   | {
@@ -84,22 +65,6 @@ export function matchesImPairingCode(rawText: string, expectedCode: string): boo
   const match = /^(?:(?:\/(?:pair|start)|pair)(?:\s+|:))?(\d{6})$/i.exec(stripped)
   if (!match || !match[1]) return false
   return constantTimeStringEqual(match[1], expected)
-}
-
-export async function decryptOutboundImCreds(
-  env: Pick<ApiEnv, "ENCRYPTION_KEY" | "BETTER_AUTH_SECRET">,
-  encoded: string | null | undefined,
-): Promise<ApiOutboundImCreds | null> {
-  if (!encoded) return null
-  const raw = await decryptBotWebhookSecret(env, encoded)
-  if (!raw) return null
-  try {
-    const parsed = JSON.parse(raw) as ApiOutboundImCreds
-    if (!parsed || typeof parsed !== "object" || typeof parsed.platform !== "string") return null
-    return parsed
-  } catch {
-    return null
-  }
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

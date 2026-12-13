@@ -1,16 +1,30 @@
 import {
+  computeBotTriggerConnectionStatus,
   dispatchBotPrivateInboxEvent,
-  WS_EVENTS,
-  type BotAuditWakeBroadcastEvent,
+  type BotWebhookDelivery,
+  type BotWebhookLastDelivery,
+  type BotWebhookSummary,
   type Database,
   type StoredBotPrivateInboxEvent,
+  type StoredBotPrivateInboxSummary,
+  type StoredBotWebhook,
 } from "@alook/shared"
-import type { ApiEnv } from "../../types"
-import { pushBotEventToMachine } from "../bot-push"
-import { wsDoFetch } from "../ws-do-client"
+import { pushBotEventToMachine } from "./bot-push"
+import { broadcastBotAuditEvent } from "./bot-push-commands"
+import type { ApiWsDoEnv } from "./ws-do-client"
 
 const SECRET_VERSION = "v1"
 const REPLAY_TOLERANCE_SEC = 300
+
+export interface ApiWebhookSecretEnv {
+  ENCRYPTION_KEY?: string
+  BETTER_AUTH_SECRET?: string
+}
+
+export interface ApiBotTriggerMachineContext {
+  machineName?: string | null
+  machineOnline?: boolean | null
+}
 
 export function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
@@ -19,7 +33,7 @@ export function bytesToHex(bytes: Uint8Array): string {
 function hexToBytes(hex: string): Uint8Array | null {
   if (hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) return null
   const out = new Uint8Array(hex.length / 2)
-  for (let i = 0; i < out.length; i++) {
+  for (let i = 0; i < out.length; i += 1) {
     out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16)
   }
   return out
@@ -31,7 +45,7 @@ export function base64ToBytes(encoded: string): Uint8Array | null {
   try {
     const bin = atob(cleaned)
     const out = new Uint8Array(bin.length)
-    for (let i = 0; i < bin.length; i++) {
+    for (let i = 0; i < bin.length; i += 1) {
       out[i] = bin.charCodeAt(i)
     }
     return out
@@ -43,7 +57,7 @@ export function base64ToBytes(encoded: string): Uint8Array | null {
 function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false
   let diff = 0
-  for (let i = 0; i < a.length; i++) {
+  for (let i = 0; i < a.length; i += 1) {
     diff |= a[i]! ^ b[i]!
   }
   return diff === 0
@@ -88,12 +102,20 @@ function isTimestampWithinTolerance(tsSec: number, nowMs: number): boolean {
   return Math.abs(nowSec - tsSec) <= REPLAY_TOLERANCE_SEC
 }
 
+export function newBotWebhookToken(): string {
+  return `bwh_${bytesToHex(crypto.getRandomValues(new Uint8Array(32)))}`
+}
+
+export function newBotWebhookSigningSecret(): string {
+  return `whsec_${bytesToHex(crypto.getRandomValues(new Uint8Array(32)))}`
+}
+
 export async function hashBotWebhookToken(token: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))
   return bytesToHex(new Uint8Array(digest))
 }
 
-async function deriveSecretKey(env: Pick<ApiEnv, "ENCRYPTION_KEY" | "BETTER_AUTH_SECRET">): Promise<CryptoKey> {
+async function deriveSecretKey(env: ApiWebhookSecretEnv): Promise<CryptoKey> {
   const master = env.ENCRYPTION_KEY || env.BETTER_AUTH_SECRET
   if (!master) {
     throw new Error("Webhook secret encryption key unavailable")
@@ -109,7 +131,7 @@ async function deriveSecretKey(env: Pick<ApiEnv, "ENCRYPTION_KEY" | "BETTER_AUTH
 }
 
 export async function encryptBotWebhookSecret(
-  env: Pick<ApiEnv, "ENCRYPTION_KEY" | "BETTER_AUTH_SECRET">,
+  env: ApiWebhookSecretEnv,
   plaintext: string,
 ): Promise<string> {
   const key = await deriveSecretKey(env)
@@ -123,7 +145,7 @@ export async function encryptBotWebhookSecret(
 }
 
 export async function decryptBotWebhookSecret(
-  env: Pick<ApiEnv, "ENCRYPTION_KEY" | "BETTER_AUTH_SECRET">,
+  env: ApiWebhookSecretEnv,
   encoded: string,
 ): Promise<string | null> {
   const parts = encoded.split(":")
@@ -141,6 +163,110 @@ export async function decryptBotWebhookSecret(
     return new TextDecoder().decode(decrypted)
   } catch {
     return null
+  }
+}
+
+export function buildBotWebhookUrl(req: Pick<Request, "url">, token: string): string {
+  const origin = new URL(req.url).origin
+  return `${origin}/api/webhooks/bot/${token}`
+}
+
+function toBotWebhookLastDelivery(
+  row: StoredBotPrivateInboxSummary | StoredBotPrivateInboxEvent | null | undefined,
+): BotWebhookLastDelivery | null {
+  if (!row) return null
+  return {
+    id: row.id,
+    direction: row.direction,
+    senderId: row.senderId,
+    senderLabel: row.senderLabel,
+    chatLabel: row.chatLabel,
+    status: row.status,
+    eventType: row.eventType,
+    summary: row.summary,
+    lastError: row.lastError,
+    createdAt: new Date(row.createdAtMs).toISOString(),
+  }
+}
+
+export function toBotWebhookDelivery(row: StoredBotPrivateInboxEvent): BotWebhookDelivery {
+  return {
+    id: row.id,
+    webhookId: row.sourceId,
+    direction: row.direction,
+    senderId: row.senderId,
+    senderLabel: row.senderLabel,
+    chatLabel: row.chatLabel,
+    eventType: row.eventType,
+    summary: row.summary,
+    status: row.status,
+    lastError: row.lastError,
+    externalDeliveryId: row.dedupeKey,
+    createdAt: new Date(row.createdAtMs).toISOString(),
+    dispatchedAt: row.dispatchedAtMs !== null ? new Date(row.dispatchedAtMs).toISOString() : null,
+  }
+}
+
+export function toBotWebhookSummary(
+  row: StoredBotWebhook,
+  lastDelivery?: StoredBotPrivateInboxSummary | StoredBotPrivateInboxEvent | null,
+  machineContext?: ApiBotTriggerMachineContext,
+): BotWebhookSummary {
+  const hasSigningSecret = row.signingSecretEnc !== null
+  const hasOutboundCredentials = row.outboundCredsEnc !== null
+  const machineOnline =
+    machineContext?.machineOnline !== undefined ? machineContext.machineOnline : null
+  const connectionStatus = computeBotTriggerConnectionStatus({
+    provider: row.provider,
+    category: row.category,
+    transport: row.transport,
+    enabled: row.enabled,
+    hasSigningSecret,
+    hasOutboundCredentials,
+    config: row.config,
+    machineOnline,
+  })
+  const canShowPairing =
+    row.category === "im"
+    && row.transport === "cloud_webhook"
+    && row.config.accessPolicy === "allowlist"
+    && row.config.allowedSenders.length === 0
+  const pairingExpiresAtMs = row.config.pairingExpiresAtMs ?? null
+  const hasActivePairingCode =
+    canShowPairing
+    && Boolean(row.config.pairingCode)
+    && (pairingExpiresAtMs === null || pairingExpiresAtMs > Date.now())
+  return {
+    id: row.id,
+    botId: row.botUserId,
+    name: row.name,
+    provider: row.provider,
+    category: row.category,
+    transport: row.transport,
+    connectionStatus,
+    hasSigningSecret,
+    hasOutboundCredentials,
+    accessPolicy: row.config.accessPolicy,
+    allowedSenders: row.config.allowedSenders,
+    requireMentionInGroups: row.config.requireMentionInGroups,
+    pairingCode: hasActivePairingCode ? (row.config.pairingCode ?? null) : null,
+    pairingExpiresAt:
+      canShowPairing && pairingExpiresAtMs ? new Date(pairingExpiresAtMs).toISOString() : null,
+    botUsername: row.config.botUsername ?? null,
+    botAccountLabel: row.config.botAccountLabel ?? null,
+    region: row.config.region ?? null,
+    feishuAppId: row.config.feishuAppId ?? null,
+    machineName: machineContext?.machineName ?? null,
+    machineOnline,
+    daemonLastError: row.config.daemonLastError ?? null,
+    eventFilter: row.eventFilter,
+    instruction: row.instruction,
+    enabled: row.enabled,
+    lastTriggeredAt:
+      row.lastTriggeredAtMs !== null ? new Date(row.lastTriggeredAtMs).toISOString() : null,
+    createdAt: new Date(row.createdAtMs).toISOString(),
+    updatedAt: new Date(row.updatedAtMs).toISOString(),
+    lastDelivery: toBotWebhookLastDelivery(lastDelivery),
   }
 }
 
@@ -311,29 +437,9 @@ export async function readBoundedRawBody(
   return { ok: true, bytes, text: new TextDecoder().decode(bytes) }
 }
 
-async function broadcastBotAuditEvent(
-  env: ApiEnv,
-  event: BotAuditWakeBroadcastEvent,
-): Promise<void> {
-  const res = await wsDoFetch(
-    env,
-    "/internal/broadcast-bot-audit-event",
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(event),
-    },
-    { label: event.ownerUserId, type: WS_EVENTS.BOT_AUDIT_EVENT },
-  )
-  await res.body?.cancel().catch(() => undefined)
-  if (!res.ok) {
-    throw new Error(`audit broadcast failed: ${res.status}`)
-  }
-}
-
 export async function dispatchBotWebhookDelivery(
   db: Database,
-  env: ApiEnv,
+  env: ApiWsDoEnv,
   delivery: StoredBotPrivateInboxEvent,
 ): Promise<{
   outcome: "dispatched" | "pending" | "failed"

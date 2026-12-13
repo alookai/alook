@@ -1,3 +1,5 @@
+import type { ApiAnalyticsConsentDecision } from "./misc-domain"
+
 export const API_ANALYTICS_CONSENT_COOKIE = "alook_analytics_consent"
 export const API_ANALYTICS_CONSENT_PROOF_COOKIE = "alook_analytics_consent_proof"
 const API_ANALYTICS_CONSENT_VERSION = "v1"
@@ -8,8 +10,6 @@ export const API_GA4_CLIENT_ID_METADATA = "alook_ga_client_id"
 export const API_GA4_SESSION_ID_METADATA = "alook_ga_session_id"
 export const API_GA4_CONSENT_REVISION_METADATA = "alook_ga_consent_revision"
 export const API_GA4_CONSENT_STATUS_METADATA = "alook_ga_consent_status"
-
-export type ApiAnalyticsConsentDecision = "granted" | "denied"
 
 const GA4_SESSION_COOKIE = `_ga_${API_GA4_MEASUREMENT_ID.slice(2).replaceAll("-", "_")}`
 const encoder = new TextEncoder()

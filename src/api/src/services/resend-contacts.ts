@@ -5,7 +5,7 @@ const log = createLogger({ service: "resend-contacts" })
 const NEW_SIGNUPS_SEGMENT_ID = "6701946e-a7e2-442b-8fa5-aba379a81248"
 const API_BLOG_NEWSLETTER_SEGMENT_ID = "f0addb32-6c99-424e-9876-95d9695f86d0"
 
-type ContactAction = "signup" | "account-deletion" | "newsletter-subscribe"
+type ContactAction = "signup" | "newsletter-subscribe"
 type ContactStage = "lookup" | "create" | "update" | "segment" | "event"
 export type ApiNewsletterSubscribeOutcome = "subscribed" | "unavailable" | "failed"
 
@@ -75,24 +75,6 @@ export async function syncResendSignupContact(
     if (sent.error) logProviderFailure("signup", stage, sent.error.statusCode)
   } catch {
     log.warn("resend_contact_sync_failed", { action: "signup", stage, errorCategory: "exception" })
-  }
-}
-
-export async function unsubscribeResendContact(
-  env: { RESEND_API_KEY?: string },
-  email: string,
-): Promise<void> {
-  if (!env.RESEND_API_KEY) return
-  try {
-    const resend = new Resend(env.RESEND_API_KEY)
-    const updated = await resend.contacts.update({ email, unsubscribed: true })
-    if (updated.error) logProviderFailure("account-deletion", "update", updated.error.statusCode)
-  } catch {
-    log.warn("resend_contact_sync_failed", {
-      action: "account-deletion",
-      stage: "update",
-      errorCategory: "exception",
-    })
   }
 }
 

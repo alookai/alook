@@ -1,17 +1,17 @@
 import { queries } from "@alook/shared"
 import { Hono } from "hono"
-import { optionalHumanAuth } from "../middleware/auth-phase3"
+import { optionalHumanAuth } from "../middleware/auth"
 import {
   API_ANALYTICS_CONSENT_COOKIE,
   API_ANALYTICS_CONSENT_PROOF_COOKIE,
   analyticsConsentCookieValue,
   createAnalyticsConsentProof,
   formatAnalyticsConsentSetCookie,
-  type ApiAnalyticsConsentDecision,
 } from "../services/analytics-consent"
 import { getPublicPricing } from "../services/billing/catalog"
 import { billingClient, billingFailure, billingResponse } from "../services/billing/client"
 import { getDb, getPrimaryDb } from "../services/db"
+import type { ApiAnalyticsConsentDecision } from "../services/misc-domain"
 import { checkRateLimit } from "../services/rate-limit"
 import { resolveClientIp, sameOriginHeaderUrl } from "../services/request-security"
 import { subscribeResendNewsletter } from "../services/resend-contacts"

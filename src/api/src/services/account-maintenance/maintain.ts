@@ -8,7 +8,7 @@ import {
   communityMediaCleanupErrorCategory,
   deleteCommunityMediaObjects,
 } from "../media-cleanup"
-import { executeAccountDeletion } from "./execution"
+import { executeAccountDeletion } from "../account-deletion"
 
 const log = createLogger({ service: "account-maintenance" })
 const billingCursorKey = "account-maintenance:billing-cursor"

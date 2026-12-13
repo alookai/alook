@@ -343,12 +343,17 @@ describe("pages & public-pages routes", () => {
       "https://alook.ai/api/community/pages/public-resolve",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
         body: JSON.stringify({ token: "a".repeat(32) }),
       },
       env,
     )
     expect(unauthorized.status).toBe(401)
+    expect(unauthorized.headers.get(COMMUNITY_CONTRACT_HEADER)).toBeNull()
+    await expect(unauthorized.json()).resolves.toEqual({ error: "Unauthorized" })
 
     const shareToken = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"
     mockGetPageByPublicShareToken.mockResolvedValue({

@@ -1,18 +1,14 @@
 import type { BotImFeishuRegion } from "@alook/shared"
 import type { ApiEnv } from "../../types"
-import { base64ToBytes, bytesToHex, constantTimeStringEqual } from "./bot-webhook-crypto"
+import { feishuApiBase, getFeishuTenantAccessToken } from "../bot-external-send"
+import { base64ToBytes, bytesToHex, constantTimeStringEqual } from "../bot-webhook-crypto"
 import {
   asString,
   isRecord,
   readBoundedResponseBytes,
-  type ApiCloudImReplyTarget,
   type ApiParsedInboundImMedia,
   type ApiParsedInboundImMessage,
 } from "./bot-im-shared"
-
-function feishuApiBase(region: BotImFeishuRegion): string {
-  return region === "global" ? "https://open.larksuite.com" : "https://open.feishu.cn"
-}
 
 export async function verifyFeishuSignature(
   timestamp: string | null,
@@ -208,62 +204,6 @@ export function parseFeishuInboundEvent(
   }
 }
 
-const FEISHU_INVALID_TOKEN_CODES = new Set([99991663, 99991661, 99991664, 99991668])
-const FEISHU_REPLY_UNAVAILABLE_CODES = new Set([230002, 230011, 231003])
-
-async function getFeishuTenantAccessToken(
-  env: Pick<ApiEnv, "CACHE_KV">,
-  triggerId: string,
-  region: BotImFeishuRegion,
-  appId: string,
-  appSecret: string,
-  fetchImpl: typeof fetch = fetch,
-  forceRefresh = false,
-): Promise<{ ok: true; token: string } | { ok: false; error: string }> {
-  const kvKey = `im:feishu:tat:${triggerId}:${region}`
-  if (!forceRefresh) {
-    try {
-      const cached = await env.CACHE_KV?.get(kvKey)
-      if (cached) return { ok: true, token: cached }
-    } catch {
-      // Ignore KV cache read error and fetch live token.
-    }
-  } else {
-    try {
-      await env.CACHE_KV?.delete(kvKey)
-    } catch {
-      // Best-effort KV cache invalidation.
-    }
-  }
-
-  try {
-    const base = feishuApiBase(region)
-    const res = await fetchImpl(`${base}/open-apis/auth/v3/tenant_access_token/internal`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
-    })
-    const json = (await res.json().catch(() => null)) as {
-      code?: number
-      msg?: string
-      tenant_access_token?: string
-      expire?: number
-    } | null
-    if (!res.ok || !json || json.code !== 0 || !json.tenant_access_token) {
-      return { ok: false, error: json?.msg || `Feishu auth failed (${res.status})` }
-    }
-    const ttl = Math.max(60, (json.expire ?? 7200) - 300)
-    try {
-      await env.CACHE_KV?.put(kvKey, json.tenant_access_token, { expirationTtl: ttl })
-    } catch {
-      // Best-effort KV cache write.
-    }
-    return { ok: true, token: json.tenant_access_token }
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Feishu auth unreachable" }
-  }
-}
-
 async function withFeishuTenantToken<T>(
   env: Pick<ApiEnv, "CACHE_KV">,
   triggerId: string,
@@ -296,82 +236,6 @@ async function withFeishuTenantToken<T>(
     }
   }
   return { ok: false, error: fallbackError }
-}
-
-async function sendFeishuTypedMessage(
-  base: string,
-  token: string,
-  target: Extract<ApiCloudImReplyTarget, { platform: "feishu" }>,
-  msgType: string,
-  content: Record<string, string>,
-  fetchImpl: typeof fetch,
-): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string; tokenExpired?: boolean }> {
-  const postOnce = async (useReply: boolean) => {
-    const url = useReply && target.messageId
-      ? `${base}/open-apis/im/v1/messages/${encodeURIComponent(target.messageId)}/reply`
-      : `${base}/open-apis/im/v1/messages?receive_id_type=chat_id`
-    const body = useReply && target.messageId
-      ? { msg_type: msgType, content: JSON.stringify(content) }
-      : { receive_id: target.chatId, msg_type: msgType, content: JSON.stringify(content) }
-    const res = await fetchImpl(url, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify(body),
-    })
-    const json = (await res.json().catch(() => null)) as {
-      code?: number
-      msg?: string
-      data?: { message_id?: string }
-    } | null
-    return { res, json }
-  }
-
-  let { res, json } = await postOnce(Boolean(target.messageId))
-  if (
-    target.messageId &&
-    (!res.ok || !json || json.code !== 0) &&
-    json?.code !== undefined &&
-    FEISHU_REPLY_UNAVAILABLE_CODES.has(json.code)
-  ) {
-    ;({ res, json } = await postOnce(false))
-  }
-  if (!res.ok || !json || json.code !== 0) {
-    const tokenExpired =
-      res.status === 401 ||
-      (json?.code !== undefined && FEISHU_INVALID_TOKEN_CODES.has(json.code))
-    return {
-      ok: false,
-      error: json?.msg || `Feishu send failed (${res.status})`,
-      tokenExpired,
-    }
-  }
-  return { ok: true, messageId: asString(json.data?.message_id) }
-}
-
-export async function sendFeishuMessage(
-  env: Pick<ApiEnv, "CACHE_KV">,
-  triggerId: string,
-  region: BotImFeishuRegion,
-  appId: string,
-  appSecret: string,
-  target: Extract<ApiCloudImReplyTarget, { platform: "feishu" }>,
-  text: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string }> {
-  return withFeishuTenantToken(
-    env,
-    triggerId,
-    region,
-    appId,
-    appSecret,
-    fetchImpl,
-    "Feishu send failed",
-    "Feishu send unreachable",
-    (base, token) => sendFeishuTypedMessage(base, token, target, "text", { text }, fetchImpl),
-  )
 }
 
 export async function downloadFeishuMedia(

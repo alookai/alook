@@ -28,13 +28,22 @@ export default {
     if (url.pathname === "/presence/users") {
       return Response.json({ online: [], offline: [] });
     }
+    if (url.pathname === "/presence/server") {
+      return Response.json({ onlineUserIds: [] });
+    }
+    if (url.pathname === "/rate-limit/check") {
+      return Response.json({ allowed: true, retryAfterSec: 0 });
+    }
     if (url.pathname === "/broadcast/community/message-delivery") {
       return Response.json({ failedUserIds: [] });
     }
-    if (url.pathname === "/rate-limit/check") {
+    if (url.pathname === "/rate-limit/automation") {
       return Response.json({ allowed: true });
     }
-    return Response.json({ ok: true, sent: 1 });
+    if (url.pathname.endsWith("/forward-diagnostics-collect")) {
+      return Response.json({ attempted: 1 });
+    }
+    return Response.json({ ok: true, sent: 1, unsupported: 0 });
   },
 };
 `
@@ -49,6 +58,7 @@ export default defineProject({
           BETTER_AUTH_SECRET: "api-runtime-test-secret",
           ALOOK_PAGE_ORIGIN: "https://alook.page",
           ALOOK_PAGE_SERVICE_KEY: "runtime-page-service-key-32bytes-ok",
+          ENCRYPTION_KEY: "api-runtime-encryption-key",
         },
         compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public", "enable_request_signal"],
         serviceBindings: {

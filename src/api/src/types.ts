@@ -1,3 +1,5 @@
+import type { AUTOMATION_SETUP_PERMISSIONS } from "@alook/shared"
+
 export interface ApiEnv {
   DB: D1Database
   EMAIL_BUCKET: R2Bucket
@@ -19,8 +21,11 @@ export interface ApiEnv {
   MIN_CLI_VERSION?: string
   ALOOK_PUBLIC_SHARE_ORIGIN?: string
   RATE_LIMIT_MAX_MULTIPLIER?: string
+  AUTH_OTP_RATE_LIMIT_MAX?: string
+  AUTH_OTP_RATE_LIMIT_WINDOW_SEC?: string
   DEV_WS_DO_URL?: string
   DEV_QUEUE_WORKER_URL?: string
+  DEV_EMAIL_WORKER_URL?: string
   NODE_ENV?: string
   RESEND_API_KEY?: string
   GITHUB_CLIENT_ID?: string
@@ -34,8 +39,6 @@ export interface ApiEnv {
   APP_REVIEW_EMAIL?: string
   APP_REVIEW_OTP?: string
   DEV_AUTH_OTP?: string
-  AUTH_OTP_RATE_LIMIT_MAX?: string
-  AUTH_OTP_RATE_LIMIT_WINDOW_SEC?: string
   STRIPE_SECRET_KEY?: string
   STRIPE_WEBHOOK_SECRET?: string
   STRIPE_RETURN_ORIGIN?: string
@@ -67,10 +70,41 @@ export type ApiCommunityActor =
 
 export type ApiBotActor = Extract<ApiCommunityActor, { kind: "bot" }>
 
+export interface ApiPairingTokenContext {
+  rawTokenId: string
+}
+
+export interface ApiDaemonAuthContext {
+  userId: string
+  machineId: string
+  credentialId: string
+}
+
+export interface ApiAutomationAuthContext {
+  userId: string
+  beforeCreate: () => Promise<Response | null>
+}
+
+export type ApiAutomationSetupPermission = (typeof AUTOMATION_SETUP_PERMISSIONS)[number]
+
+export interface ApiAutomationSetupContext {
+  userId: string
+  beforeAction: (permission: ApiAutomationSetupPermission) => Promise<Response | null>
+}
+
+export interface ApiAutomationExpiryContext {
+  secretHash: string
+}
+
 export interface RequestVariables {
   requestId: string
   humanAuth?: ApiHumanAuthContext
   actor?: ApiCommunityActor
+  pairingToken?: ApiPairingTokenContext
+  daemonAuth?: ApiDaemonAuthContext
+  automationAuth?: ApiAutomationAuthContext
+  automationSetupAuth?: ApiAutomationSetupContext
+  automationExpiryAuth?: ApiAutomationExpiryContext
 }
 
 export interface AppEnv {

@@ -13,7 +13,7 @@ import { API_RELEASE_MANIFEST_KV_KEY } from "../src/services/release-manifest"
 import {
   encryptBotWebhookSecret,
   hashBotWebhookToken,
-} from "../src/services/webhooks/bot-webhook-crypto"
+} from "../src/services/bot-webhook-crypto"
 
 const runtimeEnv = env as unknown as {
   DB: D1Database

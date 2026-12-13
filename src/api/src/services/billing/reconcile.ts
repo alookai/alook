@@ -1,5 +1,4 @@
 import {
-  createLogger,
   queries,
   WS_EVENTS,
   type BillingSubscription,
@@ -10,56 +9,14 @@ import type Stripe from "stripe"
 import type { ApiEnv } from "../../types"
 import { pushBotEventToMachine } from "../bot-push"
 import { broadcastToUser, broadcastToUsers } from "../broadcast"
-import { wsDoFetch } from "../ws-do-client"
+import { forceCloseCommunityMachinesByDoNames } from "../machine-disconnect"
 import { getCatalog } from "./catalog"
 import { ApiBillingError, assertStripeMode, stripeId } from "./client"
-
-const disconnectLog = createLogger({ service: "community-machine-disconnect" })
 
 type Catalog = Awaited<ReturnType<typeof getCatalog>>
 export type ApiBillingReconcileResult = "applied" | "verified_already_applied" | "ignored"
 
 const terminal = new Set(["canceled", "unpaid", "incomplete_expired"])
-const FORCE_CLOSE_CONCURRENCY = 6
-
-async function forceCloseCommunityMachineByDoName(
-  env: Pick<ApiEnv, "WS_DO_WORKER" | "DEV_WS_DO_URL">,
-  doName: string,
-  required = false,
-): Promise<void> {
-  const path = `/community-machine/${encodeURIComponent(doName)}/force-close`
-  try {
-    const res = await wsDoFetch(env, path, { method: "POST" }, { label: doName })
-    await res.body?.cancel().catch(() => undefined)
-    if (!res.ok) {
-      disconnectLog.warn("force-close non-ok", { status: res.status, doName })
-      if (required) throw new Error("Machine disconnect failed")
-    }
-  } catch (err) {
-    disconnectLog.warn("force-close fetch failed", { err: String(err), doName })
-    if (required) throw err
-  }
-}
-
-export async function forceCloseCommunityMachinesByDoNames(
-  env: Pick<ApiEnv, "WS_DO_WORKER" | "DEV_WS_DO_URL">,
-  doNames: string[],
-  required = false,
-): Promise<void> {
-  if (doNames.length === 0) return
-  let nextIndex = 0
-  const workers = Array.from(
-    { length: Math.min(FORCE_CLOSE_CONCURRENCY, doNames.length) },
-    async () => {
-      while (nextIndex < doNames.length) {
-        const current = doNames[nextIndex]!
-        nextIndex += 1
-        await forceCloseCommunityMachineByDoName(env, current, required)
-      }
-    },
-  )
-  await Promise.all(workers)
-}
 
 async function fanOutPresenceUpdate(
   env: Pick<ApiEnv, "WS_DO_WORKER" | "DEV_WS_DO_URL">,

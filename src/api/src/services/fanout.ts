@@ -118,83 +118,234 @@ export function fanOutToServerMembers(
   return work
 }
 
+export function fanOutToDM(
+  deps: ApiFanoutDeps,
+  channelId: string,
+  event: BroadcastableEvent,
+): Promise<void> {
+  const work = (async () => {
+    try {
+      const userIds = await withD1Retry(
+        () => queries.communityChannel.listChannelMemberUserIds(deps.db, channelId),
+        { route: "fanout:dm-members" },
+      )
+      await broadcastToRecipients(deps, userIds, event)
+    } catch (err) {
+      log.warn("fanout_to_dm_failed", {
+        eventType: event.type,
+        targetId: channelId,
+        err: String(err),
+      })
+    }
+  })()
+  trackLifetime(deps, work)
+  return work
+}
+
 export function fanOutToUsers(
   deps: ApiBroadcastDeps,
   userIds: string[],
   event: BroadcastableEvent,
 ): Promise<void> {
-  return broadcastToRecipients(deps, userIds, event)
+  const work = broadcastToRecipients(deps, userIds, event)
+  trackLifetime(deps, work)
+  return work
 }
 
-export async function broadcastToUserSafe(
+export function broadcastToUserSafe(
   deps: ApiBroadcastDeps,
   userId: string,
   event: BroadcastableEvent,
 ): Promise<void> {
-  try {
-    await broadcastToUser(deps, userId, event)
-  } catch (err) {
-    log.warn("broadcast_to_user_failed", {
-      eventType: event.type,
-      targetId: userId,
-      err: String(err),
-    })
-  }
+  const work = (async () => {
+    try {
+      await broadcastToUser(deps, userId, event)
+    } catch (err) {
+      log.warn("broadcast_to_user_failed", {
+        eventType: event.type,
+        targetId: userId,
+        err: String(err),
+      })
+    }
+  })()
+  trackLifetime(deps, work)
+  return work
 }
 
-export async function broadcastDeliveriesSafe(
+export function broadcastDeliveriesSafe(
   deps: ApiBroadcastDeps,
   deliveries: readonly ApiCommunityUserDelivery[],
 ): Promise<void> {
-  if (deliveries.length === 0) return
-  try {
-    await broadcastCommunityDeliveries(deps, deliveries)
-  } catch (err) {
-    log.warn("broadcast_deliveries_failed", {
-      deliveryCount: deliveries.length,
-      err: String(err),
-    })
-  }
+  if (deliveries.length === 0) return Promise.resolve()
+  const work = (async () => {
+    try {
+      await broadcastCommunityDeliveries(deps, deliveries)
+    } catch (err) {
+      log.warn("broadcast_deliveries_failed", {
+        deliveryCount: deliveries.length,
+        err: String(err),
+      })
+    }
+  })()
+  trackLifetime(deps, work)
+  return work
 }
 
-export async function publishServerMemberLeaves(
+export function publishServerMemberLeaves(
   deps: ApiFanoutDeps,
   serverId: string,
   userIds: readonly string[],
 ): Promise<void> {
   const leaving = [...new Set(userIds)]
-  if (leaving.length === 0) return
-  const selfDeliveries: ApiCommunityUserDelivery[] = leaving.map((userId) => ({
-    userId,
-    event: { type: WS_EVENTS.MEMBER_LEAVE, serverId, userId },
-  }))
-  let remainingMembers: string[] = []
-  try {
-    remainingMembers = await getServerMemberUserIds(deps.db, serverId)
-  } catch (err) {
-    log.warn("publish_server_member_leaves_roster_failed", { serverId, err: String(err) })
-  }
-  const tasks: Array<() => Promise<void>> = [
-    () => broadcastDeliveriesSafe(deps, selfDeliveries),
-    ...(remainingMembers.length > 0
-      ? leaving.map(
-          (userId) => () =>
-            fanOutToUsers(deps, remainingMembers, {
-              type: WS_EVENTS.MEMBER_LEAVE,
-              serverId,
-              userId,
-            }),
-        )
-      : []),
-  ]
-  const concurrency = Math.min(MEMBER_LEAVE_FANOUT_MAX_ACTIVE, tasks.length)
-  let next = 0
-  await Promise.all(
-    Array.from({ length: concurrency }, async () => {
-      while (next < tasks.length) {
-        const index = next++
-        await tasks[index]!()
-      }
+  if (leaving.length === 0) return Promise.resolve()
+  const work = (async () => {
+    const selfDeliveries: ApiCommunityUserDelivery[] = leaving.map((userId) => ({
+      userId,
+      event: { type: WS_EVENTS.MEMBER_LEAVE, serverId, userId },
+    }))
+    let remainingMembers: string[] = []
+    try {
+      remainingMembers = await getServerMemberUserIds(deps.db, serverId)
+    } catch (err) {
+      log.warn("publish_server_member_leaves_roster_failed", { serverId, err: String(err) })
+    }
+    const tasks: Array<() => Promise<void>> = [
+      () => broadcastDeliveriesSafe(deps, selfDeliveries),
+      ...(remainingMembers.length > 0
+        ? leaving.map(
+            (userId) => () =>
+              fanOutToUsers(deps, remainingMembers, {
+                type: WS_EVENTS.MEMBER_LEAVE,
+                serverId,
+                userId,
+              }),
+          )
+        : []),
+    ]
+    const concurrency = Math.min(MEMBER_LEAVE_FANOUT_MAX_ACTIVE, tasks.length)
+    let next = 0
+    await Promise.all(
+      Array.from({ length: concurrency }, async () => {
+        while (next < tasks.length) {
+          const index = next++
+          await tasks[index]!()
+        }
+      }),
+    )
+  })()
+  trackLifetime(deps, work)
+  return work
+}
+
+async function getProfileAudience(
+  db: Database,
+  userId: string,
+  ownerUserId?: string | null,
+): Promise<string[]> {
+  const [coMembers, friends, dmPeers, groupDmPeers] = await Promise.all([
+    withD1Retry(() => queries.communityMember.getCoMemberUserIds(db, userId), {
+      route: "fanout:co-members",
     }),
-  )
+    withD1Retry(() => queries.communityFriendship.getFriendUserIds(db, userId), {
+      route: "fanout:friends",
+    }),
+    withD1Retry(() => queries.communityDm.listDmPeerUserIds(db, userId), {
+      route: "fanout:dm-peers",
+    }),
+    withD1Retry(() => queries.communityDm.listGroupDmPeerUserIds(db, userId), {
+      route: "fanout:group-dm-peers",
+    }),
+  ])
+  return [
+    ...new Set([
+      userId,
+      ...coMembers,
+      ...friends,
+      ...dmPeers,
+      ...groupDmPeers,
+      ...(ownerUserId ? [ownerUserId] : []),
+    ]),
+  ]
+}
+
+export function fanOutIdentityUpdate(
+  deps: ApiFanoutDeps,
+  userId: string,
+  avatar: string | null,
+  avatarVersion: number,
+  ownerUserId?: string | null,
+): Promise<void> {
+  const work = (async () => {
+    try {
+      const audience = await getProfileAudience(deps.db, userId, ownerUserId)
+      await broadcastToRecipients(deps, audience, {
+        type: WS_EVENTS.IDENTITY_UPDATE,
+        userId,
+        avatar,
+        avatarVersion,
+      })
+    } catch (error) {
+      log.warn("fanout_identity_update_failed", {
+        subjectId: userId,
+        errorCategory: error instanceof Error ? error.name : "NonError",
+      })
+    }
+  })()
+  trackLifetime(deps, work)
+  return work
+}
+
+export async function fanOutStatusUpdate(
+  deps: ApiFanoutDeps,
+  userId: string,
+  statusEmoji: string | null,
+  statusText: string | null,
+  ownerUserId?: string | null,
+): Promise<void> {
+  try {
+    const audience = await getProfileAudience(deps.db, userId, ownerUserId)
+    await broadcastToRecipients(deps, audience, {
+      type: WS_EVENTS.STATUS_UPDATE,
+      userId,
+      statusEmoji,
+      statusText,
+    })
+  } catch (err) {
+    log.warn("fanout_status_update_failed", { userId, err: String(err) })
+  }
+}
+
+export async function fanOutProfileUpdate(
+  deps: ApiFanoutDeps,
+  profile: {
+    id: string
+    name: string
+    discriminator: string
+    aboutMe: string
+    bannerColor: string | null
+    identity:
+      | { kind: "human" }
+      | {
+          kind: "bot"
+          ownerProfile: { id: string }
+        }
+  },
+): Promise<void> {
+  try {
+    const kind = profile.identity.kind
+    const ownerUserId = kind === "bot" ? profile.identity.ownerProfile.id : null
+    const audience = await getProfileAudience(deps.db, profile.id, ownerUserId)
+    await broadcastToRecipients(deps, audience, {
+      type: WS_EVENTS.PROFILE_UPDATE,
+      userId: profile.id,
+      name: profile.name,
+      discriminator: profile.discriminator,
+      aboutMe: profile.aboutMe,
+      bannerColor: profile.bannerColor,
+      kind,
+      ownerUserId,
+    })
+  } catch (err) {
+    log.warn("fanout_profile_update_failed", { userId: profile.id, err: String(err) })
+  }
 }

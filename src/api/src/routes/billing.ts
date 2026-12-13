@@ -6,7 +6,7 @@ import {
   queries,
 } from "@alook/shared"
 import { Hono } from "hono"
-import { optionalHumanAuth, requireCookieHumanAuth } from "../middleware/auth-phase3"
+import { optionalHumanAuth, requireCookieHumanAuth } from "../middleware/auth"
 import { readCheckoutAnalyticsConsent } from "../services/analytics-consent"
 import { billingClient, billingFailure, billingResponse } from "../services/billing/client"
 import {

@@ -116,7 +116,7 @@ describe("GET attachment download and thumbnail routes", () => {
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
   })
 
-  it("does not handle POST /api/community/channels/:id/attachments (kept on web)", async () => {
+  it("routes POST /api/community/channels/:id/attachments to the upload handler (requires contract header for human callers)", async () => {
     const res = await app.request(
       "https://alook.ai/api/community/channels/c1/attachments",
       {
@@ -125,7 +125,7 @@ describe("GET attachment download and thumbnail routes", () => {
       },
       makeEnv(),
     )
-    expect(res.status).toBe(404)
+    expect(res.status).toBe(400)
   })
 
   it("returns enumeration-safe 404 when unreadable or missing", async () => {

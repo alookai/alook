@@ -45,7 +45,7 @@ describe("development zone selection", () => {
     expect(selectZone("/api/community/servers/channels", "POST")).toBe("main")
     expect(selectZone("/api/community/channels/ch-1/attachments/att-1", "GET")).toBe("api")
     expect(selectZone("/api/community/channels/ch-1/attachments/att-1/thumbnail", "GET")).toBe("api")
-    expect(selectZone("/api/community/channels/ch-1/attachments", "POST")).toBe("main")
+    expect(selectZone("/api/community/channels/ch-1/attachments", "POST")).toBe("api")
     expect(selectZone("/api/community/channels/ch-1/attachments", "GET")).toBe("main")
     expect(selectZone("/api/community/channels/ch-1/attachments/att-1", "POST")).toBe("main")
     expect(selectZone("/api/daemon/heartbeat", "POST")).toBe("api")
@@ -76,7 +76,7 @@ describe("development zone selection", () => {
     ])
   })
 
-  it("routes all migrated community servers and friends endpoints to api while preserving unmigrated presence, channel, and message routes on main", () => {
+  it("routes all migrated API endpoints to api while preserving invalid methods and unmigrated paths on main", () => {
     const apiCases: Array<[string, string]> = [
       ["/api/community/servers", "GET"],
       ["/api/community/servers", "POST"],
@@ -109,6 +109,8 @@ describe("development zone selection", () => {
       ["/api/community/servers/s1/my-preferences", "GET"],
       ["/api/community/servers/s1/my-preferences", "PATCH"],
       ["/api/community/servers/s1/onboard", "POST"],
+      ["/api/community/servers/s1/presence", "GET"],
+      ["/api/community/servers/s1/presence", "HEAD"],
       ["/api/community/servers/s1/transfer-ownership", "POST"],
       ["/api/community/servers/setup-requests", "POST"],
       ["/api/community/servers/setup-requests/req1", "PATCH"],
@@ -153,24 +155,234 @@ describe("development zone selection", () => {
       ["/api/privacy/analytics-consent", "POST"],
       ["/api/ws/token", "GET"],
       ["/api/internal/account-maintenance", "POST"],
+      ["/api/community/channels", "POST"],
+      ["/api/community/channels/participants/batch", "POST"],
+      ["/api/community/channels/ch1", "GET"],
+      ["/api/community/channels/ch1", "HEAD"],
+      ["/api/community/channels/ch1", "PATCH"],
+      ["/api/community/channels/ch1", "DELETE"],
+      ["/api/community/channels/ch1/attachments", "POST"],
+      ["/api/community/channels/ch1/attachments/att1", "GET"],
+      ["/api/community/channels/ch1/attachments/att1/thumbnail", "GET"],
+      ["/api/community/channels/ch1/following-bots", "GET"],
+      ["/api/community/channels/ch1/members", "GET"],
+      ["/api/community/channels/ch1/members", "POST"],
+      ["/api/community/channels/ch1/members/u1", "DELETE"],
+      ["/api/community/channels/ch1/participants", "POST"],
+      ["/api/community/channels/ch1/participants/u1", "DELETE"],
+      ["/api/community/channels/ch1/permissions", "GET"],
+      ["/api/community/channels/ch1/permissions/u1", "PUT"],
+      ["/api/community/channels/ch1/permissions/u1", "DELETE"],
+      ["/api/community/channels/ch1/pins", "GET"],
+      ["/api/community/channels/ch1/pins", "POST"],
+      ["/api/community/channels/ch1/pins/m1", "DELETE"],
+      ["/api/community/channels/ch1/posters", "GET"],
+      ["/api/community/channels/ch1/posters", "POST"],
+      ["/api/community/channels/ch1/posters/u1", "DELETE"],
+      ["/api/community/channels/ch1/presence", "GET"],
+      ["/api/community/channels/ch1/read", "PUT"],
+      ["/api/community/channels/ch1/threads", "GET"],
+      ["/api/community/channels/ch1/messages", "GET"],
+      ["/api/community/channels/ch1/messages", "POST"],
+      ["/api/community/channels/ch1/messages/seq/42", "GET"],
+      ["/api/community/channels/ch1/messages/tags", "GET"],
+      ["/api/community/messages/batch", "POST"],
+      ["/api/community/messages/external-send", "POST"],
+      ["/api/community/messages/forward", "POST"],
+      ["/api/community/messages/tags/batch", "POST"],
+      ["/api/community/messages/m1", "GET"],
+      ["/api/community/messages/m1", "HEAD"],
+      ["/api/community/messages/m1", "DELETE"],
+      ["/api/community/messages/m1/marks", "GET"],
+      ["/api/community/messages/m1/marks", "PUT"],
+      ["/api/community/messages/m1/marks", "DELETE"],
+      ["/api/community/messages/resolve/properties", "GET"],
+      ["/api/community/messages/resolve/properties", "PUT"],
+      ["/api/community/messages/resolve/properties", "DELETE"],
+      ["/api/community/messages/m1/reactions", "GET"],
+      ["/api/community/messages/m1/reactions/%F0%9F%91%8D", "PUT"],
+      ["/api/community/messages/m1/reactions/%F0%9F%91%8D", "DELETE"],
+      ["/api/community/messages/m1/tags", "PUT"],
+      ["/api/community/bots", "GET"],
+      ["/api/community/bots", "HEAD"],
+      ["/api/community/bots", "POST"],
+      ["/api/community/bots/me/nap", "POST"],
+      ["/api/community/bots/usage", "GET"],
+      ["/api/community/bots/usage", "HEAD"],
+      ["/api/community/bots/creation-requests", "POST"],
+      ["/api/community/bots/creation-requests/req1", "PATCH"],
+      ["/api/community/bots/trigger-requests", "POST"],
+      ["/api/community/bots/trigger-requests/req1", "PATCH"],
+      ["/api/community/bots/b1", "PATCH"],
+      ["/api/community/bots/b1", "DELETE"],
+      ["/api/community/bots/b1/active", "PATCH"],
+      ["/api/community/bots/b1/audit-log", "GET"],
+      ["/api/community/bots/b1/avatar", "GET"],
+      ["/api/community/bots/b1/avatar", "HEAD"],
+      ["/api/community/bots/b1/avatar", "POST"],
+      ["/api/community/bots/b1/diagnostics", "POST"],
+      ["/api/community/bots/b1/marks", "GET"],
+      ["/api/community/bots/b1/notifications/channel/ch1", "GET"],
+      ["/api/community/bots/b1/notifications/channel/ch1", "PUT"],
+      ["/api/community/bots/b1/notifications/channel/ch1", "DELETE"],
+      ["/api/community/bots/b1/notifications/server/s1", "GET"],
+      ["/api/community/bots/b1/notifications/server/s1", "PUT"],
+      ["/api/community/bots/b1/notifications/server/s1", "DELETE"],
+      ["/api/community/bots/b1/pii", "POST"],
+      ["/api/community/bots/b1/reset-session", "POST"],
+      ["/api/community/bots/b1/webhooks", "GET"],
+      ["/api/community/bots/me/webhooks", "GET"],
+      ["/api/community/bots/b1/webhooks", "POST"],
+      ["/api/community/bots/b1/webhooks/wh1", "PATCH"],
+      ["/api/community/bots/b1/webhooks/wh1", "DELETE"],
+      ["/api/community/bots/b1/webhooks/wh1/allow-sender", "POST"],
+      ["/api/community/bots/me/webhooks/wh1/deliveries", "GET"],
+      ["/api/community/bots/me/webhooks/wh1/im-qr", "GET"],
+      ["/api/community/bots/b1/webhooks/wh1/im-qr", "POST"],
+      ["/api/community/bots/me/webhooks/wh1/test", "POST"],
+      ["/api/community/users/search", "GET"],
+      ["/api/community/users/u1/avatar", "GET"],
+      ["/api/community/users/u1/avatar", "HEAD"],
+      ["/api/community/users/u1/profile", "GET"],
+      ["/api/community/users/u1/block", "POST"],
+      ["/api/community/users/u1/unblock", "POST"],
+      ["/api/community/users/me/account-deletion/code", "POST"],
+      ["/api/community/users/me/account-deletion", "POST"],
+      ["/api/community/users/me/attention", "GET"],
+      ["/api/community/users/me/avatar", "POST"],
+      ["/api/community/users/me/channel-directory", "GET"],
+      ["/api/community/users/me/dms", "GET"],
+      ["/api/community/users/me/dms/following-bots", "GET"],
+      ["/api/community/users/me/dms/d1/pin", "PUT"],
+      ["/api/community/users/me/dms/d1/pin", "DELETE"],
+      ["/api/community/users/me/group-dms", "POST"],
+      ["/api/community/users/me/inbox/ack", "POST"],
+      ["/api/community/users/me/inbox/dms/read-all", "POST"],
+      ["/api/community/users/me/inbox/mentions/m1", "DELETE"],
+      ["/api/community/users/me/inbox/mentions/read-all", "POST"],
+      ["/api/community/users/me/inbox/pull", "POST"],
+      ["/api/community/users/me/inbox/snapshot", "GET"],
+      ["/api/community/users/me/inbox/todos/t1", "DELETE"],
+      ["/api/community/users/me/inbox/unreads/read-all", "POST"],
+      ["/api/community/users/me/marks", "GET"],
+      ["/api/community/users/me/notifications", "GET"],
+      ["/api/community/users/me/notifications/channel/ch1", "PUT"],
+      ["/api/community/users/me/notifications/channel/ch1", "DELETE"],
+      ["/api/community/users/me/notifications/server/s1", "PUT"],
+      ["/api/community/users/me/notifications/server/s1", "DELETE"],
+      ["/api/community/users/me/profile", "GET"],
+      ["/api/community/users/me/profile", "PATCH"],
+      ["/api/community/users/me/server-folders", "GET"],
+      ["/api/community/users/me/server-rail", "PATCH"],
+      ["/api/community/users/me/threads/th1/pin", "PUT"],
+      ["/api/community/users/me/threads/th1/pin", "DELETE"],
+      ["/api/community/invites/tok1/info", "GET"],
+      ["/api/community/invites/tok1/join", "POST"],
+      ["/api/community/invites/tok1", "DELETE"],
+      ["/api/community/notifications/devices", "POST"],
+      ["/api/community/notifications/devices/inst-1", "DELETE"],
+      ["/api/community/schedule/events", "GET"],
+      ["/api/community/schedule/events", "POST"],
+      ["/api/community/schedule/events/ev1", "GET"],
+      ["/api/community/schedule/events/ev1", "PATCH"],
+      ["/api/community/schedule/events/ev1", "DELETE"],
+      ["/api/community/channel-ref", "GET"],
+      ["/api/community/share-image/avatar/u1", "GET"],
+      ["/api/community/analytics/funnel-events", "POST"],
+      ["/api/community/diagnostics/rep1", "GET"],
+      ["/api/community/platform/feedback", "POST"],
     ]
     for (const [pathname, method] of apiCases) {
       expect(selectZone(pathname, method), `${method} ${pathname}`).toBe("api")
     }
 
     const mainCases: Array<[string, string]> = [
-      ["/api/community/servers/s1/presence", "GET"],
       ["/api/community/servers/channels", "POST"],
       ["/api/community/servers/channels", "PATCH"],
       ["/api/community/servers/channels", "DELETE"],
       ["/api/community/servers/setup-requests", "DELETE"],
-      ["/api/community/channels/ch1/presence", "GET"],
-      ["/api/community/channels/ch1/messages", "GET"],
-      ["/api/community/channels/ch1/messages", "POST"],
-      ["/api/community/channels/ch1/attachments", "POST"],
+      ["/api/community/channels/ch1/attachments", "GET"],
+      ["/api/community/channels/ch1/read", "GET"],
+      ["/api/community/messages/batch", "GET"],
+      ["/api/community/messages/external-send", "GET"],
+      ["/api/community/messages/forward", "GET"],
       ["/api/community/messages/m1", "PATCH"],
-      ["/api/community/users/me/profile", "GET"],
+      ["/api/community/users/me/avatar", "GET"],
+      ["/api/community/users/me/block", "POST"],
+      ["/api/community/users/me/unblock", "POST"],
+      ["/api/community/users/me/inbox", "GET"],
+      ["/api/community/invites/inv1", "GET"],
+      ["/api/community/notifications/devices", "GET"],
+      ["/api/community/schedule", "GET"],
       ["/api/community/bots/b1", "GET"],
+      ["/api/community/bots/me", "PATCH"],
+      ["/api/community/bots/usage", "DELETE"],
+      ["/api/community/bots/creation-requests", "DELETE"],
+      ["/api/community/bots/trigger-requests", "PATCH"],
+      ["/api/webhooks/bot/bwh_tok", "GET"],
+      ["/api/community/billing", "POST"],
+      ["/api/community/pages", "DELETE"],
+      ["/api/ws/token", "POST"],
+    ]
+    for (const [pathname, method] of mainCases) {
+      expect(selectZone(pathname, method), `${method} ${pathname}`).toBe("main")
+    }
+  })
+
+  it("routes all migrated community daemon, machines, and automation endpoints to api without hijacking unmigrated routes", () => {
+    const apiCases: Array<[string, string]> = [
+      ["/api/community/daemon/activate", "POST"],
+      ["/api/community/daemon/bots", "GET"],
+      ["/api/community/daemon/diagnostics/rep1", "PATCH"],
+      ["/api/community/daemon/diagnostics/rep1/bundle", "PUT"],
+      ["/api/community/daemon/enroll-agent", "POST"],
+      ["/api/community/daemon/follow", "GET"],
+      ["/api/community/daemon/follow", "DELETE"],
+      ["/api/community/daemon/identity", "GET"],
+      ["/api/community/daemon/im-deliveries", "POST"],
+      ["/api/community/daemon/im-triggers", "GET"],
+      ["/api/community/daemon/resync-diagnostics", "POST"],
+      ["/api/community/daemon/resync-wakes", "POST"],
+      ["/api/community/machines", "GET"],
+      ["/api/community/machines/pair", "POST"],
+      ["/api/community/machines/m1", "GET"],
+      ["/api/community/machines/m1", "DELETE"],
+      ["/api/community/machines/m1/discover-models", "POST"],
+      ["/api/community/machines/m1/models", "GET"],
+      ["/api/community/machines/m1/reconnect", "POST"],
+      ["/api/community/machines/m1/refresh", "POST"],
+      ["/api/community/machines/m1/reset-agents", "POST"],
+      ["/api/community/machines/m1/stop", "POST"],
+      ["/api/community/machines/m1/update", "POST"],
+      ["/api/community/automation/access-codes", "GET"],
+      ["/api/community/automation/access-codes", "POST"],
+      ["/api/community/automation/access-codes/code1", "PATCH"],
+      ["/api/community/automation/access-codes/code1", "DELETE"],
+      ["/api/community/automation/bots", "POST"],
+      ["/api/community/automation/expire", "POST"],
+      ["/api/community/automation/friends", "GET"],
+      ["/api/community/automation/machines", "GET"],
+      ["/api/community/automation/machines/m1/discover-models", "POST"],
+      ["/api/community/automation/messages", "POST"],
+      ["/api/community/automation/onboard-setup", "POST"],
+      ["/api/community/automation/servers", "GET"],
+      ["/api/community/automation/servers", "POST"],
+      ["/api/community/automation/servers/demo%230001/invites", "POST"],
+      ["/api/community/automation/servers/demo%230001/members", "GET"],
+    ]
+    for (const [pathname, method] of apiCases) {
+      expect(selectZone(pathname, method), `${method} ${pathname}`).toBe("api")
+    }
+
+    const mainCases: Array<[string, string]> = [
+      ["/api/community/daemon/heartbeat", "POST"],
+      ["/api/community/machines/pair", "GET"],
+      ["/api/community/machines/m1", "POST"],
+      ["/api/community/automation/access-codes", "DELETE"],
+      ["/api/community/automation/bots", "GET"],
+      ["/api/community/bots/b1", "GET"],
+      ["/api/community/invites/tok1", "GET"],
+      ["/api/daemon/latest-version", "POST"],
     ]
     for (const [pathname, method] of mainCases) {
       expect(selectZone(pathname, method), `${method} ${pathname}`).toBe("main")
@@ -324,7 +536,7 @@ describe("development zone selection", () => {
     expect(fallbackRes.headers.get("x-owner")).toBe("main")
   })
 
-  it("dispatches method-aware attachment reads and WebSocket upgrades to api while keeping POST attachments and /api/ws/token on main", async () => {
+  it("dispatches method-aware attachment reads and uploads, /api/ws/token, and WebSocket upgrades to api", async () => {
     const makeOwnerBackend = (owner: string) => {
       const server = http.createServer((request, response) => {
         response.writeHead(200, { "content-type": "application/json", "x-owner": owner })
@@ -364,7 +576,7 @@ describe("development zone selection", () => {
     const postAttachment = await fetch(`http://127.0.0.1:${ingressPort}/api/community/channels/c1/attachments`, {
       method: "POST",
     })
-    expect(postAttachment.headers.get("x-owner")).toBe("main")
+    expect(postAttachment.headers.get("x-owner")).toBe("api")
 
     const legacyDaemon = await fetch(`http://127.0.0.1:${ingressPort}/api/daemon/heartbeat`, {
       method: "POST",
@@ -433,8 +645,8 @@ describe("development zone selection", () => {
     expect(apiRes.headers.get("x-resolved-zone")).toBe("api")
 
     // A client attempting to spoof the internal dev-zone header on a main route must be stripped.
-    const spoofedMain = await fetch(`http://127.0.0.1:${ingressPort}/api/community/channels/c1/attachments`, {
-      method: "POST",
+    const spoofedMain = await fetch(`http://127.0.0.1:${ingressPort}/api/community/bots/b1`, {
+      method: "GET",
       headers: { [DEV_ZONE_HEADER]: "api" },
     })
     expect(spoofedMain.headers.get("x-resolved-zone")).toBe("main")

@@ -4,7 +4,6 @@ import {
   extFromContentType,
   isRecord,
   readBoundedResponseBytes,
-  type ApiCloudImReplyTarget,
   type ApiParsedInboundImMedia,
   type ApiParsedInboundImMessage,
 } from "./bot-im-shared"
@@ -110,39 +109,6 @@ export function parseSlackInboundImEvent(
         ...(threadTs ? { threadTs } : {}),
       },
     },
-  }
-}
-
-export async function sendSlackMessage(
-  botToken: string,
-  target: Extract<ApiCloudImReplyTarget, { platform: "slack" }>,
-  text: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string }> {
-  try {
-    const res = await fetchImpl("https://slack.com/api/chat.postMessage", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${botToken}`,
-      },
-      body: JSON.stringify({
-        channel: target.channel,
-        text,
-        ...(target.threadTs ? { thread_ts: target.threadTs } : {}),
-      }),
-    })
-    const json = (await res.json().catch(() => null)) as {
-      ok?: boolean
-      error?: string
-      ts?: string
-    } | null
-    if (!res.ok || !json?.ok) {
-      return { ok: false, error: json?.error || `Slack chat.postMessage failed (${res.status})` }
-    }
-    return { ok: true, messageId: asString(json.ts) }
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Slack API unreachable" }
   }
 }
 

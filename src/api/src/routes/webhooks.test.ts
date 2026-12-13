@@ -37,7 +37,7 @@ vi.mock("@alook/shared", async () => {
 })
 
 import { app } from "../app"
-import { encryptBotWebhookSecret } from "../services/webhooks/bot-webhook-crypto"
+import { encryptBotWebhookSecret } from "../services/bot-webhook-crypto"
 
 const env = {
   DB: {} as D1Database,

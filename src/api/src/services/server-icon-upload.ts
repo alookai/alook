@@ -89,10 +89,15 @@ export async function readUploadFormDataWithMeta(
   }
 }
 
-export async function handleServerIconUpload(
+export async function uploadCommunityImageFile(
   req: Request,
   bucket: Pick<R2Bucket, "put">,
-  serverId: string,
+  input: {
+    id: string
+    key: string
+    url: string
+    label: "icon" | "avatar"
+  },
 ): Promise<ApiServerIconUploadResult> {
   let formData: FormData
   let rawBytes = 0
@@ -140,18 +145,16 @@ export async function handleServerIconUpload(
     return {
       ok: false,
       status: 413,
-      error: `icon too large (max ${Math.floor(MAX_SERVER_ICON_SIZE_BYTES / 1024 / 1024)}MB)`,
+      error: `${input.label} too large (max ${Math.floor(MAX_SERVER_ICON_SIZE_BYTES / 1024 / 1024)}MB)`,
     }
   }
   if (!mimeAllowed(file.type, ALLOWED_ICON_MIME_TYPES as readonly string[])) {
-    return { ok: false, status: 400, error: "icon must be png / jpeg / webp / gif" }
+    return { ok: false, status: 400, error: `${input.label} must be png / jpeg / webp / gif` }
   }
 
-  const fileId = crypto.randomUUID()
-  const key = buildServerIconKey(serverId, fileId)
   await withR2Retry(
     () =>
-      bucket.put(key, file, {
+      bucket.put(input.key, file, {
         httpMetadata: { contentType: file.type },
       }),
     { op: "put" },
@@ -159,11 +162,26 @@ export async function handleServerIconUpload(
 
   return {
     ok: true,
-    id: fileId,
-    key,
-    url: serverIconUrl({ id: serverId, icon: key }) ?? "",
+    id: input.id,
+    key: input.key,
+    url: input.url,
     filename: file.name,
     contentType: file.type,
     size: file.size,
   }
+}
+
+export async function handleServerIconUpload(
+  req: Request,
+  bucket: Pick<R2Bucket, "put">,
+  serverId: string,
+): Promise<ApiServerIconUploadResult> {
+  const fileId = crypto.randomUUID()
+  const key = buildServerIconKey(serverId, fileId)
+  return uploadCommunityImageFile(req, bucket, {
+    id: fileId,
+    key,
+    url: serverIconUrl({ id: serverId, icon: key }) ?? "",
+    label: "icon",
+  })
 }

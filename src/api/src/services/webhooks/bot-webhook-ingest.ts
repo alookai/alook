@@ -27,35 +27,12 @@ import {
   type StoredBotWebhook,
 } from "@alook/shared"
 import type { ApiEnv } from "../../types"
-import type { ApiExecutionContextLike } from "../broadcast"
-import { getPrimaryDb } from "../db"
-import { checkRateLimit } from "../rate-limit"
 import {
-  decryptFeishuPayload,
-  downloadFeishuMedia,
-  parseFeishuInboundEvent,
   sendFeishuMessage,
-  verifyFeishuSignature,
-} from "./bot-im-feishu"
-import {
-  decryptOutboundImCreds,
-  isImSenderAllowed,
-  matchesImPairingCode,
-  newImReplyRef,
-  type ApiParsedInboundImMessage,
-} from "./bot-im-shared"
-import {
-  downloadSlackMedia,
-  parseSlackInboundImEvent,
   sendSlackMessage,
-} from "./bot-im-slack"
-import {
-  downloadTelegramMedia,
-  parseTelegramInboundUpdate,
   sendTelegramMessage,
-  verifyTelegramSecretToken,
-} from "./bot-im-telegram"
-import { storeBotInboundAttachment } from "./bot-inbound-attachment"
+} from "../bot-external-send"
+import { decryptOutboundImCreds } from "../bot-im-control"
 import {
   decryptBotWebhookSecret,
   dispatchBotWebhookDelivery,
@@ -70,7 +47,32 @@ import {
   verifyStandardWebhookSignature,
   verifyStripeWebhookSignature,
   verifyVercelWebhookSignature,
-} from "./bot-webhook-crypto"
+} from "../bot-webhook-crypto"
+import type { ApiExecutionContextLike } from "../broadcast"
+import { getPrimaryDb } from "../db"
+import { checkRateLimit } from "../rate-limit"
+import {
+  decryptFeishuPayload,
+  downloadFeishuMedia,
+  parseFeishuInboundEvent,
+  verifyFeishuSignature,
+} from "./bot-im-feishu"
+import {
+  isImSenderAllowed,
+  matchesImPairingCode,
+  newImReplyRef,
+  type ApiParsedInboundImMessage,
+} from "./bot-im-shared"
+import {
+  downloadSlackMedia,
+  parseSlackInboundImEvent,
+} from "./bot-im-slack"
+import {
+  downloadTelegramMedia,
+  parseTelegramInboundUpdate,
+  verifyTelegramSecretToken,
+} from "./bot-im-telegram"
+import { storeBotInboundAttachment } from "./bot-inbound-attachment"
 
 const webhookLog = createLogger({ service: "api-bot-webhook-ingest" })
 const PENDING_RETRY_DEBOUNCE_MS = 30_000

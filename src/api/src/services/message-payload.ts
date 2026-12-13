@@ -14,6 +14,7 @@ import {
   stripPiiRedactionFilterMetadataFromEmbeds,
   type BotCreationPayload,
   type BotTriggerRequestPayload,
+  type CommunityContract,
   type CommunityMessageAttachment,
   type CommunityMessageResource,
   type CommunityResourceProfile,
@@ -65,6 +66,7 @@ export interface ApiHydratedMessageContext {
   botTriggerByMessageId?: Map<string, BotTriggerRequestPayload>
   respondedUserIdsByMessageId?: ReadonlyMap<string, readonly string[]>
   dismissedQuestionMessageIds?: ReadonlySet<string>
+  prefetchedProfiles?: CommunityResourceProfile[]
 }
 
 export interface ApiWsMessageContext {
@@ -76,13 +78,26 @@ export interface ApiWsMessageContext {
   botTrigger?: BotTriggerRequestPayload
 }
 
-interface MessageContextOptions {
+type MessageAttachmentRow = Parameters<typeof groupAttachments>[0][number] & {
+  uploaderOwnerUserId?: string | null
+}
+
+export interface ApiPrefetchedMessageContext {
+  attachments: MessageAttachmentRow[]
+  reactionsByMessage: Record<string, ApiReactionSummary[] | undefined>
+  replyRows: Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>>
+}
+
+export interface ApiMessageContextOptions {
   skipEmpty?: boolean
   rootReactions?: boolean
   rootMessages?: readonly (Pick<ApiMessagePayloadRow, "id" | "type" | "friendshipId"> & {
     channelId?: string
   })[]
   preservePiiMetadataForWsDelivery?: boolean
+  prefetchedContext?: ApiPrefetchedMessageContext
+  replyTarget?: { replyIds: readonly string[]; channelIds: readonly string[] }
+  authorProfileIds?: readonly string[]
 }
 
 export type ApiResourceProfileReader = (
@@ -280,22 +295,166 @@ export function mapMessageForWs(
   )
 }
 
+export function stripMessageRowPiiFilterMetadataForViewer<
+  T extends { authorOwnerUserId?: string | null; embeds?: unknown },
+>(row: T, viewerId: string | undefined): Omit<T, "authorOwnerUserId"> {
+  const { authorOwnerUserId, ...rest } = row
+  if (
+    !Array.isArray(rest.embeds)
+    || canViewerSeePiiFilterMetadata({ authorOwnerUserId }, viewerId)
+  ) {
+    return rest
+  }
+  const stripped = stripPiiRedactionFilterMetadataFromEmbeds(rest.embeds)
+  return stripped === rest.embeds ? rest : { ...rest, embeds: stripped }
+}
+
+const HYDRATED_CARD_MESSAGE_TYPES = new Set<string>([
+  "bot_creation_request",
+  "server_setup_request",
+  "bot_trigger_request",
+  DECISION_CARD_MESSAGE_TYPE,
+])
+
+function canMapPostedMessageWithoutHydration(
+  row: Pick<ApiMessagePayloadRow, "replyToId" | "friendshipId" | "type">,
+): boolean {
+  if (row.replyToId) return false
+  if (row.friendshipId) return false
+  if (row.type && HYDRATED_CARD_MESSAGE_TYPES.has(row.type)) return false
+  return true
+}
+
+export async function readCommunityMessageResource(
+  db: Database,
+  userId: string,
+  message: Parameters<typeof mapMessageForApi>[0] & { channelId: string },
+  contract: CommunityContract,
+  options: ApiMessageContextOptions = {},
+) {
+  const context = await loadApiMessageContext(
+    db,
+    userId,
+    [message.id],
+    () =>
+      message.replyToId
+        ? queries.communityMessage.getMessagesByIdsInScope(db, [message.replyToId], {
+            channelId: message.channelId,
+          })
+        : Promise.resolve([]),
+    {
+      ...options,
+      rootMessages: [message],
+      ...(options.replyTarget === undefined && message.replyToId
+        ? { replyTarget: { replyIds: [message.replyToId], channelIds: [message.channelId] } }
+        : {}),
+    },
+  )
+  const ctx = context(message.channelId)
+  return {
+    message: mapMessageForApi(message, ctx, contract, message.channelId),
+    relatedMessages: ctx.relatedMessages ?? [],
+    ...(ctx.prefetchedProfiles ? { prefetchedProfiles: ctx.prefetchedProfiles } : {}),
+  }
+}
+
+export async function mapPostedMessageForApi(
+  db: Database,
+  channelId: string,
+  row: ApiMessagePayloadRow,
+  contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
+  options?: { hasAttachments?: boolean },
+) {
+  if (contract !== BUSINESS_SCHEMA_VERSION) throw new Error("Posted message protocol mismatch")
+  if (options?.hasAttachments === false && canMapPostedMessageWithoutHydration(row)) {
+    const emptyCtx: ApiHydratedMessageContext = {
+      viewerId: row.authorId,
+      replyMap: new Map(),
+      attachmentsByMessage: {},
+      reactionsByMessage: {},
+    }
+    return {
+      message: mapMessageForApi(row, emptyCtx, contract, channelId),
+      relatedMessages: [] as CommunityMessageResource[],
+    }
+  }
+  return readCommunityMessageResource(db, row.authorId, { ...row, channelId }, contract, {
+    rootReactions: false,
+  })
+}
+
 export async function loadApiMessageContext(
   db: Database,
   userId: string,
   ids: string[],
   readReplies: () => ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>,
-  options: MessageContextOptions = {},
+  options: ApiMessageContextOptions = {},
 ) {
-  const [attachments, rootReactionsByMessage, replyRows] = await Promise.all([
-    options.skipEmpty && !ids.length
-      ? Promise.resolve([])
-      : queries.communityAttachment.listByMessageIds(db, ids),
-    options.rootReactions === false || (options.skipEmpty && !ids.length)
-      ? Promise.resolve<Record<string, ApiReactionSummary[] | undefined>>({})
-      : loadReactionsByMessage(db, ids, userId),
-    readReplies(),
-  ])
+  const canBatch =
+    typeof db.batch === "function"
+    && typeof queries.communityBatchReads?.batchLoadMessageContext === "function"
+  const skipRoot = Boolean(options.skipEmpty && !ids.length)
+  const includeRootAttachments = !skipRoot
+  const includeRootReactions = options.rootReactions !== false && !skipRoot
+
+  let attachments: MessageAttachmentRow[]
+  let rootReactionsByMessage: Record<string, ApiReactionSummary[] | undefined>
+  let replyRows: Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>>
+  let prefetchedProfiles: CommunityResourceProfile[] | undefined
+
+  if (options.prefetchedContext) {
+    attachments = options.prefetchedContext.attachments
+    rootReactionsByMessage = options.prefetchedContext.reactionsByMessage
+    replyRows = options.prefetchedContext.replyRows
+  } else if (canBatch && options.replyTarget) {
+    const batched = await queries.communityBatchReads.batchLoadMessageContext(db, {
+      viewerId: userId,
+      messageIds: ids,
+      includeAttachments: includeRootAttachments,
+      includeReactions: includeRootReactions,
+      replyMessageIds: options.replyTarget.replyIds,
+      replyChannelIds: options.replyTarget.channelIds,
+      authorProfileIds: options.authorProfileIds,
+    })
+    attachments = batched.attachments
+    rootReactionsByMessage = batched.reactionsByMessage
+    replyRows = batched.replyRows
+    if (options.authorProfileIds?.length) prefetchedProfiles = batched.initialProfiles
+  } else if (canBatch) {
+    const [batched, fetchedReplies] = await Promise.all([
+      includeRootAttachments || includeRootReactions || Boolean(options.authorProfileIds?.length)
+        ? queries.communityBatchReads.batchLoadMessageContext(db, {
+            viewerId: userId,
+            messageIds: ids,
+            includeAttachments: includeRootAttachments,
+            includeReactions: includeRootReactions,
+            authorProfileIds: options.authorProfileIds,
+          })
+        : Promise.resolve({
+            attachments: [] as MessageAttachmentRow[],
+            reactionsByMessage: {} as Record<string, ApiReactionSummary[] | undefined>,
+            replyRows: [] as Awaited<
+              ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>
+            >,
+            initialProfiles: [] as CommunityResourceProfile[],
+          }),
+      readReplies(),
+    ])
+    attachments = batched.attachments
+    rootReactionsByMessage = batched.reactionsByMessage
+    replyRows = fetchedReplies
+    if (options.authorProfileIds?.length) prefetchedProfiles = batched.initialProfiles
+  } else {
+    ;[attachments, rootReactionsByMessage, replyRows] = await Promise.all([
+      includeRootAttachments
+        ? queries.communityAttachment.listByMessageIds(db, ids)
+        : Promise.resolve([]),
+      includeRootReactions
+        ? loadReactionsByMessage(db, ids, userId)
+        : Promise.resolve<Record<string, ApiReactionSummary[] | undefined>>({}),
+      readReplies(),
+    ])
+  }
   const replies = [
     ...new Map(replyRows.map((reply) => [`${reply.channelId}:${reply.id}`, reply])).values(),
   ]
@@ -307,9 +466,28 @@ export async function loadApiMessageContext(
   const questionCardIds = cardRows
     .filter((row) => row.type === DECISION_CARD_MESSAGE_TYPE)
     .map((row) => row.id)
+  const relatedMediaPromise =
+    relatedIds.length === 0
+      ? Promise.resolve({
+          attachments: [] as MessageAttachmentRow[],
+          reactionsByMessage: {} as Record<string, ApiReactionSummary[] | undefined>,
+        })
+      : canBatch
+        ? queries.communityBatchReads.batchLoadMessageContext(db, {
+            viewerId: userId,
+            messageIds: relatedIds,
+            includeAttachments: true,
+            includeReactions: true,
+          })
+        : Promise.all([
+            queries.communityAttachment.listByMessageIds(db, relatedIds),
+            loadReactionsByMessage(db, relatedIds, userId),
+          ]).then(([replyAttachments, replyReactionsByMessage]) => ({
+            attachments: replyAttachments,
+            reactionsByMessage: replyReactionsByMessage,
+          }))
   const [
-    replyAttachments,
-    replyReactionsByMessage,
+    relatedMedia,
     approvalByMessageId,
     botCreationByMessageId,
     serverSetupByMessageId,
@@ -317,12 +495,7 @@ export async function loadApiMessageContext(
     respondedUserIdsByMessageId,
     dismissedQuestionMessageIds,
   ] = await Promise.all([
-    relatedIds.length
-      ? queries.communityAttachment.listByMessageIds(db, relatedIds)
-      : Promise.resolve([]),
-    relatedIds.length
-      ? loadReactionsByMessage(db, relatedIds, userId)
-      : Promise.resolve<Record<string, ApiReactionSummary[] | undefined>>({}),
+    relatedMediaPromise,
     cardRows.some((row) => row.friendshipId)
       ? queries.communityFriendship.hydrateApprovalsForDmMessages(
           db,
@@ -358,7 +531,7 @@ export async function loadApiMessageContext(
       ? queries.communityInbox.listDismissedQuestionMessageIdsForUser(db, userId, questionCardIds)
       : Promise.resolve(undefined),
   ])
-  const allAttachmentRows = [...attachments, ...replyAttachments]
+  const allAttachmentRows = [...attachments, ...relatedMedia.attachments]
   const attachmentsByMessage = groupAttachments(allAttachmentRows)
   const attachmentOwnerById = new Map<string, string | null>()
   for (const att of allAttachmentRows) {
@@ -368,7 +541,7 @@ export async function loadApiMessageContext(
   }
   const reactionsByMessage: Record<string, ApiReactionSummary[] | undefined> = {
     ...rootReactionsByMessage,
-    ...replyReactionsByMessage,
+    ...relatedMedia.reactionsByMessage,
   }
   return (channelId: string): ApiHydratedMessageContext => {
     const replyMap = new Map(
@@ -386,6 +559,7 @@ export async function loadApiMessageContext(
       botTriggerByMessageId,
       respondedUserIdsByMessageId,
       dismissedQuestionMessageIds,
+      ...(prefetchedProfiles ? { prefetchedProfiles } : {}),
     }
     context.relatedMessages = [...replyMap.values()]
       .filter((reply) => !reply.deletedAt && !ids.includes(reply.id))
