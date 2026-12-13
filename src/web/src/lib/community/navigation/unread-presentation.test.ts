@@ -3,9 +3,10 @@ import { describe, expect, it } from "vitest"
 import { selectUnreadPresentation } from "./unread-presentation"
 
 describe("unread presentation", () => {
-  it("keeps one diagnostic decision snapshot for account, reservation, active, mute, and suppressed policy", () => {
+  it("keeps one diagnostic decision snapshot for account, reservation, active, mute, passive, and suppressed policy", () => {
     expect({
       unread: selectUnreadPresentation({ accountUnread: true }),
+      passive: selectUnreadPresentation({ accountUnread: true, passive: true }),
       active: selectUnreadPresentation({ accountUnread: true, active: true }),
       muted: selectUnreadPresentation({ accountUnread: true, muted: true }),
       suppressed: selectUnreadPresentation({ accountUnread: true, suppressed: true }),
@@ -18,6 +19,7 @@ describe("unread presentation", () => {
           "effectiveUnread": true,
           "emphasize": false,
           "muted": false,
+          "passive": false,
           "reserved": false,
           "showDot": false,
           "state": "active",
@@ -29,9 +31,22 @@ describe("unread presentation", () => {
           "effectiveUnread": true,
           "emphasize": false,
           "muted": true,
+          "passive": false,
           "reserved": false,
           "showDot": true,
           "state": "muted",
+          "suppressed": false,
+        },
+        "passive": {
+          "accountUnread": true,
+          "active": false,
+          "effectiveUnread": true,
+          "emphasize": false,
+          "muted": false,
+          "passive": true,
+          "reserved": false,
+          "showDot": true,
+          "state": "passive",
           "suppressed": false,
         },
         "reserved": {
@@ -40,6 +55,7 @@ describe("unread presentation", () => {
           "effectiveUnread": false,
           "emphasize": false,
           "muted": false,
+          "passive": false,
           "reserved": true,
           "showDot": false,
           "state": "reserved",
@@ -51,6 +67,7 @@ describe("unread presentation", () => {
           "effectiveUnread": false,
           "emphasize": false,
           "muted": false,
+          "passive": false,
           "reserved": false,
           "showDot": false,
           "state": "suppressed",
@@ -62,6 +79,7 @@ describe("unread presentation", () => {
           "effectiveUnread": true,
           "emphasize": true,
           "muted": false,
+          "passive": false,
           "reserved": false,
           "showDot": true,
           "state": "unread",
