@@ -18,6 +18,8 @@ export interface ApiEnv {
   MIN_CLI_VERSION?: string
   ALOOK_PUBLIC_SHARE_ORIGIN?: string
   RATE_LIMIT_MAX_MULTIPLIER?: string
+  DEV_WS_DO_URL?: string
+  DEV_QUEUE_WORKER_URL?: string
 }
 
 export interface ApiHumanAuthContext {

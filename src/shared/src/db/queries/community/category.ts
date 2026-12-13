@@ -25,6 +25,21 @@ export async function listCategoriesByServer(db: Database, serverId: string) {
     .orderBy(asc(communityCategory.position), asc(communityCategory.id));
 }
 
+export async function listServerCategoryRows(db: Database, serverId: string) {
+  return db
+    .select({
+      id: communityCategory.id,
+      serverId: communityCategory.serverId,
+      name: communityCategory.name,
+      position: communityCategory.position,
+      private: communityCategory.private,
+      creatorId: communityCategory.creatorId,
+    })
+    .from(communityCategory)
+    .where(eq(communityCategory.serverId, serverId))
+    .orderBy(asc(communityCategory.position), asc(communityCategory.id));
+}
+
 export async function createCategory(
   db: Database,
   data: { serverId: string; name: string; private?: boolean; creatorId?: string }

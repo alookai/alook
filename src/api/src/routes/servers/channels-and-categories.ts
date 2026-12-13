@@ -1,0 +1,570 @@
+import {
+  BUSINESS_SCHEMA_VERSION,
+  channelReorderRequestSchema,
+  CommunityCategoryResourceSchema,
+  communityChannelResourceFromStorage,
+  CommunityForumSidebarChannelSummarySchema,
+  CommunityForumSidebarEnvelopeSchema,
+  compareAsciiSqliteBinary,
+  FORUM_SIDEBAR_ACTIVE_WITHIN,
+  FORUM_SIDEBAR_ACTIVITY_WINDOW_MS,
+  FORUM_SIDEBAR_MAX_PER_PARENT,
+  GROUP_SERVER,
+  isUniqueConstraintError,
+  MAX_CATEGORY_NAME_LENGTH,
+  parseNameAndTag,
+  queries,
+  withD1Retry,
+  WS_EVENTS,
+} from "@alook/shared"
+import { Hono } from "hono"
+import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { readCommunityResourceBundle } from "../../services/attention-resources"
+import { getDb, getPrimaryDb } from "../../services/db"
+import { fanOutToServerMembers } from "../../services/fanout"
+import { buildGroupDmChannelGroups, buildServerChannelGroups } from "../../services/list-channels"
+import { supportsSidebarThreads } from "../../services/member-dto"
+import { requireServerAdmin, requireServerMember } from "../../services/permissions"
+import type { AppEnv } from "../../types"
+import {
+  formatFollowingBotsByChannel,
+  makeFanoutDeps,
+  parseJsonBody,
+  rejectBotResponse,
+} from "../route-helpers"
+
+const SIDEBAR_QUERY_KEYS = [
+  "type",
+  "parentType",
+  "participating",
+  "activeWithin",
+  "limitPerParent",
+  "retainId",
+  "include",
+] as const
+
+export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
+  .get("/:id/categories", requireHumanAuth(), async (c) => {
+    const serverId = c.req.param("id")
+    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    const authUser = c.get("humanAuth")!
+    const db = getDb(c.env.DB)
+    const auth = await requireServerMember(db, serverId, authUser.userId)
+    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+    const categories = await withD1Retry(
+      () => queries.communityCategory.listServerCategoryRows(db, serverId),
+      { route: "community/servers/categories:list" },
+    )
+    return c.json(
+      {
+        categories: categories.map((row) =>
+          CommunityCategoryResourceSchema.strip().parse({ ...row, private: Boolean(row.private) }),
+        ),
+      },
+      200,
+    )
+  })
+  .post("/:id/categories", requireHumanAuth(), async (c) => {
+    const serverId = c.req.param("id")
+    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    const authUser = c.get("humanAuth")!
+    const db = getPrimaryDb(c.env.DB)
+    const auth = await requireServerAdmin(db, serverId, authUser.userId)
+    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+
+    const [body, bodyErr] = await parseJsonBody<{ name?: unknown; private?: boolean }>(c.req.raw)
+    if (bodyErr) return bodyErr
+
+    if (!body.name || typeof body.name !== "string") {
+      return c.json({ error: "name is required" }, 400)
+    }
+    const name = body.name.trim()
+    if (!name || name.length > MAX_CATEGORY_NAME_LENGTH) {
+      return c.json({ error: `name must be 1-${MAX_CATEGORY_NAME_LENGTH} characters` }, 400)
+    }
+
+    let row
+    try {
+      row = await queries.communityCategory.createCategory(db, {
+        serverId,
+        name,
+        private: body.private,
+        creatorId: authUser.userId,
+      })
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        return c.json({ error: "a category with this name already exists" }, 409)
+      }
+      throw err
+    }
+
+    const category = CommunityCategoryResourceSchema.strip().parse({
+      ...row,
+      private: Boolean(row.private),
+    })
+
+    await fanOutToServerMembers(makeFanoutDeps(c, db), serverId, {
+      type: WS_EVENTS.CATEGORY_CREATE,
+      serverId,
+      category,
+    })
+
+    return c.json({ category }, 201)
+  })
+  .patch("/:id/categories/reorder", requireHumanAuth(), async (c) => {
+    const serverId = c.req.param("id")
+    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    const authUser = c.get("humanAuth")!
+    const db = getPrimaryDb(c.env.DB)
+    const auth = await requireServerAdmin(db, serverId, authUser.userId)
+    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+
+    const [body, bodyErr] = await parseJsonBody<{ categoryIds?: unknown }>(c.req.raw)
+    if (bodyErr) return bodyErr
+
+    if (
+      !Array.isArray(body.categoryIds)
+      || body.categoryIds.length === 0
+      || !body.categoryIds.every((id): id is string => typeof id === "string")
+    ) {
+      return c.json({ error: "categoryIds must be a non-empty array" }, 400)
+    }
+    const categoryIds = body.categoryIds
+    const unique = new Set(categoryIds)
+    if (unique.size !== categoryIds.length) {
+      return c.json({ error: "categoryIds must be unique" }, 400)
+    }
+
+    const categories = await queries.communityCategory.getCategoriesByIds(db, categoryIds)
+    if (categories.length !== categoryIds.length) {
+      return c.json({ error: "one or more categories not found" }, 404)
+    }
+    if (categories.some((cat) => cat.serverId !== serverId)) {
+      return c.json({ error: "category does not belong to this server" }, 400)
+    }
+
+    const updated = await queries.communityCategory.reorderCategories(db, serverId, categoryIds)
+    if (updated.length !== categoryIds.length) {
+      return c.json({ error: "category order changed concurrently" }, 409)
+    }
+
+    await fanOutToServerMembers(makeFanoutDeps(c, db), serverId, {
+      type: WS_EVENTS.CATEGORY_REORDER,
+      serverId,
+      categories: categoryIds.map((id, i) => ({ id, position: i })),
+    })
+
+    return c.json({ ok: true }, 200)
+  })
+  .patch("/:id/categories/:catId", requireHumanAuth(), async (c) => {
+    const serverId = c.req.param("id")
+    const categoryId = c.req.param("catId")
+    if (!serverId || !categoryId) return c.json({ error: "missing params" }, 400)
+    const authUser = c.get("humanAuth")!
+    const db = getPrimaryDb(c.env.DB)
+    const auth = await requireServerAdmin(db, serverId, authUser.userId)
+    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+
+    const category = await queries.communityCategory.getCategory(db, categoryId)
+    if (!category || category.serverId !== serverId) {
+      return c.json({ error: "category not found" }, 404)
+    }
+
+    const [body, bodyErr] = await parseJsonBody<{ name?: unknown }>(c.req.raw)
+    if (bodyErr) return bodyErr
+
+    const changes: { name?: string } = {}
+    if (body.name !== undefined) {
+      if (typeof body.name !== "string") return c.json({ error: "name must be a string" }, 400)
+      const trimmed = body.name.trim()
+      if (!trimmed || trimmed.length > MAX_CATEGORY_NAME_LENGTH) {
+        return c.json({ error: `name must be 1-${MAX_CATEGORY_NAME_LENGTH} characters` }, 400)
+      }
+      changes.name = trimmed
+    }
+
+    if (Object.keys(changes).length === 0) {
+      return c.json({ error: "no changes provided" }, 400)
+    }
+
+    let updated
+    try {
+      updated = await queries.communityCategory.updateCategory(db, categoryId, changes)
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        return c.json({ error: "a category with this name already exists" }, 409)
+      }
+      throw err
+    }
+    if (!updated) return c.json({ error: "category not found" }, 404)
+
+    await fanOutToServerMembers(makeFanoutDeps(c, db), serverId, {
+      type: WS_EVENTS.CATEGORY_UPDATE,
+      serverId,
+      categoryId,
+      changes,
+    })
+
+    return c.json(updated, 200)
+  })
+  .delete("/:id/categories/:catId", requireHumanAuth(), async (c) => {
+    const serverId = c.req.param("id")
+    const categoryId = c.req.param("catId")
+    if (!serverId || !categoryId) return c.json({ error: "missing params" }, 400)
+    const authUser = c.get("humanAuth")!
+    const db = getPrimaryDb(c.env.DB)
+    const auth = await requireServerAdmin(db, serverId, authUser.userId)
+    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+
+    const category = await queries.communityCategory.getCategory(db, categoryId)
+    if (!category || category.serverId !== serverId) {
+      return c.json({ error: "category not found" }, 404)
+    }
+
+    const hasChannels = await queries.communityCategory.hasChannels(db, categoryId)
+    if (hasChannels) {
+      return c.json({ error: "Move or delete its channels first" }, 409)
+    }
+
+    const deleted = await queries.communityCategory.deleteCategory(db, categoryId)
+    if (!deleted) return c.json({ error: "category not found" }, 404)
+
+    await fanOutToServerMembers(makeFanoutDeps(c, db), serverId, {
+      type: WS_EVENTS.CATEGORY_DELETE,
+      serverId,
+      categoryId,
+    })
+
+    return c.body(null, 204)
+  })
+  .get("/:id/channels/admin", requireCommunityActor(), async (c) => {
+    const actor = c.get("actor")!
+    const rejected = rejectBotResponse(actor)
+    if (rejected) {
+      rejected.headers.set("Cache-Control", "private, no-store")
+      return rejected
+    }
+    const serverId = c.req.param("id")
+    if (!serverId) {
+      return c.json({ error: "missing server id" }, 400, { "Cache-Control": "private, no-store" })
+    }
+    const db = getPrimaryDb(c.env.DB)
+    const auth = await requireServerAdmin(db, serverId, actor.userId)
+    if (!auth.ok) {
+      return c.json({ error: auth.error }, auth.status, { "Cache-Control": "private, no-store" })
+    }
+    const channels = await withD1Retry(
+      () => queries.communityChannel.listServerChannelDirectoryForAdmin(db, serverId, actor.userId),
+      { route: "community/servers/channels-admin:list" },
+    )
+    return c.json({ channels }, 200, { "Cache-Control": "private, no-store" })
+  })
+  .patch("/:id/channels/reorder", requireHumanAuth(), async (c) => {
+    const serverId = c.req.param("id")
+    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    const authUser = c.get("humanAuth")!
+    const db = getPrimaryDb(c.env.DB)
+    const auth = await requireServerAdmin(db, serverId, authUser.userId)
+    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+
+    const [body, bodyErr] = await parseJsonBody<unknown>(c.req.raw)
+    if (bodyErr) return bodyErr
+    const parsed = channelReorderRequestSchema.safeParse(body)
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.issues[0]?.message ?? "invalid channel order" }, 400)
+    }
+
+    const { channelIds, move } = parsed.data
+    const channels = await queries.communityChannel.getServerRootChannelsByIds(
+      db,
+      serverId,
+      channelIds,
+    )
+    if (channels.length !== channelIds.length) {
+      return c.json({ error: "one or more server channels not found" }, 404)
+    }
+    if (move) {
+      const categories = await queries.communityCategory.listCategoriesByServer(db, serverId)
+      const moving = channels.find((channel) => channel.id === move.channelId)!
+      const source = moving.categoryId
+        ? categories.find((category) => category.id === moving.categoryId)
+        : null
+      const target = move.categoryId
+        ? categories.find((category) => category.id === move.categoryId)
+        : null
+      if ((moving.categoryId && !source) || (move.categoryId && !target)) {
+        return c.json({ error: "category not found" }, 404)
+      }
+      if (Boolean(source?.private) !== Boolean(target?.private)) {
+        return c.json({ error: "Can't move a channel across a public/private boundary" }, 400)
+      }
+    }
+
+    await queries.communityChannel.reorderChannels(db, serverId, channelIds, move)
+    await fanOutToServerMembers(makeFanoutDeps(c, db), serverId, {
+      type: WS_EVENTS.CHANNEL_REORDER,
+      serverId,
+      channels: channelIds.map((id, position) => ({ id, position })),
+    })
+    return c.json({ ok: true }, 200)
+  })
+  .get("/:id/channels", requireCommunityActor(), async (c) => {
+    const db = getDb(c.env.DB)
+    const actor = c.get("actor")!
+
+    if (actor.kind === "human") {
+      const serverId = c.req.param("id")
+      if (!serverId) return c.json({ error: "missing server id" }, 400)
+      const auth = await requireServerMember(db, serverId, actor.userId)
+      if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+      const visibleChannels = await withD1Retry(
+        () => queries.communityChannel.listServerChannelsForViewer(db, serverId, actor.userId),
+        { route: "community/servers/channels:list" },
+      )
+      const search = new URL(c.req.url).searchParams
+      const wantsSidebarThreads = SIDEBAR_QUERY_KEYS.some((key) => search.has(key))
+      if (!wantsSidebarThreads) {
+        return c.json({ channels: visibleChannels.map(communityChannelResourceFromStorage) }, 200)
+      }
+
+      if (
+        search.get("type") !== "thread"
+        || !["forum", "forum,text"].includes(search.get("parentType") ?? "")
+        || search.get("participating") !== "true"
+        || search.get("activeWithin") !== FORUM_SIDEBAR_ACTIVE_WITHIN
+        || search.get("include") !== "parentMessage"
+      ) {
+        return c.json({ error: "invalid thread sidebar query" }, 400)
+      }
+      const rawLimit = search.get("limitPerParent")
+      const limitPerParent = rawLimit && /^\d+$/.test(rawLimit) ? Number(rawLimit) : Number.NaN
+      if (
+        !Number.isInteger(limitPerParent)
+        || limitPerParent < 1
+        || limitPerParent > FORUM_SIDEBAR_MAX_PER_PARENT
+      ) {
+        return c.json(
+          { error: `limitPerParent must be between 1 and ${FORUM_SIDEBAR_MAX_PER_PARENT}` },
+          400,
+        )
+      }
+      const retainId = search.get("retainId")?.trim()
+      if (search.has("retainId") && !retainId) {
+        return c.json({ error: "retainId is required" }, 400)
+      }
+
+      const parentIds = visibleChannels
+        .filter(
+          (channel) =>
+            supportsSidebarThreads(channel.type)
+            && (search.get("parentType") !== "forum" || channel.type === "forum"),
+        )
+        .map((channel) => channel.id)
+      const serverNow = new Date().toISOString()
+      const windowMs = FORUM_SIDEBAR_ACTIVITY_WINDOW_MS
+      const activeAfter = new Date(Date.parse(serverNow) - windowMs).toISOString()
+      const pinnedRows = await withD1Retry(
+        () =>
+          queries.communityThreadPin.listPinnedSidebarThreadsInServer(
+            db,
+            actor.userId,
+            serverId,
+            parentIds,
+          ),
+        { route: "community/servers/channels:pinned-sidebar" },
+      )
+      const pinnedById = new Map(pinnedRows.map((row) => [row.id, row.pinnedAt] as const))
+      const maxPinnedPerParent = pinnedRows.reduce((max, row) => {
+        const count = pinnedRows.filter(
+          (other) => other.parentChannelId === row.parentChannelId,
+        ).length
+        return Math.max(max, count)
+      }, 0)
+      const projection = await withD1Retry(
+        () =>
+          queries.communityThread.listParticipatingForumThreads(db, {
+            parentChannelIds: parentIds,
+            userId: actor.userId,
+            activeAfter,
+            limitPerParent: limitPerParent + maxPinnedPerParent,
+            ...(retainId ? { retainId } : {}),
+          }),
+        { route: "community/servers/channels:participating-threads" },
+      )
+      const activeByParent = new Map<string, typeof projection.canonical>()
+      for (const row of projection.canonical) {
+        if (pinnedById.has(row.id) || !row.parentChannelId) continue
+        const siblings = activeByParent.get(row.parentChannelId) ?? []
+        if (siblings.length < limitPerParent) {
+          siblings.push(row)
+          activeByParent.set(row.parentChannelId, siblings)
+        }
+      }
+      const activeCanonical = [...activeByParent.values()].flat()
+      const combinedCanonical = [
+        ...pinnedRows.map((row) => ({ ...row, pinnedAt: row.pinnedAt as string | null })),
+        ...activeCanonical.map((row) => ({ ...row, pinnedAt: null as string | null })),
+      ]
+      const retainedRow = projection.retained
+        ? { ...projection.retained, pinnedAt: pinnedById.get(projection.retained.id) ?? null }
+        : null
+      const rows = [
+        ...new Map(
+          (retainedRow ? [...combinedCanonical, retainedRow] : combinedCanonical).map(
+            (channel) => [channel.id, channel] as const,
+          ),
+        ).values(),
+      ]
+      const parentMessageIds = rows
+        .map((channel) => channel.parentMessageId)
+        .filter((id): id is string => Boolean(id))
+      const [rawResources, unreadRows] = await Promise.all([
+        readCommunityResourceBundle(db, actor.userId, {
+          channelIds: [...parentIds, ...rows.map((row) => row.id)],
+          messageIds: parentMessageIds,
+          serverIds: [serverId],
+        }),
+        withD1Retry(
+          () =>
+            queries.communityInbox.listEligibleUnreadChannels(
+              db,
+              actor.userId,
+              rows.map((channel) => channel.id),
+              { includePassive: true },
+            ),
+          { route: "community/servers/channels:sidebar-unread" },
+        ),
+      ])
+      const resources = {
+        ...rawResources,
+        channels: rawResources.channels.map((channel) => {
+          const pinnedAt = pinnedById.get(channel.id)
+          return channel.type === "thread" && pinnedAt ? { ...channel, pinnedAt } : channel
+        }),
+      }
+      const unreadIds = new Set(unreadRows.map((row) => row.channelId))
+      const projectChannel = (channel: (typeof rows)[number]) =>
+        CommunityForumSidebarChannelSummarySchema.strip().parse({
+          ...channel,
+          ...(channel.pinnedAt ? { pinnedAt: channel.pinnedAt } : { pinnedAt: undefined }),
+          expiresAt: new Date(Date.parse(channel.activityAt) + windowMs).toISOString(),
+          unread: unreadIds.has(channel.id),
+        })
+      const sortSidebarSummaries = (
+        a: ReturnType<typeof projectChannel>,
+        b: ReturnType<typeof projectChannel>,
+      ) => {
+        const parentOrder = compareAsciiSqliteBinary(a.parentChannelId ?? "", b.parentChannelId ?? "")
+        if (parentOrder !== 0) return parentOrder
+        const leftPinned = a.pinnedAt ?? null
+        const rightPinned = b.pinnedAt ?? null
+        if (leftPinned !== null && rightPinned !== null) {
+          return (
+            compareAsciiSqliteBinary(rightPinned, leftPinned)
+            || compareAsciiSqliteBinary(b.id, a.id)
+          )
+        }
+        if (leftPinned !== null) return -1
+        if (rightPinned !== null) return 1
+        return (
+          compareAsciiSqliteBinary(b.activityAt, a.activityAt)
+          || compareAsciiSqliteBinary(b.id, a.id)
+        )
+      }
+      const canonicalChannels = combinedCanonical.map(projectChannel).sort(sortSidebarSummaries)
+      const retainedChannel = retainedRow ? projectChannel(retainedRow) : null
+      let channels = canonicalChannels
+      if (
+        retainedChannel?.parentChannelId
+        && !canonicalChannels.some((channel) => channel.id === retainedChannel.id)
+      ) {
+        const parentId = retainedChannel.parentChannelId
+        const parentPinned = canonicalChannels.filter(
+          (channel) => channel.parentChannelId === parentId && Boolean(channel.pinnedAt),
+        )
+        const parentActive = canonicalChannels.filter(
+          (channel) => channel.parentChannelId === parentId && !channel.pinnedAt,
+        )
+        channels = [
+          ...canonicalChannels.filter((channel) => channel.parentChannelId !== parentId),
+          ...parentPinned,
+          ...parentActive.slice(0, limitPerParent - 1),
+          retainedChannel,
+        ].sort(sortSidebarSummaries)
+      }
+      return c.json(
+        CommunityForumSidebarEnvelopeSchema.parse({
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+          serverId,
+          resources,
+          channels,
+          canonicalChannels,
+          retainedChannel,
+          retainedDisposition: projection.retainedDisposition,
+          serverNow,
+        }),
+        200,
+      )
+    }
+
+    const botUserId = actor.userId
+    const serverRef = c.req.query("server")
+    if (!serverRef) {
+      return c.json({ error: "missing server query param" }, 400)
+    }
+    if (serverRef === GROUP_SERVER) {
+      const groups = await buildGroupDmChannelGroups(db, botUserId)
+      return c.json({ groups }, 200)
+    }
+    if (!parseNameAndTag(serverRef)) {
+      return c.json({ error: "invalid server handle, expected name#0042" }, 400)
+    }
+
+    const servers = await withD1Retry(
+      () => queries.communityServer.resolveServerByNameForMember(db, botUserId, serverRef),
+      { route: "community/servers/channels:bot-resolve" },
+    )
+    if (servers.length === 0) {
+      return c.json({ error: `server not found: ${serverRef}` }, 404)
+    }
+    const groups = await buildServerChannelGroups(db, servers[0]!, botUserId)
+    return c.json({ groups }, 200)
+  })
+  .get("/:id/following-bots", requireHumanAuth(), async (c) => {
+    const serverId = c.req.param("id")
+    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    const authUser = c.get("humanAuth")!
+    const db = getPrimaryDb(c.env.DB)
+    const access = await requireServerMember(db, serverId, authUser.userId)
+    if (!access.ok) return c.json({ error: access.error }, access.status)
+
+    const rows = await withD1Retry(
+      () => queries.communityBotFollow.listFollowingBotsForServer(db, serverId, authUser.userId),
+      { route: "community/servers/following-bots:list" },
+    )
+    return c.json(formatFollowingBotsByChannel(rows), 200, {
+      "Cache-Control": "private, no-store",
+    })
+  })
+  .get("/:id/forum-counts", requireHumanAuth(), async (c) => {
+    const serverId = c.req.param("id")
+    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    const authUser = c.get("humanAuth")!
+    const db = getDb(c.env.DB)
+    const auth = await requireServerMember(db, serverId, authUser.userId)
+    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+    const channels = await withD1Retry(
+      () => queries.communityChannel.listServerChannelsForViewer(db, serverId, authUser.userId),
+      { route: "community/servers/forum-counts:channels" },
+    )
+    const counts = await withD1Retry(
+      () =>
+        queries.communityThread.countUnarchivedForumPosts(
+          db,
+          serverId,
+          channels.filter((channel) => channel.type === "forum").map((channel) => channel.id),
+        ),
+      { route: "community/servers/forum-counts:counts" },
+    )
+    return c.json({ serverId, counts }, 200, { "Cache-Control": "private, no-store" })
+  })
