@@ -171,7 +171,7 @@ describe("ForumPostItem layout", () => {
   })
 
   it("renders inline markdown in forum titles while preserving truncation and strictly inline non-interactive DOM", () => {
-    const title = "评估：将 `/api/*` 从 **OpenNext**（`alook-web` 与 *worker*）~~旧方案~~ [link](https://example.com)"
+    const title = "Evaluate migrating `/api/*` from **OpenNext** (`alook-web` and *worker*) ~~legacy~~ [link](https://example.com)"
     const view = render(<ForumPostItem post={makePost({ id: "post-md", name: title })} profilesByUserId={profiles} onOpen={vi.fn()} />)
     const heading = view.getByTestId(tid.forumThreadTitle("post-md"))
     expect(heading).toHaveAttribute("title", title)
@@ -184,7 +184,7 @@ describe("ForumPostItem layout", () => {
     expect(codes[1]).toHaveTextContent("alook-web")
     expect(titleText.querySelector("strong")).toHaveTextContent("OpenNext")
     expect(titleText.querySelector("em")).toHaveTextContent("worker")
-    expect(titleText.querySelector("del")).toHaveTextContent("旧方案")
+    expect(titleText.querySelector("del")).toHaveTextContent("legacy")
     expect(Array.from(titleText.querySelectorAll("*"), (el) => el.tagName)).toEqual([
       "CODE",
       "STRONG",

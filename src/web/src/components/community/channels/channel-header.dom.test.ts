@@ -344,7 +344,7 @@ describe("ChannelHeader hierarchy navigation", () => {
   })
 
   it("renders inline markdown with truncation-safe inline DOM in forum post and side thread headers while leaving regular channels plain", () => {
-    const title = "评估：将 `/api/*` 从 **OpenNext**（*alook-web*）~~旧方案~~"
+    const title = "Evaluate migrating `/api/*` from **OpenNext** (*alook-web*) ~~legacy~~"
     for (const variant of [
       { label: "forum post detail", props: { kind: "thread", channel: title } },
       { label: "side thread full", props: { kind: "thread", channel: title, onRename: vi.fn() } },
@@ -357,7 +357,7 @@ describe("ChannelHeader hierarchy navigation", () => {
       expect(label.querySelector('code[data-slot="inline-markdown-code"]')).toHaveTextContent("/api/*")
       expect(label.querySelector("strong")).toHaveTextContent("OpenNext")
       expect(label.querySelector("em")).toHaveTextContent("alook-web")
-      expect(label.querySelector("del")).toHaveTextContent("旧方案")
+      expect(label.querySelector("del")).toHaveTextContent("legacy")
       expect(Array.from(label.querySelectorAll("*"), (el) => el.tagName)).toEqual([
         "CODE",
         "STRONG",
