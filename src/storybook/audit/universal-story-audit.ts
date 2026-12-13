@@ -1,3 +1,17 @@
+import {
+  checkKeyboardFocusGeometry,
+  type KeyboardFocusGeometryViolation,
+  type KeyboardFocusGeometryViolationKind,
+  type KeyboardFocusPrimer,
+} from "./focus-geometry-audit"
+
+export {
+  checkKeyboardFocusGeometry,
+  type KeyboardFocusGeometryViolation,
+  type KeyboardFocusGeometryViolationKind,
+  type KeyboardFocusPrimer,
+}
+
 export type VirtualRowOverlapViolation = {
   stage: string
   containerSelector: string
@@ -55,6 +69,9 @@ export type GeometryAuditResult = {
   hitTestOcclusions: HitTestOcclusion[]
   hitTestSampled: number
   lucideIconBorderRadiusViolations: LucideIconBorderRadiusViolation[]
+  keyboardFocusViolations: KeyboardFocusGeometryViolation[]
+  keyboardFocusSampled: number
+  keyboardFocusVisibleMatched: number
 }
 
 export type RuntimeHygieneResult = {
@@ -84,6 +101,7 @@ export type ThemeParityResult = {
   darkActionBarViolations: ActionBarBoundsViolation[]
   darkHorizontalOverflows: HorizontalOverflowViolation[]
   darkLucideIconBorderRadiusViolations: LucideIconBorderRadiusViolation[]
+  darkKeyboardFocusViolations: KeyboardFocusGeometryViolation[]
 }
 
 export type UniversalStoryAuditReport = {
@@ -106,14 +124,17 @@ export type UniversalAuditOptions = {
   name?: string
   theme?: "light" | "dark"
   setViewport?: ViewportSetter
+  primeKeyboardFocus?: KeyboardFocusPrimer
   initialViewport?: { width: number; height: number }
   perturbationWidths?: readonly number[]
   skipViewportPerturbations?: boolean
   skipHorizontalOverflowCheck?: boolean
   skipBrokenImageCheck?: boolean
   skipLucideIconBorderRadiusCheck?: boolean
+  skipKeyboardFocusGeometryCheck?: boolean
   skipThemeParity?: boolean
   maxHitTestSamples?: number
+  maxKeyboardFocusSamples?: number
   mountDurationMs?: number
   runtimeCollector?: RuntimeHygieneCollector
   performanceCollector?: PerformanceMetricsCollector
@@ -695,7 +716,10 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
   const brokenImages: BrokenImageViolation[] = []
   const hitTestOcclusions: HitTestOcclusion[] = []
   const lucideIconBorderRadiusViolations: LucideIconBorderRadiusViolation[] = []
+  const keyboardFocusViolations: KeyboardFocusGeometryViolation[] = []
   let hitTestSampled = 0
+  let keyboardFocusSampled = 0
+  let keyboardFocusVisibleMatched = 0
 
   const inspectStage = async (stage: string, includeImagesAndHitTest: boolean) => {
     stagesChecked.push(stage)
@@ -715,6 +739,15 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
       const hit = checkInteractiveHitTest(root, stage, options.maxHitTestSamples ?? 24)
       hitTestSampled += hit.sampled
       hitTestOcclusions.push(...hit.occlusions)
+      if (!options.skipKeyboardFocusGeometryCheck) {
+        const focusAudit = await checkKeyboardFocusGeometry(root, stage, {
+          primeKeyboardFocus: options.primeKeyboardFocus,
+          maxSamples: options.maxKeyboardFocusSamples ?? 200,
+        })
+        keyboardFocusSampled += focusAudit.sampled
+        keyboardFocusVisibleMatched += focusAudit.focusVisibleMatched
+        keyboardFocusViolations.push(...focusAudit.violations)
+      }
     }
   }
 
@@ -791,6 +824,7 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
     darkActionBarViolations: [],
     darkHorizontalOverflows: [],
     darkLucideIconBorderRadiusViolations: [],
+    darkKeyboardFocusViolations: [],
   }
 
   if (!options.skipThemeParity) {
@@ -815,6 +849,13 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
       themeParity.darkActionBarViolations = checkActionBarBounds(root, "theme:dark")
       if (!options.skipLucideIconBorderRadiusCheck) {
         themeParity.darkLucideIconBorderRadiusViolations = checkLucideIconBorderRadius(root, "theme:dark")
+      }
+      if (!options.skipKeyboardFocusGeometryCheck) {
+        const darkFocusAudit = await checkKeyboardFocusGeometry(root, "theme:dark", {
+          primeKeyboardFocus: options.primeKeyboardFocus,
+          maxSamples: options.maxKeyboardFocusSamples ?? 200,
+        })
+        themeParity.darkKeyboardFocusViolations = darkFocusAudit.violations
       }
       if (!options.skipHorizontalOverflowCheck) {
         const darkOverflow = checkRootHorizontalOverflow("theme:dark", root)
@@ -870,6 +911,9 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
       hitTestOcclusions,
       hitTestSampled,
       lucideIconBorderRadiusViolations,
+      keyboardFocusViolations,
+      keyboardFocusSampled,
+      keyboardFocusVisibleMatched,
     },
     runtime,
     performance: performanceMetrics,

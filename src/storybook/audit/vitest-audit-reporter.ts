@@ -1,7 +1,10 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 import type { Reporter, TestCase } from "vitest/node"
-import type { UniversalStoryAuditReport } from "./universal-story-audit"
+import type {
+  KeyboardFocusGeometryViolation,
+  UniversalStoryAuditReport,
+} from "./universal-story-audit"
 
 type A11yViolation = {
   id: string
@@ -54,6 +57,7 @@ export class StorybookAuditReporter implements Reporter {
     const meta = testCase.meta() as {
       storyId?: string
       reports?: StoryMetaReport[]
+      alookAuditReport?: UniversalStoryAuditReport
     }
     if (!meta?.storyId) return
 
@@ -61,7 +65,7 @@ export class StorybookAuditReporter implements Reporter {
     const diagnostic = testCase.diagnostic()
     const reports = Array.isArray(meta.reports) ? meta.reports : []
 
-    let audit: UniversalStoryAuditReport | null = null
+    let audit: UniversalStoryAuditReport | null = meta.alookAuditReport ?? null
     let a11y: CollectedStoryAudit["a11y"] = null
 
     for (const report of reports) {
@@ -106,6 +110,12 @@ export class StorybookAuditReporter implements Reporter {
       horizontalOverflows: 0,
       brokenImages: 0,
       lucideIconBorderRadiusViolations: 0,
+      keyboardFocusViolations: 0,
+      keyboardFocusSquareInRounded: 0,
+      keyboardFocusClippedByOverflow: 0,
+      keyboardFocusRawOutlineAuto: 0,
+      keyboardFocusSampled: 0,
+      keyboardFocusVisibleMatched: 0,
       hitTestOcclusions: 0,
       hitTestSampled: 0,
     }
@@ -132,6 +142,7 @@ export class StorybookAuditReporter implements Reporter {
     const a11yByRule = new Map<string, { impact: string; count: number; stories: string[] }>()
     const overflowStories: Array<{ storyId: string; stage: string; overflowPx: number }> = []
     const occlusionStories: Array<{ storyId: string; count: number; sample: string }> = []
+    const keyboardFocusFindings: Array<{ storyId: string; title: string; name: string; violation: KeyboardFocusGeometryViolation }> = []
 
     for (const entry of this.entries) {
       if (entry.audit) {
@@ -141,6 +152,15 @@ export class StorybookAuditReporter implements Reporter {
         geometryCounts.horizontalOverflows += g.horizontalOverflows.length
         geometryCounts.brokenImages += g.brokenImages.length
         geometryCounts.lucideIconBorderRadiusViolations += g.lucideIconBorderRadiusViolations.length
+        geometryCounts.keyboardFocusViolations += g.keyboardFocusViolations.length
+        geometryCounts.keyboardFocusSampled += g.keyboardFocusSampled
+        geometryCounts.keyboardFocusVisibleMatched += g.keyboardFocusVisibleMatched
+        for (const v of g.keyboardFocusViolations) {
+          if (v.kind === "square-focus-ring-in-rounded-parent") geometryCounts.keyboardFocusSquareInRounded += 1
+          else if (v.kind === "focus-ring-clipped-by-overflow") geometryCounts.keyboardFocusClippedByOverflow += 1
+          else if (v.kind === "raw-browser-outline-auto") geometryCounts.keyboardFocusRawOutlineAuto += 1
+          keyboardFocusFindings.push({ storyId: entry.storyId, title: entry.title, name: entry.name, violation: v })
+        }
         geometryCounts.hitTestOcclusions += g.hitTestOcclusions.length
         geometryCounts.hitTestSampled += g.hitTestSampled
 
@@ -170,8 +190,12 @@ export class StorybookAuditReporter implements Reporter {
             t.darkVirtualRowOverlaps.length > 0
             || t.darkActionBarViolations.length > 0
             || t.darkLucideIconBorderRadiusViolations.length > 0
+            || t.darkKeyboardFocusViolations.length > 0
           ) {
             themeParityCounts.darkLayoutFailures += 1
+          }
+          for (const v of t.darkKeyboardFocusViolations) {
+            keyboardFocusFindings.push({ storyId: entry.storyId, title: entry.title, name: entry.name, violation: v })
           }
         }
       }
@@ -263,6 +287,7 @@ export class StorybookAuditReporter implements Reporter {
       },
       overflowStories,
       occlusionStories: occlusionStories.slice(0, 25),
+      keyboardFocusFindings,
       stories: this.entries,
     }
 
@@ -273,7 +298,7 @@ export class StorybookAuditReporter implements Reporter {
       "# Storybook Chromium 5-Dimension Audit Baseline",
       "",
       `- **Stories**: ${passed}/${total} passed (${failed} failed, ${skipped} skipped)`,
-      `- **Geometry**: ${geometryCounts.virtualRowOverlaps} virtual row overlaps, ${geometryCounts.actionBarViolations} action-bar bounds violations, ${geometryCounts.brokenImages} broken images, ${geometryCounts.lucideIconBorderRadiusViolations} lucide icon border-radius violations, ${geometryCounts.horizontalOverflows} root horizontal overflows, ${geometryCounts.hitTestOcclusions}/${geometryCounts.hitTestSampled} hit-test occlusions`,
+      `- **Geometry**: ${geometryCounts.virtualRowOverlaps} virtual row overlaps, ${geometryCounts.actionBarViolations} action-bar bounds violations, ${geometryCounts.brokenImages} broken images, ${geometryCounts.lucideIconBorderRadiusViolations} lucide icon border-radius violations, ${geometryCounts.keyboardFocusViolations} keyboard focus violations (square-in-rounded=${geometryCounts.keyboardFocusSquareInRounded}, clipped=${geometryCounts.keyboardFocusClippedByOverflow}, outline-auto=${geometryCounts.keyboardFocusRawOutlineAuto}; ${geometryCounts.keyboardFocusVisibleMatched}/${geometryCounts.keyboardFocusSampled} :focus-visible matched), ${geometryCounts.horizontalOverflows} root horizontal overflows, ${geometryCounts.hitTestOcclusions}/${geometryCounts.hitTestSampled} hit-test occlusions`,
       `- **Runtime Hygiene**: ${runtimeCounts.pageErrors} pageerrors, ${runtimeCounts.unhandledRejections} unhandled rejections, ${runtimeCounts.consoleErrors} console.error, ${runtimeCounts.failedAssetResponses} failed static/asset responses`,
       `- **Theme Parity**: ${themeParityCounts.checked} stories checked (${themeParityCounts.tokenFailures} missing token failures, ${themeParityCounts.darkLayoutFailures} dark layout failures)`,
       `- **Accessibility (axe-core)**: ${a11yCounts.storiesAudited} stories audited, ${a11yCounts.storiesWithViolations} with violations (${a11yCounts.critical} critical, ${a11yCounts.serious} serious, ${a11yCounts.moderate} moderate, ${a11yCounts.minor} minor)`,
@@ -332,10 +357,26 @@ export class StorybookAuditReporter implements Reporter {
       )
     }
 
+    if (keyboardFocusFindings.length > 0) {
+      mdLines.push(
+        "## Keyboard Focus Geometry Violations",
+        "| Story | Stage | Rule | Target | Ring | Ancestor | Detail |",
+        "|---|---|---|---|---|---|---|",
+        ...keyboardFocusFindings.map(({ storyId, violation: v }) => {
+          const target = `${v.targetTag}${v.targetTestId ? `[data-testid="${v.targetTestId}"]` : v.targetSlot ? `[data-slot="${v.targetSlot}"]` : ""}${v.targetLabel ? ` "${v.targetLabel}"` : ""}`
+          const anc = v.ancestorTag
+            ? `${v.ancestorTag}${v.ancestorTestId ? `[data-testid="${v.ancestorTestId}"]` : v.ancestorSlot ? `[data-slot="${v.ancestorSlot}"]` : ""} (r=${v.ancestorBorderRadius}, ov=${v.ancestorOverflow})`
+            : "-"
+          return `| \`${storyId}\` | \`${v.stage}\` | \`${v.kind}\` | ${target.replace(/\|/g, "\\|")} | ${v.focusRingSummary.replace(/\|/g, "\\|")} | ${anc.replace(/\|/g, "\\|")} | ${v.detail.replace(/\|/g, "\\|")} |`
+        }),
+        "",
+      )
+    }
+
     writeFileSync(resolve(this.outputDir, "storybook-audit-report.md"), mdLines.join("\n"))
 
     console.log(
-      `\n[storybook-audit] ${passed}/${total} stories passed | overlaps=${geometryCounts.virtualRowOverlaps} actionBars=${geometryCounts.actionBarViolations} brokenImgs=${geometryCounts.brokenImages} lucideRadius=${geometryCounts.lucideIconBorderRadiusViolations} overflows=${geometryCounts.horizontalOverflows} runtimeErrs=${runtimeCounts.pageErrors + runtimeCounts.unhandledRejections + runtimeCounts.consoleErrors + runtimeCounts.failedAssetResponses} a11y(crit=${a11yCounts.critical},ser=${a11yCounts.serious},mod=${a11yCounts.moderate},min=${a11yCounts.minor})`,
+      `\n[storybook-audit] ${passed}/${total} stories passed | overlaps=${geometryCounts.virtualRowOverlaps} actionBars=${geometryCounts.actionBarViolations} brokenImgs=${geometryCounts.brokenImages} lucideRadius=${geometryCounts.lucideIconBorderRadiusViolations} focusGeom=${geometryCounts.keyboardFocusViolations}(sq=${geometryCounts.keyboardFocusSquareInRounded},clip=${geometryCounts.keyboardFocusClippedByOverflow},auto=${geometryCounts.keyboardFocusRawOutlineAuto}) overflows=${geometryCounts.horizontalOverflows} runtimeErrs=${runtimeCounts.pageErrors + runtimeCounts.unhandledRejections + runtimeCounts.consoleErrors + runtimeCounts.failedAssetResponses} a11y(crit=${a11yCounts.critical},ser=${a11yCounts.serious},mod=${a11yCounts.moderate},min=${a11yCounts.minor})`,
     )
   }
 }

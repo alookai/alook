@@ -143,7 +143,7 @@ export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUs
         event.preventDefault()
         onOpen(p.id)
       }}
-      className="relative cursor-pointer rounded px-4 py-0 text-left"
+      className="relative cursor-pointer rounded px-4 py-0 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       <div className={cn(
         "mb-2 grid gap-x-2",

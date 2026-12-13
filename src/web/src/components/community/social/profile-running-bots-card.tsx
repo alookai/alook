@@ -61,7 +61,7 @@ function BotRow({ bot, onOpenBotAudit }: {
       aria-label={activityLabel
         ? `Open activity for ${bot.name}: ${activityLabel}`
         : `Open ${bot.name} activity`}
-      className="flex min-h-11 w-full items-center gap-3 rounded-lg px-1 py-2 text-left transition-colors duration-150 hover:bg-accent active:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      className="flex min-h-11 w-full items-center gap-3 rounded-lg px-1 py-2 text-left transition-colors duration-150 hover:bg-accent active:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none"
     >
       {content}
     </button>

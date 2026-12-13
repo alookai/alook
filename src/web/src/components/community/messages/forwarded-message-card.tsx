@@ -93,7 +93,7 @@ function ForwardedCardTriggerButton({
       aria-label={ariaLabel}
       onClick={onClick}
       className={cn(
-        "group/forward flex w-full min-w-0 items-center gap-2 px-3.5 py-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+        "group/forward flex w-full min-w-0 items-center gap-2 alook-rounded-t-inherit alook-rounded-b-inherit-last px-3.5 py-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
         disabled
           ? "cursor-default"
           : "cursor-pointer hover:bg-accent/40",

@@ -35,7 +35,7 @@ function ScrollAreaRoot({
       ...props,
       "data-hovering": ctx.hovering ? "" : undefined,
       "data-scrolling": ctx.scrolling ? "" : undefined,
-      className: cn("relative", className),
+      className: cn("relative alook-rounded-inherit", className),
       onPointerEnter: (event: React.PointerEvent<HTMLDivElement>) => {
         if (event.pointerType !== "touch") {
           ctx.setHovering(true)
@@ -93,7 +93,10 @@ function ScrollAreaViewport({
       "data-overflow-y-start": edges?.yStart ? "" : undefined,
       "data-overflow-y-end": edges?.yEnd ? "" : undefined,
       tabIndex: resolvedTabIndex,
-      className: cn("base-ui-disable-scrollbar size-full rounded-[inherit] scrollbar-none", className),
+      className: cn(
+        "base-ui-disable-scrollbar size-full rounded-[inherit] scrollbar-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        className,
+      ),
       style,
       onScroll: (event: React.UIEvent<HTMLDivElement>) => {
         ctx?.onViewportScroll()

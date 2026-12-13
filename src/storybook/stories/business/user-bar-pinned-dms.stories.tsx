@@ -203,7 +203,7 @@ function ShellPinnedDmPreview({
               value={frameWidthPx}
               onChange={(event) => setFrameWidthPx(Number(event.target.value))}
               aria-label="Preview UserBar width"
-              className="w-36 accent-primary"
+              className="w-36 rounded-sm accent-primary outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
           </label>
           <div className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/40 p-0.5">
@@ -213,8 +213,8 @@ function ShellPinnedDmPreview({
               aria-pressed={!isHomeRoute}
               onClick={() => switchRouteMode("server")}
               className={!isHomeRoute
-                ? "rounded px-2 py-0.5 font-medium bg-background text-foreground shadow-xs"
-                : "rounded px-2 py-0.5 text-muted-foreground hover:text-foreground"}
+                ? "rounded px-2 py-0.5 font-medium bg-background text-foreground shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                : "rounded px-2 py-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"}
             >
               Server
             </button>
@@ -224,8 +224,8 @@ function ShellPinnedDmPreview({
               aria-pressed={isHomeRoute}
               onClick={() => switchRouteMode("home")}
               className={isHomeRoute
-                ? "rounded px-2 py-0.5 font-medium bg-background text-foreground shadow-xs"
-                : "rounded px-2 py-0.5 text-muted-foreground hover:text-foreground"}
+                ? "rounded px-2 py-0.5 font-medium bg-background text-foreground shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                : "rounded px-2 py-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"}
             >
               Home (/c/me)
             </button>

@@ -58,7 +58,7 @@
 /* Code body: just padding + colors, border handled by parent */
 [data-streamdown="code-block-body"] {
   padding: 0.875rem 0.75rem 0.625rem !important;
-  border-radius: 0 !important;
+  border-radius: inherit !important;
   border: none !important;
   max-width: 100% !important;
   max-height: 28rem !important;
@@ -127,7 +127,7 @@
 
 [data-message-block-wrapper="code"][data-has-action-header="true"]>[data-streamdown="code-block"] {
   border: none !important;
-  border-radius: 0 !important;
+  border-radius: 0 0 var(--radius-md) var(--radius-md) !important;
   margin: 0 !important;
 }
 

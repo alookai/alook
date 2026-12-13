@@ -258,7 +258,7 @@ export function MessageBlockActionButton({
         <span
           ref={wrapperRef}
           data-slot="icon-button-disabled-trigger"
-          className="inline-flex shrink-0"
+          className="inline-flex shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
           tabIndex={0}
           onPointerEnter={(event) => {
             if (event.pointerType === "touch") return

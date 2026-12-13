@@ -436,7 +436,8 @@ describe("ForumView filter bar / composer swap", () => {
     const railIndex = html.indexOf(tid.forumTagScroller)
     const listIndex = html.indexOf(tid.forumPostList)
     const railMarkup = html.slice(Math.max(0, railIndex - 400), railIndex + 900)
-    const listMarkup = html.slice(Math.max(0, listIndex - 300), listIndex + 300)
+    const listTagEnd = html.indexOf(">", listIndex)
+    const listMarkup = html.slice(Math.max(0, listIndex - 300), listTagEnd > listIndex ? listTagEnd + 1 : listIndex + 500)
 
     expect(html).toContain(tid.forumFilterBar)
     expect(html).toContain(tid.forumTagAll)

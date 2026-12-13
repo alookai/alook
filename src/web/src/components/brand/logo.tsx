@@ -31,7 +31,7 @@ export function Logo({
       onClick={toggle}
       aria-label={iconOnly ? "Toggle theme" : "Alook — Toggle theme"}
       className={cn(
-        "flex items-center gap-2 cursor-pointer select-none transition-opacity hover:opacity-70",
+        "flex items-center gap-2 rounded-md cursor-pointer select-none outline-none transition-opacity hover:opacity-70 focus-visible:ring-2 focus-visible:ring-ring",
         className
       )}
     >

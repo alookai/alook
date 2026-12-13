@@ -219,7 +219,7 @@ export const DmSidebar = memo(function DmSidebar({
   useVirtualizerOrderMeasure(virtualizer, dmOrderKey)
   const virtualItems = virtualizer.getVirtualItems()
   return (
-    <aside className="@container/sidebar-list flex min-h-0 min-w-0 flex-1 flex-col">
+    <aside className="@container/sidebar-list flex min-h-0 min-w-0 flex-1 flex-col alook-rounded-inherit">
       <div data-slot="dm-sidebar-shortcuts" className="shrink-0 px-2 pt-4">
         <div className="relative isolate flex flex-col gap-1">
           <span

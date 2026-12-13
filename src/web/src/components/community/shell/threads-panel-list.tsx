@@ -34,7 +34,7 @@ export function ThreadsPanelList({
             <button
               key={thread.id}
               onClick={() => onOpenThread(thread.id)}
-              className="flex w-full items-start gap-3 rounded-md px-2 py-2 text-left hover:bg-accent"
+              className="flex w-full items-start gap-3 rounded-md px-2 py-2 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
               <MessagesSquare className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
               <div className="min-w-0 flex-1">

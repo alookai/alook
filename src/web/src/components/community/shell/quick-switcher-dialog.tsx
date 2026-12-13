@@ -604,7 +604,7 @@ function QuickSwitcherPaletteBody({
               type="button"
               onClick={onClose}
               aria-label="Close Quick Switcher"
-              className={cn(styles.keycap, styles.keycapButton, styles.desktopOnly, "shrink-0")}
+              className={cn(styles.keycap, styles.keycapButton, styles.desktopOnly, "shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-ring")}
             >
               ESC
             </button>
@@ -728,7 +728,7 @@ function QuickSwitcherPaletteBody({
           <button
             type="button"
             onClick={() => applyPrefix("/")}
-            className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span className={cn(styles.keycap, styles.keycapButton)}>/</span>
             <span>Channels</span>
@@ -736,7 +736,7 @@ function QuickSwitcherPaletteBody({
           <button
             type="button"
             onClick={() => applyPrefix("@")}
-            className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span className={cn(styles.keycap, styles.keycapButton)}>@</span>
             <span>People</span>

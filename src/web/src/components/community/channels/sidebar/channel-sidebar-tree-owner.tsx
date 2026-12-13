@@ -96,7 +96,7 @@ export function ChannelSidebarTreeOwner({
 
   return (
     <div
-      className="contents"
+      className="contents alook-rounded-inherit"
       data-community-channel-tree-scope={scopeKey}
     >
       <ChannelSidebar {...sidebarProps} tree={tree} />
