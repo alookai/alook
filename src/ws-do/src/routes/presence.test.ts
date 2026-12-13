@@ -404,6 +404,16 @@ describe("ws-do router", () => {
 
   describe("POST /presence/server", () => {
     it("reads online user IDs in a single room:server DO RPC without touching D1", async () => {
+      const sharedMocks = getSharedMocks()
+      sharedMocks.createDb.mockClear()
+      const dbPrepareSpy = vi.fn()
+      const dbWithSessionSpy = vi.fn()
+      const dbBatchSpy = vi.fn()
+      const dbExecSpy = vi.fn()
+      const envWithDbSpy = {
+        ...env,
+        DB: { prepare: dbPrepareSpy, withSession: dbWithSessionSpy, batch: dbBatchSpy, exec: dbExecSpy },
+      }
       doMock.stubFetch.mockResolvedValueOnce(
         Response.json({ ok: true, onlineUserIds: ["u1", "u2", "u1"] }),
       )
@@ -412,12 +422,17 @@ describe("ws-do router", () => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ serverId: "srv-1" }),
-      }), env as any)
+      }), envWithDbSpy as any)
 
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ onlineUserIds: ["u1", "u2"] })
       expect(doMock.idFromName).toHaveBeenCalledExactlyOnceWith("room:server:srv-1")
       expect(doMock.stubFetch).toHaveBeenCalledTimes(1)
+      expect(sharedMocks.createDb).not.toHaveBeenCalled()
+      expect(dbPrepareSpy).not.toHaveBeenCalled()
+      expect(dbWithSessionSpy).not.toHaveBeenCalled()
+      expect(dbBatchSpy).not.toHaveBeenCalled()
+      expect(dbExecSpy).not.toHaveBeenCalled()
       const [roomReq] = doMock.stubFetch.mock.calls[0] as [Request]
       expect(new URL(roomReq.url).pathname).toBe("/room/online-users")
       expect(roomReq.method).toBe("POST")

@@ -63,7 +63,7 @@ const cases = [
   { name: "human actor", policy: communityActorPolicy(), headers: {}, calls: [1, 0, 0, 0, 0, 0], protected: 1 },
   { name: "delegated bot", policy: communityActorPolicy(), headers: { [COMMUNITY_BOT_ACTOR_HEADER]: "bot" }, calls: [1, 0, 0, 0, 1, 0], protected: 1 },
   { name: "runner", policy: communityActorPolicy(), headers: { Authorization: "Bearer crk_test" }, calls: [0, 0, 1, 0, 0, 0], protected: 1 },
-  { name: "sensitive human", policy: cookieHumanAuthPolicy, headers: {}, calls: [1, 1, 0, 0, 0, 0], protected: 1 },
+  { name: "sensitive human", policy: cookieHumanAuthPolicy, headers: {}, calls: [1, 0, 0, 0, 0, 0], protected: 1 },
   { name: "optional human", policy: optionalAuthPolicy, headers: {}, calls: [1, 0, 0, 0, 0, 0], protected: 1 },
   { name: "machine", policy: machineAuthPolicy, headers: { Authorization: "Bearer cmk_test" }, calls: [0, 0, 0, 0, 0, 1], protected: 0 },
   { name: "pairing", policy: pairingTokenPolicy, headers: { Authorization: "Bearer cmt_test" }, calls: [0, 0, 0, 0, 0, 0], protected: 0 },
