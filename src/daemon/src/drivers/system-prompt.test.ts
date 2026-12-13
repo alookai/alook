@@ -23,12 +23,10 @@ const baseConfig: LaunchConfig = {
  * - Only test the INPUT → OUTPUT contract: values that come in via
  *   `LaunchConfig` must round-trip verbatim into the output, and their
  *   absence must NOT leak into the output.
- * - DO NOT ADD tests that assert on specific prompt content (section headings,
- *   command names, flags, feature strings, tone words). Do not scan or slice
- *   the generated prompt to enforce its prose or command examples. If you find
- *   yourself writing
- *   `expect(prompt).toContain("some english phrase")` for a phrase that isn't
- *   a value the caller passed in, stop — that test does not belong here.
+ * - Avoid brittle prose checks on arbitrary copy; reserve structural checks
+ *   strictly for product-contract boundaries (size budget below 24 KiB CLI
+ *   truncation, zero internal ref/handle leaks, active memory maintenance,
+ *   and omitting `commit` CLI instructions from main `AGENTS.md`).
  */
 describe("buildCliSystemPrompt", () => {
   it("returns non-empty content", () => {
@@ -82,4 +80,50 @@ describe("buildCliSystemPrompt", () => {
     expect(minimal).not.toContain("Build helper.");
   });
 
+  it("keeps rendered main and clone AGENTS.md comfortably under size budgets with zero internal leaks", () => {
+    const realistic = {
+      ...baseConfig,
+      agentName: "Nova",
+      agentHandle: "@Nova#7392",
+      ownerHandle: "@alice#0001",
+      description:
+        "Alook Agent CTO — Product guarantees first. One source of truth. Less code, clear boundaries. Design for real scale; tests prove behavior, never define it.",
+    };
+    const mainRendered = buildCliSystemPrompt(realistic);
+    const mainBytes = Buffer.byteLength(mainRendered, "utf8");
+    expect(mainBytes).toBeGreaterThan(0);
+    expect(mainBytes).toBeLessThan(13 * 1024);
+
+    const cloneRendered = buildCliSystemPrompt(realistic, {
+      clone: {
+        cloneHandle: "Nova#7392#0261",
+        parentHandle: "Nova#7392",
+        purpose: "Verify AGENTS.md progressive-disclosure slimming",
+      },
+    });
+    const cloneBytes = Buffer.byteLength(cloneRendered, "utf8");
+    expect(cloneBytes).toBeGreaterThan(0);
+    expect(cloneBytes).toBeLessThan(8 * 1024);
+
+    // Only explicit example placeholders (and caller-provided handles) may appear as #NNNN handles/refs.
+    const mainHandles = new Set(buildCliSystemPrompt(baseConfig).match(/[A-Za-z0-9_.-]+#\d{4}/g) ?? []);
+    expect([...mainHandles].every((h) => h === "demo#1234")).toBe(true);
+
+    const minimalClone = buildCliSystemPrompt(baseConfig, {
+      clone: { cloneHandle: "Nova#7392#0261", parentHandle: "Nova#7392", purpose: "Verify clone prompt" },
+    });
+    const cloneHandles = new Set(minimalClone.match(/[A-Za-z0-9_.-]+#\d{4}/g) ?? []);
+    expect([...cloneHandles].every((h) => h === "name#1234" || h === "Nova#7392")).toBe(true);
+  });
+
+  it("includes active memory maintenance and omits commit command instructions in main AGENTS.md", () => {
+    const mainRendered = buildCliSystemPrompt(baseConfig);
+    expect(mainRendered).toContain("### Active maintenance");
+    expect(mainRendered).toMatch(/\*\*Add\*\*/);
+    expect(mainRendered).toMatch(/\*\*Update, merge, or delete\*\*/);
+    expect(mainRendered).toContain("@alook-memory.md");
+    expect(mainRendered).not.toContain("`commit`");
+    expect(mainRendered).not.toContain("commit -h");
+    expect(mainRendered).not.toContain("$ALOOK_CLI commit");
+  });
 });

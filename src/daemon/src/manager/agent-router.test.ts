@@ -426,6 +426,8 @@ describe("AgentRouter — agent:reset", () => {
     expect(resets[0].rewakePrompt.length).toBeGreaterThan(0);
     expect(resets[0].rewakePrompt).not.toContain("todo.md");
     expect(resets[0].rewakePrompt).toContain("$ALOOK_CLI message mark list");
+    expect(resets[0].rewakePrompt).toContain("read `@alook-memory.md` first");
+    expect(resets[0].rewakePrompt).toContain("1. Consistency & Inventory: Read `@alook-memory.md` first");
     expect(resets[0].rewakePrompt).toContain("internal maintenance; perform it silently");
     expect(resets[0].rewakePrompt).toContain("Do not proactively send the owner, users, or channels progress updates, completion notices, or details about your memory state");
     expect(resets[0].rewakePrompt).toContain("Communicate task-relevant results, questions, and blockers normally");
@@ -510,6 +512,8 @@ describe("AgentRouter — machine:reset_all (batch reset)", () => {
     // Every entry reset, once each; onBeforeAgent ran for each (gate inherited).
     expect(resets.map((r) => r.agentId)).toEqual(["a1", "a2", "a3"]);
     for (const { rewakePrompt } of resets) {
+      expect(rewakePrompt).toContain("read `@alook-memory.md` first");
+      expect(rewakePrompt).toContain("1. Consistency & Inventory: Read `@alook-memory.md` first");
       expect(rewakePrompt).toContain("3. Learn: Use .context_timeline to find channels and threads you recently participated in");
       expect(rewakePrompt).toContain("the full history of each recent discussion, from the initial request through the work, intermediate corrections, and any final decisions");
       expect(rewakePrompt).toContain("the user's guidance on communication, collaboration, and how to do work");

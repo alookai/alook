@@ -3,7 +3,7 @@ import { unified } from "unified"
 import remarkParse from "remark-parse"
 import type { Root, PhrasingContent } from "mdast"
 import { chatSyntaxPlugin, chatSyntaxHandlers } from "./chat-syntax-plugin"
-import { buildCliSystemPrompt } from "../../../../../daemon/src/drivers/system-prompt"
+import { ALOOK_DOC_GUIDE_CONTENT } from "../../../../../daemon/src/drivers/workspace-guides"
 import type { MentionNode, ChannelRefNode, ServerRefNode, InlineQuoteNode } from "./chat-syntax-plugin"
 
 function parse(md: string): Root {
@@ -17,13 +17,9 @@ function paragraphChildren(tree: Root): PhrasingContent[] {
   return para.children
 }
 
-describe("CLI prompt ref examples — tokenizer contract", () => {
+describe("Alook doc guide ref examples — tokenizer contract", () => {
   it("turns every emitted copyable example into the intended ref pill", () => {
-    const prompt = buildCliSystemPrompt({
-      agentId: "agent_1",
-      workspacePath: "/tmp/workspace",
-    } as Parameters<typeof buildCliSystemPrompt>[0])
-    const syntaxes = prompt.split("\n")
+    const syntaxes = ALOOK_DOC_GUIDE_CONTENT.split("\n")
       .filter((line) => line.startsWith("| /"))
       .map((line) => line.split("|")[1].trim())
     const expected = new Map<string, { type: "channelRef" | "serverRef"; value: string }>([

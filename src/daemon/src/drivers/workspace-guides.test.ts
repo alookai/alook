@@ -7,6 +7,8 @@ import {
   ALOOK_DOC_GUIDE_FILENAME,
   ALOOK_LOCAL_CLONES_GUIDE_CONTENT,
   ALOOK_LOCAL_CLONES_GUIDE_FILENAME,
+  ALOOK_MEMORY_GUIDE_CONTENT,
+  ALOOK_MEMORY_GUIDE_FILENAME,
   ALOOK_RICH_FORMAT_GUIDE_CONTENT,
   ALOOK_RICH_FORMAT_GUIDE_FILENAME,
   LEGACY_ALOOK_PAGE_GUIDE_CONTENT,
@@ -23,9 +25,11 @@ describe("syncWorkspaceGuides", () => {
       const richPath = join(dir, ALOOK_RICH_FORMAT_GUIDE_FILENAME);
       const docPath = join(dir, ALOOK_DOC_GUIDE_FILENAME);
       const clonesPath = join(dir, ALOOK_LOCAL_CLONES_GUIDE_FILENAME);
+      const memoryPath = join(dir, ALOOK_MEMORY_GUIDE_FILENAME);
       expect(readFileSync(richPath, "utf8")).toBe(ALOOK_RICH_FORMAT_GUIDE_CONTENT);
       expect(readFileSync(docPath, "utf8")).toBe(ALOOK_DOC_GUIDE_CONTENT);
       expect(readFileSync(clonesPath, "utf8")).toBe(ALOOK_LOCAL_CLONES_GUIDE_CONTENT);
+      expect(readFileSync(memoryPath, "utf8")).toBe(ALOOK_MEMORY_GUIDE_CONTENT);
 
       expect(syncWorkspaceGuides(dir)).toBe(false);
 
@@ -40,6 +44,10 @@ describe("syncWorkspaceGuides", () => {
       writeFileSync(clonesPath, "stale clones guide", "utf8");
       expect(syncWorkspaceGuides(dir)).toBe(true);
       expect(readFileSync(clonesPath, "utf8")).toBe(ALOOK_LOCAL_CLONES_GUIDE_CONTENT);
+
+      writeFileSync(memoryPath, "stale memory guide", "utf8");
+      expect(syncWorkspaceGuides(dir)).toBe(true);
+      expect(readFileSync(memoryPath, "utf8")).toBe(ALOOK_MEMORY_GUIDE_CONTENT);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -52,6 +60,13 @@ describe("syncWorkspaceGuides", () => {
     expect(openRootIdx).toBeGreaterThan(-1);
     expect(createCloneIdx).toBeGreaterThan(openRootIdx);
     expect(handoffIdx).toBeGreaterThan(createCloneIdx);
+  });
+
+  it("includes active everyday memory curation and retains commit reset workflow in alook-memory.md", () => {
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("do not wait for a reset");
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).toMatch(/add durable facts.*update, merge, or delete/i);
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("## Reset yourself (commit)");
+    expect(ALOOK_MEMORY_GUIDE_CONTENT).toContain("$ALOOK_CLI commit");
   });
 
   it("removes legacy alook-page.md only when it matches the previous managed content", () => {

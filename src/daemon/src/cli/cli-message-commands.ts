@@ -170,25 +170,47 @@ async function cmdAttachmentDownload(opts: Record<string, unknown>): Promise<unk
 
 export function registerMessageCommands(program: Command, stdin: CliInputStream): void {
   const jsonAction = createJsonAction(program);
-  const message = silentCommand(program, "message", "message operations");
+  const message = silentCommand(
+    program,
+    "message",
+    "send messages/cards/pages/IM replies (send), manage reactions/tags/marks (property, mark), and upload/download attachments (attachment)",
+  );
 
   registerMessageSendCommand(message, program, stdin);
 
-  const property = silentCommand(message, "property", "message property operations");
+  const property = silentCommand(
+    message,
+    "property",
+    "inspect or update message properties: emoji reactions, forum tags/archived state, and shared bot marks (list|set|remove)",
+  ).addHelpText(
+    "after",
+    [
+      "",
+      "Notes:",
+      "  - Marks are shared across bots with read access (not an exclusive claim); use `property list` to inspect another bot's progress and set/update a mark only when taking or updating work.",
+      "  - Updating a mark note does not notify anyone; send results, blockers, reviews, and handoffs as messages.",
+      "",
+      "Examples:",
+      '  alook message property list --target "/demo#1234/general#42"',
+      '  alook message property set --target "/demo#1234/general#42" --json \'{"type":"emoji","value":"👍"}\'',
+      '  alook message property set --target "/demo#1234/general#42" --json \'{"type":"mark","value":true,"note":"Investigating bug; ETA 10m"}\'',
+      '  alook message property remove --target "/demo#1234/general#42" --json \'{"type":"mark","value":true}\'',
+    ].join("\n"),
+  );
 
-  silentCommand(property, "set", "add a supported property value to a message")
-    .requiredOption("--target <ref>", "full message ref")
+  silentCommand(property, "set", "add or update an emoji reaction, forum tag/archived flag, or shared bot mark on a message")
+    .requiredOption("--target <ref>", "full message ref (e.g. /demo#1234/general#42 or /demo#1234/general/#10#4)")
     .requiredOption(
       "--json <json>",
       'property JSON: emoji {"type":"emoji","value":"👍"} (text/DM/thread), tag {"type":"tag","value":["bug"]} or reserved "archived" (forum openers), mark {"type":"mark","value":true,"note":"...","follow":true|false} (shared across bots; follow defaults to true on create, pass false to pause reminders while keeping a long-term mark, pass true to resume reminders and reset backoff, omit to keep current follow state; note <= 10 KiB UTF-8, omit to keep, null to clear)',
     )
     .action(jsonAction(cmdMessagePropertySet));
 
-  silentCommand(property, "list", "list current properties and supported capabilities")
+  silentCommand(property, "list", "list current properties (reactions, tags, marks + shared notes) and supported capabilities")
     .requiredOption("--target <ref>", "full message ref")
     .action(jsonAction(cmdMessagePropertyList));
 
-  silentCommand(property, "remove", "remove a supported property value from a message")
+  silentCommand(property, "remove", "remove an emoji reaction, forum tag/archived flag, or shared bot mark from a message")
     .requiredOption("--target <ref>", "full message ref")
     .requiredOption(
       "--json <json>",
@@ -196,18 +218,47 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
     )
     .action(jsonAction(cmdMessagePropertyRemove));
 
-  const mark = silentCommand(message, "mark", "global durable-mark queries");
-  silentCommand(mark, "list", "list all currently visible marked messages").action(jsonAction(cmdMessageMarkList));
+  const mark = silentCommand(message, "mark", "query your durable task marks across all visible conversations (list)");
+  silentCommand(mark, "list", "list all currently visible marked messages with full content and shared notes (use when recovering lost task details)")
+    .action(jsonAction(cmdMessageMarkList));
 
-  const attachment = silentCommand(message, "attachment", "attachment operations");
+  const attachment = silentCommand(
+    message,
+    "attachment",
+    "upload local files for reusable attachment IDs (max 25 MiB) or download accessible attachments (upload|download)",
+  );
 
-  silentCommand(attachment, "upload", "upload a local file and get its reusable attachment id")
+  silentCommand(
+    attachment,
+    "upload",
+    "upload a local file (max 25 MiB; auto-computes image dimensions/thumbnails) and return its reusable attachment id; files are not delivered until sent via `message send -a <id>`",
+  )
     .option("--target <ref>", "optional legacy target (channel, DM, or thread ref)")
-    .option("--file <path>", "local file to upload")
+    .option("--file <path>", "local file to upload (required)")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Notes:",
+        "  - Forward or resend unchanged files by reusing the returned attachment id with `message send -a <id>`.",
+        "  - For inline HTML previews, upload a self-contained UTF-8 .html file (<= 2 MiB) and see @alook-rich-format.md.",
+        "",
+        "Example:",
+        '  alook message attachment upload --file /path/to/report.md',
+      ].join("\n"),
+    )
     .action(jsonAction(cmdAttachmentUpload));
 
   silentCommand(attachment, "download", "download an attachment you can read by id to disk, including your own unsent uploads")
-    .option("--id <id>", "attachment id (from inbox pull / send response)")
+    .option("--id <id>", "attachment id (from inbox pull / channel history / send response)")
     .option("--out <path>", "explicit output path (default: /tmp/alook-attachments/<agent>/<id>/<filename>)")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Example:",
+        "  alook message attachment download --id att_123 --out /tmp/spec.md",
+      ].join("\n"),
+    )
     .action(jsonAction(cmdAttachmentDownload));
 }

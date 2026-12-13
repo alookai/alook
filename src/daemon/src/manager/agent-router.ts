@@ -112,7 +112,7 @@ function defaultFormatUnreadNoticeText(): string {
   return "You have unread messages.";
 }
 
-export const REWAKE_PROMPT = `Your session was reset by your owner. Prior conversation context is gone. Read recent .commits.jsonl entries and @memory.md for durable context, then pull your inbox. Read .context_timeline only when you need to check the original exchanges. If it reports marked messages, run \`$ALOOK_CLI message mark list\` to identify outstanding work. Before continuing work, review memory.md and experiences:
+export const REWAKE_PROMPT = `Your session was reset by your owner. Prior conversation context is gone. Read recent .commits.jsonl entries and @memory.md for durable context, then pull your inbox. Read .context_timeline only when you need to check the original exchanges. If it reports marked messages, run \`$ALOOK_CLI message mark list\` to identify outstanding work. Before continuing work, read \`@alook-memory.md\` first and review memory.md and experiences:
 
 ${MEMORY_REVIEW_STEPS}
 5. ${MEMORY_COMMIT_LOG_PREPARATION}

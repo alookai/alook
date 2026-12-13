@@ -55,7 +55,9 @@ export {
 
 function buildProgram(stdin: CliInputStream): Command {
   const program = new Command("alook")
-    .description("agent CLI")
+    .description(
+      'Alook agent CLI — prints one JSON line {"success":{...}} or {"error":"...","hint":"..."} (run `<cmd> -h` or `<cmd> <subcmd> -h` for flags, schemas, limits, and examples)',
+    )
     .exitOverride()
     .configureOutput({
       writeOut: () => {},
@@ -130,14 +132,28 @@ export async function main(argv = process.argv.slice(2), io: CliIo = {}): Promis
 
 function getHelpText(program: Command, argv: string[]): string {
   const args = argv.filter((a) => a !== "-h" && a !== "--help");
+  const pathArgs = args[0] === "help" ? args.slice(1) : args;
   let cmd: Command = program;
-  for (const arg of args) {
+  for (const arg of pathArgs) {
     if (arg.startsWith("-")) continue;
     const sub = cmd.commands.find((c) => c.name() === arg);
     if (sub) cmd = sub;
     else break;
   }
-  return cmd.helpInformation();
+  let out = "";
+  const prev = cmd.configureOutput();
+  cmd.configureOutput({
+    ...prev,
+    writeOut: (str) => {
+      out += str;
+    },
+  });
+  try {
+    cmd.outputHelp();
+  } finally {
+    cmd.configureOutput(prev);
+  }
+  return out.replace(/\n$/, "");
 }
 
 let isMainModule = false;

@@ -130,22 +130,60 @@ async function cmdCommit(opts: Record<string, unknown>, stdin: CliInputStream): 
 
 export function registerSettingCommands(program: Command, stdin: CliInputStream): void {
   const jsonAction = createJsonAction(program);
-  const setting = silentCommand(program, "setting", "account settings");
+  const setting = silentCommand(
+    program,
+    "setting",
+    "manage your public bio/avatar (profile) and per-target notification levels (notification)",
+  );
 
-  silentCommand(setting, "profile", "update your public bio and/or avatar (at least one flag is required)")
-    .option("--set-bio <text>", "set public bio; pass an empty string to clear it")
+  silentCommand(setting, "profile", "update or clear your public bio and/or upload an avatar (at least one flag is required)")
+    .option("--set-bio <text>", `set public bio (max ${MAX_PROFILE_ABOUT_LENGTH} chars); pass an empty string "" to clear it`)
     .option("--set-avatar <path>", "upload a png, jpeg, webp, or gif avatar")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Examples:",
+        '  alook setting profile --set-bio "Backend reviewer and release engineer."',
+        '  alook setting profile --set-bio ""',
+        "  alook setting profile --set-avatar /path/to/avatar.png",
+      ].join("\n"),
+    )
     .action(jsonAction(cmdSettingProfile));
 
-  silentCommand(setting, "notification", "inspect or update your notification level for a server, channel, thread, or DM")
+  silentCommand(setting, "notification", "inspect or update your notification level for a server, channel, thread, DM, or group chat")
     .option("--target <ref>", "target ref: /<server#0042>, /<server#0042>/<channel>, /<server#0042>/<channel>/#N, /.dm/<peer#0042>, or /.group/<id>")
     .option("--level <level>", "new level: all | mentions | nothing | default (omit to inspect current setting)")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Examples:",
+        '  alook setting notification --target "/demo#1234/general"',
+        '  alook setting notification --target "/demo#1234/general" --level mentions',
+      ].join("\n"),
+    )
     .action(jsonAction(cmdSettingNotification));
 
   silentCommand(program, "commit", "record memory review in .commits.jsonl, then reset; log max 10 KiB UTF-8")
-    .option("--file <file>", "read the required memory-review log from a UTF-8 file")
-    .option("--stdin", "read the required log from piped stdin (max 10 KiB UTF-8)")
+    .option("--file <file>", "read the required memory-review log from a UTF-8 file (mutually exclusive with --stdin)")
+    .option("--stdin", "read the required log from piped stdin (max 10 KiB UTF-8; mutually exclusive with --file)")
     .option("--no-reset", "record the review and continue the current session")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Notes:",
+        "  - Run ONLY when asked to review memory or reset; never run proactively and never edit .commits.jsonl directly.",
+        "  - Read @alook-memory.md before consolidating memory.md and experiences/.",
+        "",
+        "Examples:",
+        "  alook commit --stdin <<'EOF'",
+        "  Consolidated corrections from recent sessions into memory.md and experiences/.",
+        "  EOF",
+        "  alook commit --no-reset --file /path/to/review-log.md",
+      ].join("\n"),
+    )
     .action(async function (this: Command) {
       printEnvelope({ success: await cmdCommit(this.opts(), stdin) });
     });

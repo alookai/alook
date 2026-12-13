@@ -90,7 +90,19 @@ async function uploadPageDirectory(api: ServerApi, agent: string, directory: str
 }
 
 export function registerPageCommands(program: Command, stdin: CliInputStream): void {
-  const pageCommand = silentCommand(program, "page", "preview, upload, read, write, list, or delete Alook Pages and Markdown Docs");
+  const pageCommand = silentCommand(
+    program,
+    "page",
+    "preview, upload, read, write, list, or delete Alook Pages and Markdown Docs (preview|upload|read|write|list|delete)",
+  ).addHelpText(
+    "after",
+    [
+      "",
+      "Workflows (see @alook-rich-format.md):",
+      "  - Markdown Doc: `page upload --file <doc.md>` -> `message send --target <ref> --page <id> --stdin`; edit via `page read --id <id>` then `page write --id <id> --if-match <etag>`.",
+      "  - Static HTML Page: `page preview --dir <dir> --out preview.png` -> inspect screenshot -> `page upload --dir <dir> --cover preview.png` -> `message send --target <ref> --page <id> --stdin`.",
+    ].join("\n"),
+  );
 
   silentCommand(pageCommand, "preview", "render a local static HTML Page directory (requiring root index.html) at 16:10, save a screenshot to --out, and automatically shut down the temporary browser and local server")
     .requiredOption("--dir <directory>", "local static HTML directory containing index.html")
