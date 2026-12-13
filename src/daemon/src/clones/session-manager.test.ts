@@ -611,6 +611,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
           cloneHandle: c1.handle,
           cloneKey: `clone:bot-1:${c1.handle}`,
           backendId: "codex-cli",
+          model: "gpt-5",
         },
         working: true,
       },

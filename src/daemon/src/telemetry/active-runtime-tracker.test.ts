@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ActiveRuntimeTracker } from "./active-runtime-tracker.js";
+import { ActiveRuntimeTracker, parentRuntimeWorkerKey } from "./active-runtime-tracker.js";
 import type { ActiveRuntimeAttribution } from "./daily-token-usage.js";
 
 type RecordedSegment = {
@@ -169,6 +169,81 @@ describe("ActiveRuntimeTracker", () => {
         startMs: 1_700_000_010_000,
         endMs: 1_700_000_015_000,
         attribution: { backendId: "cursor", model: null },
+      },
+    ]);
+  });
+
+  it("tracks concurrent parent and local clones as independent additive stopwatches with distinct attributions", async () => {
+    let wall = 1_700_000_000_000;
+    let mono = 0;
+    const segments: RecordedSegment[] = [];
+    const tracker = new ActiveRuntimeTracker({
+      recordSegment: (botId, startMs, endMs, attribution) => {
+        segments.push({ botId, startMs, endMs, attribution });
+      },
+      resolveAttribution: (botId, workerKey) => (
+        workerKey === parentRuntimeWorkerKey(botId)
+          ? { backendId: "claude", model: "claude-opus-4-6" }
+          : undefined
+      ),
+      nowWallMs: () => wall,
+      nowMonoMs: () => mono,
+      checkpointIntervalMs: 0,
+    });
+
+    const clone1 = "clone:bot-1:Bot#1111";
+    const clone2 = "clone:bot-1:Bot#2222";
+
+    await tracker.observeActivity("bot-1", "running", { backendId: "claude", model: "claude-opus-4-6" });
+    await tracker.observeActivity("bot-1", "running", { backendId: "codex-cli", model: "gpt-5.4" }, clone1);
+    wall += 10_000;
+    mono += 10_000;
+
+    await tracker.observeActivity("bot-1", "running", { backendId: "claude", model: "claude-sonnet-4-6" }, clone2);
+    wall += 20_000;
+    mono += 20_000;
+
+    // Parent checkpoints mid-run without stopping; clone1 stops; clone2 keeps running
+    await tracker.checkpointWorker("bot-1");
+    await tracker.observeActivity("bot-1", "idle", undefined, clone1);
+    expect(tracker.isRunning("bot-1", parentRuntimeWorkerKey("bot-1"))).toBe(true);
+    expect(tracker.isRunning("bot-1", clone1)).toBe(false);
+    expect(tracker.isRunning("bot-1", clone2)).toBe(true);
+    expect(tracker.isRunning("bot-1")).toBe(true);
+
+    wall += 15_000;
+    mono += 15_000;
+    await tracker.observeActivity("bot-1", "idle");
+    await tracker.observeActivity("bot-1", "idle", undefined, clone2);
+    expect(tracker.isRunning("bot-1")).toBe(false);
+
+    const totalMs = segments.reduce((sum, seg) => sum + (seg.endMs - seg.startMs), 0);
+    // Parent 45s (30s checkpoint + 15s tail) + clone1 30s + clone2 35s = 110s (vs 45s wall clock union)
+    expect(totalMs).toBe(110_000);
+    expect(segments).toEqual([
+      {
+        botId: "bot-1",
+        startMs: 1_700_000_000_000,
+        endMs: 1_700_000_030_000,
+        attribution: { backendId: "claude", model: "claude-opus-4-6" },
+      },
+      {
+        botId: "bot-1",
+        startMs: 1_700_000_000_000,
+        endMs: 1_700_000_030_000,
+        attribution: { backendId: "codex-cli", model: "gpt-5.4" },
+      },
+      {
+        botId: "bot-1",
+        startMs: 1_700_000_030_000,
+        endMs: 1_700_000_045_000,
+        attribution: { backendId: "claude", model: "claude-opus-4-6" },
+      },
+      {
+        botId: "bot-1",
+        startMs: 1_700_000_010_000,
+        endMs: 1_700_000_045_000,
+        attribution: { backendId: "claude", model: "claude-sonnet-4-6" },
       },
     ]);
   });

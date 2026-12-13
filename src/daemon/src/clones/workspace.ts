@@ -54,6 +54,7 @@ export interface CloneActivityChangeEvent {
   cloneHandle: string;
   cloneKey: string;
   backendId?: BuiltinBackendId | null;
+  model?: string | null;
 }
 
 export interface CloneTokenUsageEvent {

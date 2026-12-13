@@ -251,7 +251,7 @@ export const ALOOK_LOCAL_CLONES_GUIDE_CONTENT = [
   "",
   "## Boundaries",
   "",
-  "- **Handle & lifecycle**: unique handle `<your-handle>#XXXX` (up to 5 active). Treat each clone as a persistent worker for one task — keep reusing it across milestones and run `clone delete` once the whole task is closed.",
+  "- **Handle & lifecycle**: unique handle `<your-handle>#XXXX` (up to 32 active). Treat each clone as a persistent worker for one task — keep reusing it across milestones and run `clone delete` once the whole task is closed.",
   "- **Text-only local group chat**: `/.local/clones` matches `/.group/<id>` (`[ack:xxxx]`, `409` alignment, no size cap) — root notifies all clones, side threads (`/.local/clones/#N`) notify participants. Share text or local paths instead of attachments.",
   "- **Full local execution; read-only cloud & memory**: clones have full local read/write/command access on this machine (same OS user — coding, building, running `page preview`, tests, and writing local files/worktrees). On `$ALOOK_CLI`, clones can read cloud channels, history, marks, members, pages/docs, and attachments, while all cloud writes (messages outside `/.local/clones`, attachment/page uploads, marks, schedules), `commit`, and `clone create|delete` are rejected by the local proxy (`403 clone_read_only`). Clones receive read-only snapshots of `memory.md`, `experiences/`, and `.commits.jsonl` taken at `clone create` time (plus a link to `.context_timeline/` if present), as a guardrail rather than an OS sandbox.",
   "",

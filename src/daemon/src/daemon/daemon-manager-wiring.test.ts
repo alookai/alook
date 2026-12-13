@@ -7,7 +7,6 @@ function makeSyncHarness(options?: {
 }) {
   let hasWorkingClones = options?.hasWorkingClones ?? false;
   let hasLiveSession = options?.hasLiveSession ?? true;
-  const observeActivity = vi.fn();
   const reportAgentActivity = vi.fn();
   const refreshMachineQuota = vi.fn();
   const startActivityReassert = vi.fn();
@@ -19,7 +18,6 @@ function makeSyncHarness(options?: {
   const sync = createEffectiveActivitySync({
     isStopping: () => false,
     telemetry: {
-      activeRuntimeTracker: { observeActivity },
       reportAgentActivity,
       refreshMachineQuota,
       startActivityReassert,
@@ -49,7 +47,6 @@ function makeSyncHarness(options?: {
     sync,
     setHasWorkingClones: (value: boolean) => { hasWorkingClones = value; },
     setHasLiveSession: (value: boolean) => { hasLiveSession = value; },
-    observeActivity,
     reportAgentActivity,
     refreshMachineQuota,
     startActivityReassert,

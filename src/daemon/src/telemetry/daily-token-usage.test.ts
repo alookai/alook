@@ -10,7 +10,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { MAX_DAILY_ACTIVE_MS } from "@alook/shared";
 import { DailyTokenUsageStore, splitIntervalByLocalDay } from "./daily-token-usage.js";
 
 const roots: string[] = [];
@@ -528,7 +527,7 @@ describe("DailyTokenUsageStore active runtime tracking", () => {
     }]);
   });
 
-  it("splits active intervals across local midnight in non-UTC timezones and clamps daily max", async () => {
+  it("splits active intervals across local midnight in non-UTC timezones and accumulates >25h without clamping", async () => {
     const root = mkdtempSync(join(tmpdir(), "alook-usage-active-midnight-"));
     roots.push(root);
     const now = new Date("2026-08-30T01:00:00Z");
@@ -558,14 +557,16 @@ describe("DailyTokenUsageStore active runtime tracking", () => {
       },
     ]);
 
-    // Clamps cumulative activeMs to MAX_DAILY_ACTIVE_MS
-    await store.recordActiveDuration(
-      "bot-1",
-      Date.parse("2026-08-30T00:00:00.000Z"),
-      Date.parse("2026-08-30T00:00:00.000Z") + MAX_DAILY_ACTIVE_MS,
-      { backendId: "cursor", model: null },
-    );
-    const todaySnap = (await store.snapshots("bot-1")).find((s) => s.day === "2026-08-30");
-    expect(todaySnap?.metrics.activeMs).toBeLessThanOrEqual(MAX_DAILY_ACTIVE_MS);
+    // Accumulates >25h cumulative activeMs on a single local day (parallel bot + clones) without 25h cap
+    const fifteenHoursMs = 15 * 60 * 60 * 1000;
+    const dayStartMs = Date.parse("2026-08-29T16:00:00.000Z"); // 2026-08-30 00:00:00 Asia/Shanghai
+    await store.recordActiveDuration("bot-1", dayStartMs, dayStartMs + fifteenHoursMs, { backendId: "cursor", model: null });
+    await store.recordActiveDuration("bot-1", dayStartMs, dayStartMs + fifteenHoursMs, { backendId: "cursor", model: null });
+
+    const reloaded = new DailyTokenUsageStore(root, () => now, "Asia/Shanghai");
+    const todaySnap = (await reloaded.snapshots("bot-1")).find((s) => s.day === "2026-08-30");
+    expect(todaySnap?.metrics.activeMs).toBe(600_000 + 2 * fifteenHoursMs);
+    expect(todaySnap?.breakdowns?.[0]?.metrics.activeMs).toBe(600_000 + 2 * fifteenHoursMs);
+    expect(await reloaded.trackedBotIds()).toEqual(["bot-1"]);
   });
 });

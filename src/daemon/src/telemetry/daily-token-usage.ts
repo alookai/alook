@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import type { TokenUsageDelta, TokenUsageIdentity, TokenUsageModelDelta } from "@alook/agent-driver";
 import {
   DAILY_TOKEN_USAGE_MAX_BREAKDOWNS,
-  MAX_DAILY_ACTIVE_MS,
   calendarDayKeyDaysAgo,
   dayKeyInTimeZone,
   type DailyUsageBreakdownEntry,
@@ -74,7 +73,7 @@ function isOptionalMetric(value: unknown): value is DailyUsageMetric | undefined
 function isActiveMsMetric(value: unknown): value is DailyUsageMetric | undefined {
   return value === undefined
     || value === null
-    || (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_DAILY_ACTIVE_MS);
+    || (typeof value === "number" && Number.isSafeInteger(value) && value >= 0);
 }
 
 function hasTokenMetrics(metrics: {
@@ -91,7 +90,7 @@ function hasTokenMetrics(metrics: {
 
 function addActiveMs(existing: DailyUsageMetric | undefined, deltaMs: number): number {
   const base = typeof existing === "number" ? existing : 0;
-  return Math.min(MAX_DAILY_ACTIVE_MS, base + deltaMs);
+  return Math.min(Number.MAX_SAFE_INTEGER, base + deltaMs);
 }
 
 export function splitIntervalByLocalDay(
@@ -521,6 +520,25 @@ export class DailyTokenUsageStore {
       }
       this.data.sources[botId][identity.source] = { ranges: merged, day: saved && saved.day > day ? saved.day : day };
     }
+  }
+
+  trackedBotIds(): Promise<string[]> {
+    return this.enqueue(async () => {
+      await this.load();
+      await this.flushPending();
+      const at = this.now();
+      const timeZone = this.timeZone;
+      const usageDay = dayKeyInTimeZone(at, timeZone);
+      if (this.prune(at, timeZone)) await this.persist();
+      const oldestDay = oldestVisibleDay(usageDay);
+      const ids: string[] = [];
+      for (const [botId, snapshots] of Object.entries(this.data.bots)) {
+        if (snapshots.some((snapshot) => snapshot.day >= oldestDay && snapshot.day <= usageDay)) {
+          ids.push(botId);
+        }
+      }
+      return ids;
+    });
   }
 
   snapshots(botId: string): Promise<DailyUsageSnapshot[]> {

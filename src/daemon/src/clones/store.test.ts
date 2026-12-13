@@ -336,6 +336,17 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     expect(w5.wakeTargets).toEqual([c5.handle]);
   });
 
+  it("defaults maxClonesPerAgent to 32 and rejects the 33rd active clone", () => {
+    const dir = makeStateDir();
+    const store = new LocalClonesStore(dir);
+    expect(store.maxClonesPerAgent).toBe(32);
+    for (let i = 1; i <= 32; i += 1) {
+      store.createClone("bot-default-limit", "Elwira#8700", `Worker ${i}`);
+    }
+    expect(store.listClones("bot-default-limit")).toHaveLength(32);
+    expect(() => store.createClone("bot-default-limit", "Elwira#8700", "Worker 33")).toThrow(LocalClonesError);
+  });
+
   it("enforces maxClonesPerAgent, UTF-8/byte compaction, crash recovery, circuit-breaker cloneThreads guard, and inline byte cap", () => {
     const dir = makeStateDir();
     const store = new LocalClonesStore(dir, {

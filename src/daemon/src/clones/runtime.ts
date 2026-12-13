@@ -225,6 +225,7 @@ export class LocalCloneRuntime {
         cloneHandle: entry.handle,
         cloneKey: `clone:${entry.agentId}:${entry.handle}`,
         ...(entry.backendId ? { backendId: entry.backendId } : {}),
+        ...(entry.configuredModel !== null ? { model: entry.configuredModel } : {}),
       },
       working,
     );

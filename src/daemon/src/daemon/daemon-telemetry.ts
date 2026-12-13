@@ -20,7 +20,7 @@ import type { LocalCloneRuntime } from "../clones/runtime.js";
 import type { Logger } from "../logger.js";
 import type { AgentProcessManager, AgentRouter } from "../manager/index.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
-import { ActiveRuntimeTracker, DailyTokenUsageStore } from "../telemetry/index.js";
+import { ActiveRuntimeTracker, DailyTokenUsageStore, parentRuntimeWorkerKey } from "../telemetry/index.js";
 import type { CreateDaemonOptions } from "./daemon-types.js";
 
 export interface DaemonTelemetryDeps {
@@ -63,6 +63,7 @@ export interface DaemonTelemetryController {
     quota: ProviderQuotaObservation;
   }) => void;
   reportAgentActivity: (info: { agentId: string; state: HostAgentActivity["state"] }) => void;
+  syncDailyUsage: (agentId: string) => void;
   startActivityReassert: (agentId: string) => void;
   stopActivityReassert: (agentId: string) => void;
   stopAllActivityReasserts: () => void;
@@ -163,10 +164,13 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       if (usageSealed) return;
       return trackTelemetry(dailyTokenUsage.recordActiveDuration(botId, startMs, endMs, attribution));
     },
-    resolveAttribution: (botId) => ({
-      backendId: resolveBackendId(botId),
-      model: resolveModel(botId),
-    }),
+    resolveAttribution: (botId, workerKey) => {
+      if (workerKey !== parentRuntimeWorkerKey(botId)) return undefined;
+      return {
+        backendId: resolveBackendId(botId),
+        model: resolveModel(botId),
+      };
+    },
     onError: (agentId) => {
       log.warn("daily active runtime persistence failed", { agentId });
     },
@@ -224,8 +228,9 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
   };
   const activityPayload = async (
     info: { agentId: string; state: HostAgentActivity["state"] },
+    options?: { includeUsage?: boolean },
   ): Promise<HostAgentActivity> => {
-    if (info.state !== "idle") return syncActivityPayload(info);
+    if (info.state !== "idle" && !options?.includeUsage) return syncActivityPayload(info);
     const backendId = resolveBackendId(info.agentId) ?? undefined;
     const quota = isProviderQuotaBackend(backendId)
       ? providerQuotaSnapshot(backendId)
@@ -276,6 +281,65 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
 
   const activityReportTails = new Map<string, Promise<void>>();
   const activityReportGenerations = new Map<string, number>();
+  const queuedUsageSync = new Set<string>();
+  const pendingIdleReports = new Map<string, number>();
+
+  const enqueueUsageReport = (
+    agentId: string,
+    mode: { kind: "idle"; gen: number } | { kind: "usage_only" },
+  ): void => {
+    const channel = deps.getChannel();
+    if (!channel || deps.isStopping()) return;
+    if (mode.kind === "usage_only" && queuedUsageSync.has(agentId)) return;
+    queuedUsageSync.add(agentId);
+    if (mode.kind === "idle") {
+      pendingIdleReports.set(agentId, (pendingIdleReports.get(agentId) ?? 0) + 1);
+    }
+    const prior = activityReportTails.get(agentId) ?? Promise.resolve();
+    const next = prior
+      .then(async () => {
+        queuedUsageSync.delete(agentId);
+        if (mode.kind === "idle") {
+          const remaining = (pendingIdleReports.get(agentId) ?? 1) - 1;
+          if (remaining <= 0) pendingIdleReports.delete(agentId);
+          else pendingIdleReports.set(agentId, remaining);
+        } else if ((pendingIdleReports.get(agentId) ?? 0) > 0) {
+          return;
+        }
+        if (deps.isStopping()) return;
+        const requestedState = mode.kind === "idle"
+          ? "idle"
+          : (effectiveActivity(agentId) ?? "idle");
+        const payload = await activityPayload({ agentId, state: requestedState }, { includeUsage: true });
+        if (deps.isStopping()) return;
+        const stillCurrentIdle = mode.kind === "idle" && activityReportGenerations.get(agentId) === mode.gen;
+        if (stillCurrentIdle) {
+          await channel.reportAgentActivity(payload, { syncWakeCoordinator: false });
+          return;
+        }
+        const hasUsageOrQuota = payload.dailyUsage !== undefined
+          || payload.usageDay !== undefined
+          || payload.quota !== undefined;
+        if (!hasUsageOrQuota) return;
+        const liveState = effectiveActivity(agentId) ?? "idle";
+        await channel.reportAgentActivity(
+          { ...payload, state: liveState },
+          { syncWakeCoordinator: false },
+        );
+      })
+      .catch(() => {
+        queuedUsageSync.delete(agentId);
+        log.warn("agent activity telemetry report failed", {
+          agentId,
+          state: mode.kind === "idle" ? "idle" : (effectiveActivity(agentId) ?? "idle"),
+        });
+      });
+    activityReportTails.set(agentId, next);
+    void next.finally(() => {
+      if (activityReportTails.get(agentId) === next) activityReportTails.delete(agentId);
+    });
+  };
+
   const reportAgentActivity = (info: { agentId: string; state: HostAgentActivity["state"] }): void => {
     const channel = deps.getChannel();
     if (!channel || deps.isStopping()) return;
@@ -285,21 +349,12 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       void channel.reportAgentActivity(syncActivityPayload(info), { syncWakeCoordinator: false });
       return;
     }
-    const prior = activityReportTails.get(info.agentId) ?? Promise.resolve();
-    const next = prior
-      .then(async () => {
-        if (deps.isStopping() || activityReportGenerations.get(info.agentId) !== gen) return;
-        const payload = await activityPayload(info);
-        if (deps.isStopping() || activityReportGenerations.get(info.agentId) !== gen) return;
-        await channel.reportAgentActivity(payload, { syncWakeCoordinator: false });
-      })
-      .catch(() => {
-        log.warn("agent activity telemetry report failed", { agentId: info.agentId, state: info.state });
-      });
-    activityReportTails.set(info.agentId, next);
-    void next.finally(() => {
-      if (activityReportTails.get(info.agentId) === next) activityReportTails.delete(info.agentId);
-    });
+    enqueueUsageReport(info.agentId, { kind: "idle", gen });
+  };
+
+  const syncDailyUsage = (agentId: string): void => {
+    if (deps.isStopping()) return;
+    enqueueUsageReport(agentId, { kind: "usage_only" });
   };
 
   const reportTelemetryForIdleAgent = (agentId: string): void => {
@@ -387,7 +442,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         model: resolvedModel,
         ...(byModel && byModel.length > 0 ? { byModel } : {}),
       })
-        .then(() => reportTelemetryForIdleAgent(agentId))
+        .then(() => syncDailyUsage(agentId))
         .catch(() => {
           log.warn("daily token usage persistence failed", { agentId });
         }));
@@ -405,6 +460,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       reportTelemetryForIdleAgent(agentId);
     },
     reportAgentActivity,
+    syncDailyUsage,
     startActivityReassert,
     stopActivityReassert,
     stopAllActivityReasserts,
@@ -419,9 +475,14 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         for (const agentId of deps.getLocalClones?.()?.workingCloneAgentIds() ?? []) {
           byAgent.set(agentId, "running");
         }
+        for (const botId of await dailyTokenUsage.trackedBotIds()) {
+          if (!byAgent.has(botId)) {
+            byAgent.set(botId, "idle");
+          }
+        }
         const entries = [...byAgent.entries()].map(([agentId, state]) => ({ agentId, state }));
         const results = await Promise.allSettled(
-          entries.map((info) => activityPayload(info)),
+          entries.map((info) => activityPayload(info, { includeUsage: true })),
         );
         const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
         if (failed) throw failed.reason;
@@ -430,7 +491,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         // Do not let an activity snapshot captured at connect overwrite a newer
         // live state transition that was sent while that work was in flight.
         return deps.isStopping() ? [] : activities.filter(
-          (activity) => effectiveActivity(activity.agentId) === activity.state,
+          (activity) => (effectiveActivity(activity.agentId) ?? "idle") === activity.state,
         );
       })());
     },

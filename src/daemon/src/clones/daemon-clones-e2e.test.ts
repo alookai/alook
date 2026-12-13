@@ -1052,6 +1052,57 @@ describe("createDaemon — merge local clones working status and token usage int
     });
   });
 
+  it("accumulates additive per-worker activeMs across parent + concurrent clones and syncs dailyUsage on turn completion while another clone stays running", async () => {
+    let clockOffsetMs = 0;
+    const realDateNow = Date.now.bind(Date);
+    const realPerfNow = performance.now.bind(performance);
+    const dateNowSpy = vi.spyOn(Date, "now").mockImplementation(() => realDateNow() + clockOffsetMs);
+    const perfNowSpy = vi.spyOn(performance, "now").mockImplementation(() => realPerfNow() + clockOffsetMs);
+    try {
+      const env = await setupManualCloneDaemon();
+      const { parentSession, parentApi, activityFrames, createClone } = env;
+
+      await parentApi.send({ channel: "/.local/clones", content: { text: "Active time root 1" } });
+      await parentApi.send({ channel: "/.local/clones", content: { text: "Active time root 2" } });
+      const c1 = await createClone("Active worker 1");
+      const c2 = await createClone("Active worker 2");
+
+      await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} work A` } });
+      await parentApi.send({ channel: "/.local/clones/#2", content: { text: `@${c2.handle} work B` } });
+      await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(1));
+      await vi.waitFor(() => expect(c2.session.sentPrompts).toHaveLength(1));
+
+      // All three workers (parent + c1 + c2) run concurrently for 10s
+      clockOffsetMs += 10_000;
+      c1.session.finishTurn();
+
+      // c1 finishing must immediately sync dailyUsage on a `running` frame (no idle wait)
+      await vi.waitFor(() => {
+        const runningWithUsage = activityFrames()
+          .filter((f) => f.state === "running" && (f.dailyUsage?.at(-1)?.metrics.activeMs ?? 0) >= 10_000)
+          .at(-1);
+        expect(runningWithUsage).toBeDefined();
+      });
+      expect(activityFrames().some((f) => f.state === "idle")).toBe(false);
+
+      // Parent + c2 continue concurrently for another 5s, then both finish
+      clockOffsetMs += 5_000;
+      parentSession.finishTurn();
+      c2.session.finishTurn();
+
+      await vi.waitFor(() => {
+        const idle = activityFrames().filter((f) => f.state === "idle").at(-1);
+        const totalActiveMs = idle?.dailyUsage?.at(-1)?.metrics.activeMs ?? 0;
+        // Parent (15s) + c1 (10s) + c2 (15s) = 40s additive sum (vs 15s wall clock union)
+        expect(totalActiveMs).toBeGreaterThanOrEqual(40_000);
+        expect(totalActiveMs).toBeLessThan(45_000);
+      });
+    } finally {
+      dateNowSpy.mockRestore();
+      perfNowSpy.mockRestore();
+    }
+  });
+
   it("never resets parent tokenUsageAvailability when clones open, run, or complete", async () => {
     const env = await setupManualCloneDaemon({ runtime: "agy", modelName: "gemini-2.5-pro" });
     const { parentSession, parentApi, activityFrames, createClone } = env;

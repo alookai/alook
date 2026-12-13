@@ -4,7 +4,13 @@ import type { ActiveRuntimeAttribution } from "./daily-token-usage.js";
 export const DEFAULT_ACTIVE_RUNTIME_CHECKPOINT_MS = 30_000;
 export const DEFAULT_SLEEP_JUMP_TOLERANCE_MS = 15_000;
 
+export function parentRuntimeWorkerKey(botId: string): string {
+  return `parent:${botId}`;
+}
+
 interface ActiveRunEntry {
+  botId: string;
+  workerKey: string;
   wallStartMs: number;
   monoStartMs: number;
   attribution: ActiveRuntimeAttribution;
@@ -17,7 +23,7 @@ export interface ActiveRuntimeTrackerOptions {
     endMs: number,
     attribution: ActiveRuntimeAttribution,
   ) => Promise<void> | void;
-  resolveAttribution?: (botId: string) => ActiveRuntimeAttribution;
+  resolveAttribution?: (botId: string, workerKey: string) => ActiveRuntimeAttribution | undefined;
   onError?: (botId: string, error: unknown) => void;
   checkpointIntervalMs?: number;
   sleepJumpToleranceMs?: number;
@@ -70,15 +76,16 @@ export class ActiveRuntimeTracker {
     botId: string,
     state: AgentActivityState,
     attribution?: ActiveRuntimeAttribution,
+    workerKey: string = parentRuntimeWorkerKey(botId),
   ): Promise<void> {
-    const resolved = attribution ?? this.opts.resolveAttribution?.(botId);
+    const resolved = attribution ?? this.opts.resolveAttribution?.(botId, workerKey);
     if (state === "running") {
-      const existing = this.active.get(botId);
+      const existing = this.active.get(workerKey);
       if (existing) {
         if (didAttributionChange(existing.attribution, resolved)) {
           const wallNow = this.nowWallMs();
           const monoNow = this.nowMonoMs();
-          const flushPromise = this.flushEntry(botId, existing, wallNow, monoNow);
+          const flushPromise = this.flushEntry(existing.botId, existing, wallNow, monoNow);
           existing.wallStartMs = wallNow;
           existing.monoStartMs = monoNow;
           existing.attribution = {
@@ -90,7 +97,9 @@ export class ActiveRuntimeTracker {
         existing.attribution = mergeAttribution(existing.attribution, resolved);
         return Promise.resolve();
       }
-      this.active.set(botId, {
+      this.active.set(workerKey, {
+        botId,
+        workerKey,
         wallStartMs: this.nowWallMs(),
         monoStartMs: this.nowMonoMs(),
         attribution: resolved ?? {},
@@ -99,12 +108,21 @@ export class ActiveRuntimeTracker {
       return Promise.resolve();
     }
 
-    const existing = this.active.get(botId);
+    const existing = this.active.get(workerKey);
     if (!existing) return Promise.resolve();
-    this.active.delete(botId);
+    this.active.delete(workerKey);
     if (this.active.size === 0) this.clearTimer();
     existing.attribution = mergeAttribution(existing.attribution, resolved);
-    return this.flushEntry(botId, existing, this.nowWallMs(), this.nowMonoMs());
+    return this.flushEntry(existing.botId, existing, this.nowWallMs(), this.nowMonoMs());
+  }
+
+  checkpointWorker(
+    botId: string,
+    workerKey: string = parentRuntimeWorkerKey(botId),
+  ): Promise<void> {
+    const entry = this.active.get(workerKey);
+    if (!entry || entry.botId !== botId) return Promise.resolve();
+    return this.checkpointEntry(entry, this.nowWallMs(), this.nowMonoMs());
   }
 
   checkpointAll(): Promise<void> {
@@ -112,20 +130,8 @@ export class ActiveRuntimeTracker {
     const wallNow = this.nowWallMs();
     const monoNow = this.nowMonoMs();
     const tasks: Promise<void>[] = [];
-    for (const [botId, entry] of this.active) {
-      const resolved = this.opts.resolveAttribution?.(botId);
-      const attributionForSegment = didAttributionChange(entry.attribution, resolved)
-        ? entry.attribution
-        : mergeAttribution(entry.attribution, resolved);
-      tasks.push(this.flushEntry(botId, { ...entry, attribution: attributionForSegment }, wallNow, monoNow));
-      entry.wallStartMs = wallNow;
-      entry.monoStartMs = monoNow;
-      entry.attribution = resolved
-        ? {
-            backendId: resolved.backendId ?? entry.attribution.backendId ?? null,
-            model: resolved.model ?? entry.attribution.model ?? null,
-          }
-        : entry.attribution;
+    for (const entry of this.active.values()) {
+      tasks.push(this.checkpointEntry(entry, wallNow, monoNow));
     }
     return Promise.all(tasks).then(() => undefined);
   }
@@ -134,18 +140,51 @@ export class ActiveRuntimeTracker {
     this.clearTimer();
     const wallNow = this.nowWallMs();
     const monoNow = this.nowMonoMs();
-    const entries = [...this.active.entries()];
+    const entries = [...this.active.values()];
     this.active.clear();
-    for (const [botId, entry] of entries) {
-      const resolved = this.opts.resolveAttribution?.(botId);
+    for (const entry of entries) {
+      const resolved = this.opts.resolveAttribution?.(entry.botId, entry.workerKey);
       entry.attribution = mergeAttribution(entry.attribution, resolved);
-      void this.flushEntry(botId, entry, wallNow, monoNow);
+      void this.flushEntry(entry.botId, entry, wallNow, monoNow);
     }
     await Promise.allSettled([...this.inFlight]);
   }
 
-  isRunning(botId: string): boolean {
-    return this.active.has(botId);
+  isRunning(botId: string, workerKey?: string): boolean {
+    if (workerKey !== undefined) {
+      const entry = this.active.get(workerKey);
+      return entry !== undefined && entry.botId === botId;
+    }
+    for (const entry of this.active.values()) {
+      if (entry.botId === botId) return true;
+    }
+    return false;
+  }
+
+  private checkpointEntry(
+    entry: ActiveRunEntry,
+    wallNow: number,
+    monoNow: number,
+  ): Promise<void> {
+    const resolved = this.opts.resolveAttribution?.(entry.botId, entry.workerKey);
+    const attributionForSegment = didAttributionChange(entry.attribution, resolved)
+      ? entry.attribution
+      : mergeAttribution(entry.attribution, resolved);
+    const task = this.flushEntry(
+      entry.botId,
+      { ...entry, attribution: attributionForSegment },
+      wallNow,
+      monoNow,
+    );
+    entry.wallStartMs = wallNow;
+    entry.monoStartMs = monoNow;
+    if (resolved) {
+      entry.attribution = {
+        backendId: resolved.backendId ?? entry.attribution.backendId ?? null,
+        model: resolved.model ?? entry.attribution.model ?? null,
+      };
+    }
+    return task;
   }
 
   private computeCreditedWindow(
