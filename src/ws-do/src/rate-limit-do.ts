@@ -24,7 +24,12 @@ export class RateLimitDurableObject extends DurableObject<Env> {
   private flushPromise: Promise<void> | null = null
   private scheduledAlarmMs: number | null = null
   private mutationEpoch = 0
+  private activeAutomationOps = 0
   private lastAutomationExpiryMs: number | null = null
+
+  private hasPendingFixedFlush(): boolean {
+    return this.dirtyState || this.flushPromise !== null
+  }
 
   private async ensureStateLoaded(): Promise<void> {
     if (this.stateLoaded) return
@@ -94,7 +99,7 @@ export class RateLimitDurableObject extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
-    if (this.flushPromise) {
+    while (this.flushPromise) {
       await this.flushPromise
     }
     // Cloudflare clears the stored alarm when firing `alarm()`.
@@ -102,7 +107,7 @@ export class RateLimitDurableObject extends DurableObject<Env> {
     const startEpoch = this.mutationEpoch
     const now = Date.now()
     const shouldDeleteAll = await this.ctx.storage.transaction(async (transaction) => {
-      const state = this.dirtyState
+      const state = this.hasPendingFixedFlush()
         ? this.cachedState
         : ((await transaction.get<WindowState>(STATE_KEY)) ?? null)
       const timestamps = (await transaction.get<number[]>(AUTOMATION_KEY)) ?? null
@@ -112,7 +117,7 @@ export class RateLimitDurableObject extends DurableObject<Env> {
       if (state) {
         if (state.windowEnd !== undefined && now >= state.windowEnd) {
           await transaction.delete(STATE_KEY)
-          if (this.mutationEpoch === startEpoch && (!this.dirtyState || this.cachedState === state)) {
+          if (this.mutationEpoch === startEpoch && !this.hasPendingFixedFlush()) {
             this.cachedState = null
             this.dirtyState = false
           }
@@ -124,14 +129,14 @@ export class RateLimitDurableObject extends DurableObject<Env> {
             if (this.cachedState === state) {
               this.dirtyState = false
             }
-          } else if (!this.dirtyState && this.mutationEpoch === startEpoch) {
+          } else if (!this.hasPendingFixedFlush() && this.mutationEpoch === startEpoch) {
             this.cachedState = state
           }
           if (state.windowEnd !== undefined) {
             nextExpiry = state.windowEnd
           }
         }
-      } else if (!this.dirtyState && this.mutationEpoch === startEpoch) {
+      } else if (!this.hasPendingFixedFlush() && this.mutationEpoch === startEpoch) {
         this.cachedState = null
       }
 
@@ -140,7 +145,7 @@ export class RateLimitDurableObject extends DurableObject<Env> {
         const recentDay = timestamps.filter((time) => time > now - AUTOMATION_DAY_MS)
         if (recentDay.length === 0) {
           await transaction.delete(AUTOMATION_KEY)
-          if (this.mutationEpoch === startEpoch) {
+          if (this.mutationEpoch === startEpoch && this.activeAutomationOps === 0) {
             this.lastAutomationExpiryMs = null
           }
         } else {
@@ -149,7 +154,9 @@ export class RateLimitDurableObject extends DurableObject<Env> {
             await transaction.put(AUTOMATION_KEY, recentDay)
           }
           const latestExpiry = recentDay[recentDay.length - 1]! + AUTOMATION_DAY_MS
-          this.lastAutomationExpiryMs = latestExpiry
+          this.lastAutomationExpiryMs = this.lastAutomationExpiryMs === null
+            ? latestExpiry
+            : Math.max(this.lastAutomationExpiryMs, latestExpiry)
           nextExpiry = nextExpiry === null ? latestExpiry : Math.max(nextExpiry, latestExpiry)
         }
       }
@@ -165,19 +172,30 @@ export class RateLimitDurableObject extends DurableObject<Env> {
       return false
     })
 
-    // Re-check mutationEpoch & in-memory state BEFORE deleteAlarm() AND AGAIN
-    // immediately BEFORE deleteAll() so a concurrent `/check` or `/check-automation`
-    // arriving while awaiting storage can never have its committed state wiped.
-    if (shouldDeleteAll && this.mutationEpoch === startEpoch && !this.dirtyState && this.cachedState === null) {
+    const canSafelyDeleteAll = () =>
+      this.mutationEpoch === startEpoch
+      && this.activeAutomationOps === 0
+      && !this.hasPendingFixedFlush()
+      && this.cachedState === null
+
+    // Re-check mutationEpoch, activeAutomationOps & in-flight flush state BEFORE
+    // deleteAlarm() AND AGAIN immediately BEFORE deleteAll() so a concurrent
+    // `/check` or `/check-automation` can never have its committed state wiped.
+    if (shouldDeleteAll && canSafelyDeleteAll()) {
       await this.ctx.storage.deleteAlarm()
-      this.scheduledAlarmMs = null
-      if (this.mutationEpoch === startEpoch && !this.dirtyState && this.cachedState === null) {
-        await this.ctx.storage.deleteAll()
+      if (this.mutationEpoch === startEpoch) {
         this.scheduledAlarmMs = null
-        this.stateLoaded = true
+      }
+      if (canSafelyDeleteAll()) {
+        await this.ctx.storage.deleteAll()
+        if (this.mutationEpoch === startEpoch) {
+          this.scheduledAlarmMs = null
+          this.stateLoaded = true
+        }
       } else {
         // A concurrent request arrived while deleteAlarm() was suspended:
         // abort deleteAll() and restore any alarm deleteAlarm() may have cleared.
+        this.scheduledAlarmMs = null
         if (this.cachedState !== null) {
           this.scheduleFlush()
         }
@@ -222,24 +240,35 @@ export class RateLimitDurableObject extends DurableObject<Env> {
   }
 
   private async checkAutomation(max: number, period: "hour" | "day"): Promise<RateLimitResult> {
-    return this.ctx.storage.transaction(async (transaction) => {
-      const now = Date.now()
-      const timestamps = (await transaction.get<number[]>(AUTOMATION_KEY)) ?? []
-      const day = timestamps.filter((time) => time > now - AUTOMATION_DAY_MS)
-      const recentHour = day.filter((time) => time > now - AUTOMATION_HOUR_MS)
-      const configured = period === "hour" ? recentHour : day
-      let retryMs = 0
-      if (recentHour.length >= AUTOMATION_PERMISSION_LIMITS.hour) retryMs = recentHour[recentHour.length - AUTOMATION_PERMISSION_LIMITS.hour]! + AUTOMATION_HOUR_MS - now
-      if (configured.length >= max) retryMs = Math.max(retryMs, configured[configured.length - max]! + (period === "hour" ? AUTOMATION_HOUR_MS : AUTOMATION_DAY_MS) - now)
-      if (retryMs > 0) return { allowed: false, retryAfterSec: Math.max(1, Math.ceil(retryMs / 1000)) }
-      day.push(now)
-      this.mutationEpoch += 1
-      const expiresAtMs = now + AUTOMATION_DAY_MS
-      this.lastAutomationExpiryMs = expiresAtMs
-      await transaction.put(AUTOMATION_KEY, day)
-      await this.scheduleCleanupAlarm(transaction, expiresAtMs)
-      return { allowed: true }
-    })
+    // Bump mutationEpoch & track activeAutomationOps synchronously BEFORE any
+    // await so a concurrent alarm() suspended at deleteAlarm() can never enter
+    // deleteAll() while this transaction is opening or awaiting storage.
+    this.mutationEpoch += 1
+    this.activeAutomationOps += 1
+    try {
+      return await this.ctx.storage.transaction(async (transaction) => {
+        const now = Date.now()
+        const timestamps = (await transaction.get<number[]>(AUTOMATION_KEY)) ?? []
+        const day = timestamps.filter((time) => time > now - AUTOMATION_DAY_MS)
+        const recentHour = day.filter((time) => time > now - AUTOMATION_HOUR_MS)
+        const configured = period === "hour" ? recentHour : day
+        let retryMs = 0
+        if (recentHour.length >= AUTOMATION_PERMISSION_LIMITS.hour) retryMs = recentHour[recentHour.length - AUTOMATION_PERMISSION_LIMITS.hour]! + AUTOMATION_HOUR_MS - now
+        if (configured.length >= max) retryMs = Math.max(retryMs, configured[configured.length - max]! + (period === "hour" ? AUTOMATION_HOUR_MS : AUTOMATION_DAY_MS) - now)
+        if (retryMs > 0) return { allowed: false, retryAfterSec: Math.max(1, Math.ceil(retryMs / 1000)) }
+        day.push(now)
+        this.mutationEpoch += 1
+        const expiresAtMs = now + AUTOMATION_DAY_MS
+        this.lastAutomationExpiryMs = this.lastAutomationExpiryMs === null
+          ? expiresAtMs
+          : Math.max(this.lastAutomationExpiryMs, expiresAtMs)
+        await transaction.put(AUTOMATION_KEY, day)
+        await this.scheduleCleanupAlarm(transaction, expiresAtMs)
+        return { allowed: true }
+      })
+    } finally {
+      this.activeAutomationOps -= 1
+    }
   }
 
   private async check(windowMs: number, max: number): Promise<RateLimitResult> {

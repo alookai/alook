@@ -18,6 +18,8 @@ function createMockDoState(initial?: { state?: unknown; automation?: number[]; a
   if (initial?.state !== undefined) kv.set("state", initial.state)
   if (initial?.automation !== undefined) kv.set("automation", initial.automation)
   let alarmMs: number | null = initial?.alarm ?? null
+  let getGate: Promise<void> | null = null
+  let onGetEntered: ((key: string) => void) | null = null
   let putGate: Promise<void> | null = null
   let deleteAlarmGate: Promise<void> | null = null
   let onDeleteAlarmEntered: (() => void) | null = null
@@ -27,6 +29,8 @@ function createMockDoState(initial?: { state?: unknown; automation?: number[]; a
   const storage = {
     async get<T>(key: string): Promise<T | undefined> {
       counts.get += 1
+      onGetEntered?.(key)
+      if (getGate) await getGate
       return kv.get(key) as T | undefined
     },
     async put<T>(key: string, value: T): Promise<void> {
@@ -80,6 +84,10 @@ function createMockDoState(initial?: { state?: unknown; automation?: number[]; a
     kv,
     counts,
     getAlarm: () => alarmMs,
+    setGetGate: (gate: Promise<void> | null, onEnter?: ((key: string) => void) | null) => {
+      getGate = gate
+      onGetEntered = onEnter ?? null
+    },
     setPutGate: (gate: Promise<void> | null) => { putGate = gate },
     setDeleteAlarmGate: (gate: Promise<void> | null, onEnter?: (() => void) | null) => {
       deleteAlarmGate = gate
@@ -245,5 +253,74 @@ describe("RateLimitDurableObject", () => {
     expect(mock.counts.deleteAll).toBe(0)
     expect(mock.kv.get("automation") as number[]).toHaveLength(1)
     expect(mock.getAlarm()).toBe(Date.now() + 24 * 3_600_000)
+  })
+
+  it("aborts alarm() deleteAll() when /check-automation is suspended inside transaction.get before deleteAlarm resolves", async () => {
+    const mock = createMockDoState()
+    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+
+    expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
+    await mock.flushWaitUntil()
+
+    vi.advanceTimersByTime(10_000)
+
+    let releaseDeleteAlarm!: () => void
+    let enteredDeleteAlarm!: () => void
+    const enteredDeleteAlarmPromise = new Promise<void>((r) => { enteredDeleteAlarm = r })
+    mock.setDeleteAlarmGate(new Promise<void>((r) => { releaseDeleteAlarm = r }), enteredDeleteAlarm)
+
+    const alarmPromise = limiter.alarm()
+    await enteredDeleteAlarmPromise
+
+    // Gate transaction.get so /check-automation is STILL in-flight (before transaction.put)
+    // when alarm() resumes from await deleteAlarm().
+    let releaseGet!: () => void
+    let enteredAutomationGet!: () => void
+    const enteredGetPromise = new Promise<void>((r) => { enteredAutomationGet = r })
+    mock.setGetGate(new Promise<void>((r) => { releaseGet = r }), (key) => {
+      if (key === "automation") enteredAutomationGet()
+    })
+
+    const autoPromise = postAutomation(limiter, { period: "day", max: 1 })
+    await enteredGetPromise
+
+    // Resume alarm() FIRST while /check-automation is still suspended in transaction.get!
+    releaseDeleteAlarm()
+    mock.setDeleteAlarmGate(null)
+    await alarmPromise
+
+    // Now let /check-automation finish committing.
+    releaseGet()
+    mock.setGetGate(null)
+    expect((await autoPromise).json.allowed).toBe(true)
+
+    expect(mock.counts.deleteAll).toBe(0)
+    expect(mock.kv.get("automation") as number[]).toHaveLength(1)
+    expect(mock.getAlarm()).toBe(Date.now() + 24 * 3_600_000)
+  })
+
+  it("drains chained flushes in alarm() without wiping a newly arrived fixed-window state", async () => {
+    const mock = createMockDoState()
+    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+
+    let releasePut1!: () => void
+    mock.setPutGate(new Promise<void>((r) => { releasePut1 = r }))
+    expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
+
+    // Advance past window 1 while flush 1 is still pending, then start alarm().
+    vi.advanceTimersByTime(10_000)
+    const alarmPromise = limiter.alarm()
+
+    // While alarm() is awaiting flush 1, a fresh /check arrives (starting window 2).
+    expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
+
+    releasePut1()
+    mock.setPutGate(null)
+    await alarmPromise
+    await mock.flushWaitUntil()
+
+    expect(mock.counts.deleteAll).toBe(0)
+    expect(mock.kv.get("state")).toMatchObject({ count: 1, windowStart: Date.now() })
+    expect(mock.getAlarm()).toBe(Date.now() + 10_000)
   })
 })
