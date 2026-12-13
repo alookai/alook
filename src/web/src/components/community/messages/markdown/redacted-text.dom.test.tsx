@@ -42,11 +42,11 @@ describe("RedactedBadge", () => {
       const chip = view.container.querySelector<HTMLElement>("[data-redacted]")!
       expect(chip).toHaveAttribute("aria-label", "redacted")
       expect(chip).toHaveAttribute("tabindex", "0")
-      expect(screen.queryByText("Hidden by Privacy Filters · Email")).toBeNull()
+      expect(screen.queryByText("Hidden by Privacy Filters")).toBeNull()
 
       fireEvent.pointerEnter(chip, { pointerType: "mouse" })
       act(() => { vi.advanceTimersByTime(360) })
-      expect(screen.getByText("Hidden by Privacy Filters · Email")).toBeInTheDocument()
+      expect(screen.getByText("Hidden by Privacy Filters")).toBeInTheDocument()
       expect(screen.getByText("Filtered locally before sending.")).toBeInTheDocument()
 
       const turnOffLink = screen.getByRole("link", { name: "Turn it off" })
@@ -74,7 +74,7 @@ describe("RedactedBadge", () => {
       fireEvent.pointerDown(pinnedLink)
       fireEvent.click(pinnedLink)
       expect(navigatePath).toHaveBeenCalledExactlyOnceWith("/c/me/privacy?bot=bot-moose")
-      expect(screen.queryByText("Hidden by Privacy Filters · Email")).toBeNull()
+      expect(screen.queryByText("Hidden by Privacy Filters")).toBeNull()
     } finally {
       view.unmount()
       vi.useRealTimers()
@@ -114,7 +114,7 @@ describe("RedactedBadge", () => {
       // First tap opens tooltip without navigating away.
       fireEvent.click(standaloneChip!)
       expect(navigatePath).not.toHaveBeenCalled()
-      expect(screen.getByText("Hidden by Privacy Filters · API key")).toBeInTheDocument()
+      expect(screen.getByText("Hidden by Privacy Filters")).toBeInTheDocument()
       expect(screen.getByText("Filtered locally before sending.")).toBeInTheDocument()
 
       // Tapping Turn it off inside the tooltip navigates to the bot's Privacy settings.
@@ -220,15 +220,17 @@ describe("RedactedBadge", () => {
 
       fireEvent.pointerEnter(otherBotChip!, { pointerType: "mouse" })
       act(() => { vi.advanceTimersByTime(360) })
-      expect(screen.getByText("Hidden by Privacy Filters · Email")).toBeInTheDocument()
+      expect(screen.getByText("Hidden by Privacy Filters")).toBeInTheDocument()
       expect(screen.getByText("Filtered locally before sending.")).toBeInTheDocument()
       expect(screen.queryByRole("link", { name: "Turn it off" })).toBeNull()
       fireEvent.click(otherBotChip!)
       expect(navigatePath).not.toHaveBeenCalled()
 
       fireEvent.pointerLeave(otherBotChip!, { pointerType: "mouse" })
+      fireEvent.pointerDown(humanChip!)
+      expect(screen.queryByText("Hidden by Privacy Filters")).toBeNull()
       fireEvent.click(humanChip!)
-      expect(screen.getByText("Hidden by Privacy Filters · Phone")).toBeInTheDocument()
+      expect(screen.getByText("Hidden by Privacy Filters")).toBeInTheDocument()
       expect(screen.queryByRole("link", { name: "Turn it off" })).toBeNull()
       expect(navigatePath).not.toHaveBeenCalled()
     } finally {

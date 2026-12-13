@@ -35,39 +35,6 @@ export function RedactedAuthorProvider({
   )
 }
 
-const REDACTED_CATEGORY_LABELS: Record<string, string> = {
-  EMAIL: "Email",
-  PHONE: "Phone",
-  API_KEY: "API key",
-  ENV_KEY: "Env key",
-  TOKEN: "Token",
-  SECRET: "Secret",
-  ID_CARD: "ID number",
-  BANK_CARD: "Bank card",
-  IP: "IP address",
-  PASSWORD: "Password",
-  PRIVATE_KEY: "Private key",
-}
-
-function formatRedactedCategory(raw: string): string | null {
-  const match = /^\[REDACTED_([A-Z0-9_]+)\]$/u.exec(raw.trim())
-  if (!match) return null
-  const key = match[1]!
-  if (REDACTED_CATEGORY_LABELS[key]) return REDACTED_CATEGORY_LABELS[key]
-  return key
-    .toLowerCase()
-    .split("_")
-    .filter(Boolean)
-    .map((word) => word[0]!.toUpperCase() + word.slice(1))
-    .join(" ")
-}
-
-function extractRawToken(children: ReactNode): string {
-  if (typeof children === "string") return children
-  if (Array.isArray(children)) return children.map((part) => (typeof part === "string" ? part : "")).join("")
-  return ""
-}
-
 export function RedactedBadge({ children, authorId }: { children?: ReactNode; authorId?: string }) {
   const shareMode = useIsShareImage()
   const canHover = useHoverCapable()
@@ -96,7 +63,6 @@ export function RedactedBadge({ children, authorId }: { children?: ReactNode; au
   const canTurnOff = !shareMode && Boolean(registry) && Boolean(ownedBotId)
   const privacyTargetHref = canTurnOff && ownedBotId ? privacyHref(ownedBotId) : null
   const keyboardInteractive = canTurnOff && !insideInteractive
-  const category = formatRedactedCategory(extractRawToken(children))
 
   const closeTooltip = useCallback(() => {
     cancel()
@@ -197,8 +163,6 @@ export function RedactedBadge({ children, authorId }: { children?: ReactNode; au
     navigatePath(privacyTargetHref)
   }, [closeTooltip, privacyTargetHref, registry])
 
-  const heading = category ? `Hidden by Privacy Filters · ${category}` : "Hidden by Privacy Filters"
-
   return (
     <>
       <span
@@ -250,7 +214,7 @@ export function RedactedBadge({ children, authorId }: { children?: ReactNode; au
               canTurnOff ? "pointer-events-auto" : "",
             ].filter(Boolean).join(" ")}
           >
-            <span className="font-medium">{heading}</span>
+            <span className="font-medium">Hidden by Privacy Filters</span>
             <span className="opacity-80">Filtered locally before sending.</span>
             {privacyTargetHref && (
               <a
