@@ -31,34 +31,6 @@ const GLOBAL_PATHS = new Set([
   "vitest.config.mts",
 ])
 const KNOWN_PREFIXES = [".claude/", ".openai/", "docs/"]
-const DB_QUERY_SKIP_DIRECTORIES = [
-  "src/app",
-  "src/daemon",
-  "src/desktop",
-  "src/page-host",
-  "src/storybook",
-  "src/videos",
-  "src/web/blog",
-  "src/web/public",
-  "src/web/src/app/(home)",
-  "src/web/src/app/_og",
-  "src/web/src/app/contact",
-  "src/web/src/app/discord-alternative",
-  "src/web/src/app/download",
-  "src/web/src/app/og",
-  "src/web/src/components",
-  "src/web/src/contexts",
-  "src/web/src/hooks",
-  "src/web/src/lib/seo",
-  "src/web/src/stores",
-  "src/web/src/test/e2e",
-  "src/web/src/test/e2e-ui",
-]
-const DB_QUERY_SKIP_FILES = [
-  /(?:^|\/)wrangler\.toml$/,
-  /(?:^|\/)eslint\.config\.[cm]?[jt]s$/,
-  /^src\/web\/src\/lib\/(?:root-sitemap|analytics-consent|product-analytics(?:-[^/]+)?)(?:\.test)?\.tsx?$/,
-]
 const FRONTEND_ONLY_WEB_DIRECTORIES = [
   "src/storybook",
   "src/web/public",
@@ -67,6 +39,7 @@ const FRONTEND_ONLY_WEB_DIRECTORIES = [
   "src/web/src/app/contact",
   "src/web/src/app/discord-alternative",
   "src/web/src/app/download",
+  "src/web/src/app/multiplayer-ai",
   "src/web/src/app/og",
   "src/web/src/components",
   "src/web/src/contexts",
@@ -74,6 +47,21 @@ const FRONTEND_ONLY_WEB_DIRECTORIES = [
   "src/web/src/lib/seo",
   "src/web/src/stores",
   "src/web/src/test/e2e-ui",
+]
+const DB_QUERY_SKIP_DIRECTORIES = [
+  "src/app",
+  "src/daemon",
+  "src/desktop",
+  "src/page-host",
+  "src/videos",
+  "src/web/blog",
+  "src/web/src/test/e2e",
+  ...FRONTEND_ONLY_WEB_DIRECTORIES,
+]
+const DB_QUERY_SKIP_FILES = [
+  /(?:^|\/)wrangler\.toml$/,
+  /(?:^|\/)eslint\.config\.[cm]?[jt]s$/,
+  /^src\/web\/src\/lib\/(?:root-sitemap|analytics-consent|product-analytics(?:-[^/]+)?)(?:\.test)?\.tsx?$/,
 ]
 const FRONTEND_ONLY_WEB_FILES = [
   /^src\/web\/src\/app\/(?:globals\.css|fonts\.ts)$/,

@@ -87,9 +87,13 @@ export function TestimonialSticker({ post, loadAvatar = true }: { post: LandingT
   )
 }
 
-export function LandingTestimonials() {
+export function LandingTestimonials({
+  testimonials,
+}: {
+  testimonials?: readonly LandingTestimonial[]
+} = {}) {
   const [sectionRef, avatarsReady] = useNearViewport<HTMLElement>("300px 0px")
-  const posts = rankTestimonials(LANDING_TESTIMONIALS)
+  const posts = testimonials ?? rankTestimonials(LANDING_TESTIMONIALS)
   if (posts.length === 0) return null
   const midpoint = Math.ceil(posts.length / 2)
   const lanes = [posts.slice(0, midpoint), posts.slice(midpoint)].filter((lane) => lane.length > 0)

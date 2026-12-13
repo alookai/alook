@@ -14,6 +14,22 @@ export function rankTestimonials(posts: readonly LandingTestimonial[]) {
   return [...posts].sort((a, b) => (b.followers ?? -1) - (a.followers ?? -1))
 }
 
+export function prioritizeTestimonials(
+  posts: readonly LandingTestimonial[],
+  priorityHandles: readonly string[],
+) {
+  const ranked = rankTestimonials(posts)
+  const priorityOrder = new Map(priorityHandles.map((handle, index) => [handle.toLowerCase(), index]))
+  return ranked.sort((a, b) => {
+    const aRank = priorityOrder.get(a.handle.toLowerCase())
+    const bRank = priorityOrder.get(b.handle.toLowerCase())
+    if (aRank !== undefined && bRank !== undefined) return aRank - bRank
+    if (aRank !== undefined) return -1
+    if (bRank !== undefined) return 1
+    return 0
+  })
+}
+
 export const LANDING_TESTIMONIALS: readonly LandingTestimonial[] = [
   {
     "id": "x-2108273543511416881",

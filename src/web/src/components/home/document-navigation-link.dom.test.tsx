@@ -42,7 +42,7 @@ describe("document navigation feedback", () => {
     expect(clicked).not.toHaveAttribute("aria-busy")
   })
 
-  it.each([{ target: "_blank" }, { download: "file" }, { onClick: (event: React.MouseEvent) => event.preventDefault() }])("does not mark a different browsing context or cancelled click", props => {
+  it.each([{ href: "#workspace" }, { target: "_blank" }, { download: "file" }, { onClick: (event: React.MouseEvent) => event.preventDefault() }])("does not mark an in-page anchor, different browsing context, or cancelled click", props => {
     render(<div onClick={event => event.preventDefault()}><DocumentNavigationLink href="/sign-in" {...props}>Continue</DocumentNavigationLink></div>)
     fireEvent.click(screen.getByRole("link"))
     expect(screen.getByRole("link")).not.toHaveAttribute("aria-busy")
