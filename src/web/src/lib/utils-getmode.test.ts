@@ -13,7 +13,7 @@ vi.mock("@alook/shared/mode", () => ({
 }));
 
 vi.mock("@alook/shared/constants", () => ({
-  DEV_PORTS: { web: 3000, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 },
+  DEV_PORTS: { web: 3000, emailWorker: 8787, wsDo: 8789, queueWorker: 8790, api: 8791 },
   devWsDoPort: () => 8789,
 }));
 

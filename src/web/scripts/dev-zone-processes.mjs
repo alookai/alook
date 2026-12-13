@@ -15,6 +15,11 @@ export const LOCAL_WORKER_ENDPOINTS = Object.freeze({
     inspectorPort: 9231,
     persistTo: "blog/.wrangler/state",
   }),
+  api: Object.freeze({
+    port: 8791,
+    inspectorPort: 9233,
+    persistTo: ".wrangler/state",
+  }),
 })
 
 export function wranglerDevArgs(configPaths, endpoint) {

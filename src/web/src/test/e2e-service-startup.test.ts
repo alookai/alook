@@ -21,6 +21,7 @@ vi.mock("./e2e-ui/_setup/paths", async (importOriginal) => {
     resolveWsUrl: () => { throw new Error("Native startup must not resolve a split WS health URL") },
     SINGLE_RUNTIME: true,
     WEB_URL: "http://localhost:3000",
+    API_URL: "http://localhost:8791",
     WS_URL: "http://localhost:3000",
     QUEUE_URL: "http://localhost:8790",
   }

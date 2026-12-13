@@ -487,14 +487,14 @@ describe("canonical execution plan", () => {
 
   it("starts Blog for the native partition containing54 and keeps Web-only consumers isolated", () => {
     const blog = plan(["src/web/src/test/e2e-ui/54-blog-multizone.spec.ts"])
-    expect(blog.ui.zones).toEqual(["web", "blog"])
+    expect(blog.ui.zones).toEqual(["web", "blog", "api"])
     expect(JSON.parse(projectPlan(blog).e2e_matrix).include).toEqual([
-      expect.objectContaining({ specs: expect.arrayContaining(["src/test/e2e-ui/54-blog-multizone.spec.ts"]), zones: ["web", "blog"] }),
+      expect.objectContaining({ specs: expect.arrayContaining(["src/test/e2e-ui/54-blog-multizone.spec.ts"]), zones: ["web", "blog", "api"] }),
     ])
     const web = plan(["src/web/src/test/e2e-ui/12-friends.spec.ts"])
-    expect(web.ui.zones).toEqual(["web"])
+    expect(web.ui.zones).toEqual(["web", "api"])
     expect(JSON.parse(projectPlan(web).e2e_matrix).include).toEqual([
-      expect.objectContaining({ specs: expect.arrayContaining(["src/test/e2e-ui/12-friends.spec.ts"]), zones: ["web"] }),
+      expect.objectContaining({ specs: expect.arrayContaining(["src/test/e2e-ui/12-friends.spec.ts"]), zones: ["web", "api"] }),
     ])
   })
 
@@ -769,6 +769,7 @@ describe("canonical execution plan", () => {
     expect(result.change_class).toBe("shared")
     expect(result.packages.affected).toEqual([
       "@alook/agent-driver",
+      "@alook/api",
       "@alook/app",
       "@alook/daemon",
       "@alook/email-worker",
@@ -1462,6 +1463,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/native-webview-external-link-contract.test.ts",
+        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
@@ -1473,6 +1475,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
@@ -1499,6 +1502,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
@@ -1514,6 +1518,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/native-webview-external-link-contract.test.ts",
+        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
     ],
@@ -1566,6 +1571,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/theme-pack-contract.test.ts",
+        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
@@ -1578,7 +1584,32 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/theme-pack-contract.test.ts",
+        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
+      ],
+    ],
+    [
+      "src/api/src/routes/health.ts",
+      [
+        "scripts/ci/contracts/canonical-ref-contract.test.ts",
+        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
+        "scripts/ci/contracts/d1-mutation-primary-session-contract.test.ts",
+        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/contracts/file-line-limit-contract.test.ts",
+        "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
+        "scripts/ci/contracts/worker-cron-contract.test.ts",
+      ],
+    ],
+    [
+      "src/api/wrangler.toml",
+      [
+        "scripts/ci/contracts/canonical-ref-contract.test.ts",
+        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/contracts/file-line-limit-contract.test.ts",
+        "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/worker-cron-contract.test.ts",
+        "scripts/ci/contracts/workflow-contract.test.ts",
       ],
     ],
     ["README.md", []],

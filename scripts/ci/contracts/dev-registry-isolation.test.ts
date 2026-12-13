@@ -6,6 +6,7 @@ const repositoryRoot = resolve(import.meta.dirname, "../../..")
 const launcherPath = resolve(repositoryRoot, "scripts/dev-with-wrangler-registry.mjs")
 const packagePaths = [
   "src/web/package.json",
+  "src/api/package.json",
   "src/ws-do/package.json",
   "src/queue-worker/package.json",
   "src/email-worker/package.json",

@@ -4,11 +4,20 @@ import { STATUS_CODES } from "node:http"
 export const ZONE_BACKENDS = Object.freeze({
   main: Object.freeze({ hostname: "127.0.0.1", port: 3001 }),
   blog: Object.freeze({ hostname: "127.0.0.1", port: 3002 }),
+  api: Object.freeze({ hostname: "127.0.0.1", port: 8791 }),
 })
 
 export const BLOG_ROUTE_PREFIXES = Object.freeze(["/blog", "/og/blog", "/guides", "/tutorials", "/usecases"])
+export const API_EXACT_ROUTES = Object.freeze(["/api/health"])
+export const API_ROUTE_PREFIXES = Object.freeze([])
 
 export function selectZone(pathname) {
+  if (
+    API_EXACT_ROUTES.includes(pathname)
+    || API_ROUTE_PREFIXES.some((prefix) => pathname.startsWith(prefix))
+  ) {
+    return "api"
+  }
   return BLOG_ROUTE_PREFIXES.some((prefix) => pathname.startsWith(prefix))
     ? "blog"
     : "main"
@@ -16,7 +25,8 @@ export function selectZone(pathname) {
 
 function targetForRequest(requestUrl, backends) {
   const pathname = new URL(requestUrl ?? "/", "http://dev.alook.local").pathname
-  return backends[selectZone(pathname)]
+  const zone = selectZone(pathname)
+  return backends[zone] ?? backends.main
 }
 
 function forwardedHeaders(request, publicPort) {

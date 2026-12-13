@@ -13,12 +13,15 @@ export const WORKERD_RUNTIME_PROJECTS = new Set([
   "queue-worker-runtime",
   "email-worker-runtime",
   "auth-runtime",
+  "api-runtime",
 ])
 const PROJECT_FILE_WEIGHTS = {
   "web-runtime": 7.5,
   "ws-do-runtime": 5.0,
   "queue-worker-runtime": 10.0,
   "email-worker-runtime": 10.0,
+  "api-runtime": 10.0,
+  "api-node": 1.0,
   "ci-scripts": 4.4,
   "daemon-node": 3.2,
   "web-dom": 3.7,
@@ -54,6 +57,7 @@ const INTACT_SHARD_PROJECTS = new Set([
   "queue-worker-runtime",
   "email-worker-runtime",
   "auth-runtime",
+  "api-runtime",
 ])
 
 export function parseUnitShard(value) {

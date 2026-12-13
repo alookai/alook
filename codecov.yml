@@ -21,6 +21,11 @@ coverage:
         target: auto
         paths:
           - src/web/**
+      api:
+        informational: true
+        target: auto
+        paths:
+          - src/api/**
     patch:
       default:
         informational: true

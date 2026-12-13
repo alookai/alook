@@ -4,7 +4,7 @@ import { createHash } from "node:crypto"
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "fs"
 import { dirname, resolve } from "path"
 import { assertPublicStaticWriteSeparation, canonicalPhasePath, readPhaseFile, readPublicStaticManifest } from "../../../../scripts/dev-zone-processes.mjs"
-import { AUTH_DIR, QUEUE_URL, REPO_ROOT, requiredE2EZones, resolveWsUrl, SERVICE_LOG_DIR, SERVICE_STATE_PATH, SINGLE_RUNTIME, WEB_URL } from "./paths"
+import { API_URL, AUTH_DIR, QUEUE_URL, REPO_ROOT, requiredE2EZones, resolveWsUrl, SERVICE_LOG_DIR, SERVICE_STATE_PATH, SINGLE_RUNTIME, WEB_URL } from "./paths"
 import {
   addServiceProcess,
   applyHealthProbe,
@@ -347,11 +347,13 @@ export function serviceBuildCommands(
     }
     return []
   }
-  return zones.map(zone => ({
-    name: zone === "web" ? "web worker" : "Blog worker",
-    command: "node",
-    args: ["scripts/ci/runners/run-turbo.mjs", "run", zone === "web" ? "@alook/web#build" : "@alook/web#build:blog"],
-  }))
+  return zones
+    .filter((zone): zone is "web" | "blog" => zone === "web" || zone === "blog")
+    .map(zone => ({
+      name: zone === "web" ? "web worker" : "Blog worker",
+      command: "node",
+      args: ["scripts/ci/runners/run-turbo.mjs", "run", zone === "web" ? "@alook/web#build" : "@alook/web#build:blog"],
+    }))
 }
 
 export function prepareServices(): void {
@@ -471,6 +473,16 @@ export function serviceDefinitions(singleRuntime = SINGLE_RUNTIME, zones = requi
         expectedStatus: 200,
         expectedBody: { status: "ok" },
       },
+      ...(zones.includes("api")
+        ? [{
+            name: "api",
+            command: "pnpm",
+            args: ["--filter", "@alook/api", "dev"],
+            healthUrl: `${API_URL}/api/health`,
+            expectedStatus: 200,
+            expectedBody: { status: "ok" as const },
+          }]
+        : []),
     ]
   }
 
@@ -485,6 +497,7 @@ export function serviceDefinitions(singleRuntime = SINGLE_RUNTIME, zones = requi
       "@alook/web",
       "dev:zones:worker",
       "--with-ws-do",
+      ...(zones.includes("api") && !phaseManifest ? ["--with-api"] : []),
       "--wrangler-entry",
       runtime.entry,
       ...(!zones.includes("blog") ? ["--web-only"] : []),
@@ -643,7 +656,7 @@ export async function startServices(): Promise<ManagedService[]> {
   // Starting fresh — clear any orphaned dev servers on our ports first so a
   // prior crashed run doesn't leave 3000/8789 occupied (or get reused).
   const ports = (SINGLE_RUNTIME
-    ? [portOf(WEB_URL), 3001, 3002, 8789, portOf(QUEUE_URL)]
+    ? [portOf(WEB_URL), 3001, 3002, 8789, portOf(QUEUE_URL), portOf(API_URL)]
     : definitions.map(({ healthUrl }) => portOf(healthUrl)))
     .filter((p): p is number => p != null)
   killPortOrphans(ports)

@@ -44,7 +44,7 @@ type WorkerModuleContract = {
   wranglerConfig: string
 }
 
-const directWorkerModules = ["ws-do", "email-worker", "queue-worker", "web"].map((name): WorkerModuleContract => {
+const directWorkerModules = ["ws-do", "email-worker", "queue-worker", "web", "api"].map((name): WorkerModuleContract => {
   const moduleRoot = resolve(import.meta.dirname, `../../../src/${name}`)
   return {
     name,
@@ -645,7 +645,8 @@ describe("CI workflow graph", () => {
     expect(e2e).toContain("if: needs.scope.outputs.run_e2e == 'true'")
     expect(e2e).toContain("- name: Create local bindings\n        run:")
     expect(e2e).toContain("cp src/queue-worker/.dev.vars.example src/queue-worker/.dev.vars")
-    expect(e2e.match(/ci-e2e-encryption-key-32chars!!/g)).toHaveLength(2)
+    expect(e2e).toContain("src/api/.dev.vars")
+    expect(e2e.match(/ci-e2e-encryption-key-32chars!!/g)).toHaveLength(3)
     expect(e2e).toContain("- name: Apply local D1 migrations\n        run: |")
     expect(e2e).toContain('log="${RUNNER_TEMP:-/tmp}/db-migrate.log"')
     expect(e2e).toContain('if pnpm run db:migrate >"$log" 2>&1; then')
@@ -659,6 +660,9 @@ describe("CI workflow graph", () => {
       e2e.indexOf("pnpm --filter @alook/email-worker dev &"),
     )
     expect(e2e.indexOf("pnpm --filter @alook/email-worker dev &")).toBeLessThan(
+      e2e.indexOf("pnpm --filter @alook/api dev &"),
+    )
+    expect(e2e.indexOf("pnpm --filter @alook/api dev &")).toBeLessThan(
       e2e.indexOf("pnpm --filter @alook/web dev &"),
     )
     expect(e2e).not.toContain('pkill -f "wrangler"')
@@ -888,7 +892,7 @@ describe("CI test budgets", () => {
     expect(windows).toContain('filters+=("--filter=@alook/$suite")')
     expect(windows).toContain('node scripts/ci/runners/run-turbo.mjs run test "${filters[@]}"')
     expect(windows).not.toContain("--affected")
-    for (const packageName of ["shared", "web", "email-worker", "ws-do", "queue-worker"]) {
+    for (const packageName of ["shared", "web", "api", "email-worker", "ws-do", "queue-worker"]) {
       expect(windows).not.toContain(`--filter=@alook/${packageName}`)
     }
     expect(windows).not.toContain("--project ci-scripts")
@@ -1277,6 +1281,7 @@ describe("Turbo CI execution", () => {
       "src/email-worker",
       "src/ws-do",
       "src/queue-worker",
+      "src/api",
       "src/app",
       "tests/utils",
       "scripts/ci",

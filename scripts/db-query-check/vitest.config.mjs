@@ -2,6 +2,7 @@ import { createVitestConfig } from './lib.mjs'
 import shared from '../../src/shared/vitest.config.mts'
 import web from '../../src/web/vitest.config.mts'
 import auth from '../../src/web/auth/vitest.config.mts'
+import api from '../../src/api/vitest.config.mts'
 import ws from '../../src/ws-do/vitest.config.mts'
 import email from '../../src/email-worker/vitest.config.mts'
 import queue from '../../src/queue-worker/vitest.config.mts'
@@ -14,6 +15,7 @@ export default createVitestConfig({
     projects: [
       { name: 'db-shared', config: shared, directory: 'src/shared' },
       { name: 'db-auth', config: auth, directory: 'src/web/auth' },
+      { name: 'db-api', config: api, directory: 'src/api' },
       { name: 'db-ws', config: ws, directory: 'src/ws-do' },
       { name: 'db-email', config: email, directory: 'src/email-worker' },
       { name: 'db-queue', config: queue, directory: 'src/queue-worker' },

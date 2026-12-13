@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import { mkdirSync } from "node:fs"
 import net from "node:net"
 import { resolve } from "node:path"
-import { createPhaseGate, createZoneIngress } from "./dev-zone-ingress.mjs"
+import { createPhaseGate, createZoneIngress, ZONE_BACKENDS } from "./dev-zone-ingress.mjs"
 import {
   exactWorkerDevArgs,
   LOCAL_WORKER_ENDPOINTS,
@@ -21,8 +21,10 @@ import {
 const packageManagerCli = process.env.npm_execpath
 const workerMode = process.argv.includes("--worker")
 const withWsDo = process.argv.includes("--with-ws-do")
+const withApi = process.argv.includes("--with-api")
 const webOnly = process.argv.includes("--web-only")
 if (webOnly && !workerMode) throw new Error("--web-only requires --worker")
+if (withApi && !workerMode) throw new Error("--with-api requires --worker")
 const wranglerEntryFlag = process.argv.indexOf("--wrangler-entry")
 const wranglerEntry = wranglerEntryFlag === -1 ? undefined : process.argv[wranglerEntryFlag + 1]
 if (!packageManagerCli && !wranglerEntry) throw new Error("npm_execpath is required")
@@ -171,6 +173,13 @@ const backends = workerMode
         command: workerCommand,
         args: workerArgs(["blog/wrangler.toml"], LOCAL_WORKER_ENDPOINTS.blog),
       },
+      ...(withApi
+        ? [{
+            label: "API backend",
+            command: workerCommand,
+            args: workerArgs(["../api/wrangler.toml"], LOCAL_WORKER_ENDPOINTS.api),
+          }]
+        : []),
     ]
   : [
       {
@@ -201,7 +210,14 @@ for (const backend of selectedBackends) {
   if (manifest && backend.label !== "stable WS/queue") phaseChildren.push({ label: backend.label, child })
 }
 
-const ingress = createZoneIngress({ phaseGate, wsBackend: manifest ? { hostname: "127.0.0.1", port: 8789 } : undefined })
+const ingressBackends = !workerMode || withApi
+  ? ZONE_BACKENDS
+  : { main: ZONE_BACKENDS.main, blog: ZONE_BACKENDS.blog }
+const ingress = createZoneIngress({
+  backends: manifest ? { main: ZONE_BACKENDS.main, blog: ZONE_BACKENDS.blog } : ingressBackends,
+  phaseGate,
+  wsBackend: manifest ? { hostname: "127.0.0.1", port: 8789 } : undefined,
+})
 
 function failPhase(error) {
   if (!manifest || receipt?.status === "failed") return
@@ -337,7 +353,11 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 }
 
 try {
-  await Promise.all([waitForPort(3001), ...(!webOnly ? [waitForPort(3002)] : [])])
+  await Promise.all([
+    waitForPort(3001),
+    ...(!webOnly ? [waitForPort(3002)] : []),
+    ...(withApi && !manifest ? [waitForHttpOk(`http://127.0.0.1:${LOCAL_WORKER_ENDPOINTS.api.port}/api/health`)] : []),
+  ])
   assertLive()
   if (manifest) {
     await waitForHttpOk("http://127.0.0.1:8789/health")
