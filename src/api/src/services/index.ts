@@ -12,6 +12,14 @@ export {
 } from "./attachment-media"
 export { readCommunityResourceBundle } from "./attention-resources"
 export {
+  createAuth,
+  getAuth,
+  getAuthOtpRateLimitPolicy,
+  sendOtpEmail,
+  type ApiAuthRuntimeDeps,
+  type ApiBetterAuthEnv,
+} from "./better-auth"
+export {
   resolveBotActor,
   resolveOwnedBotActor,
   type ApiResolveBotActorOptions,

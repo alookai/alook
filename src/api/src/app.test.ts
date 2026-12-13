@@ -164,7 +164,7 @@ describe("alook-api Hono app and worker entry", () => {
         { WS_DO_WORKER: { fetch: wsFetch } } as unknown as ApiEnv,
         {} as ExecutionContext,
       )
-      expect(wsToken.status).toBe(404)
+      expect(wsToken.status).toBe(401)
       expect(wsFetch).toHaveBeenCalledTimes(2)
     } finally {
       appFetchSpy.mockRestore()

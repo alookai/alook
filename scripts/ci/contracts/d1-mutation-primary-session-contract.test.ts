@@ -14,6 +14,10 @@ const root = resolve(import.meta.dirname, "../../..")
 // not add primary D1 load. Any D1-writing POST/PUT/PATCH/DELETE must use
 // `getPrimaryDb()`.
 const NON_D1_WRITE_MUTATION_ALLOWLIST: Readonly<Record<string, string>> = {
+  "src/api/src/routes/pages.ts:POST:/:id/viewer-token":
+    "Zero-write direct-open read uses getDb(); legacy ticket fallback writes via explicit writeDb: getPrimaryDb()",
+  "src/api/src/routes/pages.ts:POST:/public-resolve":
+    "Service-key pure-read lookup of public share metadata for alook-page-host edge cache backfill (zero D1 writes)",
   "src/web/src/app/api/community/bots/[id]/reset-session/route.ts:POST":
     "Reads bot wake context and dispatches WS agent:reset (zero D1 writes)",
   "src/web/src/app/api/community/bots/me/nap/route.ts:POST":
@@ -262,6 +266,14 @@ const INTENTIONAL_PRIMARY_GET_ALLOWLIST: Readonly<Record<string, string>> = {
     "Live primary attachment authorization + immediate post-upload download",
   "src/api/src/routes/attachments.ts:GET:/:id/attachments/:attachmentId/thumbnail":
     "Live primary attachment authorization + immediate post-upload thumbnail download",
+  "src/api/src/routes/billing.ts:GET:/":
+    "Calls getBillingSummary -> reconcileBilling(), which writes reconciled Stripe state to D1",
+  "src/api/src/routes/pages.ts:GET:/:id/cover":
+    "Reads getDb() first and uses getPrimaryDb() only as a conditional miss-fallback for newly published covers",
+  "src/api/src/routes/pages.ts:GET:/:id/doc":
+    "Reads getDb() first and uses getPrimaryDb() only as a conditional miss-fallback inside resolveDocAccess",
+  "src/api/src/routes/pages.ts:GET:/:id/share":
+    "Owner-only bearer share-token credential read must use primary so revoked shareUrl is never returned",
   "src/api/src/routes/servers/channels-and-categories.ts:GET:/:id/channels/admin":
     "Live primary requireServerAdmin authorization for privileged private-channel directory",
   "src/api/src/routes/servers/core.ts:GET:/":

@@ -8,7 +8,7 @@
     "./types": "./src/types-export.ts"
   },
   "scripts": {
-    "dev": "node ../../scripts/dev-with-wrangler-registry.mjs ../../.wrangler/registry wrangler dev --persist-to ../web/.wrangler/state",
+    "dev": "node ../../scripts/dev-with-wrangler-registry.mjs ../../.wrangler/registry wrangler dev --persist-to ../web/.wrangler/state --var NODE_ENV:development",
     "deploy": "wrangler deploy",
     "knip": "knip",
     "lint": "eslint src/ test-runtime/ --max-warnings=0",
@@ -20,12 +20,21 @@
   "dependencies": {
     "@alook/shared": "workspace:*",
     "@hono/zod-validator": "0.9.1",
+    "better-auth": "1.7.28",
     "hono": "5.0.2",
+    "jose": "^6.2.18",
+    "nanoid": "^5.1.16",
+    "remark-gfm": "^4.0.1",
+    "remark-parse": "^11.0.0",
+    "resend": "6.41.0",
+    "stripe": "22.6.2",
+    "unified": "^11.0.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.10.0",
     "@cloudflare/workers-types": "^5.20261128.1",
+    "@types/mdast": "^4.0.4",
     "@types/node": "^25.9.4",
     "eslint": "^9.39.5",
     "knip": "^6.32.2",

@@ -1122,4 +1122,32 @@ describe("development OTP opt-in", () => {
     )
     disableSpy.mockRestore()
   })
+
+  it("binds ExecutionContext when scheduling background work via waitUntilFallback", async () => {
+    const scheduled: Array<Promise<unknown>> = []
+    const brandedCtx = {
+      waitUntil(this: unknown, promise: Promise<unknown>) {
+        if (this !== brandedCtx) {
+          throw new TypeError("Illegal invocation")
+        }
+        scheduled.push(promise)
+      },
+    }
+    cloudflareMocks.getCloudflareContext.mockImplementationOnce(() => ({ ctx: brandedCtx as never }))
+    let resolveSync: (() => void) | undefined
+    contactMocks.signup.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { resolveSync = resolve }),
+    )
+
+    const createAuth = await loadCreateAuth()
+    const options = (createAuth(makeEnv({ NODE_ENV: "production", RESEND_API_KEY: "re_test_key" }) as never) as { __options: AuthOptions }).__options
+    const afterCreate = options.databaseHooks!.user!.create!.after!
+
+    await afterCreate({ id: "u-bound", email: "bound@example.com", name: "Bound", isBot: false }, undefined)
+
+    expect(scheduled).toHaveLength(1)
+    expect(contactMocks.signup).toHaveBeenCalledTimes(1)
+    resolveSync?.()
+    await Promise.all(scheduled)
+  })
 })

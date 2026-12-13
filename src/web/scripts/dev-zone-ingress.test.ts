@@ -34,6 +34,9 @@ describe("development zone selection", () => {
       "/api/health",
       "/api/community/users/me/read-state",
       "/api/community/servers/channels",
+      "/api/daemon/latest-version",
+      "/api/pricing",
+      "/api/ws/token",
     ])
     expect(selectZone("/api/health")).toBe("api")
     expect(selectZone("/api/community/users/me/read-state", "GET")).toBe("api")
@@ -47,12 +50,13 @@ describe("development zone selection", () => {
     expect(selectZone("/api/community/channels/ch-1/attachments/att-1", "POST")).toBe("main")
     expect(selectZone("/api/daemon/heartbeat", "POST")).toBe("api")
     expect(selectZone("/api/daemon/tasks/poll", "POST")).toBe("api")
-    expect(selectZone("/api/daemon/latest-version", "GET")).toBe("main")
+    expect(selectZone("/api/daemon/latest-version", "GET")).toBe("api")
+    expect(selectZone("/api/daemon/latest-version", "POST")).toBe("main")
     expect(selectZone("/api/community/daemon/heartbeat", "POST")).toBe("main")
     expect(selectZone("/api/ws/user", { method: "GET", upgrade: true })).toBe("api")
     expect(selectZone("/api/ws/community-machine", { method: "GET", upgrade: true })).toBe("api")
-    expect(selectZone("/api/ws/token", { method: "GET", upgrade: false })).toBe("main")
-    expect(selectZone("/api/ws/token", { method: "GET", upgrade: true })).toBe("main")
+    expect(selectZone("/api/ws/token", { method: "GET", upgrade: false })).toBe("api")
+    expect(selectZone("/api/ws/token", { method: "POST", upgrade: false })).toBe("main")
     expect([
       "/blog",
       "/blog/post?draft=1",
@@ -117,6 +121,38 @@ describe("development zone selection", () => {
       ["/api/community/friends/f1/accept", "POST"],
       ["/api/community/friends/f1/reject", "POST"],
       ["/api/community/friends/f1/owner-decision", "POST"],
+      ["/api/auth/get-session", "GET"],
+      ["/api/auth/sign-in/email", "POST"],
+      ["/api/auth/native/attempt", "POST"],
+      ["/api/auth/native/cancel", "POST"],
+      ["/api/auth/native/exchange", "POST"],
+      ["/api/auth/native/status", "POST"],
+      ["/api/community/pages", "GET"],
+      ["/api/community/pages", "POST"],
+      ["/api/community/pages/p1", "DELETE"],
+      ["/api/community/pages/p1/doc", "GET"],
+      ["/api/community/pages/p1/doc", "PUT"],
+      ["/api/community/pages/p1/cover", "GET"],
+      ["/api/community/pages/p1/cover", "PUT"],
+      ["/api/community/pages/p1/share", "GET"],
+      ["/api/community/pages/p1/share", "PATCH"],
+      ["/api/community/pages/p1/viewer-token", "POST"],
+      ["/api/community/pages/public-resolve", "POST"],
+      ["/api/public/pages/tok1/viewer-token", "POST"],
+      ["/api/community/billing", "GET"],
+      ["/api/community/billing/checkout", "POST"],
+      ["/api/community/billing/portal", "POST"],
+      ["/api/community/billing/cancel-change", "POST"],
+      ["/api/stripe/webhook", "POST"],
+      ["/api/webhooks/bot/bwh_test1234567890", "POST"],
+      ["/api/daemon/latest-version", "GET"],
+      ["/api/desktop/update/darwin/aarch64/1.0.0", "GET"],
+      ["/api/releases/sync", "POST"],
+      ["/api/newsletter/subscribe", "POST"],
+      ["/api/pricing", "GET"],
+      ["/api/privacy/analytics-consent", "POST"],
+      ["/api/ws/token", "GET"],
+      ["/api/internal/account-maintenance", "POST"],
     ]
     for (const [pathname, method] of apiCases) {
       expect(selectZone(pathname, method), `${method} ${pathname}`).toBe("api")
@@ -336,10 +372,10 @@ describe("development zone selection", () => {
     expect(legacyDaemon.headers.get("x-owner")).toBe("api")
 
     const latestDaemon = await fetch(`http://127.0.0.1:${ingressPort}/api/daemon/latest-version`)
-    expect(latestDaemon.headers.get("x-owner")).toBe("main")
+    expect(latestDaemon.headers.get("x-owner")).toBe("api")
 
     const wsToken = await fetch(`http://127.0.0.1:${ingressPort}/api/ws/token`)
-    expect(wsToken.headers.get("x-owner")).toBe("main")
+    expect(wsToken.headers.get("x-owner")).toBe("api")
 
     const wsUpgrade = await new Promise<string>((resolve, reject) => {
       const socket = net.createConnection({ host: "127.0.0.1", port: ingressPort })

@@ -1,0 +1,122 @@
+import {
+  BillingCheckoutRequestSchema,
+  BillingPortalRequestSchema,
+  BillingRedirectResponseSchema,
+  BillingSummarySchema,
+  queries,
+} from "@alook/shared"
+import { Hono } from "hono"
+import { optionalHumanAuth, requireCookieHumanAuth } from "../middleware/auth-phase3"
+import { readCheckoutAnalyticsConsent } from "../services/analytics-consent"
+import { billingClient, billingFailure, billingResponse } from "../services/billing/client"
+import {
+  cancelScheduledChange,
+  createCheckout,
+  createPortal,
+  getBillingSummary,
+} from "../services/billing/service"
+import { getPrimaryDb } from "../services/db"
+import type { AppEnv } from "../types"
+
+export const billingRoutes = new Hono<AppEnv>()
+  .get("/", optionalHumanAuth(), async (c) => {
+    const auth = c.get("humanAuth")
+    if (c.req.raw.headers.has("Authorization") || !auth?.userId || auth.user.isBot) {
+      return billingResponse({ error: "UNAUTHORIZED" }, 401)
+    }
+    try {
+      const db = getPrimaryDb(c.env.DB)
+      const owner = await queries.user.getUserInternal(db, auth.userId)
+      if (!owner || owner.isBot || owner.deletedAt !== null) {
+        return billingResponse({ error: "UNAUTHORIZED" }, 401)
+      }
+      const summary = await getBillingSummary(db, () => billingClient(c.env), c.env, auth.userId)
+      return billingResponse(BillingSummarySchema.parse(summary))
+    } catch (error) {
+      return billingFailure(error, "summary")
+    }
+  })
+  .post("/checkout", requireCookieHumanAuth(), async (c) => {
+    const auth = c.get("humanAuth")!
+    const parsed = BillingCheckoutRequestSchema.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return billingResponse({ error: "BILLING_REQUEST_INVALID" }, 400)
+    try {
+      const db = getPrimaryDb(c.env.DB)
+      const consent = await readCheckoutAnalyticsConsent(
+        c.req.raw.headers.get("cookie") ?? "",
+        c.env.BETTER_AUTH_SECRET,
+      )
+      const persistedConsent = consent.decision && consent.sourceVersion
+        ? await queries.billing.recordAnalyticsConsent(db, auth.userId, consent.decision, consent.sourceVersion)
+        : null
+      const analytics = consent.identity && persistedConsent?.decision === "granted"
+        ? { ...consent.identity, consentRevision: persistedConsent.revision }
+        : undefined
+      const analyticsSkipReason = consent.decision === "granted" && persistedConsent?.decision === "denied"
+        ? "stale_consent_proof" as const
+        : undefined
+      const result = await createCheckout(
+        db,
+        billingClient(c.env),
+        c.env,
+        auth.userId,
+        auth.email,
+        parsed.data.priceId,
+        parsed.data.founderAcknowledged,
+        analytics,
+        analyticsSkipReason,
+      )
+      return billingResponse(BillingRedirectResponseSchema.parse(result))
+    } catch (error) {
+      return billingFailure(error, "checkout")
+    }
+  })
+  .post("/portal", requireCookieHumanAuth(), async (c) => {
+    const auth = c.get("humanAuth")!
+    const text = await c.req.text()
+    let body: unknown = {}
+    try {
+      if (text.trim()) body = JSON.parse(text)
+    } catch {
+      body = null
+    }
+    const parsed = BillingPortalRequestSchema.safeParse(body)
+    if (!parsed.success) return billingResponse({ error: "BILLING_REQUEST_INVALID" }, 400)
+    try {
+      const result = await createPortal(
+        getPrimaryDb(c.env.DB),
+        billingClient(c.env),
+        c.env,
+        auth.userId,
+        parsed.data.priceId,
+      )
+      return billingResponse(BillingRedirectResponseSchema.parse(result))
+    } catch (error) {
+      return billingFailure(error, "portal")
+    }
+  })
+  .post("/cancel-change", requireCookieHumanAuth(), async (c) => {
+    const auth = c.get("humanAuth")!
+    const text = await c.req.text()
+    if (text.trim()) {
+      try {
+        const body = JSON.parse(text)
+        if (!body || Array.isArray(body) || typeof body !== "object" || Object.keys(body).length) {
+          return billingResponse({ error: "BILLING_REQUEST_INVALID" }, 400)
+        }
+      } catch {
+        return billingResponse({ error: "BILLING_REQUEST_INVALID" }, 400)
+      }
+    }
+    try {
+      const result = await cancelScheduledChange(
+        getPrimaryDb(c.env.DB),
+        billingClient(c.env),
+        c.env,
+        auth.userId,
+      )
+      return billingResponse(BillingSummarySchema.parse(result))
+    } catch (error) {
+      return billingFailure(error, "cancel-change")
+    }
+  })
