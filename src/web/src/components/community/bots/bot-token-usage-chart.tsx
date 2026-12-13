@@ -3,7 +3,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useMemo, type ReactNode } from "react"
 import { formatEstimatedUsd, isPresenceOnline } from "@alook/shared"
-import { BarChart3, Bot as BotIcon, Brain, ChevronLeft, ChevronRight, Monitor, Terminal } from "@/components/icons/lucide"
+import { Activity, BarChart3, Bot as BotIcon, Brain, ChevronLeft, ChevronRight, Monitor, Terminal } from "@/components/icons/lucide"
 import { AgentAvatar } from "@/components/avatar"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Badge } from "@/components/ui/badge"
@@ -38,6 +38,7 @@ import {
   rollupBreakdownsUsage,
   rollupCollectionUsage,
   rollupMachinesUsage,
+  sortBotUsageByActiveTime,
   type AggregatedUsageDay,
   type EstimatedCostSummary,
   type UsageMetricMode,
@@ -80,25 +81,14 @@ function formatOrdinalRank(rank: number): string {
   return `${rank}th`
 }
 
+const RANK_BADGE_VARIANTS = { 1: "default", 2: "secondary", 3: "outline" } as const
+
 function RankBadge({ rank }: { rank: number }) {
   const label = formatOrdinalRank(rank)
-  if (rank === 1) {
+  const variant = RANK_BADGE_VARIANTS[rank as keyof typeof RANK_BADGE_VARIANTS]
+  if (variant) {
     return (
-      <Badge variant="default" className="w-10 justify-center px-1.5 font-mono tabular-nums">
-        {label}
-      </Badge>
-    )
-  }
-  if (rank === 2) {
-    return (
-      <Badge variant="secondary" className="w-10 justify-center px-1.5 font-mono tabular-nums">
-        {label}
-      </Badge>
-    )
-  }
-  if (rank === 3) {
-    return (
-      <Badge variant="outline" className="w-10 justify-center px-1.5 font-mono tabular-nums text-muted-foreground">
+      <Badge variant={variant} className={cn("w-10 justify-center px-1.5 font-mono tabular-nums", rank === 3 && "text-muted-foreground")}>
         {label}
       </Badge>
     )
@@ -279,31 +269,22 @@ function EstimatedCostPill({
 function DetailMetricTabs({
   value,
   onChange,
+  activeLabel = "Active time",
+  metricTestId = tid.botUsageDetailMetric,
 }: {
   value: UsageMetricMode
   onChange: (next: UsageMetricMode) => void
+  activeLabel?: string
+  metricTestId?: (metric: UsageMetricMode) => string
 }) {
   return (
-    <Tabs
-      value={value}
-      onValueChange={(next) => {
-        if (next === "tokens" || next === "active_time") onChange(next)
-      }}
-    >
+    <Tabs value={value} onValueChange={(next) => { if (next === "tokens" || next === "active_time") onChange(next) }}>
       <TabsList className="h-auto w-fit shrink-0 p-0.5">
-        <TabsTrigger
-          value="tokens"
-          data-testid={tid.botUsageDetailMetric("tokens")}
-          className="min-h-10 px-3 text-xs sm:min-h-7 sm:px-2.5"
-        >
+        <TabsTrigger value="tokens" data-testid={metricTestId("tokens")} className="min-h-10 px-3 text-xs sm:min-h-7 sm:px-2.5">
           Tokens
         </TabsTrigger>
-        <TabsTrigger
-          value="active_time"
-          data-testid={tid.botUsageDetailMetric("active_time")}
-          className="min-h-10 px-3 text-xs sm:min-h-7 sm:px-2.5"
-        >
-          Active time
+        <TabsTrigger value="active_time" data-testid={metricTestId("active_time")} className="min-h-10 px-3 text-xs sm:min-h-7 sm:px-2.5">
+          {activeLabel}
         </TabsTrigger>
       </TabsList>
     </Tabs>
@@ -311,28 +292,37 @@ function DetailMetricTabs({
 }
 
 function LeaderboardMetricCell({
+  metricMode = "tokens",
   total,
   activeMs = 0,
+  activeSharePct,
   cost,
   unpricedLabel,
 }: {
+  metricMode?: UsageMetricMode
   total: number
   activeMs?: number
+  activeSharePct?: number
   cost: EstimatedCostSummary
   unpricedLabel?: string
 }) {
-  const costLabel = formatEstimatedCostSummary(cost)
-    ?? unpricedLabel
-    ?? (total === 0 && activeMs > 0 ? formatActiveDuration(activeMs) : null)
+  const isActiveMode = metricMode === "active_time"
+  const primaryLabel = isActiveMode ? formatActiveDuration(activeMs) : formatCompactTokens(total)
+  const secondaryLabel = isActiveMode
+    ? (total > 0 ? `${formatCompactTokens(total)} tok` : (activeSharePct && activeSharePct > 0 ? `${activeSharePct}%` : null))
+    : (formatEstimatedCostSummary(cost) ?? unpricedLabel ?? (total === 0 && activeMs > 0 ? formatActiveDuration(activeMs) : null))
   return (
     <span className="flex shrink-0 items-center justify-end gap-1.5">
       <span className="flex flex-col items-end leading-tight">
-        <span className="whitespace-nowrap font-mono text-sm font-semibold tabular-nums text-foreground">
-          {formatCompactTokens(total)}
+        <span className={cn(
+          "whitespace-nowrap font-mono text-sm font-semibold tabular-nums",
+          isActiveMode && activeMs <= 0 ? "text-muted-foreground" : "text-foreground",
+        )}>
+          {primaryLabel}
         </span>
-        {costLabel && (
+        {secondaryLabel && (
           <span className="whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground">
-            {costLabel}
+            {secondaryLabel}
           </span>
         )}
       </span>
@@ -528,7 +518,7 @@ function ActiveTimeFooterBar({
   if (!hasActiveTimeData) {
     return (
       <div className="flex min-h-8 items-center text-xs text-muted-foreground">
-        Active runtime starts counting as your bots work on an updated daemon.
+        Agent time starts counting as your bots and clones work.
       </div>
     )
   }
@@ -716,9 +706,9 @@ function InteractiveUsageChart({
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={6} className="max-w-72 text-xs">
                   {selected
-                    ? "Cumulative time this bot spent actively working on this day (excludes idle standby)."
+                    ? "Cumulative time this bot and its clones spent actively working on this day (excludes idle standby)."
                     : activePillDisplay === "daily_avg"
-                      ? `Average daily active runtime across ${Math.max(1, activeTimeDataDays)} ${activeTimeDataDays === 1 ? "day" : "days"} with data (${formatActiveDuration(totalActiveMs)} total). Excludes idle standby.`
+                      ? `Average daily active runtime across ${Math.max(1, activeTimeDataDays)} ${activeTimeDataDays === 1 ? "day" : "days"} with data (${formatActiveDuration(totalActiveMs)} total, including clones). Excludes idle standby.`
                       : "Cumulative time spent actively working (excludes idle standby)."}
                 </TooltipContent>
               </Tooltip>
@@ -990,13 +980,7 @@ function UsageDetailDialogShell({
   )
 }
 
-function UsageDetailRankedRows({
-  heading,
-  rows,
-}: {
-  heading: string
-  rows: RankedDetailRow[]
-}) {
+function UsageDetailRankedRows({ heading, rows }: { heading: string; rows: RankedDetailRow[] }) {
   if (rows.length === 0) return null
   const peak = rows.reduce((max, row) => Math.max(max, row.total), 0)
   return (
@@ -1033,41 +1017,23 @@ function UsageDetailRankedRows({
 
 function TokenSeriesDetailDialog({
   scopeKey,
-  testId,
-  title,
-  titleClassName,
-  description,
-  headerExtra,
   windowDays,
   series,
   ariaLabel,
   listHeading,
   rows,
-  onClose,
-}: {
+  ...shellProps
+}: Omit<Parameters<typeof UsageDetailDialogShell>[0], "beforeScroll" | "children"> & {
   scopeKey: string
-  testId: string
-  title: ReactNode
-  titleClassName?: string
-  description: string
-  headerExtra?: ReactNode
   windowDays: UsageWindowDays
   series: UsageChartSeriesSummary
   ariaLabel: string
   listHeading: string
   rows: RankedDetailRow[]
-  onClose: () => void
 }) {
   const [selectedDayKey, setSelectedDayKey] = useScopedSelectedDay(`${scopeKey}:${windowDays}`)
   return (
-    <UsageDetailDialogShell
-      testId={testId}
-      title={title}
-      titleClassName={titleClassName}
-      description={description}
-      headerExtra={headerExtra}
-      onClose={onClose}
-    >
+    <UsageDetailDialogShell {...shellProps}>
       <InteractiveUsageChart
         days={series.days}
         windowDays={windowDays}
@@ -1102,16 +1068,18 @@ function BotUsageDetailDialog({
   bot,
   machineLabel,
   windowDays,
+  initialMetricMode,
   onClose,
 }: {
   bot: BotSummary | null
   machineLabel: string | null
   windowDays: UsageWindowDays
+  initialMetricMode?: UsageMetricMode
   onClose: () => void
 }) {
   const rollup = useMemo(() => rollupBotUsage(bot?.usage, windowDays), [bot?.usage, windowDays])
-  const defaultMode: UsageMetricMode = !rollup.hasKnownData && rollup.hasActiveTimeData ? "active_time" : "tokens"
-  const [metricMode, setMetricMode] = useScopedMetricMode(`${bot?.id ?? ""}:${windowDays}`, defaultMode)
+  const defaultMode: UsageMetricMode = initialMetricMode ?? (!rollup.hasKnownData && rollup.hasActiveTimeData ? "active_time" : "tokens")
+  const [metricMode, setMetricMode] = useScopedMetricMode(`${bot?.id ?? ""}:${windowDays}:${initialMetricMode ?? "auto"}`, defaultMode)
   const [selectedDayKey, setSelectedDayKey] = useScopedSelectedDay(`${bot?.id ?? ""}:${windowDays}:${metricMode}`)
 
   const rawDaysByKey = useMemo(
@@ -1257,9 +1225,11 @@ function LeaderboardRowButton({
   icon,
   title,
   subtitle,
+  metricMode = "tokens",
   total,
   peak,
   activeMs,
+  activeSharePct,
   cost,
   unpricedLabel,
   onClick,
@@ -1269,9 +1239,11 @@ function LeaderboardRowButton({
   icon: ReactNode
   title: ReactNode
   subtitle?: string | null
+  metricMode?: UsageMetricMode
   total: number
   peak: number
   activeMs?: number
+  activeSharePct?: number
   cost: EstimatedCostSummary
   unpricedLabel?: string
   onClick: () => void
@@ -1295,10 +1267,12 @@ function LeaderboardRowButton({
           )}
         </span>
       </span>
-      <RetroStepMeter value={total} peak={peak} rank={rank} />
+      <RetroStepMeter value={metricMode === "active_time" ? (activeMs ?? 0) : total} peak={peak} rank={rank} />
       <LeaderboardMetricCell
+        metricMode={metricMode}
         total={total}
         activeMs={activeMs}
+        activeSharePct={activeSharePct}
         cost={cost}
         unpricedLabel={unpricedLabel}
       />
@@ -1417,8 +1391,9 @@ export function BotTokenUsagePanel({
 
   const [selectedDayKey, setSelectedDayKey] = useAtom(useCreateAtom<string | null>(null))
   const [boardTab, setBoardTab] = useAtom(useCreateAtom<"bot" | "machine" | "agent" | "model">("bot"))
+  const [botMetricMode, setBotMetricMode] = useAtom(useCreateAtom<UsageMetricMode>("tokens"))
   const [page, setPage] = useAtom(useCreateAtom(1))
-  const [selectedBotId, setSelectedBotId] = useAtom(useCreateAtom<string | null>(null))
+  const [selectedBotTarget, setSelectedBotTarget] = useAtom(useCreateAtom<{ id: string; metric?: UsageMetricMode } | null>(null))
   const [selectedMachineId, setSelectedMachineId] = useAtom(useCreateAtom<string | null>(null))
   const [selectedAgentId, setSelectedAgentId] = useAtom(useCreateAtom<string | null>(null))
   const [selectedModelKey, setSelectedModelKey] = useAtom(useCreateAtom<string | null>(null))
@@ -1428,7 +1403,7 @@ export function BotTokenUsagePanel({
       ? selectedDayKey
       : null
 
-  const selectedBot = allBots.find((bot) => bot.id === selectedBotId) ?? null
+  const selectedBot = selectedBotTarget ? allBots.find((bot) => bot.id === selectedBotTarget.id) ?? null : null
   const selectedGroup = selectedMachineId ? groupById.get(selectedMachineId) ?? null : null
   const selectedAgent = selectedAgentId
     ? breakdowns.byAgent.find((entry) => entry.backendId === selectedAgentId) ?? null
@@ -1436,6 +1411,11 @@ export function BotTokenUsagePanel({
   const selectedModel = selectedModelKey
     ? breakdowns.byModel.find((entry) => entry.key === selectedModelKey) ?? null
     : null
+  const isBotActiveTimeBoard = boardTab === "bot" && botMetricMode === "active_time"
+  const rankedBots = useMemo(
+    () => (isBotActiveTimeBoard ? sortBotUsageByActiveTime(rollup.byBot) : rollup.byBot),
+    [isBotActiveTimeBoard, rollup.byBot],
+  )
 
   if (rollup.supportedBotCount === 0) {
     return (
@@ -1453,38 +1433,30 @@ export function BotTokenUsagePanel({
     )
   }
 
-  const activeRowsCount = boardTab === "bot"
-    ? rollup.byBot.length
-    : boardTab === "machine"
-      ? machines.length
-      : boardTab === "agent"
-        ? breakdowns.byAgent.length
-        : breakdowns.byModel.length
+  const showEmptyBoard = (isBotActiveTimeBoard && rollup.totalActiveMs <= 0)
+    || ((boardTab === "agent" || boardTab === "model") && (boardTab === "agent" ? breakdowns.byAgent.length : breakdowns.byModel.length) === 0)
+  const activeRowsCount = showEmptyBoard
+    ? 0
+    : boardTab === "bot"
+      ? rankedBots.length
+      : boardTab === "machine"
+        ? machines.length
+        : boardTab === "agent"
+          ? breakdowns.byAgent.length
+          : breakdowns.byModel.length
   const totalPages = Math.max(1, Math.ceil(activeRowsCount / LEADERBOARD_PAGE_SIZE))
   const safePage = Math.min(page, totalPages)
   const startIndex = (safePage - 1) * LEADERBOARD_PAGE_SIZE
-  const visibleBots = rollup.byBot.slice(startIndex, startIndex + LEADERBOARD_PAGE_SIZE)
+  const visibleBots = rankedBots.slice(startIndex, startIndex + LEADERBOARD_PAGE_SIZE)
   const visibleMachines = machines.slice(startIndex, startIndex + LEADERBOARD_PAGE_SIZE)
   const visibleAgents = breakdowns.byAgent.slice(startIndex, startIndex + LEADERBOARD_PAGE_SIZE)
   const visibleModels = breakdowns.byModel.slice(startIndex, startIndex + LEADERBOARD_PAGE_SIZE)
-  const peakBotTotal = rollup.byBot[0]?.total ?? 0
+  const peakBotValue = isBotActiveTimeBoard ? (rankedBots[0]?.activeMs ?? 0) : (rankedBots[0]?.total ?? 0)
   const peakMachineTotal = machines[0]?.total ?? 0
   const peakAgentTotal = breakdowns.byAgent[0]?.total ?? 0
   const peakModelTotal = breakdowns.byModel[0]?.total ?? 0
-  const boardColumnLabel = boardTab === "bot"
-    ? "Bot"
-    : boardTab === "machine"
-      ? "Machine"
-      : boardTab === "agent"
-        ? "Agent"
-        : "Model"
-  const boardCountUnit = boardTab === "bot"
-    ? "bots"
-    : boardTab === "machine"
-      ? "machines"
-      : boardTab === "agent"
-        ? "agents"
-        : "models"
+  const boardColumnLabel = { bot: "Bot", machine: "Machine", agent: "Agent", model: "Model" }[boardTab]
+  const boardCountUnit = { bot: "bots", machine: "machines", agent: "agents", model: "models" }[boardTab]
 
   return (
     <div data-testid={tid.botUsagePanel} className="flex flex-col gap-4">
@@ -1585,16 +1557,34 @@ export function BotTokenUsagePanel({
           </Tabs>
         </div>
 
-        {(boardTab === "agent" || boardTab === "model") && activeRowsCount === 0 ? (
+        {boardTab === "bot" && (
+          <DetailMetricTabs
+            value={botMetricMode}
+            onChange={(next) => {
+              setBotMetricMode(next)
+              setPage(1)
+            }}
+            activeLabel="Agent time"
+            metricTestId={tid.botUsageLeaderboardMetric}
+          />
+        )}
+
+        {showEmptyBoard ? (
           <div className="flex flex-col items-center justify-center gap-1.5 py-6 text-center">
             <span className="grid size-8 place-items-center rounded-md bg-secondary text-muted-foreground">
-              {boardTab === "agent" ? <Terminal className="size-4" /> : <Brain className="size-4" />}
+              {boardTab === "bot" ? <Activity className="size-4" /> : boardTab === "agent" ? <Terminal className="size-4" /> : <Brain className="size-4" />}
             </span>
             <p className="text-sm font-medium text-foreground">
-              {boardTab === "agent" ? "No agent breakdown recorded yet" : "No model breakdown recorded yet"}
+              {boardTab === "bot"
+                ? "No agent time recorded yet"
+                : boardTab === "agent"
+                  ? "No agent breakdown recorded yet"
+                  : "No model breakdown recorded yet"}
             </p>
             <p className="max-w-sm text-pretty text-xs text-muted-foreground">
-              New usage will be grouped by agent and model as your bots run on an updated daemon.
+              {boardTab === "bot"
+                ? "Agent time counts cumulative active work across your bots and clones."
+                : "New usage will be grouped by agent and model as your bots run on an updated daemon."}
             </p>
           </div>
         ) : (
@@ -1603,7 +1593,7 @@ export function BotTokenUsagePanel({
             <span>Rank</span>
             <span>{boardColumnLabel}</span>
             <span className="hidden text-right sm:block">Share</span>
-            <span className="text-right">Tokens</span>
+            <span className="text-right">{isBotActiveTimeBoard ? "Agent time" : "Tokens"}</span>
           </div>
 
           <div className="-mx-2 flex flex-col divide-y divide-dashed divide-border/70">
@@ -1616,11 +1606,13 @@ export function BotTokenUsagePanel({
                   icon={<AgentAvatar name={item.name} avatarUrl={item.image} seed={item.id} size={28} />}
                   title={<span title={item.name} className="truncate text-sm font-medium leading-tight text-foreground">{item.name}</span>}
                   subtitle={machineLabelByBotId.get(item.id)}
+                  metricMode={isBotActiveTimeBoard ? "active_time" : "tokens"}
                   total={item.total}
-                  peak={peakBotTotal}
+                  peak={peakBotValue}
                   activeMs={item.activeMs}
+                  activeSharePct={item.activeSharePct}
                   cost={item.estimatedCost}
-                  onClick={() => setSelectedBotId(item.id)}
+                  onClick={() => setSelectedBotTarget({ id: item.id, metric: isBotActiveTimeBoard ? "active_time" : undefined })}
                 />
               ))
             ) : boardTab === "machine" ? (
@@ -1748,7 +1740,8 @@ export function BotTokenUsagePanel({
         bot={selectedBot}
         machineLabel={selectedBot ? machineLabelByBotId.get(selectedBot.id) ?? null : null}
         windowDays={windowDays}
-        onClose={() => setSelectedBotId(null)}
+        initialMetricMode={selectedBotTarget?.metric}
+        onClose={() => setSelectedBotTarget(null)}
       />
 
       <MachineUsageDetailDialog
@@ -1757,7 +1750,7 @@ export function BotTokenUsagePanel({
         windowDays={windowDays}
         onSelectBot={(botId) => {
           setSelectedMachineId(null)
-          setSelectedBotId(botId)
+          setSelectedBotTarget({ id: botId })
         }}
         onClose={() => setSelectedMachineId(null)}
       />
@@ -1806,7 +1799,7 @@ export function BotTokenUsagePanel({
           listHeading="Bots using this model"
           rows={botRankDetailRows(selectedModel.byBot, (botId) => {
             setSelectedModelKey(null)
-            setSelectedBotId(botId)
+            setSelectedBotTarget({ id: botId })
           })}
           onClose={() => setSelectedModelKey(null)}
         />

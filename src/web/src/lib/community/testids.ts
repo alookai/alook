@@ -371,6 +371,8 @@ export const tid = {
   botUsagePanel: "community-bot-usage-panel",
   botUsageOverview: "community-bot-usage-overview",
   botUsageDetailMetric: (metric: "tokens" | "active_time") => `community-bot-usage-detail-metric-${metric}`,
+  botUsageLeaderboardMetric: (metric: "tokens" | "active_time") =>
+    `community-bot-usage-leaderboard-metric-${metric}`,
   botUsageOverviewPeriod: (days: number) => `community-bot-usage-overview-period-${days}`,
   botUsageOverviewDay: (day: string) => `community-bot-usage-overview-day-${day}`,
   botUsageOverviewSummary: "community-bot-usage-overview-summary",

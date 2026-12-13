@@ -12,6 +12,7 @@ import {
   rollupBreakdownsUsage,
   rollupCollectionUsage,
   rollupMachinesUsage,
+  sortBotUsageByActiveTime,
   usageDayPresentation,
 } from "./bot-token-usage-model"
 
@@ -246,7 +247,10 @@ describe("bot-token-usage-model", () => {
     expect(formatActiveDuration(18 * 60_000)).toBe("18m")
     expect(formatActiveDuration(2 * 3_600_000 + 15 * 60_000)).toBe("2h 15m")
     expect(formatActiveDuration(3 * 3_600_000)).toBe("3h")
+    expect(formatActiveDuration(25 * 3_600_000)).toBe("25h")
+    expect(formatActiveDuration(36 * 3_600_000 + 30 * 60_000)).toBe("36h 30m")
     expect(formatActiveDuration(142 * 3_600_000)).toBe("142h")
+    expect(formatActiveDuration(1_250 * 3_600_000)).toBe("1,250h")
 
     const cursorDays = makeThirtyDays({
       29: { input: null, output: null, cache: null, activeMs: 30 * 60_000 },
@@ -333,5 +337,61 @@ describe("bot-token-usage-model", () => {
     expect(breakdowns.byAgent[0]?.dailyAvgActiveMs).toBe(90 * 60_000)
     expect(breakdowns.byModel[0]?.dailyAvg).toBe(1_500_000)
     expect(breakdowns.byModel[0]?.dailyAvgActiveMs).toBe(90 * 60_000)
+  })
+
+  it("sorts bots by cumulative activeMs descending including >24h clone totals and zero-active tie-breaks", () => {
+    const heavyClonesBot = {
+      id: "b_clones",
+      name: "CloneRunner",
+      image: null,
+      usage: {
+        capability: "supported" as const,
+        days: makeThirtyDays({
+          30: { input: 100_000, output: 50_000, cache: 350_000, activeMs: 36 * 3_600_000 + 30 * 60_000 },
+        }),
+      },
+    }
+    const tokenHeavyZeroActive = {
+      id: "b_zero_hi",
+      name: "TokenHeavy",
+      image: null,
+      usage: {
+        capability: "supported" as const,
+        days: makeThirtyDays({
+          30: { input: 2_000_000, output: 1_000_000, cache: 7_000_000 },
+        }),
+      },
+    }
+    const tokenLightZeroActive = {
+      id: "b_zero_lo",
+      name: "QuietBot",
+      image: null,
+      usage: {
+        capability: "supported" as const,
+        days: makeThirtyDays({
+          30: { input: 100_000, output: 50_000, cache: 350_000 },
+        }),
+      },
+    }
+    const cursorActiveBot = {
+      id: "b_cursor",
+      name: "CursorBot",
+      image: null,
+      usage: {
+        capability: "unsupported" as const,
+        days: makeThirtyDays({
+          30: { input: null, output: null, cache: null, activeMs: 2 * 3_600_000 + 15 * 60_000 },
+        }),
+      },
+    }
+
+    const collection = rollupCollectionUsage([tokenHeavyZeroActive, cursorActiveBot, tokenLightZeroActive, heavyClonesBot], 7)
+    expect(collection.byBot.map((b) => b.id)).toEqual(["b_zero_hi", "b_clones", "b_zero_lo", "b_cursor"])
+    expect(sortBotUsageByActiveTime(collection.byBot).map((b) => [b.id, formatActiveDuration(b.activeMs)])).toEqual([
+      ["b_clones", "36h 30m"],
+      ["b_cursor", "2h 15m"],
+      ["b_zero_hi", "0m"],
+      ["b_zero_lo", "0m"],
+    ])
   })
 })

@@ -380,4 +380,98 @@ describe("BotTokenUsagePanel", () => {
     fireEvent.click(renderer.getByTestId(tid.botUsageDialogDay("b_claude", "2026-08-30")))
     expect(renderer.getByTestId(tid.botUsageDialogSummary("b_claude"))).toHaveTextContent("45m")
   })
+
+  it("supports Agent time leaderboard mode in By bot with >24h clone totals, zero-active bots, and detail dialog handoff", () => {
+    const heavyTokenIdleBot = {
+      id: "b_tokens",
+      name: "TokenLeader",
+      image: null,
+      usage: {
+        capability: "supported" as const,
+        days: thirtyDays({
+          30: { input: 5_000_000, output: 1_000_000, cache: 14_000_000 },
+        }),
+      },
+    } as BotSummary
+    const cloneSwarmBot = {
+      id: "b_clones",
+      name: "CloneSwarm",
+      image: null,
+      usage: {
+        capability: "supported" as const,
+        days: thirtyDays({
+          29: { input: 200_000, output: 100_000, cache: 700_000, activeMs: 12 * 3_600_000 },
+          30: { input: 300_000, output: 100_000, cache: 600_000, activeMs: 26 * 3_600_000 + 30 * 60_000 },
+        }),
+      },
+    } as BotSummary
+    const cursorBot = {
+      id: "b_cursor",
+      name: "CursorBot",
+      image: null,
+      usage: {
+        capability: "unsupported" as const,
+        days: thirtyDays({
+          30: { input: unavailable, output: unavailable, cache: unavailable, activeMs: 2 * 3_600_000 + 15 * 60_000 },
+        }),
+      },
+    } as BotSummary
+
+    const renderer = rtlRender(React.createElement(BotTokenUsagePanel, {
+      groups: [{ machineId: "m1", machine: { id: "m1", status: "online" } as never, bots: [heavyTokenIdleBot, cloneSwarmBot, cursorBot] }],
+      machineName: () => "MacBook",
+      windowDays: 30,
+      onWindowDaysChange: vi.fn(),
+    }))
+
+    // Default Tokens leaderboard ranks TokenLeader 1st
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_tokens"))).toHaveTextContent("1st")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_clones"))).toHaveTextContent("2nd")
+
+    // Switch By bot leaderboard to Agent time
+    fireEvent.click(renderer.getByTestId(tid.botUsageLeaderboardMetric("active_time")))
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_clones"))).toHaveTextContent("1st")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_clones"))).toHaveTextContent("38h 30m")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_clones"))).toHaveTextContent("2M tok")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_cursor"))).toHaveTextContent("2nd")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_cursor"))).toHaveTextContent("2h 15m")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_tokens"))).toHaveTextContent("3rd")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_tokens"))).toHaveTextContent("0m")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_tokens"))).toHaveTextContent("20M tok")
+
+    // Clicking a bot from Agent time leaderboard opens BotUsageDetailDialog directly on Active time with >24h formatting
+    fireEvent.click(renderer.getByTestId(tid.botUsageTrigger("b_clones")))
+    const cloneDialog = renderer.getByTestId(tid.botUsageDialog("b_clones"))
+    expect(cloneDialog).toHaveTextContent("CloneSwarm · Active time")
+    expect(cloneDialog).toHaveTextContent("38h 30m")
+    expect(cloneDialog).toHaveTextContent("Today")
+    expect(cloneDialog).toHaveTextContent("26h 30m")
+    fireEvent.keyDown(cloneDialog, { key: "Escape" })
+
+    // Switching to By machine hides the By bot leaderboard metric toggle
+    fireEvent.click(renderer.getByRole("tab", { name: /By machine/ }))
+    expect(renderer.queryByTestId(tid.botUsageLeaderboardMetric("active_time"))).toBeNull()
+  })
+
+  it("renders a calm empty state in Agent time leaderboard when no bots have active time and hides pagination", () => {
+    const bots = [
+      makeBot("b1", "Bot 1", 6_000_000),
+      makeBot("b2", "Bot 2", 5_000_000),
+      makeBot("b3", "Bot 3", 4_000_000),
+      makeBot("b4", "Bot 4", 3_000_000),
+      makeBot("b5", "Bot 5", 2_000_000),
+      makeBot("b6", "Bot 6", 1_000_000),
+    ]
+    const renderer = rtlRender(React.createElement(BotTokenUsagePanel, {
+      groups: [{ machineId: "m1", machine: null, bots }],
+      machineName: () => "MacBook",
+      windowDays: 30,
+      onWindowDaysChange: vi.fn(),
+    }))
+
+    expect(renderer.getByText(/Page 1 \/ 2/)).toBeTruthy()
+    fireEvent.click(renderer.getByTestId(tid.botUsageLeaderboardMetric("active_time")))
+    expect(renderer.getByTestId(tid.botUsagePanel)).toHaveTextContent("No agent time recorded yet")
+    expect(renderer.queryByText(/Page 1 \/ 2/)).toBeNull()
+  })
 })
