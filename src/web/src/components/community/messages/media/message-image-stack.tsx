@@ -126,10 +126,11 @@ function StackCard({
     }
   } else if (dragX !== 0 && slot > 0) {
     const progress = Math.min(1, Math.abs(dragX) / 140)
-    const prevRest = IMAGE_STACK_REST_TRANSFORMS[slot - 1] ?? IMAGE_STACK_REST_TRANSFORMS[0]
-    const xPx = Math.round((rest.xPx + (prevRest.xPx - rest.xPx) * progress) * 10) / 10
-    const yPx = Math.round((rest.yPx + (prevRest.yPx - rest.yPx) * progress) * 10) / 10
-    const rotateDeg = Math.round((rest.rotateDeg + (prevRest.rotateDeg - rest.rotateDeg) * progress) * 10) / 10
+    const targetSlot = dragX < 0 ? slot - 1 : Math.min(visibleCount - 1, slot + 1)
+    const targetRest = IMAGE_STACK_REST_TRANSFORMS[targetSlot]
+    const xPx = Math.round((rest.xPx + (targetRest.xPx - rest.xPx) * progress) * 10) / 10
+    const yPx = Math.round((rest.yPx + (targetRest.yPx - rest.yPx) * progress) * 10) / 10
+    const rotateDeg = Math.round((rest.rotateDeg + (targetRest.rotateDeg - rest.rotateDeg) * progress) * 10) / 10
     transform = `translate3d(${xPx}px, ${yPx}px, 0) rotate(${rotateDeg}deg)`
   } else {
     transform = `translate3d(${rest.xPx}px, ${rest.yPx}px, 0) rotate(${rest.rotateDeg}deg)`
@@ -372,11 +373,11 @@ export function MessageImageStack({
     if (Math.abs(dx) >= TOUCH_SWIPE_THRESHOLD_PX && movedHorizontally) {
       const topItem = visibleSlots[0]?.item
       const direction: -1 | 1 = dx < 0 ? -1 : 1
-      const delta = 1
+      const delta = dx < 0 ? 1 : -1
       setActiveIndex((prev) => normalizeStackActiveIndex(prev + delta, items.length))
       setHasCycled(true)
       if (topItem) {
-        triggerThrow(topItem.index, direction, items.length <= IMAGE_STACK_MAX_VISIBLE_CARDS)
+        triggerThrow(topItem.index, direction, delta < 0 || items.length <= IMAGE_STACK_MAX_VISIBLE_CARDS)
       }
       suppressNextClickRef.current = true
       return true
