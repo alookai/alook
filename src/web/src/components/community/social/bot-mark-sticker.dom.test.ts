@@ -139,6 +139,7 @@ describe("BotMarkSticker", () => {
     expect(rows).toHaveLength(2)
     expect(rows[0]).toHaveAttribute("data-status", "working")
     expect(rows[0]).toHaveTextContent("Audit Bot log switch tab layout")
+    expect(rows[0]!.querySelector('[title="Audit Bot log switch tab layout"]')).toHaveClass("line-clamp-2")
     expect(rows[0]).toHaveTextContent("Running")
     expect(rows[0]).toHaveTextContent("3m")
     expect(rows[0]!.textContent).not.toContain("claude-opus-4-6")

@@ -65,18 +65,18 @@ export function BotParallelTasksList({
                     key={task.id}
                     data-testid={tid.botMarkStickerTaskRow(task.id)}
                     data-status={task.status}
-                    className="flex min-h-8 min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 transition-colors duration-150 hover:bg-accent/50"
+                    className="flex min-h-8 min-w-0 items-start gap-2 rounded-lg px-2 py-2 transition-colors duration-150 hover:bg-accent/50"
                   >
                     <span
                       className={cn(
-                        "min-w-0 flex-1 truncate text-sm leading-snug",
+                        "min-w-0 flex-1 line-clamp-2 text-sm leading-snug wrap-break-word",
                         isWorking ? "font-medium text-foreground" : "text-muted-foreground",
                       )}
                       title={task.purpose}
                     >
                       {task.purpose}
                     </span>
-                    <span className="inline-flex shrink-0 items-center gap-2 text-xs leading-normal text-muted-foreground">
+                    <span className="mt-0.5 inline-flex shrink-0 items-center gap-2 text-xs leading-normal text-muted-foreground">
                       <Badge
                         variant={isWorking ? "secondary" : "outline"}
                         className={cn(
