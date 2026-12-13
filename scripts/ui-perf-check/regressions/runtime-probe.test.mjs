@@ -1,10 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { HOME_MODULE_ROUTE_PATHS, runDocsSheetProbe, runHomeModuleRoutesProbe, runMobileViewportNavigation, runOfflineMachineAlertProbe, runQuickSwitcherProbe } from './runtime-probe.mjs'
-import { runWorkThreadsProbe } from './runtime-probe.mjs'
-import { scrollVirtualSidebarTo, seedWorkThreads } from './work-threads-probe.mjs'
-import { buildHeavyWorkTurnPayload, connectWorkMockDaemon, pairPerfWorkMachine, PERF_HEAVY_TOOL_COUNT, PERF_STREAM_FRAME_COUNT, PERF_WORK_MACHINE_HOST, runHeavyWorkTurnExpandAndScrollProbe } from './work-threads-stream-probe.mjs'
+import { HOME_MODULE_ROUTE_PATHS, runDocsSheetProbe, runHomeModuleRoutesProbe, runMobileViewportNavigation, runOfflineMachineAlertProbe, runQuickSwitcherProbe, runWorkThreadsProbe } from '../runtime-probe.mjs'
+import { scrollVirtualSidebarTo, seedWorkThreads } from '../probes/work-threads-probe.mjs'
+import { buildHeavyWorkTurnPayload, connectWorkMockDaemon, pairPerfWorkMachine, PERF_HEAVY_TOOL_COUNT, PERF_STREAM_FRAME_COUNT, PERF_WORK_MACHINE_HOST, runHeavyWorkTurnExpandAndScrollProbe } from '../probes/work-threads-stream-probe.mjs'
 
 function makeTraceRecorder(events) {
   return async (_cdp, _page, scenario, fn) => {
@@ -965,13 +964,7 @@ test('connectWorkMockDaemon acks machine:heartbeat, survives post-open error, re
 
   FakeSocket.mode = 'close-before-open'
   await assert.rejects(
-    connectWorkMockDaemon({
-      baseUrl: 'http://localhost:3000',
-      root: '.',
-      machineId: 'mach-1',
-      credential: 'cmk_test',
-      WebSocketImpl: FakeSocket,
-    }),
+    connectWorkMockDaemon({ baseUrl: 'http://localhost:3000', root: '.', machineId: 'mach-1', credential: 'cmk_test', WebSocketImpl: FakeSocket }),
     /closed before open/,
   )
 
@@ -988,14 +981,8 @@ test('connectWorkMockDaemon acks machine:heartbeat, survives post-open error, re
   }
   await assert.rejects(
     runHeavyWorkTurnExpandAndScrollProbe({
-      page: missingCmdPage,
-      cdp: {},
-      wt1Id: 'wt-1',
-      settleFramesFn: async () => {},
-      withCdpTraceFn: async (_c, _p, _s, fn) => {
-        await fn()
-        return { result: undefined, analysis: { metrics: { clsScore: 0 }, hazards: [] } }
-      },
+      page: missingCmdPage, cdp: {}, wt1Id: 'wt-1', settleFramesFn: async () => {},
+      withCdpTraceFn: async (_c, _p, _s, fn) => { await fn(); return { result: undefined, analysis: { metrics: { clsScore: 0 }, hazards: [] } } },
       scenarioTraces: [],
     }),
     /perf-tool-04 missing/,

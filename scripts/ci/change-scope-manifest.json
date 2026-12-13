@@ -225,6 +225,20 @@
       "app_artifact": false
     },
     {
+      "name": "@alook/ui-perf-check",
+      "root": "src/ui-perf-check",
+      "static": true,
+      "build": false,
+      "knip": false,
+      "unit_root": null,
+      "coverage_roots": [],
+      "windows_suites": [],
+      "integration_suites": [],
+      "linux_suites": [],
+      "ui": false,
+      "app_artifact": false
+    },
+    {
       "name": "@alook/web",
       "root": "src/web",
       "static": true,
@@ -573,6 +587,7 @@
     "src/email-worker/package.json",
     "src/shared/package.json",
     "src/queue-worker/package.json",
+    "src/ui-perf-check/package.json",
     "src/web/package.json",
     "src/ws-do/package.json",
     "tests/utils/package.json"
@@ -768,6 +783,12 @@
         "src/web/src/components/home/landing-footer.tsx",
         "src/web/src/components/layout/error-content.tsx",
         "src/web/src/components/layout/not-found-content.tsx"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/ui-perf-check-boundary-contract.test.ts",
+      "prefixes": [
+        "src/ui-perf-check/"
       ]
     },
     {

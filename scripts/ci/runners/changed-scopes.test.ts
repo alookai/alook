@@ -301,6 +301,7 @@ describe("canonical execution plan", () => {
     ["src/ws-do/src/ws-durable/provider-telemetry-persistence.ts", true],
     ["scripts/db-query-check/run.mjs", true],
     ["src/db-query-check/src/analyzer/analyze.mjs", true],
+    ["src/ui-perf-check/src/analyzers/css.mjs", false],
     ["pnpm-lock.yaml", true],
     ["unknown-new-package/read-data.ts", true],
   ])("selects the DB check for %s as %s", (path, expected) => {
@@ -702,6 +703,29 @@ describe("canonical execution plan", () => {
     expect(result.suites.knip_tasks).toEqual([])
     expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/db-query-check-boundary-contract.test.ts")
     expect(result.jobs.db_query_check).toBe(true)
+    expect(result.jobs.static_checks).toBe(true)
+    expect(result.jobs.test_linux).toBe(true)
+    expect(result.jobs.test_windows).toBe(false)
+    expect(result.jobs.e2e).toBe(false)
+    expect(result.jobs.ui_e2e).toBe(false)
+    expect(result.jobs.worker_build).toBe(false)
+    expect(result.jobs.blog_build).toBe(false)
+    expect(result.jobs.auth_build).toBe(false)
+    expect(result.jobs.app_packed_artifact).toBe(false)
+  })
+
+  it("scopes @alook/ui-perf-check library edits without fanning out to unrelated product packages", () => {
+    const result = plan(["src/ui-perf-check/src/analyzers/css.mjs"])
+
+    expect(result.full).toBe(false)
+    expect(result.packages.direct).toEqual(["@alook/ui-perf-check"])
+    expect(result.packages.affected).toEqual(["@alook/ui-perf-check"])
+    expect(result.suites.static_tasks).toEqual(["@alook/ui-perf-check#lint"])
+    expect(result.suites.unit_tasks).toEqual([])
+    expect(result.suites.build_tasks).toEqual([])
+    expect(result.suites.knip_tasks).toEqual([])
+    expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/ui-perf-check-boundary-contract.test.ts")
+    expect(result.jobs.db_query_check).toBe(false)
     expect(result.jobs.static_checks).toBe(true)
     expect(result.jobs.test_linux).toBe(true)
     expect(result.jobs.test_windows).toBe(false)
