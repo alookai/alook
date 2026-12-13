@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { Worker } from "node:worker_threads";
-import { transform } from "sucrase";
 import { PII_SOURCE_MAX_BYTES } from "@alook/shared";
+import { resolveNativeBuiltin, transpilePiiSource, type NativeBuiltinFn } from "./native-builtins.js";
 
 export class PiiError extends Error {
   constructor(readonly code: string, readonly pluginId?: string) {
@@ -12,7 +12,7 @@ export class PiiError extends Error {
 export function compilePiiSource(source: string): string {
   if (Buffer.byteLength(source, "utf8") > PII_SOURCE_MAX_BYTES) throw new PiiError("PII_SOURCE_TOO_LARGE");
   try {
-    return transform(source, { transforms: ["typescript", "imports"], disableESTransforms: true }).code;
+    return transpilePiiSource(source);
   } catch {
     throw new PiiError("PII_INVALID_SOURCE");
   }
@@ -184,6 +184,53 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
 `;
 
 type CompiledPlugin = { id: string; code: string };
+type NativePlugin = { id: string; run: NativeBuiltinFn };
+type ExecutionSegment =
+  | { kind: "native"; plugins: NativePlugin[] }
+  | { kind: "sandbox"; plugins: CompiledPlugin[] };
+
+const MAX_PLUGIN_OUTPUT_BYTES = 64 * 1024;
+
+function partitionPlugins(plugins: readonly CompiledPlugin[]): ExecutionSegment[] {
+  const segments: ExecutionSegment[] = [];
+  for (const plugin of plugins) {
+    const nativeRun = resolveNativeBuiltin(plugin);
+    if (nativeRun) {
+      const last = segments.at(-1);
+      if (last?.kind === "native") last.plugins.push({ id: plugin.id, run: nativeRun });
+      else segments.push({ kind: "native", plugins: [{ id: plugin.id, run: nativeRun }] });
+    } else {
+      const last = segments.at(-1);
+      if (last?.kind === "sandbox") last.plugins.push(plugin);
+      else segments.push({ kind: "sandbox", plugins: [plugin] });
+    }
+  }
+  return segments;
+}
+
+function runNativeSegment(
+  plugins: readonly NativePlugin[],
+  input: string,
+  includeSteps: boolean,
+): PiiEvaluation {
+  let text = input;
+  const triggers: PiiEvaluation["triggers"] = [];
+  const steps: PiiEvaluationStep[] | undefined = includeSteps ? [] : undefined;
+  for (const plugin of plugins) {
+    const prevText = text;
+    const output = plugin.run(text);
+    text = output.text;
+    triggers.push({ pluginId: plugin.id, triggered: output.triggered });
+    if (steps && text !== prevText) {
+      steps.push({ pluginId: plugin.id, triggered: output.triggered, after: text });
+    }
+    if (Buffer.byteLength(text, "utf8") > MAX_PLUGIN_OUTPUT_BYTES) {
+      throw new PiiError("PII_OUTPUT_TOO_LARGE", plugin.id);
+    }
+  }
+  return steps ? { text, triggers, steps } : { text, triggers };
+}
+
 export type PiiEvaluationStep = { pluginId: string; triggered: boolean; after: string };
 export type PiiEvaluation = {
   text: string;
@@ -252,7 +299,59 @@ export class PiiRunner {
     await this.tail;
   }
 
-  private execute(plugins: readonly CompiledPlugin[], text: string, includeSteps: boolean): Promise<PiiEvaluation> {
+  private async execute(plugins: readonly CompiledPlugin[], text: string, includeSteps: boolean): Promise<PiiEvaluation> {
+    const segments = partitionPlugins(plugins);
+    if (segments.length === 1) {
+      const only = segments[0]!;
+      return only.kind === "native"
+        ? runNativeSegment(only.plugins, text, includeSteps)
+        : this.executeSandbox(only.plugins, text, includeSteps);
+    }
+    let current = text;
+    const triggers: PiiEvaluation["triggers"] = [];
+    const steps: PiiEvaluationStep[] | undefined = includeSteps ? [] : undefined;
+    for (const segment of segments) {
+      if (this.closed) throw new PiiError("PII_UNAVAILABLE");
+      const result = segment.kind === "native"
+        ? runNativeSegment(segment.plugins, current, includeSteps)
+        : await this.executeSandbox(segment.plugins, current, includeSteps);
+      current = result.text;
+      triggers.push(...result.triggers);
+      if (steps && result.steps) steps.push(...result.steps);
+    }
+    return steps ? { text: current, triggers, steps } : { text: current, triggers };
+  }
+
+  private async executeBatch(plugins: readonly CompiledPlugin[], texts: readonly string[]): Promise<PiiEvaluation[]> {
+    const segments = partitionPlugins(plugins);
+    if (segments.length === 1) {
+      const only = segments[0]!;
+      return only.kind === "native"
+        ? texts.map((text) => runNativeSegment(only.plugins, text, false))
+        : this.executeBatchSandbox(only.plugins, texts);
+    }
+    const currentTexts = [...texts];
+    const triggersByItem: PiiEvaluation["triggers"][] = texts.map(() => []);
+    for (const segment of segments) {
+      if (this.closed) throw new PiiError("PII_UNAVAILABLE");
+      if (segment.kind === "native") {
+        for (let i = 0; i < currentTexts.length; i++) {
+          const result = runNativeSegment(segment.plugins, currentTexts[i]!, false);
+          currentTexts[i] = result.text;
+          triggersByItem[i]!.push(...result.triggers);
+        }
+      } else {
+        const results = await this.executeBatchSandbox(segment.plugins, currentTexts);
+        for (let i = 0; i < results.length; i++) {
+          currentTexts[i] = results[i]!.text;
+          triggersByItem[i]!.push(...results[i]!.triggers);
+        }
+      }
+    }
+    return currentTexts.map((text, index) => ({ text, triggers: triggersByItem[index]! }));
+  }
+
+  private executeSandbox(plugins: readonly CompiledPlugin[], text: string, includeSteps: boolean): Promise<PiiEvaluation> {
     return this.runWorkerTask(
       (taskId) => ({ taskId, plugins, text, ...(includeSteps ? { includeSteps: true } : {}) }),
       (message) => (typeof message.text === "string" && Array.isArray(message.triggers)
@@ -261,7 +360,7 @@ export class PiiRunner {
     );
   }
 
-  private executeBatch(plugins: readonly CompiledPlugin[], texts: readonly string[]): Promise<PiiEvaluation[]> {
+  private executeBatchSandbox(plugins: readonly CompiledPlugin[], texts: readonly string[]): Promise<PiiEvaluation[]> {
     return this.runWorkerTask(
       (taskId) => ({ taskId, plugins, texts }),
       (message) => (

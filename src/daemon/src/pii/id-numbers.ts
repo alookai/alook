@@ -7,13 +7,15 @@ export const ID_NUMBERS_SOURCE = String.raw`export default (text: string) => {
     const value = new Date(Date.UTC(year, month - 1, day));
     return value.getUTCFullYear() === year && value.getUTCMonth() === month - 1 && value.getUTCDate() === day;
   };
-  const label = (names: string) => new RegExp("(?:^|[^A-Za-z0-9_])(?:" + names + ")(?:[ _-]*(?:number|no\\.?|nummer|n[°º]))?[\"']?[ \\t]*[:=#：]?[ \\t]*[\"']?$", "i");
+  const label = (names: string) => new RegExp("(?:^|[^A-Za-z0-9_])(?:" + names + ")(?:[ _-]*(?:number|no\\.?|nummer|n[°º]))?[\"']?(?:[ \\t]*[:=#：])?[ \\t]*[\"']?$", "i");
   const redact = (pattern: RegExp, valid: (value: string) => boolean, context?: RegExp) => {
     text = text.replace(pattern, (value: string, offset: number, body: string) => {
-      const before = body.slice(0, offset), after = body.slice(offset + value.length);
-      if (/[A-Za-z0-9_]$/.test(before) || /^[A-Za-z0-9_]/.test(after) || /[A-Za-z0-9_][./-]$/.test(before) || /^[./-][A-Za-z0-9_]/.test(after)) return value;
-      const contextMatch = context?.exec(before);
-      if (context && (!contextMatch || contextMatch[0].length > 96 || /^\d/.test(value) && /^[ .-]\d/.test(after))) return value;
+      const prev = body.slice(Math.max(0, offset - 2), offset), after = body.slice(offset + value.length, offset + value.length + 2);
+      if (/[A-Za-z0-9_]$/.test(prev) || /^[A-Za-z0-9_]/.test(after) || /[A-Za-z0-9_][./-]$/.test(prev) || /^[./-][A-Za-z0-9_]/.test(after)) return value;
+      if (context) {
+        const contextMatch = context.exec(body.slice(Math.max(0, offset - 97), offset));
+        if (!contextMatch || contextMatch[0].length > 96 || /^\d/.test(value) && /^[ .-]\d/.test(after)) return value;
+      }
       if (!valid(value.replace(/[ .()-]/g, "").toUpperCase())) return value;
       triggered = true;
       return marker;
@@ -111,3 +113,23 @@ export const ID_NUMBERS_SOURCE = String.raw`export default (text: string) => {
   }, label("cpf|cadastro[ ]+de[ ]+pessoas[ ]+físicas"));
   return { text, triggered };
 };`;
+
+export const LEGACY_ID_NUMBERS_SOURCE = ID_NUMBERS_SOURCE
+  .replace(
+    String.raw`  const label = (names: string) => new RegExp("(?:^|[^A-Za-z0-9_])(?:" + names + ")(?:[ _-]*(?:number|no\\.?|nummer|n[°º]))?[\"']?(?:[ \\t]*[:=#：])?[ \\t]*[\"']?$", "i");
+  const redact = (pattern: RegExp, valid: (value: string) => boolean, context?: RegExp) => {
+    text = text.replace(pattern, (value: string, offset: number, body: string) => {
+      const prev = body.slice(Math.max(0, offset - 2), offset), after = body.slice(offset + value.length, offset + value.length + 2);
+      if (/[A-Za-z0-9_]$/.test(prev) || /^[A-Za-z0-9_]/.test(after) || /[A-Za-z0-9_][./-]$/.test(prev) || /^[./-][A-Za-z0-9_]/.test(after)) return value;
+      if (context) {
+        const contextMatch = context.exec(body.slice(Math.max(0, offset - 97), offset));
+        if (!contextMatch || contextMatch[0].length > 96 || /^\d/.test(value) && /^[ .-]\d/.test(after)) return value;
+      }`,
+    String.raw`  const label = (names: string) => new RegExp("(?:^|[^A-Za-z0-9_])(?:" + names + ")(?:[ _-]*(?:number|no\\.?|nummer|n[°º]))?[\"']?[ \\t]*[:=#：]?[ \\t]*[\"']?$", "i");
+  const redact = (pattern: RegExp, valid: (value: string) => boolean, context?: RegExp) => {
+    text = text.replace(pattern, (value: string, offset: number, body: string) => {
+      const before = body.slice(0, offset), after = body.slice(offset + value.length);
+      if (/[A-Za-z0-9_]$/.test(before) || /^[A-Za-z0-9_]/.test(after) || /[A-Za-z0-9_][./-]$/.test(before) || /^[./-][A-Za-z0-9_]/.test(after)) return value;
+      const contextMatch = context?.exec(before);
+      if (context && (!contextMatch || contextMatch[0].length > 96 || /^\d/.test(value) && /^[ .-]\d/.test(after))) return value;`,
+  );
