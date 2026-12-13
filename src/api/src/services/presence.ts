@@ -4,9 +4,13 @@ import {
   type CommunityPresenceResult,
   type FriendCard,
 } from "@alook/shared"
+import { z } from "zod"
 import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
 
 const PRESENCE_FETCH_CHUNK_SIZE = 400
+const ServerOnlineUsersSchema = z.strictObject({
+  onlineUserIds: z.array(z.string().min(1)),
+})
 
 export interface ApiFriendPeerRow {
   peerUserId: string
@@ -15,6 +19,32 @@ export interface ApiFriendPeerRow {
   aboutMe?: string | null
   statusText?: string | null
   statusEmoji?: string | null
+}
+
+export async function fetchServerOnlineUserIds(
+  env: ApiWsDoEnv,
+  serverId: string,
+): Promise<Set<string> | undefined> {
+  try {
+    const resp = await wsDoFetch(
+      env,
+      "/presence/server",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ serverId }),
+      },
+      { label: serverId },
+    )
+    if (!resp.ok) {
+      void resp.body?.cancel()
+      return undefined
+    }
+    const data = ServerOnlineUsersSchema.parse(await resp.json())
+    return new Set(data.onlineUserIds)
+  } catch {
+    return undefined
+  }
 }
 
 export async function fetchUserPresence(
@@ -39,7 +69,10 @@ export async function fetchUserPresence(
         },
         { label },
       )
-      if (!resp.ok) return undefined
+      if (!resp.ok) {
+      void resp.body?.cancel()
+      return undefined
+    }
       const data = CommunityPresenceResultSchema.parse(await resp.json())
       const requested = new Set(chunk)
       if (![...data.online, ...data.offline].every((id) => requested.has(id))) return undefined
@@ -90,6 +123,8 @@ export async function resolveFriendPresence(
       if (Array.isArray(data.online)) {
         return new Set(data.online.filter((id): id is string => typeof id === "string"))
       }
+    } else {
+      void resp.body?.cancel()
     }
   } catch {
     // Presence is best-effort

@@ -1,5 +1,12 @@
 import {
   canonicalCommunityUserImage,
+  COMMUNITY_CONTRACT_HEADER,
+  COMMUNITY_RESOURCE_CONTRACT_VERSION,
+  communityChannelResourceFromStorage,
+  communityReadSchemas,
+  isDmRef,
+  type CommunityAccessDecision,
+  type CommunityContract,
   type Database,
   type queries,
 } from "@alook/shared"
@@ -7,12 +14,16 @@ import type { Context } from "hono"
 import type { ApiExecutionContextLike } from "../services/broadcast"
 import type { ApiFanoutDeps } from "../services/fanout"
 import type { ApiDispatchDeps } from "../services/message-dispatcher"
+import type { ApiMessageSendDeps } from "../services/message-send"
+import { resolveTargetForMember } from "../services/resolve-ref"
 import type {
   ApiBotActor,
   ApiBotOrWorkThreadActor,
   ApiCommunityActor,
   AppEnv,
 } from "../types"
+
+const REF_PLACEHOLDER_ID = "resolve"
 
 export function tryGetExecutionCtx(c: Context<AppEnv>): ApiExecutionContextLike | undefined {
   try {
@@ -78,6 +89,80 @@ export function makeDispatchDeps(c: Context<AppEnv>, db: Database): ApiDispatchD
     env: c.env,
     executionCtx: tryGetExecutionCtx(c),
   }
+}
+
+export function makeMessageSendDeps(c: Context<AppEnv>, db: Database): ApiMessageSendDeps {
+  return {
+    db,
+    env: c.env,
+    executionCtx: tryGetExecutionCtx(c),
+  }
+}
+
+export function writeCommunityContractJson(
+  data: unknown,
+  contract: CommunityContract = COMMUNITY_RESOURCE_CONTRACT_VERSION,
+  status = 200,
+): Response {
+  return Response.json(data, {
+    status,
+    headers: { [COMMUNITY_CONTRACT_HEADER]: String(contract) },
+  })
+}
+
+export function writeCommunityChannelRead(
+  channelId: string,
+  channel: unknown,
+  access?: Omit<CommunityAccessDecision, "channelId">,
+  contract: CommunityContract = COMMUNITY_RESOURCE_CONTRACT_VERSION,
+): Response {
+  const normalized = communityChannelResourceFromStorage(channel)
+  if (normalized.id !== channelId) throw new Error("Channel resource id mismatch")
+  return writeCommunityContractJson(
+    communityReadSchemas(contract).channel.parse({
+      contractVersion: contract,
+      channelId,
+      channel: normalized,
+      ...(access ? { access: { channelId, ...access } } : {}),
+    }),
+    contract,
+  )
+}
+
+export async function resolveChannelLeaveTarget(
+  db: Database,
+  url: URL,
+  actor: { kind: "human" | "bot"; userId: string },
+  pathChannelId: string | undefined,
+  pathTargetUserId: string | undefined,
+): Promise<[{ channelId: string; targetUserId: string }, null] | [null, Response]> {
+  if (!pathChannelId || !pathTargetUserId) {
+    return [null, Response.json({ error: "missing params" }, { status: 400 })]
+  }
+  if (actor.kind !== "bot") {
+    return [{ channelId: pathChannelId, targetUserId: pathTargetUserId }, null]
+  }
+  if (pathChannelId !== REF_PLACEHOLDER_ID || pathTargetUserId !== "self") {
+    return [
+      null,
+      Response.json({ error: "bots may only leave themselves by channel ref" }, { status: 403 }),
+    ]
+  }
+  const ref = url.searchParams.get("ref")
+  if (!ref) return [null, Response.json({ error: "channel ref required" }, { status: 400 })]
+  if (isDmRef(ref)) return [null, Response.json({ error: "DMs cannot be left" }, { status: 400 })]
+  const resolved = await resolveTargetForMember(db, actor.userId, ref, {
+    createDmIfMissing: false,
+    createThreadIfMissing: false,
+    callerKind: "bot",
+  })
+  if ("error" in resolved) {
+    return [null, Response.json({ error: resolved.message }, { status: resolved.error })]
+  }
+  if (resolved.kind === "dm") {
+    return [null, Response.json({ error: "DMs cannot be left" }, { status: 400 })]
+  }
+  return [{ channelId: resolved.channelId, targetUserId: actor.userId }, null]
 }
 
 export async function runBoundedTasks(

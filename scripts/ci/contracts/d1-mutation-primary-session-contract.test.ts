@@ -18,6 +18,12 @@ const NON_D1_WRITE_MUTATION_ALLOWLIST: Readonly<Record<string, string>> = {
     "Reads bot wake context and dispatches WS agent:reset (zero D1 writes)",
   "src/api/src/routes/bots/session.ts:POST:/me/nap":
     "Reads bot wake context and dispatches WS agent:nap (zero D1 writes)",
+  "src/api/src/routes/channels/participants-batch.ts:POST:/participants/batch":
+    "Hot UI pure-read batch lookup for thread participants",
+  "src/api/src/routes/messages/batch.ts:POST:/batch":
+    "Hot UI pure-read batch lookup for messages and thread openers",
+  "src/api/src/routes/messages/batch.ts:POST:/tags/batch":
+    "Hot UI pure-read batch lookup for forum message tags",
   "src/web/src/app/api/community/bots/[id]/reset-session/route.ts:POST":
     "Reads bot wake context and dispatches WS agent:reset (zero D1 writes)",
   "src/web/src/app/api/community/bots/me/nap/route.ts:POST":

@@ -17,11 +17,14 @@ import {
   loadApiMessageContext,
   mapMessageForApi,
   readCommunityResourceProfiles,
+  type ApiMessagePayloadRow,
+  type ApiPrefetchedMessageContext,
 } from "./message-payload"
 
-type PrefetchedBundleChannel = NonNullable<
+export type ApiPrefetchedBundleChannel = NonNullable<
   Awaited<ReturnType<typeof queries.communityChannel.getChannel>>
 >
+export type ApiPrefetchedBundleMessage = ApiMessagePayloadRow & { channelId: string }
 
 export async function readCommunityResourceBundle(
   db: Database,
@@ -33,7 +36,8 @@ export async function readCommunityResourceBundle(
     serverIds?: string[]
     includeCategories?: boolean
     includeDmPeers?: boolean
-    prefetchedChannels?: readonly PrefetchedBundleChannel[]
+    prefetchedChannels?: readonly ApiPrefetchedBundleChannel[]
+    prefetchedMessages?: readonly ApiPrefetchedBundleMessage[]
   },
 ): Promise<CommunityResourceBundle> {
   const channelIds = new Set(input.channelIds)
@@ -42,7 +46,7 @@ export async function readCommunityResourceBundle(
   )
   const readChannels = async (ids: string[]) => {
     const missing = ids.filter((id) => !prefetchedChannelById.has(id))
-    const fetchedById = new Map<string, PrefetchedBundleChannel>()
+    const fetchedById = new Map<string, ApiPrefetchedBundleChannel>()
     if (missing.length > 0) {
       const rows = await withD1Retry(
         () => queries.communityChannel.listReadableMessageChannelsForUser(db, viewerId, missing),
@@ -65,6 +69,7 @@ export async function readCommunityResourceBundle(
   ]
   if (missingParents.length) channels.push(...(await readChannels(missingParents)))
   const allowedIds = channels.map((row) => row.id)
+  const allowedIdSet = new Set(allowedIds)
   const categoryIds = input.includeCategories
     ? [...new Set(channels.flatMap((row) => (row.categoryId ? [row.categoryId] : [])))]
     : []
@@ -77,10 +82,87 @@ export async function readCommunityResourceBundle(
       ...channels.flatMap((row) => (row.serverId ? [row.serverId] : [])),
     ]),
   ]
-  const initialProfileIds = [...new Set([viewerId, ...(input.profileIds ?? [])])]
-  const [messageRows, serverRows, membershipRows, categories, dmPeerRows, initialProfiles] =
-    await Promise.all([
-      queries.communityMessage.getMessagesByIdsInChannels(db, input.messageIds ?? [], allowedIds),
+  const requestedMessageIds = [...new Set(input.messageIds ?? [])]
+  const prefetchedMessageById = new Map(
+    (input.prefetchedMessages ?? [])
+      .filter((row) => allowedIdSet.has(row.channelId))
+      .map((row) => [row.id, row] as const),
+  )
+  const missingMessageIds = requestedMessageIds.filter((id) => !prefetchedMessageById.has(id))
+  const allMessagesPrefetched = requestedMessageIds.length > 0 && missingMessageIds.length === 0
+  const prefetchedRequestedMessages = allMessagesPrefetched
+    ? requestedMessageIds.map((id) => prefetchedMessageById.get(id)!)
+    : []
+  const initialProfileIds = [
+    ...new Set([
+      viewerId,
+      ...(input.profileIds ?? []),
+      ...prefetchedRequestedMessages.map((row) => row.authorId),
+    ]),
+  ]
+
+  const canBatch =
+    typeof db.batch === "function"
+    && typeof queries.communityBatchReads?.batchReadResourceBundle === "function"
+  let messageRows: ApiPrefetchedBundleMessage[]
+  let serverRows: Awaited<ReturnType<typeof queries.communityServer.listUserServerSummariesByIds>>
+  let membershipRows: Awaited<
+    ReturnType<typeof queries.communityChannel.listChannelMembershipsForUserInChannels>
+  >
+  let categories: Awaited<ReturnType<typeof queries.communityCategory.getCategoriesByIds>>
+  let dmPeerRows: Awaited<ReturnType<typeof queries.communityDm.listOtherDmAccessMembers>>
+  let initialProfiles: Awaited<ReturnType<typeof readCommunityResourceProfiles>>
+  let prefetchedContext: ApiPrefetchedMessageContext | undefined
+
+  if (canBatch) {
+    const batched = await queries.communityBatchReads.batchReadResourceBundle(db, {
+      viewerId,
+      allowedChannelIds: allowedIds,
+      messageIdsToFetch: missingMessageIds,
+      serverIds: requestedServerIds,
+      categoryIds,
+      dmIds,
+      initialProfileIds,
+      ...(allMessagesPrefetched
+        ? {
+            contextMessageIds: prefetchedRequestedMessages.map((row) => row.id),
+            contextReplyToIds: prefetchedRequestedMessages.flatMap((row) =>
+              row.replyToId ? [row.replyToId] : [],
+            ),
+          }
+        : {}),
+    })
+    const fetchedMsgById = new Map(batched.messageRows.map((row) => [row.id, row] as const))
+    messageRows = allMessagesPrefetched
+      ? prefetchedRequestedMessages
+      : requestedMessageIds.flatMap((id) => {
+          const row = prefetchedMessageById.get(id) ?? fetchedMsgById.get(id)
+          return row ? [row] : []
+        })
+    serverRows = batched.serverRows
+    membershipRows = batched.membershipRows
+    categories = batched.categories
+    dmPeerRows = batched.dmPeerRows
+    initialProfiles = batched.initialProfiles
+    if (allMessagesPrefetched) {
+      prefetchedContext = {
+        attachments: batched.contextAttachments,
+        reactionsByMessage: batched.contextReactionsByMessage,
+        replyRows: batched.contextReplyRows,
+      }
+    }
+  } else {
+    const [
+      fetchedMessages,
+      fetchedServers,
+      fetchedMemberships,
+      fetchedCategories,
+      fetchedDmPeers,
+      fetchedProfiles,
+    ] = await Promise.all([
+      missingMessageIds.length > 0
+        ? queries.communityMessage.getMessagesByIdsInChannels(db, missingMessageIds, allowedIds)
+        : Promise.resolve([]),
       requestedServerIds.length
         ? typeof queries.communityServer.listUserServerSummariesByIds === "function"
           ? queries.communityServer.listUserServerSummariesByIds(db, viewerId, requestedServerIds)
@@ -95,9 +177,23 @@ export async function readCommunityResourceBundle(
         : Promise.resolve([]),
       readCommunityResourceProfiles(db, initialProfileIds),
     ])
+    const fetchedMsgById = new Map(fetchedMessages.map((row) => [row.id, row] as const))
+    messageRows = allMessagesPrefetched
+      ? prefetchedRequestedMessages
+      : requestedMessageIds.flatMap((id) => {
+          const row = prefetchedMessageById.get(id) ?? fetchedMsgById.get(id)
+          return row ? [row] : []
+        })
+    serverRows = fetchedServers
+    membershipRows = fetchedMemberships
+    categories = fetchedCategories
+    dmPeerRows = fetchedDmPeers
+    initialProfiles = fetchedProfiles
+  }
   if (input.messageIds?.some((id) => !messageRows.some((row) => row.id === id))) {
     throw new Error("Requested message resource missing from scope")
   }
+  const messageReplyIds = messageRows.flatMap((row) => (row.replyToId ? [row.replyToId] : []))
   const resolvedMessages =
     messageRows.length > 0
       ? await loadApiMessageContext(
@@ -105,12 +201,16 @@ export async function readCommunityResourceBundle(
           viewerId,
           messageRows.map((row) => row.id),
           () =>
-            queries.communityMessage.getMessagesByIdsInChannels(
-              db,
-              messageRows.flatMap((row) => (row.replyToId ? [row.replyToId] : [])),
-              allowedIds,
-            ),
-          { skipEmpty: true, rootMessages: messageRows },
+            messageReplyIds.length > 0
+              ? queries.communityMessage.getMessagesByIdsInChannels(db, messageReplyIds, allowedIds)
+              : Promise.resolve([]),
+          {
+            skipEmpty: true,
+            rootMessages: messageRows,
+            ...(prefetchedContext
+              ? { prefetchedContext }
+              : { replyTarget: { replyIds: messageReplyIds, channelIds: allowedIds } }),
+          },
         ).then((context) => {
           const mapped = messageRows.map((row) =>
             mapMessageForApi(

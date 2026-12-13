@@ -3132,8 +3132,7 @@ html[data-community-startup-active] body {
   font-weight: 600;
 }
 
-[data-work-prose] [data-community-message-body] .message-markdown-blocks :is(p, blockquote, h1, h2, h3, h4, h5, h6):not([data-streamdown="mermaid-block"] *),
-[data-work-prose] [data-community-message-body] .message-markdown-blocks :is(ul, ol, li):not(:has([data-html-preview], [data-message-block-wrapper="code"], [data-streamdown="code-block"], [data-streamdown="table-wrapper"], [data-streamdown="mermaid-block"], pre, table)) {
+[data-work-prose] [data-community-message-body] .message-markdown-blocks :is(p, blockquote, h1, h2, h3, h4, h5, h6):not([data-streamdown="mermaid-block"] *) {
   max-width: 72ch;
 }
 

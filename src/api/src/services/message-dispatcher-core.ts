@@ -366,14 +366,15 @@ export async function hydrateBrowserMessage(
   attachmentPiiOwnerById?: Record<string, string>
 }> {
   const { message, channel, attachments, clientNonce, replyTargetPromise } = core
+  const canHaveApprovalCards = channel.type === "dm" || channel.type === "work_thread"
   const creationRequestPromise =
-    channel.type === "dm" && message.type === "bot_creation_request"
+    canHaveApprovalCards && message.type === "bot_creation_request"
       ? queries.communityBotCreation
           .hydrateCreationRequestsForDmMessages(db, [message.id], message.authorId)
           .then((map) => map.get(message.id))
       : Promise.resolve(undefined)
   const serverSetupRequestPromise =
-    channel.type === "dm" && message.type === "server_setup_request"
+    canHaveApprovalCards && message.type === "server_setup_request"
       ? queries.communityServerSetup
           .hydrateServerSetupRequestsForDmMessages(db, [message.id], message.authorId)
           .then((map) => map.get(message.id))
