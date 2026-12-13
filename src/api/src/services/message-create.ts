@@ -90,7 +90,7 @@ async function hydrateStoredAttachments(
   }))
 }
 
-async function getCommunityMessageReplay(params: {
+export async function getCommunityMessageReplay(params: {
   db: Database
   authorId: string
   channelId: string

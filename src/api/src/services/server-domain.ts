@@ -39,7 +39,11 @@ export interface ApiJoinedSetupMember {
 
 export async function createServerForUser(
   req: Request,
-  deps: ApiFanoutDeps & { userId: string },
+  deps: ApiFanoutDeps & {
+    userId: string
+    beforeCreate?: () => Promise<Response | null>
+    onCreated?: (server: { id: string; name: string; discriminator: string }) => void
+  },
 ): Promise<Response> {
   let body: { name?: unknown; description?: unknown }
   try {
@@ -80,11 +84,16 @@ export async function createServerForUser(
     description = body.description
   }
 
+  const denied = await deps.beforeCreate?.()
+  if (denied) return denied
+
   const { server, ownerMember } = await queries.communityServer.createServer(deps.db, {
     name,
     description,
     ownerId: deps.userId,
   })
+
+  deps.onCreated?.(server)
 
   void fanOutToServerMembers(deps, server.id, {
     type: WS_EVENTS.MEMBER_JOIN,
