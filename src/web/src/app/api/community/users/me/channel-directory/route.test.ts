@@ -7,7 +7,7 @@ const readResourceBundle = vi.fn()
 vi.mock("@/lib/community/server/attention-resources.server", () => ({ readCommunityResourceBundle: (...args: unknown[]) => readResourceBundle(...args) }))
 const db = { scoped: true }
 
-vi.mock("@/lib/db", () => ({ getPrimaryDb: vi.fn(() => db) }))
+vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => db), getPrimaryDb: vi.fn(() => db) }))
 
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityChannel: { listChannelRefDirectoryForUser: (...args: unknown[]) => listChannelRefDirectoryForUser(...args) },

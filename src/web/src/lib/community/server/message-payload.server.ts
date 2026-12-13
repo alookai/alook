@@ -1,9 +1,5 @@
 
-<<<<<<< HEAD
-import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, communityMessageProfileIds, DECISION_CARD_MESSAGE_TYPE, hasPiiAttachmentMetadata, parsePiiAttachmentFiltersJson, queries, stripPiiFilterMetadataFromAttachment, stripPiiRedactionFilterMetadataFromEmbeds, type CommunityContract, type Database, type MentionType, type CommunityMessageResource, type CommunityMessageAttachment } from "@alook/shared"
-=======
-import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, communityMessageProfileIds, DECISION_CARD_MESSAGE_TYPE, queries, stripPiiRedactionFilterMetadataFromEmbeds, type CommunityContract, type CommunityResourceProfile, type Database, type MentionType, type CommunityMessageResource, type CommunityMessageAttachment } from "@alook/shared"
->>>>>>> fc98a6644 (perf(api): Issue #364 Wave 3 — RateLimitDO hot window, waitUntil broadcasts, and O(1) write/CLI/daemon paths)
+import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, communityMessageProfileIds, DECISION_CARD_MESSAGE_TYPE, hasPiiAttachmentMetadata, parsePiiAttachmentFiltersJson, queries, stripPiiFilterMetadataFromAttachment, stripPiiRedactionFilterMetadataFromEmbeds, type CommunityContract, type CommunityResourceProfile, type Database, type MentionType, type CommunityMessageResource, type CommunityMessageAttachment } from "@alook/shared"
 import type { BotCreationPayload, BotTriggerRequestPayload, FriendApprovalPayload, ServerSetupPayload } from "@alook/shared"
 
 import { readCommunityResourceProfiles, type CommunityResourceProfileReader } from "./resource-profiles.server"
@@ -80,8 +76,10 @@ export type ApiMessageContext = {
   prefetchedProfiles?: CommunityResourceProfile[]
 }
 
+type MessageAttachmentRow = Parameters<typeof groupAttachments>[0][number] & { uploaderOwnerUserId?: string | null }
+
 export type PrefetchedMessageContext = {
-  attachments: Parameters<typeof groupAttachments>[0]
+  attachments: MessageAttachmentRow[]
   reactionsByMessage: Record<string, Reaction[] | undefined>
   replyRows: Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>>
 }
@@ -142,7 +140,7 @@ export async function loadApiMessageContext(db: Database, userId: string, ids: s
   const includeRootAttachments = !skipRoot
   const includeRootReactions = options.rootReactions !== false && !skipRoot
 
-  let attachments: Parameters<typeof groupAttachments>[0]
+  let attachments: MessageAttachmentRow[]
   let rootReactionsByMessage: Record<string, Reaction[] | undefined>
   let replyRows: Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>>
   let prefetchedProfiles: CommunityResourceProfile[] | undefined
@@ -197,7 +195,7 @@ export async function loadApiMessageContext(db: Database, userId: string, ids: s
   const cardRows = [...new Map([...(options.rootMessages ?? []), ...related].map(row => [row.id, row])).values()]
   const questionCardIds = cardRows.filter(row => row.type === DECISION_CARD_MESSAGE_TYPE).map(row => row.id)
   const relatedMediaPromise = relatedIds.length === 0
-    ? Promise.resolve({ attachments: [] as Parameters<typeof groupAttachments>[0], reactionsByMessage: {} as Record<string, Reaction[] | undefined> })
+    ? Promise.resolve({ attachments: [] as MessageAttachmentRow[], reactionsByMessage: {} as Record<string, Reaction[] | undefined> })
     : canBatch
       ? queries.communityBatchReads.batchLoadMessageContext(db, {
           viewerId: userId,

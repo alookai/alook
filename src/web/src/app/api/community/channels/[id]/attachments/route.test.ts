@@ -319,6 +319,30 @@ describe("POST /api/community/channels/[id]/attachments — bot arm (folds attac
     expect(mockHandleAttachmentUpload).not.toHaveBeenCalled()
     expect(mockCreateAttachment).not.toHaveBeenCalled()
   })
+  it("4A: overlaps bot target authorization with rate limit while keeping 429 precedence before storage", async () => {
+    let rateResolved = false
+    let targetStartedBeforeRateResolved = false
+    let resolveRate!: (v: { allowed: false; retryAfterSec: number }) => void
+    vi.mocked(checkRateLimit).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRate = resolve
+        }),
+    )
+    mockResolveServerByNameForMember.mockImplementationOnce(async () => {
+      targetStartedBeforeRateResolved = !rateResolved
+      rateResolved = true
+      resolveRate({ allowed: false, retryAfterSec: 7 })
+      return []
+    })
+
+    const res = await POST(botReq("/studio#0042/general", { Authorization: "Bearer crk_abc" }), botCtx)
+    expect(targetStartedBeforeRateResolved).toBe(true)
+    expect(res.status).toBe(429)
+    expect(res.headers.get("Retry-After")).toBe("7")
+    expect(mockHandleAttachmentUpload).not.toHaveBeenCalled()
+    expect(mockCreateAttachment).not.toHaveBeenCalled()
+  })
 })
 
 describe("POST /api/community/channels/[id]/attachments — human arm (re-homes channels/[id]/upload)", () => {

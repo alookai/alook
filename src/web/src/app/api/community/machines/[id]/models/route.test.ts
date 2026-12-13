@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 const mocks = vi.hoisted(() => ({ machine: vi.fn(), actor: { kind: "human", userId: "owner", ownerUserId: "owner" } }))
-vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({ primary: true }) }))
+vi.mock("@/lib/db", () => ({ getDb: () => ({ read: true }), getPrimaryDb: () => ({ primary: true }) }))
 vi.mock("@alook/shared", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@alook/shared")>()
   return { ...actual, queries: { ...actual.queries, communityBot: { ...actual.queries.communityBot, getMachineForOwner: mocks.machine } } }
@@ -13,7 +13,7 @@ beforeEach(() => { vi.clearAllMocks(); mocks.actor = { kind: "human", userId: "o
 it.each(["human", "bot"])("scopes the existing %s model read to the human owner", async (kind) => {
   mocks.actor = { kind, userId: kind === "bot" ? "bot" : "owner", ownerUserId: "owner" }
   const response = await GET(request(), { params: { id: "m1" } })
-  expect(mocks.machine).toHaveBeenCalledExactlyOnceWith({ primary: true }, "m1", "owner")
+  expect(mocks.machine).toHaveBeenCalledExactlyOnceWith({ read: true }, "m1", "owner")
   expect(await response.json()).toMatchObject({ machineId: "m1", backendId: "codex", source: "stored_report", models: null })
 })
 it("retains owner, online and installed-backend guards", async () => {

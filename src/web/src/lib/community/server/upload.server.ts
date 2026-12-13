@@ -312,10 +312,25 @@ export async function handleAttachmentUpload(
     }
   }
 
-  const key = await putAttachmentContent(env.COMMUNITY_MEDIA, file, "attachments")
-  const thumbnailR2Key = thumbnail
-    ? await putAttachmentContent(env.COMMUNITY_MEDIA, thumbnail, "attachment-thumbnails")
-    : null
+  let key: string
+  let thumbnailR2Key: string | null = null
+  if (thumbnail) {
+    // Upload original and thumbnail concurrently to save one R2 RTT.
+    // `allSettled` ensures both in-flight R2 writes settle cleanly before
+    // rethrowing on partial failure (no dangling promise or unhandled rejection).
+    // Never delete content-addressed sha256 objects here: they may already be
+    // referenced by another committed attachment; unreferenced blobs are GC'd safely.
+    const [mainResult, thumbResult] = await Promise.allSettled([
+      putAttachmentContent(env.COMMUNITY_MEDIA, file, "attachments"),
+      putAttachmentContent(env.COMMUNITY_MEDIA, thumbnail, "attachment-thumbnails"),
+    ])
+    if (mainResult.status === "rejected") throw mainResult.reason
+    if (thumbResult.status === "rejected") throw thumbResult.reason
+    key = mainResult.value
+    thumbnailR2Key = thumbResult.value
+  } else {
+    key = await putAttachmentContent(env.COMMUNITY_MEDIA, file, "attachments")
+  }
 
   return {
     ok: true,
@@ -506,15 +521,43 @@ export function handleBotAvatarUpload(
 
 export async function runAttachmentUpload(
   req: NextRequest,
-  ctx: AuthContext & { params?: Record<string, string> },
+  ctx: AuthContext & {
+    params?: Record<string, string>
+    rateLimitPromise?: Promise<{ allowed: true } | { allowed: false; retryAfterSec: number }>
+  },
 ): Promise<NextResponse> {
   const id = ctx.params?.id
-  if (!id) return writeError("missing channel id", 400)
+  if (!id) {
+    if (ctx.rateLimitPromise) {
+      const rate = await ctx.rateLimitPromise
+      if (!rate.allowed) {
+        return NextResponse.json(
+          { error: "Upload limit reached. Try again shortly." },
+          { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } },
+        )
+      }
+    }
+    return writeError("missing channel id", 400)
+  }
 
   // This authorization is read-before-write. Use the primary so an immediately
   // preceding unfriend/block cannot be hidden by replica lag.
+  // Overlap the D1 primary access check with the DO rate-limit check when
+  // supplied by the route, preserving exact 429-before-403-before-storage precedence.
   const db = getPrimaryDb(ctx.env.DB)
-  const auth = await requireMessageSurfaceCommunicationAccess(db, id, ctx.userId)
+  const [rateSettled, authSettled] = await Promise.allSettled([
+    ctx.rateLimitPromise ?? Promise.resolve({ allowed: true as const }),
+    requireMessageSurfaceCommunicationAccess(db, id, ctx.userId),
+  ])
+  if (rateSettled.status === "rejected") throw rateSettled.reason
+  if (!rateSettled.value.allowed) {
+    return NextResponse.json(
+      { error: "Upload limit reached. Try again shortly." },
+      { status: 429, headers: { "Retry-After": String(rateSettled.value.retryAfterSec) } },
+    )
+  }
+  if (authSettled.status === "rejected") throw authSettled.reason
+  const auth = authSettled.value
   if (!auth.ok) return writeError(auth.error, auth.status)
 
   if (auth.value.surface !== "dm") {

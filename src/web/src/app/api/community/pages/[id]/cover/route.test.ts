@@ -2,7 +2,9 @@ import { beforeEach, expect, it, vi } from "vitest"
 import { NextRequest, NextResponse } from "next/server"
 const m = vi.hoisted(() => ({ actor: { kind: "bot", userId: "creator", ownerUserId: "owner" }, readable: vi.fn(), own: vi.fn(), get: vi.fn(), put: vi.fn(), remove: vi.fn(), host: vi.fn() }))
 const env = { DB: {}, COMMUNITY_MEDIA: { get: m.get, put: m.put, delete: m.remove }, ALOOK_PAGE_HOST: { fetch: m.host } }
-vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({}) }))
+const readDb = { mode: "read" }
+const primaryDb = { mode: "primary" }
+vi.mock("@/lib/db", () => ({ getDb: () => readDb, getPrimaryDb: () => primaryDb }))
 vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: { resolve: async () => ({ context: { userId: "reader", env } }) } }))
 vi.mock("@/lib/middleware/community-actor", () => ({ communityActorPolicy: () => ({ resolve: async () => ({ context: { actor: m.actor, env } }) }), requireBot: (a: { kind: string }) => a.kind === "bot" ? { ok: true, bot: m.actor } : { ok: false, response: NextResponse.json({}, { status: 403 }) } }))
 vi.mock("@alook/shared", async () => { const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared"); return { ...actual, queries: { ...actual.queries, communityPage: { getReadablePage: (...a: unknown[]) => m.readable(...a), getOwnedPage: (...a: unknown[]) => m.own(...a) } } } })
@@ -14,7 +16,7 @@ const put = (data: Uint8Array = png, type = "image/png") => new NextRequest(read
 beforeEach(() => { vi.clearAllMocks(); m.actor.kind = "bot"; m.readable.mockResolvedValue({ id: "page_cover" }); m.own.mockResolvedValue({ id: "page_cover" }); m.get.mockImplementation(async () => ({ body: new Response(png).body, customMetadata: { sha256: "revision" }, httpMetadata: { contentType: "image/png" } })) })
 it("reads source-authorized R2 bytes with private revalidation and no host request", async () => {
  const result = await GET(read(), context)
- expect(m.readable).toHaveBeenCalledWith({}, "page_cover", "reader", "source"); expect(m.get).toHaveBeenCalledWith("page-covers/page_cover")
+ expect(m.readable).toHaveBeenCalledWith(readDb, "page_cover", "reader", "source"); expect(m.get).toHaveBeenCalledWith("page-covers/page_cover")
  expect(Buffer.from(await result.arrayBuffer())).toEqual(png); expect(result.headers.get("cache-control")).toBe("private, no-cache"); expect(result.headers.get("content-type")).toBe("image/png"); expect(result.headers.get("x-content-type-options")).toBe("nosniff"); expect(m.host).not.toHaveBeenCalled()
 })
 it("checks revocation before 304 and refuses inaccessible or missing covers", async () => {
@@ -40,4 +42,19 @@ it("cleans a cover uploaded concurrently with Page deletion", async () => {
  m.own.mockResolvedValueOnce({ id: "page_cover" }).mockResolvedValueOnce(null)
  expect((await PUT(put(), context)).status).toBe(404); expect(m.remove).toHaveBeenCalledWith("page-covers/page_cover")
  expect(m.put.mock.invocationCallOrder[0]).toBeLessThan(m.remove.mock.invocationCallOrder[0]!)
+})
+it("falls back to primary on replica miss so newly published Page covers do not 404", async () => {
+ m.readable.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "page_cover" })
+ const result = await GET(read(), context)
+ expect(result.status).toBe(200)
+ expect(m.readable).toHaveBeenNthCalledWith(1, readDb, "page_cover", "reader", "source")
+ expect(m.readable).toHaveBeenNthCalledWith(2, primaryDb, "page_cover", "reader", "source")
+
+ m.readable.mockReset(); m.own.mockReset()
+ m.readable.mockResolvedValue(null)
+ m.own.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "page_cover" })
+ const ownerResult = await GET(read(undefined, ""), context)
+ expect(ownerResult.status).toBe(200)
+ expect(m.own).toHaveBeenNthCalledWith(1, readDb, "page_cover", "reader")
+ expect(m.own).toHaveBeenNthCalledWith(2, primaryDb, "page_cover", "reader")
 })

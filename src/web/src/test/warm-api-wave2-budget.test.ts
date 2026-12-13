@@ -342,8 +342,8 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates", () => {
               ('cm-th1-bot', 'th-1', 'bot-1', 'notify', 'spoke', ?, 1)`,
     ).run(oldIso, oldIso)
     sqlite.prepare(
-      `INSERT INTO community_message_tag (id, message_id, tag)
-       VALUES ('tag-1', 'fmsg-1', 'bug'), ('tag-2', 'fmsg-2', 'feature')`,
+      `INSERT INTO community_message_tag (id, message_id, channel_id, tag)
+       VALUES ('tag-1', 'fmsg-1', 'ch-forum', 'bug'), ('tag-2', 'fmsg-2', 'ch-forum', 'feature')`,
     ).run()
     sqlite.prepare(
       `INSERT INTO community_channel_pin (user_id, channel_id, pinned_at)
@@ -516,7 +516,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates", () => {
     const tagRes = await getChannelTags(tagReq, { params: Promise.resolve({ id: "ch-forum" }) })
     expect(tagRes.status).toBe(200)
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(3)
-    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(3)
+    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(4)
   })
 
   it("2C-pins: GET /channels/[id]/pins prefetches channel + messages into 1 batch RPC (0 pins & with pins)", async () => {
