@@ -1384,7 +1384,7 @@
 }
 
 .footer {
-  padding-block: 32px;
+  padding-block: 48px 0;
   background: var(--landing-section-bg);
 }
 
@@ -1394,14 +1394,20 @@ main.page > .footer {
 
 .footerLayout {
   display: grid;
-  gap: 12px;
+  grid-template-columns: minmax(220px, 280px) auto;
+  align-items: start;
+  justify-content: space-between;
+  max-width: 1040px;
+  margin-inline: auto;
+  gap: 40px clamp(40px, 5vw, 72px);
 }
 
 .footerPrimary {
-  display: grid;
-  grid-template-columns: minmax(164px, 1fr) minmax(0, auto) minmax(164px, 1fr);
-  align-items: center;
-  gap: 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  gap: 16px;
 }
 
 .footerBrand {
@@ -1411,13 +1417,15 @@ main.page > .footer {
 }
 
 .footerSlogan {
-  /* Bold sans that scales with its space; links stay light (Gus #2411, #2413). */
   color: var(--landing-text);
   font-family: var(--font-sans);
-  font-size: clamp(0.8rem, 0.5rem + 0.8vw, 1.25rem);
-  font-weight: 800;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.45;
   letter-spacing: -0.015em;
-  text-align: center;
+  text-align: left;
+  text-wrap: balance;
+  max-width: 24ch;
 }
 
 .footerSlogan [data-slot="hand-accent"] {
@@ -1425,40 +1433,76 @@ main.page > .footer {
 }
 
 .footerNavigation {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(4, max-content);
+  align-items: start;
   min-width: 0;
+  gap: 32px clamp(32px, 3.5vw, 52px);
+}
+
+.footerColumn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  gap: 6px;
+}
+
+.footerColumnTitle {
+  margin: 0;
+  color: var(--landing-text);
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  text-transform: none;
+}
+
+.footerColumnList {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: calc(100% + 12px);
+  margin: 0;
+  margin-inline-start: -12px;
+  padding: 0;
+  list-style: none;
+}
+
+.footerColumnList li {
   max-width: 100%;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  justify-self: center;
-  /* Wrapped rows stay one tight group (Gus #2421). */
-  gap: 0 20px;
 }
 
 .footerNavigation a {
   display: inline-flex;
-  min-height: 44px;
+  min-height: 36px;
+  max-width: 100%;
   align-items: center;
   color: var(--landing-text-muted) !important;
   font-family: var(--font-sans) !important;
   font-size: 15px;
   font-weight: 400 !important;
+  line-height: 1.35;
+  white-space: normal;
 }
 
-.footerNavigation a:hover {
-  color: var(--landing-text);
+@media (hover: hover) and (pointer: fine) {
+  .footerNavigation a:hover {
+    color: var(--landing-text) !important;
+  }
 }
 
 .footerSocialGroup {
-  justify-self: end;
+  justify-self: start;
+  margin-top: 4px;
 }
 
 .footerSocials {
   display: flex;
   align-items: center;
-  justify-self: end;
-  gap: 16px;
+  margin-inline-start: -12px;
+  gap: 4px;
   color: var(--landing-accent);
 }
 
@@ -1474,17 +1518,19 @@ main.page > .footer {
     transform 150ms ease-out;
 }
 
-.footerSocials a:hover {
-  color: var(--landing-accent-dim);
-  transform: translateY(-2px);
-}
+@media (hover: hover) and (pointer: fine) {
+  .footerSocials a:hover {
+    color: var(--landing-accent-dim);
+    transform: translateY(-2px);
+  }
 
-.footerSocials a:hover::after {
-  content: "";
-  position: absolute;
-  inset-inline: 0;
-  bottom: -3px;
-  height: 4px;
+  .footerSocials a:hover::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    bottom: -3px;
+    height: 4px;
+  }
 }
 
 .footerSocials a:focus-visible {
@@ -1493,12 +1539,50 @@ main.page > .footer {
 }
 
 @media (min-width: 640px) and (max-width: 1099px) {
+  .footerLayout {
+    grid-template-columns: 1fr;
+    justify-content: stretch;
+    gap: 32px;
+  }
+
+  .footerNavigation {
+    grid-template-columns: repeat(4, max-content);
+    justify-content: space-between;
+    width: 100%;
+    gap: 28px 16px;
+  }
+
   .footerPrimary {
-    gap: 24px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px 24px;
   }
 
   .footerSlogan {
     min-width: 0;
+    max-width: none;
+  }
+
+  .footerSocialGroup {
+    margin-top: 0;
+  }
+
+  .footerSocials {
+    margin-inline-start: 0;
+  }
+
+  @media (max-width: 767px) {
+    .footerPrimary {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 12px;
+    }
+
+    .footerSocials {
+      margin-inline-start: -12px;
+    }
   }
 
   .hero {
@@ -1847,23 +1931,44 @@ main.page > .footer {
   }
 
   .footer {
-    padding-block: 32px;
+    padding-block: 40px 0;
+  }
+
+  .footerLayout {
+    grid-template-columns: 1fr;
+    justify-content: stretch;
+    gap: 32px;
   }
 
   .footerPrimary {
-    grid-template-columns: 1fr;
+    flex-direction: column;
+    align-items: flex-start;
     gap: 12px;
   }
 
   .footerSlogan {
     min-width: 0;
-    justify-self: center;
-    white-space: nowrap;
+    max-width: 100%;
+    white-space: normal;
   }
 
   .footerBrand,
   .footerSocialGroup {
-    justify-self: center;
+    justify-self: start;
+  }
+
+  .footerNavigation {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 28px 16px;
+  }
+
+  .footerColumn {
+    gap: 4px;
+  }
+
+  .footerColumnTitle {
+    font-size: 0.875rem;
   }
 }
 
@@ -2187,11 +2292,10 @@ main.page > .footer {
 
 @media (max-width: 639px) {
   .footerNavigation a {
-    min-height: 40px;
+    min-height: 44px;
     font-size: 14px;
   }
 
-  /* On phones the slogan leads the footer; it is not the smallest text. */
   .footerSlogan {
     max-width: 100%;
     font-size: 15px;
@@ -2313,6 +2417,10 @@ main.page > .footer {
   .footer {
     background: var(--landing-bg);
     padding-bottom: max(24px, env(safe-area-inset-bottom, 0px));
+  }
+
+  main.page > .footer {
+    background: var(--landing-section-bg);
   }
 
   .footerWordmark {

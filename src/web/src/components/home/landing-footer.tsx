@@ -7,7 +7,7 @@ import { BRAND_SLOGAN } from "@/lib/brand-copy"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Badge } from "@/components/ui/badge"
 import { tid } from "@/lib/community/testids"
-import { MARKETING_FOOTER_LINKS, MARKETING_SITE_LINK_CLASS_NAME, MARKETING_SITE_LINK_STYLE } from "./marketing-site-links"
+import { MARKETING_FOOTER_COLUMNS, MARKETING_SITE_LINK_CLASS_NAME, MARKETING_SITE_LINK_STYLE } from "./marketing-site-links"
 import styles from "./landing-page.module.css"
 
 const FOOTER_ACCENT = "Team and Friends"
@@ -46,23 +46,45 @@ function FooterSocialLinks() {
 export function LandingFooter({ zone = "main" }: { zone?: PublicZone }) {
   return (
       <footer className={`${technostalgia.theme} ${styles.footer}`}>
-        <div className={`${styles.siteContainer} ${styles.footerLayout}`} data-testid={tid.landingFooterContainer}>
-          <div className={styles.footerPrimary}>
-            <div className={styles.footerBrand} data-testid={tid.landingFooterBrand}>
-              <Brand zone={zone} />
+        <div className={styles.siteContainer} data-testid={tid.landingFooterContainer}>
+          <div className={styles.footerLayout}>
+            <div className={styles.footerPrimary}>
+              <div className={styles.footerBrand} data-testid={tid.landingFooterBrand}>
+                <Brand zone={zone} />
+              </div>
+              <p className={styles.footerSlogan} data-testid={tid.landingFooterSlogan}>
+                {BRAND_SLOGAN.replace(FOOTER_ACCENT, "")}<HandAccent>{FOOTER_ACCENT}</HandAccent>
+              </p>
+              <div className={styles.footerSocialGroup} data-testid={tid.landingFooterSocial}>
+                <FooterSocialLinks />
+              </div>
             </div>
-            <p className={styles.footerSlogan} data-testid={tid.landingFooterSlogan}>
-              {BRAND_SLOGAN.replace(FOOTER_ACCENT, "")}<HandAccent>{FOOTER_ACCENT}</HandAccent>
-            </p>
-            <div className={styles.footerSocialGroup} data-testid={tid.landingFooterSocial}>
-              <FooterSocialLinks />
-            </div>
+            <nav className={styles.footerNavigation} aria-label="Footer navigation" data-testid={tid.landingFooterNavigation}>
+              {MARKETING_FOOTER_COLUMNS.map((column) => {
+                const headingId = `footer-col-${column.title.toLowerCase()}`
+                return (
+                  <div key={column.title} className={styles.footerColumn} role="group" aria-labelledby={headingId}>
+                    <p id={headingId} className={styles.footerColumnTitle}>{column.title}</p>
+                    <ul className={styles.footerColumnList}>
+                      {column.links.map((link) => (
+                        <li key={link.href}>
+                          <ZoneLink
+                            href={link.href}
+                            zone={zone}
+                            prefetch={false}
+                            className={MARKETING_SITE_LINK_CLASS_NAME}
+                            style={MARKETING_SITE_LINK_STYLE}
+                          >
+                            {link.label}
+                          </ZoneLink>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )
+              })}
+            </nav>
           </div>
-          <nav className={styles.footerNavigation} aria-label="Footer navigation" data-testid={tid.landingFooterNavigation}>
-            {MARKETING_FOOTER_LINKS.map((link) => (
-              <ZoneLink key={link.href} href={link.href} zone={zone} className={MARKETING_SITE_LINK_CLASS_NAME} style={MARKETING_SITE_LINK_STYLE}>{link.label}</ZoneLink>
-            ))}
-          </nav>
         </div>
         {/* The footer's memory point (Gus #2419): the wordmark set huge, like
             the maker's name moulded into the bottom of an old machine. */}
