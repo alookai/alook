@@ -228,4 +228,283 @@ describe("alook-api workerd runtime", () => {
     )
     expect(humanChannels.status).toBe(404)
   })
+
+  it("executes server CRUD, idempotency replay, category reorder, R2 icon 307/200/304/HEAD, and server delete cleanup in workerd", async () => {
+    const primaryDb = getPrimaryDb(runtimeEnv.DB)
+    const owner = await queries.user.createUser(primaryDb, {
+      name: "RuntimeOwner",
+      email: `${crypto.randomUUID()}@runtime.test`,
+    })
+    const token = `rt_srv_${crypto.randomUUID()}`
+    const nowIso = new Date().toISOString()
+    await primaryDb.insert(schema.session).values({
+      id: `rt_sess_${crypto.randomUUID()}`,
+      userId: owner.id,
+      token,
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+    const cookie = await signSessionCookie(token, runtimeEnv.BETTER_AUTH_SECRET)
+    const contractHeaders = {
+      Cookie: cookie,
+      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+    }
+
+    const idempotencyKey = `srv-${crypto.randomUUID()}`
+    const createBody = JSON.stringify({ name: "runtime-lab", description: "Workerd test" })
+    const createdRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/servers", {
+        method: "POST",
+        headers: {
+          ...contractHeaders,
+          "Content-Type": "application/json",
+          "Idempotency-Key": idempotencyKey,
+        },
+        body: createBody,
+      }),
+    )
+    expect(createdRes.status).toBe(201)
+    const createdJson = (await createdRes.json()) as { server: { id: string } }
+    const serverId = createdJson.server.id
+
+    const replayRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/servers", {
+        method: "POST",
+        headers: {
+          ...contractHeaders,
+          "Content-Type": "application/json",
+          "Idempotency-Key": idempotencyKey,
+        },
+        body: createBody,
+      }),
+    )
+    expect(replayRes.status).toBe(201)
+    expect(replayRes.headers.get("Idempotency-Replayed")).toBe("true")
+    await expect(replayRes.json()).resolves.toEqual(createdJson)
+
+    const cat1Res = await worker.fetch(
+      new Request(`https://alook.ai/api/community/servers/${serverId}/categories`, {
+        method: "POST",
+        headers: { ...contractHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Alpha" }),
+      }),
+    )
+    expect(cat1Res.status).toBe(201)
+    const cat1 = ((await cat1Res.json()) as { category: { id: string } }).category
+
+    const cat2Res = await worker.fetch(
+      new Request(`https://alook.ai/api/community/servers/${serverId}/categories`, {
+        method: "POST",
+        headers: { ...contractHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Beta" }),
+      }),
+    )
+    expect(cat2Res.status).toBe(201)
+    const cat2 = ((await cat2Res.json()) as { category: { id: string } }).category
+
+    const reorderRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/servers/${serverId}/categories/reorder`, {
+        method: "PATCH",
+        headers: { ...contractHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ categoryIds: [cat2.id, cat1.id] }),
+      }),
+    )
+    expect(reorderRes.status).toBe(200)
+
+    const listCatRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/servers/${serverId}/categories`, {
+        headers: contractHeaders,
+      }),
+    )
+    expect(listCatRes.status).toBe(200)
+    const listCatJson = (await listCatRes.json()) as {
+      categories: Array<{ id: string; serverId: string; position: number }>
+    }
+    const reorderedSubset = listCatJson.categories.filter(
+      (cat) => cat.id === cat1.id || cat.id === cat2.id,
+    )
+    expect(reorderedSubset.map((cat) => [cat.id, cat.serverId, cat.position])).toEqual([
+      [cat2.id, serverId, 0],
+      [cat1.id, serverId, 1],
+    ])
+
+    const iconForm = new FormData()
+    const iconBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    iconForm.append("file", new File([iconBytes], "server.png", { type: "image/png" }))
+    const iconUpload = await worker.fetch(
+      new Request(`https://alook.ai/api/community/servers/${serverId}/icon`, {
+        method: "POST",
+        headers: contractHeaders,
+        body: iconForm,
+      }),
+    )
+    expect(iconUpload.status).toBe(200)
+    const { url: iconUrl } = (await iconUpload.json()) as { url: string }
+    const iconKey = new URL(`https://alook.ai${iconUrl}`).searchParams.get("v")!
+    r2KeysToClean.push(iconKey)
+
+    const staleRedirect = await worker.fetch(
+      new Request(`https://alook.ai/api/community/servers/${serverId}/icon?v=wrong`, {
+        headers: { Cookie: cookie },
+        redirect: "manual",
+      }),
+    )
+    expect(staleRedirect.status).toBe(307)
+    expect(staleRedirect.headers.get("Location")).toBe(iconUrl)
+
+    const freshIcon = await worker.fetch(
+      new Request(`https://alook.ai${iconUrl}`, { headers: { Cookie: cookie } }),
+    )
+    expect(freshIcon.status).toBe(200)
+    const etag = freshIcon.headers.get("ETag")!
+    expect(etag.startsWith('"')).toBe(true)
+    expect(freshIcon.headers.get("Vary")).toBe("Authorization, X-Alook-Bot-Id")
+    expect(new Uint8Array(await freshIcon.arrayBuffer())).toEqual(iconBytes)
+
+    const notModifiedIcon = await worker.fetch(
+      new Request(`https://alook.ai${iconUrl}`, {
+        headers: { Cookie: cookie, "If-None-Match": `W/${etag}` },
+      }),
+    )
+    expect(notModifiedIcon.status).toBe(304)
+    expect(notModifiedIcon.body).toBeNull()
+
+    const headIcon = await worker.fetch(
+      new Request(`https://alook.ai${iconUrl}`, {
+        method: "HEAD",
+        headers: { Cookie: cookie },
+      }),
+    )
+    expect(headIcon.status).toBe(200)
+    expect(headIcon.body).toBeNull()
+
+    const deleteRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/servers/${serverId}`, {
+        method: "DELETE",
+        headers: contractHeaders,
+      }),
+    )
+    expect(deleteRes.status).toBe(204)
+  })
+
+  it("executes friend request, idempotency replay, accept, accepted list, presence, and remove in workerd", async () => {
+    const primaryDb = getPrimaryDb(runtimeEnv.DB)
+    const alice = await queries.user.createUser(primaryDb, {
+      name: "RuntimeAlice",
+      email: `${crypto.randomUUID()}@runtime.test`,
+    })
+    const bob = await queries.user.createUser(primaryDb, {
+      name: "RuntimeBob",
+      email: `${crypto.randomUUID()}@runtime.test`,
+    })
+    const nowIso = new Date().toISOString()
+    const aliceToken = `rt_alice_${crypto.randomUUID()}`
+    const bobToken = `rt_bob_${crypto.randomUUID()}`
+    await primaryDb.insert(schema.session).values([
+      {
+        id: `rt_sess_${crypto.randomUUID()}`,
+        userId: alice.id,
+        token: aliceToken,
+        expiresAt: "2099-01-01T00:00:00.000Z",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+      {
+        id: `rt_sess_${crypto.randomUUID()}`,
+        userId: bob.id,
+        token: bobToken,
+        expiresAt: "2099-01-01T00:00:00.000Z",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    ])
+    const aliceHeaders = {
+      Cookie: await signSessionCookie(aliceToken, runtimeEnv.BETTER_AUTH_SECRET),
+      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+    }
+    const bobHeaders = {
+      Cookie: await signSessionCookie(bobToken, runtimeEnv.BETTER_AUTH_SECRET),
+      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+    }
+
+    const reqKey = `fr-${crypto.randomUUID()}`
+    const reqRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/friends/request", {
+        method: "POST",
+        headers: {
+          ...aliceHeaders,
+          "Content-Type": "application/json",
+          "Idempotency-Key": reqKey,
+        },
+        body: JSON.stringify({ userId: bob.id }),
+      }),
+    )
+    expect(reqRes.status).toBe(201)
+    const friendship = (await reqRes.json()) as { id: string; status: string }
+    expect(friendship.status).toBe("pending")
+
+    const reqReplay = await worker.fetch(
+      new Request("https://alook.ai/api/community/friends/request", {
+        method: "POST",
+        headers: {
+          ...aliceHeaders,
+          "Content-Type": "application/json",
+          "Idempotency-Key": reqKey,
+        },
+        body: JSON.stringify({ userId: bob.id }),
+      }),
+    )
+    expect(reqReplay.status).toBe(201)
+    expect(reqReplay.headers.get("Idempotency-Replayed")).toBe("true")
+
+    const pendingRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/friends/pending", { headers: bobHeaders }),
+    )
+    expect(pendingRes.status).toBe(200)
+    const pendingJson = (await pendingRes.json()) as {
+      pending: Array<{ id: string; userId: string; kind: string }>
+    }
+    expect(pendingJson.pending).toEqual([
+      { id: friendship.id, userId: alice.id, kind: "incoming", needsOwnerApproval: null },
+    ])
+
+    const acceptRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/friends/${friendship.id}/accept`, {
+        method: "POST",
+        headers: bobHeaders,
+      }),
+    )
+    expect(acceptRes.status).toBe(200)
+
+    const acceptedRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/friends/accepted", { headers: aliceHeaders }),
+    )
+    expect(acceptedRes.status).toBe(200)
+    const acceptedJson = (await acceptedRes.json()) as {
+      friends: Array<{ id: string; userId: string }>
+    }
+    expect(acceptedJson.friends.map((row) => row.userId)).toEqual([bob.id])
+
+    const presenceRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/friends/presence", { headers: aliceHeaders }),
+    )
+    expect(presenceRes.status).toBe(200)
+    await expect(presenceRes.json()).resolves.toEqual({ online: [], offline: [] })
+
+    const removeRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/friends/${friendship.id}`, {
+        method: "DELETE",
+        headers: aliceHeaders,
+      }),
+    )
+    expect(removeRes.status).toBe(204)
+
+    const afterRemove = await worker.fetch(
+      new Request("https://alook.ai/api/community/friends/accepted", { headers: aliceHeaders }),
+    )
+    expect(afterRemove.status).toBe(200)
+    const afterJson = (await afterRemove.json()) as { friends: unknown[] }
+    expect(afterJson.friends).toEqual([])
+  })
 })

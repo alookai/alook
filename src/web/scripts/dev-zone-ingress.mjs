@@ -19,6 +19,36 @@ export const API_ROUTE_PREFIXES = Object.freeze([])
 export const API_READ_PATTERNS = Object.freeze([
   /^\/api\/community\/channels\/[^/]+\/attachments\/[^/]+(?:\/thumbnail)?$/,
 ])
+const READ_METHODS = Object.freeze(["GET", "HEAD"])
+export const API_METHOD_ROUTES = Object.freeze([
+  Object.freeze({ pattern: /^\/api\/community\/servers$/, methods: Object.freeze(["GET", "HEAD", "POST"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/setup-requests$/, methods: Object.freeze(["POST"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/setup-requests\/[^/]+$/, methods: Object.freeze(["PATCH"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/(?!(?:channels|setup-requests)$)[^/]+$/, methods: Object.freeze(["PATCH", "DELETE"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/bans$/, methods: Object.freeze(["GET", "HEAD", "POST"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/bans\/[^/]+$/, methods: Object.freeze(["DELETE"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/categories$/, methods: Object.freeze(["GET", "HEAD", "POST"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/categories\/reorder$/, methods: Object.freeze(["PATCH"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/categories\/[^/]+$/, methods: Object.freeze(["PATCH", "DELETE"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/channels$/, methods: READ_METHODS }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/channels\/admin$/, methods: READ_METHODS }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/channels\/reorder$/, methods: Object.freeze(["PATCH"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/following-bots$/, methods: READ_METHODS }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/forum-counts$/, methods: READ_METHODS }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/icon$/, methods: Object.freeze(["GET", "HEAD", "POST"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/invites$/, methods: Object.freeze(["GET", "HEAD", "POST"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/leave$/, methods: Object.freeze(["POST"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/members$/, methods: Object.freeze(["GET", "HEAD", "POST"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/members\/search$/, methods: READ_METHODS }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/members\/[^/]+$/, methods: Object.freeze(["PATCH", "DELETE"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/my-preferences$/, methods: Object.freeze(["GET", "HEAD", "PATCH"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/onboard$/, methods: Object.freeze(["POST"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/servers\/[^/]+\/transfer-ownership$/, methods: Object.freeze(["POST"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/friends\/(?:accepted|blocked|pending|presence)$/, methods: READ_METHODS }),
+  Object.freeze({ pattern: /^\/api\/community\/friends\/request$/, methods: Object.freeze(["POST"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/friends\/[^/]+$/, methods: Object.freeze(["DELETE"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/friends\/[^/]+\/(?:accept|reject|owner-decision)$/, methods: Object.freeze(["POST"]) }),
+])
 
 const API_WS_EXCLUDED_PATH = "/api/ws/token"
 const API_DAEMON_EXCLUDED_PATH = "/api/daemon/latest-version"
@@ -51,6 +81,12 @@ export function selectZone(pathname, methodOrOptions) {
   if (
     (pathname === "/api/daemon" || pathname.startsWith("/api/daemon/"))
     && pathname !== API_DAEMON_EXCLUDED_PATH
+  ) {
+    return "api"
+  }
+
+  if (
+    API_METHOD_ROUTES.some((route) => route.methods.includes(method) && route.pattern.test(pathname))
   ) {
     return "api"
   }

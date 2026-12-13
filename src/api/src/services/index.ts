@@ -10,14 +10,39 @@ export {
   resolveMediaContentType,
   type ApiParsedByteRange,
 } from "./attachment-media"
+export { readCommunityResourceBundle } from "./attention-resources"
 export {
   resolveBotActor,
   resolveOwnedBotActor,
   type ApiResolveBotActorOptions,
   type ApiResolvedBotActor,
 } from "./bot-auth"
+export { pushBotEventToMachine, type ApiBotEventFrame } from "./bot-push"
+export {
+  broadcastCommunityDeliveries,
+  broadcastToUser,
+  broadcastToUsers,
+  type ApiBroadcastDeps,
+  type ApiCommunityUserDelivery,
+  type ApiExecutionContextLike,
+} from "./broadcast"
+export {
+  clearInFlightCommittedDispatch,
+  getInFlightCommittedDispatch,
+  setInFlightCommittedDispatch,
+  type ApiInFlightCommittedDispatch,
+} from "./committed-dispatch-cache"
 export { contentDisposition, encodeRfc5987 } from "./content-disposition"
 export { getDb, getPrimaryDb, withD1Retry } from "./db"
+export {
+  broadcastDeliveriesSafe,
+  broadcastToUserSafe,
+  fanOutToChannel,
+  fanOutToServerMembers,
+  fanOutToUsers,
+  publishServerMemberLeaves,
+  type ApiFanoutDeps,
+} from "./fanout"
 export { getApiHealthPayload } from "./health"
 export {
   API_HTML_PREVIEW_CSP,
@@ -28,6 +53,7 @@ export {
   serveSandboxedHtmlPreview,
   type ApiHtmlPreviewAttachmentRow,
 } from "./html-attachment-preview"
+export { API_IDEMPOTENCY_REPLAYED_HEADER, withIdempotency } from "./idempotency"
 export {
   buildGroupDmChannelGroups,
   buildServerChannelGroups,
@@ -35,6 +61,103 @@ export {
   serverIconUrl,
   type ApiBotChannelsSummary,
 } from "./list-channels"
+export {
+  API_COMMUNITY_MEDIA_DELETE_BATCH_SIZE,
+  buildServerIconKey,
+  communityMediaCleanupErrorCategory,
+  deleteCommunityMediaObjects,
+  isOwnedServerIconKey,
+  scheduleCommunityMediaCleanup,
+  type ApiMediaCleanupErrorCategory,
+  type ApiMediaCleanupWarning,
+} from "./media-cleanup"
+export {
+  attachmentThumbnailUrl,
+  attachmentUrl,
+  buildMemberPaginatedResponse,
+  collectAttachmentPiiOwners,
+  encodeMemberSearchCursor,
+  generateApiId,
+  groupAttachments,
+  groupReactions,
+  mapMemberForApi,
+  parseBoundedInt,
+  parseMemberCursor,
+  parseMemberSearchCursor,
+  projectMessageWireType,
+  supportsSidebarThreads,
+  type ApiMappedMember,
+  type ApiMemberRow,
+  type ApiMemberSearchCursor,
+  type ApiMessageWireType,
+} from "./member-dto"
+export {
+  createCommunityMessage,
+  postChannelSystemMessage,
+  type ApiCreatedAttachment,
+  type ApiCreateMessageResult,
+  type ApiIncomingMessageBody,
+  type ApiMessageTarget,
+} from "./message-create"
+export { sendMessageDeliveryBatch } from "./message-delivery-transport"
+export {
+  dispatchCommittedMessage,
+  type ApiDispatchDeps,
+  type ApiDispatchEnv,
+} from "./message-dispatcher"
+export {
+  buildBrowserBatch,
+  hydrateBrowserMessage,
+  loadCommittedMessageCore,
+  resolveAudienceAndWake,
+  resolvePushTargets,
+  uniqueIds,
+  type ApiAudienceAndWakePlan,
+  type ApiCommittedMessageCore,
+  type ApiCommittedMessageDispatchContext,
+  type ApiCommittedMessageRow,
+  type ApiCommittedMessageStructuralOutcome,
+  type ApiWakeCandidateRow,
+} from "./message-dispatcher-core"
+export {
+  loadApiMessageContext,
+  mapMessageForApi,
+  mapMessageForWs,
+  readCommunityMessageProfiles,
+  readCommunityResourceProfiles,
+  type ApiHydratedMessageContext,
+  type ApiMessagePayloadRow,
+  type ApiReactionSummary,
+  type ApiResourceProfileReader,
+  type ApiWsMessageContext,
+} from "./message-payload"
+export {
+  annotateRestrictedPrivateChannelMembers,
+  requireChannelAccess,
+  requireNotBlocked,
+  requireServerAdmin,
+  requireServerCapabilities,
+  requireServerCapability,
+  requireServerMember,
+  type ApiChannelAccess,
+  type ApiPermissionError,
+  type ApiPermissionResult,
+} from "./permissions"
+export {
+  fetchOnlineUserIds,
+  fetchUserPresence,
+  resolveFriendPresence,
+  toFriendCard,
+  toMemberStatus,
+  type ApiFriendPeerRow,
+} from "./presence"
+export {
+  createDevHttpQueueTransport,
+  createQueueTransport,
+  enqueueQueueTasks,
+  type ApiQueueEnv,
+  type ApiQueueTransport,
+} from "./queue-producer"
 export {
   getConditionalMediaResponse,
   getConditionalR2Object,
@@ -47,7 +170,30 @@ export {
   withR2Retry,
   type ApiR2RetryOptions,
 } from "./r2-retry"
+export {
+  checkRateLimit,
+  resolveRateLimitMaxMultiplier,
+  type ApiRateLimitEnv,
+} from "./rate-limit"
 export { getAccountReadState, parseSinceRevision } from "./read-state"
+export {
+  addOwnedBotToServer,
+  completeServerSetupApproval,
+  createServerForUser,
+  ensureBotServerMember,
+  formatServerSetupFailure,
+  onboardingGettingReadyMessage,
+  onboardingPromptWithSpace,
+  type ApiBotIdentity,
+  type ApiJoinedSetupMember,
+} from "./server-domain"
+export {
+  ApiUploadTooLargeError,
+  handleServerIconUpload,
+  readUploadFormDataWithMeta,
+  type ApiReadUploadFormDataResult,
+  type ApiServerIconUploadResult,
+} from "./server-icon-upload"
 export {
   API_SESSION_ACCOUNT_HEADER,
   API_SESSION_ACCOUNT_MISMATCH_HEADER,
@@ -59,3 +205,10 @@ export {
   type ApiSessionResolution,
   type ApiVerifiedSessionUser,
 } from "./session-auth"
+export { recordDirectWakeAudits, sendDirectMachineWakes } from "./wake-delivery-transport"
+export {
+  fetchViaBindingOrDevFallback,
+  wsDoFetch,
+  type ApiFetcherLike,
+  type ApiWsDoEnv,
+} from "./ws-do-client"

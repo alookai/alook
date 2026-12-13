@@ -262,6 +262,10 @@ const INTENTIONAL_PRIMARY_GET_ALLOWLIST: Readonly<Record<string, string>> = {
     "Live primary attachment authorization + immediate post-upload download",
   "src/api/src/routes/attachments.ts:GET:/:id/attachments/:attachmentId/thumbnail":
     "Live primary attachment authorization + immediate post-upload thumbnail download",
+  "src/api/src/routes/servers/channels-and-categories.ts:GET:/:id/channels/admin":
+    "Live primary requireServerAdmin authorization for privileged private-channel directory",
+  "src/api/src/routes/servers/core.ts:GET:/":
+    "Primary-authoritative stateless server list + unread/mention badges immediately after writes",
   "src/api/src/routes/users.ts:GET:/me/read-state":
     "Monotonic sinceRevision read-state delta sync requires primary to prevent unread regression",
   "src/web/src/app/api/community/automation/access-codes/route.ts:GET":
