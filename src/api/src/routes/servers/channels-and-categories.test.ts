@@ -359,6 +359,11 @@ describe("community/servers categories and channels routes", () => {
       makeEnv(),
     )
     expect(botsRes.status).toBe(200)
+    expect(mockListFollowingBotsForServer).toHaveBeenCalledWith(
+      { kind: "read-db" },
+      "srv_1",
+      "human_1",
+    )
     await expect(botsRes.json()).resolves.toEqual({
       channels: {
         ch_1: [

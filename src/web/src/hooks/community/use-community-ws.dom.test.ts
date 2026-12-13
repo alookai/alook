@@ -422,3 +422,96 @@ it("qualifies overlapping full machine updates at their serialized accepted row"
     joined.mockRestore()
   }
 })
+
+it("stops draining funnel-events on human messages and repeated bot replies while keeping first owned-bot reply trigger reliable", async () => {
+  await mountHook({ viewerUserId: "u_me" })
+  let nextResult = false
+  const connected = vi.spyOn(funnel, "drainCommunityFunnelEvents").mockImplementation((_lc, opts) => {
+    opts?.onResult?.(nextResult)
+    return Promise.resolve()
+  })
+  const joined = vi.spyOn(funnel, "drainInvitedHumanJoined").mockResolvedValue(undefined)
+  try {
+    const makeMessageEvent = (
+      id: string,
+      authorId: string,
+      kind: "human" | "bot",
+      ownerUserId: string | null,
+      overrides?: Record<string, unknown>,
+      extraProfiles: Array<{ id: string; name: string; discriminator: string; avatar: null; avatarVersion: number; kind: "human" | "bot"; ownerUserId: string | null }> = [],
+    ) =>
+      currentCommunityEventFixture({
+        type: "community:message.create",
+        channelId: "ch_funnel",
+        message: {
+          id,
+          channelId: "ch_funnel",
+          seq: 1,
+          authorId,
+          authorName: authorId,
+          authorAvatar: null,
+          authorAvatarVersion: 0,
+          createdAt: "2026-12-13T00:00:00.000Z",
+          type: "chat",
+          content: "hello",
+          replyToId: null,
+          clientNonce: null,
+          attachments: [],
+          ...overrides,
+        },
+        profiles: [
+          { id: authorId, name: authorId, discriminator: "0001", avatar: null, avatarVersion: 0, kind, ownerUserId },
+          ...extraProfiles,
+        ],
+      })
+
+    // 1. Human messages never trigger either funnel drain.
+    await act(async () => { await capturedOnMessage!(makeMessageEvent("m1", "u_other", "human", null)) })
+    await act(async () => { await capturedOnMessage!(makeMessageEvent("m2", "u_me", "human", null)) })
+    expect(connected).not.toHaveBeenCalled()
+    expect(joined).not.toHaveBeenCalled()
+
+    // 2. Another user's bot message never triggers either funnel drain.
+    await act(async () => { await capturedOnMessage!(makeMessageEvent("m3", "bot_foreign", "bot", "u_other")) })
+    expect(connected).not.toHaveBeenCalled()
+    expect(joined).not.toHaveBeenCalled()
+
+    // 3. Non-qualifying owned-bot messages (system / interactive request card) do NOT drain or latch.
+    await act(async () => { await capturedOnMessage!(makeMessageEvent("m_sys", "bot_mine", "bot", "u_me", { type: "system" })) })
+    await act(async () => {
+      await capturedOnMessage!(makeMessageEvent("m_card", "bot_mine", "bot", "u_me", {
+        approval: {
+          friendshipId: "fr_1",
+          status: "pending",
+          waitingOn: "you",
+          otherProfile: { id: "u_other", name: "Other", discriminator: "0002", image: null, avatarVersion: 0 },
+          botProfile: { id: "bot_mine", name: "bot_mine", discriminator: "0001", image: null, avatarVersion: 0 },
+        },
+      }, [
+        { id: "u_other", name: "Other", discriminator: "0002", avatar: null, avatarVersion: 0, kind: "human", ownerUserId: null },
+      ]))
+    })
+    expect(connected).not.toHaveBeenCalled()
+
+    // 4. Transient drain failure on first qualifying reply does NOT latch — next reply retries.
+    nextResult = false
+    await act(async () => { await capturedOnMessage!(makeMessageEvent("m4_fail", "bot_mine", "bot", "u_me")) })
+    expect(connected).toHaveBeenCalledTimes(1)
+    expect(joined).not.toHaveBeenCalled()
+
+    // 5. Retry succeeds and latches once HTTP drain reports succeeded=true.
+    nextResult = true
+    await act(async () => { await capturedOnMessage!(makeMessageEvent("m4_ok", "bot_mine", "bot", "u_me")) })
+    expect(connected).toHaveBeenCalledTimes(2)
+    expect(joined).not.toHaveBeenCalled()
+
+    // 6. Subsequent replies from viewer's own bot do NOT drain again in steady state.
+    await act(async () => { await capturedOnMessage!(makeMessageEvent("m5", "bot_mine", "bot", "u_me")) })
+    await act(async () => { await capturedOnMessage!(makeMessageEvent("m6", "bot_mine", "bot", "u_me")) })
+    expect(connected).toHaveBeenCalledTimes(2)
+    expect(joined).not.toHaveBeenCalled()
+  } finally {
+    connected.mockRestore()
+    joined.mockRestore()
+  }
+})

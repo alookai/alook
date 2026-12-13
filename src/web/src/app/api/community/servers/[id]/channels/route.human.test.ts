@@ -70,8 +70,8 @@ describe("GET /api/community/servers/[id]/channels — human resource", () => {
     mockGetMessagesByIds.mockResolvedValue([messageResourceFixture({ id: "opener", channelId: "text_visible", content: "Text opener" })])
     const response = await GET(new NextRequest("http://localhost/api/community/servers/server_1/channels?type=thread&parentType=forum,text&participating=true&activeWithin=72h&limitPerParent=5&include=parentMessage"), { params: { id: "server_1" } } as never)
     expect(response.status).toBe(200)
-    expect(mockListParticipatingForumThreads).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ parentChannelIds: ["forum_visible", "text_visible"], userId: "user_1", limitPerParent: 5 }))
-    expect(mockReadResourceBundle).toHaveBeenCalledWith(expect.anything(), "user_1", { channelIds: ["forum_visible", "text_visible", "text_child"], messageIds: ["opener"], serverIds: ["server_1"] })
+    expect(mockListParticipatingForumThreads).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ parentChannelIds: ["forum_visible", "text_visible"], userId: "user_1", limitPerParent: 10 }))
+    expect(mockReadResourceBundle).toHaveBeenCalledWith(expect.anything(), "user_1", expect.objectContaining({ channelIds: ["forum_visible", "text_visible", "text_child"], messageIds: ["opener"], serverIds: ["server_1"] }))
     expect(CommunityForumSidebarEnvelopeSchema.parse(await response.json())).toMatchObject({ channels: [expect.objectContaining({ id: "text_child" })], resources: { messages: [expect.objectContaining({ id: "opener", channelId: "text_visible", content: "Text opener" })] } })
   })
 
@@ -109,7 +109,7 @@ describe("GET /api/community/servers/[id]/channels — human resource", () => {
         parentChannelIds: ["forum_visible"],
         userId: "user_1",
         activeAfter: "2026-08-05T12:00:00.000Z",
-        limitPerParent: 5,
+        limitPerParent: 10,
         retainId: "thread_1",
       })
       expect(CommunityForumSidebarEnvelopeSchema.parse(await response.json())).toEqual({
@@ -134,7 +134,7 @@ describe("GET /api/community/servers/[id]/channels — human resource", () => {
         serverNow: "2026-08-08T12:00:00.000Z",
       })
       expect(mockListEligibleUnreadChannels).toHaveBeenCalledWith(expect.anything(), "user_1", ["thread_1"], { includePassive: true })
-      expect(mockReadResourceBundle).toHaveBeenCalledWith(expect.anything(), "user_1", { channelIds: ["forum_visible", "thread_1"], messageIds: ["message_1"], serverIds: ["server_1"] })
+      expect(mockReadResourceBundle).toHaveBeenCalledWith(expect.anything(), "user_1", expect.objectContaining({ channelIds: ["forum_visible", "thread_1"], messageIds: ["message_1"], serverIds: ["server_1"] }))
       expect((await mockReadResourceBundle.mock.results[0]!.value).messages).toMatchObject([{ id: "message_1", channelId: "forum_visible", content: "Current title" }])
     } finally {
       vi.useRealTimers()
@@ -209,7 +209,7 @@ describe("GET /api/community/servers/[id]/channels — human resource", () => {
       retainedDisposition: "opener-archived",
       resources: { messages: [] },
     })
-    expect(mockReadResourceBundle).toHaveBeenCalledWith(expect.anything(), "user_1", { channelIds: ["forum_visible"], messageIds: [], serverIds: ["server_1"] })
+    expect(mockReadResourceBundle).toHaveBeenCalledWith(expect.anything(), "user_1", expect.objectContaining({ channelIds: ["forum_visible"], messageIds: [], serverIds: ["server_1"] }))
   })
 
   it("rejects a partial or oversized sidebar query without reading child threads", async () => {

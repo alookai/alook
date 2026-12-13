@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { communityFriendship } from "../../src/db/community-schema";
 import {
+  getLatestMessageSeq,
   getMessageIdentityByChannelAndSeq,
   listMessagesReferencingFriendship,
 } from "../../src/db/queries/community/message";
@@ -23,6 +24,24 @@ describe("community message lookup queries", () => {
         channelId: "chan-1",
       });
       await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-1" }, 99)).resolves.toBeNull();
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("computes the latest message seq scoped to a channel (0 when empty)", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await seedUsers(db, [{ id: "author" }]);
+      await seedChannels(db, [{ id: "chan-empty" }, { id: "chan-1" }, { id: "chan-2" }]);
+      await seedMessages(db, [
+        { id: "msg-1", channelId: "chan-1", authorId: "author", seq: 1 },
+        { id: "msg-5", channelId: "chan-1", authorId: "author", seq: 5 },
+        { id: "msg-other", channelId: "chan-2", authorId: "author", seq: 99 },
+      ]);
+      await expect(getLatestMessageSeq(db, { channelId: "chan-empty" })).resolves.toBe(0);
+      await expect(getLatestMessageSeq(db, { channelId: "chan-1" })).resolves.toBe(5);
+      await expect(getLatestMessageSeq(db, { channelId: "chan-2" })).resolves.toBe(99);
     } finally {
       sqlite.close();
     }

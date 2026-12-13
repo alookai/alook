@@ -1079,11 +1079,11 @@ export async function listPending(db: Database, userId: string) {
  * separate from `listPending`: Inbox must not perform the own-bot lookup or
  * include outgoing and owner-gated rows from the Friends aggregate.
  */
-export async function listActionableIncomingRequests(db: Database, userId: string) {
+export function listActionableIncomingRequests(db: Database, userId: string) {
   return db
     .select({
       id: communityFriendship.id,
-      userId: user.id,
+      userId: communityFriendship.requesterId,
       name: user.name,
       discriminator: user.discriminator,
       image: user.image,

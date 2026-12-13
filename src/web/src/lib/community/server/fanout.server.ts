@@ -277,6 +277,16 @@ export function fanOutToServerMembers(
   }
 }
 
+function registerWaitUntil(work: Promise<void>): Promise<void> {
+  try {
+    const { ctx } = getCloudflareContext()
+    ctx.waitUntil(work)
+  } catch {
+    // Non-CF test/runtime context — caller may still await `work` directly.
+  }
+  return work
+}
+
 export function fanOutToUsers(
   userIds: string[],
   event: BroadcastableEvent,
@@ -286,71 +296,84 @@ export function fanOutToUsers(
 
 /**
  * Safe wrapper around `broadcastToUser` for community routes: never rejects,
- * logs on failure. Non-community callers keep the direct throwing contract.
+ * logs on failure, and registers with `ctx.waitUntil` so callers can fire and
+ * forget without blocking HTTP TTFB.
  */
-export async function broadcastToUserSafe(
+export function broadcastToUserSafe(
   userId: string,
   event: BroadcastableEvent,
 ): Promise<void> {
-  try {
-    await broadcastToUser(userId, event)
-  } catch (err) {
-    log.warn("broadcast_to_user_failed", {
-      eventType: event.type,
-      targetId: userId,
-      err: String(err),
-    })
-  }
+  const work = (async () => {
+    try {
+      await broadcastToUser(userId, event)
+    } catch (err) {
+      log.warn("broadcast_to_user_failed", {
+        eventType: event.type,
+        targetId: userId,
+        err: String(err),
+      })
+    }
+  })()
+  return registerWaitUntil(work)
 }
 
-async function broadcastToRecipients(
+function broadcastToRecipients(
   userIds: string[],
   event: BroadcastableEvent,
 ): Promise<void> {
-  if (userIds.length === 0) return
-  try {
-    await broadcastToUsers(userIds, event)
-  } catch (err) {
-    log.warn("broadcast_to_recipients_failed", {
-      recipientCount: userIds.length,
-      type: event.type,
-      err: String(err),
-    })
-  }
+  if (userIds.length === 0) return Promise.resolve()
+  const work = (async () => {
+    try {
+      await broadcastToUsers(userIds, event)
+    } catch (err) {
+      log.warn("broadcast_to_recipients_failed", {
+        recipientCount: userIds.length,
+        type: event.type,
+        err: String(err),
+      })
+    }
+  })()
+  return registerWaitUntil(work)
 }
 
-export async function broadcastDeliveriesSafe(
+export function broadcastDeliveriesSafe(
   deliveries: readonly CommunityUserDelivery[],
 ): Promise<void> {
-  if (deliveries.length === 0) return
-  try {
-    await broadcastCommunityDeliveries(deliveries)
-  } catch (err) {
-    log.warn("broadcast_deliveries_failed", {
-      deliveryCount: deliveries.length,
-      err: String(err),
-    })
-  }
+  if (deliveries.length === 0) return Promise.resolve()
+  const work = (async () => {
+    try {
+      await broadcastCommunityDeliveries(deliveries)
+    } catch (err) {
+      log.warn("broadcast_deliveries_failed", {
+        deliveryCount: deliveries.length,
+        err: String(err),
+      })
+    }
+  })()
+  return registerWaitUntil(work)
 }
 
-export async function publishServerMemberLeaves(serverId: string, userIds: readonly string[]): Promise<void> {
+export function publishServerMemberLeaves(serverId: string, userIds: readonly string[]): Promise<void> {
   const leaving = [...new Set(userIds)]
-  if (leaving.length === 0) return
-  const selfDeliveries: CommunityUserDelivery[] = leaving.map((userId) => ({
-    userId,
-    event: { type: WS_EVENTS.MEMBER_LEAVE, serverId, userId },
-  }))
-  let remainingMembers: string[] = []
-  try {
-    const { env } = getCloudflareContext()
-    remainingMembers = await getServerMemberUserIds(getDb((env as Env).DB), serverId)
-  } catch (err) {
-    log.warn("publish_server_member_leaves_roster_failed", { serverId, err: String(err) })
-  }
-  await Promise.all([
-    broadcastDeliveriesSafe(selfDeliveries),
-    ...(remainingMembers.length > 0
-      ? leaving.map((userId) => fanOutToUsers(remainingMembers, { type: WS_EVENTS.MEMBER_LEAVE, serverId, userId }))
-      : []),
-  ])
+  if (leaving.length === 0) return Promise.resolve()
+  const work = (async () => {
+    const selfDeliveries: CommunityUserDelivery[] = leaving.map((userId) => ({
+      userId,
+      event: { type: WS_EVENTS.MEMBER_LEAVE, serverId, userId },
+    }))
+    let remainingMembers: string[] = []
+    try {
+      const { env } = getCloudflareContext()
+      remainingMembers = await getServerMemberUserIds(getDb((env as Env).DB), serverId)
+    } catch (err) {
+      log.warn("publish_server_member_leaves_roster_failed", { serverId, err: String(err) })
+    }
+    await Promise.all([
+      broadcastDeliveriesSafe(selfDeliveries),
+      ...(remainingMembers.length > 0
+        ? leaving.map((userId) => fanOutToUsers(remainingMembers, { type: WS_EVENTS.MEMBER_LEAVE, serverId, userId }))
+        : []),
+    ])
+  })()
+  return registerWaitUntil(work)
 }

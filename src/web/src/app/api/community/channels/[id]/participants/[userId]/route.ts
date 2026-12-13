@@ -52,10 +52,8 @@ export const DELETE = withAuth(communityActorPolicy(), async (req: NextRequest, 
     userId: targetUserId,
   } as const
   const remaining = await queries.communityMembersResolver.resolveChannelContentRecipientUserIds(db, channelId)
-  await Promise.all(
-    [...new Set([...remaining, targetUserId])].map((userId) =>
-      broadcastToUserSafe(userId, event),
-    ),
-  )
+  for (const userId of new Set([...remaining, targetUserId])) {
+    void broadcastToUserSafe(userId, event)
+  }
   return new Response(null, { status: 204 })
 })

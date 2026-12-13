@@ -58,28 +58,52 @@ export const serverCoreRoutes = new Hono<AppEnv>()
   .get("/", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const db = getPrimaryDb(c.env.DB)
-    const rows = await withD1Retry(() => queries.communityServer.listUserServers(db, actor.userId), {
-      route: "community/servers:list",
-    })
-    const servers = rows.map((row) => ({ ...row, icon: serverIconUrl(row) }))
-    if (actor.kind === "bot") return c.json({ servers }, 200)
+    if (actor.kind === "bot") {
+      const rows = await withD1Retry(
+        () => queries.communityServer.listUserServers(db, actor.userId),
+        { route: "community/servers:list" },
+      )
+      return c.json({ servers: rows.map((row) => ({ ...row, icon: serverIconUrl(row) })) }, 200)
+    }
 
-    const [visibleTopLevelChannels, mentionSourceRows] = await Promise.all([
-      withD1Retry(
-        () =>
-          queries.communityChannel.listVisibleTopLevelChannelsForUser(db, actor.userId, {
-            serverIds: rows.map((row) => row.id),
-          }),
-        { route: "community/servers:visible-channels" },
-      ),
-      withD1Retry(() => queries.communityServer.listUnreadMentionSources(db, actor.userId), {
-        route: "community/servers:mention-sources",
-      }),
-    ])
+    const canPreloadSettings =
+      typeof (db as unknown as { select?: unknown })?.select === "function"
+      && typeof queries.communityNotificationEligibility?.loadUserNotificationSettingLookup
+        === "function"
+    const [rows, allVisibleTopLevelChannels, mentionSourceRows, notificationSettings] =
+      await Promise.all([
+        withD1Retry(() => queries.communityServer.listUserServers(db, actor.userId), {
+          route: "community/servers:list",
+        }),
+        withD1Retry(
+          () => queries.communityChannel.listVisibleTopLevelChannelsForUser(db, actor.userId),
+          { route: "community/servers:visible-channels" },
+        ),
+        withD1Retry(() => queries.communityServer.listUnreadMentionSources(db, actor.userId), {
+          route: "community/servers:mention-sources",
+        }),
+        canPreloadSettings
+          ? withD1Retry(
+              () =>
+                queries.communityNotificationEligibility.loadUserNotificationSettingLookup(
+                  db,
+                  actor.userId,
+                  { includeServerDefaults: true },
+                ),
+              { route: "community/servers:notification-settings" },
+            )
+          : Promise.resolve(undefined),
+      ])
+    const servers = rows.map((row) => ({ ...row, icon: serverIconUrl(row) }))
+    const serverIdSet = new Set(rows.map((row) => row.id))
+    const visibleTopLevelChannels = allVisibleTopLevelChannels.filter(
+      (ch) => ch.serverId !== null && serverIdSet.has(ch.serverId),
+    )
     const unreadRows = await withD1Retry(
       () =>
         queries.communityInbox.listEligibleUnreadChannels(db, actor.userId, [], {
           visibleTopLevelChannels,
+          ...(notificationSettings ? { settings: notificationSettings } : {}),
         }),
       { route: "community/servers:unread" },
     )

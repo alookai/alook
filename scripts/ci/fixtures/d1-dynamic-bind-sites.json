@@ -147,9 +147,6 @@
     "key": "src/shared/src/db/queries/community/agent-inbox.ts:resolveDmPeers:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/agent-inbox.ts:resolveDmPeers:inArray:2"
-  },
-  {
     "key": "src/shared/src/db/queries/community/agent-inbox.ts:resolveScopeRefs:inArray:1"
   },
   {
@@ -175,6 +172,75 @@
   },
   {
     "key": "src/shared/src/db/queries/community/attachment.ts:messageAttachments:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/attention.ts:batchPreliminaryOwners:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/attention.ts:batchPreliminaryOwners:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:batchEnrichChannelMessages:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:batchReadResourceBundle:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:batchReadResourceBundle:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:batchReadResourceBundle:inArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:buildMessageAttachmentsQuery:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:buildMessagesByIdsInChannelsQuery:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:buildMessagesByIdsInChannelsQuery:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:countVisibleUnarchivedForumPosts:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:resolveChannelRefsBatch:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:resolveChannelRefsBatch:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:resolveChannelRefsBatch:inArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:resolveChannelRefsBatch:inArray:4"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-reads.ts:resolveChannelRefsBatch:inArray:5"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-resync.ts:buildLatestUnreadPolicyQuery:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-resync.ts:listAccessVisibleAnchorScopesForUsers:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-resync.ts:listAccessVisibleAnchorScopesForUsers:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-resync.ts:listAccessVisibleAnchorScopesForUsers:inArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-resync.ts:listAccessVisibleAnchorScopesForUsers:inArray:4"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-resync.ts:listAccessVisibleAnchorScopesForUsers:inArray:5"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-resync.ts:listAccessVisibleAnchorScopesForUsers:inArray:6"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/batch-resync.ts:listAccessVisibleAnchorScopesForUsers:inArray:7"
   },
   {
     "key": "src/shared/src/db/queries/community/bot-creation.ts:hydrateCreationRequestsForDmMessages:inArray:1"
@@ -300,6 +366,9 @@
     "key": "src/shared/src/db/queries/community/channel.ts:addChannelPoster:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/channel.ts:buildUserChannelAccessAndOverridesQuery:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/channel.ts:clearChannelPermissionOverride:inArray:1"
   },
   {
@@ -373,12 +442,6 @@
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:listServerChannelDirectoryForAdmin:inArray:2"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/channel.ts:listUserChannelAccessAndOverrides:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/channel.ts:resolveChannelAccessContext:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:resolveTopLevelChannelsForRefBatch:inArray:1"
@@ -483,6 +546,9 @@
     "key": "src/shared/src/db/queries/community/group-dm.ts:listGroupDmSummariesByChannelIds:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/inbox-unread-helpers.ts:buildParticipatingUnreadCandidateThreadsQuery:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/inbox-unread-helpers.ts:homeUnreadMessageConditions:inArray:1"
   },
   {
@@ -490,9 +556,6 @@
   },
   {
     "key": "src/shared/src/db/queries/community/inbox.ts:listEligibleUnreadChannels:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/inbox.ts:listParticipatingUnreadCandidateThreads:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/inbox.ts:listPendingQuestionMessages:inArray:1"
@@ -522,10 +585,10 @@
     "key": "src/shared/src/db/queries/community/machine.ts:resetStaleBotActivityPresets:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/mark.ts:countMarksForUser:inArray:1"
+    "key": "src/shared/src/db/queries/community/mark.ts:buildCountMarksForUserAnchorScopedQuery:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/mark.ts:countMarksForUser:inArray:2"
+    "key": "src/shared/src/db/queries/community/mark.ts:countMarksForUser:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/mark.ts:listMarksForUser:inArray:1"
@@ -600,6 +663,9 @@
     "key": "src/shared/src/db/queries/community/members-resolver.ts:resolveScopeMembers:inArray:2"
   },
   {
+    "key": "src/shared/src/db/queries/community/mention.ts:buildUnreadMentionScopesAnchorScopedQuery:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/mention.ts:listUnreadMentionScopes:inArray:1"
   },
   {
@@ -672,13 +738,13 @@
     "key": "src/shared/src/db/queries/community/push-device.ts:listActivePushTargetsForUsers:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/reaction.ts:buildSummarizeReactionQueries:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/reaction.ts:buildSummarizeReactionQueries:inArray:2"
+  },
+  {
     "key": "src/shared/src/db/queries/community/reaction.ts:listReactionsByMessageIds:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/reaction.ts:summarizeReactionsByMessageIds:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/reaction.ts:summarizeReactionsByMessageIds:inArray:2"
   },
   {
     "key": "src/shared/src/db/queries/community/read-state.ts:advanceReadStateRevisionWhenAnyBuilder:or-map:1"
@@ -741,10 +807,10 @@
     "key": "src/shared/src/db/queries/community/server-setup.ts:submitServerSetupRequest:values:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/server.ts:getServersByIds:inArray:1"
+    "key": "src/shared/src/db/queries/community/server.ts:buildUserServerSummariesByIdsQuery:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/server.ts:listUserServerSummariesByIds:inArray:1"
+    "key": "src/shared/src/db/queries/community/server.ts:getServersByIds:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/thread-pin.ts:buildDeleteChannelPinsForUsersInChannelsStatement:inArray:1"
@@ -772,6 +838,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/thread.ts:listParticipatingThreadIdsByParentIds:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/user-profile.ts:buildResourceProfilesQuery:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/user-profile.ts:getProfilesByUserIds:inArray:1"

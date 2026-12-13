@@ -19,6 +19,10 @@ import {
   readCommunityResourceProfiles,
 } from "./message-payload"
 
+type PrefetchedBundleChannel = NonNullable<
+  Awaited<ReturnType<typeof queries.communityChannel.getChannel>>
+>
+
 export async function readCommunityResourceBundle(
   db: Database,
   viewerId: string,
@@ -29,17 +33,27 @@ export async function readCommunityResourceBundle(
     serverIds?: string[]
     includeCategories?: boolean
     includeDmPeers?: boolean
+    prefetchedChannels?: readonly PrefetchedBundleChannel[]
   },
 ): Promise<CommunityResourceBundle> {
   const channelIds = new Set(input.channelIds)
+  const prefetchedChannelById = new Map(
+    (input.prefetchedChannels ?? []).map((row) => [row.id, row] as const),
+  )
   const readChannels = async (ids: string[]) => {
-    const rows = await withD1Retry(
-      () => queries.communityChannel.listReadableMessageChannelsForUser(db, viewerId, ids),
-      { route: "community/permissions:channel-member" },
+    const missing = ids.filter((id) => !prefetchedChannelById.has(id))
+    const fetchedById = new Map<string, PrefetchedBundleChannel>()
+    if (missing.length > 0) {
+      const rows = await withD1Retry(
+        () => queries.communityChannel.listReadableMessageChannelsForUser(db, viewerId, missing),
+        { route: "community/permissions:channel-member" },
+      )
+      for (const row of rows) fetchedById.set(row.id, row)
+      if (missing.some((id) => !fetchedById.has(id))) throw new Error("Attention access changed")
+    }
+    return ids.map((id) =>
+      communityChannelResourceFromStorage(prefetchedChannelById.get(id) ?? fetchedById.get(id)!),
     )
-    const byId = new Map(rows.map((row) => [row.id, row]))
-    if (ids.some((id) => !byId.has(id))) throw new Error("Attention access changed")
-    return ids.map((id) => communityChannelResourceFromStorage(byId.get(id)!))
   }
   const channels = await readChannels([...channelIds])
   const missingParents = [

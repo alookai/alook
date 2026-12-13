@@ -23,7 +23,13 @@ export const GET = withAuth(humanAuthPolicy, async (request, ctx) => {
   )
   const includeCategories = request.headers.get(COMMUNITY_INBOX_CONTEXT_HEADER) === "1"
   const { value, stale } = await readOrStale(
-    async () => hydrateAttentionResources(db, ctx.userId, await queries.communityAttention.getAccountAttentionProjection(db, ctx.userId, limit), includeCategories),
+    async () => {
+      if (typeof queries.communityAttention.getAccountAttentionProjectionWithChannels === "function") {
+        const { projection, prefetchedChannels } = await queries.communityAttention.getAccountAttentionProjectionWithChannels(db, ctx.userId, limit)
+        return hydrateAttentionResources(db, ctx.userId, projection, includeCategories, prefetchedChannels)
+      }
+      return hydrateAttentionResources(db, ctx.userId, await queries.communityAttention.getAccountAttentionProjection(db, ctx.userId, limit), includeCategories)
+    },
     {
       resources: { viewerId: ctx.userId, servers: [], serverMemberships: [], channels: [], memberships: [], profiles: [], messages: [] },
       scopes: [],

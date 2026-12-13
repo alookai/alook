@@ -115,6 +115,17 @@ async function fetchWithClientAbortGuard(
   }
 }
 
+function isRetiredLegacyDaemonPath(pathname: string): boolean {
+  const normalized = pathname.replace(/\/{2,}/g, "/")
+  if (normalized === "/api/ws/daemon" || normalized.startsWith("/api/ws/daemon/")) {
+    return true
+  }
+  if (normalized === "/api/daemon" || normalized.startsWith("/api/daemon/")) {
+    return normalized !== "/api/daemon/latest-version" && normalized !== "/api/daemon/latest-version/"
+  }
+  return false
+}
+
 export function createWebWorkerHandler(
   openNextHandler: ExportedHandler<CloudflareEnv>,
 ): ExportedHandler<CloudflareEnv> {
@@ -124,6 +135,19 @@ export function createWebWorkerHandler(
       request = new Request(request, clientSignal ? { signal: clientSignal } : undefined) as typeof request
       request.headers.delete("X-Alook-Internal")
       const url = new URL(request.url)
+
+      // Zero-I/O early exit for retired legacy daemon polling & WS paths so they
+      // never invoke OpenNext /_not-found R2+Cache lookups or WS_DO_WORKER.
+      if (isRetiredLegacyDaemonPath(url.pathname)) {
+        return new Response(JSON.stringify({ error: "Not Found" }), {
+          status: 404,
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store",
+          },
+        })
+      }
+
       const isWsUpgrade = request.headers.get("Upgrade")?.toLowerCase() === "websocket"
       const isWsPath = url.pathname === "/api/ws" || url.pathname.startsWith("/api/ws/")
 

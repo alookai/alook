@@ -40,10 +40,15 @@ vi.mock("../../src/db/queries/community/thread", () => ({
 }));
 
 import {
+  getServerPresenceRoster,
   resolveChannelNotificationRecipientUserIds,
   resolveScopeMemberUserIds,
   resolveScopeMembers,
 } from "../../src/db/queries/community/members-resolver";
+import { createMigratedDb } from "../helpers/migrated-db";
+import { communityServer, communityServerMember } from "../../src/db/community-schema";
+import { communityBotBinding, communityMachine } from "../../src/db/community-machine-schema";
+import { user } from "../../src/db/schema";
 import type { Database } from "../../src";
 
 /**
@@ -284,5 +289,127 @@ describe("resolveScopeMembers — source tagging", () => {
       { userId: "member1", role: "member", source: "explicit" },
       { userId: "creator1", role: "admin", source: "explicit" },
     ]);
+  });
+});
+
+describe("getServerPresenceRoster on migrated SQLite", () => {
+  it("scopes by caller membership and splits capped humans vs D1-authoritative bot presence in one query", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await db.insert(user).values([
+        { id: "h1", name: "H1", email: "h1@t.test" },
+        { id: "h2", name: "H2", email: "h2@t.test" },
+        { id: "h3", name: "H3", email: "h3@t.test" },
+        { id: "outsider", name: "Out", email: "out@t.test" },
+        { id: "bot-on", name: "BotOn", email: "bon@bot.test", isBot: true, ownerUserId: "h1" },
+        { id: "bot-off", name: "BotOff", email: "boff@bot.test", isBot: true, ownerUserId: "h2" },
+        { id: "bot-inactive", name: "BotIn", email: "bin@bot.test", isBot: true, ownerUserId: "h3" },
+        { id: "bot-deleted", name: "BotDel", email: "bdel@bot.test", isBot: true, ownerUserId: "h1", deletedAt: "2026-12-01T00:00:00.000Z" },
+      ]).run();
+      sqlite.prepare("UPDATE product_plan_entitlement SET value_json = ? WHERE plan_id = ? AND entitlement_key = ?").run("10", "free", "bots.max_active");
+      await db.insert(communityMachine).values([
+        { id: "m-on", userId: "h1", status: "online" },
+        { id: "m-off", userId: "h2", status: "offline" },
+        { id: "m-on-3", userId: "h3", status: "online" },
+      ]).run();
+      await db.insert(communityBotBinding).values([
+        { userId: "bot-on", machineId: "m-on", runtime: "claude", isActive: true },
+        { userId: "bot-off", machineId: "m-off", runtime: "claude", isActive: true },
+        { userId: "bot-inactive", machineId: "m-on-3", runtime: "claude", isActive: false },
+        { userId: "bot-deleted", machineId: "m-on", runtime: "claude", isActive: true },
+      ]).run();
+      await db.insert(communityServer).values({ id: "srv-1", name: "S1", ownerId: "h1" }).run();
+      await db.insert(communityServerMember).values([
+        { id: "m1", serverId: "srv-1", userId: "h1", role: "owner" },
+        { id: "m2", serverId: "srv-1", userId: "h2", role: "member" },
+        { id: "m3", serverId: "srv-1", userId: "h3", role: "member" },
+        { id: "m4", serverId: "srv-1", userId: "bot-on", role: "member" },
+        { id: "m5", serverId: "srv-1", userId: "bot-off", role: "member" },
+        { id: "m6", serverId: "srv-1", userId: "bot-inactive", role: "member" },
+        { id: "m7", serverId: "srv-1", userId: "bot-deleted", role: "member" },
+      ]).run();
+
+      await expect(getServerPresenceRoster(db, "srv-1", "outsider")).resolves.toBeNull();
+      await expect(getServerPresenceRoster(db, "missing-srv", "h1")).resolves.toBeNull();
+
+      const full = await getServerPresenceRoster(db, "srv-1", "h1", 50);
+      expect(full).not.toBeNull();
+      expect(full!.truncated).toBe(false);
+      expect(full!.humanUserIds.sort()).toEqual(["h1", "h2", "h3"]);
+      expect(full!.onlineBotUserIds).toEqual(["bot-on"]);
+      expect(full!.offlineBotUserIds.sort()).toEqual(["bot-deleted", "bot-inactive", "bot-off"]);
+
+      // Member beyond the cap is still authorized and sees truncated=true with exact cap size.
+      const capped = await getServerPresenceRoster(db, "srv-1", "h3", 3);
+      expect(capped).not.toBeNull();
+      expect(capped!.truncated).toBe(true);
+      expect(
+        capped!.humanUserIds.length + capped!.onlineBotUserIds.length + capped!.offlineBotUserIds.length,
+      ).toBe(3);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("drives from caller_membership covering index first so non-member probes on large servers read 0 member rows", async () => {
+    const logged: Array<{ sql: string; params: unknown[] }> = [];
+    const { db, sqlite } = createMigratedDb({
+      logQuery(sql, params) {
+        logged.push({ sql, params });
+      },
+    });
+    try {
+      const now = "2026-12-13T00:00:00.000Z";
+      const insertUser = sqlite.prepare(
+        "INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt, discriminator, isBot) VALUES (?, ?, ?, 1, ?, ?, ?, 0)",
+      );
+      const insertMember = sqlite.prepare(
+        "INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES (?, 'srv-big', ?, 'member', ?)",
+      );
+      sqlite.exec("BEGIN");
+      insertUser.run("outsider", "Outsider", "outsider@big.test", now, now, "0000");
+      for (let i = 0; i < 2000; i++) {
+        insertUser.run(`u-${i}`, `U${i}`, `u-${i}@big.test`, now, now, String(1000 + i));
+      }
+      sqlite.prepare(
+        "INSERT INTO community_server (id, name, discriminator, description, owner_id, created_at) VALUES ('srv-big', 'Big', '0001', '', 'u-0', ?)",
+      ).run(now);
+      for (let i = 0; i < 2000; i++) {
+        insertMember.run(`mb-${i}`, `u-${i}`, now);
+      }
+      sqlite.exec("COMMIT");
+
+      logged.length = 0;
+      await expect(getServerPresenceRoster(db, "srv-big", "outsider", 1000)).resolves.toBeNull();
+      expect(logged).toHaveLength(1);
+      const { sql, params } = logged[0]!;
+
+      // EXPLAIN QUERY PLAN must drive from caller_membership via covering unique index
+      // (server_id=? AND user_id=?) BEFORE scanning community_server_member, with no EXISTS subquery.
+      const plan = sqlite
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all(...(params as never[])) as Array<{ detail: string }>;
+      const details = plan.map((row) => row.detail);
+      expect(details[0]).toMatch(
+        /SEARCH .*caller_membership USING COVERING INDEX uq_server_member_server_user \(server_id=\? AND user_id=\?\)/i,
+      );
+      expect(details.some((d) => /SCALAR SUBQUERY/i.test(d))).toBe(false);
+
+      // Verify VDBE opcode bytecode does NOT emit a Once-guarded EXISTS inside the outer scan loop.
+      const vdbe = sqlite
+        .prepare(`EXPLAIN ${sql}`)
+        .all(...(params as never[])) as Array<{ opcode: string }>;
+      expect(vdbe.some((op) => op.opcode === "Once")).toBe(false);
+
+      // Authorized member on the same large server still gets exact capped roster in 1 query.
+      logged.length = 0;
+      const memberRoster = await getServerPresenceRoster(db, "srv-big", "u-1999", 1000);
+      expect(logged).toHaveLength(1);
+      expect(memberRoster).not.toBeNull();
+      expect(memberRoster!.truncated).toBe(true);
+      expect(memberRoster!.humanUserIds).toHaveLength(1000);
+    } finally {
+      sqlite.close();
+    }
   });
 });

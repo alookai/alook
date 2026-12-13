@@ -3,6 +3,7 @@ import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   READ_ONLY_BROADCAST_SERVER_HELPERS,
+  scanGetPrimarySessionSites,
   scanMutationReadSessionSites,
 } from "./d1-mutation-primary-session-contract"
 
@@ -246,6 +247,137 @@ describe("D1 mutation primary-session contract", () => {
       {
         key: "src/api/src/routes/items.ts:PUT:/namespace",
         sourceFile: "src/api/src/routes/items.ts",
+      },
+    ])
+  })
+})
+
+// Verified GET route handlers that intentionally require `getPrimaryDb()`
+// (`first-primary`): D1 writes inside GET, conditional primary miss-fallbacks,
+// live privilege/credential authorization, or stateless read-after-write
+// snapshots without bookmark propagation. Every other GET route MUST use
+// `getDb()` (`first-unconstrained`).
+const INTENTIONAL_PRIMARY_GET_ALLOWLIST: Readonly<Record<string, string>> = {
+  "src/api/src/routes/attachments.ts:GET:/:id/attachments/:attachmentId":
+    "Live primary attachment authorization + immediate post-upload download",
+  "src/api/src/routes/attachments.ts:GET:/:id/attachments/:attachmentId/thumbnail":
+    "Live primary attachment authorization + immediate post-upload thumbnail download",
+  "src/api/src/routes/servers/channels-and-categories.ts:GET:/:id/channels/admin":
+    "Live primary requireServerAdmin authorization for privileged private-channel directory",
+  "src/api/src/routes/servers/core.ts:GET:/":
+    "Primary-authoritative stateless server list + unread/mention badges immediately after writes",
+  "src/api/src/routes/users.ts:GET:/me/read-state":
+    "Monotonic sinceRevision read-state delta sync requires primary to prevent unread regression",
+  "src/web/src/app/api/community/automation/access-codes/route.ts:GET":
+    "Primary-authoritative security credential listing after access-code create/revoke",
+  "src/web/src/app/api/community/billing/route.ts:GET":
+    "Calls getBillingSummary -> reconcileBilling(), which writes reconciled Stripe state to D1",
+  "src/web/src/app/api/community/channels/[id]/attachments/[attachmentId]/route.ts:GET":
+    "Live primary attachment authorization + immediate post-upload download",
+  "src/web/src/app/api/community/channels/[id]/attachments/[attachmentId]/thumbnail/route.ts:GET":
+    "Live primary attachment authorization + immediate post-upload thumbnail download",
+  "src/web/src/app/api/community/daemon/bots/route.ts:GET":
+    "Uses getDb() on normal polls; switches to getPrimaryDb() only when ?includeInactive=true",
+  "src/web/src/app/api/community/daemon/follow/route.ts:GET":
+    "Daemon follow-state reconciliation immediately after follow/unfollow writes requires primary",
+  "src/web/src/app/api/community/pages/[id]/cover/route.ts:GET":
+    "Reads getDb() first and uses getPrimaryDb() only as a conditional miss-fallback for newly published covers",
+  "src/web/src/app/api/community/pages/[id]/doc/route.ts:GET":
+    "Reads getDb() first and uses getPrimaryDb() only as a conditional miss-fallback inside resolveDocAccess",
+  "src/web/src/app/api/community/pages/[id]/share/route.ts:GET":
+    "Owner-only bearer share-token credential read must use primary so revoked shareUrl is never returned",
+  "src/web/src/app/api/community/servers/[id]/channels/admin/route.ts:GET":
+    "Live primary requireServerAdmin authorization for privileged private-channel directory",
+  "src/web/src/app/api/community/servers/route.ts:GET":
+    "Primary-authoritative stateless server list + unread/mention badges immediately after writes",
+  "src/web/src/app/api/community/users/me/attention/route.ts:GET":
+    "Primary-authoritative stateless unread/attention snapshot after PUT /read and POST /inbox/ack",
+  "src/web/src/app/api/community/users/me/dms/route.ts:GET":
+    "Primary-authoritative stateless DM/Group-DM unread & block state immediately after writes",
+  "src/web/src/app/api/community/users/me/read-state/route.ts:GET":
+    "Monotonic sinceRevision read-state delta sync requires primary to prevent unread regression",
+}
+
+describe("D1 read-only GET session contract", () => {
+  it("requires pure-read GET handlers to use getDb() with an exact intentional primary allowlist", () => {
+    const sites = scanGetPrimarySessionSites(root)
+    const actual = sites.map((site) => site.key)
+    const expected = Object.keys(INTENTIONAL_PRIMARY_GET_ALLOWLIST).sort()
+    expect(actual).toEqual(expected)
+  })
+
+  it("flags direct, aliased, namespace, raw first-primary, helper, and Hono GET handlers", () => {
+    const sites = scanGetPrimarySessionSites(root, {
+      "src/web/src/app/api/test/direct/route.ts": `
+        import { getPrimaryDb } from "@/lib/db"
+        export const GET = async (ctx: any) => getPrimaryDb(ctx.env.DB)
+      `,
+      "src/web/src/app/api/test/aliased/route.ts": `
+        import { getPrimaryDb as primary } from "@/lib/db"
+        export async function GET(ctx: any) { return primary(ctx.env.DB) }
+      `,
+      "src/web/src/app/api/test/namespace/route.ts": `
+        import * as dbLib from "@/lib/db"
+        export const GET = async (ctx: any) => dbLib.getPrimaryDb(ctx.env.DB)
+      `,
+      "src/web/src/app/api/test/raw-session/route.ts": `
+        export const GET = async (ctx: any) => ctx.env.DB.withSession("first-primary")
+      `,
+      "src/web/src/lib/community/server/fake-read.server.ts": `
+        import { getPrimaryDb } from "@/lib/db"
+        export async function readThing(ctx: any) { return getPrimaryDb(ctx.env.DB) }
+      `,
+      "src/web/src/app/api/test/server-helper/route.ts": `
+        import { readThing } from "@/lib/community/server/fake-read.server"
+        export const GET = async (ctx: any) => readThing(ctx)
+      `,
+      "src/web/src/app/api/test/safe-get-and-primary-post/route.ts": `
+        import { getDb, getPrimaryDb } from "@/lib/db"
+        export const GET = async (ctx: any) => getDb(ctx.env.DB)
+        export const POST = async (ctx: any) => getPrimaryDb(ctx.env.DB)
+      `,
+      "src/api/src/routes/items.ts": `
+        import { getDb, getPrimaryDb } from "../services/db"
+        export const itemsRoutes = app
+          .get("/bad", async (c: any) => getPrimaryDb(c.env.DB))
+          .on(["GET", "POST"], "/raw", async (c: any) => c.env.DB.withSession("first-primary"))
+          .post("/r2-not-a-get-route", async (c: any) => {
+            const m = new Map<string, unknown>()
+            m.get("/ignored-single-arg")
+            return c.env.BUCKET.get(getPrimaryDb(c.env.DB), { range: {} })
+          })
+          .get("/safe", async (c: any) => getDb(c.env.DB))
+      `,
+    })
+
+    expect(sites.map((site) => ({ key: site.key, sourceFile: site.sourceFile }))).toEqual([
+      {
+        key: "src/api/src/routes/items.ts:GET:/bad",
+        sourceFile: "src/api/src/routes/items.ts",
+      },
+      {
+        key: "src/api/src/routes/items.ts:GET:/raw",
+        sourceFile: "src/api/src/routes/items.ts",
+      },
+      {
+        key: "src/web/src/app/api/test/aliased/route.ts:GET",
+        sourceFile: "src/web/src/app/api/test/aliased/route.ts",
+      },
+      {
+        key: "src/web/src/app/api/test/direct/route.ts:GET",
+        sourceFile: "src/web/src/app/api/test/direct/route.ts",
+      },
+      {
+        key: "src/web/src/app/api/test/namespace/route.ts:GET",
+        sourceFile: "src/web/src/app/api/test/namespace/route.ts",
+      },
+      {
+        key: "src/web/src/app/api/test/raw-session/route.ts:GET",
+        sourceFile: "src/web/src/app/api/test/raw-session/route.ts",
+      },
+      {
+        key: "src/web/src/app/api/test/server-helper/route.ts:GET",
+        sourceFile: "src/web/src/lib/community/server/fake-read.server.ts",
       },
     ])
   })

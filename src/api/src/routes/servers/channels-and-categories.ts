@@ -103,7 +103,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
       private: Boolean(row.private),
     })
 
-    await fanOutToServerMembers(makeFanoutDeps(c, db), serverId, {
+    void fanOutToServerMembers(makeFanoutDeps(c, db), serverId, {
       type: WS_EVENTS.CATEGORY_CREATE,
       serverId,
       category,
@@ -363,16 +363,30 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
       const serverNow = new Date().toISOString()
       const windowMs = FORUM_SIDEBAR_ACTIVITY_WINDOW_MS
       const activeAfter = new Date(Date.parse(serverNow) - windowMs).toISOString()
-      const pinnedRows = await withD1Retry(
-        () =>
-          queries.communityThreadPin.listPinnedSidebarThreadsInServer(
-            db,
-            actor.userId,
-            serverId,
-            parentIds,
-          ),
-        { route: "community/servers/channels:pinned-sidebar" },
-      )
+      const maxDefaultPinned = queries.communityThreadPin.THREAD_PIN_MAX_PER_PARENT ?? 5
+      const [pinnedRows, initialProjection] = await Promise.all([
+        withD1Retry(
+          () =>
+            queries.communityThreadPin.listPinnedSidebarThreadsInServer(
+              db,
+              actor.userId,
+              serverId,
+              parentIds,
+            ),
+          { route: "community/servers/channels:pinned-sidebar" },
+        ),
+        withD1Retry(
+          () =>
+            queries.communityThread.listParticipatingForumThreads(db, {
+              parentChannelIds: parentIds,
+              userId: actor.userId,
+              activeAfter,
+              limitPerParent: limitPerParent + maxDefaultPinned,
+              ...(retainId ? { retainId } : {}),
+            }),
+          { route: "community/servers/channels:participating-threads" },
+        ),
+      ])
       const pinnedById = new Map(pinnedRows.map((row) => [row.id, row.pinnedAt] as const))
       const maxPinnedPerParent = pinnedRows.reduce((max, row) => {
         const count = pinnedRows.filter(
@@ -380,17 +394,20 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
         ).length
         return Math.max(max, count)
       }, 0)
-      const projection = await withD1Retry(
-        () =>
-          queries.communityThread.listParticipatingForumThreads(db, {
-            parentChannelIds: parentIds,
-            userId: actor.userId,
-            activeAfter,
-            limitPerParent: limitPerParent + maxPinnedPerParent,
-            ...(retainId ? { retainId } : {}),
-          }),
-        { route: "community/servers/channels:participating-threads" },
-      )
+      const projection =
+        maxPinnedPerParent > maxDefaultPinned
+          ? await withD1Retry(
+              () =>
+                queries.communityThread.listParticipatingForumThreads(db, {
+                  parentChannelIds: parentIds,
+                  userId: actor.userId,
+                  activeAfter,
+                  limitPerParent: limitPerParent + maxPinnedPerParent,
+                  ...(retainId ? { retainId } : {}),
+                }),
+              { route: "community/servers/channels:participating-threads" },
+            )
+          : initialProjection
       const activeByParent = new Map<string, typeof projection.canonical>()
       for (const row of projection.canonical) {
         if (pinnedById.has(row.id) || !row.parentChannelId) continue
@@ -423,6 +440,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
           channelIds: [...parentIds, ...rows.map((row) => row.id)],
           messageIds: parentMessageIds,
           serverIds: [serverId],
+          prefetchedChannels: visibleChannels,
         }),
         withD1Retry(
           () =>
@@ -534,7 +552,7 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
     const serverId = c.req.param("id")
     if (!serverId) return c.json({ error: "missing server id" }, 400)
     const authUser = c.get("humanAuth")!
-    const db = getPrimaryDb(c.env.DB)
+    const db = getDb(c.env.DB)
     const access = await requireServerMember(db, serverId, authUser.userId)
     if (!access.ok) return c.json({ error: access.error }, access.status)
 
@@ -551,20 +569,38 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
     if (!serverId) return c.json({ error: "missing server id" }, 400)
     const authUser = c.get("humanAuth")!
     const db = getDb(c.env.DB)
-    const auth = await requireServerMember(db, serverId, authUser.userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
-    const channels = await withD1Retry(
-      () => queries.communityChannel.listServerChannelsForViewer(db, serverId, authUser.userId),
-      { route: "community/servers/forum-counts:channels" },
-    )
-    const counts = await withD1Retry(
-      () =>
-        queries.communityThread.countUnarchivedForumPosts(
-          db,
-          serverId,
-          channels.filter((channel) => channel.type === "forum").map((channel) => channel.id),
-        ),
-      { route: "community/servers/forum-counts:counts" },
-    )
+    let counts: Record<string, number>
+    if (
+      typeof (db as unknown as { select?: unknown })?.select === "function"
+      && typeof queries.communityBatchReads?.countVisibleUnarchivedForumPosts === "function"
+    ) {
+      const resolved = await withD1Retry(
+        () =>
+          queries.communityBatchReads.countVisibleUnarchivedForumPosts(
+            db,
+            serverId,
+            authUser.userId,
+          ),
+        { route: "community/servers/forum-counts:batched" },
+      )
+      if (resolved === null) return c.json({ error: "not a member of this server" }, 403)
+      counts = resolved
+    } else {
+      const auth = await requireServerMember(db, serverId, authUser.userId)
+      if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+      const channels = await withD1Retry(
+        () => queries.communityChannel.listServerChannelsForViewer(db, serverId, authUser.userId),
+        { route: "community/servers/forum-counts:channels" },
+      )
+      counts = await withD1Retry(
+        () =>
+          queries.communityThread.countUnarchivedForumPosts(
+            db,
+            serverId,
+            channels.filter((channel) => channel.type === "forum").map((channel) => channel.id),
+          ),
+        { route: "community/servers/forum-counts:counts" },
+      )
+    }
     return c.json({ serverId, counts }, 200, { "Cache-Control": "private, no-store" })
   })

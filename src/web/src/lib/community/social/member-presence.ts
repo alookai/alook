@@ -1,7 +1,34 @@
 import { wsDoFetch } from "@/lib/broadcast"
 import { CommunityPresenceResultSchema, type CommunityPresenceResult, type CommunityCliMemberStatus as MemberStatus } from "@alook/shared"
+import { z } from "zod"
 
 const PRESENCE_FETCH_CHUNK_SIZE = 400
+const ServerOnlineUsersSchema = z.strictObject({
+  onlineUserIds: z.array(z.string().min(1)),
+})
+
+export async function fetchServerOnlineUserIds(
+  env: Env,
+  serverId: string,
+): Promise<Set<string> | undefined> {
+  try {
+    const resp = await wsDoFetch(
+      env,
+      "/presence/server",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ serverId }),
+      },
+      { label: serverId },
+    )
+    if (!resp.ok) return undefined
+    const data = ServerOnlineUsersSchema.parse(await resp.json())
+    return new Set(data.onlineUserIds)
+  } catch {
+    return undefined
+  }
+}
 
 export async function fetchUserPresence(
   env: Env,

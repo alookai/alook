@@ -59,19 +59,31 @@ describe("ws-do workerd runtime", () => {
   })
 
   it("resets expired storage and rejects invalid Durable Object requests", async () => {
-    const id = runtimeEnv.RATE_LIMIT_DO.idFromName(`runtime-${crypto.randomUUID()}`)
-    const stub = runtimeEnv.RATE_LIMIT_DO.get(id)
-    const check = () => stub.fetch(new Request("https://worker.test/check", {
+    // 1. Cold hydration resets pre-existing expired storage row on first check.
+    const coldId = runtimeEnv.RATE_LIMIT_DO.idFromName(`runtime-cold-${crypto.randomUUID()}`)
+    const coldStub = runtimeEnv.RATE_LIMIT_DO.get(coldId)
+    await runInDurableObject(coldStub, async (_instance, state) => {
+      await state.storage.put("state", { count: 1, windowStart: Date.now() - 60_001 })
+    })
+    const checkCold = () => coldStub.fetch(new Request("https://worker.test/check", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ windowMs: 60_000, max: 1 }),
     }))
+    await expect((await checkCold()).json()).resolves.toEqual({ allowed: true })
+    await expect((await checkCold()).json()).resolves.toMatchObject({ allowed: false })
 
-    await expect((await check()).json()).resolves.toEqual({ allowed: true })
-    await runInDurableObject(stub, async (_instance, state) => {
-      await state.storage.put("state", { count: 1, windowStart: Date.now() - 60_001 })
-    })
-    await expect((await check()).json()).resolves.toEqual({ allowed: true })
+    // 2. Warm in-memory hot window rolls over automatically after windowMs elapses.
+    const id = runtimeEnv.RATE_LIMIT_DO.idFromName(`runtime-${crypto.randomUUID()}`)
+    const stub = runtimeEnv.RATE_LIMIT_DO.get(id)
+    const checkWarm = () => stub.fetch(new Request("https://worker.test/check", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ windowMs: 25, max: 1 }),
+    }))
+    await expect((await checkWarm()).json()).resolves.toEqual({ allowed: true })
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    await expect((await checkWarm()).json()).resolves.toEqual({ allowed: true })
 
     const invalid = await stub.fetch(new Request("https://worker.test/check", {
       method: "POST",

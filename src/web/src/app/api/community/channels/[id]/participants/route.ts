@@ -66,7 +66,7 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
       userId: targetUserId,
     } as const
     const recipients = await queries.communityMembersResolver.resolveChannelContentRecipientUserIds(db, channelId)
-    await fanOutToUsers([...new Set(recipients)], event)
+    void fanOutToUsers([...new Set(recipients)], event)
   }
 
   return writeJSON({ ok: true }, 201)

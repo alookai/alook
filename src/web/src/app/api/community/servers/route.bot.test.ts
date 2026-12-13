@@ -58,7 +58,7 @@ function req(headers: Record<string, string> = {}): NextRequest {
 describe("GET /api/community/servers — bot path (folded listServers)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({ userId: "owner_1", machineId: "m_1", agentId: "bot_1" })
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({ userId: "owner_1", machineId: "m_1", agentId: "bot_1", botUser: { isBot: true, deletedAt: null }, binding: { machineId: "m_1", isActive: true } })
     mockGetUserInternal.mockResolvedValue({ isBot: true, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", runtime: "claude", isActive: true })
     mockListEligibleUnreadServerIds.mockRejectedValue(new Error("human unread source failed"))
