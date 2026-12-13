@@ -66,37 +66,36 @@ export const GET = withAuth(communityActorPolicy(), async (req, ctx) => {
         })
       }
     }
-    const attachmentsByMessageIdPromise = withD1Retry(
-      () => queries.communityAttachment.listByMessageIds(db, messageIds),
-      { route: "community/users/me/marks:attachments" },
-    ).then((attachmentRows) => {
-      const map = new Map<string, Array<{
-        id: string
-        filename: string
-        contentType: string | null
-        size: number | null
-      }>>()
-      for (const attachment of attachmentRows) {
-        if (!attachment.messageId) continue
-        const list = map.get(attachment.messageId) ?? []
-        list.push({
-          id: attachment.id,
-          filename: attachment.filename,
-          contentType: attachment.contentType,
-          size: attachment.size,
-        })
-        map.set(attachment.messageId, list)
-      }
-      return map
-    })
     const isRealDb = typeof (db as unknown as { select?: unknown })?.select === "function"
-    const [marked, peers] = await Promise.all([
-      withD1Retry(
-        async () => {
-          const attachmentsArg = isRealDb
-            ? attachmentsByMessageIdPromise
-            : await attachmentsByMessageIdPromise
-          return prefetchedChannels.size > 0
+    const [marked, peers] = await withD1Retry(
+      async () => {
+        const attachmentsByMessageIdPromise = queries.communityAttachment
+          .listByMessageIds(db, messageIds)
+          .then((attachmentRows) => {
+            const map = new Map<string, Array<{
+              id: string
+              filename: string
+              contentType: string | null
+              size: number | null
+            }>>()
+            for (const attachment of attachmentRows) {
+              if (!attachment.messageId) continue
+              const list = map.get(attachment.messageId) ?? []
+              list.push({
+                id: attachment.id,
+                filename: attachment.filename,
+                contentType: attachment.contentType,
+                size: attachment.size,
+              })
+              map.set(attachment.messageId, list)
+            }
+            return map
+          })
+        const attachmentsArg = isRealDb
+          ? attachmentsByMessageIdPromise
+          : await attachmentsByMessageIdPromise
+        return Promise.all([
+          prefetchedChannels.size > 0
             ? queries.communityAgentInbox.toAgentMessages(
                 db,
                 rows.map((row) => row.message),
@@ -109,15 +108,12 @@ export const GET = withAuth(communityActorPolicy(), async (req, ctx) => {
                 rows.map((row) => row.message),
                 userId,
                 attachmentsArg,
-              )
-        },
-        { route: "community/users/me/marks:hydrate" },
-      ),
-      withD1Retry(
-        () => queries.communityMessageMark.listOtherBotMarks(db, userId, messageIds),
-        { route: "community/users/me/marks:peers" },
-      ),
-    ])
+              ),
+          queries.communityMessageMark.listOtherBotMarks(db, userId, messageIds),
+        ])
+      },
+      { route: "community/users/me/marks:hydrate" },
+    )
     return writeJSON({ marked: marked.map((message, index) => ({
       ...message,
       following: rows[index].mark.following !== 0,

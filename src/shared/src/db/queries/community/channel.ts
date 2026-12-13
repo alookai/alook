@@ -475,20 +475,12 @@ export async function getChannelForMember(db: Database, channelId: string, userI
 export type MessageSurfaceAccessContext = {
   channel: NonNullable<Awaited<ReturnType<typeof getChannel>>>;
   parentChannel: NonNullable<Awaited<ReturnType<typeof getChannel>>> | null;
-  serverMemberRole: string | null;
-  parentExists: boolean;
-  parentServerId: string | null;
-  parentCreatorId: string | null;
-  parentPostingPolicy: string | null;
-  parentBotDefaultPermission: string | null;
-  anchorCategoryPrivate: boolean;
-  hasAnchorAccess: boolean;
-  isAllowedPoster: boolean;
-  permissionOverride: ChannelPermissionOverrideRelation | null;
-  isBot: boolean;
-  dmOtherUserId: string | null;
-  dmBlocked: boolean;
-  dmAreFriends: boolean;
+  serverMemberId: string | null; serverMemberRole: string | null;
+  parentExists: boolean; parentServerId: string | null; parentCreatorId: string | null;
+  parentPostingPolicy: string | null; parentBotDefaultPermission: string | null;
+  anchorCategoryPrivate: boolean; hasAnchorAccess: boolean; isAllowedPoster: boolean;
+  permissionOverride: ChannelPermissionOverrideRelation | null; isBot: boolean;
+  dmOtherUserId: string | null; dmBlocked: boolean; dmAreFriends: boolean;
 };
 
 /**
@@ -556,6 +548,7 @@ export async function getMessageSurfaceAccessContext(
   const baseSelection = {
     channel: CHANNEL_COLUMNS,
     parentChannel: parentChannelColumns,
+    serverMemberId: serverMember.id,
     serverMemberRole: serverMember.role,
     parentId: parentChannel.id,
     parentServerId: parentChannel.serverId,
@@ -565,11 +558,11 @@ export async function getMessageSurfaceAccessContext(
     anchorCategoryPrivate: anchorCategory.private,
     selfAccessId: selfAccess.id,
     selfPermRelation: sql<string | null>`(
-      select ${communityChannelMember.relation}
-      from ${communityChannelMember}
+      select ${communityChannelMember.relation} from ${communityChannelMember}
       where ${communityChannelMember.channelId} = ${anchorChannelIdExpr}
         and ${communityChannelMember.userId} = ${userId}
         and ${communityChannelMember.relation} in ('poster', 'perm_read', 'perm_none')
+      order by case ${communityChannelMember.relation} when 'perm_none' then 0 when 'perm_read' then 1 else 2 end
       limit 1
     )`,
     selfIsBot: selfUser.isBot,
@@ -615,6 +608,7 @@ export async function getMessageSurfaceAccessContext(
     return {
       channel: row.channel,
       parentChannel: row.parentId !== null ? row.parentChannel : null,
+      serverMemberId: row.serverMemberId,
       serverMemberRole: row.serverMemberRole,
       parentExists: row.parentId !== null,
       parentServerId: row.parentServerId as string | null,
@@ -710,6 +704,7 @@ export async function getMessageSurfaceAccessContext(
   return {
     channel: row.channel,
     parentChannel: row.parentId !== null ? row.parentChannel : null,
+    serverMemberId: row.serverMemberId,
     serverMemberRole: row.serverMemberRole,
     parentExists: row.parentId !== null,
     parentServerId: row.parentServerId as string | null,
@@ -2296,7 +2291,8 @@ export async function resolveChannelAccessContext(
     };
   }
 
-  if (channel.serverId === null || ctx.serverMemberRole === null) return null;
+  const hasServerMembership = ctx.serverMemberId !== undefined ? ctx.serverMemberId !== null : ctx.serverMemberRole !== null;
+  if (channel.serverId === null || !hasServerMembership) return null;
   const anchor = channel.parentChannelId !== null ? ctx.parentChannel : channel;
   if (!anchor) return null;
 

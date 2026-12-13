@@ -218,7 +218,7 @@ describe("toAgentMessages", () => {
     const db = createSequentialDb([
       [{ id: "dm_ch_1", name: null, type: "dm", serverId: null, parentChannelId: null, parentMessageId: null }],
       [{ id: "u_1", name: "Alice", discriminator: "1234" }],
-      [{ channelId: "dm_ch_1", userId: "peer_1", name: "Bob", discriminator: "9999" }],
+      [{ channelId: "dm_ch_1", id: "peer_1", name: "Bob", discriminator: "9999" }],
     ]);
     const [msg] = await agentInbox.toAgentMessages(
       db,
@@ -347,7 +347,7 @@ describe("toAgentMessages", () => {
       [{ id: "dm_ch_1", name: null, type: "dm", serverId: null, parentChannelId: null, parentMessageId: null }],
       [{ id: "u_1", name: "Alice", discriminator: "1234" }],
       [{ id: "m_target", channelId: "dm_ch_1", seq: 8, authorName: "Bob", discriminator: "9999" }],
-      [{ channelId: "dm_ch_1", userId: "peer_1", name: "Bob", discriminator: "9999" }],
+      [{ channelId: "dm_ch_1", id: "peer_1", name: "Bob", discriminator: "9999" }],
     ]);
     const [msg] = await agentInbox.toAgentMessages(
       db,
@@ -1025,7 +1025,7 @@ describe("toInboxRows", () => {
         { id: "dm_ch_1", name: null, type: "dm", serverId: null, parentChannelId: null, parentMessageId: null },
         { id: "thread_1", name: "thread-x", type: "thread", serverId: "srv_1", parentChannelId: "ch_parent", parentMessageId: "m_root" },
       ],
-      [{ channelId: "dm_ch_1", userId: "peer_1", name: "Bob", discriminator: "9999" }],
+      [{ channelId: "dm_ch_1", id: "peer_1", name: "Bob", discriminator: "9999" }],
       [{ id: "ch_parent", name: "general" }],
       [{ id: "srv_1", name: "studio", discriminator: "0042" }],
       [{ id: "m_root", seq: 3 }],

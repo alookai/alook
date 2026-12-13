@@ -542,6 +542,15 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates", () => {
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
     expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
     expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(2)
+
+    // Blocked DM MUST NOT bypass dmPeerReadableSql via prefetchedChannels.
+    budgeted.reset()
+    const blockedDmPinsReq = new NextRequest("http://localhost:3000/api/community/channels/dm-blocked/pins", {
+      headers: humanHeaders(),
+    })
+    await expect(
+      getChannelPins(blockedDmPinsReq, { params: Promise.resolve({ id: "dm-blocked" }) }),
+    ).rejects.toThrow("Attention access changed")
   })
 
   it("2C-marks: GET /users/me/marks (human + bot + empty bot) eliminates redundant hydration waves", async () => {

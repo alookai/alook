@@ -38,6 +38,7 @@ import {
   CHANNEL_PERMISSION_OVERRIDE_RELATIONS,
   isChannelPermissionOverrideRelation,
   resolveChannelPermission,
+  type ChannelPermissionOverrideRelation,
 } from "../../../lib/community-capabilities";
 import { createLogger } from "../../../logger";
 
@@ -546,21 +547,63 @@ export async function countVisibleUnarchivedForumPosts(
 
   if (rows.length === 0) return null;
 
-  const counts: Record<string, number> = {};
+  const byChannel = new Map<
+    string,
+    {
+      categoryId: string | null;
+      categoryPrivate: number | null;
+      creatorId: string | null;
+      postingPolicy: string;
+      botDefaultPermission: string | null;
+      memberRole: string | null;
+      viewerIsBot: boolean | null;
+      hasAccess: boolean;
+      override: ChannelPermissionOverrideRelation | null;
+      unarchivedCount: number;
+    }
+  >();
   for (const row of rows) {
-    if (!row.channelId || row.channelId in counts) continue;
-    const isPrivate = row.categoryId !== null && row.categoryPrivate === 1;
-    if (isPrivate && row.creatorId !== userId && row.accessMemberId === null) continue;
-    const override = isChannelPermissionOverrideRelation(row.permRelation)
+    if (!row.channelId) continue;
+    const existing = byChannel.get(row.channelId);
+    const nextOverride = isChannelPermissionOverrideRelation(row.permRelation)
       ? row.permRelation
       : null;
+    if (!existing) {
+      byChannel.set(row.channelId, {
+        categoryId: row.categoryId,
+        categoryPrivate: row.categoryPrivate,
+        creatorId: row.creatorId,
+        postingPolicy: row.postingPolicy ?? "everyone",
+        botDefaultPermission: row.botDefaultPermission,
+        memberRole: row.memberRole,
+        viewerIsBot: row.viewerIsBot,
+        hasAccess: row.accessMemberId !== null,
+        override: nextOverride,
+        unarchivedCount: row.unarchivedCount ?? 0,
+      });
+    } else {
+      if (row.accessMemberId !== null) existing.hasAccess = true;
+      // Strict precedence matching `channelReadableSql`: `perm_none` always wins
+      // if multiple override rows exist for the same (channel_id, user_id).
+      if (nextOverride === "perm_none") {
+        existing.override = "perm_none";
+      } else if (existing.override !== "perm_none" && nextOverride !== null) {
+        existing.override = nextOverride;
+      }
+    }
+  }
+
+  const counts: Record<string, number> = {};
+  for (const [channelId, ch] of byChannel) {
+    const isPrivate = ch.categoryId !== null && ch.categoryPrivate === 1;
+    if (isPrivate && ch.creatorId !== userId && !ch.hasAccess) continue;
     const permission = resolveChannelPermission(
-      { postingPolicy: row.postingPolicy, botDefaultPermission: row.botDefaultPermission },
-      { userId, role: row.memberRole, isBot: Boolean(row.viewerIsBot) },
-      override,
+      { postingPolicy: ch.postingPolicy, botDefaultPermission: ch.botDefaultPermission },
+      { userId, role: ch.memberRole, isBot: Boolean(ch.viewerIsBot) },
+      ch.override,
     );
     if (permission === "none") continue;
-    counts[row.channelId] = row.unarchivedCount ?? 0;
+    counts[channelId] = ch.unarchivedCount;
   }
   return counts;
 }

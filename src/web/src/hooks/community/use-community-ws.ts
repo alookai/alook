@@ -62,13 +62,16 @@ function hasCommunityFunnelTrigger(events: readonly CommunityWsEvent[]) {
     || event.type === "community:member.join")
 }
 
-function hasOwnedBotMessageCreate(
+function hasQualifyingOwnedBotReplyMessage(
   events: readonly CommunityWsEvent[],
   viewerUserId: string | null,
 ) {
   return events.some((event) => {
     if (event.type !== "community:message.create") return false
-    const author = event.profiles.find((profile) => profile.id === event.message.authorId)
+    const msg = event.message
+    if (msg.type !== "chat" && msg.type !== "question") return false
+    if (msg.approval || msg.botCreation || msg.serverSetup || msg.botTrigger) return false
+    const author = event.profiles.find((profile) => profile.id === msg.authorId)
     if (!author || author.kind !== "bot") return false
     if (viewerUserId && author.ownerUserId !== undefined) {
       return author.ownerUserId === viewerUserId
@@ -165,11 +168,13 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
   const viewToken = useMemo(() => ({ queryClient, runtime, viewerUserId }), [queryClient, runtime, viewerUserId])
   const activeViewRef = useRef<typeof viewToken | null>(null)
   const firstAgentReplyDrainedRef = useRef(false)
+  const firstAgentReplyEpochRef = useRef(0)
 
   useLayoutEffect(() => {
     viewerUserIdRef.current = viewerUserId
     activeViewRef.current = viewToken
     firstAgentReplyDrainedRef.current = false
+    firstAgentReplyEpochRef.current += 1
     return () => { if (activeViewRef.current === viewToken) activeViewRef.current = null }
   }, [viewerUserId, viewToken])
 
@@ -284,12 +289,27 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
           decoded.batch.operationDigest,
         )
         if (machineBecameOnline || hasCommunityFunnelTrigger(decoded.events)) {
-          if (machineBecameOnline) firstAgentReplyDrainedRef.current = false
+          if (machineBecameOnline) {
+            firstAgentReplyDrainedRef.current = false
+            firstAgentReplyEpochRef.current += 1
+          }
           void drainCommunityFunnelEvents(runtime.lifecycle)
           void drainInvitedHumanJoined(runtime.lifecycle)
-        } else if (!firstAgentReplyDrainedRef.current && hasOwnedBotMessageCreate(decoded.events, viewerUserIdRef.current)) {
-          firstAgentReplyDrainedRef.current = true
-          void drainCommunityFunnelEvents(runtime.lifecycle)
+        } else if (!firstAgentReplyDrainedRef.current && hasQualifyingOwnedBotReplyMessage(decoded.events, viewerUserIdRef.current)) {
+          const drainGeneration = runtime.lifecycle.get().generation
+          const drainEpoch = firstAgentReplyEpochRef.current
+          void drainCommunityFunnelEvents(runtime.lifecycle, {
+            onResult: (succeeded) => {
+              if (
+                succeeded
+                && activeViewRef.current === viewToken
+                && runtime.lifecycle.get().generation === drainGeneration
+                && firstAgentReplyEpochRef.current === drainEpoch
+              ) {
+                firstAgentReplyDrainedRef.current = true
+              }
+            },
+          })
         }
         return
       }
@@ -309,12 +329,27 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
       }
       await dispatchCommunityWsEvent(decoded.event, context("single"))
       if (machineBecameOnline || hasCommunityFunnelTrigger([decoded.event])) {
-        if (machineBecameOnline) firstAgentReplyDrainedRef.current = false
+        if (machineBecameOnline) {
+          firstAgentReplyDrainedRef.current = false
+          firstAgentReplyEpochRef.current += 1
+        }
         void drainCommunityFunnelEvents(runtime.lifecycle)
         void drainInvitedHumanJoined(runtime.lifecycle)
-      } else if (!firstAgentReplyDrainedRef.current && hasOwnedBotMessageCreate([decoded.event], viewerUserIdRef.current)) {
-        firstAgentReplyDrainedRef.current = true
-        void drainCommunityFunnelEvents(runtime.lifecycle)
+      } else if (!firstAgentReplyDrainedRef.current && hasQualifyingOwnedBotReplyMessage([decoded.event], viewerUserIdRef.current)) {
+        const drainGeneration = runtime.lifecycle.get().generation
+        const drainEpoch = firstAgentReplyEpochRef.current
+        void drainCommunityFunnelEvents(runtime.lifecycle, {
+          onResult: (succeeded) => {
+            if (
+              succeeded
+              && activeViewRef.current === viewToken
+              && runtime.lifecycle.get().generation === drainGeneration
+              && firstAgentReplyEpochRef.current === drainEpoch
+            ) {
+              firstAgentReplyDrainedRef.current = true
+            }
+          },
+        })
       }
     },
     [queryClient, runtime.lifecycle, runtime.ui, runtime.ws, viewToken],

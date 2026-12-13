@@ -31,11 +31,18 @@ export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   const pins = rows.map(row => ({ id: row.message.id }))
   const canPrefetch = typeof (db as unknown as { select?: unknown })?.select === "function"
   const channelRow = auth.value
+  // Never prefetch DM channels from `requireChannelMember` — it checks
+  // `channelReadableSql` without `dmPeerReadableSql`, so DMs MUST still flow
+  // through `readCommunityResourceBundle`'s `listReadableMessageChannelsForUser`
+  // to enforce blocked-DM isolation.
+  const canPrefetchSurface = canPrefetch
+    && Boolean(channelRow)
+    && "type" in channelRow
+    && "createdAt" in channelRow
+    && channelRow.type !== "dm"
   const prefetchedChannels: PrefetchedBundleChannel[] | undefined =
-    canPrefetch && channelRow && "type" in channelRow && "createdAt" in channelRow
-      ? [channelRow]
-      : undefined
-  const canPrefetchMessages = canPrefetch && rows.length > 0 && rows.every((row) => (
+    canPrefetchSurface ? [channelRow] : undefined
+  const canPrefetchMessages = canPrefetchSurface && rows.length > 0 && rows.every((row) => (
     row.message
     && row.author
     && typeof row.message.channelId === "string"

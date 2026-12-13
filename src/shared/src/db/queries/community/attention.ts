@@ -109,13 +109,15 @@ export async function getAccountAttentionProjectionWithChannels(
       statements.push(buildUnreadMentionScopesAnchorScopedQuery(db, userId, uniqueMentionAnchorIds))
     }
     if (allQuestionAnchorIds.length > 0) {
-      questionIdx = statements.length
-      statements.push(
-        listPendingQuestionMessages(db, userId, mentionAnchorChannelIds, readableDmChannelIds, {
-          limit: todoLimit + 1,
-          anchorScoped: true,
-        }) as unknown as BatchItem<"sqlite">,
-      )
+      const pendingQuery = listPendingQuestionMessages(db, userId, mentionAnchorChannelIds, readableDmChannelIds, {
+        limit: todoLimit + 1,
+        anchorScoped: true,
+        asBatchItem: true,
+      })
+      if (pendingQuery) {
+        questionIdx = statements.length
+        statements.push(pendingQuery)
+      }
     }
     const results = await runBatchDynamic(db, statements)
     type FriendRow = Awaited<ReturnType<typeof listActionableIncomingRequests>>[number]

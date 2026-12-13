@@ -1,4 +1,5 @@
 import { aliasedTable, and, desc, eq, exists, gt, isNotNull, isNull, inArray, ne, notExists, or, sql } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { chunk } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import {
@@ -840,41 +841,33 @@ export interface PendingQuestionRow {
  * `opts.limit`, never pulling other users' question cards into Worker memory.
  */
 export function listPendingQuestionMessages(
-  db: Database,
-  userId: string,
-  serverChannelIds: string[],
-  dmChannelIds: string[],
+  db: Database, userId: string, serverChannelIds: string[], dmChannelIds: string[],
+  opts: { limit?: number; anchorScoped: true; asBatchItem: true },
+): BatchItem<"sqlite"> | null;
+export function listPendingQuestionMessages(
+  db: Database, userId: string, serverChannelIds: string[], dmChannelIds: string[],
   opts?: { limit?: number; anchorScoped?: boolean },
-): Promise<PendingQuestionRow[]> {
+): Promise<PendingQuestionRow[]>;
+export function listPendingQuestionMessages(
+  db: Database, userId: string, serverChannelIds: string[], dmChannelIds: string[],
+  opts?: { limit?: number; anchorScoped?: boolean; asBatchItem?: boolean },
+): Promise<PendingQuestionRow[]> | BatchItem<"sqlite"> | null {
   const allChannelIds = [...new Set([...serverChannelIds, ...dmChannelIds])];
-  if (allChannelIds.length === 0) return Promise.resolve([]);
+  if (allChannelIds.length === 0) return opts?.asBatchItem ? null : Promise.resolve([]);
   const perChunkLimit = opts?.limit !== undefined ? Math.max(1, opts.limit) : undefined;
   const replyMessage = aliasedTable(communityMessage, "question_viewer_reply");
   const notAnsweredByViewer = notExists(
-    db
-      .select({ one: sql<number>`1` })
-      .from(replyMessage)
-      .where(
-        and(
-          eq(replyMessage.channelId, communityQuestionTodo.channelId),
-          eq(replyMessage.replyToId, communityQuestionTodo.messageId),
-          eq(replyMessage.authorId, userId),
-        ),
-      ),
+    db.select({ one: sql<number>`1` }).from(replyMessage).where(and(
+      eq(replyMessage.channelId, communityQuestionTodo.channelId),
+      eq(replyMessage.replyToId, communityQuestionTodo.messageId),
+      eq(replyMessage.authorId, userId),
+    )),
   );
   const selection = {
-    id: communityMessage.id,
-    channelId: communityMessage.channelId,
-    parentChannelId: communityChannel.parentChannelId,
-    seq: communityMessage.seq,
-    content: communityMessage.content,
-    embeds: communityMessage.embeds,
-    createdAt: communityMessage.createdAt,
-    authorId: communityMessage.authorId,
-    authorName: user.name,
-    authorDiscriminator: user.discriminator,
-    authorImage: user.image,
-    authorAvatarVersion: user.avatarVersion,
+    id: communityMessage.id, channelId: communityMessage.channelId, parentChannelId: communityChannel.parentChannelId,
+    seq: communityMessage.seq, content: communityMessage.content, embeds: communityMessage.embeds,
+    createdAt: communityMessage.createdAt, authorId: communityMessage.authorId, authorName: user.name,
+    authorDiscriminator: user.discriminator, authorImage: user.image, authorAvatarVersion: user.avatarVersion,
   };
   if (opts?.anchorScoped) {
     const query = db
@@ -899,7 +892,8 @@ export function listPendingQuestionMessages(
         ),
       )
       .orderBy(desc(communityQuestionTodo.createdAt), desc(communityQuestionTodo.messageId));
-    return (perChunkLimit !== undefined ? query.limit(perChunkLimit) : query) as unknown as Promise<PendingQuestionRow[]>;
+    const bounded = perChunkLimit !== undefined ? query.limit(perChunkLimit) : query;
+    return opts.asBatchItem ? bounded : (bounded as unknown as Promise<PendingQuestionRow[]>);
   }
   return (async () => {
 

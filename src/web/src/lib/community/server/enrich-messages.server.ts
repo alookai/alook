@@ -1,4 +1,4 @@
-import { communityMessageProfileIds, DECISION_CARD_MESSAGE_TYPE, queries, withD1Retry, CommunityChannelResourceSchema, CommunityMessageThreadParticipantSchema, type CommunityMessageResource, type CommunityResourceProfile, type CommunityContract } from "@alook/shared"
+import { DECISION_CARD_MESSAGE_TYPE, queries, withD1Retry, CommunityChannelResourceSchema, CommunityMessageThreadParticipantSchema, type CommunityMessageResource, type CommunityResourceProfile, type CommunityContract } from "@alook/shared"
 import type { getDb } from "@/lib/db"
 import { loadApiMessageContext, mapMessageForApi, readCommunityMessageProfiles } from "@/lib/community/server/message-payload.server"
 import { canonicalUserImage } from "@/lib/community/storage"
@@ -208,18 +208,18 @@ export async function enrichMessages(
   const relatedMessages = context.relatedMessages ?? []
   let profiles: CommunityResourceProfile[]
   if (canBatch && !readProfiles) {
-    const neededProfileIds = communityMessageProfileIds([...messages, ...relatedMessages])
-    const fetchedIdSet = new Set(initialProfileIds)
-    const missingProfileIds = neededProfileIds.filter((id) => !fetchedIdSet.has(id))
-    const extraProfiles = missingProfileIds.length > 0
-      ? await readCommunityResourceProfiles(db, missingProfileIds)
-      : []
-    const neededSet = new Set(neededProfileIds)
-    profiles = [...new Map(
-      [...initialProfiles, ...extraProfiles]
-        .filter((profile) => neededSet.has(profile.id))
-        .map((profile) => [profile.id, profile]),
-    ).values()]
+    const initialById = new Map(initialProfiles.map((profile) => [profile.id, profile]))
+    profiles = await readCommunityMessageProfiles(db, [...messages, ...relatedMessages], async (requiredIds) => {
+      const missingIds = requiredIds.filter((id) => !initialById.has(id))
+      const extraProfiles = missingIds.length > 0
+        ? await readCommunityResourceProfiles(db, missingIds)
+        : []
+      const merged = new Map(initialById)
+      for (const profile of extraProfiles) merged.set(profile.id, profile)
+      return requiredIds
+        .map((id) => merged.get(id))
+        .filter((profile): profile is CommunityResourceProfile => profile !== undefined)
+    })
   } else {
     profiles = await readCommunityMessageProfiles(db, [...messages, ...relatedMessages], readProfiles)
   }
