@@ -380,6 +380,148 @@ test('PR #2005 R1 regression: flags correlated EXISTS inside grouped and non-gro
   )
   assert.equal(groupByHavingLimit10.error, undefined)
   assert.equal(groupByHavingLimit10.correlatedExistsRisks.length, 1)
+
+  // 12. Blind-review P1-1 regression: OpenDup (multi-ref materialized CTE) & OpenAutoindex (auto-indexed CTE join)
+  const openDupMaterializedCte = analyzeQuery(
+    db,
+    `WITH cte AS MATERIALIZED (
+       SELECT m.id FROM community_message m WHERE m.channel_id = ?
+     )
+     SELECT id, 0 AS flag FROM cte WHERE id = ?
+     UNION ALL
+     SELECT id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = cte.id) FROM cte`,
+    ['c1', 'm1', 'u1'],
+  )
+  assert.equal(openDupMaterializedCte.error, undefined)
+  assert.equal(openDupMaterializedCte.correlatedExistsRisks.length, 1)
+  assert.equal(openDupMaterializedCte.correlatedExistsRisks[0].table, 'community_message')
+
+  const openAutoindexCte = analyzeQuery(
+    db,
+    `WITH cte AS MATERIALIZED (
+       SELECT m.id, m.author_id FROM community_message m WHERE m.channel_id = ?
+     )
+     SELECT u.id, cte.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = cte.id)
+     FROM user u
+     JOIN cte ON cte.author_id = u.id
+     WHERE u.id IN ('u1', 'u2')`,
+    ['c1', 'u1'],
+  )
+  assert.equal(openAutoindexCte.error, undefined)
+  assert.equal(openAutoindexCte.correlatedExistsRisks.length, 1)
+  assert.equal(openAutoindexCte.correlatedExistsRisks[0].table, 'community_message')
+
+  // 13. Blind-review P1-2 regression: compound merge coroutines (UNION / UNION ALL ORDER BY / INTERSECT / EXCEPT) & WITH RECURSIVE
+  const unionMergeCoro = analyzeQuery(
+    db,
+    `WITH u AS (
+       SELECT m.id FROM community_message m WHERE m.channel_id = ?
+       UNION
+       SELECT m.id FROM community_message m WHERE m.channel_id = ?
+     )
+     SELECT u.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = u.id)
+     FROM u`,
+    ['c1', 'c2', 'u1'],
+  )
+  assert.equal(unionMergeCoro.error, undefined)
+  assert.equal(unionMergeCoro.correlatedExistsRisks.length, 1)
+  assert.equal(unionMergeCoro.correlatedExistsRisks[0].table, 'community_message')
+
+  const unionAllOrderByMergeCoro = analyzeQuery(
+    db,
+    `WITH u AS (
+       SELECT m.id FROM community_message m WHERE m.channel_id = ?
+       UNION ALL
+       SELECT m.id FROM community_message m WHERE m.channel_id = ?
+       ORDER BY 1
+     )
+     SELECT u.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = u.id)
+     FROM u`,
+    ['c1', 'c2', 'u1'],
+  )
+  assert.equal(unionAllOrderByMergeCoro.error, undefined)
+  assert.equal(unionAllOrderByMergeCoro.correlatedExistsRisks.length, 1)
+  assert.equal(unionAllOrderByMergeCoro.correlatedExistsRisks[0].table, 'community_message')
+
+  const intersectMergeCoro = analyzeQuery(
+    db,
+    `WITH u AS (
+       SELECT m.id FROM community_message m WHERE m.channel_id = ?
+       INTERSECT
+       SELECT m.id FROM community_message m WHERE m.channel_id = ?
+     )
+     SELECT u.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = u.id)
+     FROM u`,
+    ['c1', 'c2', 'u1'],
+  )
+  assert.equal(intersectMergeCoro.error, undefined)
+  assert.equal(intersectMergeCoro.correlatedExistsRisks.length, 1)
+  assert.equal(intersectMergeCoro.correlatedExistsRisks[0].table, 'community_message')
+
+  const exceptMergeCoro = analyzeQuery(
+    db,
+    `WITH u AS (
+       SELECT m.id FROM community_message m WHERE m.channel_id = ?
+       EXCEPT
+       SELECT m.id FROM community_message m WHERE m.channel_id = ?
+     )
+     SELECT u.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = u.id)
+     FROM u`,
+    ['c1', 'c2', 'u1'],
+  )
+  assert.equal(exceptMergeCoro.error, undefined)
+  assert.equal(exceptMergeCoro.correlatedExistsRisks.length, 1)
+  assert.equal(exceptMergeCoro.correlatedExistsRisks[0].table, 'community_message')
+
+  const recursiveCteCoro = analyzeQuery(
+    db,
+    `WITH RECURSIVE r(id, depth) AS (
+       SELECT m.id, 0 FROM community_message m WHERE m.channel_id = ?
+       UNION ALL
+       SELECT r.id, r.depth + 1 FROM r WHERE r.depth < 1
+     )
+     SELECT r.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = r.id)
+     FROM r`,
+    ['c1', 'u1'],
+  )
+  assert.equal(recursiveCteCoro.error, undefined)
+  assert.equal(recursiveCteCoro.correlatedExistsRisks.length, 1)
+  assert.equal(recursiveCteCoro.correlatedExistsRisks[0].table, 'community_message')
+
+  // 14. Blind-review P1-3 regression: nullable UNIQUE index with IS ? (null) or IS NULL can match O(N) rows
+  const nullableUniqueIsParam = analyzeQuery(
+    db,
+    `SELECT b.user_id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = b.user_id)
+     FROM user_billing b
+     WHERE b.subscription_id IS ?`,
+    [null],
+  )
+  assert.equal(nullableUniqueIsParam.error, undefined)
+  assert.equal(nullableUniqueIsParam.correlatedExistsRisks.length, 1)
+  assert.equal(nullableUniqueIsParam.correlatedExistsRisks[0].table, 'user_billing')
+
+  const nullableUniqueIsNull = analyzeQuery(
+    db,
+    `SELECT b.user_id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = b.user_id)
+     FROM user_billing b
+     WHERE b.subscription_id IS NULL`,
+    [],
+  )
+  assert.equal(nullableUniqueIsNull.error, undefined)
+  assert.equal(nullableUniqueIsNull.correlatedExistsRisks.length, 1)
+  assert.equal(nullableUniqueIsNull.correlatedExistsRisks[0].table, 'user_billing')
+
+  // 15. Blind-review P2-1 regression: correlated EXISTS containing GROUP BY uses Gosub abort-flag DecrJumpZero
+  const existsWithGroupBy = analyzeQuery(
+    db,
+    `SELECT m.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id GROUP BY cm.kind)
+     FROM community_message m
+     WHERE m.channel_id = ? AND m.seq > ?`,
+    ['u1', 'c1', 0],
+  )
+  assert.equal(existsWithGroupBy.error, undefined)
+  assert.equal(existsWithGroupBy.correlatedExistsRisks.length, 1)
+  assert.equal(existsWithGroupBy.correlatedExistsRisks[0].table, 'community_message')
 })
 
 test('safe queries with PK/unique lookups, small streaming LIMIT, non-correlated EXISTS, and WHERE semi-join do not false-positive', t => {
@@ -564,6 +706,46 @@ test('safe queries with PK/unique lookups, small streaming LIMIT, non-correlated
   )
   assert.equal(safeUngroupedHaving.error, undefined)
   assert.deepEqual(safeUngroupedHaving.correlatedExistsRisks, [])
+
+  // 10. Safe nullable UNIQUE equality (= ?, guarded by IsNull) stays single-row unique-exact
+  const safeNullableUniqueEq = analyzeQuery(
+    db,
+    `SELECT b.user_id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = b.user_id)
+     FROM user_billing b
+     WHERE b.subscription_id = ?`,
+    ['sub_1'],
+  )
+  assert.equal(safeNullableUniqueEq.error, undefined)
+  assert.deepEqual(safeNullableUniqueEq.correlatedExistsRisks, [])
+
+  // 10b. Safe outer-guarded Variable reload inside subquery on PK/unique index (no false unscoped SEARCH)
+  const safeOuterGuardedParamReload = analyzeQuery(
+    db,
+    `SELECT f.bot_id, f.channel_id
+     FROM community_bot_channel_follow f
+     WHERE f.bot_id = ?
+       AND EXISTS(SELECT 1 FROM user u WHERE u.id = f.bot_id AND +u."isBot" = 1)`,
+    ['bot_1'],
+  )
+  assert.equal(safeOuterGuardedParamReload.error, undefined)
+  assert.deepEqual(safeOuterGuardedParamReload.unscopedSearches, [])
+  assert.deepEqual(safeOuterGuardedParamReload.correlatedExistsRisks, [])
+
+  // 11. Safe bounded UNION merge coroutine (producer LIMIT 10)
+  const safeUnionProducerLimit10 = analyzeQuery(
+    db,
+    `WITH u AS (
+       SELECT m.id FROM community_message m WHERE m.channel_id = ?
+       UNION
+       SELECT m.id FROM community_message m WHERE m.channel_id = ?
+       LIMIT 10
+     )
+     SELECT u.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = u.id)
+     FROM u`,
+    ['c1', 'c2', 'u1'],
+  )
+  assert.equal(safeUnionProducerLimit10.error, undefined)
+  assert.deepEqual(safeUnionProducerLimit10.correlatedExistsRisks, [])
 })
 
 test('correlated-EXISTS ratchet allows exact baseline entries, rejects new or grown entries, and enforces monotonic shrinking', t => {

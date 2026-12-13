@@ -2,7 +2,8 @@ export const indexCursorOpens = ['OpenRead', 'OpenWrite', 'ReopenIdx']
 export const cursorReplacements = ['OpenEphemeral', 'OpenAutoindex', 'OpenPseudo', 'OpenDup', 'SorterOpen', 'VOpen', 'Close']
 
 export const controlTransferOpcodes = new Set([
-  'Goto', 'Gosub', 'If', 'IfNot', 'IfNullRow', 'IfPos', 'IfNotZero', 'IfSizeBetween',
+  'Goto', 'Gosub', 'InitCoroutine',
+  'If', 'IfNot', 'IfNullRow', 'IfPos', 'IfNotZero', 'IfSizeBetween',
   'IfNoHope', 'IfNotOpen', 'MustBeInt',
   'Eq', 'Ne', 'Lt', 'Le', 'Gt', 'Ge', 'ElseEq',
   'IsNull', 'NotNull', 'IsTrue',
@@ -12,6 +13,14 @@ export const controlTransferOpcodes = new Set([
   'NotExists', 'Found', 'NotFound', 'NoConflict',
   'RowSetTest', 'RowSetRead',
   'Filter', 'VFilter', 'Once', 'DecrJumpZero',
+])
+
+const nonNullLiteralOpcodes = new Set(['Integer', 'Int64', 'Real', 'String8', 'String', 'Blob'])
+const p2WriteOpcodes = new Set(['Variable', 'Rowid', 'Sequence'])
+const p3WriteOpcodes = new Set([
+  'Column', 'Function', 'PureFunc', 'MakeRecord',
+  'Add', 'Subtract', 'Multiply', 'Divide', 'Remainder', 'Concat',
+  'BitAnd', 'BitOr', 'ShiftLeft', 'ShiftRight',
 ])
 
 export function findSubroutineRanges(bytecode) {
@@ -36,6 +45,111 @@ export function insideNestedSubroutine(offset, outerStart, outerEnd, ranges) {
   return ranges.some(range => range.start > outerStart && range.end < outerEnd && offset >= range.start && offset <= range.end)
 }
 
+function variableParamGuardedNonNull(bytecode, programStart, fromOffset, paramIdx, seekEndAddr) {
+  const guardedRegs = new Set()
+  for (let i = fromOffset - 1; i >= programStart; i--) {
+    const op = bytecode[i]
+    if (op.opcode === 'Return' && op.p3 === 1) {
+      const retReg = op.p1
+      while (i > programStart && !(bytecode[i].opcode === 'BeginSubrtn' && bytecode[i].p2 === retReg)) {
+        i--
+      }
+      continue
+    }
+    if (op.opcode === 'Halt' || op.opcode === 'EndCoroutine' || (op.opcode === 'Return' && op.p3 === 0)) {
+      break
+    }
+    if (op.opcode === 'IsNull' && op.p2 >= seekEndAddr) {
+      guardedRegs.add(op.p1)
+      continue
+    }
+    if (!guardedRegs.size) continue
+    if (op.opcode === 'Variable' && guardedRegs.has(op.p2)) {
+      if (op.p1 === paramIdx) return true
+      guardedRegs.delete(op.p2)
+      continue
+    }
+    if (op.opcode === 'Null') {
+      const hi = Math.max(op.p2, op.p3)
+      for (let r = op.p2; r <= hi; r++) guardedRegs.delete(r)
+      continue
+    }
+    if (op.opcode === 'Copy' || op.opcode === 'SCopy') {
+      for (let delta = 0; delta <= op.p3; delta++) {
+        if (guardedRegs.delete(op.p2 + delta)) guardedRegs.add(op.p1 + delta)
+      }
+      continue
+    }
+    if (op.opcode === 'Move') {
+      for (let delta = 0; delta < op.p3; delta++) {
+        if (guardedRegs.delete(op.p2 + delta)) guardedRegs.add(op.p1 + delta)
+      }
+      continue
+    }
+    if (nonNullLiteralOpcodes.has(op.opcode) || p2WriteOpcodes.has(op.opcode)) {
+      guardedRegs.delete(op.p2)
+    } else if (p3WriteOpcodes.has(op.opcode)) {
+      guardedRegs.delete(op.p3)
+    } else if (op.opcode === 'AggFinal') {
+      guardedRegs.delete(op.p1)
+    }
+  }
+  return false
+}
+
+function seekRegisterGuardedNonNull(bytecode, seekOffset, targetReg) {
+  const { start: programStart, end: programEnd } = programBoundsForOffset(bytecode, seekOffset)
+  const seekEndAddr = bytecode[seekOffset].p2
+  let reg = targetReg
+  let reachedProgramStart = true
+
+  for (let i = seekOffset - 1; i >= programStart; i--) {
+    const op = bytecode[i]
+    if (op.opcode === 'Return' && op.p3 === 1) {
+      const retReg = op.p1
+      while (i > programStart && !(bytecode[i].opcode === 'BeginSubrtn' && bytecode[i].p2 === retReg)) {
+        i--
+      }
+      continue
+    }
+    if (op.opcode === 'IsNull' && op.p1 === reg && op.p2 >= seekEndAddr) return true
+    if (op.opcode === 'Null' && reg >= op.p2 && reg <= Math.max(op.p2, op.p3)) return false
+    if (nonNullLiteralOpcodes.has(op.opcode) && op.p2 === reg) return true
+    if ((op.opcode === 'Copy' || op.opcode === 'SCopy') && reg >= op.p2 && reg <= op.p2 + op.p3) {
+      reg = op.p1 + (reg - op.p2)
+      continue
+    }
+    if (op.opcode === 'Move' && reg >= op.p2 && reg < op.p2 + op.p3) {
+      reg = op.p1 + (reg - op.p2)
+      continue
+    }
+    if (op.opcode === 'Variable' && op.p2 === reg) {
+      return variableParamGuardedNonNull(bytecode, programStart, i, op.p1, seekEndAddr)
+    }
+    if (p2WriteOpcodes.has(op.opcode) && op.p2 === reg) return false
+    if (p3WriteOpcodes.has(op.opcode) && op.p3 === reg) return false
+    if (op.opcode === 'AggFinal' && op.p1 === reg) return false
+    if (op.opcode === 'Halt' || op.opcode === 'EndCoroutine' || (op.opcode === 'Return' && op.p3 === 0)) {
+      reachedProgramStart = false
+      break
+    }
+  }
+
+  if (!reachedProgramStart) return false
+  const initTarget = bytecode[programStart]?.opcode === 'Init' ? bytecode[programStart].p2 : -1
+  if (initTarget <= 0) return false
+  const epilogueStart = bytecode.findIndex((row, idx) => idx > programStart && idx < programEnd && row.addr === initTarget)
+  if (epilogueStart <= 0) return false
+  for (let i = programEnd - 1; i >= epilogueStart; i--) {
+    const op = bytecode[i]
+    if (nonNullLiteralOpcodes.has(op.opcode) && op.p2 === reg) return true
+    if (op.opcode === 'Null' && reg >= op.p2 && reg <= Math.max(op.p2, op.p3)) return false
+    if (p2WriteOpcodes.has(op.opcode) && op.p2 === reg) return false
+    if (p3WriteOpcodes.has(op.opcode) && op.p3 === reg) return false
+  }
+  return false
+}
+
 export function isUniqueExactSeek(db, bytecode, offset, source, uniqueIndexCache) {
   const row = bytecode[offset]
   if (row.opcode === 'SeekRowid') return true
@@ -49,11 +163,21 @@ export function isUniqueExactSeek(db, bytecode, offset, source, uniqueIndexCache
   if (!uniqueIndexCache.has(key)) {
     const quoted = `"${source.tbl_name.replaceAll('"', '""')}"`
     const meta = db.prepare(`PRAGMA index_list(${quoted})`).all().find(item => item.name === source.name)
-    const cols = meta?.unique ? db.prepare('SELECT name FROM pragma_index_info(?) ORDER BY seqno').all(source.name).length : 0
-    uniqueIndexCache.set(key, cols)
+    if (!meta?.unique) {
+      uniqueIndexCache.set(key, [])
+    } else {
+      const tableCols = new Map(db.prepare(`PRAGMA table_info(${quoted})`).all().map(col => [col.name, col.notnull === 1]))
+      const indexCols = db.prepare('SELECT name FROM pragma_index_info(?) ORDER BY seqno').all(source.name)
+      uniqueIndexCache.set(key, indexCols.map(col => col.name != null && tableCols.get(col.name) === true))
+    }
   }
-  const uniqueColCount = uniqueIndexCache.get(key)
-  return uniqueColCount > 0 && Number(row.p4) >= uniqueColCount
+  const uniqueColNotNull = uniqueIndexCache.get(key)
+  if (uniqueColNotNull.length === 0 || Number(row.p4) < uniqueColNotNull.length) return false
+  for (let colIdx = 0; colIdx < uniqueColNotNull.length; colIdx++) {
+    if (uniqueColNotNull[colIdx]) continue
+    if (!seekRegisterGuardedNonNull(bytecode, offset, row.p3 + colIdx)) return false
+  }
+  return true
 }
 
 export function findIndexLoops(db, bytecode, roots, uniqueIndexCache) {
@@ -213,28 +337,48 @@ export function buildProgramAddrMap(bytecode, programStart, programEnd) {
 }
 
 export function findEphemeralScanLoops(bytecode) {
-  const cursors = new Set()
+  const ephemeralRoots = new Map()
+  const insertRootAtOffset = new Map()
   const loops = []
   for (let offset = 0; offset < bytecode.length; offset++) {
     const row = bytecode[offset]
-    if (row.addr === 0) cursors.clear()
-    if (row.opcode === 'OpenEphemeral') {
-      cursors.add(row.p1)
+    if (row.addr === 0) ephemeralRoots.clear()
+    if (row.opcode === 'OpenEphemeral' || row.opcode === 'OpenAutoindex') {
+      ephemeralRoots.set(row.p1, row.p1)
+      continue
+    }
+    if (row.opcode === 'OpenDup') {
+      const root = ephemeralRoots.get(row.p2)
+      if (root !== undefined) ephemeralRoots.set(row.p1, root)
+      else ephemeralRoots.delete(row.p1)
       continue
     }
     if (indexCursorOpens.includes(row.opcode) || cursorReplacements.includes(row.opcode)) {
-      cursors.delete(row.p1)
+      ephemeralRoots.delete(row.p1)
       continue
     }
-    if (!cursors.has(row.p1)) continue
+    if ((row.opcode === 'Insert' || row.opcode === 'IdxInsert') && ephemeralRoots.has(row.p1)) {
+      insertRootAtOffset.set(offset, ephemeralRoots.get(row.p1))
+      continue
+    }
+    if (!ephemeralRoots.has(row.p1)) continue
     if (!['Rewind', 'Last', 'Sort', 'SeekGE', 'SeekGT', 'SeekLE', 'SeekLT'].includes(row.opcode)) continue
     const stepOpcode = ['Rewind', 'Sort', 'SeekGE', 'SeekGT'].includes(row.opcode) ? 'Next' : 'Prev'
+    const allowFifoDrain = row.opcode === 'Rewind' || row.opcode === 'Last'
     let stepOffset = -1
+    let sawDelete = false
     for (let i = offset + 1; i < bytecode.length; i++) {
       const candidate = bytecode[i]
       if (candidate.addr === 0) break
       if (candidate.p1 === row.p1 && (indexCursorOpens.includes(candidate.opcode) || cursorReplacements.includes(candidate.opcode))) break
+      if (allowFifoDrain && candidate.opcode === 'Delete' && candidate.p1 === row.p1) {
+        sawDelete = true
+      }
       if (candidate.opcode === stepOpcode && candidate.p1 === row.p1 && candidate.p2 > row.addr) {
+        stepOffset = i
+        break
+      }
+      if (allowFifoDrain && sawDelete && candidate.opcode === 'Goto' && candidate.p2 === row.addr) {
         stepOffset = i
         break
       }
@@ -244,6 +388,7 @@ export function findEphemeralScanLoops(bytecode) {
     loops.push({
       kind: 'ephemeral',
       cursor: row.p1,
+      rootCursor: ephemeralRoots.get(row.p1),
       offset,
       stepOffset,
       opcode: row.opcode,
@@ -252,7 +397,7 @@ export function findEphemeralScanLoops(bytecode) {
       programEnd,
     })
   }
-  return loops
+  return { loops, insertRootAtOffset }
 }
 
 export function findSorterScanLoops(bytecode, ranges) {
@@ -301,6 +446,7 @@ export function findSorterScanLoops(bytecode, ranges) {
 export function findCoroutinesAndConsumers(bytecode, rangeByStart, addrMapByProgram) {
   const producers = []
   const consumersByKey = new Map()
+  const enclosingProducersByKey = new Map()
 
   for (let offset = 0; offset < bytecode.length; offset++) {
     const row = bytecode[offset]
@@ -333,6 +479,7 @@ export function findCoroutinesAndConsumers(bytecode, rangeByStart, addrMapByProg
   for (const prod of producers) {
     const addrToOffset = addrMapByProgram.get(prod.programStart)
     const consumers = []
+    const enclosing = new Set()
     for (let offset = prod.programStart; offset < prod.programEnd; offset++) {
       if (offset >= prod.entryOffset && offset <= prod.endOffset) continue
       const row = bytecode[offset]
@@ -347,34 +494,48 @@ export function findCoroutinesAndConsumers(bytecode, rangeByStart, addrMapByProg
       }
       if (!matchingInit) continue
       const eofOffset = addrToOffset?.get(row.p2)
-      if (eofOffset === undefined || eofOffset <= offset) continue
+      if (eofOffset === undefined) continue
       let stepOffset = -1
-      for (let i = offset + 1; i < eofOffset; i++) {
-        const candidate = bytecode[i]
-        if (candidate.opcode === 'BeginSubrtn') {
-          const sub = rangeByStart.get(i)
-          if (sub) i = sub.end
-          continue
-        }
-        if (candidate.opcode === 'Goto' && candidate.p2 === row.addr) {
-          stepOffset = i
+      if (eofOffset > offset) {
+        for (let i = offset + 1; i < eofOffset; i++) {
+          const candidate = bytecode[i]
+          if (candidate.opcode === 'BeginSubrtn') {
+            const sub = rangeByStart.get(i)
+            if (sub) i = sub.end
+            continue
+          }
+          if (candidate.opcode === 'Goto' && candidate.p2 === row.addr) {
+            stepOffset = i
+          }
         }
       }
-      if (stepOffset < 0) continue
-      consumers.push({
-        kind: 'coroutine',
-        coroKey: prod.key,
-        coroReg: prod.coroReg,
-        offset,
-        stepOffset,
-        opcode: row.opcode,
-        addr: row.addr,
-        programStart: prod.programStart,
-        programEnd: prod.programEnd,
-      })
+      if (stepOffset >= 0) {
+        consumers.push({
+          kind: 'coroutine',
+          coroKey: prod.key,
+          coroReg: prod.coroReg,
+          offset,
+          stepOffset,
+          opcode: row.opcode,
+          addr: row.addr,
+          programStart: prod.programStart,
+          programEnd: prod.programEnd,
+        })
+      } else {
+        let innermost = null
+        for (const candidate of producers) {
+          if (candidate === prod || candidate.programStart !== prod.programStart) continue
+          if (offset < candidate.entryOffset || offset > candidate.endOffset) continue
+          if (!innermost || (candidate.endOffset - candidate.entryOffset) < (innermost.endOffset - innermost.entryOffset)) {
+            innermost = candidate
+          }
+        }
+        if (innermost) enclosing.add(innermost)
+      }
     }
     consumersByKey.set(prod.key, consumers)
+    if (enclosing.size) enclosingProducersByKey.set(prod.key, [...enclosing])
   }
 
-  return { producers, consumersByKey }
+  return { producers, consumersByKey, enclosingProducersByKey }
 }

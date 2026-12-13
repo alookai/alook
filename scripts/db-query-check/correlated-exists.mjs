@@ -40,10 +40,12 @@ function isOnceGuardedSubroutine(bytecode, range, programStart, programEnd) {
   return gosubSites.length > 0 && gosubSites.every(site => bytecode[site - 1]?.opcode === 'Once')
 }
 
-function inspectExistsSubroutine(bytecode, range, roots, ranges) {
+function inspectExistsSubroutine(bytecode, range, roots, ranges, addrToOffset) {
   const zeroInitRegs = new Set()
   const oneLimitRegs = new Set()
   const tables = new Set()
+  const ifPosEndRegs = new Set()
+  const abortFlagCandidates = new Set()
   let hasTableAccess = false
   let setsResultOne = false
   let hasLimitExit = false
@@ -56,6 +58,9 @@ function inspectExistsSubroutine(bytecode, range, roots, ranges) {
       tables.add(roots.get(op.p2).tbl_name)
     }
     if (insideNestedSubroutine(i, range.start, range.end, ranges)) continue
+    if (op.opcode === 'IfPos' && op.p2 === range.endAddr) {
+      ifPosEndRegs.add(op.p1)
+    }
     if (indexCursorOpens.includes(op.opcode) || ['SeekGE', 'SeekGT', 'SeekLE', 'SeekLT', 'SeekRowid', 'Rewind', 'Last'].includes(op.opcode)) {
       sawAccess = true
     }
@@ -66,8 +71,32 @@ function inspectExistsSubroutine(bytecode, range, roots, ranges) {
     if (sawAccess && op.opcode === 'Integer' && op.p1 === 1 && zeroInitRegs.has(op.p2)) {
       setsResultOne = true
     }
-    if (op.opcode === 'DecrJumpZero' && op.p2 === range.endAddr && oneLimitRegs.has(op.p1)) {
-      hasLimitExit = true
+    if (op.opcode === 'DecrJumpZero' && oneLimitRegs.has(op.p1)) {
+      if (op.p2 === range.endAddr) {
+        hasLimitExit = true
+      } else {
+        const abortOffset = addrToOffset?.get(op.p2)
+        if (
+          abortOffset !== undefined
+          && abortOffset > range.start
+          && abortOffset < range.end
+          && bytecode[abortOffset]?.opcode === 'Integer'
+          && bytecode[abortOffset].p1 === 1
+          && bytecode[abortOffset + 1]?.opcode === 'Return'
+          && bytecode[abortOffset + 1].p3 === 0
+        ) {
+          abortFlagCandidates.add(bytecode[abortOffset].p2)
+        }
+      }
+    }
+  }
+
+  if (!hasLimitExit) {
+    for (const reg of abortFlagCandidates) {
+      if (ifPosEndRegs.has(reg)) {
+        hasLimitExit = true
+        break
+      }
     }
   }
 
@@ -348,7 +377,7 @@ function isTopNBoundedEphemeralInsert(bytecode, loop, seg, insertOffset, ranges,
   return sawCursorCheck
 }
 
-function collectCorrelatedExistsInSegments(bytecode, segments, ranges, rangeByStart, roots, programStart, programEnd) {
+function collectCorrelatedExistsInSegments(bytecode, segments, ranges, rangeByStart, roots, programStart, programEnd, addrToOffset) {
   const found = []
   const visitedRanges = new Set()
 
@@ -362,7 +391,7 @@ function collectCorrelatedExistsInSegments(bytecode, segments, ranges, rangeBySt
       if (visitedRanges.has(subRange.start)) continue
       visitedRanges.add(subRange.start)
       if (isOnceGuardedSubroutine(bytecode, subRange, programStart, programEnd)) continue
-      const existsInfo = inspectExistsSubroutine(bytecode, subRange, roots, ranges)
+      const existsInfo = inspectExistsSubroutine(bytecode, subRange, roots, ranges, addrToOffset)
       if (existsInfo) {
         found.push({ range: subRange, tables: existsInfo.tables, segment: seg, afterOffset: outerRangeEnd ?? subRange.end })
       } else {
@@ -409,14 +438,18 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params) {
 
   const sorterLoops = findSorterScanLoops(bytecode, ranges)
   const sorterByProgramCursor = new Map(sorterLoops.map(sorter => [`${sorter.programStart}:${sorter.cursor}`, sorter]))
-  const ephemeralLoops = findEphemeralScanLoops(bytecode)
+  const { loops: ephemeralLoops, insertRootAtOffset: ephemeralInsertRootAtOffset } = findEphemeralScanLoops(bytecode)
   const ephemeralLoopsByProgramCursor = new Map()
   for (const eph of ephemeralLoops) {
-    const key = `${eph.programStart}:${eph.cursor}`
+    const key = `${eph.programStart}:${eph.rootCursor}`
     if (!ephemeralLoopsByProgramCursor.has(key)) ephemeralLoopsByProgramCursor.set(key, [])
     ephemeralLoopsByProgramCursor.get(key).push(eph)
   }
-  const { producers: coroutineProducers, consumersByKey: coroutineConsumersByKey } = findCoroutinesAndConsumers(
+  const {
+    producers: coroutineProducers,
+    consumersByKey: coroutineConsumersByKey,
+    enclosingProducersByKey,
+  } = findCoroutinesAndConsumers(
     bytecode,
     rangeByStart,
     addrMapByProgram,
@@ -478,6 +511,68 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params) {
     }
   }
 
+  const isProducerBoundedByStreamLimit = (prod) => {
+    if (hasOffsetByProgram.get(prod.programStart)) return false
+    const endAddr = bytecode[prod.endOffset].addr
+    const innerCoros = coroutineProducers.filter(
+      c => c !== prod && c.programStart === prod.programStart && c.entryOffset > prod.entryOffset && c.endOffset < prod.endOffset,
+    )
+    const yieldOffsets = []
+    for (let i = prod.entryOffset; i < prod.endOffset; i++) {
+      if (insideNestedSubroutine(i, prod.entryOffset - 1, prod.endOffset, ranges)) continue
+      if (innerCoros.some(c => i >= c.entryOffset && i <= c.endOffset)) continue
+      const op = bytecode[i]
+      if (op.opcode === 'Yield' && op.p1 === prod.coroReg && op.p2 === 0) {
+        yieldOffsets.push(i)
+      }
+    }
+    if (!yieldOffsets.length) return false
+    const prodSeg = { outerStart: prod.entryOffset - 1, outerEnd: prod.endOffset }
+    for (const yOff of yieldOffsets) {
+      let bounded = false
+      for (let i = yOff + 1; i <= prod.endOffset; i++) {
+        if (insideNestedSubroutine(i, prodSeg.outerStart, prodSeg.outerEnd, ranges)) continue
+        const op = bytecode[i]
+        if ((op.opcode === 'Return' && op.p3 === 0) || op.opcode === 'EndCoroutine' || op.opcode === 'Halt') break
+        if (op.opcode === 'DecrJumpZero' && op.p2 >= endAddr) {
+          const limit = resolvePositiveLimitRegister(
+            bytecode,
+            prod.programStart,
+            prod.programEnd,
+            yOff,
+            ranges,
+            coroutineProducers,
+            op.p1,
+            params,
+          )
+          if (limit !== undefined && hasUnconditionalPathTo(bytecode, prodSeg, yOff, i, ranges)) {
+            bounded = true
+            break
+          }
+        }
+      }
+      if (!bounded) return false
+    }
+    return true
+  }
+
+  const propagatedEnclosingProducers = new Set()
+  const propagateCoroutineProducer = (prod, feederLoop) => {
+    const consumers = coroutineConsumersByKey.get(prod.key) ?? []
+    if (consumers.length) {
+      enqueueDerived(`coro:${prod.key}`, coroutineFeeders, feederLoop, consumers)
+    }
+    const enclosingList = enclosingProducersByKey.get(prod.key) ?? []
+    for (const outerProd of enclosingList) {
+      const edgeKey = `${prod.key}->${outerProd.key}`
+      if (propagatedEnclosingProducers.has(edgeKey)) continue
+      propagatedEnclosingProducers.add(edgeKey)
+      if (!isProducerBoundedByStreamLimit(outerProd)) {
+        propagateCoroutineProducer(outerProd, feederLoop)
+      }
+    }
+  }
+
   for (let idx = 0; idx < worklist.length; idx++) {
     const loop = worklist[idx]
     const feederLoop = loop.kind === 'persisted'
@@ -509,7 +604,8 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params) {
             sorterInsertSites.push({ sorterKey, sorter, seg, offset: i })
           }
         } else if (op.opcode === 'Insert' || op.opcode === 'IdxInsert') {
-          const ephKey = `${programStart}:${op.p1}`
+          const rootCursor = ephemeralInsertRootAtOffset.get(i) ?? op.p1
+          const ephKey = `${programStart}:${rootCursor}`
           if (ephemeralLoopsByProgramCursor.has(ephKey)) {
             ephemeralInsertSites.push({ ephKey, seg, offset: i })
           }
@@ -567,10 +663,7 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params) {
 
     for (const site of coroutineYieldSites) {
       if (!isSiteBounded(site.seg, site.offset)) {
-        const consumers = coroutineConsumersByKey.get(site.prod.key) ?? []
-        if (consumers.length) {
-          enqueueDerived(`coro:${site.prod.key}`, coroutineFeeders, feederLoop, consumers)
-        }
+        propagateCoroutineProducer(site.prod, feederLoop)
       }
     }
 
@@ -588,7 +681,7 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params) {
       accessKind = feedsAggregate ? 'materialized-aggregate-scan' : 'materialized-scan'
     }
 
-    const hits = collectCorrelatedExistsInSegments(bytecode, segments, ranges, rangeByStart, roots, programStart, programEnd)
+    const hits = collectCorrelatedExistsInSegments(bytecode, segments, ranges, rangeByStart, roots, programStart, programEnd, addrToOffset)
     for (const hit of hits) {
       if (isSiteBounded(hit.segment, hit.afterOffset)) continue
       pushHit(programStart, hit, feederLoop, accessKind)
