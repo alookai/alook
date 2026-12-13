@@ -94,8 +94,9 @@ test('computeInputFingerprint is deterministic and sensitive to every input clas
     writeFixtureFile(root, 'src/web/src/test/e2e-ui/foo.spec.ts', 'export const e2eSpec = true\n')
     assert.equal(computeInputFingerprint(baseArgs).inputHash, initial.inputHash)
 
-    // Changing sqliteVersion invalidates hash
+    // Changing sqliteVersion or sqliteCliVersion invalidates hash
     assert.notEqual(computeInputFingerprint({ ...baseArgs, sqliteVersion: '3.51.0' }).inputHash, initial.inputHash)
+    assert.notEqual(computeInputFingerprint({ ...baseArgs, sqliteCliVersion: '3.45.1' }).inputHash, initial.inputHash)
 
     // Changing dependency version invalidates hash
     assert.notEqual(
@@ -151,6 +152,7 @@ test('readValidCacheHit accepts only strictly passing matching reports and write
       makePassingReport(fingerprint, { summary: { ...passing.summary, unattributedStatements: 1 } }),
       makePassingReport(fingerprint, { summary: { ...passing.summary, sourcePlanFailures: 1 } }),
       makePassingReport(fingerprint, { summary: { ...passing.summary, hazards: 1 } }),
+      makePassingReport(fingerprint, { summary: { ...passing.summary, correlatedExistsRatchetViolations: 1 } }),
     ]
     for (const bad of badVariants) {
       assert.equal(isStrictPassingReport(bad), false)
@@ -247,4 +249,43 @@ test('resolveDependencyVersions and collectBackendTestFiles match the real repos
   assert.ok(backendTests.includes('src/shared/test/queries/community-forum-counts.test.ts'))
   assert.ok(backendTests.every(file => !/\.dom\.test\.tsx?$/.test(file)))
   assert.ok(backendTests.every(file => !file.startsWith('src/web/src/test/e2e-ui/')))
+})
+
+test('mutating correlated-exists-ratchet.json changes computeInputFingerprint and invalidates fingerprintMatchesReport', () => {
+  const root = makeTempProject()
+  const cacheDir = join(root, '.cache')
+  const ratchetRelPath = 'scripts/db-query-check/correlated-exists-ratchet.json'
+  writeFixtureFile(
+    root,
+    ratchetRelPath,
+    JSON.stringify({ schemaVersion: 1, policy: 'monotonic_correlated_exists_in_scan_ratchet', maxSubqueriesBySite: { 'a:site': 1 } }, null, 2) + '\n',
+  )
+  try {
+    const baseArgs = {
+      root,
+      queryFiles: ['src/shared/src/db/queries/user.ts'],
+      fixtureFiles: ['src/shared/test/queries/user.test.ts'],
+      workspaceDependencies: [],
+      sqliteVersion: '3.50.0',
+      dependencyVersions: baseDeps,
+    }
+    const before = computeInputFingerprint(baseArgs)
+    const report = makePassingReport(before)
+    assert.equal(fingerprintMatchesReport(report, before), true)
+    assert.equal(writeCacheEntry(cacheDir, report, '# pass\n'), true)
+    assert.ok(readValidCacheHit(cacheDir, before))
+
+    writeFixtureFile(
+      root,
+      ratchetRelPath,
+      JSON.stringify({ schemaVersion: 1, policy: 'monotonic_correlated_exists_in_scan_ratchet', maxSubqueriesBySite: { 'a:site': 2 } }, null, 2) + '\n',
+    )
+    const after = computeInputFingerprint(baseArgs)
+    assert.notEqual(after.checkerSha256, before.checkerSha256)
+    assert.notEqual(after.inputHash, before.inputHash)
+    assert.equal(fingerprintMatchesReport(report, after), false)
+    assert.equal(readValidCacheHit(cacheDir, after), null)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

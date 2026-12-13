@@ -32,6 +32,7 @@ import {
   prepareQuotaReplace,
   prepareUsageUpsert,
 } from "../../src/ws-do/src/ws-durable/provider-telemetry-persistence"
+import { runAttentionPassiveScalingBudget } from "./attention-passive-scaling-budget"
 
 export type HotPathPresetName = "ci" | "bench"
 
@@ -1018,19 +1019,19 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
       }
       const elapsed = performance.now() - t0
       budgets.push(
-        recordMetric(
-          "attention.account_projection",
-          preset.iterations.attentionProjection,
-          sqlCount,
-          0,
-          "combined DM/group anchor + notify partial idx + parallel owner/server wave",
-          elapsed,
-          failures,
-        ),
+        recordMetric("attention.account_projection", preset.iterations.attentionProjection, sqlCount, 0, "combined DM/group anchor + notify partial idx + parallel owner/server wave", elapsed, failures),
       )
     }
 
-    // 16. daemon.resync_wakes_prefilter (batched settings + mark prefilter + settings-injected latest unread)
+    // 16. attention.passive_unread_scaling (includePassive=true O(1) N=20 vs N=200 row reads & VM steps)
+    {
+      const passiveScaling = await runAttentionPassiveScalingBudget()
+      budgets.push(
+        recordMetric("attention.passive_unread_scaling", 2, passiveScaling.small.mutedProjection.sqlCount, 0, passiveScaling.indexSummary, passiveScaling.totalMs, passiveScaling.failures),
+      )
+    }
+
+    // 17. daemon.resync_wakes_prefilter (batched settings + mark prefilter + settings-injected latest unread)
     {
       const failures: string[] = []
       const botIds = ["bot_1", "bot_2", "bot_3", "bot_4", "bot_5"]
@@ -1063,15 +1064,7 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
       }
       const elapsed = performance.now() - t0
       budgets.push(
-        recordMetric(
-          "daemon.resync_wakes_prefilter",
-          preset.iterations.resyncWakesPrefilter,
-          sqlCount,
-          0,
-          "batched settings + mark covering-idx prefilter + notify partial idx",
-          elapsed,
-          failures,
-        ),
+        recordMetric("daemon.resync_wakes_prefilter", preset.iterations.resyncWakesPrefilter, sqlCount, 0, "batched settings + mark covering-idx prefilter + notify partial idx", elapsed, failures),
       )
     }
 

@@ -1,6 +1,15 @@
 import { createRequire } from 'node:module'
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
+import {
+  correlatedExistsInScanRisks,
+  cursorReplacements,
+  findIndexLoops,
+  findSubroutineRanges,
+  indexCursorOpens,
+  insideNestedSubroutine,
+  isUniqueExactSeek,
+} from './correlated-exists.mjs'
 
 const require = createRequire(new URL('../../src/shared/package.json', import.meta.url))
 export const Sqlite = require('better-sqlite3')
@@ -113,9 +122,6 @@ function boundedScalarSeek(bytecode, openOffset, stepOffset) {
   })
 }
 
-const indexCursorOpens = ['OpenRead', 'OpenWrite', 'ReopenIdx']
-const cursorReplacements = ['OpenEphemeral', 'OpenAutoindex', 'OpenPseudo', 'OpenDup', 'SorterOpen', 'VOpen', 'Close']
-
 function boundedIndexWork(bytecode, rootpage, params, seek) {
   const limits = []
   const lastOpenOffset = seek ? seek.openOffset : bytecode.length - 1
@@ -189,28 +195,6 @@ function literalNullSeeks(db, bytecode, index, constraints, lowCardinality) {
     if (exactEquality) seeks.push({ offset, openOffset: cursors.get(row.p1) })
   }
   return seeks
-}
-
-function findSubroutineRanges(bytecode) {
-  const ranges = []
-  for (let start = 0; start < bytecode.length; start++) {
-    const row = bytecode[start]
-    if (row.opcode !== 'BeginSubrtn') continue
-    const retReg = row.p2
-    for (let end = start + 1; end < bytecode.length; end++) {
-      const candidate = bytecode[end]
-      if (candidate.addr === 0) break
-      if (candidate.opcode === 'Return' && candidate.p1 === retReg && candidate.p3 === 1) {
-        ranges.push({ start, end, entryAddr: bytecode[start + 1]?.addr, endAddr: candidate.addr })
-        break
-      }
-    }
-  }
-  return ranges
-}
-
-function insideNestedSubroutine(offset, outerStart, outerEnd, ranges) {
-  return ranges.some(range => range.start > outerStart && range.end < outerEnd && offset >= range.start && offset <= range.end)
 }
 
 function propagateRegisterTaint(row, tainted) {
@@ -374,26 +358,6 @@ function droppedRangeBoundSeeks(db, bytecode, roots, params, recordBound) {
     })
   }
   return risks
-}
-
-function isUniqueExactSeek(db, bytecode, offset, source, uniqueIndexCache) {
-  const row = bytecode[offset]
-  if (row.opcode === 'SeekRowid') return true
-  if (source.type !== 'index' || !['SeekGE', 'SeekLE'].includes(row.opcode)) return false
-  const end = bytecode[offset + 1]
-  const exactEquality = end?.addr === row.addr + 1 &&
-    end.opcode === (row.opcode === 'SeekGE' ? 'IdxGT' : 'IdxLT') &&
-    end.p1 === row.p1 && end.p2 === row.p2 && end.p3 === row.p3 && end.p4 === row.p4
-  if (!exactEquality) return false
-  const key = `${source.tbl_name}:${source.name}`
-  if (!uniqueIndexCache.has(key)) {
-    const quoted = `"${source.tbl_name.replaceAll('"', '""')}"`
-    const meta = db.prepare(`PRAGMA index_list(${quoted})`).all().find(item => item.name === source.name)
-    const cols = meta?.unique ? db.prepare('SELECT name FROM pragma_index_info(?) ORDER BY seqno').all(source.name).length : 0
-    uniqueIndexCache.set(key, cols)
-  }
-  const uniqueColCount = uniqueIndexCache.get(key)
-  return uniqueColCount > 0 && Number(row.p4) >= uniqueColCount
 }
 
 function uncorrelatedSubquerySeeks(db, bytecode, roots, plan, params, recordBound) {
@@ -722,90 +686,6 @@ function partialIndexBindPeekRisks(db, sql, params, plan, schema) {
     })
   }
   return risks
-}
-
-function findIndexLoops(db, bytecode, roots, uniqueIndexCache) {
-  const indexCursors = new Map()
-  const tableCursors = new Map()
-  const ephemeralCursors = new Set()
-  const loops = []
-  for (const [offset, row] of bytecode.entries()) {
-    if (row.addr === 0) {
-      indexCursors.clear()
-      tableCursors.clear()
-      ephemeralCursors.clear()
-    }
-    if (indexCursorOpens.includes(row.opcode)) {
-      const source = row.p3 === 0 ? roots.get(row.p2) : undefined
-      if (source?.type === 'index') {
-        indexCursors.set(row.p1, { openOffset: offset, source })
-        tableCursors.delete(row.p1)
-        ephemeralCursors.delete(row.p1)
-      } else if (source?.type === 'table') {
-        tableCursors.set(row.p1, { openOffset: offset, source })
-        indexCursors.delete(row.p1)
-        ephemeralCursors.delete(row.p1)
-      } else {
-        indexCursors.delete(row.p1)
-        tableCursors.delete(row.p1)
-        ephemeralCursors.delete(row.p1)
-      }
-      continue
-    }
-    if (cursorReplacements.includes(row.opcode)) {
-      indexCursors.delete(row.p1)
-      tableCursors.delete(row.p1)
-      if (row.opcode === 'OpenEphemeral') ephemeralCursors.add(row.p1)
-      else ephemeralCursors.delete(row.p1)
-      continue
-    }
-    const active = indexCursors.get(row.p1)
-    if (!active || !['SeekGE', 'SeekGT', 'SeekLE', 'SeekLT'].includes(row.opcode)) continue
-    const stepOpcode = ['SeekGE', 'SeekGT'].includes(row.opcode) ? 'Next' : 'Prev'
-    const end = bytecode[offset + 1]
-    const exactEquality = ['SeekGE', 'SeekLE'].includes(row.opcode) &&
-      end?.addr === row.addr + 1 &&
-      end.opcode === (row.opcode === 'SeekGE' ? 'IdxGT' : 'IdxLT') &&
-      end.p1 === row.p1 && end.p2 === row.p2 && end.p3 === row.p3 && end.p4 === row.p4
-    let stepOffset = -1
-    let companionTableCursor
-    let stopOp
-    for (let i = offset + 1; i < bytecode.length; i++) {
-      const candidate = bytecode[i]
-      if (candidate.addr === 0) break
-      if (candidate.p1 === row.p1 && (indexCursorOpens.includes(candidate.opcode) || cursorReplacements.includes(candidate.opcode))) break
-      if (candidate.opcode === 'DeferredSeek' && candidate.p1 === row.p1 && tableCursors.get(candidate.p3)?.source.tbl_name === active.source.tbl_name) {
-        companionTableCursor = candidate.p3
-      }
-      if (!stopOp && candidate.p1 === row.p1 && candidate.p2 === row.p2 &&
-          ((stepOpcode === 'Next' && ['IdxGT', 'IdxGE'].includes(candidate.opcode)) ||
-           (stepOpcode === 'Prev' && ['IdxLT', 'IdxLE'].includes(candidate.opcode)))) {
-        stopOp = candidate
-      }
-      if (candidate.opcode === stepOpcode && candidate.p1 === row.p1 && candidate.p2 > row.addr && candidate.p2 <= (stopOp?.addr ?? row.addr + 1)) {
-        stepOffset = i
-        break
-      }
-    }
-    if (stepOffset < 0) continue
-    const uniqueExact = isUniqueExactSeek(db, bytecode, offset, active.source, uniqueIndexCache)
-    loops.push({
-      offset,
-      openOffset: active.openOffset,
-      stepOffset,
-      cursor: row.p1,
-      companionTableCursor,
-      source: active.source,
-      opcode: row.opcode,
-      addr: row.addr,
-      boundCols: Number(row.p4),
-      stopOp,
-      exactEquality,
-      uniqueExact,
-      ephemeralCursors: new Set(ephemeralCursors),
-    })
-  }
-  return loops
 }
 
 function findTopNSortCursors(plan, bytecode, mainEnd) {
@@ -1340,10 +1220,10 @@ function unscopedSearches(db, sql, plan, schema, bytecode, params, roots) {
 
 export function analyzeQuery(db, sql, params = [], context = { inTransaction: db.inTransaction, deferForeignKeys: db.pragma('defer_foreign_keys', { simple: true }) === 1 }) {
   const version = db.prepare('SELECT sqlite_version() AS version').get().version
-  if (version !== '3.53.2') return { sql: normalizedSql(sql), bindShape: bindShape(params), plan: [], scans: [], unscopedSearches: [], error: `SQLite ${version} needs checker compatibility validation (validated: 3.53.2)` }
+  if (version !== '3.53.2') return { sql: normalizedSql(sql), bindShape: bindShape(params), plan: [], scans: [], unscopedSearches: [], correlatedExistsRisks: [], error: `SQLite ${version} needs checker compatibility validation (validated: 3.53.2)` }
   const schema = db.prepare("SELECT type, name, tbl_name, rootpage, sql FROM sqlite_schema WHERE rootpage > 0 AND tbl_name NOT LIKE 'sqlite_%'").all()
   const roots = new Map(schema.map(row => [row.rootpage, row]))
-  const result = { sql: normalizedSql(sql), bindShape: bindShape(params), plan: [], scans: [], unscopedSearches: [] }
+  const result = { sql: normalizedSql(sql), bindShape: bindShape(params), plan: [], scans: [], unscopedSearches: [], correlatedExistsRisks: [] }
   try {
     result.plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params)
     const bytecode = db.prepare(`EXPLAIN ${sql}`).all(...params)
@@ -1357,6 +1237,7 @@ export function analyzeQuery(db, sql, params = [], context = { inTransaction: db
     const prefixes = unscopedSearches(db, sql, result.plan, schema, bytecode, params, roots)
     result.unscopedSearches = prefixes.risks
     if (prefixes.bounded.length) result.boundedSearches = prefixes.bounded
+    result.correlatedExistsRisks = correlatedExistsInScanRisks(db, bytecode, roots, result.plan, params)
     const firstSubprogram = bytecode.findIndex((row, index) => index > 0 && row.addr === 0)
     const subprogramCanIncrement = firstSubprogram >= 0 && bytecode.slice(firstSubprogram).some(row => row.opcode === 'FkCounter' && row.p2 > 0)
     let cursors = new Map()
