@@ -1,0 +1,63 @@
+import { AlookPagePublicTokenSchema, queries } from "@alook/shared"
+import { Hono } from "hono"
+import { getPrimaryDb } from "../services/db"
+import { issuePublicPageViewer, pageHostOrigin } from "../services/pages/page-viewer"
+import { checkRateLimit } from "../services/rate-limit"
+import { resolveClientIp } from "../services/request-security"
+import type { AppEnv } from "../types"
+
+const PUBLIC_VIEWER_HEADERS = {
+  "Cache-Control": "private, no-store",
+  "Referrer-Policy": "no-referrer",
+}
+
+export const publicPagesRoutes = new Hono<AppEnv>().post("/:token/viewer-token", async (c) => {
+  const token = c.req.param("token")
+  const parsed = AlookPagePublicTokenSchema.safeParse(token)
+  if (!parsed.success) {
+    return Response.json({ error: "Page not found" }, { status: 404, headers: PUBLIC_VIEWER_HEADERS })
+  }
+  const origin = pageHostOrigin(c.env.ALOOK_PAGE_ORIGIN)
+  if (
+    !origin
+    || !c.env.ALOOK_PAGE_SERVICE_KEY
+    || Buffer.byteLength(c.env.ALOOK_PAGE_SERVICE_KEY) < 32
+  ) {
+    return Response.json(
+      { error: "Page host unavailable" },
+      { status: 503, headers: PUBLIC_VIEWER_HEADERS },
+    )
+  }
+  const rateKey = `public:${await queries.communityPage.publicShareTokenHash(parsed.data)}:${resolveClientIp(c.req.raw)}`
+  const rate = await checkRateLimit(c.env, "community:pageOpen", rateKey)
+  if (!rate.allowed) {
+    return Response.json(
+      { error: "Too many Page opens" },
+      {
+        status: 429,
+        headers: { ...PUBLIC_VIEWER_HEADERS, "Retry-After": String(rate.retryAfterSec) },
+      },
+    )
+  }
+  const result = await issuePublicPageViewer(
+    getPrimaryDb(c.env.DB),
+    parsed.data,
+    origin,
+    Date.now(),
+    {
+      serviceKey: c.env.ALOOK_PAGE_SERVICE_KEY,
+      pageHost: c.env.ALOOK_PAGE_HOST,
+      nodeEnv: c.env.NODE_ENV,
+    },
+  )
+  if (!result) {
+    return Response.json({ error: "Page not found" }, { status: 404, headers: PUBLIC_VIEWER_HEADERS })
+  }
+  if ("unavailable" in result) {
+    return Response.json(
+      { error: "Page host unavailable" },
+      { status: 503, headers: PUBLIC_VIEWER_HEADERS },
+    )
+  }
+  return Response.json(result, { headers: PUBLIC_VIEWER_HEADERS })
+})

@@ -3,14 +3,18 @@ import { communityResponseMiddleware } from "./middleware/community-contract"
 import { apiErrorHandler, requestIdMiddleware } from "./middleware/error-handler"
 import { privateMediaCacheMiddleware } from "./middleware/private-media-cache"
 import { attachmentsRoutes } from "./routes/attachments"
+import { authRoutes } from "./routes/auth"
 import { automationRoutes } from "./routes/automation"
+import { billingRoutes } from "./routes/billing"
 import { botsRoutes } from "./routes/bots"
 import { channelsRoutes } from "./routes/channels"
 import { daemonRoutes } from "./routes/daemon"
 import { friendsRoutes } from "./routes/friends"
 import { healthRoutes } from "./routes/health"
+import { internalRoutes } from "./routes/internal"
 import { invitesRoutes } from "./routes/invites"
 import { machinesRoutes } from "./routes/machines"
+import { newsletterRoutes, pricingRoutes, privacyRoutes } from "./routes/marketing"
 import { messagesRoutes } from "./routes/messages"
 import {
   analyticsRoutes,
@@ -20,9 +24,19 @@ import {
   shareImageRoutes,
 } from "./routes/misc"
 import { notificationsDevicesRoutes } from "./routes/notifications-devices"
+import { pagesRoutes } from "./routes/pages"
+import { publicPagesRoutes } from "./routes/public-pages"
+import {
+  daemonLatestVersionRoutes,
+  desktopUpdateRoutes,
+  releasesSyncRoutes,
+} from "./routes/releases"
 import { scheduleRoutes } from "./routes/schedule"
 import { serversRoutes } from "./routes/servers"
+import { stripeWebhookRoutes } from "./routes/stripe-webhook"
 import { usersRoutes } from "./routes/users"
+import { webhooksRoutes } from "./routes/webhooks"
+import { wsTokenRoutes } from "./routes/ws-token"
 import type { AppEnv } from "./types"
 
 const app = new Hono<AppEnv>()
@@ -32,6 +46,8 @@ const app = new Hono<AppEnv>()
   .use("/community/*", privateMediaCacheMiddleware)
   .use("/community/*", communityResponseMiddleware)
   .route("/health", healthRoutes)
+  .route("/auth", authRoutes)
+  .route("/ws", wsTokenRoutes)
   .route("/community/channels", attachmentsRoutes)
   .route("/community/channels", channelsRoutes)
   .route("/community/messages", messagesRoutes)
@@ -50,6 +66,18 @@ const app = new Hono<AppEnv>()
   .route("/community/analytics", analyticsRoutes)
   .route("/community/diagnostics", diagnosticsRoutes)
   .route("/community/platform", platformRoutes)
+  .route("/community/pages", pagesRoutes)
+  .route("/community/billing", billingRoutes)
+  .route("/public/pages", publicPagesRoutes)
+  .route("/stripe", stripeWebhookRoutes)
+  .route("/webhooks", webhooksRoutes)
+  .route("/daemon", daemonLatestVersionRoutes)
+  .route("/desktop", desktopUpdateRoutes)
+  .route("/releases", releasesSyncRoutes)
+  .route("/newsletter", newsletterRoutes)
+  .route("/pricing", pricingRoutes)
+  .route("/privacy", privacyRoutes)
+  .route("/internal", internalRoutes)
 
 export type AppType = typeof app
 export { app }

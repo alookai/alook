@@ -56,12 +56,23 @@ export default defineProject({
         bindings: {
           TEST_MIGRATIONS: migrations,
           BETTER_AUTH_SECRET: "api-runtime-test-secret",
+          ALOOK_PAGE_ORIGIN: "https://alook.page",
+          ALOOK_PAGE_SERVICE_KEY: "runtime-page-service-key-32bytes-ok",
           ENCRYPTION_KEY: "api-runtime-encryption-key",
         },
         compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public", "enable_request_signal"],
         serviceBindings: {
           EMAIL_WORKER: okStub,
-          ALOOK_PAGE_HOST: okStub,
+          ALOOK_PAGE_HOST: (request: Request) => {
+            const url = new URL(request.url)
+            if (url.pathname.startsWith("/alook/direct-open/")) {
+              return Response.json({
+                directUrl: "https://alook.page/direct/runtime-open",
+                contentOrigin: "https://alook.page",
+              })
+            }
+            return okStub()
+          },
           QUEUE_WORKER: okStub,
         },
         workers: [

@@ -11,7 +11,6 @@ import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
 import { authorizeAttachment } from "../../services/attachment-media"
 import {
-  decryptOutboundImCreds,
   sendFeishuAttachments,
   sendFeishuMessage,
   sendSlackAttachments,
@@ -21,6 +20,7 @@ import {
   type ApiCloudImReplyTarget,
   type ApiImOutboundAttachment,
 } from "../../services/bot-external-send"
+import { decryptOutboundImCreds } from "../../services/bot-im-control"
 import { getPrimaryDb } from "../../services/db"
 import type { AppEnv } from "../../types"
 import { parseJsonBody, requireBotActor } from "../route-helpers"

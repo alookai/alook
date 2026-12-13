@@ -16,6 +16,7 @@ export interface ApiEnv {
   BETTER_AUTH_URL?: string
   ENCRYPTION_KEY?: string
   ALOOK_PAGE_SERVICE_KEY?: string
+  ALOOK_PAGE_ORIGIN?: string
   RUNTIME_MODEL_OPTIONS?: string
   MIN_CLI_VERSION?: string
   ALOOK_PUBLIC_SHARE_ORIGIN?: string
@@ -27,13 +28,22 @@ export interface ApiEnv {
   DEV_EMAIL_WORKER_URL?: string
   NODE_ENV?: string
   RESEND_API_KEY?: string
-  STRIPE_SECRET_KEY?: string
   GITHUB_CLIENT_ID?: string
   GITHUB_CLIENT_SECRET?: string
+  GOOGLE_CLIENT_ID?: string
+  GOOGLE_CLIENT_SECRET?: string
   APPLE_CLIENT_ID?: string
   APPLE_TEAM_ID?: string
   APPLE_KEY_ID?: string
   APPLE_PRIVATE_KEY?: string
+  APP_REVIEW_EMAIL?: string
+  APP_REVIEW_OTP?: string
+  DEV_AUTH_OTP?: string
+  STRIPE_SECRET_KEY?: string
+  STRIPE_WEBHOOK_SECRET?: string
+  STRIPE_RETURN_ORIGIN?: string
+  STRIPE_PORTAL_CONFIGURATION_ID?: string
+  GA4_API_SECRET?: string
 }
 
 export interface ApiHumanAuthContext {

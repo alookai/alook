@@ -5,10 +5,10 @@ export {
   type ApiExecuteAccountDeletionResult,
 } from "./account-deletion"
 export {
-  ApiBillingError,
   closeAccountBilling,
   type ApiStripeEnv,
 } from "./account-deletion-billing"
+export { ApiBillingError } from "./billing/client"
 export {
   deletionChallengeId,
   deletionChallengeIdentifier,
@@ -74,6 +74,13 @@ export {
   type ApiAvatarSubject,
   type ApiBotAvatarPersistenceOutcome,
 } from "./avatar-media"
+export {
+  createAuth,
+  getAuth,
+  sendOtpEmail,
+  type ApiAuthRuntimeDeps,
+  type ApiBetterAuthEnv,
+} from "./better-auth"
 export {
   resolveBotActor,
   resolveOwnedBotActor,

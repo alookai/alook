@@ -226,6 +226,7 @@ export async function broadcastBotAuditEvent(
     },
     { label: event.ownerUserId, type: WS_EVENTS.BOT_AUDIT_EVENT },
   )
+  await res.body?.cancel().catch(() => undefined)
   if (!res.ok) {
     throw new Error(`audit broadcast failed: ${res.status}`)
   }

@@ -1,0 +1,434 @@
+import { createHmac } from "node:crypto"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, type Database } from "@alook/shared"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { ApiEnv } from "../types"
+
+const mockGetSessionWithUserByToken = vi.fn()
+const mockResolveBotActor = vi.fn()
+const mockListOwnedPages = vi.fn()
+const mockGetOwnedPage = vi.fn()
+const mockGetReadablePage = vi.fn()
+const mockGetReadableResource = vi.fn()
+const mockDeleteOwnedPage = vi.fn()
+const mockGetPageByPublicShareToken = vi.fn()
+const mockSetPagePublicShareToken = vi.fn()
+const mockCheckRateLimit = vi.fn()
+
+vi.mock("../services/db", () => ({
+  getDb: vi.fn(() => ({ kind: "read-db" })),
+  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
+}))
+
+vi.mock("../services/bot-auth", () => ({
+  resolveBotActor: (...args: unknown[]) => mockResolveBotActor(...args),
+}))
+
+vi.mock("../services/rate-limit", () => ({
+  checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args),
+}))
+
+vi.mock("@alook/shared", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+  return {
+    ...actual,
+    withD1Retry: (op: () => unknown) => op(),
+    queries: {
+      ...actual.queries,
+      session: {
+        ...actual.queries.session,
+        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
+      },
+      communityPage: {
+        ...actual.queries.communityPage,
+        listOwnedPages: (...args: unknown[]) => mockListOwnedPages(...args),
+        getOwnedPage: (...args: unknown[]) => mockGetOwnedPage(...args),
+        getReadablePage: (...args: unknown[]) => mockGetReadablePage(...args),
+        getReadableResource: (...args: unknown[]) => mockGetReadableResource(...args),
+        deleteOwnedPage: (...args: unknown[]) => mockDeleteOwnedPage(...args),
+        getPageByPublicShareToken: (...args: unknown[]) => mockGetPageByPublicShareToken(...args),
+        setPagePublicShareToken: (...args: unknown[]) => mockSetPagePublicShareToken(...args),
+      },
+    },
+  }
+})
+
+import { app } from "../app"
+import { resolveDocAccess } from "../services/pages/doc-storage"
+
+const SECRET = "pages-test-secret"
+const PAGE_HOST_KEY = "page-host-service-key-32-bytes-ok"
+
+function humanCookie(token = "tok_pg"): string {
+  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
+  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
+}
+
+function makeFakeR2(): R2Bucket {
+  const store = new Map<string, { bytes: Uint8Array; etag: string; contentType: string; customMetadata?: Record<string, string> }>()
+  return {
+    async put(
+      key: string,
+      value: ArrayBuffer | Uint8Array | string,
+      opts?: {
+        httpMetadata?: { contentType?: string }
+        customMetadata?: Record<string, string>
+        onlyIf?: { etagMatches?: string }
+      },
+    ) {
+      if (opts?.onlyIf?.etagMatches) {
+        const existing = store.get(key)
+        if (!existing || existing.etag !== opts.onlyIf.etagMatches) {
+          return null
+        }
+      }
+      const bytes = typeof value === "string"
+        ? new TextEncoder().encode(value)
+        : value instanceof Uint8Array
+          ? value
+          : new Uint8Array(value)
+      const etag = `etag_${key}_${bytes.byteLength}`
+      store.set(key, {
+        bytes,
+        etag,
+        contentType: opts?.httpMetadata?.contentType ?? "application/octet-stream",
+        customMetadata: opts?.customMetadata,
+      })
+      return { key, etag, httpEtag: `"${etag}"`, size: bytes.byteLength }
+    },
+    async head(key: string) {
+      const entry = store.get(key)
+      if (!entry) return null
+      return {
+        key,
+        etag: entry.etag,
+        httpEtag: `"${entry.etag}"`,
+        size: entry.bytes.byteLength,
+        customMetadata: entry.customMetadata,
+      }
+    },
+    async get(key: string, opts?: { onlyIf?: { etagDoesNotMatch?: string } }) {
+      const entry = store.get(key)
+      if (!entry) return null
+      const httpEtag = `"${entry.etag}"`
+      if (opts?.onlyIf?.etagDoesNotMatch && opts.onlyIf.etagDoesNotMatch.replace(/^W\//, "") === httpEtag) {
+        return { key, etag: entry.etag, httpEtag, size: entry.bytes.byteLength }
+      }
+      return {
+        key,
+        etag: entry.etag,
+        httpEtag,
+        size: entry.bytes.byteLength,
+        httpMetadata: { contentType: entry.contentType },
+        customMetadata: entry.customMetadata,
+        body: new ReadableStream({
+          start(ctrl) {
+            ctrl.enqueue(entry.bytes)
+            ctrl.close()
+          },
+        }),
+        async text() {
+          return new TextDecoder().decode(entry.bytes)
+        },
+        async arrayBuffer() {
+          return entry.bytes.slice().buffer
+        },
+      }
+    },
+    async delete(key: string | string[]) {
+      for (const k of Array.isArray(key) ? key : [key]) store.delete(k)
+    },
+    async list() {
+      return { objects: [], truncated: false }
+    },
+  } as unknown as R2Bucket
+}
+
+describe("pages & public-pages routes", () => {
+  let env: ApiEnv
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockCheckRateLimit.mockResolvedValue({ allowed: true })
+    mockGetSessionWithUserByToken.mockResolvedValue({
+      sessionId: "sess_1",
+      userId: "owner_1",
+      email: "owner@example.test",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      isBot: false,
+      deletedAt: null,
+    })
+    env = {
+      DB: {} as D1Database,
+      COMMUNITY_MEDIA: makeFakeR2(),
+      ALOOK_PAGE_HOST: {
+        fetch: vi.fn(async (req: Request) => {
+          if (new URL(req.url).pathname.startsWith("/alook/direct-open/")) {
+            return Response.json({
+              directUrl: "https://alook.page/direct/test-token",
+              contentOrigin: "https://alook.page",
+            })
+          }
+          return Response.json({ ok: true })
+        }),
+      },
+      BETTER_AUTH_SECRET: SECRET,
+      BETTER_AUTH_URL: "https://alook.ai",
+      ALOOK_PAGE_ORIGIN: "https://alook.page",
+      ALOOK_PUBLIC_SHARE_ORIGIN: "https://alook.page",
+      ALOOK_PAGE_SERVICE_KEY: PAGE_HOST_KEY,
+    } as unknown as ApiEnv
+  })
+
+  it("enforces bot-only 403 BEFORE body parsing on POST /api/community/pages", async () => {
+    const res = await app.request(
+      "https://alook.ai/api/community/pages",
+      {
+        method: "POST",
+        headers: {
+          Cookie: humanCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        },
+        body: "{not-valid-json",
+      },
+      env,
+    )
+    expect(res.status).toBe(403)
+    await expect(res.json()).resolves.toEqual({
+      contractVersion: BUSINESS_SCHEMA_VERSION,
+      error: {
+        code: "not_allowed",
+        message: "forbidden: bot-only endpoint",
+        retryable: false,
+      },
+    })
+  })
+
+  it("lists pages, reads doc with 304, rejects ETag conflict and bad cover MIME, and deletes doc", async () => {
+    mockListOwnedPages.mockResolvedValue({ pages: [], nextCursor: null })
+    const listRes = await app.request(
+      "https://alook.ai/api/community/pages",
+      {
+        headers: {
+          Cookie: humanCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      },
+      env,
+    )
+    expect(listRes.status).toBe(200)
+    await expect(listRes.json()).resolves.toEqual({ pages: [], nextCursor: null })
+
+    const pageId = "page_doc_1"
+    const storedPage = {
+      id: pageId,
+      artifactId: "art_doc_1",
+      archiveAttachmentId: "att_doc_1",
+      ownerUserId: "owner_1",
+      botId: "bot_1",
+      publicShareToken: null,
+      type: "docs" as const,
+      title: "Launch Notes",
+      createdAt: "2026-08-24T00:00:00.000Z",
+    }
+    await env.COMMUNITY_MEDIA.put(`docs/${pageId}/content.md`, "# Launch Notes\n\nHello world.", {
+      httpMetadata: { contentType: "text/markdown; charset=utf-8" },
+    })
+    mockGetOwnedPage.mockResolvedValue(storedPage)
+    mockGetReadablePage.mockResolvedValue(storedPage)
+    mockGetReadableResource.mockResolvedValue(storedPage)
+
+    const docRes = await app.request(
+      `https://alook.ai/api/community/pages/${pageId}/doc`,
+      {
+        headers: {
+          Cookie: humanCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      },
+      env,
+    )
+    expect(docRes.status).toBe(200)
+    const docBody = (await docRes.json()) as { markdown: string; etag: string; doc: { type: string } }
+    const etag = `"${docBody.etag}"`
+    expect(docBody.etag).toBeTruthy()
+    expect(docBody.markdown).toContain("Hello world.")
+    expect(docBody.doc.type).toBe("doc")
+
+    const notModifiedRes = await app.request(
+      `https://alook.ai/api/community/pages/${pageId}/doc`,
+      {
+        headers: {
+          Cookie: humanCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "If-None-Match": etag,
+        },
+      },
+      env,
+    )
+    expect(notModifiedRes.status).toBe(304)
+
+    const conflictRes = await app.request(
+      `https://alook.ai/api/community/pages/${pageId}/doc`,
+      {
+        method: "PUT",
+        headers: {
+          Cookie: humanCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+          "If-Match": '"wrong-etag"',
+        },
+        body: JSON.stringify({ markdown: "Updated", ifMatch: "wrong-etag" }),
+      },
+      env,
+    )
+    expect(conflictRes.status).toBe(409)
+
+    const humanCoverForbidden = await app.request(
+      `https://alook.ai/api/community/pages/${pageId}/cover`,
+      {
+        method: "PUT",
+        headers: {
+          Cookie: humanCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "image/png",
+        },
+        body: new Uint8Array([1, 2, 3, 4]),
+      },
+      env,
+    )
+    expect(humanCoverForbidden.status).toBe(403)
+
+    mockResolveBotActor.mockResolvedValueOnce({
+      kind: "bot",
+      actor: {
+        botUserId: "bot_1",
+        ownerUserId: "owner_1",
+        machineId: "m1",
+        isActive: true,
+      },
+    })
+    const coverRejectRes = await app.request(
+      `https://alook.ai/api/community/pages/${pageId}/cover`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: "Bearer crk_bot_tok",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "image/png",
+        },
+        body: new Uint8Array([1, 2, 3, 4]),
+      },
+      env,
+    )
+    expect(coverRejectRes.status).toBe(415)
+
+    mockDeleteOwnedPage.mockResolvedValue(true)
+    const delRes = await app.request(
+      `https://alook.ai/api/community/pages/${pageId}`,
+      {
+        method: "DELETE",
+        headers: {
+          Cookie: humanCookie(),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      },
+      env,
+    )
+    expect(delRes.status).toBe(200)
+    await expect(delRes.json()).resolves.toEqual({ deleted: true })
+  })
+
+  it("validates timing-safe Bearer key on public-resolve and mints public viewer-token", async () => {
+    const unauthorized = await app.request(
+      "https://alook.ai/api/community/pages/public-resolve",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+        body: JSON.stringify({ token: "a".repeat(32) }),
+      },
+      env,
+    )
+    expect(unauthorized.status).toBe(401)
+    expect(unauthorized.headers.get(COMMUNITY_CONTRACT_HEADER)).toBeNull()
+    await expect(unauthorized.json()).resolves.toEqual({ error: "Unauthorized" })
+
+    const shareToken = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG"
+    mockGetPageByPublicShareToken.mockResolvedValue({
+      id: "page_pub_1",
+      artifactId: "art_pub_1",
+      archiveAttachmentId: "att_pub_1",
+      ownerUserId: "owner_1",
+      botId: "bot_1",
+      publicShareToken: shareToken,
+      type: "page",
+      title: "Shared HTML",
+      createdAt: "2026-08-24T00:00:00.000Z",
+    })
+
+    const resolveRes = await app.request(
+      "https://alook.ai/api/community/pages/public-resolve",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${PAGE_HOST_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ token: shareToken }),
+      },
+      env,
+    )
+    expect(resolveRes.status).toBe(200)
+    await expect(resolveRes.json()).resolves.toMatchObject({
+      artifactId: "art_pub_1",
+      title: "Shared HTML",
+      type: "page",
+    })
+
+    const viewerTokenRes = await app.request(
+      `https://alook.page/api/public/pages/${shareToken}/viewer-token`,
+      { method: "POST" },
+      env,
+    )
+    expect(viewerTokenRes.status).toBe(200)
+    const viewerData = (await viewerTokenRes.json()) as {
+      directUrl: string
+      title: string
+    }
+    expect(viewerData.directUrl).toMatch(/^https:\/\/alook\.page\//)
+    expect(viewerData.title).toBe("Shared HTML")
+  })
+
+  it("fails closed for work_thread_machine actors in resolveDocAccess and pages routes", async () => {
+    const access = await resolveDocAccess(
+      {} as Database,
+      "page_doc_1",
+      {
+        kind: "work_thread_machine",
+        userId: "wt_actor_1",
+        ownerUserId: "owner_1",
+        machineId: "machine_1",
+        workThreadId: "wt_1",
+      },
+    )
+    expect(access).toBeNull()
+    expect(mockGetReadableResource).not.toHaveBeenCalled()
+    expect(mockGetReadablePage).not.toHaveBeenCalled()
+
+    const forbidden = await app.request(
+      "https://alook.ai/api/community/pages/page_doc_1/doc",
+      {
+        method: "GET",
+        headers: {
+          Authorization: "Bearer cmk_work_thread_machine_token",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      },
+      env,
+    )
+    expect(forbidden.status).toBe(403)
+  })
+})

@@ -7,7 +7,7 @@ const logger = createLogger({ service: "alook-api" })
 
 const SECRET_PATTERNS: ReadonlyArray<RegExp> = [
   /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*/gi,
-  /\b(?:crk|al|sk|pk|rk|whsec)_[A-Za-z0-9_-]{4,}/g,
+  /\b(?:crk|cmk|cmt|aac|al|sk|pk|rk|whsec)_[A-Za-z0-9_-]{4,}/g,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}/g,
   /\b(token|secret|password|apikey|api_key|authorization|cookie)\s*[:=]\s*([^\s,;'"`]+)/gi,
 ]
@@ -32,7 +32,9 @@ export const requestIdMiddleware: MiddlewareHandler<AppEnv> = async (c, next) =>
   const requestId = c.req.header("X-Request-ID") || crypto.randomUUID()
   c.set("requestId", requestId)
   await next()
-  c.res = withRequestId(c.res, requestId)
+  const prevRes = c.res
+  c.res = undefined
+  c.res = withRequestId(prevRes, requestId)
 }
 
 export const apiErrorHandler: ErrorHandler<AppEnv> = (err, c) => {

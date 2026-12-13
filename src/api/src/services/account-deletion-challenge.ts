@@ -118,6 +118,7 @@ export async function sendAccountDeletionOtpEmail(
     log.error("account_deletion_otp_email_failed", { status: response.status })
     throw new Error(`EMAIL_WORKER /send/otp failed: ${response.status} ${errorBody}`)
   }
+  await response.body?.cancel().catch(() => undefined)
 }
 
 function normalizeEmail(email: string): string {

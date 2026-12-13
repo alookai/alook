@@ -1,13 +1,9 @@
 import type { BotImFeishuRegion } from "@alook/shared"
-import type { ApiOutboundImCreds } from "./bot-im-control"
 
-const SECRET_VERSION = "v1"
 const FEISHU_INVALID_TOKEN_CODES = new Set([99991663, 99991661, 99991664, 99991668])
 const FEISHU_REPLY_UNAVAILABLE_CODES = new Set([230002, 230011, 231003])
 
 export interface ApiExternalSendEnv {
-  ENCRYPTION_KEY?: string
-  BETTER_AUTH_SECRET?: string
   CACHE_KV?: KVNamespace
 }
 
@@ -21,15 +17,6 @@ export interface ApiImOutboundAttachment {
   filename: string
   contentType: string
   size: number
-}
-
-function hexToBytes(hex: string): Uint8Array | null {
-  if (hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) return null
-  const out = new Uint8Array(hex.length / 2)
-  for (let i = 0; i < out.length; i++) {
-    out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16)
-  }
-  return out
 }
 
 function asString(value: unknown): string | null {
@@ -50,59 +37,6 @@ function isRasterImageMime(contentType: string): boolean {
     || norm === "image/webp"
     || norm === "image/gif"
   )
-}
-
-async function deriveSecretKey(env: ApiExternalSendEnv): Promise<CryptoKey> {
-  const master = env.ENCRYPTION_KEY || env.BETTER_AUTH_SECRET
-  if (!master) {
-    throw new Error("Webhook secret encryption key unavailable")
-  }
-  const keyMaterial = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(`alook:bot-webhook-secret:v1:${master}`),
-  )
-  return crypto.subtle.importKey("raw", keyMaterial, { name: "AES-GCM" }, false, [
-    "encrypt",
-    "decrypt",
-  ])
-}
-
-async function decryptBotWebhookSecret(
-  env: ApiExternalSendEnv,
-  encoded: string,
-): Promise<string | null> {
-  const parts = encoded.split(":")
-  if (parts.length !== 3 || parts[0] !== SECRET_VERSION) return null
-  const iv = hexToBytes(parts[1]!)
-  const ciphertext = hexToBytes(parts[2]!)
-  if (!iv || iv.length !== 12 || !ciphertext) return null
-  try {
-    const key = await deriveSecretKey(env)
-    const decrypted = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: iv as BufferSource },
-      key,
-      ciphertext as BufferSource,
-    )
-    return new TextDecoder().decode(decrypted)
-  } catch {
-    return null
-  }
-}
-
-export async function decryptOutboundImCreds(
-  env: ApiExternalSendEnv,
-  encoded: string | null | undefined,
-): Promise<ApiOutboundImCreds | null> {
-  if (!encoded) return null
-  const raw = await decryptBotWebhookSecret(env, encoded)
-  if (!raw) return null
-  try {
-    const parsed = JSON.parse(raw) as ApiOutboundImCreds
-    if (!parsed || typeof parsed !== "object" || typeof parsed.platform !== "string") return null
-    return parsed
-  } catch {
-    return null
-  }
 }
 
 async function telegramApiCall<T extends { ok?: boolean; description?: string }>(
@@ -237,11 +171,11 @@ export async function sendTelegramAttachments(
   return { ok: true, messageId: lastMessageId }
 }
 
-function feishuApiBase(region: BotImFeishuRegion): string {
+export function feishuApiBase(region: BotImFeishuRegion): string {
   return region === "global" ? "https://open.larksuite.com" : "https://open.feishu.cn"
 }
 
-async function getFeishuTenantAccessToken(
+export async function getFeishuTenantAccessToken(
   env: ApiExternalSendEnv,
   triggerId: string,
   region: BotImFeishuRegion,

@@ -1,19 +1,11 @@
 import { queries, type Database } from "@alook/shared"
+import { ApiBillingError } from "./billing/client"
 
 const STRIPE_API_BASE = "https://api.stripe.com/v1"
 const STRIPE_API_VERSION = "2026-08-26.dahlia"
 const STRIPE_TIMEOUT_MS = 20_000
 const STRIPE_MAX_RETRIES = 2
 const TERMINAL_STATUSES = new Set(["canceled", "unpaid", "incomplete_expired"])
-
-export class ApiBillingError extends Error {
-  constructor(
-    public readonly code: string,
-    public readonly status = 409,
-  ) {
-    super(code)
-  }
-}
 
 export interface ApiStripeEnv {
   STRIPE_SECRET_KEY?: string

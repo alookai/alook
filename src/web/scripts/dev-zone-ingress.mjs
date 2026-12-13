@@ -14,13 +14,35 @@ export const API_EXACT_ROUTES = Object.freeze([
   "/api/health",
   "/api/community/users/me/read-state",
   "/api/community/servers/channels",
+  "/api/daemon/latest-version",
+  "/api/pricing",
+  "/api/ws/token",
 ])
 export const API_ROUTE_PREFIXES = Object.freeze([])
 export const API_READ_PATTERNS = Object.freeze([
   /^\/api\/community\/channels\/[^/]+\/attachments\/[^/]+(?:\/thumbnail)?$/,
+  /^\/api\/desktop\/update\/[^/]+\/[^/]+\/[^/]+$/,
 ])
 const READ_METHODS = Object.freeze(["GET", "HEAD"])
 export const API_METHOD_ROUTES = Object.freeze([
+  Object.freeze({ pattern: /^\/api\/auth\/native\/(?:attempt|cancel|exchange|status)$/, methods: Object.freeze(["POST"]) }),
+  Object.freeze({ pattern: /^\/api\/auth\/(?!native\/).+$/, methods: Object.freeze(["GET", "HEAD", "POST"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/pages$/, methods: Object.freeze(["GET", "HEAD", "POST"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/pages\/public-resolve$/, methods: Object.freeze(["POST"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/pages\/(?!public-resolve$)[^/]+$/, methods: Object.freeze(["DELETE"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/pages\/[^/]+\/doc$/, methods: Object.freeze(["GET", "HEAD", "PUT"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/pages\/[^/]+\/cover$/, methods: Object.freeze(["GET", "HEAD", "PUT"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/pages\/[^/]+\/share$/, methods: Object.freeze(["GET", "HEAD", "PATCH"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/pages\/[^/]+\/viewer-token$/, methods: Object.freeze(["POST"]) }),
+  Object.freeze({ pattern: /^\/api\/public\/pages\/[^/]+\/viewer-token$/, methods: Object.freeze(["POST"]) }),
+  Object.freeze({ pattern: /^\/api\/community\/billing$/, methods: READ_METHODS }),
+  Object.freeze({ pattern: /^\/api\/community\/billing\/(?:checkout|portal|cancel-change)$/, methods: Object.freeze(["POST"]) }),
+  Object.freeze({ pattern: /^\/api\/stripe\/webhook$/, methods: Object.freeze(["POST"]) }),
+  Object.freeze({ pattern: /^\/api\/webhooks\/bot\/[^/]+$/, methods: Object.freeze(["POST"]) }),
+  Object.freeze({ pattern: /^\/api\/releases\/sync$/, methods: Object.freeze(["POST"]) }),
+  Object.freeze({ pattern: /^\/api\/newsletter\/subscribe$/, methods: Object.freeze(["POST"]) }),
+  Object.freeze({ pattern: /^\/api\/privacy\/analytics-consent$/, methods: Object.freeze(["POST"]) }),
+  Object.freeze({ pattern: /^\/api\/internal\/account-maintenance$/, methods: Object.freeze(["POST"]) }),
   Object.freeze({ pattern: /^\/api\/community\/servers$/, methods: Object.freeze(["GET", "HEAD", "POST"]) }),
   Object.freeze({ pattern: /^\/api\/community\/servers\/setup-requests$/, methods: Object.freeze(["POST"]) }),
   Object.freeze({ pattern: /^\/api\/community\/servers\/setup-requests\/[^/]+$/, methods: Object.freeze(["PATCH"]) }),

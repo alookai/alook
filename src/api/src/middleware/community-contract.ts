@@ -39,6 +39,9 @@ export function rejectUnknownCommunityContract(
 
 function bypassesCommunityJsonProtection(request: Request): boolean {
   const path = new URL(request.url).pathname
+  if (path === "/api/community/pages/public-resolve") {
+    return true
+  }
   if (path === "/api/community/daemon" || path.startsWith("/api/community/daemon/")) {
     return true
   }

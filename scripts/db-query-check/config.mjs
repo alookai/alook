@@ -89,7 +89,7 @@ export const alookConfig = defineDbQueryCheckConfig({
       'src/queue-worker/vitest.config.mts',
     ],
     schemaAndDbDirs: ['src/shared/src/db'],
-    extraSchemaFiles: ['src/web/src/lib/auth.ts'],
+    extraSchemaFiles: ['src/web/src/lib/auth.ts', 'src/api/src/services/better-auth.ts'],
     extraFixtureDirs: ['src/shared/test/helpers'],
     extraFixtureFiles: ['src/web/src/test/community-sqlite-db.ts'],
     backendTestGlobs: [

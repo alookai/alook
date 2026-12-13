@@ -1,0 +1,621 @@
+import { createHash, randomBytes } from "node:crypto"
+import {
+  ALOOK_DOC_MAX_BYTES,
+  AlookDocUpdateSchema,
+  AlookPagePublicTokenSchema,
+  AlookPageSharePatchSchema,
+  AlookPageSourceSchema,
+  deriveDocTitle,
+  pageCoverContentType,
+  queries,
+  readBoundedJsonRequest,
+} from "@alook/shared"
+import { Hono } from "hono"
+import { z } from "zod"
+import { requireCommunityActor, requireHumanAuth } from "../middleware/auth"
+import { getDb, getPrimaryDb } from "../services/db"
+import {
+  extractDocHeadings,
+  markdownToDocJson,
+  stripLeadingMatchingTitleHeading,
+} from "../services/pages/doc-markdown"
+import {
+  deleteDocFromR2,
+  normalizeDocEtag,
+  purgePublicDocEdgeCache,
+  readDocFromR2,
+  resolveDocAccess,
+  writeDocToR2,
+} from "../services/pages/doc-storage"
+import { pageCoverKey, readPageCoverBody } from "../services/pages/page-cover"
+import { registerDocAttachment, registerPageArchive } from "../services/pages/page-publish"
+import {
+  buildPublicShareUrl,
+  fetchPageHost,
+  invalidatePageHostAccess,
+  issuePageViewer,
+  pageHostOrigin,
+  pageServiceAuthorized,
+  syncPageHostPublicShare,
+} from "../services/pages/page-viewer"
+import { checkRateLimit } from "../services/rate-limit"
+import type { ApiBotActor, ApiCommunityActor, AppEnv } from "../types"
+
+const createPageBodySchema = z.strictObject({
+  archiveAttachmentId: z.string().min(1).max(128),
+  type: z.enum(["page", "docs"]).optional(),
+  title: z.string().trim().min(1).max(256).optional(),
+})
+
+const listPagesQuerySchema = z.strictObject({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  cursor: z.string().max(512).optional(),
+})
+
+const pageCursorSchema = z.strictObject({
+  createdAt: z.string().min(1).max(64),
+  id: z.string().min(1).max(128),
+})
+
+const publicResolveBodySchema = z.strictObject({
+  token: AlookPagePublicTokenSchema,
+})
+
+const PRIVATE_NO_STORE_HEADERS = { "Cache-Control": "private, no-store" }
+const DOC_NO_CACHE_HEADERS = {
+  "Cache-Control": "private, no-cache",
+  "X-Content-Type-Options": "nosniff",
+}
+
+function requireBotActor(
+  actor: ApiCommunityActor,
+): { ok: true; bot: ApiBotActor } | { ok: false; response: Response } {
+  if (actor.kind !== "bot") {
+    return {
+      ok: false,
+      response: Response.json({ error: "forbidden: bot-only endpoint" }, { status: 403 }),
+    }
+  }
+  return { ok: true, bot: actor }
+}
+
+function buildHumanDocAst(
+  actor: Pick<ApiCommunityActor, "kind">,
+  markdown: string,
+  title: string,
+) {
+  if (actor.kind !== "human") return {}
+  const doc = stripLeadingMatchingTitleHeading(markdownToDocJson(markdown), title)
+  return {
+    doc,
+    headings: extractDocHeadings(doc),
+  }
+}
+
+function sharePayload(
+  configuredOrigin: string | undefined,
+  reqUrl: string,
+  token: string | null,
+) {
+  return {
+    canManage: true as const,
+    publicAccess: token !== null,
+    shareUrl: token ? buildPublicShareUrl(configuredOrigin, reqUrl, token) : null,
+  }
+}
+
+export const pagesRoutes = new Hono<AppEnv>()
+  .get("/", requireCommunityActor(), async (c) => {
+    const actor = c.get("actor")!
+    const ownerUserId = actor.kind === "bot" ? actor.ownerUserId : actor.userId
+    const params = listPagesQuerySchema.safeParse(
+      Object.fromEntries(new URL(c.req.url).searchParams),
+    )
+    if (!params.success) {
+      return Response.json({ error: "Invalid Page list query" }, { status: 400 })
+    }
+    let cursor: z.infer<typeof pageCursorSchema> | undefined
+    if (params.data.cursor) {
+      try {
+        cursor = pageCursorSchema.parse(
+          JSON.parse(Buffer.from(params.data.cursor, "base64url").toString("utf8")),
+        )
+      } catch {
+        return Response.json({ error: "Invalid Page cursor" }, { status: 400 })
+      }
+    }
+    const result = await queries.communityPage.listOwnedPages(getDb(c.env.DB), ownerUserId, {
+      limit: params.data.limit,
+      cursor,
+    })
+    return Response.json(
+      {
+        ...result,
+        ...(result.nextCursor
+          ? { nextCursor: Buffer.from(JSON.stringify(result.nextCursor)).toString("base64url") }
+          : {}),
+      },
+      { headers: PRIVATE_NO_STORE_HEADERS },
+    )
+  })
+  .post("/", requireCommunityActor(), async (c) => {
+    const gate = requireBotActor(c.get("actor")!)
+    if (!gate.ok) return gate.response
+    const raw = await readBoundedJsonRequest(c.req.raw, 2048)
+    const body = createPageBodySchema.safeParse(raw.ok ? raw.value : null)
+    if (!body.success) {
+      return Response.json({ error: "Invalid Page archive" }, { status: 400 })
+    }
+    const register = body.data.type === "docs" ? registerDocAttachment : registerPageArchive
+    const result = body.data.title !== undefined
+      ? await register(
+          getPrimaryDb(c.env.DB),
+          c.env,
+          gate.bot.ownerUserId,
+          gate.bot.userId,
+          body.data.archiveAttachmentId,
+          body.data.title,
+        )
+      : await register(
+          getPrimaryDb(c.env.DB),
+          c.env,
+          gate.bot.ownerUserId,
+          gate.bot.userId,
+          body.data.archiveAttachmentId,
+        )
+    const responseHeaders: Record<string, string> = { ...PRIVATE_NO_STORE_HEADERS }
+    if (result.ok && "etag" in result && result.etag) {
+      responseHeaders.ETag = `"${result.etag}"`
+    }
+    return Response.json(
+      result.ok
+        ? result.page
+        : {
+            error: result.error,
+            ...("code" in result && result.code ? { code: result.code } : {}),
+            ...("hint" in result && result.hint ? { hint: result.hint } : {}),
+            ...("limit" in result && result.limit !== undefined ? { limit: result.limit } : {}),
+            ...("ownedCount" in result && result.ownedCount !== undefined
+              ? { ownedCount: result.ownedCount }
+              : {}),
+          },
+      { status: result.ok ? 201 : result.status, headers: responseHeaders },
+    )
+  })
+  .post("/public-resolve", async (c) => {
+    if (!pageServiceAuthorized(c.req.raw, c.env.ALOOK_PAGE_SERVICE_KEY)) {
+      return Response.json({ error: "Unauthorized" }, { status: 401, headers: PRIVATE_NO_STORE_HEADERS })
+    }
+    const raw = await readBoundedJsonRequest(c.req.raw, 2048)
+    const body = publicResolveBodySchema.safeParse(raw.ok ? raw.value : null)
+    if (!body.success) {
+      return Response.json(
+        { error: "Invalid public share token" },
+        { status: 400, headers: PRIVATE_NO_STORE_HEADERS },
+      )
+    }
+    const readDb = getDb(c.env.DB)
+    const primaryDb = getPrimaryDb(c.env.DB)
+    let page = await queries.communityPage.getPageByPublicShareToken(readDb, body.data.token)
+    if ((!page || !page.publicShareToken) && primaryDb !== readDb) {
+      page = await queries.communityPage.getPageByPublicShareToken(primaryDb, body.data.token)
+    }
+    if (!page || !page.publicShareToken) {
+      return Response.json(
+        { error: "Page not found" },
+        { status: 404, headers: PRIVATE_NO_STORE_HEADERS },
+      )
+    }
+    const publicTokenHash = await queries.communityPage.publicShareTokenHash(page.publicShareToken)
+    return Response.json(
+      {
+        artifactId: page.artifactId,
+        title: page.title,
+        type: page.type,
+        publicTokenHash,
+      },
+      { headers: PRIVATE_NO_STORE_HEADERS },
+    )
+  })
+  .delete("/:id", requireCommunityActor(), async (c) => {
+    const actor = c.get("actor")!
+    const pageId = c.req.param("id")
+    const ownerUserId = actor.kind === "bot" ? actor.ownerUserId : actor.userId
+    const db = getPrimaryDb(c.env.DB)
+    const page = await queries.communityPage.getOwnedPage(db, pageId, ownerUserId)
+    if (!page) {
+      const cover = await c.env.COMMUNITY_MEDIA?.head(pageCoverKey(pageId))
+      const coverOwner = cover?.customMetadata?.ownerId
+      const ownsCover =
+        coverOwner === ownerUserId || (actor.kind === "bot" && coverOwner === actor.userId)
+      if (!ownsCover) {
+        return Response.json({ error: "Page not found" }, { status: 404 })
+      }
+      await c.env.COMMUNITY_MEDIA!.delete(pageCoverKey(pageId))
+      return Response.json({ deleted: true }, { headers: PRIVATE_NO_STORE_HEADERS })
+    }
+    if (!c.env.COMMUNITY_MEDIA) {
+      return Response.json({ error: "Page cover storage unavailable" }, { status: 503 })
+    }
+    if (page.type === "docs") {
+      try {
+        await deleteDocFromR2(c.env, page.id)
+        await purgePublicDocEdgeCache(page.publicShareToken)
+        await queries.communityPage.deleteOwnedPage(db, page.id, ownerUserId)
+        return Response.json({ deleted: true }, { headers: PRIVATE_NO_STORE_HEADERS })
+      } catch {
+        return Response.json({ error: "Doc deletion failed; retry" }, { status: 503 })
+      }
+    }
+    const origin = pageHostOrigin(c.env.ALOOK_PAGE_ORIGIN)
+    if (
+      !origin
+      || !c.env.ALOOK_PAGE_HOST
+      || !c.env.ALOOK_PAGE_SERVICE_KEY
+      || Buffer.byteLength(c.env.ALOOK_PAGE_SERVICE_KEY) < 32
+    ) {
+      return Response.json({ error: "Page host unavailable" }, { status: 503 })
+    }
+    try {
+      const headers: Record<string, string> = {
+        authorization: `Bearer ${c.env.ALOOK_PAGE_SERVICE_KEY}`,
+        "x-alook-subject": page.ownerUserId,
+        ...(page.botId && page.botId !== page.ownerUserId
+          ? { "x-alook-legacy-subject": page.botId }
+          : {}),
+      }
+      const response = await fetchPageHost(
+        c.env.ALOOK_PAGE_HOST,
+        origin,
+        `/alook/resources/${page.artifactId}`,
+        {
+          method: "DELETE",
+          headers,
+          signal: AbortSignal.timeout(30_000),
+        },
+        c.env.NODE_ENV,
+      )
+      await response.body?.cancel()
+      if (!response.ok) {
+        return Response.json({ error: "Page deletion failed; retry" }, { status: 503 })
+      }
+      await c.env.COMMUNITY_MEDIA.delete(pageCoverKey(page.id))
+      await queries.communityPage.deleteOwnedPage(db, page.id, ownerUserId)
+      await c.env.COMMUNITY_MEDIA.delete(pageCoverKey(page.id))
+      return Response.json({ deleted: true }, { headers: PRIVATE_NO_STORE_HEADERS })
+    } catch {
+      return Response.json({ error: "Page deletion failed; retry" }, { status: 503 })
+    }
+  })
+  .get("/:id/doc", requireCommunityActor(), async (c) => {
+    const actor = c.get("actor")!
+    const pageId = c.req.param("id")
+    const source = AlookPageSourceSchema.safeParse(
+      Object.fromEntries(new URL(c.req.url).searchParams),
+    )
+    if (!source.success) {
+      return Response.json({ error: "Invalid Doc source" }, { status: 400, headers: DOC_NO_CACHE_HEADERS })
+    }
+    const readDb = getDb(c.env.DB)
+    const primaryDb = getPrimaryDb(c.env.DB)
+    const access = await resolveDocAccess(
+      readDb,
+      pageId,
+      actor,
+      source.data.sourceMessageId,
+      primaryDb,
+    )
+    if (!access) {
+      return Response.json({ error: "Doc not found" }, { status: 404, headers: DOC_NO_CACHE_HEADERS })
+    }
+    if (!c.env.COMMUNITY_MEDIA) {
+      return Response.json({ error: "Doc storage unavailable" }, { status: 503, headers: DOC_NO_CACHE_HEADERS })
+    }
+    const stored = await readDocFromR2(c.env, access.page.id)
+    if (!stored) {
+      return Response.json({ error: "Doc content not found" }, { status: 404, headers: DOC_NO_CACHE_HEADERS })
+    }
+    const quotedEtag = `"${stored.etag}"`
+    const ifNoneMatch = c.req.header("if-none-match")
+    if (ifNoneMatch) {
+      const matched = ifNoneMatch
+        .split(",")
+        .some((part) => part.trim() === "*" || normalizeDocEtag(part) === stored.etag)
+      if (matched) {
+        return new Response(null, {
+          status: 304,
+          headers: { ...DOC_NO_CACHE_HEADERS, ETag: quotedEtag },
+        })
+      }
+    }
+    return Response.json(
+      {
+        id: access.page.id,
+        type: "docs" as const,
+        title: access.page.title,
+        markdown: stored.markdown,
+        ...buildHumanDocAst(actor, stored.markdown, access.page.title),
+        etag: stored.etag,
+        ...(stored.excerpt ? { excerpt: stored.excerpt } : {}),
+        updatedAt: stored.updatedAt ?? access.page.createdAt,
+        ...(stored.updatedBy ? { updatedBy: stored.updatedBy } : {}),
+        canEdit: access.canEdit,
+        canManageShare: access.canManageShare,
+      },
+      { headers: { ...DOC_NO_CACHE_HEADERS, ETag: quotedEtag } },
+    )
+  })
+  .put("/:id/doc", requireCommunityActor(), async (c) => {
+    const actor = c.get("actor")!
+    const pageId = c.req.param("id")
+    const source = AlookPageSourceSchema.safeParse(
+      Object.fromEntries(new URL(c.req.url).searchParams),
+    )
+    if (!source.success) {
+      return Response.json({ error: "Invalid Doc source" }, { status: 400, headers: DOC_NO_CACHE_HEADERS })
+    }
+    const raw = await readBoundedJsonRequest(c.req.raw, ALOOK_DOC_MAX_BYTES + 16 * 1024)
+    if (!raw.ok) {
+      return Response.json(
+        { error: "Doc payload too large or invalid" },
+        { status: 400, headers: DOC_NO_CACHE_HEADERS },
+      )
+    }
+    const parsed = AlookDocUpdateSchema.safeParse(raw.value)
+    if (!parsed.success) {
+      return Response.json(
+        { error: "Invalid Doc update payload" },
+        { status: 400, headers: DOC_NO_CACHE_HEADERS },
+      )
+    }
+    const primaryDb = getPrimaryDb(c.env.DB)
+    const access = await resolveDocAccess(
+      primaryDb,
+      pageId,
+      actor,
+      source.data.sourceMessageId,
+    )
+    if (!access) {
+      return Response.json({ error: "Doc not found" }, { status: 404, headers: DOC_NO_CACHE_HEADERS })
+    }
+    if (!access.canEdit) {
+      return Response.json(
+        { error: "Read-only access to this Doc" },
+        { status: 403, headers: DOC_NO_CACHE_HEADERS },
+      )
+    }
+    const nextTitle = parsed.data.title ?? deriveDocTitle(parsed.data.markdown, access.page.title)
+    const written = await writeDocToR2(c.env, {
+      pageId: access.page.id,
+      ownerUserId: access.page.ownerUserId,
+      markdown: parsed.data.markdown,
+      title: nextTitle,
+      updatedBy: actor.userId,
+      ifMatch: parsed.data.ifMatch,
+    })
+    if (!written.ok) {
+      if (written.status === 409) {
+        return Response.json(
+          {
+            error: written.error,
+            code: "DOC_ETAG_CONFLICT" as const,
+            ...(written.current
+              ? {
+                  current: {
+                    title: written.current.title ?? access.page.title,
+                    markdown: written.current.markdown,
+                    ...buildHumanDocAst(
+                      actor,
+                      written.current.markdown,
+                      written.current.title ?? access.page.title,
+                    ),
+                    etag: written.current.etag,
+                    updatedAt: written.current.updatedAt ?? access.page.createdAt,
+                    ...(written.current.updatedBy ? { updatedBy: written.current.updatedBy } : {}),
+                  },
+                }
+              : {}),
+          },
+          { status: 409, headers: DOC_NO_CACHE_HEADERS },
+        )
+      }
+      return Response.json(
+        { error: written.error },
+        { status: written.status, headers: DOC_NO_CACHE_HEADERS },
+      )
+    }
+
+    let publicShareToken = access.page.publicShareToken
+    if (written.title !== access.page.title) {
+      const updatedRow = await queries.communityPage.updatePageTitle(primaryDb, access.page.id, written.title)
+      if (updatedRow) {
+        publicShareToken = updatedRow.publicShareToken
+      }
+    }
+    if (publicShareToken) {
+      await purgePublicDocEdgeCache(publicShareToken)
+    }
+
+    return Response.json(
+      {
+        id: access.page.id,
+        type: "docs" as const,
+        title: written.title,
+        markdown: parsed.data.markdown,
+        ...buildHumanDocAst(actor, parsed.data.markdown, written.title),
+        etag: written.etag,
+        ...(written.excerpt ? { excerpt: written.excerpt } : {}),
+        updatedAt: written.updatedAt,
+        updatedBy: written.updatedBy,
+        canEdit: access.canEdit,
+        canManageShare: access.canManageShare,
+      },
+      { headers: { ...DOC_NO_CACHE_HEADERS, ETag: `"${written.etag}"` } },
+    )
+  })
+  .get("/:id/cover", requireHumanAuth(), async (c) => {
+    const human = c.get("humanAuth")!
+    const pageId = c.req.param("id")
+    const failure = (status: number, error: string) =>
+      Response.json({ error }, { status, headers: DOC_NO_CACHE_HEADERS })
+    const source = AlookPageSourceSchema.safeParse(
+      Object.fromEntries(new URL(c.req.url).searchParams),
+    )
+    if (!source.success) return failure(400, "Invalid Page source")
+    const findPage = async (targetDb: ReturnType<typeof getDb>) =>
+      (await queries.communityPage.getReadablePage(targetDb, pageId, human.userId, source.data.sourceMessageId))
+      ?? (!source.data.sourceMessageId
+        ? await queries.communityPage.getOwnedPage(targetDb, pageId, human.userId)
+        : null)
+    const page = (await findPage(getDb(c.env.DB))) ?? (await findPage(getPrimaryDb(c.env.DB)))
+    if (!page) return failure(404, "Page cover not found")
+    if (!c.env.COMMUNITY_MEDIA) return failure(503, "Page cover storage unavailable")
+    const image = await c.env.COMMUNITY_MEDIA.get(pageCoverKey(page.id))
+    if (!image) return failure(404, "Page cover not found")
+    const etag = image.customMetadata?.sha256 ? `"${image.customMetadata.sha256}"` : image.httpEtag
+    const headers = {
+      ...DOC_NO_CACHE_HEADERS,
+      "Content-Type": image.httpMetadata?.contentType ?? "application/octet-stream",
+      ETag: etag,
+    }
+    const matched = c.req
+      .header("if-none-match")
+      ?.split(",")
+      .some((value) => value.trim().replace(/^W\//, "") === etag || value.trim() === "*")
+    if (matched) {
+      await image.body.cancel()
+      return new Response(null, { status: 304, headers })
+    }
+    return new Response(image.body, { headers })
+  })
+  .put("/:id/cover", requireCommunityActor(), async (c) => {
+    const gate = requireBotActor(c.get("actor")!)
+    if (!gate.ok) return gate.response
+    const pageId = c.req.param("id")
+    const failure = (status: number, error: string) =>
+      Response.json({ error }, { status, headers: DOC_NO_CACHE_HEADERS })
+    const db = getPrimaryDb(c.env.DB)
+    const ownerUserId = gate.bot.ownerUserId
+    const page = await queries.communityPage.getOwnedPage(db, pageId, ownerUserId)
+    if (!page) return failure(404, "Page not found")
+    if (!c.env.COMMUNITY_MEDIA) return failure(503, "Page cover storage unavailable")
+    const body = await readPageCoverBody(c.req.raw)
+    if (!body.ok) return failure(body.status, "Page cover must be at most 2 MiB")
+    const contentType = pageCoverContentType(body.bytes)
+    if (
+      !contentType
+      || c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase() !== contentType
+    ) {
+      return failure(415, "A PNG, JPEG or WebP Page cover is required")
+    }
+    const sha256 = createHash("sha256").update(body.bytes).digest("hex")
+    await c.env.COMMUNITY_MEDIA.put(pageCoverKey(page.id), body.bytes, {
+      httpMetadata: { contentType },
+      customMetadata: { ownerId: ownerUserId, sha256 },
+    })
+    if (!(await queries.communityPage.getOwnedPage(db, page.id, ownerUserId))) {
+      await c.env.COMMUNITY_MEDIA.delete(pageCoverKey(page.id))
+      return failure(404, "Page not found")
+    }
+    return Response.json({ id: page.id, etag: `"${sha256}"` }, { headers: DOC_NO_CACHE_HEADERS })
+  })
+  .get("/:id/share", requireHumanAuth(), async (c) => {
+    const human = c.get("humanAuth")!
+    const pageId = c.req.param("id")
+    const page = await queries.communityPage.getOwnedPage(getPrimaryDb(c.env.DB), pageId, human.userId)
+    if (!page) {
+      return Response.json({ error: "Page not found" }, { status: 404, headers: PRIVATE_NO_STORE_HEADERS })
+    }
+    return Response.json(
+      sharePayload(c.env.ALOOK_PUBLIC_SHARE_ORIGIN, c.req.url, page.publicShareToken),
+      { headers: PRIVATE_NO_STORE_HEADERS },
+    )
+  })
+  .patch("/:id/share", requireHumanAuth(), async (c) => {
+    const human = c.get("humanAuth")!
+    const pageId = c.req.param("id")
+    const raw = await readBoundedJsonRequest(c.req.raw, 1024)
+    const parsed = AlookPageSharePatchSchema.safeParse(raw.ok ? raw.value : null)
+    if (!parsed.success) {
+      return Response.json(
+        { error: "Invalid Page share setting" },
+        { status: 400, headers: PRIVATE_NO_STORE_HEADERS },
+      )
+    }
+    const db = getPrimaryDb(c.env.DB)
+    const existing = await queries.communityPage.getOwnedPage(db, pageId, human.userId)
+    if (!existing) {
+      return Response.json({ error: "Page not found" }, { status: 404, headers: PRIVATE_NO_STORE_HEADERS })
+    }
+    const nextToken = parsed.data.publicAccess ? randomBytes(32).toString("base64url") : null
+    const updated = await queries.communityPage.setPagePublicShareToken(db, pageId, human.userId, nextToken)
+    if (!updated) {
+      return Response.json({ error: "Page not found" }, { status: 404, headers: PRIVATE_NO_STORE_HEADERS })
+    }
+    if (existing.type === "docs") {
+      if (!parsed.data.publicAccess && existing.publicShareToken) {
+        await purgePublicDocEdgeCache(existing.publicShareToken)
+      }
+    } else if (parsed.data.publicAccess && updated.publicShareToken) {
+      const tokenHash = await queries.communityPage.publicShareTokenHash(updated.publicShareToken)
+      await syncPageHostPublicShare(c.env, updated.artifactId, tokenHash)
+    } else if (!parsed.data.publicAccess) {
+      await invalidatePageHostAccess(c.env, updated.artifactId)
+    }
+    return Response.json(
+      sharePayload(c.env.ALOOK_PUBLIC_SHARE_ORIGIN, c.req.url, updated.publicShareToken),
+      { headers: PRIVATE_NO_STORE_HEADERS },
+    )
+  })
+  .post("/:id/viewer-token", requireHumanAuth(), async (c) => {
+    const human = c.get("humanAuth")!
+    const pageId = c.req.param("id")
+    const origin = pageHostOrigin(c.env.ALOOK_PAGE_ORIGIN)
+    if (
+      !origin
+      || !c.env.ALOOK_PAGE_SERVICE_KEY
+      || Buffer.byteLength(c.env.ALOOK_PAGE_SERVICE_KEY) < 32
+    ) {
+      return Response.json({ error: "Page host unavailable" }, { status: 503 })
+    }
+    const [rate, raw] = await Promise.all([
+      checkRateLimit(c.env, "community:pageOpen", human.userId),
+      readBoundedJsonRequest(c.req.raw, 2048),
+    ])
+    if (!rate.allowed) {
+      return Response.json(
+        { error: "Too many Page opens" },
+        { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } },
+      )
+    }
+    const body = AlookPageSourceSchema.safeParse(raw.ok ? raw.value : null)
+    if (!body.success) {
+      return Response.json({ error: "Invalid Page source" }, { status: 400 })
+    }
+    const readDb = getDb(c.env.DB)
+    const primaryDb = getPrimaryDb(c.env.DB)
+    const result = await issuePageViewer(
+      readDb,
+      pageId,
+      human.userId,
+      origin,
+      Date.now(),
+      body.data.sourceMessageId,
+      {
+        serviceKey: c.env.ALOOK_PAGE_SERVICE_KEY,
+        pageHost: c.env.ALOOK_PAGE_HOST,
+        fallbackDb: primaryDb,
+        nodeEnv: c.env.NODE_ENV,
+      },
+    )
+    if (result && "unavailable" in result) {
+      return Response.json(
+        { error: "Page host unavailable" },
+        { status: 503, headers: PRIVATE_NO_STORE_HEADERS },
+      )
+    }
+    return Response.json(result ?? { error: "Page not found" }, {
+      status: result ? 200 : 404,
+      headers: PRIVATE_NO_STORE_HEADERS,
+    })
+  })

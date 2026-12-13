@@ -113,6 +113,7 @@ async function providerFetch(url: string, init: RequestInit): Promise<void> {
     ...init,
     signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
   })
+  await response.body?.cancel().catch(() => undefined)
   if (!response.ok) throw new Error(`provider revocation returned ${response.status}`)
 }
 
@@ -196,6 +197,7 @@ export async function unsubscribeResendContact(
         signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
       },
     )
+    await response.body?.cancel().catch(() => undefined)
     if (!response.ok) {
       log.warn("resend_contact_sync_failed", {
         action: "account-deletion",
