@@ -120,12 +120,20 @@ function ForumPaneCard({
   )
 }
 
+async function assertAdjacentControls(inputRect: DOMRect, actionRect: DOMRect) {
+  const gap = actionRect.left - inputRect.right
+  await expect(gap).toBeGreaterThanOrEqual(0)
+  await expect(gap).toBeLessThanOrEqual(8)
+  const inputMidY = inputRect.top + inputRect.height / 2
+  const actionMidY = actionRect.top + actionRect.height / 2
+  await expect(Math.abs(inputMidY - actionMidY)).toBeLessThanOrEqual(4)
+}
+
 async function assertToolbarGeometry(pane: HTMLElement, mode: "wide" | "narrow", readOnly = false) {
   const filterBar = pane.querySelector<HTMLElement>(`[data-testid="${tid.forumFilterBar}"]`)
   const tagScroller = pane.querySelector<HTMLElement>(`[data-testid="${tid.forumTagScroller}"]`)
   const allChip = pane.querySelector<HTMLElement>(`[data-testid="${tid.forumTagAll}"]`)
   const searchInput = pane.querySelector<HTMLInputElement>('input[aria-label="Filter forum posts"]')
-  const sortButton = pane.querySelector<HTMLButtonElement>('button[aria-label^="Sort posts:"]')
   const rightAction = pane.querySelector<HTMLElement>(
     readOnly
       ? `[data-testid="${tid.channelReadOnlyBanner}"]`
@@ -136,7 +144,6 @@ async function assertToolbarGeometry(pane: HTMLElement, mode: "wide" | "narrow",
   await expect(tagScroller).not.toBeNull()
   await expect(allChip).not.toBeNull()
   await expect(searchInput).not.toBeNull()
-  await expect(sortButton).not.toBeNull()
   await expect(rightAction).not.toBeNull()
 
   const paneRect = pane.getBoundingClientRect()
@@ -144,7 +151,6 @@ async function assertToolbarGeometry(pane: HTMLElement, mode: "wide" | "narrow",
   const tagRect = tagScroller!.getBoundingClientRect()
   const allRect = allChip!.getBoundingClientRect()
   const inputRect = searchInput!.getBoundingClientRect()
-  const sortRect = sortButton!.getBoundingClientRect()
   const actionRect = rightAction!.getBoundingClientRect()
 
   await expect(filterBar!.scrollWidth).toBeLessThanOrEqual(filterBar!.clientWidth + 1)
@@ -153,27 +159,20 @@ async function assertToolbarGeometry(pane: HTMLElement, mode: "wide" | "narrow",
   await expect(allRect.width).toBeGreaterThanOrEqual(30)
   await expect(allRect.height).toBeGreaterThanOrEqual(24)
   await expect(inputRect.width).toBeGreaterThanOrEqual(110)
-  await expect(sortRect.width).toBeGreaterThanOrEqual(60)
   await expect(actionRect.width).toBeGreaterThanOrEqual(75)
 
-  await expect(inputRect.right).toBeLessThanOrEqual(sortRect.left + 1)
-  await expect(sortRect.right).toBeLessThanOrEqual(actionRect.left + 1)
+  await assertAdjacentControls(inputRect, actionRect)
   await expect(actionRect.right).toBeLessThanOrEqual(paneRect.right + 1)
   await expect(inputRect.left).toBeGreaterThanOrEqual(paneRect.left - 1)
 
-  const inputMidY = inputRect.top + inputRect.height / 2
-  const sortMidY = sortRect.top + sortRect.height / 2
-  const actionMidY = actionRect.top + actionRect.height / 2
-  await expect(Math.abs(inputMidY - sortMidY)).toBeLessThanOrEqual(4)
-  await expect(Math.abs(sortMidY - actionMidY)).toBeLessThanOrEqual(4)
-
   if (mode === "wide") {
+    const inputMidY = inputRect.top + inputRect.height / 2
     const tagMidY = tagRect.top + tagRect.height / 2
     await expect(Math.abs(tagMidY - inputMidY)).toBeLessThanOrEqual(4)
     await expect(tagRect.right).toBeLessThanOrEqual(inputRect.left + 1)
     await expect(barRect.height).toBeLessThanOrEqual(64)
   } else {
-    await expect(tagRect.top).toBeGreaterThanOrEqual(Math.max(inputRect.bottom, sortRect.bottom, actionRect.bottom) - 1)
+    await expect(tagRect.top).toBeGreaterThanOrEqual(Math.max(inputRect.bottom, actionRect.bottom) - 1)
     await expect(Math.abs(tagRect.width - barRect.width)).toBeLessThanOrEqual(2)
     await expect(Math.abs(allRect.left - inputRect.left)).toBeLessThanOrEqual(2)
   }
@@ -214,31 +213,25 @@ export const ResponsivePanes: Story = {
     await assertToolbarGeometry(mobile, "narrow")
     await assertToolbarGeometry(compact, "narrow")
 
-    const splitInput = split.querySelector<HTMLInputElement>('input[aria-label="Filter forum posts"]')!
+    const splitCanvas = within(split)
+    const splitInput = splitCanvas.getByRole("textbox", { name: "Filter forum posts" })
     await userEvent.type(splitInput, "Budget")
     await waitFor(async () => {
-      await expect(split.querySelector(`[data-testid="${tid.forumThreadCard("post-2")}"]`)).not.toBeNull()
-      await expect(split.querySelector(`[data-testid="${tid.forumThreadCard("post-1")}"]`)).toBeNull()
+      await expect(splitCanvas.getByTestId(tid.forumThreadCard("post-2"))).toBeVisible()
+      await expect(splitCanvas.queryByTestId(tid.forumThreadCard("post-1"))).toBeNull()
     })
 
-    const clearBtn = split.querySelector<HTMLButtonElement>('button[aria-label="Clear post filter"]')!
-    await userEvent.click(clearBtn)
+    await userEvent.click(splitCanvas.getByRole("button", { name: "Clear post filter" }))
     await waitFor(async () => {
-      await expect(splitInput.value).toBe("")
-      await expect(split.querySelector(`[data-testid="${tid.forumThreadCard("post-1")}"]`)).not.toBeNull()
+      await expect(splitInput).toHaveValue("")
+      await expect(splitCanvas.getByTestId(tid.forumThreadCard("post-1"))).toBeVisible()
     })
 
-    const splitSort = split.querySelector<HTMLButtonElement>('button[aria-label="Sort posts: Recent activity"]')!
-    await userEvent.click(splitSort)
-    await waitFor(async () => {
-      await expect(split.querySelector('button[aria-label="Sort posts: Newest first"]')).not.toBeNull()
-    })
-    const splitSortNewest = split.querySelector<HTMLButtonElement>('button[aria-label="Sort posts: Newest first"]')!
-    await userEvent.click(splitSortNewest)
-    await waitFor(async () => {
-      await expect(split.querySelector('button[aria-label="Sort posts: Recent activity"]')).not.toBeNull()
-    })
-    splitSortNewest.blur()
+    await userEvent.click(splitCanvas.getByTestId(tid.forumTagChip("bug")))
+    await expect(splitCanvas.getByTestId(tid.forumThreadCard("post-3"))).toBeVisible()
+    await expect(splitCanvas.queryByTestId(tid.forumThreadCard("post-1"))).toBeNull()
+    await userEvent.click(splitCanvas.getByTestId(tid.forumTagAll))
+    await expect(splitCanvas.getByTestId(tid.forumThreadCard("post-1"))).toBeVisible()
   },
 }
 
@@ -291,6 +284,11 @@ export const ReadOnlyAndSkeleton: Story = {
 
     const skWide = canvasElement.querySelector<HTMLElement>('[data-forum-pane="skeleton-wide"] [data-testid="community-forum-filter-bar"]')!
     const skSplit = canvasElement.querySelector<HTMLElement>('[data-forum-pane="skeleton-split"] [data-testid="community-forum-filter-bar"]')!
+    for (const bar of [skWide, skSplit]) {
+      const controls = bar.firstElementChild!.lastElementChild!.children
+      await expect(controls).toHaveLength(2)
+      await assertAdjacentControls(controls[0]!.getBoundingClientRect(), controls[1]!.getBoundingClientRect())
+    }
     await expect(skWide.getBoundingClientRect().height).toBeLessThanOrEqual(64)
     await expect(skSplit.getBoundingClientRect().height).toBeGreaterThan(skWide.getBoundingClientRect().height + 20)
   },

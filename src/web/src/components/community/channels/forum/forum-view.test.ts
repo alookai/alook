@@ -2,7 +2,7 @@ import rawContractInput0 from "../../../../app/globals.css?raw"
 import { beforeEach, describe, it, expect, vi } from "vitest"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { filterAndSortForumPosts, ForumView, ForumViewSkeleton, toggleForumArchivedStatus } from "./forum-view"
+import { filterForumPosts, ForumView, ForumViewSkeleton, toggleForumArchivedStatus } from "./forum-view"
 import { shouldActivateForumRow } from "./forum-post-item"
 import { tid } from "@/lib/community/testids"
 import type { ForumThread } from "@/lib/community/models/message"
@@ -533,7 +533,7 @@ describe("ForumView filter bar / composer swap", () => {
     expect(html).toContain("@min-[560px]/forum-toolbar:order-2")
     expect(html).toContain("@min-[768px]/forum-toolbar:w-44")
     expect(html).toContain('aria-label="Filter forum posts"')
-    expect(html).toContain('aria-label="Sort posts: Recent activity"')
+    expect(html).not.toContain('aria-label="Sort posts:')
   })
 })
 
@@ -548,13 +548,17 @@ describe("ForumView post card messageCount guard", () => {
   })
 })
 
-describe("filterAndSortForumPosts", () => {
-  it("filters by title, preview, or tag and sorts by openerCreatedAt when newest is selected", () => {
-    const older = makePost({ id: "p1", name: "Older bug", preview: "Crash on click", tags: ["bug"], openerCreatedAt: "2026-12-01T10:00:00.000Z" })
-    const newer = makePost({ id: "p2", name: "Release notes", preview: "Dark theme fixes", tags: ["release"], openerCreatedAt: "2026-12-05T10:00:00.000Z" })
+describe("filterForumPosts", () => {
+  it("matches title, preview and tag without reordering the supplied feed", () => {
+    const posts = [
+      makePost({ id: "pin", name: "Dark mode", pinnedAt: "2026-12-10T10:00:00.000Z" }),
+      makePost({ id: "skip", name: "Release notes" }),
+      makePost({ id: "first", preview: "Dark theme fixes", openerCreatedAt: "2026-12-01T10:00:00.000Z" }),
+      makePost({ id: "second", tags: ["dark"], openerCreatedAt: "2026-12-05T10:00:00.000Z", lastMessageAt: "2026-12-11T10:00:00.000Z" }),
+    ]
 
-    expect(filterAndSortForumPosts([older, newer], "dark", "recent").map((p) => p.id)).toEqual(["p2"])
-    expect(filterAndSortForumPosts([older, newer], "bug", "recent").map((p) => p.id)).toEqual(["p1"])
-    expect(filterAndSortForumPosts([older, newer], "", "newest").map((p) => p.id)).toEqual(["p2", "p1"])
+    expect(filterForumPosts(posts, "  DARK  ").map((post) => post.id)).toEqual(["pin", "first", "second"])
+    expect(filterForumPosts(posts, "missing")).toEqual([])
+    expect(filterForumPosts(posts, "   ")).toBe(posts)
   })
 })
