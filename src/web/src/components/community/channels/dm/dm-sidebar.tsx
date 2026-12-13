@@ -98,7 +98,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
         )}
         <div className="ml-3 min-w-0 flex-1 text-left">
           <div className="flex items-center gap-1.5">
-            <span className="min-w-0 truncate text-sm leading-snug text-foreground">{dm.name}</span>
+            <span className="min-w-0 truncate text-sm leading-tight text-foreground">{dm.name}</span>
             {isGroup && dm.memberCount != null && (
               <Badge variant="secondary" className="h-4.5 px-1.5 py-0 leading-none tabular-nums text-muted-foreground">
                 {dm.memberCount}
@@ -106,16 +106,17 @@ const DmSidebarRow = memo(function DmSidebarRow({
             )}
           </div>
           {showBotWorkingBadge && dm.userId ? (
-            <div className="mt-0.5 flex items-center">
+            <div className="flex items-center text-xs leading-tight">
               <BotWorkingBadge
                 userId={dm.userId}
                 authorName={dm.name}
                 interactive={false}
+                compact={true}
                 className="max-w-full"
               />
             </div>
           ) : (
-            <div className="truncate text-xs leading-normal text-muted-foreground">{previewText}</div>
+            <div className="truncate text-xs leading-tight text-muted-foreground">{previewText}</div>
           )}
         </div>
         <span className="inline-flex shrink-0 items-center gap-0.5 *:first:ml-3">

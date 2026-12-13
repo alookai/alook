@@ -18,6 +18,7 @@ export type BotWorkingBadgeViewProps = {
   ownedByViewer: boolean
   nowMs?: number
   interactive?: boolean
+  compact?: boolean
   side?: "top" | "bottom" | "left" | "right"
   align?: "start" | "center" | "end"
   className?: string
@@ -32,6 +33,7 @@ export function BotWorkingBadgeView({
   ownedByViewer,
   nowMs,
   interactive: allowInteractive = true,
+  compact = false,
   side = "bottom",
   align = "start",
   className,
@@ -46,10 +48,13 @@ export function BotWorkingBadgeView({
   const showActiveCount = ownedByViewer && activeTaskCount > 0
 
   const badgeClasses = cn(
-    "inline-flex min-h-5 max-w-full shrink-0 self-center items-center gap-1 rounded-full bg-transparent text-xs font-medium leading-normal whitespace-nowrap text-muted-foreground select-none",
+    "inline-flex max-w-full shrink-0 self-center items-center gap-1 rounded-full bg-transparent text-xs font-medium whitespace-nowrap text-muted-foreground select-none",
+    compact ? "-my-0.5 py-0.5 leading-tight" : "min-h-5 leading-normal",
     interactive
       ? "cursor-pointer px-1.5 transition-colors duration-120 hover:bg-accent/70 hover:text-foreground active:bg-accent/90 data-popup-open:bg-accent/80 data-popup-open:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-      : "px-0.5",
+      : compact
+        ? "px-0"
+        : "px-0.5",
     className,
   )
 
@@ -75,11 +80,26 @@ export function BotWorkingBadgeView({
         className={badgeClasses}
       >
         {led}
-        <span data-slot="bot-working-badge-label" className="max-w-36 truncate leading-normal">{label}</span>
+        <span
+          data-slot="bot-working-badge-label"
+          className={cn(
+            "max-w-36 truncate leading-normal",
+            compact && "-my-0.5 py-0.5 leading-tight",
+          )}
+        >
+          {label}
+        </span>
         {showActiveCount && (
           <>
             <span aria-hidden="true" className="shrink-0 font-normal opacity-45">·</span>
-            <span className="shrink-0 font-mono text-xs font-semibold leading-normal text-foreground/85 tabular-nums">{activeTaskCount}</span>
+            <span
+              className={cn(
+                "shrink-0 font-mono text-xs font-semibold text-foreground/85 tabular-nums",
+                compact ? "leading-tight" : "leading-normal",
+              )}
+            >
+              {activeTaskCount}
+            </span>
           </>
         )}
       </span>
@@ -146,6 +166,7 @@ export function BotWorkingBadge({
   authorName,
   viewerUserId,
   interactive,
+  compact,
   side,
   align,
   className,
@@ -154,6 +175,7 @@ export function BotWorkingBadge({
   authorName: string
   viewerUserId?: string | null
   interactive?: boolean
+  compact?: boolean
   side?: "top" | "bottom" | "left" | "right"
   align?: "start" | "center" | "end"
   className?: string
@@ -169,6 +191,7 @@ export function BotWorkingBadge({
       tasks={tasks}
       ownedByViewer={ownedByViewer}
       interactive={interactive}
+      compact={compact}
       side={side}
       align={align}
       className={className}

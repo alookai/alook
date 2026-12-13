@@ -421,6 +421,7 @@ export const AllLiveSurfacesShowcase: Story = {
     </ShowcaseShell>
   ),
   play: async ({ canvasElement }) => {
+    await document.fonts.ready
     const button = await waitFor(() => {
       const el = canvasElement.querySelector<HTMLButtonElement>(`[data-testid="${tid.dmBotTasksToggle("bot_evan")}"]`)
       if (!el) throw new Error("Waiting for bot_evan folder toggle")
@@ -431,6 +432,25 @@ export const AllLiveSurfacesShowcase: Story = {
     }
     const folder = canvasElement.querySelector(`[data-testid="${tid.dmBotTasksFolder("bot_evan")}"]`)
     await expect(folder).not.toBeNull()
+
+    // Assert 0px height delta between working bot DM rows and normal DM rows
+    const workingOwnerRow = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_evan")}"]`)
+    const workingNonOwnerRow = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_alli")}"]`)
+    const normalRow = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.dmRow("dm_maya")}"]`)
+    await expect(workingOwnerRow).not.toBeNull()
+    await expect(workingNonOwnerRow).not.toBeNull()
+    await expect(normalRow).not.toBeNull()
+    const normalHeight = normalRow!.getBoundingClientRect().height
+    await expect(Math.abs(workingOwnerRow!.getBoundingClientRect().height - normalHeight)).toBeLessThanOrEqual(0.5)
+    await expect(Math.abs(workingNonOwnerRow!.getBoundingClientRect().height - normalHeight)).toBeLessThanOrEqual(0.5)
+
+    // Assert zero descender clipping on compact sidebar badges and folder task purposes
+    const checkedLabels = canvasElement.querySelectorAll<HTMLElement>(
+      '[data-slot="bot-working-badge-label"], [data-slot="dm-bot-tasks-purpose"]',
+    )
+    for (const label of checkedLabels) {
+      await expect(label.scrollHeight).toBeLessThanOrEqual(label.clientHeight)
+    }
   },
 }
 
