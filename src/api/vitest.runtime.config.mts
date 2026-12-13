@@ -37,7 +37,13 @@ export default {
     if (url.pathname === "/broadcast/community/message-delivery") {
       return Response.json({ failedUserIds: [] });
     }
-    return Response.json({ ok: true, sent: 1 });
+    if (url.pathname === "/rate-limit/automation") {
+      return Response.json({ allowed: true });
+    }
+    if (url.pathname.endsWith("/forward-diagnostics-collect")) {
+      return Response.json({ attempted: 1 });
+    }
+    return Response.json({ ok: true, sent: 1, unsupported: 0 });
   },
 };
 `

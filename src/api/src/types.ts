@@ -1,3 +1,5 @@
+import type { AUTOMATION_SETUP_PERMISSIONS } from "@alook/shared"
+
 export interface ApiEnv {
   DB: D1Database
   EMAIL_BUCKET: R2Bucket
@@ -46,10 +48,41 @@ export type ApiCommunityActor =
 
 export type ApiBotActor = Extract<ApiCommunityActor, { kind: "bot" }>
 
+export interface ApiPairingTokenContext {
+  rawTokenId: string
+}
+
+export interface ApiDaemonAuthContext {
+  userId: string
+  machineId: string
+  credentialId: string
+}
+
+export interface ApiAutomationAuthContext {
+  userId: string
+  beforeCreate: () => Promise<Response | null>
+}
+
+export type ApiAutomationSetupPermission = (typeof AUTOMATION_SETUP_PERMISSIONS)[number]
+
+export interface ApiAutomationSetupContext {
+  userId: string
+  beforeAction: (permission: ApiAutomationSetupPermission) => Promise<Response | null>
+}
+
+export interface ApiAutomationExpiryContext {
+  secretHash: string
+}
+
 export interface RequestVariables {
   requestId: string
   humanAuth?: ApiHumanAuthContext
   actor?: ApiCommunityActor
+  pairingToken?: ApiPairingTokenContext
+  daemonAuth?: ApiDaemonAuthContext
+  automationAuth?: ApiAutomationAuthContext
+  automationSetupAuth?: ApiAutomationSetupContext
+  automationExpiryAuth?: ApiAutomationExpiryContext
 }
 
 export interface AppEnv {

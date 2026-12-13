@@ -13,6 +13,7 @@ import { getDb, getPrimaryDb } from "../src/services/db"
 const runtimeEnv = env as unknown as {
   DB: D1Database
   COMMUNITY_MEDIA: R2Bucket
+  BUG_REPORTS: R2Bucket
   BETTER_AUTH_SECRET: string
 }
 const worker = (exports as unknown as {
@@ -22,10 +23,14 @@ const worker = (exports as unknown as {
 }).default
 
 const r2KeysToClean: string[] = []
+const bugReportKeysToClean: string[] = []
 
 afterEach(async () => {
   for (const key of r2KeysToClean.splice(0)) {
     await runtimeEnv.COMMUNITY_MEDIA.delete(key)
+  }
+  for (const key of bugReportKeysToClean.splice(0)) {
+    await runtimeEnv.BUG_REPORTS.delete(key)
   }
 })
 
@@ -506,6 +511,232 @@ describe("alook-api workerd runtime", () => {
     expect(afterRemove.status).toBe(200)
     const afterJson = (await afterRemove.json()) as { friends: unknown[] }
     expect(afterJson.friends).toEqual([])
+  })
+
+  it("executes machine pairing, daemon activation, diagnostic R2 upload, refresh, delete, and automation code lifecycle in workerd", async () => {
+    const primaryDb = getPrimaryDb(runtimeEnv.DB)
+    const owner = await queries.user.createUser(primaryDb, {
+      name: "RuntimeDaemonOwner",
+      email: `${crypto.randomUUID()}@runtime.test`,
+    })
+    const token = `rt_dm_${crypto.randomUUID()}`
+    const nowIso = new Date().toISOString()
+    await primaryDb.insert(schema.session).values({
+      id: `rt_sess_${crypto.randomUUID()}`,
+      userId: owner.id,
+      token,
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+    const humanHeaders = {
+      Cookie: await signSessionCookie(token, runtimeEnv.BETTER_AUTH_SECRET),
+      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+    }
+
+    const pairRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/machines/pair", {
+        method: "POST",
+        headers: humanHeaders,
+      }),
+    )
+    expect(pairRes.status).toBe(200)
+    const { tokenId } = (await pairRes.json()) as { tokenId: string }
+    expect(tokenId.startsWith("cmt_")).toBe(true)
+
+    const activateRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/daemon/activate", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${tokenId}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          hostname: "runtime-host",
+          platform: "darwin",
+          arch: "arm64",
+          daemonVersion: "0.1.94",
+        }),
+      }),
+    )
+    expect(activateRes.status).toBe(200)
+    const activated = (await activateRes.json()) as {
+      credential: string
+      machineId: string
+      sessionOutcome: string
+    }
+    expect(activated.credential.startsWith("cmk_")).toBe(true)
+    expect(activated.sessionOutcome).toBe("committed")
+
+    const daemonHeaders = { Authorization: `Bearer ${activated.credential}` }
+    const identityRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/daemon/identity", { headers: daemonHeaders }),
+    )
+    expect(identityRes.status).toBe(200)
+    await expect(identityRes.json()).resolves.toEqual({ machineId: activated.machineId })
+
+    const botsRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/daemon/bots", { headers: daemonHeaders }),
+    )
+    expect(botsRes.status).toBe(200)
+    await expect(botsRes.json()).resolves.toEqual({ bots: [] })
+
+    const createdBot = await queries.communityBot.createBot(primaryDb, {
+      ownerId: owner.id,
+      name: "RuntimeHelper",
+      description: "Runtime test helper",
+      machineId: activated.machineId,
+      runtime: "claude",
+      image: null,
+      modelName: null,
+      reasoningEffort: null,
+    })
+
+    const enrollRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/daemon/enroll-agent", {
+        method: "POST",
+        headers: { ...daemonHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ agentId: createdBot.botId }),
+      }),
+    )
+    expect(enrollRes.status).toBe(200)
+    const enrolled = (await enrollRes.json()) as { runnerKey: string }
+    expect(enrolled.runnerKey.startsWith("crk_")).toBe(true)
+
+    const nowMs = Date.now()
+    const createdReport = await queries.communityDiagnosticReport.createOrGetPendingDiagnosticReport(
+      primaryDb,
+      {
+        ownerUserId: owner.id,
+        agentId: createdBot.botId,
+        clientNonce: `nonce_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`,
+        nowMs,
+      },
+    )
+    expect(createdReport.kind).toBe("created")
+    const reportId = createdReport.report.id
+
+    const resyncDiagRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/daemon/resync-diagnostics", {
+        method: "POST",
+        headers: daemonHeaders,
+      }),
+    )
+    expect(resyncDiagRes.status).toBe(200)
+    await expect(resyncDiagRes.json()).resolves.toEqual({
+      pending: 1,
+      attempted: 1,
+      ambiguous: 0,
+    })
+
+    const bundleBytes = new TextEncoder().encode('{"event":"runtime-ok"}\n')
+    const hashBuf = await crypto.subtle.digest("SHA-256", bundleBytes)
+    const sha256 = Array.from(new Uint8Array(hashBuf), (b) => b.toString(16).padStart(2, "0")).join(
+      "",
+    )
+    bugReportKeysToClean.push(`bug-reports/${owner.id}/${reportId}.ndjson.gz`)
+
+    const uploadRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/daemon/diagnostics/${reportId}/bundle`, {
+        method: "PUT",
+        headers: {
+          ...daemonHeaders,
+          "content-type": "application/x-ndjson",
+          "content-encoding": "gzip",
+          "content-length": String(bundleBytes.byteLength),
+          "x-alook-content-sha256": sha256,
+        },
+        body: bundleBytes,
+      }),
+    )
+    expect(uploadRes.status).toBe(200)
+    await expect(uploadRes.json()).resolves.toEqual({ kind: "terminal", status: "uploaded" })
+
+    await runtimeEnv.DB.prepare("UPDATE community_machine SET status = 'online' WHERE id = ?")
+      .bind(activated.machineId)
+      .run()
+    const refreshRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/machines/${activated.machineId}/refresh`, {
+        method: "POST",
+        headers: humanHeaders,
+      }),
+    )
+    expect(refreshRes.status).toBe(200)
+    await expect(refreshRes.json()).resolves.toEqual({ dispatched: true })
+
+    const createCodeRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/automation/access-codes", {
+        method: "POST",
+        headers: { ...humanHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "RuntimeAuto",
+          permissions: [
+            { permission: "machine.read", limit: 10, period: "hour" },
+            { permission: "server.create", limit: 10, period: "hour" },
+            { permission: "server.read", limit: 10, period: "hour" },
+          ],
+        }),
+      }),
+    )
+    expect(createCodeRes.status).toBe(201)
+    const { secret: autoSecret } = (await createCodeRes.json()) as { secret: string }
+    const autoHeaders = {
+      Authorization: `Bearer ${autoSecret}`,
+      "Content-Type": "application/json",
+    }
+
+    const autoMachines = await worker.fetch(
+      new Request("https://alook.ai/api/community/automation/machines", {
+        headers: { Authorization: `Bearer ${autoSecret}` },
+      }),
+    )
+    expect(autoMachines.status).toBe(200)
+    const autoMachinesJson = (await autoMachines.json()) as {
+      machines: Array<{ id: string }>
+    }
+    expect(autoMachinesJson.machines.map((m) => m.id)).toContain(activated.machineId)
+
+    const autoServer = await worker.fetch(
+      new Request("https://alook.ai/api/community/automation/servers", {
+        method: "POST",
+        headers: autoHeaders,
+        body: JSON.stringify({ name: "runtime-auto" }),
+      }),
+    )
+    expect(autoServer.status).toBe(201)
+
+    const expireRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/automation/expire", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${autoSecret}` },
+      }),
+    )
+    expect(expireRes.status).toBe(200)
+    await expect(expireRes.json()).resolves.toEqual({ expired: true })
+
+    const afterExpire = await worker.fetch(
+      new Request("https://alook.ai/api/community/automation/machines", {
+        headers: { Authorization: `Bearer ${autoSecret}` },
+      }),
+    )
+    expect(afterExpire.status).toBe(401)
+
+    const delBlocked = await worker.fetch(
+      new Request(`https://alook.ai/api/community/machines/${activated.machineId}`, {
+        method: "DELETE",
+        headers: humanHeaders,
+      }),
+    )
+    expect(delBlocked.status).toBe(409)
+
+    const delMachine = await worker.fetch(
+      new Request(`https://alook.ai/api/community/machines/${activated.machineId}`, {
+        method: "DELETE",
+        headers: { ...humanHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ cascade: true }),
+      }),
+    )
+    expect(delMachine.status).toBe(204)
   })
 
   it("executes channel CRUD, attachment upload+Phase 1 GET, messages, read-state, pins, reactions, marks, presence, and soft-delete R2 cleanup in workerd", async () => {

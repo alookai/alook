@@ -1,0 +1,295 @@
+import {
+  CommunityDaemonActivateRequestSchema,
+  CommunityDaemonEnrollAgentRequestSchema,
+  createLogger,
+  queries,
+  withD1Retry,
+  WS_EVENTS,
+  type CommunityDaemonActivateResponse,
+  type CommunityDaemonEnrollAgentResponse,
+  type CommunityMachineCreated,
+} from "@alook/shared"
+import { Hono } from "hono"
+import { flattenError } from "zod"
+import { requireDaemonAuth, requirePairingToken } from "../../middleware/auth"
+import { broadcastToUser } from "../../services/broadcast"
+import { getDb, getPrimaryDb } from "../../services/db"
+import { fanOutToChannel } from "../../services/fanout"
+import { forceCloseCommunityMachinesByDoNames } from "../../services/machine-disconnect"
+import type { AppEnv } from "../../types"
+import { runBoundedTasks, tryGetExecutionCtx } from "../route-helpers"
+
+const activateLog = createLogger({ service: "api-community-daemon-activate" })
+
+export const daemonLifecycleRoutes = new Hono<AppEnv>()
+  .post("/activate", requirePairingToken(), async (c) => {
+    const tokenId = c.get("pairingToken")!.rawTokenId
+
+    let raw: unknown
+    try {
+      raw = await c.req.json()
+    } catch {
+      return c.json({ error: "invalid JSON body", sessionOutcome: "not_committed" }, 400)
+    }
+    const parsed = CommunityDaemonActivateRequestSchema.safeParse(raw)
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: "invalid payload",
+          details: flattenError(parsed.error),
+          sessionOutcome: "not_committed",
+        },
+        400,
+      )
+    }
+
+    const db = getPrimaryDb(c.env.DB)
+    const executionCtx = tryGetExecutionCtx(c)
+
+    try {
+      const { runtimeReport, expectedMachineId, ...rest } = parsed.data
+      const result = await queries.communityMachineSession.transitionMachineSessionEpoch(db, {
+        type: "rotate",
+        tokenId,
+        metadata: {
+          ...rest,
+          availableRuntimes: runtimeReport,
+        },
+        expectedMachineId,
+      })
+
+      const cleanup = Promise.resolve()
+        .then(() => forceCloseCommunityMachinesByDoNames(c.env, result.revokedDoNames))
+        .catch((err) => {
+          activateLog.warn("post-commit machine cleanup failed", {
+            err: err instanceof Error ? err.message : String(err),
+          })
+        })
+      const publish = (async () => {
+        const machine = await queries.communityMachine.getMachineByIdForUser(
+          db,
+          result.userId,
+          result.machineId,
+        )
+        if (machine) {
+          const summary = queries.communityMachine.toSummary(machine)
+          const event: CommunityMachineCreated = {
+            type: WS_EVENTS.MACHINE_CREATED,
+            machine: summary,
+            tokenId,
+          }
+          await broadcastToUser({ env: c.env }, result.userId, event)
+        }
+      })().catch((err) => {
+        activateLog.warn("post-commit machine event failed", {
+          err: err instanceof Error ? err.message : String(err),
+        })
+      })
+      for (const work of [cleanup, publish]) {
+        try {
+          executionCtx?.waitUntil(work)
+        } catch (err) {
+          activateLog.warn("failed to register post-commit activation work", {
+            err: err instanceof Error ? err.message : String(err),
+          })
+        }
+      }
+
+      const body: CommunityDaemonActivateResponse = {
+        credential: result.credential,
+        machineId: result.machineId,
+        expiresAt: null,
+        sessionOutcome: "committed",
+      }
+      return c.json(body, 200)
+    } catch (err) {
+      if (err instanceof queries.productPlan.MachineLimitReachedError) {
+        return c.json(
+          {
+            error: "MACHINE_LIMIT_REACHED",
+            machineCapacity: err.capacity,
+            sessionOutcome: "not_committed",
+          },
+          409,
+        )
+      }
+      if (err instanceof queries.productPlan.ProductEntitlementUnavailableError) {
+        return c.json(
+          { error: "MACHINE_LIMIT_UNAVAILABLE", sessionOutcome: "not_committed" },
+          503,
+        )
+      }
+      if (err instanceof queries.communityMachineSession.MachineSessionRotationError) {
+        const errorBody = { error: err.message, sessionOutcome: err.sessionOutcome }
+        switch (err.kind) {
+          case "unknown":
+            return c.json(errorBody, 404)
+          case "expired":
+            return c.json(errorBody, 410)
+          case "revoked":
+          case "already_active":
+          case "expected_machine_required":
+          case "machine_mismatch":
+            return c.json(errorBody, 409)
+        }
+      }
+      activateLog.error("activate failed", {
+        err: err instanceof Error ? err.message : String(err),
+      })
+      return c.json(
+        { error: err instanceof Error ? `activate failed: ${err.message}` : "activate failed" },
+        500,
+      )
+    }
+  })
+  .get("/identity", requireDaemonAuth(), (c) => {
+    const daemon = c.get("daemonAuth")!
+    return c.json({ machineId: daemon.machineId }, 200)
+  })
+  .get("/bots", requireDaemonAuth(), async (c) => {
+    const daemon = c.get("daemonAuth")!
+    const includeInactive = c.req.query("includeInactive") === "true"
+    const db = includeInactive ? getPrimaryDb(c.env.DB) : getDb(c.env.DB)
+    const bots = await queries.communityBot.listBotsForMachine(db, daemon.machineId, {
+      includeInactive,
+    })
+    return c.json({ bots }, 200)
+  })
+  .post("/enroll-agent", requireDaemonAuth(), async (c) => {
+    const daemon = c.get("daemonAuth")!
+    let raw: unknown
+    try {
+      raw = await c.req.json()
+    } catch {
+      return c.json({ error: "invalid JSON body" }, 400)
+    }
+    const parsed = CommunityDaemonEnrollAgentRequestSchema.safeParse(raw)
+    if (!parsed.success) {
+      return c.json({ error: "invalid payload", details: flattenError(parsed.error) }, 400)
+    }
+
+    const db = getPrimaryDb(c.env.DB)
+    const isRealDb = typeof (db as { select?: unknown })?.select === "function"
+    if (isRealDb) {
+      const target = await withD1Retry(
+        () => queries.communityBatchReads.getEnrollableBotForMachine(db, parsed.data.agentId),
+        { route: "community/daemon/enroll-agent:target" },
+      )
+      if (
+        !target
+        || target.isBot !== true
+        || target.ownerUserId !== daemon.userId
+        || target.deletedAt !== null
+      ) {
+        return c.json({ error: "bot not found" }, 404)
+      }
+      if (
+        !target.binding
+        || !target.binding.isActive
+        || target.binding.machineId !== daemon.machineId
+      ) {
+        return c.json({ error: "bot not on this machine" }, 404)
+      }
+    } else {
+      const target = await withD1Retry(
+        () => queries.user.getUserInternal(db, parsed.data.agentId),
+        { route: "community/daemon/enroll-agent:target" },
+      )
+      if (
+        !target
+        || target.isBot !== true
+        || target.ownerUserId !== daemon.userId
+        || target.deletedAt !== null
+      ) {
+        return c.json({ error: "bot not found" }, 404)
+      }
+      const binding = await withD1Retry(
+        () => queries.communityBot.getBotBinding(db, parsed.data.agentId),
+        { route: "community/daemon/enroll-agent:binding" },
+      )
+      if (!binding || !binding.isActive || binding.machineId !== daemon.machineId) {
+        return c.json({ error: "bot not on this machine" }, 404)
+      }
+    }
+
+    const { runnerKey } = await queries.communityMachine.mintAgentRunnerKey(db, {
+      userId: daemon.userId,
+      machineId: daemon.machineId,
+      agentId: parsed.data.agentId,
+    })
+    const body: CommunityDaemonEnrollAgentResponse = { runnerKey, expiresAt: null }
+    return c.json(body, 200)
+  })
+  .get("/follow", requireDaemonAuth(), async (c) => {
+    const daemon = c.get("daemonAuth")!
+    const rawBotId = c.req.query("botId")
+    const botId = rawBotId?.trim() || undefined
+    if (rawBotId !== undefined && !botId) {
+      return c.json({ error: "invalid botId" }, 400)
+    }
+    const db = getPrimaryDb(c.env.DB)
+    const follows = await withD1Retry(
+      () => queries.communityBotFollow.listBotChannelFollowsForMachine(db, daemon.machineId, { botId }),
+      { route: "community/daemon/follow" },
+    )
+    return c.json({ follows }, 200)
+  })
+  .delete("/follow", requireDaemonAuth(), async (c) => {
+    const daemon = c.get("daemonAuth")!
+    let rawBody: unknown
+    try {
+      rawBody = await c.req.json()
+    } catch {
+      return c.json({ error: "invalid JSON body" }, 400)
+    }
+    const body =
+      rawBody !== null && typeof rawBody === "object"
+        ? (rawBody as { botId?: unknown; channelIds?: unknown })
+        : {}
+    const botId = typeof body.botId === "string" ? body.botId.trim() : ""
+    if (!botId) {
+      return c.json({ error: "botId is required" }, 400)
+    }
+    if (
+      !Array.isArray(body.channelIds)
+      || body.channelIds.some((id) => typeof id !== "string" || !id.trim())
+    ) {
+      return c.json({ error: "channelIds must be a non-empty array of channel ids" }, 400)
+    }
+    const channelIds = [...new Set(body.channelIds.map((id) => (id as string).trim()))]
+    if (channelIds.length === 0 || channelIds.length > 100) {
+      return c.json({ error: "channelIds must contain 1 to 100 ids" }, 400)
+    }
+
+    const db = getPrimaryDb(c.env.DB)
+    const cleared = await withD1Retry(
+      () =>
+        queries.communityBotFollow.clearBotChannelFollowsForMachine(db, {
+          machineId: daemon.machineId,
+          botId,
+          channelIds,
+        }),
+      { route: "community/daemon/follow:delete" },
+    )
+    if (!cleared.authorized) {
+      return c.json({ error: "bot not bound to this machine" }, 403)
+    }
+    const updatedAt = new Date().toISOString()
+    const fanoutDeps = { db, env: c.env }
+    const fanoutTasks = cleared.clearedChannelIds.map(
+      (channelId) => () =>
+        fanOutToChannel(fanoutDeps, channelId, {
+          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+          channelId,
+          serverId: cleared.serverIdByChannelId.get(channelId) ?? null,
+          botId,
+          state: "unfollowed",
+          updatedAt,
+        }),
+    )
+    if (fanoutTasks.length > 0) {
+      const work = runBoundedTasks(fanoutTasks, 2)
+      tryGetExecutionCtx(c)?.waitUntil(work)
+    }
+    return c.json({ ok: true, cleared: cleared.clearedChannelIds }, 200)
+  })
