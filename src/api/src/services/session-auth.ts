@@ -229,6 +229,33 @@ export async function verifyCompactSessionDataCookie(
   }
 }
 
+function isLoopbackHostname(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]"
+}
+
+export function isCookieHumanSameOrigin(req: Pick<Request, "headers" | "url">): boolean {
+  const originHeader = req.headers.get("Origin")
+  if (!originHeader) return false
+
+  let originUrl: URL
+  try {
+    originUrl = new URL(originHeader)
+  } catch {
+    return false
+  }
+
+  if (originHeader !== originUrl.origin) return false
+
+  const requestUrl = new URL(req.url)
+  if (originUrl.origin === requestUrl.origin) return true
+
+  return (
+    isLoopbackHostname(originUrl.hostname)
+    && isLoopbackHostname(requestUrl.hostname)
+    && req.headers.get("Host") === originUrl.host
+  )
+}
+
 export function buildClearAuthCookies(includeSecure = true): string[] {
   const cookies = [
     `${SESSION_TOKEN_COOKIE}=; Max-Age=0; Path=/`,
@@ -239,6 +266,31 @@ export function buildClearAuthCookies(includeSecure = true): string[] {
       `${SECURE_SESSION_TOKEN_COOKIE}=; Max-Age=0; Path=/; Secure`,
       `${SECURE_SESSION_DATA_COOKIE}=; Max-Age=0; Path=/; Secure`,
     )
+  }
+  return cookies
+}
+
+export function buildClearSessionDataCookies(
+  request: Pick<Request, "headers" | "url">,
+): string[] {
+  const isHttps = new URL(request.url).protocol === "https:"
+  const cookies = [`${SESSION_DATA_COOKIE}=; Max-Age=0; Path=/`]
+  if (isHttps) {
+    cookies.push(`${SECURE_SESSION_DATA_COOKIE}=; Max-Age=0; Path=/; Secure`)
+  }
+  const existing = parseCookieHeader(request.headers.get("cookie"))
+  for (const name of existing.keys()) {
+    if (name.startsWith(`${SESSION_DATA_COOKIE}.`)) {
+      const suffix = name.slice(SESSION_DATA_COOKIE.length + 1)
+      if (/^\d+$/.test(suffix)) {
+        cookies.push(`${name}=; Max-Age=0; Path=/`)
+      }
+    } else if (isHttps && name.startsWith(`${SECURE_SESSION_DATA_COOKIE}.`)) {
+      const suffix = name.slice(SECURE_SESSION_DATA_COOKIE.length + 1)
+      if (/^\d+$/.test(suffix)) {
+        cookies.push(`${name}=; Max-Age=0; Path=/; Secure`)
+      }
+    }
   }
   return cookies
 }

@@ -507,4 +507,192 @@ describe("alook-api workerd runtime", () => {
     const afterJson = (await afterRemove.json()) as { friends: unknown[] }
     expect(afterJson.friends).toEqual([])
   })
+
+  it("executes profile rename, avatar R2 upload + 307/200/304, invites info/join/revoke, push devices, channel-ref, and DM/rail endpoints in workerd", async () => {
+    const primaryDb = getPrimaryDb(runtimeEnv.DB)
+    const owner = await queries.user.createUser(primaryDb, {
+      name: "Phase2Owner",
+      email: `${crypto.randomUUID()}@runtime.test`,
+    })
+    const guest = await queries.user.createUser(primaryDb, {
+      name: "Phase2Guest",
+      email: `${crypto.randomUUID()}@runtime.test`,
+    })
+    const nowIso = new Date().toISOString()
+    const ownerToken = `rt_p2o_${crypto.randomUUID()}`
+    const guestToken = `rt_p2g_${crypto.randomUUID()}`
+    await primaryDb.insert(schema.session).values([
+      {
+        id: `rt_sess_${crypto.randomUUID()}`,
+        userId: owner.id,
+        token: ownerToken,
+        expiresAt: "2099-01-01T00:00:00.000Z",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+      {
+        id: `rt_sess_${crypto.randomUUID()}`,
+        userId: guest.id,
+        token: guestToken,
+        expiresAt: "2099-01-01T00:00:00.000Z",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    ])
+    const ownerCookie = await signSessionCookie(ownerToken, runtimeEnv.BETTER_AUTH_SECRET)
+    const guestCookie = await signSessionCookie(guestToken, runtimeEnv.BETTER_AUTH_SECRET)
+    const contractHeader = { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }
+    const ownerHeaders = { Cookie: ownerCookie, ...contractHeader }
+    const guestHeaders = { Cookie: guestCookie, ...contractHeader }
+
+    const renameRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/users/me/profile", {
+        method: "PATCH",
+        headers: { ...ownerHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Phase2Renamed", aboutMe: "Ready in workerd" }),
+      }),
+    )
+    expect(renameRes.status).toBe(200)
+    expect(
+      renameRes.headers
+        .getSetCookie()
+        .some((c) => c.startsWith("__Secure-better-auth.session_data=; Max-Age=0")),
+    ).toBe(true)
+    await expect(renameRes.json()).resolves.toMatchObject({
+      id: owner.id,
+      name: "Phase2Renamed",
+      aboutMe: "Ready in workerd",
+    })
+
+    const avatarForm = new FormData()
+    const avatarBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    avatarForm.append("file", new File([avatarBytes], "avatar.png", { type: "image/png" }))
+    const avatarUpload = await worker.fetch(
+      new Request("https://alook.ai/api/community/users/me/avatar", {
+        method: "POST",
+        headers: ownerHeaders,
+        body: avatarForm,
+      }),
+    )
+    expect(avatarUpload.status).toBe(200)
+    const avatarJson = (await avatarUpload.json()) as { url: string; avatarVersion: number }
+    expect(avatarJson.avatarVersion).toBe(1)
+    r2KeysToClean.push(`user-avatar/${owner.id}`)
+    const liveAvatar = await queries.user.getLiveHumanAvatarState(primaryDb, owner.id)
+    if (liveAvatar?.avatarObjectKey) r2KeysToClean.push(liveAvatar.avatarObjectKey)
+
+    const staleAvatarRedirect = await worker.fetch(
+      new Request(`https://alook.ai/api/community/users/${owner.id}/avatar?v=0`, {
+        headers: { Cookie: ownerCookie },
+        redirect: "manual",
+      }),
+    )
+    expect(staleAvatarRedirect.status).toBe(307)
+    expect(staleAvatarRedirect.headers.get("Location")).toBe(avatarJson.url)
+
+    const freshAvatar = await worker.fetch(
+      new Request(`https://alook.ai${avatarJson.url}`, { headers: { Cookie: ownerCookie } }),
+    )
+    expect(freshAvatar.status).toBe(200)
+    const avatarEtag = freshAvatar.headers.get("ETag")!
+    expect(avatarEtag.startsWith('"')).toBe(true)
+    expect(new Uint8Array(await freshAvatar.arrayBuffer())).toEqual(avatarBytes)
+
+    const avatar304 = await worker.fetch(
+      new Request(`https://alook.ai${avatarJson.url}`, {
+        headers: { Cookie: ownerCookie, "If-None-Match": `W/${avatarEtag}` },
+      }),
+    )
+    expect(avatar304.status).toBe(304)
+
+    const serverCreate = await worker.fetch(
+      new Request("https://alook.ai/api/community/servers", {
+        method: "POST",
+        headers: { ...ownerHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "phase2-lab" }),
+      }),
+    )
+    expect(serverCreate.status).toBe(201)
+    const createdServer = (
+      (await serverCreate.json()) as { server: { id: string; name: string; discriminator: string } }
+    ).server
+
+    const inviteCreate = await worker.fetch(
+      new Request(`https://alook.ai/api/community/servers/${createdServer.id}/invites`, {
+        method: "POST",
+        headers: { ...ownerHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ maxUses: 5 }),
+      }),
+    )
+    expect(inviteCreate.status).toBe(201)
+    const inviteToken = ((await inviteCreate.json()) as { invite: { token: string } }).invite.token
+
+    const anonInfo = await worker.fetch(
+      new Request(`https://alook.ai/api/community/invites/${inviteToken}/info`, {
+        headers: contractHeader,
+      }),
+    )
+    expect(anonInfo.status).toBe(200)
+    await expect(anonInfo.json()).resolves.toMatchObject({
+      serverId: createdServer.id,
+      serverName: "phase2-lab",
+    })
+
+    const guestJoin = await worker.fetch(
+      new Request(`https://alook.ai/api/community/invites/${inviteToken}/join`, {
+        method: "POST",
+        headers: guestHeaders,
+      }),
+    )
+    expect(guestJoin.status).toBe(200)
+    await expect(guestJoin.json()).resolves.toMatchObject({ serverId: createdServer.id })
+
+    const channelRefRes = await worker.fetch(
+      new Request(
+        `https://alook.ai/api/community/channel-ref?ref=${encodeURIComponent(`/${createdServer.name}#${createdServer.discriminator}/all`)}`,
+        { headers: guestHeaders },
+      ),
+    )
+    expect(channelRefRes.status).toBe(200)
+
+    const revokeInvite = await worker.fetch(
+      new Request(`https://alook.ai/api/community/invites/${inviteToken}`, {
+        method: "DELETE",
+        headers: ownerHeaders,
+      }),
+    )
+    expect(revokeInvite.status).toBe(204)
+
+    const dmsRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/users/me/dms", { headers: ownerHeaders }),
+    )
+    expect(dmsRes.status).toBe(200)
+    await expect(dmsRes.json()).resolves.toMatchObject({ conversations: [] })
+
+    const attentionRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/users/me/attention", { headers: ownerHeaders }),
+    )
+    expect(attentionRes.status).toBe(200)
+
+    const deleteDeviceRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/notifications/devices/runtime-inst-01", {
+        method: "DELETE",
+        headers: { ...ownerHeaders, Origin: "https://alook.ai" },
+      }),
+    )
+    expect(deleteDeviceRes.status).toBe(204)
+
+    const funnelDenied = await worker.fetch(
+      new Request("https://alook.ai/api/community/analytics/funnel-events?event=legacy", {
+        method: "POST",
+        headers: {
+          ...contractHeader,
+          Origin: "https://alook.ai",
+          Cookie: `${ownerCookie}; alook_analytics_consent=v1.denied`,
+        },
+      }),
+    )
+    expect(funnelDenied.status).toBe(200)
+    await expect(funnelDenied.json()).resolves.toEqual({ events: [] })
+  })
 })

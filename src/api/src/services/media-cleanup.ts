@@ -23,6 +23,34 @@ export function isOwnedServerIconKey(key: string, serverId: string): boolean {
   return suffix.length > 0 && !suffix.includes("/")
 }
 
+export function buildUserAvatarKey(userId: string): string {
+  return `user-avatar/${userId}`
+}
+
+export function buildUserAvatarObjectKey(userId: string, fileId: string): string {
+  return `${buildUserAvatarKey(userId)}/objects/${fileId}`
+}
+
+export function isOwnedUserAvatarObjectKey(key: string, userId: string): boolean {
+  const prefix = `${buildUserAvatarKey(userId)}/objects/`
+  const suffix = key.startsWith(prefix) ? key.slice(prefix.length) : ""
+  return suffix.length > 0 && !suffix.includes("/")
+}
+
+export function buildBotAvatarKey(botId: string): string {
+  return `bot-avatar/${botId}`
+}
+
+export function buildBotAvatarObjectKey(botId: string, fileId: string): string {
+  return `${buildBotAvatarKey(botId)}/objects/${fileId}`
+}
+
+export function isOwnedBotAvatarObjectKey(key: string, botId: string): boolean {
+  const prefix = `${buildBotAvatarKey(botId)}/objects/`
+  const suffix = key.startsWith(prefix) ? key.slice(prefix.length) : ""
+  return suffix.length > 0 && !suffix.includes("/")
+}
+
 export function communityMediaCleanupErrorCategory(error: unknown): ApiMediaCleanupErrorCategory {
   if (error instanceof TypeError) return "TypeError"
   if (error instanceof Error) return "Error"
