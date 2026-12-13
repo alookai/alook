@@ -83,11 +83,11 @@ describe("analytics consent browser contract", () => {
     expect(Reflect.get(browser, "ga-disable-G-STBCL8F4ZY")).toBe(true)
   })
 
-  it.each(["/", "/download", "/pricing", "/security", "/contact", "/privacy", "/discord-alternative", "/multiplayer-ai", "/usecases", "/usecases/public", "/blog", "/blog/public/child"])("retains public path %s", path => {
+  it.each(["/", "/download", "/pricing", "/security", "/contact", "/privacy", "/discord-alternative", "/multiplayer-ai", "/chatgpt-group-chat", "/claude-group-chat", "/usecases", "/usecases/public", "/blog", "/blog/public/child"])("retains public path %s", path => {
     expect(isPublicAnalyticsPath(path)).toBe(true)
   })
 
-  it.each(["/c", "/c/me", "/sign-in", "/auth/callback", "/templates", "/templates/public", "/usecases/public/child", "/pricing/extra", "/security/extra", "/discord-alternative/extra", "/multiplayer-ai/extra"])("retains private path %s", path => {
+  it.each(["/c", "/c/me", "/sign-in", "/auth/callback", "/templates", "/templates/public", "/usecases/public/child", "/pricing/extra", "/security/extra", "/discord-alternative/extra", "/multiplayer-ai/extra", "/chatgpt-group-chat/extra", "/claude-group-chat/extra"])("retains private path %s", path => {
     expect(isPublicAnalyticsPath(path)).toBe(false)
   })
 
@@ -128,13 +128,17 @@ describe("analytics consent browser contract", () => {
     }])
   })
 
-  it("preserves gclid and utm fields on /multiplayer-ai", () => {
-    const browser = { location: new URL("https://alook.ai/multiplayer-ai"), dataLayer: [] as unknown[] }
+  it.each([
+    ["/multiplayer-ai", "TestGclid_456", "multiplayer_ai"],
+    ["/chatgpt-group-chat", "TestGclid_789", "chatgpt_group_chat"],
+    ["/claude-group-chat", "TestGclid_901", "claude_group_chat"],
+  ])("preserves gclid and utm fields on %s", (path, gclid, campaign) => {
+    const browser = { location: new URL(`https://alook.ai${path}`), dataLayer: [] as unknown[] }
     vi.stubGlobal("window", browser)
     vi.stubGlobal("document", { referrer: "https://www.google.com/", cookie: "" })
-    updateGooglePageFields("/multiplayer-ai?gclid=TestGclid_456&utm_source=google&utm_medium=cpc&utm_campaign=multiplayer_ai")
+    updateGooglePageFields(`${path}?gclid=${gclid}&utm_source=google&utm_medium=cpc&utm_campaign=${campaign}`)
     expect(Array.from(browser.dataLayer[0] as IArguments)).toEqual(["set", {
-      page_location: "https://alook.ai/multiplayer-ai?gclid=TestGclid_456&utm_source=google&utm_medium=cpc&utm_campaign=multiplayer_ai",
+      page_location: `https://alook.ai${path}?gclid=${gclid}&utm_source=google&utm_medium=cpc&utm_campaign=${campaign}`,
       page_referrer: "https://www.google.com/",
     }])
   })
