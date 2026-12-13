@@ -1198,7 +1198,15 @@ describe("community DB projections", () => {
     ingestServerDetail(registry, serverDirectoryFixture({
       id: "srv-p",
       name: "Quiet Server",
-      categories: [{ id: "cat-p", name: "General", channels: [{ id: "ch-p", name: "muted-ch", active: false, unread: false }] }],
+      categories: [{
+        id: "cat-p",
+        name: "General",
+        channels: [
+          { id: "ch-p", name: "muted-ch", active: false, unread: false },
+          { id: "ch-mention", name: "mentions-ch", active: false, unread: false },
+          { id: "ch-forum-p", name: "quiet-forum", active: false, unread: false, type: "forum" },
+        ],
+      }],
     }))
     await writeCommunityCollectionRows(registry, "profiles", [
       profileSchema.parse({ id: "viewer", name: "Viewer", discriminator: "0001", avatar: "V", avatarVersion: 1 }),
@@ -1218,6 +1226,8 @@ describe("community DB projections", () => {
     ], (row) => row.id)
     await writeCommunityCollectionRows(registry, "attentionScopes", [
       { scopeId: "ch-p", channelId: "ch-p", serverId: "srv-p", parentChannelId: null, ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 3, lastAttentionSeq: null, attentionCount: 0 },
+      { scopeId: "ch-mention", channelId: "ch-mention", serverId: "srv-p", parentChannelId: null, ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 4, lastAttentionSeq: 4, attentionCount: 1 },
+      { scopeId: "th-forum-p", channelId: "th-forum-p", serverId: "srv-p", parentChannelId: "ch-forum-p", ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 2, lastAttentionSeq: null, attentionCount: 0 },
       { scopeId: "dm-p", channelId: "dm-p", serverId: null, parentChannelId: null, ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 2, lastAttentionSeq: null, attentionCount: 0 },
       { scopeId: "gdm-th-p", channelId: "gdm-th-p", serverId: null, parentChannelId: "gdm-p", ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 5, lastAttentionSeq: null, attentionCount: 0 },
     ], (row) => row.scopeId)
@@ -1234,13 +1244,17 @@ describe("community DB projections", () => {
     }), { wrapper })
     try {
       await waitFor(() => {
-        expect(view.result.current.tree?.categories[0]?.channels[0]?.unread).toBe(true)
+        const treeChannels = view.result.current.tree?.categories[0]?.channels
+        expect(treeChannels?.[0]).toMatchObject({ id: "ch-p", unread: true, passiveUnread: true })
+        expect(treeChannels?.[1]?.unread).toBe(true)
+        expect(treeChannels?.[1]?.passiveUnread).toBeUndefined()
+        expect(treeChannels?.[2]).toMatchObject({ id: "ch-forum-p", unread: true, passiveUnread: true })
         expect(view.result.current.dms?.find((d) => d.id === "dm-p")?.unread).toBe(true)
         expect(view.result.current.dms?.find((d) => d.id === "gdm-p")?.unread).toBe(true)
       })
       expect(view.result.current.rail?.servers.find((s) => s.id === "srv-p")).toMatchObject({
         unread: false,
-        mentions: 0,
+        mentions: 1,
       })
     } finally {
       view.unmount()

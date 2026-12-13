@@ -100,6 +100,7 @@ export const SortableChannel = memo(function SortableChannel({
     accountUnread: ch.unread,
     active,
     muted: isMuted,
+    passive: ch.passiveUnread === true,
   })
   const hasMenu = hasChannelMenu({ onEdit, onManageMembers, onDelete, onRequestDelete })
   const menu = useDndContextMenu({ canOpen: hasMenu, canDrag: () => canReorder, suppressOpen: suppressClick })

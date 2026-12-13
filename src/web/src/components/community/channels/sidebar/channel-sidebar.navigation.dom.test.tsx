@@ -6,8 +6,9 @@ import { useChannelTree } from "./use-channel-tree"
 
 vi.mock("next/link", async () => ({ default: (await import("@/test/community-link-mock")).CommunityLinkMock }))
 
-function Sidebar({ onPick, isAdmin = true, grouped = false, onReorder, unread = false, muted = false, actions = false }: {
+function Sidebar({ onPick, isAdmin = true, grouped = false, onReorder, unread = false, passiveUnread = false, muted = false, actions = false }: {
   unread?: boolean
+  passiveUnread?: boolean
   muted?: boolean
   onPick: (id: string) => void
   isAdmin?: boolean
@@ -17,7 +18,7 @@ function Sidebar({ onPick, isAdmin = true, grouped = false, onReorder, unread = 
 }) {
   const tree = useChannelTree([{ id: grouped ? "group" : "none", name: grouped ? "Group" : "", channels: [
     { id: "one", name: "One", active: false, unread: false, type: "text" },
-    { id: "two", name: unread ? "design-feedback-with-a-long-channel-name" : "Two", active: false, unread, muted, type: "forum" },
+    { id: "two", name: unread ? "design-feedback-with-a-long-channel-name" : "Two", active: false, unread, passiveUnread, muted, type: "forum" },
   ] }])
   return <ChannelSidebar tree={tree} serverId="server" serverName="Server" activeChannel="one"
     setActiveChannel={onPick} onReorderChannels={onReorder} noHeader isAdmin={isAdmin}
@@ -66,6 +67,17 @@ describe("real sortable channel navigation surface", () => {
     expect(row).toHaveClass("text-muted-foreground")
     expect(row.querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-2.5")
     expect(row.querySelector("svg.lucide-bell-off")).not.toBeNull()
+  })
+
+  it("keeps unread dot without foreground title highlight on passive-only channels and threads", () => {
+    const view = render(<Sidebar onPick={vi.fn()} unread passiveUnread />)
+    const row = view.getByTestId(tid.channelRow("two"))
+    expect(row).toHaveClass("text-muted-foreground")
+    expect(row).not.toHaveClass("text-foreground")
+    expect(row.querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-2.5")
+    expect(row.querySelector("svg.lucide-bell-off")).toBeNull()
+    view.rerender(<Sidebar onPick={vi.fn()} unread passiveUnread={false} />)
+    expect(view.getByTestId(tid.channelRow("two"))).toHaveClass("text-foreground")
   })
 
   it("keeps href and drag attributes on the anchor and Enter activates once", async () => {
@@ -265,5 +277,28 @@ describe("ForumSidebarThreadRow effective mute precedence", () => {
     expect(view.getByTestId(tid.channelRow("two")).querySelector("svg.lucide-bell-off")).toBeNull()
     expect(view.getByTestId(tid.forumSidebarThread("th_inherit"))).toHaveClass("text-foreground")
     expect(view.getByTestId(tid.forumSidebarThread("th_inherit")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
+  })
+
+  it("keeps passive-only sidebar threads muted while preserving their unread dot", () => {
+    function PassiveThreadSidebar() {
+      const tree = useChannelTree([{ id: "group", name: "Group", channels: [
+        { id: "one", name: "One", active: false, unread: false, type: "text" },
+        { id: "two", name: "Ideas", active: false, unread: true, passiveUnread: true, type: "forum" },
+      ] }])
+      return <ChannelSidebar tree={tree} serverId="server" serverName="Server" activeChannel="one" setActiveChannel={() => {}} noHeader
+        forumThreadsByParent={{ two: [{ ...sampleThreads[0]!, id: "th_passive", passiveUnread: true }, { ...sampleThreads[1]!, id: "th_active" }] }} />
+    }
+    const view = render(<PassiveThreadSidebar />)
+    const parentRow = view.getByTestId(tid.channelRow("two"))
+    const passiveRow = view.getByTestId(tid.forumSidebarThread("th_passive"))
+    const activeRow = view.getByTestId(tid.forumSidebarThread("th_active"))
+    expect(parentRow).toHaveClass("text-muted-foreground")
+    expect(parentRow).not.toHaveClass("text-foreground")
+    expect(parentRow.querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-2.5")
+    expect(passiveRow).toHaveClass("text-muted-foreground")
+    expect(passiveRow).not.toHaveClass("text-foreground")
+    expect(passiveRow.querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
+    expect(activeRow).toHaveClass("text-foreground")
+    expect(activeRow.querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
   })
 })

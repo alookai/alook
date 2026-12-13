@@ -3,6 +3,7 @@ export type UnreadPresentationInput = {
   reserved?: boolean
   active?: boolean
   muted?: boolean
+  passive?: boolean
   suppressed?: boolean
 }
 
@@ -11,11 +12,12 @@ export type UnreadPresentationDecision = {
   reserved: boolean
   active: boolean
   muted: boolean
+  passive: boolean
   suppressed: boolean
   effectiveUnread: boolean
   emphasize: boolean
   showDot: boolean
-  state: "idle" | "unread" | "active" | "muted" | "reserved" | "suppressed"
+  state: "idle" | "unread" | "passive" | "active" | "muted" | "reserved" | "suppressed"
 }
 
 export function selectUnreadPresentation({
@@ -23,6 +25,7 @@ export function selectUnreadPresentation({
   reserved = false,
   active = false,
   muted = false,
+  passive = false,
   suppressed = false,
 }: UnreadPresentationInput): UnreadPresentationDecision {
   const effectiveUnread = accountUnread && !reserved && !suppressed
@@ -31,9 +34,10 @@ export function selectUnreadPresentation({
     reserved,
     active,
     muted,
+    passive,
     suppressed,
     effectiveUnread,
-    emphasize: effectiveUnread && !active && !muted,
+    emphasize: effectiveUnread && !active && !muted && !passive,
     showDot: effectiveUnread && !active,
     state: suppressed
       ? "suppressed"
@@ -44,7 +48,9 @@ export function selectUnreadPresentation({
           : muted
             ? "muted"
             : effectiveUnread
-              ? "unread"
+              ? passive
+                ? "passive"
+                : "unread"
               : "idle",
   }
 }

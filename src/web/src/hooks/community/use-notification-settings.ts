@@ -14,7 +14,7 @@ import {
   type QueryFunctionContext,
   type UseQueryResult,
 } from "@tanstack/react-query"
-import { notifLevelDisplay } from "@alook/shared"
+import { notifLevelDisplay, type ServerDefaultNotificationLevel } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { useCallback } from "react"
@@ -45,8 +45,11 @@ const displayNotifLevel = notifLevelDisplay
 
 const DEFAULT_SERVER_NOTIFICATION_LEVEL = notifLevelDisplay("all")
 
-export function resolveServerNotificationDisplayLevel(level?: string): string {
-  return level ?? DEFAULT_SERVER_NOTIFICATION_LEVEL
+export function resolveServerNotificationDisplayLevel(
+  level?: string,
+  serverDefault?: ServerDefaultNotificationLevel,
+): string {
+  return level ?? (serverDefault ? notifLevelDisplay(serverDefault) : DEFAULT_SERVER_NOTIFICATION_LEVEL)
 }
 
 export const notificationSettingsQueryFn = async (

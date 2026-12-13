@@ -3,7 +3,7 @@ import { FORUM_ARCHIVE_TAG } from "@alook/shared/constants/community"
 import { compareAsciiSqliteBinary } from "@alook/shared/lib/sqlite-binary"
 import type { AttentionScopeRow, ChannelMembershipRow, ChannelRow, MessageRow } from "@/lib/community-db/schema"
 
-export type ForumSidebarThread = Pick<ChannelRow, "id"> & { unread: boolean } & {
+export type ForumSidebarThread = Pick<ChannelRow, "id"> & { unread: boolean; passiveUnread?: boolean } & {
   parentChannelId: string
   parentMessageId: string
   title: string
@@ -36,18 +36,22 @@ export function resolveSidebarThreadTitle(
 type AttentionProjection = {
   servers: Map<string, { unread: boolean; mentions: number }>
   channels: Map<string, Set<string>>
+  activeChannels: Map<string, Set<string>>
   parents: Map<string, Set<string>>
   scopes: Set<string>
+  activeScopes: Set<string>
 }
 const attentionProjections = new WeakMap<readonly AttentionScopeRow[], AttentionProjection>()
 
 export function projectCommunityAttention(attention: readonly AttentionScopeRow[]) {
   const previous = attentionProjections.get(attention)
   if (previous) return previous
-  const result: AttentionProjection = { servers: new Map(), channels: new Map(), parents: new Map(), scopes: new Set() }
+  const result: AttentionProjection = { servers: new Map(), channels: new Map(), activeChannels: new Map(), parents: new Map(), scopes: new Set(), activeScopes: new Set() }
   for (const scope of attention) {
-    const unread = scope.ordinaryUnread || Boolean(scope.passiveUnread) || scope.attentionCount > 0
+    const activeUnread = scope.ordinaryUnread || scope.attentionCount > 0
+    const unread = activeUnread || Boolean(scope.passiveUnread)
     if (unread) result.scopes.add(scope.scopeId)
+    if (activeUnread) result.activeScopes.add(scope.scopeId)
     if (!scope.serverId) continue
     const server = result.servers.get(scope.serverId) ?? { unread: false, mentions: 0 }
     server.unread ||= scope.ordinaryUnread
@@ -58,6 +62,12 @@ export function projectCommunityAttention(attention: readonly AttentionScopeRow[
     channels.add(scope.channelId)
     if (scope.parentChannelId) channels.add(scope.parentChannelId)
     result.channels.set(scope.serverId, channels)
+    if (activeUnread) {
+      const activeChannels = result.activeChannels.get(scope.serverId) ?? new Set<string>()
+      activeChannels.add(scope.channelId)
+      if (scope.parentChannelId) activeChannels.add(scope.parentChannelId)
+      result.activeChannels.set(scope.serverId, activeChannels)
+    }
     const parents = result.parents.get(scope.serverId) ?? new Set<string>()
     parents.add(scope.parentChannelId ?? scope.channelId)
     result.parents.set(scope.serverId, parents)
@@ -109,7 +119,7 @@ export function forumSidebarCandidates(
 ) {
   const participating = viewerNotifyChannelIds(memberships, viewerId)
   const messageById = new Map(messages.map((message) => [message.id, message]))
-  const unreadScopes = projectCommunityAttention(attention).scopes
+  const projected = projectCommunityAttention(attention)
   const parents = channels.filter((channel) => channel.serverId === serverId && supportsSidebarThreads(channel.type))
   const parentById = new Map(parents.map((channel) => [channel.id, channel]))
   return channels.flatMap((channel) => {
@@ -120,9 +130,11 @@ export function forumSidebarCandidates(
       || !channel.parentChannelId || !parent || !channel.parentMessageId) return []
     const activityAt = forumSidebarActivityAt(channel), activityMs = Date.parse(activityAt)
     const expiresAt = Number.isFinite(activityMs) ? new Date(activityMs + FORUM_SIDEBAR_ACTIVITY_WINDOW_MS).toISOString() : activityAt
+    const unread = projected.scopes.has(channel.id)
+    const passiveUnread = unread && !projected.activeScopes.has(channel.id)
     return [{ id: channel.id, parentChannelId: channel.parentChannelId, parentMessageId: channel.parentMessageId,
       title: resolveSidebarThreadTitle(parent.type, channel.name, messageById.get(channel.parentMessageId)?.content),
-      activityAt, expiresAt, pinnedAt, unread: unreadScopes.has(channel.id) }]
+      activityAt, expiresAt, pinnedAt, unread, ...(passiveUnread ? { passiveUnread: true } : {}) }]
   }).sort(compareForumSidebarThreads)
 }
 
@@ -154,7 +166,19 @@ export function applyForumSidebarAttention(structure: ReturnType<typeof projectF
   const projected = projectCommunityAttention(attention)
   const parentUnread: Record<string, boolean> = Object.fromEntries(structure.parentIds.map(id => [id, false]))
   for (const id of projected.parents.get(serverId) ?? []) parentUnread[id] = true
-  return { threads: structure.threads.map(thread => projected.scopes.has(thread.id) ? { ...thread, unread: true } : thread), parentUnread }
+  return {
+    threads: structure.threads.map((thread) => {
+      const unread = projected.scopes.has(thread.id)
+      const passiveUnread = unread && !projected.activeScopes.has(thread.id)
+      if (thread.unread === unread && Boolean(thread.passiveUnread) === passiveUnread) return thread
+      return passiveUnread
+        ? { ...thread, unread, passiveUnread: true }
+        : thread.passiveUnread
+          ? { ...thread, unread, passiveUnread: false }
+          : { ...thread, unread }
+    }),
+    parentUnread,
+  }
 }
 
 export function projectForumSidebar(

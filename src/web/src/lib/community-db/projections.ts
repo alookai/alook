@@ -383,11 +383,11 @@ export function useServerTreeProjection(serverId: string | null) {
   }, [ready, rows.servers, rows.categories, rows.channels, serverId, directory, registry])
   return useMemo(() => {
     if (!structure || !serverId) return undefined
-    const unread = projectCommunityAttention(attention).channels.get(serverId)
+    const projected = projectCommunityAttention(attention), unreadChannels = projected.channels.get(serverId), activeChannels = projected.activeChannels.get(serverId)
     const categories = structure.categories.map(category => {
       const channels = category.channels.map(channel => {
-        const value = unread?.has(channel.id) ?? false
-        return channel.unread === value ? channel : { ...channel, unread: value }
+        const unread = unreadChannels?.has(channel.id) ?? false, passive = unread && !(activeChannels?.has(channel.id) ?? false)
+        return channel.unread === unread && Boolean(channel.passiveUnread) === passive ? channel : passive ? { ...channel, unread, passiveUnread: true } : { ...channel, unread }
       })
       return channels.every((channel, index) => channel === category.channels[index]) ? category : { ...category, channels }
     })
