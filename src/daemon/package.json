@@ -58,7 +58,7 @@
     "commander": "^15.1.0",
     "omggif": "^1.0.10",
     "quickjs-emscripten-core": "^0.32.0",
-    "ws": "^8.23.1"
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@alook/agent-driver": "workspace:*",
@@ -69,7 +69,7 @@
     "sucrase": "^3.35.1",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.74.0",
+    "typescript-eslint": "^8.75.0",
     "vitest": "5.1.2",
     "zod": "^4.6.7"
   }
