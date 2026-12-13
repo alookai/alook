@@ -515,12 +515,17 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params) {
   const isBlockSiteBoundedByLimit = (programStart, programEnd, blockStart, blockEnd, siteOffset) => {
     if (hasOffsetByProgram.get(programStart)) return false
     const endAddr = bytecode[blockEnd].addr
+    const limitExitAddr = (
+      blockEnd > blockStart
+      && bytecode[blockEnd].opcode === 'Return'
+      && bytecode[blockEnd - 1]?.opcode === 'NullRow'
+    ) ? bytecode[blockEnd - 1].addr : endAddr
     const blockSeg = { outerStart: blockStart - 1, outerEnd: blockEnd }
     for (let i = siteOffset + 1; i <= blockEnd; i++) {
       if (insideNestedSubroutine(i, blockSeg.outerStart, blockSeg.outerEnd, ranges)) continue
       const op = bytecode[i]
       if ((op.opcode === 'Return' && op.p3 === 0) || op.opcode === 'EndCoroutine' || op.opcode === 'Halt') break
-      if (op.opcode === 'DecrJumpZero' && op.p2 >= endAddr) {
+      if (op.opcode === 'DecrJumpZero' && op.p2 >= limitExitAddr) {
         const limit = resolvePositiveLimitRegister(
           bytecode,
           programStart,

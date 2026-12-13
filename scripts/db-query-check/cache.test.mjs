@@ -152,6 +152,7 @@ test('readValidCacheHit accepts only strictly passing matching reports and write
       makePassingReport(fingerprint, { summary: { ...passing.summary, unattributedStatements: 1 } }),
       makePassingReport(fingerprint, { summary: { ...passing.summary, sourcePlanFailures: 1 } }),
       makePassingReport(fingerprint, { summary: { ...passing.summary, hazards: 1 } }),
+      makePassingReport(fingerprint, { summary: { ...passing.summary, correlatedExistsRatchetViolations: 1 } }),
     ]
     for (const bad of badVariants) {
       assert.equal(isStrictPassingReport(bad), false)

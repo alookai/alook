@@ -6,7 +6,7 @@ export const controlTransferOpcodes = new Set([
   'If', 'IfNot', 'IfNullRow', 'IfPos', 'IfNotZero', 'IfSizeBetween',
   'IfNoHope', 'IfNotOpen', 'MustBeInt',
   'Eq', 'Ne', 'Lt', 'Le', 'Gt', 'Ge', 'ElseEq',
-  'IsNull', 'NotNull', 'IsTrue',
+  'IsNull', 'NotNull',
   'SeekGE', 'SeekGT', 'SeekLE', 'SeekLT', 'SeekRowid', 'SeekEnd', 'SeekScan',
   'IdxGT', 'IdxGE', 'IdxLT', 'IdxLE',
   'Rewind', 'Last', 'Sort', 'SorterSort', 'Next', 'Prev', 'SorterNext', 'VNext',
@@ -16,7 +16,7 @@ export const controlTransferOpcodes = new Set([
 ])
 
 const nonNullLiteralOpcodes = new Set(['Integer', 'Int64', 'Real', 'String8', 'String', 'Blob'])
-const p2WriteOpcodes = new Set(['Variable', 'Rowid', 'Sequence'])
+const p2WriteOpcodes = new Set(['Variable', 'Rowid', 'Sequence', 'IsTrue'])
 const p3WriteOpcodes = new Set([
   'Column', 'Function', 'PureFunc', 'MakeRecord',
   'Add', 'Subtract', 'Multiply', 'Divide', 'Remainder', 'Concat',
@@ -515,7 +515,7 @@ export function findCoroutinesAndConsumers(bytecode, rangeByStart, addrMapByProg
     if (row.opcode === 'Once' && row.p2 > 0) {
       const { start: programStart, end: programEnd } = programBoundsForOffset(bytecode, offset)
       const endOffset = addrMapByProgram.get(programStart)?.get(row.p2)
-      if (endOffset !== undefined && endOffset > offset && bytecode[endOffset].opcode === 'Return' && bytecode[endOffset].p3 === 0) {
+      if (endOffset !== undefined && endOffset > offset && bytecode[endOffset].opcode === 'Return' && (bytecode[endOffset].p3 === 0 || bytecode[endOffset].p3 === 1)) {
         materializationBlocks.push({
           key: `${programStart}:once:${offset}`,
           startOffset: offset,
