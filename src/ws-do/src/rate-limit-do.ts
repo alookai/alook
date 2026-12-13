@@ -359,19 +359,22 @@ export class RateLimitDurableObject extends DurableObject<Env> {
           : Math.max(this.lastAutomationExpiryMs, outcome.expiresAtMs)
         if (this.alarmInvalidationEpoch !== alarmEpoch) {
           // A concurrent alarm() invalidated/deleted the storage alarm while
-          // this transaction was open; restore the 24h cleanup alarm while
-          // activeAutomationOps >= 1 prevents any new deleteAll().
+          // this transaction was open; best-effort restore the 24h cleanup
+          // alarm while activeAutomationOps >= 1 prevents any new deleteAll()
+          // without turning an already-committed quota admission into a 500.
           const restoreEpoch = this.alarmInvalidationEpoch
-          const restored = await this.scheduleCleanupAlarmInStorage(
-            this.ctx.storage,
-            outcome.expiresAtMs,
-          )
-          this.recordCommittedAlarm(restored, restoreEpoch)
+          try {
+            const restored = await this.scheduleCleanupAlarmInStorage(
+              this.ctx.storage,
+              outcome.expiresAtMs,
+            )
+            this.recordCommittedAlarm(restored, restoreEpoch)
+          } catch {
+            // Quota admission is already durable; next check/alarm will reschedule.
+          }
         } else if (outcome.committedAlarmMs !== null) {
           this.recordCommittedAlarm(outcome.committedAlarmMs, alarmEpoch)
         }
-      } else if (outcome.committedAlarmMs !== null) {
-        this.recordCommittedAlarm(outcome.committedAlarmMs, alarmEpoch)
       }
       return outcome.result
     } finally {

@@ -468,8 +468,16 @@ describe("RateLimitDurableObject", () => {
     await expect(postAutomation(limiter, { period: "day", max: 1 })).rejects.toThrow("rollback")
     expect(mock.getAlarm()).toBeNull()
 
+    expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
+    await mock.flushWaitUntil()
+    expect(mock.getAlarm()).toBe(Date.now() + 10_000)
+
     // 2. Rolled-back alarm() transaction on a dirty active fixed-window state must keep dirtyState=true
     // so the subsequent alarm retry persists the unflushed count instead of dropping it.
+    vi.advanceTimersByTime(10_000)
+    await limiter.alarm()
+    expect(mock.kv.has("state")).toBe(false)
+
     mock.failNextPut()
     expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
     await mock.flushWaitUntil()
@@ -557,6 +565,7 @@ describe("RateLimitDurableObject", () => {
     expect((await autoPromise).json.allowed).toBe(true)
 
     expect(mock.counts.deleteAll).toBe(0)
+    expect(mock.counts.setAlarm).toBe(3)
     expect(mock.kv.get("automation") as number[]).toHaveLength(1)
     expect(mock.getAlarm()).toBe(Date.now() + 24 * 3_600_000)
   })
