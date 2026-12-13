@@ -4,6 +4,8 @@ import { act, waitFor } from "@/test/react-dom-harness"
 import { renderCommunityHook } from "@/test/community-owner-harness"
 import { communityKeys } from "@/lib/query-keys"
 import { apiFetch } from "@/lib/api/client"
+import { fenceChannelPermissions } from "@/lib/community/ws/invalidation-projections"
+import { runCommunityWsProjectionTransaction } from "@/lib/community/ws/projection-transaction"
 import { useReadOnlyChannelPosters } from "./use-channel-posters"
 
 vi.mock("@/lib/api/client", () => ({
@@ -264,5 +266,131 @@ describe("useReadOnlyChannelPosters permission management gating", () => {
     ).toBe(true)
     expect(cachedRoute.result.current.posters.canPost).toBe(true)
     cachedRoute.unmount()
+  })
+
+  it("keeps writer composer available on warm IDB-restored reload with reads held, keeps read-only users gated, and fails closed on live WS fence", async () => {
+    // Hold all /permissions reads to simulate a warm reload before network responses arrive.
+    vi.mocked(apiFetch).mockImplementation(() => new Promise(() => {}))
+
+    const renderRestored = async (
+      channelId: string,
+      viewerUserId: string,
+      restored: {
+        postingPolicy: "everyone" | "admins_only"
+        readOnlyUserIds: string[]
+        noAccessUserIds: string[]
+      },
+    ) => {
+      // Seed the restored display window into QueryClient before mounting the channel hook,
+      // mirroring persistQueryClientRestore hydrating IDB before ChannelRoute renders.
+      const seeder = await renderCommunityHook(() => useQueryClient())
+      const queryClient = seeder.result.current
+      const key = communityKeys.channelPermissions(channelId)
+      queryClient.setQueryData(key, {
+        channelId,
+        postingPolicy: restored.postingPolicy,
+        botDefaultPermission: "write",
+        overrides: [],
+        readOnlyUserIds: restored.readOnlyUserIds,
+        noAccessUserIds: restored.noAccessUserIds,
+        observed: false,
+      })
+      await queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" })
+      seeder.unmount()
+
+      const rendered = await renderCommunityHook(() => ({
+        queryClient: useQueryClient(),
+        posters: useReadOnlyChannelPosters({
+          anchorChannelId: channelId,
+          postingPolicy: restored.postingPolicy,
+          isChildChannel: false,
+          isPrivate: false,
+          viewerUserId,
+          viewerRole: undefined,
+          entryCanSend: undefined,
+          enabled: true,
+        }),
+      }))
+      return rendered
+    }
+
+    // Warm reload for owner AND non-admin writer on postingPolicy="everyone" with reads held -> frame-1 canPost=true.
+    const ownerWarm = await renderRestored("ch_warm_owner", "u_owner", {
+      postingPolicy: "everyone",
+      readOnlyUserIds: [],
+      noAccessUserIds: [],
+    })
+    expect(ownerWarm.result.current.posters.canPost).toBe(true)
+    ownerWarm.unmount()
+
+    const writerWarm = await renderRestored("ch_warm_writer", "u_member", {
+      postingPolicy: "everyone",
+      readOnlyUserIds: [],
+      noAccessUserIds: [],
+    })
+    expect(writerWarm.result.current.posters.canPost).toBe(true)
+
+    // Live WS demotion arriving on top of an IDB-restored snapshot fails closed immediately.
+    await act(async () => {
+      await runCommunityWsProjectionTransaction(writerWarm.result.current.queryClient, (projection) => {
+        fenceChannelPermissions(writerWarm.result.current.queryClient, projection, "ch_warm_writer")
+      })
+    })
+    await waitFor(() => expect(writerWarm.result.current.posters.canPost).toBe(false))
+    writerWarm.unmount()
+
+    // Background WS demotion while inactive evicts the persisted snapshot so reopen fails closed on frame 1.
+    const bgTarget = await renderRestored("ch_bg_demote", "u_member", {
+      postingPolicy: "everyone",
+      readOnlyUserIds: [],
+      noAccessUserIds: [],
+    })
+    const bgClient = bgTarget.result.current.queryClient
+    bgTarget.unmount()
+    await act(async () => {
+      await runCommunityWsProjectionTransaction(bgClient, (projection) => {
+        fenceChannelPermissions(bgClient, projection, "ch_bg_demote")
+      })
+    })
+    const reopened = await renderCommunityHook(() =>
+      useReadOnlyChannelPosters({
+        anchorChannelId: "ch_bg_demote",
+        postingPolicy: "everyone",
+        isChildChannel: false,
+        isPrivate: false,
+        viewerUserId: "u_member",
+        viewerRole: "member",
+        entryCanSend: undefined,
+        enabled: true,
+      }),
+    )
+    expect(reopened.result.current.canPost).toBe(false)
+    reopened.unmount()
+
+    // Warm reload for a read-only member on postingPolicy="everyone" stays read-only (zero flash).
+    const readOnlyWarm = await renderRestored("ch_warm_ro", "u_ro", {
+      postingPolicy: "everyone",
+      readOnlyUserIds: ["u_ro"],
+      noAccessUserIds: [],
+    })
+    expect(readOnlyWarm.result.current.posters.canPost).toBe(false)
+    readOnlyWarm.unmount()
+
+    // Warm reload on postingPolicy="admins_only": non-admin member stays read-only, explicit poster/owner stays writable.
+    const adminsOnlyMember = await renderRestored("ch_warm_admins_only", "u_member", {
+      postingPolicy: "admins_only",
+      readOnlyUserIds: ["u_member"],
+      noAccessUserIds: [],
+    })
+    expect(adminsOnlyMember.result.current.posters.canPost).toBe(false)
+    adminsOnlyMember.unmount()
+
+    const adminsOnlyPoster = await renderRestored("ch_warm_admins_only_poster", "u_poster", {
+      postingPolicy: "admins_only",
+      readOnlyUserIds: ["u_other"],
+      noAccessUserIds: [],
+    })
+    expect(adminsOnlyPoster.result.current.posters.canPost).toBe(true)
+    adminsOnlyPoster.unmount()
   })
 })

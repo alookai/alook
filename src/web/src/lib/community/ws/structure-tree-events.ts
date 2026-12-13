@@ -36,6 +36,7 @@ import {
 } from "./channel-scope-projection"
 import { evictServerChannelScopes } from "./scope-eviction"
 import {
+  fenceChannelPermissions,
   refreshChannelScopeEntries,
   invalidateChannelMessages,
   invalidateForumSidebar,
@@ -163,15 +164,12 @@ export function handleChannelEvent(
     event.type === "community:channel.update"
     && (event.changes.postingPolicy !== undefined || event.changes.botDefaultPermission !== undefined)
   ) {
-    const permissionsKey = communityKeys.channelPermissions(event.channelId)
-    queryClient.removeQueries({ queryKey: permissionsKey, exact: true, type: "inactive" })
     if (event.changes.postingPolicy !== undefined) {
       refreshChannelScopeEntries(queryClient, projection, event.channelId)
-      projection.fence("channel-permissions", {
-        queryKey: permissionsKey,
-        exact: true,
-      })
+      fenceChannelPermissions(queryClient, projection, event.channelId)
     } else {
+      const permissionsKey = communityKeys.channelPermissions(event.channelId)
+      queryClient.removeQueries({ queryKey: permissionsKey, exact: true, type: "inactive" })
       projection.invalidate("channel-permissions", {
         queryKey: permissionsKey,
         exact: true,

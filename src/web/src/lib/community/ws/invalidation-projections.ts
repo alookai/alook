@@ -25,6 +25,28 @@ export function refreshChannelScopeEntries(
   projection.fence(`channel-scope-entry:${parentChannelId}`, { ...entries, type: "active" })
 }
 
+export function fenceChannelPermissions(
+  client: QueryClient,
+  projection: CommunityWsProjectionTransaction,
+  channelId: string,
+) {
+  const permissionsKey = communityKeys.channelPermissions(channelId)
+  client.removeQueries({
+    queryKey: permissionsKey,
+    exact: true,
+    type: "inactive",
+  })
+  client.setQueryData(permissionsKey, (current: unknown) => (
+    current && typeof current === "object" && "observed" in current && current.observed === false
+      ? { ...current, observed: true }
+      : current
+  ))
+  projection.fence("channel-permissions", {
+    queryKey: permissionsKey,
+    exact: true,
+  })
+}
+
 export function invalidateChannelRefDirectory(
   projection: CommunityWsProjectionTransaction,
   scope?: ReferenceScope,

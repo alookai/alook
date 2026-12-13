@@ -53,6 +53,7 @@ type ChannelPermissionsResponse = {
   overrides: ChannelPermissionOverrideItem[]
   readOnlyUserIds: string[]
   noAccessUserIds: string[]
+  observed?: boolean
 }
 
 const EMPTY_IDS: ReadonlySet<string> = new Set()
@@ -297,12 +298,17 @@ function useResetChannelPermission(channelId: string | null) {
 
 function isChannelPermissionsInvalidated(state: QueryState<unknown, unknown> | undefined): boolean {
   if (!state?.isInvalidated) return false
+  const data = state.data as { observed?: boolean } | undefined
+  // Persisted display windows hydrate with `observed: false` and `isInvalidated: true`
+  // so TanStack Query revalidates them once network reads unhold; keep their restored
+  // permission state readable until fresh data arrives or a live WS event fences it.
+  if (data?.observed === false) return false
   // TanStack Query marks a query `isInvalidated: true` on any fetch error and
   // preserves that flag when a subsequent retry resets `status` to `"pending"`.
-  // Treat the query as invalidated only when cached permissions data is stale
-  // (`data !== undefined`) or an un-errored initial pending fetch was explicitly
-  // invalidated (`status === "pending" && errorUpdateCount === 0`).
-  return state.data !== undefined || (state.status === "pending" && state.errorUpdateCount === 0)
+  // Treat the query as invalidated only when live-observed cached permissions
+  // data is stale (`data !== undefined`) or an un-errored initial pending fetch
+  // was explicitly invalidated (`status === "pending" && errorUpdateCount === 0`).
+  return data !== undefined || (state.status === "pending" && state.errorUpdateCount === 0)
 }
 
 function useIsChannelPermissionsInvalidated(channelId: string | null, enabled: boolean): boolean {
@@ -379,11 +385,18 @@ export function useReadOnlyChannelPosters({
       permissionOverride: viewerOverrideRelation,
     },
   )
+  const canPostFromPermissions = !permissionsQuery.readOnlyUserIds.has(viewerUserId)
+    && !permissionsQuery.noAccessUserIds.has(viewerUserId)
+    && viewerOverride !== "read"
+    && viewerOverride !== "none"
   const canPost = (() => {
     if (viewerRole !== undefined && canManageServer(viewerRole)) return true
     if (enabled && permissionsInvalidated) return false
     if (permissionsQuery.data !== undefined) {
-      return viewerRole === undefined ? entryCanSend === true : evaluateWriteCapability(viewerRole)
+      if (permissionsQuery.data.observed === false || viewerRole === undefined) {
+        return canPostFromPermissions
+      }
+      return evaluateWriteCapability(viewerRole)
     }
     if (entryCanSend !== undefined) return entryCanSend
     if (enabled) return false

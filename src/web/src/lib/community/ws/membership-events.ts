@@ -30,7 +30,7 @@ import { runCommunityWsProjectionTransaction } from "./projection-transaction"
 import type { MembershipEventContext } from "@/lib/community/ws/handler-context"
 import { evictServerChannelScopes } from "./scope-eviction"
 
-import { refreshChannelScopeEntries, invalidateChannelRefDirectory, invalidateForumSidebar, invalidateInbox, invalidateInvitableFriends, invalidateServerDetail, invalidateServerMyPreferences, invalidateServersList } from "./invalidation-projections"
+import { fenceChannelPermissions, refreshChannelScopeEntries, invalidateChannelRefDirectory, invalidateForumSidebar, invalidateInbox, invalidateInvitableFriends, invalidateServerDetail, invalidateServerMyPreferences, invalidateServersList } from "./invalidation-projections"
 import {
   refreshServerReactionDetails,
   removeServerReactionDetails,
@@ -135,15 +135,7 @@ export function handleChannelPermissionChange(
   const permissionsKey = communityKeys.channelPermissions(event.channelId)
   const isViewer = event.userId === context.viewerUserIdRef.current
   if (isViewer) {
-    context.queryClient.removeQueries({
-      queryKey: permissionsKey,
-      exact: true,
-      type: "inactive",
-    })
-    context.projection.fence("channel-permissions", {
-      queryKey: permissionsKey,
-      exact: true,
-    })
+    fenceChannelPermissions(context.queryClient, context.projection, event.channelId)
   } else {
     context.projection.invalidate("channel-permissions", {
       queryKey: permissionsKey,
