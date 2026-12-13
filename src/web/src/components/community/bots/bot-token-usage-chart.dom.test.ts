@@ -332,20 +332,20 @@ describe("BotTokenUsagePanel", () => {
       onWindowDaysChange: vi.fn(),
     }))
 
-    // Overview stays token-only (no Avg active badge or active-time switcher) and averages over 2 days with token data (2M / 2 = 1M/d)
+    // Overview stays token-only (no Agent time badge or detail switcher) and averages over 2 days with token data (2M / 2 = 1M/d)
     const overview = renderer.getByTestId(tid.botUsageOverview)
     expect(overview).toHaveTextContent("Total usage")
     expect(overview).toHaveTextContent("2M")
     expect(overview).toHaveTextContent("1M/d")
-    expect(overview).not.toHaveTextContent("Avg active")
+    expect(overview).not.toHaveTextContent("Agent time")
     expect(renderer.queryByTestId(tid.botUsageDetailMetric("active_time"))).toBeNull()
 
-    // Non-bot aggregate dialogs (Machine / Agent / Model) stay token-only with no Active time switcher
+    // Non-bot aggregate dialogs (Machine / Agent / Model) stay token-only with no Agent time switcher
     fireEvent.click(renderer.getByRole("tab", { name: /By machine/ }))
     fireEvent.click(renderer.getByTestId(tid.machineTokenUsage("m1")))
     const machineDialog = renderer.getByTestId(tid.machineTokenUsageDetail("m1"))
     expect(machineDialog).toHaveTextContent("MacBook · Token usage")
-    expect(machineDialog).not.toHaveTextContent("Avg active")
+    expect(machineDialog).not.toHaveTextContent("Agent time")
     expect(renderer.queryByTestId(tid.botUsageDetailMetric("active_time"))).toBeNull()
     fireEvent.keyDown(machineDialog, { key: "Escape" })
 
@@ -353,7 +353,7 @@ describe("BotTokenUsagePanel", () => {
     fireEvent.click(renderer.getByTestId(tid.botUsageAgent("claude")))
     const agentDialog = renderer.getByTestId(tid.botUsageAgentDetail("claude"))
     expect(agentDialog).toHaveTextContent("Claude · Token usage")
-    expect(agentDialog).not.toHaveTextContent("Avg active")
+    expect(agentDialog).not.toHaveTextContent("Agent time")
     expect(renderer.queryByTestId(tid.botUsageDetailMetric("active_time"))).toBeNull()
     fireEvent.keyDown(agentDialog, { key: "Escape" })
 
@@ -362,15 +362,15 @@ describe("BotTokenUsagePanel", () => {
     expect(renderer.getByTestId(tid.botUsageTrigger("b_claude"))).toHaveTextContent("1st")
     expect(renderer.getByTestId(tid.botUsageTrigger("b_cursor"))).toHaveTextContent("2h 30m")
 
-    // Clicking ClaudeBot opens Bot detail dialog with Tokens | Active time toggle and days-with-data averages:
+    // Clicking ClaudeBot opens Bot detail dialog with Tokens | Agent time toggle and days-with-data averages:
     // 2 active days (30m + 45m = 75m) -> 37.5m -> "38m/d" (NOT 75m / 30 = "3m/d")
     fireEvent.click(renderer.getByTestId(tid.botUsageTrigger("b_claude")))
     const claudeDialog = renderer.getByTestId(tid.botUsageDialog("b_claude"))
     expect(claudeDialog).toHaveTextContent("ClaudeBot · Token usage")
-    expect(claudeDialog).toHaveTextContent("Avg active")
+    expect(claudeDialog).toHaveTextContent("Agent time")
     expect(claudeDialog).toHaveTextContent("38m/d")
     fireEvent.click(renderer.getByTestId(tid.botUsageDetailMetric("active_time")))
-    expect(claudeDialog).toHaveTextContent("ClaudeBot · Active time")
+    expect(claudeDialog).toHaveTextContent("ClaudeBot · Agent time")
     expect(claudeDialog).toHaveTextContent("1h 15m")
     expect(claudeDialog).toHaveTextContent("38m/d")
     expect(claudeDialog).toHaveTextContent("Today")
@@ -439,10 +439,10 @@ describe("BotTokenUsagePanel", () => {
     expect(renderer.getByTestId(tid.botUsageTrigger("b_tokens"))).toHaveTextContent("0m")
     expect(renderer.getByTestId(tid.botUsageTrigger("b_tokens"))).toHaveTextContent("20M tok")
 
-    // Clicking a bot from Agent time leaderboard opens BotUsageDetailDialog directly on Active time with >24h formatting
+    // Clicking a bot from Agent time leaderboard opens BotUsageDetailDialog directly on Agent time with >24h formatting
     fireEvent.click(renderer.getByTestId(tid.botUsageTrigger("b_clones")))
     const cloneDialog = renderer.getByTestId(tid.botUsageDialog("b_clones"))
-    expect(cloneDialog).toHaveTextContent("CloneSwarm · Active time")
+    expect(cloneDialog).toHaveTextContent("CloneSwarm · Agent time")
     expect(cloneDialog).toHaveTextContent("38h 30m")
     expect(cloneDialog).toHaveTextContent("Today")
     expect(cloneDialog).toHaveTextContent("26h 30m")

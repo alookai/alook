@@ -269,12 +269,10 @@ function EstimatedCostPill({
 function DetailMetricTabs({
   value,
   onChange,
-  activeLabel = "Active time",
   metricTestId = tid.botUsageDetailMetric,
 }: {
   value: UsageMetricMode
   onChange: (next: UsageMetricMode) => void
-  activeLabel?: string
   metricTestId?: (metric: UsageMetricMode) => string
 }) {
   return (
@@ -284,7 +282,7 @@ function DetailMetricTabs({
           Tokens
         </TabsTrigger>
         <TabsTrigger value="active_time" data-testid={metricTestId("active_time")} className="min-h-10 px-3 text-xs sm:min-h-7 sm:px-2.5">
-          {activeLabel}
+          Agent time
         </TabsTrigger>
       </TabsList>
     </Tabs>
@@ -396,7 +394,7 @@ function DayTooltipBody({
           </span>
         </div>
         {day.activeUnavailable ? (
-          <span className="opacity-75">No active time recorded</span>
+          <span className="opacity-75">No agent time recorded</span>
         ) : !day.unavailable ? (
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 opacity-85">
             <span>
@@ -411,7 +409,7 @@ function DayTooltipBody({
             )}
           </div>
         ) : (
-          <span className="opacity-75">Active runtime only</span>
+          <span className="opacity-75">Agent time only</span>
         )}
       </div>
     )
@@ -457,7 +455,7 @@ function DayTooltipBody({
           )}
           {hasActive && (
             <span>
-              Active{" "}
+              Agent time{" "}
               <span className="font-mono tabular-nums">{formatActiveDuration(day.activeMs)}</span>
             </span>
           )}
@@ -490,7 +488,7 @@ function ActiveTimeFooterBar({
     if (selected.activeUnavailable) {
       return (
         <div className="flex min-h-8 items-center text-xs text-muted-foreground">
-          No active runtime recorded on this day.
+          No agent time recorded on this day.
         </div>
       )
     }
@@ -498,7 +496,7 @@ function ActiveTimeFooterBar({
       <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           <span aria-hidden className="size-2 shrink-0 rounded-xs bg-primary" />
-          <span>Active work</span>
+          <span>Agent time</span>
           <span className="font-mono font-medium tabular-nums text-foreground">
             {formatActiveDuration(selected.activeMs)}
           </span>
@@ -694,7 +692,7 @@ function InteractiveUsageChart({
                   }
                 >
                   <span className="font-sans font-normal text-muted-foreground">
-                    {selected ? "Active" : activePillDisplay === "daily_avg" ? "Avg active" : "Active"}
+                    Agent time
                   </span>
                   <span>
                     {selected
@@ -706,10 +704,10 @@ function InteractiveUsageChart({
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={6} className="max-w-72 text-xs">
                   {selected
-                    ? "Cumulative time this bot and its clones spent actively working on this day (excludes idle standby)."
+                    ? "Cumulative agent time for this bot and its clones on this day (excludes idle standby)."
                     : activePillDisplay === "daily_avg"
-                      ? `Average daily active runtime across ${Math.max(1, activeTimeDataDays)} ${activeTimeDataDays === 1 ? "day" : "days"} with data (${formatActiveDuration(totalActiveMs)} total, including clones). Excludes idle standby.`
-                      : "Cumulative time spent actively working (excludes idle standby)."}
+                      ? `Average daily agent time across ${Math.max(1, activeTimeDataDays)} ${activeTimeDataDays === 1 ? "day" : "days"} with data (${formatActiveDuration(totalActiveMs)} total, including clones). Excludes idle standby.`
+                      : "Cumulative agent time spent actively working (excludes idle standby)."}
                 </TooltipContent>
               </Tooltip>
             </TooltipProvider>
@@ -791,8 +789,8 @@ function InteractiveUsageChart({
               const rawDay = rawDaysByKey?.get(day.day)
               const label = isActiveMode
                 ? (day.activeUnavailable
-                    ? `${formatUsageDayLabel(day.day)}: No active runtime`
-                    : `${formatUsageDayLabel(day.day)}: ${formatActiveDuration(day.activeMs)} active`)
+                    ? `${formatUsageDayLabel(day.day)}: No agent time`
+                    : `${formatUsageDayLabel(day.day)}: ${formatActiveDuration(day.activeMs)} agent time`)
                 : (day.unavailable
                     ? `${formatUsageDayLabel(day.day)}: No data`
                     : `${formatUsageDayLabel(day.day)}: ${formatCompactTokens(day.total)} tokens`)
@@ -1101,7 +1099,7 @@ function BotUsageDetailDialog({
   return (
     <UsageDetailDialogShell
       testId={tid.botUsageDialog(bot.id)}
-      title={`${bot.name} · ${isActiveMode ? "Active time" : "Token usage"}`}
+      title={`${bot.name} · ${isActiveMode ? "Agent time" : "Token usage"}`}
       description={dialogDescription}
       beforeScroll={<DetailMetricTabs value={metricMode} onChange={setMetricMode} />}
       onClose={onClose}
@@ -1134,7 +1132,7 @@ function BotUsageDetailDialog({
         summaryTestId={tid.botUsageDialogSummary(bot.id)}
         rawDaysByKey={rawDaysByKey}
         ariaLabel={isActiveMode
-          ? `Daily active time for ${bot.name} over the last ${windowDays} days`
+          ? `Daily agent time for ${bot.name} over the last ${windowDays} days`
           : `Daily token usage for ${bot.name} over the last ${windowDays} days`}
       />
 
@@ -1564,7 +1562,6 @@ export function BotTokenUsagePanel({
               setBotMetricMode(next)
               setPage(1)
             }}
-            activeLabel="Agent time"
             metricTestId={tid.botUsageLeaderboardMetric}
           />
         )}
