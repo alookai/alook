@@ -431,7 +431,7 @@ describe("daemon durable local work", () => {
     try {
       sockets[0].emit("open");
       await vi.waitFor(() => expect(timers).toHaveLength(1));
-      expect(timers[0]!.delay).toBe(60_000);
+      expect(timers[0]!.delay).toBe(5 * 60_000);
       expect(followFetchUrls[0]).toBe("http://server.invalid/api/community/daemon/follow");
 
       timers[0]!.callback();
@@ -442,11 +442,11 @@ describe("daemon durable local work", () => {
       // While bot is still busy, no second timer is armed.
       expect(timers).toHaveLength(1);
 
-      // Once turn completes and bot becomes idle, next timer arms at 5m; if server follow is now empty, wake is skipped.
+      // Once turn completes and bot becomes idle, next timer arms at 15m; if server follow is now empty, wake is skipped.
       serverFollows = [];
       await sessions[0]!.fire("runtime_event", { kind: "turn_end" });
       await vi.waitFor(() => expect(timers).toHaveLength(2));
-      expect(timers[1]!.delay).toBe(5 * 60_000);
+      expect(timers[1]!.delay).toBe(15 * 60_000);
       timers[1]!.callback();
       await drainEventTasks();
       expect(starts).toHaveLength(1);
@@ -1321,9 +1321,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     try {
       sockets[0]!.emit("open");
       await vi.waitFor(() => expect(timers.length).toBeGreaterThanOrEqual(1));
-      expect(timers[0]!.delay).toBe(60_000);
+      expect(timers[0]!.delay).toBe(5 * 60_000);
 
-      // First watchdog fire -> delivers follow prompt; after turn ends, arms at 5m.
+      // First watchdog fire -> delivers follow prompt; after turn ends, arms at 15m.
       timers[0]!.callback();
       await vi.waitFor(() => expect(followDeliveries()).toHaveLength(1));
       expect(followDeliveries()[0]).toEqual(["bot_1", expect.objectContaining({
@@ -1331,9 +1331,9 @@ for await (const line of createInterface({ input: process.stdin })) {
       })]);
       await vi.waitFor(() => expect(sessions).toHaveLength(1));
       await sessions[0]!.fire("runtime_event", { kind: "turn_end" });
-      await vi.waitFor(() => expect(timers.at(-1)?.delay).toBe(5 * 60_000));
+      await vi.waitFor(() => expect(timers.at(-1)?.delay).toBe(15 * 60_000));
 
-      // Incoming wake on followed channel resets backoff back to 1m once idle again.
+      // Incoming wake on followed channel resets backoff back to 5m once idle again.
       sockets[0]!.emit("message", JSON.stringify({
         type: "agent:wake",
         agentId: "bot_1",
@@ -1343,7 +1343,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       }));
       await vi.waitFor(() => expect(wakeAcked("launch_1")).toBe(true));
       await sessions[0]!.fire("runtime_event", { kind: "turn_end" });
-      await vi.waitFor(() => expect(timers.at(-1)?.delay).toBe(60_000));
+      await vi.waitFor(() => expect(timers.at(-1)?.delay).toBe(5 * 60_000));
 
       // agent:stop cancels local follow timer.
       const beforeStopTimer = timers.at(-1)!;
@@ -1427,9 +1427,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     try {
       sockets[0]!.emit("open");
       await vi.waitFor(() => expect(activeTimers()).toHaveLength(1));
-      expect(activeTimers()[0]!.delay).toBe(60_000);
+      expect(activeTimers()[0]!.delay).toBe(5 * 60_000);
 
-      // Failure #1 -> backoff advances to 5m.
+      // Failure #1 -> backoff advances to 15m.
       const t1 = activeTimers()[0]!;
       t1.cancelled = true;
       t1.callback();
@@ -1437,16 +1437,16 @@ for await (const line of createInterface({ input: process.stdin })) {
       await vi.waitFor(() => expect(sessions).toHaveLength(1));
       await fireFailedTurn("fail-1");
       await vi.waitFor(() => expect(activeTimers()).toHaveLength(1));
-      expect(activeTimers()[0]!.delay).toBe(5 * 60_000);
+      expect(activeTimers()[0]!.delay).toBe(15 * 60_000);
 
-      // Failure #2 -> backoff advances to 15m.
+      // Failure #2 -> backoff advances to 30m.
       const t2 = activeTimers()[0]!;
       t2.cancelled = true;
       t2.callback();
       await vi.waitFor(() => expect(followDeliveries()).toHaveLength(2));
       await fireFailedTurn("fail-2");
       await vi.waitFor(() => expect(activeTimers()).toHaveLength(1));
-      expect(activeTimers()[0]!.delay).toBe(15 * 60_000);
+      expect(activeTimers()[0]!.delay).toBe(30 * 60_000);
 
       // Failure #3 -> circuit breaker trips; no 4th timer is armed.
       const t3 = activeTimers()[0]!;
@@ -1458,7 +1458,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       expect(activeTimers()).toHaveLength(0);
       expect(followDeliveries()).toHaveLength(3);
 
-      // Clean turn after an incoming wake clears the circuit breaker and re-arms at 1m.
+      // Clean turn after an incoming wake clears the circuit breaker and re-arms at 5m.
       sockets[0]!.emit("message", JSON.stringify({
         type: "agent:wake",
         agentId: "bot_err",
@@ -1469,7 +1469,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       await vi.waitFor(() => expect(deliver.mock.calls.length).toBeGreaterThanOrEqual(4));
       await sessions[0]!.fire("runtime_event", { kind: "turn_end" });
       await vi.waitFor(() => expect(activeTimers()).toHaveLength(1));
-      expect(activeTimers()[0]!.delay).toBe(60_000);
+      expect(activeTimers()[0]!.delay).toBe(5 * 60_000);
     } finally {
       await daemon.stop();
     }
