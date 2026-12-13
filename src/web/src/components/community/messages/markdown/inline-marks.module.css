@@ -28,3 +28,20 @@
   color: color-mix(in srgb, var(--foreground) 75%, transparent);
   opacity: 1;
 }
+
+code.inlineCode[data-slot="inline-markdown-code"] {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  font-weight: 500;
+  line-height: 1;
+  padding: 0.1em 0.35em;
+  border-radius: 0.3em;
+  background-color: color-mix(in oklab, currentColor 10%, transparent);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+:global(.dark) code.inlineCode[data-slot="inline-markdown-code"],
+:global([data-color-mode="dark"]) code.inlineCode[data-slot="inline-markdown-code"] {
+  background-color: color-mix(in oklab, currentColor 14%, transparent);
+}

@@ -342,6 +342,38 @@ describe("ChannelHeader hierarchy navigation", () => {
     expect(mobileBack).toHaveBeenCalledOnce()
     rendered.unmount()
   })
+
+  it("renders inline markdown with truncation-safe inline DOM in forum post and side thread headers while leaving regular channels plain", () => {
+    const title = "评估：将 `/api/*` 从 **OpenNext**（*alook-web*）~~旧方案~~"
+    for (const variant of [
+      { label: "forum post detail", props: { kind: "thread", channel: title } },
+      { label: "side thread full", props: { kind: "thread", channel: title, onRename: vi.fn() } },
+      { label: "side thread split", props: { kind: "thread", channel: title, compactActions: true } },
+    ] as const) {
+      const view = renderHeader(variant.props)
+      const label = screen.getByTitle(title)
+      expect(label.tagName).toBe("SPAN")
+      expect(label).toHaveClass("min-w-0", "truncate", "py-0.5", "-my-0.5")
+      expect(label.querySelector('code[data-slot="inline-markdown-code"]')).toHaveTextContent("/api/*")
+      expect(label.querySelector("strong")).toHaveTextContent("OpenNext")
+      expect(label.querySelector("em")).toHaveTextContent("alook-web")
+      expect(label.querySelector("del")).toHaveTextContent("旧方案")
+      expect(Array.from(label.querySelectorAll("*"), (el) => el.tagName)).toEqual([
+        "CODE",
+        "STRONG",
+        "EM",
+        "DEL",
+      ])
+      view.unmount()
+    }
+    for (const kind of ["text", "forum"] as const) {
+      const channelView = renderHeader({ kind, channel: title })
+      const channelLabel = screen.getByTitle(title)
+      expect(channelLabel.querySelector("code, strong, em, del")).toBeNull()
+      expect(channelLabel).toHaveTextContent(title)
+      channelView.unmount()
+    }
+  })
 })
 
 describe("ChannelHeader — ordinary thread rename dialog", () => {
