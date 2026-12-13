@@ -463,13 +463,101 @@ describe("RateLimitDurableObject", () => {
     const mock = createMockDoState()
     const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
 
-    // Rolled-back automation transaction must not poison scheduledAlarmMs for future /check calls.
+    // 1. Rolled-back automation transaction must not poison scheduledAlarmMs for future /check calls.
     mock.failNextTransactionCommit()
     await expect(postAutomation(limiter, { period: "day", max: 1 })).rejects.toThrow("rollback")
     expect(mock.getAlarm()).toBeNull()
 
+    // 2. Rolled-back alarm() transaction on a dirty active fixed-window state must keep dirtyState=true
+    // so the subsequent alarm retry persists the unflushed count instead of dropping it.
+    mock.failNextPut()
     expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
     await mock.flushWaitUntil()
+    expect(mock.kv.has("state")).toBe(false)
+
+    mock.failNextTransactionCommit()
+    await expect(limiter.alarm()).rejects.toThrow("rollback")
+    expect(mock.kv.has("state")).toBe(false)
+
+    await limiter.alarm()
+    expect(mock.kv.get("state")).toMatchObject({ count: 1 })
     expect(mock.getAlarm()).toBe(Date.now() + 10_000)
+  })
+
+  it("completes cold ensureStateLoaded() cleanly even if /check-automation runs concurrently", async () => {
+    const now = Date.now()
+    const mock = createMockDoState({
+      state: { count: 3, windowStart: now - 1_000, windowEnd: now + 59_000 },
+      alarm: now + 59_000,
+    })
+    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+
+    let releaseStateGet!: () => void
+    let enteredStateGet!: () => void
+    const enteredPromise = new Promise<void>((r) => { enteredStateGet = r })
+    let gatedOnce = false
+    const origGetGate = new Promise<void>((r) => { releaseStateGet = r })
+    mock.setGetGate(null)
+    // Suspend only the cold STATE_KEY hydration get, allowing /check-automation to proceed concurrently.
+    const origGet = mock.ctx.storage.get.bind(mock.ctx.storage)
+    mock.ctx.storage.get = async <T>(key: string): Promise<T | undefined> => {
+      if (key === "state" && !gatedOnce) {
+        gatedOnce = true
+        enteredStateGet()
+        await origGetGate
+      }
+      return origGet<T>(key)
+    }
+
+    const checkPromise = postCheck(limiter, { windowMs: 60_000, max: 3 })
+    await enteredPromise
+
+    // Concurrent /check-automation bumps mutationEpoch while ensureStateLoaded() is awaiting STATE_KEY.
+    expect((await postAutomation(limiter, { period: "day", max: 2 })).json.allowed).toBe(true)
+
+    releaseStateGet()
+    // Persisted cap of 3 must still be enforced (NOT bypassed!)
+    expect((await checkPromise).json.allowed).toBe(false)
+    expect((await postCheck(limiter, { windowMs: 60_000, max: 3 })).json.allowed).toBe(false)
+  })
+
+  it("restores 24h cleanup alarm when alarm() deleteAlarm() finishes after checkAutomation() transaction.setAlarm()", async () => {
+    const mock = createMockDoState()
+    const limiter = new RateLimitDurableObject(mock.ctx as never, {} as Env)
+
+    expect((await postCheck(limiter, { windowMs: 10_000, max: 2 })).json.allowed).toBe(true)
+    await mock.flushWaitUntil()
+    vi.advanceTimersByTime(10_000)
+
+    let releaseDeleteAlarm!: () => void
+    let enteredDeleteAlarm!: () => void
+    const enteredDeleteAlarmPromise = new Promise<void>((r) => { enteredDeleteAlarm = r })
+    mock.setDeleteAlarmGate(new Promise<void>((r) => { releaseDeleteAlarm = r }), enteredDeleteAlarm)
+
+    const alarmPromise = limiter.alarm()
+    await enteredDeleteAlarmPromise
+
+    // Gate setAlarm() inside checkAutomation()'s transaction so deleteAlarm() wipes the alarm
+    // before checkAutomation() exits its transaction.
+    let releaseSetAlarm!: () => void
+    let enteredSetAlarm!: () => void
+    const enteredSetAlarmPromise = new Promise<void>((r) => { enteredSetAlarm = r })
+    mock.setSetAlarmGate(new Promise<void>((r) => { releaseSetAlarm = r }), enteredSetAlarm)
+
+    const autoPromise = postAutomation(limiter, { period: "day", max: 1 })
+    await enteredSetAlarmPromise
+
+    releaseSetAlarm()
+    mock.setSetAlarmGate(null)
+    await Promise.resolve()
+
+    releaseDeleteAlarm()
+    mock.setDeleteAlarmGate(null)
+    await alarmPromise
+    expect((await autoPromise).json.allowed).toBe(true)
+
+    expect(mock.counts.deleteAll).toBe(0)
+    expect(mock.kv.get("automation") as number[]).toHaveLength(1)
+    expect(mock.getAlarm()).toBe(Date.now() + 24 * 3_600_000)
   })
 })

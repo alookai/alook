@@ -44,14 +44,13 @@ export class RateLimitDurableObject extends DurableObject<Env> {
   private async ensureStateLoaded(): Promise<void> {
     if (this.stateLoaded) return
     if (!this.hydratePromise) {
-      const hydrateEpoch = this.mutationEpoch
       const hydrateAlarmEpoch = this.alarmInvalidationEpoch
       this.hydratePromise = (async () => {
         const [state, alarm] = await Promise.all([
           this.ctx.storage.get<WindowState>(STATE_KEY),
           this.ctx.storage.getAlarm(),
         ])
-        if (!this.stateLoaded && this.mutationEpoch === hydrateEpoch) {
+        if (!this.stateLoaded) {
           this.cachedState = state ?? null
           this.stateLoaded = true
         }
@@ -358,8 +357,20 @@ export class RateLimitDurableObject extends DurableObject<Env> {
         this.lastAutomationExpiryMs = this.lastAutomationExpiryMs === null
           ? outcome.expiresAtMs
           : Math.max(this.lastAutomationExpiryMs, outcome.expiresAtMs)
-      }
-      if (outcome.committedAlarmMs !== null) {
+        if (this.alarmInvalidationEpoch !== alarmEpoch) {
+          // A concurrent alarm() invalidated/deleted the storage alarm while
+          // this transaction was open; restore the 24h cleanup alarm while
+          // activeAutomationOps >= 1 prevents any new deleteAll().
+          const restoreEpoch = this.alarmInvalidationEpoch
+          const restored = await this.scheduleCleanupAlarmInStorage(
+            this.ctx.storage,
+            outcome.expiresAtMs,
+          )
+          this.recordCommittedAlarm(restored, restoreEpoch)
+        } else if (outcome.committedAlarmMs !== null) {
+          this.recordCommittedAlarm(outcome.committedAlarmMs, alarmEpoch)
+        }
+      } else if (outcome.committedAlarmMs !== null) {
         this.recordCommittedAlarm(outcome.committedAlarmMs, alarmEpoch)
       }
       return outcome.result
