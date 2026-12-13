@@ -32,7 +32,7 @@ import {
   type InFlightCommittedDispatch,
 } from "../messages/committed-dispatch-cache"
 
-import { groupAttachments } from "../messages/messages"
+import { collectAttachmentPiiOwners, groupAttachments } from "../messages/messages"
 
 const log = createLogger({ service: "committed-message-dispatcher" })
 const DIRECT_WAKE_MACHINE_CONCURRENCY = 6
@@ -377,6 +377,7 @@ async function hydrateBrowserMessage(
 ): Promise<{
   operationId: CommunityDeliveryOperationId
   messageEvent: MessageDeliveryBatch["messageEvent"]
+  attachmentPiiOwnerById?: Record<string, string>
 }> {
   const { message, channel, attachments, clientNonce, replyTargetPromise } = core
   const creationRequestPromise = channel.type === "dm" && message.type === "bot_creation_request"
@@ -432,7 +433,8 @@ async function hydrateBrowserMessage(
     : await readCommunityMessageProfiles(db, allMessages)
   const messageResult = validateCommunityWsEvent({ ...messageInput, profiles }, contract)
   if (!messageResult.ok || messageResult.event.type !== WS_EVENTS.MESSAGE_CREATE) throw new Error("Invalid committed message event")
-  return { operationId, messageEvent: messageResult.event }
+  const attachmentPiiOwnerById = collectAttachmentPiiOwners(attachments, relatedContext.attachmentOwnerById)
+  return { operationId, messageEvent: messageResult.event, ...(attachmentPiiOwnerById ? { attachmentPiiOwnerById } : {}) }
 }
 
 function buildBrowserBatch(
@@ -440,6 +442,7 @@ function buildBrowserBatch(
   audience: AudienceAndWakePlan,
   messageEvent: MessageDeliveryBatch["messageEvent"],
   contract: CommunityContract,
+  attachmentPiiOwnerById?: Record<string, string>,
 ): MessageDeliveryBatch {
   const { message, channel, contentUserIds, joinedParticipantUserIds } = core
   const excludeBots = (ids: readonly string[]) =>
@@ -476,6 +479,7 @@ function buildBrowserBatch(
     ...(parentProjection
       ? { parentProjection, parentProjectionUserIds }
       : {}),
+    ...(attachmentPiiOwnerById ? { attachmentPiiOwnerById } : {}),
   }
 }
 
@@ -495,7 +499,7 @@ export async function planCommittedMessage(
     pushTargetsPromise,
   ])
   const pushUserIds = unique(pushTargets.map((target) => target.userId))
-  const browserBatch = buildBrowserBatch(core, audience, browser.messageEvent, contract)
+  const browserBatch = buildBrowserBatch(core, audience, browser.messageEvent, contract, browser.attachmentPiiOwnerById)
 
   return {
     ...browserBatch,
@@ -923,7 +927,7 @@ async function runCommittedMessageDispatch(
   })
 
   const browserDelivery = Promise.all([audiencePromise, browserHydrationPromise]).then(async ([audience, browser]) => {
-    const browserBatch = buildBrowserBatch(core, audience, browser.messageEvent, contract)
+    const browserBatch = buildBrowserBatch(core, audience, browser.messageEvent, contract, browser.attachmentPiiOwnerById)
     await sendMessageDeliveryBatch(browserBatch, browser.operationId)
     return {
       unreadCount: audience.unreadPlainUserIds.length + audience.unreadMentionUserIds.length,

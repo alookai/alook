@@ -1116,7 +1116,10 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
 
       // Every mutating Bot CLI route must declare its expected outbound PII requestTransform explicitly
       // so new content-writing endpoints cannot silently bypass PII redaction.
-      const expectedWritePiiPolicy: Record<string, "piiSend" | "piiExternalSend" | "piiDocWrite" | null> = {
+      const expectedWritePiiPolicy: Record<
+        string,
+        "piiSend" | "piiExternalSend" | "piiDocWrite" | "piiAttachmentUpload" | null
+      > = {
         "POST channels.messages.send": "piiSend",
         "POST messages.externalSend": "piiExternalSend",
         "PUT pages.doc.write": "piiDocWrite",
@@ -1139,7 +1142,7 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
         "DELETE pages.delete": null,
         "PUT pages.cover": null,
         "POST pages.collection": null,
-        "POST channels.attachments.upload": null,
+        "POST channels.attachments.upload": "piiAttachmentUpload",
         "POST users.avatar": null,
         "PATCH users.profile": null,
         "PUT users.notifications.server": null,

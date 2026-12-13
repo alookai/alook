@@ -1,4 +1,10 @@
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import {
+  BUSINESS_SCHEMA_VERSION,
+  COMMUNITY_CONTRACT_HEADER,
+  PII_ATTACHMENT_FILTERS_HEADER,
+  encodePiiAttachmentFiltersHeader,
+  serializePiiAttachmentFilters,
+} from "@alook/shared"
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
 
@@ -283,6 +289,36 @@ describe("POST /api/community/channels/[id]/attachments — bot arm (folds attac
     expect(res.status).toBe(413)
     expect(mockCreateAttachment).not.toHaveBeenCalled()
   })
+
+  it("persists validated X-Alook-Pii-Filters on bot uploads and fails closed (400) on malformed headers", async () => {
+    const filters = [
+      { filterId: "builtin.emails", filterName: "Email addresses" },
+      { filterId: "custom.cn", filterName: "自定义隐私" }, // cjk-fixture
+    ]
+    const header = encodePiiAttachmentFiltersHeader(filters)
+    const okRes = await POST(
+      botReq(null, { Authorization: "Bearer crk_abc", [PII_ATTACHMENT_FILTERS_HEADER]: header }),
+      botCtx,
+    )
+    expect(okRes.status).toBe(200)
+    expect(mockCreateAttachment).toHaveBeenCalledWith(
+      primaryDb,
+      expect.objectContaining({
+        uploaderId: "bot_1",
+        piiFilters: serializePiiAttachmentFilters(filters),
+      }),
+    )
+
+    mockCreateAttachment.mockClear()
+    mockHandleAttachmentUpload.mockClear()
+    const badRes = await POST(
+      botReq(null, { Authorization: "Bearer crk_abc", [PII_ATTACHMENT_FILTERS_HEADER]: "not-valid-base64!" }),
+      botCtx,
+    )
+    expect(badRes.status).toBe(400)
+    expect(mockHandleAttachmentUpload).not.toHaveBeenCalled()
+    expect(mockCreateAttachment).not.toHaveBeenCalled()
+  })
 })
 
 describe("POST /api/community/channels/[id]/attachments — human arm (re-homes channels/[id]/upload)", () => {
@@ -305,7 +341,15 @@ describe("POST /api/community/channels/[id]/attachments — human arm (re-homes 
       },
     })
 
-    const req = new NextRequest("http://localhost/api/community/channels/c1/attachments", { method: "POST", headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } })
+    const req = new NextRequest("http://localhost/api/community/channels/c1/attachments", {
+      method: "POST",
+      headers: {
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        [PII_ATTACHMENT_FILTERS_HEADER]: encodePiiAttachmentFiltersHeader([
+          { filterId: "spoof", filterName: "Spoofed" },
+        ]),
+      },
+    })
     const res = await POST(req, { params: { id: "c1" } } as any)
     expect(res).toBe(helperResponse)
     expect(mockRunAttachmentUpload).toHaveBeenCalledOnce()

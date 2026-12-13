@@ -233,6 +233,10 @@ export async function startCredentialProxy(
       if (prepared.handled) return;
       let { filteredBody } = prepared;
       const {
+        filteredContentType,
+        filteredPrefix,
+        pausedRequestGuard,
+        piiAttachmentFiltersHeader,
         filteredSendChannel,
         piiTriggeredFilters,
         extFiltered,
@@ -356,8 +360,10 @@ export async function startCredentialProxy(
         } catch {
           // Pre-forward synchronization is best-effort.
         }
-        if (res.destroyed) return;
+        if (res.destroyed || pausedRequestGuard?.hasError()) return;
       }
+
+      if (res.destroyed || pausedRequestGuard?.hasError()) return;
 
       // ── 7–8. Response transforms & upstream forwarding ───────────────────
       forwardProxyRequest({
@@ -380,6 +386,10 @@ export async function startCredentialProxy(
         shouldTrackInboxPullStart,
         inboxPullObservationToken,
         filteredBody,
+        filteredContentType,
+        filteredPrefix,
+        pausedRequestGuard,
+        piiAttachmentFiltersHeader,
         piiTriggeredFilters,
         requestHasAckCursors,
         requestAckPulled,

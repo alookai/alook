@@ -216,6 +216,10 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
   })
   const inboxOnOpenChange = inbox.onOpenChange
   const closeProfile = profile.closeProfile
+  const closePreview = profile.closePreview
+  const onAttachmentPreviewOpenChange = profile.onAttachmentPreviewOpenChange
+  const onForwardedPreviewOpenChange = profile.onForwardedPreviewOpenChange
+  const onActivePageOpenChange = profile.onActivePageOpenChange
   const openProfile = profile.openProfile
   const collapseDaemonUpdate = daemonUpdate.collapse
   const openDaemonUpdate = daemonUpdate.open
@@ -402,8 +406,19 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
   const navigationPush = navigation.push
   const navigatePath = useCallback((href: string) => {
     closeProfile?.()
+    closePreview?.()
+    onAttachmentPreviewOpenChange?.(false)
+    onForwardedPreviewOpenChange?.(false)
+    onActivePageOpenChange?.(false)
     navigationPush(href)
-  }, [closeProfile, navigationPush])
+  }, [
+    closePreview,
+    closeProfile,
+    navigationPush,
+    onActivePageOpenChange,
+    onAttachmentPreviewOpenChange,
+    onForwardedPreviewOpenChange,
+  ])
 
   useEffect(() => {
     getCommunityRuntime(queryClient).ui.actions.registerUiHandlers({

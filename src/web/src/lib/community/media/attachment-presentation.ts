@@ -412,6 +412,9 @@ export function presentMessageAttachment(
     name: attachment.name, url: attachment.url,
     ...(attachment.contentType != null ? { contentType: attachment.contentType } : {}),
     ...(attachment.sizeBytes != null ? { sizeBytes: attachment.sizeBytes } : {}),
+    ...(attachment.piiFiltered ? { piiFiltered: true as const } : {}),
+    ...(attachment.piiFilters && attachment.piiFilters.length > 0 ? { piiFilters: attachment.piiFilters } : {}),
+    ...(attachment.piiBotId ? { piiBotId: attachment.piiBotId } : {}),
   }
   if (kind === "image") return {
     ...metadata, kind,

@@ -68,6 +68,11 @@ const mocks = vi.hoisted(() => {
       previewForwardedMessages: handlers.previewForwardedMessages,
       openPage: handlers.openPage,
       openProfile: handlers.openProfile,
+      closeProfile: vi.fn(),
+      closePreview: vi.fn(),
+      onAttachmentPreviewOpenChange: vi.fn(),
+      onForwardedPreviewOpenChange: vi.fn(),
+      onActivePageOpenChange: vi.fn(),
     },
     inbox: {},
     daemonUpdate: {
@@ -1082,6 +1087,34 @@ it.each(["header", "native"])("cancels an ordinary pending cross-scope target th
     else mocks.registerUiHandlers.mock.calls.at(-1)?.[0].goBackMobile()
   })
   expect(mocks.replace).toHaveBeenCalledExactlyOnceWith("/c/channels/s1/c1")
+  view.unmount()
+})
+
+it("dismisses attachment preview, forwarded messages, image preview, page, and profile overlays before navigatePath pushes", () => {
+  const callOrder: string[] = []
+  mocks.profile.closeProfile.mockImplementation(() => { callOrder.push("closeProfile") })
+  mocks.profile.closePreview.mockImplementation(() => { callOrder.push("closePreview") })
+  mocks.profile.onAttachmentPreviewOpenChange.mockImplementation((open: boolean) => { callOrder.push(`attachment:${open}`) })
+  mocks.profile.onForwardedPreviewOpenChange.mockImplementation((open: boolean) => { callOrder.push(`forwarded:${open}`) })
+  mocks.profile.onActivePageOpenChange.mockImplementation((open: boolean) => { callOrder.push(`page:${open}`) })
+  mocks.push.mockImplementation((href: string) => { callOrder.push(`push:${href}`) })
+
+  const view = render(createElement(ShellFrame, { ...baseProps, frameHref: "/c/channels/s1/c1" }))
+  const navigatePath = getCommunityRuntime(queryClient).ui.get().uiHandlers.navigatePath
+  expect(navigatePath).toBeTypeOf("function")
+
+  act(() => {
+    navigatePath!("/c/me/privacy?bot=bot-moose&filter=builtin.emails")
+  })
+
+  expect(callOrder).toEqual([
+    "closeProfile",
+    "closePreview",
+    "attachment:false",
+    "forwarded:false",
+    "page:false",
+    "push:/c/me/privacy?bot=bot-moose&filter=builtin.emails",
+  ])
   view.unmount()
 })
 

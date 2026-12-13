@@ -32,7 +32,7 @@ export type LocalHandlerId =
   | "machineModels"
   | "machineDiscoverModels";
 
-export type RequestTransform = "piiSend" | "piiExternalSend" | "piiDocWrite";
+export type RequestTransform = "piiSend" | "piiExternalSend" | "piiDocWrite" | "piiAttachmentUpload";
 export type ResponseTransform = "syncChannelFollow" | "annotatePii" | "ingestLocalWakes";
 export type ResponseObserver = "inboxPull" | "inboxAck" | "selfUploadCache";
 
@@ -315,6 +315,8 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     params: (match) => ({ channelId: decodeSegment(match[1]!) }),
     capability: "attach",
     auditOperation: "attachmentUpload",
+    requestTransform: "piiAttachmentUpload",
+    responseTransform: ["annotatePii"],
     responseObserver: "selfUploadCache",
     locality: { kind: "cloud_only" },
   },

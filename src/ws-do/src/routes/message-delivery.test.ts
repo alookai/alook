@@ -892,4 +892,155 @@ describe("message delivery route", () => {
       expect(serialized).not.toContain("Other Owner Secret")
     }
   })
+
+  it("delivers attachment piiFilters/piiBotId ONLY to the original uploader owner over WS, including forwarded messages", async () => {
+    const delivered = new Map<string, InternalBundleBody>()
+    doMock.stubFetch.mockImplementation(async (request: Request) => {
+      const target = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
+      delivered.set(target, await request.clone().json() as InternalBundleBody)
+      return successfulReceipt(request)
+    })
+
+    const filteredAttachment = {
+      id: "att-secret-1",
+      name: "report.md",
+      url: "/api/community/channels/ch-1/attachments/att-secret-1",
+      thumbnailUrl: null,
+      contentType: "text/markdown",
+      sizeBytes: 256,
+      width: null,
+      height: null,
+      piiFiltered: true as const,
+      piiFilters: [{ filterId: "custom.proj-x", filterName: "Project X Secret" }],
+      piiBotId: "bot-hidden-origin",
+    }
+
+    // Forwarded message authored by human "forwarder-1" whose profiles list does NOT include bot-hidden-origin!
+    const forwardedAttachmentBatch: MessageDeliveryBatch = {
+      communityContract: BUSINESS_SCHEMA_VERSION,
+      messageId: "m-fwd-att-pii",
+      messageEvent: {
+        type: "community:message.create",
+        channelId: "ch-1",
+        serverId: "srv-1",
+        profiles: [
+          { id: "forwarder-1", name: "Forwarder", discriminator: "0001", avatar: null, avatarVersion: 0 },
+        ],
+        message: {
+          id: "m-fwd-att-pii",
+          channelId: "ch-1",
+          seq: 11,
+          authorId: "forwarder-1",
+          authorName: "Forwarder",
+          authorAvatarVersion: 0,
+          content: "",
+          type: "chat",
+          createdAt: "2026-12-13T04:01:00.000Z",
+          replyToId: null,
+          clientNonce: null,
+          attachments: [filteredAttachment],
+        },
+      },
+      contentUserIds: ["owner-a", "forwarder-1", "stranger-1"],
+      unreadPlainUserIds: [],
+      unreadMentionUserIds: [],
+      mentionUserIds: [],
+      attachmentPiiOwnerById: { "att-secret-1": "owner-a" },
+    }
+
+    const res = await handler.fetch(await deliveryRequest(forwardedAttachmentBatch), env as never)
+    expect(res.status).toBe(200)
+
+    const getMsg = (uid: string) =>
+      delivered.get(uid)!.events.find((e) => e.type === "community:message.create") as unknown as {
+        message: { attachments: Array<Record<string, unknown>> }
+      }
+
+    // Original bot owner receives full filter metadata + piiBotId even on a forwarded message!
+    expect(getMsg("owner-a").message.attachments).toEqual([filteredAttachment])
+
+    // Forwarder and stranger keep piiFiltered: true for the generic muted badge, with zero filter names / IDs / botId!
+    for (const nonOwner of ["forwarder-1", "stranger-1"]) {
+      const ev = getMsg(nonOwner)
+      expect(ev.message.attachments).toEqual([
+        {
+          id: "att-secret-1",
+          name: "report.md",
+          url: "/api/community/channels/ch-1/attachments/att-secret-1",
+          thumbnailUrl: null,
+          contentType: "text/markdown",
+          sizeBytes: 256,
+          width: null,
+          height: null,
+          piiFiltered: true,
+        },
+      ])
+      const raw = JSON.stringify(ev)
+      expect(raw).not.toContain("Project X Secret")
+      expect(raw).not.toContain("custom.proj-x")
+      expect(raw).not.toContain("bot-hidden-origin")
+    }
+
+    // Bot B (owned by owner-b) reuses Bot A (owned by owner-a)'s filtered attachment:
+    // owner-b MUST NOT see owner-a's filter names even though owner-b owns the message author!
+    delivered.clear()
+    const crossBotReuseBatch: MessageDeliveryBatch = {
+      communityContract: BUSINESS_SCHEMA_VERSION,
+      messageId: "m-cross-bot-att-pii",
+      messageEvent: {
+        type: "community:message.create",
+        channelId: "ch-1",
+        serverId: "srv-1",
+        profiles: [
+          { id: "bot-b", name: "BotB", discriminator: "0002", avatar: null, avatarVersion: 0, kind: "bot", ownerUserId: "owner-b" },
+        ],
+        message: {
+          id: "m-cross-bot-att-pii",
+          channelId: "ch-1",
+          seq: 12,
+          authorId: "bot-b",
+          authorName: "BotB",
+          authorAvatarVersion: 0,
+          content: "Forwarding report",
+          type: "chat",
+          createdAt: "2026-12-13T04:02:00.000Z",
+          replyToId: null,
+          clientNonce: null,
+          attachments: [filteredAttachment],
+        },
+      },
+      contentUserIds: ["owner-a", "owner-b", "stranger-1"],
+      unreadPlainUserIds: [],
+      unreadMentionUserIds: [],
+      mentionUserIds: [],
+      attachmentPiiOwnerById: { "att-secret-1": "owner-a" },
+    }
+    const crossBotRes = await handler.fetch(await deliveryRequest(crossBotReuseBatch), env as never)
+    expect(crossBotRes.status).toBe(200)
+    expect(getMsg("owner-a").message.attachments).toEqual([filteredAttachment])
+    for (const nonOwner of ["owner-b", "stranger-1"]) {
+      expect(getMsg(nonOwner).message.attachments[0]?.piiFiltered).toBe(true)
+      expect(JSON.stringify(getMsg(nonOwner))).not.toContain("Project X Secret")
+      expect(JSON.stringify(getMsg(nonOwner))).not.toContain("custom.proj-x")
+      expect(JSON.stringify(getMsg(nonOwner))).not.toContain("bot-hidden-origin")
+    }
+
+    // Fail-closed: if attachmentPiiOwnerById is omitted and bot is not in profiles, NOBODY receives filter metadata.
+    delivered.clear()
+    const { attachmentPiiOwnerById: _omit, ...missingOwnerBatch } = forwardedAttachmentBatch
+    const resFailClosed = await handler.fetch(await deliveryRequest({
+      ...missingOwnerBatch,
+      messageId: "m-fwd-att-failclosed",
+      messageEvent: {
+        ...forwardedAttachmentBatch.messageEvent,
+        message: { ...forwardedAttachmentBatch.messageEvent.message, id: "m-fwd-att-failclosed" },
+      },
+      contentUserIds: ["owner-a", "stranger-1"],
+    }), env as never)
+    expect(resFailClosed.status).toBe(200)
+    for (const uid of ["owner-a", "stranger-1"]) {
+      expect(JSON.stringify(getMsg(uid))).not.toContain("Project X Secret")
+      expect(getMsg(uid).message.attachments[0]?.piiFiltered).toBe(true)
+    }
+  })
 })

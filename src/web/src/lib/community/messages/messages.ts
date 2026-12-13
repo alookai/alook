@@ -1,4 +1,4 @@
-import { DEFAULT_MESSAGE_PAGE_SIZE, MAX_MESSAGE_PAGE_SIZE, type CommunityMessageAttachment, type CommunityMessageResource } from "@alook/shared"
+import { DEFAULT_MESSAGE_PAGE_SIZE, MAX_MESSAGE_PAGE_SIZE, parsePiiAttachmentFiltersJson, type CommunityMessageAttachment, type CommunityMessageResource } from "@alook/shared"
 import { attachmentThumbnailUrl, attachmentUrl } from "../storage"
 
 export function parsePositiveSeqParam(raw: string | null | undefined): number | undefined {
@@ -173,11 +173,25 @@ export function buildMemberPaginatedResponse<T extends { joinedAt: string; id: s
 // with `messageId = null` (pending, not yet linked to a message) are skipped —
 // the read paths never surface them.
 export function groupAttachments(
-  attachments: Array<{ id: string; messageId: string | null; targetId: string; filename: string; r2Key: string; thumbnailR2Key?: string | null; contentType: string | null; size: number | null; width?: number | null; height?: number | null }>
+  attachments: Array<{
+    id: string
+    messageId: string | null
+    targetId: string
+    filename: string
+    r2Key: string
+    thumbnailR2Key?: string | null
+    contentType: string | null
+    size: number | null
+    width?: number | null
+    height?: number | null
+    uploaderId?: string | null
+    piiFilters?: string | null
+  }>
 ): Record<string, CommunityMessageAttachment[]> {
   const map: Record<string, CommunityMessageAttachment[]> = {}
   for (const a of attachments) {
     if (!a.messageId) continue
+    const parsedPiiFilters = parsePiiAttachmentFiltersJson(a.piiFilters)
     const entry: CommunityMessageAttachment = {
       id: a.id,
       name: a.filename,
@@ -187,10 +201,33 @@ export function groupAttachments(
       sizeBytes: a.size,
       width: a.width ?? null,
       height: a.height ?? null,
+      ...(parsedPiiFilters ? {
+        piiFiltered: true as const,
+        piiFilters: parsedPiiFilters,
+        ...(a.uploaderId ? { piiBotId: a.uploaderId } : {}),
+      } : {}),
     }
     ;(map[a.messageId] ??= []).push(entry)
   }
   return map
+}
+
+export function collectAttachmentPiiOwners(
+  attachments: readonly { id: string; piiFilters?: string | null; uploaderOwnerUserId?: string | null }[],
+  extra?: ReadonlyMap<string, string | null>,
+): Record<string, string> | undefined {
+  const owners: Record<string, string> = {}
+  for (const a of attachments) {
+    if (a.uploaderOwnerUserId && parsePiiAttachmentFiltersJson(a.piiFilters)) {
+      owners[a.id] = a.uploaderOwnerUserId
+    }
+  }
+  if (extra) {
+    for (const [id, ownerUserId] of extra) {
+      if (ownerUserId) owners[id] = ownerUserId
+    }
+  }
+  return Object.keys(owners).length > 0 ? owners : undefined
 }
 
 export function groupReactions(

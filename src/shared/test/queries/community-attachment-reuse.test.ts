@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createAttachment, getReadableAttachmentById, listMessageAttachments } from "../../src/db/queries/community/attachment";
+import { createAttachment, getReadableAttachmentById, listByMessageIds, listMessageAttachments } from "../../src/db/queries/community/attachment";
 import { createMessage, isMessageAttachmentConflict } from "../../src/db/queries/community/message";
 import { communityWriteDb } from "../helpers/community-write-db";
 
@@ -132,5 +132,56 @@ describe("reusable files with real SQLite authorization and transactions", () =>
     fixture.sqlite.prepare("DELETE FROM community_message WHERE id = ?").run(source!.id);
     expect(await read("a", "author")).toBeNull();
     expect(await read("b", "author")).toMatchObject({ filename: "renamed.pdf", r2Key: a.r2Key });
+  });
+
+  it("populates uploaderOwnerUserId for active bots and returns null for human or deleted uploaders", async () => {
+    fixture.sqlite.exec(`
+      INSERT INTO user(id, isBot, ownerUserId, deletedAt) VALUES
+        ('owner-1', 0, NULL, NULL),
+        ('bot-active', 1, 'owner-1', NULL),
+        ('bot-soft-deleted', 1, 'owner-1', NULL),
+        ('bot-hard-deleted', 1, 'owner-1', NULL);
+      INSERT INTO community_server_member (id, server_id, user_id) VALUES
+        ('5', 's1', 'bot-active'),
+        ('6', 's1', 'bot-soft-deleted'),
+        ('7', 's1', 'bot-hard-deleted');
+    `);
+
+    await upload("att-bot", { uploaderId: "bot-active", piiFilters: '[{"filterId":"f1","filterName":"Keys"}]' });
+    await upload("att-human", { uploaderId: "author" });
+    await upload("att-soft", { uploaderId: "bot-soft-deleted", piiFilters: '[{"filterId":"f1","filterName":"Keys"}]' });
+    await upload("att-hard", { uploaderId: "bot-hard-deleted", piiFilters: '[{"filterId":"f1","filterName":"Keys"}]' });
+
+    const m1 = await send("bot-active", "channel", ["att-bot"]);
+    const m2 = await send("author", "channel", ["att-human"]);
+    const m3 = await send("bot-soft-deleted", "channel", ["att-soft"]);
+    const m4 = await send("bot-hard-deleted", "channel", ["att-hard"]);
+
+    fixture.sqlite.exec("UPDATE user SET deletedAt = '2026-12-13T00:00:00Z' WHERE id = 'bot-soft-deleted'");
+    fixture.sqlite.exec("DELETE FROM community_message WHERE id = '" + m4!.id + "'");
+    // Re-attach att-hard via a new message? Keep m4 referencing att-hard by removing only the user row with foreign keys checked:
+    // Actually test both: soft-deleted uploader on active message, and missing user row via unlinked uploader_id.
+    fixture.sqlite.exec(`
+      INSERT INTO community_attachment(id, uploader_id, r2_key, filename, size, pii_filters, created_at)
+        VALUES ('att-orphan', 'bot-missing-user', 'attachments/sha256/orphan', 'orphan.txt', 10, '[{"filterId":"f1","filterName":"Keys"}]', 'now');
+      INSERT INTO community_message_attachment(message_id, attachment_id, position)
+        VALUES ('${m2!.id}', 'att-orphan', 1);
+    `);
+
+    const singleRows = await listMessageAttachments(fixture.db, m1!.id);
+    expect(singleRows).toHaveLength(1);
+    expect(singleRows[0]).toMatchObject({
+      id: "att-bot",
+      uploaderId: "bot-active",
+      uploaderOwnerUserId: "owner-1",
+      piiFilters: '[{"filterId":"f1","filterName":"Keys"}]',
+    });
+
+    const batchRows = await listByMessageIds(fixture.db, [m1!.id, m2!.id, m3!.id]);
+    const byId = new Map(batchRows.map((row) => [row.id, row]));
+    expect(byId.get("att-bot")?.uploaderOwnerUserId).toBe("owner-1");
+    expect(byId.get("att-human")?.uploaderOwnerUserId).toBeNull();
+    expect(byId.get("att-soft")?.uploaderOwnerUserId).toBeNull();
+    expect(byId.get("att-orphan")?.uploaderOwnerUserId).toBeNull();
   });
 });

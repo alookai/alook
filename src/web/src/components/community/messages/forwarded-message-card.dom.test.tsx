@@ -1,7 +1,7 @@
 import React, { useState } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ForwardedMessageEmbed } from "@alook/shared"
-import { fireEvent, render, within } from "@/test/react-dom-harness"
+import { fireEvent, render, screen, within } from "@/test/react-dom-harness"
 import { ApplicationOwnerProvider, createApplicationOwner, retireApplicationOwner } from "@/lib/application-owner"
 import type { Attachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
@@ -29,7 +29,12 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("@/lib/community-db/projections", () => ({
-  useOptionalCommunityDbRegistry: () => (mocks.hasCommunityDb ? {} : null),
+  useOptionalCommunityDbRegistry: () => (mocks.hasCommunityDb
+    ? {
+        owner: { userId: "owner-1" },
+        runtime: { ui: { get: () => ({ uiHandlers: { navigatePath: mocks.navigatePath } }) } },
+      }
+    : null),
   useCanonicalCommunityIdentity: () => undefined,
   useCanonicalProfileLookup: () => () => false,
 }))
@@ -337,5 +342,67 @@ describe("ForwardedMessageCard", () => {
     expect(view.queryByTestId(tid.forwardMessagesSheet)).toBeNull()
     view.unmount()
     retireApplicationOwner(owner)
+  })
+
+  it("navigates to privacy settings via navigatePath when clicking Turn it off on a filtered attachment inside ForwardedMessagesSheet", () => {
+    const card: ForwardedMessageEmbed = {
+      kind: "forwarded_message",
+      sourceKind: "channel",
+      sourceLabel: "#release",
+      sourceRef: "/acme#1234/release#101",
+      items: [
+        {
+          authorId: "bot-moose",
+          authorName: "Moose",
+          content: "Filtered attachment",
+          createdAt: "2026-12-09T13:00:00.000Z",
+          attachments: [
+            { id: "att-filtered", filename: "report.md", contentType: "text/markdown", size: 256, piiFiltered: true },
+          ],
+        },
+      ],
+    }
+    const parentAttachments: Attachment[] = [
+      {
+        id: "att-filtered",
+        kind: "file",
+        name: "report.md",
+        url: "/api/community/channels/ch-1/attachments/att-filtered",
+        contentType: "text/markdown",
+        sizeBytes: 256,
+        size: "256 B",
+        piiFiltered: true,
+        piiBotId: "bot-moose",
+        piiFilters: [{ filterId: "builtin.emails", filterName: "Email addresses" }],
+      },
+    ]
+
+    const owner = createApplicationOwner("test-forward-pii-turnoff")
+    const onOpenChange = vi.fn()
+    mocks.navigatePath.mockImplementation(() => onOpenChange(false))
+
+    const view = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <ForwardedMessagesSheet
+          target={{ card, attachments: parentAttachments }}
+          open
+          onOpenChange={onOpenChange}
+        />
+      </ApplicationOwnerProvider>,
+    )
+    try {
+      const sheet = view.getByTestId(tid.forwardMessagesSheet)
+      const badge = sheet.querySelector<HTMLElement>("[data-attachment-pii-filtered='true']")!
+      expect(badge).not.toBeNull()
+      fireEvent.click(badge)
+      const link = screen.getByRole("link", { name: "Turn it off" })
+      expect(link).toHaveAttribute("href", "/c/me/privacy?bot=bot-moose&filter=builtin.emails")
+      fireEvent.click(link)
+      expect(mocks.navigatePath).toHaveBeenCalledExactlyOnceWith("/c/me/privacy?bot=bot-moose&filter=builtin.emails")
+      expect(onOpenChange).toHaveBeenCalledWith(false)
+    } finally {
+      view.unmount()
+      retireApplicationOwner(owner)
+    }
   })
 })

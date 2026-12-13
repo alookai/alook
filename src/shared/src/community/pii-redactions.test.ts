@@ -1,16 +1,26 @@
 import { describe, expect, it } from "vitest";
 import {
+  PII_ATTACHMENT_MAX_BYTES,
+  PII_ATTACHMENT_MAX_FILTERS,
   PII_REDACTIONS_EMBED_KIND,
   PII_REDACTIONS_MAX_FILTER_ID_LENGTH,
   PII_REDACTIONS_MAX_FILTER_NAME_LENGTH,
   PII_REDACTIONS_MAX_SPANS,
   PiiRedactionsEmbedSchema,
   buildPiiRedactionsEmbed,
+  decodePiiAttachmentFiltersHeader,
+  encodePiiAttachmentFiltersHeader,
   extractPiiRedactionsFromEmbeds,
+  hasPiiAttachmentMetadata,
   hasPiiRedactionsEmbed,
+  parsePiiAttachmentFiltersJson,
+  serializePiiAttachmentFilters,
+  stripPiiFilterMetadataFromAttachments,
   stripPiiRedactionFilterMetadataFromEmbeds,
   validatePiiRedactionSpansForContent,
 } from "./pii-redactions";
+import { parseMessageDeliveryBatch } from "./message-delivery";
+import { BUSINESS_SCHEMA_VERSION } from "../business-schema-version";
 import { CommunityAgentSendRequestSchema } from "../schemas";
 
 describe("pii-redactions schema and helpers", () => {
@@ -154,5 +164,107 @@ describe("pii-redactions schema and helpers", () => {
     expect(JSON.stringify(stripped)).not.toContain("Project X Secret");
     expect(JSON.stringify(stripped)).not.toContain("Leaked Secret");
     expect(JSON.stringify(stripped)).not.toContain("secret-id");
+  });
+
+  it("encodes, decodes, deduplicates, serializes, and strips attachment PII filter metadata", () => {
+    expect(PII_ATTACHMENT_MAX_BYTES).toBe(65_536);
+    const input = [
+      { filterId: "builtin.emails", filterName: "Email addresses" },
+      { filterId: "builtin.emails", filterName: "Duplicate ignored" },
+      { filterId: "custom.zh", filterName: "自定义敏感词" }, // cjk-fixture
+    ];
+    const header = encodePiiAttachmentFiltersHeader(input);
+    expect(decodePiiAttachmentFiltersHeader(header)).toEqual({
+      ok: true,
+      filters: [
+        { filterId: "builtin.emails", filterName: "Email addresses" },
+        { filterId: "custom.zh", filterName: "自定义敏感词" }, // cjk-fixture
+      ],
+    });
+
+    const json = serializePiiAttachmentFilters(input);
+    expect(parsePiiAttachmentFiltersJson(json)).toEqual([
+      { filterId: "builtin.emails", filterName: "Email addresses" },
+      { filterId: "custom.zh", filterName: "自定义敏感词" }, // cjk-fixture
+    ]);
+
+    expect(decodePiiAttachmentFiltersHeader("")).toEqual({ ok: false });
+    expect(decodePiiAttachmentFiltersHeader("not!valid!base64")).toEqual({ ok: false });
+    expect(decodePiiAttachmentFiltersHeader(encodePiiAttachmentFiltersHeader([{ filterId: "a", filterName: "A" }]) + "x".repeat(20_000))).toEqual({ ok: false });
+    expect(parsePiiAttachmentFiltersJson("not-json")).toBeUndefined();
+    expect(parsePiiAttachmentFiltersJson("[]")).toBeUndefined();
+    expect(() =>
+      serializePiiAttachmentFilters(
+        Array.from({ length: PII_ATTACHMENT_MAX_FILTERS + 1 }, (_, i) => ({
+          filterId: `f-${i}`,
+          filterName: `Filter ${i}`,
+        })),
+      ),
+    ).toThrow();
+
+    const cleanAttachments: Array<{ id: string; piiFiltered?: true; piiFilters?: unknown; piiBotId?: unknown }> = [{ id: "att-clean" }];
+    expect(hasPiiAttachmentMetadata(cleanAttachments)).toBe(false);
+    expect(stripPiiFilterMetadataFromAttachments(cleanAttachments)).toBe(cleanAttachments);
+
+    const filteredAttachments = [
+      {
+        id: "att-1",
+        piiFiltered: true as const,
+        piiFilters: [{ filterId: "custom.zh", filterName: "自定义敏感词" }], // cjk-fixture
+        piiBotId: "bot-1",
+      },
+    ];
+    expect(hasPiiAttachmentMetadata(filteredAttachments)).toBe(true);
+    const stripped = stripPiiFilterMetadataFromAttachments(filteredAttachments);
+    expect(stripped).toEqual([{ id: "att-1", piiFiltered: true }]);
+    expect(JSON.stringify(stripped)).not.toContain("自定义敏感词"); // cjk-fixture
+    expect(JSON.stringify(stripped)).not.toContain("bot-1");
+
+    const batchResult = parseMessageDeliveryBatch({
+      communityContract: BUSINESS_SCHEMA_VERSION,
+      messageId: "m-1",
+      messageEvent: {
+        type: "community:message.create",
+        channelId: "ch-1",
+        profiles: [{ id: "u-forwarder", name: "Forwarder", discriminator: "0001", avatar: null, avatarVersion: 0 }],
+        message: {
+          id: "m-1",
+          channelId: "ch-1",
+          seq: 1,
+          authorId: "u-forwarder",
+          authorName: "Forwarder",
+          authorAvatarVersion: 0,
+          createdAt: "2026-12-13T04:00:00.000Z",
+          type: "chat",
+          content: "",
+          replyToId: null,
+          clientNonce: null,
+          attachments: [
+            {
+              id: "att-1",
+              name: "report.md",
+              url: "/att-1",
+              thumbnailUrl: null,
+              contentType: "text/markdown",
+              sizeBytes: 42,
+              width: null,
+              height: null,
+              piiFiltered: true,
+              piiFilters: [{ filterId: "custom.zh", filterName: "自定义敏感词" }], // cjk-fixture
+              piiBotId: "bot-1",
+            },
+          ],
+        },
+      },
+      contentUserIds: ["u-owner", "u-forwarder"],
+      unreadPlainUserIds: [],
+      unreadMentionUserIds: [],
+      mentionUserIds: [],
+      attachmentPiiOwnerById: { "att-1": "u-owner" },
+    });
+    expect(batchResult).toMatchObject({ ok: true });
+    if (batchResult.ok) {
+      expect(batchResult.batch.attachmentPiiOwnerById).toEqual({ "att-1": "u-owner" });
+    }
   });
 });
