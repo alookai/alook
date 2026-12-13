@@ -45,8 +45,42 @@ export function insideNestedSubroutine(offset, outerStart, outerEnd, ranges) {
   return ranges.some(range => range.start > outerStart && range.end < outerEnd && offset >= range.start && offset <= range.end)
 }
 
+function isBypassedBeforeTarget(bytecode, programStart, offset, destOffset) {
+  const offAddr = bytecode[offset].addr
+  const destAddr = bytecode[destOffset].addr
+  const bypasses = target => target > offAddr && target <= destAddr
+
+  for (let j = programStart; j < offset; j++) {
+    const op = bytecode[j]
+    if (op.opcode === 'BeginSubrtn') {
+      const retReg = op.p2
+      let subEnd = -1
+      for (let k = j + 1; k < offset; k++) {
+        if (bytecode[k].opcode === 'Return' && bytecode[k].p1 === retReg && bytecode[k].p3 === 1) {
+          subEnd = k
+          break
+        }
+      }
+      if (subEnd > j) j = subEnd
+      continue
+    }
+    if (op.opcode === 'Jump') {
+      if (bypasses(op.p1) || bypasses(op.p2) || bypasses(op.p3)) return true
+      continue
+    }
+    if (op.opcode === 'Yield') {
+      if (op.p2 > 0 && bypasses(op.p2)) return true
+      continue
+    }
+    if (op.opcode !== 'Gosub' && controlTransferOpcodes.has(op.opcode) && op.p2 > 0 && bypasses(op.p2)) {
+      return true
+    }
+  }
+  return false
+}
+
 function variableParamGuardedNonNull(bytecode, programStart, fromOffset, paramIdx, seekEndAddr) {
-  const guardedRegs = new Set()
+  const guardedRegs = new Map()
   for (let i = fromOffset - 1; i >= programStart; i--) {
     const op = bytecode[i]
     if (op.opcode === 'Return' && op.p3 === 1) {
@@ -60,12 +94,15 @@ function variableParamGuardedNonNull(bytecode, programStart, fromOffset, paramId
       break
     }
     if (op.opcode === 'IsNull' && op.p2 >= seekEndAddr) {
-      guardedRegs.add(op.p1)
+      if (!isBypassedBeforeTarget(bytecode, programStart, i, fromOffset)) {
+        guardedRegs.set(op.p1, i)
+      }
       continue
     }
     if (!guardedRegs.size) continue
     if (op.opcode === 'Variable' && guardedRegs.has(op.p2)) {
-      if (op.p1 === paramIdx) return true
+      const guardOff = guardedRegs.get(op.p2)
+      if (op.p1 === paramIdx && !isBypassedBeforeTarget(bytecode, programStart, i, guardOff)) return true
       guardedRegs.delete(op.p2)
       continue
     }
@@ -76,13 +113,25 @@ function variableParamGuardedNonNull(bytecode, programStart, fromOffset, paramId
     }
     if (op.opcode === 'Copy' || op.opcode === 'SCopy') {
       for (let delta = 0; delta <= op.p3; delta++) {
-        if (guardedRegs.delete(op.p2 + delta)) guardedRegs.add(op.p1 + delta)
+        const dst = op.p2 + delta
+        if (!guardedRegs.has(dst)) continue
+        const guardOff = guardedRegs.get(dst)
+        guardedRegs.delete(dst)
+        if (!isBypassedBeforeTarget(bytecode, programStart, i, guardOff)) {
+          guardedRegs.set(op.p1 + delta, i)
+        }
       }
       continue
     }
     if (op.opcode === 'Move') {
       for (let delta = 0; delta < op.p3; delta++) {
-        if (guardedRegs.delete(op.p2 + delta)) guardedRegs.add(op.p1 + delta)
+        const dst = op.p2 + delta
+        if (!guardedRegs.has(dst)) continue
+        const guardOff = guardedRegs.get(dst)
+        guardedRegs.delete(dst)
+        if (!isBypassedBeforeTarget(bytecode, programStart, i, guardOff)) {
+          guardedRegs.set(op.p1 + delta, i)
+        }
       }
       continue
     }
@@ -101,6 +150,7 @@ function seekRegisterGuardedNonNull(bytecode, seekOffset, targetReg) {
   const { start: programStart, end: programEnd } = programBoundsForOffset(bytecode, seekOffset)
   const seekEndAddr = bytecode[seekOffset].p2
   let reg = targetReg
+  let destOffset = seekOffset
   let reachedProgramStart = true
 
   for (let i = seekOffset - 1; i >= programStart; i--) {
@@ -112,18 +162,28 @@ function seekRegisterGuardedNonNull(bytecode, seekOffset, targetReg) {
       }
       continue
     }
-    if (op.opcode === 'IsNull' && op.p1 === reg && op.p2 >= seekEndAddr) return true
+    if (op.opcode === 'IsNull' && op.p1 === reg && op.p2 >= seekEndAddr) {
+      if (!isBypassedBeforeTarget(bytecode, programStart, i, destOffset)) return true
+      continue
+    }
     if (op.opcode === 'Null' && reg >= op.p2 && reg <= Math.max(op.p2, op.p3)) return false
-    if (nonNullLiteralOpcodes.has(op.opcode) && op.p2 === reg) return true
+    if (nonNullLiteralOpcodes.has(op.opcode) && op.p2 === reg) {
+      return !isBypassedBeforeTarget(bytecode, programStart, i, destOffset)
+    }
     if ((op.opcode === 'Copy' || op.opcode === 'SCopy') && reg >= op.p2 && reg <= op.p2 + op.p3) {
+      if (isBypassedBeforeTarget(bytecode, programStart, i, destOffset)) return false
       reg = op.p1 + (reg - op.p2)
+      destOffset = i
       continue
     }
     if (op.opcode === 'Move' && reg >= op.p2 && reg < op.p2 + op.p3) {
+      if (isBypassedBeforeTarget(bytecode, programStart, i, destOffset)) return false
       reg = op.p1 + (reg - op.p2)
+      destOffset = i
       continue
     }
     if (op.opcode === 'Variable' && op.p2 === reg) {
+      if (isBypassedBeforeTarget(bytecode, programStart, i, destOffset)) return false
       return variableParamGuardedNonNull(bytecode, programStart, i, op.p1, seekEndAddr)
     }
     if (p2WriteOpcodes.has(op.opcode) && op.p2 === reg) return false
@@ -447,9 +507,25 @@ export function findCoroutinesAndConsumers(bytecode, rangeByStart, addrMapByProg
   const producers = []
   const consumersByKey = new Map()
   const enclosingProducersByKey = new Map()
+  const enclosingMaterializationsByKey = new Map()
+  const materializationBlocks = []
 
   for (let offset = 0; offset < bytecode.length; offset++) {
     const row = bytecode[offset]
+    if (row.opcode === 'Once' && row.p2 > 0) {
+      const { start: programStart, end: programEnd } = programBoundsForOffset(bytecode, offset)
+      const endOffset = addrMapByProgram.get(programStart)?.get(row.p2)
+      if (endOffset !== undefined && endOffset > offset && bytecode[endOffset].opcode === 'Return' && bytecode[endOffset].p3 === 0) {
+        materializationBlocks.push({
+          key: `${programStart}:once:${offset}`,
+          startOffset: offset,
+          endOffset,
+          programStart,
+          programEnd,
+        })
+      }
+      continue
+    }
     if (row.opcode !== 'InitCoroutine' || row.p2 <= 0) continue
     const { start: programStart, end: programEnd } = programBoundsForOffset(bytecode, offset)
     const addrToOffset = addrMapByProgram.get(programStart)
@@ -480,6 +556,7 @@ export function findCoroutinesAndConsumers(bytecode, rangeByStart, addrMapByProg
     const addrToOffset = addrMapByProgram.get(prod.programStart)
     const consumers = []
     const enclosing = new Set()
+    const enclosingMats = new Set()
     for (let offset = prod.programStart; offset < prod.programEnd; offset++) {
       if (offset >= prod.entryOffset && offset <= prod.endOffset) continue
       const row = bytecode[offset]
@@ -530,12 +607,25 @@ export function findCoroutinesAndConsumers(bytecode, rangeByStart, addrMapByProg
             innermost = candidate
           }
         }
-        if (innermost) enclosing.add(innermost)
+        if (innermost) {
+          enclosing.add(innermost)
+        } else {
+          let innermostMat = null
+          for (const mat of materializationBlocks) {
+            if (mat.programStart !== prod.programStart) continue
+            if (offset <= mat.startOffset || offset >= mat.endOffset) continue
+            if (!innermostMat || (mat.endOffset - mat.startOffset) < (innermostMat.endOffset - innermostMat.startOffset)) {
+              innermostMat = mat
+            }
+          }
+          if (innermostMat) enclosingMats.add(innermostMat)
+        }
       }
     }
     consumersByKey.set(prod.key, consumers)
     if (enclosing.size) enclosingProducersByKey.set(prod.key, [...enclosing])
+    if (enclosingMats.size) enclosingMaterializationsByKey.set(prod.key, [...enclosingMats])
   }
 
-  return { producers, consumersByKey, enclosingProducersByKey }
+  return { producers, consumersByKey, enclosingProducersByKey, enclosingMaterializationsByKey }
 }

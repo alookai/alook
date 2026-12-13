@@ -449,6 +449,7 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params) {
     producers: coroutineProducers,
     consumersByKey: coroutineConsumersByKey,
     enclosingProducersByKey,
+    enclosingMaterializationsByKey,
   } = findCoroutinesAndConsumers(
     bytecode,
     rangeByStart,
@@ -511,9 +512,35 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params) {
     }
   }
 
+  const isBlockSiteBoundedByLimit = (programStart, programEnd, blockStart, blockEnd, siteOffset) => {
+    if (hasOffsetByProgram.get(programStart)) return false
+    const endAddr = bytecode[blockEnd].addr
+    const blockSeg = { outerStart: blockStart - 1, outerEnd: blockEnd }
+    for (let i = siteOffset + 1; i <= blockEnd; i++) {
+      if (insideNestedSubroutine(i, blockSeg.outerStart, blockSeg.outerEnd, ranges)) continue
+      const op = bytecode[i]
+      if ((op.opcode === 'Return' && op.p3 === 0) || op.opcode === 'EndCoroutine' || op.opcode === 'Halt') break
+      if (op.opcode === 'DecrJumpZero' && op.p2 >= endAddr) {
+        const limit = resolvePositiveLimitRegister(
+          bytecode,
+          programStart,
+          programEnd,
+          siteOffset,
+          ranges,
+          coroutineProducers,
+          op.p1,
+          params,
+        )
+        if (limit !== undefined && hasUnconditionalPathTo(bytecode, blockSeg, siteOffset, i, ranges)) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
   const isProducerBoundedByStreamLimit = (prod) => {
     if (hasOffsetByProgram.get(prod.programStart)) return false
-    const endAddr = bytecode[prod.endOffset].addr
     const innerCoros = coroutineProducers.filter(
       c => c !== prod && c.programStart === prod.programStart && c.entryOffset > prod.entryOffset && c.endOffset < prod.endOffset,
     )
@@ -527,33 +554,35 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params) {
       }
     }
     if (!yieldOffsets.length) return false
-    const prodSeg = { outerStart: prod.entryOffset - 1, outerEnd: prod.endOffset }
-    for (const yOff of yieldOffsets) {
-      let bounded = false
-      for (let i = yOff + 1; i <= prod.endOffset; i++) {
-        if (insideNestedSubroutine(i, prodSeg.outerStart, prodSeg.outerEnd, ranges)) continue
-        const op = bytecode[i]
-        if ((op.opcode === 'Return' && op.p3 === 0) || op.opcode === 'EndCoroutine' || op.opcode === 'Halt') break
-        if (op.opcode === 'DecrJumpZero' && op.p2 >= endAddr) {
-          const limit = resolvePositiveLimitRegister(
-            bytecode,
-            prod.programStart,
-            prod.programEnd,
-            yOff,
-            ranges,
-            coroutineProducers,
-            op.p1,
-            params,
-          )
-          if (limit !== undefined && hasUnconditionalPathTo(bytecode, prodSeg, yOff, i, ranges)) {
-            bounded = true
-            break
-          }
-        }
-      }
-      if (!bounded) return false
+    return yieldOffsets.every(yOff =>
+      isBlockSiteBoundedByLimit(prod.programStart, prod.programEnd, prod.entryOffset, prod.endOffset, yOff),
+    )
+  }
+
+  const collectUnboundedMaterializationRoots = (matBlock) => {
+    const innerCoros = coroutineProducers.filter(
+      c => c.programStart === matBlock.programStart && c.entryOffset > matBlock.startOffset && c.endOffset < matBlock.endOffset,
+    )
+    const insertsByRoot = new Map()
+    for (let i = matBlock.startOffset + 1; i < matBlock.endOffset; i++) {
+      if (insideNestedSubroutine(i, matBlock.startOffset, matBlock.endOffset, ranges)) continue
+      if (innerCoros.some(c => i >= c.entryOffset && i <= c.endOffset)) continue
+      const op = bytecode[i]
+      if (op.opcode !== 'Insert' && op.opcode !== 'IdxInsert') continue
+      const rootCursor = ephemeralInsertRootAtOffset.get(i) ?? op.p1
+      const ephKey = `${matBlock.programStart}:${rootCursor}`
+      if (!ephemeralLoopsByProgramCursor.has(ephKey)) continue
+      if (!insertsByRoot.has(rootCursor)) insertsByRoot.set(rootCursor, [])
+      insertsByRoot.get(rootCursor).push(i)
     }
-    return true
+    const unboundedRoots = []
+    for (const [rootCursor, insertOffsets] of insertsByRoot) {
+      const allBounded = insertOffsets.every(insOff =>
+        isBlockSiteBoundedByLimit(matBlock.programStart, matBlock.programEnd, matBlock.startOffset + 1, matBlock.endOffset, insOff),
+      )
+      if (!allBounded) unboundedRoots.push(rootCursor)
+    }
+    return unboundedRoots
   }
 
   const propagatedEnclosingProducers = new Set()
@@ -569,6 +598,13 @@ export function correlatedExistsInScanRisks(db, bytecode, roots, plan, params) {
       propagatedEnclosingProducers.add(edgeKey)
       if (!isProducerBoundedByStreamLimit(outerProd)) {
         propagateCoroutineProducer(outerProd, feederLoop)
+      }
+    }
+    const enclosingMats = enclosingMaterializationsByKey.get(prod.key) ?? []
+    for (const matBlock of enclosingMats) {
+      for (const rootCursor of collectUnboundedMaterializationRoots(matBlock)) {
+        const ephKey = `${matBlock.programStart}:${rootCursor}`
+        enqueueDerived(`eph:${ephKey}`, ephemeralFeeders, feederLoop, ephemeralLoopsByProgramCursor.get(ephKey))
       }
     }
   }

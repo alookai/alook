@@ -522,6 +522,62 @@ test('PR #2005 R1 regression: flags correlated EXISTS inside grouped and non-gro
   assert.equal(existsWithGroupBy.error, undefined)
   assert.equal(existsWithGroupBy.correlatedExistsRisks.length, 1)
   assert.equal(existsWithGroupBy.correlatedExistsRisks[0].table, 'community_message')
+
+  // 16. Blind-review R2 P1-1 regression: forward jumps bypassing String8 literal or Variable+IsNull guard on nullable UNIQUE
+  const bypassedCaseLiteralIs = analyzeQuery(
+    db,
+    `SELECT b.user_id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = b.user_id)
+     FROM user_billing b
+     WHERE b.subscription_id IS (CASE WHEN ? = 1 THEN NULL ELSE 'sub_1' END)`,
+    [1],
+  )
+  assert.equal(bypassedCaseLiteralIs.error, undefined)
+  assert.equal(bypassedCaseLiteralIs.correlatedExistsRisks.length, 1)
+  assert.equal(bypassedCaseLiteralIs.correlatedExistsRisks[0].table, 'user_billing')
+
+  const bypassedOrIsNull = analyzeQuery(
+    db,
+    `SELECT u.id, b.user_id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = b.user_id)
+     FROM user u
+     JOIN user_billing b ON b.subscription_id IS :p1
+     WHERE u.id = :p2 AND (u.name = 'x' OR COALESCE(:p1, :p1) IS NOT NULL)`,
+    [{ p1: null, p2: 'u1' }],
+  )
+  assert.equal(bypassedOrIsNull.error, undefined)
+  assert.equal(bypassedOrIsNull.correlatedExistsRisks.length, 1)
+  assert.equal(bypassedOrIsNull.correlatedExistsRisks[0].table, 'user_billing')
+
+  // 17. Blind-review R2 P1-2 regression: materialized merge compound CTEs (UNION self-join & MATERIALIZED UNION)
+  const unionSelfJoin = analyzeQuery(
+    db,
+    `WITH u AS (
+       SELECT m.id FROM community_message m WHERE m.channel_id = ?
+       UNION
+       SELECT m.id FROM community_message m WHERE m.channel_id = ?
+     )
+     SELECT a.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = a.id)
+     FROM u a
+     JOIN u b ON b.id = a.id`,
+    ['c1', 'c2', 'u1'],
+  )
+  assert.equal(unionSelfJoin.error, undefined)
+  assert.equal(unionSelfJoin.correlatedExistsRisks.length, 1)
+  assert.equal(unionSelfJoin.correlatedExistsRisks[0].table, 'community_message')
+
+  const materializedUnionCte = analyzeQuery(
+    db,
+    `WITH u AS MATERIALIZED (
+       SELECT m.id FROM community_message m WHERE m.channel_id = ?
+       UNION
+       SELECT m.id FROM community_message m WHERE m.channel_id = ?
+     )
+     SELECT u.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = u.id)
+     FROM u`,
+    ['c1', 'c2', 'u1'],
+  )
+  assert.equal(materializedUnionCte.error, undefined)
+  assert.equal(materializedUnionCte.correlatedExistsRisks.length, 1)
+  assert.equal(materializedUnionCte.correlatedExistsRisks[0].table, 'community_message')
 })
 
 test('safe queries with PK/unique lookups, small streaming LIMIT, non-correlated EXISTS, and WHERE semi-join do not false-positive', t => {
@@ -746,6 +802,22 @@ test('safe queries with PK/unique lookups, small streaming LIMIT, non-correlated
   )
   assert.equal(safeUnionProducerLimit10.error, undefined)
   assert.deepEqual(safeUnionProducerLimit10.correlatedExistsRisks, [])
+
+  // 12. Safe bounded MATERIALIZED UNION CTE (producer LIMIT 10)
+  const safeMaterializedUnionLimit10 = analyzeQuery(
+    db,
+    `WITH u AS MATERIALIZED (
+       SELECT m.id FROM community_message m WHERE m.channel_id = ?
+       UNION
+       SELECT m.id FROM community_message m WHERE m.channel_id = ?
+       LIMIT 10
+     )
+     SELECT u.id, EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = u.id)
+     FROM u`,
+    ['c1', 'c2', 'u1'],
+  )
+  assert.equal(safeMaterializedUnionLimit10.error, undefined)
+  assert.deepEqual(safeMaterializedUnionLimit10.correlatedExistsRisks, [])
 })
 
 test('correlated-EXISTS ratchet allows exact baseline entries, rejects new or grown entries, and enforces monotonic shrinking', t => {
