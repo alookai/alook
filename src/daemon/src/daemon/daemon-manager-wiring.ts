@@ -107,11 +107,6 @@ export function createEffectiveActivitySync(deps: {
       ?? localClones?.activeBackendId(agentId)
       ?? backendIdOverride
       ?? null;
-    const model = manager?.agentCurrentModel(agentId) ?? localClones?.activeModel(agentId) ?? null;
-    void deps.telemetry.activeRuntimeTracker.observeActivity(agentId, nextState, {
-      backendId,
-      model,
-    });
     deps.telemetry.reportAgentActivity({ agentId, state: nextState });
     if (nextState === "idle") {
       deps.telemetry.refreshMachineQuota(backendId ?? undefined);
@@ -193,6 +188,11 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       if (info.state === "idle") {
         inboxAckBeacons.clearActiveTurn(info.agentId);
       }
+      const manager = deps.getManager();
+      void telemetry.activeRuntimeTracker.observeActivity(info.agentId, info.state, {
+        backendId: manager?.agentBackendId(info.agentId) ?? null,
+        model: manager?.agentCurrentModel(info.agentId) ?? null,
+      });
       channel.recordAgentActivity(info.agentId, info.state);
       deps.syncEffectiveActivity(info.agentId, info.state);
     },
@@ -213,6 +213,8 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         if (ok) {
           telemetry.observeSuccessfulTurn(deps.getManager()?.agentBackendId(agentId) ?? undefined);
         }
+        void telemetry.activeRuntimeTracker.checkpointWorker(agentId);
+        telemetry.syncDailyUsage(agentId);
         deps.getFollowWatchdog()?.observeTurnOutcome(agentId, ok);
       }
     },

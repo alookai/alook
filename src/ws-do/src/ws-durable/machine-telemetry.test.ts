@@ -489,15 +489,16 @@ describe("WebSocketDurableObject", () => {
         expect(statements.some((statement) => statement.sql.includes("INSERT INTO community_bot_daily_token_usage"))).toBe(false)
       })
 
-      it("does not accept usage calendar metadata on a non-idle frame", async () => {
-        const { durable, store } = createMachineDO()
-        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli" })
+      it("accepts usage calendar metadata and >25h activeMs on a running frame and skips redundant D1 writes on identical re-sends", async () => {
+        const { durable } = createMachineDO()
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
+        mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Working on it" })
         const ws = createMockWebSocket()
         ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
         const usageTimeZone = "Asia/Shanghai"
         const usageDay = dayKeyInTimeZone(new Date(), usageTimeZone)
-
-        await durable.webSocketMessage(ws as any, JSON.stringify({
+        const thirtySixHoursMs = 36 * 60 * 60 * 1000
+        const frame = JSON.stringify({
           type: "agent_activity",
           agentId: "bot_1",
           state: "running",
@@ -506,10 +507,28 @@ describe("WebSocketDurableObject", () => {
           dailyUsage: [{
             botId: "bot_1",
             day: usageDay,
-            metrics: { input: 3, output: 1, cache: 2 },
+            metrics: { input: 3, output: 1, cache: 2, activeMs: thirtySixHoursMs },
           }],
-        }))
+        })
 
+        await durable.webSocketMessage(ws as any, frame)
+
+        expect(mockD1Batch).toHaveBeenCalledOnce()
+        const statements = mockD1Batch.mock.calls[0]![0] as Array<{ sql: string; values: unknown[] }>
+        const upsert = statements.find((statement) => statement.sql.includes("INSERT INTO community_bot_daily_token_usage"))
+        expect(upsert?.values).toMatchObject({
+          0: "bot_1",
+          1: usageDay,
+          2: 3,
+          3: 1,
+          4: 2,
+          5: thirtySixHoursMs,
+        })
+        expect(statements.some((statement) => statement.sql.includes("community_user_profile"))).toBe(false)
+
+        // Identical re-send hits telemetryCache.shouldSkipUsage -> 0 additional D1 writes
+        mockD1Batch.mockClear()
+        await durable.webSocketMessage(ws as any, frame)
         expect(mockD1Batch).not.toHaveBeenCalled()
       })
 

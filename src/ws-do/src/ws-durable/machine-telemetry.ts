@@ -80,8 +80,7 @@ export async function handleActivityFrame(
   ])
   let validUsageCalendar: { timeZone: string; day: string } | undefined
   if (
-    state === "idle"
-    && typeof rawUsageTimeZone === "string"
+    typeof rawUsageTimeZone === "string"
     && rawUsageTimeZone.length >= 1
     && rawUsageTimeZone.length <= 128
     && typeof rawUsageDay === "string"
@@ -112,8 +111,7 @@ export async function handleActivityFrame(
     : DailyUsageSnapshotSchema.array().max(DAILY_TOKEN_USAGE_WINDOW_DAYS).safeParse(raw.dailyUsage)
   const parsedUsage = usageParse?.success ? usageParse.data : undefined
   const usageDays = parsedUsage ? new Set(parsedUsage.map((snapshot) => snapshot.day)) : null
-  const validUsage = state === "idle"
-    && parsedUsage !== undefined
+  const validUsage = parsedUsage !== undefined
     && usageDays?.size === parsedUsage.length
     && allowedUsageDays !== null
     && parsedUsage.every((snapshot) => snapshot.botId === agentId && allowedUsageDays.has(snapshot.day))

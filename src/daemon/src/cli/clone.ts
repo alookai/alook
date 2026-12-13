@@ -5,7 +5,7 @@ import { proxyAuthHeaders, resolveProxyEnv } from "./proxy-env.js";
 export function registerCloneCommands(program: Command, output: (value: { success: unknown }) => void) {
   const clone = program
     .command("clone")
-    .description("create or delete local clones of this bot in /.local/clones (create|delete; full local execution, cloud read-only, max 5 active)")
+    .description("create or delete local clones of this bot in /.local/clones (create|delete; full local execution, cloud read-only, max 32 active)")
     .addHelpText(
       "after",
       [

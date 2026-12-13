@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { HostAgentActivity } from "@alook/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   UNAUTHORIZED_QUOTA_BACKOFF_MS,
@@ -193,5 +194,189 @@ describe("daemon-telemetry quota auth-failure backoff", () => {
     telemetry.refreshMachineQuota("agy");
     await vi.advanceTimersByTimeAsync(0);
     expect(reader).toHaveBeenCalledTimes(2);
+  });
+});
+
+function makeUsageSyncHarness(options?: {
+  root?: string;
+  initialParentState?: HostAgentActivity["state"] | null;
+  hasWorkingClones?: boolean;
+  reportAgentActivityImpl?: (payload: HostAgentActivity) => Promise<void>;
+}) {
+  const root = options?.root ?? (() => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-daemon-telemetry-sync-"));
+    dirs.push(dir);
+    return dir;
+  })();
+  let parentState: HostAgentActivity["state"] | null = options?.initialParentState === undefined
+    ? "idle"
+    : options.initialParentState;
+  const hasWorkingClones = options?.hasWorkingClones ?? false;
+  const sent: HostAgentActivity[] = [];
+
+  const telemetry = createDaemonTelemetry({
+    opts: {
+      runtimeReport: [],
+      providerQuotaReader: async () => null,
+    },
+    workingDirectoryBase: root,
+    log: createLogger({ header: "test-telemetry-sync" }),
+    isStopping: () => false,
+    getManager: () => ({
+      agentActivity: (agentId: string) => (agentId === "bot-1" ? parentState : null),
+      agentBackendId: (agentId: string) => (agentId === "bot-1" ? "codex-cli" : null),
+      agentCurrentModel: (agentId: string) => (agentId === "bot-1" ? "gpt-5.4" : null),
+      modelReportFor: () => undefined,
+      liveAgentActivities: () => (parentState ? [{ agentId: "bot-1", state: parentState }] : []),
+    } as never),
+    getLocalClones: () => ({
+      hasWorkingClones: (agentId: string) => agentId === "bot-1" && hasWorkingClones,
+      workingCloneAgentIds: () => (hasWorkingClones ? ["bot-1"] : []),
+      activeBackendId: () => null,
+      activeModel: () => null,
+    } as never),
+    getChannel: () => ({
+      reportAgentActivity: vi.fn(async (payload: HostAgentActivity) => {
+        if (options?.reportAgentActivityImpl) {
+          await options.reportAgentActivityImpl(payload);
+        }
+        sent.push(payload);
+      }),
+    } as never),
+    getRouter: () => null,
+  });
+
+  return {
+    root,
+    telemetry,
+    sent,
+    setParentState: (state: HostAgentActivity["state"] | null) => { parentState = state; },
+  };
+}
+
+describe("daemon-telemetry dailyUsage sync reliability", () => {
+  it("does not drop dailyUsage on rapid idle -> running re-wake and preserves live running state", async () => {
+    const h = makeUsageSyncHarness({ initialParentState: "idle" });
+    const now = Date.now();
+    await h.telemetry.dailyTokenUsage.recordActiveDuration(
+      "bot-1",
+      now - 45_000,
+      now,
+      { backendId: "codex-cli", model: "gpt-5.4" },
+    );
+
+    h.telemetry.reportAgentActivity({ agentId: "bot-1", state: "idle" });
+    h.setParentState("running");
+    h.telemetry.reportAgentActivity({ agentId: "bot-1", state: "running" });
+
+    await vi.waitFor(() => {
+      const usageFrame = h.sent.find((frame) => frame.dailyUsage && frame.dailyUsage.length > 0);
+      expect(usageFrame).toBeDefined();
+      expect(usageFrame?.state).toBe("running");
+      expect(usageFrame?.dailyUsage?.at(-1)?.metrics.activeMs).toBe(45_000);
+    });
+    expect(h.sent.some((frame) => frame.state === "idle")).toBe(false);
+  });
+
+  it("syncs dailyUsage on syncDailyUsage while another clone is still running without emitting idle", async () => {
+    const h = makeUsageSyncHarness({ initialParentState: "idle", hasWorkingClones: true });
+    const now = Date.now();
+    await h.telemetry.dailyTokenUsage.recordActiveDuration(
+      "bot-1",
+      now - 90_000,
+      now,
+      { backendId: "claude", model: "claude-opus-4-6" },
+    );
+
+    h.telemetry.syncDailyUsage("bot-1");
+
+    await vi.waitFor(() => {
+      const usageFrame = h.sent.find((frame) => frame.dailyUsage && frame.dailyUsage.length > 0);
+      expect(usageFrame).toBeDefined();
+      expect(usageFrame?.state).toBe("running");
+      expect(usageFrame?.dailyUsage?.at(-1)?.metrics.activeMs).toBe(90_000);
+    });
+    expect(h.sent.some((frame) => frame.state === "idle")).toBe(false);
+  });
+
+  it("resyncActivities includes locally persisted idle bots that have not woken yet after restart", async () => {
+    const first = makeUsageSyncHarness({ initialParentState: "idle" });
+    const now = Date.now();
+    await first.telemetry.dailyTokenUsage.recordActiveDuration(
+      "bot-persisted",
+      now - 120_000,
+      now,
+      { backendId: "cursor", model: null },
+    );
+    await first.telemetry.sealAndDrain();
+
+    const restarted = makeUsageSyncHarness({
+      root: first.root,
+      initialParentState: null,
+      hasWorkingClones: false,
+    });
+    const activities = await restarted.telemetry.resyncActivities();
+
+    expect(activities).toEqual([
+      expect.objectContaining({
+        agentId: "bot-persisted",
+        state: "idle",
+        dailyUsage: [
+          expect.objectContaining({
+            botId: "bot-persisted",
+            metrics: expect.objectContaining({ activeMs: 120_000 }),
+          }),
+        ],
+      }),
+    ]);
+  });
+
+  it("recovers cleanly when reportAgentActivity rejects during syncDailyUsage without breaking later syncs", async () => {
+    let failFirst = true;
+    const h = makeUsageSyncHarness({
+      initialParentState: "running",
+      reportAgentActivityImpl: async () => {
+        if (failFirst) {
+          failFirst = false;
+          throw new Error("transient ws send failure");
+        }
+      },
+    });
+    const now = Date.now();
+    await h.telemetry.dailyTokenUsage.recordActiveDuration(
+      "bot-1",
+      now - 30_000,
+      now,
+      { backendId: "codex-cli", model: "gpt-5.4" },
+    );
+
+    h.telemetry.syncDailyUsage("bot-1");
+    await vi.waitFor(() => expect(failFirst).toBe(false));
+    await h.telemetry.sealAndDrain();
+    expect(h.sent).toHaveLength(0);
+
+    // A fresh telemetry controller after failure recovers cleanly; also test subsequent sync on same controller before seal:
+    let failOnce = true;
+    const h2 = makeUsageSyncHarness({
+      initialParentState: "running",
+      reportAgentActivityImpl: async () => {
+        if (failOnce) {
+          failOnce = false;
+          throw new Error("ws drop");
+        }
+      },
+    });
+    await h2.telemetry.dailyTokenUsage.recordActiveDuration(
+      "bot-1",
+      now - 60_000,
+      now,
+      { backendId: "codex-cli", model: "gpt-5.4" },
+    );
+    h2.telemetry.syncDailyUsage("bot-1");
+    await vi.waitFor(() => expect(failOnce).toBe(false));
+    await new Promise((r) => setTimeout(r, 10));
+    h2.telemetry.syncDailyUsage("bot-1");
+    await vi.waitFor(() => expect(h2.sent).toHaveLength(1));
+    expect(h2.sent[0]?.dailyUsage?.at(-1)?.metrics.activeMs).toBe(60_000);
   });
 });

@@ -387,7 +387,7 @@ describe("message send without follow flags & mark-based follow hints", () => {
     { argv: ["page", "-h"], match: /preview.*upload.*list.*delete.*@alook-rich-format\.md/s },
     { argv: ["page", "upload", "-h"], match: /16\s+MiB\s+compressed.*32\s+MiB\s+unpacked.*2,000\s+files/s },
     { argv: ["commit", "-h"], match: /10\s+KiB.*--no-reset.*@alook-memory\.md/s },
-    { argv: ["clone", "-h"], match: /max 5 active.*@alook-local-clones\.md.*One clone per task/s },
+    { argv: ["clone", "-h"], match: /max 32 active.*@alook-local-clones\.md.*One clone per task/s },
   ])("documents exact JSON schemas, scenarios, limits, and examples in $argv", async ({ argv, match }) => {
     await main(argv);
     expect(cap.lines().join("")).toMatch(match);

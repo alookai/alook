@@ -17,6 +17,7 @@ import type { DaemonAgentSession } from "../manager/index.js";
 
 export type CloneSessionEvent =
   | { type: "session_started"; externalSessionId: string }
+  | { type: "model_observed"; model: string }
   | { type: "turn_started" }
   | { type: "turn_activity" }
   | { type: "turn_completed" }
@@ -54,6 +55,7 @@ export interface CloneActivityChangeEvent {
   cloneHandle: string;
   cloneKey: string;
   backendId?: BuiltinBackendId | null;
+  model?: string | null;
 }
 
 export interface CloneTokenUsageEvent {
@@ -314,6 +316,7 @@ export function adaptDaemonSessionForClone(
                 && (!event.attribution || event.attribution.scope === "root")
               ) {
                 observedModel = event.observation.model;
+                emit({ type: "model_observed", model: observedModel });
               }
               break;
             case "token_usage": {

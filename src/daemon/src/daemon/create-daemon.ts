@@ -224,7 +224,19 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getManager: () => managerRef,
     onCloneActivityChange: (clone, working) => {
       selfSleepScheduler?.observeAgentActivity(clone.cloneKey, working);
+      void telemetry.activeRuntimeTracker.observeActivity(
+        clone.agentId,
+        working ? "running" : "idle",
+        {
+          backendId: clone.backendId ?? null,
+          model: clone.model ?? null,
+        },
+        clone.cloneKey,
+      );
       syncEffectiveActivity(clone.agentId, "clone", undefined, clone.backendId);
+      if (!working) {
+        telemetry.syncDailyUsage(clone.agentId);
+      }
     },
     onCloneTokenUsage: ({ agentId, backendId, usage, model, byModel, identity }) => {
       telemetry.recordTokenUsage({

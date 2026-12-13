@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import type { TokenUsageDelta, TokenUsageIdentity, TokenUsageModelDelta } from "@alook/agent-driver";
 import {
   DAILY_TOKEN_USAGE_MAX_BREAKDOWNS,
-  MAX_DAILY_ACTIVE_MS,
   calendarDayKeyDaysAgo,
   dayKeyInTimeZone,
   type DailyUsageBreakdownEntry,
@@ -25,6 +24,12 @@ export type { DailyUsageMetric, DailyUsageSnapshot } from "@alook/shared";
 export interface ActiveRuntimeAttribution {
   backendId?: string | null;
   model?: string | null;
+}
+
+export interface ActiveRuntimeSegment {
+  startMs: number;
+  endMs: number;
+  attribution?: ActiveRuntimeAttribution;
 }
 
 interface TokenUsageAttribution {
@@ -74,7 +79,7 @@ function isOptionalMetric(value: unknown): value is DailyUsageMetric | undefined
 function isActiveMsMetric(value: unknown): value is DailyUsageMetric | undefined {
   return value === undefined
     || value === null
-    || (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_DAILY_ACTIVE_MS);
+    || (typeof value === "number" && Number.isSafeInteger(value) && value >= 0);
 }
 
 function hasTokenMetrics(metrics: {
@@ -91,7 +96,7 @@ function hasTokenMetrics(metrics: {
 
 function addActiveMs(existing: DailyUsageMetric | undefined, deltaMs: number): number {
   const base = typeof existing === "number" ? existing : 0;
-  return Math.min(MAX_DAILY_ACTIVE_MS, base + deltaMs);
+  return Math.min(Number.MAX_SAFE_INTEGER, base + deltaMs);
 }
 
 export function splitIntervalByLocalDay(
@@ -411,9 +416,22 @@ export class DailyTokenUsageStore {
     endMs: number,
     attribution?: ActiveRuntimeAttribution,
   ): Promise<void> {
-    const start = Math.round(startMs);
-    const end = Math.round(endMs);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+    return this.recordActiveDurations(botId, [{ startMs, endMs, attribution }]);
+  }
+
+  recordActiveDurations(
+    botId: string,
+    segments: readonly ActiveRuntimeSegment[],
+  ): Promise<void> {
+    const normalized: Array<{ start: number; end: number; attribution?: ActiveRuntimeAttribution }> = [];
+    for (const segment of segments) {
+      const start = Math.round(segment.startMs);
+      const end = Math.round(segment.endMs);
+      if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+        normalized.push({ start, end, attribution: segment.attribution });
+      }
+    }
+    if (normalized.length === 0) {
       return Promise.resolve();
     }
     return this.enqueue(async () => {
@@ -422,7 +440,13 @@ export class DailyTokenUsageStore {
       const previous = this.data;
       this.data = structuredClone(previous);
       try {
-        if (this.applyActiveDuration(botId, start, end, attribution)) {
+        let changed = false;
+        for (const segment of normalized) {
+          if (this.applyActiveDuration(botId, segment.start, segment.end, segment.attribution)) {
+            changed = true;
+          }
+        }
+        if (changed) {
           await this.persist();
         }
       } catch (error) {
@@ -521,6 +545,25 @@ export class DailyTokenUsageStore {
       }
       this.data.sources[botId][identity.source] = { ranges: merged, day: saved && saved.day > day ? saved.day : day };
     }
+  }
+
+  trackedBotIds(): Promise<string[]> {
+    return this.enqueue(async () => {
+      await this.load();
+      await this.flushPending();
+      const at = this.now();
+      const timeZone = this.timeZone;
+      const usageDay = dayKeyInTimeZone(at, timeZone);
+      if (this.prune(at, timeZone)) await this.persist();
+      const oldestDay = oldestVisibleDay(usageDay);
+      const ids: string[] = [];
+      for (const [botId, snapshots] of Object.entries(this.data.bots)) {
+        if (snapshots.some((snapshot) => snapshot.day >= oldestDay && snapshot.day <= usageDay)) {
+          ids.push(botId);
+        }
+      }
+      return ids;
+    });
   }
 
   snapshots(botId: string): Promise<DailyUsageSnapshot[]> {

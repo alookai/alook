@@ -60,6 +60,8 @@ describe("syncWorkspaceGuides", () => {
     expect(openRootIdx).toBeGreaterThan(-1);
     expect(createCloneIdx).toBeGreaterThan(openRootIdx);
     expect(handoffIdx).toBeGreaterThan(createCloneIdx);
+    expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("(up to 32 active)");
+    expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).not.toContain("(up to 5 active)");
   });
 
   it("includes active everyday memory curation and retains commit reset workflow in alook-memory.md", () => {

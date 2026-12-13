@@ -46,7 +46,7 @@ export type AggregatedUsageDay = {
   estimatedCostPartial?: boolean
 }
 
-type BotUsageRankItem = {
+export type BotUsageRankItem = {
   id: string
   name: string
   image: string | null
@@ -361,29 +361,21 @@ function sliceUsageDays(days: BotUsageDay[], windowDays: UsageWindowDays): BotUs
 }
 
 function countTokenDataDays(days: readonly AggregatedUsageDay[]): number {
-  let count = 0
-  for (const day of days) {
-    if (!day.unavailable && day.total > 0) count += 1
-  }
-  return count
+  return days.filter((day) => !day.unavailable && day.total > 0).length
 }
 
 function countActiveTimeDataDays(days: readonly AggregatedUsageDay[]): number {
-  let count = 0
-  for (const day of days) {
-    if (!day.activeUnavailable && day.activeMs > 0) count += 1
-  }
-  return count
+  return days.filter((day) => !day.activeUnavailable && day.activeMs > 0).length
 }
 
 export function countEstimatedCostDataDays(days: readonly AggregatedUsageDay[]): number {
-  let count = 0
-  for (const day of days) {
-    if (day.estimatedCostUsd !== null && day.estimatedCostUsd !== undefined && day.estimatedCostUsd > 0) {
-      count += 1
-    }
-  }
-  return count
+  return days.filter((day) => day.estimatedCostUsd !== null && day.estimatedCostUsd !== undefined && day.estimatedCostUsd > 0).length
+}
+
+export function sortBotUsageByActiveTime(bots: readonly BotUsageRankItem[]): BotUsageRankItem[] {
+  return [...bots].sort(
+    (a, b) => b.activeMs - a.activeMs || b.total - a.total || a.name.localeCompare(b.name),
+  )
 }
 
 export function breakdownModelKey(backendId: string, model: string | null): string {

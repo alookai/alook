@@ -167,6 +167,7 @@ export class LocalCloneRuntime {
       wakeMainBot: (agentId, mainHandle) => this.wakeMainBot(agentId, mainHandle),
       hibernateEntry: (entry) => this.hibernateEntry(entry),
       onCloneIdle: (entry) => this.handleCloneIdle(entry),
+      onCloneModelObserved: (entry) => this.handleCloneModelObserved(entry),
       fallbackFromStaleResume: (entry) => this.fallbackFromStaleResume(entry),
       terminateCloneWithNotice: (agentId, handle, reasonText) =>
         this.terminateCloneWithNotice(agentId, handle, reasonText),
@@ -208,26 +209,38 @@ export class LocalCloneRuntime {
   activeModel(agentId: string): string | null {
     let fallback: string | null = null;
     for (const entry of this.entries.values()) {
-      if (entry.agentId !== agentId || entry.stopping || !entry.configuredModel) continue;
-      if (entry.busy) return entry.configuredModel;
-      fallback ??= entry.configuredModel;
+      const model = entry.observedModel ?? entry.configuredModel;
+      if (entry.agentId !== agentId || entry.stopping || !model) continue;
+      if (entry.busy) return model;
+      fallback ??= model;
     }
     return fallback;
   }
 
-  private setCloneWorking(entry: ActiveCloneEntry, working: boolean): void {
-    this.store.setCloneStatus(entry.agentId, entry.handle, working ? "working" : "idle");
-    if (entry.workingReported === working) return;
-    entry.workingReported = working;
+  private emitCloneActivity(entry: ActiveCloneEntry, working: boolean): void {
+    const model = entry.observedModel ?? entry.configuredModel;
     this.opts.onCloneActivityChange?.(
       {
         agentId: entry.agentId,
         cloneHandle: entry.handle,
         cloneKey: `clone:${entry.agentId}:${entry.handle}`,
         ...(entry.backendId ? { backendId: entry.backendId } : {}),
+        ...(model !== null ? { model } : {}),
       },
       working,
     );
+  }
+
+  private handleCloneModelObserved(entry: ActiveCloneEntry): void {
+    if (entry.stopping || !entry.workingReported) return;
+    this.emitCloneActivity(entry, true);
+  }
+
+  private setCloneWorking(entry: ActiveCloneEntry, working: boolean): void {
+    this.store.setCloneStatus(entry.agentId, entry.handle, working ? "working" : "idle");
+    if (entry.workingReported === working) return;
+    entry.workingReported = working;
+    this.emitCloneActivity(entry, working);
   }
 
   private async terminateCloneWithNotice(agentId: string, handle: string, reasonText: string): Promise<void> {
@@ -400,6 +413,7 @@ export class LocalCloneRuntime {
         session,
         backendId: session.backendId ?? null,
         configuredModel: session.configuredModel ?? null,
+        observedModel: null,
         ephemeralWorkDir: ephemeralWorkDir!,
         resumedFromSessionId: resumeSessionId ?? null,
         sessionEstablished: false,
