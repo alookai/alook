@@ -5,6 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest, NextResponse } from "next/server"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, createDb, queries } from "@alook/shared"
+import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "@/lib/session-account"
 
 const mocks = vi.hoisted(() => ({
   env: null as Env | null,
@@ -190,6 +191,10 @@ describe("Issue #364 Wave 1 hard D1-wave / D1-query / DO-RPC budget gates", () =
     }
     insertSession.run("sess-0", "tok-human-0", "human-0", futureIso, nowIso, nowIso)
     insertSession.run("sess-1", "tok-human-1", "human-1", futureIso, nowIso, nowIso)
+    insertUser.run("outsider", "Outsider", "outsider@budget.test", nowIso, nowIso, "9999", 0, null)
+    insertSession.run("sess-outsider", "tok-outsider", "outsider", futureIso, nowIso, nowIso)
+    const pastIso = new Date(Date.now() - 60_000).toISOString()
+    insertSession.run("sess-expired", "tok-expired", "human-0", pastIso, nowIso, nowIso)
     sqlite.prepare(
       `INSERT INTO community_server (id, name, discriminator, description, owner_id, created_at)
        VALUES ('srv-budget', 'Budget Server', '0001', '', 'human-0', ?)`,
@@ -286,6 +291,54 @@ describe("Issue #364 Wave 1 hard D1-wave / D1-query / DO-RPC budget gates", () =
          VALUES ('sess-1', 'tok-human-1', 'human-1', ?, ?, ?, NULL, NULL)`,
       ).run(futureIso, nowIso, nowIso)
     }
+
+    // Expired session returns 401 via 1 session LEFT JOIN user read (+ Better Auth's
+    // one-time expired-session DELETE cleanup); subsequent replay takes exact 1 wave / 1 query.
+    try {
+      budgeted.reset()
+      const expired = await handler(new NextRequest("https://budget.test/api/community/servers", {
+        headers: {
+          Cookie: signCookie("tok-expired"),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      }))
+      expect(expired.status).toBe(401)
+      expect(budgeted.counters.sqlLog[0]).toMatch(/left join "user"/i)
+      expect(budgeted.counters.sqlLog.some((s) => /^delete /i.test(s))).toBe(true)
+      expect(budgeted.counters.wsDoRpcs).toHaveLength(0)
+
+      budgeted.reset()
+      const expiredReplay = await handler(new NextRequest("https://budget.test/api/community/servers", {
+        headers: {
+          Cookie: signCookie("tok-expired"),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      }))
+      expect(expiredReplay.status).toBe(401)
+      expect(budgeted.counters.d1Waves).toBe(1)
+      expect(budgeted.counters.d1Queries).toBe(1)
+      expect(budgeted.counters.wsDoRpcs).toHaveLength(0)
+    } finally {
+      sqlite.prepare(
+        `INSERT OR REPLACE INTO session (id, token, userId, expiresAt, createdAt, updatedAt, ipAddress, userAgent)
+         VALUES ('sess-expired', 'tok-expired', 'human-0', ?, ?, ?, NULL, NULL)`,
+      ).run(new Date(Date.now() - 60_000).toISOString(), nowIso, nowIso)
+    }
+
+    // X-Alook-Session-Account mismatch returns 409 + mismatch header in exact 1 D1 wave / 1 query, 0 DO RPCs.
+    budgeted.reset()
+    const mismatch = await handler(new NextRequest("https://budget.test/api/community/servers", {
+      headers: {
+        Cookie: signCookie("tok-human-0"),
+        [SESSION_ACCOUNT_HEADER]: "human-1",
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+      },
+    }))
+    expect(mismatch.status).toBe(409)
+    expect(mismatch.headers.get(SESSION_ACCOUNT_MISMATCH_HEADER)).toBe("1")
+    expect(budgeted.counters.d1Waves).toBe(1)
+    expect(budgeted.counters.d1Queries).toBe(1)
+    expect(budgeted.counters.wsDoRpcs).toHaveLength(0)
   })
 
   it("cookieHumanAuthPolicy enforces exact 1 primary D1 wave/query, bypasses cookie cache off /api/community/*, and clears cookies on revoked/bot/deleted sessions", async () => {
@@ -382,6 +435,21 @@ describe("Issue #364 Wave 1 hard D1-wave / D1-query / DO-RPC budget gates", () =
     expect(cookielessRes.status).toBe(401)
     expect(cookielessRes.headers.getSetCookie()).toHaveLength(0)
 
+    // 4b. CSRF failure (cross-origin or non-POST) rejects with 403 before touching D1 (0 waves / 0 queries / 0 DO RPCs).
+    budgeted.reset()
+    const csrfBadOrigin = await handler(new NextRequest("https://budget.test/api/community/billing/portal", {
+      method: "POST",
+      headers: {
+        Origin: "https://evil.example",
+        Cookie: cachedCookieHeader,
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+      },
+    }))
+    expect(csrfBadOrigin.status).toBe(403)
+    expect(budgeted.counters.d1Waves).toBe(0)
+    expect(budgeted.counters.d1Queries).toBe(0)
+    expect(budgeted.counters.wsDoRpcs).toHaveLength(0)
+
     // 5. Real SQLite bot user (`isBot = 1` integer coerced to boolean true via JOIN) is rejected and cookies cleared.
     sqlite.prepare(
       `INSERT INTO session (id, token, userId, expiresAt, createdAt, updatedAt, ipAddress, userAgent)
@@ -430,8 +498,48 @@ describe("Issue #364 Wave 1 hard D1-wave / D1-query / DO-RPC budget gates", () =
       if (inactive.kind === "error") expect(inactive.response.status).toBe(401)
       expect(budgeted.counters.d1Waves).toBe(1)
       expect(budgeted.counters.d1Queries).toBe(1)
+      expect(budgeted.counters.wsDoRpcs).toHaveLength(0)
     } finally {
       sqlite.prepare("UPDATE community_bot_binding SET is_active = 1 WHERE user_id = 'bot-0'").run()
+    }
+
+    // Soft-deleted bot immediately rejects with 401 in exact 1 wave / 1 query.
+    sqlite.prepare("UPDATE user SET deletedAt = ? WHERE id = 'bot-0'").run(nowIso)
+    try {
+      budgeted.reset()
+      const deletedBot = await resolveBotActor(db, `Bearer ${runnerKeyBearer}`)
+      expect(deletedBot.kind).toBe("error")
+      if (deletedBot.kind === "error") expect(deletedBot.response.status).toBe(401)
+      expect(budgeted.counters.d1Waves).toBe(1)
+      expect(budgeted.counters.d1Queries).toBe(1)
+    } finally {
+      sqlite.prepare("UPDATE user SET deletedAt = NULL WHERE id = 'bot-0'").run()
+    }
+
+    // Soft-deleted bot owner immediately rejects with 401 in exact 1 wave / 1 query.
+    sqlite.prepare("UPDATE user SET deletedAt = ? WHERE id = 'human-0'").run(nowIso)
+    try {
+      budgeted.reset()
+      const deletedOwner = await resolveBotActor(db, `Bearer ${runnerKeyBearer}`)
+      expect(deletedOwner.kind).toBe("error")
+      if (deletedOwner.kind === "error") expect(deletedOwner.response.status).toBe(401)
+      expect(budgeted.counters.d1Waves).toBe(1)
+      expect(budgeted.counters.d1Queries).toBe(1)
+    } finally {
+      sqlite.prepare("UPDATE user SET deletedAt = NULL WHERE id = 'human-0'").run()
+    }
+
+    // Revoked runner key (revoked_at set) immediately rejects with 401 in exact 1 wave / 1 query.
+    sqlite.prepare("UPDATE community_agent_runner_key SET revoked_at = ? WHERE agent_id = 'bot-0'").run(nowIso)
+    try {
+      budgeted.reset()
+      const revokedKey = await resolveBotActor(db, `Bearer ${runnerKeyBearer}`)
+      expect(revokedKey.kind).toBe("error")
+      if (revokedKey.kind === "error") expect(revokedKey.response.status).toBe(401)
+      expect(budgeted.counters.d1Waves).toBe(1)
+      expect(budgeted.counters.d1Queries).toBe(1)
+    } finally {
+      sqlite.prepare("UPDATE community_agent_runner_key SET revoked_at = NULL WHERE agent_id = 'bot-0'").run()
     }
   })
 
@@ -465,5 +573,22 @@ describe("Issue #364 Wave 1 hard D1-wave / D1-query / DO-RPC budget gates", () =
       method: "POST",
       body: { serverId: "srv-budget" },
     })
+
+    // Non-member probe returns 403 in exact 2 D1 waves (1 auth + 1 caller-first roster seek) and 0 DO RPCs.
+    budgeted.reset()
+    const nonMemberRes = await getServerPresence(
+      new NextRequest("https://budget.test/api/community/servers/srv-budget/presence", {
+        method: "GET",
+        headers: {
+          Cookie: signCookie("tok-outsider"),
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      }),
+      { params: Promise.resolve({ id: "srv-budget" }) },
+    )
+    expect(nonMemberRes.status).toBe(403)
+    expect(budgeted.counters.d1Waves).toBe(2)
+    expect(budgeted.counters.d1Queries).toBe(2)
+    expect(budgeted.counters.wsDoRpcs).toHaveLength(0)
   })
 })

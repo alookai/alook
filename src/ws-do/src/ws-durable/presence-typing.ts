@@ -26,7 +26,7 @@ export {
 
 const MAX_FOCUSED_CHANNELS_PER_SOCKET = 4
 const BOT_PRESENCE_D1_CHUNK_SIZE = 1000
-const FOCUS_RENEW_INTERVAL_MS = 8 * 60 * 1000
+export const FOCUS_RENEW_INTERVAL_MS = 8 * 60 * 1000
 
 type PresenceSnapshotPayload = {
   onlineUserIds: readonly string[]

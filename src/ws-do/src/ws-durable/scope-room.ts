@@ -510,9 +510,11 @@ export async function handleScopeRoomFetch(
     const { room } = hydrated
     pruneStale(room.activeViewers, now)
     let onlineChanged = pruneStale(room.onlineUsers, now).length > 0
+    let becameOnline = false
     if (body.active) {
       room.activeViewers.set(body.userId, now)
       if (body.markOnline === true) {
+        becameOnline = !room.onlineUsers.has(body.userId)
         room.onlineUsers.set(body.userId, now)
         onlineChanged = true
       }
@@ -527,6 +529,16 @@ export async function handleScopeRoomFetch(
       await persistScopeRoomMap(context, SCOPE_ROOM_ONLINE_USERS_KEY, room.onlineUsers)
     }
     await scheduleScopeRoomAlarm(context, room)
+    if (becameOnline && room.activeViewers.size > 0) {
+      const recipients = [...room.activeViewers.keys()].filter((id) => id !== body.userId)
+      if (recipients.length > 0) {
+        await fanOutToRecipientsWithRelay(context, recipients, {
+          type: WS_EVENTS.PRESENCE_UPDATE,
+          userId: body.userId,
+          online: true,
+        })
+      }
+    }
     if (body.includeSnapshot !== true) {
       return Response.json({ ok: true })
     }
@@ -578,10 +590,25 @@ export async function handleScopeRoomFetch(
     const hydrated = await hydrateScopeRoomOr503(context, url.pathname)
     if (!hydrated.ok) return hydrated.response
     const { room } = hydrated
+    const viewersPruned = pruneStale(room.activeViewers, now).length > 0
     pruneStale(room.onlineUsers, now)
+    const becameOnline = !room.onlineUsers.has(body.userId)
     room.onlineUsers.set(body.userId, now)
     await persistScopeRoomMap(context, SCOPE_ROOM_ONLINE_USERS_KEY, room.onlineUsers)
+    if (viewersPruned) {
+      await persistScopeRoomMap(context, SCOPE_ROOM_ACTIVE_VIEWERS_KEY, room.activeViewers)
+    }
     await scheduleScopeRoomAlarm(context, room)
+    if (becameOnline && room.activeViewers.size > 0) {
+      const recipients = [...room.activeViewers.keys()].filter((id) => id !== body.userId)
+      if (recipients.length > 0) {
+        await fanOutToRecipientsWithRelay(context, recipients, {
+          type: WS_EVENTS.PRESENCE_UPDATE,
+          userId: body.userId,
+          online: true,
+        })
+      }
+    }
     return Response.json({ ok: true })
   }
 

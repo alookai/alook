@@ -1515,4 +1515,148 @@ describe("scope room coordination", () => {
     await userDo.fetch(new Request("http://internal/check-user-online?userId=user-0"))
     expect(await readRoomOnline("srv-2")).toEqual([])
   })
+
+  it("broadcasts online:true when presence-renew or focus(markOnline) resurrects a user after 30m alarm eviction, and restores immediately when Tab 2 opens while Tab 1 was idle >30m", async () => {
+    vi.useFakeTimers()
+    try {
+      const startMs = Date.UTC(2026, 11, 13, 14, 0, 0)
+      vi.setSystemTime(startMs)
+
+      const db = createCountingSqliteD1(openDbs as never)
+      seedServerWithMembers(db.sqlite, 3)
+
+      const deliveredToViewers: Array<{ target: string; body: Record<string, unknown> }> = []
+      const roomInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
+
+      const getRoom = (id: string) => {
+        let inst = roomInstances.get(id)
+        if (!inst) {
+          const { ctx } = createMockCtx()
+          inst = new WebSocketDurableObject(ctx, env)
+          roomInstances.set(id, inst)
+        }
+        return inst
+      }
+      const readRoomOnline = async (serverId: string) => {
+        const res = await getRoom(`room:server:${serverId}`).fetch(new Request("http://internal/room/online-users", { method: "POST" }))
+        return ((await res.json()) as { onlineUserIds: string[] }).onlineUserIds
+      }
+
+      const env = {
+        DB: db.d1,
+        WS_DO: {
+          idFromName: vi.fn((name: string) => name),
+          get: vi.fn((id: string) => ({
+            fetch: vi.fn(async (request: Request) => {
+              if (id.startsWith("room:")) return getRoom(id).fetch(request)
+              deliveredToViewers.push({ target: id, body: await request.clone().json() as Record<string, unknown> })
+              return Response.json({ sent: 1 })
+            }),
+          })),
+        },
+      } as unknown as Env
+
+      // Part 1: user-1 is evicted by 30m alarm while viewer user-2 stays fresh;
+      // subsequent /room/presence-renew must restore user-1 AND broadcast online:true to user-2.
+      const room = getRoom("room:server:srv-1")
+      await room.fetch(new Request("http://internal/room/presence-change", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-1", online: true }),
+      }))
+      vi.setSystemTime(startMs + 15 * 60_000)
+      await room.fetch(new Request("http://internal/room/focus", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-2", active: true, markOnline: true }),
+      }))
+
+      // Alarm evicts user-1 at t = 30m -> user-2 receives online:false.
+      vi.setSystemTime(startMs + 30 * 60_000)
+      deliveredToViewers.length = 0
+      await room.alarm()
+      expect(await readRoomOnline("srv-1")).toEqual(["user-2"])
+      expect(deliveredToViewers).toEqual([
+        { target: "user:user-2", body: expect.objectContaining({ type: WS_EVENTS.PRESENCE_UPDATE, userId: "user-1", online: false }) },
+      ])
+
+      // user-1's live socket resumes and sends /room/presence-renew -> must broadcast online:true to user-2.
+      deliveredToViewers.length = 0
+      await room.fetch(new Request("http://internal/room/presence-renew", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-1" }),
+      }))
+      expect((await readRoomOnline("srv-1")).sort()).toEqual(["user-1", "user-2"])
+      expect(deliveredToViewers).toEqual([
+        { target: "user:user-2", body: expect.objectContaining({ type: WS_EVENTS.PRESENCE_UPDATE, userId: "user-1", online: true }) },
+      ])
+
+      // Renewing an ALREADY-online user must NOT spam duplicate online:true broadcasts.
+      deliveredToViewers.length = 0
+      await room.fetch(new Request("http://internal/room/presence-renew", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-1" }),
+      }))
+      expect(deliveredToViewers).toEqual([])
+
+      // Focus with markOnline:true for an absent user also broadcasts online:true to other viewers.
+      deliveredToViewers.length = 0
+      await room.fetch(new Request("http://internal/room/focus", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-0", active: true, markOnline: true }),
+      }))
+      expect(deliveredToViewers).toEqual([
+        { target: "user:user-2", body: expect.objectContaining({ type: WS_EVENTS.PRESENCE_UPDATE, userId: "user-0", online: true }) },
+      ])
+
+      // Part 2: Tab 1 authenticates for user-0, sits backgrounded > 30m (evicted by alarm),
+      // then Tab 2 authenticates while Tab 1 is still open -> user-0 must immediately be
+      // restored in room:server:srv-1 AND broadcast online:true to active viewer user-2.
+      const { ctx: userCtx, webSockets } = createMockCtx()
+      const userDo = new WebSocketDurableObject(userCtx, env)
+      const tab1Start = startMs + 31 * 60_000
+      vi.setSystemTime(tab1Start)
+      const tab1 = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
+      webSockets.push(tab1)
+      await userDo.webSocketMessage(
+        tab1 as unknown as WebSocket,
+        JSON.stringify({ type: "auth", token: "token-0", communityContract: BUSINESS_SCHEMA_VERSION }),
+      )
+      await vi.advanceTimersByTimeAsync(10)
+      expect(await readRoomOnline("srv-1")).toContain("user-0")
+
+      // Keep viewer user-2 fresh at t+15m, while Tab 1 stays backgrounded without pinging.
+      vi.setSystemTime(tab1Start + 15 * 60_000)
+      await room.fetch(new Request("http://internal/room/focus", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-2", active: true, markOnline: true }),
+      }))
+
+      // At t+31m, alarm evicts idle user-0 (even though Tab 1 socket is still open in userDo).
+      vi.setSystemTime(tab1Start + 31 * 60_000)
+      await room.alarm()
+      expect(await readRoomOnline("srv-1")).not.toContain("user-0")
+
+      // Now Tab 2 opens and authenticates while Tab 1 is still open -> must NOT skip online transition!
+      deliveredToViewers.length = 0
+      const tab2 = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
+      webSockets.push(tab2)
+      await userDo.webSocketMessage(
+        tab2 as unknown as WebSocket,
+        JSON.stringify({ type: "auth", token: "token-0", communityContract: BUSINESS_SCHEMA_VERSION }),
+      )
+      await vi.advanceTimersByTimeAsync(10)
+      expect(await readRoomOnline("srv-1")).toContain("user-0")
+      expect(deliveredToViewers).toContainEqual({
+        target: "user:user-2",
+        body: expect.objectContaining({ type: WS_EVENTS.PRESENCE_UPDATE, userId: "user-0", online: true }),
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

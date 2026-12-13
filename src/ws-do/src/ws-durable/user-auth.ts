@@ -20,6 +20,7 @@ import type {
   WsDurableContext,
 } from "./internal"
 import {
+  FOCUS_RENEW_INTERVAL_MS,
   enqueueUserPresenceTransition,
   evictRevokedFocusForControlEvents,
   handleClientFocusSet,
@@ -341,7 +342,8 @@ export async function handleWebSocketMessage(
       ws.close(1008, "Unauthorized")
       return
     }
-    const wasOnline = countAuthenticatedUserConnections(context, userId) > 0
+    const now = Date.now()
+    const hasFreshOnlineConnection = hasFreshAuthenticatedUserConnection(context, userId, now)
     if (msg.communityContract !== BUSINESS_SCHEMA_VERSION
       || (state?.type === "user" && state.authenticated && state.communityContract !== BUSINESS_SCHEMA_VERSION)) {
       ws.send(JSON.stringify({ type: "auth.error", error: "Unsupported community contract", communityContract: BUSINESS_SCHEMA_VERSION }))
@@ -355,18 +357,18 @@ export async function handleWebSocketMessage(
       targetUserId,
       authenticated: true,
       sessionId: identity.sessionId,
-      sessionValidUntil: Math.min(Date.now() + USER_SESSION_CHECK_INTERVAL_MS, Date.parse(identity.expiresAt)),
+      sessionValidUntil: Math.min(now + USER_SESSION_CHECK_INTERVAL_MS, Date.parse(identity.expiresAt)),
       name,
       discriminator,
       communityContract,
-      focusRenewedAt: Date.now(),
+      focusRenewedAt: now,
       ...(state?.type === "user" && state.communityDeliveryProgress
         ? { communityDeliveryProgress: state.communityDeliveryProgress }
         : {}),
     } as ConnectionState)
     context.log.debug("websocket authenticated", { userId })
     ws.send(JSON.stringify({ type: "auth.ok", communityContract }))
-    if (!wasOnline) {
+    if (!hasFreshOnlineConnection) {
       retainBackground(context, enqueueUserPresenceTransition(context, userId, true, ws))
     }
     retainBackground(context, sendPresenceSnapshot(context, ws, userId))
@@ -758,15 +760,20 @@ function invalidateMismatchedUserSocket(
   } catch { }
 }
 
-function countAuthenticatedUserConnections(context: WsDurableContext, userId: string): number {
-  let count = 0
-  for (const ws of context.ctx.getWebSockets()) {
+function hasFreshAuthenticatedUserConnection(
+  context: WsDurableContext,
+  userId: string,
+  now: number,
+): boolean {
+  return context.ctx.getWebSockets().some((ws) => {
     const state = ws.deserializeAttachment() as ConnectionState
-    if (state?.type === "user" && state.authenticated && state.userId === userId) {
-      count++
-    }
-  }
-  return count
+    return state?.type === "user"
+      && state.authenticated
+      && state.userId === userId
+      && typeof state.focusRenewedAt === "number"
+      && state.focusRenewedAt > 0
+      && now - state.focusRenewedAt < FOCUS_RENEW_INTERVAL_MS
+  })
 }
 
 function hasOtherAuthenticatedUserConnection(

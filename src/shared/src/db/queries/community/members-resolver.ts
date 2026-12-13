@@ -1,4 +1,4 @@
-import { aliasedTable, and, asc, eq, exists, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { aliasedTable, and, asc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   communityChannel,
   communityServerMember,
@@ -356,12 +356,12 @@ export type ServerPresenceRoster = {
 /**
  * Scope-first single-query server presence roster for `GET /servers/[id]/presence`.
  *
- * Enforces caller membership via an uncorrelated `EXISTS` seek on
- * `uq_server_member_server_user(server_id, user_id)` so non-members read 0
- * member rows and receive `null` (-> 403). For authorized members (who are
- * guaranteed to have >= 1 member row in the server), returns at most `cap`
- * member IDs split into human IDs (checked against `room:server:<id>`) and
- * D1-authoritative bot online/offline IDs in one D1 round trip.
+ * Drives from `caller_membership` via covering unique index
+ * `uq_server_member_server_user(server_id, user_id)` FIRST so non-members halt
+ * with 0 member rows read and receive `null` (-> 403). For authorized members
+ * (who are guaranteed to have >= 1 member row in the server), returns at most
+ * `cap` member IDs split into human IDs (checked against `room:server:<id>`)
+ * and D1-authoritative bot online/offline IDs in one D1 round trip.
  */
 export async function getServerPresenceRoster(
   db: Database,
@@ -370,7 +370,17 @@ export async function getServerPresenceRoster(
   cap = PRESENCE_MEMBER_CAP,
 ): Promise<ServerPresenceRoster | null> {
   const callerMembership = aliasedTable(communityServerMember, "caller_membership");
-  const rows = await db
+  type PresenceRosterRow = {
+    userId: string;
+    isBot: boolean | null;
+    deletedAt: string | null;
+    botBindingIsActive: boolean | null;
+    machineStatus: string | null;
+  };
+  // Drive from `caller_membership` via covering unique index
+  // `(server_id, user_id)` FIRST so non-member probes halt immediately with
+  // 0 member rows read (rather than scanning all N members via EXISTS).
+  const rows = (await db
     .select({
       userId: communityServerMember.userId,
       isBot: user.isBot,
@@ -378,7 +388,11 @@ export async function getServerPresenceRoster(
       botBindingIsActive: communityBotBinding.isActive,
       machineStatus: communityMachine.status,
     })
-    .from(communityServerMember)
+    .from(callerMembership)
+    .innerJoin(
+      communityServerMember,
+      eq(communityServerMember.serverId, callerMembership.serverId),
+    )
     .leftJoin(user, eq(user.id, communityServerMember.userId))
     .leftJoin(
       communityBotBinding,
@@ -393,21 +407,11 @@ export async function getServerPresenceRoster(
     )
     .where(
       and(
-        eq(communityServerMember.serverId, serverId),
-        exists(
-          db
-            .select({ one: sql<number>`1` })
-            .from(callerMembership)
-            .where(
-              and(
-                eq(callerMembership.serverId, serverId),
-                eq(callerMembership.userId, callerUserId),
-              ),
-            ),
-        ),
+        eq(callerMembership.serverId, serverId),
+        eq(callerMembership.userId, callerUserId),
       ),
     )
-    .limit(cap + 1);
+    .limit(cap + 1)) as PresenceRosterRow[];
 
   if (rows.length === 0) return null;
 
