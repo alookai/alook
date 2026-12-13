@@ -11,6 +11,7 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
+import { runBatch } from "../../batch";
 import { nanoid } from "nanoid";
 import { D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
@@ -19,7 +20,7 @@ import { withUniqueDiscriminator } from "../user";
 import { parseNameAndTag } from "../../../lib/discriminator";
 import { notificationEligibleSql } from "./notification-eligibility";
 import { channelReadableSql } from "./channel";
-import { readServerRailSnapshot } from "./server-rail";
+import { buildServerRailSnapshotStatements, projectServerRailSnapshot } from "./server-rail";
 import { sortServerRailRows } from "../../../community/server-rail";
 
 export async function createServer(
@@ -386,7 +387,7 @@ export async function listUserServers(db: Database, userId: string) {
     .groupBy(communityChannel.serverId)
     .as("mention_counts");
 
-  const rows = await db
+  const serversQuery = db
     .select({
       id: communityServer.id,
       name: communityServer.name,
@@ -401,12 +402,12 @@ export async function listUserServers(db: Database, userId: string) {
       theme: communityServer.theme,
       createdAt: communityServer.createdAt,
       role: communityServerMember.role,
-      memberId: communityServerMember.id,
+      memberId: sql<string>`${communityServerMember.id}`.as("member_id"),
       // COALESCE has no ORM operator in this Drizzle version — the LEFT JOIN
       // yields NULL for servers with zero unread mentions. Wrap the aggregate
       // column with a narrow `sql` cast so the client always receives a
       // number, never NULL.
-      mentions: sql<number>`COALESCE(${mentionCounts.mentions}, 0)`.mapWith(Number),
+      mentions: sql<number>`COALESCE(${mentionCounts.mentions}, 0)`.mapWith(Number).as("mentions"),
     })
     .from(communityServer)
     .innerJoin(
@@ -418,7 +419,52 @@ export async function listUserServers(db: Database, userId: string) {
     )
     .leftJoin(mentionCounts, eq(mentionCounts.serverId, communityServer.id))
     .orderBy(asc(communityServerMember.joinedAt), asc(communityServer.id));
-  return sortServerRailRows(await readServerRailSnapshot(db, userId), rows);
+  const [memberships, folders, items, rail] = buildServerRailSnapshotStatements(db, userId);
+  const [rows, membershipRows, folderRows, itemRows, railRows] = await runBatch(db, [
+    serversQuery,
+    memberships,
+    folders,
+    items,
+    rail,
+  ]);
+  return sortServerRailRows(
+    projectServerRailSnapshot([membershipRows, folderRows, itemRows, railRows]),
+    rows,
+  );
+}
+
+export function buildUserServerSummariesByIdsQuery(
+  db: Database,
+  userId: string,
+  uniqueIds: readonly string[],
+) {
+  return db
+    .select({
+      id: communityServer.id,
+      name: communityServer.name,
+      discriminator: communityServer.discriminator,
+      description: communityServer.description,
+      icon: communityServer.icon,
+      official: communityServer.official,
+      ownerId: communityServer.ownerId,
+      invitePolicy: communityServer.invitePolicy,
+      privateChannelCreatePolicy: communityServer.privateChannelCreatePolicy,
+      defaultNotificationLevel: communityServer.defaultNotificationLevel,
+      theme: communityServer.theme,
+      createdAt: communityServer.createdAt,
+      role: communityServerMember.role,
+      memberId: sql<string>`${communityServerMember.id}`.as("member_id"),
+    })
+    .from(communityServer)
+    .innerJoin(
+      communityServerMember,
+      and(
+        eq(communityServerMember.serverId, communityServer.id),
+        eq(communityServerMember.userId, userId),
+      ),
+    )
+    .where(inArray(communityServer.id, jsonTextSet(db, uniqueIds)))
+    .orderBy(asc(communityServerMember.joinedAt), asc(communityServer.id));
 }
 
 export async function listUserServerSummariesByIds(
@@ -428,37 +474,18 @@ export async function listUserServerSummariesByIds(
 ) {
   const uniqueIds = [...new Set(serverIds.filter((id) => id.length > 0))];
   if (uniqueIds.length === 0) return [];
-  const [rows, rail] = await Promise.all([
-    db
-      .select({
-        id: communityServer.id,
-        name: communityServer.name,
-        discriminator: communityServer.discriminator,
-        description: communityServer.description,
-        icon: communityServer.icon,
-        official: communityServer.official,
-        ownerId: communityServer.ownerId,
-        invitePolicy: communityServer.invitePolicy,
-        privateChannelCreatePolicy: communityServer.privateChannelCreatePolicy,
-        defaultNotificationLevel: communityServer.defaultNotificationLevel,
-        theme: communityServer.theme,
-        createdAt: communityServer.createdAt,
-        role: communityServerMember.role,
-        memberId: communityServerMember.id,
-      })
-      .from(communityServer)
-      .innerJoin(
-        communityServerMember,
-        and(
-          eq(communityServerMember.serverId, communityServer.id),
-          eq(communityServerMember.userId, userId),
-        ),
-      )
-      .where(inArray(communityServer.id, jsonTextSet(db, uniqueIds)))
-      .orderBy(asc(communityServerMember.joinedAt), asc(communityServer.id)),
-    readServerRailSnapshot(db, userId),
+  const [memberships, folders, items, rail] = buildServerRailSnapshotStatements(db, userId);
+  const [rows, membershipRows, folderRows, itemRows, railRows] = await runBatch(db, [
+    buildUserServerSummariesByIdsQuery(db, userId, uniqueIds),
+    memberships,
+    folders,
+    items,
+    rail,
   ]);
-  return sortServerRailRows(rail, rows);
+  return sortServerRailRows(
+    projectServerRailSnapshot([membershipRows, folderRows, itemRows, railRows]),
+    rows,
+  );
 }
 
 /**

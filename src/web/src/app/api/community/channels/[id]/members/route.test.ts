@@ -151,7 +151,7 @@ describe("GET /channels/[id]/members", () => {
     expect(res.status).toBe(200)
     expect((await res.json()).members.map((member: { userId: string }) => member.userId)).toEqual(["u1"])
     expect(mockResolveScopeMembers).toHaveBeenCalledTimes(1)
-    expect(mockGetChannelForMember).toHaveBeenCalledTimes(3)
+    expect(mockGetChannelForMember).toHaveBeenCalledTimes(2)
   })
 
   it("rethrows a non-BUSY scope-resolution failure without retrying", async () => {

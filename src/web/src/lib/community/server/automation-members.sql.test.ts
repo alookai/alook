@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import { createCommunitySqliteDb } from "@/test/community-sqlite-db"
 const state = vi.hoisted(() => ({ db: null as unknown }))
-vi.mock("@/lib/db", () => ({ getPrimaryDb: () => state.db }))
+vi.mock("@/lib/db", () => ({ getDb: () => state.db, getPrimaryDb: () => state.db }))
 import { readAutomationMembers } from "./automation-read.server"
 const fixtures: ReturnType<typeof createCommunitySqliteDb>[] = []
 afterEach(() => { for (const fixture of fixtures.splice(0)) fixture.sqlite.close() })

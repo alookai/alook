@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { NextRequest, NextResponse } from "next/server"
 const mocks = vi.hoisted(() => ({ actor: { kind: "bot", userId: "creator", ownerUserId: "owner" }, list: vi.fn(), own: vi.fn(), remove: vi.fn(), register: vi.fn(), registerDoc: vi.fn(), fetch: vi.fn(), coverDelete: vi.fn(), coverHead: vi.fn(), env: { DB: {}, ALOOK_PAGE_ORIGIN: "https://pages.invalid", ALOOK_PAGE_SERVICE_KEY: "test-secret-at-least-32-characters", ALOOK_PAGE_HOST: {}, COMMUNITY_MEDIA: {} } }))
-vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({}) }))
+vi.mock("@/lib/db", () => ({ getDb: () => ({}), getPrimaryDb: () => ({}) }))
 vi.mock("@/lib/middleware/community-actor", () => ({
   communityActorPolicy: () => ({ resolve: async () => ({ context: { actor: mocks.actor, env: mocks.env } }) }),
   requireBot: (actor: { kind: string }) => actor.kind === "bot" ? { ok: true, bot: mocks.actor } : { ok: false, response: NextResponse.json({ error: "forbidden" }, { status: 403 }) },

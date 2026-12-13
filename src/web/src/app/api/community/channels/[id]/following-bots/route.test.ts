@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 
 const mockGetPrimaryDb = vi.fn(() => ({}))
-vi.mock("@/lib/db", () => ({ getPrimaryDb: (...args: unknown[]) => mockGetPrimaryDb(...args) }))
+vi.mock("@/lib/db", () => ({
+  getDb: (...args: unknown[]) => mockGetPrimaryDb(...args),
+  getPrimaryDb: (...args: unknown[]) => mockGetPrimaryDb(...args),
+}))
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "user_1" }))
 
 const mockRequireMessageSurfaceAccess = vi.fn()

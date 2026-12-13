@@ -150,26 +150,32 @@ test("My Bots Triggers sheet separates IM and Webhooks tabs, delivers signed Git
     },
     body: payload,
   })
-  expect(ingestResponse.status).toBe(200)
-  const ingestJson = (await ingestResponse.json()) as { ok: boolean; delivered?: boolean; deliveryId?: string }
-  expect(ingestJson).toMatchObject({ ok: true, delivered: true })
+  expect(ingestResponse.status).toBe(202)
+  const ingestJson = (await ingestResponse.json()) as { ok: boolean; queued?: boolean; deliveryId?: string }
+  expect(ingestJson).toMatchObject({ ok: true, queued: true })
+  expect(typeof ingestJson.deliveryId).toBe("string")
 
   await expect.poll(() => receivedAgentEvents.filter((ev) => ev.agentId === botId).length).toBe(1)
   expect(receivedAgentEvents[0]?.prompt).toContain("[External Webhook Notification]")
   expect(receivedAgentEvents[0]?.prompt).toContain("alookai/alook")
 
-  const duplicateResponse = await fetch(webhookUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-GitHub-Event": "workflow_run",
-      "X-GitHub-Delivery": deliveryHeader,
-      "X-Hub-Signature-256": signGitHubBody(signingSecret, payload),
-    },
-    body: payload,
-  })
-  expect(duplicateResponse.status).toBe(200)
-  expect(await duplicateResponse.json()).toMatchObject({ ok: true, duplicate: true })
+  await expect
+    .poll(async () => {
+      const duplicateResponse = await fetch(webhookUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-GitHub-Event": "workflow_run",
+          "X-GitHub-Delivery": deliveryHeader,
+          "X-Hub-Signature-256": signGitHubBody(signingSecret, payload),
+        },
+        body: payload,
+      })
+      const body = (await duplicateResponse.json()) as { ok?: boolean; duplicate?: boolean; queued?: boolean }
+      return { status: duplicateResponse.status, ok: body.ok, duplicate: body.duplicate }
+    })
+    .toEqual({ status: 200, ok: true, duplicate: true })
+  expect(receivedAgentEvents.filter((ev) => ev.agentId === botId)).toHaveLength(1)
 
   await credsPanel.getByRole("button", { name: "Done" }).click()
   await alice.page.getByRole("button", { name: "I've saved them" }).click()
@@ -472,8 +478,8 @@ test("IM Triggers support Slack allowlist -> one-click Allow -> NDJSON wake -> A
     },
     body: okBody,
   })
-  expect(okRes.status).toBe(200)
-  expect(await okRes.json()).toMatchObject({ ok: true, delivered: true })
+  expect(okRes.status).toBe(202)
+  expect(await okRes.json()).toMatchObject({ ok: true, queued: true })
 
   await expect.poll(() => receivedAgentEvents.filter((ev) => ev.agentId === botId).length).toBe(1)
   const wakePrompt = receivedAgentEvents[0]?.prompt ?? ""

@@ -46,7 +46,7 @@ function req(headers: Record<string, string> = {}): NextRequest {
 describe("GET /api/community/friends/blocked", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({ userId: "owner_1", machineId: "m_1", agentId: "bot_zoe" })
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({ userId: "owner_1", machineId: "m_1", agentId: "bot_zoe", botUser: { isBot: true, deletedAt: null }, binding: { machineId: "m_1", isActive: true } })
     mockGetUserInternal.mockResolvedValue({ id: "bot_zoe", isBot: true, deletedAt: null, ownerUserId: "owner_1" })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", runtime: "claude", isActive: true })
   })

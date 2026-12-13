@@ -401,4 +401,79 @@ describe("ws-do router", () => {
       ])
     })
   })
+
+  describe("POST /presence/server", () => {
+    it("reads online user IDs in a single room:server DO RPC without touching D1", async () => {
+      const sharedMocks = getSharedMocks()
+      sharedMocks.createDb.mockClear()
+      const dbPrepareSpy = vi.fn()
+      const dbWithSessionSpy = vi.fn()
+      const dbBatchSpy = vi.fn()
+      const dbExecSpy = vi.fn()
+      const envWithDbSpy = {
+        ...env,
+        DB: { prepare: dbPrepareSpy, withSession: dbWithSessionSpy, batch: dbBatchSpy, exec: dbExecSpy },
+      }
+      doMock.stubFetch.mockResolvedValueOnce(
+        Response.json({ ok: true, onlineUserIds: ["u1", "u2", "u1"] }),
+      )
+
+      const res = await handler.fetch(new Request("http://localhost/presence/server", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ serverId: "srv-1" }),
+      }), envWithDbSpy as any)
+
+      expect(res.status).toBe(200)
+      await expect(res.json()).resolves.toEqual({ onlineUserIds: ["u1", "u2"] })
+      expect(doMock.idFromName).toHaveBeenCalledExactlyOnceWith("room:server:srv-1")
+      expect(doMock.stubFetch).toHaveBeenCalledTimes(1)
+      expect(sharedMocks.createDb).not.toHaveBeenCalled()
+      expect(dbPrepareSpy).not.toHaveBeenCalled()
+      expect(dbWithSessionSpy).not.toHaveBeenCalled()
+      expect(dbBatchSpy).not.toHaveBeenCalled()
+      expect(dbExecSpy).not.toHaveBeenCalled()
+      const [roomReq] = doMock.stubFetch.mock.calls[0] as [Request]
+      expect(new URL(roomReq.url).pathname).toBe("/room/online-users")
+      expect(roomReq.method).toBe("POST")
+    })
+
+    it.each([
+      ["invalid json", "not-json"],
+      ["missing serverId", JSON.stringify({})],
+      ["empty serverId", JSON.stringify({ serverId: "" })],
+      ["non-string serverId", JSON.stringify({ serverId: 123 })],
+    ])("returns 400 on %s", async (_label, body) => {
+      const res = await handler.fetch(new Request("http://localhost/presence/server", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      }), env as any)
+      expect(res.status).toBe(400)
+      expect(doMock.stubFetch).not.toHaveBeenCalled()
+    })
+
+    it("returns 503 when room:server DO fails, returns non-OK, or returns malformed body", async () => {
+      doMock.stubFetch.mockRejectedValueOnce(new Error("do down"))
+      expect((await handler.fetch(new Request("http://localhost/presence/server", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ serverId: "srv-1" }),
+      }), env as any)).status).toBe(503)
+
+      doMock.stubFetch.mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
+      expect((await handler.fetch(new Request("http://localhost/presence/server", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ serverId: "srv-1" }),
+      }), env as any)).status).toBe(503)
+
+      doMock.stubFetch.mockResolvedValueOnce(Response.json({ ok: true, onlineUserIds: [42] }))
+      expect((await handler.fetch(new Request("http://localhost/presence/server", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ serverId: "srv-1" }),
+      }), env as any)).status).toBe(503)
+    })
+  })
 })

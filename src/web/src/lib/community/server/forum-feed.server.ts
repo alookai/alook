@@ -12,16 +12,34 @@ export async function readCommunityForumRows(
     includes: ReadonlySet<string>
   },
 ) {
-  const pinnedRows = input.userId && input.tag !== FORUM_ARCHIVE_TAG
-    ? await queries.communityThreadPin.listPinnedThreadsInParent(db, input.userId, channelId, { tag: input.tag ?? null })
-    : []
+  const shouldReadPins = Boolean(input.userId && input.tag !== FORUM_ARCHIVE_TAG)
+  const maxDefaultPinned = shouldReadPins ? (queries.communityThreadPin.THREAD_PIN_MAX_PER_PARENT ?? 5) : 0
+  const initialLimit = input.pageSize + maxDefaultPinned + 1
+  const [pinnedRows, initialRows] = await Promise.all([
+    shouldReadPins
+      ? queries.communityThreadPin.listPinnedThreadsInParent(db, input.userId!, channelId, { tag: input.tag ?? null })
+      : Promise.resolve([]),
+    queries.communityThread.listForumThreadsByCreatedAt(db, {
+      parentChannelId: channelId,
+      ...(input.tag ? { tag: input.tag } : {}),
+      ...(input.cursor ? { cursor: input.cursor } : {}),
+      limit: initialLimit,
+    }),
+  ])
   const pinnedIds = new Set(pinnedRows.map((row) => row.id))
-  const rows = await queries.communityThread.listForumThreadsByCreatedAt(db, {
-    parentChannelId: channelId,
-    ...(input.tag ? { tag: input.tag } : {}),
-    ...(input.cursor ? { cursor: input.cursor } : {}),
-    limit: input.pageSize + pinnedIds.size + 1,
-  })
+  let rows = initialRows
+  if (
+    pinnedIds.size > maxDefaultPinned
+    && rows.length === initialLimit
+    && rows.filter((row) => !pinnedIds.has(row.id)).length <= input.pageSize
+  ) {
+    rows = await queries.communityThread.listForumThreadsByCreatedAt(db, {
+      parentChannelId: channelId,
+      ...(input.tag ? { tag: input.tag } : {}),
+      ...(input.cursor ? { cursor: input.cursor } : {}),
+      limit: input.pageSize + pinnedIds.size + 1,
+    })
+  }
   const ordinaryAll = pinnedIds.size > 0
     ? rows.filter((row) => !pinnedIds.has(row.id))
     : rows

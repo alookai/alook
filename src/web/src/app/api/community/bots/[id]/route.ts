@@ -216,7 +216,7 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
     }
     if (!wrote) return writeError("runtime binding disappeared before persistence", 409)
     runtimeConfigRevision = wrote.runtimeConfigRevision
-    await broadcastToUserSafe(ctx.userId, { type: WS_EVENTS.BOT_MODEL_CHANGED, botId: id, runtimeConfigRevision })
+    void broadcastToUserSafe(ctx.userId, { type: WS_EVENTS.BOT_MODEL_CHANGED, botId: id, runtimeConfigRevision })
     const config = makeRuntimeConfig({
       runtime: targetRuntime,
       model: resolveModelConfig(storedModel),

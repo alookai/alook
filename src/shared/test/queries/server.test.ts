@@ -441,7 +441,7 @@ function createListServersMock(finalRows: unknown[]) {
   };
 
   const db: any = {
-    batch: async () => [finalRows.map((row: any) => ({ serverId: row.id })), [], [], []],
+    batch: async () => [finalRows, finalRows.map((row: any) => ({ serverId: row.id })), [], [], []],
     select(fields: unknown) {
       selectChains.push({
         fields,

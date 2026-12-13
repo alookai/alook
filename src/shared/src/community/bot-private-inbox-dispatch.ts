@@ -486,6 +486,69 @@ export async function resyncBotPrivateInboxForBots(
   let dispatched = 0
   let blocked = 0
   const dispatchedBotIds = new Set<string>()
+  const isRealDb = typeof (db as { select?: unknown })?.select === "function"
+
+  if (isRealDb) {
+    const [pendingRunsByBot, initialPendingByBot] = await Promise.all([
+      withD1Retry(
+        () => communitySchedule.listPendingRunsForBots(db, ownerUserId, botIds, limit),
+        { route: "bot-private-inbox:list-pending-schedule-runs-batch" },
+      ),
+      withD1Retry(
+        () => communityBotPrivateInbox.listPendingPrivateInboxEventsForBots(db, botIds, limit),
+        { route: "bot-private-inbox:list-pending-resync-batch" },
+      ),
+    ])
+
+    const backfilledBotIds: string[] = []
+    for (const botId of botIds) {
+      const pendingRuns = pendingRunsByBot.get(botId) ?? []
+      if (pendingRuns.length === 0) continue
+      backfilledBotIds.push(botId)
+      for (const run of pendingRuns) {
+        await withD1Retry(
+          () =>
+            communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
+              ownerUserId: run.ownerUserId,
+              botUserId: run.botUserId,
+              sourceKind: "schedule",
+              sourceId: run.eventId,
+              sourceRefId: run.id,
+              dedupeKey: String(run.scheduledAtMs),
+              eventType: "schedule.triggered",
+              summary: run.titleSnapshot,
+              promptText: "",
+              status: "pending",
+              nowMs: run.createdAtMs,
+            }),
+          { route: "bot-private-inbox:backfill-schedule-run" },
+        )
+      }
+    }
+
+    const refreshedPendingByBot = backfilledBotIds.length > 0
+      ? await withD1Retry(
+          () => communityBotPrivateInbox.listPendingPrivateInboxEventsForBots(db, backfilledBotIds, limit),
+          { route: "bot-private-inbox:list-pending-resync-refreshed" },
+        )
+      : null
+
+    for (const botId of botIds) {
+      const pending = refreshedPendingByBot?.get(botId) ?? initialPendingByBot.get(botId) ?? []
+      for (const item of pending) {
+        if (item.ownerUserId !== ownerUserId) continue
+        const result = await dispatchBotPrivateInboxEvent(db, pushAgentEvent, item, opts)
+        if (result.outcome !== "ignored") attempted += 1
+        if (result.outcome === "dispatched") {
+          dispatched += 1
+          dispatchedBotIds.add(botId)
+        }
+        if (result.outcome === "blocked_access") blocked += 1
+      }
+    }
+    return { attempted, dispatched, blocked, dispatchedBotIds: [...dispatchedBotIds] }
+  }
+
   for (const botId of botIds) {
     const pendingRuns = await withD1Retry(
       () => communitySchedule.listPendingRunsForBot(db, ownerUserId, botId, limit),

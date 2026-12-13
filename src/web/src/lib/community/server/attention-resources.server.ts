@@ -3,11 +3,20 @@ import {
   CommunityCategoryResourceSchema, CommunityChannelMembershipResourceSchema, CommunityResourceBundleSchema, CommunityServerResourceSchema, communityChannelResourceFromStorage, isServerOwner, queries,
   withD1Retry, type CommunityResourceBundle, type AccountAttentionProjection, type AccountAttentionSnapshot, type Database,
 } from "@alook/shared"
-import { loadApiMessageContext, mapMessageForApi } from "./message-payload.server"
+import { loadApiMessageContext, mapMessageForApi, type MessagePayloadRow, type PrefetchedMessageContext } from "./message-payload.server"
 import { serverIconUrl } from "../storage"
 import { readCommunityResourceProfiles } from "./resource-profiles.server"
 
-export async function hydrateAttentionResources(db: Database, viewerId: string, projection: AccountAttentionProjection, includeCategories = false): Promise<AccountAttentionSnapshot> {
+export type PrefetchedBundleChannel = NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannel>>>
+export type PrefetchedBundleMessage = MessagePayloadRow & { channelId: string }
+
+export async function hydrateAttentionResources(
+  db: Database,
+  viewerId: string,
+  projection: AccountAttentionProjection,
+  includeCategories = false,
+  prefetchedChannels?: readonly PrefetchedBundleChannel[],
+): Promise<AccountAttentionSnapshot> {
   const resources = await readCommunityResourceBundle(db, viewerId, {
     channelIds: [
       ...projection.included.channels.map(row => row.id),
@@ -15,8 +24,11 @@ export async function hydrateAttentionResources(db: Database, viewerId: string, 
       ...(projection.included.groupDms ?? []).map(row => row.id),
       ...projection.included.messages.map(row => row.channelId),
     ],
-    profileIds: projection.included.profiles.map(row => row.userId), messageIds: projection.included.messages.map(row => row.id), serverIds: projection.included.servers.map(row => row.id),
+    profileIds: projection.included.profiles.map(row => row.userId),
+    messageIds: projection.included.messages.map(row => row.id),
+    serverIds: projection.included.servers.map(row => row.id),
     includeCategories,
+    ...(prefetchedChannels ? { prefetchedChannels } : {}),
   })
   return AccountAttentionSnapshotSchema.parse({ ...projection, resources: { ...resources, memberships: resources.memberships.filter(row => row.relation === "access") } })
 }
@@ -28,48 +40,141 @@ export async function readCommunityResourceBundle(db: Database, viewerId: string
   serverIds?: string[]
   includeCategories?: boolean
   includeDmPeers?: boolean
+  prefetchedChannels?: readonly PrefetchedBundleChannel[]
+  prefetchedMessages?: readonly PrefetchedBundleMessage[]
 }): Promise<CommunityResourceBundle> {
   const channelIds = new Set(input.channelIds)
+  const prefetchedChannelById = new Map((input.prefetchedChannels ?? []).map(row => [row.id, row] as const))
   const readChannels = async (ids: string[]) => {
-    const rows = await withD1Retry(() => queries.communityChannel.listReadableMessageChannelsForUser(db, viewerId, ids), { route: "community/permissions:channel-member" })
-    const byId = new Map(rows.map(row => [row.id, row]))
-    if (ids.some(id => !byId.has(id))) throw new Error("Attention access changed")
-    return ids.map(id => communityChannelResourceFromStorage(byId.get(id)!))
+    const missing = ids.filter(id => !prefetchedChannelById.has(id))
+    const fetchedById = new Map<string, PrefetchedBundleChannel>()
+    if (missing.length > 0) {
+      const rows = await withD1Retry(() => queries.communityChannel.listReadableMessageChannelsForUser(db, viewerId, missing), { route: "community/permissions:channel-member" })
+      for (const row of rows) fetchedById.set(row.id, row)
+      if (missing.some(id => !fetchedById.has(id))) throw new Error("Attention access changed")
+    }
+    return ids.map(id => communityChannelResourceFromStorage(prefetchedChannelById.get(id) ?? fetchedById.get(id)!))
   }
   const channels = await readChannels([...channelIds])
   const missingParents = [...new Set(channels.flatMap(row => row.parentChannelId && !channelIds.has(row.parentChannelId) ? [row.parentChannelId] : []))]
   if (missingParents.length) channels.push(...await readChannels(missingParents))
   const allowedIds = channels.map(row => row.id)
+  const allowedIdSet = new Set(allowedIds)
   const categoryIds = input.includeCategories
     ? [...new Set(channels.flatMap(row => row.categoryId ? [row.categoryId] : []))]
     : []
   const dmIds = input.includeDmPeers ? channels.filter(row => row.type === "dm").map(row => row.id) : []
   const requestedServerIds = [...new Set([...(input.serverIds ?? []), ...channels.flatMap(row => row.serverId ? [row.serverId] : [])])]
-  const initialProfileIds = [...new Set([viewerId, ...(input.profileIds ?? [])])]
-  const [messageRows, serverRows, membershipRows, categories, dmPeerRows, initialProfiles] = await Promise.all([
-    queries.communityMessage.getMessagesByIdsInChannels(db, input.messageIds ?? [], allowedIds),
-    requestedServerIds.length
-      ? (typeof queries.communityServer.listUserServerSummariesByIds === "function"
-          ? queries.communityServer.listUserServerSummariesByIds(db, viewerId, requestedServerIds)
-          : queries.communityServer.listUserServers(db, viewerId))
-      : Promise.resolve([]),
-    queries.communityChannel.listChannelMembershipsForUserInChannels(db, viewerId, allowedIds),
-    categoryIds.length ? queries.communityCategory.getCategoriesByIds(db, categoryIds) : Promise.resolve([]),
-    dmIds.length ? queries.communityDm.listOtherDmAccessMembers(db, viewerId, dmIds) : Promise.resolve([]),
-    readCommunityResourceProfiles(db, initialProfileIds),
-  ])
-  if (input.messageIds?.some(id => !messageRows.some(row => row.id === id))) throw new Error("Requested message resource missing from scope")
-  const messages = messageRows.length > 0
-    ? (() => {
-        return loadApiMessageContext(db, viewerId, messageRows.map(row => row.id), () =>
-          queries.communityMessage.getMessagesByIdsInChannels(db, messageRows.flatMap(row => row.replyToId ? [row.replyToId] : []), allowedIds), { skipEmpty: true, rootMessages: messageRows }).then((context) => {
-          const mapped = messageRows.map(row => mapMessageForApi(row, context(row.channelId), COMMUNITY_RESOURCE_CONTRACT_VERSION, row.channelId))
-          mapped.push(...[...new Map(messageRows.flatMap(row => context(row.channelId).relatedMessages ?? []).map(message => [message.id, message])).values()])
-          return mapped
+  const requestedMessageIds = [...new Set(input.messageIds ?? [])]
+  const prefetchedMessageById = new Map(
+    (input.prefetchedMessages ?? [])
+      .filter(row => allowedIdSet.has(row.channelId))
+      .map(row => [row.id, row] as const),
+  )
+  const missingMessageIds = requestedMessageIds.filter(id => !prefetchedMessageById.has(id))
+  const allMessagesPrefetched = requestedMessageIds.length > 0 && missingMessageIds.length === 0
+  const prefetchedRequestedMessages = allMessagesPrefetched
+    ? requestedMessageIds.map(id => prefetchedMessageById.get(id)!)
+    : []
+  const initialProfileIds = [...new Set([
+    viewerId,
+    ...(input.profileIds ?? []),
+    ...prefetchedRequestedMessages.map(row => row.authorId),
+  ])]
+
+  const canBatch = typeof db.batch === "function" && typeof queries.communityBatchReads?.batchReadResourceBundle === "function"
+  let messageRows: PrefetchedBundleMessage[]
+  let serverRows: Awaited<ReturnType<typeof queries.communityServer.listUserServerSummariesByIds>>
+  let membershipRows: Awaited<ReturnType<typeof queries.communityChannel.listChannelMembershipsForUserInChannels>>
+  let categories: Awaited<ReturnType<typeof queries.communityCategory.getCategoriesByIds>>
+  let dmPeerRows: Awaited<ReturnType<typeof queries.communityDm.listOtherDmAccessMembers>>
+  let initialProfiles: Awaited<ReturnType<typeof readCommunityResourceProfiles>>
+  let prefetchedContext: PrefetchedMessageContext | undefined
+
+  if (canBatch) {
+    const batched = await queries.communityBatchReads.batchReadResourceBundle(db, {
+      viewerId,
+      allowedChannelIds: allowedIds,
+      messageIdsToFetch: missingMessageIds,
+      serverIds: requestedServerIds,
+      categoryIds,
+      dmIds,
+      initialProfileIds,
+      ...(allMessagesPrefetched
+        ? {
+            contextMessageIds: prefetchedRequestedMessages.map(row => row.id),
+            contextReplyToIds: prefetchedRequestedMessages.flatMap(row => row.replyToId ? [row.replyToId] : []),
+          }
+        : {}),
+    })
+    const fetchedMsgById = new Map(batched.messageRows.map(row => [row.id, row] as const))
+    messageRows = allMessagesPrefetched
+      ? prefetchedRequestedMessages
+      : requestedMessageIds.flatMap((id) => {
+          const row = prefetchedMessageById.get(id) ?? fetchedMsgById.get(id)
+          return row ? [row] : []
         })
-      })()
-    : Promise.resolve([])
-  const resolvedMessages = await messages
+    serverRows = batched.serverRows
+    membershipRows = batched.membershipRows
+    categories = batched.categories
+    dmPeerRows = batched.dmPeerRows
+    initialProfiles = batched.initialProfiles
+    if (allMessagesPrefetched) {
+      prefetchedContext = {
+        attachments: batched.contextAttachments,
+        reactionsByMessage: batched.contextReactionsByMessage,
+        replyRows: batched.contextReplyRows,
+      }
+    }
+  } else {
+    const [fetchedMessages, fetchedServers, fetchedMemberships, fetchedCategories, fetchedDmPeers, fetchedProfiles] = await Promise.all([
+      missingMessageIds.length > 0
+        ? queries.communityMessage.getMessagesByIdsInChannels(db, missingMessageIds, allowedIds)
+        : Promise.resolve([]),
+      requestedServerIds.length
+        ? (typeof queries.communityServer.listUserServerSummariesByIds === "function"
+            ? queries.communityServer.listUserServerSummariesByIds(db, viewerId, requestedServerIds)
+            : queries.communityServer.listUserServers(db, viewerId))
+        : Promise.resolve([]),
+      queries.communityChannel.listChannelMembershipsForUserInChannels(db, viewerId, allowedIds),
+      categoryIds.length ? queries.communityCategory.getCategoriesByIds(db, categoryIds) : Promise.resolve([]),
+      dmIds.length ? queries.communityDm.listOtherDmAccessMembers(db, viewerId, dmIds) : Promise.resolve([]),
+      readCommunityResourceProfiles(db, initialProfileIds),
+    ])
+    const fetchedMsgById = new Map(fetchedMessages.map(row => [row.id, row] as const))
+    messageRows = allMessagesPrefetched
+      ? prefetchedRequestedMessages
+      : requestedMessageIds.flatMap((id) => {
+          const row = prefetchedMessageById.get(id) ?? fetchedMsgById.get(id)
+          return row ? [row] : []
+        })
+    serverRows = fetchedServers
+    membershipRows = fetchedMemberships
+    categories = fetchedCategories
+    dmPeerRows = fetchedDmPeers
+    initialProfiles = fetchedProfiles
+  }
+  if (input.messageIds?.some(id => !messageRows.some(row => row.id === id))) throw new Error("Requested message resource missing from scope")
+  const messageReplyIds = messageRows.flatMap(row => row.replyToId ? [row.replyToId] : [])
+  const resolvedMessages = messageRows.length > 0
+    ? await loadApiMessageContext(
+        db,
+        viewerId,
+        messageRows.map(row => row.id),
+        () => messageReplyIds.length > 0
+          ? queries.communityMessage.getMessagesByIdsInChannels(db, messageReplyIds, allowedIds)
+          : Promise.resolve([]),
+        {
+          skipEmpty: true,
+          rootMessages: messageRows,
+          ...(prefetchedContext ? { prefetchedContext } : { replyTarget: { replyIds: messageReplyIds, channelIds: allowedIds } }),
+        },
+      ).then((context) => {
+        const mapped = messageRows.map(row => mapMessageForApi(row, context(row.channelId), COMMUNITY_RESOURCE_CONTRACT_VERSION, row.channelId))
+        mapped.push(...[...new Map(messageRows.flatMap(row => context(row.channelId).relatedMessages ?? []).map(message => [message.id, message])).values()])
+        return mapped
+      })
+    : []
   const requestedProfileSet = new Set(initialProfileIds)
   const extraProfileIds = [...new Set([
     ...dmPeerRows.map(row => row.userId),

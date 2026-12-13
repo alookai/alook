@@ -7,6 +7,7 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
+import { runBatch } from "../../batch";
 import { maxInParams, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
 
@@ -263,16 +264,26 @@ export type SummarizedReaction = {
   userIds: string[];
 };
 
-export async function summarizeReactionsByMessageIds(
+export type ReactionAggRow = {
+  messageId: string;
+  emoji: string;
+  count: number;
+  me: number;
+};
+
+export type ReactionSampleRow = {
+  messageId: string;
+  emoji: string;
+  userId: string;
+};
+
+export function buildSummarizeReactionQueries(
   db: Database,
-  messageIds: readonly string[],
+  uniqueIds: readonly string[],
   viewerId: string,
   sampleLimit = DEFAULT_REACTION_SAMPLE_LIMIT,
-): Promise<Record<string, SummarizedReaction[]>> {
-  const uniqueIds = [...new Set(messageIds.filter((id) => id.length > 0))];
-  if (uniqueIds.length === 0) return {};
+) {
   const boundedSample = Math.max(1, Math.min(sampleLimit, DEFAULT_REACTION_SAMPLE_LIMIT));
-
   const ranked = db
     .select({
       messageId: communityReaction.messageId,
@@ -284,32 +295,40 @@ export async function summarizeReactionsByMessageIds(
     .where(inArray(communityReaction.messageId, jsonTextSet(db, uniqueIds)))
     .as("ranked_reactions");
 
-  const [aggRows, sampleRows] = await Promise.all([
-    db
-      .select({
-        messageId: communityReaction.messageId,
-        emoji: communityReaction.emoji,
-        count: sql<number>`COUNT(*)`.mapWith(Number),
-        me: sql<number>`MAX(CASE WHEN ${communityReaction.userId} = ${viewerId} THEN 1 ELSE 0 END)`.mapWith(Number),
-      })
-      .from(communityReaction)
-      .where(inArray(communityReaction.messageId, jsonTextSet(db, uniqueIds)))
-      .groupBy(communityReaction.messageId, communityReaction.emoji)
-      .orderBy(
-        asc(communityReaction.messageId),
-        sql`MIN(${communityReaction.createdAt})`,
-        asc(communityReaction.emoji),
-      ),
-    db
-      .select({
-        messageId: ranked.messageId,
-        emoji: ranked.emoji,
-        userId: ranked.userId,
-      })
-      .from(ranked)
-      .where(lte(ranked.rank, boundedSample)),
-  ]);
+  const aggQuery = db
+    .select({
+      messageId: communityReaction.messageId,
+      emoji: communityReaction.emoji,
+      count: sql<number>`COUNT(*)`.mapWith(Number).as("reaction_count"),
+      me: sql<number>`MAX(CASE WHEN ${communityReaction.userId} = ${viewerId} THEN 1 ELSE 0 END)`.mapWith(Number).as("reaction_me"),
+    })
+    .from(communityReaction)
+    .where(inArray(communityReaction.messageId, jsonTextSet(db, uniqueIds)))
+    .groupBy(communityReaction.messageId, communityReaction.emoji)
+    .orderBy(
+      asc(communityReaction.messageId),
+      sql`MIN(${communityReaction.createdAt})`,
+      asc(communityReaction.emoji),
+    );
 
+  const sampleQuery = db
+    .select({
+      messageId: ranked.messageId,
+      emoji: ranked.emoji,
+      userId: ranked.userId,
+    })
+    .from(ranked)
+    .where(lte(ranked.rank, boundedSample));
+
+  return { aggQuery, sampleQuery, boundedSample };
+}
+
+export function foldSummarizedReactions(
+  aggRows: readonly ReactionAggRow[],
+  sampleRows: readonly ReactionSampleRow[],
+  viewerId: string,
+  boundedSample: number,
+): Record<string, SummarizedReaction[]> {
   const sampleMap = new Map<string, string[]>();
   for (const row of sampleRows) {
     const key = `${row.messageId}\u0000${row.emoji}`;
@@ -341,4 +360,22 @@ export async function summarizeReactionsByMessageIds(
     });
   }
   return out;
+}
+
+export async function summarizeReactionsByMessageIds(
+  db: Database,
+  messageIds: readonly string[],
+  viewerId: string,
+  sampleLimit = DEFAULT_REACTION_SAMPLE_LIMIT,
+): Promise<Record<string, SummarizedReaction[]>> {
+  const uniqueIds = [...new Set(messageIds.filter((id) => id.length > 0))];
+  if (uniqueIds.length === 0) return {};
+  const { aggQuery, sampleQuery, boundedSample } = buildSummarizeReactionQueries(
+    db,
+    uniqueIds,
+    viewerId,
+    sampleLimit,
+  );
+  const [aggRows, sampleRows] = await runBatch(db, [aggQuery, sampleQuery]);
+  return foldSummarizedReactions(aggRows, sampleRows, viewerId, boundedSample);
 }

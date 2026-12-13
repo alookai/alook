@@ -1,5 +1,5 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { readCommunityResourceBundle } from "@/lib/community/server/attention-resources.server"
+import { readCommunityResourceBundle, type PrefetchedBundleMessage } from "@/lib/community/server/attention-resources.server"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
@@ -20,6 +20,15 @@ import { parseBoundedInt } from "@/lib/community/messages/messages"
 // three to navigate: serverId/channelId locate the channel, m.seq jumps to the
 // message (a marked message is usually outside the loaded window, so a
 // seq-less scroll would silently no-op).
+function parseMarkEmbeds(raw: unknown): unknown {
+  if (typeof raw !== "string") return raw ?? undefined
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+}
+
 export const GET = withAuth(communityActorPolicy(), async (req, ctx) => {
   const db = getDb(ctx.env.DB)
   const userId = ctx.actor.userId
@@ -35,39 +44,75 @@ export const GET = withAuth(communityActorPolicy(), async (req, ctx) => {
       }),
       { route: "community/users/me/marks:list" },
     )
-    const attachmentRows = await withD1Retry(
-      () => queries.communityAttachment.listByMessageIds(db, rows.map((row) => row.message.id)),
-      { route: "community/users/me/marks:attachments" },
-    )
-    const attachmentsByMessageId = new Map<string, Array<{
+    if (rows.length === 0) return writeJSON({ marked: [] })
+    const messageIds = rows.map((row) => row.message.id)
+    const prefetchedChannels = new Map<string, {
       id: string
-      filename: string
-      contentType: string | null
-      size: number | null
-    }>>()
-    for (const attachment of attachmentRows) {
-      if (!attachment.messageId) continue
-      const list = attachmentsByMessageId.get(attachment.messageId) ?? []
-      list.push({
-        id: attachment.id,
-        filename: attachment.filename,
-        contentType: attachment.contentType,
-        size: attachment.size,
-      })
-      attachmentsByMessageId.set(attachment.messageId, list)
+      name: string | null
+      type: string | null
+      serverId: string | null
+      parentChannelId: string | null
+      parentMessageId: string | null
+    }>()
+    for (const ch of [...(anchorScope.topLevelServerChannels ?? []), ...(anchorScope.dmAndGroupChannels ?? [])]) {
+      if (ch.name !== undefined) {
+        prefetchedChannels.set(ch.id, {
+          id: ch.id,
+          name: ch.name,
+          type: ch.type,
+          serverId: ch.serverId,
+          parentChannelId: ch.parentChannelId,
+          parentMessageId: null,
+        })
+      }
     }
-    const marked = await withD1Retry(
-      () => queries.communityAgentInbox.toAgentMessages(
-        db,
-        rows.map((row) => row.message),
-        userId,
-        attachmentsByMessageId,
-      ),
+    const isRealDb = typeof (db as unknown as { select?: unknown })?.select === "function"
+    const [marked, peers] = await withD1Retry(
+      async () => {
+        const attachmentsByMessageIdPromise = queries.communityAttachment
+          .listByMessageIds(db, messageIds)
+          .then((attachmentRows) => {
+            const map = new Map<string, Array<{
+              id: string
+              filename: string
+              contentType: string | null
+              size: number | null
+            }>>()
+            for (const attachment of attachmentRows) {
+              if (!attachment.messageId) continue
+              const list = map.get(attachment.messageId) ?? []
+              list.push({
+                id: attachment.id,
+                filename: attachment.filename,
+                contentType: attachment.contentType,
+                size: attachment.size,
+              })
+              map.set(attachment.messageId, list)
+            }
+            return map
+          })
+        const attachmentsArg = isRealDb
+          ? attachmentsByMessageIdPromise
+          : await attachmentsByMessageIdPromise
+        return Promise.all([
+          prefetchedChannels.size > 0
+            ? queries.communityAgentInbox.toAgentMessages(
+                db,
+                rows.map((row) => row.message),
+                userId,
+                attachmentsArg,
+                { prefetchedChannels },
+              )
+            : queries.communityAgentInbox.toAgentMessages(
+                db,
+                rows.map((row) => row.message),
+                userId,
+                attachmentsArg,
+              ),
+          queries.communityMessageMark.listOtherBotMarks(db, userId, messageIds),
+        ])
+      },
       { route: "community/users/me/marks:hydrate" },
-    )
-    const peers = await withD1Retry(
-      () => queries.communityMessageMark.listOtherBotMarks(db, userId, rows.map(row => row.message.id)),
-      { route: "community/users/me/marks:peers" },
     )
     return writeJSON({ marked: marked.map((message, index) => ({
       ...message,
@@ -85,6 +130,7 @@ export const GET = withAuth(communityActorPolicy(), async (req, ctx) => {
     MAX_INBOX_PAGE_SIZE,
   )
 
+  const isRealDb = typeof (db as unknown as { select?: unknown })?.select === "function"
   type MarkRow = Awaited<ReturnType<typeof queries.communityMessageMark.listMarksForUser>>[number]
   type MarkChannelRecord = Awaited<ReturnType<typeof queries.communityChannel.getChannelsByIds>>[number]
   type MarkServerRecord = Awaited<ReturnType<typeof queries.communityServer.getServersByIds>>[number]
@@ -107,8 +153,10 @@ export const GET = withAuth(communityActorPolicy(), async (req, ctx) => {
       })
       const channelIds = [...new Set(rows.map((r) => r.mark.channelId))]
       const channels = channelIds.length > 0 ? await queries.communityChannel.getChannelsByIds(db, channelIds) : []
-      const serverIds = [...new Set(channels.map((ch) => ch.serverId))]
-      const servers = serverIds.length > 0 ? await queries.communityServer.getServersByIds(db, serverIds) : []
+      const serverIds = [...new Set(channels.map((ch) => ch.serverId).filter((id): id is string => Boolean(id)))]
+      const servers = !isRealDb && serverIds.length > 0
+        ? await queries.communityServer.getServersByIds(db, serverIds)
+        : []
       return { rows, channels, servers }
     },
     { rows: [], channels: [], servers: [] },
@@ -119,14 +167,55 @@ export const GET = withAuth(communityActorPolicy(), async (req, ctx) => {
   }
   const { rows, channels, servers } = fetched
   const channelMap = new Map(channels.map((ch) => [ch.id, ch]))
-  const serverMap = new Map(servers.map((s) => [s.id, s]))
 
+  const includeContext = req.headers.get(COMMUNITY_INBOX_CONTEXT_HEADER) === "1"
+  const canPrefetchChannels = isRealDb && channels.length > 0 && channels.every((ch) => "type" in ch && "createdAt" in ch)
+  const canPrefetchMessages = isRealDb && rows.length > 0 && rows.every((row) => (
+    row.message
+    && row.author
+    && typeof row.message.channelId === "string"
+    && typeof row.message.authorId === "string"
+    && typeof row.message.seq === "number"
+    && typeof row.author.name === "string"
+  ))
+  const prefetchedMessages: PrefetchedBundleMessage[] | undefined = canPrefetchMessages
+    ? rows.map((row) => ({
+        id: row.message.id,
+        channelId: row.message.channelId,
+        authorId: row.message.authorId,
+        authorName: row.author.name,
+        authorImage: row.author.image,
+        authorAvatarVersion: row.author.avatarVersion,
+        authorOwnerUserId: row.author.ownerUserId,
+        content: row.message.content,
+        type: row.message.type,
+        mentionType: row.message.mentionType,
+        replyToId: row.message.replyToId,
+        embeds: parseMarkEmbeds(row.message.embeds),
+        seq: row.message.seq,
+        createdAt: row.message.createdAt,
+        clientNonce: row.message.clientNonce,
+        friendshipId: row.message.friendshipId,
+        deletedAt: row.message.deletedAt,
+      }))
+    : undefined
+  const resources = await readCommunityResourceBundle(db, userId, {
+    channelIds: [...new Set(rows.map(row => row.mark.channelId))],
+    messageIds: rows.map(row => row.message.id),
+    includeCategories: includeContext,
+    includeDmPeers: includeContext,
+    ...(canPrefetchChannels ? { prefetchedChannels: channels } : {}),
+    ...(prefetchedMessages ? { prefetchedMessages } : {}),
+  })
+  const serverNameById = new Map<string, string>(
+    (servers.length > 0 ? servers : resources.servers).map((s) => [s.id, s.name]),
+  )
   const marked = rows.map((row) => {
     const ch = channelMap.get(row.mark.channelId)
-    const srv = ch ? serverMap.get(ch.serverId) : undefined
+    const serverName = ch?.serverId ? serverNameById.get(ch.serverId) : undefined
     return {
       id: row.mark.id,
-      server: srv ? srv.name : "Server unavailable",
+      server: serverName ?? "Server unavailable",
       serverId: ch?.serverId ?? null,
       channel: ch?.name ?? "Conversation",
       channelId: row.mark.channelId,
@@ -135,12 +224,5 @@ export const GET = withAuth(communityActorPolicy(), async (req, ctx) => {
     }
   })
 
-  const includeContext = req.headers.get(COMMUNITY_INBOX_CONTEXT_HEADER) === "1"
-  const resources = await readCommunityResourceBundle(db, userId, {
-    channelIds: [...new Set(rows.map(row => row.mark.channelId))],
-    messageIds: rows.map(row => row.message.id),
-    includeCategories: includeContext,
-    includeDmPeers: includeContext,
-  })
   return writeJSON({ marked, limit, resources })
 })

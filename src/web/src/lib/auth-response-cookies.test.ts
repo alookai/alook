@@ -64,4 +64,140 @@ describe("independent-request signed session refresh", () => {
       expect((await auth.api.getSession({ headers: new Headers({ Cookie: otherForwarded.get("Cookie")! }) }))?.user.id).toBe("viewer-b")
     } finally { sqlite.close() }
   })
+
+  it("resolves live disableCookieCache sessions in 1 SQL JOIN on D1 while preserving immediate revocation, flags, and account joins", async () => {
+    const sqlite = new DatabaseSync(":memory:")
+    try {
+      sqlite.exec(`CREATE TABLE user (id TEXT PRIMARY KEY, name TEXT, email TEXT UNIQUE, emailVerified INTEGER, image TEXT, createdAt TEXT, updatedAt TEXT, discriminator TEXT, isBot INTEGER, deletedAt TEXT);
+        CREATE TABLE session (id TEXT PRIMARY KEY, token TEXT UNIQUE, userId TEXT, expiresAt TEXT, createdAt TEXT, updatedAt TEXT, ipAddress TEXT, userAgent TEXT);
+        CREATE TABLE account (id TEXT PRIMARY KEY, userId TEXT, accountId TEXT, providerId TEXT, accessToken TEXT, refreshToken TEXT, accessTokenExpiresAt TEXT, refreshTokenExpiresAt TEXT, scope TEXT, idToken TEXT, password TEXT, createdAt TEXT, updatedAt TEXT);
+        CREATE INDEX idx_account_user_id ON account(userId);`)
+      const now = Date.now()
+      const nowIso = new Date(now).toISOString()
+      const futureIso = new Date(now + 30 * 86400000).toISOString()
+      const pastIso = new Date(now - 60_000).toISOString()
+      sqlite.prepare("INSERT INTO user VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("viewer-a", "Viewer", "fixture@example.test", 1, null, nowIso, nowIso, "0001", 0, null)
+      sqlite.prepare("INSERT INTO user VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("deleted-u", "Deleted", "del@example.test", 1, null, nowIso, nowIso, "0002", 0, nowIso)
+      sqlite.prepare("INSERT INTO user VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("bot-u", "Bot", "bot@example.test", 1, null, nowIso, nowIso, "0003", 1, null)
+      sqlite.prepare("INSERT INTO session VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("session-a", "live-tok", "viewer-a", futureIso, nowIso, nowIso, null, null)
+      sqlite.prepare("INSERT INTO session VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("session-exp", "exp-tok", "viewer-a", pastIso, nowIso, nowIso, null, null)
+      sqlite.prepare("INSERT INTO session VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("session-del", "del-tok", "deleted-u", futureIso, nowIso, nowIso, null, null)
+      sqlite.prepare("INSERT INTO session VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("session-bot", "bot-tok", "bot-u", futureIso, nowIso, nowIso, null, null)
+      sqlite.prepare("INSERT INTO account (id, userId, accountId, providerId, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)").run("acc-1", "viewer-a", "gh-1", "github", nowIso, nowIso)
+      sqlite.prepare("INSERT INTO account (id, userId, accountId, providerId, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)").run("acc-2", "viewer-a", "gg-1", "google", nowIso, nowIso)
+
+      const executedSql: string[] = []
+      const d1 = {
+        prepare(sqlText: string) {
+          let params: unknown[] = []
+          const stmt = {
+            bind(...args: unknown[]) { params = args; return stmt },
+            async all() {
+              executedSql.push(sqlText)
+              return { success: true, results: sqlite.prepare(sqlText).all(...(params as never[])), meta: { changes: 0, last_row_id: 0 } }
+            },
+            async first() {
+              executedSql.push(sqlText)
+              return sqlite.prepare(sqlText).get(...(params as never[])) ?? null
+            },
+            async run() {
+              executedSql.push(sqlText)
+              const r = sqlite.prepare(sqlText).run(...(params as never[]))
+              return { success: true, results: [], meta: { changes: r.changes, last_row_id: r.lastInsertRowid } }
+            },
+            async raw() {
+              executedSql.push(sqlText)
+              const s = sqlite.prepare(sqlText)
+              s.setReturnArrays(true)
+              return s.all(...(params as never[]))
+            },
+          }
+          return stmt
+        },
+        async batch(stmts: Array<{ all: () => Promise<unknown> }>) {
+          return Promise.all(stmts.map((s) => s.all()))
+        },
+        async exec(sqlText: string) {
+          sqlite.exec(sqlText)
+          return { count: 1, duration: 0 }
+        },
+      }
+
+      const auth = createAuth({ DB: d1, NODE_ENV: "production", BETTER_AUTH_URL: "https://fixture.test", BETTER_AUTH_SECRET: secret } as unknown as Env)
+      const context = await auth.$context
+      const signCookie = (tok: string) =>
+        `${context.authCookies.sessionToken.name}=${encodeURIComponent(tok + "." + createHmac("sha256", secret).update(tok).digest("base64"))}`
+
+      executedSql.length = 0
+      const live = await auth.api.getSession({
+        headers: new Headers({ Cookie: signCookie("live-tok") }),
+        query: { disableCookieCache: true },
+        returnHeaders: true,
+      })
+      expect(executedSql).toHaveLength(1)
+      expect(executedSql[0]).toMatch(/left join "user"/i)
+      expect(live.response?.user).toMatchObject({
+        id: "viewer-a",
+        email: "fixture@example.test",
+        discriminator: "0001",
+        isBot: false,
+        deletedAt: null,
+      })
+
+      // Soft-deleted and bot user fields propagate verbatim through the JOIN.
+      const deletedRes = await auth.api.getSession({
+        headers: new Headers({ Cookie: signCookie("del-tok") }),
+        query: { disableCookieCache: true },
+      })
+      expect((deletedRes?.user as { deletedAt?: string | null })?.deletedAt).toBe(nowIso)
+
+      const botRes = await auth.api.getSession({
+        headers: new Headers({ Cookie: signCookie("bot-tok") }),
+        query: { disableCookieCache: true },
+      })
+      expect((botRes?.user as { isBot?: boolean })?.isBot).toBe(true)
+
+      // Expired session returns null immediately.
+      expect(await auth.api.getSession({
+        headers: new Headers({ Cookie: signCookie("exp-tok") }),
+        query: { disableCookieCache: true },
+      })).toBeNull()
+
+      // Live revocation (DELETE from session) takes effect immediately on the very next call.
+      sqlite.prepare("DELETE FROM session WHERE token = ?").run("live-tok")
+      executedSql.length = 0
+      expect(await auth.api.getSession({
+        headers: new Headers({ Cookie: signCookie("live-tok") }),
+        query: { disableCookieCache: true },
+      })).toBeNull()
+      expect(executedSql).toHaveLength(1)
+
+      // 1-to-many join (`findUserByEmail` with `includeAccounts: true`) returns both accounts in 1 SQL query.
+      executedSql.length = 0
+      const withAccounts = await context.internalAdapter.findUserByEmail("fixture@example.test", { includeAccounts: true })
+      expect(executedSql).toHaveLength(1)
+      expect(withAccounts?.user.id).toBe("viewer-a")
+      expect(withAccounts?.accounts.map((a: { id: string }) => a.id).sort()).toEqual(["acc-1", "acc-2"])
+
+      // User with 0 accounts returns empty accounts array (not null / [null]) in 1 SQL query.
+      executedSql.length = 0
+      const noAccounts = await context.internalAdapter.findUserByEmail("bot@example.test", { includeAccounts: true })
+      expect(executedSql).toHaveLength(1)
+      expect(noAccounts?.user.id).toBe("bot-u")
+      expect(noAccounts?.accounts).toEqual([])
+
+      // Orphaned session row with missing user returns null cleanly (LEFT JOIN null user).
+      sqlite.prepare("INSERT INTO session VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("session-orphan", "orphan-tok", "missing-user", futureIso, nowIso, nowIso, null, null)
+      executedSql.length = 0
+      expect(await auth.api.getSession({
+        headers: new Headers({ Cookie: signCookie("orphan-tok") }),
+        query: { disableCookieCache: true },
+      })).toBeNull()
+      expect(executedSql).toHaveLength(1)
+
+      // Account lookup remains functional with joins enabled.
+      const accounts = await context.internalAdapter.findAccounts("viewer-a")
+      expect(accounts.map((a: { id: string }) => a.id).sort()).toEqual(["acc-1", "acc-2"])
+    } finally { sqlite.close() }
+  })
 })

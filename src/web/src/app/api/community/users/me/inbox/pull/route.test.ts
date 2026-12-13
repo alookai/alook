@@ -67,7 +67,13 @@ function req(body?: string, headers: Record<string, string> = {}): NextRequest {
 describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({ userId: "owner_1", machineId: "m_1", agentId: "bot_1" })
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
+      userId: "owner_1",
+      machineId: "m_1",
+      agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "m_1", isActive: true },
+    })
     mockGetUserInternal.mockResolvedValue({ isBot: true, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", runtime: "claude", isActive: true })
     mockToAgentMessages.mockImplementation((_db: unknown, rows: unknown[]) => Promise.resolve(rows))
@@ -122,7 +128,6 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
     expect(res.status).toBe(400)
     await expect(res.json()).resolves.toEqual({ error: "invalid payload", details })
     expect(mockFindActiveAgentRunnerKeyByBearer).toHaveBeenCalledOnce()
-    expect(mockGetBotBinding).toHaveBeenCalledOnce()
     for (const [name, mock] of Object.entries({
       visibility: mockListAccessVisibleAnchorScopeForUser,
       notificationSettings: mockLoadUserNotificationSettingLookup,
@@ -134,7 +139,13 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
   })
 
   it("returns an empty page for an inactive bot without querying or hydrating inbox data", async () => {
-    mockGetBotBinding.mockResolvedValue({ machineId: "m_1", runtime: "claude", isActive: false })
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
+      userId: "owner_1",
+      machineId: "m_1",
+      agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "m_1", isActive: false },
+    })
 
     const res = await POST(req(undefined, { Authorization: "Bearer crk_abc" }))
 
@@ -146,7 +157,7 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
     expect(mockCountMarksForUser).not.toHaveBeenCalled()
     expect(mockListByMessageIds).not.toHaveBeenCalled()
     expect(mockToAgentMessages).not.toHaveBeenCalled()
-    expect(mockGetBotBinding).toHaveBeenCalledOnce()
+    expect(mockFindActiveAgentRunnerKeyByBearer).toHaveBeenCalledOnce()
   })
 
   it("self-scoped: pull always queries the caller's OWN userId (bot_1), never a body-supplied target", async () => {
@@ -431,7 +442,13 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
   })
 
   it("never calls applyBotAckCursors for an inactive bot even when ackCursors and ackPulled are supplied", async () => {
-    mockGetBotBinding.mockResolvedValueOnce({ machineId: "m_1", runtime: "claude", isActive: false })
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValueOnce({
+      userId: "owner_1",
+      machineId: "m_1",
+      agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "m_1", isActive: false },
+    })
 
     const res = await POST(req(
       JSON.stringify({

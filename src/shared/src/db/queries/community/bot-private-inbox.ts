@@ -1,6 +1,8 @@
 import { and, asc, desc, eq, notInArray } from "drizzle-orm"
+import type { BatchItem } from "drizzle-orm/batch"
 import { nanoid } from "nanoid"
 import type { Database } from "../.."
+import { runBatchDynamic } from "../../batch"
 import { communityBotPrivateInbox } from "../../community-bot-private-inbox-schema"
 import type {
   BotPrivateInboxDirection,
@@ -358,4 +360,33 @@ export async function listPendingPrivateInboxEventsForBot(
     .orderBy(asc(communityBotPrivateInbox.createdAtMs), asc(communityBotPrivateInbox.id))
     .limit(limit)
   return rows.map(mapInboxRow)
+}
+
+export async function listPendingPrivateInboxEventsForBots(
+  db: Database,
+  botUserIds: readonly string[],
+  limitPerBot: number,
+): Promise<Map<string, StoredBotPrivateInboxEvent[]>> {
+  const uniqueBotIds = [...new Set(botUserIds.filter((id) => id.length > 0))]
+  const out = new Map<string, StoredBotPrivateInboxEvent[]>()
+  if (uniqueBotIds.length === 0) return out
+  const statements: BatchItem<"sqlite">[] = uniqueBotIds.map((botUserId) =>
+    db
+      .select()
+      .from(communityBotPrivateInbox)
+      .where(
+        and(
+          eq(communityBotPrivateInbox.botUserId, botUserId),
+          eq(communityBotPrivateInbox.status, "pending"),
+        ),
+      )
+      .orderBy(asc(communityBotPrivateInbox.createdAtMs), asc(communityBotPrivateInbox.id))
+      .limit(limitPerBot),
+  )
+  const results = await runBatchDynamic(db, statements)
+  for (let i = 0; i < uniqueBotIds.length; i++) {
+    const rows = results[i] as Array<typeof communityBotPrivateInbox.$inferSelect>
+    out.set(uniqueBotIds[i]!, rows.map(mapInboxRow))
+  }
+  return out
 }

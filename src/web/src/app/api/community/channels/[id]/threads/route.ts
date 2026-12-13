@@ -79,16 +79,34 @@ export const GET = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
     const cursor = parseChildActivityCursor(req.nextUrl.searchParams.get("cursor"))
     if (cursor === null) return writeError("invalid cursor", 400)
 
-    const pinnedRows = channel.serverId && archived !== true && tag !== FORUM_ARCHIVE_TAG
-      ? await queries.communityThreadPin.listPinnedThreadsInParent(db, ctx.userId, channelId, { tag: tag ?? null })
-      : []
+    const shouldReadPins = Boolean(channel.serverId && archived !== true && tag !== FORUM_ARCHIVE_TAG)
+    const maxDefaultPinned = shouldReadPins ? (queries.communityThreadPin.THREAD_PIN_MAX_PER_PARENT ?? 5) : 0
+    const initialLimit = pageSize + maxDefaultPinned + 1
+    const [pinnedRows, initialRawThreads] = await Promise.all([
+      shouldReadPins
+        ? queries.communityThreadPin.listPinnedThreadsInParent(db, ctx.userId, channelId, { tag: tag ?? null })
+        : Promise.resolve([]),
+      queries.communityChannel.listChildChannels(db, channelId, {
+        archived,
+        type: "thread",
+        limit: initialLimit,
+        ...(cursor ? { cursor } : {}),
+      }),
+    ])
     const pinnedIds = new Set(pinnedRows.map((row) => row.id))
-    const rawThreads = await queries.communityChannel.listChildChannels(db, channelId, {
-      archived,
-      type: "thread",
-      limit: pageSize + pinnedIds.size + 1,
-      ...(cursor ? { cursor } : {}),
-    })
+    let rawThreads = initialRawThreads
+    if (
+      pinnedIds.size > maxDefaultPinned
+      && rawThreads.length === initialLimit
+      && rawThreads.filter((row) => !pinnedIds.has(row.id)).length <= pageSize
+    ) {
+      rawThreads = await queries.communityChannel.listChildChannels(db, channelId, {
+        archived,
+        type: "thread",
+        limit: pageSize + pinnedIds.size + 1,
+        ...(cursor ? { cursor } : {}),
+      })
+    }
     const ordinaryAll = pinnedIds.size > 0
       ? rawThreads.filter((row) => !pinnedIds.has(row.id))
       : rawThreads
@@ -102,14 +120,22 @@ export const GET = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
 
     const forum = isForum(channel.type)
     const openerIds = threads.map((child) => child.parentMessageId).filter((id): id is string => !!id)
-    const archivedOpeners = forum
-      ? new Set(await queries.communityMessageTag.filterMessageIdsByTag(db, openerIds, FORUM_ARCHIVE_TAG))
-      : new Set<string>()
+    const needArchiveFilter = forum && openerIds.length > 0
+    const needTagFilter = rawTag !== null && tag !== FORUM_ARCHIVE_TAG && openerIds.length > 0
+    const [archivedOpenerList, matchingTagList] = await Promise.all([
+      needArchiveFilter
+        ? queries.communityMessageTag.filterMessageIdsByTag(db, openerIds, FORUM_ARCHIVE_TAG)
+        : Promise.resolve([]),
+      needTagFilter
+        ? queries.communityMessageTag.filterMessageIdsByTag(db, openerIds, tag!)
+        : Promise.resolve([]),
+    ])
+    const archivedOpeners = new Set(archivedOpenerList)
 
     if (rawTag !== null) {
       const matching = tag === FORUM_ARCHIVE_TAG
         ? archivedOpeners
-        : new Set(await queries.communityMessageTag.filterMessageIdsByTag(db, openerIds, tag!))
+        : new Set(matchingTagList)
       threads = threads.filter((child) => (
         !!child.parentMessageId
         && matching.has(child.parentMessageId)

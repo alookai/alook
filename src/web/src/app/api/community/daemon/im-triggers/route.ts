@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server"
 import { queries, type DaemonImTriggerConfig } from "@alook/shared"
-import { getPrimaryDb } from "@/lib/db"
+import { getDb } from "@/lib/db"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { machineAuthPolicy } from "@/lib/middleware/community-daemon-auth"
 
 export const GET = withAuth(machineAuthPolicy, async (_req, ctx) => {
-  const db = getPrimaryDb(ctx.env.DB)
+  const db = getDb(ctx.env.DB)
   const bots = await queries.communityBot.listBotsForMachine(db, ctx.machineId, {
     includeInactive: false,
   })

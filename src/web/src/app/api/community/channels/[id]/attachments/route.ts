@@ -27,54 +27,85 @@ const log = createLogger({ service: "community-attachments-upload" })
 // dual-actor door.
 export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ctx) => {
   const ownerId = ctx.actor.kind === "bot" ? ctx.actor.ownerUserId : ctx.actor.userId
-  const rate = await checkRateLimit(ctx.env, "community:upload", ownerId)
-  if (!rate.allowed) return NextResponse.json({ error: "Upload limit reached. Try again shortly." }, {
-    status: 429, headers: { "Retry-After": String(rate.retryAfterSec) },
-  })
+  const rateLimitPromise = checkRateLimit(ctx.env, "community:upload", ownerId)
+  // Attach a passive observer so synchronous throws before Promise.allSettled never
+  // surface as unhandled rejections; callers still inspect rateLimitPromise directly.
+  void rateLimitPromise.catch(() => {})
   if (ctx.actor.kind === "bot") {
-    return handleBotAttachmentUpload(req, ctx)
+    return handleBotAttachmentUpload(req, ctx, rateLimitPromise)
   }
   // Human arm — id-in-path, shared upload trunk (surface dispatch +
   // per-surface guard + DM accepted-friend communication gate live inside
-  // runAttachmentUpload).
+  // runAttachmentUpload, overlapped with rateLimitPromise).
   return runAttachmentUpload(req, {
     env: ctx.env,
     userId: ctx.actor.userId,
     email: ctx.actor.email,
     params: ctx.params,
+    rateLimitPromise,
   })
 })
+
+function rateLimitExceededResponse(retryAfterSec: number): NextResponse {
+  return NextResponse.json(
+    { error: "Upload limit reached. Try again shortly." },
+    { status: 429, headers: { "Retry-After": String(retryAfterSec) } },
+  )
+}
+
+async function authorizeBotUploadTarget(
+  db: ReturnType<typeof getPrimaryDb>,
+  botUserId: string,
+  target: string,
+): Promise<NextResponse | Response | null> {
+  // Legacy callers retain their existing primary target authorization.
+  const resolved = await resolveTargetForMember(db, botUserId, target)
+  if ("error" in resolved) return resolveErrorResponse(resolved)
+  if (resolved.kind === "dm") {
+    const gate = await requireDMCommunicationAccess(db, resolved.channelId, botUserId)
+    if (!gate.ok) return NextResponse.json({ error: gate.error }, { status: gate.status })
+    return null
+  }
+  const gate = await requireChannelMember(db, resolved.channelId, botUserId)
+  if (!gate.ok) return NextResponse.json({ error: gate.error }, { status: gate.status })
+  if (gate.value.serverId) {
+    const canWrite = await canCommunicateInServerChannel(db, gate.value, botUserId)
+    if (!canWrite) return NextResponse.json({ error: "This channel is read-only" }, { status: 403 })
+  }
+  return null
+}
 
 async function handleBotAttachmentUpload(
   req: NextRequest,
   ctx: { env: Env; actor: CommunityActor },
+  rateLimitPromise: Promise<{ allowed: true } | { allowed: false; retryAfterSec: number }>,
 ): Promise<NextResponse | Response> {
   // requireBot backstop — the dispatch already routed only bots here, but the
   // guard keeps the bot-only authz on the arm itself (not on "no one else
   // calls it"), matching the dual-actor discipline the other folded verbs use.
   const gate0 = requireBot(ctx.actor)
-  if (!gate0.ok) return gate0.response
+  if (!gate0.ok) {
+    await rateLimitPromise.catch(() => {})
+    return gate0.response
+  }
   const botUserId = gate0.bot.userId
 
   try {
     const db = getPrimaryDb(ctx.env.DB)
     const target = req.nextUrl.searchParams.get("target")
-    if (target !== null) {
-      if (!target) return NextResponse.json({ error: "missing target query param" }, { status: 400 })
-      // Legacy callers retain their existing primary target authorization.
-      const resolved = await resolveTargetForMember(db, botUserId, target)
-      if ("error" in resolved) return resolveErrorResponse(resolved)
-      if (resolved.kind === "dm") {
-        const gate = await requireDMCommunicationAccess(db, resolved.channelId, botUserId)
-        if (!gate.ok) return NextResponse.json({ error: gate.error }, { status: gate.status })
-      } else {
-        const gate = await requireChannelMember(db, resolved.channelId, botUserId)
-        if (!gate.ok) return NextResponse.json({ error: gate.error }, { status: gate.status })
-        if (gate.value.serverId) {
-          const canWrite = await canCommunicateInServerChannel(db, gate.value, botUserId)
-          if (!canWrite) return NextResponse.json({ error: "This channel is read-only" }, { status: 403 })
-        }
-      }
+    if (target !== null && target.length > 0) {
+      const [rateSettled, targetSettled] = await Promise.allSettled([
+        rateLimitPromise,
+        authorizeBotUploadTarget(db, botUserId, target),
+      ])
+      if (rateSettled.status === "rejected") throw rateSettled.reason
+      if (!rateSettled.value.allowed) return rateLimitExceededResponse(rateSettled.value.retryAfterSec)
+      if (targetSettled.status === "rejected") throw targetSettled.reason
+      if (targetSettled.value) return targetSettled.value
+    } else {
+      const rate = await rateLimitPromise
+      if (!rate.allowed) return rateLimitExceededResponse(rate.retryAfterSec)
+      if (target !== null) return NextResponse.json({ error: "missing target query param" }, { status: 400 })
     }
 
     const rawPiiFiltersHeader = req.headers.get(PII_ATTACHMENT_FILTERS_HEADER)

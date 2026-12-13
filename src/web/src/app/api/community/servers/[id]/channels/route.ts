@@ -54,24 +54,36 @@ export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx
     const serverNow = new Date().toISOString()
     const windowMs = FORUM_SIDEBAR_ACTIVITY_WINDOW_MS
     const activeAfter = new Date(Date.parse(serverNow) - windowMs).toISOString()
-    const pinnedRows = await queries.communityThreadPin.listPinnedSidebarThreadsInServer(
-      db,
-      ctx.actor.userId,
-      serverId,
-      parentIds,
-    )
+    const maxDefaultPinned = queries.communityThreadPin.THREAD_PIN_MAX_PER_PARENT ?? 5
+    const [pinnedRows, initialProjection] = await Promise.all([
+      queries.communityThreadPin.listPinnedSidebarThreadsInServer(
+        db,
+        ctx.actor.userId,
+        serverId,
+        parentIds,
+      ),
+      queries.communityThread.listParticipatingForumThreads(db, {
+        parentChannelIds: parentIds,
+        userId: ctx.actor.userId,
+        activeAfter,
+        limitPerParent: limitPerParent + maxDefaultPinned,
+        ...(retainId ? { retainId } : {}),
+      }),
+    ])
     const pinnedById = new Map(pinnedRows.map((row) => [row.id, row.pinnedAt] as const))
     const maxPinnedPerParent = pinnedRows.reduce((max, row) => {
       const count = pinnedRows.filter((other) => other.parentChannelId === row.parentChannelId).length
       return Math.max(max, count)
     }, 0)
-    const projection = await queries.communityThread.listParticipatingForumThreads(db, {
-      parentChannelIds: parentIds,
-      userId: ctx.actor.userId,
-      activeAfter,
-      limitPerParent: limitPerParent + maxPinnedPerParent,
-      ...(retainId ? { retainId } : {}),
-    })
+    const projection = maxPinnedPerParent > maxDefaultPinned
+      ? await queries.communityThread.listParticipatingForumThreads(db, {
+          parentChannelIds: parentIds,
+          userId: ctx.actor.userId,
+          activeAfter,
+          limitPerParent: limitPerParent + maxPinnedPerParent,
+          ...(retainId ? { retainId } : {}),
+        })
+      : initialProjection
     const activeByParent = new Map<string, typeof projection.canonical>()
     for (const row of projection.canonical) {
       if (pinnedById.has(row.id) || !row.parentChannelId) continue
@@ -99,7 +111,12 @@ export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx
       .map((channel) => channel.parentMessageId)
       .filter((id): id is string => !!id)
     const [rawResources, unreadRows] = await Promise.all([
-      readCommunityResourceBundle(db, ctx.actor.userId, { channelIds: [...parentIds, ...rows.map(row => row.id)], messageIds: parentMessageIds, serverIds: [serverId] }),
+      readCommunityResourceBundle(db, ctx.actor.userId, {
+        channelIds: [...parentIds, ...rows.map(row => row.id)],
+        messageIds: parentMessageIds,
+        serverIds: [serverId],
+        prefetchedChannels: visibleChannels,
+      }),
       queries.communityInbox.listEligibleUnreadChannels(db, ctx.actor.userId, rows.map((channel) => channel.id), { includePassive: true }),
     ])
     const resources = {

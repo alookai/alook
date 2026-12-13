@@ -92,7 +92,6 @@ describe("GET /api/community/servers — human unread seed", () => {
     expect(mocks.listVisibleTopLevelChannelsForUser).toHaveBeenCalledWith(
       expect.anything(),
       "viewer",
-      { serverIds: ["server-a", "server-b"] },
     )
     expect(mocks.listEligibleUnreadChannels).toHaveBeenCalledWith(
       expect.anything(),
