@@ -5,7 +5,7 @@ import type { Query,QueryClient } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
 
 import { clearLastChannel } from "@/lib/community/navigation/last-channel"
-import { channelHref } from "@/lib/community/navigation/community-route"
+import { channelHref, dmHref } from "@/lib/community/navigation/community-route"
 import type { PageCache } from "./cache"
 import { removeOpenerMessageFromCache } from "./cache"
 import type { ForumFeedPage } from "@/lib/community/channels/forum-feed-window"
@@ -13,7 +13,7 @@ import { removeForumPostFromFeed } from "@/lib/community/channels/forum-feed-win
 import type { InfiniteData } from "@tanstack/react-query"
 import type { CommunityWsProjectionTransaction } from "./projection-transaction"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { purgeCommunityForumPost, publishCommunityDeletedForumPost, type CommunityFreshQueryProof } from "@/lib/community-db/sync"
+import { purgeCommunityForumPost, publishCommunityDeletedForumPost, retireCommunityChannelReading, type CommunityFreshQueryProof } from "@/lib/community-db/sync"
 
 export type ForumPostUnitIdentity = {
   serverId: string
@@ -95,4 +95,32 @@ export function applyForumPostUnitClientEffects(
     )
   }
   return true
+}
+
+export function applyChildThreadDeleteClientEffects(
+  queryClient: QueryClient,
+  thread: {
+    channelId: string
+    parentChannelId: string | null | undefined
+    serverId: string | null
+  },
+) {
+  const runtime = getCommunityRuntime(queryClient)
+  const wasCurrent = runtime.ui.get().currentChannelId === thread.channelId
+  const registry = getCommunityDbRegistry(queryClient)
+  if (registry) {
+    retireCommunityChannelReading(registry, thread.channelId, {
+      reason: "resource-deleted",
+      serverId: thread.serverId,
+    })
+  }
+  if (wasCurrent && thread.parentChannelId) {
+    runtime.ui.actions.setCurrentChannelId(thread.parentChannelId)
+    if (thread.serverId) {
+      clearLastChannel(thread.serverId)
+      runtime.ui.get().uiHandlers.replacePath?.(channelHref(thread.serverId, thread.parentChannelId))
+    } else {
+      runtime.ui.get().uiHandlers.replacePath?.(dmHref(thread.parentChannelId))
+    }
+  }
 }

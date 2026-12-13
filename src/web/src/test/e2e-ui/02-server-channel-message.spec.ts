@@ -1430,21 +1430,30 @@ test("ordinary message deletion syncs realtime, preserves threaded tombstones, e
   await expect(alice.getByText("Original message was deleted")).toBeVisible()
   await expect(bob.getByText("Original message was deleted")).toBeVisible()
 
-  // 2. Author deletes threaded parent -> stays as muted tombstone with working thread pill
+  // 2. Author deletes threaded parent -> popup warns about thread deletion, Cancel aborts, Confirm cascades deletion to side thread
   const threadedRowAlice = alice.getByTestId(tid.message(threadedMsgId))
   await threadedRowAlice.click({ button: "right" })
   await alice.getByRole("menuitem", { name: "Delete Message", exact: true }).click()
-  const threadDelDialog = alice.getByRole("alertdialog", { name: "Delete message?", exact: true })
+  const cancelThreadDialog = alice.getByRole("alertdialog", { name: "Delete message and thread?", exact: true })
+  await expect(cancelThreadDialog).toBeVisible()
+  await expect(cancelThreadDialog).toContainText("side thread")
+  await cancelThreadDialog.getByRole("button", { name: "Cancel", exact: true }).click()
+  await expect(cancelThreadDialog).toHaveCount(0)
+  await expect(threadedRowAlice).toBeVisible()
+  await expect(alice.getByTestId(tid.threadIndicator(threadedMsgId))).toBeVisible()
+
+  await threadedRowAlice.click({ button: "right" })
+  await alice.getByRole("menuitem", { name: "Delete Message", exact: true }).click()
+  const threadDelDialog = alice.getByRole("alertdialog", { name: "Delete message and thread?", exact: true })
   await expect(threadDelDialog).toBeVisible()
-  await threadDelDialog.getByRole("button", { name: "Delete message", exact: true }).click()
+  await threadDelDialog.getByRole("button", { name: "Delete message & thread", exact: true }).click()
   await expect(threadDelDialog).toHaveCount(0)
 
-  const tombAlice = alice.getByTestId(tid.messageDeleted(threadedMsgId))
-  const tombBob = bob.getByTestId(tid.messageDeleted(threadedMsgId))
-  await expect(tombAlice).toBeVisible()
-  await expect(tombBob).toBeVisible()
-  await expect(tombAlice).toContainText("This message was deleted")
-  await expect(alice.getByTestId(tid.threadIndicator(threadedMsgId))).toBeVisible()
+  await expect(threadedRowAlice).toHaveCount(0)
+  await expect(bob.getByTestId(tid.message(threadedMsgId))).toHaveCount(0)
+  await expect(alice.getByTestId(tid.messageDeleted(threadedMsgId))).toHaveCount(0)
+  await expect(bob.getByTestId(tid.messageDeleted(threadedMsgId))).toHaveCount(0)
+  await expect(alice.getByTestId(tid.threadIndicator(threadedMsgId))).toHaveCount(0)
 
   // 3. Public-channel admin deletes another user's message
   const bobPublicAlice = alice.getByTestId(tid.message(bobPublicMsgId))
@@ -1454,14 +1463,13 @@ test("ordinary message deletion syncs realtime, preserves threaded tombstones, e
   await expect(bobPublicAlice).toHaveCount(0)
   await expect(bob.getByTestId(tid.message(bobPublicMsgId))).toHaveCount(0)
 
-  // Hard reload confirms zero IndexedDB zombie resurrection
+  // Hard reload confirms zero IndexedDB zombie resurrection and deleted side thread stays gone
   await alice.reload()
-  await expect(alice.getByTestId(tid.messageDeleted(threadedMsgId))).toBeVisible()
+  await expect(alice.getByTestId(tid.message(threadedMsgId))).toHaveCount(0)
+  await expect(alice.getByTestId(tid.messageDeleted(threadedMsgId))).toHaveCount(0)
+  await expect(alice.getByTestId(tid.threadIndicator(threadedMsgId))).toHaveCount(0)
   await expect(alice.getByTestId(tid.message(ownMsgId))).toHaveCount(0)
   await expect(alice.getByTestId(tid.message(bobPublicMsgId))).toHaveCount(0)
-  // Surviving side thread still opens and shows replies
-  await alice.getByTestId(tid.threadIndicator(threadedMsgId)).click()
-  await expect(alice.getByText("Inside surviving side thread")).toBeVisible()
 
   // 4. Private-channel admin zero-bypass: Alice cannot delete Bob's message in private channel
   await alice.goto(`/c/channels/${serverId}/${privateChannelId}`)

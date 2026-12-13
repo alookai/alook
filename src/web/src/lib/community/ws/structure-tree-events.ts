@@ -20,8 +20,7 @@ import type {
 import { supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
 import { FORUM_ARCHIVE_TAG } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
-import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { getCanonicalCommunityChannels, retireCommunityChannelReading } from "@/lib/community-db/sync"
+import { getCanonicalCommunityChannels } from "@/lib/community-db/sync"
 import {
   grantForumSidebarChild,
   getForumSidebarBase,
@@ -32,6 +31,7 @@ import {
 } from "@/hooks/community/use-forum-sidebar-threads"
 import type { StructureTreeEventContext } from "@/lib/community/ws/handler-context"
 import {
+  applyChildThreadDeleteClientEffects,
   projectForumPostUnitEviction,
 } from "./channel-scope-projection"
 import { evictServerChannelScopes } from "./scope-eviction"
@@ -196,8 +196,11 @@ export function handleChannelEvent(
         exact: true,
       })
     } else {
-      const registry = getCommunityDbRegistry(queryClient)
-      if (registry) retireCommunityChannelReading(registry, event.channelId, { reason: "resource-deleted", serverId: event.serverId })
+      applyChildThreadDeleteClientEffects(queryClient, {
+        channelId: event.channelId,
+        parentChannelId: event.parentChannelId,
+        serverId: event.serverId,
+      })
     }
 
     if (event.parentChannelId && !openerMessageId) {
