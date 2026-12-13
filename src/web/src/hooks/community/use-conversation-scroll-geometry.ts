@@ -22,6 +22,10 @@ export type ScrollIndicatorState = { belowCount: number; newDividerVisibility: N
 export type ScrollIndicatorStore = ReturnType<typeof createStore<ScrollIndicatorState>>
 export type ReadingAnchor = { anchorId: string; anchorKey: string | null; viewportOffset: number; firstMessageKey: string | null }
 export type ReconcileTrigger = "layout-append" | "layout-prepend" | "viewport-resize" | "footer-resize" | "content-resize" | "keyboard-settle" | "resume" | "jump"
+export type DragAnchorAdjustment =
+  | { kind: "compensate"; delta: number }
+  | { kind: "update-first-key"; firstKey: string | null }
+  | { kind: "none" }
 
 export type VirtualizerItemBounds = {
   index?: number
@@ -392,3 +396,42 @@ export const subscribeDocumentVisibility = (onStoreChange: () => void) => {
 }
 export const getDocumentVisible = () => typeof document === "undefined" || document.visibilityState !== "hidden"
 export const getServerDocumentVisible = () => true
+
+export function computeDragAnchorAdjustment(
+  root: HTMLDivElement,
+  props: { items: FlatItem[]; virtualizerBridge?: VirtualizerScrollBridge },
+  anchor: ReadingAnchor,
+  prevGeo: { clientHeight: number; clientWidth: number; scrollHeight: number; scrollTop: number },
+  currentFirstKey: string | null,
+  prefixChanged: boolean,
+): DragAnchorAdjustment {
+  if (prevGeo.clientHeight !== root.clientHeight || prevGeo.clientWidth !== root.clientWidth) {
+    return { kind: "none" }
+  }
+  const shDelta = root.scrollHeight - prevGeo.scrollHeight
+  const bounds = (prefixChanged || Math.abs(shDelta) > 0.5) ? resolveAnchorBounds(root, props, anchor) : null
+  if (bounds && bounds.height > 0) {
+    const rawDrift = (bounds.top - root.getBoundingClientRect().top) - anchor.viewportOffset
+    const contentDrift = rawDrift + (root.scrollTop - prevGeo.scrollTop)
+    const maxScroll = Math.max(0, root.scrollHeight - root.clientHeight)
+    const clampedByShrink = prevGeo.scrollTop > maxScroll && Math.abs(root.scrollTop - maxScroll) <= 1
+    const delta = prefixChanged
+      ? rawDrift
+      : (clampedByShrink ? rawDrift : contentDrift)
+    const canCompensate = prefixChanged
+      ? Math.abs(delta) > 0.5
+      : Math.abs(delta) > 0.5 && Math.abs(contentDrift) > 0.5 && contentDrift * shDelta > 0 && Math.abs(contentDrift) <= Math.abs(shDelta) + 2
+    if (canCompensate) return { kind: "compensate", delta }
+    return prefixChanged ? { kind: "update-first-key", firstKey: currentFirstKey } : { kind: "none" }
+  }
+  if (prefixChanged && props.virtualizerBridge && anchor.firstMessageKey) {
+    const previousFirstKey = anchor.firstMessageKey
+    const movedFirstIdx = props.items.findIndex((item) => item.key === previousFirstKey)
+    if (movedFirstIdx > 0) {
+      const prefixDelta = props.virtualizerBridge.estimatePrefixHeight(props.items, movedFirstIdx)
+      if (prefixDelta > 0.5) return { kind: "compensate", delta: prefixDelta }
+    }
+    return { kind: "update-first-key", firstKey: currentFirstKey }
+  }
+  return { kind: "none" }
+}

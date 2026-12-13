@@ -3,11 +3,13 @@ import type { CommunityRestoredCollections } from "@/lib/query-persister"
 import { getCanonicalCommunityMessageResources } from "@/lib/community-db/sync"
 import { assessConversationScope } from "./conversation-entry"
 import { messageWindowPage } from "../models/message"
+import { hasValidPersistedHeadParam } from "../messages/message-window-persistence"
 import type { MessageWindowData } from "../messages/message-window"
 
 export function restoreConversationDisplayWindows(registry: CommunityDbRegistry, input: CommunityRestoredCollections) {
   const client = registry.queryClient
   for (const window of input.messageWindows ?? []) {
+    if (!hasValidPersistedHeadParam(window.key, window.data)) continue
     const channel = registry.collections.channels.get(window.channelId)
     if (!channel || channel.type === "forum") continue
     const target = { channelId: channel.id, serverId: channel.serverId }

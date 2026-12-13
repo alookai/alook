@@ -26,11 +26,29 @@ const window = z.object({ pages: z.array(page).min(1), pageParams: z.array(param
 export type PersistedMessageWindow = { key: QueryKey; channelId: string; data: MessageWindowData; updatedAt: number }
 type Rows = { [N in "channels" | "servers" | "channelMemberships" | "messages" | "profiles"]?: readonly CommunityCollectionRows[N][] }
 
+export function hasValidPersistedHeadParam(key: QueryKey, data: MessageWindowData): boolean {
+  const identity = messageWindowIdentity(key)
+  const head = data.pageParams[0]
+  if (!identity || !head || data.pages.length === 0 || data.pages.length !== data.pageParams.length) return false
+  switch (identity.initial.mode) {
+    case "newest":
+      return head.mode === "newest"
+    case "anchor":
+      return (head.mode === "anchor" && head.anchor === identity.initial.anchor) || head.mode === "newer"
+    case "anchorSeq":
+      return (head.mode === "anchorSeq" && head.anchorSeq === identity.initial.anchorSeq) || head.mode === "newer"
+    case "since":
+      return false
+  }
+}
+
 export function readPersistedMessageWindow(key: QueryKey, value: unknown, updatedAt: number): PersistedMessageWindow | undefined {
   const identity = messageWindowIdentity(key)
   if (!identity || identity.initial.mode === "since" || !Number.isFinite(updatedAt) || updatedAt < 0) return
   const parsed = window.safeParse(value)
-  if (parsed.success) return { key, channelId: identity.channelId, data: parsed.data, updatedAt }
+  if (parsed.success && hasValidPersistedHeadParam(key, parsed.data)) {
+    return { key, channelId: identity.channelId, data: parsed.data, updatedAt }
+  }
 }
 
 export function messageWindowMessageIds(value: PersistedMessageWindow) {
@@ -70,6 +88,7 @@ export function persistedMessageWindowComplete(value: PersistedMessageWindow, ro
 }
 
 export function boundPersistedMessageWindow(value: PersistedMessageWindow, messages: ReadonlyMap<string, CommunityCollectionRows["messages"]>, limit: number): PersistedMessageWindow | undefined {
+  if (!hasValidPersistedHeadParam(value.key, value.data)) return
   const { pages, pageParams } = value.data
   const references = pages.flatMap(page => page.messages)
   const ids = new Set(references.map(row => row.id))

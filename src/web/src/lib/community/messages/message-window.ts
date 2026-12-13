@@ -93,6 +93,59 @@ export const MAX_MESSAGE_WINDOW_PAGES = 8
 
 export const viewportFillFetchMeta = { fetchMore: { direction: "forward" } } as const
 
+export function freshMessageWindowQueryKey(queryKey: QueryKey): QueryKey {
+  return [...queryKey, "fresh"]
+}
+
+export function normalizeLeadingNewestTailParam(
+  data: MessageWindowData,
+  initialMode?: InitialMessageWindow["mode"],
+): MessageWindowData {
+  const firstPage = data.pages[0]
+  const firstParam = data.pageParams[0]
+  if (
+    initialMode !== "newest"
+    || !firstPage
+    || data.pages.length !== data.pageParams.length
+    || firstPage.hasMoreNewer !== false
+    || (firstParam?.mode !== "older" && firstParam?.mode !== "newer")
+    || data.pageParams.some((param) => param.mode === "newest")
+  ) {
+    return data
+  }
+  return {
+    ...data,
+    pageParams: [{ mode: "newest" }, ...data.pageParams.slice(1)],
+  }
+}
+
+export async function fetchFreshMessageWindowPage(
+  client: QueryClient,
+  channelId: string,
+  initial: InitialMessageWindow,
+  tag?: string | null,
+  transport?: MessagesTransportOptions,
+): Promise<MessagesPage> {
+  const options = messageWindowOptions(client, channelId, initial, tag, transport)
+  const freshKey = freshMessageWindowQueryKey(options.queryKey)
+  const loadPage = channelMessagesQueryFn(channelId, tag, { ...transport, queryClient: client })
+  try {
+    return await client.query<MessagesPage, Error>({
+      queryKey: freshKey,
+      queryFn: ({ signal }) => loadPage({ pageParam: initial, signal, client }),
+      staleTime: 0,
+      gcTime: 0,
+      retry: options.retry,
+      networkMode: "always",
+    })
+  } finally {
+    const query = client.getQueryCache().find({ queryKey: freshKey, exact: true })
+    if (query && query.state.fetchStatus === "idle") {
+      client.removeQueries({ queryKey: freshKey, exact: true })
+    }
+  }
+}
+
 export function pageHasEvictedNewer(page: MessagesPage, pageParam: MessagesPageParam | undefined): boolean {
   if (pageParam?.mode !== "older" || !page.newestCursor) return false
   if (page.hasMoreNewer !== false) return true
