@@ -15,10 +15,7 @@ import {
 import type { Database } from "../..";
 import { jsonTextSet } from "../json-set";
 
-export async function readServerRailSnapshot(
-  db: Database,
-  userId: string,
-): Promise<ServerRailState> {
+export function buildServerRailSnapshotStatements(db: Database, userId: string) {
   const currentMember = alias(communityServerMember, "current_member");
   const memberships = db
     .select({ serverId: communityServerMember.serverId })
@@ -61,20 +58,22 @@ export async function readServerRailSnapshot(
       asc(communityServerFolderItem.position),
       asc(communityServerFolderItem.serverId),
     );
+  const rail = db
+    .select({ entries: communityServerRail.entries })
+    .from(communityServerRail)
+    .where(eq(communityServerRail.userId, userId));
+  return [memberships, folders, items, rail] as const;
+}
 
-  const rail = db.select({ entries: communityServerRail.entries }).from(communityServerRail).where(eq(communityServerRail.userId, userId));
-  const [membershipRows, folderRows, itemRows, railRows] = await db.batch([
-    memberships,
-    folders,
-    items,
-    rail,
-  ] as any) as unknown as [
+export function projectServerRailSnapshot(
+  results: readonly [
     Array<{ serverId: string }>,
     Array<{ id: string; name: string }>,
     Array<{ folderId: string; serverId: string }>,
     Array<{ entries: NonNullable<ServerRailState["topOrder"]> }>,
-  ];
-
+  ],
+): ServerRailState {
+  const [membershipRows, folderRows, itemRows, railRows] = results;
   const claimedServerIds = new Set<string>();
   const projectedItemRows = itemRows.filter((row) => {
     if (claimedServerIds.has(row.serverId)) return false;
@@ -96,6 +95,25 @@ export async function readServerRailSnapshot(
   }
   state.topOrder = serverRailTopOrder({ ...state, topOrder: railRows[0]?.entries ?? [] });
   return state;
+}
+
+export async function readServerRailSnapshot(
+  db: Database,
+  userId: string,
+): Promise<ServerRailState> {
+  const [memberships, folders, items, rail] = buildServerRailSnapshotStatements(db, userId);
+  const results = (await db.batch([
+    memberships,
+    folders,
+    items,
+    rail,
+  ] as any)) as unknown as [
+    Array<{ serverId: string }>,
+    Array<{ id: string; name: string }>,
+    Array<{ folderId: string; serverId: string }>,
+    Array<{ entries: NonNullable<ServerRailState["topOrder"]> }>,
+  ];
+  return projectServerRailSnapshot(results);
 }
 
 function idListCte(db: Database, alias: string, ids: readonly string[]) {

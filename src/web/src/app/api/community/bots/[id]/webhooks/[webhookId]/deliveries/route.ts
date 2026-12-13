@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server"
 import { BOT_WEBHOOK_DELIVERY_LIST_DEFAULT, queries } from "@alook/shared"
-import { getPrimaryDb } from "@/lib/db"
+import { getDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
@@ -9,7 +9,7 @@ import { resolveBotTriggerTarget } from "@/lib/community/server/bot-webhook-muta
 
 export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx) => {
   const webhookId = ctx.params?.webhookId as string
-  const db = getPrimaryDb(ctx.env.DB)
+  const db = getDb(ctx.env.DB)
 
   const target = await resolveBotTriggerTarget(db, ctx.actor, ctx.params?.id as string)
   if (!target.ok) return writeError(target.error, target.status)

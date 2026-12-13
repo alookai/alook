@@ -26,7 +26,7 @@ export {
 
 const MAX_FOCUSED_CHANNELS_PER_SOCKET = 4
 const BOT_PRESENCE_D1_CHUNK_SIZE = 1000
-const FOCUS_RENEW_INTERVAL_MS = 8 * 60 * 1000
+export const FOCUS_RENEW_INTERVAL_MS = 8 * 60 * 1000
 
 type PresenceSnapshotPayload = {
   onlineUserIds: readonly string[]
@@ -71,12 +71,19 @@ async function postRoomFocus(
   userId: string,
   active: boolean,
   includeSnapshot = false,
+  opts?: { markOnline?: boolean; removeOnline?: boolean },
 ): Promise<string[] | null> {
   try {
     const resp = await context.env.WS_DO.get(context.env.WS_DO.idFromName(roomName)).fetch(new Request("http://internal/room/focus", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId, active, includeSnapshot }),
+      body: JSON.stringify({
+        userId,
+        active,
+        includeSnapshot,
+        ...(opts?.markOnline ? { markOnline: true } : {}),
+        ...(opts?.removeOnline ? { removeOnline: true } : {}),
+      }),
     }))
     if (!resp.ok) return null
     if (!includeSnapshot) return []
@@ -85,6 +92,27 @@ async function postRoomFocus(
   } catch {
     return null
   }
+}
+
+async function postServerRoomPresenceChange(
+  context: WsDurableContext,
+  serverId: string,
+  userId: string,
+  online: boolean,
+): Promise<boolean> {
+  const roomStub = context.env.WS_DO.get(context.env.WS_DO.idFromName(serverRoomDoName(serverId)))
+  const makeRequest = () => new Request("http://internal/room/presence-change", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ userId, online }),
+  })
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const resp = await roomStub.fetch(makeRequest())
+      if (resp.ok) return true
+    } catch { }
+  }
+  return false
 }
 
 function otherSocketStillFocusesServer(
@@ -222,7 +250,7 @@ export function handleClientFocusSet(
 
       if (focusingNewServer && authorizedServerId) {
         operations.push(
-          postRoomFocus(context, serverRoomDoName(authorizedServerId), state.userId, true, true)
+          postRoomFocus(context, serverRoomDoName(authorizedServerId), state.userId, true, true, { markOnline: true })
             .then((ids) => { serverOnlineIds = ids }),
           withD1Retry(
             () => queries.communityMachine.listServerBotPresenceAndStatuses(
@@ -292,18 +320,30 @@ export async function evictRevokedFocusForControlEvents(
   events: readonly CommunityWsEvent[],
 ): Promise<void> {
   const revokedServerIds = new Set<string>()
+  const leftServerIds = new Set<string>()
+  const joinedServerIds = new Set<string>()
   const revokedChannelIds = new Set<string>()
   let recheckFocusedChannels = false
 
   for (const event of events) {
     switch (event.type) {
+      case "community:member.join":
+        if (event.member.userId === targetUserId) {
+          leftServerIds.delete(event.serverId)
+          joinedServerIds.add(event.serverId)
+        }
+        break
       case "community:member.leave":
         if (event.userId === targetUserId) {
+          joinedServerIds.delete(event.serverId)
+          leftServerIds.add(event.serverId)
           revokedServerIds.add(event.serverId)
           recheckFocusedChannels = true
         }
         break
       case "community:server.delete":
+        joinedServerIds.delete(event.serverId)
+        leftServerIds.add(event.serverId)
         revokedServerIds.add(event.serverId)
         recheckFocusedChannels = true
         break
@@ -329,7 +369,13 @@ export async function evictRevokedFocusForControlEvents(
     }
   }
 
-  if (revokedServerIds.size === 0 && revokedChannelIds.size === 0 && !recheckFocusedChannels) {
+  if (
+    revokedServerIds.size === 0
+    && leftServerIds.size === 0
+    && joinedServerIds.size === 0
+    && revokedChannelIds.size === 0
+    && !recheckFocusedChannels
+  ) {
     return
   }
 
@@ -337,7 +383,19 @@ export async function evictRevokedFocusForControlEvents(
     const attachment = ws.deserializeAttachment() as ConnectionState
     return attachment?.type === "user" && attachment.authenticated && attachment.userId === targetUserId
   })
-  if (userSockets.length === 0) return
+  if (userSockets.length === 0) {
+    // Bots never hold user WebSockets and humans may have disconnected
+    // abnormally; still prune departed server rooms so PRESENCE_SNAPSHOT
+    // does not leak kicked/banned users or bots for up to 30 minutes.
+    if (leftServerIds.size > 0) {
+      await Promise.allSettled(
+        [...leftServerIds].map((serverId) =>
+          postRoomFocus(context, serverRoomDoName(serverId), targetUserId, false, false, { removeOnline: true }),
+        ),
+      )
+    }
+    return
+  }
 
   const candidateChannelIds = new Set<string>()
   let hasAffectedServerFocus = false
@@ -381,7 +439,12 @@ export async function evictRevokedFocusForControlEvents(
     }
   }
 
-  if (!hasAffectedServerFocus && revokedChannelIds.size === 0) return
+  if (
+    !hasAffectedServerFocus
+    && leftServerIds.size === 0
+    && joinedServerIds.size === 0
+    && revokedChannelIds.size === 0
+  ) return
 
   const unregisteredServerIds = new Set<string>()
   const unregisteredChannelIds = new Set<string>()
@@ -422,6 +485,19 @@ export async function evictRevokedFocusForControlEvents(
   }
 
   const operations: Promise<unknown>[] = []
+  for (const serverId of leftServerIds) {
+    unregisteredServerIds.delete(serverId)
+    operations.push(postRoomFocus(context, serverRoomDoName(serverId), targetUserId, false, false, { removeOnline: true }))
+  }
+  if (joinedServerIds.size > 0) {
+    const serverIdsToJoin = [...joinedServerIds]
+    operations.push(runSerializedPresenceOp(context, targetUserId, async () => {
+      if (!hasLiveUserSocket(context, targetUserId)) return
+      await settleInBatches(serverIdsToJoin, async (serverId) => {
+        await postServerRoomPresenceChange(context, serverId, targetUserId, true)
+      }, context.subrequestBatchSize)
+    }))
+  }
   for (const serverId of unregisteredServerIds) {
     const stillFocused = context.ctx.getWebSockets().some((ws) => {
       const attachment = ws.deserializeAttachment() as ConnectionState
@@ -501,9 +577,10 @@ export async function renewSocketRoomsIfDue(
 
   const focusOperations: Promise<unknown>[] = []
   let revokedServerId: string | null = null
+  let focusServerToRenew: string | null = null
   if (focusedServerId && serverIds !== null) {
     if (serverIds.includes(focusedServerId)) {
-      focusOperations.push(postRoomFocus(context, serverRoomDoName(focusedServerId), current.userId, true, false))
+      focusServerToRenew = focusedServerId
     } else {
       revokedServerId = focusedServerId
     }
@@ -513,7 +590,9 @@ export async function renewSocketRoomsIfDue(
   if (focusedChannelIds.length > 0 && readableChannelSet !== null) {
     for (const channelId of focusedChannelIds) {
       if (readableChannelSet.has(channelId)) {
-        focusOperations.push(postRoomFocus(context, channelRoomDoName(channelId), current.userId, true, false))
+        if (isLiveAuthenticatedUserSocket(ws, current.userId)) {
+          focusOperations.push(postRoomFocus(context, channelRoomDoName(channelId), current.userId, true, false))
+        }
       } else {
         revokedChannelIds.add(channelId)
       }
@@ -543,22 +622,50 @@ export async function renewSocketRoomsIfDue(
     }
   }
 
-  await Promise.allSettled([
-    ...focusOperations,
-    ...(serverIds && serverIds.length > 0
-      ? [
-          settleInBatches(serverIds, async (serverId) => {
-            const roomDoId = context.env.WS_DO.idFromName(serverRoomDoName(serverId))
-            const roomStub = context.env.WS_DO.get(roomDoId)
-            await roomStub.fetch(new Request("http://internal/room/presence-renew", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ userId: current.userId }),
-            }))
-          }, context.subrequestBatchSize),
-        ]
-      : []),
-  ])
+  let renewFailed = serverIds === null
+  const presenceRenewal = (focusServerToRenew || (serverIds && serverIds.length > 0))
+    ? runSerializedPresenceOp(context, current.userId, async () => {
+        if (!hasLiveUserSocket(context, current.userId, ws)) return
+        const roomOps: Promise<unknown>[] = []
+        const renewedFocusedServer = Boolean(focusServerToRenew && isLiveAuthenticatedUserSocket(ws, current.userId))
+        if (renewedFocusedServer && focusServerToRenew) {
+          roomOps.push(
+            postRoomFocus(context, serverRoomDoName(focusServerToRenew), current.userId, true, false, { markOnline: true })
+              .then((res) => { if (res === null) renewFailed = true }),
+          )
+        }
+        const unfocusedServerIds = serverIds
+          ? (renewedFocusedServer ? serverIds.filter((id) => id !== focusServerToRenew) : serverIds)
+          : []
+        if (unfocusedServerIds.length > 0) {
+          roomOps.push(
+            settleInBatches(unfocusedServerIds, async (serverId) => {
+              try {
+                const roomDoId = context.env.WS_DO.idFromName(serverRoomDoName(serverId))
+                const roomStub = context.env.WS_DO.get(roomDoId)
+                const resp = await roomStub.fetch(new Request("http://internal/room/presence-renew", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ userId: current.userId }),
+                }))
+                if (!resp.ok) renewFailed = true
+              } catch {
+                renewFailed = true
+              }
+            }, context.subrequestBatchSize),
+          )
+        }
+        await Promise.allSettled(roomOps)
+      })
+    : Promise.resolve()
+
+  await Promise.allSettled([...focusOperations, presenceRenewal])
+  if (renewFailed && isLiveAuthenticatedUserSocket(ws, current.userId)) {
+    const latest = ws.deserializeAttachment() as ConnectionState
+    if (latest?.type === "user" && latest.authenticated && latest.userId === current.userId) {
+      ws.serializeAttachment({ ...latest, focusRenewedAt: 0 } as ConnectionState)
+    }
+  }
 }
 
 export async function unregisterSocketFocus(
@@ -610,8 +717,70 @@ export async function broadcastPresence(
   context: WsDurableContext,
   userId: string,
   online: boolean,
+): Promise<boolean> {
+  return broadcastToAudience(context, userId, { type: WS_EVENTS.PRESENCE_UPDATE, userId, online })
+}
+
+function isLiveAuthenticatedUserSocket(ws: WebSocket, userId: string): boolean {
+  if (typeof ws.readyState === "number" && ws.readyState !== WebSocket.OPEN) return false
+  const attachment = ws.deserializeAttachment() as ConnectionState
+  return attachment?.type === "user" && attachment.authenticated && attachment.userId === userId
+}
+
+function hasLiveUserSocket(
+  context: WsDurableContext,
+  userId: string,
+  triggerSocket?: WebSocket,
+): boolean {
+  return (triggerSocket ? isLiveAuthenticatedUserSocket(triggerSocket, userId) : false)
+    || context.ctx.getWebSockets().some((ws) => isLiveAuthenticatedUserSocket(ws, userId))
+}
+
+function runSerializedPresenceOp(
+  context: WsDurableContext,
+  userId: string,
+  op: () => Promise<void>,
 ): Promise<void> {
-  await broadcastToAudience(context, userId, { type: WS_EVENTS.PRESENCE_UPDATE, userId, online })
+  const chains = context.presenceChains
+  const previous = chains?.get(userId) ?? Promise.resolve()
+  const next = previous.catch(() => { }).then(op)
+  if (chains) {
+    const tracked = next.finally(() => {
+      if (chains.get(userId) === tracked) chains.delete(userId)
+    })
+    chains.set(userId, tracked)
+    return tracked
+  }
+  return next
+}
+
+export function enqueueUserPresenceTransition(
+  context: WsDurableContext,
+  userId: string,
+  desiredOnline: boolean,
+  triggerSocket?: WebSocket,
+): Promise<void> {
+  return runSerializedPresenceOp(context, userId, async () => {
+    const currentlyOnline = hasLiveUserSocket(context, userId, triggerSocket)
+    if (desiredOnline !== currentlyOnline) return
+    let ok = false
+    try {
+      ok = await broadcastPresence(context, userId, desiredOnline)
+    } catch {
+      ok = false
+    }
+    if (desiredOnline && !ok) {
+      const sockets = new Set<WebSocket>(context.ctx.getWebSockets())
+      if (triggerSocket) sockets.add(triggerSocket)
+      for (const ws of sockets) {
+        if (!isLiveAuthenticatedUserSocket(ws, userId)) continue
+        const attachment = ws.deserializeAttachment() as ConnectionState
+        if (attachment?.type === "user" && attachment.authenticated && attachment.userId === userId) {
+          ws.serializeAttachment({ ...attachment, focusRenewedAt: 0 } as ConnectionState)
+        }
+      }
+    }
+  })
 }
 
 async function listDirectPresencePeerIds(
@@ -637,27 +806,33 @@ export async function broadcastToAudience(
   context: WsDurableContext,
   userId: string,
   payload: unknown,
-): Promise<void> {
+): Promise<boolean> {
   const normalized = normalizeBrowserPayload(context, payload)
-  if (!normalized.ok) return
+  if (!normalized.ok) return true
   const outboundPayload = normalized.payload as { type?: string; online?: boolean }
   const db = createDb(context.env.DB)
-  const [serverIds, peerIds] = await Promise.all([
-    queries.communityMember.listServerIdsForUser(db, userId),
-    listDirectPresencePeerIds(db, userId),
+  const [serverIdsResult, peerIdsResult] = await Promise.allSettled([
+    withD1Retry(
+      () => queries.communityMember.listServerIdsForUser(db, userId),
+      { route: "ws-do:broadcast-audience-servers" },
+    ),
+    withD1Retry(
+      () => listDirectPresencePeerIds(db, userId),
+      { route: "ws-do:broadcast-audience-peers" },
+    ),
   ])
+  const serverIds = serverIdsResult.status === "fulfilled" ? serverIdsResult.value : []
+  const peerIds = peerIdsResult.status === "fulfilled" ? peerIdsResult.value : []
 
+  let allServerPresenceOk = serverIdsResult.status === "fulfilled"
   await settleInBatches(serverIds, async (serverId) => {
-    const roomDoId = context.env.WS_DO.idFromName(serverRoomDoName(serverId))
-    const roomStub = context.env.WS_DO.get(roomDoId)
     if (outboundPayload.type === WS_EVENTS.PRESENCE_UPDATE && typeof outboundPayload.online === "boolean") {
-      await roomStub.fetch(new Request("http://internal/room/presence-change", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId, online: outboundPayload.online }),
-      }))
+      const ok = await postServerRoomPresenceChange(context, serverId, userId, outboundPayload.online)
+      if (!ok) allServerPresenceOk = false
       return
     }
+    const roomDoId = context.env.WS_DO.idFromName(serverRoomDoName(serverId))
+    const roomStub = context.env.WS_DO.get(roomDoId)
     await roomStub.fetch(new Request("http://internal/room/server-broadcast", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -665,7 +840,10 @@ export async function broadcastToAudience(
     }))
   }, context.subrequestBatchSize)
 
-  await fanOutToRecipientsWithRelay(context, peerIds, outboundPayload)
+  if (peerIds.length > 0) {
+    await fanOutToRecipientsWithRelay(context, peerIds, outboundPayload)
+  }
+  return allServerPresenceOk
 }
 
 export async function sendPresenceSnapshot(

@@ -32,27 +32,40 @@ export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx
   const range = parseScheduleRange(params.get("from"), params.get("to"))
   if (!range.ok) return writeError(range.error, 400)
 
-  const creators = await listHouseholdCreators(db, ownerUserId)
-
   let creatorId = params.get("creatorId")?.trim() || null
   const creatorHandle = params.get("creatorHandle")?.trim() || null
+  let creators: Awaited<ReturnType<typeof listHouseholdCreators>>
+  let payload: Awaited<ReturnType<typeof queries.communitySchedule.listOwnerScheduleEvents>>
+
   if (creatorHandle) {
+    creators = await listHouseholdCreators(db, ownerUserId)
     const normalized = normalizeHandleInput(creatorHandle).toLowerCase()
     const matched = creators.find((c) => normalizeHandleInput(c.handle).toLowerCase() === normalized)
     if (!matched) {
       return writeJSON({ events: [], occurrences: [], creators })
     }
     creatorId = matched.id
+    payload = await withD1Retry(
+      () => queries.communitySchedule.listOwnerScheduleEvents(db, ownerUserId, {
+        creatorId,
+        fromMs: range.fromMs,
+        toMs: range.toMs,
+      }),
+      { route: "schedule:list" },
+    )
+  } else {
+    ;[creators, payload] = await Promise.all([
+      listHouseholdCreators(db, ownerUserId),
+      withD1Retry(
+        () => queries.communitySchedule.listOwnerScheduleEvents(db, ownerUserId, {
+          creatorId,
+          fromMs: range.fromMs,
+          toMs: range.toMs,
+        }),
+        { route: "schedule:list" },
+      ),
+    ])
   }
-
-  const payload = await withD1Retry(
-    () => queries.communitySchedule.listOwnerScheduleEvents(db, ownerUserId, {
-      creatorId,
-      fromMs: range.fromMs,
-      toMs: range.toMs,
-    }),
-    { route: "schedule:list" },
-  )
 
   const events = await hydrateScheduleEvents(
     db,

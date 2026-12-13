@@ -18,7 +18,7 @@ export const PATCH = withAuth(communityActorPolicy(), async (req, ctx) => {
       const owner = await queries.user.getUserPublic(db, ctx.actor.userId)
       if (owner) await completeBotCreation(ctx.env, db, ctx.actor.userId, owner, result.row.bots.flatMap((item) => item.createdBot ? [{ ...item.createdBot, description: item.description, machineId: item.machineId }] : []))
     }
-    if (result.changed) await broadcastToUserSafe(ctx.actor.userId, { type: WS_EVENTS.MESSAGE_UPDATED, channelId: result.row.channelId, messageId: result.row.messageId, botCreation })
+    if (result.changed) void broadcastToUserSafe(ctx.actor.userId, { type: WS_EVENTS.MESSAGE_UPDATED, channelId: result.row.channelId, messageId: result.row.messageId, botCreation })
     return writeJSON({ botCreation })
   } catch (error) {
     if (error instanceof queries.communityBotCreation.BotCreationError) {

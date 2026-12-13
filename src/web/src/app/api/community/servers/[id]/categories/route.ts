@@ -64,7 +64,7 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
 
   const category = CommunityCategoryResourceSchema.strip().parse({ ...row, private: !!row.private })
 
-  await fanOutToServerMembers(serverId, {
+  void fanOutToServerMembers(serverId, {
     type: WS_EVENTS.CATEGORY_CREATE,
     serverId,
     category,

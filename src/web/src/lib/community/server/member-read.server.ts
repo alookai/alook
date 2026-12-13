@@ -1,5 +1,5 @@
 import { COMMUNITY_CONTRACT_VERSION, type CommunityContract, CommunityResourceProfileSchema, communityReadSchemas, queries, type Database } from "@alook/shared"
-import { requireMessageSurfaceAccess } from "./permissions.server"
+import { requireMessageSurfaceAccess, type MessageSurfaceAccess } from "./permissions.server"
 import { writeError } from "@/lib/middleware/helpers"
 import { writeCommunityContractJSON } from "./read-contract.server"
 import { canonicalUserImage } from "../storage"
@@ -15,8 +15,11 @@ export async function readCommunityMembers(
   relation: string | null,
   contract: CommunityContract = COMMUNITY_CONTRACT_VERSION,
   pagination?: { limit?: number; cursor?: string; q?: string },
+  prefetchedAccess?: MessageSurfaceAccess,
 ) {
-  const access = await requireMessageSurfaceAccess(db, channelId, userId)
+  const access = prefetchedAccess
+    ? { ok: true as const, value: prefetchedAccess }
+    : await requireMessageSurfaceAccess(db, channelId, userId)
   if (!access.ok) return writeError(access.error, access.status)
   if (relation !== "access" && relation !== "notify") return writeError("relation must be access or notify", 400)
   const channel = access.value.surface === "channel" ? access.value.channel
@@ -81,17 +84,49 @@ export async function readCommunityMembers(
   const nextCursor = hasMore && relations.length > 0 ? relations[relations.length - 1]!.userId : null
 
   const ids = relations.map((row) => row.userId)
-  const [users, serverMembers, userProfiles] = await Promise.all([
-    isGroupScoped
-      ? queries.user.getUsersByIdsInternal(db, ids)
-      : queries.user.getUsersByIds(db, ids),
-    channel.serverId
-      ? queries.communityMember.getMembersByUserIds(db, channel.serverId, ids)
-      : Promise.resolve([]),
-    !channel.serverId && ids.length > 0
-      ? queries.communityUserProfile.getProfilesByUserIds(db, ids)
-      : Promise.resolve([]),
-  ])
+  let users: Array<{
+    id: string
+    name: string
+    discriminator: string
+    image: string | null
+    avatarVersion: number
+    isBot?: boolean
+    ownerUserId?: string | null
+  }>
+  let serverMembers: Awaited<ReturnType<typeof queries.communityMember.getMembersByUserIds>>
+  let userProfiles: Awaited<ReturnType<typeof queries.communityUserProfile.getProfilesByUserIds>>
+  if (channel.serverId) {
+    serverMembers = await queries.communityMember.getMembersByUserIds(db, channel.serverId, ids)
+    userProfiles = []
+    const hydratedFromMembers = serverMembers.filter((row) => (
+      typeof row.userName === "string" && typeof row.discriminator === "string" && typeof row.userAvatarVersion === "number"
+    ))
+    const hydratedIds = new Set(hydratedFromMembers.map((row) => row.userId))
+    const missingUserIds = ids.filter((id) => !hydratedIds.has(id))
+    const fallbackUsers = missingUserIds.length > 0
+      ? await queries.user.getUsersByIds(db, missingUserIds)
+      : []
+    users = [
+      ...hydratedFromMembers.map((row) => ({
+        id: row.userId,
+        name: row.userName,
+        discriminator: row.discriminator,
+        image: row.userImage,
+        avatarVersion: row.userAvatarVersion,
+      })),
+      ...fallbackUsers,
+    ]
+  } else {
+    ;[users, serverMembers, userProfiles] = await Promise.all([
+      isGroupScoped
+        ? queries.user.getUsersByIdsInternal(db, ids)
+        : queries.user.getUsersByIds(db, ids),
+      Promise.resolve([]),
+      ids.length > 0
+        ? queries.communityUserProfile.getProfilesByUserIds(db, ids)
+        : Promise.resolve([]),
+    ])
+  }
   const memberByUser = new Map(serverMembers.map((row) => [row.userId, row]))
   const userProfileByUser = new Map(userProfiles.map((row) => [row.userId, row]))
   const profiles = users.map((row) => {

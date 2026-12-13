@@ -224,3 +224,53 @@ it("handles synchronous abort inside openNextFetch, downstream AbortError reject
     warn.mockRestore()
   }
 })
+
+it("returns zero-I/O 404 for retired /api/daemon/* and /api/ws/daemon without touching OpenNext or WS_DO_WORKER, while keeping /api/daemon/latest-version and active /api/ws/* paths", async () => {
+  const openNextFetch = vi.fn(async () => new Response("ok", { status: 200 }))
+  const wsFetch = vi.fn(async () => new Response("ws-ok", { status: 200 }))
+  const worker = createWebWorkerHandler({ fetch: openNextFetch })
+  const env = { WS_DO_WORKER: { fetch: wsFetch } } as unknown as CloudflareEnv
+
+  for (const [method, path, headers] of [
+    ["POST", "/api/daemon/tasks/poll", {}],
+    ["POST", "/api/daemon/heartbeat", {}],
+    ["POST", "/api/daemon/sweep", {}],
+    ["POST", "/api/daemon//tasks/poll", {}],
+    ["GET", "/api/daemon", {}],
+    ["GET", "/api/ws/daemon", { Upgrade: "websocket" }],
+    ["GET", "/api/ws/daemon/extra", { Upgrade: "websocket" }],
+    ["GET", "/api/ws/daemon", {}],
+  ] as const) {
+    const res = await worker.fetch!(
+      new Request(`https://app.test${path}`, { method, headers }),
+      env,
+      {} as ExecutionContext,
+    )
+    expect(res.status).toBe(404)
+    expect(res.headers.get("Cache-Control")).toBe("no-store")
+  }
+  expect(openNextFetch).not.toHaveBeenCalled()
+  expect(wsFetch).not.toHaveBeenCalled()
+
+  // Active /api/daemon/latest-version still routes to OpenNext.
+  const latestRes = await worker.fetch!(
+    new Request("https://app.test/api/daemon/latest-version", { method: "GET" }),
+    env,
+    {} as ExecutionContext,
+  )
+  expect(latestRes.status).toBe(200)
+  expect(openNextFetch).toHaveBeenCalledTimes(1)
+  expect(wsFetch).not.toHaveBeenCalled()
+
+  // Active /api/ws/community-daemon and /api/ws/user upgrades still route to WS_DO_WORKER.
+  for (const wsPath of ["/api/ws/community-daemon", "/api/ws/user"]) {
+    const res = await worker.fetch!(
+      new Request(`https://app.test${wsPath}`, { headers: { Upgrade: "websocket" } }),
+      env,
+      {} as ExecutionContext,
+    )
+    expect(res.status).toBe(200)
+  }
+  expect(wsFetch).toHaveBeenCalledTimes(2)
+  expect(openNextFetch).toHaveBeenCalledTimes(1)
+})

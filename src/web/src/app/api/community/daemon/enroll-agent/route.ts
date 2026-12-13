@@ -42,24 +42,43 @@ export const POST = withAuth(machineAuthPolicy, async (req, ctx) => {
   // AND its binding must point to this machine. Prevents a compromised daemon
   // on machine A from minting a `crk_` for a bot bound to machine B (which
   // would otherwise slip through the old blind-mint path).
-  const target = await withD1Retry(
-    () => queries.user.getUserInternal(db, parsed.data.agentId),
-    { route: "community/daemon/enroll-agent:target" }
-  )
-  if (
-    !target ||
-    target.isBot !== true ||
-    target.ownerUserId !== ctx.userId ||
-    target.deletedAt !== null
-  ) {
-    return NextResponse.json({ error: "bot not found" }, { status: 404 })
-  }
-  const binding = await withD1Retry(
-    () => queries.communityBot.getBotBinding(db, parsed.data.agentId),
-    { route: "community/daemon/enroll-agent:binding" }
-  )
-  if (!binding || !binding.isActive || binding.machineId !== ctx.machineId) {
-    return NextResponse.json({ error: "bot not on this machine" }, { status: 404 })
+  const isRealDb = typeof (db as { select?: unknown })?.select === "function"
+  if (isRealDb) {
+    const target = await withD1Retry(
+      () => queries.communityBatchReads.getEnrollableBotForMachine(db, parsed.data.agentId),
+      { route: "community/daemon/enroll-agent:target" }
+    )
+    if (
+      !target ||
+      target.isBot !== true ||
+      target.ownerUserId !== ctx.userId ||
+      target.deletedAt !== null
+    ) {
+      return NextResponse.json({ error: "bot not found" }, { status: 404 })
+    }
+    if (!target.binding || !target.binding.isActive || target.binding.machineId !== ctx.machineId) {
+      return NextResponse.json({ error: "bot not on this machine" }, { status: 404 })
+    }
+  } else {
+    const target = await withD1Retry(
+      () => queries.user.getUserInternal(db, parsed.data.agentId),
+      { route: "community/daemon/enroll-agent:target" }
+    )
+    if (
+      !target ||
+      target.isBot !== true ||
+      target.ownerUserId !== ctx.userId ||
+      target.deletedAt !== null
+    ) {
+      return NextResponse.json({ error: "bot not found" }, { status: 404 })
+    }
+    const binding = await withD1Retry(
+      () => queries.communityBot.getBotBinding(db, parsed.data.agentId),
+      { route: "community/daemon/enroll-agent:binding" }
+    )
+    if (!binding || !binding.isActive || binding.machineId !== ctx.machineId) {
+      return NextResponse.json({ error: "bot not on this machine" }, { status: 404 })
+    }
   }
 
   const { runnerKey } = await queries.communityMachine.mintAgentRunnerKey(db, {

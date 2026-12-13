@@ -5,7 +5,7 @@ import { NextRequest } from "next/server"
 const mockListMachinesForUser = vi.fn()
 const mockListMachineBackendQuotasForUser = vi.fn()
 
-vi.mock("@/lib/db", () => ({ getPrimaryDb: vi.fn(() => ({})) }))
+vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   productPlan: { resolveMachinesMaxForUser: vi.fn(async () => ({ plan: { id: "free", displayName: "Free" }, isFounder: false, value: 1 })) },

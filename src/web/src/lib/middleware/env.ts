@@ -4,6 +4,7 @@ import { getCloudflareContext } from "@opennextjs/cloudflare"
 interface EnvContext {
   env: Env
   params?: Record<string, string | string[]>
+  executionContext?: { waitUntil?: (promise: Promise<unknown>) => void }
 }
 
 export type EnvHandler = (
@@ -22,8 +23,8 @@ export function withEnv(handler: EnvHandler) {
         : context.params
       : undefined
 
-    const { env } = await getCloudflareContext({ async: true })
+    const { env, ctx } = await getCloudflareContext({ async: true })
 
-    return handler(req, { env: env as Env, params: resolvedParams })
+    return handler(req, { env: env as Env, params: resolvedParams, executionContext: ctx })
   }
 }

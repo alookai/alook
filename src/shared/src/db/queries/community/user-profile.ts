@@ -1,7 +1,7 @@
 import { CommunityResourceProfileSchema, canonicalCommunityUserImage } from "../../../community/resources"
-import { getUsersByIdsInternal } from "../user"
 import { D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
-import { and, inArray, eq, isNotNull, isNull, or } from "drizzle-orm";
+import { jsonTextSet } from "../json-set";
+import { sql, and, inArray, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { communityBotBinding } from "../../community-machine-schema";
 import { communityUserProfile } from "../../community-schema";
@@ -186,18 +186,63 @@ export async function updateBotProfileAboutMe(
 }
 
 
-export async function getResourceProfiles(db: Database, userIds: readonly string[]) {
-  const uniqueIds = [...new Set(userIds)]
-  if (uniqueIds.length === 0) return []
-  const [users, profileRows] = await Promise.all([
-    getUsersByIdsInternal(db, uniqueIds),
-    getProfilesByUserIds(db, uniqueIds),
-  ])
-  const profiles = new Map(profileRows.map(row => [row.userId, row]))
-  return users.map(row => CommunityResourceProfileSchema.parse({
-    id: row.id, name: row.name, discriminator: row.discriminator,
+export type JoinedResourceProfileRow = {
+  id: string;
+  name: string;
+  discriminator: string;
+  image: string | null;
+  avatarVersion: number;
+  isBot: boolean;
+  ownerUserId: string | null;
+  profileUserId: string | null;
+  aboutMe: string | null;
+  bannerColor: string | null;
+  statusEmoji: string | null;
+  statusText: string | null;
+};
+
+export function buildResourceProfilesQuery(db: Database, uniqueIds: readonly string[]) {
+  return db
+    .select({
+      id: user.id,
+      name: user.name,
+      discriminator: user.discriminator,
+      image: user.image,
+      avatarVersion: user.avatarVersion,
+      isBot: user.isBot,
+      ownerUserId: user.ownerUserId,
+      profileUserId: sql<string | null>`${communityUserProfile.userId}`.as("profile_user_id"),
+      aboutMe: communityUserProfile.aboutMe,
+      bannerColor: communityUserProfile.bannerColor,
+      statusEmoji: communityUserProfile.statusEmoji,
+      statusText: communityUserProfile.statusText,
+    })
+    .from(user)
+    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
+    .where(inArray(user.id, jsonTextSet(db, uniqueIds)));
+}
+
+export function parseResourceProfileRows(rows: readonly JoinedResourceProfileRow[]) {
+  return rows.map((row) => CommunityResourceProfileSchema.parse({
+    id: row.id,
+    name: row.name,
+    discriminator: row.discriminator,
     ...(row.isBot ? { kind: "bot" as const, ownerUserId: row.ownerUserId ?? null } : {}),
-    ...(profiles.has(row.id) ? { aboutMe: profiles.get(row.id)!.aboutMe, bannerColor: profiles.get(row.id)!.bannerColor, statusEmoji: profiles.get(row.id)!.statusEmoji, statusText: profiles.get(row.id)!.statusText } : {}),
-    avatar: canonicalCommunityUserImage(row.id, row.image, row.avatarVersion), avatarVersion: row.avatarVersion,
-  }))
+    ...(row.profileUserId != null
+      ? {
+          aboutMe: row.aboutMe ?? "",
+          bannerColor: row.bannerColor,
+          statusEmoji: row.statusEmoji,
+          statusText: row.statusText,
+        }
+      : {}),
+    avatar: canonicalCommunityUserImage(row.id, row.image, row.avatarVersion),
+    avatarVersion: row.avatarVersion,
+  }));
+}
+
+export async function getResourceProfiles(db: Database, userIds: readonly string[]) {
+  const uniqueIds = [...new Set(userIds)];
+  if (uniqueIds.length === 0) return [];
+  return parseResourceProfileRows(await buildResourceProfilesQuery(db, uniqueIds));
 }

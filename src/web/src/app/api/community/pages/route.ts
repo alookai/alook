@@ -3,7 +3,7 @@ import { z } from "zod"
 import { queries, readBoundedJsonRequest } from "@alook/shared"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
-import { getPrimaryDb } from "@/lib/db"
+import { getDb, getPrimaryDb } from "@/lib/db"
 import { registerDocAttachment, registerPageArchive } from "@/lib/community/server/page-publish.server"
 
 const bodySchema = z.strictObject({
@@ -64,6 +64,6 @@ export const GET = withAuth(communityActorPolicy(), async (req, ctx) => {
     try { cursor = cursorSchema.parse(JSON.parse(Buffer.from(params.data.cursor, "base64url").toString("utf8"))) }
     catch { return NextResponse.json({ error: "Invalid Page cursor" }, { status: 400 }) }
   }
-  const result = await queries.communityPage.listOwnedPages(getPrimaryDb(ctx.env.DB), ownerUserId, { limit: params.data.limit, cursor })
+  const result = await queries.communityPage.listOwnedPages(getDb(ctx.env.DB), ownerUserId, { limit: params.data.limit, cursor })
   return NextResponse.json({ ...result, ...(result.nextCursor ? { nextCursor: Buffer.from(JSON.stringify(result.nextCursor)).toString("base64url") } : {}) }, { headers: { "Cache-Control": "private, no-store" } })
 })

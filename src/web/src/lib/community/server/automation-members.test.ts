@@ -5,7 +5,7 @@ vi.mock("@alook/shared", async (original) => ({ ...await original<typeof import(
   communityServer: { resolveServerByNameForMember: mocks.server },
   communityMember: { listMembersPaginated: mocks.members },
 } }))
-vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({ primary: true }) }))
+vi.mock("@/lib/db", () => ({ getDb: () => ({ read: true }), getPrimaryDb: () => ({ primary: true }) }))
 import { readAutomationMembers } from "./automation-read.server"
 const request = (query = "") => new NextRequest(`https://alook.test/api/community/automation/servers/team%230042/members${query}`)
 const context = () => ({ env: { DB: {} } as Env, userId: "owner", params: { id: "team#0042" }, beforeCreate: vi.fn(async (): Promise<Response | null> => null) })
@@ -19,8 +19,8 @@ it("scopes server lookup to the code owner before reading a bounded roster and s
   const response = await readAutomationMembers(request(), ctx)
   expect(response.status).toBe(200)
   expect(await response.json()).toEqual({ server: "team#0042", url: "https://alook.test/c/channels/server", members: [{ handle: "Helper#0001", role: "member" }], hasMore: true, cursor: "2026-10-31|last-member" })
-  expect(mocks.server).toHaveBeenCalledExactlyOnceWith({ primary: true }, "owner", "team#0042")
-  expect(mocks.members).toHaveBeenCalledExactlyOnceWith({ primary: true }, "server", { cursor: undefined, limit: 100 })
+  expect(mocks.server).toHaveBeenCalledExactlyOnceWith({ read: true }, "owner", "team#0042")
+  expect(mocks.members).toHaveBeenCalledExactlyOnceWith({ read: true }, "server", { cursor: undefined, limit: 100 })
   expect(ctx.beforeCreate).toHaveBeenCalledOnce()
 })
 it("reads the next page and reports the end without an invented cursor", async () => {

@@ -1584,7 +1584,7 @@ describe("GET explicit conversation entry", () => {
     const body = await response.json()
     expect(body).toMatchObject({ channel: { type: "forum" }, readStateRevision: 5, readState: pointer, messages: [], selection: { reason: "tail" },
       forumFeed: { channelId: "c1", threads: [{ id: "post" }], included: { messages: [{ id: "read", channelId: "c1", content: "anchor" }] }, page: { hasMore: false } } })
-    expect(mockListForumThreads).toHaveBeenCalledWith(expect.anything(), { parentChannelId: "c1", limit: 51 })
+    expect(mockListForumThreads).toHaveBeenCalledWith(expect.anything(), { parentChannelId: "c1", limit: 56 })
     expect(mockListMessages).not.toHaveBeenCalled()
     expect(mockListMessagesAround).not.toHaveBeenCalled()
     expect(mockGetChannelReadStateSnapshot).toHaveBeenCalledOnce()

@@ -391,13 +391,7 @@ describe("cookieHumanAuthPolicy middleware", () => {
     });
     mockGetSession.mockResolvedValue({
       headers: new Headers(),
-      response: { user: { id: "user-1", email: "stale@example.com" } },
-    });
-    mockGetUserInternal.mockResolvedValue({
-      id: "user-1",
-      email: "live@example.com",
-      isBot: false,
-      deletedAt: null,
+      response: { user: { id: "user-1", email: "live@example.com", isBot: false, deletedAt: null } },
     });
   });
 
@@ -507,7 +501,7 @@ describe("cookieHumanAuthPolicy middleware", () => {
     expect(mockGetSession).not.toHaveBeenCalled();
   });
 
-  it("uses the live primary human row and passes the execution context", async () => {
+  it("resolves live primary session with disableCookieCache=true without a redundant getUserInternal lookup", async () => {
     const waitUntil = vi.fn();
     mockGetCloudflareContext.mockResolvedValue({ env: { DB: {} }, ctx: { waitUntil } });
     const req = new NextRequest("https://alook.ai/api/test", {
@@ -519,7 +513,11 @@ describe("cookieHumanAuthPolicy middleware", () => {
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(mockGetUserInternal).toHaveBeenCalledWith({ primary: true }, "user-1");
+    expect(mockGetSession).toHaveBeenCalledWith(expect.objectContaining({
+      query: { disableCookieCache: true },
+      returnHeaders: true,
+    }));
+    expect(mockGetUserInternal).not.toHaveBeenCalled();
     expect(body.ctx.email).toBe("live@example.com");
     expect(body.ctx.executionContext).toEqual({});
   });
@@ -539,8 +537,8 @@ describe("cookieHumanAuthPolicy middleware", () => {
     expect((await promised.json()).ctx.params).toEqual({ source: "promised" });
   });
 
-  it("returns 503 when the primary live-user lookup fails", async () => {
-    mockGetUserInternal.mockRejectedValue(new Error("primary down"));
+  it("returns 503 when live session validation fails", async () => {
+    mockGetSession.mockRejectedValue(new Error("primary down"));
     const req = new NextRequest("https://alook.ai/api/test", {
       method: "POST",
       headers: { Origin: "https://alook.ai" },
@@ -553,12 +551,10 @@ describe("cookieHumanAuthPolicy middleware", () => {
     expect(testHandler).not.toHaveBeenCalled();
   });
 
-  it("rejects a bot or deleted live row and clears auth cookies", async () => {
-    mockGetUserInternal.mockResolvedValue({
-      id: "bot-1",
-      email: "bot@example.com",
-      isBot: true,
-      deletedAt: null,
+  it("rejects a soft-deleted live user from the session join and clears auth cookies", async () => {
+    mockGetSession.mockResolvedValue({
+      headers: new Headers(),
+      response: { user: { id: "user-1", email: "live@example.com", isBot: false, deletedAt: "2026-12-13T00:00:00.000Z" } },
     });
     const req = new NextRequest("https://alook.ai/api/test", {
       method: "POST",
@@ -569,10 +565,11 @@ describe("cookieHumanAuthPolicy middleware", () => {
 
     expect(res.status).toBe(401);
     expect(res.headers.getSetCookie()).toHaveLength(4);
+    expect(mockGetUserInternal).not.toHaveBeenCalled();
     expect(testHandler).not.toHaveBeenCalled();
   });
 
-  it("rejects a bot in the signed session before the live lookup and clears auth cookies", async () => {
+  it("rejects a bot in the live session and clears auth cookies", async () => {
     mockGetSession.mockResolvedValue({
       headers: new Headers(),
       response: { user: { id: "bot-1", email: "bot@example.com", isBot: true, deletedAt: null } },

@@ -305,7 +305,7 @@ describe("GET /api/community/channels/[id]/threads", () => {
     expect(body.page.nextCursor).toEqual(expect.any(String))
     expect(mockListForumThreadsByCreatedAt).toHaveBeenCalledWith(expect.anything(), {
       parentChannelId: "c1",
-      limit: 3,
+      limit: 8,
     })
     expect(mockGetMessagesByIds).toHaveBeenCalledWith(expect.anything(), ["m3", "m2"], { channelId: "c1" })
     expect(mockGetFirstMessageByChannelIds).toHaveBeenCalledWith(expect.anything(), ["t3", "t2"])
@@ -319,7 +319,7 @@ describe("GET /api/community/channels/[id]/threads", () => {
     expect(mockListForumThreadsByCreatedAt).toHaveBeenLastCalledWith(expect.anything(), {
       parentChannelId: "c1",
       cursor: { createdAt: "2026-08-08T02:00:00.000Z", id: "t2" },
-      limit: 3,
+      limit: 8,
     })
   })
 
@@ -332,7 +332,7 @@ describe("GET /api/community/channels/[id]/threads", () => {
     expect(mockListForumThreadsByCreatedAt).toHaveBeenCalledWith(expect.anything(), {
       parentChannelId: "c1",
       tag: "bug",
-      limit: 6,
+      limit: 11,
     })
     expect(mockListChildChannels).not.toHaveBeenCalled()
     expect(mockFilterMessageIdsByTag).not.toHaveBeenCalled()

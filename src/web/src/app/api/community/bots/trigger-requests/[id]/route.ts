@@ -43,7 +43,7 @@ export const PATCH = withAuth(communityActorPolicy(), async (req: NextRequest, c
       )
       const botTrigger = queries.communityBotTriggerRequest.projectBotTriggerRequest(declined.row)
       if (declined.changed) {
-        await broadcastToUserSafe(ctx.actor.userId, {
+        void broadcastToUserSafe(ctx.actor.userId, {
           type: WS_EVENTS.MESSAGE_UPDATED,
           channelId: declined.row.channelId,
           messageId: declined.row.messageId,
@@ -269,7 +269,7 @@ export const PATCH = withAuth(communityActorPolicy(), async (req: NextRequest, c
       const botTrigger = queries.communityBotTriggerRequest.projectBotTriggerRequest(finalized.row)
 
       if (finalized.changed) {
-        await broadcastToUserSafe(ctx.actor.userId, {
+        void broadcastToUserSafe(ctx.actor.userId, {
           type: WS_EVENTS.MESSAGE_UPDATED,
           channelId: finalized.row.channelId,
           messageId: finalized.row.messageId,

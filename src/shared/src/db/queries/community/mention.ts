@@ -34,6 +34,50 @@ export async function listMessageAttentionTargets(
   }).map((row) => ({ ...row, kind: row.kind as MentionKind }));
 }
 
+export function buildUnreadMentionScopesAnchorScopedQuery(
+  db: Database,
+  userId: string,
+  uniqueIds: readonly string[],
+) {
+  return db
+    .select({
+      channelId: sql<string>`${communityChannel.id}`.as("channel_id"),
+      serverId: communityChannel.serverId,
+      parentChannelId: communityChannel.parentChannelId,
+      attentionCount: sql<number>`COUNT(*)`.mapWith(Number).as("attention_count"),
+      lastAttentionSeq: sql<number>`MAX(${communityMessage.seq})`.mapWith(Number).as("last_attention_seq"),
+    })
+    .from(communityMention)
+    .crossJoin(communityMessage)
+    .crossJoin(communityChannel)
+    .where(and(
+      eq(communityMention.userId, userId),
+      eq(communityMention.read, 0),
+      eq(communityMessage.id, communityMention.messageId),
+      eq(communityChannel.id, communityMessage.channelId),
+      inArray(
+        sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
+        jsonTextSet(db, uniqueIds),
+      ),
+    ))
+    .groupBy(communityChannel.id);
+}
+
+export function filterUnreadMentionScopes<
+  T extends { channelId: string; serverId: string | null; parentChannelId: string | null },
+>(rows: T[], settings?: NotificationSettingLookup): T[] {
+  if (settings === undefined || !hasSuppressedNotificationSetting(settings)) return rows;
+  return rows.filter((row) =>
+    notificationLevelAllowsMentions(
+      resolveEffectiveNotificationLevel(settings, {
+        id: row.channelId,
+        serverId: row.serverId,
+        parentChannelId: row.parentChannelId,
+      }),
+    ),
+  );
+}
+
 export async function listUnreadMentions(
   db: Database,
   userId: string,

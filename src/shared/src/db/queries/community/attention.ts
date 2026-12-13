@@ -8,7 +8,12 @@ import {
   isAssignedDecisionCardForUser,
 } from "../../../community/decision-card"
 import type { Database } from "../.."
-import { getChannelsByIds, listVisibleTopLevelChannelsForUser } from "./channel"
+import type { BatchItem } from "drizzle-orm/batch"
+import { inArray } from "drizzle-orm"
+import { communityChannel, communityServer } from "../../community-schema"
+import { runBatchDynamic } from "../../batch"
+import { jsonTextSet } from "../json-set"
+import { CHANNEL_COLUMNS, getChannelsByIds, listVisibleTopLevelChannelsForUser, type CommunityChannelRow } from "./channel"
 import { listGroupDmSummariesByChannelIds } from "./group-dm"
 import {
   listEligibleUnreadChannels,
@@ -20,9 +25,15 @@ import {
   listReadableDmSummariesByChannelIds,
   listThreadOpenersByChildIds,
   listUnreadForumOpeners,
+  type PendingQuestionRow,
 } from "./inbox"
 import { loadUserNotificationSettingLookup } from "./notification-eligibility"
-import { listUnreadMentions, listUnreadMentionScopes } from "./mention"
+import {
+  buildUnreadMentionScopesAnchorScopedQuery,
+  filterUnreadMentionScopes,
+  listUnreadMentions,
+  listUnreadMentionScopes,
+} from "./mention"
 import { listActionableIncomingRequests } from "./friendship"
 import { getServersByIds } from "./server"
 
@@ -40,11 +51,24 @@ type IncludedMessage = AccountAttentionProjection["included"]["messages"][number
  * D1 scans and downstream channel/DM/message hydration stay bounded;
  * actionable friend requests stay complete.
  */
+export type AccountAttentionProjectionWithChannels = {
+  projection: AccountAttentionProjection
+  prefetchedChannels: CommunityChannelRow[]
+}
+
 export async function getAccountAttentionProjection(
   db: Database,
   userId: string,
   requestedLimit = DEFAULT_ATTENTION_ITEM_LIMIT,
 ): Promise<AccountAttentionProjection> {
+  return (await getAccountAttentionProjectionWithChannels(db, userId, requestedLimit)).projection
+}
+
+export async function getAccountAttentionProjectionWithChannels(
+  db: Database,
+  userId: string,
+  requestedLimit = DEFAULT_ATTENTION_ITEM_LIMIT,
+): Promise<AccountAttentionProjectionWithChannels> {
   const limit = Math.max(1, Math.min(requestedLimit, MAX_ATTENTION_ITEM_LIMIT))
   const todoLimit = Math.max(1, Math.min(limit, MAX_ATTENTION_TODO_LIMIT))
   const [visibleTopLevelChannels, { dmChannelIds: readableDmChannelIds, groupDmChannelIds }, notificationSettings] = await Promise.all([
@@ -58,7 +82,58 @@ export async function getAccountAttentionProjection(
   const mentionAnchorChannelIds = groupDmChannelIds.length > 0
     ? [...visibleTopLevelIds, ...groupDmChannelIds]
     : visibleTopLevelIds
-  const [channelRows, dmRows, groupDmRows, groupDmThreadRows, friendRows, mentionScopeRows, allMentionRows, rawPendingQuestionRows] = await Promise.all([
+  const uniqueMentionAnchorIds = [...new Set(mentionAnchorChannelIds)]
+  const allQuestionAnchorIds = [...new Set([...mentionAnchorChannelIds, ...readableDmChannelIds])]
+
+  const canBatch = typeof db.batch === "function" && typeof buildUnreadMentionScopesAnchorScopedQuery === "function"
+  const batchWave2 = async () => {
+    if (!canBatch) {
+      const [friendRows, mentionScopeRows, rawPendingQuestionRows] = await Promise.all([
+        listActionableIncomingRequests(db, userId),
+        listUnreadMentionScopes(db, userId, mentionAnchorChannelIds, {
+          anchorScoped: true,
+          settings: notificationSettings,
+        }),
+        listPendingQuestionMessages(db, userId, mentionAnchorChannelIds, readableDmChannelIds, {
+          limit: todoLimit + 1,
+          anchorScoped: true,
+        }),
+      ])
+      return { friendRows, mentionScopeRows, rawPendingQuestionRows }
+    }
+    const statements: BatchItem<"sqlite">[] = [listActionableIncomingRequests(db, userId)]
+    let mentionScopeIdx = -1
+    let questionIdx = -1
+    if (uniqueMentionAnchorIds.length > 0) {
+      mentionScopeIdx = statements.length
+      statements.push(buildUnreadMentionScopesAnchorScopedQuery(db, userId, uniqueMentionAnchorIds))
+    }
+    if (allQuestionAnchorIds.length > 0) {
+      const pendingQuery = listPendingQuestionMessages(db, userId, mentionAnchorChannelIds, readableDmChannelIds, {
+        limit: todoLimit + 1,
+        anchorScoped: true,
+        asBatchItem: true,
+      })
+      if (pendingQuery) {
+        questionIdx = statements.length
+        statements.push(pendingQuery)
+      }
+    }
+    const results = await runBatchDynamic(db, statements)
+    type FriendRow = Awaited<ReturnType<typeof listActionableIncomingRequests>>[number]
+    type MentionScopeRow = Awaited<ReturnType<typeof buildUnreadMentionScopesAnchorScopedQuery>>[number]
+    return {
+      friendRows: results[0] as FriendRow[],
+      mentionScopeRows: mentionScopeIdx >= 0
+        ? filterUnreadMentionScopes(results[mentionScopeIdx] as MentionScopeRow[], notificationSettings)
+        : [],
+      rawPendingQuestionRows: questionIdx >= 0
+        ? (results[questionIdx] as PendingQuestionRow[])
+        : [],
+    }
+  }
+
+  const [channelRows, dmRows, groupDmRows, groupDmThreadRows, allMentionRows, secondary] = await Promise.all([
     listEligibleUnreadChannels(db, userId, [], {
       settings: notificationSettings,
       visibleTopLevelChannels,
@@ -67,21 +142,14 @@ export async function getAccountAttentionProjection(
     listEligibleUnreadDms(db, userId, { settings: notificationSettings, dmChannelIds: readableDmChannelIds, includePassive: true }),
     listEligibleUnreadGroupDms(db, userId, { settings: notificationSettings, groupDmChannelIds, includePassive: true }),
     listEligibleUnreadGroupDmThreads(db, userId, { settings: notificationSettings, groupDmChannelIds, includePassive: true }),
-    listActionableIncomingRequests(db, userId),
-    listUnreadMentionScopes(db, userId, mentionAnchorChannelIds, {
-      anchorScoped: true,
-      settings: notificationSettings,
-    }),
     listUnreadMentions(db, userId, {
       limit: limit + 1,
       visibleAnchorChannelIds: mentionAnchorChannelIds,
       settings: notificationSettings,
     }),
-    listPendingQuestionMessages(db, userId, mentionAnchorChannelIds, readableDmChannelIds, {
-      limit: todoLimit + 1,
-      anchorScoped: true,
-    }),
+    batchWave2(),
   ])
+  const { friendRows, mentionScopeRows, rawPendingQuestionRows } = secondary
   const allAssignedQuestionRows = rawPendingQuestionRows.filter((row) => (
     isAssignedDecisionCardForUser(row.embeds, userId, readableDmIdSet.has(row.channelId))
   ))
@@ -210,6 +278,8 @@ export async function getAccountAttentionProjection(
       scope.serverId && scope.parentChannelId ? [scope.parentChannelId] : []
     )),
     ...questionServerChannelIds,
+    ...dmRows.map((row) => row.channelId),
+    ...missingQuestionDmIds,
   ])]
   const preliminaryServerOwnerIds = [...new Set([
     ...preliminaryScopes.flatMap((scope) => (scope.serverId ? [scope.serverId] : [])),
@@ -218,13 +288,55 @@ export async function getAccountAttentionProjection(
       return serverId ? [serverId] : []
     }),
   ])]
+  const batchPreliminaryOwners = async () => {
+    if (!canBatch) {
+      const [prefetchedChannelOwners, prefetchedServerOwners] = await Promise.all([
+        preliminaryChannelOwnerIds.length > 0
+          ? getChannelsByIds(db, preliminaryChannelOwnerIds)
+          : Promise.resolve([]),
+        preliminaryServerOwnerIds.length > 0
+          ? getServersByIds(db, preliminaryServerOwnerIds)
+          : Promise.resolve([]),
+      ])
+      return { prefetchedChannelOwners, prefetchedServerOwners }
+    }
+    const statements: BatchItem<"sqlite">[] = []
+    let chIdx = -1
+    let srvIdx = -1
+    if (preliminaryChannelOwnerIds.length > 0) {
+      chIdx = statements.length
+      statements.push(
+        db
+          .select(CHANNEL_COLUMNS)
+          .from(communityChannel)
+          .where(inArray(communityChannel.id, jsonTextSet(db, preliminaryChannelOwnerIds))),
+      )
+    }
+    if (preliminaryServerOwnerIds.length > 0) {
+      srvIdx = statements.length
+      statements.push(
+        db
+          .select()
+          .from(communityServer)
+          .where(inArray(communityServer.id, jsonTextSet(db, preliminaryServerOwnerIds))),
+      )
+    }
+    const results = await runBatchDynamic(db, statements)
+    return {
+      prefetchedChannelOwners: chIdx >= 0
+        ? (results[chIdx] as CommunityChannelRow[])
+        : [],
+      prefetchedServerOwners: srvIdx >= 0
+        ? (results[srvIdx] as Array<typeof communityServer.$inferSelect>)
+        : [],
+    }
+  }
   const [
     allForumOpeners,
     childThreadOpeners,
     extraQuestionDmRows,
     groupDmSummaries,
-    prefetchedChannelOwners,
-    prefetchedServerOwners,
+    preliminaryOwners,
   ] = await Promise.all([
     listUnreadForumOpeners(db, userId, forumParentIds, { limit: limit + 1, settings: notificationSettings }),
     listThreadOpenersByChildIds(db, userId, unreadChildIds, { settings: notificationSettings }),
@@ -232,13 +344,9 @@ export async function getAccountAttentionProjection(
     referencedGroupDmIds.length > 0
       ? listGroupDmSummariesByChannelIds(db, referencedGroupDmIds)
       : Promise.resolve([]),
-    preliminaryChannelOwnerIds.length > 0
-      ? getChannelsByIds(db, preliminaryChannelOwnerIds)
-      : Promise.resolve([]),
-    preliminaryServerOwnerIds.length > 0
-      ? getServersByIds(db, preliminaryServerOwnerIds)
-      : Promise.resolve([]),
+    batchPreliminaryOwners(),
   ])
+  const { prefetchedChannelOwners, prefetchedServerOwners } = preliminaryOwners
   const forumOpenersTruncated = allForumOpeners.length > limit
   const displayedForumOpeners = allForumOpeners.slice(0, limit)
   const childThreadOpenerByChildId = new Map(
@@ -562,19 +670,31 @@ export async function getAccountAttentionProjection(
     })
   }
 
+  const prefetchedChannels: CommunityChannelRow[] = [
+    ...new Map(
+      [
+        ...channelOwners,
+        ...groupDmSummaries.map((summary) => summary.channel as CommunityChannelRow),
+      ].map((channel) => [channel.id, channel]),
+    ).values(),
+  ]
+
   return {
-    scopes,
-    items,
-    limit,
-    truncated: exactMentionCount > limit || forumOpenersTruncated,
-    todosTruncated: hasMoreTodos,
-    included: {
-      servers: includedServers,
-      channels: includedChannels,
-      dms: includedDms,
-      ...(includedGroupDms.length > 0 ? { groupDms: includedGroupDms } : {}),
-      profiles: [...includedProfiles.values()],
-      messages: [...includedMessages.values()],
+    projection: {
+      scopes,
+      items,
+      limit,
+      truncated: exactMentionCount > limit || forumOpenersTruncated,
+      todosTruncated: hasMoreTodos,
+      included: {
+        servers: includedServers,
+        channels: includedChannels,
+        dms: includedDms,
+        ...(includedGroupDms.length > 0 ? { groupDms: includedGroupDms } : {}),
+        profiles: [...includedProfiles.values()],
+        messages: [...includedMessages.values()],
+      },
     },
+    prefetchedChannels,
   }
 }

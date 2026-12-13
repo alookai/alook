@@ -1,13 +1,13 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { readCommunityMachines, readCommunityMachineList, readCommunityMachineObservations } from "@/lib/community/server/machines.server"
 import { queries } from "@alook/shared"
-import { getPrimaryDb } from "@/lib/db"
+import { getDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { readPlatformMachines } from "@/lib/community/server/machine-options.server"
 import { writeJSON } from "@/lib/middleware/helpers"
 
 export const GET = withAuth(communityActorPolicy(), async (req, ctx) => {
-  const db = getPrimaryDb(ctx.env.DB)
+  const db = getDb(ctx.env.DB)
   if (ctx.actor.kind === "bot") return writeJSON(await readPlatformMachines(db, ctx.actor.ownerUserId, ctx.actor.machineId))
   try {
     const view = new URL(req.url).searchParams.get("view")

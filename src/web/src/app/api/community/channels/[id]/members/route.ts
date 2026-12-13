@@ -55,6 +55,7 @@ export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx
     req.nextUrl.searchParams.get("relation"),
     COMMUNITY_RESOURCE_CONTRACT_VERSION,
     { limit, ...(cursor ? { cursor } : {}), ...(q ? { q } : {}) },
+    resolved.value.access,
   )
 })
 
@@ -118,18 +119,16 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
       })
       const recipients = await queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
       const allRecipients = [...new Set([...recipients, ...addRes.addedUserIds])]
-      await Promise.all(
-        addRes.addedUserIds.map((addedId) =>
-          fanOutToUsers(allRecipients, {
-            type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
-            relation: "access",
-            present: true,
-            serverId: null,
-            channelId,
-            userId: addedId,
-          }),
-        ),
-      )
+      for (const addedId of addRes.addedUserIds) {
+        void fanOutToUsers(allRecipients, {
+          type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
+          relation: "access",
+          present: true,
+          serverId: null,
+          channelId,
+          userId: addedId,
+        })
+      }
     }
 
     if (addRes.fullUserIds.length > 0) {
@@ -197,7 +196,7 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
     userId: targetUserId,
   } as const
   const recipients = await queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
-  await fanOutToUsers([...new Set([...recipients, targetUserId])], event)
+  void fanOutToUsers([...new Set([...recipients, targetUserId])], event)
 
   return writeJSON({ ok: true }, 201)
 })

@@ -96,11 +96,58 @@ describe("Community funnel analytics drain", () => {
     const fetchMock = vi.fn()
       .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce(response({ events: [] }, false))
+      .mockResolvedValueOnce(response({ events: [] }, true))
     vi.stubGlobal("fetch", fetchMock)
 
-    await expect(drainCommunityFunnelEvents(lifecycle)).resolves.toBeUndefined()
-    await expect(drainCommunityFunnelEvents(lifecycle)).resolves.toBeUndefined()
+    const results: boolean[] = []
+    await expect(drainCommunityFunnelEvents(lifecycle, { onResult: (ok) => results.push(ok) })).resolves.toBeUndefined()
+    await expect(drainCommunityFunnelEvents(lifecycle, { onResult: (ok) => results.push(ok) })).resolves.toBeUndefined()
+    await expect(drainCommunityFunnelEvents(lifecycle, { onResult: (ok) => results.push(ok) })).resolves.toBeUndefined()
+    expect(results).toEqual([false, false, true])
     expect(mocks.runtime).not.toHaveBeenCalled()
+  })
+
+  it("keeps drain fail-open when onResult throws and does not drop a drain queued right as the previous loop exits", async () => {
+    let resolveJson!: (value: { events: unknown[] }) => void
+    const firstJson = new Promise<{ events: unknown[] }>((resolve) => { resolveJson = resolve })
+    const firstResp = {
+      ok: true,
+      headers: new Headers({ [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }),
+      json: () => firstJson,
+    } as unknown as Response
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(firstResp)
+      .mockResolvedValueOnce(response({ events: [] }, true))
+    vi.stubGlobal("fetch", fetchMock)
+
+    const p1 = drainCommunityFunnelEvents(lifecycle, {
+      onResult: () => { throw new Error("callback boom") },
+    })
+    await Promise.resolve()
+    resolveJson({ events: [] })
+    await Promise.resolve()
+    // Queue a second drain immediately on the microtask after the first loop resolves.
+    const secondResults: boolean[] = []
+    const p2 = drainCommunityFunnelEvents(lifecycle, {
+      onResult: (ok) => secondResults.push(ok),
+    })
+    await expect(p1).resolves.toBeUndefined()
+    await expect(p2).resolves.toBeUndefined()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(secondResults).toEqual([true])
+  })
+
+  it("does not poison the drain map when fetch throws synchronously before first await", async () => {
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(() => { throw new Error("sync fetch boom") })
+      .mockResolvedValueOnce(response({ events: [] }, true))
+    vi.stubGlobal("fetch", fetchMock)
+
+    const results: boolean[] = []
+    await expect(drainCommunityFunnelEvents(lifecycle, { onResult: (ok) => results.push(ok) })).resolves.toBeUndefined()
+    await expect(drainCommunityFunnelEvents(lifecycle, { onResult: (ok) => results.push(ok) })).resolves.toBeUndefined()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(results).toEqual([false, true])
   })
 })
 

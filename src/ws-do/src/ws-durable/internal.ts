@@ -84,6 +84,7 @@ export interface WsDurableContext {
   readonly log: Logger
   readonly typingDedup: Map<string, Map<string, number>>
   readonly typingFanoutChains: Map<string, Promise<void>>
+  readonly presenceChains?: Map<string, Promise<void>>
   readonly typingDedupMs: number
   readonly subrequestBatchSize: number
   readonly channelAccessCache: ChannelAccessCache
