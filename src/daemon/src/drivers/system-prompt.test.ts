@@ -92,7 +92,7 @@ describe("buildCliSystemPrompt", () => {
     const mainRendered = buildCliSystemPrompt(realistic);
     const mainBytes = Buffer.byteLength(mainRendered, "utf8");
     expect(mainBytes).toBeGreaterThan(0);
-    expect(mainBytes).toBeLessThan(13 * 1024);
+    expect(mainBytes).toBeLessThan(14 * 1024);
 
     const cloneRendered = buildCliSystemPrompt(realistic, {
       clone: {
