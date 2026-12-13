@@ -300,6 +300,7 @@ describe("canonical execution plan", () => {
     ["src/shared/src/db/queries/community/inbox.ts", true],
     ["src/ws-do/src/ws-durable/provider-telemetry-persistence.ts", true],
     ["scripts/db-query-check/run.mjs", true],
+    ["src/db-query-check/src/analyzer/analyze.mjs", true],
     ["pnpm-lock.yaml", true],
     ["unknown-new-package/read-data.ts", true],
   ])("selects the DB check for %s as %s", (path, expected) => {
@@ -687,6 +688,29 @@ describe("canonical execution plan", () => {
     expect(result.jobs.blog_build).toBe(false)
     expect(result.jobs.auth_build).toBe(false)
     expect(result.jobs.storybook_audit).toBe(true)
+  })
+
+  it("scopes @alook/db-query-check library edits without fanning out to unrelated product packages", () => {
+    const result = plan(["src/db-query-check/src/analyzer/analyze.mjs"])
+
+    expect(result.full).toBe(false)
+    expect(result.packages.direct).toEqual(["@alook/db-query-check"])
+    expect(result.packages.affected).toEqual(["@alook/db-query-check"])
+    expect(result.suites.static_tasks).toEqual(["@alook/db-query-check#lint"])
+    expect(result.suites.unit_tasks).toEqual([])
+    expect(result.suites.build_tasks).toEqual([])
+    expect(result.suites.knip_tasks).toEqual([])
+    expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/db-query-check-boundary-contract.test.ts")
+    expect(result.jobs.db_query_check).toBe(true)
+    expect(result.jobs.static_checks).toBe(true)
+    expect(result.jobs.test_linux).toBe(true)
+    expect(result.jobs.test_windows).toBe(false)
+    expect(result.jobs.e2e).toBe(false)
+    expect(result.jobs.ui_e2e).toBe(false)
+    expect(result.jobs.worker_build).toBe(false)
+    expect(result.jobs.blog_build).toBe(false)
+    expect(result.jobs.auth_build).toBe(false)
+    expect(result.jobs.app_packed_artifact).toBe(false)
   })
 
   it("selects the active app package without retired CLI suites", () => {

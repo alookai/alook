@@ -79,6 +79,20 @@
       "app_artifact": true
     },
     {
+      "name": "@alook/db-query-check",
+      "root": "src/db-query-check",
+      "static": true,
+      "build": false,
+      "knip": false,
+      "unit_root": null,
+      "coverage_roots": [],
+      "windows_suites": [],
+      "integration_suites": [],
+      "linux_suites": [],
+      "ui": false,
+      "app_artifact": false
+    },
+    {
       "name": "@alook/desktop",
       "root": "src/desktop",
       "static": false,
@@ -518,6 +532,7 @@
     "src/app/package.json",
     "src/daemon/agent-driver/package.json",
     "src/daemon/package.json",
+    "src/db-query-check/package.json",
     "src/desktop/package.json",
     "src/email-worker/package.json",
     "src/shared/package.json",
@@ -605,6 +620,12 @@
         "src/web/src/app/api/",
         "src/web/src/lib/community/",
         "src/web/src/lib/db.ts"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/db-query-check-boundary-contract.test.ts",
+      "prefixes": [
+        "src/db-query-check/"
       ]
     },
     {

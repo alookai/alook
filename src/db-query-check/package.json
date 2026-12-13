@@ -1,0 +1,23 @@
+{
+  "name": "@alook/db-query-check",
+  "version": "0.1.94",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./setup": "./src/harness/setup.mjs"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "lint": "eslint src/ test/ --max-warnings=0"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.11.1",
+    "drizzle-orm": "^0.45.4",
+    "typescript": "^6.0.3",
+    "vitest": "5.1.2"
+  },
+  "devDependencies": {
+    "eslint": "^9.39.5"
+  }
+}
