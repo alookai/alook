@@ -246,6 +246,16 @@ describe.each(["start", "end"] as const)("native virtual cursor pagination (%s)"
     }
   })
 
+  it("does not cascade endlessly when a legacy fetch settles with unchanged count and boundary key", () => {
+    const f = fixture()
+    f.setRange(...boundary)
+    f.rerender()
+    expect(f.onLoad).toHaveBeenCalledOnce()
+    f.rerender({ isFetching: true })
+    f.rerender({ isFetching: false })
+    expect(f.onLoad).toHaveBeenCalledOnce()
+  })
+
   it("has no pending input or observer work after unmount", () => {
     const f = fixture({ isFetching: true })
     f.setRange(...boundary)

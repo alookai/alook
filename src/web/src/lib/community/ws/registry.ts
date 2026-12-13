@@ -212,7 +212,7 @@ export function dispatchCommunityWsEvents(
               : undefined))
           : undefined
       if (channelId
-        && !["community:channel.membership.change", "community:channel.delete"].includes(event.type)
+        && !["community:channel.membership.change", "community:channel.permission.change", "community:channel.delete"].includes(event.type)
         && wsActions.isChannelAccessRevoked(channelId, knownServerId, parentChannelId ?? undefined)) continue
       if (channelId && (knownServerId !== undefined || parentChannelId !== undefined)) {
         wsActions.observeChannelScope(knownServerId ?? null, channelId, parentChannelId)
@@ -227,6 +227,7 @@ export function dispatchCommunityWsEvents(
         || event.type === "community:channel.delete"
         || (event.type === "community:member.leave" && event.userId === viewerUserId)
         || (event.type === "community:channel.membership.change" && !event.present && event.userId === viewerUserId)
+        || (event.type === "community:channel.permission.change" && event.permission === "none" && event.userId === viewerUserId)
       ) {
         scheduleAccountAttentionReconcile(context.queryClient)
       }

@@ -667,7 +667,7 @@ describe("useCommunityWs — child_create patches parent thread badge with count
     expect(capturedQueryClient.getQueryData<ReturnType<typeof forumFeedFixture>>(communityKeys.forumFeed("forum_1", "bug"))?.pages[0].threads[0].openerMessageId).toBe("opener_two")
   })
 
-  it("archive-tag updates evict only the sidebar projection and keep the active route", async () => {
+  it("archive-tag updates hide the sidebar projection via canonical archived while preserving notify and the active route", async () => {
     await mountHook()
     const { useCommunityStore } = await import("@/stores/community")
     const baseKey = communityKeys.forumSidebarThreads("s1")
@@ -688,13 +688,58 @@ describe("useCommunityWs — child_create patches parent thread badge with count
 
     expect(canonicalForumSidebar("s1").threads.map(({ id }) => id)).toEqual(["post_2"])
     expect(getCanonicalCommunityChannels(capturedQueryClient)
-      .find(({ id }) => id === "post_1")).toMatchObject({ archived: false })
+      .find(({ id }) => id === "post_1")).toMatchObject({ archived: true })
     expect(hasCanonicalChannelAccess("post_1", "u_me")).toBe(true)
-    expect(hasCanonicalChannelNotify("post_1", "u_me")).toBe(false)
+    expect(hasCanonicalChannelNotify("post_1", "u_me")).toBe(true)
     expect(getCapturedRuntime().ui.get().currentChannelId).toBe("post_1")
     expect(readCurrentCommunityChannelMeta(capturedQueryClient)).toMatchObject({
       parentMessageId: "opener-post_1",
     })
+  })
+
+  it("does not fabricate notify on active-post tag edits or unarchive for a non-participant", async () => {
+    await mountHook()
+    await act(async () => { await seedCanonicalForumSidebar("s1", ["post_keep"]) })
+    await act(async () => {
+      await publishCommunityChannelMetadata(capturedQueryClient, {
+        metadata: channelResourceFixture({
+          id: "post_unsubscribed",
+          serverId: "s1",
+          type: "thread",
+          parentChannelId: "forum_1",
+          parentMessageId: "opener-unsubscribed",
+          archived: false,
+        }),
+        proof: { token: captureCommunityLiveSnapshotToken(capturedQueryClient, "post_unsubscribed") },
+      })
+    })
+    expect(hasCanonicalChannelNotify("post_unsubscribed", "u_me")).toBe(false)
+
+    await act(async () => { capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:channel.child_update",
+      parentChannelId: "forum_1",
+      channelId: "post_unsubscribed",
+      changes: { tags: ["bug"], archived: false },
+    } satisfies CommunityChildChannelUpdate)) })
+
+    expect(hasCanonicalChannelNotify("post_unsubscribed", "u_me")).toBe(false)
+    expect(canonicalForumSidebar("s1").threads.map(({ id }) => id)).toEqual(["post_keep"])
+
+    await act(async () => { capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:channel.child_update",
+      parentChannelId: "forum_1",
+      channelId: "post_unsubscribed",
+      changes: { tags: ["bug", "archived"], archived: true },
+    } satisfies CommunityChildChannelUpdate)) })
+    await act(async () => { capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:channel.child_update",
+      parentChannelId: "forum_1",
+      channelId: "post_unsubscribed",
+      changes: { tags: ["bug"], archived: false },
+    } satisfies CommunityChildChannelUpdate)) })
+
+    expect(hasCanonicalChannelNotify("post_unsubscribed", "u_me")).toBe(false)
+    expect(canonicalForumSidebar("s1").threads.map(({ id }) => id)).toEqual(["post_keep"])
   })
 
   it.each([

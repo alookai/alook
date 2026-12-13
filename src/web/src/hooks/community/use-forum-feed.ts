@@ -26,7 +26,6 @@ import { forumFeedMatchesTags, forumFeedWindow, normalizeThreadResources, projec
 import { mergeOptimisticForumTags, useOptimisticForumAddedTags } from "./forum-optimistic-state"
 import type { CommunityRuntime } from "@/stores/community/runtime-owner"
 
-const MAX_FORUM_FEED_PAGES = 6
 const FORUM_FEED_STALE_TIME_MS = 5_000
 export const WARM_FORUM_FEED_REFRESH_DEBOUNCE_MS = 250
 
@@ -284,7 +283,7 @@ export function useForumFeed(serverId: string, channelId: string, options?: { ro
   )
   const canRead = entry.canRead
   const queryKey = communityKeys.forumFeed(canRead ? channelId : "__none__", selectedTag)
-  const query = useInfiniteQuery({ queryKey, queryFn: forumFeedPageQueryFn(channelId, selectedTag, queryClient), initialPageParam: null as string | null, maxPages: MAX_FORUM_FEED_PAGES, getNextPageParam: (lastPage) => lastPage.hasMore ? lastPage.nextCursor : undefined,
+  const query = useInfiniteQuery({ queryKey, queryFn: forumFeedPageQueryFn(channelId, selectedTag, queryClient), initialPageParam: null as string | null, getNextPageParam: (lastPage) => lastPage.hasMore ? lastPage.nextCursor : undefined,
     enabled: presented && selectionReady && canRead && !entry?.verificationFetching && (!entry?.verificationFailed || entry?.displayWindow !== undefined), subscribed: selectionReady && canRead, staleTime: FORUM_FEED_STALE_TIME_MS,
     retry: conversationReadRetryPolicy(queryClient.defaultQueryOptions({ queryKey }).retry), networkMode: "always" })
   const displayCandidate = selectionReady && canRead && entry?.displayWindow !== undefined

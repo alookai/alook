@@ -117,6 +117,7 @@ export function ThreadSplitParentSurface({
     isPrivate: members.isPrivate,
     viewerUserId: viewer.id,
     viewerRole: members.myRole,
+    entryCanSend: metadata.data?.canSend,
     enabled: active && metadata.canRead,
     onSetBotDefaultPermission: handleSetBotDefaultPermission,
     botDefaultPermissionPending: Boolean(renameChannel.isPending),

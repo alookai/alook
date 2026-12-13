@@ -176,7 +176,7 @@ export const DELETE = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) =
     serverId: channel.serverId,
     channelId: channel.id,
     userId: targetUserId,
-    permission: null,
+    permission: resultingPermission === "none" ? "none" : null,
   })
   if (access.value.isPrivate) {
     await fanOutToChannel(channel.id, permEvent)

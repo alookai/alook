@@ -11,6 +11,7 @@ import {
 
 export type SplitParentChannelStatus = {
   canRead: boolean
+  canSend: boolean | undefined
   identityKnown: boolean
   status: ReturnType<typeof useChannelMetadata>["status"]
   retrying: boolean
@@ -41,6 +42,7 @@ export function useSplitParentChannel({
   const latestRetryRef = useRef(metadata.retry)
 
   const canRead = metadata.canRead
+  const canSend = metadata.data?.canSend
   const identityKnown = metadata.identityKnown
   const status = metadata.status
   const retrying = metadata.retrying
@@ -51,6 +53,7 @@ export function useSplitParentChannel({
 
   const snapshot = useMemo<SplitParentChannelStatus>(() => ({
     canRead,
+    canSend,
     identityKnown,
     status,
     retrying,
@@ -58,7 +61,7 @@ export function useSplitParentChannel({
     canonicalName,
     channelName,
     isForum: dataIsForum,
-  }), [canRead, canonicalName, channelName, dataIsForum, hasCanonical, identityKnown, retrying, status])
+  }), [canRead, canSend, canonicalName, channelName, dataIsForum, hasCanonical, identityKnown, retrying, status])
 
   useLayoutEffect(() => {
     latestRetryRef.current = metadata.retry

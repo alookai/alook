@@ -9,8 +9,8 @@ import { get } from "idb-keyval"
 import { cacheStore } from "./query-cache-store"
 import { blobKeyFor } from "./persisted-account-identity"
 import { auxiliaryWindowScopeKey } from "./community/auxiliary-window-contract"
-import { canonicalChannelRow, canonicalChannelMembershipRow } from "./community-db/schema"
-import { channelResourceFixture, messageResourceFixture } from "@/test/community-resource-fixtures"
+import { canonicalChannelRow, canonicalChannelMembershipRow, canonicalServerRow, serverMembershipKey } from "./community-db/schema"
+import { channelResourceFixture, messageResourceFixture, serverResourceFixture } from "@/test/community-resource-fixtures"
 
 const viewer = "viewer"
 const summary = { plan: { id: "free", displayName: "Free" }, isFounder: false, offers: [], subscription: null }
@@ -210,5 +210,80 @@ describe("D complete display windows", () => {
     const window = readDisplayWindow(communityKeys.messageMarked("personal"), { marked: true, scopeRef: { channelId: "private" } })!
     expect(displayWindowComplete(window, {}, viewer, "community", new Set(["private"]))).toBe(true)
     expect(displayWindowComplete(window, {}, viewer, "community", new Set([auxiliaryWindowScopeKey({ kind: "channel-resource", id: "private" })]))).toBe(false)
+  })
+
+  it("persists channel permissions without profile PII and enforces channel access and retirement", async () => {
+    const key = communityKeys.channelPermissions("ch_1")
+    const payload = {
+      channelId: "ch_1",
+      postingPolicy: "everyone" as const,
+      botDefaultPermission: "write" as const,
+      overrides: [{
+        userId: "u_read",
+        permission: "read" as const,
+        name: "Sensitive Name",
+        discriminator: "1234",
+        avatar: "/avatar.png",
+        avatarVersion: 1,
+        role: "member" as const,
+        kind: "human" as const,
+        addedBy: viewer,
+        addedAt: "2026-12-13T00:00:00.000Z",
+      }],
+      readOnlyUserIds: ["u_read"],
+      noAccessUserIds: [],
+    }
+    const parsed = readDisplayWindow(key, payload)!
+    expect(parsed).toEqual({
+      kind: "channel-permissions",
+      domain: "community",
+      channelId: "ch_1",
+      data: {
+        channelId: "ch_1",
+        postingPolicy: "everyone",
+        botDefaultPermission: "write",
+        overrides: [],
+        readOnlyUserIds: ["u_read"],
+        noAccessUserIds: [],
+        observed: false,
+      },
+    })
+    expect(readDisplayWindow(key, { ...payload, channelId: "ch_other" })).toBeUndefined()
+
+    const rows: Parameters<typeof displayWindowComplete>[1] = {
+      servers: [canonicalServerRow(serverResourceFixture({ id: "srv_1", ownerId: viewer }))],
+      channels: [canonicalChannelRow(channelResourceFixture({ id: "ch_1", type: "text", serverId: "srv_1" }))],
+      serverMemberships: [{ id: serverMembershipKey("srv_1", viewer), serverId: "srv_1", userId: viewer, memberId: "mem_1", role: "owner", viewer: true }],
+      channelMemberships: [canonicalChannelMembershipRow("ch_1", viewer, "access", { source: "explicit" })],
+    }
+    expect(displayWindowComplete(parsed, rows, viewer, "community")).toBe(true)
+    expect(displayWindowComplete(parsed, { ...rows, channelMemberships: [] }, viewer, "community")).toBe(false)
+    expect(displayWindowComplete(parsed, { ...rows, serverMemberships: [] }, viewer, "community")).toBe(false)
+    expect(displayWindowComplete(parsed, rows, viewer, "community", new Set(["ch_1"]))).toBe(false)
+    expect(displayWindowComplete(parsed, rows, viewer, "community", new Set([auxiliaryWindowScopeKey({ kind: "channel-resource", id: "ch_1" })]))).toBe(false)
+
+    const client = new QueryClient(), writer = createIdbPersister(viewer)
+    client.setQueryData(communityKeys.communityDbCollection(viewer, "servers"), rows.servers)
+    client.setQueryData(communityKeys.communityDbCollection(viewer, "channels"), rows.channels)
+    client.setQueryData(communityKeys.communityDbCollection(viewer, "serverMemberships"), rows.serverMemberships)
+    client.setQueryData(communityKeys.communityDbCollection(viewer, "channelMemberships"), rows.channelMemberships)
+    client.setQueryData(key, payload)
+    await writer.persistClient(snapshot(client))
+    writer.stopPersisting()
+    const restored = await createIdbPersister(viewer).restoreClient()
+    expect(data(restored, key)).toEqual({
+      channelId: "ch_1",
+      postingPolicy: "everyone",
+      botDefaultPermission: "write",
+      overrides: [],
+      readOnlyUserIds: ["u_read"],
+      noAccessUserIds: [],
+      observed: false,
+    })
+    expect(restored?.clientState.queries.find(query => JSON.stringify(query.queryKey) === JSON.stringify(key))?.state).toMatchObject({
+      status: "success",
+      isInvalidated: true,
+    })
+    client.clear()
   })
 })

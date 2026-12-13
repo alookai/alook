@@ -4,6 +4,7 @@ const mockResolveTargetForMember = vi.fn()
 const mockRequireMessageSurfaceAccess = vi.fn()
 const mockRequireMessageSurfaceCommunicationAccess = vi.fn()
 const mockRequireMessageBearingSurface = vi.fn()
+const mockReadArchivedForumPost = vi.fn()
 
 vi.mock("../server/resolve-ref.server", () => ({
   resolveTargetForMember: (...a: unknown[]) => mockResolveTargetForMember(...a),
@@ -15,6 +16,9 @@ vi.mock("../server/permissions.server", () => ({
 }))
 vi.mock("../channels/channel-write-guard", () => ({
   requireMessageBearingSurface: (...a: unknown[]) => mockRequireMessageBearingSurface(...a),
+}))
+vi.mock("../server/archived-forum-entry.server", () => ({
+  readArchivedForumPost: (...a: unknown[]) => mockReadArchivedForumPost(...a),
 }))
 
 import { resolveMessageTarget } from "./message-door"
@@ -131,6 +135,44 @@ describe("resolveMessageTarget — single mask output + surface→target (Aignei
       createDmIfMissing: true,
       createThreadIfMissing: undefined,
       callerKind: "bot",
+    })
+  })
+
+  it("rejects archived non-forum or unqualified channels with 403 on both read and communicate", async () => {
+    mockRequireMessageSurfaceAccess.mockResolvedValue({
+      ok: true,
+      value: { surface: "channel", channel: { id: "c1", type: "text", serverId: "s1", parentChannelId: null, archived: true } },
+    })
+    mockRequireMessageSurfaceCommunicationAccess.mockResolvedValue({
+      ok: true,
+      value: { surface: "channel", channel: { id: "c1", type: "text", serverId: "s1", parentChannelId: null, archived: true } },
+    })
+    mockReadArchivedForumPost.mockResolvedValue(undefined)
+
+    expect(await resolveMessageTarget(db, "u1", { id: "c1" }, "human", "read"))
+      .toEqual({ ok: false, status: 403, error: "channel is archived" })
+    expect(await resolveMessageTarget(db, "u1", { id: "c1" }, "bot", "communicate"))
+      .toEqual({ ok: false, status: 403, error: "channel is archived" })
+  })
+
+  it("allows qualified archived forum posts and attaches archivedForumPost on DoorTarget", async () => {
+    const channel = { id: "post1", type: "thread", serverId: "s1", parentChannelId: "forum1", parentMessageId: "m1", archived: true }
+    const qualification = { parent: { id: "forum1" }, opener: { id: "m1" }, tags: ["archived"] }
+    mockRequireMessageSurfaceCommunicationAccess.mockResolvedValue({
+      ok: true,
+      value: { surface: "channel", channel },
+    })
+    mockReadArchivedForumPost.mockResolvedValue(qualification)
+
+    const res = await resolveMessageTarget(db, "u1", { id: "post1" }, "human", "communicate")
+    expect(res).toEqual({
+      ok: true,
+      value: {
+        target: { kind: "thread", channelId: "post1", parentChannelId: "forum1", serverId: "s1" },
+        isDm: false,
+        access: { surface: "channel", channel },
+        archivedForumPost: qualification,
+      },
     })
   })
 })

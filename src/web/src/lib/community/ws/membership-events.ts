@@ -30,7 +30,7 @@ import { runCommunityWsProjectionTransaction } from "./projection-transaction"
 import type { MembershipEventContext } from "@/lib/community/ws/handler-context"
 import { evictServerChannelScopes } from "./scope-eviction"
 
-import { refreshArchivedForumEntries, invalidateChannelRefDirectory, invalidateForumSidebar, invalidateInbox, invalidateInvitableFriends, invalidateServerDetail, invalidateServerMyPreferences, invalidateServersList } from "./invalidation-projections"
+import { fenceChannelPermissions, refreshChannelScopeEntries, invalidateChannelRefDirectory, invalidateForumSidebar, invalidateInbox, invalidateInvitableFriends, invalidateServerDetail, invalidateServerMyPreferences, invalidateServersList } from "./invalidation-projections"
 import {
   refreshServerReactionDetails,
   removeServerReactionDetails,
@@ -132,21 +132,45 @@ export function handleChannelPermissionChange(
   event: CommunityChannelPermissionChange,
   context: MembershipEventContext,
 ) {
-  context.projection.invalidate("channel-permissions", {
-    queryKey: communityKeys.channelPermissions(event.channelId),
-    exact: true,
-  })
+  const permissionsKey = communityKeys.channelPermissions(event.channelId)
+  const isViewer = event.userId === context.viewerUserIdRef.current
+  if (isViewer) {
+    fenceChannelPermissions(context.queryClient, context.projection, event.channelId)
+  } else {
+    context.projection.invalidate("channel-permissions", {
+      queryKey: permissionsKey,
+      exact: true,
+    })
+  }
   context.projection.invalidate("channel-posters", {
     queryKey: communityKeys.channelPosters(event.channelId),
     exact: true,
   })
-  if (event.userId !== context.viewerUserIdRef.current) return
+  if (!isViewer) return
   invalidateServersList(context.projection)
   invalidateInbox(context.projection)
+  if (event.serverId) {
+    invalidateServerDetail(context.projection, event.serverId)
+    invalidateChannelRefDirectory(context.projection, { serverId: event.serverId, channelId: event.channelId })
+    if (!isKnownNonForumSidebarChannel(context.queryClient, event.serverId, event.channelId)) {
+      invalidateForumSidebar(context.projection, event.serverId)
+    }
+    refreshForumPostCounts(context.queryClient, event.serverId)
+  }
   if (event.permission === "none") {
     retireChannelAccess(event, context)
   } else {
-    refreshArchivedForumEntries(context.queryClient, context.projection, event.channelId)
+    const ws = getCommunityRuntime(context.queryClient).ws
+    for (const [scopeChannelId, scope] of ws.get().channelAccessScopes) {
+      if (
+        scope.revoked
+        && scope.serverId === event.serverId
+        && (scopeChannelId === event.channelId || scope.parentChannelId === event.channelId)
+      ) {
+        ws.actions.beginChannelMembershipChange(event.serverId, scopeChannelId)
+      }
+    }
+    refreshChannelScopeEntries(context.queryClient, context.projection, event.channelId)
   }
   refreshChannelAccess(event, context)
 }

@@ -188,9 +188,9 @@ describe("useCommunityWs — operation bundles", () => {
 
     expect(canonicalForumSidebar("s1").threads.map(({ id }) => id)).toEqual(["post_2"])
     expect(getCanonicalCommunityChannels(capturedQueryClient)
-      .find(({ id }) => id === "post_1")).toMatchObject({ archived: false })
+      .find(({ id }) => id === "post_1")).toMatchObject({ archived: true })
     expect(hasCanonicalChannelAccess("post_1", "u_me")).toBe(true)
-    expect(hasCanonicalChannelNotify("post_1", "u_me")).toBe(false)
+    expect(hasCanonicalChannelNotify("post_1", "u_me")).toBe(true)
     expect(getCanonicalCommunityMessages(capturedQueryClient)
       .find(({ id }) => id === "opener-post_1")).toMatchObject({ content: "title-post_1" })
     await act(async () => { await capturedOnMessage!(await batchFor("forum-unarchive", [{

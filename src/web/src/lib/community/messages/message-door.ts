@@ -6,6 +6,7 @@ import {
   type MessageSurfaceAccess,
 } from "../server/permissions.server"
 import { requireMessageBearingSurface } from "../channels/channel-write-guard"
+import { readArchivedForumPost } from "../server/archived-forum-entry.server"
 import { type MessageTarget } from "../server/message-handler.server"
 
 /**
@@ -50,6 +51,7 @@ export type DoorTarget = {
   /** True when the resolved surface is a DM — callers pass this to enrichMessages. */
   isDm: boolean
   access: MessageSurfaceAccess
+  archivedForumPost?: NonNullable<Awaited<ReturnType<typeof readArchivedForumPost>>>
 }
 
 function ok<T>(value: T): DoorResult<T> {
@@ -130,6 +132,12 @@ export async function resolveMessageTarget(
   const bearing = requireMessageBearingSurface(channel.type)
   if (!bearing.ok) return err(bearing.status, bearing.error)
 
+  let archivedForumPost: Awaited<ReturnType<typeof readArchivedForumPost>>
+  if (channel.archived) {
+    archivedForumPost = await readArchivedForumPost(db, userId, channel)
+    if (!archivedForumPost) return err(403, "channel is archived")
+  }
+
   // A top-level `forum` channel gets its OWN kind (not the generic
   // "channel") so the send layer can dispatch "does this open a thread" off
   // the target's structural kind — the same channel.type this function
@@ -145,5 +153,10 @@ export async function resolveMessageTarget(
       ? { kind: "forum", channelId, serverId: channel.serverId }
       : { kind: "channel", channelId, serverId: channel.serverId }
 
-  return ok({ target, isDm: false, access: access.value })
+  return ok({
+    target,
+    isDm: false,
+    access: access.value,
+    ...(archivedForumPost ? { archivedForumPost } : {}),
+  })
 }

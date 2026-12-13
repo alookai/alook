@@ -30,7 +30,8 @@ export async function readCommunityConversationEntry(db: Database, input: Conver
   const channel = communityChannelResourceFromStorage(target.access.channel)
   const channelId = target.target.channelId
   if (channel.id !== channelId) throw new Error("Conversation entry target mismatch")
-  const archivedPost = channel.archived ? await readArchivedForumPost(db, viewerId, channel) : undefined
+  const archivedPost = target.archivedForumPost
+    ?? (channel.archived ? await readArchivedForumPost(db, viewerId, channel) : undefined)
   if (channel.archived && !archivedPost) return { ok: false, status: 403, error: "channel is archived" }
   const readProfiles = createCommunityResourceProfileReader(db)
   const [read, canSend, peer, opener, parent, threadPinnedAt] = await Promise.all([

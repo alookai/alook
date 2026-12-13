@@ -141,6 +141,7 @@ type RetainedDesktopParent = {
   channelId: string
   channelName: string
   isForum: boolean
+  entryCanSend?: boolean
 }
 
 function SplitParentChannelGuard({
@@ -231,6 +232,7 @@ function ChannelRouteFrame(target: RouteTarget) {
   if (primaryInParent && presented && breakpoint === "desktop") {
     const nextChannelName = routeModel.channel?.name ?? ""
     const nextIsForum = routeModel.channel ? routeModel.isForum : routeModel.skeletonSubtype === "forum"
+    const nextEntryCanSend = routeModel.entryCanSend
     if (
       !retainedDesktopParent
       || retainedDesktopParent.viewerId !== currentUser.id
@@ -238,6 +240,7 @@ function ChannelRouteFrame(target: RouteTarget) {
       || retainedDesktopParent.channelId !== channelId
       || retainedDesktopParent.isForum !== nextIsForum
       || retainedDesktopParent.channelName !== nextChannelName
+      || retainedDesktopParent.entryCanSend !== nextEntryCanSend
     ) {
       setRetainedDesktopParent({
         viewerId: currentUser.id,
@@ -245,6 +248,7 @@ function ChannelRouteFrame(target: RouteTarget) {
         channelId,
         channelName: nextChannelName,
         isForum: nextIsForum,
+        entryCanSend: nextEntryCanSend,
       })
     }
   } else if (!preserveMountedParent && retainedDesktopParent !== null) {
@@ -392,6 +396,7 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
         current
         && next
         && current.canRead === next.canRead
+        && current.canSend === next.canSend
         && current.identityKnown === next.identityKnown
         && current.status === next.status
         && current.retrying === next.retrying
@@ -544,6 +549,9 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
     isPrivate,
     viewerUserId: currentUser.id,
     viewerRole: myRole,
+    entryCanSend: isSplitParent
+      ? (activeSplitStatus?.canSend ?? splitParentFallback?.entryCanSend)
+      : routeModel.entryCanSend,
     enabled: isSplitParent
       ? active && splitParentCanRead
       : presented && !resolvingParent && routeModel.routeLifecycle === "ready",

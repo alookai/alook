@@ -7,22 +7,44 @@ import { channelRefTargetAffected, type ChannelRefTarget } from "@/lib/community
 
 type ReferenceScope = { serverId?: string | null; channelId?: string }
 
-export function refreshArchivedForumEntries(
+export function refreshChannelScopeEntries(
   client: QueryClient,
   projection: CommunityWsProjectionTransaction,
   parentChannelId: string,
 ) {
   const registry = getCommunityDbRegistry(client)
-  if (registry?.collections.channels.get(parentChannelId)?.type !== "forum") return
   const predicate = ({ queryKey }: Query) => {
     const [, family, channelId, resource] = queryKey
     if (family !== "channel" || resource !== "entry" || typeof channelId !== "string") return false
-    const post = registry.collections.channels.get(channelId)
-    return post?.type === "thread" && post.archived && post.parentChannelId === parentChannelId
+    if (channelId === parentChannelId) return true
+    const child = registry?.collections.channels.get(channelId)
+    return child?.type === "thread" && child.parentChannelId === parentChannelId
   }
   const entries = { queryKey: communityKeys.all, predicate }
   client.removeQueries({ ...entries, type: "inactive" })
-  projection.fence(`archived-forum-entry:${parentChannelId}`, { ...entries, type: "active" })
+  projection.fence(`channel-scope-entry:${parentChannelId}`, { ...entries, type: "active" })
+}
+
+export function fenceChannelPermissions(
+  client: QueryClient,
+  projection: CommunityWsProjectionTransaction,
+  channelId: string,
+) {
+  const permissionsKey = communityKeys.channelPermissions(channelId)
+  client.removeQueries({
+    queryKey: permissionsKey,
+    exact: true,
+    type: "inactive",
+  })
+  client.setQueryData(permissionsKey, (current: unknown) => (
+    current && typeof current === "object" && "observed" in current && current.observed === false
+      ? { ...current, observed: true }
+      : current
+  ))
+  projection.fence("channel-permissions", {
+    queryKey: permissionsKey,
+    exact: true,
+  })
 }
 
 export function invalidateChannelRefDirectory(
