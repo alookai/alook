@@ -29,6 +29,7 @@ import { ScrollAreaRoot, ScrollAreaViewport } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { CommunityNavigationLink } from "../community-navigation-link"
 import { serverRootHref } from "@/lib/community/navigation/community-route"
 import { SortableServer } from "./sortable-server"
@@ -594,7 +595,7 @@ export function ServerRailPending({ bottomInset }: { bottomInset?: number }) {
 
 export function ServerRailSkeleton() {
   return (
-    <div
+    <SkeletonGroup
       data-testid={tid.initialRailPending}
       aria-hidden
       className="flex w-full flex-col items-center gap-2"
@@ -602,6 +603,6 @@ export function ServerRailSkeleton() {
       {Array.from({ length: 1 }).map((_, index) => (
         <Skeleton key={index} className="size-10 rounded-[20px]" />
       ))}
-    </div>
+    </SkeletonGroup>
   )
 }

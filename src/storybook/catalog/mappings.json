@@ -299,9 +299,23 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/ui/skeleton.tsx": {
-    "kind": "composition",
+  "src/web/src/components/ui/skeleton-group.tsx": {
+    "kind": "direct",
     "examples": [
+      {
+        "story": "web-foundations-skeleton--showcase",
+        "region": "Unified single-shimmer sweep across grouped placeholders"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/ui/skeleton.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-foundations-skeleton--showcase",
+        "region": "Standalone and grouped skeleton bars with static opt-out"
+      },
       {
         "story": "web-foundations-surface-and-loading--shell",
         "region": "Identity and message placeholders"

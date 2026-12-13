@@ -8,9 +8,9 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 399,
+    "composition": 398,
     "environment": 15,
-    "direct": 178,
+    "direct": 180,
     "nonvisual": 33
   },
   "entries": [
@@ -10010,13 +10010,32 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/ui/skeleton-group.tsx",
+      "application": "Web",
+      "candidates": [
+        "SkeletonGroup"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-foundations-skeleton--showcase",
+          "region": "Unified single-shimmer sweep across grouped placeholders"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/ui/skeleton.tsx",
       "application": "Web",
       "candidates": [
         "Skeleton"
       ],
-      "kind": "composition",
+      "kind": "direct",
       "examples": [
+        {
+          "story": "web-foundations-skeleton--showcase",
+          "region": "Standalone and grouped skeleton bars with static opt-out"
+        },
         {
           "story": "web-foundations-surface-and-loading--shell",
           "region": "Identity and message placeholders"
@@ -11859,6 +11878,30 @@
       "title": "Web/Foundations/Sheet",
       "name": "Bottom",
       "source": "src/storybook/stories/foundations/sheet.stories.tsx"
+    },
+    {
+      "id": "web-foundations-skeleton--showcase",
+      "title": "Web/Foundations/Skeleton",
+      "name": "Showcase",
+      "source": "src/storybook/stories/foundations/skeleton.stories.tsx"
+    },
+    {
+      "id": "web-foundations-skeleton--default-theme",
+      "title": "Web/Foundations/Skeleton",
+      "name": "Default Theme",
+      "source": "src/storybook/stories/foundations/skeleton.stories.tsx"
+    },
+    {
+      "id": "web-foundations-skeleton--shipmas-theme",
+      "title": "Web/Foundations/Skeleton",
+      "name": "Shipmas Theme",
+      "source": "src/storybook/stories/foundations/skeleton.stories.tsx"
+    },
+    {
+      "id": "web-foundations-skeleton--reduced-motion",
+      "title": "Web/Foundations/Skeleton",
+      "name": "Reduced Motion",
+      "source": "src/storybook/stories/foundations/skeleton.stories.tsx"
     },
     {
       "id": "web-foundations-slider--volume",

@@ -12,6 +12,7 @@ import { useServers } from "@/hooks/community/use-servers"
 import { useJoinServer } from "@/hooks/community/mutations/servers"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useSkeletonGroupRef } from "@/hooks/use-skeleton-group"
 import { tid } from "@/lib/community/testids"
 import type { MessagePerspective } from "@/components/community/messages/message-presentation-types"
 import { inviteInfoReadSchema, type InviteInfoWindow } from "@/lib/community/directory-window-persistence"
@@ -111,11 +112,14 @@ export function CommunityInviteCard({
     }
   }
 
+  const skeletonGroupRef = useSkeletonGroupRef<HTMLDivElement>()
   const cardBase = "flex max-w-100 items-center gap-2 rounded-md border border-border bg-card p-2"
 
   if (isLoading) {
     return (
       <div
+        ref={skeletonGroupRef}
+        data-skeleton-group=""
         className={cardBase}
         data-testid={tid.inviteCard(token)}
         data-perspective={perspective}

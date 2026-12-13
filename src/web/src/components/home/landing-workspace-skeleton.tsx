@@ -1,9 +1,10 @@
 import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import styles from "./landing-interactive-shell.module.css"
 
 export function LandingWorkspaceSkeleton() {
   return <div className={styles.workspaceSkeleton} role="status" aria-label="Loading Alook workspace">
-    <div className={styles.skeletonLayout} aria-hidden="true">
+    <SkeletonGroup className={styles.skeletonLayout} aria-hidden="true">
       <div className={styles.skeletonRail}>
         {[0, 1, 2].map((i) => <Skeleton key={i} className="size-9 rounded-xl" />)}
       </div>
@@ -29,6 +30,6 @@ export function LandingWorkspaceSkeleton() {
         </div>
         <div className={styles.skeletonComposer}><Skeleton className="h-12 w-full rounded-xl" /></div>
       </div>
-    </div>
+    </SkeletonGroup>
   </div>
 }
