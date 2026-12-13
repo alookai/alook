@@ -118,43 +118,77 @@ export function fanOutToServerMembers(
   return work
 }
 
+export function fanOutToDM(
+  deps: ApiFanoutDeps,
+  channelId: string,
+  event: BroadcastableEvent,
+): Promise<void> {
+  const work = (async () => {
+    try {
+      const userIds = await withD1Retry(
+        () => queries.communityChannel.listChannelMemberUserIds(deps.db, channelId),
+        { route: "fanout:dm-members" },
+      )
+      await broadcastToRecipients(deps, userIds, event)
+    } catch (err) {
+      log.warn("fanout_to_dm_failed", {
+        eventType: event.type,
+        targetId: channelId,
+        err: String(err),
+      })
+    }
+  })()
+  trackLifetime(deps, work)
+  return work
+}
+
 export function fanOutToUsers(
   deps: ApiBroadcastDeps,
   userIds: string[],
   event: BroadcastableEvent,
 ): Promise<void> {
-  return broadcastToRecipients(deps, userIds, event)
+  const work = broadcastToRecipients(deps, userIds, event)
+  trackLifetime(deps, work)
+  return work
 }
 
-export async function broadcastToUserSafe(
+export function broadcastToUserSafe(
   deps: ApiBroadcastDeps,
   userId: string,
   event: BroadcastableEvent,
 ): Promise<void> {
-  try {
-    await broadcastToUser(deps, userId, event)
-  } catch (err) {
-    log.warn("broadcast_to_user_failed", {
-      eventType: event.type,
-      targetId: userId,
-      err: String(err),
-    })
-  }
+  const work = (async () => {
+    try {
+      await broadcastToUser(deps, userId, event)
+    } catch (err) {
+      log.warn("broadcast_to_user_failed", {
+        eventType: event.type,
+        targetId: userId,
+        err: String(err),
+      })
+    }
+  })()
+  trackLifetime(deps, work)
+  return work
 }
 
-export async function broadcastDeliveriesSafe(
+export function broadcastDeliveriesSafe(
   deps: ApiBroadcastDeps,
   deliveries: readonly ApiCommunityUserDelivery[],
 ): Promise<void> {
-  if (deliveries.length === 0) return
-  try {
-    await broadcastCommunityDeliveries(deps, deliveries)
-  } catch (err) {
-    log.warn("broadcast_deliveries_failed", {
-      deliveryCount: deliveries.length,
-      err: String(err),
-    })
-  }
+  if (deliveries.length === 0) return Promise.resolve()
+  const work = (async () => {
+    try {
+      await broadcastCommunityDeliveries(deps, deliveries)
+    } catch (err) {
+      log.warn("broadcast_deliveries_failed", {
+        deliveryCount: deliveries.length,
+        err: String(err),
+      })
+    }
+  })()
+  trackLifetime(deps, work)
+  return work
 }
 
 export function publishServerMemberLeaves(

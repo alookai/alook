@@ -112,7 +112,11 @@ async function resolveTargetAuth(
             error: access.error,
           }
     }
-    const resolved = await resolveTargetForMember(db, botUserId, target.channel)
+    const resolved = await resolveTargetForMember(db, botUserId, target.channel, {
+      createDmIfMissing: false,
+      createThreadIfMissing: false,
+      callerKind: "bot",
+    })
     if ("error" in resolved) {
       return { ok: false, code: "unresolvable", error: resolved.message }
     }

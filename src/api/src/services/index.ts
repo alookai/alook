@@ -276,12 +276,14 @@ export {
   parseChannelRefDestination,
   resolveChannelRefTarget,
   resolveChannelRefTargetsBatch,
-  resolveMessageRefForBot,
-  resolveTargetErrorResponse,
-  resolveTargetForMember,
   type ApiChannelRefResources,
   type ApiChannelRefTarget,
   type ApiChannelRefTargetResult,
+} from "./channel-ref-target"
+export {
+  resolveMessageRefForBot,
+  resolveTargetErrorResponse,
+  resolveTargetForMember,
   type ApiResolveMessageRefResult,
   type ApiTargetResolution,
 } from "./resolve-ref"

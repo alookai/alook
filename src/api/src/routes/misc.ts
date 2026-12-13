@@ -20,7 +20,7 @@ import {
   readAnalyticsConsent,
 } from "../services/misc-domain"
 import { checkRateLimit } from "../services/rate-limit"
-import { resolveChannelRefTarget } from "../services/resolve-ref"
+import { resolveChannelRefTarget } from "../services/channel-ref-target"
 import type { AppEnv } from "../types"
 import { requireBotActor } from "./route-helpers"
 

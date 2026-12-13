@@ -14,6 +14,7 @@ import {
   stripPiiRedactionFilterMetadataFromEmbeds,
   type BotCreationPayload,
   type BotTriggerRequestPayload,
+  type CommunityContract,
   type CommunityMessageAttachment,
   type CommunityMessageResource,
   type CommunityResourceProfile,
@@ -87,7 +88,7 @@ export interface ApiPrefetchedMessageContext {
   replyRows: Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>>
 }
 
-interface MessageContextOptions {
+export interface ApiMessageContextOptions {
   skipEmpty?: boolean
   rootReactions?: boolean
   rootMessages?: readonly (Pick<ApiMessagePayloadRow, "id" | "type" | "friendshipId"> & {
@@ -294,12 +295,100 @@ export function mapMessageForWs(
   )
 }
 
+export function stripMessageRowPiiFilterMetadataForViewer<
+  T extends { authorOwnerUserId?: string | null; embeds?: unknown },
+>(row: T, viewerId: string | undefined): Omit<T, "authorOwnerUserId"> {
+  const { authorOwnerUserId, ...rest } = row
+  if (
+    !Array.isArray(rest.embeds)
+    || canViewerSeePiiFilterMetadata({ authorOwnerUserId }, viewerId)
+  ) {
+    return rest
+  }
+  const stripped = stripPiiRedactionFilterMetadataFromEmbeds(rest.embeds)
+  return stripped === rest.embeds ? rest : { ...rest, embeds: stripped }
+}
+
+const HYDRATED_CARD_MESSAGE_TYPES = new Set<string>([
+  "bot_creation_request",
+  "server_setup_request",
+  "bot_trigger_request",
+  DECISION_CARD_MESSAGE_TYPE,
+])
+
+function canMapPostedMessageWithoutHydration(
+  row: Pick<ApiMessagePayloadRow, "replyToId" | "friendshipId" | "type">,
+): boolean {
+  if (row.replyToId) return false
+  if (row.friendshipId) return false
+  if (row.type && HYDRATED_CARD_MESSAGE_TYPES.has(row.type)) return false
+  return true
+}
+
+export async function readCommunityMessageResource(
+  db: Database,
+  userId: string,
+  message: Parameters<typeof mapMessageForApi>[0] & { channelId: string },
+  contract: CommunityContract,
+  options: ApiMessageContextOptions = {},
+) {
+  const context = await loadApiMessageContext(
+    db,
+    userId,
+    [message.id],
+    () =>
+      message.replyToId
+        ? queries.communityMessage.getMessagesByIdsInScope(db, [message.replyToId], {
+            channelId: message.channelId,
+          })
+        : Promise.resolve([]),
+    {
+      ...options,
+      rootMessages: [message],
+      ...(options.replyTarget === undefined && message.replyToId
+        ? { replyTarget: { replyIds: [message.replyToId], channelIds: [message.channelId] } }
+        : {}),
+    },
+  )
+  const ctx = context(message.channelId)
+  return {
+    message: mapMessageForApi(message, ctx, contract, message.channelId),
+    relatedMessages: ctx.relatedMessages ?? [],
+    ...(ctx.prefetchedProfiles ? { prefetchedProfiles: ctx.prefetchedProfiles } : {}),
+  }
+}
+
+export async function mapPostedMessageForApi(
+  db: Database,
+  channelId: string,
+  row: ApiMessagePayloadRow,
+  contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
+  options?: { hasAttachments?: boolean },
+) {
+  if (contract !== BUSINESS_SCHEMA_VERSION) throw new Error("Posted message protocol mismatch")
+  if (options?.hasAttachments === false && canMapPostedMessageWithoutHydration(row)) {
+    const emptyCtx: ApiHydratedMessageContext = {
+      viewerId: row.authorId,
+      replyMap: new Map(),
+      attachmentsByMessage: {},
+      reactionsByMessage: {},
+    }
+    return {
+      message: mapMessageForApi(row, emptyCtx, contract, channelId),
+      relatedMessages: [] as CommunityMessageResource[],
+    }
+  }
+  return readCommunityMessageResource(db, row.authorId, { ...row, channelId }, contract, {
+    rootReactions: false,
+  })
+}
+
 export async function loadApiMessageContext(
   db: Database,
   userId: string,
   ids: string[],
   readReplies: () => ReturnType<typeof queries.communityMessage.getMessagesByIdsInChannels>,
-  options: MessageContextOptions = {},
+  options: ApiMessageContextOptions = {},
 ) {
   const canBatch =
     typeof db.batch === "function"
