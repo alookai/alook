@@ -1,4 +1,5 @@
 import type { BotImFeishuRegion } from "@alook/shared"
+import type { ApiOutboundImCreds } from "./bot-im-control"
 
 const SECRET_VERSION = "v1"
 const FEISHU_INVALID_TOKEN_CODES = new Set([99991663, 99991661, 99991664, 99991668])
@@ -9,17 +10,6 @@ export interface ApiExternalSendEnv {
   BETTER_AUTH_SECRET?: string
   CACHE_KV?: KVNamespace
 }
-
-export type ApiOutboundImCreds =
-  | { platform: "telegram"; botToken: string }
-  | {
-      platform: "feishu"
-      appId: string
-      appSecret: string
-      verificationToken?: string | null
-      encryptKey?: string | null
-    }
-  | { platform: "slack"; botToken: string }
 
 export type ApiCloudImReplyTarget =
   | { platform: "telegram"; chatId: string; replyToMessageId?: number; messageThreadId?: number }

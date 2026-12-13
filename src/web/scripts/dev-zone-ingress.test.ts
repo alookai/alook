@@ -72,7 +72,7 @@ describe("development zone selection", () => {
     ])
   })
 
-  it("routes all migrated community servers, friends, channels, presence, and messages endpoints to api while preserving unmigrated user, invite, notification, schedule, and bot routes on main", () => {
+  it("routes all migrated community servers, friends, bots, channels, presence, and messages endpoints to api while preserving unmigrated user, invite, notification, and schedule routes on main", () => {
     const apiCases: Array<[string, string]> = [
       ["/api/community/servers", "GET"],
       ["/api/community/servers", "POST"],
@@ -167,6 +167,43 @@ describe("development zone selection", () => {
       ["/api/community/messages/m1/reactions/%F0%9F%91%8D", "PUT"],
       ["/api/community/messages/m1/reactions/%F0%9F%91%8D", "DELETE"],
       ["/api/community/messages/m1/tags", "PUT"],
+      ["/api/community/bots", "GET"],
+      ["/api/community/bots", "HEAD"],
+      ["/api/community/bots", "POST"],
+      ["/api/community/bots/me/nap", "POST"],
+      ["/api/community/bots/usage", "GET"],
+      ["/api/community/bots/usage", "HEAD"],
+      ["/api/community/bots/creation-requests", "POST"],
+      ["/api/community/bots/creation-requests/req1", "PATCH"],
+      ["/api/community/bots/trigger-requests", "POST"],
+      ["/api/community/bots/trigger-requests/req1", "PATCH"],
+      ["/api/community/bots/b1", "PATCH"],
+      ["/api/community/bots/b1", "DELETE"],
+      ["/api/community/bots/b1/active", "PATCH"],
+      ["/api/community/bots/b1/audit-log", "GET"],
+      ["/api/community/bots/b1/avatar", "GET"],
+      ["/api/community/bots/b1/avatar", "HEAD"],
+      ["/api/community/bots/b1/avatar", "POST"],
+      ["/api/community/bots/b1/diagnostics", "POST"],
+      ["/api/community/bots/b1/marks", "GET"],
+      ["/api/community/bots/b1/notifications/channel/ch1", "GET"],
+      ["/api/community/bots/b1/notifications/channel/ch1", "PUT"],
+      ["/api/community/bots/b1/notifications/channel/ch1", "DELETE"],
+      ["/api/community/bots/b1/notifications/server/s1", "GET"],
+      ["/api/community/bots/b1/notifications/server/s1", "PUT"],
+      ["/api/community/bots/b1/notifications/server/s1", "DELETE"],
+      ["/api/community/bots/b1/pii", "POST"],
+      ["/api/community/bots/b1/reset-session", "POST"],
+      ["/api/community/bots/b1/webhooks", "GET"],
+      ["/api/community/bots/me/webhooks", "GET"],
+      ["/api/community/bots/b1/webhooks", "POST"],
+      ["/api/community/bots/b1/webhooks/wh1", "PATCH"],
+      ["/api/community/bots/b1/webhooks/wh1", "DELETE"],
+      ["/api/community/bots/b1/webhooks/wh1/allow-sender", "POST"],
+      ["/api/community/bots/me/webhooks/wh1/deliveries", "GET"],
+      ["/api/community/bots/me/webhooks/wh1/im-qr", "GET"],
+      ["/api/community/bots/b1/webhooks/wh1/im-qr", "POST"],
+      ["/api/community/bots/me/webhooks/wh1/test", "POST"],
     ]
     for (const [pathname, method] of apiCases) {
       expect(selectZone(pathname, method), `${method} ${pathname}`).toBe("api")
@@ -189,6 +226,11 @@ describe("development zone selection", () => {
       ["/api/community/notifications/devices", "GET"],
       ["/api/community/schedule", "GET"],
       ["/api/community/bots/b1", "GET"],
+      ["/api/community/bots/me", "PATCH"],
+      ["/api/community/bots/usage", "DELETE"],
+      ["/api/community/bots/creation-requests", "DELETE"],
+      ["/api/community/bots/trigger-requests", "PATCH"],
+      ["/api/webhooks/bot/bwh_tok", "POST"],
     ]
     for (const [pathname, method] of mainCases) {
       expect(selectZone(pathname, method), `${method} ${pathname}`).toBe("main")

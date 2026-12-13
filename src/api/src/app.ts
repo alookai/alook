@@ -3,6 +3,7 @@ import { communityResponseMiddleware } from "./middleware/community-contract"
 import { apiErrorHandler, requestIdMiddleware } from "./middleware/error-handler"
 import { privateMediaCacheMiddleware } from "./middleware/private-media-cache"
 import { attachmentsRoutes } from "./routes/attachments"
+import { botsRoutes } from "./routes/bots"
 import { channelsRoutes } from "./routes/channels"
 import { friendsRoutes } from "./routes/friends"
 import { healthRoutes } from "./routes/health"
@@ -24,6 +25,7 @@ const app = new Hono<AppEnv>()
   .route("/community/users", usersRoutes)
   .route("/community/servers", serversRoutes)
   .route("/community/friends", friendsRoutes)
+  .route("/community/bots", botsRoutes)
 
 export type AppType = typeof app
 export { app }
