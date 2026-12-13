@@ -13,6 +13,7 @@ import { MessageCell } from "./markdown/renderers/message-cell"
 import { MessageReplyPreview } from "./message-reply-preview"
 import { Avatar } from "../community-avatar"
 import { MessageBody } from "./markdown/message-body"
+import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { MessageAuthorLine } from "./message-author-line"
 import { messageExternalLinkTargetFromEventTarget } from "./markdown/message-external-link"
 import { BotApprovalCard } from "../social/bot-approval-card"
@@ -338,9 +339,7 @@ function useMessageRowView({
   const canShare = messageCanShare(m, compact)
   const isOwnMessage = Boolean(viewerUserId && m.authorId === viewerUserId)
   const isOwnBotMessage = Boolean(
-    viewerUserId
-    && authorProfile?.kind === "bot"
-    && authorProfile.ownerUserId === viewerUserId
+    viewerUserId && isViewerOwnedBotProfile(authorProfile, viewerUserId),
   )
   const canDeleteMessage = Boolean(
     onDelete
@@ -565,6 +564,7 @@ function useMessageRowView({
                   <MessageBody
                     key={bodyKey ?? m.id}
                     messageId={m.id}
+                    authorId={m.authorId}
                     text={visibleContent}
                     attachments={m.attachments}
                     onOpenProfile={onOpenProfile}

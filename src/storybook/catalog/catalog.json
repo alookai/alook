@@ -4136,6 +4136,8 @@
       "source": "src/web/src/components/community/messages/markdown/redacted-text.tsx",
       "application": "Web",
       "candidates": [
+        "RedactedAuthorContext",
+        "RedactedAuthorProvider",
         "RedactedBadge",
         "RedactedText"
       ],

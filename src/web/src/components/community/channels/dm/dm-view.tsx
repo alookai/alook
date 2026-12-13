@@ -52,6 +52,7 @@ import {
 } from "@/stores/community"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 import { tid } from "@/lib/community/testids"
+import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { makeUserNameResolver } from "@/lib/community/social/display-name"
 import { useDms } from "@/hooks/community/use-dms"
@@ -238,8 +239,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
   const messages = useMemo(() => historyAllowed ? fetchedMessages : [], [fetchedMessages, historyAllowed])
   const ownedBotId = historyAllowed
     && peerId
-    && peerProfile?.kind === "bot"
-    && (peerProfile.ownedByViewer === true || peerProfile.ownerUserId === currentUser.id)
+    && isViewerOwnedBotProfile(peerProfile, currentUser.id)
     ? peerId
     : null
   const privateEvents = useBotPrivateEvents(ownedBotId, conversationActive)
