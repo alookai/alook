@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { WorkProjectSummary, WorkThreadSummary } from "@alook/shared"
 import {
   canDropOnWorkSidebarTarget,
+  estimateWorkSidebarItemSize,
   reorderListByPlacement,
   resolveWorkSidebarDrop,
   resolveWorkSidebarDropFeedback,
@@ -440,5 +441,20 @@ describe("work-threads-sidebar-dnd", () => {
         { type: "archive-thread", channelId: "ch_a1" },
       ),
     ).toEqual({ targetKey: "zone:archived", placement: "inside" })
+  })
+
+  it("estimates Caveat section headers at 30/42px and 2-line rows at 38px", () => {
+    const sampleThread = makeThread("ch_1", null)
+    expect(estimateWorkSidebarItemSize({ kind: "working-header", key: "sec:working", count: 1, waitingCount: 0 }, false)).toBe(30)
+    expect(estimateWorkSidebarItemSize({ kind: "pinned-header", key: "sec:pinned", count: 1, hasTopGap: false }, false)).toBe(30)
+    expect(estimateWorkSidebarItemSize({ kind: "pinned-header", key: "sec:pinned", count: 1, hasTopGap: true }, false)).toBe(42)
+    expect(estimateWorkSidebarItemSize({ kind: "projects-header", key: "sec:projects", hasTopGap: true }, false)).toBe(42)
+    expect(estimateWorkSidebarItemSize({ kind: "scratch-header", key: "sec:scratch", hasTopGap: true }, false)).toBe(42)
+    expect(estimateWorkSidebarItemSize({ kind: "archived-header", key: "sec:archived", count: 1, open: false, hasTopGap: true }, false)).toBe(42)
+    expect(estimateWorkSidebarItemSize({ kind: "working-thread", key: "working:ch_1", thread: sampleThread }, false)).toBe(38)
+    expect(estimateWorkSidebarItemSize({ kind: "pinned-thread", key: "pinned:ch_1", thread: sampleThread, isUnread: false }, false)).toBe(38)
+    expect(estimateWorkSidebarItemSize({ kind: "archived-thread", key: "archived:ch_1", thread: sampleThread }, false)).toBe(38)
+    expect(estimateWorkSidebarItemSize({ kind: "scratch-thread", key: "thread:ch_1", thread: sampleThread, isUnread: false }, true)).toBe(38)
+    expect(estimateWorkSidebarItemSize({ kind: "scratch-thread", key: "thread:ch_1", thread: sampleThread, isUnread: false }, false)).toBe(32)
   })
 })

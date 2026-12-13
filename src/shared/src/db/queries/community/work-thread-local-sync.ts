@@ -1,4 +1,5 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, sql, type SQL } from "drizzle-orm";
+import { nanoid } from "nanoid";
 import type { Database } from "../..";
 import { communityChannel } from "../../community-schema";
 import { workProject, workThreadMeta, type WorkThreadMetaRow } from "../../work-threads-schema";
@@ -22,6 +23,7 @@ import {
 } from "../../../community/work-threads";
 import { getOwnedAttachmentById } from "./attachment";
 import { createMessage, getMessageByAuthorAndNonce, isMessageAttachmentConflict } from "./message";
+import { planWorkTurnMetaRetention } from "./work-thread-meta-retention";
 import { buildAccumulateTotalUsageSql, parseTotalUsage } from "./work-thread-usage";
 
 export interface WorkThreadRecord extends WorkThreadSummary {
@@ -121,7 +123,7 @@ async function getWorkThreadForMachine(
   db: Database,
   channelId: string,
   machineId: string,
-): Promise<WorkThreadRecord | null> {
+): Promise<{ thread: WorkThreadRecord; metaMessageIdsJson: string } | null> {
   const rows = await db
     .select({
       meta: workThreadMeta,
@@ -133,15 +135,20 @@ async function getWorkThreadForMachine(
     .where(and(eq(workThreadMeta.channelId, channelId), eq(workThreadMeta.machineId, machineId)))
     .limit(1);
   const row = rows[0];
-  return row ? toWorkThreadRecord(row.meta, { name: row.name, lastMessageAt: row.lastMessageAt }) : null;
+  if (!row) return null;
+  return {
+    thread: toWorkThreadRecord(row.meta, { name: row.name, lastMessageAt: row.lastMessageAt }),
+    metaMessageIdsJson: row.meta.metaMessageIdsJson,
+  };
 }
 
 export async function reconcileUnsyncedLocalWorkTurn(
   db: Database,
   input: ReconcileUnsyncedLocalWorkTurnInput,
 ): Promise<ReconcileUnsyncedLocalWorkTurnResult | null> {
-  const existing = await getWorkThreadForMachine(db, input.channelId, input.machineId);
-  if (!existing) return null;
+  const existingRow = await getWorkThreadForMachine(db, input.channelId, input.machineId);
+  if (!existingRow) return null;
+  const existing = existingRow.thread;
 
   const assistantNonce = `${WORK_TURN_NONCE_PREFIX}${input.turnId}`;
   const priorAssistant = await getMessageByAuthorAndNonce(db, existing.ownerUserId, assistantNonce);
@@ -237,33 +244,35 @@ export async function reconcileUnsyncedLocalWorkTurn(
   const clampedError = input.error ? truncateUtf8(input.error, WORK_ERROR_MAX_LENGTH) : null;
   const canUpdateActive = sql`(${workThreadMeta.activeTurnId} IS NULL OR ${workThreadMeta.activeTurnId} = ${input.turnId})`;
 
-  const metaUpdate = db
-    .update(workThreadMeta)
-    .set({
-      ...(input.externalSessionId !== undefined
-        ? { externalSessionId: sql`CASE WHEN ${canUpdateActive} THEN ${input.externalSessionId} ELSE ${workThreadMeta.externalSessionId} END` }
-        : {}),
-      ...(input.resolvedModel !== undefined
-        ? { model: sql`CASE WHEN ${canUpdateActive} THEN ${input.resolvedModel} ELSE ${workThreadMeta.model} END` }
-        : {}),
-      ...(input.resolvedEffort !== undefined
-        ? { effort: sql`CASE WHEN ${canUpdateActive} THEN ${input.resolvedEffort} ELSE ${workThreadMeta.effort} END` }
-        : {}),
-      ...(input.gitBranch !== undefined
-        ? { gitBranch: sql`CASE WHEN ${canUpdateActive} THEN ${input.gitBranch} ELSE ${workThreadMeta.gitBranch} END` }
-        : {}),
-      ...(input.usage !== undefined
-        ? {
-            lastUsageJson: sql`CASE WHEN ${canUpdateActive} THEN ${JSON.stringify(input.usage)} ELSE ${workThreadMeta.lastUsageJson} END`,
-            totalUsageJson: buildAccumulateTotalUsageSql(workThreadMeta.totalUsageJson, input.turnId, input.usage),
-          }
-        : {}),
-      status: sql`CASE WHEN ${canUpdateActive} THEN ${input.status === "failed" ? "failed" : "idle"} ELSE ${workThreadMeta.status} END`,
-      activeTurnId: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN NULL ELSE ${workThreadMeta.activeTurnId} END`,
-      lastError: sql`CASE WHEN ${canUpdateActive} THEN ${clampedError} ELSE ${workThreadMeta.lastError} END`,
-      updatedAt: now,
-    })
-    .where(and(eq(workThreadMeta.channelId, input.channelId), eq(workThreadMeta.machineId, input.machineId)));
+  const buildMetaUpdate = (metaMessageIdsJsonSql?: SQL<string>) =>
+    db
+      .update(workThreadMeta)
+      .set({
+        ...(input.externalSessionId !== undefined
+          ? { externalSessionId: sql`CASE WHEN ${canUpdateActive} THEN ${input.externalSessionId} ELSE ${workThreadMeta.externalSessionId} END` }
+          : {}),
+        ...(input.resolvedModel !== undefined
+          ? { model: sql`CASE WHEN ${canUpdateActive} THEN ${input.resolvedModel} ELSE ${workThreadMeta.model} END` }
+          : {}),
+        ...(input.resolvedEffort !== undefined
+          ? { effort: sql`CASE WHEN ${canUpdateActive} THEN ${input.resolvedEffort} ELSE ${workThreadMeta.effort} END` }
+          : {}),
+        ...(input.gitBranch !== undefined
+          ? { gitBranch: sql`CASE WHEN ${canUpdateActive} THEN ${input.gitBranch} ELSE ${workThreadMeta.gitBranch} END` }
+          : {}),
+        ...(input.usage !== undefined
+          ? {
+              lastUsageJson: sql`CASE WHEN ${canUpdateActive} THEN ${JSON.stringify(input.usage)} ELSE ${workThreadMeta.lastUsageJson} END`,
+              totalUsageJson: buildAccumulateTotalUsageSql(workThreadMeta.totalUsageJson, input.turnId, input.usage),
+            }
+          : {}),
+        ...(metaMessageIdsJsonSql ? { metaMessageIdsJson: metaMessageIdsJsonSql } : {}),
+        status: sql`CASE WHEN ${canUpdateActive} THEN ${input.status === "failed" ? "failed" : "idle"} ELSE ${workThreadMeta.status} END`,
+        activeTurnId: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN NULL ELSE ${workThreadMeta.activeTurnId} END`,
+        lastError: sql`CASE WHEN ${canUpdateActive} THEN ${clampedError} ELSE ${workThreadMeta.lastError} END`,
+        updatedAt: now,
+      })
+      .where(and(eq(workThreadMeta.channelId, input.channelId), eq(workThreadMeta.machineId, input.machineId)));
 
   const projectUpdate = existing.projectId && (existing.activeTurnId === null || existing.activeTurnId === input.turnId) && input.gitBranch !== undefined
     ? [
@@ -289,8 +298,18 @@ export async function reconcileUnsyncedLocalWorkTurn(
       ...(input.usage ? { usage: input.usage } : {}),
       blocks: input.blocks,
     });
+    const assistantMessageId = nanoid();
+    const retention = planWorkTurnMetaRetention(db, {
+      channelId: input.channelId,
+      existingMetaMessageIdsJson: existingRow.metaMessageIdsJson,
+      assistantMessageId,
+      hasPrunableMeta: embed.blocks.length > 0 || embed.usage !== undefined,
+      now,
+    });
+    const metaUpdate = buildMetaUpdate(retention.metaMessageIdsJsonSql);
     try {
       assistantMessage = await createMessage(db, {
+        id: assistantMessageId,
         authorId: existing.ownerUserId,
         authorKind: "bot",
         channelId: input.channelId,
@@ -299,12 +318,12 @@ export async function reconcileUnsyncedLocalWorkTurn(
         embeds: JSON.stringify([embed]),
         clientNonce: assistantNonce,
         includeAuthorProfile: true,
-        extraStatements: [metaUpdate, ...projectUpdate],
+        extraStatements: [metaUpdate, ...projectUpdate, ...retention.pruneStatements],
       });
     } catch (error) {
       const winner = await getMessageByAuthorAndNonce(db, existing.ownerUserId, assistantNonce);
       if (winner) {
-        const refreshed = (await getWorkThreadForMachine(db, input.channelId, input.machineId)) ?? existing;
+        const refreshed = (await getWorkThreadForMachine(db, input.channelId, input.machineId))?.thread ?? existing;
         return {
           alreadyPersisted: true,
           assistantMessageId: winner.id,
@@ -323,9 +342,10 @@ export async function reconcileUnsyncedLocalWorkTurn(
         thread: existing,
       };
     }
+    const metaUpdate = buildMetaUpdate();
     await db.batch([metaUpdate, ...projectUpdate] as never);
     if (!userMessage && priorUser) {
-      const refreshed = (await getWorkThreadForMachine(db, input.channelId, input.machineId)) ?? existing;
+      const refreshed = (await getWorkThreadForMachine(db, input.channelId, input.machineId))?.thread ?? existing;
       return {
         alreadyPersisted: true,
         assistantMessageId: null,
@@ -335,7 +355,7 @@ export async function reconcileUnsyncedLocalWorkTurn(
     }
   }
 
-  const refreshed = (await getWorkThreadForMachine(db, input.channelId, input.machineId)) ?? existing;
+  const refreshed = (await getWorkThreadForMachine(db, input.channelId, input.machineId))?.thread ?? existing;
   return {
     alreadyPersisted: false,
     userMessage,

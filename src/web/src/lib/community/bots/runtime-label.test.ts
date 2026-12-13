@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { runtimeLabel, visibleRuntimes } from "./runtime-label"
+import { compactRuntimeLabel, runtimeLabel, visibleRuntimes } from "./runtime-label"
 
 describe("Codex source choices", () => {
   const runtimes = [{ id: "codex" }, { id: "codex-app" }, { id: "codex-cli" }, { id: "claude" }]
@@ -20,5 +20,14 @@ describe("Codex source choices", () => {
     expect(runtimeLabel("pi")).toBe("Pi")
     expect(runtimeLabel("antigravity")).toBe("Antigravity")
     expect(runtimeLabel("agy")).toBe("Antigravity CLI")
+  })
+  it("provides compactRuntimeLabel for space-constrained UI without altering runtimeLabel pickers", () => {
+    expect(compactRuntimeLabel("codex")).toBe("Codex")
+    expect(compactRuntimeLabel("claude")).toBe("Claude")
+    expect(compactRuntimeLabel("gemini")).toBe("Gemini")
+    expect(compactRuntimeLabel("opencode")).toBe("OpenCode")
+    expect(compactRuntimeLabel("codex-app")).toBe("Codex")
+    expect(compactRuntimeLabel("custom-backend")).toBe("custom-backend")
+    expect(runtimeLabel("codex")).toBe("Codex (automatic)")
   })
 })

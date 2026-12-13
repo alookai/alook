@@ -8,8 +8,8 @@ import {
   resetWorkStreamStore,
   startOptimisticWorkLiveTurn,
 } from "@/stores/community/work-stream"
-import { formatWorkUsageSummary } from "./work-running-bars"
-import { WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
+import { formatWorkUsageSummary, WorkMachineLabel } from "./work-running-bars"
+import { formatWorkModelShortLabel, WorkThreadRuntimeBar } from "./work-thread-runtime-bar"
 
 const mocks = vi.hoisted(() => ({
   isPending: false,
@@ -60,7 +60,7 @@ const MACHINES: MachineSummary[] = [
     updatedAt: "2026-12-12T08:00:00.000Z",
     availableRuntimes: [
       {
-        id: "codex",
+        id: "codex-app",
         status: "healthy",
         reasoning: {
           updateMode: "live_next_turn",
@@ -70,12 +70,22 @@ const MACHINES: MachineSummary[] = [
           ],
         },
       },
-      { id: "claude", status: "healthy" },
+      {
+        id: "claude",
+        status: "healthy",
+        reasoning: {
+          updateMode: "live_next_turn",
+          defaultModelId: "claude-sonnet-4-6",
+          models: [
+            { id: "claude-sonnet-4-6", displayName: "claude-sonnet-4-6", supportedReasoningEfforts: [{ value: "low" }, { value: "medium" }, { value: "high" }] },
+          ],
+        },
+      },
     ],
   },
 ]
 
-describe("WorkThreadRuntimeBar (Base UI DropdownMenuGroup & Retry)", () => {
+describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact Steer dropdown)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     resetWorkStreamStore()
@@ -83,27 +93,71 @@ describe("WorkThreadRuntimeBar (Base UI DropdownMenuGroup & Retry)", () => {
     mocks.error = null
   })
 
-  it("opens Runtime/Model and Effort dropdowns without MenuGroupContext crash", () => {
+  it("opens 100% native DropdownMenu with single-line models and Agent/Effort submenus aligned flush to the composer rail", () => {
     const onUpdateThread = vi.fn()
     const view = render(
       <WorkThreadRuntimeBar
-        thread={THREAD}
+        thread={{ ...THREAD, runtime: "claude", model: "claude-sonnet-4-6" }}
         machines={MACHINES}
         onUpdateThread={onUpdateThread}
         onStop={vi.fn()}
       />,
     )
 
-    fireEvent.click(view.getByTestId("work-runtime-trigger"))
-    expect(view.getByText("Runtime")).toBeInTheDocument()
-    expect(view.getByText("Model")).toBeInTheDocument()
+    // Single unified trigger on the left; no separate Effort trigger, no negative left margin, no redundant machine hostname
+    expect(view.queryByTestId("work-effort-trigger")).toBeNull()
+    expect(view.container.querySelector('[data-slot="work-machine-label"]')).toBeNull()
+
+    const trigger = view.getByTestId("work-runtime-trigger")
+    expect(trigger).toHaveTextContent("Claude")
+    expect(trigger).toHaveTextContent("Sonnet 4.6")
+    expect(trigger).toHaveTextContent("high")
+    expect(trigger.classList.contains("min-h-11")).toBe(true)
+    expect(trigger.classList.contains("sm:h-7")).toBe(true)
+    expect(trigger.classList.contains("-ml-2")).toBe(false)
+
+    fireEvent.click(trigger)
+    const popover = view.getByTestId("work-runtime-popover")
+    expect(popover.querySelector('button[role="radio"], button[role="option"]')).toBeNull()
+    expect(popover).toHaveTextContent("Claude")
+    expect(popover).toHaveTextContent("Default")
+    expect(popover).toHaveTextContent("Sonnet 4.6")
+    // Single-line models only: no raw API slug subtitle
+    expect(popover).not.toHaveTextContent("claude-sonnet-4-6")
     expect(mocks.onOpenChange).toHaveBeenCalledWith(true)
 
-    fireEvent.click(view.getByTestId("work-effort-trigger"))
-    expect(view.getByText("Effort")).toBeInTheDocument()
+    // Agent sub-trigger places the provider logo in the right-side value slot so "Agent" aligns flush with model rows & "Effort"
+    const agentSubTrigger = view.getByRole("menuitem", { name: /^Agent/i })
+    expect(agentSubTrigger.firstElementChild?.textContent).toBe("Agent")
+    expect(agentSubTrigger.children[1]?.querySelector("svg")).not.toBeNull()
+    expect(agentSubTrigger.children[1]?.textContent).toContain("Claude")
+
+    fireEvent.click(agentSubTrigger)
+    const codexOption = view.getByRole("menuitemradio", { name: /^Codex$/i })
+    expect(codexOption.getAttribute("data-slot")).toBe("dropdown-menu-radio-item")
+    expect(codexOption).toHaveTextContent("Codex")
+    expect(codexOption).not.toHaveTextContent("Codex App")
+    fireEvent.click(codexOption)
+    expect(onUpdateThread).toHaveBeenCalledWith({ runtime: "codex-app", model: null, effort: null })
+
+    // Ensure menu is open (Base UI RadioItem may keep or close root depending on closeOnClick) and pick Effort via native submenu
+    if (!view.queryByRole("menuitem", { name: /^Effort/i })) {
+      fireEvent.click(trigger)
+    }
+    const effortSubTrigger = view.getByRole("menuitem", { name: /^Effort/i })
+    expect(effortSubTrigger.firstElementChild?.textContent).toBe("Effort")
+    fireEvent.click(effortSubTrigger)
+    const mediumOption = view.getByRole("menuitemradio", { name: /^medium$/i })
+    expect(mediumOption.getAttribute("data-slot")).toBe("dropdown-menu-radio-item")
+    fireEvent.click(mediumOption)
+    expect(onUpdateThread).toHaveBeenCalledWith({ effort: "medium" })
   })
 
-  it("invokes discovered.retry via Base UI onClick when model discovery fails", () => {
+  it("formats Claude model slugs cleanly and invokes discovered.retry when model discovery fails", () => {
+    expect(formatWorkModelShortLabel("claude-sonnet-4-6")).toBe("Sonnet 4.6")
+    expect(formatWorkModelShortLabel("claude-opus-4-6")).toBe("Opus 4.6")
+    expect(formatWorkModelShortLabel("gpt-5.4")).toBe("gpt-5.4")
+
     mocks.error = "This machine is offline."
     const machinesNoModels: MachineSummary[] = [
       { ...MACHINES[0]!, availableRuntimes: [{ id: "codex", status: "healthy" }] },
@@ -125,14 +179,7 @@ describe("WorkThreadRuntimeBar (Base UI DropdownMenuGroup & Retry)", () => {
 
   it("truncates long machine hostnames inside WorkMachineLabel without collapsing the status dot", () => {
     const longHost = "Gustavos-MacBook-Pro.local"
-    const view = render(
-      <WorkThreadRuntimeBar
-        thread={THREAD}
-        machines={[{ ...MACHINES[0]!, displayName: longHost }]}
-        onUpdateThread={vi.fn()}
-        onStop={vi.fn()}
-      />,
-    )
+    const view = render(<WorkMachineLabel online label={longHost} />)
     const pill = view.container.querySelector('[data-slot="work-machine-label"]')
     expect(pill).toBeTruthy()
     expect(pill?.className).toContain("min-w-0")
@@ -144,7 +191,7 @@ describe("WorkThreadRuntimeBar (Base UI DropdownMenuGroup & Retry)", () => {
     expect(label?.textContent).toBe(longHost)
   })
 
-  it("renders Steer/Queue toggle, sessionPhase, and compact usage on active turns and disables Steer offline", () => {
+  it("auto-hides low ctx% (<60%), shows >=60% ctx%, and renders compact Steer/Queue dropdown + Stop (Esc) on active turns", () => {
     const onChangeSendMode = vi.fn()
     const view = render(
       <WorkThreadRuntimeBar
@@ -165,75 +212,106 @@ describe("WorkThreadRuntimeBar (Base UI DropdownMenuGroup & Retry)", () => {
       />,
     )
 
+    // 42% < 60% -> auto-hidden for calm bar
+    expect(view.queryByTestId("work-usage-indicator")).toBeNull()
     expect(view.getByTestId("work-session-phase")).toHaveTextContent("Compacting…")
-    expect(view.getByTestId("work-usage-indicator")).toHaveTextContent("42% ctx")
-    expect(view.getByTestId("work-send-mode-steer")).toHaveAttribute("aria-pressed", "true")
-    expect(view.getByTestId("work-thread-stop-button")).toBeInTheDocument()
 
+    // Single compact Steer/Queue dropdown trigger (no wide 2-segment toggle on the bar)
+    const modeTrigger = view.getByTestId("work-send-mode-select")
+    expect(modeTrigger).toHaveTextContent("Steer")
+    expect(modeTrigger.classList.contains("min-h-11")).toBe(true)
+    expect(modeTrigger.classList.contains("sm:h-7")).toBe(true)
+
+    fireEvent.click(modeTrigger)
     fireEvent.click(view.getByTestId("work-send-mode-queue"))
     expect(onChangeSendMode).toHaveBeenCalledWith("queue")
 
-    // Offline machine forces Queue and disables Steer, while keeping Stop available during waiting_input
+    const stopBtn = view.getByTestId("work-thread-stop-button")
+    expect(stopBtn.classList.contains("min-h-11")).toBe(true)
+    expect(stopBtn.classList.contains("sm:h-7")).toBe(true)
+    expect(stopBtn).toHaveAttribute("title", "Stop (Esc)")
+
+    // Offline machine on running turn shows Offline badge, forces Queue mode, and keeps Stop available
     view.rerender(
       <WorkThreadRuntimeBar
-        thread={{ ...THREAD, status: "waiting_input", activeTurnId: "turn_1" }}
+        thread={{ ...THREAD, status: "running", activeTurnId: "turn_1" }}
         machines={[{ ...MACHINES[0]!, status: "offline" }]}
         activeSendMode="steer"
+        usage={{
+          inputTokens: 120_000,
+          outputTokens: 12_000,
+          contextTokens: 168_000,
+          contextWindow: 200_000,
+          contextPercent: 84,
+        }}
         onChangeSendMode={onChangeSendMode}
         onUpdateThread={vi.fn()}
         onStop={vi.fn()}
       />,
     )
-    expect(view.getByTestId("work-session-phase")).toHaveTextContent("Waiting for input")
-    expect(view.getByTestId("work-send-mode-steer")).toBeDisabled()
-    expect(view.getByTestId("work-send-mode-queue")).toHaveAttribute("aria-pressed", "true")
+    expect(view.getByTestId("work-runtime-offline-badge")).toHaveTextContent("Offline")
+    expect(view.getByTestId("work-usage-indicator")).toHaveTextContent("84%")
+    expect(view.getByTestId("work-send-mode-select")).toHaveTextContent("Queue")
+    expect(view.getByTestId("work-thread-stop-button")).toBeInTheDocument()
+
+    // Waiting for input hides redundant Waiting phase text and Steer/Queue send mode while keeping Stop available
+    view.rerender(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, status: "waiting_input", activeTurnId: "turn_1" }}
+        machines={[{ ...MACHINES[0]!, status: "offline" }]}
+        activeSendMode="steer"
+        usage={{
+          inputTokens: 120_000,
+          outputTokens: 12_000,
+          contextTokens: 168_000,
+          contextWindow: 200_000,
+          contextPercent: 84,
+        }}
+        onChangeSendMode={onChangeSendMode}
+        onUpdateThread={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    )
+    expect(view.getByTestId("work-runtime-offline-badge")).toHaveTextContent("Offline")
+    expect(view.queryByTestId("work-session-phase")).toBeNull()
+    expect(view.getByTestId("work-usage-indicator")).toHaveTextContent("84%")
+    expect(view.queryByTestId("work-send-mode-select")).toBeNull()
     expect(view.getByTestId("work-thread-stop-button")).toBeInTheDocument()
   })
 
-  it("adapts active mobile layout by hiding Effort below sm, tightening Runtime/Stop, and enabling wrap fallback", () => {
+  it("auto-closes an open Runtime/Model/Effort menu when the thread becomes active and stays closed when idle again", () => {
     const view = render(
       <WorkThreadRuntimeBar
-        thread={THREAD}
+        thread={{ ...THREAD, status: "idle", activeTurnId: null }}
         machines={MACHINES}
-        onChangeSendMode={vi.fn()}
         onUpdateThread={vi.fn()}
         onStop={vi.fn()}
       />,
     )
 
-    const bar = view.container.querySelector('[data-slot="work-thread-runtime-bar"]')!
-    expect(bar.classList.contains("flex-wrap")).toBe(true)
-    expect(bar.classList.contains("sm:flex-nowrap")).toBe(true)
+    fireEvent.click(view.getByTestId("work-runtime-trigger"))
+    expect(view.getByTestId("work-runtime-popover")).toBeInTheDocument()
 
-    // Idle thread keeps Effort visible on mobile and uses max-w-40 on Runtime pill
-    const idleEffort = view.getByTestId("work-effort-trigger")
-    const idleRuntime = view.getByTestId("work-runtime-trigger")
-    expect(idleEffort.classList.contains("hidden")).toBe(false)
-    expect(idleRuntime.classList.contains("max-w-40")).toBe(true)
-    expect(idleRuntime.classList.contains("sm:max-w-none")).toBe(true)
-
-    // Active thread hides disabled Effort below sm and tightens Runtime + Stop padding for 375px
     view.rerender(
       <WorkThreadRuntimeBar
-        thread={{ ...THREAD, status: "running", activeTurnId: "turn_1" }}
+        thread={{ ...THREAD, status: "running", activeTurnId: "turn_active" }}
         machines={MACHINES}
-        onChangeSendMode={vi.fn()}
         onUpdateThread={vi.fn()}
         onStop={vi.fn()}
       />,
     )
+    expect(view.queryByTestId("work-runtime-popover")).toBeNull()
+    expect(view.getByTestId("work-runtime-trigger")).toBeDisabled()
 
-    const activeEffort = view.getByTestId("work-effort-trigger")
-    const activeRuntime = view.getByTestId("work-runtime-trigger")
-    const stopBtn = view.getByTestId("work-thread-stop-button")
-    expect(activeEffort.classList.contains("hidden")).toBe(true)
-    expect(activeEffort.classList.contains("sm:inline-flex")).toBe(true)
-    expect(activeRuntime.classList.contains("max-w-28")).toBe(true)
-    expect(activeRuntime.classList.contains("sm:max-w-none")).toBe(true)
-    expect(stopBtn.classList.contains("px-2.5")).toBe(true)
-    expect(stopBtn.classList.contains("sm:px-3")).toBe(true)
-    expect(stopBtn.classList.contains("h-8")).toBe(true)
-    expect(stopBtn.classList.contains("sm:h-7")).toBe(true)
+    view.rerender(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, status: "idle", activeTurnId: null }}
+        machines={MACHINES}
+        onUpdateThread={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    )
+    expect(view.queryByTestId("work-runtime-popover")).toBeNull()
   })
 
   it("keeps PresenceStatus pill zero-regression (shrink-0, data-slot='presence-status', online/offline states)", () => {
@@ -249,7 +327,7 @@ describe("WorkThreadRuntimeBar (Base UI DropdownMenuGroup & Retry)", () => {
     expect(pill).toHaveAttribute("data-presence", "offline")
   })
 
-  it("subscribes directly to workStreamStore usage and sessionPhase when override props are omitted", () => {
+  it("subscribes directly to workStreamStore usage (>=60%) and sessionPhase when override props are omitted", () => {
     startOptimisticWorkLiveTurn(THREAD.channelId, "turn_live_bar", { sessionPhase: "starting" })
     const view = render(
       <WorkThreadRuntimeBar
@@ -277,7 +355,7 @@ describe("WorkThreadRuntimeBar (Base UI DropdownMenuGroup & Retry)", () => {
     })
 
     expect(view.getByTestId("work-session-phase")).toHaveTextContent("Compacting…")
-    expect(view.getByTestId("work-usage-indicator")).toHaveTextContent("75% ctx")
+    expect(view.getByTestId("work-usage-indicator")).toHaveTextContent("75%")
   })
 
   it("clamps context percent to [0, 100] and guards non-finite usage numbers", () => {

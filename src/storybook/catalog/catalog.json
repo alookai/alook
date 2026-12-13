@@ -8,9 +8,9 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 396,
-    "environment": 17,
-    "direct": 185,
+    "composition": 397,
+    "environment": 18,
+    "direct": 186,
     "nonvisual": 33
   },
   "entries": [
@@ -5993,6 +5993,7 @@
         "ConnectedQuickSwitcherBody",
         "HighlightMatch",
         "QuickSwitcherDialog",
+        "QuickSwitcherDialogLive",
         "QuickSwitcherLeading",
         "QuickSwitcherPalette",
         "QuickSwitcherPaletteBody",
@@ -6682,16 +6683,16 @@
       "source": "src/web/src/components/community/work/work-queued-prompts-strip.tsx",
       "application": "Web",
       "candidates": [
-        "WorkQueuedPromptsStrip"
+        "WorkQueuedPromptsList"
       ],
       "kind": "direct",
       "examples": [
         {
           "story": "web-business-work-threads--pending-input-and-queue",
-          "region": "WorkQueuedPromptsStrip numbered queued follow-up prompts with dequeue actions"
+          "region": "WorkQueuedPromptsList numbered queued follow-up prompts with dequeue actions"
         }
       ],
-      "reason": "The authored story mounts WorkQueuedPromptsStrip directly inside AccountFixtures with sample queued prompts."
+      "reason": "The authored story mounts WorkQueuedPromptsList directly inside AccountFixtures with sample queued prompts."
     },
     {
       "source": "src/web/src/components/community/work/work-running-bars.tsx",
@@ -6725,16 +6726,26 @@
       "reason": "The authored story mounts WorkThreadRuntimeBar directly inside AccountFixtures."
     },
     {
-      "source": "src/web/src/components/community/work/work-thread-view.tsx",
+      "source": "src/web/src/components/community/work/work-thread-view-sections.tsx",
       "application": "Web",
       "candidates": [
         "WorkElapsedText",
-        "WorkFooterSubagentsSection",
+        "WorkFooterTrays",
         "WorkHeaderWaitingBadge",
         "WorkLiveSnapshotSync",
         "WorkLiveTurnRow",
-        "WorkPendingInputSection",
+        "WorkPendingTerminalTurnRow",
         "WorkSubagentsStrip",
+        "WorkThreadComposer"
+      ],
+      "kind": "environment",
+      "examples": [],
+      "reason": "Live-store-subscribed footer trays, header waiting badge, and pending/live turn row helpers rendered inside WorkThreadView; their underlying WorkPendingInputCard, WorkQueuedPromptsStrip, and WorkTurnBlocks render directly in Work Threads stories."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-thread-view.tsx",
+      "application": "Web",
+      "candidates": [
         "WorkThreadView"
       ],
       "kind": "environment",
@@ -6746,19 +6757,12 @@
       "application": "Web",
       "candidates": [
         "ActiveThreadRow",
-        "ArchivedDropZoneRow",
-        "ArchivedSectionHeaderRow",
         "ArchivedThreadRow",
-        "PinnedDropZoneRow",
-        "PinnedSectionHeaderRow",
         "ProjectHeaderRow",
-        "ProjectsSectionHeaderRow",
-        "ScratchSectionHeaderRow",
         "ThreadRow",
         "ThreadRowInner",
         "WorkSidebarDragBinding",
-        "WorkSidebarDropBinding",
-        "WorkingSectionHeaderRow"
+        "WorkSidebarDropBinding"
       ],
       "kind": "composition",
       "examples": [
@@ -6768,6 +6772,27 @@
         }
       ],
       "reason": "WorkThreadsSidebar renders ThreadRow and ProjectGroup directly inside the ThreadsSidebar story."
+    },
+    {
+      "source": "src/web/src/components/community/work/work-threads-sidebar-sections.tsx",
+      "application": "Web",
+      "candidates": [
+        "ArchivedDropZoneRow",
+        "ArchivedSectionHeaderRow",
+        "PinnedDropZoneRow",
+        "PinnedSectionHeaderRow",
+        "ProjectsSectionHeaderRow",
+        "ScratchSectionHeaderRow",
+        "WorkingSectionHeaderRow"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-work-threads--threads-sidebar",
+          "region": "Working, Pinned, Projects, Scratch, and Archived section header and drop-zone rows inside WorkThreadsSidebar"
+        }
+      ],
+      "reason": "WorkThreadsSidebar renders section header and drop-zone rows from work-threads-sidebar-sections directly inside the ThreadsSidebar story."
     },
     {
       "source": "src/web/src/components/community/work/work-threads-sidebar-virtual-list.tsx",
@@ -8682,6 +8707,21 @@
         {
           "story": "web-foundations-icons--all-identities",
           "region": "plus row; current 16px and 24px icons"
+        }
+      ],
+      "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/icons/animateicons/pointer.tsx",
+      "application": "Web",
+      "candidates": [
+        "PointerIcon"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-foundations-icons--all-identities",
+          "region": "pointer row; current 16px and 24px icons"
         }
       ],
       "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."

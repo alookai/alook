@@ -13,6 +13,7 @@ import {
   useVirtualizerOrderMeasure,
 } from "@/hooks/community/virtualizer-react-options"
 import { useWorkSidebarDragZoneVisibility } from "@/hooks/community/use-work-threads-dnd"
+import { useTransientRevealScope } from "@/hooks/use-surface-continuity-motion"
 import {
   buildWorkSidebarFlatItems,
   estimateWorkSidebarItemSize,
@@ -63,14 +64,35 @@ export type WorkThreadsSidebarVirtualListProps = {
   onNewScratchThread: () => void
   onDeleteProject: (projectId: string) => void
   onSelectThread: (channelId: string) => void
+  onRenameThread: (channelId: string, title: string) => void
   onTogglePinThread: (thread: WorkThreadSummary) => void
   onToggleArchiveThread: (thread: WorkThreadSummary) => void
   onDeleteThread: (channelId: string) => void
 }
 
 export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualListProps) {
+  const { isProjectCollapsed, onToggleCollapse } = props
   const { isDraggingActiveThread, isDraggingUnpinnedActiveThread, activeDragFlatKey } =
     useWorkSidebarDragZoneVisibility()
+  const {
+    revealingKey: revealingProjectId,
+    triggerReveal: triggerProjectReveal,
+    clearReveal: clearProjectReveal,
+  } = useTransientRevealScope({
+    scrollElementRef: props.scrollViewportRef,
+    windowMs: 280,
+  })
+  const handleToggleCollapse = useCallback(
+    (projectId: string) => {
+      if (isProjectCollapsed(projectId)) {
+        triggerProjectReveal(projectId)
+      } else {
+        clearProjectReveal(projectId)
+      }
+      onToggleCollapse(projectId)
+    },
+    [clearProjectReveal, isProjectCollapsed, onToggleCollapse, triggerProjectReveal],
+  )
 
   const flatItems = useMemo<WorkSidebarFlatItem[]>(
     () =>
@@ -155,7 +177,21 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
   useVirtualizerOrderMeasure(virtualizer, orderKey)
   const virtualItems = virtualizer.getVirtualItems()
 
-  const renderItem = (item: WorkSidebarFlatItem) => {
+  const primaryActiveSection = useMemo<"working" | "pinned" | "canonical">(() => {
+    if (!props.activeChannelId) return "canonical"
+    if (props.workingThreads.some((t) => t.channelId === props.activeChannelId)) return "working"
+    if (props.pinnedThreads.some((t) => t.channelId === props.activeChannelId)) return "pinned"
+    return "canonical"
+  }, [props.activeChannelId, props.pinnedThreads, props.workingThreads])
+
+  const revealingHeaderIndex = useMemo(() => {
+    if (!revealingProjectId || props.filtering) return -1
+    return flatItems.findIndex(
+      (entry) => entry.kind === "project-header" && entry.project.id === revealingProjectId,
+    )
+  }, [flatItems, props.filtering, revealingProjectId])
+
+  const renderItem = (item: WorkSidebarFlatItem, flatIndex: number) => {
     switch (item.kind) {
       case "working-header":
         return <WorkingSectionHeaderRow count={item.count} waitingCount={item.waitingCount} />
@@ -165,10 +201,12 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
             <ThreadRow
               thread={item.thread}
               active={item.thread.channelId === props.activeChannelId}
+              secondaryActive={false}
               contextLabel={props.resolveContextLabel(item.thread)}
               variant="working"
               section="working"
               onSelect={props.onSelectThread}
+              onRename={props.onRenameThread}
               onTogglePin={props.onTogglePinThread}
               onToggleArchive={props.onToggleArchiveThread}
               onDelete={props.onDeleteThread}
@@ -185,11 +223,13 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
             <ThreadRow
               thread={item.thread}
               active={item.thread.channelId === props.activeChannelId}
+              secondaryActive={primaryActiveSection !== "pinned"}
               unread={item.isUnread}
               contextLabel={props.resolveContextLabel(item.thread)}
               variant="pinned"
               section="pinned"
               onSelect={props.onSelectThread}
+              onRename={props.onRenameThread}
               onTogglePin={props.onTogglePinThread}
               onToggleArchive={props.onToggleArchiveThread}
               onDelete={props.onDeleteThread}
@@ -204,7 +244,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
             <button
               type="button"
               onClick={props.onOpenAddProject}
-              className="flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground"
+              className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground sm:min-h-8"
             >
               <FolderPlus className="size-3.5 shrink-0 opacity-75" />
               <span>Add a repo folder…</span>
@@ -226,46 +266,61 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
               multiMachine={props.multiMachine}
               filtering={props.filtering}
               createDisabled={props.createDisabled}
-              onToggleCollapse={props.onToggleCollapse}
+              onToggleCollapse={handleToggleCollapse}
               onNewThread={props.onNewThread}
               onDeleteProject={props.onDeleteProject}
             />
           </div>
         )
-      case "project-thread":
+      case "project-thread": {
+        const revealRank =
+          revealingProjectId === item.projectId && revealingHeaderIndex >= 0
+            ? flatIndex - revealingHeaderIndex - 1
+            : -1
         return (
           <div
             className={cn(
-              "relative pb-0.5 pl-5 before:pointer-events-none before:absolute before:left-3.5 before:w-px before:bg-border/60",
+              "relative pb-0.5 pl-5.5 before:pointer-events-none before:absolute before:left-[14.5px] before:w-px before:bg-border/60",
               item.isFirstInProject ? "before:top-1" : "before:top-0",
               item.isLastInProject ? "before:bottom-1" : "before:bottom-0",
+              revealRank >= 0 && "alook-work-row-reveal",
             )}
+            style={revealRank >= 0 ? { animationDelay: `${Math.min(revealRank, 5) * 18}ms` } : undefined}
           >
             <ThreadRow
               thread={item.thread}
               active={item.thread.channelId === props.activeChannelId}
+              secondaryActive={primaryActiveSection !== "canonical"}
               unread={item.isUnread}
               section="project"
               onSelect={props.onSelectThread}
+              onRename={props.onRenameThread}
               onTogglePin={props.onTogglePinThread}
               onToggleArchive={props.onToggleArchiveThread}
               onDelete={props.onDeleteThread}
             />
           </div>
         )
-      case "project-cap-toggle":
+      }
+      case "project-cap-toggle": {
+        const revealRank =
+          revealingProjectId === item.projectId && revealingHeaderIndex >= 0
+            ? flatIndex - revealingHeaderIndex - 1
+            : -1
         return (
           <div
             className={cn(
-              "relative pb-0.5 pl-5 before:pointer-events-none before:absolute before:top-0 before:left-3.5 before:w-px before:bg-border/60",
+              "relative pb-0.5 pl-5.5 before:pointer-events-none before:absolute before:top-0 before:left-[14.5px] before:w-px before:bg-border/60",
               item.isLastInProject ? "before:bottom-1" : "before:bottom-0",
+              revealRank >= 0 && "alook-work-row-reveal",
             )}
+            style={revealRank >= 0 ? { animationDelay: `${Math.min(revealRank, 5) * 18}ms` } : undefined}
           >
             <button
               type="button"
               onClick={() => props.onToggleCap(item.projectId)}
               className={cn(
-                "flex h-7 w-full items-center rounded-md px-2 text-left text-xs font-medium transition-colors hover:bg-sidebar-accent/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                "flex min-h-11 w-full items-center rounded-md px-2 text-left text-xs font-medium transition-colors hover:bg-sidebar-accent/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-7 sm:min-h-0",
                 item.mode === "more" ? "text-muted-foreground/80" : "text-muted-foreground/75",
               )}
             >
@@ -273,6 +328,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
             </button>
           </div>
         )
+      }
       case "scratch-header":
         return (
           <ScratchSectionHeaderRow
@@ -289,7 +345,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
               type="button"
               disabled={props.createDisabled || !props.hasDefaultMachine}
               onClick={props.onNewScratchThread}
-              className="flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground disabled:opacity-50"
+              className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground disabled:opacity-50 sm:min-h-8"
             >
               <Plus className="size-3.5 shrink-0 opacity-75" />
               <span>{props.hasDefaultMachine ? "Start a quick thread…" : "Connect a machine first…"}</span>
@@ -302,11 +358,13 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
             <ThreadRow
               thread={item.thread}
               active={item.thread.channelId === props.activeChannelId}
+              secondaryActive={primaryActiveSection !== "canonical"}
               unread={item.isUnread}
               machine={item.thread.machineId ? props.machineMap.get(item.thread.machineId) : undefined}
               showMachine={props.multiMachine}
               section="scratch"
               onSelect={props.onSelectThread}
+              onRename={props.onRenameThread}
               onTogglePin={props.onTogglePinThread}
               onToggleArchive={props.onToggleArchiveThread}
               onDelete={props.onDeleteThread}
@@ -320,7 +378,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
               type="button"
               onClick={() => props.onToggleScratchExpanded(item.mode === "more")}
               className={cn(
-                "flex h-7 w-full items-center rounded-md px-2 text-left text-xs font-medium transition-colors hover:bg-sidebar-accent/40 hover:text-foreground",
+                "flex min-h-11 w-full items-center rounded-md px-2 text-left text-xs font-medium transition-colors hover:bg-sidebar-accent/40 hover:text-foreground sm:h-7 sm:min-h-0",
                 item.mode === "more" ? "text-muted-foreground/80" : "text-muted-foreground/75",
               )}
             >
@@ -345,9 +403,11 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
             <ThreadRow
               thread={item.thread}
               active={item.thread.channelId === props.activeChannelId}
+              secondaryActive={false}
               contextLabel={props.resolveContextLabel(item.thread)}
               section="archived"
               onSelect={props.onSelectThread}
+              onRename={props.onRenameThread}
               onTogglePin={props.onTogglePinThread}
               onToggleArchive={props.onToggleArchiveThread}
               onDelete={props.onDeleteThread}
@@ -375,7 +435,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
             className="absolute top-0 left-0 w-full"
             style={{ transform: `translateY(${virtualItem.start}px)` }}
           >
-            {renderItem(item)}
+            {renderItem(item, virtualItem.index)}
           </div>
         )
       })}

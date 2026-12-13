@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useState } from "react"
 import { isPresenceOnline, type WorkThreadSummary } from "@alook/shared"
 import { FolderPlus } from "lucide-react"
-import { Plus, Terminal } from "@/components/icons/lucide"
+import { Plus, Pointer } from "@/components/icons/lucide"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useCommunityRouter } from "@/contexts/community/module-route"
 import { MessageHeader, MessageHeaderMobileBack } from "@/components/community/channels/message-header"
@@ -118,16 +118,16 @@ export default function MeWorkThreadsRoute({ channelId = null, routeCommitted = 
         leading={<MessageHeaderMobileBack onNavigate={handleMobileBack} label="Back to threads" />}
         identity={
           <div className="flex items-center gap-2">
-            <div data-channel-header-icon className="grid size-7 shrink-0 place-items-center rounded-md bg-muted text-foreground"><Terminal className="size-4" /></div>
+            <div data-channel-header-icon className="grid size-7 shrink-0 place-items-center rounded-md bg-muted text-foreground"><Pointer className="size-4" /></div>
             <span className="truncate text-sm font-semibold">Threads</span>
           </div>
         }
       />
       <div data-slot="empty-state" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-6 py-12 text-center">
-        <div data-slot="empty-state-icon" className="grid size-14 place-items-center rounded-full bg-muted text-foreground"><Terminal className="size-6" /></div>
+        <div data-slot="empty-state-icon" className="grid size-14 place-items-center rounded-full bg-muted text-foreground"><Pointer className="size-6" /></div>
         <div className="max-w-sm space-y-1">
-          <h1 className="text-base font-semibold tracking-tight text-foreground">Run coding sessions directly on your machines</h1>
-          <p className="text-xs leading-relaxed text-muted-foreground">Open a project folder or start a scratch thread with native streaming output, tool calls, and zero bot setup.</p>
+          <h1 className="text-base font-semibold tracking-tight text-foreground">Run coding sessions on your machines</h1>
+          <p className="text-xs leading-relaxed text-muted-foreground">Open a project folder or start a scratch thread with live output and tools.</p>
         </div>
         <div className="flex flex-wrap items-center justify-center gap-2.5">
           <Button type="button" size="sm" onClick={() => setAddProjectOpen(true)}><FolderPlus className="size-4" /><span>Add project</span></Button>

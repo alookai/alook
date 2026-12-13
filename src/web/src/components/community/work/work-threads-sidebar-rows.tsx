@@ -1,14 +1,20 @@
 "use client"
 
-import { memo, useCallback, useMemo, useState, type RefObject } from "react"
-import { isPresenceOnline, type WorkProjectSummary, type WorkThreadSummary } from "@alook/shared"
-import { FolderPlus, PinOff } from "lucide-react"
+import { memo, useCallback, useMemo, useRef, useState, type RefObject } from "react"
+import {
+  isPresenceOnline,
+  WORK_THREAD_TITLE_MAX_LENGTH,
+  type WorkProjectSummary,
+  type WorkThreadSummary,
+} from "@alook/shared"
+import { PinOff } from "lucide-react"
 import {
   AlertCircle,
   Archive,
   ArchiveRestore,
   ChevronRight,
   CircleHelp,
+  Pencil,
   Pin,
   Plus,
   Trash2,
@@ -25,11 +31,13 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu"
 import { IconButton } from "@/components/ui/icon-button"
+import { Input } from "@/components/ui/input"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { MachineSummary } from "@/hooks/community/use-machines"
+import { isImeComposingKeyEvent } from "@/hooks/community/use-work-escape-stop"
 import {
   useWorkSidebarDragBinding,
   useWorkSidebarDropBinding,
-  useWorkSidebarDropZone,
   useWorkSidebarRowShell,
 } from "@/hooks/community/use-work-threads-dnd"
 import { workThreadHref } from "@/lib/community/navigation/community-route"
@@ -42,9 +50,17 @@ import {
   type WorkSidebarRowVariant,
 } from "@/lib/community/work/work-threads-sidebar-dnd"
 
+export {
+  ArchivedDropZoneRow,
+  ArchivedSectionHeaderRow,
+  PinnedDropZoneRow,
+  PinnedSectionHeaderRow,
+  ProjectsSectionHeaderRow,
+  ScratchSectionHeaderRow,
+  WorkingSectionHeaderRow,
+} from "./work-threads-sidebar-sections"
+
 const PINNED_ZONE_TARGET = { kind: "pinned-zone" } as const
-const SCRATCH_ZONE_TARGET = { kind: "scratch-zone" } as const
-const ARCHIVED_ZONE_TARGET = { kind: "archived-zone" } as const
 
 type WorkThreadRowSection = "working" | "pinned" | "project" | "scratch" | "archived"
 
@@ -83,6 +99,7 @@ function WorkSidebarDropBinding({
 type ThreadRowProps = {
   thread: WorkThreadSummary
   active: boolean
+  secondaryActive?: boolean
   unread?: boolean
   machine?: MachineSummary
   showMachine?: boolean
@@ -90,6 +107,7 @@ type ThreadRowProps = {
   variant?: ThreadRowVariant
   section?: WorkThreadRowSection
   onSelect: (id: string) => void
+  onRename: (channelId: string, title: string) => void
   onTogglePin: (thread: WorkThreadSummary) => void
   onToggleArchive: (thread: WorkThreadSummary) => void
   onDelete: (id: string) => void
@@ -98,23 +116,39 @@ type ThreadRowProps = {
 function ThreadRowInner({
   thread,
   active,
+  secondaryActive = false,
   unread = false,
   machine,
   showMachine,
   contextLabel,
   variant = "canonical",
   section,
+  renaming,
+  renameDraft,
+  renameInputRef,
+  onRenameDraftChange,
+  onCommitRename,
+  onBlurRename,
+  onCancelRename,
   onActivate,
   onToggleArchive,
 }: {
   thread: WorkThreadSummary
   active: boolean
+  secondaryActive?: boolean
   unread?: boolean
   machine?: MachineSummary
   showMachine?: boolean
   contextLabel?: string
   variant?: ThreadRowVariant
   section?: WorkThreadRowSection
+  renaming: boolean
+  renameDraft: string
+  renameInputRef: (node: HTMLInputElement | null) => void
+  onRenameDraftChange: (value: string) => void
+  onCommitRename: () => void
+  onBlurRename: () => void
+  onCancelRename: () => void
   onActivate: () => void
   onToggleArchive: (thread: WorkThreadSummary) => void
 }) {
@@ -137,6 +171,47 @@ function ThreadRowInner({
         ? `work-pinned-row-${thread.channelId}`
         : `work-thread-row-${thread.channelId}`
 
+  if (renaming) {
+    return (
+      <div
+        data-slot="work-thread-row"
+        data-section={section}
+        data-active={active ? "true" : undefined}
+        data-testid={rowTestId}
+        className="flex min-h-11 w-full items-center gap-2 rounded-md bg-sidebar-accent/50 px-2 py-1 sm:min-h-7.5"
+      >
+        <span className="flex size-3.5 shrink-0 items-center justify-center">
+          <ProviderLogo provider={thread.runtime} className="size-3.5 opacity-75" />
+        </span>
+        <Input
+          ref={renameInputRef}
+          value={renameDraft}
+          aria-label="Rename thread"
+          data-testid={`work-thread-rename-input-${thread.channelId}`}
+          maxLength={WORK_THREAD_TITLE_MAX_LENGTH}
+          autoFocus
+          onClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+          onChange={(e) => onRenameDraftChange(e.target.value)}
+          onBlur={onBlurRename}
+          onKeyDown={(e) => {
+            if (isImeComposingKeyEvent(e)) return
+            if (e.key === "Enter") {
+              e.preventDefault()
+              e.stopPropagation()
+              onCommitRename()
+            } else if (e.key === "Escape") {
+              e.preventDefault()
+              e.stopPropagation()
+              onCancelRename()
+            }
+          }}
+          className="h-7 min-w-0 flex-1 border-0 bg-transparent px-0 text-xs font-medium text-foreground shadow-none focus-visible:ring-0"
+        />
+      </div>
+    )
+  }
+
   return (
     <>
       <CommunityNavigationLink
@@ -147,16 +222,19 @@ function ThreadRowInner({
         data-section={section}
         data-project-id={section === "project" ? (thread.projectId ?? undefined) : undefined}
         data-active={active ? "true" : undefined}
+        data-active-secondary={active && secondaryActive ? "true" : undefined}
         data-pinned={isPinned ? "true" : undefined}
         data-archived={isArchived ? "true" : undefined}
         data-status={thread.status}
         data-testid={rowTestId}
         onActivate={onActivate}
         className={cn(
-          "flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-1 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7.5",
-          active
+          "flex min-h-11 w-full items-center gap-2 rounded-md px-2 py-1 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7.5",
+          active && !secondaryActive
             ? "bg-sidebar-accent text-foreground"
-            : "text-muted-foreground hover:bg-sidebar-accent/60 group-hover/thread:bg-sidebar-accent/60 hover:text-foreground group-hover/thread:text-foreground",
+            : active && secondaryActive
+              ? "bg-sidebar-accent/30 text-foreground hover:bg-sidebar-accent/60 group-hover/thread:bg-sidebar-accent/60"
+              : "text-muted-foreground hover:bg-sidebar-accent/60 group-hover/thread:bg-sidebar-accent/60 hover:text-foreground group-hover/thread:text-foreground",
           isArchived && "opacity-75",
         )}
       >
@@ -227,7 +305,7 @@ function ThreadRowInner({
         tooltip={isArchived ? "Unarchive thread" : "Archive thread"}
         data-testid={variant === "canonical" ? `work-thread-archive-action-${thread.channelId}` : undefined}
         onClick={() => onToggleArchive(thread)}
-        className="pointer-events-none absolute right-1.5 size-6 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover/thread:pointer-events-auto group-hover/thread:opacity-100 group-focus-within/thread:pointer-events-auto group-focus-within/thread:opacity-100 sm:size-5"
+        className="pointer-events-none absolute right-0 size-11 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover/thread:pointer-events-auto group-hover/thread:opacity-100 group-focus-within/thread:pointer-events-auto group-focus-within/thread:opacity-100 sm:right-1.5 sm:size-5"
       >
         {isArchived ? <ArchiveRestore className="size-3.5" /> : <Archive className="size-3.5" />}
       </IconButton>
@@ -238,20 +316,60 @@ function ThreadRowInner({
 function ArchivedThreadRow({
   thread,
   active,
+  secondaryActive = false,
   machine,
   showMachine,
   contextLabel,
   variant = "canonical",
   section = "archived",
   onSelect,
+  onRename,
   onToggleArchive,
   onDelete,
 }: ThreadRowProps) {
   const [menuActivated, setMenuActivated] = useState(false)
+  const [renaming, setRenaming] = useState(false)
+  const [renameDraft, setRenameDraft] = useState("")
+  const renameInputElRef = useRef<HTMLInputElement | null>(null)
+  const ignoreInitialBlurRef = useRef(false)
   const activateMenu = menuActivated ? undefined : () => setMenuActivated(true)
   const handleActivate = useCallback(() => {
     onSelect(thread.channelId)
   }, [onSelect, thread.channelId])
+  const bindRenameInput = useCallback((node: HTMLInputElement | null) => {
+    renameInputElRef.current = node
+    if (!node) return
+    node.focus()
+    node.select()
+    queueMicrotask(() => {
+      if (renameInputElRef.current === node && document.activeElement !== node) {
+        node.focus()
+        node.select()
+      }
+      ignoreInitialBlurRef.current = false
+    })
+  }, [])
+  const startRename = useCallback(() => {
+    ignoreInitialBlurRef.current = true
+    setRenameDraft(thread.title || "")
+    setRenaming(true)
+  }, [thread.title])
+  const commitRename = useCallback(() => {
+    ignoreInitialBlurRef.current = false
+    const nextTitle = renameDraft.trim()
+    setRenaming(false)
+    if (nextTitle && nextTitle !== thread.title) {
+      onRename(thread.channelId, nextTitle)
+    }
+  }, [onRename, renameDraft, thread.channelId, thread.title])
+  const handleBlurRename = useCallback(() => {
+    if (ignoreInitialBlurRef.current) return
+    commitRename()
+  }, [commitRename])
+  const cancelRename = useCallback(() => {
+    ignoreInitialBlurRef.current = false
+    setRenaming(false)
+  }, [])
 
   return (
     <ContextMenu>
@@ -266,17 +384,29 @@ function ArchivedThreadRow({
         <ThreadRowInner
           thread={thread}
           active={active}
+          secondaryActive={secondaryActive}
           machine={machine}
           showMachine={showMachine}
           contextLabel={contextLabel}
           variant={variant}
           section={section}
+          renaming={renaming}
+          renameDraft={renameDraft}
+          renameInputRef={bindRenameInput}
+          onRenameDraftChange={setRenameDraft}
+          onCommitRename={commitRename}
+          onBlurRename={handleBlurRename}
+          onCancelRename={cancelRename}
           onActivate={handleActivate}
           onToggleArchive={onToggleArchive}
         />
       </ContextMenuTrigger>
       {menuActivated && (
-        <ContextMenuContent className="w-44">
+        <ContextMenuContent finalFocus={(closeType) => renameInputElRef.current ?? (closeType === "keyboard")} className="w-44">
+          <ContextMenuItem onClick={startRename}>
+            <Pencil className="size-4" />
+            <span>Rename</span>
+          </ContextMenuItem>
           <ContextMenuItem onClick={() => onToggleArchive(thread)}>
             <ArchiveRestore className="size-4" />
             <span>Unarchive thread</span>
@@ -295,6 +425,7 @@ function ArchivedThreadRow({
 function ActiveThreadRow({
   thread,
   active,
+  secondaryActive = false,
   unread = false,
   machine,
   showMachine,
@@ -302,13 +433,53 @@ function ActiveThreadRow({
   variant = "canonical",
   section,
   onSelect,
+  onRename,
   onTogglePin,
   onToggleArchive,
   onDelete,
 }: ThreadRowProps) {
   const isPinned = Boolean(thread.pinnedAt)
   const [menuActivated, setMenuActivated] = useState(false)
+  const [renaming, setRenaming] = useState(false)
+  const [renameDraft, setRenameDraft] = useState("")
+  const renameInputElRef = useRef<HTMLInputElement | null>(null)
+  const ignoreInitialBlurRef = useRef(false)
   const activateMenu = menuActivated ? undefined : () => setMenuActivated(true)
+
+  const bindRenameInput = useCallback((node: HTMLInputElement | null) => {
+    renameInputElRef.current = node
+    if (!node) return
+    node.focus()
+    node.select()
+    queueMicrotask(() => {
+      if (renameInputElRef.current === node && document.activeElement !== node) {
+        node.focus()
+        node.select()
+      }
+      ignoreInitialBlurRef.current = false
+    })
+  }, [])
+  const startRename = useCallback(() => {
+    ignoreInitialBlurRef.current = true
+    setRenameDraft(thread.title || "")
+    setRenaming(true)
+  }, [thread.title])
+  const commitRename = useCallback(() => {
+    ignoreInitialBlurRef.current = false
+    const nextTitle = renameDraft.trim()
+    setRenaming(false)
+    if (nextTitle && nextTitle !== thread.title) {
+      onRename(thread.channelId, nextTitle)
+    }
+  }, [onRename, renameDraft, thread.channelId, thread.title])
+  const handleBlurRename = useCallback(() => {
+    if (ignoreInitialBlurRef.current) return
+    commitRename()
+  }, [commitRename])
+  const cancelRename = useCallback(() => {
+    ignoreInitialBlurRef.current = false
+    setRenaming(false)
+  }, [])
 
   const dragItem = useMemo<WorkSidebarDragItem>(
     () => ({
@@ -351,7 +522,7 @@ function ActiveThreadRow({
   })
   const contextMenu = useDndContextMenu({
     canOpen: true,
-    canDrag: () => true,
+    canDrag: () => !renaming,
     suppressOpen: suppressClick,
   })
 
@@ -361,12 +532,14 @@ function ActiveThreadRow({
 
   return (
     <>
-      <WorkSidebarDragBinding
-        item={dragItem}
-        elementRef={elementRef}
-        pressAllowsDragRef={pressAllowsDragRef}
-        dragConnectRef={dragConnectRef}
-      />
+      {!renaming && (
+        <WorkSidebarDragBinding
+          item={dragItem}
+          elementRef={elementRef}
+          pressAllowsDragRef={pressAllowsDragRef}
+          dragConnectRef={dragConnectRef}
+        />
+      )}
       {variant === "canonical" ? (
         <WorkSidebarDropBinding
           elementRef={elementRef}
@@ -407,18 +580,30 @@ function ActiveThreadRow({
           <ThreadRowInner
             thread={thread}
             active={active}
+            secondaryActive={secondaryActive}
             unread={unread}
             machine={machine}
             showMachine={showMachine}
             contextLabel={contextLabel}
             variant={variant}
             section={section}
+            renaming={renaming}
+            renameDraft={renameDraft}
+            renameInputRef={bindRenameInput}
+            onRenameDraftChange={setRenameDraft}
+            onCommitRename={commitRename}
+            onBlurRename={handleBlurRename}
+            onCancelRename={cancelRename}
             onActivate={handleActivate}
             onToggleArchive={onToggleArchive}
           />
         </ContextMenuTrigger>
         {menuActivated && (
-          <ContextMenuContent className="w-44">
+          <ContextMenuContent finalFocus={(closeType) => renameInputElRef.current ?? (closeType === "keyboard")} className="w-44">
+            <ContextMenuItem onClick={startRename}>
+              <Pencil className="size-4" />
+              <span>Rename</span>
+            </ContextMenuItem>
             <ContextMenuItem onClick={() => onTogglePin(thread)}>
               {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
               <span>{isPinned ? "Unpin thread" : "Pin thread"}</span>
@@ -565,7 +750,7 @@ export const ProjectHeaderRow = memo(function ProjectHeaderRow({
           }
         >
           {dropLineSide && <DropLine side={dropLineSide} />}
-          <div className="group flex min-h-9 min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent/60 hover:text-foreground sm:min-h-7.5">
+          <div className="group flex min-h-11 min-w-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent/60 hover:text-foreground sm:min-h-7.5">
             <button
               type="button"
               data-dnd-drag-activator=""
@@ -573,23 +758,32 @@ export const ProjectHeaderRow = memo(function ProjectHeaderRow({
               onClick={() => {
                 if (!suppressClick()) onToggleCollapse(project.id)
               }}
-              className="flex min-w-0 flex-1 items-center gap-1.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className="flex min-h-11 min-w-0 flex-1 items-center gap-2 py-1 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7.5"
             >
               <ChevronRight
                 className={cn(
-                  "size-3.5 shrink-0 text-muted-foreground/70 transition-transform duration-150",
+                  "size-3.5 shrink-0 text-muted-foreground/70 transition-transform duration-180 ease-continuity motion-reduce:transition-none",
                   !collapsed && "rotate-90",
                 )}
               />
               <span className="min-w-0 truncate font-semibold text-foreground/90">{project.name}</span>
             </button>
             {machine && (multiMachine || !machineOnline) && (
-              <WorkMachineLabel
-                online={machineOnline}
-                label={machine.displayName}
-                dotOnly={!multiMachine}
-                className={multiMachine ? "max-w-18 shrink text-muted-foreground/70" : "shrink-0"}
-              />
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span className="inline-flex shrink-0 items-center" aria-label={`${machine.displayName} (${machineOnline ? "online" : "offline"})`} />
+                  }
+                >
+                  <WorkMachineLabel
+                    online={machineOnline}
+                    label={machine.displayName}
+                    dotOnly
+                    className="shrink-0"
+                  />
+                </TooltipTrigger>
+                <TooltipContent>{machine.displayName} · {machineOnline ? "Online" : "Offline"}</TooltipContent>
+              </Tooltip>
             )}
             <div className="flex shrink-0 items-center justify-end">
               <div className="flex items-center gap-1.5 group-focus-within:hidden group-hover:hidden">
@@ -625,7 +819,7 @@ export const ProjectHeaderRow = memo(function ProjectHeaderRow({
                 size="icon-xs"
                 tooltip={`New thread in ${project.name}`}
                 disabled={createDisabled}
-                className="-mr-1 hidden size-6 shrink-0 text-muted-foreground group-focus-within:inline-flex group-hover:inline-flex hover:text-foreground sm:size-5"
+                className="-mr-2 hidden size-11 shrink-0 text-muted-foreground group-focus-within:inline-flex group-hover:inline-flex hover:text-foreground sm:-mr-0.75 sm:size-5"
                 onClick={() => onNewThread(project)}
               >
                 <Plus className="size-3.5" />
@@ -647,228 +841,5 @@ export const ProjectHeaderRow = memo(function ProjectHeaderRow({
         )}
       </ContextMenu>
     </>
-  )
-})
-
-export const WorkingSectionHeaderRow = memo(function WorkingSectionHeaderRow({
-  count,
-  waitingCount,
-}: {
-  count: number
-  waitingCount: number
-}) {
-  return (
-    <div
-      data-testid="work-working-shelf"
-      data-slot="dm-sidebar-contacts-header"
-      className="flex items-center justify-between px-2 pt-0.5 pb-1.5 text-xs font-semibold text-muted-foreground/80 select-none"
-    >
-      <span>Working</span>
-      <span className="inline-flex items-center gap-1.5 font-mono text-xs tabular-nums">
-        {waitingCount > 0 && (
-          <span
-            data-testid="work-working-shelf-waiting-count"
-            className="inline-flex items-center gap-0.5 text-warning"
-            aria-label={`${waitingCount} waiting for input`}
-          >
-            <CircleHelp className="size-3" aria-hidden="true" />
-            <span>{waitingCount}</span>
-          </span>
-        )}
-        <span className="text-muted-foreground/65">{count}</span>
-      </span>
-    </div>
-  )
-})
-
-export const ProjectsSectionHeaderRow = memo(function ProjectsSectionHeaderRow({
-  hasTopGap,
-  onOpenAddProject,
-}: {
-  hasTopGap: boolean
-  onOpenAddProject: () => void
-}) {
-  return (
-    <div className={cn("pb-0.5", hasTopGap && "pt-3")}>
-      <div data-slot="dm-sidebar-contacts-header" className="flex items-center justify-between px-2 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground/80 select-none">
-        <span>Projects</span>
-        <IconButton
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          data-testid="work-add-project-button"
-          tooltip="Add project folder"
-          className="-mr-1 size-6 rounded-md text-muted-foreground hover:text-foreground"
-          onClick={onOpenAddProject}
-        >
-          <FolderPlus className="size-3.5" />
-        </IconButton>
-      </div>
-    </div>
-  )
-})
-
-export const PinnedSectionHeaderRow = memo(function PinnedSectionHeaderRow({
-  count,
-  hasTopGap,
-}: {
-  count: number
-  hasTopGap: boolean
-}) {
-  const { connectDropZone, isOver } = useWorkSidebarDropZone({ target: PINNED_ZONE_TARGET })
-  return (
-    <div className={cn("pb-0.5", hasTopGap && "pt-3")}>
-      <div
-        ref={connectDropZone}
-        data-testid="work-pinned-section"
-        data-drop-zone="pinned"
-        data-drop-over={isOver ? "true" : undefined}
-        data-slot="dm-sidebar-contacts-header"
-        className={cn(
-          "flex items-center justify-between rounded-md px-2 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground/80 transition-colors select-none",
-          isOver && "bg-primary/5 ring-1 ring-primary/50",
-        )}
-      >
-        <span>Pinned</span>
-        <span className="font-mono text-xs tabular-nums text-muted-foreground/65">{count}</span>
-      </div>
-    </div>
-  )
-})
-
-export const PinnedDropZoneRow = memo(function PinnedDropZoneRow({ hasTopGap }: { hasTopGap: boolean }) {
-  const { connectDropZone, isOver } = useWorkSidebarDropZone({ target: PINNED_ZONE_TARGET })
-  return (
-    <div className={cn("pb-0.5", hasTopGap && "pt-3")}>
-      <div
-        ref={connectDropZone}
-        data-testid="work-pinned-drop-zone"
-        data-drop-zone="pinned"
-        data-drop-over={isOver ? "true" : undefined}
-        className={cn(
-          "flex min-h-8 items-center gap-1.5 rounded-md border border-dashed px-2 py-1 text-xs transition-colors",
-          isOver
-            ? "border-primary bg-primary/10 text-foreground ring-1 ring-primary/50"
-            : "border-border/80 bg-muted/20 text-muted-foreground",
-        )}
-      >
-        <Pin className="size-3.5 shrink-0" aria-hidden="true" />
-        <span>Drop to pin</span>
-      </div>
-    </div>
-  )
-})
-
-export const ScratchSectionHeaderRow = memo(function ScratchSectionHeaderRow({
-  hasTopGap,
-  hasDefaultMachine,
-  createDisabled,
-  onNewThread,
-}: {
-  hasTopGap: boolean
-  hasDefaultMachine: boolean
-  createDisabled: boolean
-  onNewThread: () => void
-}) {
-  const { connectDropZone, isOver } = useWorkSidebarDropZone({ target: SCRATCH_ZONE_TARGET })
-  return (
-    <div className={cn("pb-0.5", hasTopGap && "pt-3")}>
-      <div
-        ref={connectDropZone}
-        data-testid="work-scratch-section"
-        data-drop-zone="scratch"
-        data-drop-over={isOver ? "true" : undefined}
-        data-slot="dm-sidebar-contacts-header"
-        className={cn(
-          "flex items-center justify-between rounded-md px-2 pt-0.5 pb-1 text-xs font-semibold text-muted-foreground/80 transition-colors select-none",
-          isOver && "bg-primary/5 ring-1 ring-primary/50",
-        )}
-      >
-        <span>Scratch</span>
-        <IconButton
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          data-testid="work-new-scratch-button"
-          tooltip={hasDefaultMachine ? "New scratch thread" : "Connect a machine first"}
-          tooltipWhenDisabled
-          disabled={createDisabled || !hasDefaultMachine}
-          className="-mr-1 size-6 rounded-md text-muted-foreground hover:text-foreground"
-          onClick={onNewThread}
-        >
-          <Plus className="size-3.5" />
-        </IconButton>
-      </div>
-    </div>
-  )
-})
-
-export const ArchivedSectionHeaderRow = memo(function ArchivedSectionHeaderRow({
-  count,
-  open,
-  hasTopGap,
-  onToggleOpen,
-}: {
-  count: number
-  open: boolean
-  hasTopGap: boolean
-  onToggleOpen: () => void
-}) {
-  const { connectDropZone, isOver } = useWorkSidebarDropZone({ target: ARCHIVED_ZONE_TARGET })
-  return (
-    <div className={cn("pb-0.5", hasTopGap && "pt-3")}>
-      <div
-        ref={connectDropZone}
-        data-testid="work-archived-section"
-        data-drop-zone="archived"
-        data-drop-over={isOver ? "true" : undefined}
-        className={cn(
-          "rounded-md transition-colors",
-          isOver && "bg-primary/5 ring-1 ring-primary/50",
-        )}
-      >
-        <button
-          type="button"
-          aria-expanded={open}
-          data-testid="work-archived-toggle"
-          onClick={onToggleOpen}
-          className="flex min-h-8 w-full items-center justify-between rounded-md px-2 py-1 text-left text-xs font-semibold text-muted-foreground/80 transition-colors hover:bg-sidebar-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7"
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <ChevronRight
-              className={cn(
-                "size-3.5 shrink-0 text-muted-foreground/70 transition-transform duration-150",
-                open && "rotate-90",
-              )}
-            />
-            <span>Archived</span>
-          </span>
-          <span className="font-mono text-xs tabular-nums text-muted-foreground/65">{count}</span>
-        </button>
-      </div>
-    </div>
-  )
-})
-
-export const ArchivedDropZoneRow = memo(function ArchivedDropZoneRow({ hasTopGap }: { hasTopGap: boolean }) {
-  const { connectDropZone, isOver } = useWorkSidebarDropZone({ target: ARCHIVED_ZONE_TARGET })
-  return (
-    <div className={cn("pb-0.5", hasTopGap && "pt-3")}>
-      <div
-        ref={connectDropZone}
-        data-testid="work-archived-drop-zone"
-        data-drop-zone="archived"
-        data-drop-over={isOver ? "true" : undefined}
-        className={cn(
-          "flex min-h-8 items-center gap-1.5 rounded-md border border-dashed px-2 py-1 text-xs transition-colors",
-          isOver
-            ? "border-primary bg-primary/10 text-foreground ring-1 ring-primary/50"
-            : "border-border/80 bg-muted/20 text-muted-foreground",
-        )}
-      >
-        <Archive className="size-3.5 shrink-0" aria-hidden="true" />
-        <span>Drop to archive</span>
-      </div>
-    </div>
   )
 })

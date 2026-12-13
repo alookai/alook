@@ -18,6 +18,7 @@ import {
 } from "../../../community/work-threads";
 import { createMessage, getMessageByAuthorAndNonce } from "./message";
 import { parseQueuedPrompts, toWorkThreadRecord, type WorkThreadRecord } from "./work-thread-local-sync";
+import { planWorkTurnMetaRetention } from "./work-thread-meta-retention";
 import { buildAccumulateTotalUsageSql } from "./work-thread-usage";
 
 const MAX_QUEUE_CAS_ATTEMPTS = 3;
@@ -98,7 +99,10 @@ export async function getWorkThreadForOwner(
   return row ? toWorkThreadRecord(row.meta, { name: row.name, lastMessageAt: row.lastMessageAt }) : null;
 }
 
-export async function getWorkThreadByChannelId(db: Database, channelId: string): Promise<WorkThreadRecord | null> {
+async function selectWorkThreadRowByChannelId(
+  db: Database,
+  channelId: string,
+): Promise<{ record: WorkThreadRecord; metaMessageIdsJson: string } | null> {
   const rows = await db
     .select({
       meta: workThreadMeta,
@@ -110,7 +114,16 @@ export async function getWorkThreadByChannelId(db: Database, channelId: string):
     .where(eq(workThreadMeta.channelId, channelId))
     .limit(1);
   const row = rows[0];
-  return row ? toWorkThreadRecord(row.meta, { name: row.name, lastMessageAt: row.lastMessageAt }) : null;
+  if (!row) return null;
+  return {
+    record: toWorkThreadRecord(row.meta, { name: row.name, lastMessageAt: row.lastMessageAt }),
+    metaMessageIdsJson: row.meta.metaMessageIdsJson,
+  };
+}
+
+export async function getWorkThreadByChannelId(db: Database, channelId: string): Promise<WorkThreadRecord | null> {
+  const row = await selectWorkThreadRowByChannelId(db, channelId);
+  return row ? row.record : null;
 }
 
 export async function createWorkThread(
@@ -177,6 +190,7 @@ export async function createWorkThread(
       queuedJson: null,
       lastUsageJson: null,
       totalUsageJson: null,
+      metaMessageIdsJson: "[]",
       createdAt: now,
       updatedAt: now,
     }),
@@ -503,8 +517,9 @@ export async function completeWorkTurn(
     requireActiveTurn?: boolean;
   },
 ): Promise<CompleteWorkTurnResult | null> {
-  const existing = await getWorkThreadByChannelId(db, input.channelId);
-  if (!existing || existing.machineId !== input.machineId) return null;
+  const existingRow = await selectWorkThreadRowByChannelId(db, input.channelId);
+  if (!existingRow || existingRow.record.machineId !== input.machineId) return null;
+  const existing = existingRow.record;
 
   const clientNonce = `${WORK_TURN_NONCE_PREFIX}${input.turnId}`;
   const prior = await getMessageByAuthorAndNonce(db, existing.ownerUserId, clientNonce);
@@ -531,6 +546,15 @@ export async function completeWorkTurn(
     blocks: input.blocks,
   });
 
+  const assistantMessageId = nanoid();
+  const retention = planWorkTurnMetaRetention(db, {
+    channelId: input.channelId,
+    existingMetaMessageIdsJson: existingRow.metaMessageIdsJson,
+    assistantMessageId,
+    hasPrunableMeta: embed.blocks.length > 0 || embed.usage !== undefined,
+    now,
+  });
+
   const metaUpdate = db
     .update(workThreadMeta)
     .set({
@@ -552,6 +576,7 @@ export async function completeWorkTurn(
             totalUsageJson: buildAccumulateTotalUsageSql(workThreadMeta.totalUsageJson, input.turnId, input.usage),
           }
         : {}),
+      ...(retention.metaMessageIdsJsonSql ? { metaMessageIdsJson: retention.metaMessageIdsJsonSql } : {}),
       // Only transition active state when this turn is still the active turn.
       status: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN ${input.status === "failed" ? "failed" : "idle"} ELSE ${workThreadMeta.status} END`,
       activeTurnId: sql`CASE WHEN ${workThreadMeta.activeTurnId} = ${input.turnId} THEN NULL ELSE ${workThreadMeta.activeTurnId} END`,
@@ -571,6 +596,7 @@ export async function completeWorkTurn(
 
   try {
     const message = await createMessage(db, {
+      id: assistantMessageId,
       authorId: existing.ownerUserId,
       authorKind: "bot",
       channelId: input.channelId,
@@ -579,7 +605,7 @@ export async function completeWorkTurn(
       embeds: JSON.stringify([embed]),
       clientNonce,
       includeAuthorProfile: true,
-      extraStatements: [metaUpdate, ...projectUpdate],
+      extraStatements: [metaUpdate, ...projectUpdate, ...retention.pruneStatements],
     });
     const refreshed = (await getWorkThreadByChannelId(db, input.channelId)) ?? existing;
     return { isDuplicate: false, message: message!, thread: refreshed };

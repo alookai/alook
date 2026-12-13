@@ -31,6 +31,7 @@ export const WORK_ERROR_MAX_LENGTH = 2_000;
 export const WORK_TURN_MAX_BLOCKS = 200;
 export const WORK_THREAD_MAX_QUEUED_PROMPTS = 8;
 export const WORK_THREAD_MAX_SUBAGENTS = 8;
+export const WORK_THREAD_MAX_RETAINED_TURN_META = 64;
 
 export const WorkRuntimeSchema = z.string().trim().min(1).max(64);
 export type WorkRuntime = z.infer<typeof WorkRuntimeSchema>;

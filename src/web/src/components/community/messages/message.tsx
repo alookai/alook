@@ -24,7 +24,7 @@ import { ForwardedMessageCard } from "./forwarded-message-card"
 import { DecisionCard } from "./decision-card"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { WorkTurnBlocks } from "../work/work-turn-blocks"
-import { runtimeLabel } from "@/lib/community/bots/runtime-label"
+import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
 import { EmojiPickerPopover } from "./emoji-picker"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { hasMessageMenu } from "./message-menu"
@@ -522,7 +522,7 @@ function useMessageRowView({
             {!m.grouped && (!hideAuthorName || Boolean(m.createdAt)) && (
               <div className={`relative flex items-baseline gap-2${selectable ? " pr-6" : ""}`}>
                 <MessageAuthorLine
-                  authorName={m.workTurn ? runtimeLabel(m.workTurn.runtime) : authorName}
+                  authorName={m.workTurn ? compactRuntimeLabel(m.workTurn.runtime) : authorName}
                   hideAuthor={hideAuthorName}
                   onAuthorClick={readOnly || m.workTurn ? undefined : (e) => onOpenProfile?.(authorName, e, undefined, m.authorId)}
                   color={m.color ?? "var(--foreground)"}

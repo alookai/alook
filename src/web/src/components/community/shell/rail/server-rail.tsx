@@ -16,7 +16,7 @@ import {
   type Ref,
 } from "react"
 import { evaluateServerCapability, isTauri, type ServerRailEntry } from "@alook/shared"
-import { Download, Plus, Search, Terminal } from "@/components/icons/lucide";
+import { Download, Plus, Pointer, Search } from "@/components/icons/lucide";
 import { openQuickSwitcher } from "@/hooks/community/use-quick-switcher-shortcut"
 import { CommunityDndProvider, useCommunityDndScrolling } from "../../community-dnd"
 import { RailIcon } from "./rail-icon"
@@ -443,19 +443,25 @@ function ServerRailContent({
         <CommunityNavigationLink
           href={threadsHref}
           active={isThreadsActive}
+          data-slot="community-server-rail-threads"
           data-active={isThreadsActive ? "true" : undefined}
           onActivate={onThreads}
           navigationDisabled={dragSource !== null}
           aria-label="Threads"
           data-testid={tid.serverRailThreads}
           className={[
-            "grid size-10 shrink-0 place-items-center transition-[color,background-color,border-radius,box-shadow,transform] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+            "grid size-10 shrink-0 place-items-center rounded-[12px] border transition-[color,background-color,border-color,box-shadow,transform] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
             isThreadsActive
-              ? "rounded-xl bg-primary text-primary-foreground"
-              : "rounded-2xl bg-secondary text-muted-foreground hover:rounded-xl hover:bg-accent hover:text-foreground",
+              ? "border-border/60 bg-accent/80 text-primary shadow-inner"
+              : "border-border/75 bg-card/85 text-muted-foreground shadow-xs hover:bg-accent hover:text-foreground",
           ].join(" ")}
         >
-          <Terminal className="size-5" />
+          <Pointer
+            className="size-5"
+            fill={isThreadsActive ? "currentColor" : "none"}
+            strokeWidth={isThreadsActive ? 1.5 : 2}
+            data-filled={isThreadsActive ? "true" : undefined}
+          />
         </CommunityNavigationLink>
         <span aria-hidden="true" data-rail-active-tab-box="" className="pointer-events-none absolute inset-y-0 left-1/2 w-10 -translate-x-1/2" />
       </TooltipTrigger>
@@ -628,7 +634,8 @@ export function ServerRailPending({ bottomInset }: { bottomInset?: number }) {
       threads={(
         <Skeleton
           data-slot="community-threads-rail-pending"
-          className="size-10 shrink-0 rounded-2xl"
+          className="size-10 shrink-0 rounded-lg"
+          style={{ borderRadius: "12px" }}
         />
       )}
       items={<ServerRailSkeleton />}

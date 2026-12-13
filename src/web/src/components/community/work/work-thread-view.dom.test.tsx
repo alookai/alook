@@ -199,11 +199,13 @@ vi.mock("@/components/community/messages/composer/composer", () => ({
     channel,
     placeholder,
     draftKey,
+    hideAttach,
     onDeferredSubmit,
   }: {
     channel: string
     placeholder?: string
     draftKey?: string
+    hideAttach?: boolean
     onDeferredSubmit: (md: string, atts?: unknown[], mentionType?: "everyone", meta?: { inferredReplyToId?: string }) => Promise<void>
   }) => {
     useEffect(() => {
@@ -221,7 +223,14 @@ vi.mock("@/components/community/messages/composer/composer", () => ({
         />
       )
     }
-    return <div data-testid="mock-composer" data-channel={channel} data-placeholder={placeholder} />
+    return (
+      <div
+        data-testid="mock-composer"
+        data-channel={channel}
+        data-placeholder={placeholder}
+        data-hide-attach={String(Boolean(hideAttach))}
+      />
+    )
   },
 }))
 vi.mock("@/hooks/community/use-work-threads", async () => {
@@ -342,6 +351,7 @@ describe("WorkThreadView (Route B)", () => {
     })
 
     // Switching to Queue mode routes follow-up prompt with mode: "queue"
+    fireEvent.click(view.getByTestId("work-send-mode-select"))
     fireEvent.click(view.getByTestId("work-send-mode-queue"))
     expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Queue follow-up prompt…")
     mocks.sendTurn.mockResolvedValueOnce({})
@@ -427,7 +437,7 @@ describe("WorkThreadView (Route B)", () => {
       approved: true,
     })
 
-    // 2. Question card (multi-select + custom answer)
+    // 2. Question card (multi-select submission without duplicate card input, plus real Composer routing for free-text answer)
     mocks.threads = [
       runningThread({
         status: "waiting_input",
@@ -447,9 +457,10 @@ describe("WorkThreadView (Route B)", () => {
     ]
     view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
     expect(view.getByTestId("work-pending-input-card")).toHaveAttribute("data-kind", "question")
+    expect(view.queryByTestId("work-pending-input-text")).toBeNull()
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Type your answer…")
     fireEvent.click(view.getByTestId("work-pending-option-web"))
     fireEvent.click(view.getByTestId("work-pending-option-mobile"))
-    fireEvent.change(view.getByTestId("work-pending-input-text"), { target: { value: "Skip docs" } })
     await act(async () => {
       fireEvent.click(view.getByTestId("work-pending-submit-button"))
     })
@@ -458,10 +469,10 @@ describe("WorkThreadView (Route B)", () => {
       requestId: "req_question",
       turnId: "turn_live",
       optionId: "web",
-      text: "Web UI\nMobile\nSkip docs",
+      text: "Web UI\nMobile",
     })
 
-    // 3. Plan card (feedback submission)
+    // 3. Plan card: ZERO duplicate input inside card; real bottom Composer routes free-text feedback directly to respondInput
     mocks.threads = [
       runningThread({
         status: "waiting_input",
@@ -482,9 +493,10 @@ describe("WorkThreadView (Route B)", () => {
     ]
     view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
     expect(view.getByTestId("work-pending-input-card")).toHaveAttribute("data-kind", "plan")
-    fireEvent.change(view.getByTestId("work-pending-input-text"), { target: { value: "Keep existing testids" } })
+    expect(view.queryByTestId("work-pending-input-text")).toBeNull()
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Request plan changes…")
     await act(async () => {
-      fireEvent.click(view.getByTestId("work-pending-feedback-button"))
+      await mocks.lastSubmit?.("Keep existing testids")
     })
     expect(mocks.respondInput).toHaveBeenLastCalledWith({
       channelId: "ch_wt_1",
@@ -495,7 +507,7 @@ describe("WorkThreadView (Route B)", () => {
     })
   })
 
-  it("renders queued prompts strip with dequeue action plus sessionPhase and subagents in live turn", () => {
+  it("default-collapses queued prompts and subagents into slim chips and expands with dequeue action", () => {
     mocks.threads = [
       runningThread({
         sessionPhase: "compacting",
@@ -511,23 +523,49 @@ describe("WorkThreadView (Route B)", () => {
     const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
 
     expect(view.getByTestId("work-live-status")).toHaveTextContent("Compacting…")
-    const footerOverlay = view.container.querySelector('[data-slot="work-footer-overlay"]')!
-    expect(footerOverlay.className).toContain("absolute")
-    expect(footerOverlay.className).toContain("bottom-full")
-    expect(footerOverlay.className).toContain("h-0")
-    expect(footerOverlay.className).toContain("justify-end")
-    expect(footerOverlay.contains(view.getByTestId("work-live-subagents"))).toBe(true)
-    expect(footerOverlay.contains(view.getByTestId("work-queued-prompts"))).toBe(true)
-    expect(view.getByTestId("work-live-subagents")).toBeInTheDocument()
+    // No floating absolute overlay slicing MessageList; interactive trays live in normal flex flow inside ScrollArea max-h-[42vh]
+    expect(view.container.querySelector('[data-slot="work-footer-overlay"]')).toBeNull()
+    const footerTrays = view.container.querySelector('[data-slot="work-footer-trays"]')!
+    const footerViewport = view.getByTestId("work-footer-trays-viewport")
+    expect(footerTrays).toBeTruthy()
+    expect(footerTrays.className).not.toContain("absolute")
+    expect(footerTrays.className).not.toContain("bottom-full")
+    expect(footerTrays.className).not.toContain("h-0")
+    expect(footerViewport.className).toContain("max-h-[42vh]")
+    expect(footerViewport.className).toContain("overflow-y-auto")
+    expect(footerViewport.className).toContain("scroll-fade-y")
+    expect(footerViewport.className).toContain("scroll-fade-4")
+
+    // Default-collapsed: both Queued and Subagents show slim toggle chips, hiding detailed trays until clicked
+    const queuedToggle = view.getByTestId("work-queued-toggle")
+    const subagentsToggle = view.getByTestId("work-subagents-toggle")
+    expect(queuedToggle).toHaveAttribute("aria-expanded", "false")
+    expect(queuedToggle).toHaveTextContent("Queued")
+    expect(queuedToggle).toHaveTextContent("1")
+    expect(subagentsToggle).toHaveAttribute("aria-expanded", "false")
+    expect(subagentsToggle).toHaveTextContent("2 subagents · 1 running")
+    expect(view.queryByTestId("work-queued-prompts")).toBeNull()
+    expect(view.queryByTestId("work-live-subagents")).toBeNull()
+
+    // Expanding Subagents reveals subagent rows with GPU unfold continuity class
+    fireEvent.click(subagentsToggle)
+    const subagentsList = view.getByTestId("work-live-subagents")
+    expect(footerTrays.contains(subagentsList)).toBe(true)
+    expect(subagentsList.closest('[data-slot="card"]')?.classList.contains("alook-work-tray-unfold")).toBe(true)
     expect(view.getByTestId("work-subagent-sub_1")).toHaveTextContent("Researcher")
     expect(view.getByTestId("work-subagent-sub_2")).toHaveTextContent("Verifier")
-    expect(view.getByTestId("work-queued-prompts")).toHaveTextContent("Queued (1)")
+
+    // Expanding Queued reveals numbered prompts + GPU unfold continuity class + 44px mobile touch targets
+    fireEvent.click(queuedToggle)
+    const queuedCard = view.getByTestId("work-queued-prompts")
+    expect(footerTrays.contains(queuedCard)).toBe(true)
+    expect(queuedCard.classList.contains("alook-work-tray-unfold")).toBe(true)
     const queuedRow = view.getByTestId("work-queued-prompt-q_1")
     expect(queuedRow).toHaveTextContent("Then update docs")
-    expect(queuedRow.classList.contains("min-h-9")).toBe(true)
+    expect(queuedRow.classList.contains("min-h-11")).toBe(true)
     expect(queuedRow.classList.contains("sm:min-h-7")).toBe(true)
     const removeBtn = view.getByTestId("work-queued-remove-q_1")
-    expect(removeBtn.classList.contains("size-9")).toBe(true)
+    expect(removeBtn.classList.contains("size-11")).toBe(true)
     expect(removeBtn.classList.contains("sm:size-5")).toBe(true)
 
     fireEvent.click(removeBtn)
@@ -664,6 +702,7 @@ describe("WorkThreadView (Route B)", () => {
     ]
     const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
 
+    fireEvent.click(view.getByTestId("work-queued-toggle"))
     fireEvent.click(view.getByTestId("work-queued-remove-q_1"))
     fireEvent.click(view.getByTestId("work-queued-remove-q_2"))
     expect(view.getByTestId("work-queued-remove-q_1")).toBeDisabled()
@@ -758,7 +797,7 @@ describe("WorkThreadView (Route B)", () => {
     expect(view.getByText("Instant local terminal answer")).toBeInTheDocument()
     // No running status pill while locally terminal, and composer is unlocked back to normal prompt mode
     expect(view.queryByTestId("work-live-status")).not.toBeInTheDocument()
-    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Ask Codex (automatic) in ~/work/alook…")
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-placeholder", "Ask Codex…")
 
     // Once cloud message (srv:work-turn:<turnId>) lands in dmFeed.messages, live terminal row disappears atomically with zero duplicate
     mocks.messages = [{ id: "m_persisted_1", workTurn: { turnId: "wt_local_done_1", runtime: "codex" } }]
@@ -853,9 +892,9 @@ describe("WorkThreadView (Route B)", () => {
         usage: {
           inputTokens: 18_000,
           outputTokens: 2_000,
-          contextTokens: 100_000,
+          contextTokens: 136_000,
           contextWindow: 200_000,
-          contextPercent: 50,
+          contextPercent: 68,
         },
         pendingInput: {
           requestId: "req_live_leaf",
@@ -869,7 +908,7 @@ describe("WorkThreadView (Route B)", () => {
     })
 
     expect(view.getByTestId("work-session-phase")).toHaveTextContent("Compacting…")
-    expect(view.getByTestId("work-usage-indicator")).toHaveTextContent("50% ctx")
+    expect(view.getByTestId("work-usage-indicator")).toHaveTextContent("68%")
     expect(view.getByTestId("work-header-waiting-badge")).toHaveTextContent("Needs input")
     expect(mocks.surfaceRenderCount).toBe(initialSurfaceRenders)
     expect(mocks.composerRenderCount).toBe(initialComposerRenders)
@@ -1012,5 +1051,159 @@ describe("WorkThreadView (Route B)", () => {
       />,
     )
     expect(onDeleted).toHaveBeenCalledTimes(2)
+  })
+
+  it("supports header double-click rename, concise mobile subtitle, Esc stop shortcut with guards, and failed-turn Retry", async () => {
+    mocks.sendTurn.mockResolvedValue({ ok: true })
+    mocks.threads = [runningThread()]
+    mocks.messages = [{ id: "m_user_1", content: "Fix the failing spec" }]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+
+    // Mobile header subtitle shows online dot + leaf folder without double truncation; desktop keeps machine + cwd + branch
+    const mobileSub = view.getByTestId("work-header-subtitle-mobile")
+    expect(mobileSub).toHaveTextContent("alook")
+    expect(mobileSub).not.toHaveTextContent("~/work/alook")
+    const desktopSub = view.getByTestId("work-header-subtitle-desktop")
+    expect(desktopSub).toHaveTextContent("~/work/alook")
+    expect(desktopSub).toHaveTextContent("fix/scroll")
+
+    // Pressing Escape stops the active turn when no overlay/rename/input is active
+    fireEvent.keyDown(window, { key: "Escape" })
+    expect(mocks.stopThread).toHaveBeenCalledTimes(1)
+    expect(mocks.stopThread).toHaveBeenCalledWith("ch_wt_1", expect.any(Object))
+
+    // Double-clicking the header title enters inline rename; Escape inside rename cancels instead of stopping the turn
+    fireEvent.doubleClick(view.getByTestId("work-thread-header-title"))
+    const renameInput = view.getByRole("textbox")
+    expect(renameInput).toHaveValue("Fix mobile jump")
+    fireEvent.keyDown(renameInput, { key: "Escape" })
+    expect(mocks.stopThread).toHaveBeenCalledTimes(1)
+    expect(view.queryByRole("textbox")).toBeNull()
+
+    // Re-enter rename via double-click and commit new title with Enter
+    fireEvent.doubleClick(view.getByTestId("work-thread-header-title"))
+    const renameInput2 = view.getByRole("textbox")
+    fireEvent.change(renameInput2, { target: { value: "Polish footer flow" } })
+    fireEvent.keyDown(renameInput2, { key: "Enter" })
+    expect(mocks.updateThread).toHaveBeenCalledWith(
+      { channelId: "ch_wt_1", title: "Polish footer flow" },
+      expect.any(Object),
+    )
+
+    // Failed thread error banner has symmetric composer margins and one-click Retry re-dispatches last user message
+    mocks.threads = [
+      runningThread({ status: "failed", activeTurnId: null, lastError: "Daemon timed out" }),
+    ]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    const errBanner = view.getByTestId("work-thread-error-banner")
+    expect(errBanner.className).toContain("ml-(--community-composer-inline-start)")
+    expect(errBanner.className).toContain("mr-(--community-composer-inline-end)")
+    const retryBtn = view.getByTestId("work-turn-retry-button")
+    expect(retryBtn).not.toBeDisabled()
+    await act(async () => {
+      fireEvent.click(retryBtn)
+    })
+    expect(mocks.sendTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ channelId: "ch_wt_1", content: "Fix the failing spec" }),
+    )
+
+    // Offline machine disables Retry
+    mocks.machineStatus = "offline"
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("work-turn-retry-button")).toBeDisabled()
+  })
+
+  it("ignores IME composing Escape/Enter in global Esc stop and header inline rename", () => {
+    mocks.threads = [runningThread()]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+
+    // Global Esc stop must ignore IME composition events (isComposing, Process, legacy keyCode 229)
+    fireEvent.keyDown(window, { key: "Escape", isComposing: true })
+    fireEvent.keyDown(window, { key: "Process" })
+    fireEvent.keyDown(window, { key: "Escape", keyCode: 229 })
+    expect(mocks.stopThread).not.toHaveBeenCalled()
+
+    // Non-composing Escape still stops the active turn
+    fireEvent.keyDown(window, { key: "Escape" })
+    expect(mocks.stopThread).toHaveBeenCalledTimes(1)
+
+    // Header inline rename must ignore IME Enter and Escape
+    fireEvent.doubleClick(view.getByTestId("work-thread-header-title"))
+    const renameInput = view.getByRole("textbox")
+    fireEvent.change(renameInput, { target: { value: "IME draft title" } })
+    fireEvent.keyDown(renameInput, { key: "Enter", isComposing: true })
+    fireEvent.keyDown(renameInput, { key: "Enter", keyCode: 229 })
+    fireEvent.keyDown(renameInput, { key: "Process" })
+    fireEvent.keyDown(renameInput, { key: "Escape", isComposing: true })
+    fireEvent.keyDown(renameInput, { key: "Escape", keyCode: 229 })
+    expect(mocks.updateThread).not.toHaveBeenCalled()
+    expect(view.getByRole("textbox")).toHaveValue("IME draft title")
+
+    // Real Enter commits cleanly
+    fireEvent.keyDown(renameInput, { key: "Enter" })
+    expect(mocks.updateThread).toHaveBeenCalledWith(
+      { channelId: "ch_wt_1", title: "IME draft title" },
+      expect.any(Object),
+    )
+  })
+
+  it("resets expanded WorkFooterTrays state when switching channelId without remounting Composer", () => {
+    mocks.threads = [
+      runningThread({
+        channelId: "ch_wt_1",
+        title: "Thread One",
+        queuedPrompts: [{ id: "q1", content: "Queued on thread 1", createdAt: "2026-12-12T08:01:00.000Z" }],
+        subagents: [{ id: "sub_1", label: "Auditor 1", status: "running" }],
+      }),
+      runningThread({
+        channelId: "ch_wt_2",
+        title: "Thread Two",
+        queuedPrompts: [{ id: "q2", content: "Queued on thread 2", createdAt: "2026-12-12T08:02:00.000Z" }],
+        subagents: [{ id: "sub_2", label: "Auditor 2", status: "running" }],
+      }),
+    ]
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(mocks.composerMountCount).toBe(1)
+
+    fireEvent.click(view.getByTestId("work-queued-toggle"))
+    fireEvent.click(view.getByTestId("work-subagents-toggle"))
+    expect(view.getByTestId("work-queued-prompts")).toHaveTextContent("Queued on thread 1")
+    expect(view.getByTestId("work-live-subagents")).toHaveTextContent("Auditor 1")
+
+    view.rerender(<WorkThreadView channelId="ch_wt_2" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(mocks.composerMountCount).toBe(1)
+    expect(view.getByTestId("work-queued-toggle")).toHaveAttribute("aria-expanded", "false")
+    expect(view.getByTestId("work-subagents-toggle")).toHaveAttribute("aria-expanded", "false")
+    expect(view.queryByTestId("work-queued-prompts")).toBeNull()
+    expect(view.queryByTestId("work-live-subagents")).toBeNull()
+  })
+
+  it("sets hideAttach on Composer and hides Steer/Queue send mode during waiting_input while keeping Stop visible", () => {
+    mocks.threads = [runningThread({ status: "running", activeTurnId: "turn_1" })]
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-hide-attach", "false")
+    expect(view.getByTestId("work-send-mode-select")).toBeInTheDocument()
+    expect(view.getByTestId("work-thread-stop-button")).toBeInTheDocument()
+
+    mocks.threads = [
+      runningThread({
+        status: "waiting_input",
+        activeTurnId: "turn_1",
+        pendingInput: {
+          requestId: "req_q1",
+          turnId: "turn_1",
+          kind: "question",
+          title: "Pick target environment",
+          allowFreeText: true,
+          options: [{ id: "staging", label: "Staging", style: "primary" }],
+          createdAt: "2026-12-12T08:03:00.000Z",
+        },
+      }),
+    ]
+    view.rerender(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-hide-attach", "true")
+    expect(view.queryByTestId("work-send-mode-select")).toBeNull()
+    expect(view.getByTestId("work-thread-stop-button")).toBeInTheDocument()
   })
 })

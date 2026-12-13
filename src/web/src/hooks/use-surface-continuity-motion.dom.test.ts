@@ -1,12 +1,13 @@
 import { createElement, useRef } from "react"
 import { describe, expect, it, vi } from "vitest"
-import { render } from "@/test/react-dom-harness"
+import { act, fireEvent, render } from "@/test/react-dom-harness"
 import {
   animateExpandReveal,
   useExpandRevealMotion,
   useSkeletonRevealMotion,
   useSplitPanelRevealMotion,
   useSurfaceContinuityMotion,
+  useTransientRevealScope,
 } from "./use-surface-continuity-motion"
 
 function stubMotionEnvironment(reduced: boolean) {
@@ -240,6 +241,95 @@ describe("useExpandRevealMotion", () => {
       view.unmount()
     } finally {
       env.restore()
+    }
+  })
+
+  it("supports custom continuity easing and cancels + detaches listeners immediately when closed mid-flight", () => {
+    const env = stubMotionEnvironment(false)
+    try {
+      function Probe({ open }: { open: boolean }) {
+        const ref = useRef<HTMLDivElement>(null)
+        useExpandRevealMotion({ ref, open, durationMs: 180, easing: "cubic-bezier(0.32, 0.72, 0, 1)" })
+        return open ? createElement("div", { ref }) : null
+      }
+      const view = render(createElement(Probe, { open: false }))
+      view.rerender(createElement(Probe, { open: true }))
+      expect(env.animate).toHaveBeenCalledTimes(1)
+      expect(env.animate.mock.calls[0]?.[1]).toEqual({
+        duration: 180,
+        easing: "cubic-bezier(0.32, 0.72, 0, 1)",
+      })
+      expect(env.listeners.get("finish")?.size).toBe(1)
+      expect(env.listeners.get("cancel")?.size).toBe(1)
+
+      view.rerender(createElement(Probe, { open: false }))
+      expect(env.cancel).toHaveBeenCalledTimes(1)
+      expect(env.listeners.get("finish")?.size).toBe(0)
+      expect(env.listeners.get("cancel")?.size).toBe(0)
+      view.unmount()
+    } finally {
+      env.restore()
+    }
+  })
+})
+
+describe("useTransientRevealScope", () => {
+  it("tracks a triggered scope, clears after windowMs or scroll, and leaks zero scroll listeners", () => {
+    vi.useFakeTimers()
+    try {
+      const scrollEl = document.createElement("div")
+      const addSpy = vi.spyOn(scrollEl, "addEventListener")
+      const removeSpy = vi.spyOn(scrollEl, "removeEventListener")
+
+      function Probe() {
+        const scrollRef = useRef<HTMLElement | null>(scrollEl)
+        const { revealingKey, triggerReveal, clearReveal } = useTransientRevealScope({
+          scrollElementRef: scrollRef,
+          windowMs: 280,
+        })
+        return createElement(
+          "div",
+          null,
+          createElement("output", { "data-testid": "reveal-key" }, revealingKey ?? ""),
+          createElement("button", { type: "button", onClick: () => triggerReveal("proj_a") }, "trigger-a"),
+          createElement("button", { type: "button", onClick: () => clearReveal("proj_a") }, "clear-a"),
+        )
+      }
+
+      const view = render(createElement(Probe))
+      expect(view.getByTestId("reveal-key")).toHaveTextContent("")
+      expect(addSpy).not.toHaveBeenCalled()
+
+      // Trigger attaches 1 passive scroll listener and auto-clears after 280ms
+      fireEvent.click(view.getByText("trigger-a"))
+      expect(view.getByTestId("reveal-key")).toHaveTextContent("proj_a")
+      expect(addSpy).toHaveBeenCalledTimes(1)
+      expect(addSpy).toHaveBeenLastCalledWith("scroll", expect.any(Function), { passive: true })
+
+      act(() => {
+        vi.advanceTimersByTime(280)
+      })
+      expect(view.getByTestId("reveal-key")).toHaveTextContent("")
+      expect(removeSpy).toHaveBeenCalledTimes(1)
+
+      // Trigger again -> scroll clears immediately and detaches listener
+      fireEvent.click(view.getByText("trigger-a"))
+      expect(view.getByTestId("reveal-key")).toHaveTextContent("proj_a")
+      expect(addSpy).toHaveBeenCalledTimes(2)
+
+      act(() => {
+        scrollEl.dispatchEvent(new Event("scroll"))
+      })
+      expect(view.getByTestId("reveal-key")).toHaveTextContent("")
+      expect(removeSpy).toHaveBeenCalledTimes(2)
+
+      // Trigger again -> unmount cleans up active listener + timer
+      fireEvent.click(view.getByText("trigger-a"))
+      expect(addSpy).toHaveBeenCalledTimes(3)
+      view.unmount()
+      expect(removeSpy).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
     }
   })
 })

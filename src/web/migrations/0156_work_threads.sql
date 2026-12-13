@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS work_thread_meta (
   queued_json TEXT,
   last_usage_json TEXT,
   total_usage_json TEXT,
+  meta_message_ids_json TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

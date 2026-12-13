@@ -6,14 +6,19 @@ import { communityAttachment, communityChannel, communityMessage, communityMessa
 import { communityMachine } from "../../src/db/community-machine-schema";
 import { workThreadDailyTokenUsage, workThreadMeta } from "../../src/db/work-threads-schema";
 import {
+  WORK_THREAD_MAX_RETAINED_TURN_META,
   WORK_TOOL_DIFF_PREVIEW_MAX_BYTES,
   WORK_TOOL_OUTPUT_PREVIEW_MAX_BYTES,
   WORK_TURN_EMBED_MAX_BYTES,
+  WorkTurnEmbedSchema,
   applyWorkStreamPatch,
   clampWorkTurnEmbed,
+  type WorkTurnBlock,
   type WorkTurnEmbed,
 } from "../../src/community/work-threads";
 import * as workThread from "../../src/db/queries/community/work-thread";
+import { computeRetainedMetaWindow } from "../../src/db/queries/community/work-thread-meta-retention";
+import * as messageQueries from "../../src/db/queries/community/message";
 import * as channelQueries from "../../src/db/queries/community/channel";
 import * as membersResolver from "../../src/db/queries/community/members-resolver";
 import * as dmQueries from "../../src/db/queries/community/dm";
@@ -1357,5 +1362,495 @@ describe("work threads on migrated SQLite", () => {
     const emptyToday = await workThread.getWorkThreadDailyUsage(db, "owner", { days: 1, now: nextDayNow });
     expect(emptyToday.days).toEqual([]);
     expect(emptyToday.totals).toEqual({ input: 0, output: 0, cache: 0, activeMs: 0 });
+  });
+
+  it("computes retained work-turn meta windows safely across malformed inputs, duplicates, and boundary overflow", () => {
+    expect(computeRetainedMetaWindow(null, "m1", 3)).toEqual({ nextIds: ["m1"], evictedIds: [] });
+    expect(computeRetainedMetaWindow("{bad-json", "m1", 3)).toEqual({ nextIds: ["m1"], evictedIds: [] });
+    expect(computeRetainedMetaWindow('{"not":"array"}', "m1", 3)).toEqual({ nextIds: ["m1"], evictedIds: [] });
+    expect(computeRetainedMetaWindow(JSON.stringify(["m1", "", 42, null, "m1", "m2"]), "m3", 3)).toEqual({
+      nextIds: ["m1", "m2", "m3"],
+      evictedIds: [],
+    });
+
+    // Re-inserting an existing ID moves it to the newest tail without evicting.
+    expect(computeRetainedMetaWindow(JSON.stringify(["m1", "m2", "m3"]), "m1", 3)).toEqual({
+      nextIds: ["m2", "m3", "m1"],
+      evictedIds: [],
+    });
+
+    // Exact overflow evicts oldest ID(s) in FIFO order.
+    expect(computeRetainedMetaWindow(JSON.stringify(["m1", "m2", "m3"]), "m4", 3)).toEqual({
+      nextIds: ["m2", "m3", "m4"],
+      evictedIds: ["m1"],
+    });
+    expect(computeRetainedMetaWindow(JSON.stringify(["m1", "m2", "m3", "m4"]), "m5", 3)).toEqual({
+      nextIds: ["m3", "m4", "m5"],
+      evictedIds: ["m1", "m2"],
+    });
+  });
+
+  it("retains heavy workTurn blocks for the newest 64 AI turns on completeWorkTurn and prunes only blocks on turn 65+", async () => {
+    const { db } = database;
+    const thread = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "claude",
+      model: "claude-sonnet-4-6",
+      effort: "high",
+    });
+
+    const makeRichBlocks = (index: number): WorkTurnBlock[] => [
+      { kind: "reasoning", text: `Reasoning for turn ${index}` },
+      {
+        kind: "tool_call",
+        callId: `call_${index}`,
+        name: "Edit",
+        category: "edit",
+        target: `src/file-${index}.ts`,
+        diff: { added: 3, removed: 1, preview: `+line ${index}` },
+        outputPreview: `edited ${index}`,
+        status: "completed",
+        durationMs: 25,
+      },
+      { kind: "text", text: `Final answer ${index}` },
+    ];
+
+    const assistantIds: string[] = [];
+
+    // Interleave human user messages and 64 AI turns with non-empty blocks.
+    for (let i = 1; i <= WORK_THREAD_MAX_RETAINED_TURN_META; i += 1) {
+      await messageQueries.createMessage(db, {
+        authorId: "owner",
+        authorKind: "human",
+        channelId: thread.channelId,
+        content: `User prompt ${i}`,
+        type: "default",
+      });
+      await workThread.startWorkTurn(db, {
+        channelId: thread.channelId,
+        ownerUserId: "owner",
+        turnId: `turn_cap_${i}`,
+      });
+      const status = i === 5 ? "failed" : i === 6 ? "interrupted" : "completed";
+      const finalText = i === 3 || i === 5 || i === 6 ? "" : i === 7 ? "\n\n\t " : `Final answer ${i}`;
+      const completed = await workThread.completeWorkTurn(db, {
+        channelId: thread.channelId,
+        machineId: "mach-1",
+        turnId: `turn_cap_${i}`,
+        status,
+        finalText,
+        resolvedModel: "claude-sonnet-4-6",
+        resolvedEffort: "high",
+        ...(i === 5 ? { error: "CLI crashed" } : {}),
+        usage: { inputTokens: 100 + i, outputTokens: 20 + i },
+        blocks: i === 4 ? [] : makeRichBlocks(i),
+      });
+      expect(completed && !completed.isDuplicate).toBe(true);
+      if (completed && !completed.isDuplicate) {
+        assistantIds.push(completed.message.id);
+      }
+    }
+
+    // All 64 AI turns keep full blocks; human messages consumed 0 slots; summary never leaks internal column.
+    const metaAfter64 = await db
+      .select({ metaMessageIdsJson: workThreadMeta.metaMessageIdsJson })
+      .from(workThreadMeta)
+      .where(eq(workThreadMeta.channelId, thread.channelId));
+    expect(JSON.parse(metaAfter64[0]!.metaMessageIdsJson)).toEqual(assistantIds);
+    const listedSummary = await workThread.listWorkThreadsForOwner(db, "owner");
+    expect("metaMessageIdsJson" in listedSummary[0]!).toBe(false);
+
+    const readRawMessage = async (messageId: string) => {
+      const rows = await db
+        .select({
+          id: communityMessage.id,
+          seq: communityMessage.seq,
+          content: communityMessage.content,
+          embeds: communityMessage.embeds,
+          deletedAt: communityMessage.deletedAt,
+        })
+        .from(communityMessage)
+        .where(eq(communityMessage.id, messageId));
+      const row = rows[0];
+      expect(row).toBeDefined();
+      return row!;
+    };
+
+    const readParsedWorkTurn = async (messageId: string) => {
+      const row = await readRawMessage(messageId);
+      const rawEmbeds = JSON.parse(row.embeds!) as unknown[];
+      expect(rawEmbeds).toHaveLength(1);
+      return { content: row.content, deletedAt: row.deletedAt, embed: WorkTurnEmbedSchema.parse(rawEmbeds[0]) };
+    };
+
+    expect((await readParsedWorkTurn(assistantIds[0]!)).embed.blocks).toHaveLength(3);
+    expect((await readParsedWorkTurn(assistantIds[63]!)).embed.blocks).toHaveLength(3);
+
+    // An AI turn with blocks: [] and no usage MUST NOT consume a slot or evict turn 1.
+    await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_cap_empty_blocks",
+    });
+    const emptyBlocksTurn = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_cap_empty_blocks",
+      status: "completed",
+      finalText: "Plain answer without blocks",
+      blocks: [],
+    });
+    expect(emptyBlocksTurn && !emptyBlocksTurn.isDuplicate).toBe(true);
+    expect((await readParsedWorkTurn(assistantIds[0]!)).embed.blocks).toHaveLength(3);
+
+    // Turn 65 evicts turn 1 (completed with non-empty content): keeps content + ~155B shell, strips usage, deletedAt stays null.
+    await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_cap_65",
+    });
+    const turn65 = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_cap_65",
+      status: "completed",
+      finalText: "Final answer 65",
+      resolvedModel: "claude-sonnet-4-6",
+      resolvedEffort: "high",
+      usage: { inputTokens: 165, outputTokens: 85 },
+      blocks: makeRichBlocks(65),
+    });
+    expect(turn65 && !turn65.isDuplicate).toBe(true);
+    const msg65Id = turn65 && !turn65.isDuplicate ? turn65.message.id : "";
+
+    const evictedTurn1 = await readParsedWorkTurn(assistantIds[0]!);
+    expect(evictedTurn1.content).toBe("Final answer 1");
+    expect(evictedTurn1.deletedAt).toBeNull();
+    expect(evictedTurn1.embed).toEqual({
+      kind: "work_turn",
+      turnId: "turn_cap_1",
+      runtime: "claude",
+      model: "claude-sonnet-4-6",
+      effort: "high",
+      status: "completed",
+      error: null,
+      blocks: [],
+    });
+    expect("usage" in evictedTurn1.embed).toBe(false);
+    expect((await readParsedWorkTurn(assistantIds[1]!)).embed.blocks).toHaveLength(3);
+    expect((await readParsedWorkTurn(assistantIds[1]!)).embed.usage).toEqual({ inputTokens: 102, outputTokens: 22 });
+    expect((await readParsedWorkTurn(msg65Id)).embed.blocks).toHaveLength(3);
+
+    // Replaying turn 65 (duplicate clientNonce) MUST NOT falsely evict turn 2.
+    const replay65 = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_cap_65",
+      status: "completed",
+      finalText: "Final answer 65",
+      blocks: makeRichBlocks(65),
+    });
+    expect(replay65?.isDuplicate).toBe(true);
+    expect((await readParsedWorkTurn(assistantIds[1]!)).embed.blocks).toHaveLength(3);
+
+    // Deleting turn 2 before turn 66 arrives MUST allow turn 66 to settle cleanly with 0 errors.
+    await db.delete(communityMessage).where(eq(communityMessage.id, assistantIds[1]!)).run();
+    await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_cap_66",
+    });
+    const turn66 = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_cap_66",
+      status: "completed",
+      finalText: "Final answer 66",
+      blocks: makeRichBlocks(66),
+    });
+    expect(turn66 && !turn66.isDuplicate).toBe(true);
+    const msg66Id = turn66 && !turn66.isDuplicate ? turn66.message.id : "";
+    expect(await db.select().from(communityMessage).where(eq(communityMessage.id, assistantIds[1]!))).toHaveLength(0);
+    expect((await readParsedWorkTurn(assistantIds[2]!)).embed.blocks).toHaveLength(3);
+    expect((await readParsedWorkTurn(msg66Id)).embed.blocks).toHaveLength(3);
+
+    // Turn 67 (blocks: [] + usage) consumes a slot and evicts turn 3 (completed tool-only turn with content = ""):
+    // turn 3 gets embeds = NULL + soft-deleted (deletedAt !== null) so it hides cleanly without FK cascade.
+    await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_cap_67_usage_only",
+    });
+    const turn67UsageOnly = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_cap_67_usage_only",
+      status: "completed",
+      finalText: "Usage-only answer 67",
+      usage: { inputTokens: 167, outputTokens: 87 },
+      blocks: [],
+    });
+    expect(turn67UsageOnly && !turn67UsageOnly.isDuplicate).toBe(true);
+    const evictedTurn3 = await readRawMessage(assistantIds[2]!);
+    expect(evictedTurn3.embeds).toBeNull();
+    expect(evictedTurn3.deletedAt).not.toBeNull();
+    expect(await messageQueries.getMessageIdentityByChannelAndSeq(db, { channelId: thread.channelId }, evictedTurn3.seq)).toBeNull();
+    const listedAll = await messageQueries.listMessages(db, { channelId: thread.channelId, limit: 200 });
+    const listedTurn3 = listedAll.find((m) => m.id === assistantIds[2]!);
+    expect(listedTurn3?.deletedAt).not.toBeNull();
+    expect(listedTurn3?.embeds).toBeUndefined();
+
+    // Turn 68 evicts turn 4 (blocks: [] + usage, non-empty content) -> strips usage, keeps shell and deletedAt: null.
+    expect((await readParsedWorkTurn(assistantIds[3]!)).embed.usage).toEqual({ inputTokens: 104, outputTokens: 24 });
+    await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_cap_68",
+    });
+    const turn68 = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_cap_68",
+      status: "completed",
+      finalText: "Final answer 68",
+      blocks: makeRichBlocks(68),
+    });
+    expect(turn68 && !turn68.isDuplicate).toBe(true);
+    const evictedTurn4 = await readParsedWorkTurn(assistantIds[3]!);
+    expect(evictedTurn4.content).toBe("Final answer 4");
+    expect(evictedTurn4.deletedAt).toBeNull();
+    expect(evictedTurn4.embed).toEqual({
+      kind: "work_turn",
+      turnId: "turn_cap_4",
+      runtime: "claude",
+      model: "claude-sonnet-4-6",
+      effort: "high",
+      status: "completed",
+      error: null,
+      blocks: [],
+    });
+    expect("usage" in evictedTurn4.embed).toBe(false);
+
+    // Turn 69, 70 & 71 evict empty-content failed (turn 5), interrupted (turn 6),
+    // and whitespace-only ("\n\n\t ") completed (turn 7):
+    // failed/interrupted keep ~155B shell with deletedAt: null; whitespace-only completed gets soft-deleted.
+    for (const n of [69, 70, 71]) {
+      await workThread.startWorkTurn(db, {
+        channelId: thread.channelId,
+        ownerUserId: "owner",
+        turnId: `turn_cap_${n}`,
+      });
+      const done = await workThread.completeWorkTurn(db, {
+        channelId: thread.channelId,
+        machineId: "mach-1",
+        turnId: `turn_cap_${n}`,
+        status: "completed",
+        finalText: `Final answer ${n}`,
+        blocks: makeRichBlocks(n),
+      });
+      expect(done && !done.isDuplicate).toBe(true);
+    }
+
+    const evictedTurn5 = await readParsedWorkTurn(assistantIds[4]!);
+    expect(evictedTurn5.content).toBe("");
+    expect(evictedTurn5.deletedAt).toBeNull();
+    expect(evictedTurn5.embed).toEqual({
+      kind: "work_turn",
+      turnId: "turn_cap_5",
+      runtime: "claude",
+      model: "claude-sonnet-4-6",
+      effort: "high",
+      status: "failed",
+      error: "CLI crashed",
+      blocks: [],
+    });
+    expect("usage" in evictedTurn5.embed).toBe(false);
+
+    const evictedTurn6 = await readParsedWorkTurn(assistantIds[5]!);
+    expect(evictedTurn6.content).toBe("");
+    expect(evictedTurn6.deletedAt).toBeNull();
+    expect(evictedTurn6.embed).toEqual({
+      kind: "work_turn",
+      turnId: "turn_cap_6",
+      runtime: "claude",
+      model: "claude-sonnet-4-6",
+      effort: "high",
+      status: "interrupted",
+      error: null,
+      blocks: [],
+    });
+    expect("usage" in evictedTurn6.embed).toBe(false);
+
+    const evictedTurn7 = await readRawMessage(assistantIds[6]!);
+    expect(evictedTurn7.content).toBe("\n\n\t ");
+    expect(evictedTurn7.embeds).toBeNull();
+    expect(evictedTurn7.deletedAt).not.toBeNull();
+  });
+
+  it("enforces the 64-AI-turn blocks cap on reconcileUnsyncedLocalWorkTurn with full replay and empty-payload safety", async () => {
+    const { db } = database;
+    const thread = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      runtime: "codex-app",
+      model: "gpt-5.4",
+      effort: "medium",
+    });
+
+    const assistantIds: string[] = [];
+    for (let i = 1; i <= WORK_THREAD_MAX_RETAINED_TURN_META; i += 1) {
+      const res = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+        channelId: thread.channelId,
+        machineId: "mach-1",
+        turnId: `local_cap_${i}`,
+        status: "completed",
+        finalText: i === 2 ? "" : `Local answer ${i}`,
+        resolvedModel: "gpt-5.4",
+        resolvedEffort: "medium",
+        usage: { inputTokens: 200 + i, outputTokens: 40 + i },
+        blocks: [
+          { kind: "reasoning", text: `Local thought ${i}` },
+          {
+            kind: "tool_call",
+            callId: `local_call_${i}`,
+            name: "Bash",
+            category: "command",
+            target: `echo ${i}`,
+            outputPreview: `out ${i}`,
+            status: "completed",
+          },
+          { kind: "text", text: `Local answer ${i}` },
+        ],
+        localOrigin: { prompt: `Local prompt ${i}`, clientNonce: `local-user-cap-${i}` },
+      });
+      expect(res && !res.alreadyPersisted).toBe(true);
+      if (res && !res.alreadyPersisted && res.assistantMessage) {
+        assistantIds.push(res.assistantMessage.id);
+      }
+    }
+    expect(assistantIds).toHaveLength(WORK_THREAD_MAX_RETAINED_TURN_META);
+
+    const readRaw = async (messageId: string) => {
+      const rows = await db
+        .select({
+          content: communityMessage.content,
+          embeds: communityMessage.embeds,
+          deletedAt: communityMessage.deletedAt,
+        })
+        .from(communityMessage)
+        .where(eq(communityMessage.id, messageId));
+      return rows[0]!;
+    };
+
+    const readParsed = async (messageId: string) => {
+      const row = await readRaw(messageId);
+      return { content: row.content, deletedAt: row.deletedAt, embed: WorkTurnEmbedSchema.parse(JSON.parse(row.embeds!)[0]) };
+    };
+
+    // Empty-assistant Local-Win turn (!hasAssistantPayload) and blocks: [] turn MUST NOT evict turn 1.
+    const noAssistantPayload = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "local_cap_no_assistant",
+      status: "interrupted",
+      finalText: "",
+      blocks: [],
+      localOrigin: { prompt: "Interrupted prompt", clientNonce: "local-user-cap-empty-1" },
+    });
+    expect(noAssistantPayload && !noAssistantPayload.alreadyPersisted && noAssistantPayload.assistantMessage === null).toBe(true);
+    expect((await readParsed(assistantIds[0]!)).embed.blocks).toHaveLength(3);
+
+    const emptyBlocksAssistant = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "local_cap_empty_blocks",
+      status: "completed",
+      finalText: "Text-only local answer",
+      blocks: [],
+      localOrigin: { prompt: "Text-only prompt", clientNonce: "local-user-cap-empty-2" },
+    });
+    expect(emptyBlocksAssistant && !emptyBlocksAssistant.alreadyPersisted && emptyBlocksAssistant.assistantMessage !== null).toBe(true);
+    expect((await readParsed(assistantIds[0]!)).embed.blocks).toHaveLength(3);
+
+    // Local-Win turn 65 evicts turn 1 (completed with non-empty content): keeps envelope + content, strips usage, deletedAt: null.
+    const turn65 = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "local_cap_65",
+      status: "completed",
+      finalText: "Local answer 65",
+      resolvedModel: "gpt-5.4",
+      resolvedEffort: "medium",
+      usage: { inputTokens: 265, outputTokens: 105 },
+      blocks: [{ kind: "reasoning", text: "Thought 65" }, { kind: "text", text: "Local answer 65" }],
+      localOrigin: { prompt: "Local prompt 65", clientNonce: "local-user-cap-65" },
+    });
+    expect(turn65 && !turn65.alreadyPersisted).toBe(true);
+    const msg65Id = turn65 && !turn65.alreadyPersisted && turn65.assistantMessage ? turn65.assistantMessage.id : "";
+
+    const evictedTurn1 = await readParsed(assistantIds[0]!);
+    expect(evictedTurn1.content).toBe("Local answer 1");
+    expect(evictedTurn1.deletedAt).toBeNull();
+    expect(evictedTurn1.embed).toEqual({
+      kind: "work_turn",
+      turnId: "local_cap_1",
+      runtime: "codex-app",
+      model: "gpt-5.4",
+      effort: "medium",
+      status: "completed",
+      error: null,
+      blocks: [],
+    });
+    expect("usage" in evictedTurn1.embed).toBe(false);
+    expect((await readParsed(assistantIds[1]!)).embed.blocks).toHaveLength(3);
+    expect((await readParsed(assistantIds[1]!)).embed.usage).toEqual({ inputTokens: 202, outputTokens: 42 });
+    expect((await readParsed(msg65Id)).embed.blocks).toHaveLength(2);
+
+    // Replaying Local-Win turn 65 MUST return alreadyPersisted=true and NEVER evict turn 2.
+    const replay65 = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "local_cap_65",
+      status: "completed",
+      finalText: "Local answer 65",
+      blocks: [{ kind: "reasoning", text: "Thought 65" }, { kind: "text", text: "Local answer 65" }],
+      localOrigin: { prompt: "Local prompt 65", clientNonce: "local-user-cap-65" },
+    });
+    expect(replay65?.alreadyPersisted).toBe(true);
+    expect((await readParsed(assistantIds[1]!)).embed.blocks).toHaveLength(3);
+
+    // Drain multi-item overflow cleanly if a prior concurrent race left > 64 entries in meta_message_ids_json.
+    // Turn 2 is an empty-content completed tool-only Local-Win turn -> soft-deleted (embeds = null, deletedAt !== null).
+    const currentMetaRows = await db
+      .select({ metaMessageIdsJson: workThreadMeta.metaMessageIdsJson })
+      .from(workThreadMeta)
+      .where(eq(workThreadMeta.channelId, thread.channelId));
+    const expandedIds = [assistantIds[0]!, ...(JSON.parse(currentMetaRows[0]!.metaMessageIdsJson) as string[])];
+    await db
+      .update(workThreadMeta)
+      .set({ metaMessageIdsJson: JSON.stringify(expandedIds) })
+      .where(eq(workThreadMeta.channelId, thread.channelId))
+      .run();
+
+    const turn66 = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "local_cap_66",
+      status: "completed",
+      finalText: "Local answer 66",
+      blocks: [{ kind: "text", text: "Local answer 66" }],
+      localOrigin: { prompt: "Local prompt 66", clientNonce: "local-user-cap-66" },
+    });
+    expect(turn66 && !turn66.alreadyPersisted).toBe(true);
+    const evictedTurn2 = await readRaw(assistantIds[1]!);
+    expect(evictedTurn2.embeds).toBeNull();
+    expect(evictedTurn2.deletedAt).not.toBeNull();
+    expect((await readParsed(assistantIds[2]!)).embed.blocks).toHaveLength(3);
+    const metaAfterDrain = await db
+      .select({ metaMessageIdsJson: workThreadMeta.metaMessageIdsJson })
+      .from(workThreadMeta)
+      .where(eq(workThreadMeta.channelId, thread.channelId));
+    expect((JSON.parse(metaAfterDrain[0]!.metaMessageIdsJson) as string[])).toHaveLength(
+      WORK_THREAD_MAX_RETAINED_TURN_META,
+    );
   });
 });

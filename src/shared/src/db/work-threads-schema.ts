@@ -64,6 +64,7 @@ export const workThreadMeta = sqliteTable(
     queuedJson: text("queued_json"),
     lastUsageJson: text("last_usage_json"),
     totalUsageJson: text("total_usage_json"),
+    metaMessageIdsJson: text("meta_message_ids_json").notNull().default("[]"),
     createdAt: text("created_at").notNull().$defaultFn(() => new Date().toISOString()),
     updatedAt: text("updated_at").notNull().$defaultFn(() => new Date().toISOString()),
   },

@@ -18,7 +18,7 @@ function approvalInput(overrides: Partial<WorkPendingInput> = {}): WorkPendingIn
 }
 
 describe("WorkPendingInputCard", () => {
-  it("renders offline disabledHint and disables option buttons and free-text submission", async () => {
+  it("renders offline disabledHint, disables option buttons, and never renders a duplicate fake text composer inside the card", () => {
     const onRespond = vi.fn()
     const view = render(
       <WorkPendingInputCard
@@ -32,14 +32,14 @@ describe("WorkPendingInputCard", () => {
     expect(view.getByText("Machine offline")).toBeInTheDocument()
     const approveBtn = view.getByTestId("work-pending-option-approve")
     const denyBtn = view.getByTestId("work-pending-option-deny")
-    const input = view.getByTestId("work-pending-input-text") as HTMLInputElement
     expect(approveBtn).toBeDisabled()
     expect(denyBtn).toBeDisabled()
-    expect(input).toBeDisabled()
+    // Free-text replies route through the real bottom Composer — ZERO duplicate <input> inside the card
+    expect(view.queryByTestId("work-pending-input-text")).toBeNull()
+    expect(view.queryByTestId("work-pending-feedback-button")).toBeNull()
+    expect(view.container.querySelector("input, textarea")).toBeNull()
 
     fireEvent.click(approveBtn)
-    fireEvent.change(input, { target: { value: "Wait for reconnect" } })
-    fireEvent.keyDown(input, { key: "Enter" })
     expect(onRespond).not.toHaveBeenCalled()
   })
 
@@ -81,22 +81,20 @@ describe("WorkPendingInputCard", () => {
 
     expect(planView.getByTestId("work-pending-option-approve")).toHaveTextContent("Approve plan")
     expect(planView.getByTestId("work-pending-option-reject")).toHaveTextContent("Reject plan")
+    expect(planView.container.querySelector("input, textarea")).toBeNull()
 
-    // Pressing Enter in plan feedback input submits approved: false with text
-    const feedbackInput = planView.getByTestId("work-pending-input-text")
-    fireEvent.change(feedbackInput, { target: { value: "Keep existing route names" } })
     await act(async () => {
-      fireEvent.keyDown(feedbackInput, { key: "Enter" })
+      fireEvent.click(planView.getByTestId("work-pending-option-approve"))
     })
     expect(onPlanRespond).toHaveBeenCalledWith({
       requestId: "req_plan_1",
       turnId: "turn_1",
-      approved: false,
-      text: "Keep existing route names",
+      optionId: "approve",
+      approved: true,
     })
   })
 
-  it("supports multi-select toggle, deselect, and Enter free-text submission for questions", async () => {
+  it("supports multi-select toggle and option submission for questions without a duplicate text input", async () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
     const view = render(
       <WorkPendingInputCard
@@ -114,11 +112,12 @@ describe("WorkPendingInputCard", () => {
       />,
     )
 
+    expect(view.container.querySelector("input, textarea")).toBeNull()
     const webOpt = view.getByTestId("work-pending-option-web")
+    const desktopOpt = view.getByTestId("work-pending-option-desktop")
     const submitBtn = view.getByTestId("work-pending-submit-button")
     expect(submitBtn).toBeDisabled()
 
-    // Select then deselect option -> submit button disables again
     fireEvent.click(webOpt)
     expect(webOpt).toHaveAttribute("aria-pressed", "true")
     expect(submitBtn).not.toBeDisabled()
@@ -127,18 +126,49 @@ describe("WorkPendingInputCard", () => {
     expect(webOpt).toHaveAttribute("aria-pressed", "false")
     expect(submitBtn).toBeDisabled()
 
-    // Re-select + type custom answer + press Enter submits combined answer
     fireEvent.click(webOpt)
-    const input = view.getByTestId("work-pending-input-text")
-    fireEvent.change(input, { target: { value: "Include mobile check" } })
+    fireEvent.click(desktopOpt)
     await act(async () => {
-      fireEvent.keyDown(input, { key: "Enter" })
+      fireEvent.click(submitBtn)
     })
     expect(onRespond).toHaveBeenCalledWith({
       requestId: "req_q_1",
       turnId: "turn_1",
       optionId: "web",
-      text: "Web\nInclude mobile check",
+      text: "Web\nDesktop",
     })
+  })
+
+  it("enforces >=44px mobile touch targets on option buttons", () => {
+    const view = render(
+      <WorkPendingInputCard
+        pendingInput={approvalInput({ kind: "approval", allowFreeText: true, options: [] })}
+        onRespond={vi.fn()}
+      />,
+    )
+    expect(view.getByTestId("work-pending-option-approve").className).toContain("min-h-11")
+    expect(view.getByTestId("work-pending-option-deny").className).toContain("min-h-11")
+  })
+
+  it("applies GPU entrance animation class and remounts the card cleanly when pendingInput.requestId changes", () => {
+    const onRespond = vi.fn()
+    const view = render(
+      <WorkPendingInputCard
+        pendingInput={approvalInput({ requestId: "req_a", title: "First approval" })}
+        onRespond={onRespond}
+      />,
+    )
+    const firstCard = view.getByTestId("work-pending-input-card")
+    expect(firstCard.classList.contains("alook-work-card-enter")).toBe(true)
+
+    view.rerender(
+      <WorkPendingInputCard
+        pendingInput={approvalInput({ requestId: "req_b", title: "Second approval" })}
+        onRespond={onRespond}
+      />,
+    )
+    const secondCard = view.getByTestId("work-pending-input-card")
+    expect(secondCard.classList.contains("alook-work-card-enter")).toBe(true)
+    expect(secondCard).not.toBe(firstCard)
   })
 })

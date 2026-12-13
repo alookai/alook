@@ -1,7 +1,7 @@
 "use client"
 
 import { messagePreviewText } from "@alook/shared"
-import { runtimeLabel } from "@/lib/community/bots/runtime-label"
+import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
 import type { ImagePreview } from "@/lib/community/models/message"
 import { withImageGallery } from "../media/image-preview-gallery"
 import { isConversationAccessError } from "@/lib/community/navigation/conversation-read"
@@ -271,7 +271,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     const message = visibleMessages.find((item) => item.id === messageId)
     if (!message || message.failed) return null
     const authorName = message.workTurn
-      ? runtimeLabel(message.workTurn.runtime)
+      ? compactRuntimeLabel(message.workTurn.runtime)
       : message.authorName
         || (message.authorId ? resolveUserName?.(message.authorId) : undefined)
         || "Deleted user"

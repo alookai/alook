@@ -127,6 +127,7 @@ export function WorkMachineLabel({
     <span
       data-slot="work-machine-label"
       data-online={online || undefined}
+      title={dotOnly ? `${label} (${online ? "online" : "offline"})` : label}
       className={cn("inline-flex min-w-0 items-center gap-1.5 font-mono text-xs text-muted-foreground", className)}
     >
       <span

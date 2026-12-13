@@ -136,4 +136,14 @@ describe("MeWorkThreadsRoute remembered work thread lifecycle", () => {
     clearAccountLocalStorage("user-1")
     expect(getLastWorkThreadId()).toBeNull()
   })
+
+  it("renders the Pointer icon in both the Threads header and empty state with concise <=20-word copy", () => {
+    mocks.threads = []
+    const view = render(<MeWorkThreadsRoute channelId={null} routeCommitted />)
+    expect(view.container.querySelector("[data-channel-header-icon] svg.lucide-pointer")).not.toBeNull()
+    expect(view.container.querySelector('[data-slot="empty-state-icon"] svg.lucide-pointer')).not.toBeNull()
+    const desc = view.container.querySelector('[data-slot="empty-state"] p')!
+    const wordCount = desc.textContent!.trim().split(/\s+/).length
+    expect(wordCount).toBeLessThanOrEqual(20)
+  })
 })

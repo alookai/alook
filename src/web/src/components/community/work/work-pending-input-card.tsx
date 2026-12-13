@@ -4,9 +4,10 @@ import { memo, useRef, useState } from "react"
 import type { WorkPendingInput, WorkPendingInputOption } from "@alook/shared"
 import { ClipboardCheck, ShieldAlert } from "lucide-react"
 import { Check, CircleHelp } from "@/components/icons/lucide"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
 
 export type WorkPendingInputResponse = {
@@ -44,7 +45,6 @@ export const WorkPendingInputCard = memo(function WorkPendingInputCard({
   onRespond: (payload: WorkPendingInputResponse) => Promise<void> | void
 }) {
   const [selectedOptionIds, setSelectedOptionIds] = useState<string[]>([])
-  const [freeText, setFreeText] = useState("")
   const [submitted, setSubmitted] = useState(false)
   const [localSubmitting, setLocalSubmitting] = useState(false)
   const [sendingActionId, setSendingActionId] = useState<string | null>(null)
@@ -52,7 +52,6 @@ export const WorkPendingInputCard = memo(function WorkPendingInputCard({
 
   const busy = submitting || localSubmitting || submitted
   const controlsDisabled = disabled || busy
-  const trimmedText = freeText.trim()
 
   const sendPayload = async (
     partial: Omit<WorkPendingInputResponse, "requestId" | "turnId">,
@@ -86,15 +85,11 @@ export const WorkPendingInputCard = memo(function WorkPendingInputCard({
 
   const submitQuestion = () => {
     const selectedOptions = pendingInput.options.filter((o) => selectedOptionIds.includes(o.id))
-    if (selectedOptions.length === 0 && !trimmedText) return
-    const combinedParts = [
-      ...selectedOptions.map((o) => o.label),
-      ...(trimmedText ? [trimmedText] : []),
-    ]
+    if (selectedOptions.length === 0) return
     void sendPayload(
       {
-        ...(selectedOptions[0] ? { optionId: selectedOptions[0].id } : {}),
-        text: combinedParts.join("\n"),
+        optionId: selectedOptions[0]!.id,
+        text: selectedOptions.map((o) => o.label).join("\n"),
       },
       "__question__",
     )
@@ -106,11 +101,6 @@ export const WorkPendingInputCard = memo(function WorkPendingInputCard({
       : pendingInput.kind === "plan"
         ? { Icon: ClipboardCheck, label: "Plan ready" }
         : { Icon: CircleHelp, label: "Question" }
-
-  const showFreeText =
-    pendingInput.kind === "approval"
-      ? Boolean(pendingInput.allowFreeText)
-      : pendingInput.allowFreeText !== false
 
   const effectiveOptions: readonly WorkPendingInputOption[] =
     pendingInput.options.length > 0
@@ -127,29 +117,35 @@ export const WorkPendingInputCard = memo(function WorkPendingInputCard({
             ]
           : []
 
-  const canSubmitQuestion = selectedOptionIds.length > 0 || trimmedText.length > 0
-
   return (
-    <div className="pointer-events-auto mb-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)">
+    <div className="mb-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)">
       <Card
+        key={pendingInput.requestId}
         size="sm"
         data-testid="work-pending-input-card"
         data-kind={pendingInput.kind}
-        className="gap-2 border-warning/40 bg-card py-2.5 shadow-(--e1)"
+        className="alook-work-card-enter gap-1.5 border border-warning/35 bg-card py-2.5 ring-0 shadow-(--e1)"
       >
         <CardContent className="flex flex-col gap-2 px-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
-              <kindMeta.Icon className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
-              <span className="text-xs font-semibold text-warning">{kindMeta.label}</span>
+              <span
+                aria-hidden="true"
+                className="grid size-5 shrink-0 place-items-center rounded-md bg-warning/15 text-warning"
+              >
+                <kindMeta.Icon className="size-3" />
+              </span>
+              <span className="text-xs font-semibold text-foreground">{kindMeta.label}</span>
               {pendingInput.toolName && (
-                <span className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                <Badge variant="secondary" className="h-5 px-1.5 font-mono text-xs font-normal text-muted-foreground">
                   {pendingInput.toolName}
-                </span>
+                </Badge>
               )}
             </div>
             {disabledHint ? (
-              <span className="text-xs text-muted-foreground">{disabledHint}</span>
+              <Badge variant="outline" className="h-5 px-1.5 text-xs text-muted-foreground">
+                {disabledHint}
+              </Badge>
             ) : submitted ? (
               <span className="text-xs text-muted-foreground">Response sent…</span>
             ) : null}
@@ -158,20 +154,22 @@ export const WorkPendingInputCard = memo(function WorkPendingInputCard({
           <div className="space-y-1">
             <p className="text-sm font-medium leading-snug text-foreground">{pendingInput.title}</p>
             {pendingInput.description && (
-              <p className="whitespace-pre-wrap wrap-break-word text-xs leading-relaxed text-muted-foreground">
+              <p className="line-clamp-2 whitespace-pre-wrap wrap-break-word text-xs leading-relaxed text-muted-foreground">
                 {pendingInput.description}
               </p>
             )}
             {pendingInput.target && (
-              <pre className="overflow-x-auto scrollbar-none rounded-md border border-border/70 bg-muted/50 px-2.5 py-1.5 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-break-word text-foreground/90">
-                {pendingInput.target}
-              </pre>
+              <ScrollArea className="max-h-24 rounded-lg border border-border/75 bg-muted/45">
+                <pre className="px-2.5 py-1.5 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-break-word text-foreground/90">
+                  {pendingInput.target}
+                </pre>
+              </ScrollArea>
             )}
           </div>
 
           {pendingInput.kind === "question" ? (
-            <div className="flex flex-col gap-2">
-              {effectiveOptions.length > 0 && (
+            effectiveOptions.length > 0 ? (
+              <div className="flex flex-col gap-2">
                 <div className="flex flex-col gap-1.5" role="group" aria-label={pendingInput.title}>
                   {effectiveOptions.map((opt) => {
                     const selected = selectedOptionIds.includes(opt.id)
@@ -184,10 +182,10 @@ export const WorkPendingInputCard = memo(function WorkPendingInputCard({
                         data-testid={`work-pending-option-${opt.id}`}
                         onClick={() => toggleQuestionOption(opt.id)}
                         className={cn(
-                          "flex min-h-10 w-full items-start gap-2 rounded-md border px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-8 sm:py-1.5",
+                          "flex min-h-11 w-full items-start gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-8 sm:py-1.5",
                           selected
-                            ? "border-primary bg-primary/10 text-foreground"
-                            : "border-border/70 bg-background/60 text-foreground hover:bg-accent/50",
+                            ? "border-primary/60 bg-primary/10 text-foreground"
+                            : "border-border/75 bg-background/60 text-foreground hover:bg-accent/55",
                         )}
                       >
                         <span
@@ -213,101 +211,46 @@ export const WorkPendingInputCard = memo(function WorkPendingInputCard({
                     )
                   })}
                 </div>
-              )}
-
-              <div className="flex flex-wrap items-center gap-2">
-                {showFreeText && (
-                  <Input
-                    value={freeText}
-                    disabled={controlsDisabled}
-                    data-testid="work-pending-input-text"
-                    placeholder={effectiveOptions.length > 0 ? "Add a custom answer…" : "Type your answer…"}
-                    aria-label="Custom answer"
-                    onChange={(e) => setFreeText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && canSubmitQuestion && !controlsDisabled) {
-                        e.preventDefault()
-                        submitQuestion()
-                      }
-                    }}
-                    className="h-9 min-w-40 flex-1 text-xs sm:h-8"
-                  />
-                )}
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={!canSubmitQuestion || controlsDisabled}
-                  data-testid="work-pending-submit-button"
-                  onClick={submitQuestion}
-                  className="h-9 shrink-0 px-3 text-xs sm:h-8"
-                >
-                  {sendingActionId === "__question__" || (submitting && sendingActionId === null)
-                    ? "Sending…"
-                    : "Send answer"}
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                {effectiveOptions.map((opt) => (
-                  <Button
-                    key={opt.id}
-                    type="button"
-                    size="sm"
-                    variant={optionButtonVariant(opt)}
-                    disabled={controlsDisabled}
-                    data-testid={`work-pending-option-${opt.id}`}
-                    onClick={() => {
-                      void sendPayload(
-                        {
-                          optionId: opt.id,
-                          approved: inferOptionApproved(opt),
-                          ...(trimmedText ? { text: trimmedText } : {}),
-                        },
-                        opt.id,
-                      )
-                    }}
-                    className="h-9 px-3 text-xs sm:h-8"
-                  >
-                    {sendingActionId === opt.id ? "Sending…" : opt.label}
-                  </Button>
-                ))}
-              </div>
-              {showFreeText && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <Input
-                    value={freeText}
-                    disabled={controlsDisabled}
-                    data-testid="work-pending-input-text"
-                    placeholder={pendingInput.kind === "plan" ? "Request changes or feedback…" : "Reply with instructions…"}
-                    aria-label={pendingInput.kind === "plan" ? "Plan feedback" : "Reply instructions"}
-                    onChange={(e) => setFreeText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && trimmedText && !controlsDisabled) {
-                        e.preventDefault()
-                        void sendPayload({ approved: false, text: trimmedText }, "__feedback__")
-                      }
-                    }}
-                    className="h-9 min-w-40 flex-1 text-xs sm:h-8"
-                  />
+                <div className="flex items-center justify-end">
                   <Button
                     type="button"
                     size="sm"
-                    variant="outline"
-                    disabled={!trimmedText || controlsDisabled}
-                    data-testid="work-pending-feedback-button"
-                    onClick={() => { void sendPayload({ approved: false, text: trimmedText }, "__feedback__") }}
-                    className="h-9 shrink-0 px-3 text-xs sm:h-8"
+                    disabled={selectedOptionIds.length === 0 || controlsDisabled}
+                    data-testid="work-pending-submit-button"
+                    onClick={submitQuestion}
+                    className="h-11 min-h-11 shrink-0 px-3 text-xs sm:h-7.5 sm:min-h-0"
                   >
-                    {sendingActionId === "__feedback__"
+                    {sendingActionId === "__question__" || (submitting && sendingActionId === null)
                       ? "Sending…"
-                      : pendingInput.kind === "plan"
-                        ? "Send feedback"
-                        : "Send reply"}
+                      : "Send answer"}
                   </Button>
                 </div>
-              )}
+              </div>
+            ) : null
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              {effectiveOptions.map((opt) => (
+                <Button
+                  key={opt.id}
+                  type="button"
+                  size="sm"
+                  variant={optionButtonVariant(opt)}
+                  disabled={controlsDisabled}
+                  data-testid={`work-pending-option-${opt.id}`}
+                  onClick={() => {
+                    void sendPayload(
+                      {
+                        optionId: opt.id,
+                        approved: inferOptionApproved(opt),
+                      },
+                      opt.id,
+                    )
+                  }}
+                  className="h-11 min-h-11 px-3 text-xs sm:h-7.5 sm:min-h-0"
+                >
+                  {sendingActionId === opt.id ? "Sending…" : opt.label}
+                </Button>
+              ))}
             </div>
           )}
         </CardContent>

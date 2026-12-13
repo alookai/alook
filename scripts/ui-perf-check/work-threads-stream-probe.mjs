@@ -704,6 +704,13 @@ export async function runWorkThreadsStreamingBurstProbe({
       })
       queuedPromptId = queueRes?.queuedPrompt?.id ?? null
 
+      const queuedToggle = page.locator('[data-testid="work-queued-toggle"]').first()
+      await queuedToggle.waitFor({ state: 'visible', timeout: 10000 })
+      if ((await queuedToggle.count()) === 0) {
+        throw new Error('[work-threads-probe] WorkQueuedPrompts toggle did not mount during work_threads_streaming')
+      }
+      await queuedToggle.click()
+
       const queuedStrip = page.locator('[data-testid="work-queued-prompts"]').first()
       await queuedStrip.waitFor({ state: 'visible', timeout: 10000 })
       if ((await queuedStrip.count()) === 0) {
@@ -739,6 +746,7 @@ export async function runWorkThreadsStreamingBurstProbe({
       } catch {}
       await page.locator('[data-testid="work-pending-input-card"]').first().waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {})
       await page.locator('[data-testid="work-queued-prompts"]').first().waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {})
+      await page.locator('[data-testid="work-queued-toggle"]').first().waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {})
       await settleFramesFn(page, 3)
     }
   }

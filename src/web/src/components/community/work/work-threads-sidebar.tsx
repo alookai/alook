@@ -27,7 +27,7 @@ import {
   useWorkThreadUnread,
   useWorkUndoAction,
 } from "@/hooks/community/use-work-threads-prefs"
-import { runtimeLabel } from "@/lib/community/bots/runtime-label"
+import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
 import { tid } from "@/lib/community/testids"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 import { toastApiError } from "@/lib/api/client"
@@ -292,6 +292,13 @@ function WorkThreadsSidebarBody({
     deleteProjectRef.current.mutate(projectId, { onError: (e) => toastApiError(e, "Failed to remove project") })
   }, [deleteProjectRef])
 
+  const handleRenameThread = useCallback((channelId: string, title: string) => {
+    updateThreadRef.current.mutate(
+      { channelId, title },
+      { onError: (error) => toastApiError(error, "Failed to rename thread") },
+    )
+  }, [updateThreadRef])
+
   const handleTogglePinThread = useCallback((thread: WorkThreadSummary) => {
     const nextPinned = !thread.pinnedAt
     updateThreadRef.current.mutate(
@@ -441,27 +448,27 @@ function WorkThreadsSidebarBody({
     const scope = thread.projectId
       ? (projectMap.get(thread.projectId)?.name ?? "Project")
       : "Scratch"
-    return `${scope} · ${runtimeLabel(thread.runtime)}`
+    return `${scope} · ${compactRuntimeLabel(thread.runtime)}`
   }, [projectMap])
 
   return (
     <aside data-testid={tid.workThreadsSidebar} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         data-slot="work-threads-sidebar-header"
-        className="flex h-12 shrink-0 items-center justify-between border-b border-border/40 px-3.5"
+        className="flex h-12 shrink-0 items-center justify-between border-b border-border/40 px-4"
       >
         <span className="truncate font-heading text-sm font-semibold tracking-tight text-foreground">
           Threads
         </span>
         <IconButton
           type="button"
-          variant="secondary"
+          variant="ghost"
           size="icon-xs"
           data-testid={tid.workThreadsNewButton}
           tooltip={defaultMachine ? "New thread" : "Connect a machine first"}
           tooltipWhenDisabled
           disabled={createThread.isPending || !defaultMachine}
-          className="size-7 rounded-md border-border text-secondary-foreground sm:size-6"
+          className="-mr-2 size-11 rounded-md text-muted-foreground hover:text-foreground sm:-mr-1.25 sm:size-6"
           onClick={handleNewScratchThread}
         >
           <Plus className="size-3.5" />
@@ -479,7 +486,7 @@ function WorkThreadsSidebarBody({
               placeholder="Filter threads…"
               aria-label="Filter threads"
               data-testid="work-threads-filter-input"
-              className="h-7 w-full rounded-md border border-border/70 bg-background/60 pr-6 pl-7 text-xs text-foreground placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+              className="h-11 min-h-11 w-full rounded-md border border-border/70 bg-background/60 pr-10 pl-7 text-xs text-foreground placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none sm:h-7 sm:min-h-0 sm:pr-6"
             />
             {searchQuery.length > 0 && (
               <IconButton
@@ -488,7 +495,7 @@ function WorkThreadsSidebarBody({
                 size="icon-xs"
                 tooltip="Clear filter"
                 onClick={() => setSearchQuery("")}
-                className="absolute right-1 size-5 text-muted-foreground hover:text-foreground"
+                className="absolute right-0 size-11 text-muted-foreground hover:text-foreground sm:right-1 sm:size-5"
               >
                 <X className="size-3" />
               </IconButton>
@@ -501,7 +508,7 @@ function WorkThreadsSidebarBody({
               data-testid="work-threads-running-filter"
               onClick={() => setRunningOnly((prev) => !prev)}
               className={cn(
-                "inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 font-mono text-xs tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                "inline-flex h-11 min-h-11 shrink-0 items-center gap-1 rounded-md border px-3 font-mono text-xs tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-7 sm:min-h-0 sm:px-2",
                 runningOnly
                   ? "border-(--status-online)/50 bg-(--status-online)/15 text-(--status-online)"
                   : "border-border/70 bg-background/50 text-muted-foreground hover:text-foreground",
@@ -580,6 +587,7 @@ function WorkThreadsSidebarBody({
                   onNewScratchThread={handleNewScratchThread}
                   onDeleteProject={handleDeleteProject}
                   onSelectThread={handleSelectThread}
+                  onRenameThread={handleRenameThread}
                   onTogglePinThread={handleTogglePinThread}
                   onToggleArchiveThread={handleToggleArchiveThread}
                   onDeleteThread={handleDeleteThread}

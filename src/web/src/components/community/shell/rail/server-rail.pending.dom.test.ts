@@ -190,6 +190,8 @@ describe("ServerRail one-in-flight structural guard", () => {
     const separator = container.querySelector('[data-slot="separator"]')!
     expect(homePending).not.toBeNull()
     expect(threadsPending).not.toBeNull()
+    expect((threadsPending as HTMLElement).style.borderRadius).toBe("12px")
+    expect(threadsPending).not.toHaveClass("rounded-2xl")
     expect(homePending.compareDocumentPosition(threadsPending) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(threadsPending.compareDocumentPosition(separator) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(container.querySelector('[data-slot="community-server-rail-viewport"]')).not.toBeNull()

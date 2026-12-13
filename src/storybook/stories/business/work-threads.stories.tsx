@@ -27,7 +27,7 @@ import { Button } from "@/components/ui/button"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { AddWorkProjectDialog } from "@/components/community/work/add-work-project-dialog"
 import { WorkPendingInputCard } from "@/components/community/work/work-pending-input-card"
-import { WorkQueuedPromptsStrip } from "@/components/community/work/work-queued-prompts-strip"
+import { WorkQueuedPromptsList } from "@/components/community/work/work-queued-prompts-strip"
 import { WorkRunningBars } from "@/components/community/work/work-running-bars"
 import { WorkThreadRuntimeBar } from "@/components/community/work/work-thread-runtime-bar"
 import { WorkThreadView } from "@/components/community/work/work-thread-view"
@@ -439,7 +439,7 @@ export const PendingInputAndQueue: Story = {
         <WorkPendingInputCard pendingInput={SAMPLE_PENDING_APPROVAL} onRespond={fn()} />
         <WorkPendingInputCard pendingInput={SAMPLE_PENDING_QUESTION} onRespond={fn()} />
         <WorkPendingInputCard pendingInput={SAMPLE_PENDING_PLAN} onRespond={fn()} />
-        <WorkQueuedPromptsStrip prompts={SAMPLE_QUEUED_PROMPTS} onRemove={fn()} />
+        <WorkQueuedPromptsList prompts={SAMPLE_QUEUED_PROMPTS} onRemove={fn()} />
       </div>
     </AccountFixtures>
   ),

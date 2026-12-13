@@ -62,6 +62,13 @@ describe("ServerRail active tab seam ownership", () => {
     const separator = nav.querySelector<HTMLElement>('[data-slot="separator"]')!
     expect(threadsBtn).toHaveAttribute("href", "/c/me/threads")
     expect(threadsBtn).toHaveAttribute("aria-label", "Threads")
+    expect(threadsBtn).toHaveAttribute("data-slot", "community-server-rail-threads")
+    expect(threadsBtn).toHaveClass("rounded-[12px]")
+    expect(threadsBtn).not.toHaveClass("bg-primary")
+    const idleThreadsIcon = threadsBtn.querySelector("svg.lucide-pointer")!
+    expect(idleThreadsIcon).not.toBeNull()
+    expect(idleThreadsIcon).toHaveAttribute("fill", "none")
+    expect(idleThreadsIcon).not.toHaveAttribute("data-filled")
     expect(homeBtn.compareDocumentPosition(threadsBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(threadsBtn.compareDocumentPosition(separator) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(homeBtn).toHaveAttribute("aria-current", "page")
@@ -88,8 +95,16 @@ describe("ServerRail active tab seam ownership", () => {
 
     // Switching to Threads activates the Threads icon, deactivates Home, and removes data-flush-top.
     view.rerender(renderRail("threads"))
-    expect(view.getByTestId(tid.serverRailThreads)).toHaveAttribute("data-active", "true")
-    expect(view.getByTestId(tid.serverRailThreads)).toHaveAttribute("aria-current", "page")
+    const activeThreadsBtn = view.getByTestId(tid.serverRailThreads)
+    expect(activeThreadsBtn).toHaveAttribute("data-slot", "community-server-rail-threads")
+    expect(activeThreadsBtn).toHaveAttribute("data-active", "true")
+    expect(activeThreadsBtn).toHaveAttribute("aria-current", "page")
+    expect(activeThreadsBtn).toHaveClass("rounded-[12px]", "text-primary", "shadow-inner")
+    expect(activeThreadsBtn).not.toHaveClass("bg-primary")
+    const activeThreadsIcon = activeThreadsBtn.querySelector("svg.lucide-pointer")!
+    expect(activeThreadsIcon).not.toBeNull()
+    expect(activeThreadsIcon).toHaveAttribute("fill", "currentColor")
+    expect(activeThreadsIcon).toHaveAttribute("data-filled", "true")
     expect(view.getByTestId(tid.homeButton)).not.toHaveAttribute("data-active")
     expect(view.getByTestId(tid.homeButton)).not.toHaveAttribute("aria-current")
     const threadsBox = nav.querySelector<HTMLElement>('[data-rail-active-tab-target="threads"] [data-rail-active-tab-box]')!

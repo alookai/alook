@@ -573,11 +573,10 @@ export function buildWorkSidebarFlatItems({
 export function estimateWorkSidebarItemSize(item: WorkSidebarFlatItem, multiMachine: boolean): number {
   switch (item.kind) {
     case "working-header":
-      return 26
+      return 30
     case "pinned-header":
     case "projects-header":
     case "scratch-header":
-      return item.hasTopGap ? 38 : 26
     case "archived-header":
       return item.hasTopGap ? 42 : 30
     case "pinned-drop-zone":
@@ -590,11 +589,11 @@ export function estimateWorkSidebarItemSize(item: WorkSidebarFlatItem, multiMach
     case "project-thread":
       return 32
     case "scratch-thread":
-      return multiMachine && item.thread.machineId ? 44 : 32
+      return multiMachine && item.thread.machineId ? 38 : 32
     case "working-thread":
     case "pinned-thread":
     case "archived-thread":
-      return 44
+      return 38
     case "project-cap-toggle":
     case "scratch-cap-toggle":
       return 30

@@ -125,10 +125,27 @@ describe("WorkThreadsSidebar (Route B)", () => {
     const projectButton = view.getByText("alook").closest("button")
     expect(projectButton?.className).toContain("min-w-0")
     expect(projectButton?.className).toContain("flex-1")
-    const pill = view.container.querySelector('[data-slot="work-machine-label"]')
-    expect(pill?.className).toContain("min-w-0")
-    expect(pill?.className).toContain("shrink")
-    const [dot, label] = Array.from(pill?.children ?? [])
+    expect(projectButton?.className).toContain("min-h-11")
+    // Sidebar top header aligns at px-4 (16px) with quiet ghost + button and 44px mobile target
+    const topHeader = view.container.querySelector('[data-slot="work-threads-sidebar-header"]')!
+    expect(topHeader.classList.contains("px-4")).toBe(true)
+    const topNewBtn = view.getByTestId("work-threads-new-button")
+    expect(topNewBtn.classList.contains("size-11")).toBe(true)
+    expect(topNewBtn.getAttribute("data-variant")).toBe("ghost")
+    // Project row uses clean dot-only status indicator (no max-w-18 mid-word chop) with full machine name accessible via sr-only & title
+    const projectRow = view.getByTestId("work-project-row-proj_1")
+    const projectMachineDot = projectRow.querySelector('[data-slot="work-machine-label"]')!
+    expect(projectMachineDot.className).not.toContain("max-w-18")
+    expect(projectMachineDot).toHaveAttribute("title", "Gustavos-MacBook-Pro.local (online)")
+    const [projDot, projSrLabel] = Array.from(projectMachineDot.children)
+    expect(projDot?.className).toContain("shrink-0")
+    expect(projSrLabel?.className).toContain("sr-only")
+    expect(projSrLabel?.textContent).toBe("Gustavos-MacBook-Pro.local")
+    // Scratch thread row still renders full-width truncating WorkMachineLabel without collapsing the dot
+    const scratchRow = view.getByTestId("work-thread-row-ch_wt_2")
+    const scratchPill = scratchRow.querySelector('[data-slot="work-machine-label"]')!
+    expect(scratchPill.className).toContain("min-w-0")
+    const [dot, label] = Array.from(scratchPill.children)
     expect(dot?.className).toContain("shrink-0")
     expect(label?.className).toContain("min-w-0")
     expect(label?.className).toContain("truncate")
@@ -136,6 +153,14 @@ describe("WorkThreadsSidebar (Route B)", () => {
     const row1 = view.getByTestId("work-thread-row-ch_wt_1")
     expect(row1).toHaveAttribute("data-slot", "work-thread-row")
     expect(row1).toHaveAttribute("data-active", "true")
+    expect(row1.classList.contains("min-h-11")).toBe(true)
+    // Primary active highlight sits on the Working shelf copy; duplicate project row is de-emphasized cleanly
+    const workingRow1 = view.getByTestId("work-working-row-ch_wt_1")
+    expect(workingRow1.classList.contains("bg-sidebar-accent")).toBe(true)
+    expect(workingRow1).toHaveTextContent("alook · Codex")
+    expect(workingRow1).not.toHaveTextContent("Codex (automatic)")
+    expect(row1).toHaveAttribute("data-active-secondary", "true")
+    expect(row1.classList.contains("bg-sidebar-accent")).toBe(false)
 
     fireEvent.click(view.getByTestId("work-thread-row-ch_wt_2"))
     expect(onSelect).toHaveBeenCalledWith("ch_wt_2")
@@ -349,6 +374,12 @@ describe("WorkThreadsSidebar (Route B)", () => {
     fireEvent.click(view.getByText("beta").closest("button")!)
     expect(view.getByTestId("work-project-waiting-proj_b")).toHaveTextContent("1")
 
+    // Working shelf shows · divider between waiting count and total count (?1 · 2)
+    expect(view.getByTestId("work-working-shelf")).toHaveTextContent("1·2")
+    // Archived toggle shares Caveat section header slot & 44px mobile touch target
+    const archivedToggle = view.getByTestId("work-archived-toggle")
+    expect(archivedToggle).toHaveAttribute("data-slot", "dm-sidebar-contacts-header")
+    expect(archivedToggle.classList.contains("min-h-11")).toBe(true)
     // Archived section starts collapsed and expands on click
     expect(view.getByTestId("work-archived-section")).toHaveAttribute("data-drop-zone", "archived")
     expect(view.queryByTestId("work-thread-row-ch_arch")).toBeNull()
@@ -1620,5 +1651,89 @@ describe("WorkThreadsSidebar (Route B)", () => {
     fireEvent.click(view.getByTestId("work-thread-row-ch_v2"))
     expect(onSelect).toHaveBeenCalledTimes(1)
     expect(onSelect).toHaveBeenLastCalledWith("ch_v2")
+  })
+
+  it("renames a thread inline from the sidebar context menu and cancels cleanly on Escape", () => {
+    const view = render(
+      <WorkThreadsSidebar activeChannelId="ch_wt_1" onSelectThread={vi.fn()} />,
+    )
+
+    const row = view.getByTestId("work-thread-row-ch_wt_2")
+    fireEvent.contextMenu(row)
+    const renameMenuItem = view.getByRole("menuitem", { name: "Rename" })
+    fireEvent.click(renameMenuItem)
+
+    const renameInput = view.getByTestId("work-thread-rename-input-ch_wt_2")
+    expect(renameInput).toHaveValue("Quick regex helper")
+    fireEvent.change(renameInput, { target: { value: "Regex debugger" } })
+    // IME composing Enter/Escape must neither commit nor cancel inline rename
+    fireEvent.keyDown(renameInput, { key: "Enter", isComposing: true })
+    fireEvent.keyDown(renameInput, { key: "Enter", keyCode: 229 })
+    fireEvent.keyDown(renameInput, { key: "Process" })
+    fireEvent.keyDown(renameInput, { key: "Escape", isComposing: true })
+    fireEvent.keyDown(renameInput, { key: "Escape", keyCode: 229 })
+    expect(mocks.updateThread).not.toHaveBeenCalled()
+    expect(view.getByTestId("work-thread-rename-input-ch_wt_2")).toHaveValue("Regex debugger")
+
+    fireEvent.keyDown(renameInput, { key: "Enter" })
+    expect(mocks.updateThread).toHaveBeenCalledWith(
+      { channelId: "ch_wt_2", title: "Regex debugger" },
+      expect.any(Object),
+    )
+
+    // Re-open context menu -> Rename -> Escape cancels without calling updateThread again
+    mocks.updateThread.mockClear()
+    fireEvent.contextMenu(view.getByTestId("work-thread-row-ch_wt_2"))
+    fireEvent.click(view.getByRole("menuitem", { name: "Rename" }))
+    const cancelInput = view.getByTestId("work-thread-rename-input-ch_wt_2")
+    fireEvent.change(cancelInput, { target: { value: "Should discard" } })
+    fireEvent.keyDown(cancelInput, { key: "Escape" })
+    expect(mocks.updateThread).not.toHaveBeenCalled()
+    expect(view.queryByTestId("work-thread-rename-input-ch_wt_2")).toBeNull()
+  })
+
+  it("reveals newly expanded project child rows with capped GPU stagger and clears on scroll or 280ms timeout without replaying on initial mount", () => {
+    vi.useFakeTimers()
+    try {
+      const view = render(
+        <WorkThreadsSidebar activeChannelId="ch_wt_1" onSelectThread={vi.fn()} />,
+      )
+
+      // Initial already-expanded project rows must NOT have reveal animation class
+      const initialRow = view.getByTestId("work-thread-row-ch_wt_1")
+      expect(initialRow.closest(".alook-work-row-reveal")).toBeNull()
+
+      // Collapse proj_1 then expand proj_1 -> inner row wrapper gets alook-work-row-reveal + 0ms stagger
+      const projectToggle = view.getByTestId("work-project-row-proj_1").querySelector('button[aria-expanded]')!
+      fireEvent.click(projectToggle)
+      expect(view.queryByTestId("work-thread-row-ch_wt_1")).toBeNull()
+
+      fireEvent.click(projectToggle)
+      const revealedRow = view.getByTestId("work-thread-row-ch_wt_1")
+      const revealWrapper = revealedRow.closest<HTMLElement>(".alook-work-row-reveal")
+      expect(revealWrapper).toBeTruthy()
+      expect(revealWrapper!.style.animationDelay).toBe("0ms")
+      // Outer virtualizer positioning wrapper must NOT receive the animation class
+      expect(revealWrapper!.parentElement?.hasAttribute("data-index")).toBe(true)
+      expect(revealWrapper!.parentElement?.classList.contains("alook-work-row-reveal")).toBe(false)
+
+      // Scrolling sidebar clears the transient reveal immediately so virtualized rows never replay
+      const scrollViewport = view.getByTestId("work-threads-sidebar-scroll")
+      act(() => {
+        scrollViewport.dispatchEvent(new Event("scroll"))
+      })
+      expect(view.getByTestId("work-thread-row-ch_wt_1").closest(".alook-work-row-reveal")).toBeNull()
+
+      // Collapse and expand again -> auto-clears after 280ms timeout
+      fireEvent.click(projectToggle)
+      fireEvent.click(projectToggle)
+      expect(view.getByTestId("work-thread-row-ch_wt_1").closest(".alook-work-row-reveal")).toBeTruthy()
+      act(() => {
+        vi.advanceTimersByTime(280)
+      })
+      expect(view.getByTestId("work-thread-row-ch_wt_1").closest(".alook-work-row-reveal")).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

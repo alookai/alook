@@ -1,14 +1,15 @@
 "use client"
 
-import { memo, useMemo } from "react"
+import { memo, useMemo, useState } from "react"
 import {
   isPresenceOnline,
   type WorkSessionPhase,
   type WorkSessionUsage,
   type WorkThreadSummary,
 } from "@alook/shared"
-import { ChevronDown, CircleHelp, Monitor, Square } from "@/components/icons/lucide"
+import { ChevronDown, Square, WifiOff } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -19,13 +20,17 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { useRuntimeModels } from "@/hooks/community/use-runtime-models"
 import { normalizeRuntimes } from "@/lib/community/bots/machines"
-import { runtimeLabel } from "@/lib/community/bots/runtime-label"
+import { compactRuntimeLabel, runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 import {
   useWorkLiveTurnId,
@@ -33,13 +38,25 @@ import {
   useWorkLiveTurnUsage,
 } from "@/stores/community/work-stream"
 import { cn } from "@/lib/utils"
-import {
-  formatWorkSessionPhase,
-  formatWorkUsageSummary,
-  WorkMachineLabel,
-} from "./work-running-bars"
+import { formatWorkSessionPhase, formatWorkUsageSummary } from "./work-running-bars"
 
 export type WorkActiveSendMode = "steer" | "queue"
+
+const DEFAULT_OPTION_VALUE = "__default__"
+const USAGE_VISIBLE_THRESHOLD_PERCENT = 60
+const USAGE_CRITICAL_THRESHOLD_PERCENT = 95
+
+export function formatWorkModelShortLabel(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return "Default"
+  const claudeMatch = /^claude-(sonnet|opus|haiku)-(\d+)(?:-(\d+))?(?:-\d{8})?$/i.exec(trimmed)
+  if (claudeMatch) {
+    const family = claudeMatch[1]!.charAt(0).toUpperCase() + claudeMatch[1]!.slice(1).toLowerCase()
+    const version = claudeMatch[3] ? `${claudeMatch[2]}.${claudeMatch[3]}` : claudeMatch[2]!
+    return `${family} ${version}`
+  }
+  return trimmed
+}
 
 export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
   thread,
@@ -62,8 +79,12 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
   onUpdateThread: (patch: { runtime?: string; model?: string | null; effort?: string | null }) => void
   onStop: () => void
 }) {
+  const [configOpen, setConfigOpen] = useState(false)
   const isActive = isWorkThreadActiveStatus(thread.status)
   const isWaitingInput = thread.status === "waiting_input"
+  if (isActive && configOpen) {
+    setConfigOpen(false)
+  }
   const liveTurnId = useWorkLiveTurnId(thread.channelId)
   const liveSessionPhase = useWorkLiveTurnSessionPhase(thread.channelId)
   const liveUsage = useWorkLiveTurnUsage(thread.channelId)
@@ -80,119 +101,264 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
   )
   const effortOptions = useMemo(() => {
     const supported = selectedModel?.supportedReasoningEfforts
-    return supported && supported.length > 0 ? supported.map((i) => i.value) : ["low", "medium", "high"]
+    if (supported) return supported.map((i) => i.value)
+    return ["low", "medium", "high"]
   }, [selectedModel])
-  const displayModel = selectedModel?.displayName ?? thread.model ?? "default"
-  const displayEffort = thread.effort ?? (effortOptions.includes("medium") ? "medium" : effortOptions[0] ?? "medium")
+  const resolvedEffortOptions = useMemo(
+    () => (thread.effort && !effortOptions.includes(thread.effort) ? [...effortOptions, thread.effort] : effortOptions),
+    [effortOptions, thread.effort],
+  )
+  const effortSupported = resolvedEffortOptions.length > 0
+  const rawDisplayModel = selectedModel?.displayName ?? thread.model ?? "Default"
+  const shortModelLabel = formatWorkModelShortLabel(rawDisplayModel)
+  const displayEffort = !effortSupported ? "off" : (thread.effort ?? "default")
   const effectivePhase = sessionPhase ?? (liveMatchesThread ? liveSessionPhase : undefined) ?? thread.sessionPhase
-  const showPhasePill =
-    isActive && (isWaitingInput || effectivePhase === "starting" || effectivePhase === "compacting")
+  const showPhasePill = isActive && (effectivePhase === "starting" || effectivePhase === "compacting")
   const effectiveUsage = usage !== undefined ? usage : ((liveMatchesThread ? liveUsage : null) ?? thread.lastUsage ?? null)
   const usageSummary = useMemo(
     () => (effectiveUsage ? formatWorkUsageSummary(effectiveUsage) : null),
     [effectiveUsage],
   )
+  const showUsage = Boolean(
+    usageSummary
+    && usageSummary.contextPercent !== null
+    && usageSummary.contextPercent >= USAGE_VISIBLE_THRESHOLD_PERCENT,
+  )
+  const isCriticalContext = Boolean(
+    usageSummary?.contextPercent !== null
+    && usageSummary?.contextPercent !== undefined
+    && usageSummary.contextPercent >= USAGE_CRITICAL_THRESHOLD_PERCENT,
+  )
   const effectiveSendMode: WorkActiveSendMode = machineOnline ? activeSendMode : "queue"
+  const resolvedRuntimes = runtimeOptions.length > 0 ? runtimeOptions : [{ id: thread.runtime, unhealthy: false }]
+  const compactAgentLabel = compactRuntimeLabel(thread.runtime)
 
   return (
-    <div data-slot="work-thread-runtime-bar" className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end) pt-1.5 pb-1.5 sm:flex-nowrap">
+    <div
+      data-slot="work-thread-runtime-bar"
+      className="ml-(--community-composer-inline-start) mr-(--community-composer-inline-end) flex flex-wrap items-center justify-between gap-x-2 gap-y-1 pt-1 pb-1.5 sm:flex-nowrap"
+    >
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        <DropdownMenu onOpenChange={(open) => { if (activeMachine?.id) discovered.onOpenChange(open) }}>
+        <DropdownMenu
+          open={!isActive && configOpen}
+          onOpenChange={(open) => {
+            const nextOpen = !isActive && open
+            setConfigOpen(nextOpen)
+            if (activeMachine?.id) discovered.onOpenChange(nextOpen)
+          }}
+        >
           <DropdownMenuTrigger
-            disabled={isActive}
-            data-testid="work-runtime-trigger"
-            className={cn(
-              "inline-flex h-8 min-w-0 items-center gap-1.5 rounded-full border border-border/70 bg-card/80 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/70 disabled:opacity-60 sm:h-7",
-              isActive ? "max-w-28 sm:max-w-none" : "max-w-40 sm:max-w-none",
-            )}
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={isActive}
+                data-testid="work-runtime-trigger"
+                className={cn(
+                  "h-11 min-h-11 min-w-0 gap-1.5 rounded-lg px-2 text-xs font-medium text-foreground/90 hover:bg-accent/70 hover:text-foreground disabled:opacity-60 sm:h-7 sm:min-h-0",
+                  isActive ? "max-w-32 sm:max-w-none" : "max-w-52 sm:max-w-none",
+                )}
+              />
+            }
           >
             <ProviderLogo provider={thread.runtime} className="size-3.5 shrink-0" />
-            <span className="truncate">{runtimeLabel(thread.runtime)}</span>
-            <span className="hidden text-muted-foreground/60 sm:inline">·</span>
-            <span className="hidden max-w-28 truncate font-mono text-xs text-muted-foreground sm:inline">{displayModel}</span>
+            <span className="truncate">{compactAgentLabel}</span>
+            <span aria-hidden="true" className="hidden text-muted-foreground/45 sm:inline">·</span>
+            <span className="hidden truncate font-mono text-xs text-muted-foreground sm:inline sm:max-w-48">
+              {shortModelLabel}
+            </span>
+            {effortSupported && (
+              <>
+                <span aria-hidden="true" className="hidden text-muted-foreground/45 sm:inline">·</span>
+                <span className="hidden shrink-0 capitalize text-muted-foreground sm:inline">{displayEffort}</span>
+              </>
+            )}
             <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" side="top" sideOffset={6} className="w-60">
+          <DropdownMenuContent
+            align="start"
+            side="top"
+            sideOffset={8}
+            data-testid="work-runtime-popover"
+            className="w-60"
+          >
             <DropdownMenuGroup>
-              <DropdownMenuLabel className="text-xs text-muted-foreground">Runtime</DropdownMenuLabel>
-              <DropdownMenuRadioGroup value={thread.runtime} onValueChange={(next) => { if (next && next !== thread.runtime) onUpdateThread({ runtime: next, model: null, effort: null }) }}>
-                {(runtimeOptions.length > 0 ? runtimeOptions : [{ id: thread.runtime, unhealthy: false }]).map((opt) => (
-                  <DropdownMenuRadioItem key={opt.id} value={opt.id} disabled={opt.unhealthy}>
-                    <ProviderLogo provider={opt.id} className="size-3.5 shrink-0" />
-                    <span className="truncate">{runtimeLabel(opt.id)}</span>
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuGroup>
-            {models.length > 0 ? (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel className="text-xs text-muted-foreground">Model</DropdownMenuLabel>
-                  <DropdownMenuRadioGroup value={thread.model ?? "__default__"} onValueChange={(v) => onUpdateThread({ model: v === "__default__" ? null : v })}>
-                    <DropdownMenuRadioItem value="__default__"><span>Default</span></DropdownMenuRadioItem>
-                    {models.map((m) => (
-                      <DropdownMenuRadioItem key={m.id} value={m.id}><span className="truncate font-mono text-xs">{m.displayName || m.id}</span></DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuGroup>
-              </>
-            ) : discovered.isPending ? (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem disabled className="text-xs text-muted-foreground">Loading models…</DropdownMenuItem>
-              </>
-            ) : discovered.error ? (
-              <>
-                <DropdownMenuSeparator />
+              <DropdownMenuLabel className="flex items-center justify-between gap-2 py-1.5">
+                <span className="truncate">{compactAgentLabel}</span>
+                {activeMachine && !machineOnline && (
+                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground/80">
+                    <WifiOff className="size-3" aria-hidden="true" />
+                    <span>Offline</span>
+                  </span>
+                )}
+              </DropdownMenuLabel>
+              {models.length > 0 ? (
+                <DropdownMenuRadioGroup
+                  value={thread.model ?? DEFAULT_OPTION_VALUE}
+                  onValueChange={(next) => {
+                    onUpdateThread({ model: next === DEFAULT_OPTION_VALUE ? null : next })
+                  }}
+                >
+                  {models.length > 6 ? (
+                    <ScrollArea className="max-h-56">
+                      <DropdownMenuRadioItem
+                        value={DEFAULT_OPTION_VALUE}
+                        data-testid="work-model-option-default"
+                      >
+                        <span className="truncate">Default</span>
+                      </DropdownMenuRadioItem>
+                      {models.map((m) => (
+                        <DropdownMenuRadioItem
+                          key={m.id}
+                          value={m.id}
+                          data-testid={`work-model-option-${m.id}`}
+                        >
+                          <span className="truncate">{formatWorkModelShortLabel(m.displayName || m.id)}</span>
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </ScrollArea>
+                  ) : (
+                    <>
+                      <DropdownMenuRadioItem
+                        value={DEFAULT_OPTION_VALUE}
+                        data-testid="work-model-option-default"
+                      >
+                        <span className="truncate">Default</span>
+                      </DropdownMenuRadioItem>
+                      {models.map((m) => (
+                        <DropdownMenuRadioItem
+                          key={m.id}
+                          value={m.id}
+                          data-testid={`work-model-option-${m.id}`}
+                        >
+                          <span className="truncate">{formatWorkModelShortLabel(m.displayName || m.id)}</span>
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </>
+                  )}
+                </DropdownMenuRadioGroup>
+              ) : discovered.isPending ? (
+                <DropdownMenuItem disabled>Loading models…</DropdownMenuItem>
+              ) : discovered.error ? (
                 <DropdownMenuItem
+                  variant="destructive"
                   closeOnClick={false}
                   data-testid="work-runtime-models-retry"
                   onClick={() => discovered.retry()}
-                  className="text-xs text-destructive"
                 >
                   <span className="truncate">{discovered.error} · Retry</span>
                 </DropdownMenuItem>
-              </>
-            ) : null}
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            disabled={isActive}
-            data-testid="work-effort-trigger"
-            className={cn(
-              "inline-flex h-8 items-center gap-1 rounded-full border border-border/70 bg-card/80 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground disabled:opacity-60 sm:h-7",
-              isActive && "hidden sm:inline-flex",
-            )}
-          >
-            <span className="capitalize text-foreground">{displayEffort}</span>
-            <ChevronDown className="size-3 opacity-70" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" side="top" sideOffset={6} className="w-36">
-            <DropdownMenuGroup>
-              <DropdownMenuLabel className="text-xs text-muted-foreground">Effort</DropdownMenuLabel>
-              <DropdownMenuRadioGroup value={displayEffort} onValueChange={(v) => onUpdateThread({ effort: v || null })}>
-                {effortOptions.map((level) => (
-                  <DropdownMenuRadioItem key={level} value={level}><span className="capitalize">{level}</span></DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
+              ) : (
+                <DropdownMenuRadioGroup
+                  value={DEFAULT_OPTION_VALUE}
+                  onValueChange={() => onUpdateThread({ model: null })}
+                >
+                  <DropdownMenuRadioItem
+                    value={DEFAULT_OPTION_VALUE}
+                    data-testid="work-model-option-default"
+                  >
+                    <span className="truncate">Default</span>
+                  </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+              )}
             </DropdownMenuGroup>
+
+            <DropdownMenuSeparator className="-mx-1.5 my-1.5" />
+
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger data-testid="work-runtime-sub-trigger">
+                <span className="min-w-0 flex-1 truncate">Agent</span>
+                <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                  <ProviderLogo provider={thread.runtime} className="size-3.5 shrink-0" />
+                  <span>{compactAgentLabel}</span>
+                </span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent align="end" alignOffset={-6} sideOffset={10} className="w-48">
+                <DropdownMenuRadioGroup
+                  value={thread.runtime}
+                  onValueChange={(next) => {
+                    if (next && next !== thread.runtime) {
+                      onUpdateThread({ runtime: next, model: null, effort: null })
+                    }
+                  }}
+                >
+                  {resolvedRuntimes.map((opt) => (
+                    <DropdownMenuRadioItem
+                      key={opt.id}
+                      value={opt.id}
+                      disabled={opt.unhealthy}
+                      title={runtimeLabel(opt.id)}
+                      data-testid={`work-runtime-option-${opt.id}`}
+                    >
+                      <ProviderLogo provider={opt.id} className="size-3.5 shrink-0" />
+                      <span className="truncate">{compactRuntimeLabel(opt.id)}</span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger
+                disabled={!effortSupported}
+                data-testid="work-effort-sub-trigger"
+                className="data-disabled:pointer-events-none data-disabled:opacity-50"
+              >
+                <span className="min-w-0 flex-1 truncate">Effort</span>
+                <span className="shrink-0 text-xs capitalize text-muted-foreground">{displayEffort}</span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent align="end" alignOffset={-6} sideOffset={10} className="w-40">
+                <DropdownMenuRadioGroup
+                  value={thread.effort ?? DEFAULT_OPTION_VALUE}
+                  onValueChange={(next) => {
+                    onUpdateThread({ effort: next === DEFAULT_OPTION_VALUE ? null : next })
+                  }}
+                >
+                  <DropdownMenuRadioItem
+                    value={DEFAULT_OPTION_VALUE}
+                    data-testid="work-effort-option-default"
+                  >
+                    <span className="truncate">Default</span>
+                  </DropdownMenuRadioItem>
+                  {resolvedEffortOptions.map((level) => (
+                    <DropdownMenuRadioItem
+                      key={level}
+                      value={level}
+                      data-testid={`work-effort-option-${level}`}
+                    >
+                      <span className="truncate capitalize">{level}</span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
           </DropdownMenuContent>
         </DropdownMenu>
 
-        {activeMachine ? (
-          <span className="hidden h-7 max-w-36 min-w-0 items-center px-1.5 sm:inline-flex">
-            <WorkMachineLabel online={machineOnline} label={activeMachine.displayName} className="max-w-full" />
-          </span>
-        ) : (
-          <span className="hidden h-7 items-center gap-1 px-1.5 text-xs text-muted-foreground sm:inline-flex">
-            <Monitor className="size-3.5 shrink-0" /><span>No machine</span>
-          </span>
+        {activeMachine && !machineOnline && (
+          <Badge
+            variant="secondary"
+            data-testid="work-runtime-offline-badge"
+            className="h-5 shrink-0 gap-1 px-1.5 text-xs font-medium text-muted-foreground"
+          >
+            <WifiOff className="size-3" aria-hidden="true" />
+            <span>Offline</span>
+          </Badge>
         )}
 
-        {usageSummary && (
+        {showPhasePill && (
+          <span
+            data-testid="work-session-phase"
+            className="hidden h-7 shrink-0 items-center gap-1 px-1.5 font-mono text-xs text-muted-foreground sm:inline-flex"
+          >
+            <span>{formatWorkSessionPhase(effectivePhase, thread.status)}</span>
+          </span>
+        )}
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1.5">
+        {showUsage && usageSummary && (
           <Tooltip>
             <TooltipTrigger
               render={
@@ -200,13 +366,28 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                   tabIndex={0}
                   data-testid="work-usage-indicator"
                   className={cn(
-                    "hidden h-7 shrink-0 cursor-default items-center rounded-md px-1.5 font-mono text-xs tabular-nums focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:inline-flex",
-                    usageSummary.highContext ? "font-medium text-warning" : "text-muted-foreground",
+                    "hidden h-7 shrink-0 cursor-default items-center gap-1.5 rounded-md px-1.5 font-mono text-xs tabular-nums focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:inline-flex",
+                    isCriticalContext
+                      ? "font-semibold text-destructive"
+                      : usageSummary.highContext
+                        ? "font-medium text-warning"
+                        : "text-muted-foreground",
                   )}
                 />
               }
             >
-              {usageSummary.compact}
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "size-1.5 shrink-0 rounded-full",
+                  isCriticalContext
+                    ? "bg-destructive"
+                    : usageSummary.highContext
+                      ? "bg-warning"
+                      : "bg-muted-foreground/55",
+                )}
+              />
+              <span>{Math.round(usageSummary.contextPercent!)}%</span>
             </TooltipTrigger>
             <TooltipContent>
               <div className="flex flex-col gap-0.5 font-mono text-xs">
@@ -218,67 +399,78 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
           </Tooltip>
         )}
 
-        {showPhasePill && (
-          <span
-            data-testid="work-session-phase"
-            className={cn(
-              "hidden h-7 shrink-0 items-center gap-1 px-1.5 font-mono text-xs sm:inline-flex",
-              isWaitingInput ? "font-medium text-warning" : "text-muted-foreground",
+        {isActive && (
+          <>
+            {onChangeSendMode && !isWaitingInput && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      aria-label="Active turn send mode"
+                      data-testid="work-send-mode-select"
+                      className="h-11 min-h-11 shrink-0 gap-1 px-2.5 text-xs font-medium sm:h-7 sm:min-h-0"
+                    />
+                  }
+                >
+                  <span>{effectiveSendMode === "steer" ? "Steer" : "Queue"}</span>
+                  <ChevronDown className="size-3 text-muted-foreground" aria-hidden="true" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" side="top" sideOffset={6} className="w-56">
+                  <DropdownMenuRadioGroup
+                    value={effectiveSendMode}
+                    onValueChange={(next) => {
+                      if (next === "steer" || next === "queue") onChangeSendMode(next)
+                    }}
+                  >
+                    <DropdownMenuRadioItem
+                      value="steer"
+                      disabled={!machineOnline}
+                      data-testid="work-send-mode-steer"
+                      className="flex-col items-start gap-0.5 py-2"
+                    >
+                      <span className="text-sm font-medium">Steer</span>
+                      <span className="text-xs text-muted-foreground">
+                        {machineOnline ? "Redirect active turn" : "Machine offline — prompts queue"}
+                      </span>
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem
+                      value="queue"
+                      data-testid="work-send-mode-queue"
+                      className="flex-col items-start gap-0.5 py-2"
+                    >
+                      <span className="text-sm font-medium">Queue</span>
+                      <span className="text-xs text-muted-foreground">Send after current turn</span>
+                    </DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
-          >
-            {isWaitingInput && <CircleHelp className="size-3 shrink-0" aria-hidden="true" />}
-            <span>{formatWorkSessionPhase(effectivePhase, thread.status)}</span>
-          </span>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={stopping}
+                    title="Stop (Esc)"
+                    data-testid="work-thread-stop-button"
+                    className="h-11 min-h-11 shrink-0 gap-1.5 border border-destructive/25 px-2.5 text-xs font-medium text-destructive hover:bg-destructive/10 hover:text-destructive sm:h-7 sm:min-h-0"
+                    onClick={onStop}
+                  />
+                }
+              >
+                <Square className="size-2.5 fill-current" />
+                <span>{stopping ? "Stopping…" : "Stop"}</span>
+              </TooltipTrigger>
+              <TooltipContent>Stop (Esc)</TooltipContent>
+            </Tooltip>
+          </>
         )}
       </div>
-
-      {isActive && (
-        <div className="flex shrink-0 items-center gap-1.5">
-          {onChangeSendMode && (
-            <div
-              role="group"
-              aria-label="Active turn send mode"
-              data-testid="work-send-mode-toggle"
-              className="inline-flex h-8 items-center rounded-full border border-border/70 bg-card/80 p-0.5 sm:h-7"
-            >
-              <button
-                type="button"
-                aria-pressed={effectiveSendMode === "steer"}
-                disabled={!machineOnline}
-                title={machineOnline ? "Steer the active turn immediately" : "Machine offline — prompts will queue"}
-                data-testid="work-send-mode-steer"
-                onClick={() => onChangeSendMode("steer")}
-                className={cn(
-                  "inline-flex h-full items-center rounded-full px-2 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45",
-                  effectiveSendMode === "steer"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                Steer
-              </button>
-              <button
-                type="button"
-                aria-pressed={effectiveSendMode === "queue"}
-                title="Queue as a follow-up prompt after this turn"
-                data-testid="work-send-mode-queue"
-                onClick={() => onChangeSendMode("queue")}
-                className={cn(
-                  "inline-flex h-full items-center rounded-full px-2 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                  effectiveSendMode === "queue"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                Queue
-              </button>
-            </div>
-          )}
-          <Button type="button" variant="destructive" size="sm" disabled={stopping} data-testid="work-thread-stop-button" className="h-8 shrink-0 gap-1.5 px-2.5 text-xs sm:h-7 sm:px-3" onClick={onStop}>
-            <Square className="size-2.5 fill-current" /><span>{stopping ? "Stopping…" : "Stop"}</span>
-          </Button>
-        </div>
-      )}
     </div>
   )
 })

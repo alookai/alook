@@ -630,7 +630,7 @@ test('runWorkThreadsProbe exercises virtualized scrolling, heavy 2-tier expand, 
   assert.ok(traced.includes('click:[data-testid="work-archived-toggle"]'))
   assert.ok(traced.includes('click:[data-testid="work-add-project-button"]'))
   assert.ok(traced.includes('click:[data-testid="work-runtime-trigger"]'))
-  assert.ok(traced.includes('click:[data-testid="work-effort-trigger"]'))
+  assert.ok(traced.includes('click:[data-testid="work-effort-sub-trigger"]'))
   assert.ok(traced.includes('click:[data-testid="work-pinned-row-wt-1"]'))
   assert.ok(traced.includes('click:[data-testid="work-thread-row-wt-2"]'))
   assert.ok(traced.includes('drag-hover:wt-2'))
@@ -655,11 +655,23 @@ test('runWorkThreadsProbe exercises virtualized scrolling, heavy 2-tier expand, 
   assert.ok(apiCalls.some(c => c.method === 'POST' && c.pathname === '/api/work/threads/wt-2/send' && c.body?.mode === 'queue'))
   assert.ok(apiCalls.some(c => c.method === 'DELETE' && c.pathname === '/api/work/threads/wt-2/queue/q-1'))
   assert.ok(events.includes('waitFor:[data-testid="work-pending-input-card"]:visible'))
+  assert.ok(events.includes('waitFor:[data-testid="work-queued-toggle"]:visible'))
+  assert.ok(events.includes('click:[data-testid="work-queued-toggle"]'))
   assert.ok(events.includes('waitFor:[data-testid="work-queued-prompts"]:visible'))
+  assert.ok(events.includes('waitFor:[data-testid="work-queued-prompts"]:hidden'))
+  assert.ok(events.includes('waitFor:[data-testid="work-queued-toggle"]:hidden'))
   const pendingVisibleIdx = events.indexOf('waitFor:[data-testid="work-pending-input-card"]:visible')
   const queuePostIdx = events.indexOf('api:POST:/api/work/threads/wt-2/send:queue')
+  const queuedToggleVisibleIdx = events.indexOf('waitFor:[data-testid="work-queued-toggle"]:visible')
+  const queuedToggleClickIdx = events.indexOf('click:[data-testid="work-queued-toggle"]')
   const queuedStripVisibleIdx = events.indexOf('waitFor:[data-testid="work-queued-prompts"]:visible')
-  assert.ok(pendingVisibleIdx > 0 && queuePostIdx > pendingVisibleIdx && queuedStripVisibleIdx > queuePostIdx)
+  assert.ok(
+    pendingVisibleIdx > 0
+      && queuePostIdx > pendingVisibleIdx
+      && queuedToggleVisibleIdx > queuePostIdx
+      && queuedToggleClickIdx > queuedToggleVisibleIdx
+      && queuedStripVisibleIdx > queuedToggleClickIdx,
+  )
 
   // O(1) scaling probe compares narrow (5) vs broad (120)
   assert.equal(scalingProbes.length, 1)

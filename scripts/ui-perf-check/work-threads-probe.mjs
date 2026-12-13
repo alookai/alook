@@ -444,23 +444,33 @@ export async function runWorkThreadsProbe({
   const filterInput = page.locator('[data-testid="work-threads-filter-input"]').first()
   const archivedToggle = page.locator('[data-testid="work-archived-toggle"]').first()
   const runtimeTrigger = page.locator('[data-testid="work-runtime-trigger"]').first()
-  const effortTrigger = page.locator('[data-testid="work-effort-trigger"]').first()
+  const runtimePopover = page.locator('[data-testid="work-runtime-popover"]').first()
+  const effortSubTrigger = page.locator('[data-testid="work-effort-sub-trigger"]').first()
   const wt1Row = page.locator(`[data-testid="work-pinned-row-${wt1Id}"]`).first()
   const wt2Row = page.locator(`[data-testid="work-thread-row-${wt2Id}"]`).first()
   const apiRequest = apiRequestFn ?? defaultBrowserApiRequest(page)
 
-  const openAndEscapeMenu = async (trigger, label) => {
-    if ((await trigger.count()) === 0) {
-      throw new Error(`[work-threads-probe] Missing ${label}`)
+  const openAndEscapeRuntimeMenu = async () => {
+    if ((await runtimeTrigger.count()) === 0) {
+      throw new Error('[work-threads-probe] Missing work-runtime-trigger')
     }
-    const enabled = typeof trigger.isEnabled === 'function' ? await trigger.isEnabled().catch(() => true) : true
+    const enabled = typeof runtimeTrigger.isEnabled === 'function' ? await runtimeTrigger.isEnabled().catch(() => true) : true
     if (!enabled) {
-      throw new Error(`[work-threads-probe] ${label} is unexpectedly disabled on idle thread`)
+      throw new Error('[work-threads-probe] work-runtime-trigger is unexpectedly disabled on idle thread')
     }
-    await trigger.click()
+    await runtimeTrigger.click()
+    await runtimePopover.waitFor({ state: 'visible', timeout: 10000 })
     await settleFramesFn(page, 2)
+    if ((await effortSubTrigger.count()) > 0) {
+      await effortSubTrigger.click()
+      await settleFramesFn(page, 2)
+    }
     await page.keyboard.press('Escape')
     await settleFramesFn(page, 2)
+    if (typeof runtimePopover.isVisible === 'function' && (await runtimePopover.isVisible().catch(() => false))) {
+      await page.keyboard.press('Escape')
+      await settleFramesFn(page, 2)
+    }
   }
 
   let daemon = null
@@ -561,8 +571,7 @@ export async function runWorkThreadsProbe({
       await dialog.waitFor({ state: 'hidden', timeout: 10000 })
       await settleFramesFn(page, 2)
 
-      await openAndEscapeMenu(runtimeTrigger, 'work-runtime-trigger')
-      await openAndEscapeMenu(effortTrigger, 'work-effort-trigger')
+      await openAndEscapeRuntimeMenu()
 
       await scrollVirtualSidebarTo(page, wt2Row, { label: `work-thread-row-${wt2Id}`, settleFramesFn })
       await exerciseSidebarDragHover(page, wt2Id, settleFramesFn)
