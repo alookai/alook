@@ -684,7 +684,28 @@
     "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:inArray:3"
+  },
+  {
     "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:4"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:5"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:6"
   },
   {
     "key": "src/shared/src/db/queries/community/message-tag.ts:filterMessageIdsByTag:inArray:1"

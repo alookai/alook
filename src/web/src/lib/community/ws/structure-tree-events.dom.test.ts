@@ -413,6 +413,64 @@ describe("useCommunityWs — channel.delete evicts channel-scoped caches", () =>
     expect(capturedQueryClient.getQueryState(communityKeys.forumTags("forum_1"))?.isInvalidated)
       .toBe(true)
   })
+
+  it("drops a deleted text-channel side thread from sidebar, clears parent message thread badge, and navigates active viewer to parent channel", async () => {
+    await mountHook()
+    const replacePath = vi.fn()
+    await act(async () => { getCapturedRuntime().ui.actions.registerUiHandlers({ replacePath }) })
+    await act(async () => { getCapturedRuntime().ui.actions.setCurrentServerId("srv_1") })
+    await act(async () => { getCapturedRuntime().ui.actions.setCurrentChannelId("th_side") })
+    seedCanonicalServer({
+      id: "srv_1",
+      categories: [{ id: "cat_1", name: "General", channels: [{ id: "text_1", name: "general", type: "text", active: false, unread: false }] }],
+    })
+    await act(async () => { await seedCanonicalForumSidebar("srv_1", ["th_side", "th_keep"]) })
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+    registry.collections.messages.utils.writeInsert({
+      id: "m_root",
+      channelId: "text_1",
+      seq: 1,
+      authorId: "u1",
+      authorName: "Alice",
+      type: "chat",
+      content: "Root message",
+      createdAt: "2026-08-24T01:00:00.000Z",
+      replyToId: null,
+      clientNonce: null,
+      attachments: [],
+      thread: { id: "th_side", name: "Side thread", messageCount: 2 },
+    } as never)
+
+    await act(async () => { capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:channel.delete",
+      serverId: "srv_1",
+      channelId: "th_side",
+      parentChannelId: "text_1",
+    } satisfies CommunityChannelDelete)) })
+
+    expect(canonicalForumSidebar("srv_1").threads.map((thread) => thread.id)).toEqual(["th_keep"])
+    expect(registry.collections.channels.has("th_side")).toBe(false)
+    expect(registry.collections.messages.get("m_root")?.thread).toBeUndefined()
+    expect(getCapturedRuntime().ui.get().currentChannelId).toBe("text_1")
+    expect(replacePath).toHaveBeenCalledWith("/c/channels/srv_1/text_1")
+  })
+
+  it("navigates active group-DM side-thread viewer back to parent group DM on community:channel.delete", async () => {
+    await mountHook()
+    const replacePath = vi.fn()
+    await act(async () => { getCapturedRuntime().ui.actions.registerUiHandlers({ replacePath }) })
+    await act(async () => { getCapturedRuntime().ui.actions.setCurrentChannelId("th_gdm") })
+
+    await act(async () => { capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:channel.delete",
+      serverId: null,
+      channelId: "th_gdm",
+      parentChannelId: "gdm_1",
+    } satisfies CommunityChannelDelete)) })
+
+    expect(getCapturedRuntime().ui.get().currentChannelId).toBe("gdm_1")
+    expect(replacePath).toHaveBeenCalledWith("/c/me/gdm_1")
+  })
 })
 
 describe("useCommunityWs — child_create patches parent thread badge with count 0", () => {
