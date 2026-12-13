@@ -220,12 +220,15 @@ export class ActiveRuntimeTracker {
   ): { startMs: number; endMs: number } | null {
     const monoDelta = Math.max(0, Math.round(monoNow - entry.monoStartMs));
     const wallDelta = Math.round(wallNow - entry.wallStartMs);
-    if (wallDelta > 0 && Math.abs(wallDelta - monoDelta) <= this.sleepJumpToleranceMs) {
-      return { startMs: entry.wallStartMs, endMs: entry.wallStartMs + wallDelta };
-    }
     const capMs = this.checkpointIntervalMs > 0
       ? this.checkpointIntervalMs + this.sleepJumpToleranceMs
       : Number.MAX_SAFE_INTEGER;
+    if (wallDelta > 0 && Math.abs(wallDelta - monoDelta) <= this.sleepJumpToleranceMs) {
+      const creditedMs = Math.min(wallDelta, capMs);
+      return creditedMs > 0
+        ? { startMs: entry.wallStartMs, endMs: entry.wallStartMs + creditedMs }
+        : null;
+    }
     const creditedMs = Math.min(monoDelta, capMs);
     if (creditedMs <= 0) return null;
     if (wallDelta >= creditedMs) {

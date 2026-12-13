@@ -201,6 +201,7 @@ function makeUsageSyncHarness(options?: {
   root?: string;
   initialParentState?: HostAgentActivity["state"] | null;
   hasWorkingClones?: boolean;
+  reportAgentActivityImpl?: (payload: HostAgentActivity) => Promise<void>;
 }) {
   const root = options?.root ?? (() => {
     const dir = mkdtempSync(join(tmpdir(), "alook-daemon-telemetry-sync-"));
@@ -236,6 +237,9 @@ function makeUsageSyncHarness(options?: {
     } as never),
     getChannel: () => ({
       reportAgentActivity: vi.fn(async (payload: HostAgentActivity) => {
+        if (options?.reportAgentActivityImpl) {
+          await options.reportAgentActivityImpl(payload);
+        }
         sent.push(payload);
       }),
     } as never),
@@ -325,5 +329,54 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
         ],
       }),
     ]);
+  });
+
+  it("recovers cleanly when reportAgentActivity rejects during syncDailyUsage without breaking later syncs", async () => {
+    let failFirst = true;
+    const h = makeUsageSyncHarness({
+      initialParentState: "running",
+      reportAgentActivityImpl: async () => {
+        if (failFirst) {
+          failFirst = false;
+          throw new Error("transient ws send failure");
+        }
+      },
+    });
+    const now = Date.now();
+    await h.telemetry.dailyTokenUsage.recordActiveDuration(
+      "bot-1",
+      now - 30_000,
+      now,
+      { backendId: "codex-cli", model: "gpt-5.4" },
+    );
+
+    h.telemetry.syncDailyUsage("bot-1");
+    await vi.waitFor(() => expect(failFirst).toBe(false));
+    await h.telemetry.sealAndDrain();
+    expect(h.sent).toHaveLength(0);
+
+    // A fresh telemetry controller after failure recovers cleanly; also test subsequent sync on same controller before seal:
+    let failOnce = true;
+    const h2 = makeUsageSyncHarness({
+      initialParentState: "running",
+      reportAgentActivityImpl: async () => {
+        if (failOnce) {
+          failOnce = false;
+          throw new Error("ws drop");
+        }
+      },
+    });
+    await h2.telemetry.dailyTokenUsage.recordActiveDuration(
+      "bot-1",
+      now - 60_000,
+      now,
+      { backendId: "codex-cli", model: "gpt-5.4" },
+    );
+    h2.telemetry.syncDailyUsage("bot-1");
+    await vi.waitFor(() => expect(failOnce).toBe(false));
+    await new Promise((r) => setTimeout(r, 10));
+    h2.telemetry.syncDailyUsage("bot-1");
+    await vi.waitFor(() => expect(h2.sent).toHaveLength(1));
+    expect(h2.sent[0]?.dailyUsage?.at(-1)?.metrics.activeMs).toBe(60_000);
   });
 });

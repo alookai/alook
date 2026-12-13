@@ -1069,16 +1069,16 @@ function BotUsageDetailDialog({
   initialMetricMode,
   onClose,
 }: {
-  bot: BotSummary | null
+  bot: BotSummary
   machineLabel: string | null
   windowDays: UsageWindowDays
   initialMetricMode?: UsageMetricMode
   onClose: () => void
 }) {
-  const rollup = useMemo(() => rollupBotUsage(bot?.usage, windowDays), [bot?.usage, windowDays])
+  const rollup = useMemo(() => rollupBotUsage(bot.usage, windowDays), [bot.usage, windowDays])
   const defaultMode: UsageMetricMode = initialMetricMode ?? (!rollup.hasKnownData && rollup.hasActiveTimeData ? "active_time" : "tokens")
-  const [metricMode, setMetricMode] = useScopedMetricMode(`${bot?.id ?? ""}:${windowDays}:${initialMetricMode ?? "auto"}`, defaultMode)
-  const [selectedDayKey, setSelectedDayKey] = useScopedSelectedDay(`${bot?.id ?? ""}:${windowDays}:${metricMode}`)
+  const [metricMode, setMetricMode] = useScopedMetricMode(`${bot.id}:${windowDays}:${initialMetricMode ?? "auto"}`, defaultMode)
+  const [selectedDayKey, setSelectedDayKey] = useScopedSelectedDay(`${bot.id}:${windowDays}:${metricMode}`)
 
   const rawDaysByKey = useMemo(
     () => new Map(rollup.days.map((day) => [day.day, day])),
@@ -1090,8 +1090,6 @@ function BotUsageDetailDialog({
       (a, b) => b.activeMs - a.activeMs || b.total - a.total || a.backendId.localeCompare(b.backendId) || (a.model ?? "").localeCompare(b.model ?? ""),
     )
   }, [metricMode, rollup.breakdowns])
-
-  if (!bot) return null
 
   const dialogDescription = [machineLabel, `Last ${windowDays} days`].filter(Boolean).join(" · ")
   const isActiveMode = metricMode === "active_time"
@@ -1733,13 +1731,15 @@ export function BotTokenUsagePanel({
         )}
       </Card>
 
-      <BotUsageDetailDialog
-        bot={selectedBot}
-        machineLabel={selectedBot ? machineLabelByBotId.get(selectedBot.id) ?? null : null}
-        windowDays={windowDays}
-        initialMetricMode={selectedBotTarget?.metric}
-        onClose={() => setSelectedBotTarget(null)}
-      />
+      {selectedBot && (
+        <BotUsageDetailDialog
+          bot={selectedBot}
+          machineLabel={machineLabelByBotId.get(selectedBot.id) ?? null}
+          windowDays={windowDays}
+          initialMetricMode={selectedBotTarget?.metric}
+          onClose={() => setSelectedBotTarget(null)}
+        />
+      )}
 
       <MachineUsageDetailDialog
         group={selectedGroup}

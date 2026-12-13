@@ -18,6 +18,7 @@ export interface ActiveCloneEntry {
   session: CloneManagedSession;
   backendId: BuiltinBackendId | null;
   configuredModel: string | null;
+  observedModel: string | null;
   ephemeralWorkDir: string;
   resumedFromSessionId: string | null;
   sessionEstablished: boolean;
@@ -47,6 +48,7 @@ export interface CloneEventHost {
   wakeMainBot(agentId: string, mainHandle: string): void;
   hibernateEntry(entry: ActiveCloneEntry): Promise<void>;
   onCloneIdle(entry: ActiveCloneEntry): void;
+  onCloneModelObserved?: (entry: ActiveCloneEntry) => void;
   fallbackFromStaleResume(entry: ActiveCloneEntry): void;
   terminateCloneWithNotice(agentId: string, handle: string, reasonText: string): Promise<void>;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
@@ -108,9 +110,21 @@ export function handleCloneSessionEvent(
   entry: ActiveCloneEntry,
   event: CloneSessionEvent,
 ): void {
+  if (event.type === "model_observed") {
+    if (event.model && event.model !== entry.observedModel) {
+      entry.observedModel = event.model;
+      host.onCloneModelObserved?.(entry);
+    }
+    return;
+  }
   if (event.type === "token_usage") {
+    if (event.model && event.model !== entry.observedModel) {
+      entry.observedModel = event.model;
+      host.onCloneModelObserved?.(entry);
+    }
     const backendId = event.backendId ?? entry.backendId;
     if (backendId) {
+      const fallbackModel = entry.observedModel ?? entry.configuredModel;
       host.onCloneTokenUsage?.({
         agentId: entry.agentId,
         cloneHandle: entry.handle,
@@ -118,8 +132,8 @@ export function handleCloneSessionEvent(
         usage: event.usage,
         ...(event.model !== undefined
           ? { model: event.model }
-          : entry.configuredModel !== null
-            ? { model: entry.configuredModel }
+          : fallbackModel !== null
+            ? { model: fallbackModel }
             : {}),
         ...(event.byModel && event.byModel.length > 0 ? { byModel: event.byModel } : {}),
         ...(event.identity ? { identity: prefixCloneUsageIdentity(entry.handle, event.identity) } : {}),

@@ -9,8 +9,14 @@ vi.mock("@/components/avatar", () => ({
 }))
 
 vi.mock("@/components/ui/dialog", () => ({
-  Dialog: ({ children, open }: React.PropsWithChildren<{ open?: boolean }>) =>
-    open ? React.createElement("mock-dialog", null, children) : null,
+  Dialog: ({ children, open, onOpenChange }: React.PropsWithChildren<{ open?: boolean; onOpenChange?: (next: boolean) => void }>) =>
+    open
+      ? React.createElement("mock-dialog", {
+          onKeyDown: (event: React.KeyboardEvent) => {
+            if (event.key === "Escape") onOpenChange?.(false)
+          },
+        }, children)
+      : null,
   DialogContent: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
     React.createElement("dialog-content", props, children),
   DialogDescription: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
@@ -446,7 +452,24 @@ describe("BotTokenUsagePanel", () => {
     expect(cloneDialog).toHaveTextContent("38h 30m")
     expect(cloneDialog).toHaveTextContent("Today")
     expect(cloneDialog).toHaveTextContent("26h 30m")
+
+    // Switching tab inside dialog, closing, and reopening the SAME bot resets to the current leaderboard mode
+    fireEvent.click(renderer.getByTestId(tid.botUsageDetailMetric("tokens")))
+    expect(cloneDialog).toHaveTextContent("CloneSwarm · Token usage")
     fireEvent.keyDown(cloneDialog, { key: "Escape" })
+    expect(renderer.queryByTestId(tid.botUsageDialog("b_clones"))).toBeNull()
+
+    fireEvent.click(renderer.getByTestId(tid.botUsageTrigger("b_clones")))
+    const reopenedFromAgentTime = renderer.getByTestId(tid.botUsageDialog("b_clones"))
+    expect(reopenedFromAgentTime).toHaveTextContent("CloneSwarm · Agent time")
+    fireEvent.keyDown(reopenedFromAgentTime, { key: "Escape" })
+
+    // Switching leaderboard back to Tokens and reopening the SAME bot opens on Token usage
+    fireEvent.click(renderer.getByTestId(tid.botUsageLeaderboardMetric("tokens")))
+    fireEvent.click(renderer.getByTestId(tid.botUsageTrigger("b_clones")))
+    const reopenedFromTokens = renderer.getByTestId(tid.botUsageDialog("b_clones"))
+    expect(reopenedFromTokens).toHaveTextContent("CloneSwarm · Token usage")
+    fireEvent.keyDown(reopenedFromTokens, { key: "Escape" })
 
     // Switching to By machine hides the By bot leaderboard metric toggle
     fireEvent.click(renderer.getByRole("tab", { name: /By machine/ }))

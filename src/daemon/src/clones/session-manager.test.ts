@@ -545,6 +545,7 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
         model: "gpt-5.4",
       },
     ]);
+    expect(seen.some((e) => e.type === "model_observed" && e.model === "gpt-5.4")).toBe(true);
     expect(seen.some((e) => e.type === "rate_limits" && e.backendId === "codex-cli")).toBe(true);
   });
 
@@ -656,6 +657,86 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     const countBeforeIdleDelete = activityEvents.length;
     await runtime.deleteClone("bot-1", c1.handle);
     expect(activityEvents.length).toBe(countBeforeIdleDelete);
+
+    await runtime.closeAll();
+  });
+
+  it("propagates clone model_observed events into live activity attribution and activeModel when configuredModel is null", async () => {
+    const stateDir = makeTmpDir("alook-clones-model-obs-state-");
+    const mainDir = makeTmpDir("alook-clones-model-obs-main-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const sessions: FakeCloneSession[] = [];
+    const activityEvents: Array<{ clone: CloneActivityChangeEvent; working: boolean }> = [];
+
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "HelperBot#0001",
+        name: "HelperBot",
+        runnerKey: "rk_test",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async () => {
+        const s = new FakeCloneSession();
+        s.backendId = "claude";
+        s.configuredModel = null;
+        sessions.push(s);
+        return s;
+      },
+      deliverToMain: () => true,
+      onCloneActivityChange: (clone, working) => {
+        activityEvents.push({ clone, working });
+      },
+    });
+
+    const root = runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: "Thread 1" });
+    const rootSeq = Number(root.state === "sent" ? root.message.seq.slice(1) : 1);
+    const clone = await runtime.createClone("bot-1", "Observed model task");
+
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: rootSeq, text: `@${clone.handle} run` });
+    await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
+    expect(runtime.activeModel("bot-1")).toBeNull();
+
+    sessions[0]!.emit({ type: "turn_started" });
+    sessions[0]!.emit({ type: "model_observed", model: "claude-opus-4-6" });
+    expect(runtime.activeModel("bot-1")).toBe("claude-opus-4-6");
+
+    sessions[0]!.emit({ type: "turn_completed" });
+    expect(activityEvents).toEqual([
+      {
+        clone: {
+          agentId: "bot-1",
+          cloneHandle: clone.handle,
+          cloneKey: `clone:bot-1:${clone.handle}`,
+          backendId: "claude",
+        },
+        working: true,
+      },
+      {
+        clone: {
+          agentId: "bot-1",
+          cloneHandle: clone.handle,
+          cloneKey: `clone:bot-1:${clone.handle}`,
+          backendId: "claude",
+          model: "claude-opus-4-6",
+        },
+        working: true,
+      },
+      {
+        clone: {
+          agentId: "bot-1",
+          cloneHandle: clone.handle,
+          cloneKey: `clone:bot-1:${clone.handle}`,
+          backendId: "claude",
+          model: "claude-opus-4-6",
+        },
+        working: false,
+      },
+    ]);
 
     await runtime.closeAll();
   });

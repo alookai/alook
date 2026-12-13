@@ -125,6 +125,20 @@ describe("ActiveRuntimeTracker", () => {
     });
     expect(segments[1]!.endMs - segments[1]!.startMs).toBe(7_000);
     expect(segments[1]!.endMs).toBe(wall);
+
+    // S0ix / VM pause / SIGSTOP where BOTH wall and mono advance together by 4h: must clamp to capMs (45s)
+    await tracker.observeActivity("bot-s0ix", "running", { backendId: "codex-cli", model: "gpt-5.4" });
+    const s0ixStart = wall;
+    wall += 4 * 3_600_000;
+    mono += 4 * 3_600_000;
+    await tracker.observeActivity("bot-s0ix", "idle");
+
+    expect(segments[2]).toEqual({
+      botId: "bot-s0ix",
+      startMs: s0ixStart,
+      endMs: s0ixStart + 45_000,
+      attribution: { backendId: "codex-cli", model: "gpt-5.4" },
+    });
   });
 
   it("splits attribution cleanly on mid-run model change and flushes all active bots on shutdown", async () => {

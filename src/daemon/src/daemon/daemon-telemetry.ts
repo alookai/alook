@@ -332,7 +332,6 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         );
       })
       .catch(() => {
-        queuedUsageSync.delete(agentId);
         log.warn("agent activity telemetry report failed", {
           agentId,
           state: mode.kind === "idle" ? "idle" : (effectiveActivity(agentId) ?? "idle"),
