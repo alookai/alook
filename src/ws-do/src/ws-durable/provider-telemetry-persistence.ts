@@ -23,13 +23,21 @@ const USAGE_UPSERT_SQL = `
     input_tokens = excluded.input_tokens,
     output_tokens = excluded.output_tokens,
     cache_tokens = excluded.cache_tokens,
-    active_ms = COALESCE(excluded.active_ms, community_bot_daily_token_usage.active_ms),
+    active_ms = CASE
+      WHEN excluded.active_ms IS NULL THEN community_bot_daily_token_usage.active_ms
+      WHEN community_bot_daily_token_usage.active_ms IS NULL THEN excluded.active_ms
+      ELSE MAX(community_bot_daily_token_usage.active_ms, excluded.active_ms)
+    END,
     breakdowns = excluded.breakdowns,
     updated_at = excluded.updated_at
   WHERE community_bot_daily_token_usage.input_tokens IS NOT excluded.input_tokens
      OR community_bot_daily_token_usage.output_tokens IS NOT excluded.output_tokens
      OR community_bot_daily_token_usage.cache_tokens IS NOT excluded.cache_tokens
-     OR COALESCE(excluded.active_ms, community_bot_daily_token_usage.active_ms) IS NOT community_bot_daily_token_usage.active_ms
+     OR (CASE
+       WHEN excluded.active_ms IS NULL THEN community_bot_daily_token_usage.active_ms
+       WHEN community_bot_daily_token_usage.active_ms IS NULL THEN excluded.active_ms
+       ELSE MAX(community_bot_daily_token_usage.active_ms, excluded.active_ms)
+     END) IS NOT community_bot_daily_token_usage.active_ms
      OR community_bot_daily_token_usage.breakdowns IS NOT excluded.breakdowns`;
 
 const WORK_THREAD_USAGE_UPSERT_SQL = `

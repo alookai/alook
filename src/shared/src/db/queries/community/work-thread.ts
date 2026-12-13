@@ -231,7 +231,7 @@ export type UpdateWorkThreadMetaResult =
     }
   | {
       ok: false;
-      reason: "not_found" | "turn_active";
+      reason: "not_found" | "turn_active" | "thread_started";
     };
 
 export async function updateWorkThreadMeta(
@@ -254,8 +254,12 @@ export async function updateWorkThreadMeta(
         runtime: workThreadMeta.runtime,
         status: workThreadMeta.status,
         activeTurnId: workThreadMeta.activeTurnId,
+        externalSessionId: workThreadMeta.externalSessionId,
+        lastMessageAt: communityChannel.lastMessageAt,
+        messageCount: communityChannel.messageCount,
       })
       .from(workThreadMeta)
+      .innerJoin(communityChannel, eq(communityChannel.id, workThreadMeta.channelId))
       .where(and(eq(workThreadMeta.channelId, channelId), eq(workThreadMeta.ownerUserId, ownerUserId)))
       .limit(1),
     db
@@ -287,7 +291,22 @@ export async function updateWorkThreadMeta(
             ? [
                 or(
                   eq(workThreadMeta.runtime, patch.runtime),
-                  sql`${workThreadMeta.status} NOT IN ('running', 'waiting_input')`,
+                  and(
+                    sql`${workThreadMeta.status} NOT IN ('running', 'waiting_input')`,
+                    isNull(workThreadMeta.externalSessionId),
+                    exists(
+                      db
+                        .select({ id: communityChannel.id })
+                        .from(communityChannel)
+                        .where(
+                          and(
+                            eq(communityChannel.id, channelId),
+                            isNull(communityChannel.lastMessageAt),
+                            eq(communityChannel.messageCount, 0),
+                          ),
+                        ),
+                    ),
+                  )!,
                 )!,
               ]
             : []),
@@ -297,7 +316,13 @@ export async function updateWorkThreadMeta(
   ]);
   const prev = prevRows[0];
   if (!prev) return { ok: false, reason: "not_found" };
-  if (updatedRows.length === 0) return { ok: false, reason: "turn_active" };
+  if (updatedRows.length === 0) {
+    const started =
+      prev.externalSessionId !== null
+      || prev.lastMessageAt !== null
+      || prev.messageCount > 0;
+    return { ok: false, reason: started ? "thread_started" : "turn_active" };
+  }
   if (patch.title !== undefined) {
     await db
       .update(communityChannel)
@@ -513,6 +538,8 @@ export async function completeWorkTurn(
     gitBranch?: string | null;
     externalSessionId?: string;
     usage?: WorkSessionUsage;
+    durationMs?: number;
+    attachmentIds?: string[];
     error?: string;
     requireActiveTurn?: boolean;
   },
@@ -543,6 +570,7 @@ export async function completeWorkTurn(
     status: input.status,
     error: clampedError,
     ...(input.usage ? { usage: input.usage } : {}),
+    ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
     blocks: input.blocks,
   });
 
@@ -594,6 +622,8 @@ export async function completeWorkTurn(
       ]
     : [];
 
+  const attachmentIds = [...new Set((input.attachmentIds ?? []).map((id) => id.trim()).filter(Boolean))].slice(0, 10);
+
   try {
     const message = await createMessage(db, {
       id: assistantMessageId,
@@ -603,6 +633,7 @@ export async function completeWorkTurn(
       content: input.finalText,
       type: "default",
       embeds: JSON.stringify([embed]),
+      ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
       clientNonce,
       includeAuthorProfile: true,
       extraStatements: [metaUpdate, ...projectUpdate, ...retention.pruneStatements],

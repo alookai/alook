@@ -61,7 +61,7 @@ describe("ServerRail active tab seam ownership", () => {
     const threadsBtn = view.getByTestId(tid.serverRailThreads)
     const separator = nav.querySelector<HTMLElement>('[data-slot="separator"]')!
     expect(threadsBtn).toHaveAttribute("href", "/c/me/threads")
-    expect(threadsBtn).toHaveAttribute("aria-label", "Threads")
+    expect(threadsBtn).toHaveAttribute("aria-label", "Workbench")
     expect(threadsBtn).toHaveAttribute("data-slot", "community-server-rail-threads")
     expect(threadsBtn).toHaveClass("rounded-[12px]")
     expect(threadsBtn).not.toHaveClass("bg-primary")

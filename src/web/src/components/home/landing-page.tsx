@@ -12,6 +12,7 @@ import { HeroSection, type HeroSecondaryCta } from "./hero-section"
 import { PaperFlurry } from "./landing-sky"
 import { HomepageFaq, LandingFaqSection, type LandingFaqItem } from "./homepage-faq"
 import { LandingTestimonials } from "./landing-testimonials"
+import type { LandingTestimonial } from "./landing-testimonials-data"
 import { LandingUseCases } from "./landing-use-cases"
 import { LandingFeatureGallery } from "./landing-feature-gallery"
 import { MarketingNav } from "./marketing-nav"
@@ -41,12 +42,14 @@ type LandingPageShellProps = {
     subline: ReactNode
     loggedOutCta: string
     loggedInCta: string
+    trustPoints?: readonly string[]
   }
   secondaryCta: HeroSecondaryCta | null
   demoHeading?: ReactNode
   showUseCases?: boolean
   valuesBeforeTestimonials?: boolean
   values?: readonly LandingValue[]
+  testimonials?: readonly LandingTestimonial[]
   faq?: {
     faqs: readonly LandingFaqItem[]
     kicker: string
@@ -77,6 +80,7 @@ export function LandingPageShell({
   showUseCases = true,
   valuesBeforeTestimonials = false,
   values,
+  testimonials,
   faq,
   closing,
 }: LandingPageShellProps) {
@@ -87,6 +91,7 @@ export function LandingPageShell({
   const loggedOutCta = hero?.loggedOutCta ?? LANDING_HERO.loggedOutCta
   const loggedInCta = hero?.loggedInCta ?? LANDING_HERO.loggedInCta
   const ctaLabel = isLoggedIn ? loggedInCta : loggedOutCta
+  const heroTrustPoints = hero ? hero.trustPoints : LANDING_HERO.trustPoints
   const heroHeadline = hero?.headline ?? (
     <>
       <span className={styles.landingHeroLead}>
@@ -135,12 +140,12 @@ export function LandingPageShell({
         showMobileDesktopHint={false}
         primaryCtaLabel={ctaLabel}
         secondaryCta={secondaryCta}
-        ctaFootnote={hero ? undefined : (
+        ctaFootnote={heroTrustPoints && heroTrustPoints.length > 0 ? (
           <ul
             aria-label="Key highlights"
             className="mt-1 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 lg:justify-start"
           >
-            {LANDING_HERO.trustPoints.map((point) => (
+            {heroTrustPoints.map((point) => (
               <li key={point} className="inline-flex items-center gap-1.5">
                 <svg
                   width="13"
@@ -160,7 +165,7 @@ export function LandingPageShell({
               </li>
             ))}
           </ul>
-        )}
+        ) : undefined}
         testId="landing-hero"
         highlightPrimaryCta
         artworkDecoration={<PaperFlurry />}
@@ -178,11 +183,11 @@ export function LandingPageShell({
       {valuesBeforeTestimonials ? (
         <>
           {valueSections}
-          <LandingTestimonials />
+          <LandingTestimonials testimonials={testimonials} />
         </>
       ) : (
         <>
-          <LandingTestimonials />
+          <LandingTestimonials testimonials={testimonials} />
           {valueSections}
         </>
       )}

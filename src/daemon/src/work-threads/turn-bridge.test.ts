@@ -371,4 +371,30 @@ describe("TurnStreamBridge & semantic tool normalization", () => {
     expect(hugeSnap.streamSeq).toBe(199);
     expect(hugeSnap.blocks).toEqual([]);
   });
+
+  it("prioritizes pattern/query over path for search tools and emits clamped durationMs + deduped attachmentIds on buildDoneFrame", () => {
+    expect(extractToolTarget("search", { pattern: "useWorkThreads", path: "/repo/src/web" }, "/repo")).toBe(
+      "useWorkThreads in src/web",
+    );
+    expect(extractToolTarget("search", { pattern: "*.tsx", path: "/repo" }, "/repo")).toBe("*.tsx");
+    expect(extractToolTarget("search", { query: "drizzle d1" }, "/repo")).toBe("drizzle d1");
+    expect(extractToolTarget("search", { path: "/repo/src/daemon" }, "/repo")).toBe("src/daemon");
+
+    const bridge = new TurnStreamBridge({
+      channelId: "ch_meta",
+      turnId: "t_meta",
+      runtime: "claude",
+      emitStream: () => {},
+      flushIntervalMs: 0,
+    });
+    bridge.onMessageCompleted("Rendered preview.");
+    const done = bridge.buildDoneFrame({
+      status: "completed",
+      durationMs: 4_321.4,
+      attachmentIds: ["att_1", "att_1", "att_2", "att_3", "att_4", "att_5", "att_6", "att_7", "att_8", "att_9", "att_10", "att_11"],
+    });
+    expect(WorkUplinkFrameSchema.safeParse(done).success).toBe(true);
+    expect(done.durationMs).toBe(4_321);
+    expect(done.attachmentIds).toEqual(["att_1", "att_2", "att_3", "att_4", "att_5", "att_6", "att_7", "att_8", "att_9", "att_10"]);
+  });
 });

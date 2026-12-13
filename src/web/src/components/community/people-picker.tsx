@@ -4,6 +4,7 @@ import type { ReactNode } from "react"
 import { AlertCircle, Search, Users } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { cn } from "@/lib/utils"
 import { EmptyState } from "./empty-state"
 
@@ -80,7 +81,7 @@ export function PeoplePickerRowsSkeleton({
   actionClassName: string
 }) {
   return (
-    <div data-slot="people-picker-loading" className="flex flex-col gap-0.5">
+    <SkeletonGroup data-slot="people-picker-loading" className="flex flex-col gap-0.5">
       {Array.from({ length: 5 }).map((_, index) => (
         <div key={index} className="flex items-center gap-3.5 rounded-xl px-3 py-2.5">
           <Skeleton className="size-9.5 shrink-0 rounded-full" />
@@ -91,7 +92,7 @@ export function PeoplePickerRowsSkeleton({
           <Skeleton className={cn("h-8 shrink-0 rounded-lg", actionClassName)} />
         </div>
       ))}
-    </div>
+    </SkeletonGroup>
   )
 }
 

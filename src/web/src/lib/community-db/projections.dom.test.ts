@@ -1188,4 +1188,78 @@ describe("community DB projections", () => {
       client.clear()
     }
   })
+
+  it("lights channel picker and DM/group DM rows for passiveUnread (with group DM side-thread rollup) while keeping ServerRail quiet", async () => {
+    const client = new QueryClient(), registry = createCommunityDbRegistry(client, "viewer")
+    await registry.preload()
+    ingestServers(registry, serverRailResponseFixture({
+      servers: [{ id: "srv-p", name: "Quiet Server", initial: "Q", active: false, unread: false, mentions: 0, ownerId: "viewer" }],
+    }, "viewer"))
+    ingestServerDetail(registry, serverDirectoryFixture({
+      id: "srv-p",
+      name: "Quiet Server",
+      categories: [{
+        id: "cat-p",
+        name: "General",
+        channels: [
+          { id: "ch-p", name: "muted-ch", active: false, unread: false },
+          { id: "ch-mention", name: "mentions-ch", active: false, unread: false },
+          { id: "ch-forum-p", name: "quiet-forum", active: false, unread: false, type: "forum" },
+        ],
+      }],
+    }))
+    await writeCommunityCollectionRows(registry, "profiles", [
+      profileSchema.parse({ id: "viewer", name: "Viewer", discriminator: "0001", avatar: "V", avatarVersion: 1 }),
+      profileSchema.parse({ id: "peer-1", name: "Peer", discriminator: "0002", avatar: "P", avatarVersion: 1 }),
+    ], (row) => row.id)
+    await writeCommunityCollectionRows(registry, "channels", [
+      ...registry.collections.channels.values(),
+      canonicalChannelRow(channelResourceFixture({ id: "dm-p", serverId: null, type: "dm", name: null, lastMessageAt: "2026-10-08T00:01:00.000Z" })),
+      canonicalChannelRow(channelResourceFixture({ id: "gdm-p", serverId: null, type: "group_dm", name: "Quiet Crew", lastMessageAt: "2026-10-08T00:02:00.000Z", memberCount: 2, memberPreviewIds: ["viewer", "peer-1"] })),
+    ], (row) => row.id)
+    await writeCommunityCollectionRows(registry, "channelMemberships", [
+      ...registry.collections.channelMemberships.values(),
+      canonicalChannelMembershipRow("dm-p", "viewer", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("dm-p", "peer-1", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("gdm-p", "viewer", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("gdm-p", "peer-1", "access", { source: "explicit" }),
+    ], (row) => row.id)
+    await writeCommunityCollectionRows(registry, "attentionScopes", [
+      { scopeId: "ch-p", channelId: "ch-p", serverId: "srv-p", parentChannelId: null, ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 3, lastAttentionSeq: null, attentionCount: 0 },
+      { scopeId: "ch-mention", channelId: "ch-mention", serverId: "srv-p", parentChannelId: null, ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 4, lastAttentionSeq: 4, attentionCount: 1 },
+      { scopeId: "th-forum-p", channelId: "th-forum-p", serverId: "srv-p", parentChannelId: "ch-forum-p", ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 2, lastAttentionSeq: null, attentionCount: 0 },
+      { scopeId: "dm-p", channelId: "dm-p", serverId: null, parentChannelId: null, ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 2, lastAttentionSeq: null, attentionCount: 0 },
+      { scopeId: "gdm-th-p", channelId: "gdm-th-p", serverId: null, parentChannelId: "gdm-p", ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 5, lastAttentionSeq: null, attentionCount: 0 },
+    ], (row) => row.scopeId)
+
+    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
+      QueryClientProvider,
+      { client },
+      React.createElement(CommunityDbProvider, { registry }, children),
+    )
+    const view = renderHook(() => ({
+      rail: useServerRailProjection(),
+      tree: useServerTreeProjection("srv-p"),
+      dms: useDmProjection({ includePresence: false }),
+    }), { wrapper })
+    try {
+      await waitFor(() => {
+        const treeChannels = view.result.current.tree?.categories[0]?.channels
+        expect(treeChannels?.[0]).toMatchObject({ id: "ch-p", unread: true, passiveUnread: true })
+        expect(treeChannels?.[1]?.unread).toBe(true)
+        expect(treeChannels?.[1]?.passiveUnread).toBeUndefined()
+        expect(treeChannels?.[2]).toMatchObject({ id: "ch-forum-p", unread: true, passiveUnread: true })
+        expect(view.result.current.dms?.find((d) => d.id === "dm-p")?.unread).toBe(true)
+        expect(view.result.current.dms?.find((d) => d.id === "gdm-p")?.unread).toBe(true)
+      })
+      expect(view.result.current.rail?.servers.find((s) => s.id === "srv-p")).toMatchObject({
+        unread: false,
+        mentions: 1,
+      })
+    } finally {
+      view.unmount()
+      await registry.cleanup()
+      client.clear()
+    }
+  })
 })

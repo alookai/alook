@@ -103,6 +103,7 @@ const {
     retryMetadata: vi.fn(),
     routeHydrated: true,
     windowReady: true,
+    entryCanSend: true as boolean | undefined,
     routeLifecycle: "ready" as "pending" | "ready" | "terminal-error",
     skeletonSubtype: "unknown" as "unknown" | "text" | "forum" | "thread",
     layoutHint: {
@@ -531,6 +532,7 @@ describe("ChannelRoute message surface ownership", () => {
       retryingMetadata: false,
       routeHydrated: true,
       windowReady: true,
+      entryCanSend: true,
       routeLifecycle: "ready",
       skeletonSubtype: "unknown",
       layoutHint: { subtype: "unknown", parentChannelId: null, parentSubtype: "unknown" },

@@ -40,7 +40,7 @@
   font-size: clamp(36px, 3.8vw, 52px);
   font-weight: 600;
   letter-spacing: -0.025em;
-  line-height: 1.05;
+  line-height: 1.14;
   text-align: center;
   text-wrap: balance;
 }
@@ -916,8 +916,8 @@
   }
 
   .main h1 {
-    max-width: 12ch;
-    font-size: clamp(40px, 12vw, 48px);
+    max-width: 16ch;
+    font-size: clamp(2rem, 8.5vw, 2.375rem);
   }
 
   .plans {

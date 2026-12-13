@@ -30,6 +30,7 @@ type WorkLocalTerminalState = {
   finalText: string
   error?: string | null
   finishedAtMs: number
+  durationMs?: number
 }
 
 export type WorkLiveTurnState = {
@@ -405,6 +406,7 @@ export function applyLocalWorkTurnDone(
     blocks: WorkTurnBlock[]
     finalText: string
     usage?: WorkSessionUsage
+    durationMs?: number
     error?: string
   },
 ): void {
@@ -439,6 +441,7 @@ export function applyLocalWorkTurnDone(
         finalText: frame.finalText,
         error: frame.error ?? null,
         finishedAtMs: Date.now(),
+        ...(frame.durationMs !== undefined ? { durationMs: frame.durationMs } : {}),
       },
     })
     return next

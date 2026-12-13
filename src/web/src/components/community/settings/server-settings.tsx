@@ -873,7 +873,7 @@ export function SettingsNotifications({
         : notifLevelDisplay((botSetting.data.level ?? "all") as "all" | "mentions" | "nothing")
     : showServerDefaultOption && !hasServerOverride
       ? USE_SERVER_DEFAULT
-      : resolveServerNotificationDisplayLevel(level)
+      : resolveServerNotificationDisplayLevel(level, serverDefaultNotificationLevel)
   const botDisplayName = selectedBot?.name ?? "This bot"
   const serverDefaultLabel = serverDefaultNotificationLevel === "mentions" ? "Only @mentions" : "All messages"
   const levels: Array<{ value: string; raw: "all" | "mentions" | "nothing" | null; label: string; hint: string }> = [

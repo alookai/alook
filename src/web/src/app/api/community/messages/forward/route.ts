@@ -10,6 +10,7 @@ import {
   extractForwardedMessageFromEmbeds,
   formatHandle,
   formatRef,
+  parsePiiAttachmentFiltersJson,
   queries,
   requestedCommunityContract,
   type ForwardedMessageAttachmentSummary,
@@ -106,11 +107,13 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const seenAttachmentIds = new Set<string>()
   for (const att of attachments) {
     const list = attachmentsByMessageId.get(att.messageId) ?? []
+    const piiFiltered = Boolean(parsePiiAttachmentFiltersJson(att.piiFilters))
     list.push({
       id: att.id,
       filename: att.filename,
       contentType: att.contentType ?? "application/octet-stream",
       size: att.size ?? 0,
+      ...(piiFiltered ? { piiFiltered: true as const } : {}),
     })
     attachmentsByMessageId.set(att.messageId, list)
     if (!seenAttachmentIds.has(att.id) && reusedAttachmentIds.length < MAX_ATTACHMENTS_PER_MESSAGE) {

@@ -151,7 +151,19 @@ export function registerScheduleCommands(
   getApi: () => ServerApi,
   output: (value: { success: unknown }) => void,
 ): void {
-  const schedule = silentCommand(program, "schedule", "manage the household shared schedule (owner and bots)");
+  const schedule = silentCommand(
+    program,
+    "schedule",
+    "manage shared household bot schedules visible in Home -> Schedule (list|create|update|delete)",
+  ).addHelpText(
+    "after",
+    [
+      "",
+      "Notes:",
+      '  - Always bind the request\'s message ref via `--message <msg_ref>` (shown as "Where it replies").',
+      '  - After finishing a triggered run, run `alook schedule update <id> --ack "<short result>"` (<= 1 KiB UTF-8) to mark it Completed.',
+    ].join("\n"),
+  );
 
   silentCommand(schedule, "list", "list shared schedule events and, with --from/--to (up to 62 days), expanded occurrences including past completed runs and ackResult summaries")
     .option("--from <iso>", "window start (ISO-8601, pair with --to; max 62-day window)")
@@ -192,6 +204,14 @@ export function registerScheduleCommands(
     .option("--weekdays <days>", "comma-separated weekdays for weekly repeat (0-6 or sun..sat)")
     .option("--until <iso>", "recurrence end timestamp (ISO-8601)")
     .option("--count <n>", "maximum total occurrences (1-1000)")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Example:",
+        '  alook schedule create --title "Daily CI check" --at "2026-12-14T09:00:00+08:00" --repeat daily --message "/demo#1234/dev#42"',
+      ].join("\n"),
+    )
     .action(async function (this: Command) {
       const opts = this.opts() as {
         title: string;
@@ -236,6 +256,14 @@ export function registerScheduleCommands(
     .option("--count <n>", "maximum total occurrences")
     .option("--message <ref>", "rebind to another accessible message ref")
     .option("--ack <result>", "mark the current scheduled execution as completed with a short result summary (<= 1 KiB UTF-8)")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Example:",
+        '  alook schedule update sch_123 --ack "All CI checks green; posted summary in /demo#1234/dev#58"',
+      ].join("\n"),
+    )
     .action(async function (this: Command, id: string) {
       const opts = this.opts() as {
         title?: string;

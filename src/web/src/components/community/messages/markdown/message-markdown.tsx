@@ -5,6 +5,7 @@ import { ChannelRefPill } from "./channel-ref-pill"
 import { InlineQuoteRefPill } from "./inline-quote-pill"
 import { ServerRefPill } from "./server-ref-pill"
 import { PlatformLinkBadge } from "./platform-link-badge"
+import { LocalFileLinkPill } from "./local-file-link"
 import { RemoteMarkdownImage } from "@/components/remote-image/remote-markdown-image"
 
 // Match `/c/invite/<token>` — with or without an origin.
@@ -45,13 +46,14 @@ export function extractInviteTokens(text: string): string[] {
 // the first match) and @everyone loses its styling flag.
 export const MD_ALLOWED_TAGS = {
   htmlpreview: ["dataAttachmentId"],
-  redacted: [],
-  redactedcode: ["dataRedactedBlock", "dataLanguage"],
+  redacted: ["dataPiiIdx"],
+  redactedcode: ["dataRedactedBlock", "dataLanguage", "dataPiiMode"],
   spoiler: [],
   mention: ["dataEveryone", "dataTag"],
   channelref: [],
   serverref: [],
   inlinequote: ["dataCanonicalText", "dataSourceRef"],
+  localfilelink: ["dataFilePath"],
 }
 // `spoiler` is deliberately excluded — unlike `mention`/`channelref`/`serverref`/`inlinequote`
 // (leaf nodes whose content is always plain tag text), a spoiler must keep its
@@ -103,6 +105,7 @@ export const MD_COMPONENTS = {
   channelref: ChannelRefPill,
   serverref: ServerRefPill,
   inlinequote: InlineQuoteRefPill,
+  localfilelink: LocalFileLinkPill,
 } as Record<string, React.ComponentType<Record<string, unknown> & { children?: React.ReactNode }>>
 
 // Same as `MD_COMPONENTS`, but the `mention` pill opens the profile card on

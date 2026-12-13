@@ -168,12 +168,20 @@ function confirmedAttentionProjection(registry: CommunityDbRegistry, scopes: Att
     const floor = readSeq.get(scope.channelId)
     if (floor === undefined) return [changedReads.has(scope.channelId) ? { ...scope, unreadCount: undefined } : scope]
     const ordinaryUnread = scope.ordinaryUnread && scope.lastUnreadSeq > floor
+    const passiveUnread = Boolean(scope.passiveUnread) && scope.lastUnreadSeq > floor
     const remaining = scope.lastAttentionSeq != null && scope.lastAttentionSeq <= floor
       ? 0
       : Math.max(0, scope.attentionCount - (removedByScope.get(scope.scopeId) ?? 0))
     const attentionCount = Math.min(scope.attentionCount, Math.max(remaining, survivingByScope.get(scope.scopeId) ?? 0))
-    if (!ordinaryUnread && attentionCount === 0) return []
-    return [{ ...scope, ordinaryUnread, attentionCount, ...(changedReads.has(scope.channelId) ? { unreadCount: undefined } : {}), lastAttentionSeq: attentionCount === 0 ? null : scope.lastAttentionSeq }]
+    if (!ordinaryUnread && !passiveUnread && attentionCount === 0) return []
+    return [{
+      ...scope,
+      ordinaryUnread,
+      ...(scope.passiveUnread !== undefined ? { passiveUnread } : {}),
+      attentionCount,
+      ...(changedReads.has(scope.channelId) ? { unreadCount: undefined } : {}),
+      lastAttentionSeq: attentionCount === 0 ? null : scope.lastAttentionSeq,
+    }]
   })
   return { scopes: nextScopes, items: nextItems }
 }
@@ -242,6 +250,7 @@ function attentionProjection(
   const nextScopes = scopes.flatMap((scope): AttentionScopeRow[] => {
     const floor = floors.get(scope.scopeId)
     const ordinaryUnread = scope.ordinaryUnread && (!floor || scope.lastUnreadSeq > floor.ordinary)
+    const passiveUnread = Boolean(scope.passiveUnread) && (!floor || scope.lastUnreadSeq > floor.ordinary)
     const lastAttentionSeq = floor && (scope.lastAttentionSeq ?? -1) <= floor.mentions ? null : scope.lastAttentionSeq
     const cleared = floor?.mentions !== undefined && floor.mentions >= 0 ? floor.cleared : 0
     const remaining = lastAttentionSeq === null ? 0 : Math.max(
@@ -249,8 +258,15 @@ function attentionProjection(
       scope.attentionCount - cleared,
     )
     const attentionCount = Math.max(0, Math.min(scope.attentionCount, remaining) - (removedByScope.get(scope.scopeId) ?? 0))
-    if (!ordinaryUnread && attentionCount === 0) return []
-    return [{ ...scope, ordinaryUnread, ...(floor && floor.ordinary > (readSeqs.get(scope.channelId) ?? -1) ? { unreadCount: undefined } : {}), lastAttentionSeq: attentionCount === 0 ? null : lastAttentionSeq, attentionCount }]
+    if (!ordinaryUnread && !passiveUnread && attentionCount === 0) return []
+    return [{
+      ...scope,
+      ordinaryUnread,
+      ...(scope.passiveUnread !== undefined ? { passiveUnread } : {}),
+      ...(floor && floor.ordinary > (readSeqs.get(scope.channelId) ?? -1) ? { unreadCount: undefined } : {}),
+      lastAttentionSeq: attentionCount === 0 ? null : lastAttentionSeq,
+      attentionCount,
+    }]
   })
   return { scopes: nextScopes, items: nextItems }
 }
@@ -430,6 +446,31 @@ export function hasAttentionScopeOptimisticFence(queryClient: QueryClient, scope
   if (!registry) return false
   return [...(attentionTransactionStores.get(registry)?.get().intents.values() ?? [])]
     .some((intent) => intent.scopeId === scopeId && (intent.targetSeq ?? -1) >= targetSeq)
+}
+
+export function absorbPassiveUnreadBumpInMemory(
+  queryClient: QueryClient,
+  channelId: string,
+  incomingSeq?: number,
+): boolean {
+  const registry = getCommunityDbRegistry(queryClient)
+  if (!registry) return false
+  const scope = collectionRows(registry, "attentionScopes").find((row) => row.channelId === channelId)
+  if (!scope || (!scope.ordinaryUnread && !scope.passiveUnread)) return false
+  const readFloor = collectionRows(registry, "readStates").find((row) => row.channelId === channelId)?.lastReadSeq ?? -1
+  let optimisticFloor = -1
+  for (const intent of attentionTransactionStores.get(registry)?.get().intents.values() ?? []) {
+    const floor = intent.floors.get(scope.scopeId)
+    if (floor?.ordinary) optimisticFloor = Math.max(optimisticFloor, floor.throughSeq)
+  }
+  const effectiveFloor = Math.max(readFloor, optimisticFloor)
+  if (scope.lastUnreadSeq <= effectiveFloor) return false
+  if (typeof incomingSeq === "number" && Number.isSafeInteger(incomingSeq) && incomingSeq > scope.lastUnreadSeq) {
+    withCanonicalWriteContext(registry.queryClient, { kind: "event" }, () => {
+      upsertRows(registry, "attentionScopes", [{ ...scope, lastUnreadSeq: incomingSeq }])
+    })
+  }
+  return true
 }
 
 export function ingestAttentionSnapshot(registry: CommunityDbRegistry, snapshot: AccountAttentionSnapshot) {

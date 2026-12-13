@@ -14,6 +14,7 @@ import {
   utf8ByteLength,
   type CommunityMessageCreate,
   type WorkAttachmentRef,
+  type WorkDirEntry,
   type WorkLiveTurnSnapshot,
   type WorkStreamPatch,
   type WorkTurnEmbed,
@@ -49,6 +50,18 @@ type PendingCwdCheck = {
   timer: ReturnType<typeof setTimeout>
 }
 
+type ListDirsResult = {
+  ok: boolean
+  baseDir: string
+  entries: WorkDirEntry[]
+  error?: string
+}
+
+type PendingDirList = {
+  resolve: (res: ListDirsResult) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
 interface WorkDispatchedTurn {
   turnId: string
   status: "running" | "waiting_input"
@@ -59,6 +72,7 @@ export interface WorkMachineState {
   liveTurns: Map<string, WorkLiveTurnSnapshot>
   dispatchedTurns: Map<string, WorkDispatchedTurn>
   pendingCwdChecks: Map<string, PendingCwdCheck>
+  pendingDirLists: Map<string, PendingDirList>
   pendingStreamRecoveries: Map<string, PendingStreamRecovery>
   channelCloseEpoch: Map<string, number>
   /** Monotonic counter bumped on every live-turn lifecycle transition (send/done/close/offline). */
@@ -74,6 +88,7 @@ export function createWorkMachineState(): WorkMachineState {
     liveTurns: new Map(),
     dispatchedTurns: new Map(),
     pendingCwdChecks: new Map(),
+    pendingDirLists: new Map(),
     pendingStreamRecoveries: new Map(),
     channelCloseEpoch: new Map(),
     lifecycleEpoch: 0,
@@ -165,6 +180,27 @@ export async function handleMachineWorkFetch(
       return Response.json(await waitPromise)
     }
 
+    if (cmd.type === "work:list_dirs") {
+      if (!state) return Response.json({ ok: false, baseDir: "", entries: [], error: "Machine unavailable" })
+      const waitPromise = new Promise<ListDirsResult>((resolve) => {
+        const timer = setTimeout(() => {
+          state.pendingDirLists.delete(cmd.requestId)
+          resolve({ ok: false, baseDir: "", entries: [], error: "Timed out waiting for machine" })
+        }, CHECK_CWD_TIMEOUT_MS)
+        state.pendingDirLists.set(cmd.requestId, { resolve, timer })
+      })
+      const receipt = forward(JSON.stringify(cmd))
+      if (receipt.sent === 0) {
+        const pending = state.pendingDirLists.get(cmd.requestId)
+        if (pending) {
+          clearTimeout(pending.timer)
+          state.pendingDirLists.delete(cmd.requestId)
+        }
+        return Response.json({ ok: false, baseDir: "", entries: [], error: "Machine is offline" })
+      }
+      return Response.json(await waitPromise)
+    }
+
     if (cmd.type === "work:respond") {
       if (cmd.skipDaemonForward) {
         if (state) {
@@ -251,6 +287,7 @@ async function broadcastAssistantWorkMessage(
   userId: string,
   channelId: string,
   message: BroadcastableWorkMessage,
+  attachments?: CommunityMessageCreate["message"]["attachments"],
 ): Promise<void> {
   if (!message.authorProfile) return
   const profile = message.authorProfile.resourceProfile
@@ -277,7 +314,7 @@ async function broadcastAssistantWorkMessage(
       content,
       replyToId: null,
       clientNonce: null,
-      attachments: [],
+      attachments: attachments ?? [],
       ...(embeds ? { embeds } : {}),
     },
     profiles: [profile],
@@ -368,6 +405,7 @@ function isWorkUplinkType(parsed: unknown): boolean {
     || t === "work:reconcile"
     || t === "work:turn_done"
     || t === "work:check_cwd_result"
+    || t === "work:list_dirs_result"
   )
 }
 
@@ -396,6 +434,21 @@ export async function handleWorkUplinkFrame(
         exists: frame.exists,
         isGitRepo: frame.isGitRepo,
         ...(frame.gitBranch !== undefined ? { gitBranch: frame.gitBranch } : {}),
+        ...(frame.error !== undefined ? { error: frame.error } : {}),
+      })
+    }
+    return true
+  }
+
+  if (frame.type === "work:list_dirs_result") {
+    const pending = state?.pendingDirLists.get(frame.requestId)
+    if (pending) {
+      clearTimeout(pending.timer)
+      state!.pendingDirLists.delete(frame.requestId)
+      pending.resolve({
+        ok: frame.ok,
+        baseDir: frame.baseDir,
+        entries: frame.entries,
         ...(frame.error !== undefined ? { error: frame.error } : {}),
       })
     }
@@ -713,6 +766,8 @@ export async function handleWorkUplinkFrame(
         gitBranch: frame.gitBranch,
         externalSessionId: frame.externalSessionId,
         usage: frame.usage,
+        durationMs: frame.durationMs,
+        attachmentIds: frame.attachmentIds,
         error: frame.error,
         ...(frame.localOrigin ? { requireActiveTurn: true } : {}),
       })
@@ -729,6 +784,8 @@ export async function handleWorkUplinkFrame(
           gitBranch: frame.gitBranch,
           externalSessionId: frame.externalSessionId,
           usage: frame.usage,
+          durationMs: frame.durationMs,
+          attachmentIds: frame.attachmentIds,
           error: frame.error,
           localOrigin: frame.localOrigin,
         })
@@ -747,6 +804,26 @@ export async function handleWorkUplinkFrame(
     const isDuplicate = committed ? committed.isDuplicate : false
     const thread = committed ? committed.thread : reconciledLocal!.thread
 
+    const loadAssistantAttachments = async (
+      messageId: string,
+    ): Promise<CommunityMessageCreate["message"]["attachments"] | undefined> => {
+      if (!frame.attachmentIds || frame.attachmentIds.length === 0) return undefined
+      const rows = await queries.communityAttachment.listMessageAttachments(db, messageId)
+      if (rows.length === 0) return undefined
+      return rows.map((row) => ({
+        id: row.id,
+        name: row.filename,
+        url: `/api/community/channels/${thread.channelId}/attachments/${row.id}`,
+        thumbnailUrl: row.thumbnailR2Key
+          ? `/api/community/channels/${thread.channelId}/attachments/${row.id}/thumbnail`
+          : null,
+        contentType: row.contentType ?? "application/octet-stream",
+        sizeBytes: row.size ?? 0,
+        width: row.width ?? null,
+        height: row.height ?? null,
+      }))
+    }
+
     if (reconciledLocal && !reconciledLocal.alreadyPersisted) {
       if (reconciledLocal.userMessage) {
         await broadcastUserWorkMessage(
@@ -764,6 +841,7 @@ export async function handleWorkUplinkFrame(
           identity.userId,
           thread.channelId,
           reconciledLocal.assistantMessage,
+          await loadAssistantAttachments(reconciledLocal.assistantMessage.id),
         )
       }
     } else if (committed && !committed.isDuplicate) {
@@ -772,6 +850,7 @@ export async function handleWorkUplinkFrame(
         identity.userId,
         thread.channelId,
         committed.message,
+        await loadAssistantAttachments(committed.message.id),
       )
     }
 
@@ -897,6 +976,11 @@ export async function clearWorkStateOnMachineOffline(
       clearTimeout(pending.timer)
       pending.resolve({ ok: false, exists: false, isGitRepo: false, error: "Machine disconnected" })
       state.pendingCwdChecks.delete(reqId)
+    }
+    for (const [reqId, pending] of state.pendingDirLists) {
+      clearTimeout(pending.timer)
+      pending.resolve({ ok: false, baseDir: "", entries: [], error: "Machine disconnected" })
+      state.pendingDirLists.delete(reqId)
     }
   }
 }

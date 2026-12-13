@@ -81,6 +81,7 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
     accountUnread: thread.unread,
     active,
     muted,
+    passive: thread.passiveUnread === true,
   })
   const rowProps = {
     style: { height: FORUM_SIDEBAR_ROW_HEIGHT },
@@ -149,6 +150,7 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
         onFocusCapture={activateMenu}
         onContextMenuCapture={activateMenu}
         onPointerDownCapture={activateMenu}
+        onTouchStartCapture={activateMenu}
         onKeyDownCapture={activateMenu}
         onContextMenu={(event) => event.stopPropagation()}
         render={<div className="w-full" />}

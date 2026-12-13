@@ -65,7 +65,7 @@ export function MessageAuthorLine({
           type="button"
           onClick={onAuthorClick}
           title={authorName}
-          className={cn(authorClassName, "hover:underline")}
+          className={cn(authorClassName, "rounded-xs outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring")}
           style={{ color }}
         >
           {authorName}

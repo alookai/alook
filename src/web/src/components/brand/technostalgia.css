@@ -98,6 +98,8 @@
   --te: var(--tn-blue);
   --ti: var(--tn-blue-top);
   --tc: var(--tn-blue-side);
+  --shimmer: color-mix(in oklab, var(--tn-text) 7%, transparent);
+  --shimmer-peak: rgb(255 253 248 / 72%);
 
   color: var(--tn-text);
   color-scheme: light;
@@ -181,6 +183,8 @@
   --diagram-border: var(--tn-line);
   --diagram-text: var(--tn-text);
   --diagram-line: var(--tn-muted);
+  --shimmer: rgb(255 255 255 / 7%);
+  --shimmer-peak: rgb(255 255 255 / 12%);
 
   color: var(--tn-text);
   color-scheme: dark;
@@ -760,9 +764,9 @@
   box-shadow: 0 2px 0 var(--tn-plastic-side);
 }
 
-.alook-tn [data-slot="skeleton"] {
+.alook-tn :is([data-slot="skeleton"], [data-skeleton-shimmer="true"]) {
   border: 0;
-  background: color-mix(in oklab, var(--tn-text) 6%, transparent);
+  background-color: var(--shimmer);
 }
 
 /* Touch screens: prevent sticky hover tooltips on narrow phones */

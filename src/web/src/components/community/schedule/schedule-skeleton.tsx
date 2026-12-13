@@ -3,6 +3,7 @@
 import { ChevronLeft } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { cn } from "@/lib/utils"
 
 const WEEK_INLINE_PLACEHOLDERS: ReadonlyArray<{
@@ -21,7 +22,7 @@ const WEEK_INLINE_PLACEHOLDERS: ReadonlyArray<{
 
 export function ScheduleWeekInlineSkeleton() {
   return (
-    <div
+    <SkeletonGroup
       role="status"
       aria-busy="true"
       aria-label="Updating week tasks"
@@ -42,13 +43,13 @@ export function ScheduleWeekInlineSkeleton() {
           ))}
         </div>
       ))}
-    </div>
+    </SkeletonGroup>
   )
 }
 
 export function ScheduleAgendaInlineSkeleton() {
   return (
-    <div
+    <SkeletonGroup
       role="status"
       aria-busy="true"
       aria-label="Updating schedule list"
@@ -85,7 +86,7 @@ export function ScheduleAgendaInlineSkeleton() {
           </div>
         </div>
       ))}
-    </div>
+    </SkeletonGroup>
   )
 }
 
@@ -97,7 +98,7 @@ export function SchedulePageSkeleton({
   reserveBackSlot?: boolean
 } = {}) {
   return (
-    <div
+    <SkeletonGroup
       role="status"
       aria-busy="true"
       aria-label="Loading schedule"
@@ -202,6 +203,6 @@ export function SchedulePageSkeleton({
           </div>
         </div>
       </div>
-    </div>
+    </SkeletonGroup>
   )
 }

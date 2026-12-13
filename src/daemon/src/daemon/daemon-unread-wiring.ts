@@ -118,6 +118,7 @@ export interface DaemonCredentialProxyCallbacksDeps {
   log: Logger;
   getManager: () => AgentProcessManager | null;
   getChannel: () => WsControlChannel | null;
+  getWorkThreads?: () => WorkThreadManager | null;
   emitBotAuditEvent: EmitBotAuditEventFn;
 }
 
@@ -150,6 +151,9 @@ export function createDaemonCredentialProxyOptions(
     },
     onInboxPullObservationError: ({ agentId, reason, contentEncoding }) => {
       deps.log.warn("inbox pull timeline observation failed", { agentId, reason, contentEncoding });
+    },
+    onWorkThreadAttachmentUploaded: (channelId, attachmentId) => {
+      deps.getWorkThreads?.()?.recordTurnAttachment(channelId, attachmentId);
     },
     // Bot audit log — Producer B (authoritative for `alook <sub>`). Fires
     // ONLY on `verdict.ok === true`, before the upstream request is written.

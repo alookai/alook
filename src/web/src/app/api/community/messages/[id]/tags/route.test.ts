@@ -3,6 +3,7 @@ import { NextRequest } from "next/server"
 
 const mockGetMessage = vi.fn()
 const mockGetThread = vi.fn()
+const mockCanUserWriteChannel = vi.fn()
 const mockReplaceTags = vi.fn()
 const mockListTags = vi.fn()
 const mockRequireChannelAccess = vi.fn()
@@ -12,7 +13,10 @@ const mockFanOutToChannel = vi.fn()
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMessage: { getMessage: (...args: unknown[]) => mockGetMessage(...args) },
-  communityChannel: { getThreadChannelByParentMessage: (...args: unknown[]) => mockGetThread(...args) },
+  communityChannel: {
+    getThreadChannelByParentMessage: (...args: unknown[]) => mockGetThread(...args),
+    canUserWriteChannel: (...args: unknown[]) => mockCanUserWriteChannel(...args),
+  },
   communityMessageTag: { replaceMessageTags: (...args: unknown[]) => mockReplaceTags(...args), listTagsForMessage: (...args: unknown[]) => mockListTags(...args) },
 }))
 vi.mock("@/lib/community/server/permissions.server", () => ({
@@ -48,6 +52,7 @@ describe("PUT /api/community/messages/[id]/tags", () => {
       value: { channel: { id: "forum1", type: "forum" }, member: { role: "member" } },
     })
     mockGetThread.mockResolvedValue({ id: "thread1", type: "thread", parentMessageId: "m1" })
+    mockCanUserWriteChannel.mockResolvedValue(true)
     mockListTags.mockResolvedValue([])
     mockFanOutToChannel.mockResolvedValue(undefined)
   })
@@ -84,6 +89,16 @@ describe("PUT /api/community/messages/[id]/tags", () => {
       threadId: "thread1",
       tags: ["triage"],
     })
+  })
+
+  it("rejects a read-only opener author with 403", async () => {
+    mockCanUserWriteChannel.mockResolvedValueOnce(false)
+
+    const res = await PUT(request(["triage"]), ctx)
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ error: "This channel is read-only" })
+    expect(mockReplaceTags).not.toHaveBeenCalled()
+    expect(mockFanOutToChannel).not.toHaveBeenCalled()
   })
 
   it("rejects a non-author member", async () => {

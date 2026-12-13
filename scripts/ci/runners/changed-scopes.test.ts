@@ -287,6 +287,9 @@ describe("canonical execution plan", () => {
     ["src/app/src/index.ts", false],
     ["src/page-host/src/index.mjs", false],
     ["src/web/src/app/discord-alternative/page.tsx", false],
+    ["src/web/src/app/multiplayer-ai/page.tsx", false],
+    ["src/web/src/app/chatgpt-group-chat/page.tsx", false],
+    ["src/web/src/app/claude-group-chat/page.tsx", false],
     ["src/web/src/lib/seo/public-page-metadata.ts", false],
     ["src/web/src/lib/root-sitemap.ts", false],
     ["src/web/src/lib/analytics-consent.ts", false],
@@ -297,6 +300,7 @@ describe("canonical execution plan", () => {
     ["src/shared/src/db/queries/community/inbox.ts", true],
     ["src/ws-do/src/ws-durable/provider-telemetry-persistence.ts", true],
     ["scripts/db-query-check/run.mjs", true],
+    ["src/db-query-check/src/analyzer/analyze.mjs", true],
     ["pnpm-lock.yaml", true],
     ["unknown-new-package/read-data.ts", true],
   ])("selects the DB check for %s as %s", (path, expected) => {
@@ -419,6 +423,9 @@ describe("canonical execution plan", () => {
     ["src/web/src/components/community/bots/bot-list-card.tsx", "30-bot-lifecycle-audit-modal.spec.ts"],
     ["src/web/src/components/community/settings/create-server-dialog.tsx", "06-channel-member-admin.spec.ts"],
     ["src/web/src/app/discord-alternative/page.tsx", "19-marketing-seo.spec.ts"],
+    ["src/web/src/app/multiplayer-ai/page.tsx", "19-marketing-seo.spec.ts"],
+    ["src/web/src/app/chatgpt-group-chat/page.tsx", "19-marketing-seo.spec.ts"],
+    ["src/web/src/app/claude-group-chat/page.tsx", "19-marketing-seo.spec.ts"],
     ["src/web/src/lib/root-sitemap.ts", "19-marketing-seo.spec.ts"],
   ])("scopes %s without full E2E or backend E2E", (path, expectedSpec) => {
     const result = plan([path])
@@ -480,14 +487,14 @@ describe("canonical execution plan", () => {
 
   it("starts Blog for the native partition containing54 and keeps Web-only consumers isolated", () => {
     const blog = plan(["src/web/src/test/e2e-ui/54-blog-multizone.spec.ts"])
-    expect(blog.ui.zones).toEqual(["web", "blog"])
+    expect(blog.ui.zones).toEqual(["web", "blog", "api"])
     expect(JSON.parse(projectPlan(blog).e2e_matrix).include).toEqual([
-      expect.objectContaining({ specs: expect.arrayContaining(["src/test/e2e-ui/54-blog-multizone.spec.ts"]), zones: ["web", "blog"] }),
+      expect.objectContaining({ specs: expect.arrayContaining(["src/test/e2e-ui/54-blog-multizone.spec.ts"]), zones: ["web", "blog", "api"] }),
     ])
     const web = plan(["src/web/src/test/e2e-ui/12-friends.spec.ts"])
-    expect(web.ui.zones).toEqual(["web"])
+    expect(web.ui.zones).toEqual(["web", "api"])
     expect(JSON.parse(projectPlan(web).e2e_matrix).include).toEqual([
-      expect.objectContaining({ specs: expect.arrayContaining(["src/test/e2e-ui/12-friends.spec.ts"]), zones: ["web"] }),
+      expect.objectContaining({ specs: expect.arrayContaining(["src/test/e2e-ui/12-friends.spec.ts"]), zones: ["web", "api"] }),
     ])
   })
 
@@ -683,6 +690,29 @@ describe("canonical execution plan", () => {
     expect(result.jobs.storybook_audit).toBe(true)
   })
 
+  it("scopes @alook/db-query-check library edits without fanning out to unrelated product packages", () => {
+    const result = plan(["src/db-query-check/src/analyzer/analyze.mjs"])
+
+    expect(result.full).toBe(false)
+    expect(result.packages.direct).toEqual(["@alook/db-query-check"])
+    expect(result.packages.affected).toEqual(["@alook/db-query-check"])
+    expect(result.suites.static_tasks).toEqual(["@alook/db-query-check#lint"])
+    expect(result.suites.unit_tasks).toEqual([])
+    expect(result.suites.build_tasks).toEqual([])
+    expect(result.suites.knip_tasks).toEqual([])
+    expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/db-query-check-boundary-contract.test.ts")
+    expect(result.jobs.db_query_check).toBe(true)
+    expect(result.jobs.static_checks).toBe(true)
+    expect(result.jobs.test_linux).toBe(true)
+    expect(result.jobs.test_windows).toBe(false)
+    expect(result.jobs.e2e).toBe(false)
+    expect(result.jobs.ui_e2e).toBe(false)
+    expect(result.jobs.worker_build).toBe(false)
+    expect(result.jobs.blog_build).toBe(false)
+    expect(result.jobs.auth_build).toBe(false)
+    expect(result.jobs.app_packed_artifact).toBe(false)
+  })
+
   it("selects the active app package without retired CLI suites", () => {
     const result = plan(["src/app/src/commands/inbox.ts"])
     expect(result.change_class).toBe("package")
@@ -739,6 +769,7 @@ describe("canonical execution plan", () => {
     expect(result.change_class).toBe("shared")
     expect(result.packages.affected).toEqual([
       "@alook/agent-driver",
+      "@alook/api",
       "@alook/app",
       "@alook/daemon",
       "@alook/email-worker",
@@ -1432,6 +1463,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/native-webview-external-link-contract.test.ts",
+        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
@@ -1443,6 +1475,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
@@ -1469,6 +1502,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
@@ -1484,6 +1518,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/file-line-limit-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/native-webview-external-link-contract.test.ts",
+        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
         "scripts/ci/contracts/worker-cron-contract.test.ts",
       ],
     ],
@@ -1527,12 +1562,81 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/workflow-contract.test.ts",
       ],
     ],
+    [
+      "src/web/src/components/brand/technostalgia-community.css",
+      [
+        "scripts/ci/contracts/css-testid-prefix-collision-contract.test.ts",
+        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
+        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/contracts/file-line-limit-contract.test.ts",
+        "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/theme-pack-contract.test.ts",
+        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
+        "scripts/ci/contracts/web-view-effect-contract.test.ts",
+        "scripts/ci/contracts/worker-cron-contract.test.ts",
+      ],
+    ],
+    [
+      "src/web/src/lib/theme/registry.ts",
+      [
+        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
+        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/contracts/file-line-limit-contract.test.ts",
+        "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/theme-pack-contract.test.ts",
+        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
+        "scripts/ci/contracts/worker-cron-contract.test.ts",
+      ],
+    ],
+    [
+      "src/api/src/routes/health.ts",
+      [
+        "scripts/ci/contracts/canonical-ref-contract.test.ts",
+        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
+        "scripts/ci/contracts/d1-mutation-primary-session-contract.test.ts",
+        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/contracts/file-line-limit-contract.test.ts",
+        "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
+        "scripts/ci/contracts/worker-cron-contract.test.ts",
+      ],
+    ],
+    [
+      "src/api/wrangler.toml",
+      [
+        "scripts/ci/contracts/canonical-ref-contract.test.ts",
+        "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/contracts/file-line-limit-contract.test.ts",
+        "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/worker-cron-contract.test.ts",
+        "scripts/ci/contracts/workflow-contract.test.ts",
+      ],
+    ],
     ["README.md", []],
   ])("matches source-scanning CI contract tests incrementally for %s", (path, expectedContracts) => {
     const result = plan([path])
     expect(result.full).toBe(false)
     expect(result.suites.ci_contracts).toEqual(expectedContracts)
     expect(projectPlan(result).ci_contract_tests).toBe(JSON.stringify(expectedContracts))
+  })
+
+  it.each([
+    "src/web/src/components/brand/technostalgia.css",
+    "src/web/src/components/brand/technostalgia-community.css",
+    "src/web/src/components/brand/shipmas.module.css",
+    "src/web/src/lib/theme/registry.ts",
+    "src/web/src/lib/theme/theme-styles.ts",
+    "src/web/src/app/layout.tsx",
+    "src/web/src/hooks/use-theme-pack-assets.ts",
+    "src/web/src/hooks/use-preload-server-theme-packs.ts",
+    "src/web/src/components/runtime/analytics-consent.tsx",
+    "src/web/src/components/home/landing-footer.tsx",
+    "src/web/src/components/layout/error-content.tsx",
+    "src/web/src/components/layout/not-found-content.tsx",
+  ])("selects theme-pack-contract in affected mode for single-file change %s", (path) => {
+    const result = plan([path])
+    expect(result.full).toBe(false)
+    expect(result.suites.ci_contracts).toContain("scripts/ci/contracts/theme-pack-contract.test.ts")
   })
 
   it("drops incremental CI contract tests on main smoke and rejects tampered contract lists", () => {

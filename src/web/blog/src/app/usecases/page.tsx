@@ -1,10 +1,13 @@
 import { HandAccent } from "@/components/brand/hand-accent";
+import technostalgia from "@/components/brand/technostalgia";
+import { ZoneLink } from "@/components/layout/public-layout";
 import { buttonVariants } from "@/components/ui/button";
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata";
 import { useCaseCards, useCaseCategories } from "@/lib/usecases";
+import { cn } from "@/lib/utils";
 import { RecentPosts } from "../blog/(index)/recent-posts";
 
-const description = "Real setups teams and solo builders run in Alook, from client Slack threads and shared marketing bots to automated code reviews. Teammates join free in any browser.";
+const description = "Real multi-agent setups teams run in Alook — from Slack triggers to client rooms.";
 export const metadata = buildPublicPageMetadata({ title: "Use cases — Alook", description, path: "/usecases" });
 
 const populatedCategories = useCaseCategories
@@ -13,25 +16,24 @@ const populatedCategories = useCaseCategories
 
 export default function UseCasesPage() {
   return <div className="mx-auto max-w-270 px-4 pb-24 pt-12 sm:px-6 sm:pt-20">
-    <div className="flex flex-wrap items-end justify-between gap-4">
+    <header className="flex flex-wrap items-end justify-between gap-6">
       <div>
-        <h1 className="font-sans text-3xl font-semibold leading-none tracking-tight sm:text-[2.5rem] sm:leading-12"><HandAccent>Use cases</HandAccent></h1>
-        <p className="mt-4 max-w-2xl text-muted-foreground">{description}</p>
+        <h1 className="font-sans text-3xl font-semibold leading-tight tracking-tight sm:text-[2.5rem] sm:leading-12">
+          Team <HandAccent>use cases</HandAccent>
+        </h1>
+        <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">{description}</p>
       </div>
-      <a href="/sign-in" data-variant="default" className={buttonVariants({ size: "lg" })}>Start free</a>
-    </div>
-    <figure className="mt-8 overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
-      <img
-        src="/blog/multiplayer-ai/alook-demo.png"
-        alt="Alook shared workspace showing teammates and local AI agents collaborating in one channel"
-        width={1492}
-        height={738}
-        className="block h-auto w-full"
-      />
-      <figcaption className="border-t border-border/60 px-4 py-2.5 text-center text-xs text-muted-foreground">
-        Alook puts your team, clients, and local AI agents in one shared room. Free to use, no credit card needed, and teammates join in any browser.
-      </figcaption>
-    </figure>
+      <div className={`${technostalgia.theme} flex shrink-0 flex-wrap items-center gap-3`}>
+        <ZoneLink
+          href="/sign-in"
+          zone="blog"
+          data-variant="default"
+          className={cn(buttonVariants({ size: "default" }), "h-10 px-5")}
+        >
+          Start free
+        </ZoneLink>
+      </div>
+    </header>
     <RecentPosts posts={useCaseCards} topics={populatedCategories} hrefBase="/usecases" heading="All use cases" filterLabel="Filter use cases" />
   </div>;
 }

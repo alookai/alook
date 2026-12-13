@@ -73,6 +73,7 @@ const FriendRow = memo(function FriendRow({
       onPointerDownCapture={(event) => {
         if (event.button === 2 || (event.button === 0 && event.ctrlKey)) selectTarget()
       }}
+      onTouchStartCapture={selectTarget}
       onContextMenuCapture={selectTarget}
       onKeyDownCapture={(event) => {
         if (isKeyboardContextMenu(event.nativeEvent)) selectTarget()
@@ -435,7 +436,7 @@ export function FriendsPage({
       defaultValue="all"
       value={activeTab}
       onValueChange={(value) => onActiveTabChange?.(value as "all" | "new")}
-      className="min-h-0 flex-1"
+      className="min-h-0 flex-1 alook-rounded-inherit"
     >
       <div className="shrink-0 px-4 max-sm:border-b max-sm:border-border/40">
         <header data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex h-12 items-center gap-2 sm:h-auto sm:min-h-12 sm:border-b sm:border-border/40 sm:pt-4 sm:pb-2.5`}>
@@ -519,10 +520,11 @@ export function FriendsPage({
                 }}
               >
                 <ContextMenuTrigger
+                  onTouchStartCapture={() => handleSelectContextFriend(null)}
                   render={
                     <div
                       ref={friendsVirtualizer.containerRef}
-                      className="relative w-full"
+                      className="relative w-full shrink-0"
                       style={{ height: friendsTotalSize }}
                     />
                   }
@@ -568,7 +570,7 @@ export function FriendsPage({
           ) : blocked.length > 0 ? (
             <div className="mt-8">
               <div className="mb-2 text-xs font-semibold tabular-nums text-muted-foreground">Blocked — {blocked.length}</div>
-              <div ref={blockedVirtualizer.containerRef} className="relative w-full" style={{ height: blockedVirtualizer.getTotalSize() }}>
+              <div ref={blockedVirtualizer.containerRef} className="relative w-full shrink-0" style={{ height: blockedVirtualizer.getTotalSize() }}>
                 {blockedVirtualItems.map((virtualItem) => {
                   const b = blocked[virtualItem.index]
                   if (!b) return null
@@ -663,7 +665,7 @@ export function FriendsPage({
               {incomingActions.items.length > 0 && (
                 <div>
                   <div className="mb-2 text-xs font-semibold tabular-nums text-muted-foreground">Incoming — {incomingActions.items.length}</div>
-                  <div ref={incomingVirtualizer.containerRef} className="relative w-full" style={{ height: incomingTotalSize }}>
+                  <div ref={incomingVirtualizer.containerRef} className="relative w-full shrink-0" style={{ height: incomingTotalSize }}>
                     {incomingVirtualItems.map((virtualItem) => {
                       const item = incomingActions.items[virtualItem.index]
                       if (!item) return null
@@ -715,7 +717,7 @@ export function FriendsPage({
               {outgoing.length > 0 && (
                 <div className={incomingActions.items.length > 0 ? "mt-8" : ""}>
                   <div className="mb-2 text-xs font-semibold tabular-nums text-muted-foreground">Outgoing — {outgoing.length}</div>
-                  <div ref={outgoingVirtualizer.containerRef} className="relative w-full" style={{ height: outgoingVirtualizer.getTotalSize() }}>
+                  <div ref={outgoingVirtualizer.containerRef} className="relative w-full shrink-0" style={{ height: outgoingVirtualizer.getTotalSize() }}>
                     {outgoingVirtualItems.map((virtualItem) => {
                       const p = outgoing[virtualItem.index]
                       if (!p) return null

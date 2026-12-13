@@ -68,7 +68,7 @@ export function SettingsShell<Value extends string>({
       orientation={breakpoint === "mobile" ? "horizontal" : "vertical"}
       value={value}
       onValueChange={(nextValue) => onValueChange(nextValue as Value)}
-      className={`grid min-h-0 w-full flex-1 gap-0 ${styles.shell}`}
+      className={`grid min-h-0 w-full flex-1 gap-0 alook-rounded-inherit ${styles.shell}`}
       data-testid={tid.settingsShell}
       data-alook="settings-shell"
     >
@@ -133,7 +133,7 @@ export function SettingsShell<Value extends string>({
         <ScrollBar />
       </ScrollAreaRoot>
 
-      <ScrollAreaRoot data-alook="settings-content" className="col-start-1 row-start-3 min-h-0 min-w-0 rounded-none bg-background sm:col-start-2 sm:row-start-2 sm:rounded-tl-xl">
+      <ScrollAreaRoot data-alook="settings-content" className="col-start-1 row-start-3 min-h-0 min-w-0 rounded-t-none bg-background sm:col-start-2 sm:row-start-2 sm:rounded-tl-xl sm:rounded-bl-none">
         <ScrollAreaViewport
           data-testid={tid.settingsContent}
           className="overflow-x-clip overflow-y-auto overscroll-contain"

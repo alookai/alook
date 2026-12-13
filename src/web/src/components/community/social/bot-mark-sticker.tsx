@@ -34,6 +34,7 @@ export function BotMarkSticker(props: BotMarkStickerProps) {
   const marks = useBotMarks(props.botId)
   return (
     <BotMarkStickerView
+      botId={props.botId}
       active={props.active}
       showStop={props.showStop}
       stopPending={props.stopPending}
@@ -50,6 +51,7 @@ export function BotMarkSticker(props: BotMarkStickerProps) {
 }
 
 export function BotMarkStickerView({
+  botId,
   active,
   showStop,
   stopPending,
@@ -62,6 +64,7 @@ export function BotMarkStickerView({
   marksRefreshing,
   onRetryMarks,
 }: Omit<BotMarkStickerProps, "botId"> & {
+  botId?: string
   marks: ReturnType<typeof useBotMarks>["marks"]
   isLoading: boolean
   isError: boolean
@@ -181,7 +184,9 @@ export function BotMarkStickerView({
                   const location = locationChannel
                     ? `${locationPrefix} · ${locationChannel}`
                     : locationPrefix
-                  const content = mark.m.content?.trim() ? mark.m.content : "Empty message"
+                  const rawContent = mark.m.content
+                  const hasContent = typeof rawContent === "string" && rawContent.trim().length > 0
+                  const content = hasContent ? rawContent : "Empty message"
                   const noteText = mark.note?.trim() ?? ""
                   const hasLongNote = noteText ? isLongNote(noteText) : false
                   const noteExpanded = expandedNotes.has(mark.id)
@@ -205,7 +210,7 @@ export function BotMarkStickerView({
                         {noteText ? (
                           <>
                             <div className={`${styles.markNote} ${hasLongNote && !noteExpanded ? styles.noteClamped : ""}`}>
-                              <MessageBody text={noteText} />
+                              <MessageBody text={noteText} authorId={botId} />
                             </div>
                             {hasLongNote && (
                               <button
@@ -257,7 +262,7 @@ export function BotMarkStickerView({
                           </div>
                         </div>
                         <div className={styles.markedBody}>
-                          <MessageBody text={content} />
+                          <MessageBody text={content} authorId={mark.m.authorId} piiSpans={hasContent ? mark.m.piiSpans : undefined} />
                         </div>
                       </div>
                     </article>

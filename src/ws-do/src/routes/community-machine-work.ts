@@ -16,10 +16,13 @@ export async function handleMachineWork({ request, env, url }: RouterContext): P
         if (parsed.data.type === "work:check_cwd") {
           return Response.json({ ok: false, exists: false, isGitRepo: false, error: "Machine is offline" })
         }
+        if (parsed.data.type === "work:list_dirs") {
+          return Response.json({ ok: false, baseDir: "", entries: [], error: "Machine is offline" })
+        }
         return Response.json({ sent: 0, unsupported: 0 })
       }
       const body = JSON.stringify(parsed.data)
-      if (parsed.data.type === "work:check_cwd") {
+      if (parsed.data.type === "work:check_cwd" || parsed.data.type === "work:list_dirs") {
         for (const doName of doNames) {
           const stub = env.WS_DO.get(env.WS_DO.idFromName("community-machine:" + doName))
           const res = await stub.fetch(new Request("http://internal/work/command", {
@@ -32,7 +35,11 @@ export async function handleMachineWork({ request, env, url }: RouterContext): P
             if (payload.ok || payload.error !== "Machine is offline") return Response.json(payload)
           }
         }
-        return Response.json({ ok: false, exists: false, isGitRepo: false, error: "Machine is offline" })
+        return Response.json(
+          parsed.data.type === "work:list_dirs"
+            ? { ok: false, baseDir: "", entries: [], error: "Machine is offline" }
+            : { ok: false, exists: false, isGitRepo: false, error: "Machine is offline" },
+        )
       }
       let sent = 0
       for (const doName of doNames) {

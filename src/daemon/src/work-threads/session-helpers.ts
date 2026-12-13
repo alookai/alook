@@ -50,6 +50,7 @@ export interface PendingWorkStartMeta {
   model: string | null;
   effort: string | null;
   startedAt: string;
+  startedAtMs: number;
 }
 
 export interface WorkTurnRuntimeView {
@@ -161,7 +162,6 @@ export async function openWorkDriverSession(args: {
       resumeSessionId: args.resumeSessionId,
       launchId: `work_${args.channelId}_${randomUUID().slice(0, 8)}`,
       streamDeltas: true,
-      interactivePermissions: true,
     },
     config: selected.config as never,
   };
@@ -232,12 +232,16 @@ export function buildEmptyWorkDoneFrame(
   channelId: string,
   turnId: string,
   status: WorkTurnTerminalStatus,
-  extra?: { error?: string; entry?: WorkThreadRuntimeView },
+  extra?: { error?: string; entry?: WorkThreadRuntimeView; durationMs?: number },
 ): Extract<LocalBridgeWorkFrame, { type: "work:turn_done" }> {
   const e = extra?.entry;
   const sid = validSessionId(e?.externalSessionId);
   const model = clampModelId(e?.resolvedModel);
   const effort = e?.spec.effort?.slice(0, 32) || null;
+  const durationMs =
+    extra?.durationMs !== undefined && Number.isFinite(extra.durationMs)
+      ? Math.min(86_400_000, Math.max(0, Math.round(extra.durationMs)))
+      : undefined;
   return {
     type: "work:turn_done",
     channelId,
@@ -249,6 +253,7 @@ export function buildEmptyWorkDoneFrame(
     ...(model ? { resolvedModel: model } : {}),
     ...(effort ? { resolvedEffort: effort } : {}),
     ...(e ? { gitBranch: e.gitBranch } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
     ...(extra?.error ? { error: truncateUtf8(extra.error, WORK_ERROR_MAX_LENGTH) } : {}),
   };
 }

@@ -1,0 +1,119 @@
+import { app } from "./app"
+import type { ApiEnv } from "./types"
+
+const PUBLIC_SHARE_HOST = "alook.page"
+const PUBLIC_SHARE_API_PREFIX = "/api/public/pages/"
+const WS_TOKEN_PATH = "/api/ws/token"
+const DAEMON_LATEST_VERSION_PATH = "/api/daemon/latest-version"
+
+function isUpstreamDisconnectError(err: unknown): boolean {
+  const seen = new Set<unknown>()
+  let cur: unknown = err
+  for (let depth = 0; depth < 4 && cur !== undefined && cur !== null; depth += 1) {
+    if (typeof cur === "object") {
+      if (seen.has(cur)) break
+      seen.add(cur)
+    }
+    const message = cur instanceof Error ? cur.message : typeof cur === "string" ? cur : null
+    if (message && /network connection lost/i.test(message)) return true
+    cur = typeof cur === "object" && "cause" in cur ? (cur as { cause?: unknown }).cause : undefined
+  }
+  return false
+}
+
+function isClientAbortError(err: unknown, signal: AbortSignal | undefined): boolean {
+  if (!signal?.aborted) return false
+  if (signal.reason !== undefined && err === signal.reason) return true
+  if (isUpstreamDisconnectError(err)) return true
+  const seen = new Set<unknown>()
+  let cur: unknown = err
+  for (let depth = 0; depth < 4 && cur !== undefined && cur !== null; depth += 1) {
+    if (typeof cur === "object") {
+      if (seen.has(cur)) break
+      seen.add(cur)
+      if ("name" in cur && (cur as { name?: unknown }).name === "AbortError") return true
+      cur = "cause" in cur ? (cur as { cause?: unknown }).cause : undefined
+    } else {
+      break
+    }
+  }
+  return false
+}
+
+function clientClosedResponse(): Response {
+  return new Response(null, {
+    status: 499,
+    headers: { "Cache-Control": "no-store" },
+  })
+}
+
+function isLegacyDaemonPath(pathname: string): boolean {
+  return (
+    (pathname === "/api/daemon" || pathname.startsWith("/api/daemon/"))
+    && pathname !== DAEMON_LATEST_VERSION_PATH
+  )
+}
+
+function isWsUpgradePath(pathname: string): boolean {
+  return (
+    (pathname === "/api/ws" || pathname.startsWith("/api/ws/"))
+    && pathname !== WS_TOKEN_PATH
+  )
+}
+
+const worker: ExportedHandler<ApiEnv> = {
+  async fetch(request, env, ctx) {
+    const signal = request.signal
+    const sanitized = new Request(request, signal ? { signal } : undefined)
+    sanitized.headers.delete("X-Alook-Internal")
+
+    const url = new URL(sanitized.url)
+    if (url.hostname === PUBLIC_SHARE_HOST && !url.pathname.startsWith(PUBLIC_SHARE_API_PREFIX)) {
+      return new Response("Not Found", {
+        status: 404,
+        headers: { "Cache-Control": "no-store" },
+      })
+    }
+
+    if (isLegacyDaemonPath(url.pathname)) {
+      return Response.json(
+        { error: "not found" },
+        {
+          status: 404,
+          headers: { "Cache-Control": "no-store" },
+        },
+      )
+    }
+
+    const isWsUpgrade = sanitized.headers.get("Upgrade")?.toLowerCase() === "websocket"
+    if (isWsUpgrade && isWsUpgradePath(url.pathname)) {
+      if (signal?.aborted) {
+        return clientClosedResponse()
+      }
+      try {
+        return await env.WS_DO_WORKER.fetch(sanitized)
+      } catch (err) {
+        if (isClientAbortError(err, signal)) {
+          return clientClosedResponse()
+        }
+        if (!isUpstreamDisconnectError(err)) throw err
+        console.warn({
+          level: "warn",
+          msg: "ws_proxy_upstream_disconnect",
+          service: "alook-api",
+          pathname: url.pathname,
+          error: err instanceof Error ? err.message : String(err),
+          ts: new Date().toISOString(),
+        })
+        return new Response("Bad Gateway", {
+          status: 502,
+          headers: { "Cache-Control": "no-store" },
+        })
+      }
+    }
+
+    return await app.fetch(sanitized, env, ctx)
+  },
+}
+
+export default worker

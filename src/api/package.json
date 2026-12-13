@@ -1,0 +1,37 @@
+{
+  "name": "@alook/api",
+  "version": "0.1.94",
+  "type": "module",
+  "private": true,
+  "exports": {
+    "./services": "./src/services/index.ts",
+    "./types": "./src/types-export.ts"
+  },
+  "scripts": {
+    "dev": "node ../../scripts/dev-with-wrangler-registry.mjs ../../.wrangler/registry wrangler dev --persist-to ../web/.wrangler/state",
+    "deploy": "wrangler deploy",
+    "knip": "knip",
+    "lint": "eslint src/ test-runtime/ --max-warnings=0",
+    "test": "vitest run --config vitest.config.mts",
+    "typecheck": "tsc --noEmit",
+    "test:runtime": "vitest run --config vitest.runtime.config.mts",
+    "build": "wrangler deploy --dry-run --outdir dist"
+  },
+  "dependencies": {
+    "@alook/shared": "workspace:*",
+    "@hono/zod-validator": "0.9.1",
+    "hono": "5.0.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.10.0",
+    "@cloudflare/workers-types": "^5.20261128.1",
+    "@types/node": "^25.9.4",
+    "eslint": "^9.39.5",
+    "knip": "^6.32.2",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "5.1.2",
+    "wrangler": "4.169.0"
+  }
+}

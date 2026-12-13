@@ -178,7 +178,10 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
   }, [currentUser.id, role, serverPolicy])
   usePresence(routeCommitted && currentServer ? serverId : null)
   const notifs = useNotificationSettings(false)
-  const notifLevel = resolveServerNotificationDisplayLevel(notifs.server[serverId])
+  const notifLevel = resolveServerNotificationDisplayLevel(
+    notifs.server[serverId],
+    currentServer?.defaultNotificationLevel,
+  )
   const channelNotif = notifs.channel
   const currentChannelId = routeChannelId
   const currentChannelMeta = useRouteChannelProjection(routeChannelId)

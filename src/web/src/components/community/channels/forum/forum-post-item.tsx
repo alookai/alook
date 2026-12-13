@@ -16,6 +16,7 @@ import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { FORUM_ARCHIVE_TAG } from "@alook/shared"
 import { Avatar } from "../../community-avatar"
+import { InlineMarkdown } from "../../messages/markdown/inline-marks"
 
 const MAX_AVATARS = 5
 const MAX_VISIBLE_TAGS = 2
@@ -87,7 +88,7 @@ const ForumPostTitle = memo(function ForumPostTitle({ name, postId, seq, pinned 
             className="mr-1.5 size-3.5 shrink-0 self-center text-primary"
           />
         )}
-        <span data-testid={tid.forumThreadTitleText(postId)} className="min-w-0 truncate py-0.5 -my-0.5">{name}</span>
+        <span data-testid={tid.forumThreadTitleText(postId)} className="min-w-0 truncate py-0.5 -my-0.5"><InlineMarkdown text={name} /></span>
         {seq === undefined ? null : (
           <span
             data-testid={tid.forumThreadSeq(postId)}
@@ -143,7 +144,7 @@ export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUs
         event.preventDefault()
         onOpen(p.id)
       }}
-      className="relative cursor-pointer rounded px-4 py-0 text-left"
+      className="relative cursor-pointer rounded px-4 py-0 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       <div className={cn(
         "mb-2 grid gap-x-2",
@@ -196,6 +197,7 @@ export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUs
         onFocusCapture={activateMenu}
         onContextMenuCapture={activateMenu}
         onPointerDownCapture={activateMenu}
+        onTouchStartCapture={activateMenu}
         onKeyDownCapture={activateMenu}
         render={<div className="w-full" />}
       >

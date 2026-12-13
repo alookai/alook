@@ -146,7 +146,7 @@ export function IconButton({
         <span
           ref={wrapperRef}
           data-slot={disabled ? "icon-button-disabled-trigger" : "icon-button-wrapper"}
-          className={disabled ? "inline-flex shrink-0" : "contents"}
+          className={disabled ? "inline-flex shrink-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring" : "contents"}
           tabIndex={disabled && tooltipActive ? 0 : undefined}
           onPointerEnter={(event) => {
             if (event.pointerType === "touch") return

@@ -2,7 +2,7 @@ type CompiledBatchQuery = { sql: string }
 type NativeDatabase<Statement> = { prepare(sql: string): Statement }
 type PrepareBatchHook = <Statement>(database: NativeDatabase<Statement>, query: object, sql?: string) => Statement
 
-const prepareBatchHook = Symbol.for("alook.db-query-check.prepare-batch")
+const prepareBatchHook = Symbol.for("db-query-check.prepare-batch")
 
 export function prepareNativeBatchStatement<Statement>(database: NativeDatabase<Statement>, query: CompiledBatchQuery): Statement {
   const prepare = (globalThis as { [key: symbol]: PrepareBatchHook | undefined })[prepareBatchHook]

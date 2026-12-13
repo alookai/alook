@@ -7,9 +7,9 @@
   max-width: 780px;
   margin-inline: auto;
   font-family: var(--font-heading);
-  font-size: clamp(2.5rem, 5vw, 4rem);
+  font-size: clamp(2.25rem, 4.4vw, 3.5rem);
   font-weight: 600;
-  line-height: 1.06;
+  line-height: 1.12;
   letter-spacing: -0.03em;
   text-wrap: balance;
 }

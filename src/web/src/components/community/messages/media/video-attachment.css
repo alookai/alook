@@ -9,13 +9,20 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
+  border-radius: inherit;
 }
 
 .alook-video-player {
-  --media-border-radius: 0;
+  --media-border-radius: inherit;
   --media-frame-border: transparent;
   --media-font-family: var(--font-sans);
   position: relative;
+}
+
+.alook-video-player:focus-visible,
+.alook-video-start:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--ring);
 }
 
 .alook-video-picture {
@@ -24,6 +31,7 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
+  border-radius: inherit;
 }
 
 .alook-video-element {
@@ -38,6 +46,7 @@
   inset: 0;
   display: grid;
   place-items: center;
+  border-radius: inherit;
   color: var(--media-foreground);
   cursor: pointer;
 }
@@ -81,6 +90,13 @@
 .alook-video-download-error button {
   text-decoration: underline;
   min-height: 44px;
+  border-radius: var(--radius-sm);
+}
+
+.alook-video-error button:focus-visible,
+.alook-video-download-error button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 .alook-video-player[data-expanded] {

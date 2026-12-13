@@ -10,11 +10,12 @@ vi.mock("@/components/community/messages/markdown/message-body", () => ({
 }))
 
 describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
-  it("shows reasoning and final reply prominently while folding consecutive tool calls into one compact row", () => {
+  it("shows final reply prominently with unclamped data-work-prose wrapper while folding trace into Worked for Xs", () => {
     const view = render(
       <WorkTurnBlocks
         messageId="m_1"
         status="completed"
+        durationMs={4200}
         blocks={[
           { kind: "reasoning", text: "Checking scroll bounds before editing." },
           { kind: "tool_call", callId: "c1", name: "Read", category: "read", target: "src/a.ts", status: "completed", durationMs: 38 },
@@ -43,42 +44,39 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
       />,
     )
 
-    // Reasoning and final reply are visible immediately without clicking
-    expect(view.getByText("Checking scroll bounds before editing.")).toBeInTheDocument()
+    // Final reply is visible immediately without clicking, wrapped in scoped [data-work-prose] (NOT outer max-w-[72ch])
     expect(view.getByText("Fixed the offset and verified all tests pass.")).toBeInTheDocument()
-
-    // Consecutive tool calls collapse into one compact summary line with · dividers, mono duration, and trailing chevron
-    const groupToggle = view.getByTestId("work-tool-group-toggle")
-    expect(groupToggle).toHaveTextContent("3 steps")
-    expect(groupToggle).toHaveTextContent("·")
-    expect(groupToggle).toHaveTextContent("Read 1, Edited 1, Ran 1")
-    expect(groupToggle).toHaveTextContent("1.6s")
-    expect(groupToggle.querySelector("span.font-mono.tabular-nums:last-of-type, span.font-mono")).toBeTruthy()
-    // Trailing chevron on Thought and ToolCallGroup, and Brain icon (no stock Sparkles)
-    const thoughtBtn = view.getByRole("button", { name: "Thought" })
-    expect(thoughtBtn.querySelector("svg.lucide-sparkles")).toBeNull()
-    expect(thoughtBtn.lastElementChild?.tagName.toLowerCase()).toBe("svg")
-    expect(groupToggle.lastElementChild?.tagName.toLowerCase()).toBe("svg")
-    // Narrative prose is capped at max-w-[72ch]
     const proseWrapper = view.getByTestId("mock-message-body").parentElement!
-    expect(proseWrapper.classList.contains("max-w-[72ch]")).toBe(true)
+    expect(proseWrapper).toHaveAttribute("data-work-prose", "")
+    expect(proseWrapper.classList.contains("min-w-0")).toBe(true)
+    expect(proseWrapper.classList.contains("max-w-[72ch]")).toBe(false)
+
+    // Reasoning and tool calls collapse into one compact "Worked for Xs" toggle with trailing chevron
+    const foldToggle = view.getByTestId("work-turn-fold-toggle")
+    expect(foldToggle).toHaveTextContent("Worked for 4s")
+    expect(foldToggle).toHaveAttribute("aria-expanded", "false")
+    expect(foldToggle.lastElementChild?.tagName.toLowerCase()).toBe("svg")
+    expect(foldToggle.classList.contains("min-h-7")).toBe(true)
+    expect(foldToggle.classList.contains("py-0.5")).toBe(true)
+    expect(foldToggle.classList.contains("sm:h-5")).toBe(true)
+    expect(foldToggle.classList.contains("max-w-full")).toBe(true)
+    expect(foldToggle.classList.contains("-mx-1")).toBe(true)
+    expect(view.queryByText("Checking scroll bounds before editing.")).toBeNull()
     expect(view.queryByText("+new")).toBeNull()
     expect(view.queryByText("12 passed")).toBeNull()
 
-    // Expanding the group reveals compact 1-line tool rows; clicking an individual row reveals its diff
-    fireEvent.click(groupToggle)
+    // Expanding the trace reveals reasoning and 1-line tool rows inside max-h-72 ScrollArea; clicking edit reveals diff
+    fireEvent.click(foldToggle)
+    expect(foldToggle).toHaveAttribute("aria-expanded", "true")
+    expect(view.getByText("Checking scroll bounds before editing.")).toBeInTheDocument()
     const nestedRowBtn = view.getByTestId("work-tool-call-c2").querySelector("button")!
     expect(view.getByTestId("work-tool-call-c2")).toHaveTextContent("Edited")
-    // Mobile keeps >=44px touch targets (min-h-11 py-1.5 max-w-full); desktop matches MutedSystemEventFoldRow (sm:h-5 -mx-1 px-1)
-    expect(groupToggle.classList.contains("min-h-11")).toBe(true)
-    expect(groupToggle.classList.contains("sm:h-5")).toBe(true)
-    expect(groupToggle.classList.contains("max-w-full")).toBe(true)
-    expect(groupToggle.classList.contains("-mx-1")).toBe(true)
-    expect(nestedRowBtn.classList.contains("min-h-11")).toBe(true)
+    expect(nestedRowBtn.classList.contains("min-h-7")).toBe(true)
     expect(nestedRowBtn.classList.contains("sm:h-5")).toBe(true)
     expect(nestedRowBtn.classList.contains("-mx-1")).toBe(true)
     expect(nestedRowBtn.lastElementChild?.tagName.toLowerCase()).toBe("svg")
     expect(view.queryByText("+new")).toBeNull()
+
     fireEvent.click(nestedRowBtn)
     const addedLine = view.getByText("+new")
     const removedLine = view.getByText("-old")
@@ -99,7 +97,7 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
       />,
     )
     const cmdBtn = view.getByTestId("work-tool-call-c_cmd").querySelector("button")!
-    expect(cmdBtn.classList.contains("min-h-11")).toBe(true)
+    expect(cmdBtn.classList.contains("min-h-7")).toBe(true)
     expect(cmdBtn.classList.contains("sm:h-5")).toBe(true)
     expect(cmdBtn.classList.contains("max-w-full")).toBe(true)
     expect(cmdBtn.classList.contains("-mx-1")).toBe(true)
@@ -111,7 +109,7 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
     expect(stoppedRow.classList.contains("sm:h-5")).toBe(true)
   })
 
-  it("deduplicates WorkRunningBars when a child reasoning/tool block is live and renders top streaming row when idle", () => {
+  it("renders live trace ticker when reasoning/tool blocks stream and renders top streaming row when blocks are empty", () => {
     const view = render(
       <WorkTurnBlocks
         messageId="m_stream"
@@ -122,14 +120,16 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
         blocks={[{ kind: "reasoning", text: "Checking mobile layout bounds." }]}
       />,
     )
-    // Trailing streaming reasoning already renders WorkRunningBars -> suppress duplicate top work-turn-streaming row
+    // Trailing streaming reasoning renders inside work-turn-fold live ticker -> suppress duplicate top work-turn-streaming row
     expect(view.container.querySelector('[data-slot="work-turn-streaming"]')).toBeNull()
-    expect(view.container.querySelector('[data-slot="work-reasoning"]')).toBeTruthy()
+    const liveTicker = view.container.querySelector('[data-slot="work-live-ticker"]')!
+    expect(liveTicker).toBeTruthy()
+    expect(liveTicker).toHaveTextContent("Checking mobile layout bounds…")
     const failedRow = view.container.querySelector('[data-slot="work-turn-failed"]')!
     expect(failedRow.classList.contains("min-w-0")).toBe(true)
     expect(failedRow).toHaveTextContent("Connection reset before streaming completed")
 
-    // When blocks is empty (or no child block is running/thinking), top work-turn-streaming row renders
+    // When blocks is empty, top work-turn-streaming row renders
     view.rerender(
       <WorkTurnBlocks
         messageId="m_stream"
@@ -145,7 +145,7 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
     expect(streamingRow.classList.contains("sm:h-5")).toBe(true)
   })
 
-  it("never prepends work-turn-streaming above existing blocks across reasoning, tools, text_delta, and waiting_input transitions", () => {
+  it("never prepends work-turn-streaming above existing blocks across reasoning, tools, text_delta, and settled transitions", () => {
     const view = render(
       <WorkTurnBlocks
         messageId="m_cls_guard"
@@ -180,40 +180,42 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
       )
       expect(view.container.querySelector('[data-slot="work-turn-streaming"]')).toBeNull()
       const root = view.container.firstElementChild!
-      expect(root.firstElementChild).toHaveAttribute("data-slot", "work-reasoning")
+      expect(root.firstElementChild).toHaveAttribute("data-slot", "work-turn-fold")
     }
   })
 
-  it("clamps >240 char reasoning with Show full thought toggle and collapses reasoning body", () => {
+  it("renders Thought for Xs when only reasoning blocks exist and expands full reasoning inside max-h-72 ScrollArea", () => {
     const longThought = "Inspecting work-thread layout geometry across every mobile breakpoint. ".repeat(6)
-    expect(longThought.length).toBeGreaterThan(240)
     const view = render(
       <WorkTurnBlocks
         messageId="m_reason"
         status="completed"
+        durationMs={3200}
         blocks={[{ kind: "reasoning", text: longThought }]}
       />,
     )
 
-    const toggleFull = view.getByRole("button", { name: "Show full thought" })
-    expect(toggleFull).toBeInTheDocument()
-    expect(toggleFull.classList.contains("min-h-11")).toBe(true)
-    const bodyEl = toggleFull.previousElementSibling!
-    expect(bodyEl.classList.contains("line-clamp-3")).toBe(true)
-    expect(bodyEl.classList.contains("max-w-[72ch]")).toBe(true)
+    const foldToggle = view.getByTestId("work-turn-fold-toggle")
+    expect(foldToggle).toHaveTextContent("Thought for 3s")
+    expect(foldToggle).toHaveAttribute("aria-expanded", "false")
+    expect(foldToggle.querySelector("svg.lucide-sparkles")).toBeNull()
+    expect(view.container.querySelector('[data-slot="work-reasoning"]')).toBeNull()
 
-    fireEvent.click(toggleFull)
-    expect(view.getByRole("button", { name: "Show less" })).toBeInTheDocument()
-    expect(bodyEl.classList.contains("line-clamp-3")).toBe(false)
+    fireEvent.click(foldToggle)
+    expect(foldToggle).toHaveAttribute("aria-expanded", "true")
+    const reasoningBlock = view.container.querySelector('[data-slot="work-reasoning"]')!
+    expect(reasoningBlock).toBeTruthy()
+    expect(reasoningBlock.querySelector("[data-work-prose]")).toBeTruthy()
+    const scrollViewport = view.container.querySelector('[data-slot="scroll-area-viewport"]')!
+    expect(scrollViewport.className).toContain("max-h-72")
 
-    // Collapsing Thought header hides reasoning body
-    const thoughtHeader = view.getByRole("button", { name: "Thought" })
-    fireEvent.click(thoughtHeader)
-    expect(thoughtHeader).toHaveAttribute("aria-expanded", "false")
-    expect(view.queryByRole("button", { name: "Show less" })).toBeNull()
+    // Collapsing hides the expanded grid via data-open="false" and inert
+    fireEvent.click(foldToggle)
+    expect(foldToggle).toHaveAttribute("aria-expanded", "false")
+    expect(view.container.querySelector(".alook-work-expand-grid")).toHaveAttribute("data-open", "false")
   })
 
-  it("renders running and error tool rows, default failed message, lazy diff split only when open, and streaming MessageBody tail", () => {
+  it("folds intermediate notes, surfaces failed tool calls outside collapsed fold, lazy-splits diffs on row open, and streams final reply tail", () => {
     const diffPreview = "-const a = 1\n+const a = 2\n+const b = 3"
     const splitSpy = vi.spyOn(String.prototype, "split")
     try {
@@ -223,7 +225,7 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
           streaming
           status="failed"
           blocks={[
-            { kind: "text", text: "Earlier settled paragraph." },
+            { kind: "text", text: "Earlier intermediate note." },
             {
               kind: "tool_call",
               callId: "c_edit",
@@ -254,26 +256,29 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
         />,
       )
 
-      // Active tail text block gets streaming=true; earlier text block gets streaming=false
+      // Only the final reply tail renders outside the fold (intermediate note stays folded); tail gets streaming=true
       const bodies = view.getAllByTestId("mock-message-body")
-      expect(bodies).toHaveLength(2)
-      expect(bodies[0]).toHaveAttribute("data-streaming", "false")
-      expect(bodies[1]).toHaveAttribute("data-streaming", "true")
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0]).toHaveTextContent("Actively streaming tail.")
+      expect(bodies[0]).toHaveAttribute("data-streaming", "true")
 
-      // Running tool call renders verb "Running" and stays visible outside collapsed group
-      expect(view.getByTestId("work-tool-call-c_run")).toHaveTextContent("Running")
+      // Running tool call drives live shimmer ticker; failed tool call surfaces visibly outside collapsed fold
+      expect(view.container.querySelector('[data-slot="work-live-ticker"]')).toHaveTextContent("Running pnpm test")
+      expect(view.container.querySelector('[data-slot="work-failed-tools"]')).toBeTruthy()
+      expect(view.getByTestId("work-tool-call-c_err")).toHaveTextContent("Failed")
       // Default failed banner message when error prop is omitted
       expect(view.container.querySelector('[data-slot="work-turn-failed"]')).toHaveTextContent("Turn failed")
 
-      // Diff preview was NOT split while group & row are collapsed
+      // Diff preview was NOT split while fold & row are collapsed
       const callsBeforeOpen = splitSpy.mock.instances.filter((v) => v === diffPreview).length
       expect(callsBeforeOpen).toBe(0)
 
-      // Expand completed group -> still collapsed at row level -> still 0 splits
-      fireEvent.click(view.getByRole("button", { name: /2 steps/ }))
-      expect(view.getByTestId("work-tool-call-c_err")).toHaveTextContent("Failed")
-      const callsAfterGroupExpand = splitSpy.mock.instances.filter((v) => v === diffPreview).length
-      expect(callsAfterGroupExpand).toBe(0)
+      // Expanding fold reveals intermediate note + running tool row, while edit diff stays lazy (0 splits)
+      fireEvent.click(view.getByTestId("work-turn-fold-toggle"))
+      expect(view.container.querySelector('[data-slot="work-intermediate-note"]')).toHaveTextContent("Earlier intermediate note.")
+      expect(view.getByTestId("work-tool-call-c_run")).toHaveTextContent("Running")
+      const callsAfterFoldExpand = splitSpy.mock.instances.filter((v) => v === diffPreview).length
+      expect(callsAfterFoldExpand).toBe(0)
 
       // Opening the edit row splits diff preview on demand
       fireEvent.click(view.getByTestId("work-tool-call-c_edit").querySelector("button")!)
@@ -295,7 +300,7 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
     )
     const retryButtons = view.getAllByTestId("work-turn-retry-button")
     expect(retryButtons).toHaveLength(1)
-    expect(retryButtons[0]!.classList.contains("min-h-11")).toBe(true)
+    expect(retryButtons[0]!.classList.contains("min-h-8")).toBe(true)
     fireEvent.click(retryButtons[0]!)
     expect(onRetry).toHaveBeenCalledTimes(1)
 
@@ -352,29 +357,29 @@ describe("WorkTurnBlocks (Route B compact tool hierarchy)", () => {
         />,
       )
 
-      // Already-open Thought must NOT animate on initial mount / virtualizer scroll-in
+      // Collapsed trace fold must NOT animate on initial mount / virtualizer scroll-in
       expect(animate).not.toHaveBeenCalled()
 
-      // Collapsing then reopening Thought triggers 180ms continuity WAAPI reveal
-      const thoughtBtn = view.getByRole("button", { name: "Thought" })
-      fireEvent.click(thoughtBtn)
-      expect(animate).not.toHaveBeenCalled()
-      fireEvent.click(thoughtBtn)
+      // Expanding Worked trace fold triggers 180ms continuity WAAPI reveal; collapsing does not
+      const foldToggle = view.getByTestId("work-turn-fold-toggle")
+      fireEvent.click(foldToggle)
       expect(animate).toHaveBeenCalledTimes(1)
       expect(animate.mock.calls[0]?.[1]).toEqual({
         duration: 180,
         easing: "cubic-bezier(0.32, 0.72, 0, 1)",
       })
 
-      // Expanding ToolCallGroup and opening ToolCallRow each trigger continuity WAAPI reveal
-      fireEvent.click(view.getByTestId("work-tool-group-toggle"))
-      expect(animate).toHaveBeenCalledTimes(2)
+      // Opening ToolCallRow triggers continuity WAAPI reveal
       fireEvent.click(view.getByTestId("work-tool-call-cm2").querySelector("button")!)
-      expect(animate).toHaveBeenCalledTimes(3)
-      expect(animate.mock.calls[2]?.[1]).toEqual({
+      expect(animate).toHaveBeenCalledTimes(2)
+      expect(animate.mock.calls[1]?.[1]).toEqual({
         duration: 180,
         easing: "cubic-bezier(0.32, 0.72, 0, 1)",
       })
+
+      // Collapsing does not trigger a new open animation
+      fireEvent.click(foldToggle)
+      expect(animate).toHaveBeenCalledTimes(2)
 
       // Unmount cancels and detaches every paired finish/cancel listener
       view.unmount()

@@ -5,7 +5,7 @@ import { LOCAL_PII_PATH } from "../credentials/local-paths.js";
 import { proxyAuthHeaders, resolveProxyEnv } from "./proxy-env.js";
 
 export function registerPiiCommands(program: Command, output: (value: { success: unknown }) => void) {
-  const pii = program.command("pii").description("local outgoing message text filters (attachments and AI model calls are outside this pipeline; owner manages enable/delete in Privacy; filter errors block sending)").exitOverride();
+  const pii = program.command("pii").description("inspect or append local outgoing message text privacy filters (list|add; Home -> Privacy -> Privacy filters; attachments and AI model calls are outside this pipeline; owner manages enable/delete in Privacy; filter errors block sending)").exitOverride();
   const request = async (input?: { action: "add"; name: string; description: string; source: string }) => {
     const proxyEnv = resolveProxyEnv();
     if (!proxyEnv) throw new Error("PII requires the running bot's local daemon proxy");

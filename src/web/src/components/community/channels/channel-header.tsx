@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { EntityIcon } from "../entity-icon"
+import { InlineMarkdown } from "../messages/markdown/inline-marks"
 import { SlugHint } from "../settings/slug-hint"
 import { previewSlug } from "@/lib/community/channels/slug-preview"
 import { ServerIcon } from "@/components/community/server-icon"
@@ -198,7 +199,7 @@ export function ChannelHeader({
     <>
       {server && <ServerCrumb id={server.id} name={server.name} icon={server.icon} className="ml-1" />}
       {resolvedLeadingIcon}
-      {titleState === "ready" ? <span data-testid={leadingIcon ? tid.groupDmHeaderTitle : undefined} className="min-w-0 truncate text-base font-semibold" title={channel}>{channel}</span>
+      {titleState === "ready" ? <span data-testid={leadingIcon ? tid.groupDmHeaderTitle : undefined} className="min-w-0 truncate py-0.5 -my-0.5 text-base font-semibold" title={channel}>{kind === "thread" ? <InlineMarkdown text={channel} /> : channel}</span>
         : <MessageHeaderTitlePlaceholder state={titleState} />}
       {badge}
       {titleState === "unavailable" && onRetryTitle && <IconButton variant="ghost" size="icon-sm"

@@ -203,6 +203,62 @@ describe("provider telemetry persistence SQL", () => {
     `).get()).toEqual({ breakdowns: null });
   });
 
+  it("preserves active_ms monotonically with MAX across stale resyncs, reinstalls, and null updates", () => {
+    const readActive = () => sqlite.prepare(`
+      SELECT input_tokens, active_ms
+      FROM community_bot_daily_token_usage
+      WHERE bot_id = 'bot_1' AND day = '2026-08-28'
+    `).get();
+
+    // Initial row with null active_ms
+    expect(run(prepareUsageUpsert(db, "machine_1", usage("bot_1", 10, 5, 0), "2026-08-28T10:00:00.000Z")).changes).toBe(1);
+    expect(readActive()).toEqual({ input_tokens: 10, active_ms: null });
+
+    // Null -> non-null (0 then 95_000)
+    expect(run(prepareUsageUpsert(db, "machine_1", {
+      botId: "bot_1",
+      day: "2026-08-28",
+      metrics: { input: 10, output: 5, cache: 0, activeMs: 0 },
+    }, "2026-08-28T10:01:00.000Z")).changes).toBe(1);
+    expect(readActive()).toEqual({ input_tokens: 10, active_ms: 0 });
+
+    expect(run(prepareUsageUpsert(db, "machine_1", {
+      botId: "bot_1",
+      day: "2026-08-28",
+      metrics: { input: 10, output: 5, cache: 0, activeMs: 95_000 },
+    }, "2026-08-28T10:05:00.000Z")).changes).toBe(1);
+    expect(readActive()).toEqual({ input_tokens: 10, active_ms: 95_000 });
+
+    // Stale lower active_ms with unchanged tokens -> no regression AND 0 row writes
+    expect(run(prepareUsageUpsert(db, "machine_1", {
+      botId: "bot_1",
+      day: "2026-08-28",
+      metrics: { input: 10, output: 5, cache: 0, activeMs: 40_000 },
+    }, "2026-08-28T10:06:00.000Z")).changes).toBe(0);
+    expect(readActive()).toEqual({ input_tokens: 10, active_ms: 95_000 });
+
+    // Stale lower active_ms with newer token counts -> updates tokens, still preserves higher active_ms
+    expect(run(prepareUsageUpsert(db, "machine_1", {
+      botId: "bot_1",
+      day: "2026-08-28",
+      metrics: { input: 20, output: 5, cache: 0, activeMs: 12_000 },
+    }, "2026-08-28T10:07:00.000Z")).changes).toBe(1);
+    expect(readActive()).toEqual({ input_tokens: 20, active_ms: 95_000 });
+
+    // Non-null -> null preserves existing active_ms with 0 row writes when tokens unchanged
+    expect(run(prepareUsageUpsert(db, "machine_1", usage("bot_1", 20, 5, 0), "2026-08-28T10:08:00.000Z")).changes).toBe(0);
+    expect(readActive()).toEqual({ input_tokens: 20, active_ms: 95_000 });
+
+    // Larger active_ms (>25h multi-clone total) advances monotonically
+    const thirtyHoursMs = 30 * 60 * 60 * 1000;
+    expect(run(prepareUsageUpsert(db, "machine_1", {
+      botId: "bot_1",
+      day: "2026-08-28",
+      metrics: { input: 20, output: 5, cache: 0, activeMs: thirtyHoursMs },
+    }, "2026-08-28T10:15:00.000Z")).changes).toBe(1);
+    expect(readActive()).toEqual({ input_tokens: 20, active_ms: thirtyHoursMs });
+  });
+
   it("checks the current binding inside the usage statement", () => {
     sqlite.prepare("UPDATE community_bot_binding SET machine_id = ? WHERE user_id = ?").run("machine_2", "bot_1");
 

@@ -11,6 +11,7 @@ import { flattenMessageItems } from "@/lib/community/messages/message-list-items
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { ForumPostItem } from "../../channels/forum/forum-post-item"
 import { ForumPostListItem } from "../../channels/forum/forum-post-list"
 import { ForumPostSkeleton } from "../../channels/forum/forum-view"
@@ -98,7 +99,7 @@ export function InboxUnreadMessages({
             </div>
           </div>
         : continuation
-          ? <div role="status" aria-label="Loading unread messages" className="flex flex-col gap-4 py-2">
+          ? <SkeletonGroup role="status" aria-label="Loading unread messages" className="flex flex-col gap-4 py-2">
               <div className="flex min-w-0 flex-col gap-2">
                 <Skeleton className="h-2.5 w-14 rounded opacity-70" />
                 <Skeleton className="h-3.5 w-11/12 rounded" />
@@ -112,8 +113,8 @@ export function InboxUnreadMessages({
                 <Skeleton className="h-2.5 w-12 rounded opacity-70" />
                 <Skeleton className="h-3.5 w-1/2 rounded" />
               </div>
-            </div>
-          : <div role="status" aria-label="Loading unread messages" className="flex flex-col gap-4 py-2">
+            </SkeletonGroup>
+          : <SkeletonGroup role="status" aria-label="Loading unread messages" className="flex flex-col gap-4 py-2">
               <div className="flex items-start gap-2">
                 <Skeleton className="size-8 shrink-0 rounded-full" />
                 <div className="flex min-w-0 flex-1 flex-col gap-2">
@@ -142,7 +143,7 @@ export function InboxUnreadMessages({
                   <Skeleton className="h-3.5 w-1/2 rounded" />
                 </div>
               </div>
-            </div>
+            </SkeletonGroup>
     )}
     {query.hasEarlierUnread && (
       <div

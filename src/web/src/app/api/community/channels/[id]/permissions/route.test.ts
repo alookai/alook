@@ -223,7 +223,7 @@ describe("GET /api/community/channels/[id]/permissions and PUT/DELETE /[userId]"
     }))
   })
 
-  it("DELETE resets override to channel default and broadcasts permission=null", async () => {
+  it("DELETE resets override to channel default and broadcasts permission='none' when resultingPermission is 'none'", async () => {
     mockResolveChannelAccessContext.mockResolvedValueOnce(makeChannelAccess({ role: "admin", isPrivate: false, botDefaultPermission: "none" }))
     mockGetMembersByUserIds.mockResolvedValueOnce([{ id: "m_bot", serverId: "srv_1", userId: "b_member", role: "member", userIsBot: true }])
     mockClearChannelPermissionOverride.mockResolvedValueOnce({
@@ -251,7 +251,7 @@ describe("GET /api/community/channels/[id]/permissions and PUT/DELETE /[userId]"
       serverId: "srv_1",
       channelId: "ch_anchor",
       userId: "b_member",
-      permission: null,
+      permission: "none",
     })
     expect(mockFanOutToServerMembers).toHaveBeenCalledWith("srv_1", {
       type: WS_EVENTS.CHANNEL_POSTER_CHANGE,
@@ -259,6 +259,38 @@ describe("GET /api/community/channels/[id]/permissions and PUT/DELETE /[userId]"
       channelId: "ch_anchor",
       userId: "b_member",
       present: false,
+    })
+  })
+
+  it("DELETE broadcasts permission=null when resultingPermission remains readable", async () => {
+    mockResolveChannelAccessContext.mockResolvedValueOnce(makeChannelAccess({ role: "admin", isPrivate: false, botDefaultPermission: "read" }))
+    mockGetMembersByUserIds.mockResolvedValueOnce([{ id: "m_bot", serverId: "srv_1", userId: "b_member", role: "member", userIsBot: true }])
+    mockClearChannelPermissionOverride.mockResolvedValueOnce({
+      removed: true,
+      previousPermission: "write",
+      removedFollows: [],
+    })
+
+    const res = await DELETE(
+      new NextRequest("http://localhost/api/community/channels/ch_anchor/permissions/b_member", {
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: "ch_anchor", userId: "b_member" }) },
+    )
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      ok: true,
+      channelId: "ch_anchor",
+      userId: "b_member",
+      permission: null,
+      resultingPermission: "read",
+    })
+    expect(mockFanOutToServerMembers).toHaveBeenCalledWith("srv_1", {
+      type: WS_EVENTS.CHANNEL_PERMISSION_CHANGE,
+      serverId: "srv_1",
+      channelId: "ch_anchor",
+      userId: "b_member",
+      permission: null,
     })
   })
 })

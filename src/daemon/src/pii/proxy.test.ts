@@ -48,7 +48,12 @@ it("filters the real CLI API transport and direct canonical POST, preserving the
   const api = createProxyServerApi({ proxyUrl: proxy.url, voucher: a.voucher });
   const receipt = await api.send(body);
   expect(receipt).toMatchObject({ state: "sent", pii: { triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }] } });
-  expect(seen[0]!.body).toEqual({ ...body, agentId: undefined, content: { text: "Send € to [REDACTED_EMAIL]", extra: "keep" } });
+  expect(seen[0]!.body).toEqual({
+    ...body,
+    agentId: undefined,
+    content: { text: "Send € to [REDACTED_EMAIL]", extra: "keep" },
+    piiSpans: [{ start: 10, end: 26, filterId: "builtin.emails", filterName: "Email addresses" }],
+  });
   expect(Number(seen[0]!.headers["content-length"])).toBe(Buffer.byteLength(JSON.stringify(seen[0]!.body)));
   expect(seen[0]!.headers["transfer-encoding"]).toBeUndefined();
   expect(seen[0]!.headers["x-agent-id"]).toBe("a");
@@ -307,4 +312,54 @@ it("batches all decision card text fields into a single filterBatchWithResult ev
   expect(seen[0]?.body.question).toMatchObject({
     summary: "Summary for [REDACTED_EMAIL]",
   });
+});
+
+it("attaches proxy-computed piiSpans on text sends and strips caller-forged piiSpans", async () => {
+  const { proxy, a, store, seen } = await fixture();
+  await store.local("a", {
+    action: "add",
+    name: "Secret Codename",
+    description: "Masks codename with stars",
+    source: `export default (text: string) => {
+      const next = text.replaceAll("TOPSECRET", "***");
+      return { text: next, triggered: next !== text };
+    }`,
+  });
+
+  const request = (path: string, body: Record<string, unknown>) =>
+    fetch(`${proxy.url}${path}`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${a.voucher}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+
+  // Forged piiSpans on a clean message (including literal [REDACTED_EMAIL]) are stripped.
+  const cleanRes = await request("/api/community/channels/resolve/messages", {
+    channel: "/test#1234/general",
+    content: { text: "Literal [REDACTED_EMAIL] only" },
+    piiSpans: [{ start: 8, end: 24, filterId: "forged", filterName: "Forged" }],
+  });
+  expect(cleanRes.status).toBe(200);
+  expect(seen[0]?.body.piiSpans).toBeUndefined();
+
+  // Triggered filters produce exact spans matching the filtered text.
+  const hitRes = await request("/api/community/channels/resolve/messages", {
+    channel: "/test#1234/general",
+    content: { text: "Email alice@example.com and **TOPSECRET**" },
+    piiSpans: [{ start: 0, end: 5, filterId: "forged", filterName: "Forged" }],
+  });
+  expect(hitRes.status).toBe(200);
+  const sentBody = seen[1]?.body as { content: { text: string }; piiSpans?: Array<{ start: number; end: number; filterId: string; filterName: string }> };
+  expect(sentBody.content.text).toBe("Email [REDACTED_EMAIL] and *******");
+  expect(sentBody.piiSpans).toBeDefined();
+  expect(sentBody.piiSpans!.map((span) => ({
+    slice: sentBody.content.text.slice(span.start, span.end),
+    filterName: span.filterName,
+  }))).toEqual([
+    { slice: "[REDACTED_EMAIL]", filterName: "Email addresses" },
+    { slice: "***", filterName: "Secret Codename" },
+  ]);
 });

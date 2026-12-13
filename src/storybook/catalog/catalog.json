@@ -8,9 +8,9 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 397,
-    "environment": 18,
-    "direct": 186,
+    "composition": 402,
+    "environment": 19,
+    "direct": 188,
     "nonvisual": 33
   },
   "entries": [
@@ -1224,6 +1224,36 @@
       "reason": "Authenticated IndexedDB persistence, restoration and account retirement owner. The workbench deliberately uses the existing isolated preview Fixtures instead; QueryProvider itself is not mounted or accepted."
     },
     {
+      "source": "src/web/src/app/chatgpt-group-chat/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "Page"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Server route wrapper for CampaignLandingPage (chatgpt-group-chat) reusing the LandingPage visual sections"
+        }
+      ],
+      "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
+    },
+    {
+      "source": "src/web/src/app/claude-group-chat/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "Page"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Server route wrapper for CampaignLandingPage (claude-group-chat) reusing the LandingPage visual sections"
+        }
+      ],
+      "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
+    },
+    {
       "source": "src/web/src/app/compare/[slug]/page.tsx",
       "application": "Web",
       "candidates": [
@@ -1347,6 +1377,21 @@
       "kind": "environment",
       "examples": [],
       "reason": "Root html/head/body document initializes metadata, tracking, service worker and platform effects. Storybook owns its iframe document and reuses actual fonts/styles/theme/Tooltip providers; the application document is not embedded."
+    },
+    {
+      "source": "src/web/src/app/multiplayer-ai/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "Page"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Server route wrapper for MultiplayerAiPage reusing the LandingPage visual sections"
+        }
+      ],
+      "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
     },
     {
       "source": "src/web/src/app/not-found.tsx",
@@ -3930,6 +3975,7 @@
       "application": "Web",
       "candidates": [
         "ChannelPill",
+        "InlineMarkdown",
         "InlineQuotePill",
         "MentionPill",
         "ServerPill",
@@ -3960,6 +4006,21 @@
         }
       ],
       "reason": "The story mounts InlineQuoteRefPill through MessageBody inside the MessageList workbench; hover preview and jump interactions are exercised in DOM and E2E tests."
+    },
+    {
+      "source": "src/web/src/components/community/messages/markdown/local-file-link.tsx",
+      "application": "Web",
+      "candidates": [
+        "LocalFileLinkPill"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-full-message-markdown--rich",
+          "region": "Full markdown plugin/local file link pill integration; no independent renderer outside message body"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/community/messages/markdown/message-block-action-bar.tsx",
@@ -4137,6 +4198,8 @@
       "source": "src/web/src/components/community/messages/markdown/redacted-text.tsx",
       "application": "Web",
       "candidates": [
+        "RedactedAuthorContext",
+        "RedactedAuthorProvider",
         "RedactedBadge",
         "RedactedText"
       ],
@@ -4215,6 +4278,7 @@
       "candidates": [
         "ActionIcon",
         "AttachmentCard",
+        "AttachmentPiiBadge",
         "FileAttachmentCard",
         "Icon",
         "LazyVideoAttachmentBlock",
@@ -6665,6 +6729,16 @@
       "reason": "Community route host wiring /c/me/threads and /c/me/threads/:id to live route sync, cold-entry recovery, and WorkThreadView."
     },
     {
+      "source": "src/web/src/components/community/work/work-draft-thread-view.tsx",
+      "application": "Web",
+      "candidates": [
+        "WorkDraftThreadView"
+      ],
+      "kind": "environment",
+      "examples": [],
+      "reason": "Live draft Workbench composer host wiring /c/me/threads to the local draft store, project/runtime selection, and first-message thread creation; its underlying WorkThreadRuntimeBar renders directly in Work Threads stories."
+    },
+    {
       "source": "src/web/src/components/community/work/work-pending-input-card.tsx",
       "application": "Web",
       "candidates": [
@@ -6736,7 +6810,8 @@
         "WorkLiveTurnRow",
         "WorkPendingTerminalTurnRow",
         "WorkSubagentsStrip",
-        "WorkThreadComposer"
+        "WorkThreadComposer",
+        "WorkTurnCopyActionBar"
       ],
       "kind": "environment",
       "examples": [],
@@ -6758,6 +6833,7 @@
       "candidates": [
         "ActiveThreadRow",
         "ArchivedThreadRow",
+        "DraftThreadRow",
         "ProjectHeaderRow",
         "ThreadRow",
         "ThreadRowInner",
@@ -6830,10 +6906,10 @@
       "application": "Web",
       "candidates": [
         "Icon",
-        "ReasoningBlock",
-        "ToolCallGroup",
+        "LiveIcon",
         "ToolCallRow",
-        "WorkTurnBlocks"
+        "WorkTurnBlocks",
+        "WorkTurnTraceFold"
       ],
       "kind": "direct",
       "examples": [
@@ -6948,6 +7024,21 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/home/campaign-landing-page.tsx",
+      "application": "Web",
+      "candidates": [
+        "CampaignLandingPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Shared data-driven campaign landing wrapper reusing the existing LandingPage visual sections with no independent painted primitives"
+        }
+      ],
+      "reason": "The authored story mounts the original visual components reused by campaign landing variants. Use the indicated region; route-specific copy and session state require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/home/deferred-landing-media.tsx",
@@ -7385,6 +7476,21 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/home/multiplayer-ai-page.tsx",
+      "application": "Web",
+      "candidates": [
+        "MultiplayerAiPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Reuses the existing LandingPage visual sections with Multiplayer AI copy and no independent painted primitives"
+        }
+      ],
+      "reason": "The authored story mounts the original visual components reused by this landing variant. Use the indicated region; route-specific copy and session state require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/home/public-site-header.tsx",
@@ -10153,13 +10259,32 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/ui/skeleton-group.tsx",
+      "application": "Web",
+      "candidates": [
+        "SkeletonGroup"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-foundations-skeleton--showcase",
+          "region": "Unified single-shimmer sweep across grouped placeholders"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/ui/skeleton.tsx",
       "application": "Web",
       "candidates": [
         "Skeleton"
       ],
-      "kind": "composition",
+      "kind": "direct",
       "examples": [
+        {
+          "story": "web-foundations-skeleton--showcase",
+          "region": "Standalone and grouped skeleton bars with static opt-out"
+        },
         {
           "story": "web-foundations-surface-and-loading--shell",
           "region": "Identity and message placeholders"
@@ -12032,6 +12157,30 @@
       "title": "Web/Foundations/Sheet",
       "name": "Bottom",
       "source": "src/storybook/stories/foundations/sheet.stories.tsx"
+    },
+    {
+      "id": "web-foundations-skeleton--showcase",
+      "title": "Web/Foundations/Skeleton",
+      "name": "Showcase",
+      "source": "src/storybook/stories/foundations/skeleton.stories.tsx"
+    },
+    {
+      "id": "web-foundations-skeleton--default-theme",
+      "title": "Web/Foundations/Skeleton",
+      "name": "Default Theme",
+      "source": "src/storybook/stories/foundations/skeleton.stories.tsx"
+    },
+    {
+      "id": "web-foundations-skeleton--shipmas-theme",
+      "title": "Web/Foundations/Skeleton",
+      "name": "Shipmas Theme",
+      "source": "src/storybook/stories/foundations/skeleton.stories.tsx"
+    },
+    {
+      "id": "web-foundations-skeleton--reduced-motion",
+      "title": "Web/Foundations/Skeleton",
+      "name": "Reduced Motion",
+      "source": "src/storybook/stories/foundations/skeleton.stories.tsx"
     },
     {
       "id": "web-foundations-slider--volume",

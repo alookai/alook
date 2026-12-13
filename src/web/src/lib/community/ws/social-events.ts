@@ -34,7 +34,7 @@ import {
 } from "@/lib/community/notifications/mobile-system-notification"
 import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account-attention"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { applyCommunityDmBlockAccess } from "@/lib/community-db/sync"
+import { absorbPassiveUnreadBumpInMemory, applyCommunityDmBlockAccess } from "@/lib/community-db/sync"
 
 export function handleReadStateAdvanced(
   event: CommunityReadStateAdvanced,
@@ -111,12 +111,9 @@ export function handleInboxChanged(
   applyReadStateEnvelope(event, context)
 }
 
-// Mute-gated on the server (only recipients whose effective level
-// delivers get this), so the sidebar unread dot flips ONLY here — a
-// muted channel's `message.create` no longer lights it. Skip the
-// currently-subscribed channel (dot suppressed there anyway) and never
-// for the viewer's own sends (the server excludes the author, but guard
-// defensively).
+// Active recipients receive regular `unread.bump`; muted (`nothing`) and
+// unmentioned `mentions`-only human recipients receive `passive: true` so the
+// sidebar/picker dot updates without Inbox alerts or OS notifications.
 export function handleUnreadBump(
   event: CommunityUnreadBump,
   context: SocialEventContext,
@@ -129,8 +126,11 @@ export function handleUnreadBump(
   const viewerId = viewerUserIdRef.current
   if (event.userId === viewerId && viewerId) {
     const evidence = unreadBumpEvidence?.get(event)
+    if (event.passive && absorbPassiveUnreadBumpInMemory(queryClient, event.channelId, evidence?.seq)) {
+      return
+    }
     scheduleAccountAttentionReconcile(queryClient, { channelId: event.channelId, messageId: evidence?.messageId })
-    if (evidence && isDesktop()) {
+    if (!event.passive && evidence && isDesktop()) {
       void resolveDesktopSystemNotificationCandidate(
         evidence.messageEvent,
         event,

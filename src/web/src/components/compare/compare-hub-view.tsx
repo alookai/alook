@@ -44,16 +44,23 @@ const HUB_SCHEMA_JSON = serializeJsonLd({
   ],
 })
 
+const COMPARE_SOLUTION_LINKS = [
+  { href: "/discord-alternative", label: "Discord alternative" },
+  { href: "/multiplayer-ai", label: "Multiplayer AI workspace" },
+  { href: "/chatgpt-group-chat", label: "ChatGPT group chat" },
+  { href: "/claude-group-chat", label: "Claude group chat" },
+] as const
+
 export function CompareHubView() {
   return (
     <DirectoryPageShell currentPath="/compare" schemaJson={HUB_SCHEMA_JSON}>
       <section className={`${shared.container} ${styles.hubHero}`} aria-labelledby="compare-hub-heading">
         <p className={shared.eyebrow}>Compare · Honest fit guide</p>
         <h1 id="compare-hub-heading">
-          Alook vs. other <HandAccent>AI agents</HandAccent>
+          <HandAccent>Alook</HandAccent> vs other agent workspaces
         </h1>
         <p>
-          See how running AI agents on your own computer in shared rooms compares with cloud-hosted assistants and chat-app plugins, including when the other tool fits better. Teammates and clients always join free in any browser.
+          See how local agents in shared rooms compare with cloud-hosted bots and chat plugins — including honest tradeoffs.
         </p>
       </section>
 
@@ -74,7 +81,7 @@ export function CompareHubView() {
             className={`${styles.roomProofImg} ${styles.roomProofDark}`}
           />
           <figcaption className={styles.roomProofCaption}>
-            One shared room for teammates, external clients, and local AI agents. Free to use, no credit card needed, and no per-seat fees.
+            One shared room for teammates, external clients, and local AI agents — no per-seat fees.
           </figcaption>
         </figure>
 
@@ -100,6 +107,20 @@ export function CompareHubView() {
             </Link>
           ))}
         </div>
+
+        <nav className={shared.siblingStrip} aria-label="Related Alook solutions">
+          {COMPARE_SOLUTION_LINKS.map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              data-variant="secondary"
+              className={cn(buttonVariants({ variant: "secondary", size: "sm" }), shared.siblingPill)}
+            >
+              <span>{item.label}</span>
+              <ArrowRight size={14} aria-hidden="true" />
+            </Link>
+          ))}
+        </nav>
       </section>
 
       <DirectoryClosingCta

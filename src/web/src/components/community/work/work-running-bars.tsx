@@ -29,11 +29,6 @@ export function formatElapsedWorkDuration(startedAtMs: number, nowMs: number): s
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`
 }
 
-export function formatDurationMs(ms: number | undefined): string | null {
-  if (ms === undefined || ms < 0) return null
-  return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`
-}
-
 export function formatWorkSessionPhase(
   phase?: WorkSessionPhase,
   status?: WorkThreadStatus,

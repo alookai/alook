@@ -325,6 +325,13 @@ export type WorkSidebarFlatItem =
       failedCount: number
     }
   | {
+      kind: "project-draft"
+      key: string
+      projectId: string
+      isFirstInProject: boolean
+      isLastInProject: boolean
+    }
+  | {
       kind: "project-thread"
       key: string
       projectId: string
@@ -343,6 +350,7 @@ export type WorkSidebarFlatItem =
     }
   | { kind: "scratch-header"; key: string; hasTopGap: boolean }
   | { kind: "scratch-empty"; key: string }
+  | { kind: "scratch-draft"; key: string }
   | { kind: "scratch-thread"; key: string; thread: WorkThreadSummary; isUnread: boolean }
   | { kind: "scratch-cap-toggle"; key: string; mode: "more" | "less"; hiddenCount: number }
   | { kind: "archived-header"; key: string; count: number; open: boolean; hasTopGap: boolean }
@@ -362,6 +370,8 @@ export function buildWorkSidebarFlatItems({
   archivedThreads,
   projectsCount,
   activeChannelId,
+  activeDraftProjectId = null,
+  activeDraftInScratch = false,
   unreadChannelIds,
   filtering,
   scratchExpanded,
@@ -381,6 +391,8 @@ export function buildWorkSidebarFlatItems({
   archivedThreads: readonly WorkThreadSummary[]
   projectsCount: number
   activeChannelId: string | null
+  activeDraftProjectId?: string | null
+  activeDraftInScratch?: boolean
   unreadChannelIds: ReadonlySet<string>
   filtering: boolean
   scratchExpanded: boolean
@@ -460,7 +472,8 @@ export function buildWorkSidebarFlatItems({
         unreadCount,
         failedCount,
       })
-      if (!collapsed && projectThreads.length > 0) {
+      const hasProjectDraft = activeDraftProjectId === project.id
+      if (!collapsed && (projectThreads.length > 0 || hasProjectDraft)) {
         const expandedCap = Boolean(expandedCaps[project.id])
         const { visible, hiddenCount } = computeVisibleThreads(
           projectThreads,
@@ -470,6 +483,15 @@ export function buildWorkSidebarFlatItems({
         const showMore = hiddenCount > 0
         const showLess = expandedCap && !filtering && projectThreads.length > DEFAULT_VISIBLE_THREADS
         const hasCapRow = showMore || showLess
+        if (hasProjectDraft) {
+          items.push({
+            kind: "project-draft",
+            key: `draft:project:${project.id}`,
+            projectId: project.id,
+            isFirstInProject: true,
+            isLastInProject: visible.length === 0 && !hasCapRow,
+          })
+        }
         for (let idx = 0; idx < visible.length; idx += 1) {
           const thread = visible[idx]!
           items.push({
@@ -478,7 +500,7 @@ export function buildWorkSidebarFlatItems({
             projectId: project.id,
             thread,
             isUnread: unreadChannelIds.has(thread.channelId),
-            isFirstInProject: idx === 0,
+            isFirstInProject: !hasProjectDraft && idx === 0,
             isLastInProject: idx === visible.length - 1 && !hasCapRow,
           })
         }
@@ -506,13 +528,16 @@ export function buildWorkSidebarFlatItems({
     }
   }
 
-  if (!filtering || scratchThreadsCount > 0) {
+  if (!filtering || scratchThreadsCount > 0 || activeDraftInScratch) {
     items.push({
       kind: "scratch-header",
       key: "sec:scratch",
       hasTopGap: items.length > 0,
     })
-    if (scratchThreadsCount === 0 && projectsCount === 0) {
+    if (activeDraftInScratch) {
+      items.push({ kind: "scratch-draft", key: "draft:scratch" })
+    }
+    if (scratchThreadsCount === 0 && projectsCount === 0 && !activeDraftInScratch) {
       items.push({ kind: "scratch-empty", key: "empty:scratch" })
     } else {
       for (const thread of visibleScratch.visible) {
@@ -570,32 +595,39 @@ export function buildWorkSidebarFlatItems({
   return items
 }
 
-export function estimateWorkSidebarItemSize(item: WorkSidebarFlatItem, multiMachine: boolean): number {
+export function estimateWorkSidebarItemSize(
+  item: WorkSidebarFlatItem,
+  multiMachine: boolean,
+  isMobile = false,
+): number {
   switch (item.kind) {
     case "working-header":
-      return 30
+      return 28
     case "pinned-header":
     case "projects-header":
     case "scratch-header":
     case "archived-header":
-      return item.hasTopGap ? 42 : 30
+      if (isMobile) return item.hasTopGap ? 42 : 34
+      return item.hasTopGap ? 38 : 30
     case "pinned-drop-zone":
     case "archived-drop-zone":
-      return item.hasTopGap ? 46 : 34
+      return item.hasTopGap ? 42 : 34
     case "projects-empty":
     case "scratch-empty":
-      return 34
+      return isMobile ? 38 : 34
     case "project-header":
+    case "project-draft":
     case "project-thread":
-      return 32
+    case "scratch-draft":
+      return isMobile ? 38 : 32
     case "scratch-thread":
-      return multiMachine && item.thread.machineId ? 38 : 32
+      return multiMachine && item.thread.machineId ? 40 : (isMobile ? 38 : 32)
     case "working-thread":
     case "pinned-thread":
     case "archived-thread":
-      return 38
+      return 40
     case "project-cap-toggle":
     case "scratch-cap-toggle":
-      return 30
+      return isMobile ? 34 : 30
   }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { LANDING_TESTIMONIALS, rankTestimonials } from "./landing-testimonials-data"
+import { LANDING_TESTIMONIALS, prioritizeTestimonials, rankTestimonials } from "./landing-testimonials-data"
 
 describe("published landing testimonial inventory", () => {
   it("contains at least 20 distinct source posts with attributable short quotations", () => {
@@ -23,6 +23,17 @@ describe("published landing testimonial inventory", () => {
     const ranked = rankTestimonials(LANDING_TESTIMONIALS)
     for (let i = 1; i < ranked.length; i++) {
       expect(ranked[i - 1].followers ?? -1).toBeGreaterThanOrEqual(ranked[i].followers ?? -1)
+    }
+  })
+
+  it("prioritizes requested handles while preserving every remaining post in ranked order", () => {
+    const priority = ["eliana_jordan", "ethanorbe", "rohanpaul_ai", "silvanrec", "soniacuts"] as const
+    const ordered = prioritizeTestimonials(LANDING_TESTIMONIALS, priority)
+    expect(ordered).toHaveLength(LANDING_TESTIMONIALS.length)
+    expect(ordered.slice(0, priority.length).map(({ handle }) => handle)).toEqual([...priority])
+    const rest = ordered.slice(priority.length)
+    for (let i = 1; i < rest.length; i++) {
+      expect(rest[i - 1].followers ?? -1).toBeGreaterThanOrEqual(rest[i].followers ?? -1)
     }
   })
 })

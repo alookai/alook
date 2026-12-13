@@ -407,7 +407,7 @@ describe("QuickSwitcherDialog Work Threads integration", () => {
     expect(mockUseWorkThreads).toHaveBeenCalledWith({ enabled: true })
 
     // Workspace entry + non-archived threads appear, archived thread stays hidden on empty query
-    expect(screen.getByText("Threads")).toBeInTheDocument()
+    expect(screen.getByText("Workbench")).toBeInTheDocument()
     expect(screen.getByText("Work Threads")).toBeInTheDocument()
     expect(screen.getByText("Fix Spotlight focus trap")).toBeInTheDocument()
     expect(screen.getByText("Migrate D1 retention index")).toBeInTheDocument()
@@ -420,8 +420,8 @@ describe("QuickSwitcherDialog Work Threads integration", () => {
     expect(listbox.querySelector('[data-provider-logo="claude"]')).not.toBeNull()
     expect(listbox.querySelector('[data-provider-logo="codex"]')).not.toBeNull()
 
-    // Selecting the Threads workspace entry navigates to /c/me/threads and closes Spotlight
-    fireEvent.click(screen.getByText("Threads").closest("button")!)
+    // Selecting the Workbench workspace entry navigates to /c/me/threads and closes Spotlight
+    fireEvent.click(screen.getByText("Workbench").closest("button")!)
     expect(mockRouterPush).toHaveBeenCalledExactlyOnceWith("/c/me/threads")
     expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false)
   })
@@ -515,7 +515,7 @@ describe("QuickSwitcherDialog Work Threads integration", () => {
     render(<QuickSwitcherDialog open />)
 
     expect(screen.getByRole("combobox", { name: "Jump to server, channel, or conversation" })).toBeInTheDocument()
-    expect(screen.getByText("Threads")).toBeInTheDocument()
+    expect(screen.getByText("Workbench")).toBeInTheDocument()
     expect(screen.getByText("Friends")).toBeInTheDocument()
     expect(screen.queryByText(/Network offline/i)).toBeNull()
   })

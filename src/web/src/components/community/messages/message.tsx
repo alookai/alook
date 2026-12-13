@@ -13,6 +13,7 @@ import { MessageCell } from "./markdown/renderers/message-cell"
 import { MessageReplyPreview } from "./message-reply-preview"
 import { Avatar } from "../community-avatar"
 import { MessageBody } from "./markdown/message-body"
+import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { MessageAuthorLine } from "./message-author-line"
 import { messageExternalLinkTargetFromEventTarget } from "./markdown/message-external-link"
 import { BotApprovalCard } from "../social/bot-approval-card"
@@ -25,6 +26,8 @@ import { DecisionCard } from "./decision-card"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { WorkTurnBlocks } from "../work/work-turn-blocks"
 import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bots/runtime-label"
+import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-selected-messages"
+import { extractVisibleFinalText } from "@/lib/community/work/work-turn-presentation"
 import { EmojiPickerPopover } from "./emoji-picker"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { hasMessageMenu } from "./message-menu"
@@ -290,6 +293,7 @@ type MessageProps = {
   disableSwipeReply?: boolean
   insetToolbar?: boolean
   showQuickCopy?: boolean
+  workspaceCwd?: string | null
 }
 
 function useMessageRowView({
@@ -307,7 +311,7 @@ function useMessageRowView({
     onPreviewImage, onPreviewAttachment, onOpenPage, highlighted, resolveUserName, onImageLoad,
     selectMode, selected, onToggleSelect, onEnterSelect, onShareSingle,
     viewerUserId, onSubmitDecisionCard, allowDecisionCardSubmit, liveRespondedUserIds, hoverCapable = true,
-    disableSwipeReply = false, insetToolbar = false, showQuickCopy = false,
+    disableSwipeReply = false, insetToolbar = false, showQuickCopy = false, workspaceCwd,
   } = props
 
   const authorProfile = useCanonicalCommunityIdentity(m.authorId)
@@ -322,7 +326,13 @@ function useMessageRowView({
     ? (replyAuthorProfile?.name ?? "Deleted user")
     : (m.replyTo?.authorName ?? "Deleted user")
   const visibleContent = m.content ?? ""
-  const htmlPreviews = selectHtmlPreviews(m.approval || m.botCreation || m.serverSetup || m.botTrigger || m.decisionCard || m.botError ? "" : visibleContent, m.attachments)
+  const workTurnVisibleFinalText = m.workTurn ? extractVisibleFinalText(m.workTurn.blocks) : ""
+  const htmlPreviewSource = m.approval || m.botCreation || m.serverSetup || m.botTrigger || m.decisionCard || m.botError
+    ? ""
+    : m.workTurn
+      ? (workTurnVisibleFinalText || visibleContent)
+      : visibleContent
+  const htmlPreviews = selectHtmlPreviews(htmlPreviewSource, m.attachments)
   const reactionGroup = useMessageReactionMotion(m.reactions)
 
   const forwardedAttachmentIds = m.forwarded
@@ -341,9 +351,7 @@ function useMessageRowView({
   const canShare = messageCanShare(m, compact)
   const isOwnMessage = Boolean(viewerUserId && m.authorId === viewerUserId)
   const isOwnBotMessage = Boolean(
-    viewerUserId
-    && authorProfile?.kind === "bot"
-    && authorProfile.ownerUserId === viewerUserId
+    viewerUserId && isViewerOwnedBotProfile(authorProfile, viewerUserId),
   )
   const canDeleteMessage = Boolean(
     onDelete
@@ -355,6 +363,22 @@ function useMessageRowView({
     && m.type !== "system"
     && (isOwnMessage || isOwnBotMessage || canModerateDelete)
   )
+  const workTurnCopyText = m.workTurn
+    ? (workTurnVisibleFinalText
+      || (m.workTurn.blocks.length === 0 ? visibleContent.trim() : "")
+      || formatWorkTurnFallbackText(m.workTurn))
+    : undefined
+  const effectiveOnCopy = onCopy
+    ? m.workTurn
+      ? (selectedText?: string) => {
+          if (selectedText !== undefined) {
+            onCopy(selectedText)
+            return
+          }
+          if (workTurnCopyText) onCopy(workTurnCopyText)
+        }
+      : onCopy
+    : undefined
   const menuHandlers = {
     onAddReaction: onReact ? () => onReact("👍") : undefined,
     onReply,
@@ -362,7 +386,7 @@ function useMessageRowView({
     pinned,
     onMark,
     onCreateThread: m.thread ? undefined : onCreateThread,
-    onCopy: onCopy ? () => onCopy() : undefined,
+    onCopy: effectiveOnCopy ? () => effectiveOnCopy() : undefined,
     onShare: canShare ? (onEnterSelect ?? onShareSingle) : undefined,
     onDelete: canDeleteMessage ? onDelete : undefined,
   }
@@ -382,7 +406,7 @@ function useMessageRowView({
     isBotCreation: Boolean(m.botCreation || m.serverSetup || m.botTrigger),
     disableSwipeReply,
     menuHandlers,
-    onCopy,
+    onCopy: effectiveOnCopy,
     onReply,
     onToggleSelect,
     resolveExternalLinkTarget: messageExternalLinkTargetFromEventTarget,
@@ -456,7 +480,7 @@ function useMessageRowView({
         highlighted={!!highlighted}
         onReply={onReply}
         onMentionAuthor={onMentionAuthor}
-        onCopy={onCopy}
+        onCopy={effectiveOnCopy}
         onReact={onReact}
         onToggleReaction={onToggleReaction}
         onContentResize={onImageLoad}
@@ -475,7 +499,7 @@ function useMessageRowView({
                 onReact={onReact}
                 onReply={onReply}
                 showQuickCopy={showQuickCopy}
-                onCopy={onCopy}
+                onCopy={effectiveOnCopy}
                 canShare={canShare}
                 onEnterSelect={onEnterSelect}
                 onShareSingle={onShareSingle}
@@ -575,9 +599,12 @@ function useMessageRowView({
               <WorkTurnBlocks
                 messageId={m.id}
                 blocks={m.workTurn.blocks}
+                attachments={m.attachments}
                 fallbackText={m.workTurn.status === "failed" ? undefined : visibleContent}
                 status={m.workTurn.status}
                 error={m.workTurn.error}
+                durationMs={m.workTurn.durationMs}
+                workspaceCwd={workspaceCwd}
               />
             ) : (
               <>
@@ -585,7 +612,9 @@ function useMessageRowView({
                   <MessageBody
                     key={bodyKey ?? m.id}
                     messageId={m.id}
+                    authorId={m.authorId}
                     text={visibleContent}
+                    piiSpans={m.piiSpans}
                     attachments={m.attachments}
                     onOpenProfile={onOpenProfile}
                     perspective={
@@ -626,6 +655,7 @@ function useMessageRowView({
                   authorAvatar={authorAvatar}
                   createdAt={m.createdAt}
                   messagePreview={m.decisionCard || m.botError ? messagePreviewText(m) : visibleContent}
+                  piiSpans={m.decisionCard || m.botError ? undefined : m.piiSpans}
                   attachments={m.attachments}
                   onOpenProfile={readOnly ? undefined : onOpenProfile}
                   perspective={
@@ -728,6 +758,7 @@ function useMessageRowView({
     contextMenuEnabled: interactions.contextMenuEnabled,
     contextRowRef,
     menuHandlers,
+    effectiveOnCopy,
   }
 }
 
@@ -775,7 +806,7 @@ function StandaloneMessageRow({ props }: { props: MessageProps }) {
       messageId={props.m.id}
       grouped={props.m.grouped}
       selectMode={props.selectMode}
-      onCopy={props.onCopy}
+      onCopy={view.effectiveOnCopy}
       row={view.row}
       interactive={view.interactive}
       swipeReplyEnabled={view.swipeReplyEnabled}

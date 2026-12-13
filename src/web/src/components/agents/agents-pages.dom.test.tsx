@@ -14,7 +14,7 @@ beforeAll(() => {
 })
 
 vi.mock("next/link", () => ({
-  default: ({ href, children, ...props }: ComponentProps<"a">) => (
+  default: ({ href, children, prefetch: _prefetch, ...props }: ComponentProps<"a"> & { prefetch?: boolean }) => (
     <a href={typeof href === "string" ? href : String(href)} {...props}>{children}</a>
   ),
 }))
@@ -30,6 +30,9 @@ describe("Agents marketing pages", () => {
   it("renders all verified local runtimes on /agents with JSON-LD", () => {
     const { container } = render(<AgentsHubView />)
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Bring your local agents into one room/i)
+    expect(container.textContent).not.toMatch(/no credit card needed/i)
+    const hubSublineWords = (container.querySelector("section p:nth-of-type(2)")?.textContent ?? "").trim().split(/\s+/).filter(Boolean)
+    expect(hubSublineWords.length).toBeLessThanOrEqual(20)
     for (const agent of AGENT_RUNTIME_PAGES) {
       expect(container.querySelector(`a[href="/agents/${agent.slug}"]`)).not.toBeNull()
     }
@@ -43,9 +46,12 @@ describe("Agents marketing pages", () => {
     const agent = getAgentRuntimePage("claude-code")!
     const { container } = render(<AgentDetailView agent={agent} />)
 
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Your Claude Code, always in the room/i)
+    const heading = screen.getByRole("heading", { level: 1 })
+    expect(heading.textContent?.replace(/\s+/g, " ").trim()).toBe("Bring Claude Code into team chat")
+    expect(heading.querySelector('[data-slot="hand-accent"]')?.textContent?.replace(/\s+/g, " ")).toBe("Claude Code")
     expect(screen.getByRole("heading", { level: 2, name: /How Claude Code works in Alook/i })).toBeVisible()
     expect(screen.getByText("What Claude Code can do in Alook")).toBeVisible()
+    expect(container.querySelector('a[href="/claude-group-chat"]')).not.toBeNull()
     expect(container.querySelector('a[href="/tutorials/codex-and-claude-code"]')).not.toBeNull()
     expect(container.querySelector('a[href="/compare/alook-vs-myclaw"]')).not.toBeNull()
 
@@ -55,11 +61,22 @@ describe("Agents marketing pages", () => {
     expect(schema).toContain('"BreadcrumbList"')
   })
 
+  it("links /agents/codex to /chatgpt-group-chat in Pair & compare", () => {
+    const codex = getAgentRuntimePage("codex")!
+    const { container } = render(<AgentDetailView agent={codex} />)
+    const relatedSection = container.querySelector('section[aria-labelledby="agent-related-heading"]')
+    expect(relatedSection?.querySelector('a[href="/chatgpt-group-chat"]')).not.toBeNull()
+  })
+
   it("renders zero raw Markdown backticks, balanced Pair & compare grids, and plain-English first capability rows across all agent pages", () => {
     for (const agent of AGENT_RUNTIME_PAGES) {
       const { container, unmount } = render(<AgentDetailView agent={agent} />)
       const text = container.textContent ?? ""
       expect(text).not.toContain("`")
+      expect(text).not.toMatch(/no credit card needed/i)
+      const heading = container.querySelector("h1")!
+      expect(heading.querySelector('[data-slot="hand-accent"]')?.textContent?.replace(/\s+/g, " ")).toBe(agent.name)
+      expect(agent.heroDescription.trim().split(/\s+/).filter(Boolean).length).toBeLessThanOrEqual(20)
       expect(agent.capabilities[0]?.value.toLowerCase()).not.toContain("daemon")
       const relatedSection = container.querySelector('section[aria-labelledby="agent-related-heading"]')
       if (relatedSection) {

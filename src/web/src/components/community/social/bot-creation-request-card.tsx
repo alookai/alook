@@ -37,7 +37,7 @@ export function BotCreationRequestCard({ request, messageId, viewerUserId, onOpe
       aria-label="Bot creation request" data-testid={tid.botCreationRequestCard} data-request-status={request.status}>
       <ScrollArea.Root className={count > 1 ? "-ml-2 min-w-0 pb-4" : "-ml-2 min-w-0"} data-swipe-ignore="">
         <ScrollArea.Viewport role="group" aria-label="Proposed bots" tabIndex={0}
-          className="min-w-0 snap-x snap-mandatory scroll-px-2 overscroll-x-contain rounded-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+          className="min-w-0 snap-x snap-mandatory scroll-px-2 overscroll-x-contain rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
           <ScrollArea.Content className="flex gap-4 p-2">
             {request.bots.map((bot) => <BotProposal key={bot.itemId} bot={bot} status={request.status} onOpenProfile={onOpenProfile} />)}
           </ScrollArea.Content>
@@ -109,14 +109,14 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
       <OverlayScrollArea
         className="mt-2 flex min-h-0 flex-1 flex-col"
         viewportProps={{ tabIndex: 0, "aria-label": `${name} reason` }}
-        viewportClassName="min-h-0 flex-1 overscroll-y-contain rounded-sm pr-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        viewportClassName="min-h-0 flex-1 overscroll-y-contain rounded-sm pr-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <p className="wrap-anywhere whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">{bot.reason}</p>
       </OverlayScrollArea>
       <OverlayScrollArea
         className="mt-3 shrink-0"
         viewportProps={{ tabIndex: 0, "aria-label": `${name} configuration` }}
-        viewportClassName="max-h-12 overscroll-y-contain rounded-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        viewportClassName="max-h-12 overscroll-y-contain rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         contentClassName="flex flex-wrap items-start gap-1.5"
       >
         <Badge variant="secondary" className={badgeClass} title={`Machine: ${bot.machineName}`}><Monitor aria-hidden className="shrink-0" /><span className="truncate">{bot.machineName}</span></Badge>

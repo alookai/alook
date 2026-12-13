@@ -39,6 +39,9 @@ describe("sitemap", () => {
 
     expect(urls).toContain("https://alook.ai");
     expect(urls).toContain("https://alook.ai/discord-alternative");
+    expect(urls).toContain("https://alook.ai/multiplayer-ai");
+    expect(urls).toContain("https://alook.ai/chatgpt-group-chat");
+    expect(urls).toContain("https://alook.ai/claude-group-chat");
     expect(urls).not.toContain("https://alook.ai/templates");
     expect(urls.some((url) => url.startsWith("https://alook.ai/templates/"))).toBe(false);
     expect(urls).toContain("https://alook.ai/pricing");

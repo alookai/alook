@@ -186,10 +186,23 @@ export const WorkStopCommandSchema = z.object({
   turnId: z.string().min(1),
 });
 
+export const WorkDirEntrySchema = z.object({
+  name: z.string().min(1).max(256),
+  path: z.string().min(1).max(WORK_CWD_MAX_LENGTH),
+  isGitRepo: z.boolean(),
+});
+export type WorkDirEntry = z.infer<typeof WorkDirEntrySchema>;
+
 export const WorkCheckCwdCommandSchema = z.object({
   type: z.literal("work:check_cwd"),
   requestId: z.string().min(1),
   cwd: z.string().min(1).max(WORK_CWD_MAX_LENGTH),
+});
+
+export const WorkListDirsCommandSchema = z.object({
+  type: z.literal("work:list_dirs"),
+  requestId: z.string().min(1),
+  prefix: z.string().max(WORK_CWD_MAX_LENGTH),
 });
 
 export const WorkSessionCloseCommandSchema = z.object({
@@ -221,6 +234,7 @@ export const WorkHostCommandSchema = z.discriminatedUnion("type", [
   WorkSendCommandSchema,
   WorkStopCommandSchema,
   WorkCheckCwdCommandSchema,
+  WorkListDirsCommandSchema,
   WorkSessionCloseCommandSchema,
   WorkSteerCommandSchema,
   WorkRespondCommandSchema,
@@ -303,6 +317,8 @@ export const WorkTurnDoneFrameSchema = z.object({
   gitBranch: z.string().max(WORK_BRANCH_MAX_LENGTH).nullable().optional(),
   externalSessionId: z.string().min(1).max(256).optional(),
   usage: WorkSessionUsageSchema.optional(),
+  durationMs: z.number().int().min(0).max(86_400_000).optional(),
+  attachmentIds: z.array(z.string().min(1)).max(10).optional(),
   error: z.string().max(WORK_ERROR_MAX_LENGTH).optional(),
   localOrigin: WorkLocalOriginSchema.optional(),
 });
@@ -317,6 +333,15 @@ export const WorkCheckCwdResultFrameSchema = z.object({
   error: z.string().max(WORK_ERROR_MAX_LENGTH).optional(),
 });
 
+export const WorkListDirsResultFrameSchema = z.object({
+  type: z.literal("work:list_dirs_result"),
+  requestId: z.string().min(1).max(128),
+  ok: z.boolean(),
+  baseDir: z.string().max(WORK_CWD_MAX_LENGTH),
+  entries: z.array(WorkDirEntrySchema).max(20),
+  error: z.string().max(WORK_ERROR_MAX_LENGTH).optional(),
+});
+
 export const WorkUplinkFrameSchema = z.discriminatedUnion("type", [
   WorkSessionFrameSchema,
   WorkStreamFrameSchema,
@@ -324,6 +349,7 @@ export const WorkUplinkFrameSchema = z.discriminatedUnion("type", [
   WorkReconcileFrameSchema,
   WorkTurnDoneFrameSchema,
   WorkCheckCwdResultFrameSchema,
+  WorkListDirsResultFrameSchema,
 ]);
 export type WorkUplinkFrame = z.infer<typeof WorkUplinkFrameSchema>;
 
@@ -349,6 +375,11 @@ export const UpdateWorkProjectSchema = z.object({
 export const CheckWorkCwdSchema = z.object({
   machineId: z.string().min(1),
   cwd: z.string().trim().min(1).max(WORK_CWD_MAX_LENGTH),
+});
+
+export const ListWorkDirsSchema = z.object({
+  machineId: z.string().min(1),
+  prefix: z.string().max(WORK_CWD_MAX_LENGTH).default(""),
 });
 
 export const CreateWorkThreadSchema = z.object({
@@ -654,7 +685,8 @@ export function buildWorkThreadSystemPromptAppend(): string {
   return [
     "You are running inside an Alook Work Thread on the user's machine. Respond directly — your output streams natively to the user.",
     "Available `$ALOOK_CLI` utilities (owner-scoped to this thread):",
-    "- Share local files/screenshots with the user: `$ALOOK_CLI message attachment upload --file <path>` (posts into this thread).",
+    "- Share local files/screenshots with the user: `$ALOOK_CLI message attachment upload --file <path>` (attaches automatically to your reply).",
+    "- Render interactive inline HTML previews: upload a self-contained UTF-8 .html file via `$ALOOK_CLI message attachment upload --file <path>` and include `[alook-html-preview](<attachmentId>)` in your reply.",
     "- Download files the user attached: `$ALOOK_CLI message attachment download --id <attachmentId> --out <path>`.",
     "- Inspect or request owner-approved platform actions: `$ALOOK_CLI platform machine|bot|server|feedback`.",
   ].join("\n");

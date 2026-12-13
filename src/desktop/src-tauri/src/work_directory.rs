@@ -230,9 +230,11 @@ mod tests {
         assert_eq!(clamped_ascii.chars().count(), MAX_TITLE_CHARS);
         assert_eq!(clamped_ascii, "x".repeat(MAX_TITLE_CHARS));
 
+        // cjk-fixture
         let long_utf8 = "文".repeat(MAX_TITLE_CHARS + 10);
         let clamped_utf8 = sanitize_title(Some(&long_utf8));
         assert_eq!(clamped_utf8.chars().count(), MAX_TITLE_CHARS);
+        // cjk-fixture
         assert_eq!(clamped_utf8, "文".repeat(MAX_TITLE_CHARS));
 
         let trailing_space_after_clamp = format!("{}   extra", "a".repeat(MAX_TITLE_CHARS - 2));

@@ -1,5 +1,5 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare"
-import type { WorkHostCommand, WorkLiveTurnSnapshot } from "@alook/shared"
+import type { WorkDirEntry, WorkHostCommand, WorkLiveTurnSnapshot } from "@alook/shared"
 import { wsDoFetch } from "@/lib/broadcast"
 
 export type WorkCommandDispatchResult = {
@@ -12,6 +12,13 @@ export type WorkCwdCheckResponse = {
   exists: boolean
   isGitRepo: boolean
   gitBranch?: string | null
+  error?: string
+}
+
+export type WorkListDirsResponse = {
+  ok: boolean
+  baseDir: string
+  entries: WorkDirEntry[]
   error?: string
 }
 

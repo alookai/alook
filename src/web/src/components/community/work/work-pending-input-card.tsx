@@ -2,9 +2,8 @@
 
 import { memo, useRef, useState } from "react"
 import type { WorkPendingInput, WorkPendingInputOption } from "@alook/shared"
-import { ClipboardCheck, ShieldAlert } from "lucide-react"
+import { ClipboardCheck } from "lucide-react"
 import { Check, CircleHelp } from "@/components/icons/lucide"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -95,27 +94,34 @@ export const WorkPendingInputCard = memo(function WorkPendingInputCard({
     )
   }
 
+  const pendingKind: string = pendingInput.kind
+  if (pendingKind === "approval") {
+    return null
+  }
+
   const kindMeta =
-    pendingInput.kind === "approval"
-      ? { Icon: ShieldAlert, label: "Permission needed" }
-      : pendingInput.kind === "plan"
-        ? { Icon: ClipboardCheck, label: "Plan ready" }
-        : { Icon: CircleHelp, label: "Question" }
+    pendingInput.kind === "plan"
+      ? { Icon: ClipboardCheck, label: "Plan ready" }
+      : { Icon: CircleHelp, label: "Question" }
 
   const effectiveOptions: readonly WorkPendingInputOption[] =
     pendingInput.options.length > 0
       ? pendingInput.options
-      : pendingInput.kind === "approval"
+      : pendingInput.kind === "plan"
         ? [
-            { id: "approve", label: "Approve", style: "primary" },
-            { id: "deny", label: "Deny", style: "danger" },
+            { id: "approve", label: "Approve plan", style: "primary" },
+            { id: "reject", label: "Reject plan", style: "danger" },
           ]
-        : pendingInput.kind === "plan"
-          ? [
-              { id: "approve", label: "Approve plan", style: "primary" },
-              { id: "reject", label: "Reject plan", style: "danger" },
-            ]
-          : []
+        : []
+
+  const normalizedTitle = pendingInput.title.trim()
+  const normalizedDescription = pendingInput.description?.trim() ?? ""
+  const normalizedTarget = pendingInput.target?.trim() ?? ""
+  const showTarget = Boolean(
+    normalizedTarget
+    && normalizedTarget !== normalizedTitle
+    && normalizedTarget !== normalizedDescription,
+  )
 
   return (
     <div className="pb-1.5 pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)">
@@ -137,15 +143,15 @@ export const WorkPendingInputCard = memo(function WorkPendingInputCard({
               </span>
               <span className="text-xs font-semibold text-foreground">{kindMeta.label}</span>
               {pendingInput.toolName && (
-                <Badge variant="secondary" className="h-5 px-1.5 font-mono text-xs font-normal text-muted-foreground">
+                <span className="inline-flex h-5 items-center rounded bg-muted px-1.5 font-mono text-xs text-muted-foreground">
                   {pendingInput.toolName}
-                </Badge>
+                </span>
               )}
             </div>
             {disabledHint ? (
-              <Badge variant="outline" className="h-5 px-1.5 text-xs text-muted-foreground">
+              <span className="inline-flex h-5 items-center rounded border border-border/75 px-1.5 text-xs text-muted-foreground">
                 {disabledHint}
-              </Badge>
+              </span>
             ) : submitted ? (
               <span className="text-xs text-muted-foreground">Response sent…</span>
             ) : null}
@@ -158,7 +164,7 @@ export const WorkPendingInputCard = memo(function WorkPendingInputCard({
                 {pendingInput.description}
               </p>
             )}
-            {pendingInput.target && (
+            {showTarget && (
               <ScrollArea className="max-h-24 rounded-lg border border-border/75 bg-muted/45">
                 <pre className="px-2.5 py-1.5 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-break-word text-foreground/90">
                   {pendingInput.target}

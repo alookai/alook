@@ -14,6 +14,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { assessConversationScope, conversationEntryOptions, currentConversationReadState, findConversationEntryWindow } from "./conversation-entry"
 import { appendContiguousTailMessageToWindow } from "../messages/message-reconcile"
 import type { MessageWindowData } from "../messages/message-window"
+import { boundPersistedMessageWindow, readPersistedMessageWindow } from "../messages/message-window-persistence"
 import { restoreConversationDisplayWindows } from "./restored-conversation-window"
 
 afterEach(() => vi.restoreAllMocks())
@@ -341,4 +342,42 @@ it("bounds persisted newest window to MAX_PERSISTED_MESSAGES_PER_SCOPE while ret
     reader.stopPersisting()
     await clearPersistedCache(account)
   }
+})
+
+it("rejects evicted head pageParams from IDB persistence and cold restore", async () => {
+  const { registry, client, input, key } = await setup()
+  const baseWindow = input.messageWindows![0]!
+  const messageMap = new Map(input.messages!.rows.map((row) => [row.id, row]))
+
+  const evictedNewestOlder: MessageWindowData = {
+    pages: baseWindow.data.pages,
+    pageParams: [{ mode: "older", cursor: "2026-10-01T00:00:05.000Z|m5" }],
+  }
+  const evictedNewestNewer: MessageWindowData = {
+    pages: baseWindow.data.pages,
+    pageParams: [{ mode: "newer", cursor: "2026-10-01T00:00:02.000Z|m2" }],
+  }
+  const anchorKey = communityKeys.channelMessagesWindow("c1", { mode: "anchor", anchor: "m3" })
+  const evictedAnchorOlder: MessageWindowData = {
+    pages: baseWindow.data.pages,
+    pageParams: [{ mode: "older", cursor: "2026-10-01T00:00:05.000Z|m5" }],
+  }
+
+  expect(readPersistedMessageWindow(key, evictedNewestOlder, baseWindow.updatedAt)).toBeUndefined()
+  expect(readPersistedMessageWindow(key, evictedNewestNewer, baseWindow.updatedAt)).toBeUndefined()
+  expect(readPersistedMessageWindow(anchorKey, evictedAnchorOlder, baseWindow.updatedAt)).toBeUndefined()
+
+  expect(boundPersistedMessageWindow({ ...baseWindow, data: evictedNewestOlder }, messageMap, 50)).toBeUndefined()
+  expect(boundPersistedMessageWindow({ ...baseWindow, data: evictedNewestNewer }, messageMap, 50)).toBeUndefined()
+  expect(boundPersistedMessageWindow({ ...baseWindow, key: anchorKey, data: evictedAnchorOlder }, messageMap, 50)).toBeUndefined()
+
+  restoreConversationDisplayWindows(registry, {
+    ...input,
+    messageWindows: [
+      { ...baseWindow, data: evictedNewestOlder },
+      { ...baseWindow, key: anchorKey, data: evictedAnchorOlder },
+    ],
+  })
+  expect(client.getQueryData(key)).toBeUndefined()
+  expect(client.getQueryData(anchorKey)).toBeUndefined()
 })

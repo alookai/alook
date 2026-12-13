@@ -1,4 +1,10 @@
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import {
+  BUSINESS_SCHEMA_VERSION,
+  COMMUNITY_CONTRACT_HEADER,
+  PII_ATTACHMENT_FILTERS_HEADER,
+  encodePiiAttachmentFiltersHeader,
+  serializePiiAttachmentFilters,
+} from "@alook/shared"
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
 
@@ -30,6 +36,9 @@ vi.mock("@/lib/auth", () => ({
 }))
 
 const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
+const mockFindActiveCredentialByBearer = vi.fn()
+const mockGetWorkThreadByChannelId = vi.fn()
+const mockCreateMessage = vi.fn()
 const mockGetUserInternal = vi.fn()
 const mockGetUserByNameAndDiscriminator = vi.fn()
 const mockGetBotBinding = vi.fn()
@@ -50,7 +59,16 @@ vi.mock("@alook/shared", async () => {
     createLogger: () => ({ error: (...args: unknown[]) => mockLogError(...args) }),
     queries: {
       ...actual.queries,
-      communityMachine: { findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a) },
+      communityMachine: {
+        findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a),
+        findActiveCredentialByBearer: (...a: unknown[]) => mockFindActiveCredentialByBearer(...a),
+      },
+      communityWorkThread: {
+        getWorkThreadByChannelId: (...a: unknown[]) => mockGetWorkThreadByChannelId(...a),
+      },
+      communityMessage: {
+        createMessage: (...a: unknown[]) => mockCreateMessage(...a),
+      },
       user: {
         getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a),
         getUserByNameAndDiscriminator: (...a: unknown[]) =>
@@ -283,6 +301,36 @@ describe("POST /api/community/channels/[id]/attachments — bot arm (folds attac
     expect(res.status).toBe(413)
     expect(mockCreateAttachment).not.toHaveBeenCalled()
   })
+
+  it("persists validated X-Alook-Pii-Filters on bot uploads and fails closed (400) on malformed headers", async () => {
+    const filters = [
+      { filterId: "builtin.emails", filterName: "Email addresses" },
+      { filterId: "custom.cn", filterName: "自定义隐私" }, // cjk-fixture
+    ]
+    const header = encodePiiAttachmentFiltersHeader(filters)
+    const okRes = await POST(
+      botReq(null, { Authorization: "Bearer crk_abc", [PII_ATTACHMENT_FILTERS_HEADER]: header }),
+      botCtx,
+    )
+    expect(okRes.status).toBe(200)
+    expect(mockCreateAttachment).toHaveBeenCalledWith(
+      primaryDb,
+      expect.objectContaining({
+        uploaderId: "bot_1",
+        piiFilters: serializePiiAttachmentFilters(filters),
+      }),
+    )
+
+    mockCreateAttachment.mockClear()
+    mockHandleAttachmentUpload.mockClear()
+    const badRes = await POST(
+      botReq(null, { Authorization: "Bearer crk_abc", [PII_ATTACHMENT_FILTERS_HEADER]: "not-valid-base64!" }),
+      botCtx,
+    )
+    expect(badRes.status).toBe(400)
+    expect(mockHandleAttachmentUpload).not.toHaveBeenCalled()
+    expect(mockCreateAttachment).not.toHaveBeenCalled()
+  })
 })
 
 describe("POST /api/community/channels/[id]/attachments — human arm (re-homes channels/[id]/upload)", () => {
@@ -305,7 +353,15 @@ describe("POST /api/community/channels/[id]/attachments — human arm (re-homes 
       },
     })
 
-    const req = new NextRequest("http://localhost/api/community/channels/c1/attachments", { method: "POST", headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } })
+    const req = new NextRequest("http://localhost/api/community/channels/c1/attachments", {
+      method: "POST",
+      headers: {
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        [PII_ATTACHMENT_FILTERS_HEADER]: encodePiiAttachmentFiltersHeader([
+          { filterId: "spoof", filterName: "Spoofed" },
+        ]),
+      },
+    })
     const res = await POST(req, { params: { id: "c1" } } as any)
     expect(res).toBe(helperResponse)
     expect(mockRunAttachmentUpload).toHaveBeenCalledOnce()
@@ -315,5 +371,62 @@ describe("POST /api/community/channels/[id]/attachments — human arm (re-homes 
     expect(args[1]).toMatchObject({ userId: "u1", params: { id: "c1" } })
     // Bot-only pending-row insert never runs on the human arm.
     expect(mockCreateAttachment).not.toHaveBeenCalled()
+  })
+})
+
+describe("POST /api/community/channels/[id]/attachments — work_thread_machine arm", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("uploads attachment owned by ownerUserId without posting a duplicate standalone empty message", async () => {
+    mockFindActiveCredentialByBearer.mockResolvedValueOnce({
+      credentialId: "cred_1",
+      userId: "owner_1",
+      machineId: "mach_1",
+      credentialHash: "h1",
+      doName: "do_1",
+    })
+    mockGetWorkThreadByChannelId.mockResolvedValueOnce({
+      channelId: "wt_1",
+      ownerUserId: "owner_1",
+      machineId: "mach_1",
+    })
+    mockHandleAttachmentUpload.mockResolvedValueOnce({
+      ok: true,
+      r2Key: "wt/demo.html",
+      thumbnailR2Key: null,
+      filename: "demo.html",
+      contentType: "text/html",
+      size: 96,
+    })
+    mockCreateAttachment.mockResolvedValueOnce({
+      id: "att_wt_1",
+      filename: "demo.html",
+    })
+
+    const req = new NextRequest("http://localhost/api/community/channels/resolve/attachments", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer cmk_machine_secret",
+        "X-Work-Thread-Id": "wt_1",
+      },
+    })
+    const res = await POST(req, botCtx)
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body).toEqual({
+      id: "att_wt_1",
+      filename: "demo.html",
+      contentType: "text/html",
+      size: 96,
+      hasThumbnail: false,
+    })
+    expect(body.messageId).toBeUndefined()
+    expect(mockCreateAttachment).toHaveBeenCalledWith(primaryDb, expect.objectContaining({
+      uploaderId: "owner_1",
+      r2Key: "wt/demo.html",
+    }))
+    expect(mockCreateMessage).not.toHaveBeenCalled()
   })
 })

@@ -38,6 +38,16 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   if (!thread.machineId) return writeError("Work thread has no bound machine", 409)
   let machineId: string = thread.machineId
 
+  const isThreadStarted = (t: NonNullable<typeof thread>) =>
+    t.externalSessionId !== null
+    || t.lastMessageAt !== null
+    || t.activeTurnId !== null
+    || t.status === "running"
+    || t.status === "waiting_input"
+  if (isThreadStarted(thread) && parsed.data.runtime !== undefined && parsed.data.runtime !== thread.runtime) {
+    return writeError("Cannot change agent after a thread has started", 400)
+  }
+
   const mode = parsed.data.mode ?? "send"
   let isBusy = (thread.status === "running" || thread.status === "waiting_input") && Boolean(thread.activeTurnId)
   const localMachineHeader = req.headers.get(WORK_LOCAL_MACHINE_HEADER)?.trim() || null
@@ -76,6 +86,9 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
         if (!refreshed.machineId) return writeError("Work thread has no bound machine", 409)
         thread = refreshed
         machineId = refreshed.machineId
+        if (isThreadStarted(thread) && parsed.data.runtime !== undefined && parsed.data.runtime !== thread.runtime) {
+          return writeError("Cannot change agent after a thread has started", 400)
+        }
         isBusy = (thread.status === "running" || thread.status === "waiting_input") && Boolean(thread.activeTurnId)
       } else if (queued.reason === "queue_full") {
         return writeError("Follow-up queue is full (max 8)", 409)

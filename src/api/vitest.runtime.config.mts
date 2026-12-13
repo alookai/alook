@@ -1,0 +1,65 @@
+import path from "node:path"
+import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin"
+import { defineProject } from "vitest/config"
+
+const migrations = await readD1Migrations(path.resolve(import.meta.dirname, "../web/migrations"))
+
+function okStub(): Response {
+  return Response.json({ ok: true })
+}
+
+const wsDoWorkerScript = `
+export default {
+  fetch(request) {
+    const url = new URL(request.url);
+    if (request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      server.accept();
+      server.send(JSON.stringify({
+        forwarded: true,
+        pathname: url.pathname,
+        search: url.search,
+        hasInternal: request.headers.has("X-Alook-Internal"),
+      }));
+      server.close(1000, "done");
+      return new Response(null, { status: 101, webSocket: client });
+    }
+    return Response.json({ ok: true });
+  },
+};
+`
+
+export default defineProject({
+  plugins: [
+    cloudflareTest({
+      wrangler: { configPath: "./wrangler.toml" },
+      miniflare: {
+        bindings: {
+          TEST_MIGRATIONS: migrations,
+          BETTER_AUTH_SECRET: "api-runtime-test-secret",
+        },
+        compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public", "enable_request_signal"],
+        serviceBindings: {
+          EMAIL_WORKER: okStub,
+          ALOOK_PAGE_HOST: okStub,
+          QUEUE_WORKER: okStub,
+        },
+        workers: [
+          {
+            name: "alook-ws-do",
+            modules: true,
+            script: wsDoWorkerScript,
+            compatibilityDate: "2026-09-07",
+          },
+        ],
+      },
+    }),
+  ],
+  test: {
+    name: "api-runtime",
+    include: ["test-runtime/**/*.runtime.test.ts"],
+    setupFiles: [path.resolve(import.meta.dirname, "../ws-do/test-runtime/apply-migrations.ts")],
+    sequence: { groupOrder: 14 },
+  },
+})

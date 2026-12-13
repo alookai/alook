@@ -7,6 +7,7 @@ export type WorkTurnRetryContextValue = {
   disabled: boolean
   disabledReason?: string
   onRetry: () => void
+  workspaceCwd?: string | null
 }
 
 export const WorkTurnRetryContext = createContext<WorkTurnRetryContextValue | null>(null)

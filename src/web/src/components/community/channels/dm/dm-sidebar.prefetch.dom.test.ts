@@ -1,7 +1,7 @@
 import { createElement } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
-import { fireEvent, render, screen, setupUser } from "@/test/react-dom-harness"
+import { act, fireEvent, render, screen, setupUser } from "@/test/react-dom-harness"
 import { DmSidebar, DmSidebarSkeleton } from "./dm-sidebar"
 
 describe("DmSidebar navigation intent", () => {
@@ -83,6 +83,33 @@ describe("DmSidebar navigation intent", () => {
     expect(shortcuts).toHaveClass("shrink-0")
     expect(shortcuts).not.toHaveClass("overflow-y-auto")
     expect(dmList).toHaveClass("min-h-0", "flex-1", "overflow-y-auto", "scroll-fade-y", "scroll-fade-4")
+    expect(dmList).not.toHaveClass("flex-col")
+    expect(dmList.querySelector('[data-slot="scroll-area-content"]')).not.toHaveClass("flex-1")
+  })
+
+  it("keeps the DM virtual canvas unsquashed with shrink-0 and full total height for long lists", () => {
+    const dms = Array.from({ length: 30 }, (_, index) => ({
+      id: `dm_${index}`,
+      userId: `user_${index}`,
+      name: `User ${index}`,
+      avatar: "U",
+      status: "online" as const,
+      preview: `Preview ${index}`,
+    }))
+    const view = render(createElement(DmSidebar, {
+      dms,
+      activeDm: null,
+      onPickDm: vi.fn(),
+      onShowFriends: vi.fn(),
+    }))
+
+    const dmList = view.container.querySelector('[data-slot="dm-sidebar-list"]')!
+    const content = dmList.querySelector('[data-slot="scroll-area-content"]')!
+    const canvas = content.firstElementChild as HTMLElement
+    expect(dmList).not.toHaveClass("flex-col")
+    expect(content).not.toHaveClass("flex-1")
+    expect(canvas).toHaveClass("shrink-0")
+    expect(canvas.style.height).toBe(`${30 * 48}px`)
   })
 
   it("waits for click or Enter before activating fixed destinations", async () => {
@@ -392,6 +419,107 @@ describe("DmSidebar navigation intent", () => {
     expect(rowWrapper("dm_c").style.transform).toContain("0px")
     expect(rowWrapper("dm_a").style.transform).toContain("48px")
     expect(view.getByTestId(tid.dmPinnedBadge("dm_c"))).toBeInTheDocument()
+  })
+
+  it("shows unread dots for unblocked DMs and group DMs while suppressing dots for blocked 1:1 DMs", () => {
+    const view = render(createElement(DmSidebar, {
+      dms: [
+        {
+          id: "dm_unblocked",
+          userId: "user_ok",
+          name: "Alice",
+          avatar: "A",
+          status: "online" as const,
+          preview: "Muted unread",
+          unread: true,
+        },
+        {
+          id: "dm_blocked",
+          userId: "user_blocked",
+          name: "Blocked",
+          avatar: "B",
+          status: "offline" as const,
+          preview: "Hidden unread",
+          unread: true,
+        },
+        {
+          id: "gdm_1",
+          userId: "",
+          kind: "group_dm" as const,
+          name: "Crew",
+          avatar: "C",
+          status: "offline" as const,
+          preview: "Muted group unread",
+          memberCount: 3,
+          memberPreviews: [],
+          unread: true,
+        },
+      ],
+      activeDm: null,
+      blockedUserIds: new Set(["user_blocked"]),
+      onPickDm: vi.fn(),
+      onShowFriends: vi.fn(),
+    }))
+
+    expect(view.getByTestId(tid.dmRow("dm_unblocked")).querySelector('[data-slot="dm-sidebar-unread-indicator"]')).not.toBeNull()
+    expect(view.getByTestId(tid.dmRow("gdm_1")).querySelector('[data-slot="dm-sidebar-unread-indicator"]')).not.toBeNull()
+    const blockedRow = view.getByTestId(tid.dmRow("dm_blocked"))
+    expect(blockedRow.querySelector('[data-slot="dm-sidebar-unread-indicator"]')).toBeNull()
+    expect(blockedRow.querySelector('[data-slot="dm-sidebar-blocked-indicator"]')).not.toBeNull()
+  })
+
+  it("opens lazy DM pin menu via touch long-press, suppresses release click, and pins on first tap", async () => {
+    vi.useFakeTimers()
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: !query.includes("hover: hover"),
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia
+    try {
+      const onPickDm = vi.fn()
+      const onTogglePinDm = vi.fn()
+      const dm = {
+        id: "dm_touch",
+        userId: "user_touch",
+        name: "Maya",
+        avatar: "M",
+        status: "online" as const,
+        preview: "Tap once to pin",
+        pinnedAt: null,
+      }
+      const view = render(createElement(DmSidebar, {
+        dms: [dm],
+        activeDm: null,
+        onPickDm,
+        onShowFriends: vi.fn(),
+        onTogglePinDm,
+      }))
+      const row = view.getByTestId(tid.dmRow("dm_touch"))
+      const touch = { identifier: 1, clientX: 80, clientY: 40, target: row }
+
+      fireEvent.touchStart(row, { touches: [touch], targetTouches: [touch], changedTouches: [touch] })
+      await act(async () => { vi.advanceTimersByTime(1100) })
+
+      const pinItem = screen.getByRole("menuitem", { name: "Pin to top" })
+      const releaseAllowed = fireEvent.touchEnd(row, { touches: [], targetTouches: [], changedTouches: [touch] })
+      expect(releaseAllowed).toBe(false)
+      expect(onPickDm).not.toHaveBeenCalled()
+
+      fireEvent.mouseMove(pinItem)
+      expect(pinItem).not.toHaveAttribute("data-highlighted")
+
+      fireEvent.click(pinItem)
+      expect(onTogglePinDm).toHaveBeenCalledExactlyOnceWith(dm)
+    } finally {
+      window.matchMedia = originalMatchMedia
+      vi.useRealTimers()
+    }
   })
 })
 

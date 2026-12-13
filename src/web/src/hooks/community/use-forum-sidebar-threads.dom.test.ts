@@ -468,7 +468,11 @@ describe("forum sidebar canonical projection", () => {
     await waitFor(() => expect(registry.collections.channels.get("post-1")?.name).toBe("After unarchive read"))
     expect(registry.collections.channels.get("post-1")?.tags).not.toContain("archived")
     expect(metadata.result.current.canRead).toBe(true)
-    expect(registry.collections.channelMemberships.get("post-1:viewer:notify")).toBeDefined()
+    if (existing) {
+      expect(registry.collections.channelMemberships.get("post-1:viewer:notify")).toBeDefined()
+    } else {
+      expect(registry.collections.channelMemberships.get("post-1:viewer:notify")).toBeUndefined()
+    }
     expect(queryClient.getQueryData(communityKeys.forumSidebarThreads("server-1"))).toMatchObject({ window: { retained: { disposition: "opener-archived" } } })
     metadata.unmount(); sidebar.unmount()
   })
@@ -984,7 +988,7 @@ describe("forum sidebar canonical projection", () => {
     rendered.unmount()
   })
 
-  it("stores opener-archive exclusion without archiving the child route", async () => {
+  it("drives sidebar archive exclusion and reopen via canonical archived while preserving notify", async () => {
     const { queryClient, registry, wrapper } = await setup()
     await publish(queryClient)
     const rendered = renderHook(
@@ -997,16 +1001,24 @@ describe("forum sidebar canonical projection", () => {
       await reconcileForumSidebarArchiveTag(queryClient, "server-1", "post-1", true)
     })
     await waitFor(() => expect(rendered.result.current?.threads).toEqual([]))
-    expect(registry.collections.channels.get("post-1")).toMatchObject({ archived: false })
+    expect(registry.collections.channels.get("post-1")).toMatchObject({ archived: true })
     expect(registry.collections.channelMemberships.get("post-1:viewer:access"))
       .toBeDefined()
     expect(registry.collections.channelMemberships.get("post-1:viewer:notify"))
-      .toBeUndefined()
+      .toBeDefined()
+
+    // Base refetch while archived must not strip the preserved notify membership.
+    apiFetchMock.mockResolvedValueOnce(envelopeFor([]))
+    const reconciled = await reconcileForumSidebarNotifyMemberships(queryClient, "server-1")
+    expect(reconciled.removedIds).toEqual([])
+    expect(registry.collections.channelMemberships.get("post-1:viewer:notify"))
+      .toBeDefined()
 
     await act(async () => {
       await reconcileForumSidebarArchiveTag(queryClient, "server-1", "post-1", false)
     })
     await waitFor(() => expect(rendered.result.current?.threads).toHaveLength(1))
+    expect(registry.collections.channels.get("post-1")).toMatchObject({ archived: false })
     expect(registry.collections.channelMemberships.get("post-1:viewer:notify"))
       .toBeDefined()
   })
@@ -1343,7 +1355,7 @@ describe("forum sidebar canonical projection", () => {
     await grant
   })
 
-  it("treats a negative retained result as notify evidence, not access revocation", async () => {
+  it("preserves notify on opener-archived negative retain and removes notify only on genuine-negative", async () => {
     const { queryClient, registry } = await setup()
     await publish(queryClient)
     await publishCommunityForumSidebar(queryClient, {
@@ -1358,7 +1370,24 @@ describe("forum sidebar canonical projection", () => {
       },
     })
 
-    expect(registry.collections.channels.get("post-1")).toMatchObject({ archived: false })
+    expect(registry.collections.channels.get("post-1")).toMatchObject({ archived: false, tags: ["archived"] })
+    expect(registry.collections.channelMemberships.get("post-1:viewer:access"))
+      .toBeDefined()
+    expect(registry.collections.channelMemberships.get("post-1:viewer:notify"))
+      .toBeDefined()
+    expect(getForumSidebarBase(queryClient, "server-1").threads).toEqual([])
+
+    await publishCommunityForumSidebar(queryClient, {
+      serverId: "server-1",
+      resources: envelopeFor([]).resources,
+      channels: [],
+      openers: [],
+      negativeRetain: { id: "post-1", disposition: "genuine-negative" },
+      proof: {
+        token: captureCommunityLiveSnapshotToken(queryClient),
+        signal: undefined,
+      },
+    })
     expect(registry.collections.channelMemberships.get("post-1:viewer:access"))
       .toBeDefined()
     expect(registry.collections.channelMemberships.get("post-1:viewer:notify"))

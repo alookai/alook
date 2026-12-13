@@ -7029,6 +7029,8 @@ describe("JIT pre-delivery unread preparation", () => {
     now = slot.slotMs;
     (mgr as unknown as { dispatch(event: object): void }).dispatch({ type: "tick", nowMs: now });
     await vi.waitFor(() => expect(sentTexts).toHaveLength(2));
+    expect(sentTexts[1]).toContain("First, read `@alook-memory.md`");
+    expect(sentTexts[1]).toContain("1. Consistency & Inventory: Read `@alook-memory.md` first");
     expect(sentTexts[1]).toContain("5. Follow up & save in-flight state:");
     expect(sentTexts[1]).toContain("update its mark note with current progress, blockers, and the exact next step");
     expect(sentTexts[1]).toContain("message mark list");

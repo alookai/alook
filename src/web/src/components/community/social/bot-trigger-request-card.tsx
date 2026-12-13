@@ -652,7 +652,7 @@ export function BotTriggerRequestCard({
       <OverlayScrollArea
         className="flex min-h-0 flex-col"
         viewportProps={{ tabIndex: 0, "aria-label": `${displayName} reason` }}
-        viewportClassName="max-h-24 overscroll-y-contain rounded-sm pr-1 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        viewportClassName="max-h-24 overscroll-y-contain rounded-sm pr-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <p className="wrap-anywhere whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
           {effectiveRequest.reason}

@@ -378,4 +378,26 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
       })
     })
   })
+
+  it("never triggers desktop system notifications for passive unread.bump batches", async () => {
+    await mountHook({ viewerUserId: "u_me" })
+    const passiveCreate = messageCreate("dm_1", "m_passive")
+    await capturedOnMessage!(await batchFor("m_passive", [
+      passiveCreate,
+      { ...unreadBump("dm_1", "u_me"), passive: true },
+    ]))
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(notificationMocks.resolve).not.toHaveBeenCalled()
+    expect(notificationMocks.show).not.toHaveBeenCalled()
+
+    // Control: the identical non-passive batch in the same harness DOES notify,
+    // proving removing `!event.passive` fails this test.
+    const activeCreate = messageCreate("dm_1", "m_active")
+    await capturedOnMessage!(await batchFor("m_active", [
+      activeCreate,
+      unreadBump("dm_1", "u_me"),
+    ]))
+    await vi.waitFor(() => expect(notificationMocks.show).toHaveBeenCalledOnce())
+  })
 })

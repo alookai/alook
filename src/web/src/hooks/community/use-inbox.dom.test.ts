@@ -1102,6 +1102,41 @@ describe("useInboxAttention", () => {
     }
   })
 
+  it("keeps passiveUnread-only scopes out of Inbox Unreads, Mentions, and UserBar badge count, and clears them optimistically on read", async () => {
+    const base = dmSnapshot()
+    const passiveSnapshot = {
+      ...base,
+      scopes: [{
+        scopeId: "dm",
+        channelId: "dm",
+        serverId: null,
+        parentChannelId: null,
+        ordinaryUnread: false,
+        passiveUnread: true,
+        lastUnreadSeq: 9,
+        lastAttentionSeq: null,
+        attentionCount: 0,
+      }],
+      items: [],
+    }
+    const harness = await createHarness()
+    try {
+      act(() => ingestAttentionSnapshot(harness.registry, passiveSnapshot))
+      await waitFor(() => expect(harness.registry.collections.attentionScopes.get("dm")?.passiveUnread).toBe(true))
+      expect(harness.latest.servers).toEqual([])
+      expect(harness.latest.dms).toEqual([])
+      expect(harness.latest.mentions).toEqual([])
+      expect(harness.latest.todos).toEqual([])
+      expect(harness.latest.hasUnread).toBe(false)
+      expect(harness.latest.exactAttentionCount).toBe(0)
+
+      act(() => { clearAttentionScopeOptimistically(harness.registry, "dm", 9) })
+      await waitFor(() => expect(harness.registry.collections.attentionScopes.get("dm")).toBeUndefined())
+    } finally {
+      harness.dispose()
+    }
+  })
+
   it("skips marked list recomputation on unrelated websocket seen-message events when disabled", async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },

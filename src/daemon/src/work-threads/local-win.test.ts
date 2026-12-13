@@ -188,9 +188,9 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
       type: "input_requested",
       request: {
         requestId: "req_approve_1",
-        kind: "approval",
-        title: "Run command?",
-        options: [{ id: "allow", label: "Allow", kind: "allow_once" }],
+        kind: "question",
+        title: "Choose option?",
+        options: [{ id: "allow", label: "Proceed", kind: "option" }],
       },
     });
     await waitFor(() => localFrames.some((f) => f.type === "work:waiting_input"));
@@ -396,7 +396,7 @@ describe("WorkThreadManager Local-Win Coordinator", () => {
     await waitFor(() => session1.started.length === 1);
     session1.emit({
       type: "input_requested",
-      request: { requestId: "req_c1", kind: "approval", title: "Approve?", options: [] },
+      request: { requestId: "req_c1", kind: "question", title: "Pick option?", options: [] },
     });
     await waitFor(() => localFrames.some((f) => f.type === "work:waiting_input" && f.turnId === "turn_cancel_01"));
 

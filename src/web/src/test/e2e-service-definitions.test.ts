@@ -55,6 +55,7 @@ describe("UI E2E service definitions", () => {
         "@alook/web",
         "dev:zones:worker",
         "--with-ws-do",
+        "--with-api",
         "--wrangler-entry",
         runtime.entry,
       ],
@@ -69,7 +70,12 @@ describe("UI E2E service definitions", () => {
       { name: "web", command: "pnpm" },
       { name: "ws-do", command: "pnpm" },
       { name: "queue-worker", command: "pnpm" },
+      { name: "api", command: "pnpm" },
     ])
+    expect(serviceDefinitions(false).find(({ name }) => name === "api")).toEqual({
+      name: "api", command: "pnpm", args: ["--filter", "@alook/api", "dev"],
+      healthUrl: "http://localhost:8791/api/health", expectedStatus: 200, expectedBody: { status: "ok" },
+    })
     expect(serviceDefinitions(false).find(({ name }) => name === "queue-worker")).toEqual({
       name: "queue-worker", command: "pnpm", args: ["--filter", "@alook/queue-worker", "dev"],
       healthUrl: "http://localhost:8790/health", expectedStatus: 200, expectedBody: { status: "ok" },
@@ -85,11 +91,20 @@ describe("UI E2E service definitions", () => {
     mkdirSync(dirname(web), { recursive: true })
     writeFileSync(web, "export default {}\n")
     expect(requiredE2EZones('["web"]')).toEqual(["web"])
+    expect(requiredE2EZones('["web","api"]')).toEqual(["web", "api"])
+    expect(requiredE2EZones('["web","blog","api"]')).toEqual(["web", "blog", "api"])
     expect(() => requiredE2EZones('["blog"]')).toThrow("Invalid E2E service zones")
+    expect(() => requiredE2EZones('["api"]')).toThrow("Invalid E2E service zones")
     expect(serviceBuildCommands(true, true, root, ["web"])).toEqual([])
+    expect(serviceBuildCommands(true, true, root, ["web", "api"])).toEqual([])
     expect(serviceBuildCommands(true, false, root, ["web"]).map(build => build.name)).toEqual(["web worker"])
+    expect(serviceBuildCommands(true, false, root, ["web", "api"]).map(build => build.name)).toEqual(["web worker"])
     expect(serviceDefinitions(true, ["web"])[0].args).toContain("--web-only")
+    expect(serviceDefinitions(true, ["web"])[0].args).not.toContain("--with-api")
+    expect(serviceDefinitions(true, ["web", "api"])[0].args).toContain("--web-only")
+    expect(serviceDefinitions(true, ["web", "api"])[0].args).toContain("--with-api")
     expect(serviceDefinitions(true, ["web", "blog"])[0].args).not.toContain("--web-only")
+    expect(serviceDefinitions(true, ["web", "blog", "api"])[0].args).toContain("--with-api")
   })
 
   it("skips both builds only when both prebuilt worker entrypoints exist", () => {

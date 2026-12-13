@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/context-menu"
 import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useSkeletonGroupRef } from "@/hooks/use-skeleton-group"
 import { Separator } from "@/components/ui/separator"
 import { ScrollArea, ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { tid } from "@/lib/community/testids"
@@ -59,7 +60,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
   const unread = selectUnreadPresentation({
     accountUnread: dm.unread === true,
     active,
-    muted: !isGroup && isBlocked,
+    suppressed: !isGroup && isBlocked,
   })
   const handleActivate = useCallback(() => onPickDm(dm.id), [dm.id, onPickDm])
   const handleTogglePin = useCallback(() => onTogglePinDm?.(dm), [dm, onTogglePinDm])
@@ -137,6 +138,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
         onFocusCapture={activateMenu}
         onContextMenuCapture={activateMenu}
         onPointerDownCapture={activateMenu}
+        onTouchStartCapture={activateMenu}
         onKeyDownCapture={activateMenu}
         render={<div className="w-full" />}
       >
@@ -218,7 +220,7 @@ export const DmSidebar = memo(function DmSidebar({
   useVirtualizerOrderMeasure(virtualizer, dmOrderKey)
   const virtualItems = virtualizer.getVirtualItems()
   return (
-    <aside className="@container/sidebar-list flex min-h-0 min-w-0 flex-1 flex-col">
+    <aside className="@container/sidebar-list flex min-h-0 min-w-0 flex-1 flex-col alook-rounded-inherit">
       <div data-slot="dm-sidebar-shortcuts" className="shrink-0 px-2 pt-4">
         <div className="relative isolate flex flex-col gap-1">
           <span
@@ -280,8 +282,8 @@ export const DmSidebar = memo(function DmSidebar({
         )}
       </div>
       <ScrollAreaRoot className="flex min-h-0 flex-1 flex-col">
-        <ScrollAreaViewport ref={viewportRef} data-slot="dm-sidebar-list" className="flex min-h-0 flex-1 flex-col overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 pb-4">
-          <ScrollAreaContent ref={listContentRef} className="flex min-h-full flex-1 flex-col">
+        <ScrollAreaViewport ref={viewportRef} data-slot="dm-sidebar-list" className="min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 pb-4">
+          <ScrollAreaContent ref={listContentRef} className="flex min-h-full flex-col">
             {loadError ? (
               <ConversationResolutionErrorFrame as="div" title="Couldn't load direct messages" {...loadError} />
             ) : loading && dms.length === 0 ? (
@@ -289,7 +291,7 @@ export const DmSidebar = memo(function DmSidebar({
             ) : dms.length === 0 ? (
               <EmptyState icon={MessagesSquare} label="Your direct messages will appear here." />
             ) : (
-              <div ref={virtualizer.containerRef} className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+              <div ref={virtualizer.containerRef} className="relative w-full shrink-0" style={{ height: virtualizer.getTotalSize() }}>
                 {virtualItems.map((virtualItem) => {
                   const d = dms[virtualItem.index]
                   if (!d) return null
@@ -322,8 +324,11 @@ export const DmSidebar = memo(function DmSidebar({
 })
 
 export function DmSidebarSkeleton() {
+  const skeletonGroupRef = useSkeletonGroupRef<HTMLElement>()
   return (
     <aside
+      ref={skeletonGroupRef}
+      data-skeleton-group=""
       data-testid={tid.dmSidebarPending}
       aria-label="Loading direct messages"
       aria-busy={true}

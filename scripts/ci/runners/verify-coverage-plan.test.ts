@@ -194,13 +194,14 @@ describe("verifyCoveragePlan", () => {
 
     expect(() => verifyCoveragePlan(testOnlyPlan, {})).toThrow("nonempty denominator")
     const result = verifyCoveragePlan(plan, {
+      [resolve("src/api/src/routes/health.ts")]: coveredFile(resolve("src/api/src/routes/health.ts"), false),
       [resolve("src/email-worker/src/lib/imap-client.ts")]: coveredFile(resolve("src/email-worker/src/lib/imap-client.ts"), false),
       [resolve("src/email-worker/src/index.ts")]: coveredFile(resolve("src/email-worker/src/index.ts"), false),
       [resolve(changed)]: coveredFile(resolve(changed), false),
       [resolve("src/web/src/lib/config.ts")]: coveredFile(resolve("src/web/src/lib/config.ts"), false),
       [resolve("src/ws-do/src/index.ts")]: coveredFile(resolve("src/ws-do/src/index.ts"), false),
     })
-    expect(Object.keys(result.targets).sort()).toEqual(["email-worker", "shared", "web", "ws-do"])
+    expect(Object.keys(result.targets).sort()).toEqual(["api", "email-worker", "shared", "web", "ws-do"])
     for (const target of Object.values(result.targets)) {
       expect(target).toMatchObject({ covered: 0, percent: 0 })
       expect(target.statements).toBeGreaterThan(0)

@@ -151,6 +151,11 @@
   background: color-mix(in oklab, var(--foreground) 11%, transparent);
 }
 
+.navStep:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
 .todayKey {
   position: relative;
   display: inline-flex;
@@ -194,6 +199,11 @@
 
 .todayKey:hover {
   filter: brightness(1.02);
+}
+
+.todayKey:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
 }
 
 .todayKey:active {

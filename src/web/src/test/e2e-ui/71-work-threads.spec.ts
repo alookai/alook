@@ -175,7 +175,7 @@ test.describe("home work threads", () => {
     )
     await addProjectDialog.getByLabel("Directory path").fill(LONG_CWD)
     await addProjectDialog.getByLabel("Display name (optional)").fill("Long Repo Project")
-    await addProjectDialog.getByRole("button", { name: "Add project" }).click()
+    await addProjectDialog.getByRole("button", { name: "Add folder" }).click()
     await expect(addProjectDialog).toHaveCount(0, { timeout: 15_000 })
 
     const projectCreated = await createProjectRes

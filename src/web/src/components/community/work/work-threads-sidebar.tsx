@@ -5,7 +5,7 @@ import { isPresenceOnline, type WorkProjectSummary, type WorkThreadSummary } fro
 import { CircleHelp, Plus, Search, X } from "@/components/icons/lucide"
 import { CommunityDndProvider, useCommunityDndScrolling } from "@/components/community/community-dnd"
 import { IconButton } from "@/components/ui/icon-button"
-import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
+import { ScrollArea, ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useLatestRef } from "@/hooks/use-latest-ref"
@@ -15,7 +15,6 @@ import {
 } from "@/hooks/community/use-work-threads-dnd"
 import {
   pickDefaultWorkRuntime,
-  useCreateWorkThread,
   useDeleteWorkProject,
   useDeleteWorkThread,
   useUpdateWorkThread,
@@ -44,6 +43,8 @@ import {
   type WorkSidebarDropContext,
 } from "@/lib/community/work/work-threads-sidebar-dnd"
 import { AddWorkProjectDialog } from "./add-work-project-dialog"
+import { openWorkDraft, useWorkDraftProjectId, WORK_DRAFT_CHANNEL_ID } from "./work-draft-store"
+import { ArchivedSectionHeaderRow, ThreadRow } from "./work-threads-sidebar-rows"
 import { WorkThreadsSidebarVirtualList } from "./work-threads-sidebar-virtual-list"
 
 const AUTO_EXPAND_PROJECT_COUNT = 4
@@ -51,6 +52,14 @@ const FILTER_BAR_PROJECT_THRESHOLD = 4
 const FILTER_BAR_THREAD_THRESHOLD = 8
 const EMPTY_PROJECTS: readonly WorkProjectSummary[] = []
 const EMPTY_THREADS: readonly WorkThreadSummary[] = []
+const SIDEBAR_TITLE_STYLE = { fontSize: "1.75rem" } as const
+
+function compareThreadsStable(a: WorkThreadSummary, b: WorkThreadSummary): number {
+  return (
+    b.createdAt.localeCompare(a.createdAt)
+    || a.channelId.localeCompare(b.channelId)
+  )
+}
 
 type WorkThreadsSidebarProps = {
   activeChannelId: string | null
@@ -65,7 +74,6 @@ function WorkThreadsSidebarBody({
 }: WorkThreadsSidebarProps) {
   const threadsQuery = useWorkThreads()
   const { machines } = useMachines()
-  const createThread = useCreateWorkThread()
   const updateThread = useUpdateWorkThread()
   const deleteThread = useDeleteWorkThread()
   const deleteProject = useDeleteWorkProject()
@@ -76,10 +84,7 @@ function WorkThreadsSidebarBody({
   useCommunityDndScrolling(scrollViewportRef, WORK_SIDEBAR_DND_ITEM_TYPE)
   const [expandedCaps, setExpandedCaps] = useState<Record<string, boolean>>({})
   const [scratchExpanded, setScratchExpanded] = useState(false)
-  const [archivedToggleOverride, setArchivedToggleOverride] = useState<{
-    forActiveChannelId: string | null
-    open: boolean
-  } | null>(null)
+  const [archivedOpen, setArchivedOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
   const [runningOnly, setRunningOnly] = useState(false)
   const [addProjectOpen, setAddProjectOpen] = useState(false)
@@ -89,6 +94,12 @@ function WorkThreadsSidebarBody({
   const projects = threadsQuery.data?.projects ?? EMPTY_PROJECTS
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects])
   const threads = threadsQuery.data?.threads ?? EMPTY_THREADS
+  const draftProjectId = useWorkDraftProjectId()
+  const isDraftActive = activeChannelId === WORK_DRAFT_CHANNEL_ID
+  const activeDraftProjectId = isDraftActive && draftProjectId && projectMap.has(draftProjectId)
+    ? draftProjectId
+    : null
+  const activeDraftInScratch = isDraftActive && activeDraftProjectId === null
 
   const { unreadChannelIds, markThreadSeen } = useWorkThreadUnread(threads, activeChannelId)
 
@@ -123,23 +134,18 @@ function WorkThreadsSidebarBody({
   )
 
   const {
-    workingThreads,
     pinnedThreads,
     orderedProjects,
     threadsByProject,
     scratchThreads,
     archivedThreads,
   } = useMemo(() => {
-    const working: WorkThreadSummary[] = []
     const pinned: WorkThreadSummary[] = []
     const byProject = new Map<string, WorkThreadSummary[]>()
     const scratch: WorkThreadSummary[] = []
 
     for (const thread of activeThreadsAll) {
       const isBusy = isWorkThreadActiveStatus(thread.status)
-      if (isBusy && matchesThreadQuery(thread)) {
-        working.push(thread)
-      }
       if (runningOnly && !isBusy) continue
       if (thread.pinnedAt && matchesThreadQuery(thread)) {
         pinned.push(thread)
@@ -155,12 +161,6 @@ function WorkThreadsSidebarBody({
       }
     }
 
-    working.sort((a, b) => {
-      const aWait = a.status === "waiting_input" ? 1 : 0
-      const bWait = b.status === "waiting_input" ? 1 : 0
-      if (aWait !== bWait) return bWait - aWait
-      return (b.updatedAt).localeCompare(a.updatedAt)
-    })
     pinned.sort((a, b) => (b.pinnedAt ?? "").localeCompare(a.pinnedAt ?? ""))
 
     const filteredProjects: WorkProjectSummary[] = []
@@ -174,7 +174,7 @@ function WorkThreadsSidebarBody({
       const matchedThreads = projectNameMatches
         ? [...allProjectThreads]
         : allProjectThreads.filter((t) => !normalizedQuery || (t.title || "New thread").toLowerCase().includes(normalizedQuery))
-      if (matchedThreads.length > 0 || (projectNameMatches && !runningOnly)) {
+      if (matchedThreads.length > 0 || (projectNameMatches && !runningOnly) || activeDraftProjectId === project.id) {
         byProject.set(project.id, matchedThreads)
         filteredProjects.push(project)
       }
@@ -182,28 +182,26 @@ function WorkThreadsSidebarBody({
 
     const sortedProjects = sortProjectsWithCustomOrder(filteredProjects, projectOrder)
     for (const [projectId, list] of byProject.entries()) {
-      byProject.set(projectId, sortThreadsWithCustomOrder(list, threadOrderByGroup[workProjectGroupKey(projectId)]))
+      const stableList = [...list].sort(compareThreadsStable)
+      byProject.set(projectId, sortThreadsWithCustomOrder(stableList, threadOrderByGroup[workProjectGroupKey(projectId)]))
     }
-    const orderedScratch = sortThreadsWithCustomOrder(scratch, threadOrderByGroup[WORK_SCRATCH_GROUP_KEY])
-    const filteredArchived = archivedThreadsAll.filter((t) => {
-      if (runningOnly && !isWorkThreadActiveStatus(t.status)) return false
-      return matchesThreadQuery(t)
-    })
+    const stableScratch = [...scratch].sort(compareThreadsStable)
+    const orderedScratch = sortThreadsWithCustomOrder(stableScratch, threadOrderByGroup[WORK_SCRATCH_GROUP_KEY])
+    const filteredArchived = archivedThreadsAll
+      .filter((t) => {
+        if (runningOnly && !isWorkThreadActiveStatus(t.status)) return false
+        return matchesThreadQuery(t)
+      })
+      .sort(compareThreadsStable)
 
     return {
-      workingThreads: working,
       pinnedThreads: pinned,
       orderedProjects: sortedProjects,
       threadsByProject: byProject,
       scratchThreads: orderedScratch,
       archivedThreads: filteredArchived,
     }
-  }, [activeThreadsAll, archivedThreadsAll, filtering, matchesThreadQuery, normalizedQuery, projectOrder, projects, runningOnly, threadOrderByGroup])
-
-  const workingWaitingCount = useMemo(
-    () => workingThreads.filter((t) => t.status === "waiting_input").length,
-    [workingThreads],
-  )
+  }, [activeDraftProjectId, activeThreadsAll, archivedThreadsAll, filtering, matchesThreadQuery, normalizedQuery, projectOrder, projects, runningOnly, threadOrderByGroup])
 
   const autoExpandedProjectIds = useMemo(() => {
     const set = new Set<string>()
@@ -212,20 +210,22 @@ function WorkThreadsSidebarBody({
       const list = threadsByProject.get(project.id) ?? EMPTY_THREADS
       if (
         i < AUTO_EXPAND_PROJECT_COUNT
-        || list.some((t) => t.channelId === activeChannelId || isWorkThreadActiveStatus(t.status))
+        || list.some((t) => t.channelId === activeChannelId)
+        || activeDraftProjectId === project.id
       ) {
         set.add(project.id)
       }
     }
     return set
-  }, [activeChannelId, orderedProjects, threadsByProject])
+  }, [activeChannelId, activeDraftProjectId, orderedProjects, threadsByProject])
 
   const isProjectCollapsed = useCallback((projectId: string) => {
     if (filtering) return false
+    if (activeDraftProjectId === projectId) return false
     if (projectId in collapseOverrides) return Boolean(collapseOverrides[projectId])
     if (orderedProjects.length <= AUTO_EXPAND_PROJECT_COUNT) return false
     return !autoExpandedProjectIds.has(projectId)
-  }, [autoExpandedProjectIds, collapseOverrides, filtering, orderedProjects.length])
+  }, [activeDraftProjectId, autoExpandedProjectIds, collapseOverrides, filtering, orderedProjects.length])
 
   const collapseStateRef = useLatestRef({
     autoExpandedProjectIds,
@@ -252,7 +252,6 @@ function WorkThreadsSidebarBody({
   const onDeletedActiveThreadRef = useLatestRef(onDeletedActiveThread)
   const activeChannelIdRef = useLatestRef(activeChannelId)
   const activeThreadsAllRef = useLatestRef(activeThreadsAll)
-  const createThreadRef = useLatestRef(createThread)
   const updateThreadRef = useLatestRef(updateThread)
   const deleteThreadRef = useLatestRef(deleteThread)
   const deleteProjectRef = useLatestRef(deleteProject)
@@ -266,30 +265,24 @@ function WorkThreadsSidebarBody({
   const handleNewThread = useCallback((project?: WorkProjectSummary) => {
     const { defaultMachine: fallbackMachine, machineMap: currentMachineMap } = newThreadTargetRef.current
     const targetMachine = (project?.machineId ? currentMachineMap.get(project.machineId) : undefined) ?? fallbackMachine
-    void createThreadRef.current
-      .mutateAsync({
-        projectId: project?.id ?? null,
-        machineId: project?.machineId ?? targetMachine?.id ?? null,
-        cwd: project?.cwd ?? null,
-        runtime: project?.defaultRuntime ?? pickDefaultWorkRuntime(targetMachine),
-        model: project?.defaultModel ?? null,
-        effort: project?.defaultEffort ?? null,
-      })
-      .then(({ thread }) => {
-        if (project) setProjectCollapsed(project.id, false)
-        handleSelectThread(thread.channelId)
-      })
-      .catch((error) => {
-        toastApiError(error, "Failed to create thread")
-      })
-  }, [createThreadRef, handleSelectThread, newThreadTargetRef, setProjectCollapsed])
+    openWorkDraft({
+      projectId: project?.id ?? null,
+      machineId: project?.machineId ?? targetMachine?.id ?? null,
+      cwd: project?.cwd ?? null,
+      gitBranch: project?.gitBranch ?? null,
+      runtime: project?.defaultRuntime ?? pickDefaultWorkRuntime(targetMachine),
+      model: project?.defaultModel ?? null,
+      effort: project?.defaultEffort ?? null,
+    })
+    onSelectThreadRef.current(WORK_DRAFT_CHANNEL_ID)
+  }, [newThreadTargetRef, onSelectThreadRef])
 
   const handleNewScratchThread = useCallback(() => {
     handleNewThread()
   }, [handleNewThread])
 
   const handleDeleteProject = useCallback((projectId: string) => {
-    deleteProjectRef.current.mutate(projectId, { onError: (e) => toastApiError(e, "Failed to remove project") })
+    deleteProjectRef.current.mutate(projectId, { onError: (e) => toastApiError(e, "Failed to remove folder") })
   }, [deleteProjectRef])
 
   const handleRenameThread = useCallback((channelId: string, title: string) => {
@@ -417,23 +410,11 @@ function WorkThreadsSidebarBody({
     })
   }, [activeChannelIdRef, activeThreadsAllRef, deleteThreadRef, onDeletedActiveThreadRef])
 
-  const activeThreadIsArchived = useMemo(
-    () => Boolean(activeChannelId && archivedThreadsAll.some((t) => t.channelId === activeChannelId)),
-    [activeChannelId, archivedThreadsAll],
-  )
-  const manualArchivedOpen =
-    archivedToggleOverride && archivedToggleOverride.forActiveChannelId === activeChannelId
-      ? archivedToggleOverride.open
-      : activeThreadIsArchived
-  const showArchivedOpen = (filtering && archivedThreads.length > 0) || manualArchivedOpen
-  const showArchivedOpenRef = useLatestRef(showArchivedOpen)
+  const showArchivedOpen = archivedOpen || (filtering && archivedThreads.length > 0)
   const handleOpenAddProject = useCallback(() => setAddProjectOpen(true), [])
   const handleToggleArchivedOpen = useCallback(() => {
-    setArchivedToggleOverride({
-      forActiveChannelId: activeChannelIdRef.current,
-      open: !showArchivedOpenRef.current,
-    })
-  }, [activeChannelIdRef, showArchivedOpenRef])
+    setArchivedOpen((prev) => !prev)
+  }, [])
 
   const isError = threadsQuery.isError
   const isPending = threadsQuery.isPending && !threadsQuery.data
@@ -443,40 +424,50 @@ function WorkThreadsSidebarBody({
     && orderedProjects.length === 0
     && scratchThreads.length === 0
     && archivedThreads.length === 0
+    && !activeDraftProjectId
+    && !activeDraftInScratch
 
   const resolveContextLabel = useCallback((thread: WorkThreadSummary) => {
     const scope = thread.projectId
-      ? (projectMap.get(thread.projectId)?.name ?? "Project")
-      : "Scratch"
+      ? (projectMap.get(thread.projectId)?.name ?? "Folder")
+      : "Ideas"
     return `${scope} · ${compactRuntimeLabel(thread.runtime)}`
   }, [projectMap])
 
   return (
-    <aside data-testid={tid.workThreadsSidebar} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div
+    <aside data-testid={tid.workThreadsSidebar} className="@container/sidebar-list flex min-h-0 min-w-0 flex-1 flex-col">
+      <header
         data-slot="work-threads-sidebar-header"
-        className="flex h-12 shrink-0 items-center justify-between border-b border-border/40 px-4"
+        className="relative flex h-12 shrink-0 items-center gap-1 border-b border-border/40 px-2"
       >
-        <span className="truncate font-heading text-sm font-semibold tracking-tight text-foreground">
-          Threads
-        </span>
-        <IconButton
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          data-testid={tid.workThreadsNewButton}
-          tooltip={defaultMachine ? "New thread" : "Connect a machine first"}
-          tooltipWhenDisabled
-          disabled={createThread.isPending || !defaultMachine}
-          className="-mr-2 size-11 rounded-md text-muted-foreground hover:text-foreground sm:-mr-1.25 sm:size-6"
-          onClick={handleNewScratchThread}
-        >
-          <Plus className="size-3.5" />
-        </IconButton>
-      </div>
+        <div className="flex h-11 min-w-0 max-w-full items-center gap-2 rounded-md px-2 sm:h-auto sm:py-1">
+          <span
+            data-slot="work-threads-sidebar-title"
+            className="min-w-0 truncate pr-1 font-brand leading-none font-bold text-foreground"
+            style={SIDEBAR_TITLE_STYLE}
+          >
+            Workbench
+          </span>
+        </div>
+        <div className="ml-auto shrink-0">
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="icon"
+            data-testid={tid.workThreadsNewButton}
+            tooltip={defaultMachine ? "New thread" : "Connect a machine first"}
+            tooltipWhenDisabled
+            disabled={!defaultMachine}
+            className="grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground sm:size-7 enabled:hover:bg-accent enabled:hover:text-foreground disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            onClick={handleNewScratchThread}
+          >
+            <Plus className="size-4" />
+          </IconButton>
+        </div>
+      </header>
 
       {showFilterBar && !isPending && !isError && (
-        <div className="flex shrink-0 items-center gap-1.5 px-2 pt-2.5 pb-1">
+        <div className="flex shrink-0 items-center gap-1.5 px-2 pt-2 pb-1">
           <div className="relative flex min-w-0 flex-1 items-center">
             <Search className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground/70" aria-hidden="true" />
             <input
@@ -486,7 +477,7 @@ function WorkThreadsSidebarBody({
               placeholder="Filter threads…"
               aria-label="Filter threads"
               data-testid="work-threads-filter-input"
-              className="h-11 min-h-11 w-full rounded-md border border-border/70 bg-background/60 pr-10 pl-7 text-xs text-foreground placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none sm:h-7 sm:min-h-0 sm:pr-6"
+              className="h-8 min-h-8 w-full rounded-md border border-border/70 bg-background/60 pr-8 pl-7 text-xs text-foreground placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none sm:h-7 sm:min-h-0 sm:pr-6"
             />
             {searchQuery.length > 0 && (
               <IconButton
@@ -495,7 +486,7 @@ function WorkThreadsSidebarBody({
                 size="icon-xs"
                 tooltip="Clear filter"
                 onClick={() => setSearchQuery("")}
-                className="absolute right-0 size-11 text-muted-foreground hover:text-foreground sm:right-1 sm:size-5"
+                className="absolute right-0.5 size-7 text-muted-foreground hover:text-foreground sm:right-1 sm:size-5"
               >
                 <X className="size-3" />
               </IconButton>
@@ -508,7 +499,7 @@ function WorkThreadsSidebarBody({
               data-testid="work-threads-running-filter"
               onClick={() => setRunningOnly((prev) => !prev)}
               className={cn(
-                "inline-flex h-11 min-h-11 shrink-0 items-center gap-1 rounded-md border px-3 font-mono text-xs tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-7 sm:min-h-0 sm:px-2",
+                "inline-flex h-8 min-h-8 shrink-0 items-center gap-1 rounded-md border px-2.5 font-mono text-xs tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-7 sm:min-h-0 sm:px-2",
                 runningOnly
                   ? "border-(--status-online)/50 bg-(--status-online)/15 text-(--status-online)"
                   : "border-border/70 bg-background/50 text-muted-foreground hover:text-foreground",
@@ -526,55 +517,57 @@ function WorkThreadsSidebarBody({
         </div>
       )}
 
-      <ScrollAreaRoot className="flex min-h-0 flex-1 flex-col">
-        <ScrollAreaViewport
-          ref={scrollViewportRef}
-          data-testid="work-threads-sidebar-scroll"
-          className="min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 pt-2 pb-4"
-        >
-          <ScrollAreaContent className="flex min-h-full shrink-0 flex-col">
-            {isError ? (
-              <div className="flex flex-col items-center gap-2 px-3 py-6 text-center text-xs text-muted-foreground">
-                <p>Couldn&apos;t load threads.</p>
-                <button type="button" onClick={() => { void threadsQuery.refetch() }} className="font-medium text-primary hover:underline">Retry</button>
-              </div>
-            ) : isPending ? (
-              <div className="flex flex-col gap-2 px-2 pt-1">
-                <Skeleton className="h-5 w-20 rounded" /><Skeleton className="h-7.5 w-full rounded-md" /><Skeleton className="h-7.5 w-full rounded-md" />
-              </div>
-            ) : emptyFiltered ? (
-              <div className="flex flex-col items-center gap-1.5 px-3 py-8 text-center text-xs text-muted-foreground">
-                <p>No matching threads</p>
-                <button
-                  type="button"
-                  onClick={() => { setSearchQuery(""); setRunningOnly(false) }}
-                  className="font-medium text-primary hover:underline"
-                >
-                  Reset filter
-                </button>
-              </div>
-            ) : (
-              <WorkSidebarDndContext.Provider value={dndController}>
+      <WorkSidebarDndContext.Provider value={dndController}>
+        <ScrollAreaRoot className="flex min-h-0 flex-1 flex-col">
+          <ScrollAreaViewport
+            ref={scrollViewportRef}
+            data-testid="work-threads-sidebar-scroll"
+            className="min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 pt-2 pb-4"
+          >
+            <ScrollAreaContent className="flex min-h-full shrink-0 flex-col">
+              {isError ? (
+                <div className="flex flex-col items-center gap-2 px-3 py-6 text-center text-xs text-muted-foreground">
+                  <p>Couldn&apos;t load threads.</p>
+                  <button type="button" onClick={() => { void threadsQuery.refetch() }} className="font-medium text-primary hover:underline">Retry</button>
+                </div>
+              ) : isPending ? (
+                <div className="flex flex-col gap-2 px-2 pt-1">
+                  <Skeleton className="h-5 w-20 rounded" /><Skeleton className="h-7.5 w-full rounded-md" /><Skeleton className="h-7.5 w-full rounded-md" />
+                </div>
+              ) : emptyFiltered ? (
+                <div className="flex flex-col items-center gap-1.5 px-3 py-8 text-center text-xs text-muted-foreground">
+                  <p>No matching threads</p>
+                  <button
+                    type="button"
+                    onClick={() => { setSearchQuery(""); setRunningOnly(false) }}
+                    className="font-medium text-primary hover:underline"
+                  >
+                    Reset filter
+                  </button>
+                </div>
+              ) : (
                 <WorkThreadsSidebarVirtualList
                   scrollViewportRef={scrollViewportRef}
-                  workingThreads={workingThreads}
-                  workingWaitingCount={workingWaitingCount}
+                  workingThreads={EMPTY_THREADS}
+                  workingWaitingCount={0}
                   pinnedThreads={pinnedThreads}
                   orderedProjects={orderedProjects}
                   threadsByProject={threadsByProject}
                   scratchThreadsCount={scratchThreads.length}
                   visibleScratch={visibleScratch}
-                  archivedThreads={archivedThreads}
+                  archivedThreads={EMPTY_THREADS}
                   projectsCount={projects.length}
                   activeChannelId={activeChannelId}
+                  activeDraftProjectId={activeDraftProjectId}
+                  activeDraftInScratch={activeDraftInScratch}
                   unreadChannelIds={unreadChannelIds}
                   machineMap={machineMap}
                   hasDefaultMachine={Boolean(defaultMachine)}
                   multiMachine={multiMachine}
                   filtering={filtering}
-                  createDisabled={createThread.isPending}
+                  createDisabled={false}
                   scratchExpanded={scratchExpanded}
-                  showArchivedOpen={showArchivedOpen}
+                  showArchivedOpen={false}
                   expandedCaps={expandedCaps}
                   isProjectCollapsed={isProjectCollapsed}
                   resolveContextLabel={resolveContextLabel}
@@ -592,12 +585,60 @@ function WorkThreadsSidebarBody({
                   onToggleArchiveThread={handleToggleArchiveThread}
                   onDeleteThread={handleDeleteThread}
                 />
-              </WorkSidebarDndContext.Provider>
-            )}
-          </ScrollAreaContent>
-        </ScrollAreaViewport>
-        <ScrollBar orientation="vertical" />
-      </ScrollAreaRoot>
+              )}
+            </ScrollAreaContent>
+          </ScrollAreaViewport>
+          <ScrollBar orientation="vertical" />
+        </ScrollAreaRoot>
+
+        {!isPending && !isError && !emptyFiltered && archivedThreads.length > 0 && (
+          <div
+            data-slot="work-archived-footer"
+            className="shrink-0 border-t border-border/40 px-2 py-1"
+          >
+            <ArchivedSectionHeaderRow
+              count={archivedThreads.length}
+              open={showArchivedOpen}
+              hasTopGap={false}
+              onToggleOpen={handleToggleArchivedOpen}
+            />
+            <div
+              aria-hidden={!showArchivedOpen}
+              inert={!showArchivedOpen || undefined}
+              style={{ transitionProperty: "grid-template-rows, opacity" }}
+              className={cn(
+                "grid duration-180 ease-continuity motion-reduce:transition-none",
+                showArchivedOpen ? "grid-rows-[1fr] opacity-100" : "pointer-events-none grid-rows-[0fr] opacity-0",
+              )}
+            >
+              <div className="min-h-0 overflow-hidden">
+                <ScrollArea
+                  className="max-h-48"
+                  viewportClassName="overscroll-contain scroll-fade-y scroll-fade-4"
+                >
+                  <div className="flex flex-col gap-0.5 pt-0.5">
+                    {archivedThreads.map((thread) => (
+                      <ThreadRow
+                        key={thread.channelId}
+                        thread={thread}
+                        active={thread.channelId === activeChannelId}
+                        secondaryActive={false}
+                        contextLabel={resolveContextLabel(thread)}
+                        section="archived"
+                        onSelect={handleSelectThread}
+                        onRename={handleRenameThread}
+                        onTogglePin={handleTogglePinThread}
+                        onToggleArchive={handleToggleArchiveThread}
+                        onDelete={handleDeleteThread}
+                      />
+                    ))}
+                  </div>
+                </ScrollArea>
+              </div>
+            </div>
+          </div>
+        )}
+      </WorkSidebarDndContext.Provider>
 
       {addProjectOpen && (
         <AddWorkProjectDialog open onOpenChange={setAddProjectOpen} machines={machines} onCreated={handleNewThread} />

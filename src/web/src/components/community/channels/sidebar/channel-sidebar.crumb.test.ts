@@ -131,7 +131,22 @@ describe("ChannelSidebar header", () => {
     expect(html).toContain("overflow-y-auto")
     expect(html).toContain("px-2 py-4")
     expect(html).toContain("ml-auto size-7 shrink-0 rounded-md")
-    expect(html).not.toContain("overflow-hidden")
+
+    const openingTags = html.match(/<[^/!][^>]*>/g) ?? []
+    const asideTag = openingTags.find((tag) => tag.startsWith("<aside"))
+    const scrollAreaTag = openingTags.find((tag) => tag.includes('data-slot="scroll-area"'))
+    const scrollViewportTag = openingTags.find((tag) => tag.includes('data-slot="scroll-area-viewport"'))
+    expect(asideTag).toBeDefined()
+    expect(scrollAreaTag).toBeDefined()
+    expect(scrollViewportTag).toBeDefined()
+    expect(asideTag).not.toContain("overflow-hidden")
+    expect(scrollAreaTag).not.toContain("overflow-hidden")
+    expect(scrollViewportTag).not.toContain("overflow-hidden")
+    for (const tag of openingTags) {
+      if (!tag.includes('data-slot="skeleton"')) {
+        expect(tag).not.toContain("overflow-hidden")
+      }
+    }
   })
 
   it("renders the server name as the sole header identity marker (no duplicate ServerCrumb icon)", () => {
@@ -156,8 +171,10 @@ describe("ChannelSidebar header", () => {
     expect(html).toMatch(/data-slot="community-channel-unread-indicator" class="[^"]*rounded-full[^"]* h-1"/)
   })
 
-  it("suppresses the child unread dot when its parent forum is muted", () => {
-    expect(renderForum(true)).not.toMatch(/data-slot="community-channel-unread-indicator" class="[^"]* h-1"/)
+  it("keeps a passive child unread dot with muted text when its parent forum is muted", () => {
+    const html = renderForum(true)
+    expect(html).toMatch(/data-testid="community-forum-sidebar-thread-post_1" class="[^"]*text-muted-foreground[^"]*"/)
+    expect(html).toMatch(/data-slot="community-channel-unread-indicator" class="[^"]*rounded-full[^"]* h-1"/)
   })
 
   it("uses the active child shape without treating route activation as read", () => {

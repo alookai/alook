@@ -115,7 +115,7 @@ export function retireCommunityNotificationScope(registry: CommunityDbRegistry, 
   const scope = collectionRows(registry, "attentionScopes").find(row => row.channelId === channelId)
   if (!scope) return
   if (scope.attentionCount === 0) deleteRows(registry, "attentionScopes", row => row.channelId === channelId, [scope.scopeId])
-  else patchRows(registry, "attentionScopes", row => ({ ...row, ordinaryUnread: false, unreadCount: 0 }), row => row.channelId === channelId, [scope.scopeId], ["ordinaryUnread", "unreadCount"])
+  else patchRows(registry, "attentionScopes", row => ({ ...row, ordinaryUnread: false, ...(row.passiveUnread !== undefined ? { passiveUnread: false } : {}), unreadCount: 0 }), row => row.channelId === channelId, [scope.scopeId], ["ordinaryUnread", "passiveUnread", "unreadCount"])
 }
 
 export function purgeCommunityServer(registry: CommunityDbRegistry, serverId: string) {

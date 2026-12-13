@@ -43,6 +43,8 @@ export interface ReconcileUnsyncedLocalWorkTurnInput {
   gitBranch?: string | null;
   externalSessionId?: string;
   usage?: WorkSessionUsage;
+  durationMs?: number;
+  attachmentIds?: string[];
   error?: string;
   localOrigin: WorkLocalOrigin;
 }
@@ -283,7 +285,12 @@ export async function reconcileUnsyncedLocalWorkTurn(
       ]
     : [];
 
-  const hasAssistantPayload = input.finalText.length > 0 || input.blocks.length > 0 || Boolean(clampedError);
+  const assistantAttachmentIds = [...new Set((input.attachmentIds ?? []).map((id) => id.trim()).filter(Boolean))].slice(0, 10);
+  const hasAssistantPayload =
+    input.finalText.length > 0
+    || input.blocks.length > 0
+    || assistantAttachmentIds.length > 0
+    || Boolean(clampedError);
   let assistantMessage: NonNullable<Awaited<ReturnType<typeof createMessage>>> | null = null;
 
   if (hasAssistantPayload) {
@@ -296,6 +303,7 @@ export async function reconcileUnsyncedLocalWorkTurn(
       status: input.status,
       error: clampedError,
       ...(input.usage ? { usage: input.usage } : {}),
+      ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
       blocks: input.blocks,
     });
     const assistantMessageId = nanoid();
@@ -316,6 +324,7 @@ export async function reconcileUnsyncedLocalWorkTurn(
         content: input.finalText,
         type: "default",
         embeds: JSON.stringify([embed]),
+        ...(assistantAttachmentIds.length > 0 ? { attachmentIds: assistantAttachmentIds } : {}),
         clientNonce: assistantNonce,
         includeAuthorProfile: true,
         extraStatements: [metaUpdate, ...projectUpdate, ...retention.pruneStatements],

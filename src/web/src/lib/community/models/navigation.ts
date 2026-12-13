@@ -55,6 +55,7 @@ export type NavigationChannel = {
   name: string
   active: boolean
   unread: boolean
+  passiveUnread?: boolean
   muted?: boolean
   unarchivedPostCount?: number
   type?: ChannelType

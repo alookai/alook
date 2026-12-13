@@ -23,6 +23,25 @@
       "app_artifact": true
     },
     {
+      "name": "@alook/api",
+      "root": "src/api",
+      "static": true,
+      "build": true,
+      "knip": true,
+      "unit_root": "src/api",
+      "coverage_roots": [
+        "src/api/**/*.{ts,tsx,js,jsx}"
+      ],
+      "codecov_target": "api",
+      "windows_suites": [],
+      "integration_suites": [
+        "web"
+      ],
+      "linux_suites": [],
+      "ui": false,
+      "app_artifact": true
+    },
+    {
       "name": "@alook/app",
       "root": "src/app",
       "static": true,
@@ -77,6 +96,20 @@
       ],
       "ui": false,
       "app_artifact": true
+    },
+    {
+      "name": "@alook/db-query-check",
+      "root": "src/db-query-check",
+      "static": true,
+      "build": false,
+      "knip": false,
+      "unit_root": null,
+      "coverage_roots": [],
+      "windows_suites": [],
+      "integration_suites": [],
+      "linux_suites": [],
+      "ui": false,
+      "app_artifact": false
     },
     {
       "name": "@alook/desktop",
@@ -290,6 +323,9 @@
           "src/web/src/components/download/",
           "src/web/src/app/(home)/",
           "src/web/src/app/discord-alternative/",
+          "src/web/src/app/multiplayer-ai/",
+          "src/web/src/app/chatgpt-group-chat/",
+          "src/web/src/app/claude-group-chat/",
           "src/web/src/app/download/",
           "src/web/src/app/contact/",
           "src/web/src/app/og/",
@@ -504,6 +540,9 @@
     },
     "web": {
       "path": "src/web"
+    },
+    "api": {
+      "path": "src/api"
     }
   },
   "integrity_paths": [
@@ -526,8 +565,10 @@
     "scripts/ci/runners/verify-coverage-plan.mjs",
     "scripts/ci/runners/validate-execution-plan.mjs",
     "src/app/package.json",
+    "src/api/package.json",
     "src/daemon/agent-driver/package.json",
     "src/daemon/package.json",
+    "src/db-query-check/package.json",
     "src/desktop/package.json",
     "src/email-worker/package.json",
     "src/shared/package.json",
@@ -560,6 +601,7 @@
       "file": "scripts/ci/contracts/canonical-ref-contract.test.ts",
       "prefixes": [
         "src/shared/",
+        "src/api/",
         "src/web/src/lib/community/",
         "src/web/src/components/community/",
         "src/daemon/src/cli/",
@@ -597,6 +639,7 @@
       "prefixes": [
         "src/shared/src/",
         "src/web/src/",
+        "src/api/src/",
         "src/daemon/src/",
         "src/ws-do/src/",
         "src/queue-worker/src/",
@@ -614,13 +657,21 @@
       "prefixes": [
         "src/web/src/app/api/",
         "src/web/src/lib/community/",
-        "src/web/src/lib/db.ts"
+        "src/web/src/lib/db.ts",
+        "src/api/src/"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/db-query-check-boundary-contract.test.ts",
+      "prefixes": [
+        "src/db-query-check/"
       ]
     },
     {
       "file": "scripts/ci/contracts/dev-registry-isolation.test.ts",
       "prefixes": [
         "src/web/package.json",
+        "src/api/package.json",
         "src/ws-do/package.json",
         "src/queue-worker/package.json",
         "src/email-worker/package.json"
@@ -706,9 +757,34 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/theme-pack-contract.test.ts",
+      "prefixes": [
+        "src/web/src/components/brand/",
+        "src/web/src/lib/theme/",
+        "src/web/src/app/layout.tsx",
+        "src/web/src/hooks/use-theme-pack-assets.ts",
+        "src/web/src/hooks/use-preload-server-theme-packs.ts",
+        "src/web/src/components/runtime/analytics-consent.tsx",
+        "src/web/src/components/home/landing-footer.tsx",
+        "src/web/src/components/layout/error-content.tsx",
+        "src/web/src/components/layout/not-found-content.tsx"
+      ]
+    },
+    {
       "file": "scripts/ci/release/verify-android-project.test.ts",
       "prefixes": [
         "src/desktop/src-tauri/gen/android/"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
+      "prefixes": [
+        "src/web/src/",
+        "src/web/blog/src/",
+        "src/web/auth/",
+        "src/web/custom-worker.ts",
+        "src/api/src/",
+        "src/api/package.json"
       ]
     },
     {
@@ -747,10 +823,13 @@
         "src/email-worker/wrangler.toml",
         "src/queue-worker/vitest",
         "src/queue-worker/wrangler.toml",
+        "src/api/vitest",
+        "src/api/wrangler.toml",
         "src/daemon/vitest.config.mts",
         "src/daemon/package.json",
         "src/daemon/agent-driver/package.json",
         "src/web/package.json",
+        "src/api/package.json",
         "src/ws-do/package.json",
         "src/email-worker/package.json",
         "src/queue-worker/package.json"
@@ -860,6 +939,17 @@
     "@alook/queue-worker#test:runtime": {
       "projects": [
         "queue-worker-runtime"
+      ],
+      "selection": "project"
+    },
+    "@alook/api#test": {
+      "projects": [
+        "api-node"
+      ]
+    },
+    "@alook/api#test:runtime": {
+      "projects": [
+        "api-runtime"
       ],
       "selection": "project"
     }

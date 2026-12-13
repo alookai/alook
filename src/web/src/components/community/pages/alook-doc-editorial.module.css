@@ -436,6 +436,11 @@
   background: color-mix(in oklab, var(--primary) 6%, var(--card));
 }
 
+.codeCopy:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
 .codeBlock pre,
 .prose pre {
   margin: 0;
@@ -570,6 +575,18 @@
   color: var(--foreground);
 }
 
+.tocLink:focus-visible {
+  border-radius: 4px;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.prose input[type="checkbox"]:focus-visible {
+  border-radius: 3px;
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
 .tocLinkSub {
   padding-left: 10px;
   font-size: 0.76rem;
@@ -605,8 +622,10 @@
   transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 
-.bubbleButton:hover {
-  background: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+  .bubbleButton:hover {
+    background: var(--accent);
+  }
 }
 
 .bubbleButton[data-active="true"] {
@@ -641,9 +660,14 @@
   cursor: pointer;
 }
 
-.slashItem:hover,
 .slashItem[data-selected="true"] {
   background: var(--accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .slashItem:hover {
+    background: var(--accent);
+  }
 }
 
 .slashHint {

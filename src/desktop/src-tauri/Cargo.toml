@@ -1,6 +1,6 @@
 [package]
 name = "alook-desktop"
-version = "0.1.92"
+version = "0.1.94"
 edition = "2021"
 description = "Alook | Multi-Agent Collaboration for Team and Friends"
 
@@ -9,7 +9,7 @@ name = "alook_desktop_lib"
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [build-dependencies]
-cc = "=1.12.0"
+cc = "=1.13.0"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]

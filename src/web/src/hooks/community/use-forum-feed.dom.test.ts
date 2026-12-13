@@ -433,6 +433,29 @@ describe("mapForumFeedPages", () => {
     expect(result[0]).not.toHaveProperty("parentSeq")
   })
 
+  it("keeps personal pins above ordinary posts as older pages arrive", async () => {
+    const pinnedAt = "2026-08-10T12:00:00.000Z"
+    const threads = [
+      { id: "pin-Z", createdAt: "2026-08-03T00:00:00.000Z", pinnedAt },
+      { id: "pin-a", createdAt: "2026-08-02T00:00:00.000Z", pinnedAt },
+      { id: "pin-1", createdAt: "2026-08-01T00:00:00.000Z", pinnedAt: "2026-08-11T12:00:00.000Z" },
+      { id: "newer", createdAt: "2026-08-09T00:00:00.000Z" },
+      { id: "older", createdAt: "2026-08-08T00:00:00.000Z", lastMessageAt: "2026-08-12T00:00:00.000Z" },
+    ].map((thread, index) => ({ ...thread, parentMessageId: `opener-${index}` }))
+    const pages = [threads.slice(0, 4), threads.slice(4)].map((rows, index) =>
+      forumFeedScenarioFixture("forum_1", {
+        serverId: "server_1",
+        parentType: "forum",
+        threads: rows,
+        included: { parentMessages: rows.map((row) => ({ id: row.parentMessageId, content: row.id, seq: threads.indexOf(row) + 1 })) },
+        hasMore: index === 0,
+        nextCursor: index === 0 ? "next" : null,
+      }),
+    )
+
+    expect((await projectPages(pages)).map((post) => post.id)).toEqual(["pin-1", "pin-a", "pin-Z", "newer", "older"])
+  })
+
   it("matches SQLite BINARY id ordering for equal-created mixed-case nanoids", async () => {
     const expectedIds = [
       "kMRip4KDm4Ki2HU8vQ2qd",
@@ -497,5 +520,87 @@ describe("useForumFeed", () => {
     expect(useForumTagsMock).toHaveBeenCalledWith("forum_one", true)
     expect(rendered.result.current.tag).toBe("All")
     expect(rendered.result.current.posts).toEqual([])
+  })
+
+  it("retains page 1 and viewer pins past 6 pages and refetches from pageParam null", async () => {
+    const queryClient = client
+    queryClient.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } })
+    const makePage = (pageIndex: number, hasMore: boolean) => {
+      const id = pageIndex === 0 ? "post-pinned" : `post-${pageIndex}`
+      const openerId = `opener-${pageIndex}`
+      const createdAt = `2026-08-0${9 - pageIndex}T00:00:00.000Z`
+      return forumFeedScenarioFixture("forum_many", {
+        serverId: "server_many",
+        parentType: "forum",
+        threads: [{
+          id,
+          name: id,
+          creatorId: "author_1",
+          messageCount: 1,
+          parentMessageId: openerId,
+          lastMessageAt: createdAt,
+          createdAt,
+          activityAt: createdAt,
+          ...(pageIndex === 0 ? { pinnedAt: "2026-08-10T00:00:00.000Z" } : {}),
+        }],
+        included: {
+          parentMessages: [{
+            id: openerId,
+            channelId: "forum_many",
+            seq: pageIndex + 1,
+            content: id,
+            authorId: "author_1",
+            authorName: "Alice",
+            authorImage: null,
+            authorAvatarVersion: 0,
+          }],
+          firstMessages: [{ channelId: id, content: `body ${id}` }],
+          tags: [],
+          participants: [{ channelId: id, userId: "author_1", userName: "Alice", userImage: null, userAvatarVersion: 0 }],
+        },
+        hasMore,
+        nextCursor: hasMore ? `cursor-${pageIndex + 1}` : null,
+      })
+    }
+    const target = { channelId: "forum_many", serverId: "server_many" }
+    const entryFixture = { ...forumConversationEntryFixture("forum_many", "server_many", true), forumFeed: makePage(0, true) }
+    queryClient.setQueryData(
+      conversationEntryOptions(queryClient, target).queryKey,
+      await publishConversationEntry(queryClient, target, entryFixture, {
+        token: captureCommunityLiveSnapshotToken(queryClient, "forum_many"),
+      }),
+    )
+    const requestedCursors: Array<string | null> = []
+    apiFetchMock.mockImplementation((url: string) => {
+      const cursor = new URL(url, "http://localhost").searchParams.get("cursor")
+      requestedCursors.push(cursor)
+      const index = cursor ? Number(cursor.replace("cursor-", "")) : 0
+      return Promise.resolve(makePage(index, index < 7))
+    })
+
+    function QueryWrapper({ children }: PropsWithChildren) {
+      return createElement(QueryClientProvider, { client: queryClient }, children)
+    }
+    const rendered = renderHook(() => useForumFeed("server_many", "forum_many"), {
+      wrapper: QueryWrapper,
+    })
+    await waitFor(() => expect(rendered.result.current.posts.map((p) => p.id)).toEqual(["post-pinned"]))
+
+    // Load 7 more pages (8 pages total > previous maxPages: 6).
+    for (let step = 1; step <= 7; step++) {
+      rendered.result.current.fetchOlder()
+      await waitFor(() => expect(rendered.result.current.posts).toHaveLength(step + 1))
+    }
+
+    // Page 1 pinned post is never evicted and pageParams[0] stays null.
+    expect(rendered.result.current.posts[0]).toMatchObject({ id: "post-pinned", pinnedAt: "2026-08-10T00:00:00.000Z" })
+    expect(rendered.result.current.data?.pageParams[0]).toBeNull()
+    expect(rendered.result.current.data?.pages).toHaveLength(8)
+
+    // refetch() starts from cursor=null (page 1), not an evicted cursor.
+    requestedCursors.length = 0
+    await rendered.result.current.refetch()
+    expect(requestedCursors[0]).toBeNull()
+    rendered.unmount()
   })
 })

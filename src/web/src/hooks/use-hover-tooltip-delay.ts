@@ -47,7 +47,18 @@ export function useHoverTooltipDelay() {
     [cancel],
   )
 
-  return { schedule, cancel }
+  const scheduleAfter = useCallback(
+    (onFire: () => void, delayMs: number) => {
+      cancel()
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null
+        onFire()
+      }, delayMs)
+    },
+    [cancel],
+  )
+
+  return { schedule, scheduleAfter, cancel }
 }
 
 /**
@@ -58,11 +69,15 @@ export function useDismissTooltipOnOutsideInteraction(
   open: boolean,
   anchorEl: Element | null,
   onDismiss: () => void,
+  contentEl?: Element | null,
 ) {
   useEffect(() => {
     if (!open) return
     const onPointerDown = (event: PointerEvent) => {
-      if (anchorEl && event.target instanceof Node && anchorEl.contains(event.target)) return
+      if (event.target instanceof Node) {
+        if (anchorEl?.contains(event.target)) return
+        if (contentEl?.contains(event.target)) return
+      }
       onDismiss()
     }
     const onKeyDown = (event: KeyboardEvent) => {
@@ -74,5 +89,5 @@ export function useDismissTooltipOnOutsideInteraction(
       document.removeEventListener("pointerdown", onPointerDown, true)
       document.removeEventListener("keydown", onKeyDown)
     }
-  }, [anchorEl, onDismiss, open])
+  }, [anchorEl, contentEl, onDismiss, open])
 }

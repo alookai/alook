@@ -9,6 +9,7 @@ const webDir = resolve(repositoryRoot, "src/web")
 
 const NON_WEB_GUARDED_ROOTS = [
   "src/shared/src",
+  "src/api/src",
   "src/daemon/src",
   "src/queue-worker/src",
 ] as const

@@ -27,6 +27,7 @@ import * as machineQueries from "../../src/db/queries/community/machine";
 import * as botCreation from "../../src/db/queries/community/bot-creation";
 import * as serverSetup from "../../src/db/queries/community/server-setup";
 import * as accountDeletion from "../../src/db/queries/account-deletion";
+import * as attachmentQueries from "../../src/db/queries/community/attachment";
 
 describe("work threads on migrated SQLite", () => {
   let database: ReturnType<typeof createMigratedDb>;
@@ -695,7 +696,7 @@ describe("work threads on migrated SQLite", () => {
       runtime: "codex-app",
       title: "Should not apply",
     });
-    expect(busyRuntimePatch).toEqual({ ok: false, reason: "turn_active" });
+    expect(busyRuntimePatch).toEqual({ ok: false, reason: "thread_started" });
     const afterRejectedPatch = await workThread.getWorkThreadForOwner(db, "owner", thread.channelId);
     expect(afterRejectedPatch?.runtime).toBe("claude");
     expect(afterRejectedPatch?.title).toBe("Original");
@@ -710,7 +711,7 @@ describe("work threads on migrated SQLite", () => {
     });
     expect(
       await workThread.updateWorkThreadMeta(db, "owner", thread.channelId, { runtime: "codex-app" }),
-    ).toEqual({ ok: false, reason: "turn_active" });
+    ).toEqual({ ok: false, reason: "thread_started" });
 
     // P1-2: enqueue succeeds while waiting_input; concurrent enqueues via CAS preserve both items
     const [enqA, enqB] = await Promise.all([
@@ -1852,5 +1853,108 @@ describe("work threads on migrated SQLite", () => {
     expect((JSON.parse(metaAfterDrain[0]!.metaMessageIdsJson) as string[])).toHaveLength(
       WORK_THREAD_MAX_RETAINED_TURN_META,
     );
+  });
+
+  it("locks runtime after a thread has started (while allowing same-agent model/effort) and persists durationMs + attachmentIds on completeWorkTurn & reconcileUnsyncedLocalWorkTurn", async () => {
+    const { db } = database;
+
+    const thread = await workThread.createWorkThread(db, "owner", {
+      machineId: "mach-1",
+      cwd: "/repo",
+      title: "QA Locks & Attachments",
+      runtime: "claude",
+      model: "claude-sonnet-4-6",
+      effort: "medium",
+    });
+
+    // Fresh thread can switch runtime before starting.
+    const switchedBeforeStart = await workThread.updateWorkThreadMeta(db, "owner", thread.channelId, {
+      runtime: "codex-app",
+    });
+    expect(switchedBeforeStart.ok).toBe(true);
+    if (switchedBeforeStart.ok) expect(switchedBeforeStart.thread.runtime).toBe("codex-app");
+
+    // Create owner-uploaded attachments (matching handleWorkThreadAttachmentUpload uploaderId === ownerUserId).
+    const att1 = await attachmentQueries.createAttachment(db, {
+      uploaderId: "owner",
+      r2Key: "wt/att-1.html",
+      filename: "demo.html",
+      contentType: "text/html",
+      size: 120,
+    });
+    const att2 = await attachmentQueries.createAttachment(db, {
+      uploaderId: "owner",
+      r2Key: "wt/att-2.png",
+      filename: "shot.png",
+      contentType: "image/png",
+      size: 68,
+    });
+
+    // Complete Turn 1 with durationMs + attachmentIds (deduped).
+    await workThread.startWorkTurn(db, {
+      channelId: thread.channelId,
+      ownerUserId: "owner",
+      turnId: "turn_att_1",
+    });
+    const done1 = await workThread.completeWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_att_1",
+      status: "completed",
+      finalText: "[alook-html-preview](" + att1.id + ")",
+      blocks: [{ kind: "text", text: "[alook-html-preview](" + att1.id + ")" }],
+      durationMs: 6_420,
+      attachmentIds: [att1.id, att1.id, att2.id],
+    });
+    expect(done1 && !done1.isDuplicate).toBe(true);
+    if (done1 && !done1.isDuplicate) {
+      const parsedEmbeds = JSON.parse(done1.message.embeds ?? "[]") as Array<{ durationMs?: number }>;
+      expect(parsedEmbeds[0]?.durationMs).toBe(6_420);
+      const linked = await attachmentQueries.listMessageAttachments(db, done1.message.id);
+      expect(linked.map((a) => a.id)).toEqual([att1.id, att2.id]);
+    }
+
+    // After thread has started, changing runtime fails atomically with thread_started, while same-agent model/effort succeeds.
+    expect(
+      await workThread.updateWorkThreadMeta(db, "owner", thread.channelId, { runtime: "claude" }),
+    ).toEqual({ ok: false, reason: "thread_started" });
+    const sameAgentUpdate = await workThread.updateWorkThreadMeta(db, "owner", thread.channelId, {
+      runtime: "codex-app",
+      model: "gpt-5.4",
+      effort: "high",
+    });
+    expect(sameAgentUpdate.ok).toBe(true);
+    if (sameAgentUpdate.ok) {
+      expect(sameAgentUpdate.runtimeChanged).toBe(false);
+      expect(sameAgentUpdate.thread.model).toBe("gpt-5.4");
+      expect(sameAgentUpdate.thread.effort).toBe("high");
+    }
+
+    // Local-Win reconcileUnsyncedLocalWorkTurn also persists durationMs + attachmentIds (even when finalText is empty).
+    const att3 = await attachmentQueries.createAttachment(db, {
+      uploaderId: "owner",
+      r2Key: "wt/att-3.txt",
+      filename: "report.txt",
+      contentType: "text/plain",
+      size: 24,
+    });
+    const localDone = await workThread.reconcileUnsyncedLocalWorkTurn(db, {
+      channelId: thread.channelId,
+      machineId: "mach-1",
+      turnId: "turn_local_att_2",
+      status: "completed",
+      finalText: "",
+      blocks: [],
+      durationMs: 1_900,
+      attachmentIds: [att3.id],
+      localOrigin: { prompt: "Upload report", clientNonce: "local-att-2" },
+    });
+    expect(localDone && !localDone.alreadyPersisted && localDone.assistantMessage).toBeTruthy();
+    if (localDone && !localDone.alreadyPersisted && localDone.assistantMessage) {
+      const parsedEmbeds = JSON.parse(localDone.assistantMessage.embeds ?? "[]") as Array<{ durationMs?: number }>;
+      expect(parsedEmbeds[0]?.durationMs).toBe(1_900);
+      const linked = await attachmentQueries.listMessageAttachments(db, localDone.assistantMessage.id);
+      expect(linked.map((a) => a.id)).toEqual([att3.id]);
+    }
   });
 });

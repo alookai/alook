@@ -28,6 +28,7 @@ import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { cn } from "@/lib/utils"
 import { CHANNEL_BOT_PERMISSION_OPTIONS } from "@/lib/community/channels/bot-permission-options"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useSkeletonGroupRef } from "@/hooks/use-skeleton-group"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -441,7 +442,7 @@ export function MemberList({
           }}
         />
       )}
-      <aside className="flex h-full flex-col bg-background">
+      <aside className="flex h-full flex-col alook-rounded-inherit bg-background">
         {failed && (
           <div role="alert" className="flex shrink-0 items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
             <span>Could not {known ? "refresh" : "load"} members.</span>
@@ -796,7 +797,7 @@ function MemberRow({
       type="button"
       data-testid={tid.memberRow(mem.userId)}
       onClick={(e) => onOpenProfile?.(mem.name, e, undefined, mem.userId)}
-      className="flex w-full items-center gap-3 rounded-md px-2 py-2 select-none hover:bg-accent"
+      className="flex w-full items-center gap-3 rounded-md px-2 py-2 select-none outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       <MemberIdentityRow
         name={mem.name}
@@ -913,8 +914,9 @@ function MemberListSkeleton({
     { width: 60, rows: 2 },
     { width: 60, rows: 6 },
   ]
+  const skeletonGroupRef = useSkeletonGroupRef<HTMLElement>()
   return (
-    <aside className="flex h-full flex-col bg-background">
+    <aside ref={skeletonGroupRef} data-skeleton-group="" className="flex h-full flex-col alook-rounded-inherit bg-background">
       {(showSearch || showBotPermissions || showAddMember) && (
         <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
           {showSearch && <Skeleton className="h-9 flex-1 rounded-md" />}

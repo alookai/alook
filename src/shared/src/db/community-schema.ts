@@ -466,6 +466,7 @@ export const communityAttachment = sqliteTable(
     size: integer("size"),
     width: integer("width"),
     height: integer("height"),
+    piiFilters: text("pii_filters"),
     createdAt: text("created_at").notNull().$defaultFn(() => new Date().toISOString()),
   },
   (t) => [

@@ -27,6 +27,26 @@ import { cn } from "@/lib/utils"
 import { AgentChannelPreview } from "./agent-hero-preview"
 import styles from "./agents-pages.module.css"
 
+const AGENT_RELATED_SOLUTIONS: Partial<Record<string, {
+  href: string
+  badge: string
+  title: string
+  description: string
+}>> = {
+  "claude-code": {
+    href: "/claude-group-chat",
+    badge: "Group chat",
+    title: "Claude group chat for teams",
+    description: "Put teammates and your local Claude Code in one shared room without sharing your Anthropic login or pasting transcripts.",
+  },
+  codex: {
+    href: "/chatgpt-group-chat",
+    badge: "Group chat",
+    title: "ChatGPT & Codex group chat",
+    description: "Collaborate with teammates and your local OpenAI Codex agent in one shared group chat instead of copying terminal output.",
+  },
+}
+
 function buildAgentSchema(agent: AgentRuntimePage) {
   return serializeJsonLd({
     "@context": "https://schema.org",
@@ -58,18 +78,20 @@ function buildAgentSchema(agent: AgentRuntimePage) {
 }
 
 export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
+  const relatedSolution = AGENT_RELATED_SOLUTIONS[agent.slug]
   const allTutorials = getRelatedTutorialsForAgent(agent)
   const allComparisons = agent.relatedCompareSlugs
     .map((slug) => getComparisonPage(slug))
     .filter((item): item is NonNullable<typeof item> => Boolean(item))
+  const solutionCount = relatedSolution ? 1 : 0
   // Keep cross-link grids balanced (no lonely trailing orphan card in 2-col layouts)
-  const totalRaw = allTutorials.length + allComparisons.length
+  const totalRaw = solutionCount + allTutorials.length + allComparisons.length
   const tutorials = totalRaw % 2 === 1 && allTutorials.length > 3 ? allTutorials.slice(0, 3) : allTutorials
   const comparisons =
-    (tutorials.length + allComparisons.length) % 2 === 1 && tutorials.length > 0 && allComparisons.length > 2
+    (solutionCount + tutorials.length + allComparisons.length) % 2 === 1 && tutorials.length > 0 && allComparisons.length > 2
       ? allComparisons.slice(0, 2)
       : allComparisons
-  const useThreeColGrid = tutorials.length + comparisons.length === 3
+  const useThreeColGrid = solutionCount + tutorials.length + comparisons.length === 3
   const otherAgents = AGENT_RUNTIME_PAGES.filter((item) => item.slug !== agent.slug)
 
   return (
@@ -83,7 +105,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
             <span>{agent.vendor} · {agent.category}</span>
           </p>
           <h1 id="agent-hero-heading">
-            {agent.heroLead} <HandAccent>{agent.heroAccent}</HandAccent>
+            Bring <HandAccent>{agent.name.replaceAll(" ", "\u00A0")}</HandAccent> into team chat
           </h1>
           <p className={shared.heroLead}>{agent.heroDescription}</p>
           <div className={shared.heroActions}>
@@ -109,7 +131,6 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
               </Badge>
             ))}
           </div>
-          <p className={styles.heroNote}>Free to use, no credit card needed. Teammates join in any browser.</p>
         </div>
 
         <div className={styles.appPreviewFrame} role="img" aria-label={`Alook channel conversation with ${agent.name}`}>
@@ -189,7 +210,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
         </div>
       </section>
 
-      {(tutorials.length > 0 || comparisons.length > 0) && (
+      {(relatedSolution || tutorials.length > 0 || comparisons.length > 0) && (
         <section className={`${shared.band} ${shared.bandMuted}`} aria-labelledby="agent-related-heading">
           <div className={shared.container}>
             <div className={shared.sectionIntro}>
@@ -205,11 +226,25 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
             </div>
 
             <div className={useThreeColGrid ? shared.crossGridThree : shared.crossGrid}>
+              {relatedSolution && (
+                <Link href={relatedSolution.href} className={shared.cardLink}>
+                  <Card className={styles.crossCard}>
+                    <div>
+                      <Badge variant="secondary" className="mb-2 h-auto px-2 py-0.5 text-xs">
+                        {relatedSolution.badge}
+                      </Badge>
+                      <h3>{relatedSolution.title}</h3>
+                      <p>{relatedSolution.description}</p>
+                    </div>
+                    <ArrowRight size={18} className="shrink-0" aria-hidden="true" />
+                  </Card>
+                </Link>
+              )}
               {tutorials.map((guide) => (
                 <DocumentNavigationLink key={guide.slug} href={`/tutorials/${guide.slug}`} className={shared.cardLink}>
                   <Card className={styles.crossCard}>
                     <div>
-                      <Badge variant="secondary" className="mb-2 h-auto px-2 py-0.5 text-[11px]">Tutorial</Badge>
+                      <Badge variant="secondary" className="mb-2 h-auto px-2 py-0.5 text-xs">Tutorial</Badge>
                       <h3>{guide.title}</h3>
                       <p>{guide.description}</p>
                     </div>
@@ -221,7 +256,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
                 <Link key={comparison.slug} href={`/compare/${comparison.slug}`} className={shared.cardLink}>
                   <Card className={styles.crossCard}>
                     <div>
-                      <Badge variant="outline" className="mb-2 h-auto px-2 py-0.5 text-[11px]">Compare</Badge>
+                      <Badge variant="outline" className="mb-2 h-auto px-2 py-0.5 text-xs">Compare</Badge>
                       <h3>Alook vs {comparison.competitorName}</h3>
                       <p>{comparison.cardSummary}</p>
                     </div>

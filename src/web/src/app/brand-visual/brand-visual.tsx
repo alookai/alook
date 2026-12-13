@@ -25,6 +25,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { Slider, SliderControl, SliderRange, SliderThumb, SliderTrack } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsCount, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -585,10 +586,10 @@ export function BrandVisual() {
               </div>
             </Panel>
             <Panel label="Skeleton · Kbd">
-              <div className={s.fieldStack}>
+              <SkeletonGroup className={s.fieldStack}>
                 <Skeleton className="h-3 w-3/4 rounded-full" /><Skeleton className="h-3 w-full rounded-full" /><Skeleton className="h-3 w-1/2 rounded-full" />
                 <div className={s.row}><Kbd>⌘</Kbd><Kbd>K</Kbd><span className={s.hint}>Search everything</span></div>
-              </div>
+              </SkeletonGroup>
             </Panel>
             <Panel label="Empty state">
               <EmptyState icon={Inbox} label="Nothing new" description="Mentions and replies show up here." />

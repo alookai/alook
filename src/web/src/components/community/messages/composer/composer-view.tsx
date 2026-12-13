@@ -14,6 +14,7 @@ import { EditorContent, type Editor } from "@tiptap/react"
 import { Camera, Smile, FileIcon, ImageIcon, LoaderCircle, PlusCircle, X } from "@/components/icons/lucide";
 import { isMobile } from "@alook/shared"
 import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
 import {
@@ -110,7 +111,7 @@ function PendingAttachmentChip({
             delay={150}
             closeDelay={100}
             nativeButton={false}
-            render={<span className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none sm:gap-2" />}
+            render={<span className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-none sm:gap-2" />}
           >
             {mediaAndName}
           </PopoverTrigger>
@@ -528,11 +529,11 @@ export function ComposerSkeleton() {
   const nativeMobile = useHydratedClient() && isMobile()
   return (
     <div className={COMPOSER_OUTER_CLASS} style={nativeMobile ? { paddingBottom: "0.25rem" } : undefined}>
-      <div className="relative rounded-(--community-composer-top-radius) bg-muted py-3 px-12 shadow-(--e1) ring-1 ring-border/40">
+      <SkeletonGroup className="relative rounded-(--community-composer-top-radius) bg-muted py-3 px-12 shadow-(--e1) ring-1 ring-border/40">
         <Skeleton className="h-6 w-2/5 rounded" />
         <Skeleton className="absolute left-2 bottom-2 size-8 rounded-full" />
         <Skeleton className="absolute right-2 bottom-2 size-8 rounded-full" />
-      </div>
+      </SkeletonGroup>
     </div>
   )
 }

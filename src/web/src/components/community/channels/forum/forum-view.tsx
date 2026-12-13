@@ -1,12 +1,13 @@
 "use client"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { memo, useCallback, useMemo, useRef } from "react"
-import { ArchiveRestore, Archive, ListFilter, PencilOff, Plus, Search, Tag, Trash2, X } from "@/components/icons/lucide";
+import { memo, useCallback, useMemo, useRef, useState } from "react"
+import { ArchiveRestore, Archive, PencilOff, Plus, Search, Tag, Trash2, X } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { CreateForumThread, type NewForumThread } from "./create-forum-thread"
 import type { ComposerProps } from "../../messages/composer/composer"
@@ -34,8 +35,6 @@ const FORUM_SEARCH_FIELD_CLASS = "relative min-w-0 flex-1 @min-[560px]/forum-too
 const POST_ACTION_CLASS = "grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
 const POST_ROW_CLASS = "px-4 py-0"
 
-export type ForumSortOrder = "recent" | "newest"
-
 export function toggleForumArchivedStatus(tags: string[]): string[] {
   const ordinaryTags = tags.filter((tag) => tag !== FORUM_ARCHIVE_TAG)
   return tags.includes(FORUM_ARCHIVE_TAG)
@@ -43,30 +42,14 @@ export function toggleForumArchivedStatus(tags: string[]): string[] {
     : [...ordinaryTags, FORUM_ARCHIVE_TAG]
 }
 
-export function filterAndSortForumPosts(
-  posts: readonly ForumThread[],
-  query: string,
-  sortOrder: ForumSortOrder,
-): ForumThread[] {
+export function filterForumPosts(posts: ForumThread[], query: string): ForumThread[] {
   const q = query.trim().toLowerCase()
-  const filtered = q
-    ? posts.filter((post) =>
-      post.name.toLowerCase().includes(q)
-      || (post.preview ?? "").toLowerCase().includes(q)
-      || post.tags.some((t) => t.toLowerCase().includes(q))
-    )
-    : posts
-  if (sortOrder === "recent") return q ? [...filtered] : (posts as ForumThread[])
-  return [...filtered].sort((a, b) => {
-    const leftPinned = a.pinnedAt ?? null
-    const rightPinned = b.pinnedAt ?? null
-    if (leftPinned !== null && rightPinned !== null) {
-      return (rightPinned > leftPinned ? 1 : rightPinned < leftPinned ? -1 : 0) || (b.id > a.id ? 1 : b.id < a.id ? -1 : 0)
-    }
-    if (leftPinned !== null) return -1
-    if (rightPinned !== null) return 1
-    return (Date.parse(b.openerCreatedAt ?? "") || 0) - (Date.parse(a.openerCreatedAt ?? "") || 0)
-  })
+  if (!q) return posts
+  return posts.filter((post) =>
+    post.name.toLowerCase().includes(q)
+    || (post.preview ?? "").toLowerCase().includes(q)
+    || post.tags.some((tag) => tag.toLowerCase().includes(q))
+  )
 }
 
 const ForumViewPostRow = memo(function ForumViewPostRow({
@@ -230,17 +213,24 @@ export function ForumView({
     return [...ids]
   }, [posts])
   const profilesByUserId = useCanonicalIdentitiesByUserId(profileIds, profileIds.length > 0)
-  const [composing, setComposing] = useAtom(useCreateAtom(false))
+  const [composing, setComposing] = useState(false)
+  if (composing && readOnly) {
+    setComposing(false)
+  }
   const [searchQuery, setSearchQuery] = useAtom(useCreateAtom(""))
-  const [sortOrder, setSortOrder] = useAtom(useCreateAtom<ForumSortOrder>("recent"))
-  const visiblePosts = useMemo(
-    () => filterAndSortForumPosts(posts, searchQuery, sortOrder),
-    [posts, searchQuery, sortOrder],
-  )
+  const hasSearchQuery = searchQuery.trim().length > 0
+  const visiblePosts = useMemo(() => filterForumPosts(posts, searchQuery), [posts, searchQuery])
   const [deletingForId, setDeletingForId] = useAtom(useCreateAtom<string | null>(null))
-  const [editingTagsState, setEditingTagsState] = useAtom(useCreateAtom<{ postId: string; anchor: HTMLElement | null } | null>(null))
+  const [editingTagsState, setEditingTagsState] = useState<{ postId: string; anchor: HTMLElement | null } | null>(null)
   const deletingFor = posts.find((post) => post.id === deletingForId) ?? null
-  const editingTagsFor = editingTagsState ? (posts.find((post) => post.id === editingTagsState.postId) ?? null) : null
+  const editingTagsCandidate = editingTagsState ? (posts.find((post) => post.id === editingTagsState.postId) ?? null) : null
+  const editingTagsFor = editingTagsCandidate
+    && (savingTagsFor === editingTagsCandidate.id || !canEditPostTags || canEditPostTags(editingTagsCandidate) !== false)
+    ? editingTagsCandidate
+    : null
+  if (editingTagsState !== null && editingTagsFor === null) {
+    setEditingTagsState(null)
+  }
   const setDeletingFor = useCallback((post: ForumThread | null) => setDeletingForId(post?.id ?? null), [setDeletingForId])
   const handleEditTagsClick = useCallback((postId: string, anchor: HTMLElement) => {
     setEditingTagsState({ postId, anchor })
@@ -280,7 +270,7 @@ export function ForumView({
     <>
       {/* Composer OR filter bar in the same slot — swapping (not stacking)
           keeps the post list below anchored. */}
-      {composing ? (
+      {composing && !readOnly ? (
         <CreateForumThread
           forumChannelId={forumChannelId}
           members={members}
@@ -316,7 +306,7 @@ export function ForumView({
                 aria-label="Forum tag filters"
                 tabIndex={0}
                 onKeyDown={onTagRailKeyDown}
-                className="flex w-full min-w-0 flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain snap-x snap-proximity scroll-fade-x scroll-fade-4 scroll-px-4 px-4 thin-scrollbar scrollbar-none [&_button]:focus-visible:ring-inset"
+                className="flex w-full min-w-0 flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain snap-x snap-proximity rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring scroll-fade-x scroll-fade-4 scroll-px-4 px-4 thin-scrollbar scrollbar-none [&_button]:focus-visible:ring-inset"
               >
                 {!tagsKnown ? tagsError ? (
                   <Button variant="ghost" size="sm" type="button" className="h-7 shrink-0 rounded-lg px-2.75 py-1 text-[13px] leading-5 text-muted-foreground hover:text-foreground" onClick={onRetryTags}>Retry tags</Button>
@@ -384,17 +374,6 @@ export function ForumView({
                   </IconButton>
                 )}
               </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-label={`Sort posts: ${sortOrder === "recent" ? "Recent activity" : "Newest first"}`}
-                onClick={() => setSortOrder(sortOrder === "recent" ? "newest" : "recent")}
-                className="inline-flex h-8 shrink-0 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-              >
-                <ListFilter aria-hidden="true" className="size-3.5" />
-                <span>{sortOrder === "recent" ? "Recent" : "Newest"}</span>
-              </Button>
               {readOnly ? (
                 <span
                   data-testid={tid.channelReadOnlyBanner}
@@ -416,8 +395,8 @@ export function ForumView({
         forumChannelId={forumChannelId}
         tag={tag}
         posts={visiblePosts} loading={loading} positionScope={positionScope}
-        hasMore={hasMore} loadingMore={loadingMore} isFetching={isFetching} isError={isError}
-        onLoadMore={onLoadMore} onScrollRoot={onScrollRoot} onOpenPost={onOpenPost} loadingContent={<ForumListSkeleton />}
+        hasMore={hasSearchQuery ? false : hasMore} loadingMore={loadingMore} isFetching={isFetching} isError={isError}
+        onLoadMore={hasSearchQuery ? undefined : onLoadMore} onScrollRoot={onScrollRoot} onOpenPost={onOpenPost} loadingContent={<ForumListSkeleton />}
         renderPost={(p) => {
           const canEdit = onEditPostTags && canEditPostTags ? canEditPostTags(p) === true : false
           const canDelete = onDeletePost && canDeletePost ? canDeletePost(p) === true : false
@@ -431,8 +410,8 @@ export function ForumView({
               canDelete={canDelete}
               savingTags={savingTagsFor === p.id}
               deleting={deletingPost === p.id}
-              actionsVisible={deletingForId === p.id || editingTagsState?.postId === p.id}
-              editingTagsOpen={editingTagsState?.postId === p.id}
+              actionsVisible={deletingForId === p.id || editingTagsFor?.id === p.id}
+              editingTagsOpen={editingTagsFor?.id === p.id}
               postActionsClassName={postActionsClassName}
               onEditTagsClick={handleEditTagsClick}
               onToggleArchive={handleToggleArchive}
@@ -479,7 +458,7 @@ export function ForumView({
 
 export function ForumPostSkeleton({ postId }: { postId?: string }) {
   return (
-    <div
+    <SkeletonGroup
       data-slot="community-forum-post-skeleton"
       data-testid={postId === undefined ? undefined : tid.forumThreadCard(postId)}
       role="status"
@@ -497,7 +476,7 @@ export function ForumPostSkeleton({ postId }: { postId?: string }) {
         <Skeleton className="h-3 w-28 rounded" />
         <Skeleton className="ml-auto h-3 w-10 rounded" />
       </div>
-    </div>
+    </SkeletonGroup>
   )
 }
 
@@ -516,7 +495,7 @@ function ForumListSkeleton() {
 export function ForumViewSkeleton() {
   return (
     <>
-      <div
+      <SkeletonGroup
         data-testid={tid.forumFilterBar}
         className={FORUM_TOOLBAR_CONTAINER_CLASS}
       >
@@ -534,11 +513,10 @@ export function ForumViewSkeleton() {
           </div>
           <div className={FORUM_CONTROLS_CLASS}>
             <Skeleton className={cn(FORUM_SEARCH_FIELD_CLASS, "h-8 rounded-md")} />
-            <Skeleton className="h-8 w-18 shrink-0 rounded-md" />
             <Skeleton className="h-8 w-25 shrink-0 rounded-md" />
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
       <ScrollAreaRoot className="relative flex min-h-0 flex-1 flex-col">
         <ScrollAreaViewport
           render={<main />}

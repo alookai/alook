@@ -3,8 +3,10 @@ import net from "node:net"
 import type { AddressInfo } from "node:net"
 import { afterEach, describe, expect, it } from "vitest"
 import {
+  API_EXACT_ROUTES,
   BLOG_ROUTE_PREFIXES,
   createZoneIngress,
+  DEV_ZONE_HEADER,
   selectZone,
 } from "./dev-zone-ingress.mjs"
 
@@ -28,6 +30,29 @@ async function listen(server: http.Server): Promise<number> {
 describe("development zone selection", () => {
   it("matches the approved Cloudflare route prefixes exactly", () => {
     expect(BLOG_ROUTE_PREFIXES).toEqual(["/blog", "/og/blog", "/guides", "/tutorials", "/usecases"])
+    expect(API_EXACT_ROUTES).toEqual([
+      "/api/health",
+      "/api/community/users/me/read-state",
+      "/api/community/servers/channels",
+    ])
+    expect(selectZone("/api/health")).toBe("api")
+    expect(selectZone("/api/community/users/me/read-state", "GET")).toBe("api")
+    expect(selectZone("/api/community/users/me/read-state", "POST")).toBe("main")
+    expect(selectZone("/api/community/servers/channels", "GET")).toBe("api")
+    expect(selectZone("/api/community/servers/channels", "POST")).toBe("main")
+    expect(selectZone("/api/community/channels/ch-1/attachments/att-1", "GET")).toBe("api")
+    expect(selectZone("/api/community/channels/ch-1/attachments/att-1/thumbnail", "GET")).toBe("api")
+    expect(selectZone("/api/community/channels/ch-1/attachments", "POST")).toBe("main")
+    expect(selectZone("/api/community/channels/ch-1/attachments", "GET")).toBe("main")
+    expect(selectZone("/api/community/channels/ch-1/attachments/att-1", "POST")).toBe("main")
+    expect(selectZone("/api/daemon/heartbeat", "POST")).toBe("api")
+    expect(selectZone("/api/daemon/tasks/poll", "POST")).toBe("api")
+    expect(selectZone("/api/daemon/latest-version", "GET")).toBe("main")
+    expect(selectZone("/api/community/daemon/heartbeat", "POST")).toBe("main")
+    expect(selectZone("/api/ws/user", { method: "GET", upgrade: true })).toBe("api")
+    expect(selectZone("/api/ws/community-machine", { method: "GET", upgrade: true })).toBe("api")
+    expect(selectZone("/api/ws/token", { method: "GET", upgrade: false })).toBe("main")
+    expect(selectZone("/api/ws/token", { method: "GET", upgrade: true })).toBe("main")
     expect([
       "/blog",
       "/blog/post?draft=1",
@@ -150,5 +175,184 @@ describe("development zone selection", () => {
 
     expect(result).toContain("101 Switching Protocols")
     expect(result).toContain("ping")
+  })
+
+  it("dispatches /api/health to the api backend when configured and falls back to main when omitted", async () => {
+    const makeHealthBackend = (owner: string) =>
+      http.createServer((_request, response) => {
+        response.writeHead(200, { "content-type": "application/json", "x-owner": owner })
+        response.end(JSON.stringify({ status: "ok" }))
+      })
+
+    const mainPort = await listen(makeHealthBackend("main"))
+    const blogPort = await listen(makeHealthBackend("blog"))
+    const apiPort = await listen(makeHealthBackend("api"))
+
+    const withApi = createZoneIngress({
+      port: 0,
+      backends: {
+        main: { hostname: "127.0.0.1", port: mainPort },
+        blog: { hostname: "127.0.0.1", port: blogPort },
+        api: { hostname: "127.0.0.1", port: apiPort },
+      },
+    })
+    await withApi.listen()
+    closers.push(() => withApi.close())
+    const withApiPort = (withApi.server.address() as AddressInfo).port
+    const apiRes = await fetch(`http://127.0.0.1:${withApiPort}/api/health`)
+    expect(apiRes.status).toBe(200)
+    expect(apiRes.headers.get("x-owner")).toBe("api")
+    await expect(apiRes.json()).resolves.toEqual({ status: "ok" })
+
+    const withoutApi = createZoneIngress({
+      port: 0,
+      backends: {
+        main: { hostname: "127.0.0.1", port: mainPort },
+        blog: { hostname: "127.0.0.1", port: blogPort },
+      },
+    })
+    await withoutApi.listen()
+    closers.push(() => withoutApi.close())
+    const withoutApiPort = (withoutApi.server.address() as AddressInfo).port
+    const fallbackRes = await fetch(`http://127.0.0.1:${withoutApiPort}/api/health`)
+    expect(fallbackRes.status).toBe(200)
+    expect(fallbackRes.headers.get("x-owner")).toBe("main")
+  })
+
+  it("dispatches method-aware attachment reads and WebSocket upgrades to api while keeping POST attachments and /api/ws/token on main", async () => {
+    const makeOwnerBackend = (owner: string) => {
+      const server = http.createServer((request, response) => {
+        response.writeHead(200, { "content-type": "application/json", "x-owner": owner })
+        response.end(JSON.stringify({ owner, method: request.method, url: request.url }))
+      })
+      server.on("upgrade", (request, socket, head) => {
+        socket.write(
+          `HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nX-Owner: ${owner}\r\nX-Path: ${request.url}\r\n\r\n`,
+        )
+        if (head.length > 0) socket.write(head)
+        socket.pipe(socket)
+      })
+      return server
+    }
+
+    const mainPort = await listen(makeOwnerBackend("main"))
+    const blogPort = await listen(makeOwnerBackend("blog"))
+    const apiPort = await listen(makeOwnerBackend("api"))
+    const ingress = createZoneIngress({
+      port: 0,
+      backends: {
+        main: { hostname: "127.0.0.1", port: mainPort },
+        blog: { hostname: "127.0.0.1", port: blogPort },
+        api: { hostname: "127.0.0.1", port: apiPort },
+      },
+    })
+    await ingress.listen()
+    closers.push(() => ingress.close())
+    const ingressPort = (ingress.server.address() as AddressInfo).port
+
+    const getAttachment = await fetch(`http://127.0.0.1:${ingressPort}/api/community/channels/c1/attachments/a1`)
+    expect(getAttachment.headers.get("x-owner")).toBe("api")
+
+    const getThumbnail = await fetch(`http://127.0.0.1:${ingressPort}/api/community/channels/c1/attachments/a1/thumbnail`)
+    expect(getThumbnail.headers.get("x-owner")).toBe("api")
+
+    const postAttachment = await fetch(`http://127.0.0.1:${ingressPort}/api/community/channels/c1/attachments`, {
+      method: "POST",
+    })
+    expect(postAttachment.headers.get("x-owner")).toBe("main")
+
+    const legacyDaemon = await fetch(`http://127.0.0.1:${ingressPort}/api/daemon/heartbeat`, {
+      method: "POST",
+    })
+    expect(legacyDaemon.headers.get("x-owner")).toBe("api")
+
+    const latestDaemon = await fetch(`http://127.0.0.1:${ingressPort}/api/daemon/latest-version`)
+    expect(latestDaemon.headers.get("x-owner")).toBe("main")
+
+    const wsToken = await fetch(`http://127.0.0.1:${ingressPort}/api/ws/token`)
+    expect(wsToken.headers.get("x-owner")).toBe("main")
+
+    const wsUpgrade = await new Promise<string>((resolve, reject) => {
+      const socket = net.createConnection({ host: "127.0.0.1", port: ingressPort })
+      let received = ""
+      socket.setTimeout(2_000, () => reject(new Error("ws upgrade timed out")))
+      socket.on("connect", () => {
+        socket.write(
+          `GET /api/ws/user?userId=u1 HTTP/1.1\r\nHost: 127.0.0.1:${ingressPort}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\nhello`,
+        )
+      })
+      socket.on("data", (chunk) => {
+        received += chunk.toString()
+        if (received.includes("hello")) {
+          socket.end()
+          resolve(received)
+        }
+      })
+      socket.on("error", reject)
+    })
+    expect(wsUpgrade).toContain("101 Switching Protocols")
+    expect(wsUpgrade).toContain("X-Owner: api")
+    expect(wsUpgrade).toContain("X-Path: /api/ws/user?userId=u1")
+  })
+
+  it("supports shared-port single-runtime api dispatch via header while stripping client-supplied zone headers", async () => {
+    const shared = http.createServer((request, response) => {
+      const zone = request.headers[DEV_ZONE_HEADER] ?? "main"
+      response.writeHead(200, { "content-type": "application/json", "x-resolved-zone": String(zone) })
+      response.end(JSON.stringify({ zone, url: request.url }))
+    })
+    shared.on("upgrade", (request, socket, head) => {
+      const zone = request.headers[DEV_ZONE_HEADER] ?? "main"
+      socket.write(
+        `HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nX-Resolved-Zone: ${zone}\r\n\r\n`,
+      )
+      if (head.length > 0) socket.write(head)
+      socket.pipe(socket)
+    })
+
+    const sharedPort = await listen(shared)
+    const blogPort = await listen(http.createServer())
+    const ingress = createZoneIngress({
+      port: 0,
+      backends: {
+        main: { hostname: "127.0.0.1", port: sharedPort },
+        blog: { hostname: "127.0.0.1", port: blogPort },
+        api: { hostname: "127.0.0.1", port: sharedPort, headers: { [DEV_ZONE_HEADER]: "api" } },
+      },
+    })
+    await ingress.listen()
+    closers.push(() => ingress.close())
+    const ingressPort = (ingress.server.address() as AddressInfo).port
+
+    const apiRes = await fetch(`http://127.0.0.1:${ingressPort}/api/health`)
+    expect(apiRes.headers.get("x-resolved-zone")).toBe("api")
+
+    // A client attempting to spoof the internal dev-zone header on a main route must be stripped.
+    const spoofedMain = await fetch(`http://127.0.0.1:${ingressPort}/api/community/channels/c1/attachments`, {
+      method: "POST",
+      headers: { [DEV_ZONE_HEADER]: "api" },
+    })
+    expect(spoofedMain.headers.get("x-resolved-zone")).toBe("main")
+
+    const wsUpgrade = await new Promise<string>((resolve, reject) => {
+      const socket = net.createConnection({ host: "127.0.0.1", port: ingressPort })
+      let received = ""
+      socket.setTimeout(2_000, () => reject(new Error("shared-port ws upgrade timed out")))
+      socket.on("connect", () => {
+        socket.write(
+          `GET /api/ws/user?userId=u2 HTTP/1.1\r\nHost: 127.0.0.1:${ingressPort}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\nping`,
+        )
+      })
+      socket.on("data", (chunk) => {
+        received += chunk.toString()
+        if (received.includes("ping")) {
+          socket.end()
+          resolve(received)
+        }
+      })
+      socket.on("error", reject)
+    })
+    expect(wsUpgrade).toContain("101 Switching Protocols")
+    expect(wsUpgrade).toContain("X-Resolved-Zone: api")
   })
 })

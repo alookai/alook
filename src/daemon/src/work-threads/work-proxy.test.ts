@@ -53,7 +53,12 @@ describe("Work Thread scoped credential proxy (Route B — zero new CLI commands
     await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
     const port = (upstream.address() as { port: number }).port;
     const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${port}`, voucherDir: makeTempDir("alook-wt-v-") });
-    const proxy = await startCredentialProxy(broker, {});
+    const uploadedHooks: Array<{ channelId: string; attachmentId: string }> = [];
+    const proxy = await startCredentialProxy(broker, {
+      onWorkThreadAttachmentUploaded: (channelId, attachmentId) => {
+        uploadedHooks.push({ channelId, attachmentId });
+      },
+    });
 
     try {
       const reg = broker.mintWorkThread("ch_wt_1", "cmk_owner_secret");
@@ -67,6 +72,7 @@ describe("Work Thread scoped credential proxy (Route B — zero new CLI commands
         file: { data: new Uint8Array([1, 2, 3, 4]), filename: "shot.png", contentType: "image/png" },
       });
       expect(uploaded.id).toBe("att_1");
+      expect(uploadedHooks).toEqual([{ channelId: "ch_wt_1", attachmentId: "att_1" }]);
       expect(received.at(-1)).toEqual({
         method: "POST",
         url: "/api/community/channels/resolve/attachments",
@@ -136,7 +142,7 @@ describe("Work Thread scoped credential proxy (Route B — zero new CLI commands
       }
 
       // Regular bot voucher cannot spoof X-Work-Thread-Id.
-      const botReg = broker.mint("bot_1", "l_1", ["read"], "crk_bot");
+      const botReg = broker.mint("bot_1", "l_1", ["read", "attach"], "crk_bot");
       const botRes = await fetch(`${proxy.url}/api/community/machines`, {
         method: "GET",
         headers: { authorization: `Bearer ${botReg.voucher}`, "x-work-thread-id": "ch_wt_1" },
@@ -144,6 +150,14 @@ describe("Work Thread scoped credential proxy (Route B — zero new CLI commands
       expect(botRes.status).toBe(200);
       expect(received.at(-1)?.workThreadId).toBeUndefined();
       expect(received.at(-1)?.agentId).toBe("bot_1");
+      // Bot uploads must NEVER trigger onWorkThreadAttachmentUploaded.
+      const botUploadRes = await fetch(`${proxy.url}/api/community/channels/resolve/attachments`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${botReg.voucher}` },
+        body: "{}",
+      });
+      expect(botUploadRes.status).toBe(200);
+      expect(uploadedHooks).toEqual([{ channelId: "ch_wt_1", attachmentId: "att_1" }]);
       broker.revoke(botReg.voucher);
 
       expect(broker.revoke(reg.voucher)).toBe(true);

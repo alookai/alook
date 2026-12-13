@@ -1,4 +1,5 @@
 import type { DaemonFollowedChannelEntry, DaemonFollowListResponse } from "@alook/shared";
+import type { LocalCloneRuntime } from "../clones/runtime.js";
 import type { Logger } from "../logger.js";
 import type { AgentProcessManager } from "../manager/index.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
@@ -26,6 +27,7 @@ export interface DaemonFollowSyncDeps {
   isStopping: () => boolean;
   getRestoreEpoch: () => number;
   getManager: () => AgentProcessManager | null;
+  getLocalClones?: () => LocalCloneRuntime | null;
   deliverLocalMessage: (agentId: string, message: AgentMsg) => Promise<boolean>;
 }
 
@@ -103,8 +105,10 @@ export function createDaemonFollowSync(deps: DaemonFollowSyncDeps): DaemonFollow
       filteredSnapshot[agentId] = filterPendingAutoUnfollows(agentId, entries);
     }
     const agentsSnapshot = manager.snapshot().agents;
+    const localClones = deps.getLocalClones?.() ?? null;
     for (const agentId of Object.keys(filteredSnapshot)) {
-      followWatchdogRef?.observeAgentActivity(agentId, isAgentBusy(agentsSnapshot[agentId]));
+      const busy = isAgentBusy(agentsSnapshot[agentId]) || Boolean(localClones?.hasWorkingClones(agentId));
+      followWatchdogRef?.observeAgentActivity(agentId, busy);
     }
     followWatchdogRef?.hydrateAll(filteredSnapshot);
   }

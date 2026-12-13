@@ -495,6 +495,7 @@ describe("LocalBridgeServer (real IPC transport)", () => {
       machineId: "cm_work_1",
       channelId: "ch_large",
       turnId: "turn_big_1234",
+      // cjk-fixture
       prompt: "中".repeat(WORK_TURN_PROMPT_MAX_LENGTH),
       runtime: "claude",
       cwd: dir,

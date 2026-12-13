@@ -179,7 +179,8 @@ export function createAnnotatePiiTransform(
   return (ctx) => {
     if (triggeredFilters.length === 0) return;
     const isDocWrite = ctx.body.type === "docs" && typeof ctx.body.etag === "string";
-    if (!isDocWrite) {
+    const isAttachmentUpload = typeof ctx.body.id === "string" && typeof ctx.body.filename === "string";
+    if (!isDocWrite && !isAttachmentUpload) {
       if (ctx.body.state !== "sent") return;
       const message = ctx.body.message;
       const isCommunitySend = Boolean(

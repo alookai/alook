@@ -3,13 +3,13 @@ import { act, fireEvent, render } from "@/test/react-dom-harness"
 import type { WorkPendingInput } from "@alook/shared"
 import { WorkPendingInputCard } from "./work-pending-input-card"
 
-function approvalInput(overrides: Partial<WorkPendingInput> = {}): WorkPendingInput {
+function planInput(overrides: Partial<WorkPendingInput> = {}): WorkPendingInput {
   return {
     requestId: "req_1",
     turnId: "turn_1",
-    kind: "approval",
-    title: "Allow running unit tests?",
-    toolName: "Bash",
+    kind: "plan",
+    title: "Ready to apply migration plan?",
+    toolName: "Plan",
     target: "pnpm test",
     options: [],
     createdAt: "2026-12-12T08:00:00.000Z",
@@ -18,11 +18,21 @@ function approvalInput(overrides: Partial<WorkPendingInput> = {}): WorkPendingIn
 }
 
 describe("WorkPendingInputCard", () => {
+  it("suppresses approval permission cards (returns null)", () => {
+    const view = render(
+      <WorkPendingInputCard
+        pendingInput={planInput({ kind: "approval", title: "Allow running unit tests?" })}
+        onRespond={vi.fn()}
+      />,
+    )
+    expect(view.queryByTestId("work-pending-input-card")).toBeNull()
+  })
+
   it("renders offline disabledHint, disables option buttons, and never renders a duplicate fake text composer inside the card", () => {
     const onRespond = vi.fn()
     const view = render(
       <WorkPendingInputCard
-        pendingInput={approvalInput({ allowFreeText: true })}
+        pendingInput={planInput({ allowFreeText: true })}
         disabled
         disabledHint="Machine offline"
         onRespond={onRespond}
@@ -31,9 +41,9 @@ describe("WorkPendingInputCard", () => {
 
     expect(view.getByText("Machine offline")).toBeInTheDocument()
     const approveBtn = view.getByTestId("work-pending-option-approve")
-    const denyBtn = view.getByTestId("work-pending-option-deny")
+    const rejectBtn = view.getByTestId("work-pending-option-reject")
     expect(approveBtn).toBeDisabled()
-    expect(denyBtn).toBeDisabled()
+    expect(rejectBtn).toBeDisabled()
     // Free-text replies route through the real bottom Composer — ZERO duplicate <input> inside the card
     expect(view.queryByTestId("work-pending-input-text")).toBeNull()
     expect(view.queryByTestId("work-pending-feedback-button")).toBeNull()
@@ -43,33 +53,11 @@ describe("WorkPendingInputCard", () => {
     expect(onRespond).not.toHaveBeenCalled()
   })
 
-  it("synthesizes fallback Approve/Deny and Approve plan/Reject plan options when options is empty", async () => {
-    const onRespond = vi.fn().mockResolvedValue(undefined)
-    const view = render(
-      <WorkPendingInputCard
-        pendingInput={approvalInput({ kind: "approval", options: [] })}
-        onRespond={onRespond}
-      />,
-    )
-
-    expect(view.getByTestId("work-pending-option-approve")).toHaveTextContent("Approve")
-    expect(view.getByTestId("work-pending-option-deny")).toHaveTextContent("Deny")
-
-    await act(async () => {
-      fireEvent.click(view.getByTestId("work-pending-option-deny"))
-    })
-    expect(onRespond).toHaveBeenCalledWith({
-      requestId: "req_1",
-      turnId: "turn_1",
-      optionId: "deny",
-      approved: false,
-    })
-    view.unmount()
-
+  it("synthesizes fallback Approve plan/Reject plan options when options is empty", async () => {
     const onPlanRespond = vi.fn().mockResolvedValue(undefined)
     const planView = render(
       <WorkPendingInputCard
-        pendingInput={approvalInput({
+        pendingInput={planInput({
           requestId: "req_plan_1",
           kind: "plan",
           title: "Ready to apply migration plan?",
@@ -84,10 +72,34 @@ describe("WorkPendingInputCard", () => {
     expect(planView.container.querySelector("input, textarea")).toBeNull()
 
     await act(async () => {
-      fireEvent.click(planView.getByTestId("work-pending-option-approve"))
+      fireEvent.click(planView.getByTestId("work-pending-option-reject"))
     })
     expect(onPlanRespond).toHaveBeenCalledWith({
       requestId: "req_plan_1",
+      turnId: "turn_1",
+      optionId: "reject",
+      approved: false,
+    })
+    planView.unmount()
+
+    const onApproveRespond = vi.fn().mockResolvedValue(undefined)
+    const approveView = render(
+      <WorkPendingInputCard
+        pendingInput={planInput({
+          requestId: "req_plan_2",
+          kind: "plan",
+          title: "Ready to ship?",
+          options: [],
+        })}
+        onRespond={onApproveRespond}
+      />,
+    )
+
+    await act(async () => {
+      fireEvent.click(approveView.getByTestId("work-pending-option-approve"))
+    })
+    expect(onApproveRespond).toHaveBeenCalledWith({
+      requestId: "req_plan_2",
       turnId: "turn_1",
       optionId: "approve",
       approved: true,
@@ -98,7 +110,7 @@ describe("WorkPendingInputCard", () => {
     const onRespond = vi.fn().mockResolvedValue(undefined)
     const view = render(
       <WorkPendingInputCard
-        pendingInput={approvalInput({
+        pendingInput={planInput({
           requestId: "req_q_1",
           kind: "question",
           title: "Which targets should run?",
@@ -142,19 +154,19 @@ describe("WorkPendingInputCard", () => {
   it("enforces >=44px mobile touch targets on option buttons", () => {
     const view = render(
       <WorkPendingInputCard
-        pendingInput={approvalInput({ kind: "approval", allowFreeText: true, options: [] })}
+        pendingInput={planInput({ kind: "plan", allowFreeText: true, options: [] })}
         onRespond={vi.fn()}
       />,
     )
     expect(view.getByTestId("work-pending-option-approve").className).toContain("min-h-11")
-    expect(view.getByTestId("work-pending-option-deny").className).toContain("min-h-11")
+    expect(view.getByTestId("work-pending-option-reject").className).toContain("min-h-11")
   })
 
   it("applies GPU entrance animation class and remounts the card cleanly when pendingInput.requestId changes", () => {
     const onRespond = vi.fn()
     const view = render(
       <WorkPendingInputCard
-        pendingInput={approvalInput({ requestId: "req_a", title: "First approval" })}
+        pendingInput={planInput({ requestId: "req_a", title: "First plan" })}
         onRespond={onRespond}
       />,
     )
@@ -163,7 +175,7 @@ describe("WorkPendingInputCard", () => {
 
     view.rerender(
       <WorkPendingInputCard
-        pendingInput={approvalInput({ requestId: "req_b", title: "Second approval" })}
+        pendingInput={planInput({ requestId: "req_b", title: "Second plan" })}
         onRespond={onRespond}
       />,
     )

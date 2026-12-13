@@ -37,6 +37,7 @@ const MODEL_VERSION_SUFFIX_RE = /(?:-v\d+(?::\d+)?|:\d+|:latest)$/i
 const MODEL_DATE_SUFFIX_RE = /(?:[-@]\d{8}|-\d{4}-\d{2}-\d{2})$/
 const CLAUDE_FAMILY_FIRST_RE = /^claude-(sonnet|opus|haiku)-(\d+)(?:[.-](\d+))?$/i
 const CLAUDE_VERSION_FIRST_RE = /^claude-(\d+)(?:[.-](\d+))?-(sonnet|opus|haiku)$/i
+const CLAUDE_BARE_ALIAS_RE = /^(sonnet|opus|haiku)$/i
 
 export function formatWorkModelShortLabel(raw: string): string {
   const trimmed = raw.trim()
@@ -62,6 +63,11 @@ export function formatWorkModelShortLabel(raw: string): string {
     const family = versionFirst[3]!.charAt(0).toUpperCase() + versionFirst[3]!.slice(1).toLowerCase()
     const version = versionFirst[2] ? `${versionFirst[1]}.${versionFirst[2]}` : versionFirst[1]!
     return `${family} ${version}`
+  }
+
+  const bareAlias = CLAUDE_BARE_ALIAS_RE.exec(normalized)
+  if (bareAlias) {
+    return bareAlias[1]!.charAt(0).toUpperCase() + bareAlias[1]!.slice(1).toLowerCase()
   }
 
   return normalized

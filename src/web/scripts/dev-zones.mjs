@@ -3,10 +3,12 @@ import { createHash } from "node:crypto"
 import { mkdirSync } from "node:fs"
 import net from "node:net"
 import { resolve } from "node:path"
-import { createPhaseGate, createZoneIngress } from "./dev-zone-ingress.mjs"
+import { createPhaseGate, createZoneIngress, DEV_ZONE_HEADER, ZONE_BACKENDS } from "./dev-zone-ingress.mjs"
 import {
+  createDevZoneRouterConfig,
   exactWorkerDevArgs,
   LOCAL_WORKER_ENDPOINTS,
+  mainWorkerConfigPaths,
   workerDevArgs,
   assertPublicStaticInputs,
   assertPublicStaticWriteSeparation,
@@ -21,8 +23,10 @@ import {
 const packageManagerCli = process.env.npm_execpath
 const workerMode = process.argv.includes("--worker")
 const withWsDo = process.argv.includes("--with-ws-do")
+const withApi = process.argv.includes("--with-api")
 const webOnly = process.argv.includes("--web-only")
 if (webOnly && !workerMode) throw new Error("--web-only requires --worker")
+if (withApi && !workerMode) throw new Error("--with-api requires --worker")
 const wranglerEntryFlag = process.argv.indexOf("--wrangler-entry")
 const wranglerEntry = wranglerEntryFlag === -1 ? undefined : process.argv[wranglerEntryFlag + 1]
 if (!packageManagerCli && !wranglerEntry) throw new Error("npm_execpath is required")
@@ -129,14 +133,18 @@ function waitForPort(port, timeoutMs = 60_000) {
   })
 }
 
-async function waitForHttpOk(url, timeoutMs = 60_000) {
+async function waitForHttpOk(url, timeoutMs = 60_000, headers = undefined) {
   const deadline = Date.now() + timeoutMs
   let lastResult = "unreachable"
 
   while (Date.now() < deadline) {
     assertLive(deadline)
     try {
-      const response = await fetch(url, { redirect: "manual", signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(Math.max(1, Math.min(3_000, deadline - Date.now())))]) })
+      const response = await fetch(url, {
+        redirect: "manual",
+        headers,
+        signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(Math.max(1, Math.min(3_000, deadline - Date.now())))]),
+      })
       await response.body?.cancel()
       assertLive(deadline)
       if (response.ok) return
@@ -151,9 +159,18 @@ async function waitForHttpOk(url, timeoutMs = 60_000) {
   throw new Error(`Timed out waiting for ${url} (${lastResult})`)
 }
 
-const mainWorkerConfigs = withWsDo
-  ? ["wrangler.toml", "../ws-do/wrangler.toml", "../queue-worker/wrangler.toml"]
-  : ["wrangler.toml"]
+const devZoneRouter = workerMode && withApi && !manifest
+  ? createDevZoneRouterConfig()
+  : undefined
+if (devZoneRouter) {
+  process.once("exit", () => devZoneRouter.cleanup())
+}
+
+const mainWorkerConfigs = mainWorkerConfigPaths({
+  withWsDo,
+  withApi: Boolean(devZoneRouter),
+  routerConfigPath: devZoneRouter?.configPath,
+})
 const workerCommand = wranglerEntry ? process.execPath : packageManagerCli
 const workerArgs = (configPaths, endpoint) => wranglerEntry
   ? exactWorkerDevArgs(wranglerEntry, configPaths, endpoint)
@@ -201,7 +218,20 @@ for (const backend of selectedBackends) {
   if (manifest && backend.label !== "stable WS/queue") phaseChildren.push({ label: backend.label, child })
 }
 
-const ingress = createZoneIngress({ phaseGate, wsBackend: manifest ? { hostname: "127.0.0.1", port: 8789 } : undefined })
+const ingressBackends = !workerMode
+  ? ZONE_BACKENDS
+  : devZoneRouter
+    ? {
+        main: ZONE_BACKENDS.main,
+        blog: ZONE_BACKENDS.blog,
+        api: { ...ZONE_BACKENDS.main, headers: { [DEV_ZONE_HEADER]: "api" } },
+      }
+    : { main: ZONE_BACKENDS.main, blog: ZONE_BACKENDS.blog }
+const ingress = createZoneIngress({
+  backends: manifest ? { main: ZONE_BACKENDS.main, blog: ZONE_BACKENDS.blog } : ingressBackends,
+  phaseGate,
+  wsBackend: manifest ? { hostname: "127.0.0.1", port: 8789 } : undefined,
+})
 
 function failPhase(error) {
   if (!manifest || receipt?.status === "failed") return
@@ -329,6 +359,7 @@ async function shutdown(exitCode = 0) {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM")
   }
   try { await ingress.close() } catch (error) { console.error(error); exitCode = 1 }
+  devZoneRouter?.cleanup()
   process.exitCode = exitCode
 }
 
@@ -337,7 +368,17 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 }
 
 try {
-  await Promise.all([waitForPort(3001), ...(!webOnly ? [waitForPort(3002)] : [])])
+  await Promise.all([
+    waitForPort(3001),
+    ...(!webOnly ? [waitForPort(3002)] : []),
+    ...(devZoneRouter
+      ? [waitForHttpOk(
+          `http://127.0.0.1:${LOCAL_WORKER_ENDPOINTS.main.port}/api/health`,
+          60_000,
+          { [DEV_ZONE_HEADER]: "api" },
+        )]
+      : []),
+  ])
   assertLive()
   if (manifest) {
     await waitForHttpOk("http://127.0.0.1:8789/health")

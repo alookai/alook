@@ -3,6 +3,7 @@
 import * as React from "react"
 import { Menu as MenuPrimitive } from "@base-ui/react/menu"
 
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useSafeAreaBoundary } from "@/hooks/use-safe-area-boundary"
 
 import { cn } from "@/lib/utils"
@@ -12,9 +13,10 @@ import { NativeBackRoot, useNativeBackPopupRender, useNativeBackRoot } from "./n
 import { useOverlayFinalFocus, useOverlayPopupRef } from "./overlay-focus"
 import { useBaseUiPortalContainer } from "@/lib/theme/portal-container"
 
-function DropdownMenu({ ...props }: MenuPrimitive.Root.Props) {
+function DropdownMenu({ highlightItemOnHover, ...props }: MenuPrimitive.Root.Props) {
   const back = useNativeBackRoot(props.onOpenChangeComplete)
-  return <NativeBackRoot value={back.owner}><MenuPrimitive.Root data-slot="dropdown-menu" {...props} onOpenChangeComplete={back.complete} /></NativeBackRoot>
+  const hoverCapable = useHoverCapable()
+  return <NativeBackRoot value={back.owner}><MenuPrimitive.Root data-slot="dropdown-menu" highlightItemOnHover={highlightItemOnHover ?? hoverCapable} {...props} onOpenChangeComplete={back.complete} /></NativeBackRoot>
 }
 
 function DropdownMenuPortal({ container, ...props }: MenuPrimitive.Portal.Props) {
@@ -143,7 +145,7 @@ function DropdownMenuItem({
       data-inset={inset}
       data-variant={variant}
       className={cn(
-        "group/dropdown-menu-item relative flex cursor-default items-center gap-2 rounded-md px-2 py-2 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-[variant=destructive]:*:[svg]:text-destructive",
+        "group/dropdown-menu-item relative flex cursor-default touch-manipulation items-center gap-2 rounded-md px-2 py-2 text-sm outline-hidden select-none pointer-coarse:cursor-pointer focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-inset:pl-7 data-[variant=destructive]:text-destructive data-[variant=destructive]:focus:bg-destructive/10 data-[variant=destructive]:focus:text-destructive dark:data-[variant=destructive]:focus:bg-destructive/20 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-[variant=destructive]:*:[svg]:text-destructive",
         className
       )}
       {...props}
@@ -151,9 +153,10 @@ function DropdownMenuItem({
   )
 }
 
-function DropdownMenuSub({ ...props }: MenuPrimitive.SubmenuRoot.Props) {
+function DropdownMenuSub({ highlightItemOnHover, ...props }: MenuPrimitive.SubmenuRoot.Props) {
   const back = useNativeBackRoot(props.onOpenChangeComplete)
-  return <NativeBackRoot value={back.owner}><MenuPrimitive.SubmenuRoot data-slot="dropdown-menu-sub" {...props} onOpenChangeComplete={back.complete} /></NativeBackRoot>
+  const hoverCapable = useHoverCapable()
+  return <NativeBackRoot value={back.owner}><MenuPrimitive.SubmenuRoot data-slot="dropdown-menu-sub" highlightItemOnHover={highlightItemOnHover ?? hoverCapable} {...props} onOpenChangeComplete={back.complete} /></NativeBackRoot>
 }
 
 function DropdownMenuSubTrigger({
@@ -169,7 +172,7 @@ function DropdownMenuSubTrigger({
       data-slot="dropdown-menu-sub-trigger"
       data-inset={inset}
       className={cn(
-        "flex cursor-default items-center gap-2 rounded-md px-2 py-2 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-inset:pl-7 data-popup-open:bg-accent data-popup-open:text-accent-foreground data-open:bg-accent data-open:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "flex cursor-default touch-manipulation items-center gap-2 rounded-md px-2 py-2 text-sm outline-hidden select-none pointer-coarse:cursor-pointer focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-inset:pl-7 data-popup-open:bg-accent data-popup-open:text-accent-foreground data-open:bg-accent data-open:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}
@@ -215,7 +218,7 @@ function DropdownMenuCheckboxItem({
       data-slot="dropdown-menu-checkbox-item"
       data-inset={inset}
       className={cn(
-        "relative flex cursor-default items-center gap-2 rounded-md py-2 pr-8 pl-2 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground focus:**:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative flex cursor-default touch-manipulation items-center gap-2 rounded-md py-2 pr-8 pl-2 text-sm outline-hidden select-none pointer-coarse:cursor-pointer focus:bg-accent focus:text-accent-foreground focus:**:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       checked={checked}
@@ -257,7 +260,7 @@ function DropdownMenuRadioItem({
       data-slot="dropdown-menu-radio-item"
       data-inset={inset}
       className={cn(
-        "relative flex cursor-default items-center gap-2 rounded-md py-2 pr-8 pl-2 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground focus:**:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative flex cursor-default touch-manipulation items-center gap-2 rounded-md py-2 pr-8 pl-2 text-sm outline-hidden select-none pointer-coarse:cursor-pointer focus:bg-accent focus:text-accent-foreground focus:**:text-accent-foreground data-inset:pl-7 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}

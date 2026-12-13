@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   failWorkTurn: vi.fn(),
   getWorkThreadByChannelId: vi.fn(),
   getWorkThreadForOwner: vi.fn(),
+  listMessageAttachments: vi.fn(),
   notify: vi.fn(),
 }))
 
@@ -38,6 +39,10 @@ vi.mock("@alook/shared", async (original) => {
         failWorkTurn: mocks.failWorkTurn,
         getWorkThreadByChannelId: mocks.getWorkThreadByChannelId,
         getWorkThreadForOwner: mocks.getWorkThreadForOwner,
+      },
+      communityAttachment: {
+        ...mod.queries.communityAttachment,
+        listMessageAttachments: mocks.listMessageAttachments,
       },
     },
   }
@@ -1384,5 +1389,140 @@ describe("machine-work DO streaming and lifecycle", () => {
     expect(ctx.workState!.liveTurns.get("wt-alive")?.turnId).toBe("t-alive")
     const notifiedChannels = mocks.notify.mock.calls.map(([, , ev]) => (ev as { channelId: string }).channelId)
     expect(notifiedChannels).toEqual(["wt-alive"])
+  })
+
+  it("routes work:list_dirs -> work:list_dirs_result, resolves pending lists on offline, and forwards durationMs + hydrated attachments on work:turn_done", async () => {
+    const ctx = makeContext()
+
+    // 1. work:list_dirs resolves with daemon work:list_dirs_result
+    const listReq = new Request("http://internal/work/command", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "work:list_dirs", requestId: "ld-1", prefix: "～/Des" }),
+    })
+    const listPromise = handleMachineWorkFetch(ctx, listReq, new URL(listReq.url), () => {
+      queueMicrotask(() => {
+        void handleWorkUplinkFrame(ctx, {
+          type: "work:list_dirs_result",
+          requestId: "ld-1",
+          ok: true,
+          baseDir: "~",
+          entries: [{ name: "Desktop", path: "~/Desktop", isGitRepo: false }],
+        }, identity)
+      })
+      return { sent: 1, unsupported: 0 }
+    })
+    expect(await (await listPromise)?.json()).toEqual({
+      ok: true,
+      baseDir: "~",
+      entries: [{ name: "Desktop", path: "~/Desktop", isGitRepo: false }],
+    })
+
+    // 2. Machine disconnect resolves pending work:list_dirs cleanly
+    const pendingReq = new Request("http://internal/work/command", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "work:list_dirs", requestId: "ld-2", prefix: "" }),
+    })
+    const pendingPromise = handleMachineWorkFetch(ctx, pendingReq, new URL(pendingReq.url), () => ({ sent: 1, unsupported: 0 }))
+    await vi.waitFor(() => expect(ctx.workState!.pendingDirLists.has("ld-2")).toBe(true))
+    await clearWorkStateOnMachineOffline(ctx, identity)
+    expect(await (await pendingPromise)?.json()).toEqual({
+      ok: false,
+      baseDir: "",
+      entries: [],
+      error: "Machine disconnected",
+    })
+
+    // 3. work:turn_done forwards durationMs + attachmentIds to completeWorkTurn and hydrates attachments on MESSAGE_CREATE
+    mocks.completeWorkTurn.mockResolvedValueOnce({
+      isDuplicate: false,
+      thread: {
+        channelId: "wt-1",
+        ownerUserId: "owner-1",
+        title: "HTML",
+        projectId: null,
+        machineId: "mach-1",
+        cwd: null,
+        gitBranch: null,
+        runtime: "claude",
+        model: "claude-sonnet-4-6",
+        effort: null,
+        externalSessionId: "sess-1",
+        status: "idle",
+        activeTurnId: null,
+        lastError: null,
+        lastMessageAt: "2026-01-01T00:00:00.000Z",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      message: {
+        id: "msg-att-1",
+        channelId: "wt-1",
+        seq: 2,
+        authorId: "owner-1",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        content: "[alook-html-preview](att-html-1)",
+        embeds: JSON.stringify([{ kind: "work_turn", turnId: "turn-att-1", runtime: "claude", status: "completed", durationMs: 4200, blocks: [] }]),
+        authorProfile: {
+          resourceProfile: { id: "owner-1", name: "Owner", discriminator: "0001", avatar: null, avatarVersion: 0 },
+        },
+      },
+    })
+    mocks.listMessageAttachments.mockResolvedValueOnce([
+      {
+        id: "att-html-1",
+        filename: "demo.html",
+        thumbnailR2Key: null,
+        contentType: "text/html",
+        size: 128,
+        width: null,
+        height: null,
+      },
+      {
+        id: "att-img-2",
+        filename: "shot.png",
+        thumbnailR2Key: "thumb/key",
+        contentType: "image/png",
+        size: 68,
+        width: 1,
+        height: 1,
+      },
+    ])
+
+    await handleWorkUplinkFrame(ctx, {
+      type: "work:turn_done",
+      channelId: "wt-1",
+      turnId: "turn-att-1",
+      status: "completed",
+      finalText: "[alook-html-preview](att-html-1)",
+      blocks: [],
+      durationMs: 4200,
+      attachmentIds: ["att-html-1", "att-img-2"],
+    }, identity)
+
+    expect(mocks.completeWorkTurn).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      durationMs: 4200,
+      attachmentIds: ["att-html-1", "att-img-2"],
+    }))
+    expect(mocks.notify).toHaveBeenCalledWith(ctx, "owner-1", expect.objectContaining({
+      type: "community:message.create",
+      message: expect.objectContaining({
+        attachments: [
+          expect.objectContaining({
+            id: "att-html-1",
+            name: "demo.html",
+            url: "/api/community/channels/wt-1/attachments/att-html-1",
+            thumbnailUrl: null,
+          }),
+          expect.objectContaining({
+            id: "att-img-2",
+            name: "shot.png",
+            url: "/api/community/channels/wt-1/attachments/att-img-2",
+            thumbnailUrl: "/api/community/channels/wt-1/attachments/att-img-2/thumbnail",
+          }),
+        ],
+      }),
+    }))
   })
 })

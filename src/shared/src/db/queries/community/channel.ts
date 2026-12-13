@@ -78,15 +78,12 @@ export function channelReadableSql(
     type: SQLWrapper;
     serverId: SQLWrapper;
     parentChannelId: SQLWrapper;
+    creatorId: SQLWrapper;
   },
 ) {
   return sql<boolean>`(
     case
-      when ${channel.type} = 'work_thread' then exists(
-        select 1 from community_channel as wt_ch
-        where wt_ch.id = ${channel.id}
-          and wt_ch.creator_id = ${userId}
-      )
+      when ${channel.type} = 'work_thread' then ${channel.creatorId} = ${userId}
       when ${channel.type} in ('dm', 'group_dm') then exists(
         select 1 from ${communityChannelMember}
         where ${communityChannelMember.channelId} = ${channel.id}

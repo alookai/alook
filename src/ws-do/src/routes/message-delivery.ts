@@ -4,11 +4,16 @@ import {
   WS_EVENTS,
   type CommunityContract,
   type CommunityDeliveryEventPrepareResult,
+  type CommunityMessageCreate,
   deriveCommunityDeliveryOperationId,
   finalizePreparedCommunityDeliveryEvents,
+  hasPiiAttachmentMetadata,
+  hasPiiRedactionsEmbed,
   isCommunityDeliveryOperationId,
   parseMessageDeliveryBatch,
   prepareCommunityDeliveryEvent,
+  stripPiiFilterMetadataFromAttachment,
+  stripPiiRedactionFilterMetadataFromEmbeds,
   type CommunityDeliveryOperationId,
   type CommunityWsEvent,
   type PreparedCommunityDeliveryEvent,
@@ -99,6 +104,96 @@ async function deliverTarget(
   }
 }
 
+function messageEventHasPiiRedactions(event: CommunityMessageCreate): boolean {
+  if (hasPiiRedactionsEmbed(event.message.embeds) || hasPiiAttachmentMetadata(event.message.attachments)) return true
+  if (event.relatedMessages?.some((related) => hasPiiRedactionsEmbed(related.embeds) || hasPiiAttachmentMetadata(related.attachments))) return true
+  return false
+}
+
+function resolveAttachmentPiiOwner(
+  attachment: { id: string; piiBotId?: string },
+  ownerByAuthorId: ReadonlyMap<string, string>,
+  attachmentPiiOwnerById: Readonly<Record<string, string>> | undefined,
+): string | undefined {
+  return attachmentPiiOwnerById?.[attachment.id]
+    ?? (attachment.piiBotId ? ownerByAuthorId.get(attachment.piiBotId) : undefined)
+}
+
+type PiiScopableMessage = Pick<CommunityMessageCreate["message"], "authorId" | "embeds" | "attachments">
+
+function scopeMessageResourcePiiForRecipient<T extends PiiScopableMessage>(
+  msg: T,
+  recipientUserId: string | null,
+  ownerByAuthorId: ReadonlyMap<string, string>,
+  attachmentPiiOwnerById: Readonly<Record<string, string>> | undefined,
+): T {
+  const canViewEmbeds = recipientUserId !== null && ownerByAuthorId.get(msg.authorId) === recipientUserId
+  const nextEmbeds = hasPiiRedactionsEmbed(msg.embeds) && !canViewEmbeds
+    ? stripPiiRedactionFilterMetadataFromEmbeds(msg.embeds)
+    : msg.embeds
+
+  let nextAttachments = msg.attachments
+  if (hasPiiAttachmentMetadata(msg.attachments)) {
+    let changed = false
+    const mapped = msg.attachments.map((att) => {
+      if (att.piiFilters === undefined && att.piiBotId === undefined) return att
+      const ownerId = resolveAttachmentPiiOwner(att, ownerByAuthorId, attachmentPiiOwnerById)
+      if (recipientUserId !== null && ownerId === recipientUserId) return att
+      changed = true
+      return stripPiiFilterMetadataFromAttachment(att)
+    })
+    if (changed) nextAttachments = mapped
+  }
+
+  if (nextEmbeds === msg.embeds && nextAttachments === msg.attachments) {
+    return msg
+  }
+  return {
+    ...msg,
+    ...(nextEmbeds !== msg.embeds ? { embeds: nextEmbeds } : {}),
+    ...(nextAttachments !== msg.attachments ? { attachments: nextAttachments } : {}),
+  }
+}
+
+function scopeMessageEventPiiForRecipient(
+  event: CommunityMessageCreate,
+  recipientUserId: string | null,
+  ownerByAuthorId: ReadonlyMap<string, string>,
+  attachmentPiiOwnerById: Readonly<Record<string, string>> | undefined,
+): CommunityMessageCreate {
+  const nextMessage = scopeMessageResourcePiiForRecipient(
+    event.message,
+    recipientUserId,
+    ownerByAuthorId,
+    attachmentPiiOwnerById,
+  )
+
+  let nextRelated = event.relatedMessages
+  if (event.relatedMessages && event.relatedMessages.length > 0) {
+    let relatedChanged = false
+    const mapped = event.relatedMessages.map((related) => {
+      const scoped = scopeMessageResourcePiiForRecipient(
+        related,
+        recipientUserId,
+        ownerByAuthorId,
+        attachmentPiiOwnerById,
+      )
+      if (scoped !== related) relatedChanged = true
+      return scoped
+    })
+    if (relatedChanged) nextRelated = mapped
+  }
+
+  if (nextMessage === event.message && nextRelated === event.relatedMessages) {
+    return event
+  }
+  return {
+    ...event,
+    message: nextMessage,
+    ...(nextRelated !== undefined ? { relatedMessages: nextRelated } : {}),
+  }
+}
+
 export async function handleMessageDelivery(
   { request, env, url, traceId, log }: RouterContext,
 ): Promise<Response | null> {
@@ -131,11 +226,63 @@ export async function handleMessageDelivery(
   const bundles = new Map<string, BundleItem[]>()
 
   if (batch.contentUserIds.length > 0) {
-    const preparedMessageItem: BundleItem = {
-      kind: "prepared",
-      result: prepareCommunityDeliveryEvent(batch.messageEvent, batch.communityContract),
+    if (!messageEventHasPiiRedactions(batch.messageEvent)) {
+      const preparedMessageItem: BundleItem = {
+        kind: "prepared",
+        result: prepareCommunityDeliveryEvent(batch.messageEvent, batch.communityContract),
+      }
+      for (const userId of batch.contentUserIds) addBundleItem(bundles, userId, preparedMessageItem)
+    } else {
+      const ownerByAuthorId = new Map<string, string>()
+      for (const profile of batch.messageEvent.profiles) {
+        if (profile.ownerUserId) ownerByAuthorId.set(profile.id, profile.ownerUserId)
+      }
+      const privilegedOwnerIds = new Set<string>()
+      const collectPrivilegedOwners = (msg: PiiScopableMessage) => {
+        if (hasPiiRedactionsEmbed(msg.embeds)) {
+          const ownerId = ownerByAuthorId.get(msg.authorId)
+          if (ownerId) privilegedOwnerIds.add(ownerId)
+        }
+        for (const att of msg.attachments) {
+          if (att.piiFilters === undefined && att.piiBotId === undefined) continue
+          const ownerId = resolveAttachmentPiiOwner(att, ownerByAuthorId, batch.attachmentPiiOwnerById)
+          if (ownerId) privilegedOwnerIds.add(ownerId)
+        }
+      }
+      collectPrivilegedOwners(batch.messageEvent.message)
+      for (const related of batch.messageEvent.relatedMessages ?? []) {
+        collectPrivilegedOwners(related)
+      }
+      let strippedMessageItem: BundleItem | null = null
+      for (const userId of batch.contentUserIds) {
+        if (privilegedOwnerIds.has(userId)) {
+          const ownerEvent = scopeMessageEventPiiForRecipient(
+            batch.messageEvent,
+            userId,
+            ownerByAuthorId,
+            batch.attachmentPiiOwnerById,
+          )
+          addBundleItem(bundles, userId, {
+            kind: "prepared",
+            result: prepareCommunityDeliveryEvent(ownerEvent, batch.communityContract),
+          })
+        } else {
+          strippedMessageItem ??= {
+            kind: "prepared",
+            result: prepareCommunityDeliveryEvent(
+              scopeMessageEventPiiForRecipient(
+                batch.messageEvent,
+                null,
+                ownerByAuthorId,
+                batch.attachmentPiiOwnerById,
+              ),
+              batch.communityContract,
+            ),
+          }
+          addBundleItem(bundles, userId, strippedMessageItem)
+        }
+      }
     }
-    for (const userId of batch.contentUserIds) addBundleItem(bundles, userId, preparedMessageItem)
   }
   for (const userId of batch.unreadPlainUserIds) {
     addEvent(bundles, userId, {
@@ -159,6 +306,19 @@ export async function handleMessageDelivery(
         ? { railChannelId: batch.messageEvent.parentChannelId ?? batch.messageEvent.channelId }
         : {}),
       isMention: true,
+    })
+  }
+  for (const userId of batch.unreadPassiveUserIds ?? []) {
+    addEvent(bundles, userId, {
+      type: WS_EVENTS.UNREAD_BUMP,
+      userId,
+      channelId: batch.messageEvent.channelId,
+      ...(batch.messageEvent.serverId ? { serverId: batch.messageEvent.serverId } : {}),
+      ...(batch.messageEvent.serverId
+        ? { railChannelId: batch.messageEvent.parentChannelId ?? batch.messageEvent.channelId }
+        : {}),
+      isMention: false,
+      passive: true,
     })
   }
   const unreadMentionUsers = new Set(batch.unreadMentionUserIds)

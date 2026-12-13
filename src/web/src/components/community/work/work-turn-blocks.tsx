@@ -7,111 +7,84 @@ import { AlertCircle, Brain, Check, ChevronRight, FileText, Pencil, RotateCcw, S
 import { MessageBody } from "@/components/community/messages/markdown/message-body"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { useWorkElapsedNow } from "@/hooks/community/use-work-threads"
 import { useExpandRevealMotion } from "@/hooks/use-surface-continuity-motion"
+import type { Attachment } from "@/lib/community/models/message"
+import {
+  extractLiveThoughtLine,
+  formatLiveToolStatus,
+  formatToolDisplayTarget,
+  formatTurnDuration,
+  partitionTurnBlocks,
+} from "@/lib/community/work/work-turn-presentation"
 import { FLIGHT_EASE } from "@/lib/motion/lightbox-flight"
 import { cn } from "@/lib/utils"
-import { formatDurationMs, WorkRunningBars } from "./work-running-bars"
+import { WorkRunningBars } from "./work-running-bars"
 import { useWorkTurnRetry } from "./work-turn-retry-context"
 
-const LONG_REASONING_CHARS = 240
-const MUTED_ROW_BTN = "flex min-h-11 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-5 sm:min-h-0 sm:py-0"
+const MUTED_ROW_BTN = "flex min-h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-5 sm:min-h-0 sm:py-0"
 
-function summarizeToolCalls(calls: readonly WorkToolCallBlock[]) {
-  let reads = 0, searches = 0, edits = 0, commands = 0, others = 0
-  let added = 0, removed = 0, totalMs = 0, hasDuration = false, errorCount = 0
-  for (const call of calls) {
-    if (call.status === "error") errorCount += 1
-    if (call.durationMs != null && call.durationMs >= 0) { totalMs += call.durationMs; hasDuration = true }
-    if (call.category === "read") reads += 1
-    else if (call.category === "search") searches += 1
-    else if (call.category === "edit") { edits += 1; added += call.diff?.added ?? 0; removed += call.diff?.removed ?? 0 }
-    else if (call.category === "command") commands += 1
-    else others += 1
-  }
-  const parts: string[] = []
-  if (reads) parts.push(`Read ${reads}`)
-  if (searches) parts.push(`Searched ${searches}`)
-  if (edits) parts.push(`Edited ${edits}`)
-  if (commands) parts.push(`Ran ${commands}`)
-  if (others) parts.push(`Tools ${others}`)
-  return { parts, added, removed, errorCount, duration: hasDuration ? formatDurationMs(totalMs) : null }
+function hasActiveTextSelection(): boolean {
+  return typeof window !== "undefined" && Boolean(window.getSelection()?.toString().trim())
 }
 
-type TurnSegment =
-  | { kind: "reasoning"; text: string; isLast: boolean }
-  | { kind: "text"; text: string; index: number }
-  | { kind: "tool_group"; calls: WorkToolCallBlock[]; key: string }
-
-function groupTurnSegments(blocks: readonly WorkTurnBlock[]): TurnSegment[] {
-  const segments: TurnSegment[] = []
-  for (let i = 0; i < blocks.length; i += 1) {
-    const block = blocks[i]!
-    if (block.kind === "tool_call") {
-      const prev = segments.at(-1)
-      if (prev?.kind === "tool_group") prev.calls.push(block)
-      else segments.push({ kind: "tool_group", calls: [block], key: `tg-${block.callId}` })
-    } else if (block.kind === "reasoning") {
-      segments.push({ kind: "reasoning", text: block.text, isLast: i === blocks.length - 1 })
-    } else {
-      segments.push({ kind: "text", text: block.text, index: i })
-    }
-  }
-  return segments
+function toolActionVerb(category: WorkToolCallBlock["category"], isRunning: boolean, fallbackName: string): string {
+  if (category === "edit") return isRunning ? "Editing" : "Edited"
+  if (category === "command") return isRunning ? "Running" : "Ran"
+  if (category === "read") return isRunning ? "Reading" : "Read"
+  if (category === "search") return isRunning ? "Searching" : "Searched"
+  return fallbackName
 }
 
-const ReasoningBlock = memo(function ReasoningBlock({ text, streaming }: { text: string; streaming?: boolean }) {
-  const isLong = text.length > LONG_REASONING_CHARS
-  const [expanded, setExpanded] = useState(false)
-  const [collapsed, setCollapsed] = useState(false)
-  const bodyRef = useRef<HTMLDivElement | null>(null)
-  useExpandRevealMotion({ ref: bodyRef, open: !collapsed, durationMs: 180, easing: FLIGHT_EASE })
+function toolCategoryIcon(category: WorkToolCallBlock["category"]) {
+  if (category === "edit") return Pencil
+  if (category === "command") return Terminal
+  if (category === "read") return FileText
+  if (category === "search") return Search
+  return Wrench
+}
 
-  return (
-    <div data-slot="work-reasoning" className="flex min-w-0 flex-col items-start">
-      <button type="button" aria-expanded={!collapsed} onClick={() => setCollapsed((v) => !v)} className={cn(MUTED_ROW_BTN, "-mx-1")}>
-        <span className="flex size-3.5 shrink-0 items-center justify-center">
-          {streaming ? <WorkRunningBars size="sm" /> : <Brain className="size-3.5 text-muted-foreground/65" />}
-        </span>
-        <span className="font-medium">{streaming ? "Thinking" : "Thought"}</span>
-        <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground/65 transition-transform duration-180 ease-continuity motion-reduce:transition-none", !collapsed && "rotate-90")} />
-      </button>
-      {!collapsed && text.trim() && (
-        <div ref={bodyRef} className="mt-0.5 ml-[6.5px] min-w-0 self-stretch border-l border-border/70 pl-3 text-xs leading-relaxed text-muted-foreground">
-          <div className={cn("min-w-0 max-w-[72ch] whitespace-pre-wrap wrap-break-word", isLong && !expanded && !streaming && "line-clamp-3")}>{text}</div>
-          {isLong && !streaming && (
-            <button type="button" onClick={() => setExpanded((v) => !v)} className="mt-1 inline-flex min-h-11 items-center py-2 text-xs font-medium text-muted-foreground/80 transition-colors hover:text-foreground sm:min-h-0 sm:py-0">
-              {expanded ? "Show less" : "Show full thought"}
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  )
-})
+function summarizeWorkTrace(workBlocks: readonly WorkTurnBlock[]) {
+  let toolCount = 0
+  let lastRunningTool: WorkToolCallBlock | null = null
+  const failedToolCalls: WorkToolCallBlock[] = []
 
-const ToolCallRow = memo(function ToolCallRow({ block }: { block: WorkToolCallBlock }) {
+  for (const block of workBlocks) {
+    if (block.kind !== "tool_call") continue
+    toolCount += 1
+    if (block.status === "running") lastRunningTool = block
+    if (block.status === "error") failedToolCalls.push(block)
+  }
+
+  return {
+    toolCount,
+    failedToolCalls,
+    lastRunningTool,
+    hasRunningTool: lastRunningTool !== null,
+    lastBlock: workBlocks.at(-1) ?? null,
+  }
+}
+
+const ToolCallRow = memo(function ToolCallRow({
+  block,
+  workspaceCwd,
+}: {
+  block: WorkToolCallBlock
+  workspaceCwd?: string | null
+}) {
   const [open, setOpen] = useState(false)
+  const [hasOpened, setHasOpened] = useState(false)
   const detailRef = useRef<HTMLDivElement | null>(null)
   const isRunning = block.status === "running"
   const isError = block.status === "error"
-  const duration = formatDurationMs(block.durationMs)
   const hasDetail = Boolean(block.diff?.preview || block.outputPreview || (block.category === "command" && block.target))
   useExpandRevealMotion({ ref: detailRef, open: open && hasDetail, durationMs: 180, easing: FLIGHT_EASE })
-  const Icon =
-    block.category === "edit" ? Pencil
-    : block.category === "command" ? Terminal
-    : block.category === "read" ? FileText
-    : block.category === "search" ? Search
-    : Wrench
-  const verb =
-    block.category === "edit" ? (isRunning ? "Editing" : "Edited")
-    : block.category === "command" ? (isRunning ? "Running" : "Ran")
-    : block.category === "read" ? (isRunning ? "Reading" : "Read")
-    : block.category === "search" ? (isRunning ? "Searching" : "Searched")
-    : block.name
+  const Icon = toolCategoryIcon(block.category)
+  const verb = toolActionVerb(block.category, isRunning, block.name)
+  const displayTarget = formatToolDisplayTarget(block, workspaceCwd)
   const diffLines = useMemo(
-    () => (open && block.diff?.preview ? block.diff.preview.split("\n") : null),
-    [open, block.diff?.preview],
+    () => (hasOpened && block.diff?.preview ? block.diff.preview.split("\n") : null),
+    [hasOpened, block.diff?.preview],
   )
 
   return (
@@ -120,10 +93,14 @@ const ToolCallRow = memo(function ToolCallRow({ block }: { block: WorkToolCallBl
         type="button"
         disabled={!hasDetail}
         aria-expanded={hasDetail ? open : undefined}
-        onClick={() => { if (hasDetail) setOpen((v) => !v) }}
+        onClick={() => {
+          if (!hasDetail || hasActiveTextSelection()) return
+          if (!hasOpened) setHasOpened(true)
+          setOpen((v) => !v)
+        }}
         className={cn(
           MUTED_ROW_BTN,
-          "-mx-1",
+          "group/tool -mx-1 w-fit",
           !hasDetail && "cursor-default hover:bg-transparent hover:text-muted-foreground",
         )}
       >
@@ -133,7 +110,11 @@ const ToolCallRow = memo(function ToolCallRow({ block }: { block: WorkToolCallBl
             : <Icon className="size-3.5 text-muted-foreground/65" />}
         </span>
         <span className={cn("shrink-0 whitespace-nowrap font-medium", isError ? "text-destructive" : "text-muted-foreground")}>{verb}</span>
-        {block.target && <span className="min-w-0 truncate font-mono text-muted-foreground/90" title={block.target}>{block.target}</span>}
+        {displayTarget && (
+          <span className="min-w-0 truncate font-mono text-muted-foreground/90" title={block.target}>
+            {displayTarget}
+          </span>
+        )}
         {block.category === "edit" && block.diff && (block.diff.added || block.diff.removed) ? (
           <span className="shrink-0 whitespace-nowrap font-mono tabular-nums">
             {Boolean(block.diff.added) && <span className="text-(--status-online)">+{block.diff.added}</span>}{" "}
@@ -145,147 +126,254 @@ const ToolCallRow = memo(function ToolCallRow({ block }: { block: WorkToolCallBl
             {isError ? "Failed" : <Check className="size-3" />}
           </span>
         )}
-        {duration && <span className="shrink-0 whitespace-nowrap font-mono tabular-nums text-muted-foreground/75">{duration}</span>}
-        {hasDetail && <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground/65 transition-transform duration-180 ease-continuity motion-reduce:transition-none", open && "rotate-90")} />}
+        {hasDetail && (
+          <ChevronRight
+            className={cn(
+              "size-3 shrink-0 text-muted-foreground/65 transition duration-180 ease-continuity motion-reduce:transition-none",
+              open
+                ? "rotate-90 opacity-100"
+                : "opacity-0 group-hover/tool:opacity-100 group-focus-visible/tool:opacity-100 pointer-coarse:opacity-100",
+            )}
+          />
+        )}
       </button>
 
-      {open && hasDetail && (
-        <div ref={detailRef} className="mt-1 min-w-0 overflow-hidden rounded-xl border border-border/75 bg-card">
-          {diffLines ? (
-            <div data-swipe-ignore="" className="min-w-0 overflow-x-auto scrollbar-none py-1 font-mono text-xs leading-5">
-              {diffLines.map((line, idx) => {
-                const isRemove = line.startsWith("-") && !line.startsWith("---")
-                const isAdd = line.startsWith("+") && !line.startsWith("+++")
-                return (
-                  <div
-                    key={idx}
-                    data-diff-line={isRemove ? "remove" : isAdd ? "add" : "context"}
-                    className={cn(
-                      "px-2.5 py-0.5 whitespace-pre-wrap wrap-break-word",
-                      isRemove && "bg-destructive/12 text-destructive dark:bg-destructive/22",
-                      isAdd && "bg-(--status-online)/12 text-foreground dark:bg-(--status-online)/20",
-                      !isRemove && !isAdd && "text-foreground/75 dark:text-foreground/85",
-                    )}
-                  >
-                    {line}
-                  </div>
-                )
-              })}
-            </div>
-          ) : block.category === "command" ? (
-            <div className="min-w-0 space-y-1.5 p-2">
-              {block.target && <div data-slot="command-block" className="min-w-0 font-mono text-xs leading-relaxed"><code className="block whitespace-pre-wrap wrap-break-word">{block.target}</code></div>}
-              {block.outputPreview && (
-                <ScrollArea className="max-h-48 min-w-0 rounded bg-muted/40">
-                  <pre className={cn("p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-break-word", isError ? "text-destructive" : "text-muted-foreground")}>{block.outputPreview}</pre>
+      {hasOpened && hasDetail && (
+        <div
+          data-open={open ? "true" : "false"}
+          aria-hidden={!open || undefined}
+          inert={!open || undefined}
+          className="alook-work-expand-grid min-w-0"
+        >
+          <div className="alook-work-expand-inner">
+            <div ref={detailRef} className="mt-1 min-w-0 overflow-hidden rounded-xl border border-border/75 bg-card">
+              {diffLines ? (
+                <div data-swipe-ignore="" className="min-w-0 overflow-x-auto scrollbar-none py-1 font-mono text-xs leading-5">
+                  {diffLines.map((line, idx) => {
+                    const isRemove = line.startsWith("-") && !line.startsWith("---")
+                    const isAdd = line.startsWith("+") && !line.startsWith("+++")
+                    return (
+                      <div
+                        key={idx}
+                        data-diff-line={isRemove ? "remove" : isAdd ? "add" : "context"}
+                        className={cn(
+                          "px-2.5 py-0.5 whitespace-pre-wrap wrap-break-word",
+                          isRemove && "bg-destructive/12 text-destructive dark:bg-destructive/22",
+                          isAdd && "bg-(--status-online)/12 text-foreground dark:bg-(--status-online)/20",
+                          !isRemove && !isAdd && "text-foreground/75 dark:text-foreground/85",
+                        )}
+                      >
+                        {line}
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : block.category === "command" ? (
+                <div className="min-w-0 space-y-1.5 p-2">
+                  {block.target && <div data-slot="command-block" className="min-w-0 font-mono text-xs leading-relaxed"><code className="block whitespace-pre-wrap wrap-break-word">{block.target}</code></div>}
+                  {block.outputPreview && (
+                    <ScrollArea className="max-h-48 min-w-0 rounded bg-muted/40">
+                      <pre className={cn("p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-break-word", isError ? "text-destructive" : "text-muted-foreground")}>{block.outputPreview}</pre>
+                    </ScrollArea>
+                  )}
+                </div>
+              ) : block.outputPreview ? (
+                <ScrollArea className="max-h-48 min-w-0">
+                  <pre className="p-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-break-word text-muted-foreground">{block.outputPreview}</pre>
                 </ScrollArea>
-              )}
+              ) : null}
             </div>
-          ) : block.outputPreview ? (
-            <ScrollArea className="max-h-48 min-w-0">
-              <pre className="p-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-break-word text-muted-foreground">{block.outputPreview}</pre>
-            </ScrollArea>
-          ) : null}
+          </div>
         </div>
       )}
     </div>
   )
 })
 
-function areToolCallGroupPropsEqual(
-  prev: { calls: readonly WorkToolCallBlock[] },
-  next: { calls: readonly WorkToolCallBlock[] },
-): boolean {
-  if (prev.calls === next.calls) return true
-  if (prev.calls.length !== next.calls.length) return false
-  for (let i = 0; i < prev.calls.length; i += 1) {
-    if (prev.calls[i] !== next.calls[i]) return false
-  }
-  return true
-}
-
-const ToolCallGroup = memo(function ToolCallGroup({ calls }: { calls: readonly WorkToolCallBlock[] }) {
+const WorkTurnTraceFold = memo(function WorkTurnTraceFold({
+  messageId,
+  workBlocks,
+  streaming,
+  hasFinalText,
+  durationMs,
+  startedAtMs,
+  workspaceCwd,
+}: {
+  messageId: string
+  workBlocks: readonly WorkTurnBlock[]
+  streaming: boolean
+  hasFinalText: boolean
+  durationMs?: number | null
+  startedAtMs?: number | null
+  workspaceCwd?: string | null
+}) {
   const [expanded, setExpanded] = useState(false)
+  const [hasExpanded, setHasExpanded] = useState(false)
   const listRef = useRef<HTMLDivElement | null>(null)
-  const runningCalls = useMemo(() => calls.filter((c) => c.status === "running"), [calls])
-  const completedCalls = useMemo(() => calls.filter((c) => c.status !== "running"), [calls])
+  const summary = useMemo(() => summarizeWorkTrace(workBlocks), [workBlocks])
+  const isWorkActive = streaming && (!hasFinalText || summary.hasRunningTool)
+  const needsLiveDuration = streaming && !isWorkActive && durationMs == null && startedAtMs != null
+  const liveNowMs = useWorkElapsedNow(needsLiveDuration)
+  const effectiveDurationMs =
+    durationMs ?? (needsLiveDuration ? Math.max(0, liveNowMs - startedAtMs) : null)
+  const formattedDuration = formatTurnDuration(effectiveDurationMs)
+
   useExpandRevealMotion({
     ref: listRef,
     open: expanded,
-    enabled: calls.length > 1,
     durationMs: 180,
     easing: FLIGHT_EASE,
   })
 
-  if (calls.length === 1) return <ToolCallRow block={calls[0]!} />
+  const liveStatus = useMemo(() => {
+    if (!isWorkActive) return null
+    if (summary.lastRunningTool) {
+      return {
+        Icon: toolCategoryIcon(summary.lastRunningTool.category),
+        label: formatLiveToolStatus(summary.lastRunningTool, workspaceCwd),
+      }
+    }
+    if (summary.lastBlock?.kind === "reasoning") {
+      return {
+        Icon: Brain,
+        label: extractLiveThoughtLine(summary.lastBlock.text) ?? "Thinking…",
+      }
+    }
+    return {
+      Icon: Brain,
+      label: "Thinking…",
+    }
+  }, [isWorkActive, summary.lastBlock, summary.lastRunningTool, workspaceCwd])
 
-  const summaryCalls = runningCalls.length > 0 ? completedCalls : calls
-  const summary = summaryCalls.length > 0 ? summarizeToolCalls(summaryCalls) : null
+  const settledLabel =
+    summary.toolCount === 0
+      ? (formattedDuration ? `Thought for ${formattedDuration}` : "Thought")
+      : (formattedDuration ? `Worked for ${formattedDuration}` : "Worked")
+
+  const LiveIcon = liveStatus?.Icon ?? Brain
 
   return (
-    <div data-slot="work-tool-group" className="flex min-w-0 flex-col gap-0.5">
-      {summary && (
-        <>
-          <button
-            type="button"
-            data-testid={runningCalls.length === 0 ? "work-tool-group-toggle" : undefined}
-            aria-expanded={expanded}
-            onClick={() => setExpanded((v) => !v)}
-            className={cn(MUTED_ROW_BTN, "-mx-1")}
-          >
-            <span className="flex size-3.5 shrink-0 items-center justify-center">
-              <Wrench className="size-3.5 text-muted-foreground/65" />
-            </span>
-            <span className={cn("shrink-0 whitespace-nowrap font-medium", summary.errorCount > 0 ? "text-destructive" : "text-muted-foreground")}>
-              {summaryCalls.length} {summaryCalls.length === 1 ? "step" : "steps"}
-            </span>
-            {summary.parts.length > 0 && (
-              <>
-                <span aria-hidden="true" className="shrink-0 text-muted-foreground/45">·</span>
-                <span className="min-w-0 truncate">{summary.parts.join(", ")}</span>
-              </>
-            )}
-            {summary.added || summary.removed ? (
-              <>
-                <span aria-hidden="true" className="shrink-0 text-muted-foreground/45">·</span>
-                <span className="shrink-0 whitespace-nowrap font-mono tabular-nums">
-                  {Boolean(summary.added) && <span className="text-(--status-online)">+{summary.added}</span>}{" "}
-                  {Boolean(summary.removed) && <span className="text-destructive">−{summary.removed}</span>}
-                </span>
-              </>
-            ) : null}
-            {summary.errorCount > 0 && (
-              <>
-                <span aria-hidden="true" className="shrink-0 text-muted-foreground/45">·</span>
-                <span className="shrink-0 whitespace-nowrap text-destructive">{summary.errorCount} failed</span>
-              </>
-            )}
-            {summary.duration && (
-              <>
-                <span aria-hidden="true" className="shrink-0 text-muted-foreground/45">·</span>
-                <span className="shrink-0 whitespace-nowrap font-mono tabular-nums text-muted-foreground/75">{summary.duration}</span>
-              </>
-            )}
-            <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground/65 transition-transform duration-180 ease-continuity motion-reduce:transition-none", expanded && "rotate-90")} />
-          </button>
-          {expanded && (
-            <div ref={listRef} className="mt-0.5 ml-[6.5px] flex min-w-0 flex-col gap-0.5 border-l border-border/60 pl-3">
-              {summaryCalls.map((call) => <ToolCallRow key={call.callId} block={call} />)}
-            </div>
+    <div data-slot="work-turn-fold" className={cn("flex min-w-0 flex-col", streaming && "alook-work-block-enter")}>
+      <button
+        type="button"
+        data-testid="work-turn-fold-toggle"
+        aria-expanded={expanded}
+        onClick={() => {
+          if (hasActiveTextSelection()) return
+          if (!hasExpanded) setHasExpanded(true)
+          setExpanded((v) => !v)
+        }}
+        className={cn(MUTED_ROW_BTN, "-mx-1 w-fit max-w-full")}
+      >
+        <span className="flex size-3.5 shrink-0 items-center justify-center">
+          {liveStatus ? (
+            <LiveIcon className="size-3.5 text-muted-foreground/75" />
+          ) : summary.toolCount === 0 ? (
+            <Brain className="size-3.5 text-muted-foreground/65" />
+          ) : (
+            <Wrench className="size-3.5 text-muted-foreground/65" />
           )}
-        </>
+        </span>
+
+        {liveStatus ? (
+          <span
+            data-slot="work-live-ticker"
+            title={liveStatus.label}
+            className="alook-work-shimmer min-w-0 truncate font-medium"
+          >
+            {liveStatus.label}
+          </span>
+        ) : (
+          <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground">
+            {settledLabel}
+          </span>
+        )}
+
+        <ChevronRight
+          className={cn(
+            "size-3 shrink-0 text-muted-foreground/65 transition-transform duration-180 ease-continuity motion-reduce:transition-none",
+            expanded && "rotate-90",
+          )}
+        />
+      </button>
+
+      {!expanded && summary.failedToolCalls.length > 0 && (
+        <div data-slot="work-failed-tools" className="mt-1 flex min-w-0 flex-col gap-0.5">
+          {summary.failedToolCalls.map((call) => (
+            <ToolCallRow key={call.callId} block={call} workspaceCwd={workspaceCwd} />
+          ))}
+        </div>
       )}
-      {runningCalls.map((call) => <ToolCallRow key={call.callId} block={call} />)}
+
+      {hasExpanded && (
+        <div
+          data-open={expanded ? "true" : "false"}
+          aria-hidden={!expanded || undefined}
+          inert={!expanded || undefined}
+          className="alook-work-expand-grid min-w-0"
+        >
+          <div className="alook-work-expand-inner">
+            <div ref={listRef} className="mt-1 ml-[6.5px] min-w-0 border-l border-border/60 pl-3">
+              <ScrollArea
+                className="min-w-0 overflow-hidden"
+                viewportClassName="max-h-72 overscroll-contain scroll-fade-y scroll-fade-4"
+                contentClassName="flex min-w-0 flex-col gap-1 sm:gap-1.5"
+              >
+                {workBlocks.map((block, idx) => {
+                  if (block.kind === "tool_call") {
+                    return <ToolCallRow key={block.callId} block={block} workspaceCwd={workspaceCwd} />
+                  }
+                  if (block.kind === "reasoning") {
+                    const isLiveReasoning = isWorkActive && idx === workBlocks.length - 1
+                    if (!block.text.trim() && !isLiveReasoning) return null
+                    return (
+                      <div key={`r-${idx}`} data-slot="work-reasoning" className="flex min-w-0 flex-col gap-0.5">
+                        <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground/80">
+                          <span className="flex size-3.5 shrink-0 items-center justify-center">
+                            <Brain className="size-3.5 text-muted-foreground/65" />
+                          </span>
+                          <span className={cn(isLiveReasoning && "alook-work-shimmer")}>
+                            {isLiveReasoning ? "Thinking" : "Thought"}
+                          </span>
+                        </div>
+                        {block.text.trim() && (
+                          <div data-work-prose="" className="min-w-0 text-xs leading-relaxed text-muted-foreground">
+                            <MessageBody
+                              text={block.text}
+                              messageId={`${messageId}:reasoning:${idx}`}
+                              streaming={isLiveReasoning}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )
+                  }
+                  if (!block.text.trim()) return null
+                  return (
+                    <div key={`n-${idx}`} data-slot="work-intermediate-note" data-work-prose="" className="min-w-0 text-xs leading-relaxed text-muted-foreground">
+                      <MessageBody text={block.text} messageId={`${messageId}:note:${idx}`} streaming={false} />
+                    </div>
+                  )
+                })}
+              </ScrollArea>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
-}, areToolCallGroupPropsEqual)
+})
 
 export const WorkTurnBlocks = memo(function WorkTurnBlocks({
   messageId,
   blocks,
+  attachments,
   fallbackText,
   status,
   error,
+  durationMs,
+  startedAtMs,
+  workspaceCwd,
   streaming = false,
   phaseLabel,
   onRetry,
@@ -294,9 +382,13 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
 }: {
   messageId: string
   blocks: readonly WorkTurnBlock[]
+  attachments?: readonly Attachment[]
   fallbackText?: string
   status?: WorkTurnTerminalStatus
   error?: string | null
+  durationMs?: number | null
+  startedAtMs?: number | null
+  workspaceCwd?: string | null
   streaming?: boolean
   phaseLabel?: string
   onRetry?: () => void
@@ -304,35 +396,63 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
   retryDisabledReason?: string
 }) {
   const retryContext = useWorkTurnRetry()
-  const segments = useMemo(() => groupTurnSegments(blocks), [blocks])
-  const showTopStreamingRow = streaming && blocks.length === 0
+  const { workBlocks, finalTextBlocks } = useMemo(() => partitionTurnBlocks(blocks), [blocks])
+  const showTopStreamingRow = streaming && blocks.length === 0 && !fallbackText
   const effectiveOnRetry = onRetry ?? (retryContext && retryContext.retryableMessageId === messageId ? retryContext.onRetry : undefined)
   const effectiveRetryDisabled = onRetry ? retryDisabled : Boolean(retryContext?.disabled)
   const effectiveRetryDisabledReason = onRetry ? retryDisabledReason : retryContext?.disabledReason
+  const effectiveWorkspaceCwd = workspaceCwd ?? retryContext?.workspaceCwd ?? null
+  const formattedTurnDuration = formatTurnDuration(durationMs)
 
   return (
     <div className="flex min-w-0 flex-col gap-1.5 pt-0.5">
       {showTopStreamingRow && (
-        <div data-slot="work-turn-streaming" className="flex min-h-7 items-center gap-1.5 text-xs text-muted-foreground sm:h-5 sm:min-h-0">
-          <span className="flex size-3.5 shrink-0 items-center justify-center"><WorkRunningBars size="sm" /></span>
-          <span className="min-w-0 truncate">{phaseLabel ?? "Streaming…"}</span>
-        </div>
+        phaseLabel ? (
+          <div
+            data-slot="work-turn-streaming"
+            data-testid="work-turn-streaming"
+            role="status"
+            className="flex min-h-7 items-center gap-1.5 text-xs text-muted-foreground sm:h-5 sm:min-h-0"
+          >
+            <span className="min-w-0 truncate">{phaseLabel}</span>
+          </div>
+        ) : (
+          <span
+            data-slot="work-turn-streaming"
+            data-testid="work-turn-streaming"
+            role="status"
+            className="sr-only"
+          >
+            Working
+          </span>
+        )
       )}
-      {segments.length === 0 && fallbackText ? (
-        <div className="min-w-0 max-w-[72ch]">
-          <MessageBody text={fallbackText} messageId={messageId} streaming={streaming} />
+      {workBlocks.length > 0 && (
+        <WorkTurnTraceFold
+          messageId={messageId}
+          workBlocks={workBlocks}
+          streaming={streaming}
+          hasFinalText={finalTextBlocks.length > 0}
+          durationMs={durationMs}
+          startedAtMs={startedAtMs}
+          workspaceCwd={effectiveWorkspaceCwd}
+        />
+      )}
+      {workBlocks.length === 0 && finalTextBlocks.length === 0 && fallbackText ? (
+        <div data-work-prose="" className={cn("min-w-0", streaming && "alook-work-block-enter")}>
+          <MessageBody text={fallbackText} messageId={messageId} attachments={attachments} streaming={streaming} />
         </div>
       ) : (
-        segments.map((seg, idx) => {
-          if (seg.kind === "reasoning") return <ReasoningBlock key={`r-${idx}`} text={seg.text} streaming={streaming && seg.isLast} />
-          if (seg.kind === "tool_group") return <ToolCallGroup key={seg.key} calls={seg.calls} />
-          if (!seg.text.trim()) return null
-          return (
-            <div key={`x-${seg.index}`} className="min-w-0 max-w-[72ch]">
-              <MessageBody text={seg.text} messageId={`${messageId}:${seg.index}`} streaming={streaming && idx === segments.length - 1} />
-            </div>
-          )
-        })
+        finalTextBlocks.map((seg, idx) => (
+          <div key={`x-${seg.index}`} data-work-prose="" className={cn("min-w-0", streaming && "alook-work-block-enter")}>
+            <MessageBody
+              text={seg.text}
+              messageId={`${messageId}:${seg.index}`}
+              attachments={attachments}
+              streaming={streaming && idx === finalTextBlocks.length - 1}
+            />
+          </div>
+        ))
       )}
       {status === "failed" && (
         <div
@@ -359,7 +479,7 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
               title={effectiveRetryDisabled ? (effectiveRetryDisabledReason ?? "Machine offline") : "Retry last prompt"}
               data-testid="work-turn-retry-button"
               onClick={effectiveOnRetry}
-              className="min-h-11 shrink-0 gap-1 px-2.5 text-xs sm:min-h-7"
+              className="min-h-8 shrink-0 gap-1 px-2.5 text-xs sm:min-h-7"
             >
               <RotateCcw className="size-3" aria-hidden="true" />
               <span>Retry</span>
@@ -367,7 +487,12 @@ export const WorkTurnBlocks = memo(function WorkTurnBlocks({
           )}
         </div>
       )}
-      {status === "interrupted" && <div data-slot="work-turn-interrupted" className="flex min-h-7 items-center gap-1.5 text-xs text-muted-foreground sm:h-5 sm:min-h-0"><SquareSlash className="size-3.5 shrink-0 text-muted-foreground/65" /><span>Stopped</span></div>}
+      {status === "interrupted" && (
+        <div data-slot="work-turn-interrupted" className="flex min-h-7 items-center gap-1.5 text-xs text-muted-foreground sm:h-5 sm:min-h-0">
+          <SquareSlash className="size-3.5 shrink-0 text-muted-foreground/65" />
+          <span>{formattedTurnDuration ? `Stopped after ${formattedTurnDuration}` : "Stopped"}</span>
+        </div>
+      )}
     </div>
   )
 })

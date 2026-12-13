@@ -13,6 +13,7 @@ import {
   useVirtualizerOrderMeasure,
 } from "@/hooks/community/virtualizer-react-options"
 import { useWorkSidebarDragZoneVisibility } from "@/hooks/community/use-work-threads-dnd"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { useTransientRevealScope } from "@/hooks/use-surface-continuity-motion"
 import {
   buildWorkSidebarFlatItems,
@@ -23,6 +24,7 @@ import { cn } from "@/lib/utils"
 import {
   ArchivedDropZoneRow,
   ArchivedSectionHeaderRow,
+  DraftThreadRow,
   PinnedDropZoneRow,
   PinnedSectionHeaderRow,
   ProjectHeaderRow,
@@ -44,6 +46,8 @@ export type WorkThreadsSidebarVirtualListProps = {
   archivedThreads: readonly WorkThreadSummary[]
   projectsCount: number
   activeChannelId: string | null
+  activeDraftProjectId?: string | null
+  activeDraftInScratch?: boolean
   unreadChannelIds: ReadonlySet<string>
   machineMap: ReadonlyMap<string, ReturnType<typeof useMachines>["machines"][number]>
   hasDefaultMachine: boolean
@@ -72,6 +76,7 @@ export type WorkThreadsSidebarVirtualListProps = {
 
 export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualListProps) {
   const { isProjectCollapsed, onToggleCollapse } = props
+  const isMobile = useIsMobile()
   const { isDraggingActiveThread, isDraggingUnpinnedActiveThread, activeDragFlatKey } =
     useWorkSidebarDragZoneVisibility()
   const {
@@ -107,6 +112,8 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
         archivedThreads: props.archivedThreads,
         projectsCount: props.projectsCount,
         activeChannelId: props.activeChannelId,
+        activeDraftProjectId: props.activeDraftProjectId ?? null,
+        activeDraftInScratch: props.activeDraftInScratch ?? false,
         unreadChannelIds: props.unreadChannelIds,
         filtering: props.filtering,
         scratchExpanded: props.scratchExpanded,
@@ -118,6 +125,8 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
       }),
     [
       props.activeChannelId,
+      props.activeDraftInScratch,
+      props.activeDraftProjectId,
       props.archivedThreads,
       props.expandedCaps,
       props.filtering,
@@ -142,11 +151,14 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
   const estimateSize = useCallback(
     (index: number) => {
       const item = flatItems[index]
-      return item ? estimateWorkSidebarItemSize(item, props.multiMachine) : 32
+      return item ? estimateWorkSidebarItemSize(item, props.multiMachine, isMobile) : (isMobile ? 38 : 32)
     },
-    [flatItems, props.multiMachine],
+    [flatItems, isMobile, props.multiMachine],
   )
-  const orderKey = useMemo(() => flatItems.map((item) => item.key).join(","), [flatItems])
+  const orderKey = useMemo(
+    () => `${isMobile ? "m" : "d"}:${flatItems.map((item) => item.key).join(",")}`,
+    [flatItems, isMobile],
+  )
   const draggedIndex = useMemo(
     () => (activeDragFlatKey ? flatItems.findIndex((item) => item.key === activeDragFlatKey) : -1),
     [activeDragFlatKey, flatItems],
@@ -244,10 +256,10 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
             <button
               type="button"
               onClick={props.onOpenAddProject}
-              className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground sm:min-h-8"
+              className="flex min-h-9 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground sm:min-h-8"
             >
               <FolderPlus className="size-3.5 shrink-0 opacity-75" />
-              <span>Add a repo folder…</span>
+              <span>Add a folder…</span>
             </button>
           </div>
         )
@@ -272,6 +284,29 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
             />
           </div>
         )
+      case "project-draft": {
+        const revealRank =
+          revealingProjectId === item.projectId && revealingHeaderIndex >= 0
+            ? flatIndex - revealingHeaderIndex - 1
+            : -1
+        return (
+          <div
+            className={cn(
+              "relative pb-0.5 pl-5.5 before:pointer-events-none before:absolute before:left-[14.5px] before:w-px before:bg-border/60",
+              item.isFirstInProject ? "before:top-1" : "before:top-0",
+              item.isLastInProject ? "before:bottom-1" : "before:bottom-0",
+              revealRank >= 0 && "alook-work-row-reveal",
+            )}
+            style={revealRank >= 0 ? { animationDelay: `${Math.min(revealRank, 5) * 18}ms` } : undefined}
+          >
+            <DraftThreadRow
+              section="project"
+              projectId={item.projectId}
+              onSelect={props.onSelectThread}
+            />
+          </div>
+        )
+      }
       case "project-thread": {
         const revealRank =
           revealingProjectId === item.projectId && revealingHeaderIndex >= 0
@@ -320,7 +355,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
               type="button"
               onClick={() => props.onToggleCap(item.projectId)}
               className={cn(
-                "flex min-h-11 w-full items-center rounded-md px-2 text-left text-xs font-medium transition-colors hover:bg-sidebar-accent/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-7 sm:min-h-0",
+                "flex min-h-8 w-full items-center rounded-md px-2 text-left text-xs font-medium transition-colors hover:bg-sidebar-accent/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-7 sm:min-h-0",
                 item.mode === "more" ? "text-muted-foreground/80" : "text-muted-foreground/75",
               )}
             >
@@ -345,11 +380,20 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
               type="button"
               disabled={props.createDisabled || !props.hasDefaultMachine}
               onClick={props.onNewScratchThread}
-              className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground disabled:opacity-50 sm:min-h-8"
+              className="flex min-h-9 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent/50 hover:text-foreground disabled:opacity-50 sm:min-h-8"
             >
               <Plus className="size-3.5 shrink-0 opacity-75" />
-              <span>{props.hasDefaultMachine ? "Start a quick thread…" : "Connect a machine first…"}</span>
+              <span>{props.hasDefaultMachine ? "Start a quick idea…" : "Connect a machine first…"}</span>
             </button>
+          </div>
+        )
+      case "scratch-draft":
+        return (
+          <div className="pb-0.5">
+            <DraftThreadRow
+              section="scratch"
+              onSelect={props.onSelectThread}
+            />
           </div>
         )
       case "scratch-thread":
@@ -378,7 +422,7 @@ export function WorkThreadsSidebarVirtualList(props: WorkThreadsSidebarVirtualLi
               type="button"
               onClick={() => props.onToggleScratchExpanded(item.mode === "more")}
               className={cn(
-                "flex min-h-11 w-full items-center rounded-md px-2 text-left text-xs font-medium transition-colors hover:bg-sidebar-accent/40 hover:text-foreground sm:h-7 sm:min-h-0",
+                "flex min-h-8 w-full items-center rounded-md px-2 text-left text-xs font-medium transition-colors hover:bg-sidebar-accent/40 hover:text-foreground sm:h-7 sm:min-h-0",
                 item.mode === "more" ? "text-muted-foreground/80" : "text-muted-foreground/75",
               )}
             >

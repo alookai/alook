@@ -195,4 +195,70 @@ describe("POST /api/community/messages/forward", () => {
     expect(res.status).toBe(403)
     expect(mockSendHumanForwardedMessage).not.toHaveBeenCalled()
   })
+
+  it("carries boolean piiFiltered on forwarded attachment summaries without leaking filter names or IDs", async () => {
+    mockResolveMessageTarget
+      .mockResolvedValueOnce({
+        ok: true,
+        value: {
+          target: { kind: "channel", channelId: "ch_src", serverId: "srv_1" },
+          isDm: false,
+          access: {
+            surface: "channel",
+            channel: { id: "ch_src", serverId: "srv_1", name: "general", parentChannelId: null },
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        value: {
+          target: { kind: "channel", channelId: "ch_dst", serverId: "srv_1" },
+          isDm: false,
+          access: {
+            surface: "channel",
+            channel: { id: "ch_dst", serverId: "srv_1", name: "design", parentChannelId: null },
+          },
+        },
+      })
+    mockGetMessagesByIdsInScope.mockResolvedValue([
+      {
+        id: "m_bot",
+        seq: 5,
+        type: "chat",
+        authorId: "bot_1",
+        authorName: "Bot",
+        authorImage: null,
+        authorAvatarVersion: 0,
+        content: "Here is the report",
+        embeds: null,
+        createdAt: "2026-12-13T04:00:00.000Z",
+      },
+    ])
+    mockListByMessageIds.mockResolvedValue([
+      {
+        id: "att_pii",
+        messageId: "m_bot",
+        filename: "report.md",
+        contentType: "text/markdown",
+        size: 128,
+        piiFilters: JSON.stringify([{ filterId: "custom.secret", filterName: "Project X Secret" }]),
+      },
+    ])
+
+    const res = await POST(postForward({
+      sourceChannelId: "ch_src",
+      targetChannelId: "ch_dst",
+      messageIds: ["m_bot"],
+    }), {} as any)
+
+    expect(res.status).toBe(201)
+    const call = mockSendHumanForwardedMessage.mock.calls[0]?.[0]
+    expect(call.attachmentIds).toEqual(["att_pii"])
+    const embeds = JSON.parse(call.embeds)
+    expect(embeds[0].items[0].attachments).toEqual([
+      { id: "att_pii", filename: "report.md", contentType: "text/markdown", size: 128, piiFiltered: true },
+    ])
+    expect(call.embeds).not.toContain("Project X Secret")
+    expect(call.embeds).not.toContain("custom.secret")
+  })
 })

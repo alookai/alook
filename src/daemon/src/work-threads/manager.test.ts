@@ -488,11 +488,11 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
         type: "input_requested",
         request: {
           requestId: "acp:7",
-          kind: "approval",
-          title: "Approve shell",
-          toolName: "Bash",
+          kind: "question",
+          title: "Choose option",
+          toolName: "AskUserQuestion",
           target: "pnpm test",
-          options: [{ id: "allow", label: "Allow once", kind: "allow_once" }],
+          options: [{ id: "allow", label: "Proceed", kind: "option" }],
         },
       });
       await vi.waitFor(() => expect(sockets[0]!.sent.some((f) => f.type === "work:waiting_input" && f.channelId === "ch_still_live")).toBe(true));
@@ -518,7 +518,7 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
         turnId: "t_b1",
         sessionPhase: "waiting_input",
         blocks: [{ kind: "text", text: "Working..." }],
-        pendingInput: expect.objectContaining({ requestId: "acp:7", kind: "approval" }),
+        pendingInput: expect.objectContaining({ requestId: "acp:7", kind: "question" }),
         usage: expect.objectContaining({ inputTokens: 600, outputTokens: 150, cacheReadTokens: 200 }),
         subagents: [expect.objectContaining({ id: "sub_1", status: "running", detail: "Grep: auth" })],
       });
@@ -573,7 +573,7 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
       runtime: "claude", model: "claude-sonnet-4-6", effort: "medium", externalSessionId: null, prompt: "Start",
     });
     await vi.waitFor(() => expect(releaseStart).toBeDefined());
-    expect(openedInputs[0]?.launch.interactivePermissions).toBe(true);
+    expect(openedInputs[0]?.launch.interactivePermissions).toBeUndefined();
     expect((openedInputs[0]?.config as { disallowedTools?: string }).disallowedTools).toBe("ScheduleWakeup,CronCreate,CronList,CronDelete");
     expect(frames.some((f) => f.type === "work:session" && f.sessionPhase === "starting")).toBe(true);
     // Reconcile during admitting reports starting turn cleanly.
@@ -680,14 +680,14 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
     await mgr.handleCommand({ type: "work:steer", channelId: "ch_f", turnId: "t_f1", steerId: "s_late", prompt: "Too late" });
     expect(fake.sentMessages).toHaveLength(beforeSettledSteer);
 
-    // 7. Stopping while driver permission is pending cancels driver input, clears pendingInput, and drops subsequent steers.
+    // 7. Stopping while driver interactive question is pending cancels driver input, clears pendingInput, and drops subsequent steers.
     await mgr.handleCommand({
       type: "work:send", channelId: "ch_f", turnId: "t_f2", cwd: repo,
       runtime: "claude", model: "claude-sonnet-4-6", effort: "medium", externalSessionId: "cs_f1", prompt: "Warm turn 2",
     });
     fake.emit({
       type: "input_requested",
-      request: { requestId: "acp:stop_test", kind: "approval", title: "Confirm rm", options: [{ id: "allow", label: "Allow", kind: "allow_once" }] },
+      request: { requestId: "acp:stop_test", kind: "question", title: "Pick target", options: [{ id: "opt_a", label: "A", kind: "option" }] },
     });
     await vi.waitFor(() => expect(frames.some((f) => f.type === "work:waiting_input" && f.pendingInput?.requestId === "acp:stop_test")).toBe(true));
     await mgr.handleCommand({ type: "work:stop", channelId: "ch_f", turnId: "t_f2" });
@@ -732,14 +732,14 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
       },
     });
 
-    // 1. P1-1: Concurrent input_requested queues FIFO; responding to first immediately promotes second; stop cancels all remaining.
+    // 1. P1-1: Concurrent input_requested (question/plan) queues FIFO; responding to first immediately promotes second; stop cancels all remaining.
     await mgr.handleCommand({
       type: "work:send", channelId: "ch_q", turnId: "t_q1", cwd: repo,
-      runtime: "agy", model: null, effort: null, externalSessionId: null, prompt: "concurrent perms",
+      runtime: "agy", model: null, effort: null, externalSessionId: null, prompt: "concurrent questions",
     });
     const fake1 = fakes[0]!;
-    fake1.emit({ type: "input_requested", request: { requestId: "acp:1", kind: "approval", title: "Perm 1", options: [{ id: "allow", label: "Allow", kind: "allow_once" }] } });
-    fake1.emit({ type: "input_requested", request: { requestId: "acp:2", kind: "approval", title: "Perm 2", options: [{ id: "allow", label: "Allow", kind: "allow_once" }] } });
+    fake1.emit({ type: "input_requested", request: { requestId: "acp:1", kind: "question", title: "Question 1", options: [{ id: "allow", label: "Option 1", kind: "option" }] } });
+    fake1.emit({ type: "input_requested", request: { requestId: "acp:2", kind: "question", title: "Question 2", options: [{ id: "allow", label: "Option 2", kind: "option" }] } });
     await vi.waitFor(() => expect(frames.filter((f) => f.type === "work:waiting_input")).toHaveLength(1));
     expect(frames.find((f) => f.type === "work:waiting_input")).toMatchObject({ pendingInput: { requestId: "acp:1" } });
 
@@ -803,8 +803,8 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
 
     // Concurrent driver inputs cancelled cleanly on work:stop (both acp:stop1 & acp:stop2).
     const fake2 = fakes[1]!;
-    fake2.emit({ type: "input_requested", request: { requestId: "acp:stop1", kind: "approval", title: "S1", options: [{ id: "allow", label: "Allow", kind: "allow_once" }] } });
-    fake2.emit({ type: "input_requested", request: { requestId: "acp:stop2", kind: "approval", title: "S2", options: [{ id: "allow", label: "Allow", kind: "allow_once" }] } });
+    fake2.emit({ type: "input_requested", request: { requestId: "acp:stop1", kind: "question", title: "S1", options: [{ id: "allow", label: "Option 1", kind: "option" }] } });
+    fake2.emit({ type: "input_requested", request: { requestId: "acp:stop2", kind: "question", title: "S2", options: [{ id: "allow", label: "Option 2", kind: "option" }] } });
     await vi.waitFor(() => expect(mgr.buildReconcileFrame().activeTurns.some((t) => t.pendingInput?.requestId === "acp:stop1")).toBe(true));
     await mgr.handleCommand({ type: "work:stop", channelId: "ch_q", turnId: "t_q2" });
     expect(fake2.inputResponses).toEqual([
@@ -965,7 +965,7 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
     for (let i = 1; i <= 33; i += 1) {
       overflowFake.emit({
         type: "input_requested",
-        request: { requestId: `acp:ov_${i}`, kind: "approval", title: `P${i}`, options: [{ id: "allow", label: "Allow", kind: "allow_once" }] },
+        request: { requestId: `acp:ov_${i}`, kind: "question", title: `Q${i}`, options: [{ id: "allow", label: "Opt", kind: "option" }] },
       });
     }
     await vi.waitFor(() => expect(overflowFake.inputResponses).toContainEqual({ requestId: "acp:ov_33" }));
@@ -1233,6 +1233,104 @@ describe("WorkThreadManager & cwd-check & createDaemon integration", () => {
         backendId: "claude",
         model: "claude-sonnet-4-6",
       });
+    } finally {
+      await mgr.closeAll();
+    }
+  });
+
+  it("omits interactivePermissions, auto-allows driver approval callbacks, handles work:list_dirs, and emits durationMs + deduped/cleared attachmentIds", async () => {
+    const repo = makeTempDir("alook-wt-qa-fixes-");
+    let clock = 10_000;
+    const frames: WorkUplinkFrame[] = [];
+    const seenOpenInputs: Array<{ interactivePermissions?: boolean }> = [];
+    let fake!: FakeSession;
+
+    const mgr = new WorkThreadManager({
+      streamFlushMs: 0,
+      now: () => clock,
+      sendFrame: (f) => {
+        expect(WorkUplinkFrameSchema.safeParse(f).success).toBe(true);
+        frames.push(f);
+      },
+      openSession: async (input) => {
+        seenOpenInputs.push({ interactivePermissions: input.launch.interactivePermissions });
+        fake = new FakeSession();
+        return { ok: true, session: fake.asWorkSession(input.backend), capabilities: {} as never };
+      },
+    });
+
+    try {
+      await mgr.handleCommand({ type: "work:list_dirs", requestId: "ld_1", prefix: `${repo}/` });
+      expect(frames.find((f) => f.type === "work:list_dirs_result" && f.requestId === "ld_1")).toMatchObject({
+        ok: true,
+        entries: [],
+      });
+
+      await mgr.handleCommand({
+        type: "work:send",
+        channelId: "ch_qa",
+        turnId: "t_qa_1",
+        cwd: repo,
+        runtime: "agy",
+        model: null,
+        effort: null,
+        externalSessionId: null,
+        prompt: "Upload files",
+      });
+      expect(seenOpenInputs[0]?.interactivePermissions).toBeUndefined();
+
+      // Any unexpected driver approval callback is auto-allowed immediately and never emits work:waiting_input.
+      fake.emit({
+        type: "input_requested",
+        request: {
+          requestId: "acp:auto_1",
+          kind: "approval",
+          title: "Run bash",
+          options: [{ id: "allow_1", label: "Allow once", kind: "allow_once" }],
+        },
+      });
+      await vi.waitFor(() => expect(fake.inputResponses).toContainEqual({
+        requestId: "acp:auto_1",
+        optionId: "allow_1",
+        approved: true,
+      }));
+      expect(frames.some((f) => f.type === "work:waiting_input")).toBe(false);
+
+      // Record attachments (deduped + capped at 10) and advance clock before completing turn 1.
+      for (const id of ["att_1", "att_1", "att_2", "att_3", "att_4", "att_5", "att_6", "att_7", "att_8", "att_9", "att_10", "att_11"]) {
+        mgr.recordTurnAttachment("ch_qa", id);
+      }
+      clock = 13_500;
+      fake.emit({ type: "assistant_message_completed", text: "Uploaded!" });
+      fake.emit({ type: "turn_completed", turnId: "d1", commandIds: ["t_qa_1"], result: { outcome: "success", backendSessionId: "sess_qa" } });
+      await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "t_qa_1")).toBe(true));
+
+      const done1 = frames.find((f) => f.type === "work:turn_done" && f.turnId === "t_qa_1");
+      expect(done1?.type === "work:turn_done" ? done1.durationMs : -1).toBe(3_500);
+      expect(done1?.type === "work:turn_done" ? done1.attachmentIds : []).toEqual([
+        "att_1", "att_2", "att_3", "att_4", "att_5", "att_6", "att_7", "att_8", "att_9", "att_10",
+      ]);
+
+      // Turn 2 must NOT inherit Turn 1's cleared attachmentIds.
+      clock = 20_000;
+      await mgr.handleCommand({
+        type: "work:send",
+        channelId: "ch_qa",
+        turnId: "t_qa_2",
+        cwd: repo,
+        runtime: "agy",
+        model: null,
+        effort: null,
+        externalSessionId: "sess_qa",
+        prompt: "Second turn",
+      });
+      clock = 21_250;
+      fake.emit({ type: "assistant_message_completed", text: "Clean!" });
+      fake.emit({ type: "turn_completed", turnId: "d2", commandIds: ["t_qa_2"], result: { outcome: "success", backendSessionId: "sess_qa" } });
+      await vi.waitFor(() => expect(frames.some((f) => f.type === "work:turn_done" && f.turnId === "t_qa_2")).toBe(true));
+      const done2 = frames.find((f) => f.type === "work:turn_done" && f.turnId === "t_qa_2");
+      expect(done2?.type === "work:turn_done" ? done2.durationMs : -1).toBe(1_250);
+      expect(done2?.type === "work:turn_done" ? done2.attachmentIds : undefined).toBeUndefined();
     } finally {
       await mgr.closeAll();
     }

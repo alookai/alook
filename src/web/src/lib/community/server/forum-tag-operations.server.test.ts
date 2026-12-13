@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mockGetMessage = vi.fn()
 const mockGetThread = vi.fn()
+const mockCanUserWriteChannel = vi.fn()
 const mockListTags = vi.fn()
 const mockAddTag = vi.fn()
 const mockRemoveTag = vi.fn()
@@ -17,7 +18,10 @@ vi.mock("@alook/shared", async () => {
     queries: {
       ...actual.queries,
       communityMessage: { getMessage: (...args: unknown[]) => mockGetMessage(...args) },
-      communityChannel: { getThreadChannelByParentMessage: (...args: unknown[]) => mockGetThread(...args) },
+      communityChannel: {
+        getThreadChannelByParentMessage: (...args: unknown[]) => mockGetThread(...args),
+        canUserWriteChannel: (...args: unknown[]) => mockCanUserWriteChannel(...args),
+      },
       communityMessageTag: {
         listTagsForMessage: (...args: unknown[]) => mockListTags(...args),
         addMessageTag: (...args: unknown[]) => mockAddTag(...args),
@@ -54,6 +58,7 @@ describe("forum tag operations", () => {
       value: { channel: { id: "forum1", type: "forum" }, member: { role: "member" } },
     })
     mockGetThread.mockResolvedValue({ id: "thread1", type: "thread" })
+    mockCanUserWriteChannel.mockResolvedValue(true)
     mockAddTag.mockResolvedValue(undefined)
     mockRemoveTag.mockResolvedValue(null)
     mockReplaceTags.mockResolvedValue(undefined)
@@ -127,6 +132,21 @@ describe("forum tag operations", () => {
       action: "set",
       tags: ["bug"],
     })).resolves.toEqual({ ok: false, status: 403, error: "forbidden" })
+
+    mockCanUserWriteChannel.mockResolvedValueOnce(false)
+    await expect(replaceForumTagsForActor({} as any, {
+      messageId: "m1",
+      userId: "bot1",
+      tags: ["bug"],
+    })).resolves.toEqual({ ok: false, status: 403, error: "This channel is read-only" })
+
+    mockCanUserWriteChannel.mockResolvedValueOnce(false)
+    await expect(mutateForumTagsForActor({} as any, {
+      messageId: "m1",
+      userId: "bot1",
+      action: "set",
+      tags: ["bug"],
+    })).resolves.toEqual({ ok: false, status: 403, error: "This channel is read-only" })
 
     mockGetMessage.mockResolvedValueOnce(null)
     await expect(listForumTagsForActor({} as any, {

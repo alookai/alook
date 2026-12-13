@@ -7,7 +7,7 @@ import { workspacePackageRoots } from "./workspace-packages.mjs";
 const ROOT = new URL("..", import.meta.url).pathname.replace(/\/$/, "");
 const INDEPENDENT_VERSION_ROOTS = new Set(["tests/utils", "src/benchmark"]);
 const WORKSPACE_DIRS = workspacePackageRoots(ROOT).filter((root) => !INDEPENDENT_VERSION_ROOTS.has(root));
-const DEPLOY_TRIGGER_DIRS = ["src/web", "src/email-worker", "src/ws-do", "src/queue-worker"];
+const DEPLOY_TRIGGER_DIRS = ["src/web", "src/api", "src/email-worker", "src/ws-do", "src/queue-worker"];
 
 function readPkg(dir) {
   const p = join(ROOT, dir, "package.json");
@@ -141,14 +141,16 @@ if (includeMobile) {
 }
 
 if (updateMinCli) {
-  const tomlPath = join(ROOT, "src/web/wrangler.toml");
-  let toml = readFileSync(tomlPath, "utf8");
-  const oldMatch = toml.match(/MIN_CLI_VERSION\s*=\s*"([^"]+)"/);
-  const oldMinCli = oldMatch ? oldMatch[1] : "unknown";
-  toml = toml.replace(/MIN_CLI_VERSION\s*=\s*"[^"]+"/, `MIN_CLI_VERSION = "${version}"`);
-  writeFileSync(tomlPath, toml);
-  files.push(tomlPath);
-  console.log(`  MIN_CLI_VERSION: ${oldMinCli} → ${version} (wrangler.toml)`);
+  for (const relToml of ["src/web/wrangler.toml", "src/api/wrangler.toml"]) {
+    const tomlPath = join(ROOT, relToml);
+    let toml = readFileSync(tomlPath, "utf8");
+    const oldMatch = toml.match(/MIN_CLI_VERSION\s*=\s*"([^"]+)"/);
+    const oldMinCli = oldMatch ? oldMatch[1] : "unknown";
+    toml = toml.replace(/MIN_CLI_VERSION\s*=\s*"[^"]+"/g, `MIN_CLI_VERSION = "${version}"`);
+    writeFileSync(tomlPath, toml);
+    files.push(tomlPath);
+    console.log(`  MIN_CLI_VERSION: ${oldMinCli} → ${version} (${relToml})`);
+  }
 }
 
 const gitFiles = files.map((f) => f.replace(ROOT + "/", ""));

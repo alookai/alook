@@ -218,6 +218,10 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
   })
   const inboxOnOpenChange = inbox.onOpenChange
   const closeProfile = profile.closeProfile
+  const closePreview = profile.closePreview
+  const onAttachmentPreviewOpenChange = profile.onAttachmentPreviewOpenChange
+  const onForwardedPreviewOpenChange = profile.onForwardedPreviewOpenChange
+  const onActivePageOpenChange = profile.onActivePageOpenChange
   const openProfile = profile.openProfile
   const collapseDaemonUpdate = daemonUpdate.collapse
   const openDaemonUpdate = daemonUpdate.open
@@ -401,6 +405,23 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
 
 
 
+  const navigationPush = navigation.push
+  const navigatePath = useCallback((href: string) => {
+    closeProfile?.()
+    closePreview?.()
+    onAttachmentPreviewOpenChange?.(false)
+    onForwardedPreviewOpenChange?.(false)
+    onActivePageOpenChange?.(false)
+    navigationPush(href)
+  }, [
+    closePreview,
+    closeProfile,
+    navigationPush,
+    onActivePageOpenChange,
+    onAttachmentPreviewOpenChange,
+    onForwardedPreviewOpenChange,
+  ])
+
   useEffect(() => {
     getCommunityRuntime(queryClient).ui.actions.registerUiHandlers({
       previewImage: profile.previewImage,
@@ -409,12 +430,12 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
       openPage: profile.openPage,
       openProfile: profile.openProfile,
       goBackMobile,
-      navigatePath: navigation.push,
+      navigatePath,
       replacePath: navigation.replace,
       navigate: rail.navigate,
       cancelPendingNavigation: navigation.cancelPendingNavigation,
     })
-  }, [goBackMobile, profile.openPage, profile.openProfile, profile.previewAttachment, profile.previewForwardedMessages, profile.previewImage, rail.navigate, navigation.cancelPendingNavigation, navigation.push, navigation.replace, queryClient])
+  }, [goBackMobile, navigatePath, profile.openPage, profile.openProfile, profile.previewAttachment, profile.previewForwardedMessages, profile.previewImage, rail.navigate, navigation.cancelPendingNavigation, navigation.replace, queryClient])
 
   const routeContextValue = useMemo(
     () => ({ breakpoint, frame: committedFrame, navigation, ownerDeleteRouteScope, openInbox, notificationConsumer }),

@@ -1,7 +1,7 @@
 import { messageReadPageFixture } from "@/test/community-resource-fixtures"
-import { dmListRowFixture, messageSeedFixture, serverDirectoryFixture } from "@/test/community-resource-fixtures"
+import { dmListRowFixture, messageSeedFixture, profileResourceFixture, serverDirectoryFixture } from "@/test/community-resource-fixtures"
 import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@alook/shared"
-import { ingestDms, ingestMessages, ingestServerDetail, retireCommunityChannelReading } from "@/lib/community-db/sync"
+import { captureCommunityLiveSnapshotToken, ingestDms, ingestMessages, ingestServerDetail, publishCommunityMessages, retireCommunityChannelReading } from "@/lib/community-db/sync"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { messageWindowPage, type MessagesPage } from "@/lib/community/models/message"
@@ -22,6 +22,7 @@ import {
   appendContiguousTailMessageToWindow,
   cancelMessageRepairs,
   isFailedMessageRepair,
+  mergeContiguousTailMessagesIntoPage,
   messageReconcileOptions,
   reconcileFocusedMessageQueries,
   retryFailedMessageRepairs,
@@ -1641,5 +1642,156 @@ describe("focused message reconnect catch-up", () => {
     } finally {
       unsubscribe()
     }
+  })
+
+  it("normalizes a leading newer param back to newest on reconcileWindow tail catch-up so live WS messages append", async () => {
+    const { client, registry } = await createCommunityQueryOwner("a")
+    ingestServerDetail(registry, serverDirectoryFixture({
+      id: "srv_newer_tail",
+      name: "Newer Tail",
+      discriminator: "0001",
+      description: "",
+      icon: null,
+      ownerId: "a",
+      categories: [{ id: "cat_1", name: "Chats", channels: [{ id: "ch_newer_tail", name: "newer-tail", active: false, unread: false }] }],
+    }))
+    await registry.collections.channelMemberships.utils.writeUpsert({
+      id: "ch_newer_tail:a:access",
+      channelId: "ch_newer_tail",
+      userId: "a",
+      relation: "access",
+      source: "added",
+    })
+    const queryKey = communityKeys.channelMessagesWindow("ch_newer_tail", { mode: "newest" }, null)
+    const newerTailData = {
+      pages: [
+        messageWindowPage({
+          messages: messageSeedFixture("ch_newer_tail", [{ id: "m_5", seq: 5, createdAt: "2026-08-15T00:00:05.000Z" }]),
+          hasMoreOlder: true,
+          olderCursor: "2026-08-15T00:00:05.000Z|m_5",
+          hasMoreNewer: false,
+          latestSeq: 5,
+        }),
+      ],
+      pageParams: [{ mode: "newer" as const, cursor: "2026-08-15T00:00:04.000Z|m_4" }],
+    }
+    client.setQueryData(queryKey, newerTailData)
+    const observer = new QueryObserver(client, { queryKey, queryFn: async () => newerTailData, staleTime: Infinity })
+    const unsubscribe = observer.subscribe(() => undefined)
+    try {
+      apiFetchMock.mockResolvedValueOnce(messageReadPageFixture({
+        messages: messageSeedFixture("ch_newer_tail", [
+          { id: "m_5", seq: 5, createdAt: "2026-08-15T00:00:05.000Z" },
+          { id: "m_6", seq: 6, createdAt: "2026-08-15T00:00:06.000Z" },
+        ]),
+        hasMoreNewer: false,
+        latestSeq: 6,
+      }))
+
+      await reconcileWindow(client, { kind: "channel", scopeId: "ch_newer_tail", serverId: "srv_newer_tail" }, queryKey, 6)
+
+      const updated = client.getQueryData<typeof newerTailData>(queryKey)!
+      expect(updated.pages[0].hasMoreNewer).toBe(false)
+      expect(updated.pageParams[0]).toEqual({ mode: "newest" })
+
+      const nextMessage = messageSeedFixture("ch_newer_tail", [{ id: "m_7", seq: 7, createdAt: "2026-08-15T00:00:07.000Z" }])[0]!
+      ingestMessages(registry, "ch_newer_tail", [nextMessage])
+      expect(appendContiguousTailMessageToWindow(client, "ch_newer_tail", nextMessage)).toBe(true)
+      expect(client.getQueryData<typeof newerTailData>(queryKey)?.pages[0].messages.map((m) => m.id)).toEqual(["m_5", "m_6", "m_7"])
+    } finally {
+      unsubscribe()
+    }
+  })
+
+  it("appends a contiguous tail message when the page watermark latestSeq is already ahead of the last cached message", async () => {
+    const { client, registry } = await createCommunityQueryOwner("a")
+    ingestServerDetail(registry, serverDirectoryFixture({
+      id: "srv_watermark",
+      name: "Watermark",
+      discriminator: "0001",
+      description: "",
+      icon: null,
+      ownerId: "a",
+      categories: [{ id: "cat_1", name: "Chats", channels: [{ id: "ch_watermark", name: "watermark", active: false, unread: false }] }],
+    }))
+    await registry.collections.channelMemberships.utils.writeUpsert({
+      id: "ch_watermark:a:access",
+      channelId: "ch_watermark",
+      userId: "a",
+      relation: "access",
+      source: "added",
+    })
+    const queryKey = communityKeys.channelMessagesWindow("ch_watermark", { mode: "newest" }, null)
+    const seeded = {
+      pages: [
+        messageWindowPage({
+          messages: messageSeedFixture("ch_watermark", [
+            { id: "m_599", seq: 599, createdAt: "2026-08-15T00:09:59.000Z" },
+            { id: "m_600", seq: 600, createdAt: "2026-08-15T00:10:00.000Z" },
+          ]),
+          hasMoreOlder: true,
+          olderCursor: "2026-08-15T00:09:59.000Z|m_599",
+          hasMoreNewer: false,
+          // Watermark read after a concurrent POST committed seq 601 while listMessages read up to seq 600.
+          latestSeq: 601,
+        }),
+      ],
+      pageParams: [{ mode: "newest" as const }],
+    }
+    client.setQueryData(queryKey, seeded)
+
+    // Gapped seq 602 must still be rejected.
+    const gapped = messageSeedFixture("ch_watermark", [{ id: "m_602", seq: 602, createdAt: "2026-08-15T00:10:02.000Z" }])[0]!
+    const authorProfile = profileResourceFixture({ id: gapped.authorId, name: gapped.authorName ?? "User" })
+    await publishCommunityMessages(client, {
+      channelId: "ch_watermark",
+      messages: [gapped],
+      profiles: [authorProfile],
+      proof: { token: captureCommunityLiveSnapshotToken(client, "ch_watermark") },
+    })
+    expect(appendContiguousTailMessageToWindow(client, "ch_watermark", gapped)).toBe(false)
+
+    // Contiguous seq 601 must append even though page.latestSeq was already 601.
+    const sent = messageSeedFixture("ch_watermark", [{ id: "m_601", seq: 601, createdAt: "2026-08-15T00:10:01.000Z" }])[0]!
+    await publishCommunityMessages(client, {
+      channelId: "ch_watermark",
+      messages: [sent],
+      profiles: [authorProfile],
+      proof: { token: captureCommunityLiveSnapshotToken(client, "ch_watermark") },
+    })
+    expect(appendContiguousTailMessageToWindow(client, "ch_watermark", sent)).toBe(true)
+    expect(client.getQueryData<typeof seeded>(queryKey)?.pages[0].messages.map((m) => m.seq)).toEqual([599, 600, 601])
+  })
+
+  it("merges contiguous published canonical tail messages into a fresh newest page without splicing across gaps", async () => {
+    const { client } = await createCommunityQueryOwner("a")
+    const freshPage = messageWindowPage({
+      messages: messageSeedFixture("ch_merge", [
+        { id: "m_599", seq: 599, createdAt: "2026-08-15T00:09:59.000Z" },
+        { id: "m_600", seq: 600, createdAt: "2026-08-15T00:10:00.000Z" },
+      ]),
+      hasMoreOlder: true,
+      olderCursor: "2026-08-15T00:09:59.000Z|m_599",
+      hasMoreNewer: false,
+      latestSeq: 600,
+    })
+
+    // Seed contiguous seq 601 and gapped seq 603; only seq 601 should be spliced.
+    const [m601, m603] = messageSeedFixture("ch_merge", [
+      { id: "m_601", seq: 601, createdAt: "2026-08-15T00:10:01.000Z" },
+      { id: "m_603", seq: 603, createdAt: "2026-08-15T00:10:03.000Z" },
+    ])
+    const authorProfile = profileResourceFixture({ id: m601!.authorId, name: m601!.authorName ?? "User" })
+    await publishCommunityMessages(client, {
+      channelId: "ch_merge",
+      messages: [m601!, m603!],
+      profiles: [authorProfile],
+      proof: { token: captureCommunityLiveSnapshotToken(client, "ch_merge") },
+    })
+
+    const merged = mergeContiguousTailMessagesIntoPage(client, "ch_merge", freshPage)
+    expect(merged.messages.map((m) => m.seq)).toEqual([599, 600, 601])
+    expect(merged.latestSeq).toBe(601)
+    expect(merged.newestCursor).toBe("2026-08-15T00:10:01.000Z|m_601")
   })
 })

@@ -182,4 +182,71 @@ describe("D1 mutation primary-session contract", () => {
 
     expect(sites).toEqual([])
   })
+
+  it("flags Hono mutation routes using getDb(), aliases, namespaces, raw sessions, .on(), .all(), createHandlers/defineHandler, and imported api services", () => {
+    const sites = scanMutationReadSessionSites(root, {
+      "src/api/src/services/db.ts": `
+        export function getDb(d1: any) { return d1 }
+        export function getPrimaryDb(d1: any) { return d1 }
+      `,
+      "src/api/src/services/item-mutation.ts": `
+        import { getDb } from "./db"
+        export async function mutateItem(env: any) { return getDb(env.DB) }
+      `,
+      "src/api/src/routes/items.ts": `
+        import { Hono } from "hono"
+        import { getDb, getDb as readDb, getPrimaryDb } from "../services/db"
+        import * as dbMod from "../services/db"
+        import { mutateItem } from "../services/item-mutation"
+        import { apiFactory } from "../factory"
+
+        const deleteHandlers = apiFactory.createHandlers(async (c: any) => mutateItem(c.env))
+        const badDefinedHandler = apiFactory.defineHandler(async (c: any) => getDb(c.env.DB))
+        const safeDefinedHandler = apiFactory.defineHandler(async (c: any) => getPrimaryDb(c.env.DB))
+
+        export const itemRoutes = new Hono()
+          .get("/", async (c: any) => getDb(c.env.DB))
+          .post("/direct", async (c: any) => getDb(c.env.DB))
+          .patch("/aliased", async (c: any) => readDb(c.env.DB))
+          .put("/namespace", async (c: any) => dbMod.getDb(c.env.DB))
+          .delete("/service", ...deleteHandlers)
+          .post("/defined-bad", badDefinedHandler)
+          .post("/defined-safe", safeDefinedHandler)
+          .all("/catch-all", async (c: any) => getDb(c.env.DB))
+          .on(["GET", "POST"], "/raw", async (c: any) => c.env.DB.withSession("first-unconstrained"))
+          .post("/safe", async (c: any) => getPrimaryDb(c.env.DB))
+      `,
+    })
+
+    expect(sites.map((site) => ({ key: site.key, sourceFile: site.sourceFile }))).toEqual([
+      {
+        key: "src/api/src/routes/items.ts:ALL:/catch-all",
+        sourceFile: "src/api/src/routes/items.ts",
+      },
+      {
+        key: "src/api/src/routes/items.ts:DELETE:/service",
+        sourceFile: "src/api/src/services/item-mutation.ts",
+      },
+      {
+        key: "src/api/src/routes/items.ts:PATCH:/aliased",
+        sourceFile: "src/api/src/routes/items.ts",
+      },
+      {
+        key: "src/api/src/routes/items.ts:POST:/defined-bad",
+        sourceFile: "src/api/src/routes/items.ts",
+      },
+      {
+        key: "src/api/src/routes/items.ts:POST:/direct",
+        sourceFile: "src/api/src/routes/items.ts",
+      },
+      {
+        key: "src/api/src/routes/items.ts:POST:/raw",
+        sourceFile: "src/api/src/routes/items.ts",
+      },
+      {
+        key: "src/api/src/routes/items.ts:PUT:/namespace",
+        sourceFile: "src/api/src/routes/items.ts",
+      },
+    ])
+  })
 })

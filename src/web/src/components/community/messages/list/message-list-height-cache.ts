@@ -301,35 +301,45 @@ export function estimateFlatItemSize(
     } else if (m.botError) {
       bodyHeight += BOT_ERROR_HEIGHT_PX
     } else if (m.workTurn) {
+      const workTextColumnWidth = Math.min(textColumnWidth, Math.round(72 * 8.2 * scale))
+      const isMobileViewport = effectiveWidth < 640
+      const compactRowHeight = Math.ceil((isMobileViewport ? 28 : 20) * scale)
       const blocks = m.workTurn.blocks
+      let visibleItemCount = 0
+      bodyHeight += 10
       if (blocks.length === 0) {
-        if (m.content) bodyHeight += estimateTextHeight(m.content, textColumnWidth, scale)
+        if (m.workTurn.status !== "failed" && m.content) {
+          visibleItemCount += 1
+          bodyHeight += estimateTextHeight(m.content, workTextColumnWidth, scale)
+        }
       } else {
-        let segmentCount = 0
-        let inToolGroup = false
-        for (const block of blocks) {
-          if (block.kind === "tool_call") {
-            if (!inToolGroup) {
-              inToolGroup = true
-              segmentCount += 1
-              bodyHeight += Math.ceil(20 * scale)
-            }
-            continue
-          }
-          inToolGroup = false
-          segmentCount += 1
-          if (block.kind === "text") {
-            bodyHeight += estimateTextHeight(block.text, textColumnWidth, scale)
-          } else {
-            bodyHeight += Math.ceil(20 * scale)
-              + Math.min(Math.ceil(64 * scale), estimateTextHeight(block.text, textColumnWidth, scale))
-              + (block.text.length > 240 ? Math.ceil(20 * scale) : 0)
+        let lastWorkIdx = -1
+        for (let i = blocks.length - 1; i >= 0; i -= 1) {
+          if (blocks[i]!.kind !== "text") {
+            lastWorkIdx = i
+            break
           }
         }
-        if (segmentCount > 1) bodyHeight += (segmentCount - 1) * 6
+        if (lastWorkIdx >= 0) {
+          visibleItemCount += 1
+          bodyHeight += compactRowHeight
+        }
+        for (let i = lastWorkIdx + 1; i < blocks.length; i += 1) {
+          const block = blocks[i]!
+          if (block.kind === "text" && block.text.trim().length > 0) {
+            visibleItemCount += 1
+            bodyHeight += estimateTextHeight(block.text, workTextColumnWidth, scale)
+          }
+        }
       }
-      if (m.workTurn.status === "failed") bodyHeight += 44
-      else if (m.workTurn.status === "interrupted") bodyHeight += Math.ceil(20 * scale)
+      if (m.workTurn.status === "failed") {
+        visibleItemCount += 1
+        bodyHeight += 44
+      } else if (m.workTurn.status === "interrupted") {
+        visibleItemCount += 1
+        bodyHeight += compactRowHeight
+      }
+      if (visibleItemCount > 1) bodyHeight += (visibleItemCount - 1) * 6
     }
   } else {
     if (m.content) bodyHeight += estimateTextHeight(m.content, textColumnWidth, scale)

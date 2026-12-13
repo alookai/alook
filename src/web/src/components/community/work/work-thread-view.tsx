@@ -6,6 +6,7 @@ import {
   isPresenceOnline,
   WORK_THREAD_TITLE_MAX_LENGTH,
   type WorkAttachmentRef,
+  type WorkPendingInput,
   type WorkQueuedPrompt,
 } from "@alook/shared"
 import { GitBranch, PinOff } from "lucide-react"
@@ -16,6 +17,7 @@ import {
   MoreHorizontal,
   Pencil,
   Pin,
+  Pointer,
   RefreshCw,
   RotateCcw,
   Trash2,
@@ -58,7 +60,9 @@ import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
 import { workThreadHref } from "@/lib/community/navigation/community-route"
 import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-selected-messages"
 import { buildTextSelectionQuote, type BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
-import type { ReplyTarget } from "@/lib/community/models/message"
+import { materializeMessageStream, type CanonicalMessage } from "@/lib/community/messages/message-stream"
+import type { Msg, ReplyTarget } from "@/lib/community/models/message"
+import { useMessageOverlayIds } from "@/stores/community/message-stream"
 import { isImeComposingKeyEvent, useWorkEscapeStop } from "@/hooks/community/use-work-escape-stop"
 import { useWorkFooterTrayInset } from "@/hooks/community/use-work-footer-tray-inset"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
@@ -89,6 +93,12 @@ const EMPTY_STRING_SET: ReadonlySet<string> = new Set()
 const MAX_WORK_ATTACHMENTS = 10
 const ignoreOpenThread = () => {}
 
+function isRenderablePendingInput(pendingInput: WorkPendingInput | null | undefined): pendingInput is WorkPendingInput {
+  if (!pendingInput) return false
+  const kind: string = pendingInput.kind
+  return kind !== "approval"
+}
+
 function extractLeafFolder(cwd: string | null | undefined): string | null {
   if (!cwd) return null
   const trimmed = cwd.replace(/\/+$/, "")
@@ -96,6 +106,10 @@ function extractLeafFolder(cwd: string | null | undefined): string | null {
   const parts = trimmed.split("/").filter(Boolean)
   return parts.at(-1) ?? trimmed
 }
+
+const EMPTY_CANONICAL_MESSAGES: CanonicalMessage[] = []
+const EMPTY_CANONICAL_MAP: ReadonlyMap<string, CanonicalMessage> = new Map()
+const EMPTY_OPTIMISTIC_MESSAGES: Msg[] = []
 
 export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack, onDeleted, onColdEntryMissing }: {
   channelId: string; routeCommitted?: boolean; onMobileBack: () => void; onDeleted: () => void; onColdEntryMissing?: () => void
@@ -113,6 +127,17 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     [thread?.projectId, threadsQuery.data?.projects],
   )
   const dmFeed = useDmMessages(channelId)
+  const dmStreamScope = useMemo(() => ({ kind: "dm" as const, id: channelId }), [channelId])
+  const dmOverlay = useMessageOverlayIds(dmStreamScope)
+  const optimisticPreEntryMessages = useMemo(
+    () => (
+      dmFeed.messages.length === 0 && !dmFeed.entryCanRead && dmOverlay.outboxByNonce.size > 0
+        ? materializeMessageStream(EMPTY_CANONICAL_MESSAGES, dmOverlay, EMPTY_CANONICAL_MAP)
+        : EMPTY_OPTIMISTIC_MESSAGES
+    ),
+    [dmFeed.entryCanRead, dmFeed.messages.length, dmOverlay],
+  )
+  const visibleMessages = dmFeed.messages.length > 0 ? dmFeed.messages : optimisticPreEntryMessages
   const liveTurnId = useWorkLiveTurnId(channelId)
   const liveTurnTerminalId = useWorkLiveTurnTerminalId(channelId)
   const pendingTerminalTurns = useWorkPendingTerminalTurns(channelId)
@@ -238,7 +263,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     }
   }, [dmFeed.messages])
   const handleDeleteMessage = useCallback(async (messageId: string) => { await deleteMessage.mutateAsync({ channelId, messageId }) }, [channelId, deleteMessage])
-  const handleUpdateThread = useCallback((patch: { title?: string; runtime?: string; model?: string | null; effort?: string | null; pinned?: boolean; archived?: boolean }) => {
+  const handleUpdateThread = useCallback((patch: { title?: string; model?: string | null; effort?: string | null; pinned?: boolean; archived?: boolean }) => {
     updateThread.mutate({ channelId, ...patch }, { onError: (err) => toastApiError(err, "Failed to update thread") })
   }, [channelId, updateThread])
 
@@ -352,10 +377,11 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
     const trimmed = markdown.trim()
     const live = workStreamStore.state.get(channelId)
     const liveMatches = Boolean(live?.turnId && (!thread.activeTurnId || live.turnId === thread.activeTurnId))
-    const activePendingInput =
+    const rawPendingInput =
       thread.status === "waiting_input"
         ? ((liveMatches ? live?.pendingInput : null) ?? thread.pendingInput ?? null)
         : null
+    const activePendingInput = isRenderablePendingInput(rawPendingInput) ? rawPendingInput : null
     if (
       activePendingInput
       && resolvePendingInputAllowsFreeText(activePendingInput)
@@ -464,8 +490,9 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
       disabled: retryDisabled,
       disabledReason: retryDisabledReason,
       onRetry: handleRetryFailedTurn,
+      workspaceCwd: thread?.cwd ?? null,
     }),
-    [handleRetryFailedTurn, retryDisabled, retryDisabledReason, retryablePersistedMessageId],
+    [handleRetryFailedTurn, retryDisabled, retryDisabledReason, retryablePersistedMessageId, thread?.cwd],
   )
 
   const commitRename = () => {
@@ -490,7 +517,13 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
   }
 
   const isActive = isActiveThread
-  const isWaitingInput = thread.status === "waiting_input"
+  const visibleThreadPendingInput = isRenderablePendingInput(thread.pendingInput)
+    ? thread.pendingInput
+    : null
+  const isWaitingInput = Boolean(
+    thread.status === "waiting_input"
+    && (!thread.pendingInput || isRenderablePendingInput(thread.pendingInput)),
+  )
   const queuedPrompts = thread.queuedPrompts ?? EMPTY_QUEUED_PROMPTS
   const showOfflineBanner = isActive && activeMachine && !machineOnline
   const showReconnectingBanner = isActive && !showOfflineBanner && wsConnectionStatus !== "connected"
@@ -628,8 +661,9 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
           ...buildMessageListProps(dmFeed),
           variant: "dm",
           channel: thread.title || "Thread",
-          messages: dmFeed.messages,
-          loading: dmFeed.isLoading && dmFeed.messages.length === 0,
+          messages: visibleMessages,
+          historyStartKnown: dmFeed.historyStartKnown || (dmFeed.isLoading && dmOverlay.outboxByNonce.size > 0),
+          loading: dmFeed.isLoading && visibleMessages.length === 0 && !showLiveTurn && visiblePendingTerminals.length === 0,
           retryingInitialLoad: dmFeed.isFetching,
           localSubmitVersion,
           onOpenThread: ignoreOpenThread,
@@ -645,7 +679,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
           viewerUserId: currentUser.id,
           active: routeCommitted,
           positioningActive: true,
-          alignTop: true,
+          alignTop: visibleMessages.length > 0 || showLiveTurn || visiblePendingTerminals.length > 0,
           trailingContent: (
             <>
               {visiblePendingTerminals.map((turn, idx) => (
@@ -683,10 +717,26 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
           ),
           hero: (
             <div className="flex flex-col items-start gap-2 py-4">
-              <div className="grid size-12 place-items-center rounded-xl bg-secondary text-foreground"><ProviderLogo provider={thread.runtime} className="size-6" /></div>
-              <p className="text-base font-semibold tracking-tight text-foreground">{thread.title || "New thread"}</p>
+              <div
+                data-slot="work-empty-icon"
+                data-testid="work-thread-empty-icon"
+                className="grid size-12 place-items-center rounded-xl bg-secondary text-foreground"
+              >
+                {thread.runtime ? (
+                  <ProviderLogo provider={thread.runtime} className="size-6" />
+                ) : (
+                  <Pointer className="size-6" aria-hidden="true" />
+                )}
+              </div>
+              <p className="text-base font-semibold tracking-tight text-foreground">
+                {visibleMessages.length > 0 || showLiveTurn || visiblePendingTerminals.length > 0
+                  ? (project?.name ?? "Ideas")
+                  : "New thread"}
+              </p>
               <p className="max-w-md text-xs text-muted-foreground">
-                {thread.cwd ? `Running ${compactRuntime} directly in ${thread.cwd}.` : `Running ${compactRuntime} directly on ${activeMachine?.displayName ?? "your machine"}.`}
+                {thread.cwd
+                  ? `Running ${compactRuntime} directly in ${thread.cwd}.`
+                  : `Running ${compactRuntime} directly on ${activeMachine?.displayName ?? "your machine"}.`}
               </p>
             </div>
           ),
@@ -747,7 +797,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
                         title={retryDisabled ? (retryDisabledReason ?? "Machine offline") : "Retry last prompt"}
                         data-testid="work-turn-retry-button"
                         onClick={handleRetryFailedTurn}
-                        className="min-h-11 shrink-0 gap-1 px-2.5 text-xs sm:min-h-7"
+                        className="min-h-8 shrink-0 gap-1 px-2.5 text-xs sm:min-h-7"
                       >
                         <RotateCcw className="size-3" aria-hidden="true" />
                         <span>Retry</span>
@@ -764,7 +814,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
                 activeTurnId={thread.activeTurnId}
                 queuedPrompts={queuedPrompts}
                 removingQueueIds={removingQueueIds}
-                threadPendingInput={thread.pendingInput}
+                threadPendingInput={visibleThreadPendingInput}
                 threadSubagents={thread.subagents}
                 respondingPendingInput={respondInput.isPending}
                 machineOnline={machineOnline}
@@ -775,6 +825,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
             <WorkThreadRuntimeBar
               thread={thread}
               machines={machines}
+              canChangeAgent={false}
               stopping={stopThread.isPending}
               activeSendMode={effectiveSendMode === "send" ? sendModePreference : effectiveSendMode}
               onChangeSendMode={setSendModePreference}
@@ -786,7 +837,7 @@ export function WorkThreadView({ channelId, routeCommitted = true, onMobileBack,
               channelId={channelId}
               isWaitingInput={isWaitingInput}
               activeTurnId={thread.activeTurnId}
-              threadPendingInput={thread.pendingInput}
+              threadPendingInput={visibleThreadPendingInput}
               basePlaceholder={baseComposerPlaceholder}
               replyTo={replyTo}
               onCancelReply={handleCancelReply}

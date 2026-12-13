@@ -20,6 +20,9 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   const db = getPrimaryDb(ctx.env.DB)
   const result = await queries.communityWorkThread.updateWorkThreadMeta(db, ctx.userId, channelId, parsed.data)
   if (!result.ok) {
+    if (result.reason === "thread_started") {
+      return writeError("Cannot change agent after a thread has started", 400)
+    }
     if (result.reason === "turn_active") {
       return writeError("Cannot change runtime while a turn is active", 409)
     }

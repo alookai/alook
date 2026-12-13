@@ -30,7 +30,7 @@ const AutoResizeTextarea = React.forwardRef<
   return (
     <textarea
       ref={setRef}
-      className={cn("resize-none overflow-hidden", className)}
+      className={cn("resize-none overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}
       onChange={(e) => {
         resize(e.target)
         onChange?.(e)

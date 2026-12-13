@@ -586,6 +586,10 @@ export async function sendWorkTurnLocalFirst(
       const handleHardRejection = (err: unknown) => {
         void cancelUnsyncedOnce()
         clearWorkLiveTurn(channelId, turnId)
+        getCommunityDbRegistry(queryClient)?.runtime.messageStream.actions.dispatch(
+          { kind: "dm", id: channelId },
+          { type: "terminalReject", nonce: clientNonce },
+        )
         const status = getHttpStatus(err)
         if (status === 404) {
           pruneWorkThreadFromCache(queryClient, channelId)

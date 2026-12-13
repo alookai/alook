@@ -52,4 +52,4 @@ it("keeps single-owner plan changes independent of other-plan live resources", a
     await raw.prepare("DELETE FROM user WHERE id>=? AND id<?").bind(`${prefix}_`, `${prefix}_\uffff`).run()
     await raw.prepare("DELETE FROM product_plan WHERE id IN (?,?)").bind(targetPlan, foreignPlan).run()
   }
-})
+}, 15_000)

@@ -1,5 +1,6 @@
 import "./streamdown-message.css"
 import { createContext, useContext, useMemo, useRef, type ComponentProps } from "react"
+import type { PiiRedactionSpan } from "@alook/shared"
 import { Code2Icon } from "@/components/icons/lucide"
 import { useIsShareImage } from "@/components/remote-image/share-image-context"
 import { HtmlAttachmentPreview } from "../media/html-attachment-preview"
@@ -24,7 +25,10 @@ import {
   MarkdownTableBlock,
   MessageMarkdownPluginsProvider,
 } from "./message-markdown-blocks"
-import { redactedContentPlugin } from "./redacted-content"
+import { redactedContentPlugin, redactedSentinelContentPlugin } from "./redacted-content"
+import { encodePiiSpanSentinels } from "./pii-sentinel"
+import { RedactedAuthorProvider } from "./redacted-text"
+import { localFileLinkPlugin } from "./local-file-link"
 import { CommunityInviteCard } from "../../social/community-invite-card"
 import type { MessagePerspective } from "@/components/community/messages/message-presentation-types"
 import type { OpenProfile } from "@/components/community/social/profile-types"
@@ -109,12 +113,26 @@ const HARDEN_CONFIG = {
 // node) makes user-typed HTML render as literal text automatically.
 const REHYPE_PLUGINS: PluggableList = [
   redactedContentPlugin,
+  localFileLinkPlugin,
   [rehypeSanitize, SANITIZE_SCHEMA],
   [harden, HARDEN_CONFIG],
 ]
 
 const LINK_SAFETY = { enabled: false } as const
 const REMARK_REHYPE_OPTIONS = { handlers: chatSyntaxHandlers }
+const STREAMING_ANIMATE_OPTIONS = {
+  animation: "fadeIn",
+  duration: 150,
+  easing: "ease-out",
+  sep: "word",
+} as const
+
+const REHYPE_PLUGINS_EXPLICIT: PluggableList = [
+  redactedSentinelContentPlugin,
+  localFileLinkPlugin,
+  [rehypeSanitize, SANITIZE_SCHEMA],
+  [harden, HARDEN_CONFIG],
+]
 
 // Message body renderer. Standard markdown (bold/italic/strike/code/codeblock/quote)
 // plus GFM constructs (tables, task lists, autolinks, strikethrough) render via
@@ -137,7 +155,9 @@ const REMARK_REHYPE_OPTIONS = { handlers: chatSyntaxHandlers }
 // the raw link even when the card is present.
 export function MessageBodyView({
   messageId,
+  authorId,
   text,
+  piiSpans,
   attachments,
   plugins,
   pendingPlugins = false,
@@ -146,7 +166,9 @@ export function MessageBodyView({
   perspective = "neutral",
 }: {
   messageId?: string
+  authorId?: string
   text: string
+  piiSpans?: readonly PiiRedactionSpan[]
   attachments?: readonly Attachment[]
   plugins: ComponentProps<typeof Streamdown>["plugins"]
   pendingPlugins?: boolean
@@ -156,6 +178,10 @@ export function MessageBodyView({
 }) {
   const bodyRef = useRef<HTMLDivElement>(null)
   const disabledScrollFadeRef = useRef<HTMLDivElement>(null)
+  const { encoded: markdownText, active: hasExplicitPii } = useMemo(
+    () => (streaming ? { encoded: text, active: false } : encodePiiSpanSentinels(text, piiSpans)),
+    [streaming, text, piiSpans],
+  )
   const inviteTokens = useMemo(
     () => (streaming ? EMPTY_INVITE_TOKENS : extractInviteTokens(text)),
     [streaming, text],
@@ -188,30 +214,38 @@ export function MessageBodyView({
       className="markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-[15px] leading-snug text-foreground"
     >
       <MessageMarkdownPluginsProvider plugins={plugins} messageId={messageId} streaming={streaming}>
-        <HtmlPreviewAttachments.Provider value={selected}>
-          <Streamdown
-            className="message-markdown-blocks flex flex-col gap-2 space-y-0"
-            mode={streaming ? "streaming" : "static"}
-            parseIncompleteMarkdown={streaming}
-            plugins={plugins}
-            remarkPlugins={remarkPlugins}
-            remarkRehypeOptions={REMARK_REHYPE_OPTIONS}
-            rehypePlugins={REHYPE_PLUGINS}
-            // Deliberately skips the AI-content confirm-before-navigating modal
-            // — that feature exists for LLM-generated content where a model
-            // could be prompt-injected into emitting a malicious-looking link;
-            // community chat links are typed by the human sender, so a plain
-            // hyperlink click is the expected behavior. Protocol/XSS filtering
-            // is unconditional via `rehype-harden` above, unaffected by this
-            // flag either way.
-            linkSafety={LINK_SAFETY}
-            controls={false}
-            literalTagContent={MD_LITERAL_TAGS}
-            components={components}
-          >
-            {text}
-          </Streamdown>
-        </HtmlPreviewAttachments.Provider>
+        <RedactedAuthorProvider
+          authorId={authorId}
+          piiSpans={hasExplicitPii ? piiSpans : undefined}
+          originalText={hasExplicitPii ? text : undefined}
+        >
+          <HtmlPreviewAttachments.Provider value={selected}>
+            <Streamdown
+              className="message-markdown-blocks flex flex-col gap-2 space-y-0"
+              mode={streaming ? "streaming" : "static"}
+              parseIncompleteMarkdown={streaming}
+              isAnimating={Boolean(streaming)}
+              animated={streaming ? STREAMING_ANIMATE_OPTIONS : false}
+              plugins={plugins}
+              remarkPlugins={remarkPlugins}
+              remarkRehypeOptions={REMARK_REHYPE_OPTIONS}
+              rehypePlugins={hasExplicitPii ? REHYPE_PLUGINS_EXPLICIT : REHYPE_PLUGINS}
+              // Deliberately skips the AI-content confirm-before-navigating modal
+              // — that feature exists for LLM-generated content where a model
+              // could be prompt-injected into emitting a malicious-looking link;
+              // community chat links are typed by the human sender, so a plain
+              // hyperlink click is the expected behavior. Protocol/XSS filtering
+              // is unconditional via `rehype-harden` above, unaffected by this
+              // flag either way.
+              linkSafety={LINK_SAFETY}
+              controls={false}
+              literalTagContent={MD_LITERAL_TAGS}
+              components={components}
+            >
+              {markdownText}
+            </Streamdown>
+          </HtmlPreviewAttachments.Provider>
+        </RedactedAuthorProvider>
       </MessageMarkdownPluginsProvider>
       {inviteTokens.length > 0 && (
         <div className="flex flex-col gap-2">

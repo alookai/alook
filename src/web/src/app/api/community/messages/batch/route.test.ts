@@ -63,4 +63,77 @@ describe("POST /api/community/messages/batch", () => {
     expect(response.status).toBe(404)
     expect(mockGetFirstMessageByChannelIds).not.toHaveBeenCalled()
   })
+
+  it("strips pii_redactions filterId/filterName for non-owners and missing authorOwnerUserId while keeping them for the bot owner", async () => {
+    const piiEmbed = {
+      kind: "pii_redactions",
+      spans: [{ start: 6, end: 9, filterId: "custom.secret", filterName: "Project X Secret" }],
+    }
+    const malformedPiiEmbed = {
+      kind: "pii_redactions",
+      spans: [{ start: 9, end: 6, filterId: "leaked", filterName: "Leaked" }],
+    }
+    const otherEmbed = { title: "Keep me", description: "Regular embed" }
+
+    mockGetMessagesByIdsInScope.mockResolvedValueOnce([
+      {
+        id: "msg_owned",
+        channelId: "forum_1",
+        content: "Token ***",
+        authorOwnerUserId: "user_1",
+        embeds: [otherEmbed, piiEmbed],
+      },
+      {
+        id: "msg_other_owner",
+        channelId: "forum_1",
+        content: "Token ***",
+        authorOwnerUserId: "user_other",
+        embeds: [otherEmbed, piiEmbed, malformedPiiEmbed],
+      },
+      {
+        id: "msg_missing_owner",
+        channelId: "forum_1",
+        content: "Token ***",
+        authorOwnerUserId: null,
+        embeds: [piiEmbed],
+      },
+    ])
+    mockGetFirstMessageByChannelIds.mockResolvedValueOnce([
+      { id: "reply_1", channelId: "thread_1", content: "Reply ***", embeds: [piiEmbed] },
+    ])
+
+    const response = await POST(request({
+      channelId: "forum_1",
+      ids: ["msg_owned", "msg_other_owner", "msg_missing_owner"],
+      firstInChannelIds: ["thread_1"],
+    }))
+    expect(response.status).toBe(200)
+    const json = await response.json() as {
+      messages: Array<Record<string, unknown>>
+      firstMessages: Array<Record<string, unknown>>
+    }
+
+    expect(json.messages).toHaveLength(3)
+    const [owned, otherOwner, missingOwner] = json.messages
+
+    // Bot owner retains exact filterId and filterName, and authorOwnerUserId is not echoed.
+    expect(owned).not.toHaveProperty("authorOwnerUserId")
+    expect(owned!.embeds).toEqual([otherEmbed, piiEmbed])
+
+    // Non-owner gets stripped spans (start/end only) and malformed pii_redactions dropped fail-closed.
+    expect(otherOwner).not.toHaveProperty("authorOwnerUserId")
+    expect(otherOwner!.embeds).toEqual([
+      otherEmbed,
+      { kind: "pii_redactions", spans: [{ start: 6, end: 9 }] },
+    ])
+
+    // Missing / null authorOwnerUserId fails closed and strips filter metadata.
+    expect(missingOwner).not.toHaveProperty("authorOwnerUserId")
+    expect(missingOwner!.embeds).toEqual([
+      { kind: "pii_redactions", spans: [{ start: 6, end: 9 }] },
+    ])
+
+    // firstMessages only exposes { channelId, content } and never leaks embeds.
+    expect(json.firstMessages).toEqual([{ channelId: "thread_1", content: "Reply ***" }])
+  })
 })

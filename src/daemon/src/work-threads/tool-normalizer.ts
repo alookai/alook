@@ -47,6 +47,17 @@ export function extractToolTarget(category: WorkToolCategory, input: unknown, cw
       ?? (Array.isArray(obj.command) ? obj.command.filter((x): x is string => typeof x === "string").join(" ").trim() || undefined : undefined);
     return cmd ? truncateUtf8(cmd, WORK_TOOL_TARGET_MAX_BYTES) : undefined;
   }
+  if (category === "search") {
+    const q = pickStr(obj, ["pattern", "Pattern", "query", "Query", "url", "Url"]);
+    const scope = pickStr(obj, ["path", "file_path", "filePath", "SearchPath", "SearchDirectory", "DirectoryPath"]);
+    if (q) {
+      const sameAsCwd = Boolean(cwd && scope && path.resolve(cwd, scope) === path.resolve(cwd));
+      const relScope = scope && !sameAsCwd ? relPath(scope, cwd) : undefined;
+      return truncateUtf8(relScope && relScope !== "." ? `${q} in ${relScope}` : q, WORK_TOOL_TARGET_MAX_BYTES);
+    }
+    if (scope) return truncateUtf8(relPath(scope, cwd), WORK_TOOL_TARGET_MAX_BYTES);
+    return undefined;
+  }
   const fp = pickStr(obj, ["file_path", "path", "filePath", "target_file", "TargetFile", "AbsolutePath", "DirectoryPath"]);
   if (fp) return truncateUtf8(relPath(fp, cwd), WORK_TOOL_TARGET_MAX_BYTES);
   const patchText = pickStr(obj, ["patch", "input"]);

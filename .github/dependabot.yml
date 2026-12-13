@@ -4,7 +4,7 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 8
     target-branch: "main"
     commit-message:
       prefix: "chore(deps):"
@@ -24,6 +24,15 @@ updates:
       resizable-panels:
         patterns:
           - "react-resizable-panels"
+      nextjs-opennext:
+        patterns:
+          - "next"
+          - "@next/*"
+          - "eslint-config-next"
+          - "@opennextjs/*"
+      tauri-js:
+        patterns:
+          - "@tauri-apps/*"
       dependencies:
         patterns:
           - "*"
@@ -37,6 +46,11 @@ updates:
           - "vitest"
           - "wrangler"
           - "react-resizable-panels"
+          - "next"
+          - "@next/*"
+          - "eslint-config-next"
+          - "@opennextjs/*"
+          - "@tauri-apps/*"
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]

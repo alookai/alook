@@ -333,6 +333,7 @@ const communityUnreadBumpSchema = z.strictObject({
   serverId: string.optional(),
   railChannelId: string.optional(),
   isMention: z.boolean().optional(),
+  passive: z.boolean().optional(),
 })
 
 const readStateEnvelopeFields = {

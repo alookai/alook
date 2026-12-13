@@ -44,10 +44,10 @@ export const HOME_ITEMS: readonly QuickSwitcherItem[] = [
   {
     id: "home:threads",
     kind: "home",
-    label: "Threads",
+    label: "Workbench",
     subtitle: "Work Threads",
     href: workThreadsHref(),
-    keywords: "work threads coding sessions agents",
+    keywords: "workbench work threads folders ideas coding sessions agents",
   },
   { id: "home:friends", kind: "home", label: "Friends", href: "/c/me", keywords: "home contacts people" },
   { id: "home:machines", kind: "home", label: "Machines", href: "/c/me/machines", keywords: "home devices connectors hosts" },

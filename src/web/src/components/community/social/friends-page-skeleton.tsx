@@ -1,5 +1,6 @@
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 
 export function FriendsPageSkeleton({
@@ -8,10 +9,10 @@ export function FriendsPageSkeleton({
   reserveBackSlot?: boolean
 }) {
   return (
-    <div
+    <SkeletonGroup
       aria-busy="true"
       aria-label="Loading friends"
-      className="flex min-h-0 min-w-0 flex-1 flex-col gap-2"
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 alook-rounded-inherit"
     >
       <div className="shrink-0 px-4 max-sm:border-b max-sm:border-border/40">
         <header data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex h-12 items-center gap-2 sm:h-auto sm:min-h-12 sm:border-b sm:border-border/40 sm:pt-4 sm:pb-2.5`}>
@@ -38,13 +39,13 @@ export function FriendsPageSkeleton({
         </div>
       </ScrollArea>
       <span className="sr-only">Loading friends</span>
-    </div>
+    </SkeletonGroup>
   )
 }
 
 export function FriendRowsSkeleton({ withActions = false }: { withActions?: boolean }) {
   return (
-    <div className="flex flex-col gap-1">
+    <SkeletonGroup className="flex flex-col gap-1">
       {Array.from({ length: 5 }).map((_, i) => (
         <div key={i} className="flex items-center gap-3 rounded-md px-2 py-2">
           <Skeleton className="size-8 shrink-0 rounded-full" />
@@ -62,6 +63,6 @@ export function FriendRowsSkeleton({ withActions = false }: { withActions?: bool
           )}
         </div>
       ))}
-    </div>
+    </SkeletonGroup>
   )
 }

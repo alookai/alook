@@ -37,7 +37,11 @@ export function renderDaemonList(daemons: DaemonInfo[], nowMs: number = Date.now
 }
 
 export function registerDaemonCommands(program: Command): void {
-  const daemon = silentCommand(program, "daemon", "daemon operations");
+  const daemon = silentCommand(
+    program,
+    "daemon",
+    "manage the local Alook machine connector daemon (start|reconnect|stop|list|status|probe)",
+  );
 
   silentCommand(daemon, "start", "start the daemon (connects to server, manages agent lifecycles)")
     .option("--machine-key <key>", "machine key for first-time pairing")

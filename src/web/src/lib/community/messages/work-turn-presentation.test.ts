@@ -24,7 +24,7 @@ const WORK_TURN: WorkTurnEmbed = {
 }
 
 describe("workTurn presentation & estimation (Route B)", () => {
-  it("estimates workTurn block heights well above the bare 56px fallback", () => {
+  it("estimates workTurn block heights above a bare chat message for the folded trace row", () => {
     const msg: RenderMsg = {
       id: "m_wt",
       type: "chat",
@@ -34,8 +34,11 @@ describe("workTurn presentation & estimation (Route B)", () => {
       content: "Fixed the issue and verified tests pass.",
       workTurn: WORK_TURN,
     }
+    const plainMsg: RenderMsg = { ...msg, workTurn: undefined }
     const height = estimateFlatItemSize({ kind: "message", key: "m_wt", m: msg }, 800, 1)
-    expect(height).toBeGreaterThan(100)
+    const plainHeight = estimateFlatItemSize({ kind: "message", key: "m_plain", m: plainMsg }, 800, 1)
+    expect(height).toBeGreaterThan(plainHeight)
+    expect(height).toBeGreaterThanOrEqual(90)
   })
 
   it("never groups workTurn on paged window first row and labels replies/copy with runtimeLabel", () => {

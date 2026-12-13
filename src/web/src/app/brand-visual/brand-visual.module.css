@@ -875,6 +875,11 @@
   background: var(--tn-surface-2);
 }
 
+.avatarKey:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
 .avatarKey:active {
   transform: scale(0.92);
 }
@@ -955,6 +960,10 @@
   border-radius: 18px;
   background: var(--tn-surface);
   box-shadow: 0 0 0 1px var(--tn-line);
+}
+
+.specimenBody > * {
+  border-radius: inherit;
 }
 
 .railHost {

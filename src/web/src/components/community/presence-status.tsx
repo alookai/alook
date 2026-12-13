@@ -13,7 +13,10 @@ export function PresenceStatus({ online, known = true, label, className }: { onl
         className,
       )}
     >
-      <span className={cn("inline-block size-1.5 rounded-full", online ? "bg-status-online" : known ? "bg-status-offline" : "bg-muted-foreground")} />
+      <span
+        data-slot="presence-status-dot"
+        className={cn("inline-block size-1.5 rounded-full", online ? "bg-status-online" : known ? "bg-status-offline" : "bg-muted-foreground")}
+      />
       {label}
     </span>
   )

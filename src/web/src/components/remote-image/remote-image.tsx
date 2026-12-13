@@ -91,10 +91,10 @@ function IdentityImageAttempt({
         data-avatar-photo-placeholder={profilePhoto && !visible ? legacyStatus : undefined}
         data-remote-image-placeholder="identity"
         data-remote-image-state={placeholderStatus}
+        data-skeleton-shimmer={placeholderStatus === "pending" ? "true" : undefined}
         aria-hidden
         className={cn(
-          "pointer-events-none select-none absolute inset-0 bg-muted",
-          placeholderStatus === "pending" && "animate-pulse motion-reduce:animate-none",
+          "pointer-events-none select-none absolute inset-0 isolate overflow-hidden bg-muted",
           placeholderClassName,
         )}
       />
@@ -261,7 +261,7 @@ function ContentImageAttempt({
           type="button"
           aria-label={activateLabel ?? `Open ${alt}`}
           onClick={onActivate}
-          className="absolute inset-0 z-1 block size-full cursor-pointer bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="absolute inset-0 z-1 block size-full cursor-pointer alook-rounded-inherit bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         />
       )}
       {status === "error" && (

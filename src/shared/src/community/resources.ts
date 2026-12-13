@@ -6,6 +6,7 @@ import { FriendApprovalPayloadSchema } from "./friend-approval"
 import { FORUM_ARCHIVE_TAG, PARTICIPANT_SOURCE } from "../constants/community"
 import { BotCreationPayloadSchema } from "./bot-creation"
 import { ServerSetupPayloadSchema } from "./server-setup"
+import { PiiAttachmentFiltersSchema } from "./pii-redactions"
 import { BotTriggerRequestPayloadSchema } from "./bot-trigger-request"
 import { LocalWakesArraySchema } from "./cli-contract"
 
@@ -81,6 +82,9 @@ export const CommunityMessageAttachmentSchema = z.object({
   sizeBytes: z.number().int().nonnegative().nullable(),
   width: z.number().int().nonnegative().nullable(),
   height: z.number().int().nonnegative().nullable(),
+  piiFiltered: z.literal(true).optional(),
+  piiFilters: PiiAttachmentFiltersSchema.optional(),
+  piiBotId: id.optional(),
 })
 
 

@@ -183,23 +183,20 @@ export async function handleActivityFrame(
     now,
     raw.usageTimeZone,
     raw.usageDay,
-    state === "idle",
+    true,
   )
   const usageParse = raw.dailyUsage === undefined
     ? null
     : DailyUsageSnapshotSchema.array().max(DAILY_TOKEN_USAGE_WINDOW_DAYS).safeParse(raw.dailyUsage)
   const parsedUsage = usageParse?.success ? usageParse.data : undefined
   const usageDays = parsedUsage ? new Set(parsedUsage.map((snapshot) => snapshot.day)) : null
-  const validUsage = state === "idle"
-    && parsedUsage !== undefined
+  const validUsage = parsedUsage !== undefined
     && usageDays?.size === parsedUsage.length
     && allowedUsageDays !== null
     && parsedUsage.every((snapshot) => snapshot.botId === agentId && allowedUsageDays.has(snapshot.day))
       ? parsedUsage
       : undefined
-  const validWorkThreadUsage = state === "idle"
-    ? parseValidWorkThreadUsage(raw.workThreadUsage, allowedUsageDays)
-    : undefined
+  const validWorkThreadUsage = parseValidWorkThreadUsage(raw.workThreadUsage, allowedUsageDays)
   const quotaParse = raw.quota === undefined
     ? null
     : ProviderQuotaSnapshotSchema.safeParse(raw.quota)

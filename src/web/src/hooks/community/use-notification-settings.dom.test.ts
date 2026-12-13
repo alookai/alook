@@ -26,9 +26,11 @@ beforeEach(() => {
 })
 
 describe("useNotificationSettings / notificationSettingsQueryFn", () => {
-  it("uses the backend-compatible all default when a server has no setting row", async () => {
+  it("uses the server default when a server has no personal override row", async () => {
     const { resolveServerNotificationDisplayLevel } = await import("./use-notification-settings")
     expect(resolveServerNotificationDisplayLevel(undefined)).toBe("All Messages")
+    expect(resolveServerNotificationDisplayLevel(undefined, "mentions")).toBe("Only @mentions")
+    expect(resolveServerNotificationDisplayLevel("All Messages", "mentions")).toBe("All Messages")
     expect(resolveServerNotificationDisplayLevel("Only @mentions")).toBe("Only @mentions")
   })
 

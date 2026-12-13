@@ -48,9 +48,6 @@
     "key": "src/shared/src/db/queries/account-deletion.ts:deleteAccountRows:inArray:23"
   },
   {
-    "key": "src/shared/src/db/queries/account-deletion.ts:deleteAccountRows:inArray:24"
-  },
-  {
     "key": "src/shared/src/db/queries/account-deletion.ts:deleteAccountRows:inArray:3"
   },
   {
@@ -70,6 +67,9 @@
   },
   {
     "key": "src/shared/src/db/queries/account-deletion.ts:deleteAccountRows:inArray:9"
+  },
+  {
+    "key": "src/shared/src/db/queries/account-deletion.ts:deleteWorkThreadChannelsBuilder:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/account-deletion.ts:getAccountDeletionSnapshot:inArray:1"
@@ -489,7 +489,7 @@
     "key": "src/shared/src/db/queries/community/group-dm.ts:listGroupDmSummariesByChannelIds:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/inbox.ts:homeUnreadMessageConditions:inArray:1"
+    "key": "src/shared/src/db/queries/community/inbox-unread-helpers.ts:homeUnreadMessageConditions:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/inbox.ts:listDismissedQuestionMessageIdsForUser:inArray:1"

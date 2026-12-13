@@ -15,7 +15,7 @@ import { useNativeKeyboardSettle } from "@/hooks/use-native-keyboard"
 import { capturePreviewReadingAnchor, takePreviewResize } from "./html-preview-reading-anchor"
 import {
   PHYSICAL_BOTTOM_TOLERANCE_PX, TOUCH_DRAG_THRESHOLD_PX, WHEEL_UPWARD_THRESHOLD_PX,
-  canScrollableDescendantScrollUp, captureBottomVisibleMessageId, captureBridgeAnchor, captureVisibleAnchor, computeLoadedBelowCount,
+  canScrollableDescendantScrollUp, captureBottomVisibleMessageId, captureBridgeAnchor, captureVisibleAnchor, computeDragAnchorAdjustment, computeLoadedBelowCount,
   computeNewDividerVisibility, computeTargetScrollTop, distanceFromEnd, findMessageIndex, findMountScrollTargetIndex,
   firstMessageKeyOf, getDocumentVisible, getServerDocumentVisible, isInteractiveKeyboardTarget,
   isInteractiveScrollTarget, measureMessageRow, resolveAnchorBounds, subscribeDocumentVisibility,
@@ -653,17 +653,17 @@ function createScrollEngine(
 
     const dragging = Boolean(activeTouch && (activeTouch.draggedUp || activeTouch.draggedDown)) || Array.from(activePointers.values()).some((pt) => pt.draggedUp || pt.draggedDown)
     if (dragging) {
-      if (prevGeo && prevGeo.clientHeight === root.clientHeight && prevGeo.clientWidth === root.clientWidth && state.anchor) {
-        const shDelta = root.scrollHeight - prevGeo.scrollHeight
-        const bounds = Math.abs(shDelta) > 0.5 ? resolveAnchorBounds(root, props, state.anchor) : null
-        if (bounds && bounds.height > 0) {
-          const drift = (bounds.top - root.getBoundingClientRect().top - state.anchor.viewportOffset) + (root.scrollTop - prevGeo.scrollTop)
-          if (Math.abs(drift) > 0.5 && drift * shDelta > 0 && Math.abs(drift) <= Math.abs(shDelta) + 2) {
-            writeScrollTop(root.scrollTop + drift, false)
-            state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
-          }
-        }
+      const currentFirstKey = firstMessageKeyOf(props.items)
+      const prefixChanged = (!!state.anchor?.firstMessageKey && currentFirstKey !== null && state.anchor.firstMessageKey !== currentFirstKey)
+        || trigger === "layout-prepend" || Boolean(opts?.prefixShifted)
+      if (prevGeo && state.anchor) {
+        const adj = computeDragAnchorAdjustment(root, props, state.anchor, prevGeo, currentFirstKey, prefixChanged)
+        if (adj.kind === "compensate") {
+          writeScrollTop(root.scrollTop + adj.delta, false)
+          state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
+        } else if (adj.kind === "update-first-key") state.anchor.firstMessageKey = adj.firstKey
       }
+      if (prefixChanged) props.virtualizerBridge?.setTransientPinKeys([])
       syncIndicators(false)
       return true
     }

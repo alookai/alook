@@ -666,4 +666,23 @@ describe("message-list-height-cache", () => {
     expect(getInitialObservedScrollRect("chan-split:secondary")).toMatchObject({ width: 595, height: 784, exact: true })
     expect(getInitialObservedScrollRect("chan-other")).toMatchObject({ width: 1066, height: 784, exact: false })
   })
+
+  it("estimates workTurn compact trace and interrupted rows at 28px mobile vs 20px desktop", () => {
+    const workTurnWithTrace = makeChatItem("wt-compact", {
+      content: "",
+      workTurn: {
+        turnId: "turn-1",
+        runtime: "codex",
+        status: "interrupted",
+        blocks: [
+          { kind: "tool_call", callId: "c1", name: "Bash", category: "command", target: "pnpm test", status: "completed" },
+          { kind: "text", text: "Done." },
+        ],
+      },
+    })
+    const desktopEstimate = estimateFlatItemSize(workTurnWithTrace, 640, 1)
+    const mobileEstimate = estimateFlatItemSize(workTurnWithTrace, 390, 1)
+    // Two compact rows (trace fold + interrupted status): each adds +8px on mobile (28 vs 20) -> +16px total delta.
+    expect(mobileEstimate - desktopEstimate).toBe(16)
+  })
 })

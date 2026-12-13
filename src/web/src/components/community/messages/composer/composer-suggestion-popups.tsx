@@ -156,7 +156,7 @@ export function CommunityMentionList({
       >
         {items.length > 0 && (
           virtualized ? (
-            <div ref={virtualizer.containerRef} className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+            <div ref={virtualizer.containerRef} className="relative w-full shrink-0" style={{ height: virtualizer.getTotalSize() }}>
               {virtualItems.map((virtualItem) => {
                 const item = items[virtualItem.index]
                 if (!item) return null
@@ -308,7 +308,7 @@ export function ChannelRefList({
       >
         {items.length > 0 && (
           virtualized ? (
-            <div ref={virtualizer.containerRef} className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+            <div ref={virtualizer.containerRef} className="relative w-full shrink-0" style={{ height: virtualizer.getTotalSize() }}>
               {virtualItems.map((virtualItem) => {
                 const item = items[virtualItem.index]
                 if (!item) return null

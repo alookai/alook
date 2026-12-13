@@ -68,6 +68,7 @@ export const WorkTurnEmbedSchema = z.object({
   status: WorkTurnTerminalStatusSchema,
   error: z.string().nullable().optional(),
   usage: WorkSessionUsageSchema.optional(),
+  durationMs: z.number().int().min(0).max(86_400_000).optional(),
   blocks: z.array(WorkTurnBlockSchema),
 });
 export type WorkTurnEmbed = z.infer<typeof WorkTurnEmbedSchema>;

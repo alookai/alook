@@ -366,13 +366,29 @@ describe("message send without follow flags & mark-based follow hints", () => {
   });
 
   it.each([
+    { argv: ["-h"], match: /message.*property.*mark.*attachment/s },
+    { argv: ["-h"], match: /channel.*list.*history.*member.*leave/s },
+    { argv: ["-h"], match: /platform.*machine.*bot.*server.*trigger.*feedback/s },
+    { argv: ["-h"], match: /setting.*profile.*notification/s },
+    { argv: ["-h"], match: /inbox.*pull/s },
+    { argv: ["-h"], match: /server.*list.*member.*join.*leave/s },
+    { argv: ["-h"], match: /friend.*request.*list.*remove/s },
+    { argv: ["message", "send", "-h"], match: /--stdin.*--ack.*channel not aligned.*Examples:/s },
+    { argv: ["message", "property", "-h"], match: /shared across bots.*Examples:/s },
     { argv: ["message", "property", "set", "-h"], match: /"type":"mark".*10\s+KiB/s },
+    { argv: ["message", "attachment", "upload", "-h"], match: /25\s+MiB.*reusing/s },
+    { argv: ["inbox", "pull", "-h"], match: /channel not aligned.*Never chain/s },
+    { argv: ["channel", "history", "-h"], match: /monotonic.*--after.*Examples:/s },
+    { argv: ["channel", "member", "-h"], match: /\/\.local\/clones.*private channel/s },
     { argv: ["platform", "bot", "-h"], match: /repeat up to 20.*machineId.*backendId.*reason/s },
     { argv: ["pii", "add", "-h"], match: /pure sync TS default export.*immutable copy/s },
+    { argv: ["schedule", "-h"], match: /Home -> Schedule.*--message.*--ack/s },
     { argv: ["schedule", "list", "-h"], match: /62 days.*ackResult/s },
-    { argv: ["page", "-h"], match: /preview.*upload.*list.*delete/s },
+    { argv: ["page", "-h"], match: /preview.*upload.*list.*delete.*@alook-rich-format\.md/s },
     { argv: ["page", "upload", "-h"], match: /16\s+MiB\s+compressed.*32\s+MiB\s+unpacked.*2,000\s+files/s },
-  ])("documents exact JSON schemas and limits in $argv", async ({ argv, match }) => {
+    { argv: ["commit", "-h"], match: /10\s+KiB.*--no-reset.*@alook-memory\.md/s },
+    { argv: ["clone", "-h"], match: /max 32 active.*@alook-local-clones\.md.*One clone per task/s },
+  ])("documents exact JSON schemas, scenarios, limits, and examples in $argv", async ({ argv, match }) => {
     await main(argv);
     expect(cap.lines().join("")).toMatch(match);
   });

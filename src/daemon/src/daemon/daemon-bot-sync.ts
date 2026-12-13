@@ -1,4 +1,4 @@
-import type { LocalCloneRuntime } from "../clones/runtime.js";
+import type { DaemonLocalClonesRuntime } from "../clones/daemon-runtime.js";
 import type { CredentialBroker } from "../credentials/index.js";
 import type { Logger } from "../logger.js";
 import type { AgentProcessManager } from "../manager/index.js";
@@ -20,7 +20,7 @@ export interface DaemonBotSyncDeps {
   timeline: ReturnType<typeof createTimelineRecorder>;
   isStopping: () => boolean;
   getBroker: () => CredentialBroker | null;
-  getLocalClones?: () => LocalCloneRuntime | null;
+  getLocalClones?: () => DaemonLocalClonesRuntime | null;
   getManager: () => AgentProcessManager | null;
   getChannel: () => WsControlChannel | null;
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
@@ -237,7 +237,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
         break;
       }
       case "bot:removed":
-        void deps.getLocalClones?.()?.wipeAgent(cmd.botId);
+        void deps.getLocalClones?.()?.onBotCommand(cmd.botId, "removed");
         botsById.delete(cmd.botId);
         enrolledKeys.delete(cmd.botId);
         inFlightEnrollments.delete(cmd.botId);

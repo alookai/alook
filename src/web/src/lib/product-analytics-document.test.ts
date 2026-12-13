@@ -169,6 +169,9 @@ it("rejects arbitrary CTA text in the actual document", () => {
 it.each([
   ["/", "https://alook.ai/"],
   ["/discord-alternative", "https://alook.ai/discord-alternative"],
+  ["/multiplayer-ai", "https://alook.ai/multiplayer-ai"],
+  ["/chatgpt-group-chat", "https://alook.ai/chatgpt-group-chat"],
+  ["/claude-group-chat", "https://alook.ai/claude-group-chat"],
   ["/blog/introducing-alook", "https://alook.ai/blog/introducing-alook"],
   ["/blog/post?token=private", "https://alook.ai/analytics/product"],
   ["/c/private", "https://alook.ai/analytics/product"],

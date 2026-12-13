@@ -29,6 +29,7 @@ import { ScrollAreaRoot, ScrollAreaViewport } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { CommunityNavigationLink } from "../community-navigation-link"
 import { serverRootHref, workThreadsHref } from "@/lib/community/navigation/community-route"
 import { SortableServer } from "./sortable-server"
@@ -128,7 +129,7 @@ function ServerRailFrame({
         <ScrollAreaViewport
           ref={scrollRef}
           data-testid={tid.serverRailScroll}
-          className={`h-auto min-h-0 w-full shrink overflow-y-auto overflow-x-clip overscroll-contain scroll-fade-y scroll-fade-4 ${items ? "pt-2 pb-1 " : ""}thin-scrollbar`}
+          className={`h-auto min-h-0 w-full shrink overflow-y-auto overflow-x-clip overscroll-contain scroll-fade-y scroll-fade-4 ${items ? "py-2 " : ""}thin-scrollbar`}
         >
           {items}
         </ScrollAreaViewport>
@@ -136,7 +137,7 @@ function ServerRailFrame({
         {add && (
           <div
             data-slot="community-server-rail-add"
-            className="flex w-full shrink-0 flex-col items-center gap-2 pt-2 pb-[calc(var(--community-rail-bottom-inset)+0.5rem)] group-has-[[data-slot=community-server-rail-footer]:not(:empty)]/rail:pb-2"
+            className={`flex w-full shrink-0 flex-col items-center gap-2 ${items ? "pt-1" : "pt-2"} pb-[calc(var(--community-rail-bottom-inset)+0.5rem)] group-has-[[data-slot=community-server-rail-footer]:not(:empty)]/rail:pb-2`}
             style={bottomInsetStyle}
           >
             {add}
@@ -447,7 +448,7 @@ function ServerRailContent({
           data-active={isThreadsActive ? "true" : undefined}
           onActivate={onThreads}
           navigationDisabled={dragSource !== null}
-          aria-label="Threads"
+          aria-label="Workbench"
           data-testid={tid.serverRailThreads}
           className={[
             "grid size-10 shrink-0 place-items-center rounded-[12px] border transition-[color,background-color,border-color,box-shadow,transform] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
@@ -465,7 +466,7 @@ function ServerRailContent({
         </CommunityNavigationLink>
         <span aria-hidden="true" data-rail-active-tab-box="" className="pointer-events-none absolute inset-y-0 left-1/2 w-10 -translate-x-1/2" />
       </TooltipTrigger>
-      <TooltipContent side="right" sideOffset={8}>Threads</TooltipContent>
+      <TooltipContent side="right" sideOffset={8}>Workbench</TooltipContent>
     </Tooltip>
   ) : null
   const serverListPending = serversLoading && servers.length === 0 && folders.length === 0
@@ -645,7 +646,7 @@ export function ServerRailPending({ bottomInset }: { bottomInset?: number }) {
 
 export function ServerRailSkeleton() {
   return (
-    <div
+    <SkeletonGroup
       data-testid={tid.initialRailPending}
       aria-hidden
       className="flex w-full flex-col items-center gap-2"
@@ -653,6 +654,6 @@ export function ServerRailSkeleton() {
       {Array.from({ length: 1 }).map((_, index) => (
         <Skeleton key={index} className="size-10 rounded-[20px]" />
       ))}
-    </div>
+    </SkeletonGroup>
   )
 }

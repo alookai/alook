@@ -71,7 +71,7 @@ export function MessageHeaderMobileBack({
       onClick={onNavigate}
       disabled={!hydrated}
       className={cn(
-        "-ml-3 size-11 shrink-0 text-muted-foreground hover:text-foreground",
+        "-ml-3 size-11 shrink-0 text-muted-foreground hover:text-foreground focus-visible:ring-inset",
         display === "viewport" && "sm:hidden",
       )}
       tooltip={label}

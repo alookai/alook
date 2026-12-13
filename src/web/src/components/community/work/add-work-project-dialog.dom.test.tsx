@@ -16,6 +16,11 @@ const runtime = vi.hoisted(() => ({
   tauriInvoke: vi.fn(),
   createProject: vi.fn(),
   checkCwd: vi.fn(),
+  apiFetch: vi.fn().mockResolvedValue({ ok: true, baseDir: "~", entries: [] }),
+}))
+
+vi.mock("@/lib/api/client", () => ({
+  apiFetch: (...args: unknown[]) => runtime.apiFetch(...args),
 }))
 
 vi.mock("@alook/shared/mode", async (importOriginal) => {
@@ -63,8 +68,23 @@ const MACHINES: MachineSummary[] = [
 ]
 
 describe("AddWorkProjectDialog Browse directory picker", () => {
+  let testQueryClient: QueryClient
+
+  const renderWithQueryClient = (ui: React.ReactElement) => {
+    const view = render(
+      <QueryClientProvider client={testQueryClient}>{ui}</QueryClientProvider>,
+    )
+    return {
+      ...view,
+      rerender: (nextUi: React.ReactElement) =>
+        view.rerender(<QueryClientProvider client={testQueryClient}>{nextUi}</QueryClientProvider>),
+    }
+  }
+
   beforeEach(() => {
     vi.clearAllMocks()
+    runtime.apiFetch.mockResolvedValue({ ok: true, baseDir: "~", entries: [] })
+    testQueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     runtime.tauri = false
     runtime.desktop = false
     resetDesktopLocalBridgeForTest()
@@ -72,12 +92,13 @@ describe("AddWorkProjectDialog Browse directory picker", () => {
   })
 
   afterEach(() => {
+    testQueryClient.clear()
     resetDesktopLocalBridgeForTest()
     resetDesktopLocalWorkBridgeForTest()
   })
 
   it("hides Browse on browser and when selected machine does not match local bridge", async () => {
-    const view = render(
+    const view = renderWithQueryClient(
       <AddWorkProjectDialog
         open
         onOpenChange={vi.fn()}
@@ -97,7 +118,7 @@ describe("AddWorkProjectDialog Browse directory picker", () => {
     })
     await refreshLocalBridgeStatus()
 
-    const mismatchView = render(
+    const mismatchView = renderWithQueryClient(
       <AddWorkProjectDialog
         open
         onOpenChange={vi.fn()}
@@ -125,7 +146,7 @@ describe("AddWorkProjectDialog Browse directory picker", () => {
       error: "Directory does not exist on the target machine.",
     })
 
-    const view = render(
+    const view = renderWithQueryClient(
       <AddWorkProjectDialog
         open
         onOpenChange={vi.fn()}
@@ -152,7 +173,7 @@ describe("AddWorkProjectDialog Browse directory picker", () => {
     })
     expect(runtime.tauriInvoke).toHaveBeenLastCalledWith("pick_work_directory", {
       defaultPath: "/missing/path",
-      title: "Select project directory",
+      title: "Select folder",
     })
     expect(cwdInput.value).toBe("/Users/dev/alook-repo")
     expect(view.queryByRole("alert")).toBeNull()
@@ -189,7 +210,7 @@ describe("AddWorkProjectDialog Browse directory picker", () => {
     )
 
     const onOpenChange = vi.fn()
-    const view = render(
+    const view = renderWithQueryClient(
       <AddWorkProjectDialog
         open
         onOpenChange={onOpenChange}
@@ -202,7 +223,7 @@ describe("AddWorkProjectDialog Browse directory picker", () => {
     fireEvent.change(cwdInput, { target: { value: "/initial/path" } })
 
     const browseBtn = view.getByTestId("work-browse-directory-button")
-    const submitBtn = view.getByRole("button", { name: "Add project" })
+    const submitBtn = view.getByRole("button", { name: "Add folder" })
     const machineTrigger = document.getElementById("work-project-machine") as HTMLButtonElement
 
     // Start in-flight directory pick -> duplicate click ignored, machine select & submit disabled

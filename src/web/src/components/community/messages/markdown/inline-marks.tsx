@@ -2,12 +2,30 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
+import { Fragment, memo, useMemo, type ReactNode } from "react"
 import type React from "react"
 import { Quote } from "lucide-react"
 import { Link2Off, CircleAlert, LoaderCircle, LockKeyhole, Users } from "@/components/icons/lucide";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { hasInlineMarkdownSyntax, parseInlineMarkdown, type InlineMarkdownNode } from "@/lib/community/messages/inline-markdown"
 import styles from "./inline-marks.module.css"
 import { ChannelIcon } from "../../channels/channel-icon"
+
+function renderInlineNodes(nodes: readonly InlineMarkdownNode[], prefix = ""): ReactNode {
+  return nodes.map((node, index) => {
+    const key = `${prefix}${index}`
+    if (node.type === "text") return <Fragment key={key}>{node.value}</Fragment>
+    if (node.type === "code") return <code key={key} data-slot="inline-markdown-code" className={styles.inlineCode}>{node.value}</code>
+    const children = renderInlineNodes(node.children, `${key}-`)
+    return node.type === "strong" ? <strong key={key} className="font-bold">{children}</strong> : node.type === "em" ? <em key={key} className="italic">{children}</em> : <del key={key} className="line-through">{children}</del>
+  })
+}
+
+export const InlineMarkdown = memo(function InlineMarkdown({ text }: { text: string }) {
+  const nodes = useMemo(() => (hasInlineMarkdownSyntax(text) ? parseInlineMarkdown(text) : null), [text])
+  if (!nodes) return text
+  return nodes.length === 1 && nodes[0]!.type === "text" ? nodes[0]!.value : <>{renderInlineNodes(nodes)}</>
+})
 
 export function Spoiler({ children }: { children?: React.ReactNode }) {
   const [shown, setShown] = useAtom(useCreateAtom(false))
@@ -15,7 +33,7 @@ export function Spoiler({ children }: { children?: React.ReactNode }) {
     <button
       onClick={() => setShown(true)}
       className={[
-        "rounded-[4px] px-1 transition-colors",
+        "rounded-[4px] px-1 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
         shown ? "bg-muted text-foreground" : "bg-foreground/80 text-transparent select-none [&_[data-redacted]]:invisible",
       ].join(" ")}
     >
@@ -42,7 +60,7 @@ export function MentionPill({
   const className = [
     "inline-block max-w-[min(100%,12rem)] truncate align-bottom rounded-[4px] px-1 font-medium",
     everyone ? `${styles.broadcast} bg-primary/15 text-primary` : `${styles.reference} bg-accent text-foreground`,
-    onClick ? "cursor-pointer transition-colors hover:bg-primary/15 hover:text-primary" : "",
+    onClick ? "cursor-pointer transition-colors outline-none hover:bg-primary/15 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring" : "",
   ].join(" ")
   const canonicalAttr = canonicalText || undefined
   if (onClick) {
@@ -111,7 +129,7 @@ export function ChannelPill({
   const className = [
     `${styles.reference} inline-flex max-w-[min(100%,16rem)] min-w-0 items-center gap-1 overflow-hidden rounded-lg bg-accent px-1 align-bottom font-medium`,
     muted ? "text-muted-foreground" : "text-foreground",
-    onClick ? "group/pill cursor-pointer transition-colors hover:bg-primary/15 hover:text-primary" : "",
+    onClick ? "group/pill cursor-pointer transition-colors outline-none hover:bg-primary/15 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring" : "",
   ].join(" ")
   const content = (
     <>
@@ -156,7 +174,7 @@ export function ServerPill({
   const className = [
     `${styles.reference} inline-flex max-w-[min(100%,16rem)] min-w-0 items-center gap-1 overflow-hidden rounded-lg bg-accent px-1 align-bottom font-medium`,
     muted ? "text-muted-foreground" : "text-foreground",
-    onClick ? "group/pill cursor-pointer transition-colors hover:bg-primary/15 hover:text-primary" : "",
+    onClick ? "group/pill cursor-pointer transition-colors outline-none hover:bg-primary/15 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring" : "",
   ].join(" ")
   const content = (
     <>
@@ -204,7 +222,7 @@ export function InlineQuotePill({
       }
     : undefined
   const className = [
-    `${styles.reference} inline-flex max-w-[min(100%,12rem)] sm:max-w-[min(100%,18rem)] min-w-0 items-center gap-1 overflow-hidden rounded-[4px] bg-accent px-1.5 align-bottom font-medium text-foreground`,
+    `${styles.reference} inline-flex max-w-[min(100%,12rem)] sm:max-w-[min(100%,18rem)] min-w-0 items-center gap-1 overflow-hidden rounded-[4px] bg-accent px-1.5 align-bottom font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring`,
     handleClick ? "group/pill cursor-pointer transition-colors hover:bg-primary/15 hover:text-primary" : "",
   ].join(" ")
   const content = (

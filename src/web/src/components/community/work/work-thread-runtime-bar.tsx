@@ -49,6 +49,7 @@ const USAGE_CRITICAL_THRESHOLD_PERCENT = 95
 export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
   thread,
   machines,
+  canChangeAgent = false,
   stopping = false,
   activeSendMode = "steer",
   sessionPhase,
@@ -59,6 +60,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
 }: {
   thread: WorkThreadSummary
   machines: readonly MachineSummary[]
+  canChangeAgent?: boolean
   stopping?: boolean
   activeSendMode?: WorkActiveSendMode
   sessionPhase?: WorkSessionPhase
@@ -144,19 +146,19 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                 disabled={isActive}
                 data-testid="work-runtime-trigger"
                 className={cn(
-                  "h-11 min-h-11 min-w-0 gap-1.5 rounded-lg px-2 text-xs font-medium text-foreground/90 hover:bg-accent/70 hover:text-foreground disabled:opacity-60 sm:h-7 sm:min-h-0",
-                  isActive ? "max-w-32 sm:max-w-none" : "max-w-52 sm:max-w-none",
+                  "h-8 min-h-8 min-w-0 gap-1.5 rounded-lg px-2 text-xs font-medium text-foreground/90 hover:bg-accent/70 hover:text-foreground disabled:opacity-60 sm:h-7 sm:min-h-0",
+                  isActive ? "max-w-32 sm:max-w-none" : "max-w-full sm:max-w-none",
                 )}
               />
             }
           >
             <ProviderLogo provider={thread.runtime} className="size-3.5 shrink-0" />
             <span className="truncate">{compactAgentLabel}</span>
-            <span aria-hidden="true" className="hidden text-muted-foreground/45 sm:inline">·</span>
-            <span className="hidden truncate text-xs text-muted-foreground sm:inline sm:max-w-48">
+            <span aria-hidden="true" className={cn("text-muted-foreground/45", isActive && "hidden sm:inline")}>·</span>
+            <span className={cn("max-w-36 truncate text-xs text-muted-foreground sm:max-w-48", isActive && "hidden sm:inline")}>
               {shortModelLabel}
             </span>
-            {effortSupported && (
+            {effortSupported && thread.effort && (
               <>
                 <span aria-hidden="true" className="hidden text-muted-foreground/45 sm:inline">·</span>
                 <span className="hidden shrink-0 capitalize text-muted-foreground sm:inline">{displayEffort}</span>
@@ -262,39 +264,41 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
 
             <DropdownMenuSeparator className="-mx-1.5 my-1.5" />
 
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger data-testid="work-runtime-sub-trigger">
-                <span className="min-w-0 flex-1 truncate">Agent</span>
-                <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-                  <ProviderLogo provider={thread.runtime} className="size-3.5 shrink-0" />
-                  <span>{compactAgentLabel}</span>
-                </span>
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent align="end" alignOffset={-6} sideOffset={10} className="w-48">
-                <DropdownMenuRadioGroup
-                  value={thread.runtime}
-                  onValueChange={(next) => {
-                    if (next && next !== thread.runtime) {
-                      onUpdateThread({ runtime: next, model: null, effort: null })
-                    }
-                  }}
-                >
-                  {resolvedRuntimes.map((opt) => (
-                    <DropdownMenuRadioItem
-                      key={opt.id}
-                      value={opt.id}
-                      closeOnClick
-                      disabled={opt.unhealthy}
-                      title={runtimeLabel(opt.id)}
-                      data-testid={`work-runtime-option-${opt.id}`}
-                    >
-                      <ProviderLogo provider={opt.id} className="size-3.5 shrink-0" />
-                      <span className="truncate">{compactRuntimeLabel(opt.id)}</span>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
+            {canChangeAgent && (
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger data-testid="work-runtime-sub-trigger">
+                  <span className="min-w-0 flex-1 truncate">Agent</span>
+                  <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                    <ProviderLogo provider={thread.runtime} className="size-3.5 shrink-0" />
+                    <span>{compactAgentLabel}</span>
+                  </span>
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent align="end" alignOffset={-6} sideOffset={10} className="w-48">
+                  <DropdownMenuRadioGroup
+                    value={thread.runtime}
+                    onValueChange={(next) => {
+                      if (next && next !== thread.runtime) {
+                        onUpdateThread({ runtime: next, model: null, effort: null })
+                      }
+                    }}
+                  >
+                    {resolvedRuntimes.map((opt) => (
+                      <DropdownMenuRadioItem
+                        key={opt.id}
+                        value={opt.id}
+                        closeOnClick
+                        disabled={opt.unhealthy}
+                        title={runtimeLabel(opt.id)}
+                        data-testid={`work-runtime-option-${opt.id}`}
+                      >
+                        <ProviderLogo provider={opt.id} className="size-3.5 shrink-0" />
+                        <span className="truncate">{compactRuntimeLabel(opt.id)}</span>
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            )}
 
             <DropdownMenuSub>
               <DropdownMenuSubTrigger
@@ -410,7 +414,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                       size="sm"
                       aria-label="Active turn send mode"
                       data-testid="work-send-mode-select"
-                      className="h-11 min-h-11 shrink-0 gap-1 px-2.5 text-xs font-medium sm:h-7 sm:min-h-0"
+                      className="h-8 min-h-8 shrink-0 gap-1 px-2.5 text-xs font-medium sm:h-7 sm:min-h-0"
                     />
                   }
                 >
@@ -459,7 +463,7 @@ export const WorkThreadRuntimeBar = memo(function WorkThreadRuntimeBar({
                     disabled={stopping}
                     title="Stop (Esc)"
                     data-testid="work-thread-stop-button"
-                    className="h-11 min-h-11 shrink-0 gap-1.5 border border-destructive/25 px-2.5 text-xs font-medium text-destructive hover:bg-destructive/10 hover:text-destructive sm:h-7 sm:min-h-0"
+                    className="h-8 min-h-8 shrink-0 gap-1.5 border border-destructive/25 px-2.5 text-xs font-medium text-destructive hover:bg-destructive/10 hover:text-destructive sm:h-7 sm:min-h-0"
                     onClick={onStop}
                   />
                 }

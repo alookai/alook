@@ -50,6 +50,7 @@ interface ParsedCssRule {
   selector: string
   customProperties: Set<string>
   properties: Set<string>
+  importantProperties: Set<string>
 }
 
 function stripCssComments(css: string): string {
@@ -126,23 +127,27 @@ function parseTopLevelCssRules(css: string): ParsedCssRule[] {
 
     const body = cleaned.slice(bodyStart, index - 1)
     if (header.startsWith("@")) {
-      rules.push(...parseTopLevelCssRules(body))
+      if (!header.startsWith("@keyframes")) rules.push(...parseTopLevelCssRules(body))
       continue
     }
 
     const customProperties = new Set<string>()
     const properties = new Set<string>()
+    const importantProperties = new Set<string>()
     for (const statement of body.split(";")) {
       const colonIdx = statement.indexOf(":")
       if (colonIdx === -1) continue
       const prop = statement.slice(0, colonIdx).trim()
       if (!prop) continue
       properties.add(prop)
+      if (/!important\s*$/i.test(statement.slice(colonIdx + 1))) {
+        importantProperties.add(prop)
+      }
       if (prop.startsWith("--")) {
         customProperties.add(prop.slice(2))
       }
     }
-    rules.push({ selector: header, customProperties, properties })
+    rules.push({ selector: header, customProperties, properties, importantProperties })
   }
 
   return rules
@@ -165,8 +170,122 @@ const PACK_CSS_PATHS: Readonly<Record<string, { paths: readonly string[]; themeS
   },
 }
 
+function splitCssSelectorList(selectorList: string): string[] {
+  const selectors: string[] = []
+  let start = 0
+  let parenDepth = 0
+  let bracketDepth = 0
+  let quote: string | null = null
+  for (let i = 0; i < selectorList.length; i += 1) {
+    const ch = selectorList[i]!
+    if (quote) {
+      if (ch === "\\") { i += 1; continue }
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === "'") quote = ch
+    else if (ch === "(") parenDepth += 1
+    else if (ch === ")" && parenDepth > 0) parenDepth -= 1
+    else if (ch === "[") bracketDepth += 1
+    else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1
+    else if (ch === "," && parenDepth === 0 && bracketDepth === 0) {
+      const part = selectorList.slice(start, i).replace(/\s+/g, " ").trim()
+      if (part) selectors.push(part)
+      start = i + 1
+    }
+  }
+  const tail = selectorList.slice(start).replace(/\s+/g, " ").trim()
+  if (tail) selectors.push(tail)
+  return selectors
+}
+
+function extractPseudoSelectorArgs(selector: string): string[] {
+  const inner: string[] = []
+  const re = /:(?:is|where)\(/g
+  let match: RegExpExecArray | null
+  while ((match = re.exec(selector)) !== null) {
+    let i = match.index + match[0].length
+    let depth = 1
+    let quote: string | null = null
+    while (i < selector.length && depth > 0) {
+      const ch = selector[i]!
+      if (quote) {
+        if (ch === "\\") { i += 2; continue }
+        if (ch === quote) quote = null
+      } else if (ch === '"' || ch === "'") quote = ch
+      else if (ch === "(") depth += 1
+      else if (ch === ")") depth -= 1
+      i += 1
+    }
+    if (depth === 0) {
+      inner.push(...splitCssSelectorList(selector.slice(match.index + match[0].length, i - 1)))
+    }
+  }
+  return inner
+}
+
+function stripBalancedParens(selector: string): string {
+  let out = ""
+  let depth = 0
+  let quote: string | null = null
+  for (let i = 0; i < selector.length; i += 1) {
+    const ch = selector[i]!
+    if (quote) {
+      if (ch === "\\") {
+        if (depth === 0) out += ch + (selector[i + 1] ?? "")
+        i += 1
+        continue
+      }
+      if (depth === 0) out += ch
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      if (depth === 0) out += ch
+    } else if (ch === "(") {
+      if (depth === 0) out += "("
+      depth += 1
+    } else if (ch === ")" && depth > 0) {
+      depth -= 1
+      if (depth === 0) out += ")"
+    } else if (depth === 0) {
+      out += ch
+    }
+  }
+  return out
+}
+
 function readPackRules(entry: { paths: readonly string[] }): ParsedCssRule[] {
   return entry.paths.flatMap((filePath) => parseTopLevelCssRules(readFileSync(filePath, "utf8")))
+}
+
+const BROAD_DESCENDANT_RE = /(?<!>)\s+(?:svg|span|\*)(?=\s|$|[:.[,)])/
+const BARE_PRESENCE_CHILD_RE = /\[data-slot="presence-status"\][^,{]*?(?:>\s*|\s+)(?:span|div)(?=\s|$|[:.[,)])/
+const BARE_DIRECT_CHILD_SIZE_RE = />\s*(?:span|div|\*)\s*$/
+
+function findBroadSelectorViolations(packId: string, rules: readonly ParsedCssRule[]): string[] {
+  const violations: string[] = []
+
+  for (const rule of rules) {
+    const topSelectors = splitCssSelectorList(rule.selector)
+    const hasImportantSize = rule.importantProperties.has("width") && rule.importantProperties.has("height")
+
+    for (const sel of topSelectors) {
+      const clausesToCheck = [stripBalancedParens(sel), ...extractPseudoSelectorArgs(sel)]
+      if (clausesToCheck.some((clause) => BROAD_DESCENDANT_RE.test(clause))) {
+        violations.push(`${packId} broad descendant svg/span/*: ${sel}`)
+      }
+      if (clausesToCheck.some((clause) => BARE_PRESENCE_CHILD_RE.test(clause))) {
+        violations.push(`${packId} presence-status must target [data-slot="presence-status-dot"]: ${sel}`)
+      }
+      if (hasImportantSize && clausesToCheck.some((clause) => BARE_DIRECT_CHILD_SIZE_RE.test(clause))) {
+        violations.push(`${packId} !important width+height on bare > span/div/*: ${sel}`)
+      }
+    }
+  }
+
+  return violations
 }
 
 describe("theme pack architecture contract", () => {
@@ -337,5 +456,61 @@ describe("theme pack architecture contract", () => {
       bareShellThemeBackgrounds,
       "bare html[data-community-shell-active] .alook-tn must not paint background-color onto scoped overlays/hosts",
     ).toEqual([])
+  })
+
+  it("blocks broad descendant svg/span/* overrides and bare span/div slot-child traps across all theme packs", () => {
+    const violations = Object.entries(PACK_CSS_PATHS).flatMap(([packId, entry]) =>
+      findBroadSelectorViolations(packId, readPackRules(entry)),
+    )
+
+    expect(violations).toEqual([])
+  })
+
+  it("rejects synthetic > span, > div, and :is(...) presence-status/size bypasses while allowing presence-status-dot", () => {
+    const presenceViolations = findBroadSelectorViolations(
+      "fixture",
+      parseTopLevelCssRules(`
+        .theme [data-slot="presence-status"] > span { background: red; }
+        .theme [data-slot="presence-status"] > div { background: red; }
+        .theme :is([data-slot="presence-status"] > span) { background: red; }
+        .theme :is([data-slot="presence-status"] > div) { background: red; }
+      `),
+    )
+    expect(presenceViolations).toEqual([
+      'fixture presence-status must target [data-slot="presence-status-dot"]: .theme [data-slot="presence-status"] > span',
+      'fixture presence-status must target [data-slot="presence-status-dot"]: .theme [data-slot="presence-status"] > div',
+      'fixture presence-status must target [data-slot="presence-status-dot"]: .theme :is([data-slot="presence-status"] > span)',
+      'fixture presence-status must target [data-slot="presence-status-dot"]: .theme :is([data-slot="presence-status"] > div)',
+    ])
+
+    const importantSizeViolations = findBroadSelectorViolations(
+      "fixture",
+      parseTopLevelCssRules(`
+        .theme [data-slot="badge"] > span { width: 7px !important; height: 7px !important; }
+        .theme [data-slot="badge"] > div { width: 7px !important; height: 7px !important; }
+        .theme :is([data-slot="badge"] > span) { width: 7px !important; height: 7px !important; }
+        .theme :is([data-slot="badge"] > div) { width: 7px !important; height: 7px !important; }
+      `),
+    )
+    expect(importantSizeViolations).toEqual([
+      'fixture !important width+height on bare > span/div/*: .theme [data-slot="badge"] > span',
+      'fixture !important width+height on bare > span/div/*: .theme [data-slot="badge"] > div',
+      'fixture !important width+height on bare > span/div/*: .theme :is([data-slot="badge"] > span)',
+      'fixture !important width+height on bare > span/div/*: .theme :is([data-slot="badge"] > div)',
+    ])
+
+    const validRules = findBroadSelectorViolations(
+      "fixture",
+      parseTopLevelCssRules(`
+        .theme [data-slot="presence-status"] > [data-slot="presence-status-dot"] {
+          width: 7px !important;
+          height: 7px !important;
+        }
+        .theme :is([data-slot="presence-status"] > [data-slot="presence-status-dot"]) {
+          background: var(--status-online) !important;
+        }
+      `),
+    )
+    expect(validRules).toEqual([])
   })
 })

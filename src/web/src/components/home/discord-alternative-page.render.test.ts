@@ -24,7 +24,8 @@ vi.mock("@/components/theme/theme-toggle", () => ({ ThemeToggle: () => null }))
 vi.mock("@/components/brand/animated-alook-logo", () => ({ AnimatedAlookLogo: () => null }))
 
 import { DiscordAlternativePage } from "./discord-alternative-page"
-import { DISCORD_ALTERNATIVE_FAQS, DISCORD_ALTERNATIVE_VALUES } from "./discord-alternative-content"
+import { DISCORD_ALTERNATIVE_FAQS, DISCORD_ALTERNATIVE_HERO, DISCORD_ALTERNATIVE_VALUES } from "./discord-alternative-content"
+import { LANDING_HERO } from "./landing-content"
 
 describe("DiscordAlternativePage render", () => {
   it.each([false, true])("reuses LandingPage layout with Discord-alternative content (loggedIn=%s)", (isLoggedIn) => {
@@ -37,6 +38,10 @@ describe("DiscordAlternativePage render", () => {
       const hero = doc.querySelector('[data-testid="landing-hero"]')
       expect(hero).not.toBeNull()
       expect(hero!.querySelector("h1")?.textContent).toContain("Discord alternative")
+      expect(DISCORD_ALTERNATIVE_HERO.subline.trim().split(/\s+/).filter(Boolean).length).toBeLessThanOrEqual(20)
+      for (const point of LANDING_HERO.trustPoints) {
+        expect(hero!.textContent).toContain(point)
+      }
 
       const heroLinks = Array.from(hero!.querySelectorAll("a"))
       expect(heroLinks.some(link => link.getAttribute("href") === (isLoggedIn ? "/c/me" : "/sign-in"))).toBe(true)

@@ -14,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { cn } from "@/lib/utils"
 import { MessageBody } from "../markdown/message-body"
+import { AttachmentPiiBadge } from "./attachment-card"
 import type { FileAttachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import {
@@ -237,7 +238,12 @@ export function AttachmentPreviewSheet({
         }
       }}
       title={selected?.name ?? "Attachment"}
-      description={[selected?.contentType || presentation?.category, size].filter(Boolean).join(" · ")}
+      description={selected?.piiFiltered ? (
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <span>{[selected.contentType || presentation?.category, size].filter(Boolean).join(" · ")}</span>
+          <AttachmentPiiBadge attachment={selected} />
+        </span>
+      ) : [selected?.contentType || presentation?.category, size].filter(Boolean).join(" · ")}
       footer={selected && (
         <AttachmentPreviewDownload attachment={selected} />
       )}

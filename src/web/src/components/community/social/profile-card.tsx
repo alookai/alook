@@ -501,11 +501,27 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
       </div>
     )
 
+  const handleOverlayOpenChange = (
+    nextOpen: boolean,
+    eventDetails?: { reason?: string; event?: Event; cancel?: () => void },
+  ) => {
+    if (
+      !nextOpen
+      && eventDetails?.reason === "outside-press"
+      && eventDetails.event?.target instanceof Element
+      && eventDetails.event.target.closest("[data-slot='tooltip-content']")
+    ) {
+      eventDetails.cancel?.()
+      return
+    }
+    setOpen(nextOpen)
+  }
+
   if (mobile)
     return (
       <Sheet
         open={open}
-        onOpenChange={setOpen}
+        onOpenChange={handleOverlayOpenChange}
         onOpenChangeComplete={(nowOpen) => { if (!nowOpen) onClose() }}
         modal
       >
@@ -526,7 +542,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
     )
 
   return (
-    <Popover open={open} onOpenChange={setOpen} onOpenChangeComplete={(nowOpen) => { if (!nowOpen) onClose() }}>
+    <Popover open={open} onOpenChange={handleOverlayOpenChange} onOpenChangeComplete={(nowOpen) => { if (!nowOpen) onClose() }}>
       <PopoverTrigger
         aria-hidden
         tabIndex={-1}

@@ -1,6 +1,6 @@
 "use client"
 import { completeCommunityPublication } from "@/lib/community-db/sync"
-import { FORUM_SIDEBAR_MAX_PER_PARENT, FORUM_SIDEBAR_ACTIVE_WITHIN, FORUM_SIDEBAR_ACTIVITY_WINDOW_MS as SIDEBAR_ACTIVITY_WINDOW_MS, BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { FORUM_ARCHIVE_TAG, FORUM_SIDEBAR_MAX_PER_PARENT, FORUM_SIDEBAR_ACTIVE_WITHIN, FORUM_SIDEBAR_ACTIVITY_WINDOW_MS as SIDEBAR_ACTIVITY_WINDOW_MS, BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { getServerDirectoryWindow } from "@/lib/community/channels/server-directory-window"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useMountedClock } from "@/hooks/use-mounted-clock"
@@ -31,7 +31,6 @@ publishCommunityForumSidebar,
 removeCanonicalCommunityChannelMembership,
 setCanonicalCommunityChannelMember,
 isCommunityChannelSnapshotCurrent,
-setCanonicalCommunityChannelMembership,
 type CommunityFreshQueryProof,
 type CommunityForumSidebarChannel,
 type CommunityForumSidebarOpener,
@@ -387,6 +386,8 @@ function reconcileForumSidebarNotifyMembershipsFromBase(
   const candidates = channels.filter((channel) => (
     channel.serverId === serverId
     && channel.type === "thread"
+    && !channel.archived
+    && !channel.tags.includes(FORUM_ARCHIVE_TAG)
     && notifyIds.has(channel.id)
     && !!channel.parentChannelId
     && supportsSidebarThreads(channelById.get(channel.parentChannelId)?.type)
@@ -478,14 +479,13 @@ export async function reconcileForumSidebarArchiveTag(
 ) {
   void queryClient.invalidateQueries({ queryKey: communityKeys.forumSidebarThreads(serverId), exact: true, refetchType: "none" })
   const cancellation = queryClient.cancelQueries({ queryKey: communityKeys.forumSidebarRetained(serverId, childId), exact: true })
-  if (archived) {
-    await completeCommunityPublication(queryClient, () => {
-      removeCanonicalCommunityChannelMembership(queryClient, childId, "notify")
-      patchCanonicalCommunityChannel(queryClient, childId, (row) => (row.pinnedAt ? { ...row, pinnedAt: null } : row))
-    })
-  } else {
-    await completeCommunityPublication(queryClient, () => setCanonicalCommunityChannelMembership(queryClient, childId, "notify", true))
-  }
+  await completeCommunityPublication(queryClient, () => {
+    patchCanonicalCommunityChannel(queryClient, childId, (row) => {
+      const nextPinnedAt = archived ? null : row.pinnedAt
+      if (row.archived === archived && row.pinnedAt === nextPinnedAt) return row
+      return { ...row, archived, pinnedAt: nextPinnedAt }
+    }, archived ? ["archived", "pinnedAt"] : ["archived"])
+  })
   await cancellation
   return invalidateForumSidebarBaseExact(queryClient, serverId)
 }

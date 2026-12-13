@@ -107,6 +107,7 @@ import { POST as respondInput } from "./threads/[id]/respond/route"
 import { DELETE as deleteQueueItem } from "./threads/[id]/queue/[queueId]/route"
 import { GET as getLive } from "./threads/[id]/live/route"
 import { PATCH as patchThread, DELETE as deleteThread } from "./threads/[id]/route"
+import { POST as listDirs } from "./projects/list-dirs/route"
 import { GET as getWorkUsage } from "./usage/route"
 
 const sampleThread = {
@@ -896,5 +897,94 @@ describe("work thread actor auth and /api/work/* routes", () => {
 
     await getWorkUsage(new NextRequest("https://alook.test/api/work/usage?days=abc"))
     expect(mocks.getWorkThreadDailyUsage).toHaveBeenLastCalledWith(expect.anything(), "owner-1", { days: 30 })
+  })
+
+  it("locks runtime after a thread has started on POST /send & PATCH /threads/[id] while allowing same-agent model/effort and routes POST /projects/list-dirs", async () => {
+    const startedThread = {
+      ...sampleThread,
+      externalSessionId: "ext-started-1",
+      lastMessageAt: "2026-01-01T00:05:00.000Z",
+    }
+    mocks.getWorkThreadForOwner.mockResolvedValue(startedThread)
+    mocks.getMachineByIdForUser.mockResolvedValue({ id: "mach-1", status: "online" })
+
+    // 1. POST /send attempting to change runtime on a started thread -> 400
+    const sendReject = await sendTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content: "switch agent", runtime: "codex-app" }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(sendReject.status).toBe(400)
+    expect(await sendReject.json()).toEqual({ error: "Cannot change agent after a thread has started" })
+    expect(mocks.startWorkTurn).not.toHaveBeenCalled()
+
+    // 2. Same-agent model/effort change on POST /send remains allowed
+    mocks.startWorkTurn.mockResolvedValueOnce({
+      thread: { ...startedThread, status: "running", activeTurnId: "t-same-agent", model: "claude-opus-4-6", effort: "high" },
+      previous: {
+        status: "idle",
+        lastError: null,
+        runtime: startedThread.runtime,
+        model: startedThread.model,
+        effort: startedThread.effort,
+        externalSessionId: startedThread.externalSessionId,
+      },
+    })
+    mocks.createCommunityMessage.mockResolvedValueOnce({
+      ok: true,
+      row: { id: "m-same", seq: 3, channelId: "wt-1", content: "same agent", createdAt: "2026-01-01T00:06:00.000Z" },
+      attachments: [],
+    })
+    mocks.dispatchWorkCommand.mockResolvedValueOnce({ ok: true, data: { sent: 1, unsupported: 0 } })
+    const sendAllowed = await sendTurn(
+      new NextRequest("https://alook.test/api/work/threads/wt-1/send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content: "same agent", runtime: "claude", model: "claude-opus-4-6", effort: "high" }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(sendAllowed.status).toBe(201)
+
+    // 3. PATCH /threads/[id] returning reason: "thread_started" -> 400
+    mocks.updateWorkThreadMeta.mockResolvedValueOnce({ ok: false, reason: "thread_started" })
+    const patchReject = await patchThread(
+      new NextRequest("https://alook.test/api/work/threads/wt-1", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ runtime: "codex-app" }),
+      }),
+      { params: Promise.resolve({ id: "wt-1" }) },
+    )
+    expect(patchReject.status).toBe(400)
+    expect(await patchReject.json()).toEqual({ error: "Cannot change agent after a thread has started" })
+
+    // 4. POST /api/work/projects/list-dirs dispatches work:list_dirs and returns entries
+    mocks.dispatchWorkCommand.mockResolvedValueOnce({
+      ok: true,
+      data: { ok: true, baseDir: "~", entries: [{ name: "Desktop", path: "~/Desktop", isGitRepo: false }] },
+    })
+    const dirsRes = await listDirs(
+      new NextRequest("https://alook.test/api/work/projects/list-dirs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ machineId: "mach-1", prefix: "～/Des" }),
+      }),
+      { params: Promise.resolve({}) },
+    )
+    expect(dirsRes.status).toBe(200)
+    expect(await dirsRes.json()).toEqual({
+      ok: true,
+      baseDir: "~",
+      entries: [{ name: "Desktop", path: "~/Desktop", isGitRepo: false }],
+    })
+    expect(mocks.dispatchWorkCommand).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "mach-1",
+      expect.objectContaining({ type: "work:list_dirs", prefix: "～/Des" }),
+    )
   })
 })

@@ -11,7 +11,7 @@ import {
   type WorkSessionPhase, type WorkSessionUsage, type WorkTurnTerminalStatus, type WorkUplinkFrame,
 } from "@alook/shared/community-cli-contract";
 import type { Logger } from "../logger.js";
-import { checkWorkCwd, resolveScratchDir, type WorkCwdCheckResult } from "./cwd-check.js";
+import { checkWorkCwd, listWorkDirs, resolveScratchDir, type WorkCwdCheckResult, type WorkListDirsResult } from "./cwd-check.js";
 import { LocalWinCoordinator } from "./local-win-coordinator.js";
 import {
   buildLocalWorkSnapshot, executeCancelUnsyncedLocalTurn, executeLocalWorkRespond,
@@ -45,11 +45,12 @@ export type OpenWorkSessionFn = (input: OpenSessionInput<BuiltinBackendSpecs, Bu
 export type { WorkThreadCliCredential } from "./session-helpers.js";
 
 interface ActiveTurn {
-  turnId: string; startedAt: string; bridge: TurnStreamBridge; admitting: boolean; drainingSteers: boolean; stopRequested: boolean; settled: boolean;
+  turnId: string; startedAt: string; startedAtMs: number; bridge: TurnStreamBridge; admitting: boolean; drainingSteers: boolean; stopRequested: boolean; settled: boolean;
   pendingSettlement: { status: WorkTurnTerminalStatus; error?: string } | null;
   stopTimer: ReturnType<typeof setTimeout> | null;
   sessionPhase: WorkSessionPhase; compacting: boolean;
   pendingInputs: PendingWorkInputState[]; usage: WorkSessionUsage | null;
+  attachmentIds: string[];
   subagents: SubagentTracker; subagentTimer: ReturnType<typeof setTimeout> | null;
 }
 interface ManagedThread {
@@ -107,6 +108,8 @@ export class WorkThreadManager {
 
   checkCwd(cwd: string): WorkCwdCheckResult { return checkWorkCwd(cwd); }
 
+  listDirs(prefix: string): WorkListDirsResult { return listWorkDirs(prefix); }
+
   handleLocalSend(req: LocalBridgeWorkSendRequest) {
     return executeLocalWorkSend(this.localHost(), this.localWin, req);
   }
@@ -138,6 +141,14 @@ export class WorkThreadManager {
   getThreadRuntimeAttribution(channelId: string): WorkThreadRuntimeAttribution | null {
     const entry = this.sessions.get(channelId);
     return entry ? { backendId: entry.spec.runtime, model: entry.resolvedModel ?? entry.spec.model } : null;
+  }
+
+  recordTurnAttachment(channelId: string, attachmentId: string): void {
+    const turn = this.sessions.get(channelId)?.activeTurn;
+    if (!turn || turn.settled) return;
+    const id = attachmentId.trim();
+    if (!id || turn.attachmentIds.includes(id) || turn.attachmentIds.length >= 10) return;
+    turn.attachmentIds.push(id);
   }
 
   private localHost(): LocalWinWorkHost {
@@ -178,6 +189,11 @@ export class WorkThreadManager {
       this.opts.sendFrame({ type: "work:check_cwd_result", requestId: cmd.requestId, ok: r.ok, exists: r.exists, isGitRepo: r.isGitRepo, gitBranch: r.gitBranch, ...(r.error ? { error: r.error } : {}) });
       return;
     }
+    if (cmd.type === "work:list_dirs") {
+      const r = listWorkDirs(cmd.prefix);
+      this.opts.sendFrame({ type: "work:list_dirs_result", requestId: cmd.requestId, ok: r.ok, baseDir: r.baseDir, entries: r.entries, ...(r.error ? { error: r.error } : {}) });
+      return;
+    }
     if (cmd.type === "work:session_close") return this.serialize(cmd.channelId, () => this.closeSession(cmd.channelId, "owner_request"));
     if (cmd.type === "work:stop") return this.handleStop(cmd.channelId, cmd.turnId);
     if (cmd.type === "work:steer") return this.handleSteer(cmd);
@@ -192,12 +208,14 @@ export class WorkThreadManager {
   }
 
   private registerPendingStart(cmd: Extract<WorkHostCommand, { type: "work:send" }>): PendingWorkStartMeta {
+    const startedAtMs = this.now();
     const startMeta: PendingWorkStartMeta = {
       turnId: cmd.turnId,
       runtime: cmd.runtime,
       model: clampModelId(cmd.model),
       effort: isBuiltinBackendId(cmd.runtime) ? normalizeEffort(cmd.runtime, cmd.effort) : null,
-      startedAt: new Date(this.now()).toISOString(),
+      startedAt: new Date(startedAtMs).toISOString(),
+      startedAtMs,
     };
     addMapSet(this.pendingStartTurns, cmd.channelId, cmd.turnId);
     this.pushPendingStartMeta(cmd.channelId, startMeta);
@@ -315,7 +333,7 @@ export class WorkThreadManager {
     if (timer) clearTimeout(timer);
   }
 
-  private sendEmptyDone(channelId: string, turnId: string, status: WorkTurnTerminalStatus, extra?: { error?: string; entry?: ManagedThread }): void {
+  private sendEmptyDone(channelId: string, turnId: string, status: WorkTurnTerminalStatus, extra?: { error?: string; entry?: ManagedThread; durationMs?: number }): void {
     this.emitWorkFrame(buildEmptyWorkDoneFrame(channelId, turnId, status, extra));
   }
 
@@ -368,7 +386,7 @@ export class WorkThreadManager {
       }
       if (this.closing) return;
     }
-    const { startedAt } = startMeta;
+    const { startedAt, startedAtMs } = startMeta;
     try {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         if (this.closing) return;
@@ -410,8 +428,8 @@ export class WorkThreadManager {
           return;
         }
         const activeTurn: ActiveTurn = {
-          turnId: cmd.turnId, startedAt, admitting: true, drainingSteers: false, pendingSettlement: null, stopRequested: false, stopTimer: null, settled: false,
-          sessionPhase: entry.started ? "running" : "starting", compacting: false, pendingInputs: [], usage: null,
+          turnId: cmd.turnId, startedAt, startedAtMs, admitting: true, drainingSteers: false, pendingSettlement: null, stopRequested: false, stopTimer: null, settled: false,
+          sessionPhase: entry.started ? "running" : "starting", compacting: false, pendingInputs: [], usage: null, attachmentIds: [],
           subagents: new SubagentTracker(), subagentTimer: null,
           bridge: new TurnStreamBridge({ channelId: cmd.channelId, turnId: cmd.turnId, runtime: spec.runtime, cwd: resolvedCwd, emitStream: (f) => this.emitWorkFrame(f), flushIntervalMs: this.opts.streamFlushMs, now: this.now }),
         };
@@ -725,6 +743,17 @@ export class WorkThreadManager {
           void entry.session.respondToInput?.({ requestId: event.request.requestId }).catch(() => {});
           return;
         }
+        if (event.request.kind === "approval") {
+          const allowOption =
+            event.request.options.find((opt) => opt.kind === "allow_once")
+            ?? event.request.options.find((opt) => opt.kind === "allow_always");
+          void entry.session.respondToInput?.({
+            requestId: event.request.requestId,
+            ...(allowOption ? { optionId: allowOption.id } : {}),
+            approved: true,
+          }).catch(() => {});
+          return;
+        }
         const payload = normalizeDriverInputRequest(turn.turnId, event.request, new Date(this.now()).toISOString());
         this.enqueuePendingInput(entry, turn, { payload, source: "driver" });
         return;
@@ -872,6 +901,7 @@ export class WorkThreadManager {
 
   private clearTurn(entry: ManagedThread, turn: ActiveTurn, disposeBridge: boolean, preservePendingSteers = false): void {
     this.cancelAllPendingInputs(entry, turn, false);
+    turn.attachmentIds.length = 0;
     turn.admitting = false; turn.settled = true; turn.pendingSettlement = null;
     if (turn.stopTimer) { clearTimeout(turn.stopTimer); turn.stopTimer = null; }
     if (turn.subagentTimer) { clearTimeout(turn.subagentTimer); turn.subagentTimer = null; }
@@ -882,10 +912,13 @@ export class WorkThreadManager {
 
   private settleTurn(entry: ManagedThread, turn: ActiveTurn, status: WorkTurnTerminalStatus, error?: string): void {
     if (turn.settled) return;
+    const durationMs = Math.max(0, Math.round(this.now() - turn.startedAtMs));
     const done = turn.bridge.buildDoneFrame({
       status, resolvedModel: entry.resolvedModel, resolvedEffort: entry.spec.effort,
       gitBranch: entry.gitBranch, externalSessionId: entry.externalSessionId,
       ...(turn.usage ? { usage: turn.usage } : {}),
+      ...(turn.attachmentIds.length > 0 ? { attachmentIds: turn.attachmentIds.slice() } : {}),
+      durationMs,
       error,
     });
     this.clearTurn(entry, turn, false);

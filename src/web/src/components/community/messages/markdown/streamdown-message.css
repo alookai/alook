@@ -2,6 +2,38 @@
   font-size: 1em;
 }
 
+@keyframes sd-fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sd-markerIn {
+  from {
+    color: transparent;
+  }
+}
+
+[data-sd-animate] {
+  animation: var(--sd-animation, sd-fadeIn) var(--sd-duration, 150ms)
+    var(--sd-easing, ease-out) var(--sd-delay, 0ms) backwards;
+}
+
+[data-sd-animate-marker]::marker {
+  animation: sd-markerIn var(--sd-marker-duration, 150ms)
+    var(--sd-marker-easing, ease-out) var(--sd-marker-delay, 0ms) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-sd-animate],
+  [data-sd-animate-marker]::marker {
+    animation: none !important;
+  }
+}
+
 /* Community Markdown images keep Streamdown's wrapper/actions while matching
    the stable shared remote-image frame and 300px attachment cap. */
 [data-community-message-body] [data-streamdown="image-wrapper"] {
@@ -58,7 +90,7 @@
 /* Code body: just padding + colors, border handled by parent */
 [data-streamdown="code-block-body"] {
   padding: 0.875rem 0.75rem 0.625rem !important;
-  border-radius: 0 !important;
+  border-radius: inherit !important;
   border: none !important;
   max-width: 100% !important;
   max-height: 28rem !important;
@@ -127,7 +159,7 @@
 
 [data-message-block-wrapper="code"][data-has-action-header="true"]>[data-streamdown="code-block"] {
   border: none !important;
-  border-radius: 0 !important;
+  border-radius: 0 0 var(--radius-md) var(--radius-md) !important;
   margin: 0 !important;
 }
 

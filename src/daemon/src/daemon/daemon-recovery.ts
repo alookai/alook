@@ -9,6 +9,7 @@ import {
 } from "@alook/shared";
 import { formatHandle } from "@alook/shared/lib/discriminator";
 import { writePrivateJsonAtomic } from "../cli/private-json-file.js";
+import type { LocalCloneRuntime } from "../clones/runtime.js";
 import type { Logger } from "../logger.js";
 import type { AgentProcessManager } from "../manager/index.js";
 import {
@@ -36,6 +37,7 @@ export interface DaemonRecoveryDeps {
   botSync: DaemonBotSyncController;
   isStopping: () => boolean;
   getManager: () => AgentProcessManager | null;
+  getLocalClones?: () => LocalCloneRuntime | null;
   cancelFollowHydrationRetry: () => void;
   getFollowMutationGeneration: () => number;
   fetchBotFollowsHttp: () => Promise<
@@ -99,6 +101,9 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
     }
   };
 
+  const isEffectivelyBusy = (agentId: string, agent: ReturnType<AgentProcessManager["snapshot"]>["agents"][string]): boolean =>
+    isAgentBusy(agent) || Boolean(deps.getLocalClones?.()?.hasWorkingClones(agentId));
+
   async function deliverLocalMessage(
     agentId: string,
     message: AgentMsg,
@@ -107,7 +112,7 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
     const manager = deps.getManager();
     if (deps.isStopping() || !botSync.hasBot(agentId) || !manager) return false;
     if (kind === "marked_reconnect") {
-      if (inFlightMarkedRecovery.has(agentId) || isAgentBusy(manager.snapshot().agents[agentId])) return false;
+      if (inFlightMarkedRecovery.has(agentId) || isEffectivelyBusy(agentId, manager.snapshot().agents[agentId])) return false;
       inFlightMarkedRecovery.add(agentId);
     }
     try {
@@ -123,7 +128,7 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
         if (!record || Date.now() - record.interruptedAt >= RECOVERY_TTL_MS) { clearInterruptedTurn(agentId); return false; }
         clearInterruptedTurn(agentId);
       } else if (kind === "marked_reconnect") {
-        if (serverWakeEpochs.get(agentId) !== wakeEpoch || isAgentBusy(existing)) return false;
+        if (serverWakeEpochs.get(agentId) !== wakeEpoch || isEffectivelyBusy(agentId, existing)) return false;
       }
       if (!existing) {
         if (!bot.runtime) throw new Error("Bot runtime unavailable for local recovery");
@@ -239,7 +244,7 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
       if (recovered.has(agentId) || !botSync.hasBot(agentId)) continue;
       if ((localMessageEpochs.get(agentId) ?? 0) !== (startLocalEpochs.get(agentId) ?? 0)) continue;
       if ((serverWakeEpochs.get(agentId) ?? 0) !== (startWakeEpochs.get(agentId) ?? 0)) continue;
-      if (isAgentBusy(manager.snapshot().agents[agentId])) continue;
+      if (isEffectivelyBusy(agentId, manager.snapshot().agents[agentId])) continue;
       try {
         await deliverLocalMessage(agentId, markedReconnectMessage(agentId, markedNow), "marked_reconnect");
       } catch (error) {

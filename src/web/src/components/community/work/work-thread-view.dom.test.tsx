@@ -404,10 +404,10 @@ describe("WorkThreadView (Route B)", () => {
     expect(reconnectingSpan.classList.contains("sm:truncate")).toBe(true)
   })
 
-  it("renders waiting_input cards for approval, question (multi-select + custom), and plan, and wires respond API", async () => {
+  it("suppresses approval cards while rendering waiting_input cards for question (multi-select + custom) and plan, and wires respond API", async () => {
     mocks.respondInput.mockResolvedValue({ ok: true })
 
-    // 1. Approval card
+    // 1. Approval pendingInput is suppressed (no permission card UI)
     mocks.threads = [
       runningThread({
         status: "waiting_input",
@@ -427,20 +427,8 @@ describe("WorkThreadView (Route B)", () => {
       }),
     ]
     const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
-    expect(view.getByTestId("work-pending-input-card")).toHaveAttribute("data-kind", "approval")
-    expect(view.getByText("Permission needed")).toBeInTheDocument()
-    expect(view.getByText("pnpm test")).toBeInTheDocument()
-
-    await act(async () => {
-      fireEvent.click(view.getByTestId("work-pending-option-approve"))
-    })
-    expect(mocks.respondInput).toHaveBeenCalledWith({
-      channelId: "ch_wt_1",
-      requestId: "req_approval",
-      turnId: "turn_live",
-      optionId: "approve",
-      approved: true,
-    })
+    expect(view.queryByTestId("work-pending-input-card")).toBeNull()
+    expect(view.queryByTestId("work-header-waiting-badge")).toBeNull()
 
     // 2. Question card (multi-select submission without duplicate card input, plus real Composer routing for free-text answer)
     mocks.threads = [
@@ -575,17 +563,17 @@ describe("WorkThreadView (Route B)", () => {
     expect(view.getByTestId("work-subagent-sub_1")).toHaveTextContent("Researcher")
     expect(view.getByTestId("work-subagent-sub_2")).toHaveTextContent("Verifier")
 
-    // Expanding Queued reveals numbered prompts + GPU unfold continuity class + 44px mobile touch targets
+    // Expanding Queued reveals numbered prompts + GPU unfold continuity class + compact 32px mobile rows
     fireEvent.click(queuedToggle)
     const queuedCard = view.getByTestId("work-queued-prompts")
     expect(footerTrays.contains(queuedCard)).toBe(true)
     expect(queuedCard.classList.contains("alook-work-tray-unfold")).toBe(true)
     const queuedRow = view.getByTestId("work-queued-prompt-q_1")
     expect(queuedRow).toHaveTextContent("Then update docs")
-    expect(queuedRow.classList.contains("min-h-11")).toBe(true)
+    expect(queuedRow.classList.contains("min-h-8")).toBe(true)
     expect(queuedRow.classList.contains("sm:min-h-7")).toBe(true)
     const removeBtn = view.getByTestId("work-queued-remove-q_1")
-    expect(removeBtn.classList.contains("size-11")).toBe(true)
+    expect(removeBtn.classList.contains("size-7")).toBe(true)
     expect(removeBtn.classList.contains("sm:size-5")).toBe(true)
 
     fireEvent.click(removeBtn)
@@ -634,7 +622,7 @@ describe("WorkThreadView (Route B)", () => {
         pendingInput: {
           requestId: "req_double",
           turnId: "turn_live",
-          kind: "approval",
+          kind: "plan",
           title: "Run deploy script?",
           options: [
             { id: "approve_once", label: "Approve once", style: "primary" },
@@ -677,7 +665,7 @@ describe("WorkThreadView (Route B)", () => {
         pendingInput: {
           requestId: "req_retry",
           turnId: "turn_live",
-          kind: "approval",
+          kind: "plan",
           title: "Retry check?",
           options: [
             { id: "approve", label: "Approve", style: "primary" },

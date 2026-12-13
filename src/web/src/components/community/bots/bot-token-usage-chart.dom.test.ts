@@ -9,8 +9,14 @@ vi.mock("@/components/avatar", () => ({
 }))
 
 vi.mock("@/components/ui/dialog", () => ({
-  Dialog: ({ children, open }: React.PropsWithChildren<{ open?: boolean }>) =>
-    open ? React.createElement("mock-dialog", null, children) : null,
+  Dialog: ({ children, open, onOpenChange }: React.PropsWithChildren<{ open?: boolean; onOpenChange?: (next: boolean) => void }>) =>
+    open
+      ? React.createElement("mock-dialog", {
+          onKeyDown: (event: React.KeyboardEvent) => {
+            if (event.key === "Escape") onOpenChange?.(false)
+          },
+        }, children)
+      : null,
   DialogContent: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
     React.createElement("dialog-content", props, children),
   DialogDescription: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
@@ -332,20 +338,20 @@ describe("BotTokenUsagePanel", () => {
       onWindowDaysChange: vi.fn(),
     }))
 
-    // Overview stays token-only (no Avg active badge or active-time switcher) and averages over 2 days with token data (2M / 2 = 1M/d)
+    // Overview stays token-only (no Agent time badge or detail switcher) and averages over 2 days with token data (2M / 2 = 1M/d)
     const overview = renderer.getByTestId(tid.botUsageOverview)
     expect(overview).toHaveTextContent("Total usage")
     expect(overview).toHaveTextContent("2M")
     expect(overview).toHaveTextContent("1M/d")
-    expect(overview).not.toHaveTextContent("Avg active")
+    expect(overview).not.toHaveTextContent("Agent time")
     expect(renderer.queryByTestId(tid.botUsageDetailMetric("active_time"))).toBeNull()
 
-    // Non-bot aggregate dialogs (Machine / Agent / Model) stay token-only with no Active time switcher
+    // Non-bot aggregate dialogs (Machine / Agent / Model) stay token-only with no Agent time switcher
     fireEvent.click(renderer.getByRole("tab", { name: /By machine/ }))
     fireEvent.click(renderer.getByTestId(tid.machineTokenUsage("m1")))
     const machineDialog = renderer.getByTestId(tid.machineTokenUsageDetail("m1"))
     expect(machineDialog).toHaveTextContent("MacBook · Token usage")
-    expect(machineDialog).not.toHaveTextContent("Avg active")
+    expect(machineDialog).not.toHaveTextContent("Agent time")
     expect(renderer.queryByTestId(tid.botUsageDetailMetric("active_time"))).toBeNull()
     fireEvent.keyDown(machineDialog, { key: "Escape" })
 
@@ -353,7 +359,7 @@ describe("BotTokenUsagePanel", () => {
     fireEvent.click(renderer.getByTestId(tid.botUsageAgent("claude")))
     const agentDialog = renderer.getByTestId(tid.botUsageAgentDetail("claude"))
     expect(agentDialog).toHaveTextContent("Claude · Token usage")
-    expect(agentDialog).not.toHaveTextContent("Avg active")
+    expect(agentDialog).not.toHaveTextContent("Agent time")
     expect(renderer.queryByTestId(tid.botUsageDetailMetric("active_time"))).toBeNull()
     fireEvent.keyDown(agentDialog, { key: "Escape" })
 
@@ -362,15 +368,15 @@ describe("BotTokenUsagePanel", () => {
     expect(renderer.getByTestId(tid.botUsageTrigger("b_claude"))).toHaveTextContent("1st")
     expect(renderer.getByTestId(tid.botUsageTrigger("b_cursor"))).toHaveTextContent("2h 30m")
 
-    // Clicking ClaudeBot opens Bot detail dialog with Tokens | Active time toggle and days-with-data averages:
+    // Clicking ClaudeBot opens Bot detail dialog with Tokens | Agent time toggle and days-with-data averages:
     // 2 active days (30m + 45m = 75m) -> 37.5m -> "38m/d" (NOT 75m / 30 = "3m/d")
     fireEvent.click(renderer.getByTestId(tid.botUsageTrigger("b_claude")))
     const claudeDialog = renderer.getByTestId(tid.botUsageDialog("b_claude"))
     expect(claudeDialog).toHaveTextContent("ClaudeBot · Token usage")
-    expect(claudeDialog).toHaveTextContent("Avg active")
+    expect(claudeDialog).toHaveTextContent("Agent time")
     expect(claudeDialog).toHaveTextContent("38m/d")
     fireEvent.click(renderer.getByTestId(tid.botUsageDetailMetric("active_time")))
-    expect(claudeDialog).toHaveTextContent("ClaudeBot · Active time")
+    expect(claudeDialog).toHaveTextContent("ClaudeBot · Agent time")
     expect(claudeDialog).toHaveTextContent("1h 15m")
     expect(claudeDialog).toHaveTextContent("38m/d")
     expect(claudeDialog).toHaveTextContent("Today")
@@ -379,5 +385,116 @@ describe("BotTokenUsagePanel", () => {
     // Clicking a single day bar inside the detail dialog updates its summary to that day's active runtime
     fireEvent.click(renderer.getByTestId(tid.botUsageDialogDay("b_claude", "2026-08-30")))
     expect(renderer.getByTestId(tid.botUsageDialogSummary("b_claude"))).toHaveTextContent("45m")
+  })
+
+  it("supports Agent time leaderboard mode in By bot with >24h clone totals, zero-active bots, and detail dialog handoff", () => {
+    const heavyTokenIdleBot = {
+      id: "b_tokens",
+      name: "TokenLeader",
+      image: null,
+      usage: {
+        capability: "supported" as const,
+        days: thirtyDays({
+          30: { input: 5_000_000, output: 1_000_000, cache: 14_000_000 },
+        }),
+      },
+    } as BotSummary
+    const cloneSwarmBot = {
+      id: "b_clones",
+      name: "CloneSwarm",
+      image: null,
+      usage: {
+        capability: "supported" as const,
+        days: thirtyDays({
+          29: { input: 200_000, output: 100_000, cache: 700_000, activeMs: 12 * 3_600_000 },
+          30: { input: 300_000, output: 100_000, cache: 600_000, activeMs: 26 * 3_600_000 + 30 * 60_000 },
+        }),
+      },
+    } as BotSummary
+    const cursorBot = {
+      id: "b_cursor",
+      name: "CursorBot",
+      image: null,
+      usage: {
+        capability: "unsupported" as const,
+        days: thirtyDays({
+          30: { input: unavailable, output: unavailable, cache: unavailable, activeMs: 2 * 3_600_000 + 15 * 60_000 },
+        }),
+      },
+    } as BotSummary
+
+    const renderer = rtlRender(React.createElement(BotTokenUsagePanel, {
+      groups: [{ machineId: "m1", machine: { id: "m1", status: "online" } as never, bots: [heavyTokenIdleBot, cloneSwarmBot, cursorBot] }],
+      machineName: () => "MacBook",
+      windowDays: 30,
+      onWindowDaysChange: vi.fn(),
+    }))
+
+    // Default Tokens leaderboard ranks TokenLeader 1st
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_tokens"))).toHaveTextContent("1st")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_clones"))).toHaveTextContent("2nd")
+
+    // Switch By bot leaderboard to Agent time
+    fireEvent.click(renderer.getByTestId(tid.botUsageLeaderboardMetric("active_time")))
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_clones"))).toHaveTextContent("1st")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_clones"))).toHaveTextContent("38h 30m")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_clones"))).toHaveTextContent("2M tok")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_cursor"))).toHaveTextContent("2nd")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_cursor"))).toHaveTextContent("2h 15m")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_tokens"))).toHaveTextContent("3rd")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_tokens"))).toHaveTextContent("0m")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_tokens"))).toHaveTextContent("20M tok")
+
+    // Clicking a bot from Agent time leaderboard opens BotUsageDetailDialog directly on Agent time with >24h formatting
+    fireEvent.click(renderer.getByTestId(tid.botUsageTrigger("b_clones")))
+    const cloneDialog = renderer.getByTestId(tid.botUsageDialog("b_clones"))
+    expect(cloneDialog).toHaveTextContent("CloneSwarm · Agent time")
+    expect(cloneDialog).toHaveTextContent("38h 30m")
+    expect(cloneDialog).toHaveTextContent("Today")
+    expect(cloneDialog).toHaveTextContent("26h 30m")
+
+    // Switching tab inside dialog, closing, and reopening the SAME bot resets to the current leaderboard mode
+    fireEvent.click(renderer.getByTestId(tid.botUsageDetailMetric("tokens")))
+    expect(cloneDialog).toHaveTextContent("CloneSwarm · Token usage")
+    fireEvent.keyDown(cloneDialog, { key: "Escape" })
+    expect(renderer.queryByTestId(tid.botUsageDialog("b_clones"))).toBeNull()
+
+    fireEvent.click(renderer.getByTestId(tid.botUsageTrigger("b_clones")))
+    const reopenedFromAgentTime = renderer.getByTestId(tid.botUsageDialog("b_clones"))
+    expect(reopenedFromAgentTime).toHaveTextContent("CloneSwarm · Agent time")
+    fireEvent.keyDown(reopenedFromAgentTime, { key: "Escape" })
+
+    // Switching leaderboard back to Tokens and reopening the SAME bot opens on Token usage
+    fireEvent.click(renderer.getByTestId(tid.botUsageLeaderboardMetric("tokens")))
+    fireEvent.click(renderer.getByTestId(tid.botUsageTrigger("b_clones")))
+    const reopenedFromTokens = renderer.getByTestId(tid.botUsageDialog("b_clones"))
+    expect(reopenedFromTokens).toHaveTextContent("CloneSwarm · Token usage")
+    fireEvent.keyDown(reopenedFromTokens, { key: "Escape" })
+
+    // Switching to By machine hides the By bot leaderboard metric toggle
+    fireEvent.click(renderer.getByRole("tab", { name: /By machine/ }))
+    expect(renderer.queryByTestId(tid.botUsageLeaderboardMetric("active_time"))).toBeNull()
+  })
+
+  it("renders a calm empty state in Agent time leaderboard when no bots have active time and hides pagination", () => {
+    const bots = [
+      makeBot("b1", "Bot 1", 6_000_000),
+      makeBot("b2", "Bot 2", 5_000_000),
+      makeBot("b3", "Bot 3", 4_000_000),
+      makeBot("b4", "Bot 4", 3_000_000),
+      makeBot("b5", "Bot 5", 2_000_000),
+      makeBot("b6", "Bot 6", 1_000_000),
+    ]
+    const renderer = rtlRender(React.createElement(BotTokenUsagePanel, {
+      groups: [{ machineId: "m1", machine: null, bots }],
+      machineName: () => "MacBook",
+      windowDays: 30,
+      onWindowDaysChange: vi.fn(),
+    }))
+
+    expect(renderer.getByText(/Page 1 \/ 2/)).toBeTruthy()
+    fireEvent.click(renderer.getByTestId(tid.botUsageLeaderboardMetric("active_time")))
+    expect(renderer.getByTestId(tid.botUsagePanel)).toHaveTextContent("No agent time recorded yet")
+    expect(renderer.queryByText(/Page 1 \/ 2/)).toBeNull()
   })
 })

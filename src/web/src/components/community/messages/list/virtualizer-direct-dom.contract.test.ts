@@ -40,7 +40,7 @@ describe("community virtualizer direct DOM contract", () => {
     expect(messageList).toContain("virtualizer.containerRef(node)")
     expect(messageList).toContain("ref={measureRowElement}")
     expect(messageListVirtualizerSource).toContain("virtualizer.measureElement(node)")
-    expect(messageList).toContain('className="mt-auto w-full"')
+    expect(messageList).toContain('className="mt-auto w-full shrink-0"')
     expect(messageList).toContain('style={{ position: "relative" }}')
     expect(messageList).toContain('className="message-virtual-row absolute left-0 w-full"')
     expect(messageList).not.toContain("message-virtual-row absolute top-0")

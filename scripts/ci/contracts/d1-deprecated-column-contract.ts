@@ -37,6 +37,7 @@ export interface ScanSourceOverride {
 export const DEPRECATED_COLUMN_SCAN_ROOTS = [
   "src/shared/src",
   "src/web/src",
+  "src/api/src",
   "src/daemon/src",
   "src/ws-do/src",
   "src/queue-worker/src",

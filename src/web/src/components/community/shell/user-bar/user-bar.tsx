@@ -15,6 +15,7 @@ import { isMobile } from "@alook/shared"
 import { InboxUnreadIndicator } from "../inbox/inbox-unread-indicator"
 import { Avatar } from "../../community-avatar"
 import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { Presence } from "@/lib/community/models/people"
@@ -257,7 +258,7 @@ export function UserBarSkeleton() {
       aria-hidden
       className="@container/user-bar w-full min-w-0 max-w-full shrink-0 overflow-x-clip px-3 pb-3 pt-0 sm:px-2 sm:pb-3"
     >
-      <div className={cn(styles.base, "flex items-center gap-3 rounded-xl border border-border/40 bg-muted px-2")}>
+      <SkeletonGroup className={cn(styles.base, "flex items-center gap-3 rounded-xl border border-border/40 bg-muted px-2")}>
         <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
           <div className={styles.target}><Skeleton className={cn(styles.visual, "rounded-full")} /></div>
           <div className={cn(styles.name, "flex min-w-0 flex-1 items-center sm:@max-[156px]/user-bar:hidden")}>
@@ -268,7 +269,7 @@ export function UserBarSkeleton() {
             <div className={cn(styles.target, styles.actionTarget)}><Skeleton className={cn(styles.visual, "rounded-lg")} /></div>
           </div>
         </div>
-      </div>
+      </SkeletonGroup>
     </div>
   )
 }

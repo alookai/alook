@@ -1,0 +1,16 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "project": [
+    "src/**/*.ts",
+    "test-runtime/**/*.ts"
+  ],
+  "ignoreDependencies": [
+    "cloudflare"
+  ],
+  "vitest": {
+    "entry": [
+      "src/**/*.test.ts",
+      "test-runtime/**/*.test.ts"
+    ]
+  }
+}

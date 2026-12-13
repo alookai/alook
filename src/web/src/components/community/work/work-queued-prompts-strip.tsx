@@ -39,7 +39,7 @@ export const WorkQueuedPromptsList = memo(function WorkQueuedPromptsList({
             <div
               key={item.id}
               data-testid={`work-queued-prompt-${item.id}`}
-              className="flex min-h-11 min-w-0 items-center gap-2 rounded-md text-xs text-foreground/90 sm:min-h-7"
+              className="flex min-h-8 min-w-0 items-center gap-2 rounded-md text-xs text-foreground/90 sm:min-h-7"
             >
               <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground/75">
                 {idx + 1}.
@@ -59,7 +59,7 @@ export const WorkQueuedPromptsList = memo(function WorkQueuedPromptsList({
                 disabled={Boolean(removingIds?.has(item.id))}
                 data-testid={`work-queued-remove-${item.id}`}
                 onClick={() => onRemove(item.id)}
-                className="-mr-2 size-11 shrink-0 text-muted-foreground hover:text-foreground sm:-mr-1 sm:size-5"
+                className="-mr-1 size-7 shrink-0 text-muted-foreground hover:text-foreground sm:size-5"
               >
                 <X className="size-3" />
               </IconButton>

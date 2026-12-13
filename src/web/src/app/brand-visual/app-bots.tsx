@@ -211,10 +211,15 @@ const USAGE: BotTokenUsage = {
     const secondaryCache = cache === null || primaryCache === null ? null : cache - primaryCache
     const secondaryCacheRead = secondaryCache === null ? null : Math.round(secondaryCache * 0.9)
     const secondaryCacheWrite = secondaryCache === null || secondaryCacheRead === null ? null : secondaryCache - secondaryCacheRead
+    const activeMs = offset === 0
+      ? 26 * 3_600_000 + 15 * 60_000
+      : Math.round((30 + ((offset * 17) % 50)) * 60_000)
+    const primaryActiveMs = Math.round(activeMs * 0.68)
+    const secondaryActiveMs = activeMs - primaryActiveMs
     return {
       day: dayKey(offset),
       period: offset === 0 ? "in_progress" as const : "closed" as const,
-      metrics: { input, output, cache },
+      metrics: { input, output, cache, activeMs },
       ...(offset < 14 ? {
         breakdowns: [
           {
@@ -224,6 +229,7 @@ const USAGE: BotTokenUsage = {
               input: primaryInput,
               output: primaryOutput,
               cache: primaryCache,
+              activeMs: primaryActiveMs,
               ...(primaryCacheRead !== null && primaryCacheWrite !== null ? { cacheRead: primaryCacheRead, cacheWrite: primaryCacheWrite } : {}),
             },
           },
@@ -234,6 +240,7 @@ const USAGE: BotTokenUsage = {
               input: input - primaryInput,
               output: output - primaryOutput,
               cache: secondaryCache,
+              activeMs: secondaryActiveMs,
               ...(secondaryCacheRead !== null && secondaryCacheWrite !== null ? { cacheRead: secondaryCacheRead, cacheWrite: secondaryCacheWrite } : {}),
             },
           },
@@ -640,7 +647,13 @@ function FormFieldSpecimens() {
 function TokenUsageOverviewSpecimen() {
   const [tab, setTab] = useState<"manage" | "usage">("manage")
   const [windowDays, setWindowDays] = useState<UsageWindowDays>(30)
-  const makeMockUsage = (seed: number, scale: number, backendId: string, model: string): BotTokenUsage => ({
+  const makeMockUsage = (
+    seed: number,
+    scale: number,
+    backendId: string,
+    model: string,
+    activeProfile?: { dailyBaseMins: number; todayMins: number },
+  ): BotTokenUsage => ({
     capability: "supported",
     days: Array.from({ length: 30 }, (_, i) => 29 - i).map((offset) => {
       if (offset % 7 === 6) {
@@ -655,27 +668,32 @@ function TokenUsageOverviewSpecimen() {
       const cache = Math.round((310_000 + ((offset * (seed + 9_401)) % 1_900_000)) * scale)
       const cacheRead = Math.round(cache * 0.88)
       const cacheWrite = cache - cacheRead
+      const activeMs = activeProfile
+        ? (offset === 0
+            ? activeProfile.todayMins * 60_000
+            : Math.round((activeProfile.dailyBaseMins + ((offset * (seed % 97)) % Math.max(15, Math.round(activeProfile.dailyBaseMins * 0.45)))) * 60_000))
+        : undefined
       return {
         day: dayKey(offset),
         period: offset === 0 ? "in_progress" as const : "closed" as const,
-        metrics: { input, output, cache },
+        metrics: { input, output, cache, ...(activeMs !== undefined ? { activeMs } : {}) },
         ...(offset < 14 ? {
-          breakdowns: [{ backendId, model, metrics: { input, output, cache, cacheRead, cacheWrite } }],
+          breakdowns: [{ backendId, model, metrics: { input, output, cache, cacheRead, cacheWrite, ...(activeMs !== undefined ? { activeMs } : {}) } }],
         } : {}),
       }
     }),
   })
   const botEvan: BotSummary = {
     ...BOT, id: "demo-evan", name: "Evan You", runtime: "codex-cli", modelName: "gpt-5.3-codex",
-    usage: makeMockUsage(12_373, 1.8, "codex-cli", "gpt-5.3-codex"),
+    usage: makeMockUsage(12_373, 1.8, "codex-cli", "gpt-5.3-codex", { dailyBaseMins: 260, todayMins: 1_710 }),
   }
   const botClaudette: BotSummary = {
     ...BOT, id: "demo-claudette", name: "Claudette", machineId: "m-box", runtime: "claude", modelName: "claude-sonnet-5",
-    usage: makeMockUsage(6_113, 1.15, "claude", "claude-sonnet-5"),
+    usage: makeMockUsage(6_113, 1.15, "claude", "claude-sonnet-5", { dailyBaseMins: 34, todayMins: 95 }),
   }
   const botCecilia: BotSummary = {
     ...BOT, id: "demo-cecilia", name: "Cecilia", machineId: "m-mac", runtime: "claude", modelName: "claude-opus-5-5",
-    usage: makeMockUsage(8_419, 0.92, "claude", "claude-opus-5-5"),
+    usage: makeMockUsage(8_419, 0.92, "claude", "claude-opus-5-5", { dailyBaseMins: 12, todayMins: 40 }),
   }
   const botMaia: BotSummary = {
     ...BOT, id: "demo-maia", name: "Maia", machineId: "m-box", runtime: "codex-cli", modelName: "gpt-5.3-codex",

@@ -10,13 +10,14 @@ import { PiiStore } from "../pii/store.js";
 import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
 import { WsControlChannel } from "../server/ws-control-channel.js";
 import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.js";
-import { createDaemonLocalCloneRuntime } from "../clones/runtime.js";
+import { createDaemonLocalCloneRuntime } from "../clones/daemon-runtime.js";
 import { WorkThreadManager } from "../work-threads/index.js";
 import { createDaemonBotSync } from "./daemon-bot-sync.js";
 import { createDaemonFollowSync } from "./daemon-follow-sync.js";
 import {
   createDaemonManagerOptions,
   createDaemonRouter,
+  createEffectiveActivitySync,
   startDaemonStatusWriter,
 } from "./daemon-manager-wiring.js";
 import {
@@ -84,6 +85,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     log,
     isStopping: () => stopping,
     getManager: () => managerRef,
+    getLocalClones: () => localClonesRef?.runtime ?? null,
     getChannel: () => channelRef,
     getRouter: () => router,
     getWorkThreads: () => workThreadsRef,
@@ -163,6 +165,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     isStopping: () => stopping,
     getRestoreEpoch: () => recovery.getRestoreEpoch(),
     getManager: () => managerRef,
+    getLocalClones: () => localClonesRef?.runtime ?? null,
     deliverLocalMessage: (agentId, message) => recovery.deliverLocalMessage(agentId, message),
   });
 
@@ -174,7 +177,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     timeline,
     isStopping: () => stopping,
     getBroker: () => brokerRef,
-    getLocalClones: () => localClonesRef?.runtime ?? null,
+    getLocalClones: () => localClonesRef,
     getManager: () => managerRef,
     getChannel: () => channelRef,
     invalidateAgentUnreadBoundary,
@@ -189,6 +192,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     botSync,
     isStopping: () => stopping,
     getManager: () => managerRef,
+    getLocalClones: () => localClonesRef?.runtime ?? null,
     cancelFollowHydrationRetry: followSync.cancelFollowHydrationRetry,
     getFollowMutationGeneration: followSync.getMutationGeneration,
     fetchBotFollowsHttp: () => followSync.fetchBotFollowsHttp(),
@@ -201,6 +205,15 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   const daemonSessionFactory: SessionFactory = opts.sessionFactory ?? createBuiltinDaemonSessionFactory(onRuntimeRawLine, (agentId, text) => {
     log.warn("runtime stderr", { agentId, message: scrubRuntimeErrorDiagnosticText(text).slice(0, 1_024) });
   });
+  const syncEffectiveActivity = createEffectiveActivitySync({
+    isStopping: () => stopping,
+    telemetry,
+    getManager: () => managerRef,
+    getRouter: () => router,
+    getFollowWatchdog: () => followSync.getWatchdog(),
+    getLocalClones: () => localClonesRef?.runtime ?? null,
+  });
+
   const localClones = createDaemonLocalCloneRuntime({
     stateRootDir: opts.fsmTraceDir ?? workingDirectoryBase,
     broker,
@@ -212,9 +225,36 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getEnrolledKey: botSync.getEnrolledKey,
     deliverLocalMessage: (agentId, message) => recovery.deliverLocalMessage(agentId, message),
     getManager: () => managerRef,
-    onCloneActivityChange: (cloneKey, working) => {
-      selfSleepScheduler?.observeAgentActivity(cloneKey, working);
+    onCloneActivityChange: (clone, working) => {
+      selfSleepScheduler?.observeAgentActivity(clone.cloneKey, working);
+      void telemetry.activeRuntimeTracker.observeActivity(
+        clone.agentId,
+        working ? "running" : "idle",
+        {
+          backendId: clone.backendId ?? null,
+          model: clone.model ?? null,
+        },
+        clone.cloneKey,
+      );
+      syncEffectiveActivity(clone.agentId, "clone", undefined, clone.backendId);
+      if (!working) {
+        telemetry.syncDailyUsage(clone.agentId);
+      }
     },
+    onCloneTokenUsage: ({ agentId, backendId, usage, model, byModel, identity }) => {
+      telemetry.recordTokenUsage({
+        agentId,
+        backendId,
+        usage,
+        ...(model !== undefined ? { model } : {}),
+        ...(byModel && byModel.length > 0 ? { byModel } : {}),
+        ...(identity ? { identity } : {}),
+      });
+    },
+    onCloneProviderQuota: ({ agentId, backendId, quota }) => {
+      telemetry.handleProviderQuota({ agentId, backendId, quota });
+    },
+    ...(opts.cloneIdleTimeoutMs !== undefined ? { idleTimeoutMs: opts.cloneIdleTimeoutMs } : {}),
     log,
   });
   localClonesRef = localClones;
@@ -249,6 +289,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       log,
       getManager: () => managerRef,
       getChannel: () => channelRef,
+      getWorkThreads: () => workThreadsRef,
       emitBotAuditEvent,
     }),
   );
@@ -305,6 +346,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     telemetry,
     botSync,
     localClones: localClones.runtime,
+    syncEffectiveActivity: (agentId, parentState) => syncEffectiveActivity(agentId, "parent", parentState),
     selfSleepScheduler,
     diagnosticTrace,
     onRuntimeRawLine,
@@ -326,6 +368,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     statusFilePath: opts.statusFilePath,
     botSync,
     manager,
+    localClones: localClones.runtime,
   });
   opts.onDiagnosticSources?.({
     fsmTraceSource: diagnosticTrace.source,
@@ -379,6 +422,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     log,
     isStopping: () => stopping,
     getFollowWatchdog: () => followSync.getWatchdog(),
+    getManager: () => managerRef,
+    getLocalClones: () => localClonesRef,
     invalidateAgentUnreadBoundary,
     refreshMachineQuotas: telemetry.refreshMachineQuotas,
     onWorkThreadUsageResync: () => {

@@ -113,4 +113,12 @@ describe("ForumSidebarThreadRow personal pinning", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Unpin from top" }))
     expect(onTogglePin).toHaveBeenLastCalledWith(pinnedThread)
   })
+
+  it("renders inline markdown syntax in sidebar thread titles as plain literal text", () => {
+    const title = "Move `/api/*` from **OpenNext** ~~legacy~~"
+    const view = render(<TooltipProvider><ForumSidebarThreadRow parentId="forum-1" thread={makeThread({ id: "t-md", title })} active={false} muted={false} /></TooltipProvider>)
+    const row = view.getByTestId(tid.forumSidebarThread("t-md"))
+    expect(row).toHaveTextContent(title)
+    expect(row.querySelector("code, strong, em, del")).toBeNull()
+  })
 })

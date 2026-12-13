@@ -1,13 +1,33 @@
 import { afterEach, describe, expect, it } from "vitest"
+import { userEvent } from "vitest/browser"
 import {
   checkActionBarBounds,
   checkBrokenImages,
   checkInteractiveHitTest,
+  checkKeyboardFocusGeometry,
   checkLucideIconBorderRadius,
   checkRootHorizontalOverflow,
   checkVirtualRowOverlaps,
   createRuntimeHygieneCollector,
 } from "./universal-story-audit"
+
+async function primeKeyboardFocusVisible(): Promise<void> {
+  const sentinelA = document.createElement("button")
+  const sentinelB = document.createElement("button")
+  for (const node of [sentinelA, sentinelB]) {
+    node.type = "button"
+    node.style.cssText =
+      "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;margin:0;padding:0;border:0;"
+    document.body.appendChild(node)
+  }
+  try {
+    sentinelA.focus({ preventScroll: true })
+    await userEvent.tab()
+  } finally {
+    sentinelA.remove()
+    sentinelB.remove()
+  }
+}
 
 function createHost(): HTMLDivElement {
   const host = document.createElement("div")
@@ -210,5 +230,150 @@ describe("universal-story-audit probe", () => {
       svg.style.borderBottomLeftRadius = "0px"
     }
     expect(checkLucideIconBorderRadius(host, "fixed")).toEqual([])
+  })
+
+  it("triggers real :focus-visible even after a pointer click and detects rules (a), (b), and (c)", async () => {
+    const host = createHost()
+    host.innerHTML = `
+      <style>
+        .probe-ring-inset:focus-visible { outline: none; box-shadow: inset 0 0 0 2px rgb(61, 103, 168); }
+        .probe-ring-out:focus-visible { outline: none; box-shadow: 0 0 0 3px rgb(61, 103, 168); }
+        .probe-ring-out-transition { transition: box-shadow 200ms ease-out; }
+        .probe-ring-out-transition:focus-visible { outline: none; box-shadow: 0 0 0 3px rgb(61, 103, 168); }
+        .probe-auto-outline { border-radius: 8px; }
+        .probe-clean:focus-visible { outline: none; box-shadow: 0 0 0 2px rgb(61, 103, 168); }
+      </style>
+      <div style="display:flex;flex-direction:column;gap:16px;padding:16px;">
+        <!-- Rule (a): square inset focus ring inside rounded overflow-hidden card -->
+        <div data-slot="card" style="overflow:hidden;border-radius:20px;border:1px solid #ccc;width:240px;">
+          <button type="button" data-testid="rule-a-bad" class="probe-ring-inset" style="display:block;width:100%;height:40px;border-radius:0;border:0;background:transparent;">Square card trigger</button>
+          <div style="height:24px;">Footer</div>
+        </div>
+        <!-- Rule (a) clean: rounded matching top corners -->
+        <div data-slot="card" style="overflow:hidden;border-radius:20px;border:1px solid #ccc;width:240px;">
+          <button type="button" data-testid="rule-a-good" class="probe-ring-inset" style="display:block;width:100%;height:40px;border-top-left-radius:19px;border-top-right-radius:19px;border:0;background:transparent;">Rounded card trigger</button>
+          <div style="height:24px;">Footer</div>
+        </div>
+        <!-- Rule (a) clean for sharp 0px-parent theme -->
+        <div data-slot="card" style="overflow:hidden;border-radius:0px;border:1px solid #ccc;width:240px;">
+          <button type="button" data-testid="rule-a-sharp-theme" class="probe-ring-inset" style="display:block;width:100%;height:40px;border-radius:0;border:0;background:transparent;">Sharp theme trigger</button>
+        </div>
+        <!-- Rule (b): outward focus ring clipped by overflow: hidden (even with transition) -->
+        <div data-testid="clip-parent" style="overflow:hidden;width:160px;padding:0;">
+          <button type="button" data-testid="rule-b-bad" class="probe-ring-out-transition" style="display:block;width:100%;height:32px;border-radius:8px;border:0;">Clipped ring</button>
+        </div>
+        <!-- Rule (b) clean: sufficient padding for outward ring -->
+        <div style="overflow:hidden;width:160px;padding:6px;">
+          <button type="button" data-testid="rule-b-good" class="probe-ring-out" style="display:block;width:100%;height:32px;border-radius:8px;border:0;">Padded ring</button>
+        </div>
+        <!-- Rule (c): raw browser outline-style: auto -->
+        <div>
+          <button type="button" data-testid="rule-c-bad" class="probe-auto-outline" style="height:32px;padding:0 12px;">Raw auto outline</button>
+        </div>
+        <!-- Clean button -->
+        <div>
+          <button type="button" data-testid="clean-btn" class="probe-clean" style="height:32px;padding:0 12px;border-radius:8px;border:0;">Clean button</button>
+        </div>
+      </div>
+    `
+
+    // Force mouse interaction mode first to prove primeKeyboardFocus restores real :focus-visible.
+    const cleanBtn = host.querySelector<HTMLButtonElement>('[data-testid="clean-btn"]')!
+    await userEvent.click(cleanBtn)
+    expect(cleanBtn.matches(":focus-visible")).toBe(false)
+
+    const result = await checkKeyboardFocusGeometry(host, "synthetic", {
+      primeKeyboardFocus: primeKeyboardFocusVisible,
+    })
+
+    expect(result.sampled).toBe(7)
+    expect(result.focusVisibleMatched).toBe(7)
+
+    const byTarget = new Map<string, string[]>()
+    for (const v of result.violations) {
+      const key = v.targetTestId ?? v.targetLabel
+      byTarget.set(key, [...(byTarget.get(key) ?? []), v.kind])
+    }
+
+    expect(byTarget.get("rule-a-bad")).toEqual(["square-focus-ring-in-rounded-parent"])
+    expect(byTarget.get("rule-a-good")).toBeUndefined()
+    expect(byTarget.get("rule-a-sharp-theme")).toBeUndefined()
+    expect(byTarget.get("rule-b-bad")).toEqual(["focus-ring-clipped-by-overflow"])
+    expect(byTarget.get("rule-b-good")).toBeUndefined()
+    expect(byTarget.get("rule-c-bad")).toEqual(["raw-browser-outline-auto"])
+    expect(byTarget.get("clean-btn")).toBeUndefined()
+  })
+
+  it("respects CSS containing-block escape for fixed/absolute controls and overflow-clip-margin", async () => {
+    const host = createHost()
+    host.innerHTML = `
+      <style>
+        .probe-out-ring:focus-visible { outline: none; box-shadow: 0 0 0 3px rgb(61, 103, 168); }
+      </style>
+      <div style="position:relative;padding:24px;">
+        <!-- Static overflow:hidden ancestor does NOT clip an absolute child whose containing block is outside -->
+        <div style="overflow:hidden;width:120px;height:36px;">
+          <button type="button" data-testid="abs-escape" class="probe-out-ring" style="position:absolute;top:24px;left:24px;width:120px;height:36px;border-radius:8px;border:0;">Absolute escape</button>
+        </div>
+        <!-- Fixed button escapes non-transform overflow:hidden ancestor -->
+        <div style="overflow:hidden;width:120px;height:36px;margin-top:16px;">
+          <button type="button" data-testid="fixed-escape" class="probe-out-ring" style="position:fixed;top:120px;left:24px;width:120px;height:36px;border-radius:8px;border:0;">Fixed escape</button>
+        </div>
+        <!-- overflow:clip with sufficient overflow-clip-margin preserves outward focus ring -->
+        <div style="overflow:clip;overflow-clip-margin:6px;width:140px;margin-top:80px;padding:0;">
+          <button type="button" data-testid="clip-margin-good" class="probe-out-ring" style="display:block;width:100%;height:32px;border-radius:8px;border:0;">Clip margin ok</button>
+        </div>
+        <!-- overflow:clip with insufficient overflow-clip-margin still flags clipping -->
+        <div style="overflow:clip;overflow-clip-margin:1px;width:140px;margin-top:16px;padding:0;">
+          <button type="button" data-testid="clip-margin-bad" class="probe-out-ring" style="display:block;width:100%;height:32px;border-radius:8px;border:0;">Clip margin short</button>
+        </div>
+      </div>
+    `
+
+    const result = await checkKeyboardFocusGeometry(host, "containing-block", {
+      primeKeyboardFocus: primeKeyboardFocusVisible,
+    })
+
+    expect(result.sampled).toBe(4)
+    expect(result.focusVisibleMatched).toBe(4)
+    expect(result.violations).toHaveLength(1)
+    expect(result.violations[0]).toMatchObject({
+      kind: "focus-ring-clipped-by-overflow",
+      targetTestId: "clip-margin-bad",
+    })
+  })
+
+  it("treats individual transform properties as fixed containing blocks and resolves visible modals past hidden ones", async () => {
+    const host = createHost()
+    host.innerHTML = `
+      <style>
+        .probe-out-ring:focus-visible { outline: none; box-shadow: 0 0 0 3px rgb(61, 103, 168); }
+        .probe-clean:focus-visible { outline: none; box-shadow: inset 0 0 0 2px rgb(61, 103, 168); }
+      </style>
+      <!-- Hidden modal precedes visible modal and must not mask it -->
+      <div data-slot="dialog-content" style="display:none;">
+        <button type="button" data-testid="hidden-modal-btn" class="probe-clean">Hidden</button>
+      </div>
+      <!-- Background control outside the visible modal should be skipped while modal is open -->
+      <button type="button" data-testid="bg-outside-btn" style="outline-style:auto;">Outside</button>
+      <div data-slot="dialog-content" style="position:relative;width:200px;padding:16px;">
+        <!-- Individual CSS translate creates a containing block for position:fixed, so overflow:hidden still clips -->
+        <div style="overflow:hidden;translate:0px 0px;width:120px;height:36px;">
+          <button type="button" data-testid="fixed-in-translate" class="probe-out-ring" style="position:fixed;inset:0;width:120px;height:36px;border-radius:8px;border:0;">Trapped fixed</button>
+        </div>
+      </div>
+    `
+
+    const result = await checkKeyboardFocusGeometry(host, "modal-and-translate", {
+      primeKeyboardFocus: primeKeyboardFocusVisible,
+    })
+
+    expect(result.sampled).toBe(1)
+    expect(result.focusVisibleMatched).toBe(1)
+    expect(result.violations).toHaveLength(1)
+    expect(result.violations[0]).toMatchObject({
+      kind: "focus-ring-clipped-by-overflow",
+      targetTestId: "fixed-in-translate",
+    })
   })
 })

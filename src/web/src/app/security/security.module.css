@@ -31,11 +31,11 @@
 
 .hero h1 {
   margin: 18px auto 0;
-  font-family: var(--font-crt);
-  font-size: clamp(44px, 6vw, 68px);
-  font-weight: 400;
+  font-family: var(--font-heading);
+  font-size: clamp(2.25rem, 4.4vw, 3.5rem);
+  font-weight: 600;
   letter-spacing: -0.025em;
-  line-height: 1.04;
+  line-height: 1.26;
   text-wrap: balance;
 }
 

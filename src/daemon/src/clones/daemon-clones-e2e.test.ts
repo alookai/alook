@@ -3,11 +3,14 @@ import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DaemonFollowedChannelEntry } from "@alook/shared";
 import { makeRuntimeConfig } from "@alook/shared";
 import { createProxyServerApi } from "../cli/proxy-server-api.js";
-import { createDaemon } from "../daemon/create-daemon.js";
-import type { DaemonAgentSession, SessionFactory } from "../manager/index.js";
-import { cleanupCloneWorkspace } from "./workspace.js";
+import { CredentialBroker } from "../credentials/credential-broker.js";
+import { createDaemon, type CreateDaemonOptions } from "../daemon/create-daemon.js";
+import { AgentProcessManager, type DaemonAgentSession, type SessionFactory } from "../manager/index.js";
+import { createDaemonLocalCloneRuntime } from "./daemon-runtime.js";
+import { cleanupCloneWorkspace, cloneAgentWorkspaceDir, cloneWorkspaceDir } from "./workspace.js";
 
 class FakeWs {
   readyState = 0;
@@ -62,6 +65,9 @@ class ControlledDaemonSession {
     readonly standingPrompt: string,
     readonly voucherFile: string,
     readonly isClone: boolean,
+    readonly requestedBackend?: string,
+    readonly requestedModel?: string,
+    readonly requestedResumeSessionId?: string,
   ) {
     this.sessionInstanceId = `si-${id}`;
     this.closed = new Promise((r) => { this.closedResolve = r; });
@@ -135,8 +141,8 @@ afterEach(async () => {
   }
 });
 
-describe("createDaemon local clones E2E + single-point teardown (P0-2)", () => {
-  it("runs full Main <-> Clone round-trip and tears down clones on commit reset, model_switch, agent:stop, and wipes JSONL on bot:removed", async () => {
+describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
+  it("runs full Main <-> Clone round-trip, preserves clones across commit/reset, hibernates & switches model/backend on model_switch/runtime_config_update and agent:stop, and wipes all state on bot:removed", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-daemon-clones-e2e-"));
     const wsRef: { ws: FakeWs | null } = { ws: null };
     const sessions: ControlledDaemonSession[] = [];
@@ -213,6 +219,9 @@ describe("createDaemon local clones E2E + single-point teardown (P0-2)", () => {
         ctx.standingPrompt,
         voucherFile,
         Boolean(preMinted?.clone),
+        ctx.config.runtimeConfig?.runtime,
+        ctx.config.runtimeConfig?.model?.kind === "explicit" ? ctx.config.runtimeConfig.model.name : undefined,
+        ctx.config.sessionId,
       );
       sessions.push(s);
       return s as unknown as DaemonAgentSession;
@@ -225,8 +234,11 @@ describe("createDaemon local clones E2E + single-point teardown (P0-2)", () => {
       workingDirectoryBase: path.join(tmpDir, "workdirs"),
       fsmTraceDir: path.join(tmpDir, "state"),
       capabilities: ["read", "send", "attach", "server", "friend", "profile"],
-      runtimeReport: [{ id: "codex", version: "1.0", status: "healthy" }],
-      driverFor: () => ({ id: "codex" } as never),
+      runtimeReport: [
+        { id: "codex", version: "1.0", status: "healthy" },
+        { id: "claude", version: "1.0", status: "healthy" },
+      ],
+      driverFor: (_agentId, cfg) => ({ id: cfg?.runtime ?? "codex" } as never),
       sessionFactory,
       webSocketFactory: () => {
         wsRef.ws = new FakeWs();
@@ -272,12 +284,13 @@ describe("createDaemon local clones E2E + single-point teardown (P0-2)", () => {
     expect(cloneSession.standingPrompt).toContain("## Memory");
     // No main guides synced into clone cwd
     expect(fs.existsSync(path.join(cloneSession.workingDirectory, "alook-doc.md"))).toBe(false);
+    expect(fs.existsSync(path.join(cloneSession.workingDirectory, "alook-memory.md"))).toBe(false);
 
-    // Main opens /.local/clones/#1 and mentions clone
+    // Main opens /.local/clones/#1 (wakes clone via root `all` parity) and mentions clone in #1
     await mainApi.send({ channel: "/.local/clones", content: { text: "E2E task" } });
     await mainApi.send({ channel: "/.local/clones/#1", content: { text: `@${cloneHandle} report back` } });
-    await vi.waitFor(() => expect(cloneSession.sentPrompts.length).toBe(1));
-    const cloneBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(cloneSession.sentPrompts[0]!)![1]!;
+    await vi.waitFor(() => expect(cloneSession.sentPrompts.some((p) => p.includes("report back"))).toBe(true));
+    const cloneBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(cloneSession.sentPrompts.at(-1)!)![1]!;
 
     // Clone replies mentioning main bot -> main receives direct local wake with 0 extra cloud inbox pulls
     const pullsBeforeCloneReply = cloudInboxPulls;
@@ -291,7 +304,12 @@ describe("createDaemon local clones E2E + single-point teardown (P0-2)", () => {
     await vi.waitFor(() => expect(mainSession.sentPrompts.some((p) => p.includes("all green"))).toBe(true));
     expect(cloudInboxPulls).toBe(pullsBeforeCloneReply);
 
-    // P0-2: local `alook commit` (reset: true) MUST stop & tear down active clones!
+    // Persist a marker file inside clone `.alook/` so we prove it survives reset/model_switch/agent:stop
+    const cloneAlookMarker = path.join(cloneSession.workingDirectory, ".alook", "persisted.txt");
+    fs.mkdirSync(path.dirname(cloneAlookMarker), { recursive: true });
+    fs.writeFileSync(cloneAlookMarker, "clone-1-state", "utf8");
+
+    // 1. Local `alook commit` (reset: true) preserves live clones untouched!
     const commitRes = await fetch(`${daemon.proxyUrl}/__alook/local/commit`, {
       method: "POST",
       headers: {
@@ -303,13 +321,15 @@ describe("createDaemon local clones E2E + single-point teardown (P0-2)", () => {
     });
     expect(commitRes.status).toBe(200);
     await commitRes.text();
-    await vi.waitFor(() => expect(cloneSession.stopped).toBe(true));
-    // Persisted JSONL history survives reset!
+    await vi.waitFor(() => expect(mainSession.stopped).toBe(true));
+    expect(cloneSession.stopped).toBe(false);
     const jsonlPath = path.join(tmpDir, "state", "local-clones", "bot-e2e.jsonl");
+    const clonesJsonPath = path.join(tmpDir, "state", "local-clones", "bot-e2e.clones.json");
     expect(fs.existsSync(jsonlPath)).toBe(true);
+    expect(fs.existsSync(clonesJsonPath)).toBe(true);
+    expect(fs.readFileSync(cloneAlookMarker, "utf8")).toBe("clone-1-state");
 
-    // P0-2: agent:model_switch also tears down active clones!
-    // Re-wake main bot after reset
+    // 2. Re-wake main bot and run `agent:reset` -> live clone STILL untouched!
     wsRef.ws!.pushFrame({
       type: "agent:wake",
       agentId: "bot-e2e",
@@ -318,42 +338,1259 @@ describe("createDaemon local clones E2E + single-point teardown (P0-2)", () => {
       unreadNotice: { channel: "/demo#1234/general", latestSeq: 2 },
     });
     await vi.waitFor(() => expect(sessions.length).toBe(3));
-    const mainVoucher2 = fs.readFileSync(sessions[2]!.voucherFile, "utf8").trim();
-    const c2Res = await fetch(`${daemon.proxyUrl}/__alook/local/clones`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${mainVoucher2}`, "content-type": "application/json" },
-      body: JSON.stringify({ purpose: "Before model switch" }),
+    const mainSession2 = sessions[2]!;
+    wsRef.ws!.pushFrame({
+      type: "agent:reset",
+      agentId: "bot-e2e",
+      launchId: "launch-main-reset",
+      config: makeRuntimeConfig({ runtime: "codex", model: { kind: "explicit", name: "gpt-5" } }),
     });
-    expect(c2Res.status).toBe(200);
+    await vi.waitFor(() => expect(mainSession2.stopped).toBe(true));
     await vi.waitFor(() => expect(sessions.length).toBe(4));
-    const cloneSession2 = sessions[3]!;
+    expect(cloneSession.stopped).toBe(false);
 
+    // 3. Same-backend `agent:model_switch` hibernates live clone (old CLI stopped, handle + .alook/ preserved)
+    //    and next wake lazily --resumes on the new model; newly created clones also inherit the new model!
     wsRef.ws!.pushFrame({
       type: "agent:model_switch",
       agentId: "bot-e2e",
       launchId: "launch-main-3",
       config: makeRuntimeConfig({ runtime: "codex", model: { kind: "explicit", name: "gpt-5.4" }, runtimeConfigRevision: 2 }),
     });
-    await vi.waitFor(() => expect(cloneSession2.stopped).toBe(true));
-
-    // P2-7: agent:stop frame tears down active clones while preserving JSONL
+    await vi.waitFor(() => expect(cloneSession.stopped).toBe(true));
     await vi.waitFor(() => expect(sessions.length).toBe(5));
+    expect(fs.readFileSync(cloneAlookMarker, "utf8")).toBe("clone-1-state");
     const mainVoucher3 = fs.readFileSync(sessions[4]!.voucherFile, "utf8").trim();
-    const c3Res = await fetch(`${daemon.proxyUrl}/__alook/local/clones`, {
+    const mainApi3 = createProxyServerApi({ proxyUrl: daemon.proxyUrl, voucher: mainVoucher3 });
+    const membersAfterModelSwitch = await mainApi3.channelMember({ channel: "/.local/clones" });
+    expect(membersAfterModelSwitch.members.some((m) => m.handle === cloneHandle)).toBe(true);
+
+    // Ack main's unread local message via its local beacon, then wake hibernated clone1 -> resumes with gpt-5.4!
+    const mainLocalBeacon = /\[ack:(l[0-9a-f]{3})\]/.exec(mainSession.sentPrompts.at(-1)!)![1]!;
+    await mainApi3.send({
+      channel: "/.local/clones/#1",
+      content: { text: `@${cloneHandle} resume on gpt-5.4` },
+      ack: mainLocalBeacon,
+    } as never);
+    await vi.waitFor(() => expect(sessions.length).toBe(6));
+    const resumedSameBackend = sessions[5]!;
+    expect(resumedSameBackend.isClone).toBe(true);
+    expect(resumedSameBackend.requestedBackend).toBe("codex");
+    expect(resumedSameBackend.requestedModel).toBe("gpt-5.4");
+    expect(resumedSameBackend.requestedResumeSessionId).toBe(`bs-${cloneSession.id}`);
+    await vi.waitFor(() => expect(resumedSameBackend.sentPrompts.some((p) => p.includes("resume on gpt-5.4"))).toBe(true));
+
+    // New clone created after model_switch also inherits gpt-5.4
+    const c2Res = await fetch(`${daemon.proxyUrl}/__alook/local/clones`, {
       method: "POST",
       headers: { authorization: `Bearer ${mainVoucher3}`, "content-type": "application/json" },
-      body: JSON.stringify({ purpose: "Before agent:stop" }),
+      body: JSON.stringify({ purpose: "After model switch" }),
     });
-    expect(c3Res.status).toBe(200);
-    await vi.waitFor(() => expect(sessions.length).toBe(6));
-    const cloneSession3 = sessions[5]!;
+    expect(c2Res.status).toBe(200);
+    const { handle: clone2Handle } = (await c2Res.json()) as { handle: string };
+    await vi.waitFor(() => expect(sessions.length).toBe(7));
+    const cloneSession2 = sessions[6]!;
+    expect(cloneSession2.isClone).toBe(true);
+    expect(cloneSession2.requestedBackend).toBe("codex");
+    expect(cloneSession2.requestedModel).toBe("gpt-5.4");
 
+    // 3b. Cross-backend `agent:model_switch` (codex -> claude) hibernates live clones and wakes fresh on new backend!
+    wsRef.ws!.pushFrame({
+      type: "agent:model_switch",
+      agentId: "bot-e2e",
+      launchId: "launch-main-4",
+      config: makeRuntimeConfig({ runtime: "claude", model: { kind: "explicit", name: "claude-sonnet-4-6" }, runtimeConfigRevision: 3 }),
+    });
+    await vi.waitFor(() => expect(resumedSameBackend.stopped).toBe(true));
+    await vi.waitFor(() => expect(cloneSession2.stopped).toBe(true));
+    await vi.waitFor(() => expect(sessions.length).toBe(8));
+    const mainVoucher4 = fs.readFileSync(sessions[7]!.voucherFile, "utf8").trim();
+    const mainApi4 = createProxyServerApi({ proxyUrl: daemon.proxyUrl, voucher: mainVoucher4 });
+    await mainApi4.send({ channel: "/.local/clones/#1", content: { text: `@${cloneHandle} wake on claude` } });
+    await vi.waitFor(() => expect(sessions.length).toBe(9));
+    const wokeCrossBackend = sessions[8]!;
+    expect(wokeCrossBackend.isClone).toBe(true);
+    expect(wokeCrossBackend.requestedBackend).toBe("claude");
+    expect(wokeCrossBackend.requestedModel).toBe("claude-sonnet-4-6");
+    expect(wokeCrossBackend.requestedResumeSessionId).toBeUndefined();
+    await vi.waitFor(() => expect(wokeCrossBackend.sentPrompts.some((p) => p.includes("wake on claude"))).toBe(true));
+
+    // 3c. `agent:runtime_config_update` (rev 4, claude-opus-4-6) also hibernates live clone and resumes on new model!
+    wsRef.ws!.pushFrame({
+      type: "agent:runtime_config_update",
+      agentId: "bot-e2e",
+      config: makeRuntimeConfig({ runtime: "claude", model: { kind: "explicit", name: "claude-opus-4-6" }, runtimeConfigRevision: 4 }),
+    });
+    await vi.waitFor(() => expect(wokeCrossBackend.stopped).toBe(true));
+    await mainApi4.send({ channel: "/.local/clones/#1", content: { text: `@${cloneHandle} wake on opus` } });
+    await vi.waitFor(() => expect(sessions.length).toBe(10));
+    const resumedAfterConfigUpdate = sessions[9]!;
+    expect(resumedAfterConfigUpdate.isClone).toBe(true);
+    expect(resumedAfterConfigUpdate.requestedBackend).toBe("claude");
+    expect(resumedAfterConfigUpdate.requestedModel).toBe("claude-opus-4-6");
+    expect(resumedAfterConfigUpdate.requestedResumeSessionId).toBe(`bs-${wokeCrossBackend.id}`);
+    await vi.waitFor(() => expect(resumedAfterConfigUpdate.sentPrompts.some((p) => p.includes("wake on opus"))).toBe(true));
+
+    // 4. `agent:stop` hibernates live clones (stops CLI sessions, preserves handles, .clones.json, .alook/ for lazy --resume!)
     wsRef.ws!.pushFrame({ type: "agent:stop", agentId: "bot-e2e" });
-    await vi.waitFor(() => expect(cloneSession3.stopped).toBe(true));
+    await vi.waitFor(() => expect(resumedAfterConfigUpdate.stopped).toBe(true));
     expect(fs.existsSync(jsonlPath)).toBe(true);
+    expect(fs.existsSync(clonesJsonPath)).toBe(true);
+    expect(fs.readFileSync(cloneAlookMarker, "utf8")).toBe("clone-1-state");
 
-    // bot:removed permanently wipes persisted JSONL file
+    // Re-wake main bot after pause: both handles remain in members, and messaging clone1 lazy-resumes its session!
+    wsRef.ws!.pushFrame({
+      type: "agent:wake",
+      agentId: "bot-e2e",
+      launchId: "launch-main-5",
+      config: makeRuntimeConfig({ runtime: "claude", model: { kind: "explicit", name: "claude-opus-4-6" }, runtimeConfigRevision: 4 }),
+      unreadNotice: { channel: "/demo#1234/general", latestSeq: 3 },
+    });
+    await vi.waitFor(() => expect(sessions.length).toBe(11));
+    const mainVoucher5 = fs.readFileSync(sessions[10]!.voucherFile, "utf8").trim();
+    const mainApi5 = createProxyServerApi({ proxyUrl: daemon.proxyUrl, voucher: mainVoucher5 });
+    const membersAfterStop = await mainApi5.channelMember({ channel: "/.local/clones" });
+    expect(membersAfterStop.members.some((m) => m.handle === cloneHandle)).toBe(true);
+    expect(membersAfterStop.members.some((m) => m.handle === clone2Handle)).toBe(true);
+
+    await mainApi5.send({ channel: "/.local/clones/#1", content: { text: `@${cloneHandle} resume after agent:stop` } });
+    await vi.waitFor(() => expect(sessions.length).toBe(12));
+    const resumedClone1 = sessions[11]!;
+    expect(resumedClone1.isClone).toBe(true);
+    expect(resumedClone1.requestedResumeSessionId).toBe(`bs-${resumedAfterConfigUpdate.id}`);
+    await vi.waitFor(() => expect(resumedClone1.sentPrompts.some((p) => p.includes("resume after agent:stop"))).toBe(true));
+
+    // 5. `bot:removed` permanently wipes live & hibernated clones, JSONL, .clones.json, and workspace dir
+    const agentWorkspaceDir = cloneAgentWorkspaceDir(path.join(tmpDir, "state", "local-clones", "workspaces"), "bot-e2e");
+    expect(fs.existsSync(agentWorkspaceDir)).toBe(true);
     wsRef.ws!.pushFrame({ type: "bot:removed", botId: "bot-e2e" });
+    await vi.waitFor(() => expect(resumedClone1.stopped).toBe(true));
     await vi.waitFor(() => expect(fs.existsSync(jsonlPath)).toBe(false));
+    await vi.waitFor(() => expect(fs.existsSync(clonesJsonPath)).toBe(false));
+    await vi.waitFor(() => expect(fs.existsSync(agentWorkspaceDir)).toBe(false));
+  });
+});
+
+class ManualDaemonSession {
+  readonly sentPrompts: string[] = [];
+  stopped = false;
+  private eventsQueue: Array<Record<string, unknown>> = [];
+  private wakeWaiter: (() => void) | null = null;
+  private closedResolve!: (res: unknown) => void;
+  readonly closed: Promise<unknown>;
+  readonly sessionInstanceId: string;
+  private isClosed = false;
+  private activeTurn: { turnId: string; commandIds: string[] } | null = null;
+  onStopHook?: () => void;
+  onStartReject?: () => { status: "rejected"; reason: string; error?: { code: string; message: string } } | null;
+
+  constructor(
+    readonly id: string,
+    readonly workingDirectory: string,
+    readonly voucherFile: string,
+    readonly isClone: boolean,
+    readonly requestedResumeSessionId?: string,
+    readonly requestedBackend?: string,
+    readonly requestedModel?: string,
+  ) {
+    this.sessionInstanceId = `si-manual-${id}`;
+    this.closed = new Promise((r) => { this.closedResolve = r; });
+  }
+
+  private async *iterateEvents() {
+    while (!this.isClosed || this.eventsQueue.length > 0) {
+      if (this.eventsQueue.length === 0) {
+        await new Promise<void>((r) => { this.wakeWaiter = r; });
+        continue;
+      }
+      yield this.eventsQueue.shift()!;
+    }
+  }
+
+  get events() {
+    return { [Symbol.asyncIterator]: () => this.iterateEvents() };
+  }
+
+  push(ev: Record<string, unknown>) {
+    this.eventsQueue.push({ sessionInstanceId: this.sessionInstanceId, ...ev });
+    this.wakeWaiter?.();
+    this.wakeWaiter = null;
+  }
+
+  snapshot() {
+    return {
+      sessionInstanceId: this.sessionInstanceId,
+      state: this.isClosed ? "closed" : this.activeTurn ? "working" : "idle",
+      diagnostics: { deliveryPhase: "idle" },
+    };
+  }
+
+  async start(msg: { id: string; text: string }) {
+    this.sentPrompts.push(msg.text);
+    const rejected = this.onStartReject?.();
+    if (rejected) {
+      if (!this.isClosed) {
+        this.isClosed = true;
+        const result = { outcome: "failed_to_start", requested: false, error: rejected.error, cleanup: { status: "completed" } };
+        this.push({ type: "session_failed", error: rejected.error ?? { code: rejected.reason, message: rejected.reason } });
+        this.push({ type: "session_closed", result });
+        this.closedResolve(result);
+      }
+      return rejected;
+    }
+    const turnId = `mt-${this.sentPrompts.length}`;
+    this.activeTurn = { turnId, commandIds: [msg.id] };
+    queueMicrotask(() => {
+      this.push({ type: "session_started", backendSessionId: `bs-${this.id}` });
+      this.push({ type: "turn_started", turnId, commandIds: [msg.id] });
+    });
+    return { status: "accepted" };
+  }
+
+  async send(msg: { id: string; text: string }) {
+    this.sentPrompts.push(msg.text);
+    const turnId = `mt-${this.sentPrompts.length}`;
+    this.activeTurn = { turnId, commandIds: [msg.id] };
+    queueMicrotask(() => {
+      this.push({ type: "turn_started", turnId, commandIds: [msg.id] });
+    });
+    return { status: "accepted" };
+  }
+
+  finishTurn() {
+    const turn = this.activeTurn;
+    if (!turn) throw new Error(`No active turn on ${this.id}`);
+    this.activeTurn = null;
+    this.push({
+      type: "turn_completed",
+      turnId: turn.turnId,
+      commandIds: turn.commandIds,
+      result: { outcome: "completed" },
+    });
+  }
+
+  crash(reason = "unexpected_exit") {
+    this.activeTurn = null;
+    if (!this.isClosed) {
+      this.isClosed = true;
+      const result = { outcome: "crashed", requested: false, exitCode: 1, signal: null, cleanup: { status: "completed" } };
+      this.push({ type: "session_failed", error: { code: reason, message: reason } });
+      this.push({ type: "session_closed", result });
+      this.closedResolve(result);
+    }
+  }
+
+  async stop() {
+    this.stopped = true;
+    this.activeTurn = null;
+    if (!this.isClosed) {
+      this.onStopHook?.();
+      this.isClosed = true;
+      const result = { outcome: "stopped", requested: true, cleanup: { status: "completed" } };
+      this.push({ type: "session_closed", result });
+      this.closedResolve(result);
+    }
+    return { status: "stopped" };
+  }
+}
+
+async function setupManualCloneDaemon(options?: {
+  statusFilePath?: string;
+  runtime?: string;
+  modelName?: string;
+  cloneIdleTimeoutMs?: number;
+  getFollows?: () => Record<string, DaemonFollowedChannelEntry[]>;
+  getMarkedBotIds?: () => string[];
+  channelFollowClock?: CreateDaemonOptions["channelFollowClock"];
+  onCloneSessionCreated?: (session: ManualDaemonSession) => void;
+}) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-clones-merged-"));
+  const statusFilePath = options?.statusFilePath ?? path.join(tmpDir, "status.json");
+  const runtime = options?.runtime ?? "codex-cli";
+  const modelName = options?.modelName ?? "gpt-5";
+  const sockets: FakeWs[] = [];
+  const sessions: ManualDaemonSession[] = [];
+  let cloudPulls = 0;
+  let followFetches = 0;
+  let resyncWakesCalls = 0;
+
+  const server = http.createServer((req, res) => {
+    req.resume();
+    if (req.url === "/api/community/daemon/bots") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        bots: [{
+          id: "bot-parent",
+          name: "HelperBot",
+          discriminator: "0001",
+          description: "Parent bot",
+          ownerName: "owner",
+          ownerDiscriminator: "0001",
+          runtime,
+          modelName,
+        }],
+      }));
+      return;
+    }
+    if (req.url === "/api/community/daemon/enroll-agent") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ runnerKey: "rk_parent" }));
+      return;
+    }
+    if (req.url === "/api/community/users/me/inbox/pull") {
+      cloudPulls += 1;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        messages: [{
+          seq: `#${cloudPulls}`,
+          channel: "/demo#1234/general",
+          sender: "@owner#0001",
+          content: { text: `cloud-msg-${cloudPulls}` },
+          time: new Date().toISOString(),
+        }],
+        hasMore: false,
+        acked: 0,
+        pulledAt: new Date().toISOString(),
+        failed: [],
+      }));
+      return;
+    }
+    if (req.url?.startsWith("/api/community/daemon/follow")) {
+      followFetches += 1;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ follows: options?.getFollows ? options.getFollows() : {} }));
+      return;
+    }
+    if (req.url === "/api/community/daemon/resync-wakes") {
+      resyncWakesCalls += 1;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ attempted: 0, markedBotIds: options?.getMarkedBotIds ? options.getMarkedBotIds() : [] }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+
+  let seq = 0;
+  const sessionFactory: SessionFactory = async ({ ctx }) => {
+    fs.mkdirSync(ctx.workingDirectory, { recursive: true });
+    const preMinted = ctx.credentialProxy?.preMintedVoucher;
+    const voucherFile = preMinted
+      ? preMinted.voucherFile
+      : ctx.credentialProxy!.broker.mint(
+          ctx.agentId,
+          ctx.launchId ?? `l-${seq}`,
+          ctx.credentialProxy!.capabilities,
+          ctx.credentialProxy!.runnerKey,
+        ).voucherFile;
+    const s = new ManualDaemonSession(
+      `ms-${++seq}`,
+      ctx.workingDirectory,
+      voucherFile,
+      Boolean(preMinted?.clone),
+      ctx.config.sessionId,
+      ctx.config.runtimeConfig?.runtime,
+      ctx.config.runtimeConfig?.model?.kind === "explicit" ? ctx.config.runtimeConfig.model.name : undefined,
+    );
+    if (preMinted?.clone) options?.onCloneSessionCreated?.(s);
+    sessions.push(s);
+    return s as unknown as DaemonAgentSession;
+  };
+
+  const workdirs = path.join(tmpDir, "workdirs");
+  const daemon = await createDaemon({
+    machineKey: "cmk_merged",
+    serverUrl: `http://127.0.0.1:${port}`,
+    serverWsUrl: `ws://127.0.0.1:${port}/ws`,
+    workingDirectoryBase: workdirs,
+    fsmTraceDir: path.join(tmpDir, "state"),
+    statusFilePath,
+    ...(options?.cloneIdleTimeoutMs !== undefined ? { cloneIdleTimeoutMs: options.cloneIdleTimeoutMs } : {}),
+    ...(options?.channelFollowClock ? { channelFollowClock: options.channelFollowClock } : {}),
+    capabilities: ["read", "send", "attach", "server", "friend", "profile"],
+    runtimeReport: [
+      { id: runtime, version: "1.0", status: "healthy" },
+      ...(runtime === "claude" ? [] : [{ id: "claude", version: "1.0", status: "healthy" as const }]),
+    ],
+    driverFor: (_agentId, cfg) => ({ id: cfg?.runtime ?? runtime } as never),
+    sessionFactory,
+    webSocketFactory: () => {
+      const ws = new FakeWs();
+      sockets.push(ws);
+      return ws;
+    },
+  });
+
+  cleanups.push(async () => {
+    await daemon.stop();
+    await new Promise<void>((r) => server.close(() => r()));
+    cleanupCloneWorkspace(tmpDir);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  await vi.waitFor(() => expect(sockets.length).toBeGreaterThanOrEqual(1));
+  const currentWs = () => sockets.at(-1)!;
+  const activityFrames = (ws = currentWs()) =>
+    (ws.sent as Array<{ type?: string; agentId?: string; state?: string; dailyUsage?: Array<{ botId: string; day: string; metrics: { input: number | null; output: number | null; cache: number | null; activeMs?: number | null }; breakdowns?: Array<{ backendId: string; model: string | null; metrics: { input: number | null; output: number | null; cache: number | null } }> }> }>)
+      .filter((f) => f.type === "agent_activity" && f.agentId === "bot-parent");
+
+  // Wake parent once so it enrolls and starts
+  currentWs().pushFrame({
+    type: "agent:wake",
+    agentId: "bot-parent",
+    launchId: "launch-parent-1",
+    config: makeRuntimeConfig({ runtime, model: { kind: "explicit", name: modelName } }),
+    unreadNotice: { channel: "/demo#1234/general", latestSeq: 1 },
+  });
+  await vi.waitFor(() => expect(sessions.length).toBe(1));
+  const parentSession = sessions[0]!;
+  await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
+
+  const parentVoucher = fs.readFileSync(parentSession.voucherFile, "utf8").trim();
+  const parentApi = createProxyServerApi({ proxyUrl: daemon.proxyUrl, voucher: parentVoucher });
+
+  const createClone = async (purpose: string) => {
+    const beforeLen = sessions.length;
+    const res = await fetch(`${daemon.proxyUrl}/__alook/local/clones`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${parentVoucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ purpose }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { handle: string };
+    await vi.waitFor(() => expect(sessions.length).toBe(beforeLen + 1));
+    return { handle: body.handle, session: sessions.at(-1)! };
+  };
+
+  const deleteClone = async (handle: string) => {
+    const res = await fetch(`${daemon.proxyUrl}/__alook/local/clones/${encodeURIComponent(handle)}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${parentVoucher}` },
+    });
+    expect(res.status).toBe(200);
+  };
+
+  return {
+    tmpDir,
+    workdirs,
+    statusFilePath,
+    daemon,
+    sockets,
+    currentWs,
+    sessions,
+    parentSession,
+    parentVoucher,
+    parentApi,
+    activityFrames,
+    createClone,
+    deleteClone,
+    getFollowFetches: () => followFetches,
+    getResyncWakesCalls: () => resyncWakesCalls,
+  };
+}
+
+describe("createDaemon — merge local clones working status and token usage into parent bot", () => {
+  it("merges working status across parent + multiple clones, preserves cloud wake while parent is idle, and resyncs running on reconnect", async () => {
+    const env = await setupManualCloneDaemon();
+    const { parentSession, parentApi, activityFrames, createClone, currentWs, sockets } = env;
+
+    // 1. Parent finishes -> transitions to idle
+    parentSession.finishTurn();
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("idle"));
+
+    // 2. Parent idle + clone 1 working -> parent reported as running
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Task 1 root" } });
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Task 2 root" } });
+    const c1 = await createClone("Worker 1");
+    const c2 = await createClone("Worker 2");
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} start task 1` } });
+    await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(1));
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
+
+    // Verify WS reconnect resyncs parent as running while only clone 1 is working
+    const prevSocketCount = sockets.length;
+    currentWs().close();
+    await vi.waitFor(() => expect(sockets.length).toBeGreaterThan(prevSocketCount));
+    const reconnectedWs = currentWs();
+    await vi.waitFor(() => {
+      const resynced = activityFrames(reconnectedWs);
+      expect(resynced.some((f) => f.state === "running")).toBe(true);
+    });
+    const latestReady = (reconnectedWs.sent as Array<{ type?: string; runningAgents?: string[] }>)
+      .filter((f) => f.type === "ready")
+      .at(-1);
+    expect(latestReady?.runningAgents).toContain("bot-parent");
+
+    // 3. Parent idle + clone 1 & clone 2 working -> clone 1 finishes -> STILL running -> clone 2 finishes -> idle
+    await parentApi.send({ channel: "/.local/clones/#2", content: { text: `@${c2.handle} start task 2` } });
+    await vi.waitFor(() => expect(c2.session.sentPrompts).toHaveLength(1));
+
+    const framesBeforeC1Done = activityFrames(reconnectedWs).length;
+    c1.session.finishTurn();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(activityFrames(reconnectedWs).slice(framesBeforeC1Done).some((f) => f.state === "idle")).toBe(false);
+
+    c2.session.finishTurn();
+    await vi.waitFor(() => expect(activityFrames(reconnectedWs).at(-1)?.state).toBe("idle"));
+
+    // 4. Parent idle + clone 1 working -> cloud agent:wake STILL wakes idle parent immediately (WakeCoordinator stays parent-only)
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} overlap work` } });
+    await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(2));
+    await vi.waitFor(() => expect(activityFrames(reconnectedWs).at(-1)?.state).toBe("running"));
+
+    const parentPromptsBeforeWake = parentSession.sentPrompts.length;
+    reconnectedWs.pushFrame({
+      type: "agent:wake",
+      agentId: "bot-parent",
+      launchId: "launch-parent-2",
+      config: makeRuntimeConfig({ runtime: "codex-cli", model: { kind: "explicit", name: "gpt-5" } }),
+      unreadNotice: { channel: "/demo#1234/general", latestSeq: 2 },
+    });
+    await vi.waitFor(() => expect(parentSession.sentPrompts.length).toBe(parentPromptsBeforeWake + 1));
+
+    // 5. Parent working + clone 1 working -> parent finishes first -> STILL running -> clone 1 finishes -> idle
+    const framesBeforeParentDone = activityFrames(reconnectedWs).length;
+    parentSession.finishTurn();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(activityFrames(reconnectedWs).slice(framesBeforeParentDone).some((f) => f.state === "idle")).toBe(false);
+
+    c1.session.finishTurn();
+    await vi.waitFor(() => expect(activityFrames(reconnectedWs).at(-1)?.state).toBe("idle"));
+
+    // 6. Parent working + clone 1 working -> clone 1 finishes first -> STILL running -> parent finishes -> idle
+    reconnectedWs.pushFrame({
+      type: "agent:wake",
+      agentId: "bot-parent",
+      launchId: "launch-parent-3",
+      config: makeRuntimeConfig({ runtime: "codex-cli", model: { kind: "explicit", name: "gpt-5" } }),
+      unreadNotice: { channel: "/demo#1234/general", latestSeq: 3 },
+    });
+    await vi.waitFor(() => expect(parentSession.sentPrompts.length).toBe(parentPromptsBeforeWake + 2));
+    await vi.waitFor(() => expect(activityFrames(reconnectedWs).at(-1)?.state).toBe("running"));
+
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} third work` } });
+    await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(3));
+
+    const framesBeforeCloneFirstDone = activityFrames(reconnectedWs).length;
+    c1.session.finishTurn();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(activityFrames(reconnectedWs).slice(framesBeforeCloneFirstDone).some((f) => f.state === "idle")).toBe(false);
+
+    parentSession.finishTurn();
+    await vi.waitFor(() => expect(activityFrames(reconnectedWs).at(-1)?.state).toBe("idle"));
+  });
+
+  it("returns parent cleanly to idle when a working clone is deleted, crashed, or stopped via agent:stop", async () => {
+    const env = await setupManualCloneDaemon();
+    const { parentSession, parentApi, activityFrames, createClone, deleteClone, currentWs } = env;
+
+    parentSession.finishTurn();
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("idle"));
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Teardown root" } });
+
+    // Case A: working clone deleted explicitly
+    const cDel = await createClone("Delete while busy");
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${cDel.handle} run` } });
+    await vi.waitFor(() => expect(cDel.session.sentPrompts).toHaveLength(1));
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
+    await deleteClone(cDel.handle);
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("idle"));
+
+    // Case B: working clone crashes unexpectedly -> parent receives crash notice, finishes turn, returns cleanly to idle
+    const cCrash = await createClone("Crash while busy");
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${cCrash.handle} crash test` } });
+    await vi.waitFor(() => expect(cCrash.session.sentPrompts).toHaveLength(1));
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
+    const parentPromptsBeforeCrash = parentSession.sentPrompts.length;
+    cCrash.session.crash("segfault");
+    await vi.waitFor(() => expect(parentSession.sentPrompts.length).toBe(parentPromptsBeforeCrash + 1));
+    parentSession.finishTurn();
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("idle"));
+
+    // Case C: working clone hibernated via agent:stop -> parent returns cleanly to idle while clone handle stays preserved
+    const cStop = await createClone("Stop while busy");
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${cStop.handle} stop test` } });
+    await vi.waitFor(() => expect(cStop.session.sentPrompts).toHaveLength(1));
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
+    currentWs().pushFrame({ type: "agent:stop", agentId: "bot-parent" });
+    await vi.waitFor(() => expect(cStop.session.stopped).toBe(true));
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("idle"));
+    const membersAfterStop = await parentApi.channelMember({ channel: "/.local/clones" });
+    expect(membersAfterStop.members.some((m) => m.handle === cStop.handle)).toBe(true);
+  });
+
+  it("aggregates clone token usage with model attribution, identity dedup, and terminal delete/shutdown draining into parent bot", async () => {
+    const env = await setupManualCloneDaemon();
+    const { parentSession, parentApi, activityFrames, createClone, deleteClone, workdirs, daemon } = env;
+
+    // Parent emits token usage during its own turn with shared identity source + index 0
+    const occurredAt = new Date().toISOString();
+    const sharedIdentity = { source: "native:shared", index: 0, occurredAt };
+    parentSession.push({
+      type: "token_usage",
+      source: "codex_parent",
+      model: "gpt-5",
+      usage: { input: 50, output: 10, cache: 5 },
+      identity: sharedIdentity,
+    });
+
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Usage root 1" } });
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Usage root 2" } });
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Usage root 3" } });
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Usage root 4" } });
+    const c1 = await createClone("Usage worker 1");
+    const c2 = await createClone("Usage worker 2");
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} compute A` } });
+    await parentApi.send({ channel: "/.local/clones/#2", content: { text: `@${c2.handle} compute B` } });
+    await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(1));
+    await vi.waitFor(() => expect(c2.session.sentPrompts).toHaveLength(1));
+
+    // Parent finishes while clones are still working -> no idle frame yet
+    parentSession.finishTurn();
+
+    // Clone 1 observes a runtime model and emits usage with the SAME raw identity source + index 0 as parent
+    // (`clone:${handle}:` prefix must prevent collision with parent and sibling clones).
+    c1.session.push({
+      type: "model_observed",
+      observation: { model: "gpt-5.4", source: "response" },
+      attribution: { scope: "root" },
+    });
+    c1.session.push({
+      type: "token_usage",
+      source: "codex_clone_1",
+      usage: { input: 100, output: 20, cache: 10 },
+      identity: sharedIdentity,
+    });
+    c1.session.finishTurn();
+
+    // Clone 2 also emits the SAME raw identity source + index 0 (distinct from parent and c1),
+    // then replays the exact same identity on c2 (must deduplicate and not double-count).
+    c2.session.push({
+      type: "token_usage",
+      source: "codex_clone_2",
+      usage: { input: 200, output: 30, cache: 15 },
+      byModel: [{ model: "gpt-5-mini", usage: { input: 200, output: 30, cache: 15 } }],
+      identity: sharedIdentity,
+    });
+    c2.session.push({
+      type: "token_usage",
+      source: "codex_clone_2_replay",
+      usage: { input: 200, output: 30, cache: 15 },
+      byModel: [{ model: "gpt-5-mini", usage: { input: 200, output: 30, cache: 15 } }],
+      identity: sharedIdentity,
+    });
+
+    await new Promise((r) => setTimeout(r, 40));
+    expect(activityFrames().some((f) => f.state === "idle")).toBe(false);
+
+    // Clone 2 finishes -> parent transitions to idle with exact aggregated usage across parent + c1 + c2
+    c2.session.finishTurn();
+    await vi.waitFor(() => {
+      const idle = activityFrames().filter((f) => f.state === "idle").at(-1);
+      expect(idle?.dailyUsage?.at(-1)?.metrics).toMatchObject({
+        input: 350,
+        output: 60,
+        cache: 30,
+      });
+    });
+
+    const firstIdleSnapshot = activityFrames().filter((f) => f.state === "idle").at(-1)?.dailyUsage?.at(-1);
+    expect(firstIdleSnapshot?.botId).toBe("bot-parent");
+    expect(firstIdleSnapshot?.breakdowns).toEqual(expect.arrayContaining([
+      expect.objectContaining({ backendId: "codex-cli", model: "gpt-5", metrics: expect.objectContaining({ input: 50, output: 10, cache: 5 }) }),
+      expect.objectContaining({ backendId: "codex-cli", model: "gpt-5.4", metrics: expect.objectContaining({ input: 100, output: 20, cache: 10 }) }),
+      expect.objectContaining({ backendId: "codex-cli", model: "gpt-5-mini", metrics: expect.objectContaining({ input: 200, output: 30, cache: 15 }) }),
+    ]));
+
+    // Clone 3 emits terminal token_usage during deleteClone -> attributed & uploaded to parent bot
+    const c3 = await createClone("Terminal delete usage");
+    await parentApi.send({ channel: "/.local/clones/#3", content: { text: `@${c3.handle} delete usage` } });
+    await vi.waitFor(() => expect(c3.session.sentPrompts).toHaveLength(1));
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
+    c3.session.onStopHook = () => {
+      c3.session.push({
+        type: "token_usage",
+        source: "codex_clone_3_terminal",
+        model: "gpt-5",
+        usage: { input: 42, output: 8, cache: 2 },
+      });
+    };
+    await deleteClone(c3.handle);
+    await vi.waitFor(() => {
+      const idle = activityFrames().filter((f) => f.state === "idle").at(-1);
+      expect(idle?.dailyUsage?.at(-1)?.metrics).toMatchObject({
+        input: 392,
+        output: 68,
+        cache: 32,
+      });
+    });
+
+    // Clone 4 emits terminal token_usage during daemon.stop() -> persisted cleanly before sealAndDrain()
+    const c4 = await createClone("Terminal shutdown usage");
+    await parentApi.send({ channel: "/.local/clones/#4", content: { text: `@${c4.handle} shutdown usage` } });
+    await vi.waitFor(() => expect(c4.session.sentPrompts).toHaveLength(1));
+    c4.session.onStopHook = () => {
+      c4.session.push({
+        type: "token_usage",
+        source: "codex_clone_4_shutdown",
+        model: "gpt-5",
+        usage: { input: 11, output: 3, cache: 0 },
+      });
+    };
+    await daemon.stop();
+
+    const usageFile = JSON.parse(
+      fs.readFileSync(path.join(workdirs, ".telemetry", "daily-token-usage.json"), "utf8"),
+    ) as { bots: Record<string, Array<{ metrics: { input: number; output: number; cache: number } }>> };
+    expect(usageFile.bots["bot-parent"]?.at(-1)?.metrics).toMatchObject({
+      input: 403,
+      output: 71,
+      cache: 32,
+    });
+  });
+
+  it("accumulates additive per-worker activeMs across parent + concurrent clones and syncs dailyUsage on turn completion while another clone stays running", async () => {
+    let clockOffsetMs = 0;
+    const realDateNow = Date.now.bind(Date);
+    const realPerfNow = performance.now.bind(performance);
+    const dateNowSpy = vi.spyOn(Date, "now").mockImplementation(() => realDateNow() + clockOffsetMs);
+    const perfNowSpy = vi.spyOn(performance, "now").mockImplementation(() => realPerfNow() + clockOffsetMs);
+    try {
+      const env = await setupManualCloneDaemon();
+      const { parentSession, parentApi, activityFrames, createClone } = env;
+
+      await parentApi.send({ channel: "/.local/clones", content: { text: "Active time root 1" } });
+      await parentApi.send({ channel: "/.local/clones", content: { text: "Active time root 2" } });
+      const c1 = await createClone("Active worker 1");
+      const c2 = await createClone("Active worker 2");
+
+      await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} work A` } });
+      await parentApi.send({ channel: "/.local/clones/#2", content: { text: `@${c2.handle} work B` } });
+      await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(1));
+      await vi.waitFor(() => expect(c2.session.sentPrompts).toHaveLength(1));
+
+      // All three workers (parent + c1 + c2) run concurrently for 10s
+      clockOffsetMs += 10_000;
+      c1.session.finishTurn();
+
+      // c1 finishing must immediately sync dailyUsage on a `running` frame (no idle wait)
+      await vi.waitFor(() => {
+        const runningWithUsage = activityFrames()
+          .filter((f) => f.state === "running" && (f.dailyUsage?.at(-1)?.metrics.activeMs ?? 0) >= 10_000)
+          .at(-1);
+        expect(runningWithUsage).toBeDefined();
+      });
+      expect(activityFrames().some((f) => f.state === "idle")).toBe(false);
+
+      // Parent + c2 continue concurrently for another 5s, then both finish
+      clockOffsetMs += 5_000;
+      parentSession.finishTurn();
+      c2.session.finishTurn();
+
+      await vi.waitFor(() => {
+        const idle = activityFrames().filter((f) => f.state === "idle").at(-1);
+        const totalActiveMs = idle?.dailyUsage?.at(-1)?.metrics.activeMs ?? 0;
+        // Parent (15s) + c1 (10s) + c2 (15s) = 40s additive sum (vs 15s wall clock union)
+        expect(totalActiveMs).toBeGreaterThanOrEqual(40_000);
+        expect(totalActiveMs).toBeLessThan(45_000);
+      });
+    } finally {
+      dateNowSpy.mockRestore();
+      perfNowSpy.mockRestore();
+    }
+  });
+
+  it("never resets parent tokenUsageAvailability when clones open, run, or complete", async () => {
+    const env = await setupManualCloneDaemon({ runtime: "agy", modelName: "gemini-2.5-pro" });
+    const { parentSession, parentApi, activityFrames, createClone } = env;
+
+    // Parent marks token usage unavailable for today
+    parentSession.push({
+      type: "token_usage_status",
+      source: "agy.acp",
+      status: "unavailable",
+    });
+    parentSession.finishTurn();
+    await vi.waitFor(() => {
+      const idle = activityFrames().filter((f) => f.state === "idle").at(-1);
+      expect(idle?.dailyUsage?.at(-1)?.metrics).toMatchObject({
+        input: null,
+        output: null,
+        cache: null,
+      });
+    });
+
+    // Clone opens, runs a turn, and finishes -> must NOT clear parent's tokenUsageAvailability
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Availability root" } });
+    const c1 = await createClone("Availability guard");
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} work` } });
+    await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(1));
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
+
+    const idleCountBefore = activityFrames().filter((f) => f.state === "idle").length;
+    c1.session.finishTurn();
+    await vi.waitFor(() => expect(activityFrames().filter((f) => f.state === "idle").length).toBeGreaterThan(idleCountBefore));
+
+    expect(activityFrames().filter((f) => f.state === "idle").at(-1)?.dailyUsage?.at(-1)?.metrics).toMatchObject({
+      input: null,
+      output: null,
+      cache: null,
+    });
+  });
+
+  it("keeps ChannelFollowWatchdog paused and suppresses marked reconnect recovery across WS reconnect while a clone is working, then resumes normally once idle", async () => {
+    let followNow = Date.parse("2026-12-12T12:00:00.000Z");
+    const timers: Array<{ callback: () => void; delay: number; cancelled: boolean; fired: boolean }> = [];
+    const activeTimers = () => timers.filter((t) => !t.cancelled && !t.fired);
+    const follows: Record<string, DaemonFollowedChannelEntry[]> = {
+      "bot-parent": [{
+        channelId: "ch_watch_1",
+        channel: "/demo#1234/watch",
+        updatedAt: "2026-12-12T11:59:00.000Z",
+      }],
+    };
+    let markedBotIds: string[] = [];
+
+    const env = await setupManualCloneDaemon({
+      getFollows: () => follows,
+      getMarkedBotIds: () => markedBotIds,
+      channelFollowClock: {
+        now: () => followNow,
+        setTimer: (callback, delay) => {
+          const record = { callback, delay, cancelled: false, fired: false };
+          timers.push(record);
+          return record as unknown as ReturnType<typeof setTimeout>;
+        },
+        clearTimer: (timer) => {
+          const record = timers.find((t) => t === (timer as unknown));
+          if (record) record.cancelled = true;
+        },
+      },
+    });
+    const {
+      parentSession,
+      parentApi,
+      activityFrames,
+      createClone,
+      currentWs,
+      sockets,
+      getFollowFetches,
+      getResyncWakesCalls,
+    } = env;
+
+    // 1. Parent finishes initial turn -> idle -> follow watchdog arms timer for followed channel
+    parentSession.finishTurn();
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("idle"));
+    await vi.waitFor(() => expect(activeTimers()).toHaveLength(1));
+
+    // 2. Parent delegates work to a clone while parent remains idle -> watchdog pauses timer
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Follow reconnect task" } });
+    const c1 = await createClone("Follow reconnect worker");
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} work on watched channel` } });
+    await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(1));
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
+    expect(activeTimers()).toHaveLength(0);
+
+    // 3. Simulate transient WS disconnect + reconnect while parent is idle and clone is still working
+    markedBotIds = ["bot-parent"];
+    const promptsBeforeReconnect = parentSession.sentPrompts.length;
+    const followFetchesBefore = getFollowFetches();
+    const resyncCallsBefore = getResyncWakesCalls();
+    const socketsBefore = sockets.length;
+
+    currentWs().close();
+    await vi.waitFor(() => expect(sockets.length).toBeGreaterThan(socketsBefore), { timeout: 4_000 });
+    currentWs().pushFrame({ type: "pong" });
+    await vi.waitFor(() => expect(getFollowFetches()).toBeGreaterThan(followFetchesBefore));
+    await vi.waitFor(() => expect(getResyncWakesCalls()).toBeGreaterThan(resyncCallsBefore));
+    await vi.waitFor(() => {
+      expect(activityFrames(currentWs()).some((f) => f.state === "running")).toBe(true);
+    });
+    await new Promise((r) => setTimeout(r, 50));
+
+    // Advance follow clock well past 1m + 5m while clone is still working:
+    // 0 active follow timers, 0 spurious idle reminders, and 0 spurious marked recovery messages.
+    followNow += 10 * 60_000;
+    expect(activeTimers()).toHaveLength(0);
+    expect(parentSession.sentPrompts).toHaveLength(promptsBeforeReconnect);
+
+    // 4. Finish clone -> parent returns to idle -> watchdog resumes and arms timer -> reminder fires normally
+    c1.session.finishTurn();
+    await vi.waitFor(() => expect(activityFrames(currentWs()).at(-1)?.state).toBe("idle"));
+    await vi.waitFor(() => expect(activeTimers()).toHaveLength(1));
+
+    const nextTimer = activeTimers()[0]!;
+    followNow += nextTimer.delay;
+    nextTimer.fired = true;
+    nextTimer.callback();
+
+    await vi.waitFor(() => expect(parentSession.sentPrompts).toHaveLength(promptsBeforeReconnect + 1));
+    expect(parentSession.sentPrompts.at(-1)).toContain("/demo#1234/watch");
+
+    // 5. Once parent finishes the reminder turn and has 0 working clones, a subsequent WS reconnect
+    //    delivers markedReconnectMessage normally (proving suppression above was strictly due to the working clone).
+    parentSession.finishTurn();
+    await vi.waitFor(() => expect(activityFrames(currentWs()).at(-1)?.state).toBe("idle"));
+    const promptsBeforeIdleReconnect = parentSession.sentPrompts.length;
+    const socketsBeforeSecondReconnect = sockets.length;
+    currentWs().close();
+    await vi.waitFor(() => expect(sockets.length).toBeGreaterThan(socketsBeforeSecondReconnect), { timeout: 4_000 });
+    await vi.waitFor(() => expect(parentSession.sentPrompts).toHaveLength(promptsBeforeIdleReconnect + 1));
+    expect(parentSession.sentPrompts.at(-1)).toContain("[System Recovery]");
+  });
+
+  it("E2E: idle-hibernates clone, lazily --resumes via ctx.config.sessionId (with reset_required fallback), deletes hibernated handle, preserves hibernated clones across parent reset/model_switch, and wipes on bot:removed", async () => {
+    const cloneSessions: ManualDaemonSession[] = [];
+    let rejectNextResume = false;
+    const env = await setupManualCloneDaemon({
+      cloneIdleTimeoutMs: 60,
+      onCloneSessionCreated: (s) => {
+        cloneSessions.push(s);
+        if (rejectNextResume && s.requestedResumeSessionId) {
+          rejectNextResume = false;
+          s.onStartReject = () => ({
+            status: "rejected",
+            reason: "runtime_unavailable",
+            error: { code: "reset_required", message: "session expired" },
+          });
+        }
+      },
+    });
+    const { daemon, parentSession, parentApi, parentVoucher, activityFrames, createClone, deleteClone } = env;
+
+    parentSession.finishTurn();
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("idle"));
+
+    // 1. Create clone and complete turn 1 -> externalSessionId (`bs-ms-2`) saved
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Hibernate E2E root" } });
+    const c1 = await createClone("Hibernate E2E worker");
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} first pass` } });
+    await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(1));
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
+    const firstExternalId = `bs-${c1.session.id}`;
+    c1.session.finishTurn();
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("idle"));
+
+    // 2. Idle timeout stops the CLI session silently while keeping handle in /.local/clones members
+    await vi.waitFor(() => expect(c1.session.stopped).toBe(true));
+    const membersAfterHib = await parentApi.channelMember({ channel: "/.local/clones" });
+    expect(membersAfterHib.members.some((m) => m.handle === c1.handle && m.online === true)).toBe(true);
+
+    // 3. New @handle lazily wakes clone WITH ctx.config.sessionId === firstExternalId
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} second pass` } });
+    await vi.waitFor(() => expect(cloneSessions).toHaveLength(2));
+    const resumed = cloneSessions[1]!;
+    expect(resumed.requestedResumeSessionId).toBe(firstExternalId);
+    await vi.waitFor(() => expect(resumed.sentPrompts).toHaveLength(1));
+    expect(resumed.sentPrompts[0]).toContain("second pass");
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
+    const secondExternalId = `bs-${resumed.id}`;
+    resumed.finishTurn();
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("idle"));
+    await vi.waitFor(() => expect(resumed.stopped).toBe(true));
+
+    // 4. Stale resume returning reset_required falls back cleanly to a fresh session without losing message
+    rejectNextResume = true;
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} fallback pass` } });
+    await vi.waitFor(() => expect(cloneSessions).toHaveLength(4));
+    expect(cloneSessions[2]!.requestedResumeSessionId).toBe(secondExternalId);
+    expect(cloneSessions[3]!.requestedResumeSessionId).toBeUndefined();
+    await vi.waitFor(() => expect(cloneSessions[3]!.sentPrompts).toHaveLength(1));
+    expect(cloneSessions[3]!.sentPrompts[0]).toContain("fallback pass");
+    cloneSessions[3]!.finishTurn();
+    await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("idle"));
+    await vi.waitFor(() => expect(cloneSessions[3]!.stopped).toBe(true));
+
+    // 5. Explicit DELETE on hibernated clone succeeds and removes it from members
+    await deleteClone(c1.handle);
+    const membersAfterDelete = await parentApi.channelMember({ channel: "/.local/clones" });
+    expect(membersAfterDelete.members.some((m) => m.handle === c1.handle)).toBe(false);
+
+    // 6. Parent commit(reset: true) preserves hibernated clones intact (and they can still lazy-resume!)
+    const c2 = await createClone("Hibernated before reset");
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c2.handle} before reset` } });
+    await vi.waitFor(() => expect(c2.session.sentPrompts).toHaveLength(1));
+    const c2ExternalId = `bs-${c2.session.id}`;
+    c2.session.finishTurn();
+    await vi.waitFor(() => expect(c2.session.stopped).toBe(true));
+    const beforeResetMembers = await parentApi.channelMember({ channel: "/.local/clones" });
+    expect(beforeResetMembers.members.some((m) => m.handle === c2.handle)).toBe(true);
+
+    const commitRes = await fetch(`${daemon.proxyUrl}/__alook/local/commit`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${parentVoucher}`,
+        "content-type": "application/json",
+        connection: "close",
+      },
+      body: JSON.stringify({ log: "reset preserves hibernated clones", reset: true }),
+    });
+    expect(commitRes.status).toBe(200);
+    await commitRes.text();
+    await vi.waitFor(() => expect(parentSession.stopped).toBe(true));
+    const afterReset = await parentApi.channelMember({ channel: "/.local/clones" });
+    expect(afterReset.members.some((m) => m.handle === c2.handle)).toBe(true);
+
+    // Hibernated clone c2 still lazy-resumes after parent commit(reset: true)!
+    const countBeforeResume = cloneSessions.length;
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c2.handle} after reset` } });
+    await vi.waitFor(() => expect(cloneSessions.length).toBe(countBeforeResume + 1));
+    expect(cloneSessions.at(-1)!.requestedResumeSessionId).toBe(c2ExternalId);
+    await vi.waitFor(() => expect(cloneSessions.at(-1)!.sentPrompts).toHaveLength(1));
+    cloneSessions.at(-1)!.finishTurn();
+  });
+
+  it("P2-3(b): parent idle_stop and reset preserve both hibernated and live clones; onBotCommand(model_switch|stop) hibernates live clones for lazy --resume; onBotCommand(removed) wipes everything", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-parent-idle-stop-"));
+    cleanups.push(() => {
+      cleanupCloneWorkspace(tmpDir);
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    const mainDir = path.join(tmpDir, "main");
+    fs.mkdirSync(mainDir, { recursive: true });
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1" });
+    const parentSessions: ManualDaemonSession[] = [];
+    const cloneSessions: ManualDaemonSession[] = [];
+    let seq = 0;
+
+    const sessionFactory: SessionFactory = async ({ ctx }) => {
+      fs.mkdirSync(ctx.workingDirectory, { recursive: true });
+      const preMinted = ctx.credentialProxy?.preMintedVoucher;
+      const voucherFile = preMinted
+        ? preMinted.voucherFile
+        : broker.mint(ctx.agentId, ctx.launchId ?? `l-${seq}`, ["read", "send"], "rk_parent").voucherFile;
+      const s = new ManualDaemonSession(
+        `idle-${++seq}`,
+        ctx.workingDirectory,
+        voucherFile,
+        Boolean(preMinted?.clone),
+        ctx.config.sessionId,
+      );
+      if (preMinted?.clone) cloneSessions.push(s);
+      else parentSessions.push(s);
+      return s as unknown as DaemonAgentSession;
+    };
+
+    let manager!: AgentProcessManager;
+    const noopLog = {
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+      debug: () => {},
+      child: () => noopLog,
+    };
+
+    const daemonLocalClones = createDaemonLocalCloneRuntime({
+      stateRootDir: tmpDir,
+      broker,
+      capabilities: ["read", "send"],
+      agentCliPath: undefined,
+      workdirFor: () => mainDir,
+      daemonSessionFactory: sessionFactory,
+      getBot: () => ({
+        name: "HelperBot",
+        discriminator: "0001",
+        runtime: "codex-cli",
+        modelName: "gpt-5",
+      }),
+      getEnrolledKey: () => "rk_parent",
+      deliverLocalMessage: async (agentId, msg) => manager.deliver(agentId, msg),
+      getManager: () => manager,
+      idleTimeoutMs: 40,
+      log: noopLog as never,
+    });
+    const localClones = daemonLocalClones.runtime;
+
+    manager = new AgentProcessManager({
+      sessionFactory,
+      driverFor: () => ({ id: "codex-cli" } as never),
+      baseContextFor: (agentId) => ({
+        agentId,
+        workingDirectory: mainDir,
+        standingPrompt: "Parent bot",
+        prompt: "",
+        config: { runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli" }) },
+      }),
+      idleTimeoutMs: 60,
+      tickIntervalMs: 15,
+      logger: noopLog as never,
+    });
+    manager.start();
+    cleanups.push(async () => {
+      await localClones.closeAll();
+      await manager.stopAll();
+    });
+
+    // 1. Register & wake parent bot and complete its turn so parent becomes idle-eligible
+    manager.register("bot-parent");
+    manager.deliver("bot-parent", { id: "m-parent-1", text: "boot parent" });
+    await vi.waitFor(() => expect(parentSessions).toHaveLength(1));
+    await vi.waitFor(() => expect(parentSessions[0]!.sentPrompts).toHaveLength(1));
+    parentSessions[0]!.finishTurn();
+
+    // 2. Spawn Clone A -> run 1 turn in thread #1 -> let Clone A idle-hibernate with saved externalSessionId + .alook/ file
+    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: null, text: "Thread A root" });
+    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: null, text: "Thread B root" });
+    const cA = await localClones.createClone("bot-parent", "Hibernated clone");
+    const cADir = cloneWorkspaceDir(path.join(tmpDir, "local-clones", "workspaces"), "bot-parent", cA.handle);
+    const cAStateFile = path.join(cADir, ".alook", "pi-durable", "state.sqlite");
+    fs.mkdirSync(path.dirname(cAStateFile), { recursive: true });
+    fs.writeFileSync(cAStateFile, "persisted-clone-a", "utf8");
+
+    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: 1, text: `@${cA.handle} task A1` });
+    await vi.waitFor(() => expect(cloneSessions).toHaveLength(1));
+    await vi.waitFor(() => expect(cloneSessions[0]!.sentPrompts).toHaveLength(1));
+    const cASessionId = `bs-${cloneSessions[0]!.id}`;
+    cloneSessions[0]!.finishTurn();
+    await vi.waitFor(() => expect(cloneSessions[0]!.stopped).toBe(true));
+
+    // 3. Spawn Clone B in its own thread #2 and keep it LIVE & WORKING while parent bot hits idle_stop
+    const cB = await localClones.createClone("bot-parent", "Live working clone");
+    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: 2, text: `@${cB.handle} long task B` });
+    await vi.waitFor(() => expect(cloneSessions).toHaveLength(2));
+    await vi.waitFor(() => expect(cloneSessions[1]!.sentPrompts).toHaveLength(1));
+    expect(localClones.hasWorkingClones("bot-parent")).toBe(true);
+
+    // 4. Parent bot voluntarily hibernates via idle_stop
+    await vi.waitFor(() => expect(parentSessions[0]!.stopped).toBe(true), { timeout: 3_000 });
+    await vi.waitFor(() => expect(manager.hasLiveSession("bot-parent")).toBe(false));
+
+    // Assert: idle_stop preserved BOTH hibernated Clone A and live Clone B
+    expect(localClones.store.getClone("bot-parent", cA.handle)?.externalSessionId).toBe(cASessionId);
+    expect(fs.readFileSync(cAStateFile, "utf8")).toBe("persisted-clone-a");
+    expect(localClones.store.getClone("bot-parent", cB.handle)).not.toBeNull();
+    expect(cloneSessions[1]!.stopped).toBe(false);
+    expect(localClones.hasWorkingClones("bot-parent")).toBe(true);
+
+    // 5. While parent is asleep, waking hibernated Clone A in thread #1 still resumes with cASessionId
+    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: 1, text: `@${cA.handle} task A2` });
+    await vi.waitFor(() => expect(cloneSessions).toHaveLength(3));
+    expect(cloneSessions[2]!.requestedResumeSessionId).toBe(cASessionId);
+    await vi.waitFor(() => expect(cloneSessions[2]!.sentPrompts).toHaveLength(1));
+    const cAResumedSessionId = `bs-${cloneSessions[2]!.id}`;
+    cloneSessions[2]!.finishTurn();
+
+    // 6. Clone B reports back to parent in thread #2 -> wakes sleeping parent bot cleanly
+    const cBSessionId = `bs-${cloneSessions[1]!.id}`;
+    const cBDir = cloneWorkspaceDir(path.join(tmpDir, "local-clones", "workspaces"), "bot-parent", cB.handle);
+    const cBStateFile = path.join(cBDir, ".alook", "pi-durable", "state.sqlite");
+    fs.mkdirSync(path.dirname(cBStateFile), { recursive: true });
+    fs.writeFileSync(cBStateFile, "persisted-clone-b", "utf8");
+    const pulledB = localClones.pullInbox("bot-parent", { isMain: false, cloneHandle: cB.handle });
+    expect(pulledB.messages.length).toBeGreaterThanOrEqual(1);
+    localClones.sendMessage(
+      "bot-parent",
+      { isMain: false, cloneHandle: cB.handle },
+      { threadSeq: 2, text: "@HelperBot#0001 task B done" },
+    );
+    await vi.waitFor(() => expect(parentSessions).toHaveLength(2));
+    await vi.waitFor(() => expect(parentSessions[1]!.sentPrompts[0]).toContain("task B done"));
+
+    // 7. Parent resetSession preserves BOTH hibernated Clone A and live working Clone B
+    await vi.waitFor(() => expect(cloneSessions[2]!.stopped).toBe(true));
+    await manager.resetSession("bot-parent", {
+      runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli", model: { kind: "explicit", name: "gpt-5" } }),
+      launchId: "reset-1",
+    });
+    expect(localClones.store.getClone("bot-parent", cA.handle)?.externalSessionId).toBe(cAResumedSessionId);
+    expect(localClones.store.getClone("bot-parent", cB.handle)).not.toBeNull();
+    expect(cloneSessions[1]!.stopped).toBe(false);
+    expect(fs.readFileSync(cAStateFile, "utf8")).toBe("persisted-clone-a");
+    expect(fs.readFileSync(cBStateFile, "utf8")).toBe("persisted-clone-b");
+
+    // 8. onBotCommand("model_switch") hibernates live Clone B while preserving BOTH clones + .alook/ + resumable sessions
+    await manager.switchModel("bot-parent", {
+      runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli", model: { kind: "explicit", name: "gpt-5.4" }, runtimeConfigRevision: 2 }),
+      launchId: "ms-1",
+      rewakePrompt: "model switched",
+    });
+    await daemonLocalClones.onBotCommand("bot-parent", "model_switch");
+    expect(cloneSessions[1]!.stopped).toBe(true);
+    expect(localClones.hasWorkingClones("bot-parent")).toBe(false);
+    expect(localClones.store.listClones("bot-parent")).toHaveLength(2);
+    expect(fs.readFileSync(cAStateFile, "utf8")).toBe("persisted-clone-a");
+    expect(fs.readFileSync(cBStateFile, "utf8")).toBe("persisted-clone-b");
+
+    // Subsequent message in thread #2 lazy-resumes Clone B with its saved session ID, then onBotCommand("stop") hibernates it!
+    localClones.pullInbox("bot-parent", { isMain: true });
+    localClones.sendMessage("bot-parent", { isMain: true }, { threadSeq: 2, text: `@${cB.handle} resume after model_switch` });
+    await vi.waitFor(() => expect(cloneSessions).toHaveLength(4));
+    expect(cloneSessions[3]!.requestedResumeSessionId).toBe(cBSessionId);
+    await vi.waitFor(() => expect(cloneSessions[3]!.sentPrompts).toHaveLength(1));
+
+    await daemonLocalClones.onBotCommand("bot-parent", "stop");
+    await manager.stop("bot-parent");
+    expect(cloneSessions[3]!.stopped).toBe(true);
+    expect(localClones.store.listClones("bot-parent")).toHaveLength(2);
+
+    // 9. onBotCommand("removed") permanently deletes all live & hibernated clones and agent workspace dir
+    await daemonLocalClones.onBotCommand("bot-parent", "removed");
+    expect(localClones.store.listClones("bot-parent")).toEqual([]);
+    expect(fs.existsSync(cADir)).toBe(false);
+    expect(fs.existsSync(cBDir)).toBe(false);
+    expect(fs.existsSync(cloneAgentWorkspaceDir(path.join(tmpDir, "local-clones", "workspaces"), "bot-parent"))).toBe(false);
+  });
+
+  it("R5 P1-2: deferred agent:runtime_config_update while main bot is mid-turn immediately launches woken clones on rev 2 and ignores duplicate rev 2", async () => {
+    const cloneSessions: ManualDaemonSession[] = [];
+    const env = await setupManualCloneDaemon({
+      runtime: "codex-cli",
+      modelName: "gpt-5",
+      onCloneSessionCreated: (s) => cloneSessions.push(s),
+    });
+    const { parentSession, parentApi, createClone, currentWs } = env;
+
+    // 1. Keep parentSession LIVE & MID-TURN (do NOT call parentSession.finishTurn())!
+    expect(parentSession.stopped).toBe(false);
+    await parentApi.send({ channel: "/.local/clones", content: { text: "Deferred config root" } });
+    const c1 = await createClone("Mid-turn config switch worker");
+    expect(c1.session.requestedBackend).toBe("codex-cli");
+    expect(c1.session.requestedModel).toBe("gpt-5");
+
+    // Complete 1 turn on c1 so externalSessionId is saved on codex-cli
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} turn on rev 1` } });
+    await vi.waitFor(() => expect(c1.session.sentPrompts).toHaveLength(1));
+    c1.session.finishTurn();
+
+    // 2. Send agent:runtime_config_update (rev 2, claude / claude-sonnet-4-6) while main bot is STILL mid-turn!
+    //    Main's live session defers applying rev 2, while c1 is hibernated immediately.
+    const rev2Config = makeRuntimeConfig({
+      runtime: "claude",
+      model: { kind: "explicit", name: "claude-sonnet-4-6" },
+      runtimeConfigRevision: 2,
+    });
+    currentWs().pushFrame({
+      type: "agent:runtime_config_update",
+      agentId: "bot-parent",
+      config: rev2Config,
+    });
+    await vi.waitFor(() => expect(c1.session.stopped).toBe(true));
+    expect(parentSession.stopped).toBe(false);
+
+    // 3. BEFORE main finishes its turn, wake c1 -> MUST launch on rev 2 (claude / claude-sonnet-4-6, fresh session)!
+    await parentApi.send({ channel: "/.local/clones/#1", content: { text: `@${c1.handle} wake on deferred rev 2` } });
+    await vi.waitFor(() => expect(cloneSessions).toHaveLength(2));
+    const wokeRev2 = cloneSessions[1]!;
+    expect(wokeRev2.requestedBackend).toBe("claude");
+    expect(wokeRev2.requestedModel).toBe("claude-sonnet-4-6");
+    expect(wokeRev2.requestedResumeSessionId).toBeUndefined();
+    await vi.waitFor(() => expect(wokeRev2.sentPrompts).toHaveLength(1));
+    expect(wokeRev2.sentPrompts[0]).toContain("wake on deferred rev 2");
+
+    // 4. Duplicate agent:runtime_config_update (same rev 2) while main is STILL mid-turn must NOT spuriously re-hibernate c1!
+    currentWs().pushFrame({
+      type: "agent:runtime_config_update",
+      agentId: "bot-parent",
+      config: rev2Config,
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(wokeRev2.stopped).toBe(false);
+    expect(parentSession.stopped).toBe(false);
+    wokeRev2.finishTurn();
+    parentSession.finishTurn();
   });
 });

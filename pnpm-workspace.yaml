@@ -1,8 +1,10 @@
 packages:
   - "src/shared"
+  - "src/db-query-check"
   - "src/daemon"
   - "src/daemon/agent-driver"
   - "src/web"
+  - "src/api"
   - "src/email-worker"
   - "src/ws-do"
   - "src/page-host"

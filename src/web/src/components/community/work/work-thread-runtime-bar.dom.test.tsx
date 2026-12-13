@@ -100,6 +100,7 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
       <WorkThreadRuntimeBar
         thread={{ ...THREAD, runtime: "claude", model: "claude-sonnet-4-6" }}
         machines={MACHINES}
+        canChangeAgent
         onUpdateThread={onUpdateThread}
         onStop={vi.fn()}
       />,
@@ -114,7 +115,7 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     expect(trigger).toHaveTextContent("Sonnet 4.6")
     expect(trigger).toHaveTextContent("high")
     expect(trigger.querySelector(".font-mono")).toBeNull()
-    expect(trigger.classList.contains("min-h-11")).toBe(true)
+    expect(trigger.classList.contains("min-h-8")).toBe(true)
     expect(trigger.classList.contains("sm:h-7")).toBe(true)
     expect(trigger.classList.contains("-ml-2")).toBe(false)
 
@@ -162,6 +163,7 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
       <WorkThreadRuntimeBar
         thread={{ ...THREAD, runtime: "claude", model: "claude-sonnet-4-6", effort: "high" }}
         machines={MACHINES}
+        canChangeAgent
         onUpdateThread={onUpdateThread}
         onChangeSendMode={onChangeSendMode}
         onStop={vi.fn()}
@@ -246,6 +248,7 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
       <WorkThreadRuntimeBar
         thread={{ ...THREAD, runtime: "codex", model: tenModels[0]!.id }}
         machines={machinesTenModels}
+        canChangeAgent
         onUpdateThread={vi.fn()}
         onStop={vi.fn()}
       />,
@@ -282,6 +285,18 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     const effortSub = view.getByTestId("work-effort-sub-trigger")
     expect(scrollRoot.contains(agentSub)).toBe(false)
     expect(scrollRoot.contains(effortSub)).toBe(false)
+
+    // Persisted threads lock Agent (canChangeAgent=false by default) while keeping Model & Effort available
+    view.rerender(
+      <WorkThreadRuntimeBar
+        thread={{ ...THREAD, runtime: "codex", model: tenModels[0]!.id }}
+        machines={machinesTenModels}
+        onUpdateThread={vi.fn()}
+        onStop={vi.fn()}
+      />,
+    )
+    expect(view.queryByTestId("work-runtime-sub-trigger")).toBeNull()
+    expect(view.getByTestId("work-effort-sub-trigger")).toBeInTheDocument()
   })
 
   it("formats Claude model slugs cleanly and invokes discovered.retry when model discovery fails", () => {
@@ -350,7 +365,7 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     // Single compact Steer/Queue dropdown trigger (no wide 2-segment toggle on the bar)
     const modeTrigger = view.getByTestId("work-send-mode-select")
     expect(modeTrigger).toHaveTextContent("Steer")
-    expect(modeTrigger.classList.contains("min-h-11")).toBe(true)
+    expect(modeTrigger.classList.contains("min-h-8")).toBe(true)
     expect(modeTrigger.classList.contains("sm:h-7")).toBe(true)
 
     fireEvent.click(modeTrigger)
@@ -358,7 +373,7 @@ describe("WorkThreadRuntimeBar (unified Runtime/Model/Effort Popover & compact S
     expect(onChangeSendMode).toHaveBeenCalledWith("queue")
 
     const stopBtn = view.getByTestId("work-thread-stop-button")
-    expect(stopBtn.classList.contains("min-h-11")).toBe(true)
+    expect(stopBtn.classList.contains("min-h-8")).toBe(true)
     expect(stopBtn.classList.contains("sm:h-7")).toBe(true)
     expect(stopBtn).toHaveAttribute("title", "Stop (Esc)")
 

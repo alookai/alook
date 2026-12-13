@@ -15,6 +15,7 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuIte
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useSkeletonGroupRef } from "@/hooks/use-skeleton-group"
 import { ScrollArea, ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { SortableCategory } from "./sortable-category"
 import { SortableChannel, PendingChannelRow } from "./sortable-channel"
@@ -42,6 +43,21 @@ import {
 } from "@/hooks/community/virtualizer-react-options"
 
 const CHANNEL_SIDEBAR_VIRTUALIZE_THRESHOLD = 60
+
+function resolveEffectiveChannelMute({
+  channelId,
+  channelMuted,
+  mutedChannels,
+  serverMuted,
+}: {
+  channelId: string
+  channelMuted?: boolean
+  mutedChannels?: Readonly<Record<string, boolean>>
+  serverMuted?: boolean
+}): boolean {
+  if (mutedChannels && channelId in mutedChannels) return Boolean(mutedChannels[channelId])
+  return Boolean(serverMuted || channelMuted)
+}
 
 function resolveEffectiveThreadMute({
   threadId,
@@ -321,7 +337,7 @@ function ChannelSidebarContent({
   const channelTree = (
     <ChannelDndScope tree={tree} onDrop={onDragEnd} enabled={canReorder}>
       {shouldVirtualize ? (
-        <div ref={sidebarVirtualizer.containerRef} className="relative w-full" style={{ height: sidebarVirtualizer.getTotalSize() }}>
+        <div ref={sidebarVirtualizer.containerRef} className="relative w-full shrink-0" style={{ height: sidebarVirtualizer.getTotalSize() }}>
           {virtualEntries.map((virtualItem) => {
             const entry = flatEntries[virtualItem.index]
             if (!entry) return null
@@ -357,7 +373,12 @@ function ChannelSidebarContent({
                   const canManageChannel = entry.categoryId === noneCatId
                     ? isAdmin
                     : isAdmin || (entry.isPrivate && ch.creatorId === currentUserId)
-                  const resolvedMuted = mutedChannels && ch.id in mutedChannels ? mutedChannels[ch.id] : ch.muted
+                  const resolvedMuted = resolveEffectiveChannelMute({
+                    channelId: ch.id,
+                    channelMuted: ch.muted,
+                    mutedChannels,
+                    serverMuted,
+                  })
                   return (
                     <div className="pb-1">
                       <SortableChannel
@@ -393,7 +414,12 @@ function ChannelSidebarContent({
               <div className="space-y-1">
                 {order[noneCatId].map((ch) => {
                   if (ch.pending) return <PendingChannelRow key={ch.id} ch={ch} />
-                  const resolvedMuted = mutedChannels && ch.id in mutedChannels ? mutedChannels[ch.id] : ch.muted
+                  const resolvedMuted = resolveEffectiveChannelMute({
+                    channelId: ch.id,
+                    channelMuted: ch.muted,
+                    mutedChannels,
+                    serverMuted,
+                  })
                   const threads = forumThreadsByParent[ch.id]
                   return (
                     <Fragment key={ch.id}>
@@ -441,7 +467,12 @@ function ChannelSidebarContent({
                   //   - private category: the channel creator too
                   // Public-category channels are admin-managed only.
                   const canManageChannel = isAdmin || (!!catPrivate[id] && ch.creatorId === currentUserId)
-                  const resolvedMuted = mutedChannels && ch.id in mutedChannels ? mutedChannels[ch.id] : ch.muted
+                  const resolvedMuted = resolveEffectiveChannelMute({
+                    channelId: ch.id,
+                    channelMuted: ch.muted,
+                    mutedChannels,
+                    serverMuted,
+                  })
                   const threads = forumThreadsByParent[ch.id]
                   return (
                     <Fragment key={ch.id}>
@@ -472,7 +503,7 @@ function ChannelSidebarContent({
   )
 
   return (
-    <aside data-alook="channel-sidebar" className="@container/sidebar-list flex min-h-0 min-w-0 flex-1 flex-col">
+    <aside data-alook="channel-sidebar" className="@container/sidebar-list flex min-h-0 min-w-0 flex-1 flex-col alook-rounded-inherit">
       {!noHeader && (
         <header className="relative flex h-12 items-center gap-1 border-b border-border/40 px-2">
           <OfficialServerBadge official={official} className="absolute left-1 top-0.5 z-1" />
@@ -685,8 +716,11 @@ export function ChannelSidebarSkeleton({
   showInviteAction?: boolean
   targetServerId?: string
 }) {
+  const skeletonGroupRef = useSkeletonGroupRef<HTMLElement>()
   return (
     <aside
+      ref={skeletonGroupRef}
+      data-skeleton-group=""
       data-testid={targetServerId ? tid.channelSidebarPending(targetServerId) : undefined}
       data-pending-server-id={targetServerId}
       aria-label={targetServerId ? "Loading server channels" : undefined}

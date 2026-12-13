@@ -1,6 +1,12 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextResponse, type NextRequest } from "next/server"
-import { queries, createLogger } from "@alook/shared"
+import {
+  PII_ATTACHMENT_FILTERS_HEADER,
+  createLogger,
+  decodePiiAttachmentFiltersHeader,
+  queries,
+  serializePiiAttachmentFilters,
+} from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, requireBot, type CommunityActor } from "@/lib/middleware/community-actor"
 import { resolveTargetForMember, resolveErrorResponse } from "@/lib/community/server/resolve-ref.server"
@@ -10,7 +16,6 @@ import {
   requireDMCommunicationAccess,
 } from "@/lib/community/server/permissions.server"
 import { handleAttachmentUpload, runAttachmentUpload } from "@/lib/community/server/upload.server"
-import { dispatchCommittedMessage } from "@/lib/community/server/message-dispatcher.server"
 import { checkRateLimit } from "@/lib/rate-limit"
 
 const log = createLogger({ service: "community-attachments-upload" })
@@ -75,6 +80,16 @@ async function handleBotAttachmentUpload(
       }
     }
 
+    const rawPiiFiltersHeader = req.headers.get(PII_ATTACHMENT_FILTERS_HEADER)
+    let piiFiltersJson: string | undefined
+    if (rawPiiFiltersHeader !== null) {
+      const decoded = decodePiiAttachmentFiltersHeader(rawPiiFiltersHeader)
+      if (!decoded.ok) {
+        return NextResponse.json({ error: "invalid pii filters" }, { status: 400 })
+      }
+      piiFiltersJson = serializePiiAttachmentFilters(decoded.filters)
+    }
+
     const result = await handleAttachmentUpload(req, ctx.env)
     if (!result.ok) return result.response
 
@@ -87,6 +102,7 @@ async function handleBotAttachmentUpload(
       size: result.size,
       width: result.width,
       height: result.height,
+      ...(piiFiltersJson ? { piiFilters: piiFiltersJson } : {}),
     })
 
     return NextResponse.json({
@@ -112,6 +128,16 @@ async function handleWorkThreadAttachmentUpload(
   actor: Extract<CommunityActor, { kind: "work_thread_machine" }>,
 ): Promise<NextResponse | Response> {
   try {
+    const rawPiiFiltersHeader = req.headers.get(PII_ATTACHMENT_FILTERS_HEADER)
+    let piiFiltersJson: string | undefined
+    if (rawPiiFiltersHeader !== null) {
+      const decoded = decodePiiAttachmentFiltersHeader(rawPiiFiltersHeader)
+      if (!decoded.ok) {
+        return NextResponse.json({ error: "invalid pii filters" }, { status: 400 })
+      }
+      piiFiltersJson = serializePiiAttachmentFilters(decoded.filters)
+    }
+
     const db = getPrimaryDb(env.DB)
     const result = await handleAttachmentUpload(req, env)
     if (!result.ok) return result.response
@@ -125,17 +151,8 @@ async function handleWorkThreadAttachmentUpload(
       size: result.size,
       width: result.width,
       height: result.height,
+      ...(piiFiltersJson ? { piiFilters: piiFiltersJson } : {}),
     })
-
-    const msg = await queries.communityMessage.createMessage(db, {
-      authorId: actor.ownerUserId,
-      authorKind: "bot",
-      channelId: actor.workThreadId,
-      content: "",
-      type: "default",
-      attachmentIds: [row.id],
-    })
-    if (msg) await dispatchCommittedMessage(db, msg.id)
 
     return NextResponse.json({
       id: row.id,
@@ -143,7 +160,6 @@ async function handleWorkThreadAttachmentUpload(
       contentType: result.contentType || "application/octet-stream",
       size: result.size,
       hasThumbnail: result.thumbnailR2Key !== null,
-      ...(msg ? { messageId: msg.id } : {}),
     })
   } catch (err) {
     log.error("attachment_route_failure", {

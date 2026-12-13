@@ -65,6 +65,12 @@ async function authorizeForumTagTarget(
   }
 
   if (requireEdit) {
+    const canWrite = await queries.communityChannel.canUserWriteChannel(
+      db,
+      message.channelId,
+      userId,
+    )
+    if (!canWrite) return { ok: false, status: 403, error: "This channel is read-only" }
     const mayEdit = message.authorId === userId || canManageServer(access.value.member.role)
     if (!mayEdit) return { ok: false, status: 403, error: "forbidden" }
   }

@@ -22,6 +22,17 @@ const reaction = z.object({ messageId: id,
   scope: z.discriminatedUnion("kind", [z.object({ kind: z.literal("dm"), channelId: id }), z.object({ kind: z.literal("server"), channelId: id, serverId: id })]),
   actors: z.array(z.object({ userId: id, profilePresent: z.boolean() })).max(MAX_PERSISTED_AUXILIARY_ROWS), ...proof,
 }).refine(value => new Set(value.actors.map(row => row.userId)).size === value.actors.length)
+const channelPermissions = z.object({
+  channelId: id,
+  postingPolicy: z.enum(["everyone", "admins_only"]),
+  botDefaultPermission: z.enum(["write", "read", "none"]),
+  readOnlyUserIds: z.array(id).max(MAX_PERSISTED_AUXILIARY_ROWS),
+  noAccessUserIds: z.array(id).max(MAX_PERSISTED_AUXILIARY_ROWS),
+  ...proof,
+}).refine(value =>
+  new Set(value.readOnlyUserIds).size === value.readOnlyUserIds.length
+  && new Set(value.noAccessUserIds).size === value.noAccessUserIds.length,
+)
 
 export type DisplayWindow =
   | { kind: "access-codes"; domain: "community"; accountId: string; data: z.infer<typeof AccessCodeDisplaySchema> }
@@ -29,6 +40,7 @@ export type DisplayWindow =
   | { kind: "pricing"; domain: "application"; data: z.infer<typeof pricing> }
   | { kind: "marked"; domain: "community"; messageId: string; data: z.infer<typeof marked> }
   | { kind: "reactions"; domain: "community"; messageId: string; data: z.infer<typeof reaction> }
+  | { kind: "channel-permissions"; domain: "community"; channelId: string; data: z.infer<typeof channelPermissions> & { overrides: [] } }
 
 export function displayWindowIdentity(key: readonly unknown[]): { kind: DisplayWindow["kind"]; domain: DisplayDomain; id?: string } | undefined {
   if (key.length === 1 && key[0] === "public-pricing") return { kind: "pricing", domain: "application" }
@@ -42,6 +54,8 @@ export function displayWindowIdentity(key: readonly unknown[]): { kind: DisplayW
   }
   if (key.length === 4 && key[1] === "message" && typeof key[2] === "string" && key[2] && key[3] === "marked")
     return { kind: "marked", domain: "community", id: key[2] }
+  if (key.length === 4 && key[1] === "channel" && typeof key[2] === "string" && key[2] && key[3] === "permissions")
+    return { kind: "channel-permissions", domain: "community", id: key[2] }
 }
 
 export function readDisplayWindow(key: readonly unknown[], value: unknown): DisplayWindow | undefined {
@@ -59,6 +73,11 @@ export function readDisplayWindow(key: readonly unknown[], value: unknown): Disp
   } else if (identity.kind === "marked") {
     const parsed = marked.safeParse(value)
     if (parsed.success) return { kind: "marked", domain: "community", messageId: identity.id!, data: { ...parsed.data, observed: false } }
+  } else if (identity.kind === "channel-permissions") {
+    const parsed = channelPermissions.safeParse(value)
+    if (parsed.success && parsed.data.channelId === identity.id) {
+      return { kind: "channel-permissions", domain: "community", channelId: identity.id!, data: { ...parsed.data, overrides: [], observed: false } }
+    }
   } else {
     const parsed = reaction.safeParse(value)
     if (parsed.success && parsed.data.messageId === identity.id) return { kind: "reactions", domain: "community", messageId: identity.id!, data: { ...parsed.data, observed: false } }
@@ -71,6 +90,7 @@ export function displayWindowScopeKeys(window: DisplayWindow) {
       ...(window.data.scopeRef ? [{ kind: "channel-resource" as const, id: window.data.scopeRef.channelId },
         ...(window.data.scopeRef.parentChannelId ? [{ kind: "channel-resource" as const, id: window.data.scopeRef.parentChannelId }] : []),
         ...(window.data.scopeRef.serverId ? [{ kind: "server-resource" as const, id: window.data.scopeRef.serverId }] : [])] : [])]
+      : window.kind === "channel-permissions" ? [{ kind: "channel-resource" as const, id: window.channelId }]
       : window.kind === "reactions" ? [{ kind: "message" as const, id: window.messageId }, { kind: "reaction-message" as const, id: window.messageId },
         { kind: "channel-resource" as const, id: window.data.scope.channelId },
         ...(window.data.scope.kind === "server" ? [{ kind: "server" as const, id: window.data.scope.serverId }, { kind: "server-resource" as const, id: window.data.scope.serverId }, { kind: "reaction-server" as const, id: window.data.scope.serverId }]
@@ -88,6 +108,19 @@ export function displayWindowComplete(window: DisplayWindow, rows: Rows, viewer:
   if (window.domain !== domain || window.kind !== "pricing" && !viewer) return false
   if ((window.kind === "access-codes" || window.kind === "billing") && window.accountId !== undefined && window.accountId !== viewer) return false
   if ([...displayWindowScopeKeys(window)].some(key => retired.has(key))) return false
+  if (window.kind === "channel-permissions") {
+    const channel = rows.channels?.find(row => row.id === window.channelId)
+    return Boolean(
+      channel
+      && !channel.pending
+      && !retired.has(channel.id)
+      && (channel.type === "text" || channel.type === "forum")
+      && channel.serverId
+      && rows.servers?.some(row => row.id === channel.serverId)
+      && rows.serverMemberships?.some(row => row.serverId === channel.serverId && row.userId === viewer && row.viewer)
+      && rows.channelMemberships?.some(row => row.channelId === channel.id && row.userId === viewer && row.relation === "access"),
+    )
+  }
   if (window.kind !== "reactions") return true
   const { scope, actors } = window.data
   const channel = rows.channels?.find(row => row.id === scope.channelId)

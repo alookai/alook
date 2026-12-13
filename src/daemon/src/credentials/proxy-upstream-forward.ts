@@ -1,4 +1,9 @@
-import { COMMUNITY_BOT_ACTOR_HEADER, LOCAL_MACHINE_ID_HEADER } from "@alook/shared";
+import {
+  COMMUNITY_BOT_ACTOR_HEADER,
+  LOCAL_MACHINE_ID_HEADER,
+  PII_ATTACHMENT_FILTERED_HEADER,
+  PII_ATTACHMENT_FILTERS_HEADER,
+} from "@alook/shared";
 import { WORK_THREAD_HEADER } from "@alook/shared/community-cli-contract";
 import type * as http from "http";
 import type * as https from "https";
@@ -24,6 +29,7 @@ import {
   handleInboxPullOrAckResponse,
   type InboxPullObservationFailure,
 } from "./proxy-inbox-observer.js";
+import type { PausedRequestErrorGuard } from "../pii/attachment-filter.js";
 import type { CredentialProxyOptions } from "./proxy-types.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
 import type { MatchedProxyRoute } from "./route-policy.js";
@@ -48,6 +54,10 @@ export interface ForwardProxyRequestParams {
   shouldTrackInboxPullStart: boolean;
   inboxPullObservationToken: unknown;
   filteredBody: Buffer | undefined;
+  filteredContentType?: string | undefined;
+  filteredPrefix?: Buffer | undefined;
+  pausedRequestGuard?: PausedRequestErrorGuard | undefined;
+  piiAttachmentFiltersHeader?: string | undefined;
   piiTriggeredFilters: { id: string; name: string }[];
   requestHasAckCursors: boolean;
   requestAckPulled: boolean;
@@ -61,6 +71,7 @@ export interface ForwardProxyRequestParams {
   pullSendAlignmentGuard: PullSendAlignmentGuard;
   onPull: CredentialProxyOptions["onInboxPullResponse"];
   onPullSettled: CredentialProxyOptions["onInboxPullSettled"];
+  onWorkThreadAttachmentUploaded?: CredentialProxyOptions["onWorkThreadAttachmentUploaded"];
   pendingPullObservations: Map<ReturnType<typeof setImmediate>, () => void>;
   reportInboxPullObservationError: (failure: InboxPullObservationFailure) => void;
   appendLocalInboxPull?: (cloudCount: number) => {
@@ -91,6 +102,10 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     shouldTrackInboxPullStart,
     inboxPullObservationToken,
     filteredBody,
+    filteredContentType,
+    filteredPrefix,
+    pausedRequestGuard,
+    piiAttachmentFiltersHeader,
     piiTriggeredFilters,
     requestHasAckCursors,
     requestAckPulled,
@@ -104,10 +119,19 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     pullSendAlignmentGuard,
     onPull,
     onPullSettled,
+    onWorkThreadAttachmentUploaded,
     pendingPullObservations,
     reportInboxPullObservationError,
     appendLocalInboxPull,
   } = params;
+
+  if (
+    res.destroyed
+    || pausedRequestGuard?.hasError()
+    || (!filteredBody && !req.complete && req.destroyed)
+  ) {
+    return;
+  }
 
   // ── 7. Response transforms & self-upload cache capture setup ─────────────
   const observer = matched?.spec.responseObserver;
@@ -144,8 +168,25 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   if (declaredResponseTransforms.includes("ingestLocalWakes") && selfMachineId && wakeIngress) {
     responseTransforms.push(createIngestLocalWakesTransform({ wakeIngress, recordLocalWakeError }));
   }
+  if (reg.workThread && matched?.spec.id === "channels.attachments.upload" && onWorkThreadAttachmentUploaded) {
+    const workChannelId = reg.workThread.channelId;
+    responseTransforms.push((ctx) => {
+      const attachmentId = typeof ctx.body.id === "string" ? ctx.body.id.trim() : "";
+      if (attachmentId) {
+        onWorkThreadAttachmentUploaded(workChannelId, attachmentId);
+      }
+    });
+  }
 
   const uploadCapture = createSelfUploadCapture(req, reg.workThread ? undefined : observer, selfUploads);
+  if (filteredBody) {
+    uploadCapture.setBufferedBody(filteredBody, filteredContentType);
+  }
+  if (uploadCapture.active) {
+    responseTransforms.push((ctx) => {
+      uploadCapture.observeJsonBody(ctx.body, reg.agentId);
+    });
+  }
 
   // ── 8. Build upstream request headers & forward ──────────────────────────
   const outHeaders: http.OutgoingHttpHeaders = { ...req.headers };
@@ -157,6 +198,8 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   delete outHeaders["x-alook-shell-ppid"];
   delete outHeaders[WORK_THREAD_HEADER.toLowerCase()];
   delete outHeaders[COMMUNITY_BOT_ACTOR_HEADER.toLowerCase()];
+  delete outHeaders[PII_ATTACHMENT_FILTERS_HEADER];
+  delete outHeaders[PII_ATTACHMENT_FILTERED_HEADER];
   outHeaders["authorization"] = `Bearer ${reg.runnerKey}`;
   if (reg.workThread) {
     delete outHeaders[broker.headerNames.agentId.toLowerCase()];
@@ -168,6 +211,12 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   outHeaders[broker.headerNames.capabilities.toLowerCase()] = [...reg.capabilities].join(",");
   if (isCommunitySend && selfMachineId) {
     outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()] = selfMachineId;
+  }
+  if (piiAttachmentFiltersHeader) {
+    outHeaders[PII_ATTACHMENT_FILTERS_HEADER] = piiAttachmentFiltersHeader;
+  }
+  if (filteredContentType) {
+    outHeaders["content-type"] = filteredContentType;
   }
   if (isInboxPull || isInboxAck || responseTransforms.length > 0 || uploadCapture.active) {
     outHeaders["accept-encoding"] = "identity";
@@ -256,10 +305,6 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
       }
       releaseInFlightPull?.();
 
-      if (uploadCapture.tryHandleResponse(res_, res, reg.agentId)) {
-        return;
-      }
-
       pipeJsonResponse(res_, res, {
         ...(isCommunitySend && requestHasAckCursors ? { maxBufferBytes: 1024 * 1024 } : {}),
         transforms: responseTransforms,
@@ -339,8 +384,30 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   });
 
   if (filteredBody) {
+    pausedRequestGuard?.release();
     upstreamReq.end(filteredBody);
+  } else if (filteredPrefix) {
+    const abortUpstream = () => {
+      upstreamReq.destroy();
+    };
+    req.on("error", abortUpstream);
+    req.on("close", () => {
+      if (!req.complete) abortUpstream();
+    });
+    pausedRequestGuard?.release();
+    uploadCapture.feedChunk(filteredPrefix);
+    uploadCapture.attachRequestStream(req);
+    upstreamReq.write(filteredPrefix);
+    req.pipe(upstreamReq);
   } else {
+    const abortUpstream = () => {
+      upstreamReq.destroy();
+    };
+    req.on("error", abortUpstream);
+    req.on("close", () => {
+      if (!req.complete) abortUpstream();
+    });
+    pausedRequestGuard?.release();
     uploadCapture.attachRequestStream(req);
     req.pipe(upstreamReq);
   }

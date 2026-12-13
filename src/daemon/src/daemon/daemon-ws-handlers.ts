@@ -5,6 +5,7 @@ import {
   type DaemonImTriggerConfig,
 } from "@alook/shared";
 import { formatHandle } from "@alook/shared/lib/discriminator";
+import type { DaemonLocalClonesRuntime } from "../clones/daemon-runtime.js";
 import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { Logger } from "../logger.js";
@@ -117,6 +118,8 @@ export interface RegisterDaemonWsHandlersDeps {
   log: Logger;
   isStopping: () => boolean;
   getFollowWatchdog: () => ChannelFollowWatchdog | null;
+  getManager?: () => AgentProcessManager | null;
+  getLocalClones?: () => DaemonLocalClonesRuntime | null;
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
   refreshMachineQuotas: () => void;
   onWorkThreadUsageResync?: () => void;
@@ -144,6 +147,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       command.type !== "work:send"
       && command.type !== "work:stop"
       && command.type !== "work:check_cwd"
+      && command.type !== "work:list_dirs"
       && command.type !== "work:session_close"
       && command.type !== "work:steer"
       && command.type !== "work:respond"
@@ -226,6 +230,16 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     if (cmd.type === "agent:model_switch") {
       deps.invalidateAgentUnreadBoundary(cmd.agentId, true);
       recovery.bumpServerWakeEpoch(cmd.agentId);
+      void deps.getLocalClones?.()?.onBotCommand(cmd.agentId, "model_switch");
+      return;
+    }
+    if (cmd.type === "agent:runtime_config_update") {
+      const current = deps.getManager?.()?.agentRuntimeConfig(cmd.agentId);
+      const nextRev = cmd.config.runtimeConfigRevision ?? 0;
+      const curRev = current?.runtimeConfigRevision ?? 0;
+      if (!current || nextRev > curRev) {
+        void deps.getLocalClones?.()?.onBotCommand(cmd.agentId, "model_switch");
+      }
       return;
     }
     if (cmd.type === "agent:wake" || cmd.type === "agent:event") {
@@ -234,6 +248,9 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     }
     if (cmd.type !== "agent:stop" && cmd.type !== "bot:removed") return;
     const agentId = cmd.type === "agent:stop" ? cmd.agentId : cmd.botId;
+    if (cmd.type === "agent:stop") {
+      void deps.getLocalClones?.()?.onBotCommand(agentId, "stop");
+    }
     inboxAckBeacons.clearAgent(agentId);
     recovery.bumpLocalMessageEpoch(agentId);
     recovery.clearInterruptedTurnBestEffort(agentId);

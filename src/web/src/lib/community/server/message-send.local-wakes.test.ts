@@ -614,4 +614,64 @@ describe("handleHumanSend & handleBotSend localWakes ownership gate", () => {
     expect(sentRes.status).toBe(200)
     await expect(sentRes.json()).resolves.toMatchObject({ state: "sent" })
   })
+
+  it("persists pii_redactions embed on bot sends only and ignores piiSpans/embeds on human sends", async () => {
+    const botRes = await handleBotSend(
+      {} as never,
+      "bot_sender",
+      {} as never,
+      {
+        channel: "/srv#1000/general",
+        content: { text: "Key *** redacted" },
+        piiSpans: [{ start: 4, end: 7, filterId: "custom.secret", filterName: "Project X Secret" }],
+      },
+      { requireAlignment: false },
+    )
+    expect(botRes.status).toBe(200)
+    expect(mocks.createCommunityMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authorId: "bot_sender",
+        authorKind: "bot",
+        embeds: JSON.stringify([
+          {
+            kind: "pii_redactions",
+            spans: [{ start: 4, end: 7, filterId: "custom.secret", filterName: "Project X Secret" }],
+          },
+        ]),
+      }),
+    )
+
+    // Invalid out-of-bounds piiSpans on bot send is rejected 400.
+    const badBotRes = await handleBotSend(
+      {} as never,
+      "bot_sender",
+      {} as never,
+      {
+        channel: "/srv#1000/general",
+        content: { text: "short" },
+        piiSpans: [{ start: 0, end: 99, filterId: "custom.secret", filterName: "Project X Secret" }],
+      },
+      { requireAlignment: false },
+    )
+    expect(badBotRes.status).toBe(400)
+
+    // Human send never persists piiSpans or caller-supplied embeds.
+    mocks.createCommunityMessage.mockClear()
+    const humanRes = await handleHumanSend(
+      {} as never,
+      "u_human",
+      {} as never,
+      { id: "ch_1" },
+      {
+        content: "Key *** forged",
+        nonce: "nonce_human_pii",
+        piiSpans: [{ start: 4, end: 7, filterId: "forged", filterName: "Forged" }],
+        embeds: [{ kind: "pii_redactions", spans: [{ start: 4, end: 7, filterId: "forged", filterName: "Forged" }] }],
+      },
+      BUSINESS_SCHEMA_VERSION,
+    )
+    expect(humanRes.status).toBe(201)
+    const humanCreateCall = mocks.createCommunityMessage.mock.calls[0]?.[0] as { embeds?: unknown }
+    expect(humanCreateCall.embeds).toBeUndefined()
+  })
 })

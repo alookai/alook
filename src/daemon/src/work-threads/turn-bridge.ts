@@ -205,7 +205,7 @@ export class TurnStreamBridge {
 
   buildDoneFrame(meta: {
     status: WorkTurnTerminalStatus; resolvedModel?: string | null; resolvedEffort?: string | null;
-    gitBranch?: string | null; externalSessionId?: string | null; usage?: WorkSessionUsage; error?: string;
+    gitBranch?: string | null; externalSessionId?: string | null; usage?: WorkSessionUsage; durationMs?: number; attachmentIds?: readonly string[]; error?: string;
   }): WorkTurnDoneFrame {
     this.flushPendingDelta();
     this.dispose();
@@ -220,11 +220,19 @@ export class TurnStreamBridge {
     const resolvedEffort = meta.resolvedEffort?.trim().slice(0, 32) || null;
     const rawSid = meta.externalSessionId?.trim();
     const externalSessionId = rawSid && rawSid.length <= 256 ? rawSid : undefined;
+    const durationMs =
+      meta.durationMs !== undefined && Number.isFinite(meta.durationMs)
+        ? Math.min(86_400_000, Math.max(0, Math.round(meta.durationMs)))
+        : undefined;
+    const attachmentIds = meta.attachmentIds
+      ? [...new Set(meta.attachmentIds.map((id) => id.trim()).filter(Boolean))].slice(0, 10)
+      : [];
     const clamped = clampWorkTurnEmbed({
       kind: "work_turn", turnId: this.opts.turnId, runtime: this.opts.runtime,
       model: resolvedModel, effort: resolvedEffort,
       status: meta.status, error: meta.error ?? null,
       ...(meta.usage ? { usage: meta.usage } : {}),
+      ...(durationMs !== undefined ? { durationMs } : {}),
       blocks: settledBlocks,
     });
     const finalText = clamped.blocks.filter((b): b is Extract<WorkTurnBlock, { kind: "text" }> => b.kind === "text").map((b) => b.text).join("\n\n");
@@ -236,6 +244,8 @@ export class TurnStreamBridge {
       ...(meta.gitBranch !== undefined ? { gitBranch: meta.gitBranch } : {}),
       ...(externalSessionId ? { externalSessionId } : {}),
       ...(meta.usage ? { usage: meta.usage } : {}),
+      ...(durationMs !== undefined ? { durationMs } : {}),
+      ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
       ...(clamped.error ? { error: clamped.error } : {}),
     };
   }

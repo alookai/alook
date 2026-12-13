@@ -133,7 +133,7 @@ describe("GET /api/community/servers/[id]/channels — human resource", () => {
         retainedDisposition: "eligible",
         serverNow: "2026-08-08T12:00:00.000Z",
       })
-      expect(mockListEligibleUnreadChannels).toHaveBeenCalledWith(expect.anything(), "user_1", ["thread_1"])
+      expect(mockListEligibleUnreadChannels).toHaveBeenCalledWith(expect.anything(), "user_1", ["thread_1"], { includePassive: true })
       expect(mockReadResourceBundle).toHaveBeenCalledWith(expect.anything(), "user_1", { channelIds: ["forum_visible", "thread_1"], messageIds: ["message_1"], serverIds: ["server_1"] })
       expect((await mockReadResourceBundle.mock.results[0]!.value).messages).toMatchObject([{ id: "message_1", channelId: "forum_visible", content: "Current title" }])
     } finally {

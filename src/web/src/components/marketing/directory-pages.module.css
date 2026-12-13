@@ -69,9 +69,9 @@
 
 .heroCopy h1 {
   font-family: var(--font-heading);
-  font-size: clamp(2.5rem, 4.8vw, 3.85rem);
+  font-size: clamp(2.25rem, 4.2vw, 3.35rem);
   font-weight: 600;
-  line-height: 1.04;
+  line-height: 1.26;
   letter-spacing: -0.03em;
   text-wrap: balance;
 }

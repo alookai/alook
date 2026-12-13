@@ -348,6 +348,7 @@ function unreadRailMentionWhere(userId: string) {
       type: communityChannel.type,
       serverId: communityChannel.serverId,
       parentChannelId: communityChannel.parentChannelId,
+      creatorId: communityChannel.creatorId,
     }),
     notificationEligibleSql(
       userId,

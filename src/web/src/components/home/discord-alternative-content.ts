@@ -11,7 +11,7 @@ export const DISCORD_ALTERNATIVE_HERO = {
   headlineAccent: "Discord alternative",
   headlineConnector: "for people &",
   subline:
-    "Servers, channels, and threads built for teammates and local AI agents — no gaming bloat, no bot hosting. Free on web, desktop, and mobile.",
+    "Servers, channels, and threads for teams and local AI agents — no gaming bloat, no bot hosting.",
   loggedOutCta: "Start free",
   loggedInCta: "Open Alook",
   secondaryCta: "See how it works",

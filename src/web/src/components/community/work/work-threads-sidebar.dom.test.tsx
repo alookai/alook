@@ -112,25 +112,32 @@ describe("WorkThreadsSidebar (Route B)", () => {
     window.localStorage.clear()
   })
 
-  it("renders Projects and Scratch sections, selects threads, and creates a new scratch thread", async () => {
+  it("renders Folders and Ideas sections, selects threads, and creates a new idea thread", async () => {
     mocks.createThread.mockResolvedValueOnce({ thread: { channelId: "ch_wt_new" } })
     const onSelect = vi.fn()
     const view = render(
       <WorkThreadsSidebar activeChannelId="ch_wt_1" onSelectThread={onSelect} />,
     )
 
-    expect(view.getByText("Projects")).toBeInTheDocument()
-    expect(view.getByText("Scratch")).toBeInTheDocument()
+    expect(view.getByText("Folders")).toBeInTheDocument()
+    expect(view.getByText("Ideas")).toBeInTheDocument()
     expect(view.getByText("alook")).toBeInTheDocument()
     const projectButton = view.getByText("alook").closest("button")
     expect(projectButton?.className).toContain("min-w-0")
     expect(projectButton?.className).toContain("flex-1")
-    expect(projectButton?.className).toContain("min-h-11")
-    // Sidebar top header aligns at px-4 (16px) with quiet ghost + button and 44px mobile target
+    expect(projectButton?.className).toContain("min-h-9")
+    // Sidebar top header matches ChannelSidebar header (h-12 px-2 border-b, inner px-2 + font-brand 1.75rem Workbench, sm:size-7 ghost + button)
     const topHeader = view.container.querySelector('[data-slot="work-threads-sidebar-header"]')!
-    expect(topHeader.classList.contains("px-4")).toBe(true)
+    expect(topHeader.tagName).toBe("HEADER")
+    expect(topHeader.classList.contains("h-12")).toBe(true)
+    expect(topHeader.classList.contains("px-2")).toBe(true)
+    const topTitle = view.container.querySelector<HTMLElement>('[data-slot="work-threads-sidebar-title"]')!
+    expect(topTitle.textContent).toBe("Workbench")
+    expect(topTitle.className).toContain("font-brand")
+    expect(topTitle.style.fontSize).toBe("1.75rem")
     const topNewBtn = view.getByTestId("work-threads-new-button")
     expect(topNewBtn.classList.contains("size-11")).toBe(true)
+    expect(topNewBtn.classList.contains("sm:size-7")).toBe(true)
     expect(topNewBtn.getAttribute("data-variant")).toBe("ghost")
     // Project row uses clean dot-only status indicator (no max-w-18 mid-word chop) with full machine name accessible via sr-only & title
     const projectRow = view.getByTestId("work-project-row-proj_1")
@@ -153,25 +160,18 @@ describe("WorkThreadsSidebar (Route B)", () => {
     const row1 = view.getByTestId("work-thread-row-ch_wt_1")
     expect(row1).toHaveAttribute("data-slot", "work-thread-row")
     expect(row1).toHaveAttribute("data-active", "true")
-    expect(row1.classList.contains("min-h-11")).toBe(true)
-    // Primary active highlight sits on the Working shelf copy; duplicate project row is de-emphasized cleanly
-    const workingRow1 = view.getByTestId("work-working-row-ch_wt_1")
-    expect(workingRow1.classList.contains("bg-sidebar-accent")).toBe(true)
-    expect(workingRow1).toHaveTextContent("alook · Codex")
-    expect(workingRow1).not.toHaveTextContent("Codex (automatic)")
-    expect(row1).toHaveAttribute("data-active-secondary", "true")
-    expect(row1.classList.contains("bg-sidebar-accent")).toBe(false)
+    expect(row1.classList.contains("min-h-9")).toBe(true)
+    // No jumping Working shelf: active running thread stays stably highlighted in its folder
+    expect(view.queryByTestId("work-working-shelf")).toBeNull()
+    expect(view.queryByTestId("work-working-row-ch_wt_1")).toBeNull()
+    expect(row1.classList.contains("bg-sidebar-accent")).toBe(true)
 
     fireEvent.click(view.getByTestId("work-thread-row-ch_wt_2"))
     expect(onSelect).toHaveBeenCalledWith("ch_wt_2")
 
     fireEvent.click(view.getByTestId("work-new-scratch-button"))
-    await vi.waitFor(() => {
-      expect(mocks.createThread).toHaveBeenCalledWith(
-        expect.objectContaining({ projectId: null, machineId: "m_1", runtime: "codex" }),
-      )
-      expect(onSelect).toHaveBeenCalledWith("ch_wt_new")
-    })
+    expect(mocks.createThread).not.toHaveBeenCalled()
+    expect(onSelect).toHaveBeenLastCalledWith("new")
   })
 
   it("caps long project lists, auto-collapses older projects, and supports search & running filters", () => {
@@ -249,7 +249,7 @@ describe("WorkThreadsSidebar (Route B)", () => {
     }
   })
 
-  it("surfaces Working shelf (waiting_input first with unique work-thread-row testids), Pinned, and collapsible Archived with Undo Ctrl+Z", async () => {
+  it("keeps running threads stably in Folders without a jumping Working shelf, surfaces Pinned and bottom Archived drawer with Undo Ctrl+Z", async () => {
     mocks.updateThread.mockImplementation((_input: unknown, opts?: { onSuccess?: () => void }) => {
       opts?.onSuccess?.()
     })
@@ -351,15 +351,8 @@ describe("WorkThreadsSidebar (Route B)", () => {
       />,
     )
 
-    // Working shelf appears with waiting_input ordered before running; all rows carry data-slot="work-thread-row" while keeping unique testids
-    expect(view.getByTestId("work-working-shelf")).toBeInTheDocument()
-    const workingRows = Array.from(view.container.querySelectorAll('[data-slot="work-thread-row"][data-section="working"]'))
-    expect(workingRows.map((el) => el.getAttribute("data-testid"))).toEqual([
-      "work-working-row-ch_wait",
-      "work-working-row-ch_run",
-    ])
-    expect(view.getByTestId("work-working-row-ch_run")).toHaveAttribute("data-slot", "work-thread-row")
-    expect(view.getByTestId("work-working-row-ch_run")).toHaveAttribute("data-active", "true")
+    // No jumping Working shelf; running & waiting_input threads stay stably inside their Folders
+    expect(view.queryByTestId("work-working-shelf")).toBeNull()
     expect(view.getAllByTestId("work-thread-row-ch_run")).toHaveLength(1)
     expect(view.getAllByTestId("work-thread-row-ch_wait")).toHaveLength(1)
     expect(view.getByTestId("work-thread-waiting-badge-ch_wait")).toHaveTextContent("Input")
@@ -374,16 +367,19 @@ describe("WorkThreadsSidebar (Route B)", () => {
     fireEvent.click(view.getByText("beta").closest("button")!)
     expect(view.getByTestId("work-project-waiting-proj_b")).toHaveTextContent("1")
 
-    // Working shelf shows · divider between waiting count and total count (?1 · 2)
-    expect(view.getByTestId("work-working-shelf")).toHaveTextContent("1·2")
-    // Archived toggle shares Caveat section header slot & 44px mobile touch target
+    // Archived bottom drawer toggle shares section header slot & compact 32px mobile height
     const archivedToggle = view.getByTestId("work-archived-toggle")
     expect(archivedToggle).toHaveAttribute("data-slot", "dm-sidebar-contacts-header")
-    expect(archivedToggle.classList.contains("min-h-11")).toBe(true)
-    // Archived section starts collapsed and expands on click
+    expect(archivedToggle.classList.contains("min-h-8")).toBe(true)
+    expect(archivedToggle).toHaveAttribute("aria-expanded", "false")
+    // Archived drawer starts collapsed (aria-hidden) and expands smoothly on click
     expect(view.getByTestId("work-archived-section")).toHaveAttribute("data-drop-zone", "archived")
-    expect(view.queryByTestId("work-thread-row-ch_arch")).toBeNull()
-    fireEvent.click(view.getByTestId("work-archived-toggle"))
+    const archivedFooter = view.container.querySelector('[data-slot="work-archived-footer"]')!
+    const archivedPanel = archivedFooter.lastElementChild!
+    expect(archivedPanel).toHaveAttribute("aria-hidden", "true")
+    fireEvent.click(archivedToggle)
+    expect(archivedToggle).toHaveAttribute("aria-expanded", "true")
+    expect(archivedPanel).toHaveAttribute("aria-hidden", "false")
     expect(view.getByTestId("work-thread-row-ch_arch")).toBeInTheDocument()
 
     // Archiving active thread triggers PATCH { archived: true } + navigates away; Undo Ctrl+Z restores { archived: false } AND re-selects it
@@ -693,16 +689,21 @@ describe("WorkThreadsSidebar (Route B)", () => {
 
     const view = render(<WorkThreadsSidebar activeChannelId="ch_arch" onSelectThread={vi.fn()} />)
 
-    // Archived auto-opens because activeChannelId is archived, yet manual click collapses it
-    expect(view.getByTestId("work-thread-row-ch_arch")).toBeInTheDocument()
-    fireEvent.click(view.getByTestId("work-archived-toggle"))
-    expect(view.queryByTestId("work-thread-row-ch_arch")).toBeNull()
+    // Archived bottom drawer toggles aria-expanded cleanly and auto-opens while filtering archived matches
+    const archivedToggle = view.getByTestId("work-archived-toggle")
+    expect(archivedToggle).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(archivedToggle)
+    expect(archivedToggle).toHaveAttribute("aria-expanded", "true")
+    fireEvent.click(archivedToggle)
+    expect(archivedToggle).toHaveAttribute("aria-expanded", "false")
 
-    // Unfiltered Working shelf shows waiting count 1; filtering to "Alpha" hides waiting count badge
-    expect(view.getByTestId("work-working-shelf-waiting-count")).toHaveTextContent("1")
-    fireEvent.change(view.getByTestId("work-threads-filter-input"), { target: { value: "Alpha" } })
-    expect(view.queryByTestId("work-working-shelf-waiting-count")).toBeNull()
+    // Search filter narrows visible threads and auto-opens matching Archived drawer
+    expect(view.queryByTestId("work-working-shelf")).toBeNull()
+    fireEvent.change(view.getByTestId("work-threads-filter-input"), { target: { value: "Old archived" } })
+    expect(archivedToggle).toHaveAttribute("aria-expanded", "true")
+    expect(view.getByTestId("work-thread-row-ch_arch")).toBeInTheDocument()
     fireEvent.change(view.getByTestId("work-threads-filter-input"), { target: { value: "" } })
+    expect(archivedToggle).toHaveAttribute("aria-expanded", "false")
 
     // Even when localStorage.setItem throws, toggling project collapse still updates UI in memory
     const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {

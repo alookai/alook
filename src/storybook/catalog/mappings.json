@@ -299,9 +299,23 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/ui/skeleton.tsx": {
-    "kind": "composition",
+  "src/web/src/components/ui/skeleton-group.tsx": {
+    "kind": "direct",
     "examples": [
+      {
+        "story": "web-foundations-skeleton--showcase",
+        "region": "Unified single-shimmer sweep across grouped placeholders"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/ui/skeleton.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-foundations-skeleton--showcase",
+        "region": "Standalone and grouped skeleton bars with static opt-out"
+      },
       {
         "story": "web-foundations-surface-and-loading--shell",
         "region": "Identity and message placeholders"
@@ -2452,6 +2466,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/messages/markdown/local-file-link.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-full-message-markdown--rich",
+        "region": "Full markdown plugin/local file link pill integration; no independent renderer outside message body"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/messages/markdown/message-body-view.tsx": {
     "kind": "composition",
     "examples": [
@@ -3140,12 +3164,32 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/home/campaign-landing-page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--home",
+        "region": "Shared data-driven campaign landing wrapper reusing the existing LandingPage visual sections with no independent painted primitives"
+      }
+    ],
+    "reason": "The authored story mounts the original visual components reused by campaign landing variants. Use the indicated region; route-specific copy and session state require separate runtime evidence."
+  },
   "src/web/src/components/home/discord-alternative-page.tsx": {
     "kind": "composition",
     "examples": [
       {
         "story": "web-pages-public-pages--home",
         "region": "Reuses the existing LandingPage visual sections with Discord-alternative copy and no independent painted primitives"
+      }
+    ],
+    "reason": "The authored story mounts the original visual components reused by this landing variant. Use the indicated region; route-specific copy and session state require separate runtime evidence."
+  },
+  "src/web/src/components/home/multiplayer-ai-page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--home",
+        "region": "Reuses the existing LandingPage visual sections with Multiplayer AI copy and no independent painted primitives"
       }
     ],
     "reason": "The authored story mounts the original visual components reused by this landing variant. Use the indicated region; route-specific copy and session state require separate runtime evidence."
@@ -3763,6 +3807,36 @@
       {
         "story": "web-pages-public-pages--home",
         "region": "Server route wrapper for DiscordAlternativePage reusing the LandingPage visual sections"
+      }
+    ],
+    "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
+  },
+  "src/web/src/app/multiplayer-ai/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--home",
+        "region": "Server route wrapper for MultiplayerAiPage reusing the LandingPage visual sections"
+      }
+    ],
+    "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
+  },
+  "src/web/src/app/chatgpt-group-chat/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--home",
+        "region": "Server route wrapper for CampaignLandingPage (chatgpt-group-chat) reusing the LandingPage visual sections"
+      }
+    ],
+    "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
+  },
+  "src/web/src/app/claude-group-chat/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--home",
+        "region": "Server route wrapper for CampaignLandingPage (claude-group-chat) reusing the LandingPage visual sections"
       }
     ],
     "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
@@ -6360,6 +6434,11 @@
     "kind": "environment",
     "examples": [],
     "reason": "Live-store-subscribed footer trays, header waiting badge, and pending/live turn row helpers rendered inside WorkThreadView; their underlying WorkPendingInputCard, WorkQueuedPromptsStrip, and WorkTurnBlocks render directly in Work Threads stories."
+  },
+  "src/web/src/components/community/work/work-draft-thread-view.tsx": {
+    "kind": "environment",
+    "examples": [],
+    "reason": "Live draft Workbench composer host wiring /c/me/threads to the local draft store, project/runtime selection, and first-message thread creation; its underlying WorkThreadRuntimeBar renders directly in Work Threads stories."
   },
   "src/web/src/components/community/work/me-work-threads-route.tsx": {
     "kind": "environment",

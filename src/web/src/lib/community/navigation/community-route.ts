@@ -436,6 +436,15 @@ export function workThreadHref(channelId: string): string {
   return `/c/me/threads/${encodeURIComponent(channelId)}`
 }
 
+export function privacyHref(botId?: string | null, filterId?: string | null): string {
+  const trimmedBot = botId?.trim()
+  const trimmedFilter = filterId?.trim()
+  const query: string[] = []
+  if (trimmedBot) query.push(`bot=${encodeURIComponent(trimmedBot)}`)
+  if (trimmedFilter) query.push(`filter=${encodeURIComponent(trimmedFilter)}`)
+  return query.length > 0 ? `/c/me/privacy?${query.join("&")}` : "/c/me/privacy"
+}
+
 export function channelHref(serverId: string, channelId: string): string {
   return `${serverRootHref(serverId)}/${channelId}`
 }

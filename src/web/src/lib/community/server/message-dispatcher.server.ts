@@ -32,7 +32,7 @@ import {
   type InFlightCommittedDispatch,
 } from "../messages/committed-dispatch-cache"
 
-import { groupAttachments } from "../messages/messages"
+import { collectAttachmentPiiOwners, groupAttachments } from "../messages/messages"
 
 const log = createLogger({ service: "committed-message-dispatcher" })
 const DIRECT_WAKE_MACHINE_CONCURRENCY = 6
@@ -101,6 +101,7 @@ type WakeCandidateRow = Awaited<ReturnType<typeof queries.communityBot.findWakeC
 type AudienceAndWakePlan = {
   unreadPlainUserIds: string[]
   unreadMentionUserIds: string[]
+  unreadPassiveUserIds: string[]
   mentionUserIds: string[]
   wakeBotUserIds: string[]
   eligibleWakeCandidates: WakeCandidateRow[]
@@ -313,6 +314,12 @@ async function resolveAudienceAndWake(
     : core.notificationUserIds.filter(
         (id) => allowed(id) && !unreadMentionSet.has(id),
       )
+  const unreadPassiveUserIds = isSystemMessage
+    ? []
+    : core.notificationUserIds.filter((id) => {
+        const state = eligibility.get(id)
+        return Boolean(state?.isReadable && state.isUnread && !state.isBot && !allowed(id))
+      })
   const mentionUserIds = isSystemMessage
     ? []
     : core.attentionIds.filter((id) => {
@@ -343,6 +350,7 @@ async function resolveAudienceAndWake(
   return {
     unreadPlainUserIds,
     unreadMentionUserIds,
+    unreadPassiveUserIds,
     mentionUserIds,
     wakeBotUserIds,
     eligibleWakeCandidates,
@@ -369,6 +377,7 @@ async function hydrateBrowserMessage(
 ): Promise<{
   operationId: CommunityDeliveryOperationId
   messageEvent: MessageDeliveryBatch["messageEvent"]
+  attachmentPiiOwnerById?: Record<string, string>
 }> {
   const { message, channel, attachments, clientNonce, replyTargetPromise } = core
   const canHaveApprovalCards = channel.type === "dm" || channel.type === "work_thread"
@@ -398,7 +407,7 @@ async function hydrateBrowserMessage(
     message.authorId,
     [],
     () => Promise.resolve(replyTarget ? [replyTarget] : []),
-    { skipEmpty: true },
+    { skipEmpty: true, preservePiiMetadataForWsDelivery: true },
   ))(message.channelId)
   const replyMap = relatedContext.replyMap
   const messageInput = {
@@ -425,7 +434,8 @@ async function hydrateBrowserMessage(
     : await readCommunityMessageProfiles(db, allMessages)
   const messageResult = validateCommunityWsEvent({ ...messageInput, profiles }, contract)
   if (!messageResult.ok || messageResult.event.type !== WS_EVENTS.MESSAGE_CREATE) throw new Error("Invalid committed message event")
-  return { operationId, messageEvent: messageResult.event }
+  const attachmentPiiOwnerById = collectAttachmentPiiOwners(attachments, relatedContext.attachmentOwnerById)
+  return { operationId, messageEvent: messageResult.event, ...(attachmentPiiOwnerById ? { attachmentPiiOwnerById } : {}) }
 }
 
 function buildBrowserBatch(
@@ -433,6 +443,7 @@ function buildBrowserBatch(
   audience: AudienceAndWakePlan,
   messageEvent: MessageDeliveryBatch["messageEvent"],
   contract: CommunityContract,
+  attachmentPiiOwnerById?: Record<string, string>,
 ): MessageDeliveryBatch {
   const { message, channel, contentUserIds, joinedParticipantUserIds } = core
   const excludeBots = (ids: readonly string[]) =>
@@ -455,6 +466,7 @@ function buildBrowserBatch(
       } as const
     : undefined
 
+  const browserUnreadPassiveUserIds = excludeBots(audience.unreadPassiveUserIds)
   return {
     communityContract: contract,
     messageId: message.id,
@@ -462,11 +474,13 @@ function buildBrowserBatch(
     contentUserIds: browserContentUserIds,
     unreadPlainUserIds: excludeBots(audience.unreadPlainUserIds),
     unreadMentionUserIds: excludeBots(audience.unreadMentionUserIds),
+    ...(browserUnreadPassiveUserIds.length > 0 ? { unreadPassiveUserIds: browserUnreadPassiveUserIds } : {}),
     mentionUserIds: excludeBots(audience.mentionUserIds),
     ...(joinedParticipantUserIds.length ? { joinedParticipantUserIds: browserJoinedParticipantUserIds, rosterRefreshUserId: joinedParticipantUserIds[0]! } : {}),
     ...(parentProjection
       ? { parentProjection, parentProjectionUserIds }
       : {}),
+    ...(attachmentPiiOwnerById ? { attachmentPiiOwnerById } : {}),
   }
 }
 
@@ -486,7 +500,7 @@ export async function planCommittedMessage(
     pushTargetsPromise,
   ])
   const pushUserIds = unique(pushTargets.map((target) => target.userId))
-  const browserBatch = buildBrowserBatch(core, audience, browser.messageEvent, contract)
+  const browserBatch = buildBrowserBatch(core, audience, browser.messageEvent, contract, browser.attachmentPiiOwnerById)
 
   return {
     ...browserBatch,
@@ -914,7 +928,7 @@ async function runCommittedMessageDispatch(
   })
 
   const browserDelivery = Promise.all([audiencePromise, browserHydrationPromise]).then(async ([audience, browser]) => {
-    const browserBatch = buildBrowserBatch(core, audience, browser.messageEvent, contract)
+    const browserBatch = buildBrowserBatch(core, audience, browser.messageEvent, contract, browser.attachmentPiiOwnerById)
     await sendMessageDeliveryBatch(browserBatch, browser.operationId)
     return {
       unreadCount: audience.unreadPlainUserIds.length + audience.unreadMentionUserIds.length,

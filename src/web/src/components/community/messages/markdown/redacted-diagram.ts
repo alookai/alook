@@ -1,11 +1,13 @@
 import type { DiagramPlugin } from "streamdown"
 import { REDACTED } from "@alook/shared/redaction"
+import { hasEscapedPuaLiteral, hasPiiSentinel, splitPiiSentinels, unescapeLiteralPua } from "./pii-sentinel"
 
 const SVG = "http://www.w3.org/2000/svg"
 const HTML = "http://www.w3.org/1999/xhtml"
 
 export function redactDiagramSvg(svg: string): string {
-  if (!svg.includes("[REDACTED")) return svg
+  const sentinelMode = hasPiiSentinel(svg)
+  if (!sentinelMode && !hasEscapedPuaLiteral(svg) && !svg.includes("[REDACTED")) return svg
   const theme = getComputedStyle(document.documentElement)
   const background = theme.getPropertyValue("--muted").trim()
   const foreground = theme.getPropertyValue("--muted-foreground").trim()
@@ -20,10 +22,24 @@ export function redactDiagramSvg(svg: string): string {
     if (!parent || parent.closest("style, script, title, desc")) continue
     const html = !!parent.closest("foreignObject")
     if (!html && !parent.closest("text")) continue
-    const parts = node.data.split(new RegExp(`(${REDACTED.source})`, "g"))
-    if (parts.length === 1) continue
-    node.replaceWith(...parts.map((value, index) => {
-      if (!(index % 2)) return document.createTextNode(value)
+    const segments: Array<{ redacted: boolean; value: string }> = sentinelMode
+      ? splitPiiSentinels(node.data).map((seg) => (
+          seg.kind === "span" ? { redacted: true, value: "redacted" } : { redacted: false, value: seg.value }
+        ))
+      : hasEscapedPuaLiteral(node.data)
+        ? [{ redacted: false, value: unescapeLiteralPua(node.data) }]
+        : node.data.split(new RegExp(`(${REDACTED.source})`, "g")).map((value, index) => ({
+            redacted: index % 2 === 1,
+            value,
+          }))
+    if (!segments.some((segment) => segment.redacted)) {
+      if (segments.length === 1 && segments[0]!.value !== node.data) {
+        node.data = segments[0]!.value
+      }
+      continue
+    }
+    node.replaceWith(...segments.map((segment) => {
+      if (!segment.redacted) return document.createTextNode(segment.value)
       const badge = document.createElementNS(html ? HTML : SVG, html ? "span" : "tspan")
       badge.setAttribute("data-redacted", "")
       badge.setAttribute("aria-label", "redacted")

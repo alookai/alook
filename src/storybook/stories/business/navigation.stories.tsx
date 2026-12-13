@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { fn } from "storybook/test"
+import { expect, fn, waitFor } from "storybook/test"
 import { useState } from "react"
 import { AccountFixtures } from "../../preview/business-fixtures"
 import { ChannelSidebarTreeOwner } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
@@ -153,24 +153,93 @@ function RailSeamAndUnreadExample({
   )
 }
 
+async function assertRailVerticalSymmetry(canvasElement: HTMLElement) {
+  await waitFor(async () => {
+    const nav = canvasElement.querySelector<HTMLElement>('[data-alook="server-rail"]')
+    const home = nav?.querySelector<HTMLElement>('[data-testid="community-home-button"]')
+    const divider = nav?.querySelector<HTMLElement>('[data-slot="separator"]')
+    const scrollViewport = nav?.querySelector<HTMLElement>('[data-testid="community-server-rail-scroll"]')
+    const serverBoxes = Array.from(
+      nav?.querySelectorAll<HTMLElement>('[data-slot="community-server-rail-items"] [data-rail-active-tab-box]') ?? [],
+    )
+    const firstServerLink = nav?.querySelector<HTMLElement>('[data-slot="community-server-rail-items"] [data-testid^="community-server-icon-"]')
+    const addButton = nav?.querySelector<HTMLElement>('[data-testid="community-server-add"]')
+    const activeTab = nav?.querySelector<HTMLElement>('[data-slot="community-server-rail-active-tab"]')
+
+    await expect(nav).not.toBeNull()
+    await expect(home).not.toBeNull()
+    await expect(divider).not.toBeNull()
+    await expect(scrollViewport).not.toBeNull()
+    await expect(serverBoxes.length).toBeGreaterThanOrEqual(2)
+    await expect(firstServerLink).not.toBeNull()
+    await expect(addButton).not.toBeNull()
+    await expect(activeTab).not.toBeNull()
+
+    const homeRect = home!.getBoundingClientRect()
+    const dividerRect = divider!.getBoundingClientRect()
+    const viewportRect = scrollViewport!.getBoundingClientRect()
+    const firstServerRect = serverBoxes[0]!.getBoundingClientRect()
+    const secondServerRect = serverBoxes[1]!.getBoundingClientRect()
+    const lastServerRect = serverBoxes.at(-1)!.getBoundingClientRect()
+    const firstLinkRect = firstServerLink!.getBoundingClientRect()
+    const addRect = addButton!.getBoundingClientRect()
+    const tabRect = activeTab!.getBoundingClientRect()
+
+    const homeToDivider = dividerRect.top - homeRect.bottom
+    const dividerToFirstServer = firstServerRect.top - dividerRect.bottom
+    const serverGap = secondServerRect.top - firstServerRect.bottom
+    const lastServerToAdd = addRect.top - lastServerRect.bottom
+
+    await expect(Math.abs(homeToDivider - 12)).toBeLessThanOrEqual(0.5)
+    await expect(Math.abs(dividerToFirstServer - 12)).toBeLessThanOrEqual(0.5)
+    await expect(Math.abs(homeToDivider - dividerToFirstServer)).toBeLessThanOrEqual(0.5)
+    await expect(Math.abs(serverGap - 8)).toBeLessThanOrEqual(0.5)
+    await expect(Math.abs(lastServerToAdd - 12)).toBeLessThanOrEqual(0.5)
+
+    // Focus ring (2px outside the 44px link) must stay unclipped inside the scroll viewport.
+    await expect(firstLinkRect.top - 2).toBeGreaterThanOrEqual(viewportRect.top)
+    await expect(tabRect.height).toBeGreaterThan(0)
+    if (activeTab!.getAttribute("data-flush-top") === "true") {
+      await expect(Math.abs(dividerRect.top - tabRect.bottom - 8)).toBeLessThanOrEqual(0.5)
+    } else {
+      await expect(Math.abs(tabRect.top - dividerRect.bottom - 8)).toBeLessThanOrEqual(0.5)
+    }
+  })
+}
+
 export const RailSeamAndUnread: Story = {
   render: () => <RailSeamAndUnreadExample />,
+  play: async ({ canvasElement }) => {
+    await assertRailVerticalSymmetry(canvasElement)
+  },
 }
 
 export const RailSeamFlushTop: Story = {
   render: () => <RailSeamAndUnreadExample view="dm" />,
+  play: async ({ canvasElement }) => {
+    await assertRailVerticalSymmetry(canvasElement)
+  },
 }
 
 export const RailSeamTechnostalgia: Story = {
   render: () => <RailSeamAndUnreadExample pack="technostalgia" />,
+  play: async ({ canvasElement }) => {
+    await assertRailVerticalSymmetry(canvasElement)
+  },
 }
 
 export const RailSeamTechnostalgiaDark: Story = {
   render: () => <RailSeamAndUnreadExample pack="technostalgia" dark />,
+  play: async ({ canvasElement }) => {
+    await assertRailVerticalSymmetry(canvasElement)
+  },
 }
 
 export const RailSeamShipmas: Story = {
   render: () => <RailSeamAndUnreadExample pack="shipmas" dark />,
+  play: async ({ canvasElement }) => {
+    await assertRailVerticalSymmetry(canvasElement)
+  },
 }
 
 function ChannelPermissionBadgesExample({ dark = false }: { dark?: boolean }) {
