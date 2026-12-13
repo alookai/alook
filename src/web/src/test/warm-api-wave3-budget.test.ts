@@ -231,10 +231,12 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
   let botBearer: string
   let machine1Bearer: string
   let machine10Bearer: string
+  let machineCovBearer: string
   let webhookToken: string
 
   let slowDoGate: ReturnType<typeof createDeferred> | null = null
   let wsDoCalls: string[] = []
+  let wsDoPayloads: Array<{ url: string; body: string }> = []
   let wsDoCompleted = 0
 
   const nowMs = Date.now()
@@ -252,9 +254,11 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     ...extra,
   })
 
-  const defaultWsDoFetch = async (input: RequestInfo | URL) => {
+  const defaultWsDoFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+    const body = typeof init?.body === "string" ? init.body : ""
     wsDoCalls.push(url)
+    wsDoPayloads.push({ url, body })
     if (slowDoGate) {
       await slowDoGate.promise
     }
@@ -314,6 +318,8 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     insertUser.run("u-outsider", "outsider", "outsider@example.com", oldIso, oldIso, "1003", 0, null)
     insertUser.run("u-sched1", "sched1", "sched1@example.com", oldIso, oldIso, "1004", 0, null)
     insertUser.run("u-sched10", "sched10", "sched10@example.com", oldIso, oldIso, "1005", 0, null)
+    insertUser.run("u-resync-cov", "resynccov", "resynccov@example.com", oldIso, oldIso, "1006", 0, null)
+    insertUser.run("u-sched-refs", "schedrefs", "schedrefs@example.com", oldIso, oldIso, "1007", 0, null)
     insertUser.run("b-main", "mainbot", "mainbot@bots.local", oldIso, oldIso, "2001", 1, "u-alice")
     insertUser.run("b-peer", "peerbot", "peerbot@bots.local", oldIso, oldIso, "2002", 1, "u-alice")
 
@@ -322,6 +328,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     insertSession.run("sess-outsider", "tok-outsider", "u-outsider", futureIso, oldIso, oldIso)
     insertSession.run("sess-sched1", "tok-sched1", "u-sched1", futureIso, oldIso, oldIso)
     insertSession.run("sess-sched10", "tok-sched10", "u-sched10", futureIso, oldIso, oldIso)
+    insertSession.run("sess-sched-refs", "tok-schedrefs", "u-sched-refs", futureIso, oldIso, oldIso)
 
     // Server + categories + channels
     insertServer.run("srv-1", "studio", "0042", "u-alice", oldIso)
@@ -331,6 +338,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     insertServerMember.run("sm-peer", "srv-1", "b-peer", "member", oldIso)
     insertServerMember.run("sm-sched1", "srv-1", "u-sched1", "member", oldIso)
     insertServerMember.run("sm-sched10", "srv-1", "u-sched10", "member", oldIso)
+    insertServerMember.run("sm-sched-refs", "srv-1", "u-sched-refs", "member", oldIso)
 
     insertCategory.run("cat-pub", "srv-1", "General", 0, 0)
     insertCategory.run("cat-priv", "srv-1", "Secret", 1, 1)
@@ -398,6 +406,38 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       )
     }
 
+    // Dedicated DM / blocked-DM / server-thread / group-DM-thread schedule source refs for u-sched-refs
+    insertChannel.run("ch-dm-sched-ok", null, null, null, "dm", 0, null, "u-sched-refs", 1, null, nowIso, oldIso)
+    insertChannelMember.run("cm-dm-sched-ok-1", "ch-dm-sched-ok", "u-sched-refs", "access", oldIso)
+    insertChannelMember.run("cm-dm-sched-ok-2", "ch-dm-sched-ok", "u-alice", "access", oldIso)
+    insertMessage.run("msg-dm-sched-ok", "ch-dm-sched-ok", "u-alice", "DM schedule source", null, nowIso, 1)
+    insertSeq.run("ch-dm-sched-ok", 1)
+
+    insertChannel.run("ch-dm-sched-blocked", null, null, null, "dm", 0, null, "u-sched-refs", 1, null, nowIso, oldIso)
+    insertChannelMember.run("cm-dm-sched-blk-1", "ch-dm-sched-blocked", "u-sched-refs", "access", oldIso)
+    insertChannelMember.run("cm-dm-sched-blk-2", "ch-dm-sched-blocked", "u-bob", "access", oldIso)
+    insertMessage.run("msg-dm-sched-blocked", "ch-dm-sched-blocked", "u-bob", "Blocked DM source", null, nowIso, 1)
+    insertSeq.run("ch-dm-sched-blocked", 1)
+    sqlite.prepare(
+      `INSERT INTO community_friendship (id, requester_id, addressee_id, status, needs_owner_approval, blocker_id, created_at, updated_at, resolved_at)
+       VALUES (?, ?, ?, 'blocked', NULL, ?, ?, ?, ?)`,
+    ).run("fr-sched-blk", "u-bob", "u-sched-refs", "u-bob", oldIso, oldIso, oldIso)
+
+    insertChannel.run("ch-gdm-sched", null, null, "Sched Group", "group_dm", 0, null, "u-sched-refs", 1, null, nowIso, oldIso)
+    insertChannelMember.run("cm-gdm-sched-1", "ch-gdm-sched", "u-sched-refs", "access", oldIso)
+    insertChannelMember.run("cm-gdm-sched-2", "ch-gdm-sched", "u-alice", "access", oldIso)
+    insertMessage.run("msg-gdm-root", "ch-gdm-sched", "u-alice", "Group root", null, oldIso, 1)
+    insertSeq.run("ch-gdm-sched", 1)
+    insertChannel.run("ch-gdm-thread", null, null, "Group thread", "thread", 0, "ch-gdm-sched", "u-sched-refs", 1, "msg-gdm-root", nowIso, oldIso)
+    insertChannelMember.run("cm-gdm-th-1", "ch-gdm-thread", "u-sched-refs", "participant", oldIso)
+    insertMessage.run("msg-gdm-t1", "ch-gdm-thread", "u-alice", "Inside group thread", null, nowIso, 1)
+    insertSeq.run("ch-gdm-thread", 1)
+
+    insertScheduleEvent.run("ev-ref-dm-ok", "u-sched-refs", "u-sched-refs", "DM Event", nowMs + 60_000, nowMs + 60_000, "msg-dm-sched-ok", "ch-dm-sched-ok", nowMs, nowMs)
+    insertScheduleEvent.run("ev-ref-dm-blocked", "u-sched-refs", "u-sched-refs", "Blocked DM Event", nowMs + 120_000, nowMs + 120_000, "msg-dm-sched-blocked", "ch-dm-sched-blocked", nowMs, nowMs)
+    insertScheduleEvent.run("ev-ref-srv-thread", "u-sched-refs", "u-sched-refs", "Server Thread Event", nowMs + 180_000, nowMs + 180_000, "msg-t1", "ch-thread-1", nowMs, nowMs)
+    insertScheduleEvent.run("ev-ref-gdm-thread", "u-sched-refs", "u-sched-refs", "Group Thread Event", nowMs + 240_000, nowMs + 240_000, "msg-gdm-t1", "ch-gdm-thread", nowMs, nowMs)
+
     // Machines + bots for enroll-agent & resync-wakes N=1 vs N=10 scaling
     sqlite.prepare(
       `INSERT INTO community_machine (id, user_id, display_name, hostname, platform, arch, os_release, daemon_version, available_runtimes, status, created_at, updated_at)
@@ -458,6 +498,74 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       }
     }
 
+    // Dedicated resync-wakes coverage machine (mach-cov) covering unread policy buckets
+    // (`all` + `mentions`), allowed 1:1 DM wakes, and bidirectional blocked 1:1 DM suppression.
+    // Uses an isolated server (srv-cov) so srv-1 / mach-1 / mach-10 fixtures are completely untouched.
+    sqlite.prepare(
+      `INSERT INTO community_machine (id, user_id, display_name, hostname, platform, arch, os_release, daemon_version, available_runtimes, status, created_at, updated_at)
+       VALUES (?, ?, ?, 'hostcov', 'darwin', 'arm64', '24.0', '1.0.0', '[]', 'online', ?, ?)`,
+    ).run("mach-cov", "u-resync-cov", "Mac Cov", oldIso, oldIso)
+
+    insertServer.run("srv-cov", "cov", "0099", "u-resync-cov", oldIso)
+    insertServerMember.run("sm-cov-owner", "srv-cov", "u-resync-cov", "owner", oldIso)
+    insertServerMember.run("sm-cov-alice", "srv-cov", "u-alice", "member", oldIso)
+    insertCategory.run("cat-cov-pub", "srv-cov", "CovGeneral", 0, 0)
+    insertChannel.run("ch-cov-all", "srv-cov", "cat-cov-pub", "cov-all", "text", 0, null, "u-resync-cov", 1, null, nowIso, oldIso)
+    insertChannel.run("ch-cov-mentions", "srv-cov", "cat-cov-pub", "cov-mentions", "text", 1, null, "u-resync-cov", 1, null, nowIso, oldIso)
+    insertMessage.run("msg-cov-all", "ch-cov-all", "u-alice", "Unread all-policy msg", null, new Date(nowMs - 1500).toISOString(), 1)
+    insertSeq.run("ch-cov-all", 1)
+    insertMessage.run("msg-cov-mention", "ch-cov-mentions", "u-alice", "Unread @mention msg", null, new Date(nowMs - 1000).toISOString(), 1)
+    insertSeq.run("ch-cov-mentions", 1)
+
+    insertUser.run("b-cov-policy", "covpolicy", "covpolicy@bots.local", oldIso, oldIso, "4001", 1, "u-resync-cov")
+    insertUser.run("b-cov-dm-ok", "covdmok", "covdmok@bots.local", oldIso, oldIso, "4002", 1, "u-resync-cov")
+    insertUser.run("b-cov-dm-blk-addr", "covdmblka", "covdmblka@bots.local", oldIso, oldIso, "4003", 1, "u-resync-cov")
+    insertUser.run("b-cov-dm-blk-req", "covdmblkr", "covdmblkr@bots.local", oldIso, oldIso, "4004", 1, "u-resync-cov")
+    insertBinding.run("b-cov-policy", "mach-cov", oldIso)
+    insertBinding.run("b-cov-dm-ok", "mach-cov", oldIso)
+    insertBinding.run("b-cov-dm-blk-addr", "mach-cov", oldIso)
+    insertBinding.run("b-cov-dm-blk-req", "mach-cov", oldIso)
+
+    // b-cov-policy: unread in both `all` channel and `mentions`-only channel
+    insertServerMember.run("sm-cov-policy", "srv-cov", "b-cov-policy", "member", oldIso)
+    sqlite.prepare(
+      `INSERT INTO community_notification_setting (id, user_id, server_id, channel_id, level)
+       VALUES (?, ?, NULL, ?, 'mentions')`,
+    ).run("ns-cov-mentions", "b-cov-policy", "ch-cov-mentions")
+    sqlite.prepare(
+      `INSERT INTO community_mention (id, message_id, user_id, kind, read, created_at)
+       VALUES (?, ?, ?, 'mention', 0, ?)`,
+    ).run("mn-cov-policy", "msg-cov-mention", "b-cov-policy", new Date(nowMs - 1000).toISOString())
+
+    // b-cov-dm-ok: allowed 1:1 DM with u-alice containing an unread message
+    insertChannel.run("ch-dm-cov-ok", null, null, null, "dm", 0, null, "u-alice", 1, null, nowIso, oldIso)
+    insertChannelMember.run("cm-dm-cov-ok-1", "ch-dm-cov-ok", "b-cov-dm-ok", "access", oldIso)
+    insertChannelMember.run("cm-dm-cov-ok-2", "ch-dm-cov-ok", "u-alice", "access", oldIso)
+    insertMessage.run("msg-dm-cov-ok", "ch-dm-cov-ok", "u-alice", "Allowed DM unread", null, nowIso, 1)
+    insertSeq.run("ch-dm-cov-ok", 1)
+
+    // b-cov-dm-blk-addr: blocked as addressee (u-bob blocked bot) -> unread MUST NOT wake
+    insertChannel.run("ch-dm-cov-blk-addr", null, null, null, "dm", 0, null, "u-bob", 1, null, nowIso, oldIso)
+    insertChannelMember.run("cm-dm-cov-blka-1", "ch-dm-cov-blk-addr", "b-cov-dm-blk-addr", "access", oldIso)
+    insertChannelMember.run("cm-dm-cov-blka-2", "ch-dm-cov-blk-addr", "u-bob", "access", oldIso)
+    insertMessage.run("msg-dm-cov-blka", "ch-dm-cov-blk-addr", "u-bob", "Blocked DM unread (addr)", null, nowIso, 1)
+    insertSeq.run("ch-dm-cov-blk-addr", 1)
+    sqlite.prepare(
+      `INSERT INTO community_friendship (id, requester_id, addressee_id, status, needs_owner_approval, blocker_id, created_at, updated_at, resolved_at)
+       VALUES (?, ?, ?, 'blocked', NULL, ?, ?, ?, ?)`,
+    ).run("fr-cov-blk-addr", "u-bob", "b-cov-dm-blk-addr", "u-bob", oldIso, oldIso, oldIso)
+
+    // b-cov-dm-blk-req: blocked as requester (bot blocked u-outsider) -> unread MUST NOT wake
+    insertChannel.run("ch-dm-cov-blk-req", null, null, null, "dm", 0, null, "u-outsider", 1, null, nowIso, oldIso)
+    insertChannelMember.run("cm-dm-cov-blkr-1", "ch-dm-cov-blk-req", "b-cov-dm-blk-req", "access", oldIso)
+    insertChannelMember.run("cm-dm-cov-blkr-2", "ch-dm-cov-blk-req", "u-outsider", "access", oldIso)
+    insertMessage.run("msg-dm-cov-blkr", "ch-dm-cov-blk-req", "u-outsider", "Blocked DM unread (req)", null, nowIso, 1)
+    insertSeq.run("ch-dm-cov-blk-req", 1)
+    sqlite.prepare(
+      `INSERT INTO community_friendship (id, requester_id, addressee_id, status, needs_owner_approval, blocker_id, created_at, updated_at, resolved_at)
+       VALUES (?, ?, ?, 'blocked', NULL, ?, ?, ?, ?)`,
+    ).run("fr-cov-blk-req", "b-cov-dm-blk-req", "u-outsider", "b-cov-dm-blk-req", oldIso, oldIso, oldIso)
+
     // Credentials (crk_ for b-main, cmk_ for mach-1 and mach-10)
     budgeted = createBudgetedD1(sqlite)
     const sharedDb = createDb(budgeted.d1)
@@ -471,9 +579,11 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
 
     machine1Bearer = "cmk_wave3_machine_1_secret_token_001"
     machine10Bearer = "cmk_wave3_machine_10_secret_token_010"
-    const [hash1, hash10] = await Promise.all([
+    machineCovBearer = "cmk_wave3_machine_cov_secret_token_099"
+    const [hash1, hash10, hashCov] = await Promise.all([
       queries.communityMachine.hashCredential(machine1Bearer),
       queries.communityMachine.hashCredential(machine10Bearer),
+      queries.communityMachine.hashCredential(machineCovBearer),
     ])
     sqlite.prepare(
       `INSERT INTO community_machine_credential (id, user_id, machine_id, credential_hash, do_name, created_at, last_used_at)
@@ -483,6 +593,10 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       `INSERT INTO community_machine_credential (id, user_id, machine_id, credential_hash, do_name, created_at, last_used_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
     ).run("cmkid-10", "u-bob", "mach-10", hash10, "do-mach-10", oldIso, nowIso)
+    sqlite.prepare(
+      `INSERT INTO community_machine_credential (id, user_id, machine_id, credential_hash, do_name, created_at, last_used_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run("cmkid-cov", "u-resync-cov", "mach-cov", hashCov, "do-mach-cov", oldIso, nowIso)
 
     // Generic webhook (optional signing secret) for non-blocking waitUntil dispatch test
     webhookToken = "bwh_wave3_test_token_1234567890"
@@ -965,5 +1079,77 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     expect(rpcs10).toBe(rpcs1)
     expect(waves10).toBeLessThanOrEqual(7)
     expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
+  })
+
+  it("3C coverage: POST /daemon/resync-wakes wakes all+mentions & allowed 1:1 DM unread while suppressing blocked 1:1 DMs", async () => {
+    budgeted.reset()
+    wsDoCalls = []
+    wsDoPayloads = []
+    const res = await postDaemonResyncWakes(
+      new NextRequest("http://localhost:3000/api/community/daemon/resync-wakes", {
+        method: "POST",
+        headers: { authorization: `Bearer ${machineCovBearer}` },
+      }),
+    )
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { attempted: number; markedBotIds: string[] }
+    // Exactly 2 bots wake (b-cov-policy via all+mentions + b-cov-dm-ok via allowed 1:1 DM);
+    // both bidirectionally blocked 1:1 DM bots MUST NOT wake.
+    expect(body.attempted).toBe(2)
+    expect(body.markedBotIds).toEqual([])
+    const wakeForwards = wsDoPayloads.filter((p) => p.url.includes("/forward-agent-wake"))
+    expect(wakeForwards).toHaveLength(2)
+    const wokenBots = wakeForwards
+      .map((p) => (JSON.parse(p.body) as { botUserId?: string; agentId?: string }).agentId ?? (JSON.parse(p.body) as { botUserId?: string }).botUserId)
+      .sort()
+    expect(wokenBots).toEqual(["b-cov-dm-ok", "b-cov-policy"])
+    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
+  })
+
+  it("3C coverage: GET /schedule/events resolves DM, blocked-DM, server-thread, group-DM-thread, and extra-server fallback refs", async () => {
+    budgeted.reset()
+    const res = await getScheduleEvents(
+      new NextRequest("http://localhost:3000/api/community/schedule/events", {
+        headers: humanHeaders("tok-schedrefs"),
+      }),
+    )
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      events: Array<{ id: string; sourceMessage: { status: string; ref: string | null } }>
+    }
+    const byId = new Map(body.events.map((e) => [e.id, e.sourceMessage]))
+    expect(byId.get("ev-ref-dm-ok")).toEqual(
+      expect.objectContaining({ status: "accessible", ref: "/.dm/alice#1001#1" }),
+    )
+    expect(byId.get("ev-ref-dm-blocked")).toEqual(
+      expect.objectContaining({ status: "inaccessible", ref: null }),
+    )
+    expect(byId.get("ev-ref-srv-thread")).toEqual(
+      expect.objectContaining({ status: "accessible", ref: "/studio#0042/general/#1#1" }),
+    )
+    expect(byId.get("ev-ref-gdm-thread")).toEqual(
+      expect.objectContaining({ status: "accessible", ref: "/.group/ch-gdm-sched/#1#1" }),
+    )
+    // Mixed DM + thread + server channels adds at most 1 batched wave for thread parent/DM block checks (still O(1))
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(6)
+    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
+
+    // Exercise resolveChannelRefsBatch extra-server fallback (thread row with serverId=null whose parent belongs to srv-1)
+    // and non-batch fallback query listOtherDmAccessMembers against real SQLite.
+    const db = createDb(budgeted.d1)
+    const fallbackRefs = await queries.communityBatchReads.resolveChannelRefsBatch(db, "u-alice", [
+      {
+        id: "ch-thread-null-srv",
+        name: null,
+        type: "thread",
+        serverId: null,
+        parentChannelId: "ch-gen",
+        parentMessageId: "msg-1",
+      },
+    ])
+    expect(fallbackRefs.get("ch-thread-null-srv")).toBe("/studio#0042/general/#1")
+
+    const dmPeers = await queries.communityDm.listOtherDmAccessMembers(db, "u-sched-refs", ["ch-dm-sched-ok"])
+    expect(dmPeers).toEqual([{ channelId: "ch-dm-sched-ok", userId: "u-alice" }])
   })
 })
