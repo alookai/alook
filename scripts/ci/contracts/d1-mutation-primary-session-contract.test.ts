@@ -14,6 +14,10 @@ const root = resolve(import.meta.dirname, "../../..")
 // not add primary D1 load. Any D1-writing POST/PUT/PATCH/DELETE must use
 // `getPrimaryDb()`.
 const NON_D1_WRITE_MUTATION_ALLOWLIST: Readonly<Record<string, string>> = {
+  "src/api/src/routes/bots/session.ts:POST:/:id/reset-session":
+    "Reads bot wake context and dispatches WS agent:reset (zero D1 writes)",
+  "src/api/src/routes/bots/session.ts:POST:/me/nap":
+    "Reads bot wake context and dispatches WS agent:nap (zero D1 writes)",
   "src/web/src/app/api/community/bots/[id]/reset-session/route.ts:POST":
     "Reads bot wake context and dispatches WS agent:reset (zero D1 writes)",
   "src/web/src/app/api/community/bots/me/nap/route.ts:POST":

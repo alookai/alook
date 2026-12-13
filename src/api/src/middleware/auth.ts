@@ -279,6 +279,11 @@ export function requireCookieHumanAuth(): MiddlewareHandler<AppEnv> {
       user: { isBot: false },
     })
     await next()
+    const varied = varyPrivateResponseByCredentials(c.res)
+    if (varied !== c.res) {
+      c.res = undefined
+      c.res = varied
+    }
   }
 }
 
