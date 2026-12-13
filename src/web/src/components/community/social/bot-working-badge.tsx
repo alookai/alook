@@ -42,8 +42,8 @@ export function BotWorkingBadgeView({
   const interactive = ownedByViewer && activeTaskCount > 0
 
   const badgeClasses = cn(
-    "inline-flex h-5 max-w-full shrink-0 self-center items-center gap-1.5 rounded-full border border-status-online/45 bg-status-online/12 px-2 text-xs font-semibold leading-none whitespace-nowrap text-foreground select-none",
-    interactive && "cursor-pointer pr-1.5 transition-colors duration-120 hover:border-status-online/70 hover:brightness-105 active:translate-y-px focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+    "inline-flex h-5 max-w-full shrink-0 self-center items-center gap-1 rounded-full border border-status-online/45 bg-status-online/12 px-1.5 text-xs font-semibold leading-none whitespace-nowrap text-foreground select-none",
+    interactive && "cursor-pointer pr-1 transition-colors duration-120 hover:border-status-online/70 hover:brightness-105 active:translate-y-px focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
     className,
   )
 
@@ -102,7 +102,7 @@ export function BotWorkingBadgeView({
         align={align}
         sideOffset={6}
         data-testid={tid.botWorkingPopover(botId)}
-        className="flex max-h-80 w-72 flex-col overflow-hidden rounded-xl border border-border bg-popover p-0 text-popover-foreground shadow-lg"
+        className="flex max-h-80 w-80 flex-col overflow-hidden rounded-xl border border-border bg-popover p-0 text-popover-foreground shadow-lg"
         onClick={(event) => { event.stopPropagation() }}
       >
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-muted/35 px-3 py-2">

@@ -135,7 +135,13 @@ const DmSidebarRow = memo(function DmSidebarRow({
         </span>
       </CommunityNavigationLink>
       {showBotWorkingBadge && dm.userId && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-1.5 z-10 flex items-center pl-13 pr-9">
+        <div
+          className={
+            unread.showDot || isPinned
+              ? "pointer-events-none absolute inset-x-0 bottom-1.5 z-10 flex items-center pl-13 pr-9"
+              : "pointer-events-none absolute inset-x-0 bottom-1.5 z-10 flex items-center pl-13 pr-2"
+          }
+        >
           <BotWorkingBadge
             userId={dm.userId}
             authorName={dm.name}

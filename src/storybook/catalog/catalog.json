@@ -10603,6 +10603,24 @@
       "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
     },
     {
+      "id": "web-business-botworkingbadge--all-four-surfaces-showcase",
+      "title": "Web/Business/BotWorkingBadge",
+      "name": "All Four Surfaces Showcase",
+      "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-botworkingbadge--bot-log-redesign-showcase",
+      "title": "Web/Business/BotWorkingBadge",
+      "name": "Bot Log Redesign Showcase",
+      "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-botworkingbadge--mobile-showcase",
+      "title": "Web/Business/BotWorkingBadge",
+      "name": "Mobile Showcase",
+      "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
+    },
+    {
       "id": "web-business-botworkingbadge--badge-and-redesigned-bot-log",
       "title": "Web/Business/BotWorkingBadge",
       "name": "Badge And Redesigned Bot Log",

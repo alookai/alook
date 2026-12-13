@@ -97,7 +97,12 @@ export function BotParallelTasksList({
                         {isWorking ? "working" : "idle"}
                       </span>
                       {task.model && (
-                        <span className="inline-flex h-4.5 max-w-44 items-center truncate rounded-full border border-border/70 bg-secondary/70 px-1.5 font-mono text-xs leading-none text-muted-foreground">
+                        <span
+                          className={cn(
+                            "inline-flex h-4.5 items-center truncate rounded-full border border-border/70 bg-secondary/70 px-1.5 font-mono text-xs leading-none text-muted-foreground",
+                            compact ? "max-w-36" : "max-w-44",
+                          )}
+                        >
                           {task.model}
                         </span>
                       )}
