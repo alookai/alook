@@ -9,7 +9,7 @@ import {
 import type { MiddlewareHandler } from "hono"
 import type { AppEnv } from "../types"
 
-function isCommunityMediaReadRequest(request: Request): boolean {
+export function isCommunityMediaReadRequest(request: Request): boolean {
   if (request.method !== "GET" && request.method !== "HEAD") return false
   const path = new URL(request.url).pathname
   if (!path.startsWith("/api/community/")) return false
@@ -21,17 +21,26 @@ function isCommunityMediaReadRequest(request: Request): boolean {
   )
 }
 
-function rejectUnknownCommunityContract(request: Request, independentActor = false): Response | null {
+export function rejectUnknownCommunityContract(
+  request: Request,
+  independentActor = false,
+): Response | null {
   const version = request.headers.get(COMMUNITY_CONTRACT_HEADER)
   const path = new URL(request.url).pathname
   if (!path.startsWith("/api/community/")) return null
   if (version === null && (independentActor || isCommunityMediaReadRequest(request))) return null
   return requestedCommunityContract(request.headers) === BUSINESS_SCHEMA_VERSION
     ? null
-    : Response.json({ error: "unsupported community contract", schemaVersion: BUSINESS_SCHEMA_VERSION }, { status: 400 })
+    : Response.json(
+        { error: "unsupported community contract", schemaVersion: BUSINESS_SCHEMA_VERSION },
+        { status: 400 },
+      )
 }
 
-async function protectCommunityJsonResponse(request: Request, response: Response): Promise<Response> {
+async function protectCommunityJsonResponse(
+  request: Request,
+  response: Response,
+): Promise<Response> {
   if (!new URL(request.url).pathname.startsWith("/api/community/")) return response
   const contentType = response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase()
   if (response.status !== 204 && contentType !== "application/json" && !contentType?.endsWith("+json")) {
@@ -46,23 +55,28 @@ async function protectCommunityJsonResponse(request: Request, response: Response
     if (!alreadyVersioned.success) {
       const raw = typeof body === "object" && body !== null && "error" in body ? body.error : undefined
       const message = typeof raw === "string" ? raw : "request failed"
-      const details = typeof body === "object" && body !== null && "details" in body && Array.isArray(body.details)
+      const details =
+        typeof body === "object"
+        && body !== null
+        && "details" in body
+        && Array.isArray(body.details)
         && body.details.every((detail) => typeof detail === "string")
-        ? body.details
-        : undefined
-      const code = response.status === 401
-        ? "unauthenticated"
-        : response.status === 404
-          ? "not_found"
-          : response.status === 403
-            ? message === "blocked" ? "blocked" : "not_allowed"
-            : response.status === 409
-              ? "idempotency_conflict"
-              : response.status === 429
-                ? "rate_limited"
-                : response.status >= 500
-                  ? "temporarily_unavailable"
-                  : "invalid_input"
+          ? body.details
+          : undefined
+      const code =
+        response.status === 401
+          ? "unauthenticated"
+          : response.status === 404
+            ? "not_found"
+            : response.status === 403
+              ? message === "blocked" ? "blocked" : "not_allowed"
+              : response.status === 409
+                ? "idempotency_conflict"
+                : response.status === 429
+                  ? "rate_limited"
+                  : response.status >= 500
+                    ? "temporarily_unavailable"
+                    : "invalid_input"
       result = new Response(
         JSON.stringify(
           schema.parse({
@@ -94,11 +108,41 @@ async function protectCommunityJsonResponse(request: Request, response: Response
   return result
 }
 
+export function varyPrivateResponseByCredentials(response: Response): Response {
+  const directives = response.headers.get("Cache-Control")?.split(",") ?? []
+  if (!directives.some((directive) => directive.split("=", 1)[0].trim().toLowerCase() === "private")) {
+    return response
+  }
+  const vary = response.headers.get("Vary")?.split(",").map((field) => field.trim()).filter(Boolean) ?? []
+  const fields = new Set(vary.map((field) => field.toLowerCase()))
+  if (fields.has("*")) return response
+  const missing = ["Cookie", "Authorization", COMMUNITY_BOT_ACTOR_HEADER].filter(
+    (field) => !fields.has(field.toLowerCase()),
+  )
+  if (missing.length === 0) return response
+  const result = new Response(response.body, response)
+  result.headers.set("Vary", [...vary, ...missing].join(", "))
+  return result
+}
+
+export const communityResponseMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
+  await next()
+  const nextRes = await protectCommunityJsonResponse(c.req.raw, c.res)
+  if (nextRes !== c.res) {
+    c.res = undefined
+    c.res = nextRes
+  }
+}
+
 export const communityContractMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
   const rejected = rejectUnknownCommunityContract(c.req.raw)
   if (rejected) {
     return await protectCommunityJsonResponse(c.req.raw, rejected)
   }
   await next()
-  c.res = await protectCommunityJsonResponse(c.req.raw, c.res)
+  const nextRes = await protectCommunityJsonResponse(c.req.raw, c.res)
+  if (nextRes !== c.res) {
+    c.res = undefined
+    c.res = nextRes
+  }
 }

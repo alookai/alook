@@ -20,8 +20,34 @@ export interface ApiEnv {
   RATE_LIMIT_MAX_MULTIPLIER?: string
 }
 
+export interface ApiHumanAuthContext {
+  userId: string
+  email: string
+  user: { isBot: boolean }
+}
+
+export type ApiCommunityActor =
+  | {
+      kind: "human"
+      userId: string
+      email: string
+      isBot?: boolean
+    }
+  | {
+      kind: "bot"
+      userId: string
+      ownerUserId: string
+      machineId: string
+      isActive: boolean
+      delegatedByUserId?: string
+    }
+
+export type ApiBotActor = Extract<ApiCommunityActor, { kind: "bot" }>
+
 export interface RequestVariables {
   requestId: string
+  humanAuth?: ApiHumanAuthContext
+  actor?: ApiCommunityActor
 }
 
 export interface AppEnv {

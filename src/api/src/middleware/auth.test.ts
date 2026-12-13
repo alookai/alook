@@ -1,0 +1,285 @@
+import { createHmac } from "node:crypto"
+import {
+  BUSINESS_SCHEMA_VERSION,
+  COMMUNITY_BOT_ACTOR_HEADER,
+  COMMUNITY_CONTRACT_HEADER,
+} from "@alook/shared"
+import { Hono } from "hono"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  API_SESSION_ACCOUNT_HEADER,
+  API_SESSION_ACCOUNT_MISMATCH_HEADER,
+} from "../services/session-auth"
+import type { ApiEnv, AppEnv } from "../types"
+
+const mockGetSessionWithUserByToken = vi.fn()
+const mockDeleteSessionById = vi.fn()
+const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
+const mockGetUserInternal = vi.fn()
+const mockGetBotBinding = vi.fn()
+const mockGetBotOwnedBy = vi.fn()
+
+vi.mock("../services/db", () => ({
+  getDb: vi.fn(() => ({ kind: "read-db" })),
+  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
+}))
+
+vi.mock("@alook/shared", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+  return {
+    ...actual,
+    withD1Retry: (op: () => unknown) => op(),
+    queries: {
+      ...actual.queries,
+      session: {
+        ...actual.queries.session,
+        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
+        deleteSessionById: (...args: unknown[]) => mockDeleteSessionById(...args),
+      },
+      communityMachine: {
+        ...actual.queries.communityMachine,
+        findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
+          mockFindActiveAgentRunnerKeyByBearer(...args),
+      },
+      user: {
+        ...actual.queries.user,
+        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
+      },
+      communityBot: {
+        ...actual.queries.communityBot,
+        getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
+        getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
+      },
+    },
+  }
+})
+
+import { requireCommunityActor, requireHumanAuth } from "./auth"
+import { communityResponseMiddleware } from "./community-contract"
+
+const SECRET = "auth-middleware-test-secret"
+const testEnv = {
+  DB: {} as D1Database,
+  BETTER_AUTH_SECRET: SECRET,
+} as ApiEnv
+
+function cookieFor(token: string): string {
+  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
+  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
+}
+
+function buildApp() {
+  return new Hono<AppEnv>()
+    .basePath("/api")
+    .use("/community/*", communityResponseMiddleware)
+    .get("/community/human-only", requireHumanAuth(), (c) => c.json(c.get("humanAuth")!, 200))
+    .get("/community/dual", requireCommunityActor(), (c) => c.json(c.get("actor")!, 200))
+    .get(
+      "/community/dual-inactive",
+      requireCommunityActor({ allowInactiveBot: true }),
+      (c) => c.json(c.get("actor")!, 200),
+    )
+}
+
+const VALID_CONTRACT = { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }
+
+describe("Hono community auth middleware", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockGetSessionWithUserByToken.mockResolvedValue({
+      sessionId: "sess_1",
+      userId: "user_1",
+      email: "alice@example.test",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      isBot: false,
+      deletedAt: null,
+    })
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
+      userId: "owner_1",
+      machineId: "machine_1",
+      agentId: "bot_1",
+    })
+    mockGetUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
+    mockGetBotBinding.mockResolvedValue({ machineId: "machine_1", isActive: true })
+  })
+
+  it("enforces human-only auth, contract header, Bearer al_ rejection, bot-actor rejection, and account mismatch", async () => {
+    const app = buildApp()
+
+    const botHeader = await app.request(
+      "https://alook.ai/api/community/human-only",
+      { headers: { [COMMUNITY_BOT_ACTOR_HEADER]: "bot_1" } },
+      testEnv,
+    )
+    expect(botHeader.status).toBe(403)
+    expect(mockGetSessionWithUserByToken).not.toHaveBeenCalled()
+
+    const bearerAl = await app.request(
+      "https://alook.ai/api/community/human-only",
+      { headers: { Authorization: "Bearer al_legacy" } },
+      testEnv,
+    )
+    expect(bearerAl.status).toBe(401)
+
+    const missingContract = await app.request(
+      "https://alook.ai/api/community/human-only",
+      { headers: { Cookie: cookieFor("tok_1") } },
+      testEnv,
+    )
+    expect(missingContract.status).toBe(400)
+    await expect(missingContract.json()).resolves.toEqual({
+      error: "unsupported community contract",
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    })
+
+    const mismatch = await app.request(
+      "https://alook.ai/api/community/human-only",
+      {
+        headers: {
+          ...VALID_CONTRACT,
+          Cookie: cookieFor("tok_1"),
+          [API_SESSION_ACCOUNT_HEADER]: "user_other",
+        },
+      },
+      testEnv,
+    )
+    expect(mismatch.status).toBe(409)
+    expect(mismatch.headers.get(API_SESSION_ACCOUNT_MISMATCH_HEADER)).toBe("1")
+
+    const ok = await app.request(
+      "https://alook.ai/api/community/human-only",
+      { headers: { ...VALID_CONTRACT, Cookie: cookieFor("tok_1") } },
+      testEnv,
+    )
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get(COMMUNITY_CONTRACT_HEADER)).toBe(String(BUSINESS_SCHEMA_VERSION))
+    expect(ok.headers.get("Cache-Control")).toBe("private, no-store, max-age=0")
+    await expect(ok.json()).resolves.toEqual({
+      userId: "user_1",
+      email: "alice@example.test",
+      user: { isBot: false },
+    })
+  })
+
+  it("clears cookies when an invalid bot or deleted session reaches human auth", async () => {
+    const app = buildApp()
+    mockGetSessionWithUserByToken.mockResolvedValueOnce({
+      sessionId: "sess_del",
+      userId: "user_del",
+      email: "del@example.test",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      isBot: false,
+      deletedAt: "2026-01-01T00:00:00.000Z",
+    })
+
+    const res = await app.request(
+      "https://alook.ai/api/community/human-only",
+      { headers: { ...VALID_CONTRACT, Cookie: cookieFor("tok_del") } },
+      testEnv,
+    )
+    expect(res.status).toBe(401)
+    expect(res.headers.getSetCookie().join(";")).toContain("better-auth.session_token=")
+    expect(mockDeleteSessionById).toHaveBeenCalledOnce()
+  })
+
+  it("admits Bearer crk_ bot actors without contract header, rejects wrong contract version and bot delegation, and preserves D1 503", async () => {
+    const app = buildApp()
+
+    const okNoContract = await app.request(
+      "https://alook.ai/api/community/dual",
+      { headers: { Authorization: "Bearer crk_valid" } },
+      testEnv,
+    )
+    expect(okNoContract.status).toBe(200)
+    await expect(okNoContract.json()).resolves.toEqual({
+      kind: "bot",
+      userId: "bot_1",
+      ownerUserId: "owner_1",
+      machineId: "machine_1",
+      isActive: true,
+    })
+
+    const badContract = await app.request(
+      "https://alook.ai/api/community/dual",
+      {
+        headers: {
+          Authorization: "Bearer crk_valid",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION - 1),
+        },
+      },
+      testEnv,
+    )
+    expect(badContract.status).toBe(400)
+
+    const crkWithBotHeader = await app.request(
+      "https://alook.ai/api/community/dual",
+      {
+        headers: {
+          Authorization: "Bearer crk_valid",
+          [COMMUNITY_BOT_ACTOR_HEADER]: "bot_2",
+        },
+      },
+      testEnv,
+    )
+    expect(crkWithBotHeader.status).toBe(403)
+
+    mockFindActiveAgentRunnerKeyByBearer.mockRejectedValueOnce(new Error("d1 blip"))
+    const transient503 = await app.request(
+      "https://alook.ai/api/community/dual",
+      { headers: { Authorization: "Bearer crk_valid" } },
+      testEnv,
+    )
+    expect(transient503.status).toBe(503)
+    expect(transient503.headers.get("Retry-After")).toBe("1")
+  })
+
+  it("supports inactive bot opt-in and human X-Alook-Bot-Actor delegation", async () => {
+    const app = buildApp()
+    mockGetBotBinding.mockResolvedValue({ machineId: "machine_1", isActive: false })
+
+    const rejectedInactive = await app.request(
+      "https://alook.ai/api/community/dual",
+      { headers: { Authorization: "Bearer crk_valid" } },
+      testEnv,
+    )
+    expect(rejectedInactive.status).toBe(401)
+
+    const allowedInactive = await app.request(
+      "https://alook.ai/api/community/dual-inactive",
+      { headers: { Authorization: "Bearer crk_valid" } },
+      testEnv,
+    )
+    expect(allowedInactive.status).toBe(200)
+    await expect(allowedInactive.json()).resolves.toMatchObject({
+      kind: "bot",
+      userId: "bot_1",
+      isActive: false,
+    })
+
+    mockGetBotOwnedBy.mockResolvedValueOnce({
+      id: "bot_owned",
+      machineId: "machine_1",
+      isActive: false,
+    })
+    const delegated = await app.request(
+      "https://alook.ai/api/community/dual-inactive",
+      {
+        headers: {
+          ...VALID_CONTRACT,
+          Cookie: cookieFor("tok_1"),
+          [COMMUNITY_BOT_ACTOR_HEADER]: "bot_owned",
+        },
+      },
+      testEnv,
+    )
+    expect(delegated.status).toBe(200)
+    await expect(delegated.json()).resolves.toEqual({
+      kind: "bot",
+      userId: "bot_owned",
+      ownerUserId: "user_1",
+      machineId: "machine_1",
+      isActive: false,
+      delegatedByUserId: "user_1",
+    })
+  })
+})

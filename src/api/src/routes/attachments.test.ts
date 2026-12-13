@@ -1,0 +1,432 @@
+import { createHmac } from "node:crypto"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { ApiEnv } from "../types"
+
+const mockR2Get = vi.fn()
+const mockR2Head = vi.fn()
+const mockGetReadableAttachmentById = vi.fn()
+const mockGetSessionWithUserByToken = vi.fn()
+const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
+const mockGetUserInternal = vi.fn()
+const mockGetBotBinding = vi.fn()
+
+vi.mock("../services/db", () => ({
+  getDb: vi.fn(() => ({ kind: "read-db" })),
+  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
+}))
+
+vi.mock("@alook/shared", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+  return {
+    ...actual,
+    withD1Retry: (op: () => unknown) => op(),
+    queries: {
+      ...actual.queries,
+      session: {
+        ...actual.queries.session,
+        getSessionWithUserByToken: (...args: unknown[]) => mockGetSessionWithUserByToken(...args),
+      },
+      communityAttachment: {
+        ...actual.queries.communityAttachment,
+        getReadableAttachmentById: (...args: unknown[]) => mockGetReadableAttachmentById(...args),
+      },
+      communityMachine: {
+        ...actual.queries.communityMachine,
+        findActiveAgentRunnerKeyByBearer: (...args: unknown[]) =>
+          mockFindActiveAgentRunnerKeyByBearer(...args),
+      },
+      user: {
+        ...actual.queries.user,
+        getUserInternal: (...args: unknown[]) => mockGetUserInternal(...args),
+      },
+      communityBot: {
+        ...actual.queries.communityBot,
+        getBotBinding: (...args: unknown[]) => mockGetBotBinding(...args),
+      },
+    },
+  }
+})
+
+import { app } from "../app"
+import { API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "../services/attachment-media"
+
+const SECRET = "attachments-route-test-secret"
+
+function humanCookie(token = "human_tok"): string {
+  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
+  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
+}
+
+function makeEnv(): ApiEnv {
+  return {
+    DB: {} as D1Database,
+    COMMUNITY_MEDIA: {
+      get: (...args: unknown[]) => mockR2Get(...args),
+      head: (...args: unknown[]) => mockR2Head(...args),
+    } as unknown as R2Bucket,
+    BETTER_AUTH_SECRET: SECRET,
+  } as ApiEnv
+}
+
+function persistedRow(over: Record<string, unknown> = {}) {
+  return {
+    id: "att_1",
+    uploaderId: "someone",
+    r2Key: "channel/c_row/uuid/a.png",
+    thumbnailR2Key: "channel/c_row/uuid/a.thumb.jpg",
+    filename: "a.png",
+    contentType: "image/png",
+    size: 10,
+    width: null,
+    height: null,
+    ...over,
+  }
+}
+
+function r2Object(over: Record<string, unknown> = {}, bytes: Uint8Array = new Uint8Array(10)) {
+  const copy = new Uint8Array(bytes.byteLength)
+  copy.set(bytes)
+  return {
+    body: new Response(copy).body,
+    size: copy.byteLength,
+    httpEtag: '"etag-v1"',
+    httpMetadata: {},
+    arrayBuffer: async () => copy.slice().buffer,
+    ...over,
+  }
+}
+
+describe("GET attachment download and thumbnail routes", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockGetSessionWithUserByToken.mockResolvedValue({
+      sessionId: "sess_1",
+      userId: "u1",
+      email: "u@test.local",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      isBot: false,
+      deletedAt: null,
+    })
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
+      userId: "o_1",
+      machineId: "m_1",
+      agentId: "bot_1",
+    })
+    mockGetUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
+    mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
+  })
+
+  it("does not handle POST /api/community/channels/:id/attachments (kept on web)", async () => {
+    const res = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments",
+      {
+        method: "POST",
+        headers: { Cookie: humanCookie() },
+      },
+      makeEnv(),
+    )
+    expect(res.status).toBe(404)
+  })
+
+  it("returns enumeration-safe 404 when unreadable or missing", async () => {
+    mockGetReadableAttachmentById.mockResolvedValue(null)
+    const res = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1",
+      { headers: { Authorization: "Bearer crk_abc" } },
+      makeEnv(),
+    )
+    expect(res.status).toBe(404)
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store")
+    await expect(res.json()).resolves.toEqual({ error: "attachment not found" })
+    expect(mockR2Get).not.toHaveBeenCalled()
+  })
+
+  it("serves human inline image with immutable cache, ETag, and strips Cookie from Vary", async () => {
+    mockGetReadableAttachmentById.mockResolvedValue(persistedRow())
+    mockR2Get.mockResolvedValue(r2Object())
+
+    const res = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1",
+      { headers: { Cookie: humanCookie() } },
+      makeEnv(),
+    )
+    expect(res.status).toBe(200)
+    expect(res.headers.get("Content-Type")).toBe("image/png")
+    expect(res.headers.get("Content-Disposition")).toBe("inline")
+    expect(res.headers.get("Cache-Control")).toBe(API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE)
+    expect(res.headers.get("ETag")).toBe('"etag-v1"')
+    expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(res.headers.get("Vary")).toContain("Authorization")
+    expect(res.headers.get("Vary")).not.toContain("Cookie")
+    expect(res.headers.get("Set-Cookie")).toBeNull()
+    expect(res.headers.get("X-Alook-Filename")).toBeNull()
+  })
+
+  it("returns 304 Not Modified on matching If-None-Match using Headers onlyIf", async () => {
+    mockGetReadableAttachmentById.mockResolvedValue(persistedRow())
+    mockR2Get.mockImplementationOnce(async (_key: string, options?: R2GetOptions) => {
+      expect(options?.onlyIf).toBeInstanceOf(Headers)
+      expect((options?.onlyIf as Headers).get("if-none-match")).toBe('"etag-v1"')
+      return { httpEtag: '"etag-v1"', size: 10, httpMetadata: {} }
+    })
+
+    const res = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1",
+      { headers: { Cookie: humanCookie(), "If-None-Match": '"etag-v1"' } },
+      makeEnv(),
+    )
+    expect(res.status).toBe(304)
+    expect(res.headers.get("ETag")).toBe('"etag-v1"')
+    expect(res.headers.get("Cache-Control")).toBe(API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE)
+    expect(res.headers.get("Vary")).toContain("Authorization")
+    expect(res.body).toBeNull()
+  })
+
+  it("serves bot raw download with RFC 5987 X-Alook-Filename and ignores Range", async () => {
+    const bytes = Uint8Array.from({ length: 10 }, (_, idx) => idx)
+    mockGetReadableAttachmentById.mockResolvedValue(
+      persistedRow({ filename: "€€.mp4", contentType: "video/mp4" }),
+    )
+    mockR2Get.mockResolvedValue(r2Object({}, bytes))
+
+    const res = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1",
+      { headers: { Authorization: "Bearer crk_abc", Range: "bytes=2-4" } },
+      makeEnv(),
+    )
+    expect(res.status).toBe(200)
+    expect(mockR2Get).toHaveBeenCalledWith("channel/c_row/uuid/a.png")
+    expect(decodeURIComponent(res.headers.get("X-Alook-Filename")!)).toBe("€€.mp4")
+    expect(res.headers.get("Content-Range")).toBeNull()
+    expect(res.headers.get("Cache-Control")).toBeNull()
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(bytes)
+  })
+
+  it("serves human audio/video 206 byte ranges with 4 MiB cap, HEAD fallback, and 416 errors", async () => {
+    const bytes = Uint8Array.from({ length: 10 }, (_, idx) => idx)
+    mockGetReadableAttachmentById.mockResolvedValue(
+      persistedRow({ filename: "clip.mp4", contentType: "video/mp4", size: 10 }),
+    )
+    mockR2Get.mockImplementationOnce(async (_key: string, options?: R2GetOptions) => {
+      const range = options?.range as { offset: number; length: number }
+      return r2Object({}, bytes.slice(range.offset, range.offset + range.length))
+    })
+
+    const res206 = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1",
+      { headers: { Cookie: humanCookie(), Range: "bytes=2-5" } },
+      makeEnv(),
+    )
+    expect(res206.status).toBe(206)
+    expect(res206.headers.get("Content-Range")).toBe("bytes 2-5/10")
+    expect(res206.headers.get("Content-Length")).toBe("4")
+    expect(res206.headers.get("Accept-Ranges")).toBe("bytes")
+    expect(new Uint8Array(await res206.arrayBuffer())).toEqual(bytes.slice(2, 6))
+
+    const res416 = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1",
+      { headers: { Cookie: humanCookie(), Range: "bytes=99-" } },
+      makeEnv(),
+    )
+    expect(res416.status).toBe(416)
+    expect(res416.headers.get("Cache-Control")).toBe("private, no-store")
+    expect(res416.headers.get("Content-Range")).toBe("bytes */10")
+
+    mockGetReadableAttachmentById.mockResolvedValue(
+      persistedRow({ filename: "clip.mov", contentType: "video/quicktime", size: null }),
+    )
+    mockR2Head.mockResolvedValueOnce({ size: 10 })
+    mockR2Get.mockResolvedValueOnce(r2Object({}, bytes.slice(4, 7)))
+    const resHead = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1",
+      { headers: { Cookie: humanCookie(), Range: "bytes=4-6" } },
+      makeEnv(),
+    )
+    expect(resHead.status).toBe(206)
+    expect(mockR2Head).toHaveBeenCalledWith("channel/c_row/uuid/a.png")
+    expect(resHead.headers.get("Content-Range")).toBe("bytes 4-6/10")
+  })
+
+  it("serves sandboxed HTML preview for human callers and validates type, size, and viewport units", async () => {
+    mockGetReadableAttachmentById.mockResolvedValue(
+      persistedRow({ filename: "doc.html", contentType: "text/html", size: 64 }),
+    )
+    mockR2Get.mockResolvedValueOnce(
+      r2Object({}, new TextEncoder().encode("<!doctype html><html><body>Hello</body></html>")),
+    )
+
+    const preview = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1?preview=html&v=1",
+      { headers: { Cookie: humanCookie() } },
+      makeEnv(),
+    )
+    expect(preview.status).toBe(200)
+    expect(preview.headers.get("Content-Type")).toBe("text/html; charset=utf-8")
+    expect(preview.headers.get("Content-Security-Policy")).toContain("sandbox allow-scripts")
+    expect(preview.headers.get("Referrer-Policy")).toBe("no-referrer")
+    expect(await preview.text()).toContain("alook-html-ready")
+
+    mockGetReadableAttachmentById.mockResolvedValue(
+      persistedRow({ filename: "photo.png", contentType: "image/png", size: 64 }),
+    )
+    const unsupported = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1?preview=html",
+      { headers: { Cookie: humanCookie() } },
+      makeEnv(),
+    )
+    expect(unsupported.status).toBe(415)
+    expect(unsupported.headers.get("Cache-Control")).toBe("private, no-store")
+
+    mockGetReadableAttachmentById.mockResolvedValue(
+      persistedRow({ filename: "vh.html", contentType: "text/html", size: 64 }),
+    )
+    mockR2Get.mockResolvedValueOnce(
+      r2Object({}, new TextEncoder().encode("<style>body{height:100vh}</style>")),
+    )
+    const vhRejected = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1?preview=html",
+      { headers: { Cookie: humanCookie() } },
+      makeEnv(),
+    )
+    expect(vhRejected.status).toBe(422)
+    expect(vhRejected.headers.get("Cache-Control")).toBe("private, no-store")
+  })
+
+  it("streams attachments over 8 MiB and cancels locked reader on request abort", async () => {
+    const largeSize = 9 * 1024 * 1024
+    const cancel = vi.fn()
+    const arrayBuffer = vi.fn(async () => new ArrayBuffer(0))
+    mockGetReadableAttachmentById.mockResolvedValue(
+      persistedRow({ filename: "movie.mp4", contentType: "video/mp4", size: largeSize }),
+    )
+    mockR2Get.mockResolvedValueOnce(
+      r2Object({
+        size: largeSize,
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array([1, 2, 3]))
+          },
+          cancel,
+        }),
+        arrayBuffer,
+      }),
+    )
+
+    const ac = new AbortController()
+    const res = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1",
+      { headers: { Cookie: humanCookie() }, signal: ac.signal },
+      makeEnv(),
+    )
+    expect(res.status).toBe(200)
+    expect(arrayBuffer).not.toHaveBeenCalled()
+    const reader = res.body!.getReader()
+    expect((await reader.read()).value).toEqual(new Uint8Array([1, 2, 3]))
+    ac.abort()
+    expect((await reader.read()).done).toBe(true)
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
+  it("serves thumbnail bytes, 304 Not Modified, 404 when absent, 502 on missing R2, and 499 on abort", async () => {
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff])
+    mockGetReadableAttachmentById.mockResolvedValue(persistedRow())
+    mockR2Get.mockResolvedValueOnce(r2Object({ httpEtag: '"thumb-v1"' }, jpeg))
+
+    const ok = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1/thumbnail",
+      { headers: { Cookie: humanCookie() } },
+      makeEnv(),
+    )
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get("Content-Type")).toBe("image/jpeg")
+    expect(ok.headers.get("Content-Disposition")).toBe("inline")
+    expect(ok.headers.get("Cache-Control")).toBe(API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE)
+    expect(ok.headers.get("ETag")).toBe('"thumb-v1"')
+    expect(ok.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(ok.headers.get("Vary")).toContain("Authorization")
+    expect(new Uint8Array(await ok.arrayBuffer())).toEqual(jpeg)
+
+    mockR2Get.mockResolvedValueOnce({ httpEtag: '"thumb-v1"', size: 3, httpMetadata: {} })
+    const notMod = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1/thumbnail",
+      { headers: { Cookie: humanCookie(), "If-None-Match": '"thumb-v1"' } },
+      makeEnv(),
+    )
+    expect(notMod.status).toBe(304)
+    expect(notMod.headers.get("ETag")).toBe('"thumb-v1"')
+
+    mockGetReadableAttachmentById.mockResolvedValueOnce(persistedRow({ thumbnailR2Key: null }))
+    const noThumb = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1/thumbnail",
+      { headers: { Cookie: humanCookie() } },
+      makeEnv(),
+    )
+    expect(noThumb.status).toBe(404)
+    expect(noThumb.headers.get("Cache-Control")).toBe("private, no-store")
+
+    mockGetReadableAttachmentById.mockResolvedValueOnce(persistedRow())
+    mockR2Get.mockResolvedValueOnce(null)
+    const missingR2 = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1/thumbnail",
+      { headers: { Cookie: humanCookie() } },
+      makeEnv(),
+    )
+    expect(missingR2.status).toBe(502)
+
+    mockGetReadableAttachmentById.mockResolvedValueOnce(persistedRow())
+    const preAborted = new AbortController()
+    preAborted.abort()
+    const aborted = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1/thumbnail",
+      { headers: { Cookie: humanCookie() }, signal: preAborted.signal },
+      makeEnv(),
+    )
+    expect(aborted.status).toBe(499)
+    expect(aborted.headers.get("Cache-Control")).toBe("private, no-store")
+  })
+
+  it("cancels unconsumed R2 body streams on HEAD requests for download and thumbnail without buffering", async () => {
+    const downloadCancel = vi.fn(async () => undefined)
+    const downloadArrayBuffer = vi.fn(async () => new ArrayBuffer(0))
+    mockGetReadableAttachmentById.mockResolvedValue(persistedRow())
+    mockR2Get.mockResolvedValueOnce(
+      r2Object({
+        body: new ReadableStream({ cancel: downloadCancel }),
+        arrayBuffer: downloadArrayBuffer,
+      }),
+    )
+
+    const headDownload = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1",
+      { method: "HEAD", headers: { Cookie: humanCookie() } },
+      makeEnv(),
+    )
+    expect(headDownload.status).toBe(200)
+    expect(headDownload.headers.get("Content-Type")).toBe("image/png")
+    expect(headDownload.headers.get("Content-Length")).toBe("10")
+    expect(headDownload.headers.get("ETag")).toBe('"etag-v1"')
+    expect(downloadCancel).toHaveBeenCalledOnce()
+    expect(downloadArrayBuffer).not.toHaveBeenCalled()
+
+    const thumbCancel = vi.fn(async () => undefined)
+    const thumbArrayBuffer = vi.fn(async () => new ArrayBuffer(0))
+    mockR2Get.mockResolvedValueOnce(
+      r2Object({
+        httpEtag: '"thumb-head"',
+        body: new ReadableStream({ cancel: thumbCancel }),
+        arrayBuffer: thumbArrayBuffer,
+      }),
+    )
+
+    const headThumb = await app.request(
+      "https://alook.ai/api/community/channels/c1/attachments/att_1/thumbnail",
+      { method: "HEAD", headers: { Cookie: humanCookie() } },
+      makeEnv(),
+    )
+    expect(headThumb.status).toBe(200)
+    expect(headThumb.headers.get("Content-Type")).toBe("image/jpeg")
+    expect(headThumb.headers.get("ETag")).toBe('"thumb-head"')
+    expect(thumbCancel).toHaveBeenCalledOnce()
+    expect(thumbArrayBuffer).not.toHaveBeenCalled()
+  })
+})

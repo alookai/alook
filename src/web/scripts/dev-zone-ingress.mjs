@@ -8,24 +8,79 @@ export const ZONE_BACKENDS = Object.freeze({
 })
 
 export const BLOG_ROUTE_PREFIXES = Object.freeze(["/blog", "/og/blog", "/guides", "/tutorials", "/usecases"])
-export const API_EXACT_ROUTES = Object.freeze(["/api/health"])
+export const API_EXACT_ROUTES = Object.freeze([
+  "/api/health",
+  "/api/community/users/me/read-state",
+  "/api/community/servers/channels",
+])
 export const API_ROUTE_PREFIXES = Object.freeze([])
+export const API_READ_PATTERNS = Object.freeze([
+  /^\/api\/community\/channels\/[^/]+\/attachments\/[^/]+(?:\/thumbnail)?$/,
+])
 
-export function selectZone(pathname) {
+const API_WS_EXCLUDED_PATH = "/api/ws/token"
+const API_DAEMON_EXCLUDED_PATH = "/api/daemon/latest-version"
+
+function normalizeZoneOptions(methodOrOptions) {
+  if (typeof methodOrOptions === "string") {
+    return { method: methodOrOptions.toUpperCase(), upgrade: false }
+  }
+  if (typeof methodOrOptions === "object" && methodOrOptions !== null) {
+    return {
+      method: typeof methodOrOptions.method === "string" ? methodOrOptions.method.toUpperCase() : "GET",
+      upgrade: Boolean(methodOrOptions.upgrade),
+    }
+  }
+  return { method: "GET", upgrade: false }
+}
+
+export function selectZone(pathname, methodOrOptions) {
+  const { method, upgrade } = normalizeZoneOptions(methodOrOptions)
+  const isReadMethod = method === "GET" || method === "HEAD"
+
   if (
-    API_EXACT_ROUTES.includes(pathname)
-    || API_ROUTE_PREFIXES.some((prefix) => pathname.startsWith(prefix))
+    upgrade
+    && (pathname === "/api/ws" || pathname.startsWith("/api/ws/"))
+    && pathname !== API_WS_EXCLUDED_PATH
   ) {
     return "api"
   }
+
+  if (
+    (pathname === "/api/daemon" || pathname.startsWith("/api/daemon/"))
+    && pathname !== API_DAEMON_EXCLUDED_PATH
+  ) {
+    return "api"
+  }
+
+  if (
+    isReadMethod
+    && (
+      API_EXACT_ROUTES.includes(pathname)
+      || API_ROUTE_PREFIXES.some((prefix) => pathname.startsWith(prefix))
+      || API_READ_PATTERNS.some((pattern) => pattern.test(pathname))
+    )
+  ) {
+    return "api"
+  }
+
   return BLOG_ROUTE_PREFIXES.some((prefix) => pathname.startsWith(prefix))
     ? "blog"
     : "main"
 }
 
-function targetForRequest(requestUrl, backends) {
-  const pathname = new URL(requestUrl ?? "/", "http://dev.alook.local").pathname
-  const zone = selectZone(pathname)
+export function selectZoneForRequest(request, options = {}) {
+  const pathname = new URL(request.url ?? "/", "http://dev.alook.local").pathname
+  const method = request.method ?? "GET"
+  const upgrade =
+    options.upgrade !== undefined
+      ? Boolean(options.upgrade)
+      : request.headers?.upgrade?.toLowerCase() === "websocket"
+  return selectZone(pathname, { method, upgrade })
+}
+
+function targetForRequest(request, backends, options = {}) {
+  const zone = selectZoneForRequest(request, options)
   return backends[zone] ?? backends.main
 }
 
@@ -77,7 +132,7 @@ export function createZoneIngress({
       }
     }
     if (request.destroyed || response.destroyed) return
-    const target = targetForRequest(request.url, backends)
+    const target = targetForRequest(request, backends, { upgrade: false })
     const proxy = http.request({
       hostname: target.hostname,
       port: target.port,
@@ -109,7 +164,7 @@ export function createZoneIngress({
     upgrades.own(socket)
     const pathname = new URL(request.url ?? "/", "http://dev.alook.local").pathname
     const target = wsBackend && (pathname === "/api/ws" || pathname.startsWith("/api/ws/"))
-      ? wsBackend : targetForRequest(request.url, backends)
+      ? wsBackend : targetForRequest(request, backends)
     const proxy = http.request({
       hostname: target.hostname,
       port: target.port,

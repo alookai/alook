@@ -36,3 +36,34 @@ export async function getValidSessionByIdForUser(db: Database, id: string, userI
     .limit(1);
   return row ?? null;
 }
+
+export async function getSessionWithUserByToken(
+  db: Database,
+  token: string,
+): Promise<{
+  sessionId: string;
+  userId: string;
+  email: string;
+  expiresAt: string;
+  isBot: boolean;
+  deletedAt: string | null;
+} | null> {
+  const [row] = await db
+    .select({
+      sessionId: session.id,
+      userId: session.userId,
+      email: user.email,
+      expiresAt: session.expiresAt,
+      isBot: user.isBot,
+      deletedAt: user.deletedAt,
+    })
+    .from(session)
+    .innerJoin(user, eq(user.id, session.userId))
+    .where(eq(session.token, token))
+    .limit(1);
+  return row ?? null;
+}
+
+export async function deleteSessionById(db: Database, sessionId: string): Promise<void> {
+  await db.delete(session).where(eq(session.id, sessionId));
+}

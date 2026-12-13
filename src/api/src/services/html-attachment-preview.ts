@@ -1,0 +1,590 @@
+import { isHtmlPreviewFile, MAX_HTML_PREVIEW_BYTES } from "@alook/shared/html-preview"
+import { API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "./attachment-media"
+import { contentDisposition } from "./content-disposition"
+import { withR2Retry } from "./r2-retry"
+
+const MAX_SELECTION_QUOTE_CHARS = 1_000
+
+export const API_HTML_PREVIEW_SANDBOX = "allow-scripts allow-forms"
+
+export const API_HTML_PREVIEW_CSP = [
+  `sandbox ${API_HTML_PREVIEW_SANDBOX}`,
+  "default-src 'none'",
+  "script-src https: 'unsafe-inline' 'unsafe-eval'",
+  "style-src https: 'unsafe-inline'",
+  "img-src https: data: blob:",
+  "font-src https: data:",
+  "connect-src 'none'",
+  "media-src https: data: blob:",
+  "object-src 'none'",
+  "frame-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'self'",
+].join("; ")
+
+export class ApiHtmlPreviewValidationError extends Error {}
+
+export interface ApiHtmlPreviewAttachmentRow {
+  filename: string
+  contentType: string | null
+  size: number | null
+  r2Key: string
+}
+
+export async function readHtmlPreview(
+  body: ReadableStream<Uint8Array>,
+  signal?: AbortSignal,
+): Promise<string> {
+  const reader = body.getReader()
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false })
+  function decode(value?: Uint8Array, stream = false) {
+    try {
+      return decoder.decode(value, { stream })
+    } catch {
+      throw new ApiHtmlPreviewValidationError("HTML must use UTF-8")
+    }
+  }
+  let size = 0
+  let html = ""
+  let finished = false
+  const abort = () => {
+    void reader.cancel().catch(() => undefined)
+  }
+  signal?.addEventListener("abort", abort, { once: true })
+  try {
+    while (true) {
+      signal?.throwIfAborted()
+      const { done, value } = await reader.read()
+      signal?.throwIfAborted()
+      if (done) {
+        finished = true
+        break
+      }
+      size += value.byteLength
+      if (size > MAX_HTML_PREVIEW_BYTES) {
+        throw new ApiHtmlPreviewValidationError("HTML exceeds the preview limit")
+      }
+      html += decode(value, true)
+    }
+    html += decode()
+    if (!html.trim() || html.includes("\0")) {
+      throw new ApiHtmlPreviewValidationError("Invalid HTML document")
+    }
+    return html
+  } finally {
+    signal?.removeEventListener("abort", abort)
+    if (!finished) await reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+  }
+}
+
+const CSS_SOURCE = /<!--[\s\S]*?(?:-->|$)|<style\b[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))/gi
+const VIEWPORT_HEIGHT = /(?<![\w.+/])(?:\d+(?:\.\d+)?|\.\d+)[sld]?vh(?![\w-])/i
+
+const BASE_CSS = 'html{background:transparent;color:var(--foreground);font-family:var(--font-sans,system-ui);font-size:15px;line-height:1.6;color-scheme:light dark;overscroll-behavior:auto;scrollbar-width:none;-ms-overflow-style:none}body{margin:0;background:transparent;scrollbar-width:none;-ms-overflow-style:none}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;width:0;height:0}code,pre,kbd,samp{font-family:var(--font-mono,monospace)}:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}table[data-alook-overflow-x="table"]{display:block!important;max-width:100%!important;min-width:0!important;overflow-x:auto!important;box-sizing:border-box;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}[data-alook-overflow-x="container"]{max-width:100%!important;min-width:0!important;overflow-x:auto!important;box-sizing:border-box;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}[data-alook-overflow-x]{scrollbar-width:thin;scrollbar-color:color-mix(in oklab,currentColor 24%,transparent) transparent}[data-alook-overflow-x]::-webkit-scrollbar{height:8px;width:8px}[data-alook-overflow-x]::-webkit-scrollbar-track,[data-alook-overflow-x]::-webkit-scrollbar-corner{background:transparent}[data-alook-overflow-x]::-webkit-scrollbar-thumb{border-radius:9999px;border:2px solid transparent;background-clip:content-box;background-color:color-mix(in oklab,currentColor 24%,transparent)}'
+
+const BOOTSTRAP = String.raw`(() => {
+  const framed = window.parent !== window;
+  const themeStyle = document.getElementById("alook-preview-theme");
+  const fontStyle = document.getElementById("alook-preview-fonts");
+  const darkQuery = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  const MAX_SELECTION_CHARS = ${MAX_SELECTION_QUOTE_CHARS};
+  const OVERFLOW_EPSILON = 2;
+  const MAX_OVERFLOW_SCAN = 500;
+  const BLOCK_OVERFLOW_DISPLAY = { block: 1, "flow-root": 1, flex: 1, "inline-flex": 1, grid: 1, "inline-grid": 1, "list-item": 1 };
+  const SKIP_CONTAINER_TAG = { TABLE: 1, THEAD: 1, TBODY: 1, TFOOT: 1, TR: 1, TD: 1, TH: 1, CAPTION: 1, COLGROUP: 1, COL: 1, SVG: 1, IMG: 1, CANVAS: 1, VIDEO: 1, AUDIO: 1, IFRAME: 1, SCRIPT: 1, STYLE: 1, INPUT: 1, TEXTAREA: 1, SELECT: 1, BUTTON: 1 };
+  const overflowNeededWidths = typeof WeakMap === "function" ? new WeakMap() : null;
+  let lastHeight = 0;
+  let lastScrollTop = -1;
+  let lastScrollHeight = -1;
+  let lastClientHeight = -1;
+  let lastColorScheme = "";
+  let lastSelectionKey = "";
+  let pending = false;
+  let scrollPending = false;
+  let selectionPending = false;
+  let selectionFrameId = 0;
+  function send(type, fields) {
+    if (framed) parent.postMessage({ type, ...fields }, "*");
+  }
+  function usedColorScheme() {
+    const root = document.documentElement;
+    if (!root) return "light";
+    const raw = typeof getComputedStyle === "function" ? String(getComputedStyle(root).colorScheme || "").trim().toLowerCase() : "";
+    if (!raw) return root.classList.contains("dark") ? "dark" : "light";
+    const tokens = raw.split(/\s+/);
+    const hasLight = tokens.includes("light");
+    const hasDark = tokens.includes("dark");
+    if (hasDark && !hasLight) return "dark";
+    if (hasLight && !hasDark) return "light";
+    if (hasLight && hasDark) return darkQuery && darkQuery.matches ? "dark" : "light";
+    return "light";
+  }
+  function reportColorScheme() {
+    if (!lastColorScheme) return;
+    const colorScheme = usedColorScheme();
+    if (colorScheme === lastColorScheme) return;
+    lastColorScheme = colorScheme;
+    send("alook-html-scheme", { colorScheme });
+  }
+  function hasTransparentBackground(element) {
+    const bg = element.style.getPropertyValue("background");
+    if (bg === "transparent" && element.style.getPropertyPriority("background") === "important") return true;
+    const color = element.style.getPropertyValue("background-color");
+    const image = element.style.getPropertyValue("background-image");
+    return (color === "transparent" || color === "rgba(0, 0, 0, 0)")
+      && element.style.getPropertyPriority("background-color") === "important"
+      && (!image || image === "none" || image === "initial")
+      && (!image || element.style.getPropertyPriority("background-image") === "important");
+  }
+  function reportScroll() {
+    scrollPending = false;
+    const root = document.documentElement;
+    if (!root) return;
+    const scrollTop = Math.max(0, window.scrollY || root.scrollTop || 0);
+    const scrollHeight = Math.max(0, root.scrollHeight || 0);
+    const clientHeight = Math.max(0, root.clientHeight || window.innerHeight || 0);
+    if (scrollTop === lastScrollTop && scrollHeight === lastScrollHeight && clientHeight === lastClientHeight) return;
+    lastScrollTop = scrollTop;
+    lastScrollHeight = scrollHeight;
+    lastClientHeight = clientHeight;
+    send("alook-html-scroll", { scrollTop, scrollHeight, clientHeight });
+  }
+  function scheduleScroll() {
+    if (scrollPending) return;
+    scrollPending = true;
+    requestAnimationFrame(reportScroll);
+  }
+  function sliceSelectionSafely(value, maxUnits) {
+    if (value.length <= maxUnits) return value;
+    let end = maxUnits;
+    if (end > 0) {
+      const code = value.charCodeAt(end - 1);
+      if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+    }
+    return value.slice(0, end);
+  }
+  function normalizeSelectionText(raw) {
+    const normalized = String(raw || "").replace(/\r\n?/g, "\n").trim();
+    if (!normalized || MAX_SELECTION_CHARS <= 0) return "";
+    if (normalized.length <= MAX_SELECTION_CHARS) return normalized;
+    if (MAX_SELECTION_CHARS === 1) return sliceSelectionSafely(normalized, 1);
+    return sliceSelectionSafely(normalized, MAX_SELECTION_CHARS - 1).trimEnd() + "\u2026";
+  }
+  function nodeElement(node) {
+    if (!node) return null;
+    return node.nodeType === 1 ? node : node.parentElement || null;
+  }
+  function isFormControlElement(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = el.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "OPTION") return true;
+    if (el.isContentEditable) return true;
+    if (typeof el.getAttribute === "function") {
+      const ce = el.getAttribute("contenteditable");
+      if (ce === "" || ce === "true" || ce === "plaintext-only") return true;
+    }
+    return false;
+  }
+  function isInsideFormControl(node) {
+    let el = nodeElement(node);
+    while (el) {
+      if (isFormControlElement(el)) return true;
+      el = el.parentElement;
+    }
+    return false;
+  }
+  function isFormInputSelection(range) {
+    if (
+      isInsideFormControl(range.startContainer)
+      || isInsideFormControl(range.endContainer)
+      || isInsideFormControl(range.commonAncestorContainer)
+    ) {
+      return true;
+    }
+    if (
+      range.startContainer
+      && range.startContainer === range.endContainer
+      && range.startContainer.nodeType === 1
+      && range.startOffset < range.endOffset
+    ) {
+      const children = range.startContainer.childNodes;
+      for (let i = range.startOffset; i < range.endOffset && i < children.length; i += 1) {
+        if (isFormControlElement(children[i])) return true;
+      }
+    }
+    const active = document.activeElement;
+    if (active && isFormControlElement(active)) {
+      if (active.tagName === "INPUT" || active.tagName === "TEXTAREA") {
+        try {
+          if (typeof active.selectionStart === "number" && typeof active.selectionEnd === "number" && active.selectionStart !== active.selectionEnd) {
+            return true;
+          }
+        } catch {}
+      }
+      if (typeof range.intersectsNode === "function") {
+        try {
+          if (range.intersectsNode(active)) return true;
+        } catch {}
+      }
+    }
+    return false;
+  }
+  function extractSelectionRect(range) {
+    const bounding = typeof range.getBoundingClientRect === "function" ? range.getBoundingClientRect() : null;
+    if (
+      bounding
+      && Number.isFinite(bounding.top)
+      && Number.isFinite(bounding.left)
+      && Number.isFinite(bounding.right)
+      && Number.isFinite(bounding.bottom)
+      && bounding.width > 0
+      && bounding.height > 0
+    ) {
+      return {
+        top: bounding.top,
+        left: bounding.left,
+        right: bounding.right,
+        bottom: bounding.bottom,
+        width: bounding.width,
+        height: bounding.height,
+      };
+    }
+    if (typeof range.getClientRects !== "function") return null;
+    const rawRects = range.getClientRects();
+    let top = Infinity;
+    let left = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    let found = false;
+    for (let i = 0; i < rawRects.length; i += 1) {
+      const r = rawRects[i];
+      if (!r || !(r.width > 0 && r.height > 0)) continue;
+      if (!Number.isFinite(r.top) || !Number.isFinite(r.left) || !Number.isFinite(r.right) || !Number.isFinite(r.bottom)) continue;
+      found = true;
+      if (r.top < top) top = r.top;
+      if (r.left < left) left = r.left;
+      if (r.right > right) right = r.right;
+      if (r.bottom > bottom) bottom = r.bottom;
+    }
+    if (!found) return null;
+    return {
+      top,
+      left,
+      right,
+      bottom,
+      width: Math.max(0, right - left),
+      height: Math.max(0, bottom - top),
+    };
+  }
+  function emitEmptySelection(reason) {
+    if (!lastSelectionKey) return;
+    lastSelectionKey = "";
+    send("alook-html-selection", reason === "blur" ? { text: "", rect: null, reason: "blur" } : { text: "", rect: null });
+  }
+  function reportSelection() {
+    selectionPending = false;
+    selectionFrameId = 0;
+    const sel = typeof window.getSelection === "function" ? window.getSelection() : null;
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      emitEmptySelection("selection");
+      return;
+    }
+    let range = null;
+    for (let i = 0; i < sel.rangeCount; i += 1) {
+      const candidate = sel.getRangeAt(i);
+      if (candidate && !candidate.collapsed) {
+        range = candidate;
+        break;
+      }
+    }
+    if (!range || isFormInputSelection(range)) {
+      emitEmptySelection("selection");
+      return;
+    }
+    const text = normalizeSelectionText(sel.toString());
+    if (!text) {
+      emitEmptySelection("selection");
+      return;
+    }
+    const rect = extractSelectionRect(range);
+    if (!rect) {
+      emitEmptySelection("selection");
+      return;
+    }
+    const key = text + "|" + Math.round(rect.top) + "," + Math.round(rect.left) + "," + Math.round(rect.right) + "," + Math.round(rect.bottom);
+    if (key === lastSelectionKey) return;
+    lastSelectionKey = key;
+    send("alook-html-selection", { text, rect });
+  }
+  function scheduleSelection() {
+    if (selectionPending) return;
+    selectionPending = true;
+    selectionFrameId = requestAnimationFrame(reportSelection);
+  }
+  function handleWindowBlur() {
+    if (selectionPending) {
+      selectionPending = false;
+      if (selectionFrameId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(selectionFrameId);
+      selectionFrameId = 0;
+    }
+    emitEmptySelection("blur");
+  }
+  function isHorizontalScrollBox(el) {
+    if (!el || typeof getComputedStyle !== "function") return false;
+    const ox = getComputedStyle(el).overflowX;
+    return ox === "auto" || ox === "scroll";
+  }
+  function hasHorizontalScrollAncestor(el) {
+    let cur = el ? el.parentElement : null;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (cur.hasAttribute("data-alook-overflow-x") || isHorizontalScrollBox(cur)) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+  function getContentBoxMetrics(el) {
+    const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+    const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
+    const padLeft = cs ? (parseFloat(cs.paddingLeft) || 0) : 0;
+    const padRight = cs ? (parseFloat(cs.paddingRight) || 0) : 0;
+    const borderRight = cs ? (parseFloat(cs.borderRightWidth) || 0) : 0;
+    const boxWidth = el.clientWidth > 0 ? el.clientWidth : (rect ? rect.width : 0);
+    return {
+      width: Math.max(0, boxWidth - padLeft - padRight),
+      right: rect ? (rect.right - borderRight - padRight) : 0,
+    };
+  }
+  function restoreOverflowElement(el, viewportWidth) {
+    if (!overflowNeededWidths) return false;
+    const needed = overflowNeededWidths.get(el) || 0;
+    const sw = el.scrollWidth || 0;
+    const cw = el.clientWidth || 0;
+    if (cw > 0 && sw > cw + OVERFLOW_EPSILON) {
+      if (sw > needed) overflowNeededWidths.set(el, Math.ceil(sw));
+      return false;
+    }
+    const parent = el.parentElement;
+    const parentWidth = parent && parent !== document.documentElement ? getContentBoxMetrics(parent).width : viewportWidth;
+    const available = parentWidth > 0 && viewportWidth > 0 ? Math.min(parentWidth, viewportWidth) : (parentWidth || viewportWidth);
+    if (needed > 0 && available >= needed + OVERFLOW_EPSILON) {
+      el.removeAttribute("data-alook-overflow-x");
+      overflowNeededWidths.delete(el);
+      return true;
+    }
+    return false;
+  }
+  function containHorizontalOverflow() {
+    const root = document.documentElement;
+    const body = document.body;
+    if (!root || !body) return;
+    const viewportWidth = root.clientWidth || window.innerWidth || 0;
+    if (viewportWidth <= 0) return;
+    const scrollX = Math.max(0, window.scrollX || root.scrollLeft || 0);
+
+    const tables = body.getElementsByTagName("table");
+    for (let i = 0; i < tables.length; i += 1) {
+      const table = tables[i];
+      if (table.getAttribute("data-alook-overflow-x") === "table") {
+        restoreOverflowElement(table, viewportWidth);
+        continue;
+      }
+      if (hasHorizontalScrollAncestor(table)) continue;
+      const rect = typeof table.getBoundingClientRect === "function" ? table.getBoundingClientRect() : null;
+      const rectWidth = rect ? rect.width : 0;
+      const rectHeight = rect ? rect.height : 0;
+      const tableWidth = Math.max(table.scrollWidth || 0, rectWidth);
+      if (tableWidth <= 0 || (rect && rectWidth === 0 && rectHeight === 0)) continue;
+      const parent = table.parentElement;
+      const parentBox = parent && parent !== root ? getContentBoxMetrics(parent) : null;
+      const overflowsParentWidth = Boolean(parentBox && parentBox.width > 0 && tableWidth > parentBox.width + OVERFLOW_EPSILON);
+      const overflowsParentRight = Boolean(rect && parentBox && parentBox.right > 0 && rect.right > parentBox.right + OVERFLOW_EPSILON);
+      const overflowsViewport = tableWidth > viewportWidth + OVERFLOW_EPSILON
+        || Boolean(rect && rect.right + scrollX > viewportWidth + OVERFLOW_EPSILON);
+      if (overflowsParentWidth || overflowsParentRight || overflowsViewport) {
+        if (overflowNeededWidths) overflowNeededWidths.set(table, Math.ceil(tableWidth));
+        table.setAttribute("data-alook-overflow-x", "table");
+      }
+    }
+
+    const markedContainers = body.querySelectorAll('[data-alook-overflow-x="container"]');
+    for (let i = 0; i < markedContainers.length; i += 1) {
+      restoreOverflowElement(markedContainers[i], viewportWidth);
+    }
+
+    if ((root.scrollWidth || 0) <= viewportWidth + OVERFLOW_EPSILON) return;
+
+    let visited = 0;
+    function scanContainers(parent) {
+      if (visited >= MAX_OVERFLOW_SCAN) return;
+      const children = parent.children;
+      for (let i = 0; i < children.length && visited < MAX_OVERFLOW_SCAN; i += 1) {
+        const el = children[i];
+        visited += 1;
+        if (!el || SKIP_CONTAINER_TAG[el.tagName]) continue;
+        if (el.hasAttribute("data-alook-overflow-x")) continue;
+        const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
+        if (cs && (cs.overflowX === "auto" || cs.overflowX === "scroll")) continue;
+        scanContainers(el);
+        if (!cs || !BLOCK_OVERFLOW_DISPLAY[cs.display] || cs.overflowX !== "visible") continue;
+        if (cs.position === "fixed" || cs.position === "absolute") continue;
+        const cw = el.clientWidth || 0;
+        const sw = el.scrollWidth || 0;
+        if (cw > 0 && sw > cw + OVERFLOW_EPSILON) {
+          if (overflowNeededWidths) overflowNeededWidths.set(el, Math.ceil(sw));
+          el.setAttribute("data-alook-overflow-x", "container");
+        }
+      }
+    }
+    scanContainers(body);
+  }
+  function measure() {
+    pending = false;
+    if (!document.body) return;
+    reportColorScheme();
+    containHorizontalOverflow();
+    const root = document.documentElement;
+    const rootRect = root.getBoundingClientRect().height;
+    const measured = Math.ceil(root.scrollHeight > root.clientHeight ? Math.max(root.scrollHeight, rootRect) : Math.max(rootRect, document.body.scrollHeight));
+    const height = Math.max(80, Math.min(2000, measured));
+    if (height !== lastHeight) {
+      lastHeight = height;
+      send("alook-html-height", { height });
+    }
+    reportScroll();
+  }
+  function schedule() {
+    if (typeof document === "undefined" || !document.documentElement) return;
+    for (const element of [document.documentElement, document.body]) {
+      if (element && !hasTransparentBackground(element)) {
+        element.style.setProperty("background", "transparent", "important");
+      }
+    }
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(measure);
+  }
+  window.addEventListener("message", (event) => {
+    const data = event.data;
+    if (event.source !== parent || !data || typeof data !== "object") return;
+    if (data.type === "alook-html-clear-selection") {
+      if (selectionPending) {
+        selectionPending = false;
+        if (selectionFrameId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(selectionFrameId);
+        selectionFrameId = 0;
+      }
+      lastSelectionKey = "";
+      const sel = typeof window.getSelection === "function" ? window.getSelection() : null;
+      if (sel && typeof sel.removeAllRanges === "function") {
+        try { sel.removeAllRanges(); } catch {}
+      }
+      return;
+    }
+    if (data.type === "alook-html-scroll-to") {
+      if (typeof data.top === "number" && Number.isFinite(data.top)) {
+        const root = document.documentElement;
+        const max = Math.max(0, (root ? root.scrollHeight : 0) - (root ? root.clientHeight : window.innerHeight || 0));
+        const target = Math.max(0, Math.min(max, data.top));
+        if (typeof window.scrollTo === "function") window.scrollTo(window.scrollX || 0, target);
+        else if (root) root.scrollTop = target;
+        scheduleScroll();
+        scheduleSelection();
+      }
+      return;
+    }
+    if (data.type !== "alook-html-theme" || !data.variables || typeof data.variables !== "object") return;
+    let css = ":root{color-scheme:" + (data.dark ? "dark" : "light") + ";";
+    for (const key in data.variables) {
+      const value = data.variables[key];
+      if (/^--[a-z-]+$/.test(key) && typeof value === "string" && value.length > 0 && value.length < 1024 && !/[;{}<>]/.test(value)) css += key + ":" + value + "!important;";
+    }
+    themeStyle.textContent = css + "}";
+    if (fontStyle && typeof data.fontSheet === "string" && data.fontSheet.length <= 1500000) {
+      fontStyle.textContent = data.fontSheet;
+    }
+    document.documentElement.classList.toggle("dark", data.dark === true);
+    const colorScheme = usedColorScheme();
+    lastColorScheme = colorScheme;
+    send("alook-html-theme-applied", { colorScheme });
+    schedule();
+  });
+  if (darkQuery && typeof darkQuery.addEventListener === "function") darkQuery.addEventListener("change", reportColorScheme);
+  if (window.MutationObserver) new MutationObserver(schedule).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
+  window.addEventListener("scroll", () => { scheduleScroll(); scheduleSelection(); }, { passive: true });
+  window.addEventListener("resize", () => { schedule(); scheduleScroll(); scheduleSelection(); }, { passive: true });
+  document.addEventListener("scroll", scheduleSelection, { capture: true, passive: true });
+  document.addEventListener("selectionchange", scheduleSelection);
+  document.addEventListener("mouseup", scheduleSelection, { passive: true });
+  document.addEventListener("touchend", scheduleSelection, { passive: true });
+  window.addEventListener("blur", handleWindowBlur);
+  schedule();
+  send("alook-html-theme-request");
+  document.addEventListener("DOMContentLoaded", () => {
+    reportColorScheme();
+    send("alook-html-ready");
+    schedule();
+    if (window.ResizeObserver) {
+      const observer = new ResizeObserver(schedule);
+      observer.observe(document.documentElement);
+      observer.observe(document.body);
+    }
+  });
+  window.addEventListener("load", schedule);
+  document.addEventListener("load", schedule, true);
+})();`
+
+export function prepareHtmlPreview(html: string): string {
+  for (const [, sheet, doubleQuoted, singleQuoted, unquoted] of html.matchAll(CSS_SOURCE)) {
+    if (VIEWPORT_HEIGHT.test(sheet ?? doubleQuoted ?? singleQuoted ?? unquoted ?? "")) {
+      throw new ApiHtmlPreviewValidationError("Use content height instead of viewport height units")
+    }
+  }
+  const prefix = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${BASE_CSS}</style><style id="alook-preview-theme"></style><style id="alook-preview-fonts"></style><script>${BOOTSTRAP}</script>`
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html)
+  return doctype
+    ? html.slice(0, doctype[0].length) + prefix + html.slice(doctype[0].length)
+    : `<!doctype html>${prefix}${html}`
+}
+
+export async function serveSandboxedHtmlPreview(
+  req: Pick<Request, "signal">,
+  env: { COMMUNITY_MEDIA: Pick<R2Bucket, "get"> },
+  row: ApiHtmlPreviewAttachmentRow,
+): Promise<Response> {
+  if (!isHtmlPreviewFile(row.filename, row.contentType)) {
+    return Response.json({ error: "HTML preview unavailable" }, { status: 415 })
+  }
+  if (row.size !== null && row.size > MAX_HTML_PREVIEW_BYTES) {
+    return Response.json({ error: "HTML exceeds the preview limit" }, { status: 422 })
+  }
+  try {
+    const rawHtml = await withR2Retry(
+      async () => {
+        const object = await env.COMMUNITY_MEDIA.get(row.r2Key)
+        if (!object) return null
+        return await readHtmlPreview(object.body, req.signal)
+      },
+      { op: "get", retryNetworkLoss: true, signal: req.signal },
+    )
+    if (rawHtml === null) {
+      return Response.json({ error: "attachment storage unavailable" }, { status: 502 })
+    }
+    const html = prepareHtmlPreview(rawHtml)
+    return new Response(html, {
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Disposition": contentDisposition("inline", row.filename),
+        "Content-Security-Policy": API_HTML_PREVIEW_CSP,
+        "Cache-Control": API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+      },
+    })
+  } catch (error) {
+    if (error instanceof ApiHtmlPreviewValidationError) {
+      return Response.json({ error: error.message }, { status: 422 })
+    }
+    throw error
+  }
+}

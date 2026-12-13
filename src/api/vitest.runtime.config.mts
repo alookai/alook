@@ -8,19 +8,51 @@ function okStub(): Response {
   return Response.json({ ok: true })
 }
 
+const wsDoWorkerScript = `
+export default {
+  fetch(request) {
+    const url = new URL(request.url);
+    if (request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      server.accept();
+      server.send(JSON.stringify({
+        forwarded: true,
+        pathname: url.pathname,
+        search: url.search,
+        hasInternal: request.headers.has("X-Alook-Internal"),
+      }));
+      server.close(1000, "done");
+      return new Response(null, { status: 101, webSocket: client });
+    }
+    return Response.json({ ok: true });
+  },
+};
+`
+
 export default defineProject({
   plugins: [
     cloudflareTest({
       wrangler: { configPath: "./wrangler.toml" },
       miniflare: {
-        bindings: { TEST_MIGRATIONS: migrations },
+        bindings: {
+          TEST_MIGRATIONS: migrations,
+          BETTER_AUTH_SECRET: "api-runtime-test-secret",
+        },
         compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public", "enable_request_signal"],
         serviceBindings: {
-          WS_DO_WORKER: okStub,
           EMAIL_WORKER: okStub,
           ALOOK_PAGE_HOST: okStub,
           QUEUE_WORKER: okStub,
         },
+        workers: [
+          {
+            name: "alook-ws-do",
+            modules: true,
+            script: wsDoWorkerScript,
+            compatibilityDate: "2026-09-07",
+          },
+        ],
       },
     }),
   ],
