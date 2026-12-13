@@ -1,2 +1,10 @@
 export type { AppType } from "./app"
-export type { ApiEnv, ApiHealthResponse, AppEnv, RequestVariables } from "./types"
+export type {
+  ApiBotActor,
+  ApiCommunityActor,
+  ApiEnv,
+  ApiHealthResponse,
+  ApiHumanAuthContext,
+  AppEnv,
+  RequestVariables,
+} from "./types"

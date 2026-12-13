@@ -1,0 +1,318 @@
+import { createLogger } from "@alook/shared/logger"
+import { Hono } from "hono"
+import { requireCommunityActor } from "../middleware/auth"
+import {
+  API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
+  API_BUFFERED_ATTACHMENT_MAX_BYTES,
+  authorizeAttachment,
+  createAbortableStream,
+  isInlineAttachmentContentType,
+  isStoredMediaAttachment,
+  parseByteRange,
+  resolveMediaContentType,
+} from "../services/attachment-media"
+import { contentDisposition, encodeRfc5987 } from "../services/content-disposition"
+import { getPrimaryDb } from "../services/db"
+import { serveSandboxedHtmlPreview } from "../services/html-attachment-preview"
+import { getConditionalR2Object } from "../services/r2-conditional-media"
+import { withR2Retry } from "../services/r2-retry"
+import type { AppEnv } from "../types"
+
+const downloadLog = createLogger({ service: "community-attachments-download" })
+const thumbnailLog = createLogger({ service: "community-attachment-thumbnail-download" })
+
+type AttachmentLoadResult =
+  | { kind: "missing" }
+  | { kind: "not-modified"; etag: string | null }
+  | { kind: "aborted" }
+  | { kind: "body"; obj: R2ObjectBody; buffer: ArrayBuffer | null; etag: string | null }
+
+type ThumbnailLoadResult =
+  | { kind: "missing" }
+  | { kind: "not-modified"; etag: string | null }
+  | { kind: "aborted" }
+  | { kind: "body"; buffer: ArrayBuffer | null; etag: string | null }
+
+export const attachmentsRoutes = new Hono<AppEnv>()
+  .get("/:id/attachments/:attachmentId", requireCommunityActor(), async (c) => {
+    const attachmentId = c.req.param("attachmentId")
+    if (!attachmentId) {
+      return c.json({ error: "attachment not found" }, 404)
+    }
+
+    const isHead = c.req.method === "HEAD"
+    const actor = c.get("actor")!
+    const signal = c.req.raw.signal
+    try {
+      const db = getPrimaryDb(c.env.DB)
+      const authz = await authorizeAttachment(actor, db, attachmentId)
+      if (!authz.ok) {
+        return c.json({ error: "attachment not found" }, 404)
+      }
+      const row = authz.row
+      if (signal?.aborted) {
+        return new Response(null, { status: 499 })
+      }
+
+      if (actor.kind === "human" && c.req.query("preview") === "html") {
+        return await serveSandboxedHtmlPreview(c.req.raw, c.env, row)
+      }
+
+      const isStoredMedia = isStoredMediaAttachment(row.filename, row.contentType)
+      const requestedRange =
+        actor.kind === "human" && isStoredMedia ? c.req.header("range") ?? null : null
+
+      let knownSize = row.size
+      if (requestedRange && (!Number.isSafeInteger(knownSize) || (knownSize ?? -1) < 0)) {
+        const metadata = await withR2Retry(() => c.env.COMMUNITY_MEDIA.head(row.r2Key), {
+          op: "head",
+          retryNetworkLoss: true,
+          signal,
+        })
+        if (!metadata) {
+          return c.json({ error: "attachment storage unavailable" }, 502)
+        }
+        knownSize = metadata.size
+      }
+
+      const parsedRange =
+        requestedRange && knownSize !== null ? parseByteRange(requestedRange, knownSize) : null
+      if (requestedRange && !parsedRange) {
+        return new Response(null, {
+          status: 416,
+          headers: {
+            "Accept-Ranges": "bytes",
+            "Content-Range": `bytes */${knownSize ?? 0}`,
+          },
+        })
+      }
+
+      if (signal?.aborted) {
+        return new Response(null, { status: 499 })
+      }
+
+      const loaded = await withR2Retry<AttachmentLoadResult>(
+        async () => {
+          let obj: R2ObjectBody | null
+          let etag: string | null = null
+          if (parsedRange) {
+            obj = await c.env.COMMUNITY_MEDIA.get(row.r2Key, {
+              range: { offset: parsedRange.offset, length: parsedRange.length },
+            })
+            etag = obj?.httpEtag ?? null
+          } else {
+            const conditional = await getConditionalR2Object(
+              c.env.COMMUNITY_MEDIA,
+              row.r2Key,
+              c.req.raw.headers,
+              { maxRetries: 0, signal },
+            )
+            if (conditional.kind === "missing") return { kind: "missing" }
+            if (conditional.kind === "not-modified") {
+              return { kind: "not-modified", etag: conditional.etag }
+            }
+            obj = conditional.object
+            etag = conditional.etag
+          }
+
+          if (!obj) return { kind: "missing" }
+          if (signal?.aborted) {
+            await obj.body?.cancel?.().catch(() => undefined)
+            return { kind: "aborted" }
+          }
+          if (isHead) {
+            await obj.body?.cancel?.().catch(() => undefined)
+            return { kind: "body", obj, buffer: null, etag }
+          }
+          const expectedLength = parsedRange?.length ?? knownSize ?? row.size ?? obj.size
+          const shouldBuffer =
+            actor.kind === "bot"
+            || (typeof expectedLength === "number"
+              && expectedLength <= API_BUFFERED_ATTACHMENT_MAX_BYTES)
+          if (shouldBuffer) {
+            const buffer = await obj.arrayBuffer()
+            return { kind: "body", obj, buffer, etag }
+          }
+          return { kind: "body", obj, buffer: null, etag }
+        },
+        { op: "get", retryNetworkLoss: true, signal },
+      )
+
+      if (loaded.kind === "missing") {
+        return c.json({ error: "attachment storage unavailable" }, 502)
+      }
+      if (loaded.kind === "not-modified") {
+        const headers: Record<string, string> = {
+          "X-Content-Type-Options": "nosniff",
+        }
+        if (actor.kind === "human") {
+          headers["Cache-Control"] = API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE
+        }
+        if (loaded.etag) {
+          headers.ETag = loaded.etag
+        }
+        return new Response(null, { status: 304, headers })
+      }
+      if (loaded.kind === "aborted" || signal?.aborted) {
+        if (loaded.kind === "body" && loaded.buffer === null) {
+          await loaded.obj.body?.cancel?.().catch(() => undefined)
+        }
+        return new Response(null, { status: 499 })
+      }
+
+      const { obj, buffer, etag } = loaded
+      const storedContentType =
+        row.contentType || obj.httpMetadata?.contentType || "application/octet-stream"
+      const contentType = resolveMediaContentType(row.filename, storedContentType) ?? storedContentType
+
+      if (actor.kind === "bot") {
+        const size = row.size ?? obj.size
+        const headers: Record<string, string> = {
+          "Content-Type": contentType,
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": "sandbox; default-src 'none'",
+          "X-Alook-Filename": encodeRfc5987(row.filename),
+        }
+        if (typeof size === "number") headers["Content-Length"] = String(size)
+        if (etag) headers.ETag = etag
+        if (isHead) {
+          return new Response(null, { headers })
+        }
+        return new Response(buffer ?? (await obj.arrayBuffer()), { headers })
+      }
+
+      const isImage = isInlineAttachmentContentType(contentType)
+      const isMedia = contentType.startsWith("audio/") || contentType.startsWith("video/")
+      const size = knownSize ?? row.size ?? obj.size
+      const headers: Record<string, string> = {
+        "Content-Type": contentType,
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox; default-src 'none'; media-src 'self'; img-src 'self'",
+        "Content-Disposition":
+          isImage || isMedia ? "inline" : contentDisposition("attachment", row.filename),
+        "Cache-Control": API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
+        "Content-Length": String(parsedRange?.length ?? size),
+      }
+      if (isMedia) headers["Accept-Ranges"] = "bytes"
+      if (parsedRange) {
+        headers["Content-Range"] = `bytes ${parsedRange.offset}-${parsedRange.end}/${size}`
+      } else if (etag) {
+        headers.ETag = etag
+      }
+
+      if (isHead) {
+        return new Response(null, {
+          status: parsedRange ? 206 : 200,
+          headers,
+        })
+      }
+      if (buffer !== null) {
+        return new Response(buffer, {
+          status: parsedRange ? 206 : 200,
+          headers,
+        })
+      }
+      if (signal?.aborted) {
+        await obj.body?.cancel?.().catch(() => undefined)
+        return new Response(null, { status: 499 })
+      }
+      const body = obj.body ? createAbortableStream(obj.body, signal) : null
+      return new Response(body, {
+        status: parsedRange ? 206 : 200,
+        headers,
+      })
+    } catch (err) {
+      if (signal?.aborted) {
+        return new Response(null, { status: 499 })
+      }
+      downloadLog.error("attachment_route_failure", {
+        route: "channels/[id]/attachments/[attachmentId]",
+        actorKind: actor.kind,
+        userId: actor.userId,
+        cause: err instanceof Error ? err.stack ?? err.message : String(err),
+      })
+      return c.json({ error: "internal error", code: "internal" }, 500)
+    }
+  })
+  .get("/:id/attachments/:attachmentId/thumbnail", requireCommunityActor(), async (c) => {
+    const attachmentId = c.req.param("attachmentId")
+    if (!attachmentId) {
+      return c.json({ error: "attachment not found" }, 404)
+    }
+
+    const isHead = c.req.method === "HEAD"
+    const actor = c.get("actor")!
+    const signal = c.req.raw.signal
+    try {
+      const authz = await authorizeAttachment(actor, getPrimaryDb(c.env.DB), attachmentId)
+      if (!authz.ok || authz.row.thumbnailR2Key === null) {
+        return c.json({ error: "attachment not found" }, 404)
+      }
+      if (signal?.aborted) {
+        return new Response(null, { status: 499 })
+      }
+
+      const thumbnailR2Key = authz.row.thumbnailR2Key
+      const fetched = await withR2Retry<ThumbnailLoadResult>(
+        async () => {
+          const conditional = await getConditionalR2Object(
+            c.env.COMMUNITY_MEDIA,
+            thumbnailR2Key,
+            c.req.raw.headers,
+            { maxRetries: 0, signal },
+          )
+          if (conditional.kind === "missing") return { kind: "missing" }
+          if (conditional.kind === "not-modified") {
+            return { kind: "not-modified", etag: conditional.etag }
+          }
+          if (signal?.aborted) {
+            await conditional.object.body?.cancel?.().catch(() => undefined)
+            return { kind: "aborted" }
+          }
+          if (isHead) {
+            await conditional.object.body?.cancel?.().catch(() => undefined)
+            return { kind: "body", buffer: null, etag: conditional.etag }
+          }
+          const buffer = await conditional.object.arrayBuffer()
+          return { kind: "body", buffer, etag: conditional.etag }
+        },
+        { op: "get", retryNetworkLoss: true, signal },
+      )
+
+      if (fetched.kind === "missing") {
+        return c.json({ error: "attachment storage unavailable" }, 502)
+      }
+      if (fetched.kind === "not-modified") {
+        const headers: Record<string, string> = {
+          "Cache-Control": API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
+          "X-Content-Type-Options": "nosniff",
+        }
+        if (fetched.etag) headers.ETag = fetched.etag
+        return new Response(null, { status: 304, headers })
+      }
+      if (fetched.kind === "aborted" || signal?.aborted) {
+        return new Response(null, { status: 499 })
+      }
+
+      return new Response(fetched.buffer, {
+        headers: {
+          "Content-Type": "image/jpeg",
+          "Content-Disposition": "inline",
+          "Cache-Control": API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
+          "X-Content-Type-Options": "nosniff",
+          ...(fetched.etag ? { ETag: fetched.etag } : {}),
+        },
+      })
+    } catch (err) {
+      if (signal?.aborted) {
+        return new Response(null, { status: 499 })
+      }
+      thumbnailLog.error("attachment_thumbnail_route_failure", {
+        route: "channels/[id]/attachments/[attachmentId]/thumbnail",
+        actorKind: actor.kind,
+        userId: actor.userId,
+        cause: err instanceof Error ? err.stack ?? err.message : String(err),
+      })
+      return c.json({ error: "internal error", code: "internal" }, 500)
+    }
+  })
