@@ -6,6 +6,9 @@ export type MessageNeighborhood = {
   newer: boolean
   olderCursor?: string | null
   newerCursor?: string | null
+  atCapacity?: boolean
+  headPageKey?: string | null
+  tailPageKey?: string | null
 }
 
 export type MessageRequestResult =

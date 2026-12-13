@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { InfiniteQueryObserver } from "@tanstack/react-query"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
-import { MAX_MESSAGE_WINDOW_PAGES, messagePageForReading, messagePageNeighbors, messageWindowIdentity, messageWindowOptions, pageHasEvictedNewer } from "./message-window"
+import { freshMessageWindowQueryKey, MAX_MESSAGE_WINDOW_PAGES, messagePageForReading, messagePageNeighbors, messageWindowIdentity, messageWindowOptions, normalizeLeadingNewestTailParam, pageHasEvictedNewer } from "./message-window"
 
 const load = vi.hoisted(() => vi.fn())
 vi.mock("../account-cache-lifecycle", async (original) => ({
@@ -187,5 +187,30 @@ describe("native message window identity", () => {
     // Tall message spans p1/p2 at viewport top while bottom visible message reaches newest boundary p0.
     expect(messagePageNeighbors(data, p1, p0)).toEqual({ older: false, newer: true })
     expect(messagePageNeighbors(data, p2, p0)).toEqual({ older: false, newer: true })
+  })
+
+  it("normalizes leading older and newer tail params back to newest only when initialMode is newest and at live tail", () => {
+    const atTailNewer = {
+      pages: [{ messages: [{ id: "m550", seq: 550 }], hasMoreOlder: true, hasMoreNewer: false, latestSeq: 550 }],
+      pageParams: [{ mode: "newer" as const, cursor: "c500" }],
+    }
+    const normalizedNewer = normalizeLeadingNewestTailParam(atTailNewer, "newest")
+    expect(normalizedNewer.pageParams).toEqual([{ mode: "newest" }])
+
+    const atTailOlder = {
+      pages: [{ messages: [{ id: "m550", seq: 550 }], hasMoreOlder: true, hasMoreNewer: false, latestSeq: 550 }],
+      pageParams: [{ mode: "older" as const, cursor: "c551" }],
+    }
+    expect(normalizeLeadingNewestTailParam(atTailOlder, "newest").pageParams).toEqual([{ mode: "newest" }])
+
+    const partialNewer = {
+      pages: [{ messages: [{ id: "m500", seq: 500 }], hasMoreOlder: true, hasMoreNewer: true, newerCursor: "c500", latestSeq: 550 }],
+      pageParams: [{ mode: "newer" as const, cursor: "c450" }],
+    }
+    expect(normalizeLeadingNewestTailParam(partialNewer, "newest")).toBe(partialNewer)
+    expect(normalizeLeadingNewestTailParam(atTailNewer, "anchor")).toBe(atTailNewer)
+
+    const freshKey = freshMessageWindowQueryKey(communityKeys.channelMessagesWindow("c1", { mode: "newest" }))
+    expect(messageWindowIdentity(freshKey)).toBeUndefined()
   })
 })

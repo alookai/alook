@@ -14,7 +14,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { getCommunityRuntime } from "@/stores/community/runtime-owner"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
 import { messageWindowPage, type CanonicalMessage, type MessageInput, type MessagesPage, type MessagesReadPage, type MessagesPageParam, type MessagesWindowPage, type MessageWindowData } from "@/lib/community/models/message"
-import { buildMessagesUrl, messageWindowIdentity, viewportFillFetchMeta, type InitialMessageWindow } from "@/lib/community/messages/message-window"
+import { buildMessagesUrl, messageWindowIdentity, normalizeLeadingNewestTailParam, viewportFillFetchMeta, type InitialMessageWindow } from "@/lib/community/messages/message-window"
 
 type GapRepairScope = { kind: "channel" | "dm"; scopeId: string; serverId?: string }
 function isMessageCache(value: unknown): value is MessageWindowData { return !!value && typeof value === "object" && Array.isArray((value as MessageWindowData).pages) && Array.isArray((value as MessageWindowData).pageParams) }
@@ -93,14 +93,7 @@ function mergeWindow(
     newerCursor: newest.newerCursor,
     newestCursor: [pages[0].newestCursor, window.newestCursor].filter((value): value is string => !!value).sort().at(-1),
   }
-  const normalizeLeadingTailParam = initialMode === "newest"
-    && hasMoreNewer === false
-    && cache.pageParams[0]?.mode === "older"
-    && !cache.pageParams.some((param) => param.mode === "newest")
-  const pageParams = normalizeLeadingTailParam
-    ? [{ mode: "newest" } as MessagesPageParam, ...cache.pageParams.slice(1)]
-    : cache.pageParams
-  return { ...cache, pages, pageParams }
+  return normalizeLeadingNewestTailParam({ ...cache, pages }, initialMode)
 }
 
 function cachedCoverage(queryClient: QueryClient, scopeId: string, cache: MessageWindowData, refreshed: MessagesPage, target: number, tag: string | null) {
@@ -540,7 +533,9 @@ export function appendContiguousTailMessageToWindow(
     if (cache.pages.some((page) => page.messages.some((ref) => ref.id === message.id || ref.seq === message.seq))) {
       return cache
     }
-    if (message.seq !== latest(cache) + 1) {
+    const hasCachedMessages = cache.pages.some((page) => page.messages.length > 0)
+    const expectedSeq = (hasCachedMessages ? latest(cache, false) : latest(cache, true)) + 1
+    if (message.seq !== expectedSeq) {
       return cache
     }
     const firstPage = cache.pages[0]!
@@ -563,6 +558,79 @@ export function appendContiguousTailMessageToWindow(
     }
   })
   return appended
+}
+
+export function mergeContiguousTailMessagesIntoPage(
+  queryClient: QueryClient,
+  channelId: string,
+  page: MessagesWindowPage,
+): MessagesWindowPage {
+  if (page.hasMoreNewer !== false) return page
+  const registry = getCommunityDbRegistry(queryClient)
+  if (!registry || !registry.runtime.lifecycle.get().active) return page
+  const hasPageMessages = page.messages.length > 0
+  let contiguousSeq = hasPageMessages
+    ? Math.max(0, ...page.messages.map((message) => message.seq ?? 0))
+    : (page.latestSeq ?? 0)
+  const existingIds = new Set(page.messages.map((message) => message.id))
+  const existingSeqs = new Set(
+    page.messages.flatMap((message) => (typeof message.seq === "number" ? [message.seq] : [])),
+  )
+  const canonicalRows = getCanonicalCommunityMessages(queryClient, channelId)
+  const bySeq = new Map<number, (typeof canonicalRows)[number] | null>()
+  for (const row of canonicalRows) {
+    if (
+      row.channelId !== channelId
+      || typeof row.id !== "string"
+      || !row.id
+      || row.id.includes("|")
+      || typeof row.seq !== "number"
+      || !Number.isSafeInteger(row.seq)
+      || row.seq <= contiguousSeq
+      || typeof row.createdAt !== "string"
+      || !Number.isFinite(Date.parse(row.createdAt))
+    ) {
+      continue
+    }
+    bySeq.set(row.seq, bySeq.has(row.seq) ? null : row)
+  }
+  if (bySeq.size === 0) return page
+  const readMessage = (id: string) => (
+    registry.collections.messages.status === "ready"
+      ? registry.collections.messages.get(id)
+      : readCommunityCollectionRow(registry, "messages", id)
+  )
+  const appendedRefs: MessagesWindowPage["messages"] = []
+  let newestCursor = page.newestCursor
+  while (true) {
+    const nextRow = bySeq.get(contiguousSeq + 1)
+    if (!nextRow) break
+    if (existingIds.has(nextRow.id) || existingSeqs.has(nextRow.seq)) {
+      contiguousSeq = nextRow.seq
+      continue
+    }
+    const requiredRows: (typeof nextRow)[] = [nextRow]
+    if (nextRow.replyTo && !nextRow.replyTo.deleted && nextRow.replyToId) {
+      const replyTarget = readMessage(nextRow.replyToId)
+      if (!replyTarget || replyTarget.channelId !== channelId) break
+      requiredRows.push(replyTarget)
+    }
+    if (!getCanonicalCommunityMessageResources(queryClient, requiredRows)) break
+    appendedRefs.push({ id: nextRow.id, seq: nextRow.seq })
+    existingIds.add(nextRow.id)
+    existingSeqs.add(nextRow.seq)
+    const rowCursor = `${nextRow.createdAt}|${nextRow.id}`
+    if (!newestCursor || rowCursor > newestCursor) newestCursor = rowCursor
+    contiguousSeq = nextRow.seq
+  }
+  if (appendedRefs.length === 0) return page
+  return {
+    ...page,
+    messages: [...page.messages, ...appendedRefs],
+    latestSeq: Math.max(page.latestSeq ?? 0, contiguousSeq),
+    hasMoreNewer: false,
+    ...(newestCursor ? { newestCursor } : {}),
+  }
 }
 
 export function reconcileFocusedMessageQueries(queryClient: QueryClient, kind: "channel" | "dm", scopeId: string, serverId?: string, initialMode?: "newest"): Promise<void> {

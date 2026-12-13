@@ -13,12 +13,12 @@ import { useMessageWindowProjection } from "@/lib/community-db/projections"
 import { useMessageOverlayIds } from "@/stores/community/message-stream"
 import type { MessageStreamScope } from "@/lib/community/messages/message-stream"
 import { mergeTimelinePages } from "@/lib/community/navigation/conversation-timeline"
-import { messagePageForReading, messagePageNeighbors, messageWindowOptions, pageHasEvictedNewer, viewportFillFetchMeta, type InitialMessageWindow, type MessageWindowData } from "@/lib/community/messages/message-window"
+import { fetchFreshMessageWindowPage, freshMessageWindowQueryKey, MAX_MESSAGE_WINDOW_PAGES, messagePageForReading, messagePageNeighbors, messageWindowOptions, normalizeLeadingNewestTailParam, pageHasEvictedNewer, viewportFillFetchMeta, type InitialMessageWindow, type MessageWindowData } from "@/lib/community/messages/message-window"
 import { contiguousWindowLatestSeq, conversationEntryOptions, deriveLocalConversationNewBoundary, findCachedMessageWindowContaining, knownConversationLatestSeq, type ConversationEntryResource, type findConversationEntryWindow } from "@/lib/community/navigation/conversation-entry"
 import type { Msg } from "@/lib/community/models/message"
 import type { MessageNeighborhood, MessagePositionState, MessageRequest, MessageRequestResult } from "@/lib/community/messages/message-position"
 import { ConversationReadTimeoutError, withConversationReadDeadline } from "@/lib/community/navigation/conversation-read"
-import { isFailedMessageRepair, messageReconcileOptions, reconcileWindow } from "@/lib/community/messages/message-reconcile"
+import { isFailedMessageRepair, mergeContiguousTailMessagesIntoPage, messageReconcileOptions, reconcileWindow } from "@/lib/community/messages/message-reconcile"
 import type { ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
 import { useCommunityOnlineAccount } from "./community-origin"
 
@@ -220,16 +220,24 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
     : entry.windowReady && entry.targetCovered
   const underfillReady = onlineAccount && presented && underfillWindowReady
     && !missingCanonical && !projectionFailed && query.hasNextPage && !query.isFetching && !repair.isFetching
-    && underfillCursorValid
+    && underfillCursorValid && pages.length < MAX_MESSAGE_WINDOW_PAGES
   useLayoutEffect(() => { committedUnderfillReady.current = underfillReady }, [underfillReady])
   const reading = selection.reading?.query === originalQuery ? selection.reading : null
+  const atCapacity = pages.length >= MAX_MESSAGE_WINDOW_PAGES
+  const headPageKey = query.data?.pageParams[0] ? hashKey([query.data.pageParams[0]]) : null
+  const tailPageKey = query.data?.pageParams.length
+    ? hashKey([query.data.pageParams[query.data.pageParams.length - 1]])
+    : null
   const messageNeighborhood = useMemo<MessageNeighborhood | undefined>(() => reading && query.data
     ? {
       page: reading,
       ...messagePageNeighbors(query.data, reading.key, reading.bottomKey),
       olderCursor,
       newerCursor,
-    } : undefined, [newerCursor, olderCursor, query.data, reading])
+      atCapacity,
+      headPageKey,
+      tailPageKey,
+    } : undefined, [atCapacity, headPageKey, newerCursor, olderCursor, query.data, reading, tailPageKey])
   const updateReadingRange = useCallback((topMessageId: string, bottomMessageId?: string) => {
     const original = committed.current
     if (!original?.enabled || original !== owner || !original.query || !committedWindowReady.current) return
@@ -257,26 +265,64 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
       || (underfill ? !committedUnderfillReady.current || original.query.state.data !== query.data
         || original.query.state.fetchStatus !== "idle" || repairQuery?.state.fetchStatus === "fetching"
         : !committedWindowReady.current)) return { accepted: false }
+    const opposite: "older" | "newer" = direction === "older" ? "newer" : "older"
+    const currentData = original.query.state.data as MessageWindowData | undefined
     if (original.pendingDirection[direction]) return { accepted: false }
+    if (!underfill && original.pendingDirection[opposite] && (currentData?.pages.length ?? 0) >= MAX_MESSAGE_WINDOW_PAGES - 1) {
+      return { accepted: false }
+    }
     if (direction === "older" ? !query.hasNextPage || query.isFetchingNextPage : !query.hasPreviousPage || query.isFetchingPreviousPage) return { accepted: false }
     original.pendingDirection[direction] = true
     const token = captureChannelMetadataToken(client, channelId)
     const isCurrent = () => committed.current === original && isChannelMetadataTokenCurrent(token)
       && client.getQueryCache().get(original.query!.queryHash) === original.query
+    const reconcileSettledTail = (committedWindow: MessageWindowData): MessageWindowData => {
+      let updated = direction === "newer" && initial.mode === "newest"
+        ? normalizeLeadingNewestTailParam(committedWindow, initial.mode)
+        : committedWindow
+      if (
+        !tag
+        && updated.pages.length > 0
+        && updated.pageParams[0]?.mode === "newest"
+        && updated.pages[0]!.hasMoreNewer === false
+      ) {
+        const mergedHead = mergeContiguousTailMessagesIntoPage(client, channelId, updated.pages[0]!)
+        if (mergedHead !== updated.pages[0]) {
+          updated = {
+            ...updated,
+            pages: [mergedHead, ...updated.pages.slice(1)],
+          }
+        }
+      }
+      if (updated !== committedWindow) {
+        client.setQueryData<MessageWindowData>(queryKey, (current) => (
+          current === committedWindow ? updated : current
+        ))
+        return (original.query?.state.data as MessageWindowData | undefined) ?? updated
+      }
+      return committedWindow
+    }
     const fetch = async (): Promise<MessageRequestResult> => {
       try {
         if (underfill) {
           const window = await original.query!.fetch(undefined, { cancelRefetch: false, meta: viewportFillFetchMeta })
-          return isCurrent() ? { status: "success", window } : { status: "retired" }
+          if (!isCurrent()) return { status: "retired" }
+          return { status: "success", window: reconcileSettledTail(window) }
         }
+        const beforeWaitData = original.query!.state.data as MessageWindowData | undefined
+        let waitedForInFlight = false
         while (isCurrent() && original.query!.state.fetchStatus !== "idle") {
           const inflight = original.query!.promise
           if (!inflight) break
+          waitedForInFlight = true
           await inflight.catch(() => undefined)
         }
         if (!isCurrent()) return { status: "retired" }
         const latestData = original.query!.state.data as MessageWindowData | undefined
         if (!latestData || latestData.pages.length === 0) return { status: "retired" }
+        if (waitedForInFlight && latestData !== beforeWaitData && latestData.pages.length >= MAX_MESSAGE_WINDOW_PAGES) {
+          return { status: "retired" }
+        }
         const hasDirectionPage = direction === "older"
           ? options.getNextPageParam?.(
             latestData.pages[latestData.pages.length - 1]!,
@@ -294,13 +340,15 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
         const result = direction === "older" ? await query.fetchNextPage({ cancelRefetch: false })
           : await query.fetchPreviousPage({ cancelRefetch: false })
         if (!isCurrent()) return { status: "retired" }
-        return result.isError || !result.data ? { status: "error" } : { status: "success", window: result.data }
+        if (result.isError || !result.data) return { status: "error" }
+        const nextWindow = reconcileSettledTail(result.data)
+        return { status: "success", window: nextWindow }
       } finally {
         original.pendingDirection[direction] = false
       }
     }
     return { accepted: true, completed: fetch().catch(error => ({ status: error instanceof CancelledError ? "retired" : "error" })) }
-  }, [channelId, client, options, owner, query, repairQuery])
+  }, [channelId, client, initial.mode, options, owner, query, queryKey, repairQuery, tag])
   const fetchOlder = useCallback(() => fetchPage("older"), [fetchPage])
   const fillHistory = useCallback(() => fetchPage("older", true), [fetchPage])
   const fetchNewer = useCallback(() => fetchPage("newer"), [fetchPage])
@@ -308,16 +356,25 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
     const original = committed.current
     if (!channelId || !original?.enabled || original !== owner || !committedWindowReady.current || present.get().pending) return { accepted: false }
     const token = captureChannelMetadataToken(client, channelId)
-    const tail = messageWindowOptions(client, channelId, { mode: "newest" }, tag)
+    const initialNewest: InitialMessageWindow = { mode: "newest" }
+    const tail = messageWindowOptions(client, channelId, initialNewest, tag)
     const captured = client.getQueryCache().build<unknown, Error, unknown>(client, { queryKey: tail.queryKey })
     present.setState((state) => ({ ...state, attempt: state.attempt + 1, pending: true, error: null }))
     const attempt = present.get().attempt
     const isCurrent = () => committed.current === original && isChannelMetadataTokenCurrent(token)
       && client.getQueryCache().get(captured.queryHash) === captured
-    const completed = client.infiniteQuery({ ...tail, staleTime: 0, select: undefined }).then((data): MessageRequestResult => {
+    const completed = (async (): Promise<MessageRequestResult> => {
+      await client.cancelQueries({ queryKey: tail.queryKey, exact: true }, { revert: true, silent: true })
       if (!isCurrent()) return { status: "retired" }
+      const page = await fetchFreshMessageWindowPage(client, channelId, initialNewest, tag)
+      if (!isCurrent()) return { status: "retired" }
+      await client.cancelQueries({ queryKey: tail.queryKey, exact: true }, { revert: true, silent: true })
+      if (!isCurrent()) return { status: "retired" }
+      const mergedPage = tag ? page : mergeContiguousTailMessagesIntoPage(client, channelId, page)
+      const data: MessageWindowData = { pages: [mergedPage], pageParams: [initialNewest] }
+      client.setQueryData<MessageWindowData>(tail.queryKey, data)
       present.setState((state) => ({ ...state, pending: false, version: attempt,
-        window: { key: tail.queryKey, initial: { mode: "newest" }, tag } }))
+        window: { key: tail.queryKey, initial: initialNewest, tag } }))
       return { status: "success", window: data, windowState: window => {
         const current = committed.current
         if (!current?.enabled || current.present !== present || present.get().attempt !== attempt || !isChannelMetadataTokenCurrent(token)
@@ -326,7 +383,7 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
         return current.query === original.query && !!original.query
           && client.getQueryCache().get(original.query.queryHash) === original.query ? "pending" : "retired"
       } }
-    }, (error: unknown) => {
+    })().catch((error: unknown) => {
       if (!isCurrent()) return { status: "retired" } as const
       present.setState((state) => ({ ...state, pending: false, error: error instanceof Error ? error : new Error("Could not load recent messages") }))
       return { status: "error" } as const
@@ -351,28 +408,36 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
     const token = captureChannelMetadataToken(client, channelId)
     const initial = { mode: "anchor" as const, anchor: id }
     const anchored = messageWindowOptions(client, channelId, initial, tag)
-    const unqualifiedCached = client.getQueryData(anchored.queryKey) !== undefined
+    const freshKey = freshMessageWindowQueryKey(anchored.queryKey)
     const captured = client.getQueryCache().build<unknown, Error, unknown>(client, { queryKey: anchored.queryKey })
     present.setState(state => ({ ...state, attempt: state.attempt + 1, pending: true, error: null }))
     const attempt = present.get().attempt
     let cancelled = false
     const isCurrent = () => !cancelled && present.get().attempt === attempt && committed.current === original && isChannelMetadataTokenCurrent(token)
       && client.getQueryCache().get(captured.queryHash) === captured
-    const completed = client.infiniteQuery({ ...anchored, ...(unqualifiedCached ? { staleTime: 0 } : {}), select: undefined }).then((data): MessageRequestResult => {
+    const completed = (async (): Promise<MessageRequestResult> => {
+      await client.cancelQueries({ queryKey: anchored.queryKey, exact: true }, { revert: true, silent: true })
       if (!isCurrent()) return { status: "retired" }
-      if (!data.pages.some(page => page.messages.some(message => message.id === id))) {
+      const page = await fetchFreshMessageWindowPage(client, channelId, initial, tag)
+      if (!isCurrent()) return { status: "retired" }
+      if (!page.messages.some(message => message.id === id)) {
         present.setState(state => ({ ...state, pending: false }))
         return { status: "missing" }
       }
+      await client.cancelQueries({ queryKey: anchored.queryKey, exact: true }, { revert: true, silent: true })
+      if (!isCurrent()) return { status: "retired" }
+      const data: MessageWindowData = { pages: [page], pageParams: [initial] }
+      client.setQueryData<MessageWindowData>(anchored.queryKey, data)
       present.setState(state => ({ ...state, pending: false, window: { key: anchored.queryKey, initial, tag } }))
       return { status: "success", window: data }
-    }, (error: unknown): MessageRequestResult => {
+    })().catch((error: unknown): MessageRequestResult => {
       if (!isCurrent()) return { status: "retired" }
       present.setState(state => ({ ...state, pending: false }))
       return { status: typeof error === "object" && error !== null && "status" in error && (error.status === 403 || error.status === 404) ? "missing" : "error" }
     })
     return { accepted: true, completed, cancel: () => {
       cancelled = true
+      void client.cancelQueries({ queryKey: freshKey, exact: true })
       if (committed.current === original && present.get().attempt === attempt) present.setState(state => ({ ...state, pending: false }))
     } }
   }, [channelId, client, entry.scope, messages, owner, present, query.data, references, serverId, tag])

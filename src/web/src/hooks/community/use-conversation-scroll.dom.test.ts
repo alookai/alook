@@ -2219,4 +2219,175 @@ describe("useConversationScroll", () => {
       h.view.unmount()
     }
   })
+
+  it.each([
+    { name: "net positive shDelta (+3600 append, -3400 top eviction, drift*shDelta < 0)", appendCount: 18, evictCount: 17 },
+    { name: "zero shDelta (+3400 append, -3400 top eviction)", appendCount: 17, evictCount: 17 },
+  ])("anchors active touch drag during simultaneous append + top eviction: $name", ({ appendCount, evictCount }) => {
+    const initialItems = Array.from({ length: 40 }, (_, i) => message(`m${i + 1}`))
+    for (const item of initialItems) scrollFixture.bodyHeights.set(item.m.id, 184)
+    const h = mount({ items: initialItems, hasMoreNewer: true })
+    try {
+      // Scroll into the lower half of the window so top eviction removes rows strictly above anchor.
+      h.move(5000)
+      expect(scrollFixture.latest.followingTail).toBe(false)
+      const visible = Array.from(h.root.querySelectorAll<HTMLElement>("[data-msg-id]"))
+        .find((el) => el.getBoundingClientRect().bottom > 1)!
+      const anchorId = visible.dataset.msgId!
+      const beforeTop = bodyTop(h.root, anchorId)
+      const beforeScrollTop = h.root.scrollTop
+
+      // Start an active touch drag downward.
+      fireEvent.touchStart(h.root, { touches: [{ clientY: 320 }] })
+      fireEvent.touchMove(h.root, { touches: [{ clientY: 300 }] })
+
+      const appended = Array.from({ length: appendCount }, (_, i) => message(`new-${i + 1}`))
+      for (const item of appended) scrollFixture.bodyHeights.set(item.m.id, 184)
+      const nextItems = [...initialItems.slice(evictCount), ...appended]
+      h.update({ items: nextItems, hasMoreNewer: true })
+
+      expect(h.root.scrollTop).toBeLessThan(beforeScrollTop - 2500)
+      expect(Math.abs(bodyTop(h.root, anchorId) - beforeTop)).toBeLessThanOrEqual(1)
+      fireEvent.touchEnd(h.root, { touches: [] })
+    } finally {
+      h.view.unmount()
+    }
+  })
+
+  it.each([
+    { name: "net positive shDelta (+3600 prepend, -3400 bottom eviction, |drift| > |shDelta|)", prependCount: 18, evictCount: 17 },
+    { name: "net negative shDelta (+3400 prepend, -3600 bottom eviction, drift*shDelta < 0)", prependCount: 17, evictCount: 18 },
+  ])("anchors active touch drag during simultaneous prepend + bottom eviction: $name", ({ prependCount, evictCount }) => {
+    const initialItems = Array.from({ length: 40 }, (_, i) => message(`m${i + 1}`))
+    for (const item of initialItems) scrollFixture.bodyHeights.set(item.m.id, 184)
+    const h = mount({ items: initialItems, hasMoreOlder: true })
+    try {
+      h.move(800)
+      expect(scrollFixture.latest.followingTail).toBe(false)
+      const visible = Array.from(h.root.querySelectorAll<HTMLElement>("[data-msg-id]"))
+        .find((el) => el.getBoundingClientRect().bottom > 1)!
+      const anchorId = visible.dataset.msgId!
+      const beforeTop = bodyTop(h.root, anchorId)
+      const beforeScrollTop = h.root.scrollTop
+
+      // Start an active touch drag upward.
+      fireEvent.touchStart(h.root, { touches: [{ clientY: 300 }] })
+      fireEvent.touchMove(h.root, { touches: [{ clientY: 320 }] })
+
+      const prepended = Array.from({ length: prependCount }, (_, i) => message(`old-${i + 1}`))
+      for (const item of prepended) scrollFixture.bodyHeights.set(item.m.id, 184)
+      const nextItems = [...prepended, ...initialItems.slice(0, initialItems.length - evictCount)]
+      h.update({ items: nextItems, hasMoreOlder: true })
+
+      expect(h.root.scrollTop).toBeGreaterThan(beforeScrollTop + 2500)
+      expect(Math.abs(bodyTop(h.root, anchorId) - beforeTop)).toBeLessThanOrEqual(1)
+      fireEvent.touchEnd(h.root, { touches: [] })
+    } finally {
+      h.view.unmount()
+    }
+  })
+
+  it("does not double-count browser scrollTop auto-clamping when shorter append + taller top eviction shrinks maxScroll during active touch drag", () => {
+    const initialItems = Array.from({ length: 40 }, (_, i) => message(`m${i + 1}`))
+    for (const item of initialItems) scrollFixture.bodyHeights.set(item.m.id, 184)
+    const h = mount({ items: initialItems, hasMoreNewer: true })
+    try {
+      // Position near the bottom of the 40-row window so shrinking scrollHeight forces a browser scrollTop auto-clamp.
+      const startTop = h.root.scrollHeight - h.root.clientHeight - 100
+      h.move(startTop)
+      expect(scrollFixture.latest.followingTail).toBe(false)
+      const visible = Array.from(h.root.querySelectorAll<HTMLElement>("[data-msg-id]"))
+        .find((el) => el.getBoundingClientRect().bottom > 1)!
+      const anchorId = visible.dataset.msgId!
+      const beforeTop = bodyTop(h.root, anchorId)
+
+      fireEvent.touchStart(h.root, { touches: [{ clientY: 320 }] })
+      fireEvent.touchMove(h.root, { touches: [{ clientY: 300 }] })
+
+      // Evict 17 taller rows from top while appending only 8 rows at bottom, shrinking scrollHeight by ~1800px.
+      const appended = Array.from({ length: 8 }, (_, i) => message(`short-new-${i + 1}`))
+      for (const item of appended) scrollFixture.bodyHeights.set(item.m.id, 184)
+      const nextItems = [...initialItems.slice(17), ...appended]
+
+      // Simulate real browser behavior: clamp scrollTop to the shrunk maxScroll before layout effect reconciliation.
+      const protoScrollTopDesc = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")
+      let backingScrollTop = h.root.scrollTop
+      Object.defineProperty(h.root, "scrollTop", {
+        configurable: true,
+        get() {
+          const max = Math.max(0, h.root.scrollHeight - h.root.clientHeight)
+          if (backingScrollTop > max) {
+            backingScrollTop = max
+            protoScrollTopDesc?.set?.call(h.root, backingScrollTop)
+          }
+          return backingScrollTop
+        },
+        set(value: number) {
+          const max = Math.max(0, h.root.scrollHeight - h.root.clientHeight)
+          backingScrollTop = Math.max(0, Math.min(value, max))
+          protoScrollTopDesc?.set?.call(h.root, backingScrollTop)
+        },
+      })
+
+      h.update({ items: nextItems, hasMoreNewer: true })
+
+      expect(Math.abs(bodyTop(h.root, anchorId) - beforeTop)).toBeLessThanOrEqual(1)
+      fireEvent.touchEnd(h.root, { touches: [] })
+    } finally {
+      h.view.unmount()
+    }
+  })
+
+  it("keeps anchor pinned during active touch drag when commit clamps scrollTop and row measurement grows maxScroll before layout effect", () => {
+    const initialItems = Array.from({ length: 40 }, (_, i) => message(`m${i + 1}`))
+    for (const item of initialItems) scrollFixture.bodyHeights.set(item.m.id, 184)
+    const h = mount({ items: initialItems, hasMoreNewer: true })
+    try {
+      const startTop = h.root.scrollHeight - h.root.clientHeight - 100
+      h.move(startTop)
+      expect(scrollFixture.latest.followingTail).toBe(false)
+      const visible = Array.from(h.root.querySelectorAll<HTMLElement>("[data-msg-id]"))
+        .find((el) => el.getBoundingClientRect().bottom > 1)!
+      const anchorId = visible.dataset.msgId!
+      const beforeTop = bodyTop(h.root, anchorId)
+
+      fireEvent.touchStart(h.root, { touches: [{ clientY: 320 }] })
+      fireEvent.touchMove(h.root, { touches: [{ clientY: 300 }] })
+
+      // Simulate commit shrinking maxScroll enough to clamp scrollTop, then row measurement
+      // growing maxScroll by +84px before useLayoutEffect reconciles.
+      const appended = Array.from({ length: 8 }, (_, i) => message(`grow-new-${i + 1}`))
+      for (const item of appended) scrollFixture.bodyHeights.set(item.m.id, 184)
+      const nextItems = [...initialItems.slice(17), ...appended]
+
+      const protoScrollTopDesc = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")
+      let backingScrollTop = h.root.scrollTop
+      let clampedOnce = false
+      Object.defineProperty(h.root, "scrollTop", {
+        configurable: true,
+        get() {
+          const max = Math.max(0, h.root.scrollHeight - h.root.clientHeight)
+          if (!clampedOnce && backingScrollTop > max) {
+            clampedOnce = true
+            backingScrollTop = Math.max(0, max - 84)
+            protoScrollTopDesc?.set?.call(h.root, backingScrollTop)
+          }
+          return backingScrollTop
+        },
+        set(value: number) {
+          const max = Math.max(0, h.root.scrollHeight - h.root.clientHeight)
+          backingScrollTop = Math.max(0, Math.min(value, max))
+          protoScrollTopDesc?.set?.call(h.root, backingScrollTop)
+        },
+      })
+
+      h.update({ items: nextItems, hasMoreNewer: true })
+
+      expect(clampedOnce).toBe(true)
+      expect(Math.abs(bodyTop(h.root, anchorId) - beforeTop)).toBeLessThanOrEqual(1)
+      fireEvent.touchEnd(h.root, { touches: [] })
+    } finally {
+      h.view.unmount()
+    }
+  })
 })

@@ -3,6 +3,7 @@ import { computeBelowCount, type FlatItem } from "@/lib/community/messages/messa
 import {
   captureVisibleAnchor,
   clampScrollTop,
+  computeDragAnchorAdjustment,
   computeLoadedBelowCount,
   computeNewDividerVisibility,
   computeTargetScrollTop,
@@ -245,5 +246,170 @@ describe("use-conversation-scroll-geometry", () => {
     expect(computeBelowCount(items, 0)).toBe(2)
     expect(computeBelowCount(items, 2)).toBe(1)
     expect(computeBelowCount(items, 3)).toBe(0)
+  })
+
+  it("avoids double-counting browser scrollTop auto-clamp when shorter append + taller top eviction shrinks maxScroll during active drag", () => {
+    // Reproduces mobile browser auto-clamp: scrollHeight 34954 -> 33403 (clientHeight 736, newMaxScroll 32667),
+    // prevGeo.scrollTop 33418 auto-clamped to 32667 (-751px) while top eviction removed 3400px above anchor.
+    const items: FlatItem[] = [makeMessageItem("m51", 51), makeMessageItem("m380", 380)]
+    const prevTop = 33418
+    const clientHeight = 736
+    const newScrollHeight = 33403
+    const newMaxScroll = newScrollHeight - clientHeight // 32667
+    const evictedHeight = 3400
+    const viewportOffset = 40
+    const anchorPrevAbsTop = prevTop + viewportOffset // 33458
+    const anchorNowAbsTop = anchorPrevAbsTop - evictedHeight // 30058
+    const anchorNowViewportTop = anchorNowAbsTop - newMaxScroll // -2609
+
+    const root = makeScrollRoot({
+      clientHeight,
+      clientWidth: 390,
+      scrollHeight: newScrollHeight,
+      scrollTop: newMaxScroll,
+    })
+    const rows = document.createElement("div")
+    rows.setAttribute("data-message-rows", "")
+    root.appendChild(rows)
+    appendIndexedRow(rows, 1, "m380", anchorNowViewportTop, anchorNowViewportTop + 80)
+
+    const adj = computeDragAnchorAdjustment(
+      root,
+      { items },
+      { anchorId: "m380", anchorKey: "msg:m380", viewportOffset, firstMessageKey: "msg:m1" },
+      { clientHeight, clientWidth: 390, scrollHeight: 34954, scrollTop: prevTop },
+      "msg:m51",
+      true,
+    )
+    expect(adj).toEqual({ kind: "compensate", delta: -2649 })
+    // Applying delta to the already-clamped scrollTop lands at exact 0px anchor error.
+    const nextScrollTop = root.scrollTop + (adj.kind === "compensate" ? adj.delta : 0)
+    expect(nextScrollTop).toBe(prevTop - evictedHeight)
+    expect(anchorNowAbsTop - nextScrollTop).toBe(viewportOffset)
+  })
+
+  it("keeps 0px anchor drift when browser clamps scrollTop during commit and row measurement grows maxScroll before layout effect", () => {
+    // During React commit, estimated heights shrink maxScroll to 31007 (clamping scrollTop 31950 -> 31007),
+    // then row measurement grows maxScroll to 31091 (+84px) before useLayoutEffect runs.
+    const items: FlatItem[] = [makeMessageItem("m51", 51), makeMessageItem("m380", 380)]
+    const prevTop = 31950
+    const clampedTop = 31007
+    const clientHeight = 736
+    const grownMaxScroll = 31091
+    const grownScrollHeight = grownMaxScroll + clientHeight // 31827
+    const evictedHeight = 3400
+    const viewportOffset = 40
+    const anchorPrevAbsTop = prevTop + viewportOffset // 31990
+    const anchorNowAbsTop = anchorPrevAbsTop - evictedHeight // 28590
+    const anchorNowViewportTop = anchorNowAbsTop - clampedTop // -2417
+
+    const root = makeScrollRoot({
+      clientHeight,
+      clientWidth: 390,
+      scrollHeight: grownScrollHeight,
+      scrollTop: clampedTop,
+    })
+    const rows = document.createElement("div")
+    rows.setAttribute("data-message-rows", "")
+    root.appendChild(rows)
+    appendIndexedRow(rows, 1, "m380", anchorNowViewportTop, anchorNowViewportTop + 80)
+
+    const adj = computeDragAnchorAdjustment(
+      root,
+      { items },
+      { anchorId: "m380", anchorKey: "msg:m380", viewportOffset, firstMessageKey: "msg:m1" },
+      { clientHeight, clientWidth: 390, scrollHeight: 34954, scrollTop: prevTop },
+      "msg:m51",
+      true,
+    )
+    expect(adj).toEqual({ kind: "compensate", delta: -2457 })
+    const nextScrollTop = root.scrollTop + (adj.kind === "compensate" ? adj.delta : 0)
+    expect(nextScrollTop).toBe(prevTop - evictedHeight)
+    expect(anchorNowAbsTop - nextScrollTop).toBe(viewportOffset)
+  })
+
+  it("preserves tracked user upward drag on prefix change and keeps non-prefix shrink guards intact", () => {
+    const items: FlatItem[] = [makeMessageItem("m51", 51), makeMessageItem("m380", 380)]
+    const clientHeight = 736
+    const newScrollHeight = 33403
+    const newMaxScroll = newScrollHeight - clientHeight // 32667
+    const prevTop = 33418
+    const viewportOffset = 40
+
+    // Case 1: User dragged upward by -1000px to 32418 (tracked by onScroll so anchor.viewportOffset = 1040, prevGeo.scrollTop = 32418),
+    // then top eviction removes 3400px above the anchor without triggering a browser clamp.
+    const draggedTop = 32418
+    const draggedViewportOffset = viewportOffset + (prevTop - draggedTop) // 1040
+    const anchorNowAbsTop = prevTop + viewportOffset - 3400 // 30058
+    const rootDragged = makeScrollRoot({
+      clientHeight,
+      clientWidth: 390,
+      scrollHeight: newScrollHeight,
+      scrollTop: draggedTop,
+    })
+    const rows1 = document.createElement("div")
+    rows1.setAttribute("data-message-rows", "")
+    rootDragged.appendChild(rows1)
+    appendIndexedRow(rows1, 1, "m380", anchorNowAbsTop - draggedTop, anchorNowAbsTop - draggedTop + 80)
+
+    const draggedAdj = computeDragAnchorAdjustment(
+      rootDragged,
+      { items },
+      { anchorId: "m380", anchorKey: "msg:m380", viewportOffset: draggedViewportOffset, firstMessageKey: "msg:m1" },
+      { clientHeight, clientWidth: 390, scrollHeight: 34954, scrollTop: draggedTop },
+      "msg:m51",
+      true,
+    )
+    expect(draggedAdj).toEqual({ kind: "compensate", delta: -3400 })
+    const nextDraggedTop = draggedTop + (draggedAdj.kind === "compensate" ? draggedAdj.delta : 0)
+    expect(nextDraggedTop).toBe(draggedTop - 3400)
+    expect(anchorNowAbsTop - nextDraggedTop).toBe(draggedViewportOffset)
+
+    // Case 2: Non-prefix above-anchor shrink (-1551px) with browser auto-clamp (-751px) writes only remaining -800px.
+    const shrunkAnchorAbsTop = prevTop + viewportOffset - 1551
+    const rootShrinkAbove = makeScrollRoot({
+      clientHeight,
+      clientWidth: 390,
+      scrollHeight: newScrollHeight,
+      scrollTop: newMaxScroll,
+    })
+    const rows2 = document.createElement("div")
+    rows2.setAttribute("data-message-rows", "")
+    rootShrinkAbove.appendChild(rows2)
+    appendIndexedRow(rows2, 1, "m380", shrunkAnchorAbsTop - newMaxScroll, shrunkAnchorAbsTop - newMaxScroll + 80)
+
+    const shrinkAboveAdj = computeDragAnchorAdjustment(
+      rootShrinkAbove,
+      { items },
+      { anchorId: "m380", anchorKey: "msg:m380", viewportOffset, firstMessageKey: "msg:m51" },
+      { clientHeight, clientWidth: 390, scrollHeight: 34954, scrollTop: prevTop },
+      "msg:m51",
+      false,
+    )
+    expect(shrinkAboveAdj).toEqual({ kind: "compensate", delta: -800 })
+    expect(newMaxScroll + (shrinkAboveAdj.kind === "compensate" ? shrinkAboveAdj.delta : 0)).toBe(prevTop - 1551)
+
+    // Case 3: Non-prefix below-anchor shrink (-1551px) with browser auto-clamp produces 0 content drift -> no-op.
+    const unchangedAnchorAbsTop = prevTop + viewportOffset
+    const rootShrinkBelow = makeScrollRoot({
+      clientHeight,
+      clientWidth: 390,
+      scrollHeight: newScrollHeight,
+      scrollTop: newMaxScroll,
+    })
+    const rows3 = document.createElement("div")
+    rows3.setAttribute("data-message-rows", "")
+    rootShrinkBelow.appendChild(rows3)
+    appendIndexedRow(rows3, 1, "m380", unchangedAnchorAbsTop - newMaxScroll, unchangedAnchorAbsTop - newMaxScroll + 80)
+
+    const shrinkBelowAdj = computeDragAnchorAdjustment(
+      rootShrinkBelow,
+      { items },
+      { anchorId: "m380", anchorKey: "msg:m380", viewportOffset, firstMessageKey: "msg:m51" },
+      { clientHeight, clientWidth: 390, scrollHeight: 34954, scrollTop: prevTop },
+      "msg:m51",
+      false,
+    )
+    expect(shrinkBelowAdj).toEqual({ kind: "none" })
   })
 })
