@@ -242,7 +242,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(screen.queryByTestId(tid.botWorkingPopover("bot_evan"))).toBeNull()
   })
 
-  it("replaces line 2 status text in MemberList without nested buttons and stops propagation on owner badge click", () => {
+  it("never renders BotWorkingBadge on MemberList rows", () => {
     const { registry } = createRegistryWithBot({
       viewerId: "u_owner",
       ownerId: "u_owner",
@@ -282,19 +282,9 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     )
 
     const row = renderer.getByTestId(tid.memberRow("bot_evan"))
-    expect(row.tagName).toBe("DIV")
-    expect(row).toHaveAttribute("role", "button")
-    expect(row.textContent).not.toContain("🧠 Thinking")
-
-    const badge = row.querySelector<HTMLButtonElement>(`[data-testid="${tid.botWorkingHeaderBadge("bot_evan")}"]`)!
-    expect(badge).not.toBeNull()
-    expect(badge.tagName).toBe("BUTTON")
-    expect(badge).toHaveTextContent("Thinking")
-    expect(badge).toHaveTextContent("1")
-
-    fireEvent.click(badge)
-    expect(onOpenProfile).not.toHaveBeenCalled()
-    expect(screen.getByTestId(tid.botWorkingPopover("bot_evan"))).toHaveTextContent("Member list sync task")
+    expect(row.tagName).toBe("BUTTON")
+    expect(row.querySelector('[data-slot="bot-working-badge"]')).toBeNull()
+    expect(row.textContent).toContain("🧠 Thinking")
 
     fireEvent.click(row)
     expect(onOpenProfile).toHaveBeenCalledWith("Evan You", expect.anything(), undefined, "bot_evan")

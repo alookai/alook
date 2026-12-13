@@ -237,7 +237,7 @@ const SHOWCASE_MESSAGES: RenderMsg[] = [
     authorName: "Gus",
     authorAvatar: "G",
     type: "chat",
-    content: "Keep message history clean and mount the live Ghost status badge only on DM Sidebar, DM Header, and Member List — with a Following-style Parallel tasks table.",
+    content: "Keep message history and member list clean; mount the live Ghost status badge only on DM Sidebar and DM Header, with a Following-style Parallel tasks table.",
     createdAt: minsAgo(8),
     grouped: false,
     reactions: [],
@@ -251,7 +251,7 @@ const SHOWCASE_MESSAGES: RenderMsg[] = [
     authorName: "Evan You",
     authorAvatar: "E",
     type: "chat",
-    content: "Done — message history stays completely clean, while **DM Sidebar**, **DM Header**, and **Member List** reflect live status in real time.",
+    content: "Done — message history and member list stay completely clean, while **DM Sidebar** and **DM Header** reflect live status in real time.",
     createdAt: minsAgo(6),
     grouped: false,
     reactions: [],
@@ -279,7 +279,7 @@ const SHOWCASE_MESSAGES: RenderMsg[] = [
     authorName: "Evan You",
     authorAvatar: "E",
     type: "chat",
-    content: "Click `Thinking · 2 ›` in the DM header, DM sidebar, or Member list to open the `Following`-style **Parallel tasks** popover.",
+    content: "Click `Thinking · 2 ›` in the DM header or DM sidebar to open the `Following`-style **Parallel tasks** popover.",
     createdAt: minsAgo(2),
     grouped: false,
     reactions: [],
@@ -316,7 +316,7 @@ const meta = {
     layout: "padded",
     docs: {
       description: {
-        component: "Whisper-quiet Ghost working badge displaying live bot statusText (+ parallel count and Following-style Parallel tasks Popover for owners), mounted on live identity surfaces: Member list, DM sidebar, and DM header.",
+        component: "Whisper-quiet Ghost working badge displaying live bot statusText (+ parallel count and Following-style Parallel tasks Popover for owners), mounted on DM sidebar and DM header.",
       },
     },
   },
@@ -370,7 +370,7 @@ export const AllLiveSurfacesShowcase: Story = {
       <div className="min-h-screen bg-background p-6 text-foreground">
         <div className="mx-auto grid max-w-6xl grid-cols-[248px_minmax(0,1fr)_260px] overflow-hidden rounded-2xl border border-border bg-background shadow-sm">
           {/* Live Surface 1: DM Sidebar (line 2 Ghost badge replacing preview) */}
-          <div className="flex min-h-[620px] flex-col border-r border-border bg-sidebar">
+          <div className="flex min-h-155 flex-col border-r border-border bg-sidebar">
             <div className="border-b border-border px-3 py-2.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
               DM Sidebar
             </div>
@@ -397,8 +397,8 @@ export const AllLiveSurfacesShowcase: Story = {
             </div>
           </div>
 
-          {/* Live Surface 3: Member List (line 2 Ghost badge replacing status text) */}
-          <div className="flex min-h-[620px] flex-col border-l border-border bg-sidebar">
+          {/* Untouched Member List (zero working badge) */}
+          <div className="flex min-h-155 flex-col border-l border-border bg-sidebar">
             <div className="border-b border-border px-3 py-2.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
               Member List
             </div>
@@ -423,7 +423,7 @@ export const BotLogRedesignShowcase: Story = {
             <div className="font-mono text-xs text-muted-foreground">
               Default tab · Parallel tasks
             </div>
-            <div className="h-[440px]" data-showcase-card="tasks">
+            <div className="h-110" data-showcase-card="tasks">
               <BotMarkStickerView
                 botId="bot_evan"
                 active={true}
@@ -443,7 +443,7 @@ export const BotLogRedesignShowcase: Story = {
             <div className="font-mono text-xs text-muted-foreground">
               Switch tab · Marks
             </div>
-            <div className="h-[440px]" data-showcase-card="marks">
+            <div className="h-110" data-showcase-card="marks">
               <BotMarkStickerView
                 botId="bot_evan"
                 active={false}
@@ -488,7 +488,7 @@ export const MobileShowcase: Story = {
           />
         </div>
         <div className="px-3 pb-6">
-          <div className="h-[360px]">
+          <div className="h-90">
             <BotMarkStickerView
               botId="bot_evan"
               active={true}
@@ -597,13 +597,13 @@ export const DescenderAuditShowcase: Story = {
   play: async ({ canvasElement }) => {
     await document.fonts.ready
     const labels = canvasElement.querySelectorAll<HTMLElement>('[data-slot="bot-working-badge-label"]')
-    expect(labels.length).toBeGreaterThanOrEqual(6)
+    await expect(labels.length).toBeGreaterThanOrEqual(6)
     for (const label of labels) {
-      expect(label.scrollHeight).toBeLessThanOrEqual(label.clientHeight)
+      await expect(label.scrollHeight).toBeLessThanOrEqual(label.clientHeight)
     }
     const badges = canvasElement.querySelectorAll<HTMLElement>('[data-slot="bot-working-badge"]')
     for (const badge of badges) {
-      expect(badge.scrollHeight).toBeLessThanOrEqual(badge.clientHeight)
+      await expect(badge.scrollHeight).toBeLessThanOrEqual(badge.clientHeight)
     }
   },
 }

@@ -44,8 +44,6 @@
       "mobile_viewport"
     ],
     "overlay:src/web/src/components/community/social/bot-working-badge.tsx": [
-      "message_click",
-      "member_sidebar",
       "dm_switch"
     ],
     "route-module:community-root-redirect": [

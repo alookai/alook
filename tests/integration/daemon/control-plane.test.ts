@@ -245,12 +245,12 @@ describe("daemon control plane — real ws-do wake round-trip", () => {
       const res = await sessionRequest(`/api/community/users/${fixture.bot.botUserId}/profile`, cookie)
       if (!res.ok) return undefined
       const body = (await res.json()) as { statusText: string | null }
-      // Any of the fun `running` variants counts — the WS DO picks one at random.
-      return typeof body.statusText === "string" && /Working on it|Cooking|Thinking hard|Tinkering|On it|In the zone/.test(body.statusText)
+      // Any of the running gerund presets counts — the WS DO picks one at random.
+      return typeof body.statusText === "string" && /Working|Cooking|Thinking|Tinkering|Building|Crafting/.test(body.statusText)
         ? body
         : undefined
     }, 15_000)
-    expect(runningProfile.statusText).toMatch(/Working on it|Cooking|Thinking hard|Tinkering|On it|In the zone/)
+    expect(runningProfile.statusText).toMatch(/Working|Cooking|Thinking|Tinkering|Building|Crafting/)
 
     // Simulates the stub session's turn ending (the real daemon would derive
     // this via `deriveActivity` — here we report the wire-level state
