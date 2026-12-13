@@ -447,7 +447,7 @@ for (const width of [1440, 390]) {
     await contact.focus()
     await page.keyboard.press("Enter")
     await expect(page).toHaveURL(/\/contact$/)
-    await expect(page.getByRole("heading", { name: "Let’s talk." })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "Let’s talk", exact: true })).toBeVisible()
     await expect.poll(contactLayout).toEqual(direct)
 
     await page.route("**/api/pricing", (route) => route.fulfill({
@@ -489,7 +489,7 @@ for (const width of [1440, 390]) {
       expect(await originalContact.evaluate(node => node === document.activeElement)).toBe(true)
       await page.keyboard.press("Enter")
       await expect(page).toHaveURL(/\/contact$/)
-      await expect(page.getByRole("heading", { name: "Let’s talk." })).toBeVisible()
+      await expect(page.getByRole("heading", { name: "Let’s talk", exact: true })).toBeVisible()
       await expect.poll(contactLayout).toEqual(direct)
     } finally {
       releaseSession()
