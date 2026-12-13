@@ -2,11 +2,14 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { BuiltinBackendId } from "@alook/agent-driver";
+import type { HostAgentCloneSnapshot } from "@alook/shared";
 import {
-  MAX_AGENT_CLONE_PURPOSE_CHARS,
-  MAX_AGENT_CLONE_SNAPSHOTS,
-  type HostAgentCloneSnapshot,
-} from "@alook/shared";
+  buildSortedCloneSnapshots,
+  clearTimerMapByPrefix,
+  computeCloneExpiryAt,
+  selectActiveCloneBackendId,
+  selectActiveCloneModel,
+} from "./clone-snapshots.js";
 import type { CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
@@ -211,55 +214,18 @@ export class LocalCloneRuntime {
   }
 
   listCloneSnapshots(agentId: string): HostAgentCloneSnapshot[] {
-    const records = this.store.listClones(agentId);
-    if (records.length === 0) return [];
-    const snapshots: HostAgentCloneSnapshot[] = records.map((record) => {
-      const entry = this.entries.get(entryKey(agentId, record.handle));
-      const isLive = Boolean(entry && !entry.stopping);
-      const isWorking = Boolean(isLive && entry!.busy);
-      const model = isLive ? (entry!.observedModel ?? entry!.configuredModel ?? null) : null;
-      const workingSince = isWorking ? (entry!.workingSince ?? null) : null;
-      return {
-        handle: record.handle,
-        purpose: record.purpose.slice(0, MAX_AGENT_CLONE_PURPOSE_CHARS),
-        status: isWorking ? "working" : "idle",
-        createdAt: record.createdAt,
-        ...(workingSince !== null ? { workingSince } : { workingSince: null }),
-        ...(model !== null ? { model } : { model: null }),
-      };
-    });
-    snapshots.sort((a, b) => {
-      if (a.status !== b.status) return a.status === "working" ? -1 : 1;
-      const aTime = a.status === "working" ? (a.workingSince ?? a.createdAt) : a.createdAt;
-      const bTime = b.status === "working" ? (b.workingSince ?? b.createdAt) : b.createdAt;
-      const cmp = aTime.localeCompare(bTime);
-      if (cmp !== 0) return cmp;
-      const createdCmp = a.createdAt.localeCompare(b.createdAt);
-      if (createdCmp !== 0) return createdCmp;
-      return a.handle.localeCompare(b.handle);
-    });
-    return snapshots.slice(0, MAX_AGENT_CLONE_SNAPSHOTS);
+    return buildSortedCloneSnapshots(
+      this.store.listClones(agentId),
+      (handle) => this.entries.get(entryKey(agentId, handle)),
+    );
   }
 
   activeBackendId(agentId: string): BuiltinBackendId | null {
-    let fallback: BuiltinBackendId | null = null;
-    for (const entry of this.entries.values()) {
-      if (entry.agentId !== agentId || entry.stopping || !entry.backendId) continue;
-      if (entry.busy) return entry.backendId;
-      fallback ??= entry.backendId;
-    }
-    return fallback;
+    return selectActiveCloneBackendId(this.entries.values(), agentId);
   }
 
   activeModel(agentId: string): string | null {
-    let fallback: string | null = null;
-    for (const entry of this.entries.values()) {
-      const model = entry.observedModel ?? entry.configuredModel;
-      if (entry.agentId !== agentId || entry.stopping || !model) continue;
-      if (entry.busy) return model;
-      fallback ??= model;
-    }
-    return fallback;
+    return selectActiveCloneModel(this.entries.values(), agentId);
   }
 
   private emitCloneActivity(entry: ActiveCloneEntry, working: boolean): void {
@@ -936,17 +902,7 @@ export class LocalCloneRuntime {
   }
 
   private cloneExpiryAt(clone: LocalCloneRecord): number | null {
-    let deadline = Number.POSITIVE_INFINITY;
-    if (this.inactivityDeleteMs > 0) {
-      deadline = Math.min(deadline, clone.lastSpokeAt + this.inactivityDeleteMs);
-    }
-    if (this.maxLifetimeMs > 0) {
-      const createdMs = Date.parse(clone.createdAt);
-      if (Number.isFinite(createdMs)) {
-        deadline = Math.min(deadline, createdMs + this.maxLifetimeMs);
-      }
-    }
-    return Number.isFinite(deadline) ? deadline : null;
+    return computeCloneExpiryAt(clone, this.inactivityDeleteMs, this.maxLifetimeMs);
   }
 
   private isCloneExpired(clone: LocalCloneRecord, now = Date.now()): boolean {
@@ -973,17 +929,11 @@ export class LocalCloneRuntime {
   }
 
   private clearAgentGcTimers(agentId: string): void {
-    const prefix = `${agentId}::`;
-    for (const [key, timer] of this.gcTimers) {
-      if (!key.startsWith(prefix)) continue;
-      clearTimeout(timer);
-      this.gcTimers.delete(key);
-    }
+    clearTimerMapByPrefix(this.gcTimers, `${agentId}::`);
   }
 
   private clearAllGcTimers(): void {
-    for (const timer of this.gcTimers.values()) clearTimeout(timer);
-    this.gcTimers.clear();
+    clearTimerMapByPrefix(this.gcTimers);
   }
 
   private armGcTimer(agentId: string, handle: string): void {

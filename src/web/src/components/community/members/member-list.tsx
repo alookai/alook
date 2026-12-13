@@ -58,6 +58,8 @@ import {
 } from "@alook/shared"
 import { MemberIdentityRow } from "./member-identity-row"
 import { VirtualRows } from "../messages/list/virtual-cursor-list"
+import { BotWorkingBadge } from "../social/bot-working-badge"
+import { useBotWorkingBadgeState } from "@/hooks/community/use-bot-clones"
 
 type ManageConfirm = { kind: "leave" | "remove"; memberId: string }
 type ReadOnlyMemberTab = "can_post" | "read_only" | "no_access"
@@ -792,12 +794,24 @@ function MemberRow({
       )}
     </>
   ) : null
+  const botBadgeState = useBotWorkingBadgeState(mem.kind === "bot" ? mem.userId : null)
+  const memberSecondary = botBadgeState.isWorking
+    ? <BotWorkingBadge userId={mem.userId} authorName={mem.name} />
+    : (hasStatus(mem.statusEmoji, mem.statusText) ? `${mem.statusEmoji} ${mem.statusText}` : (mem.sub || undefined))
   const button = (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       data-testid={tid.memberRow(mem.userId)}
       onClick={(e) => onOpenProfile?.(mem.name, e, undefined, mem.userId)}
-      className="flex w-full items-center gap-3 rounded-md px-2 py-2 select-none outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault()
+          e.currentTarget.click()
+        }
+      }}
+      className="flex w-full cursor-pointer items-center gap-3 rounded-md px-2 py-2 select-none outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       <MemberIdentityRow
         name={mem.name}
@@ -806,7 +820,7 @@ function MemberRow({
         avatarSeed={mem.userId}
         presence={mem.status}
         dim={isPresenceOffline(mem.status)}
-        secondary={hasStatus(mem.statusEmoji, mem.statusText) ? `${mem.statusEmoji} ${mem.statusText}` : (mem.sub || undefined)}
+        secondary={memberSecondary}
       />
       {mem.isCreator && (
         <Badge variant="secondary" className="h-4.5 px-1.5 py-0 text-muted-foreground">Owner</Badge>
@@ -814,7 +828,7 @@ function MemberRow({
       {mem.kind === "bot" && (
         <Badge variant="secondary" className="h-4.5 px-1.5 py-0 text-muted-foreground">Bot</Badge>
       )}
-    </button>
+    </div>
   )
 
   // Private channel/post roster or thread participant row: Leave (self) /

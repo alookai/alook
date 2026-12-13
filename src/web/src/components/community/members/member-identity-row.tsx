@@ -44,7 +44,11 @@ export function MemberIdentityRow({
             <span className="ml-1 text-xs font-normal tracking-wide text-muted-foreground">#{discriminator}</span>
           )}
         </div>
-        {secondary && <div className="truncate text-xs leading-tight text-muted-foreground">{secondary}</div>}
+        {secondary && (
+          typeof secondary === "string"
+            ? <div className="truncate text-xs leading-tight text-muted-foreground">{secondary}</div>
+            : <div className="min-w-0 pt-0.5 text-xs leading-tight text-muted-foreground">{secondary}</div>
+        )}
       </div>
     </div>
   )

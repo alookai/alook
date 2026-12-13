@@ -1,5 +1,6 @@
 import React from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { BotCloneSummary } from "@alook/shared"
 import { fireEvent } from "@/test/react-dom-harness"
 import { renderCommunity as renderDom } from "@/test/community-owner-harness"
 
@@ -13,10 +14,16 @@ const mocks = vi.hoisted(() => ({
     isFetching: false,
     refetch: vi.fn(),
   },
+  parallelTasks: [] as BotCloneSummary[],
 }))
 
 vi.mock("@/hooks/community/use-bot-marks", () => ({
   useBotMarks: () => mocks.result,
+}))
+vi.mock("@/hooks/community/use-bot-clones", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/hooks/community/use-bot-clones")>(),
+  useCanonicalBotClones: () => mocks.parallelTasks,
+  useParallelTaskClockMs: () => Date.parse("2026-12-13T10:05:00.000Z"),
 }))
 vi.mock("../community-avatar", () => ({
   Avatar: ({ label }: { label: string }) => React.createElement("div", {
@@ -25,6 +32,7 @@ vi.mock("../community-avatar", () => ({
 }))
 vi.mock("@/components/icons/lucide", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/components/icons/lucide")>(),
+  Activity: "activity-icon",
   Bookmark: "bookmark-icon",
   CircleStop: "stop-icon",
   LoaderCircle: "loader-icon",
@@ -82,17 +90,63 @@ describe("BotMarkSticker", () => {
       isFetching: false,
       refetch: vi.fn(),
     }
+    mocks.parallelTasks = []
   })
 
-  it("renders a single frameless marks-only Bot log card with no tabs, Only you badge, or Thoughts UI", () => {
+  it("defaults to the Parallel tasks tab with a calm empty state and switches cleanly to Marks", () => {
     const { renderer } = render()
     expect(renderer.container.textContent).toContain("Bot log")
     expect(renderer.container.textContent).not.toContain("Only you")
-    expect(renderer.container.textContent).toContain("No marked messages")
-    expect(renderer.container.textContent).toContain("Ready when you are")
-    expect(renderer.container.querySelectorAll('[role="tab"]')).toHaveLength(0)
+    expect(renderer.container.textContent).not.toContain("Local clones")
     expect(renderer.container.textContent).not.toContain("Thoughts")
-    expect(renderer.container.textContent).not.toContain("Activity")
+
+    const tabs = renderer.container.querySelectorAll('[role="tab"]')
+    expect(tabs).toHaveLength(2)
+    const tasksTab = renderer.getByTestId("community-bot-mark-sticker-tab-tasks")
+    const marksTab = renderer.getByTestId("community-bot-mark-sticker-tab-marks")
+    expect(tasksTab).toHaveTextContent("Parallel tasks")
+    expect(marksTab).toHaveTextContent("Marks")
+    expect(tasksTab).toHaveAttribute("aria-selected", "true")
+    expect(renderer.container.textContent).toContain("No parallel tasks")
+    expect(renderer.container.textContent).toContain("Ready when you are")
+
+    fireEvent.click(marksTab)
+    expect(marksTab).toHaveAttribute("aria-selected", "true")
+    expect(renderer.container.textContent).toContain("No marked messages")
+  })
+
+  it("renders active working tasks before dimmed idle tasks without Local clones wording or raw handles", () => {
+    mocks.parallelTasks = [
+      {
+        id: "c_idle000000000001",
+        purpose: "Cross-check Shipmas dark contrast tokens",
+        status: "idle",
+        createdAt: "2026-12-13T10:00:00.000Z",
+        workingSince: null,
+        model: "gpt-5.4",
+      },
+      {
+        id: "c_work000000000002",
+        purpose: "Audit Bot log switch tab layout",
+        status: "working",
+        createdAt: "2026-12-13T10:01:00.000Z",
+        workingSince: "2026-12-13T10:02:00.000Z",
+        model: "claude-opus-4-6",
+      },
+    ]
+    const { renderer } = render({ active: true })
+    const rows = renderer.container.querySelectorAll('[data-testid^="community-bot-mark-sticker-task-row-"]')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toHaveAttribute("data-status", "working")
+    expect(rows[0]).toHaveTextContent("Audit Bot log switch tab layout")
+    expect(rows[0]).toHaveTextContent("working")
+    expect(rows[0]).toHaveTextContent("claude-opus-4-6")
+    expect(rows[0]).toHaveTextContent("3m")
+    expect(rows[1]).toHaveAttribute("data-status", "idle")
+    expect(rows[1]).toHaveTextContent("Cross-check Shipmas dark contrast tokens")
+    expect(rows[1]).toHaveTextContent("idle")
+    expect(renderer.container.textContent).not.toContain("Local clones")
+    expect(renderer.container.querySelector('[data-slot="bot-log-count"]')?.textContent).toBe("2 tasks")
   })
 
   it("renders all marks with rich source messages, mark notes, timestamps, and empty-note fallback", () => {
@@ -105,6 +159,7 @@ describe("BotMarkSticker", () => {
       mark("4", "Fourth task", { note: "Queued next" }),
     ]
     const { renderer } = render()
+    fireEvent.click(renderer.getByTestId("community-bot-mark-sticker-tab-marks"))
     const rows = renderer.container.querySelectorAll(
       '[data-testid^="community-bot-mark-sticker-row-"]',
     )
@@ -143,6 +198,7 @@ describe("BotMarkSticker", () => {
     const longNote = "Step 1: verify layout.\nStep 2: verify dark mode.\nStep 3: run unit suite.\nStep 4: watch CI.\nStep 5: merge cleanly.\nStep 6: clean up branch."
     mocks.result.marks = [mark("long", "Track release", { note: longNote })]
     const { renderer } = render()
+    fireEvent.click(renderer.getByTestId("community-bot-mark-sticker-tab-marks"))
 
     const toggle = renderer.getByRole("button", { name: "Show more" })
     fireEvent.click(toggle)
@@ -158,6 +214,7 @@ describe("BotMarkSticker", () => {
       channel: "a-very-long-direct-message-channel",
     })]
     const { renderer } = render()
+    fireEvent.click(renderer.getByTestId("community-bot-mark-sticker-tab-marks"))
     const location = renderer.container.querySelector(
       '[title="DM · a-very-long-direct-message-channel"]',
     )!
@@ -172,6 +229,7 @@ describe("BotMarkSticker", () => {
       channel: "Unknown",
     })]
     const { renderer } = render()
+    fireEvent.click(renderer.getByTestId("community-bot-mark-sticker-tab-marks"))
     const location = renderer.container.querySelector('[title="DM"]')!
     const parts = location.querySelectorAll("span")
     expect(parts).toHaveLength(1)
@@ -200,6 +258,7 @@ describe("BotMarkSticker", () => {
     mocks.result.isLoading = true
     mocks.result.hasData = false
     const { renderer } = render({ showStop: true, stopPending: true })
+    fireEvent.click(renderer.getByTestId("community-bot-mark-sticker-tab-marks"))
     const status = renderer.container.querySelector('[role="status"][aria-label="Loading marked messages"]')!
     expect(status).not.toBeNull()
     expect(status.className).toMatch(/loadingList/)
@@ -227,6 +286,7 @@ describe("BotMarkSticker", () => {
     const refetch = vi.fn()
     Object.assign(mocks.result, { marks: empty ? [] : [mark("saved")], hasData: true, isError: true, refetch })
     const { renderer } = render()
+    fireEvent.click(renderer.getByTestId("community-bot-mark-sticker-tab-marks"))
     expect(renderer.container).toHaveTextContent("Could not refresh marked messages")
     expect(renderer.container).toHaveTextContent(empty ? "No marked messages" : "Task saved")
     fireEvent.click(renderer.getByRole("button", { name: "Retry" }))

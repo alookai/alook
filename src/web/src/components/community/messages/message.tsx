@@ -14,6 +14,7 @@ import { MessageReplyPreview } from "./message-reply-preview"
 import { Avatar } from "../community-avatar"
 import { MessageBody } from "./markdown/message-body"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
+import { BotWorkingBadge } from "../social/bot-working-badge"
 import { MessageAuthorLine } from "./message-author-line"
 import { messageExternalLinkTargetFromEventTarget } from "./markdown/message-external-link"
 import { BotApprovalCard } from "../social/bot-approval-card"
@@ -341,6 +342,13 @@ function useMessageRowView({
   const isOwnBotMessage = Boolean(
     viewerUserId && isViewerOwnedBotProfile(authorProfile, viewerUserId),
   )
+  const showBotWorkingBadge = Boolean(
+    !m.grouped
+    && !readOnly
+    && !compact
+    && m.authorId
+    && authorProfile?.kind === "bot",
+  )
   const canDeleteMessage = Boolean(
     onDelete
     && !readOnly
@@ -521,6 +529,13 @@ function useMessageRowView({
                   variant={avatarSize < 40 ? "compact" : "message"}
                   timestamp={formatMessageTime(m.createdAt)}
                   timestampProps={{ dateTime: m.createdAt }}
+                  trailing={showBotWorkingBadge && m.authorId ? (
+                    <BotWorkingBadge
+                      userId={m.authorId}
+                      authorName={authorName}
+                      viewerUserId={viewerUserId}
+                    />
+                  ) : undefined}
                 />
                 {selectable && (
                   <Checkbox

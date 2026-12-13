@@ -144,7 +144,9 @@ let caseJourneyFailure2Present = false
     const sticker = alice.page.getByTestId(tid.botMarkSticker)
     await expect(sticker).toBeVisible()
     await expect(sticker).toHaveAttribute("aria-label", "Bot log")
-    await expect(sticker.getByRole("tab")).toHaveCount(0)
+    await expect(sticker.getByRole("tab")).toHaveCount(2)
+    await expect(sticker.getByTestId(tid.botMarkStickerTabTasks)).toHaveAttribute("aria-selected", "true")
+    await sticker.getByTestId(tid.botMarkStickerTabMarks).click()
     await expect(alice.page.locator(`[data-testid^="${tid.botMarkStickerRow("")}"]`))
       .toHaveCount(4)
     await expect(async () => {
@@ -238,6 +240,7 @@ let caseJourneyFailure2Present = false
     }))
     expect(mobileStickerGeometry.scrollWidth).toBeLessThanOrEqual(mobileStickerGeometry.clientWidth)
     expect(mobileStickerGeometry.right).toBeLessThanOrEqual(375)
+    await sticker.getByTestId(tid.botMarkStickerTabMarks).click()
     await expect(alice.page.locator(`[data-testid^="${tid.botMarkStickerRow("")}"]`))
       .toHaveCount(4)
     await expect(sticker).not.toContainText(`Persisted stale mark ${suffix}`)

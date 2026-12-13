@@ -12,6 +12,8 @@ import { ConversationResolutionErrorFrame } from "../conversation-resolution-err
 import { Avatar } from "../../community-avatar"
 import { GroupDmAvatar } from "../../group-dm-avatar"
 import { ChannelRowFollowingBots } from "../channel-following-bots"
+import { BotWorkingBadge } from "../../social/bot-working-badge"
+import { useBotWorkingBadgeState } from "@/hooks/community/use-bot-clones"
 import { Badge } from "@/components/ui/badge"
 import {
   ContextMenu,
@@ -65,6 +67,8 @@ const DmSidebarRow = memo(function DmSidebarRow({
   const handleActivate = useCallback(() => onPickDm(dm.id), [dm.id, onPickDm])
   const handleTogglePin = useCallback(() => onTogglePinDm?.(dm), [dm, onTogglePinDm])
   const previewText = dm.preview || ""
+  const botBadgeState = useBotWorkingBadgeState(!isGroup && !isBlocked ? dm.userId : null)
+  const showBotWorkingBadge = !isGroup && !isBlocked && Boolean(dm.userId) && botBadgeState.isWorking
 
   const rowBody = (
     <div className="group/dm-row relative flex w-full items-center">
@@ -95,7 +99,11 @@ const DmSidebarRow = memo(function DmSidebarRow({
               </Badge>
             )}
           </div>
-          <div className="truncate text-xs leading-tight text-muted-foreground">{previewText}</div>
+          {showBotWorkingBadge ? (
+            <div aria-hidden="true" className="mt-0.5 h-5" />
+          ) : (
+            <div className="truncate text-xs leading-tight text-muted-foreground">{previewText}</div>
+          )}
         </div>
         <span className="inline-flex shrink-0 items-center gap-0.5 *:first:ml-3">
           <ChannelRowFollowingBots
@@ -126,6 +134,17 @@ const DmSidebarRow = memo(function DmSidebarRow({
           )}
         </span>
       </CommunityNavigationLink>
+      {showBotWorkingBadge && dm.userId && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-1.5 z-10 flex items-center pl-13 pr-9">
+          <BotWorkingBadge
+            userId={dm.userId}
+            authorName={dm.name}
+            side="right"
+            align="start"
+            className="pointer-events-auto max-w-full"
+          />
+        </div>
+      )}
     </div>
   )
 
