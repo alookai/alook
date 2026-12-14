@@ -1,11 +1,5 @@
-import {
-  createLogger,
-  parseAttemptedCountReceipt,
-  WS_EVENTS,
-  type BotAuditWakeBroadcastEvent,
-  type DiagnosticCollectPayload,
-  type RuntimeConfig,
-} from "@alook/shared"
+import { createLogger, parseAttemptedCountReceipt, WS_EVENTS, type DiagnosticCollectPayload, type RuntimeConfig } from "@alook/shared"
+import type { BotAuditWakeBroadcastEvent } from "@alook/shared/bot-private-inbox-dispatch"
 import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
 
 const log = createLogger({ service: "api-community-bot-push-commands" })

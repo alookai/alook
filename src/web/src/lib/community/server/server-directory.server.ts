@@ -1,4 +1,5 @@
-import { queries, UNCATEGORIZED_CATEGORY_ID, type Database } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
+import { UNCATEGORIZED_CATEGORY_ID } from "@alook/shared"
 import type { ServerDetail } from "@/lib/community/models/navigation"
 import { requireServerMember } from "./permissions.server"
 import { serverIconUrl } from "../storage"

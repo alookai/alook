@@ -1,4 +1,5 @@
-import { createLogger, type queries } from "@alook/shared"
+import { createLogger } from "@alook/shared"
+import type { queries } from "@alook/shared/db"
 
 const log = createLogger({ service: "api-account-deletion-providers" })
 

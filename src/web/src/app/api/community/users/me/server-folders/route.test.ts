@@ -3,7 +3,7 @@ import { NextRequest } from "next/server"
 
 const { listFolders } = vi.hoisted(() => ({ listFolders: vi.fn() }))
 vi.mock("@/lib/db", () => ({ getDb: () => ({ id: "db" }), getPrimaryDb: () => ({ id: "db" }) }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityServerFolder: { listFolders },
 }))
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "viewer" }))

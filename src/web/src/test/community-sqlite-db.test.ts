@@ -1,7 +1,7 @@
 import rawContractInput0 from "../../migrations/0068_dm_to_channel.sql?raw"
 import { afterEach, expect, it } from "vitest"
 import { createRequire } from "node:module"
-import { queries } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { user } from "../../../shared/src/db/schema"
 import { createCommunitySqliteDb } from "./community-sqlite-db"
 

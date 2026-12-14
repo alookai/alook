@@ -1,6 +1,6 @@
 import type { SQLInputValue } from "node:sqlite"
 import { createRequire } from "node:module"
-import { createDb } from "@alook/shared"
+import { createDb } from "@alook/shared/db"
 import * as machineTables from "../../../shared/src/db/community-machine-schema"
 import * as reliabilityTables from "../../../shared/src/db/reliability-schema"
 import * as workThreadsTables from "../../../shared/src/db/work-threads-schema"

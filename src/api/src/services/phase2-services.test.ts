@@ -1,11 +1,5 @@
-import {
-  BUSINESS_SCHEMA_VERSION,
-  COMMUNITY_DELIVERY_OPERATION_ID_HEADER,
-  deriveCommunityDeliveryOperationId,
-  WS_EVENTS,
-  type Database,
-  type MessageDeliveryBatch,
-} from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_DELIVERY_OPERATION_ID_HEADER, deriveCommunityDeliveryOperationId, WS_EVENTS, type MessageDeliveryBatch } from "@alook/shared"
+import type { Database } from "@alook/shared/db"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { broadcastCommunityDeliveries, broadcastToUsers } from "./broadcast"
 import { publishServerMemberLeaves } from "./fanout"
@@ -19,8 +13,8 @@ const mockCompleteIdempotencyKey = vi.fn()
 const mockReleaseIdempotencyKey = vi.fn()
 const mockListMemberUserIds = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
   return {
     ...actual,
     withD1Retry: (op: () => unknown) => op(),

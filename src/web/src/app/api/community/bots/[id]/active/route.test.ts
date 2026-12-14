@@ -15,7 +15,7 @@ vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-har
 vi.mock("@/lib/community/bots/bot-push", () => ({ pushBotEventToMachine: mockPushBotEventToMachine }))
 vi.mock("@/lib/community/server/fanout.server", () => ({ fanOutPresenceUpdate: mockFanOutPresenceUpdate }))
 vi.mock("@/lib/logger", () => ({ log: { warn: mockLogWarn } }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityBot: { setBotActive: mockSetBotActive },
   communityMachine: { isBotOnline: mockIsBotOnline },
   user: { getUserPublic: mockGetUserPublic },

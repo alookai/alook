@@ -1,4 +1,5 @@
-import { queries, parseNameAndTag, type Database, type NotificationSettingResult } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
+import { parseNameAndTag, type NotificationSettingResult } from "@alook/shared"
 import { writeError } from "@/lib/middleware/helpers"
 import { requireMessageSurfaceAccess } from "./permissions.server"
 import { resolveErrorResponse, resolveTargetForMember } from "./resolve-ref.server"

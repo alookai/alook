@@ -1,11 +1,5 @@
-import {
-  CreateWorkThreadSchema,
-  queries,
-  RespondWorkInputSchema,
-  UpdateWorkThreadSchema,
-  WORK_LOCAL_MACHINE_HEADER,
-  WS_EVENTS,
-} from "@alook/shared"
+import { CreateWorkThreadSchema, RespondWorkInputSchema, UpdateWorkThreadSchema, WORK_LOCAL_MACHINE_HEADER, WS_EVENTS } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getPrimaryDb } from "../../services/db"

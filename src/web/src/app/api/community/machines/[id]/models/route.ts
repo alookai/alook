@@ -1,5 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { projectModelOptions, queries } from "@alook/shared"
+import { projectModelOptions } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON } from "@/lib/middleware/helpers"

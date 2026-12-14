@@ -19,7 +19,7 @@ import { installMessageScrollFixture, restoreMessageScrollFixture, resize, runFr
 import { captureCommunityLiveSnapshotToken, ingestReadStateSnapshot, publishAccountAttentionSnapshot } from "@/lib/community-db/sync"
 import { currentConversationReadState } from "@/lib/community/navigation/conversation-entry"
 import { disposeReadCoordinator, getLocalReadingPosition, getReadCoordinator, READ_COORDINATOR_DEBOUNCE_MS } from "./read-coordinator"
-import type { queries } from "@alook/shared"
+import type { queries } from "@alook/shared/db"
 import { disposeAccountReadStateReconciliation } from "@/lib/community/ws/read-state-reconciliation"
 import { PERSIST_BUSTER, readCommunityRestoredCollections } from "@/lib/query-persister"
 import { restoreConversationDisplayWindows } from "@/lib/community/navigation/restored-conversation-window"

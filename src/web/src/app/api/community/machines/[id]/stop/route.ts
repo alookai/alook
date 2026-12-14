@@ -1,5 +1,5 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { queries } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getDb } from "@/lib/db"
 import { pushMachineStop } from "@/lib/community/bots/bot-push"
 import { humanAuthPolicy } from "@/lib/middleware/auth"

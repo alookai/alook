@@ -1,12 +1,8 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { flattenError } from "zod"
 import { NextResponse } from "next/server"
-import {
-  queries,
-  CommunityDaemonEnrollAgentRequestSchema,
-  type CommunityDaemonEnrollAgentResponse,
-  withD1Retry,
-} from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
+import { CommunityDaemonEnrollAgentRequestSchema, type CommunityDaemonEnrollAgentResponse } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { machineAuthPolicy } from "@/lib/middleware/community-daemon-auth"
 

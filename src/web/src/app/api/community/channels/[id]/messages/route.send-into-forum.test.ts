@@ -13,7 +13,7 @@ const mockHasDeliverableUnreadForAgentScope = vi.fn()
 const mockGetReadState = vi.fn()
 const mockGetCommunityMessageReplay = vi.fn()
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityAgentInbox: { getLatestSeqForScope: (...args: unknown[]) => mockGetLatestSeqForScope(...args), hasDeliverableUnreadForAgentScope: (...args: unknown[]) => mockHasDeliverableUnreadForAgentScope(...args), toAgentMessage: vi.fn(async (_db, row) => ({ id: row.id, content: row.content, seq: row.seq ?? 1 })) },
   communityReadState: { getReadState: (...args: unknown[]) => mockGetReadState(...args) },
   communityMessage: { getIssuedSeq: vi.fn(async () => 0), getMessageByAuthorAndNonce: vi.fn(async () => null) },

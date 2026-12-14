@@ -3,9 +3,8 @@ import {
   ALOOK_DOC_MAX_BYTES,
   deriveDocTitle,
   extractDocExcerpt,
-  queries,
-  type Database,
 } from "../index"
+import { queries, type Database } from "../db/exports"
 import { requireMessageSurfaceCommunicationAccess } from "./permissions"
 
 export interface StoredDocContent {

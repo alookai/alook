@@ -8,8 +8,8 @@ const mockActors = vi.fn()
 const mockFanOutChannel = vi.fn()
 const mockFanOutDm = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
   return {
     ...actual,
     queries: {

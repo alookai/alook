@@ -2,7 +2,8 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
-import { parseCommunityServerMembersRead, queries, MAX_MEMBERS_PAGE_SIZE } from "@alook/shared"
+import { parseCommunityServerMembersRead, MAX_MEMBERS_PAGE_SIZE } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import {
   annotateRestrictedPrivateChannelMembers,
   requireChannelAccess,

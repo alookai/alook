@@ -1,4 +1,4 @@
-import { queries, type Database } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import type { CommunityActor } from "@/lib/middleware/community-actor"
 
 export async function authorizeAttachment(actor: CommunityActor, db: Database, attachmentId: string) {

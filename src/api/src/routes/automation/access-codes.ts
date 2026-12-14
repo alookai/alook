@@ -1,8 +1,5 @@
-import {
-  AutomationAccessCodeCreateSchema,
-  AutomationAccessCodeUpdateSchema,
-  queries,
-} from "@alook/shared"
+import { AutomationAccessCodeCreateSchema, AutomationAccessCodeUpdateSchema } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import {
   requireAutomationExpiryAuth,

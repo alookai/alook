@@ -3,14 +3,8 @@ import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
-import {
-  queries,
-  parseCommunityDmsRead,
-  CommunityResourceProfileSchema,
-  CommunityMemberRelationSchema,
-  communityChannelResourceFromStorage,
-  type CommunityDmConversationItem,
-} from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { parseCommunityDmsRead, CommunityResourceProfileSchema, CommunityMemberRelationSchema, communityChannelResourceFromStorage, type CommunityDmConversationItem } from "@alook/shared"
 import { canonicalUserImage } from "@/lib/community/storage"
 import { serializeGroupDmConversation } from "@/lib/community/server/group-dm.server"
 

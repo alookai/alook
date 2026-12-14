@@ -6,8 +6,8 @@ const { mockLogWarn, mockLogError, mockRecordQueueDlqMessage } = vi.hoisted(() =
   mockLogError: vi.fn(),
   mockRecordQueueDlqMessage: vi.fn(),
 }))
-vi.mock("@alook/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared")>()
+vi.mock("@alook/shared", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return {
     ...actual,
     createLogger: () => ({
@@ -17,6 +17,12 @@ vi.mock("@alook/shared", async (importOriginal) => {
       error: mockLogError,
       child() { return this },
     }),
+  }
+})
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+  return {
+    ...actual,
     createDb: (...args: unknown[]) => mockCreateDb(...args),
     queries: {
       ...actual.queries,

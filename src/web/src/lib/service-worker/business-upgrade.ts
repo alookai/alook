@@ -8,6 +8,7 @@ export const DOCUMENT_VERSION_PROBE = "alook:document-version"
 export const WORKER_VERSION_PROBE = "alook:worker-version"
 export const CURRENT_DOCUMENT_REQUEST = "alook:current-document"
 export const DOCUMENT_UPDATE_AVAILABLE = "alook:document-update-available"
+export const WARM_COMMUNITY_ENTRY_ASSETS = "alook:warm-community-entry-assets"
 export type BusinessDocumentIdentity = { schemaVersion: number; buildId?: string }
 
 export const businessDocumentVersionBootstrapScript = `

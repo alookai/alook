@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { Database } from "@alook/shared"
+import type { Database } from "@alook/shared/db"
 
 const mockGetReadableAttachmentById = vi.fn()
 const mockListUserServers = vi.fn()
@@ -7,8 +7,8 @@ const mockListGroupDMs = vi.fn()
 const mockListChannelsForMember = vi.fn()
 const mockListCategoriesByServer = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
   return {
     ...actual,
     queries: {

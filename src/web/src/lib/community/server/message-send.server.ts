@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { flattenError } from "zod"
-import { queries, withD1Retry, createLogger, buildPiiRedactionsEmbed, CommunityAgentSendRequestSchema, WS_EVENTS, PARTICIPANT_SOURCE, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, communityMessageProfileIds, type AgentWakeCommand, type CommunityAgentCursor, type CommunityCliAckResponse, type CommunityContract, type CommunityResourceProfile } from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
+import { createLogger, buildPiiRedactionsEmbed, CommunityAgentSendRequestSchema, WS_EVENTS, PARTICIPANT_SOURCE, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, communityMessageProfileIds, type AgentWakeCommand, type CommunityAgentCursor, type CommunityCliAckResponse, type CommunityContract, type CommunityResourceProfile } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { applyBotAckCursors, mergeAckCursorResults } from "./bot-inbox-ack.server"
 import { mapPostedMessageForApi, readCommunityMessageProfiles } from "./message-payload.server"

@@ -31,12 +31,24 @@ const mockLoadNotificationSettingLookupsForUsers = vi.fn();
 const mockDispatchOneUnreadWake = vi.fn();
 const mockResyncBotPrivateInboxForBots = vi.fn();
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<any>("@alook/shared");
+vi.mock("@alook/shared/wake-dispatch", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/wake-dispatch")>("@alook/shared/wake-dispatch")
   return {
     ...actual,
     dispatchOneUnreadWake: (...a: unknown[]) => mockDispatchOneUnreadWake(...a),
+  }
+})
+vi.mock("@alook/shared/bot-private-inbox-dispatch", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/bot-private-inbox-dispatch")>("@alook/shared/bot-private-inbox-dispatch")
+  return {
+    ...actual,
     resyncBotPrivateInboxForBots: (...a: unknown[]) => mockResyncBotPrivateInboxForBots(...a),
+  }
+})
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+  return {
+    ...actual,
     queries: {
       communityMachine: {
         findActiveCredentialByBearer: (...a: unknown[]) => mockFindCred(...a),
@@ -59,11 +71,12 @@ vi.mock("@alook/shared", async () => {
         listUserIdsWithAnyMarks: (...a: unknown[]) => mockListUserIdsWithAnyMarks(...a),
       },
     },
-  };
+  }
 });
 
 import { POST } from "./route";
-import { makeRuntimeConfig, sendWakeToMachine, type HostCommand } from "@alook/shared";
+import { makeRuntimeConfig, type HostCommand } from "@alook/shared";
+import { sendWakeToMachine } from "@alook/shared/wake-dispatch";
 
 afterEach(() => {
   vi.unstubAllEnvs();

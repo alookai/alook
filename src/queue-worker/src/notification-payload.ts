@@ -1,7 +1,5 @@
-import {
-  buildCommunityNotificationCopy,
-  type queries,
-} from "@alook/shared"
+import { buildCommunityNotificationCopy } from "@alook/shared"
+import type { queries } from "@alook/shared/db"
 
 export interface PushNotificationPayload {
   notificationId: string

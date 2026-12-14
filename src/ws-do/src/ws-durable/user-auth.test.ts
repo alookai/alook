@@ -211,7 +211,7 @@ describe("WebSocketDurableObject", () => {
       ["permanent", 1, 503, 0],
       ["healthy", 1, 200, 1],
     ] as const)("uses real D1 retries for %s access checks on both routes", async (mode, calls, status, sent) => {
-      const { withD1Retry } = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+      const { withD1Retry } = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
       mockWithD1Retry.mockImplementation(async <T>(fn: () => Promise<T>): Promise<T> =>
         withD1Retry(fn, { baseDelayMs: 0 }))
       for (const bundle of [false, true]) {
@@ -1375,7 +1375,7 @@ describe("persisted user session lease", () => {
   })
 
   it("retries transient D1 errors on session refresh and recovers without disconnecting", async () => {
-    const { withD1Retry } = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+    const { withD1Retry } = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
     mockWithD1Retry.mockImplementation(async <T>(fn: () => Promise<T>): Promise<T> =>
       withD1Retry(fn, { baseDelayMs: 0 }))
     const { durable, ctx } = createDO()

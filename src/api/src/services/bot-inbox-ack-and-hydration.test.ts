@@ -1,10 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import {
-  COMMUNITY_RESOURCE_CONTRACT_VERSION,
-  CommunityMessageResourceSchema,
-  queries,
-  type Database,
-} from "@alook/shared"
+import { COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessageResourceSchema } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { applyBotAckCursors } from "./bot-inbox-ack"
 import { loadApiMessageContext, mapMessageForApi } from "./message-payload"
 

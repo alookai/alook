@@ -1,31 +1,6 @@
 import { nanoid } from "nanoid"
-import {
-  BOT_IM_MAX_ALLOWED_SENDERS,
-  BOT_IM_MAX_ATTACHMENTS,
-  BOT_WEBHOOK_MAX_BODY_BYTES,
-  BOT_WEBHOOK_PROVIDER_META,
-  BOT_WEBHOOK_SUMMARY_MAX_LENGTH,
-  MAX_ATTACHMENT_SIZE_BYTES,
-  buildBotImEventLine,
-  buildBotWebhookEventPrompt,
-  createLogger,
-  formatGenericWebhookEvent,
-  formatGitHubWebhookEvent,
-  formatGitLabWebhookEvent,
-  formatLinearWebhookEvent,
-  formatSentryWebhookEvent,
-  formatStandardWebhookEvent,
-  formatStripeWebhookEvent,
-  formatVercelWebhookEvent,
-  isFeishuFamilyProvider,
-  matchesWebhookEventFilter,
-  queries,
-  resolveFeishuRegion,
-  type BotImAttachmentRef,
-  type Database,
-  type FormattedWebhookEvent,
-  type StoredBotWebhook,
-} from "@alook/shared"
+import { BOT_IM_MAX_ALLOWED_SENDERS, BOT_IM_MAX_ATTACHMENTS, BOT_WEBHOOK_MAX_BODY_BYTES, BOT_WEBHOOK_PROVIDER_META, BOT_WEBHOOK_SUMMARY_MAX_LENGTH, MAX_ATTACHMENT_SIZE_BYTES, buildBotImEventLine, buildBotWebhookEventPrompt, createLogger, formatGenericWebhookEvent, formatGitHubWebhookEvent, formatGitLabWebhookEvent, formatLinearWebhookEvent, formatSentryWebhookEvent, formatStandardWebhookEvent, formatStripeWebhookEvent, formatVercelWebhookEvent, isFeishuFamilyProvider, matchesWebhookEventFilter, resolveFeishuRegion, type BotImAttachmentRef, type FormattedWebhookEvent, type StoredBotWebhook } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import type { ApiEnv } from "../../types"
 import {
   sendFeishuMessage,

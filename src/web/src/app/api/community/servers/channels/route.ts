@@ -1,6 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextResponse, type NextRequest } from "next/server"
-import { queries, formatHandle, isServerOwner } from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { formatHandle, isServerOwner } from "@alook/shared"
 import type { CommunityCliChannelGroup as ChannelGroup } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"

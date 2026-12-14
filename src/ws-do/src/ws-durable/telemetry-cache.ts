@@ -1,4 +1,5 @@
-import type { AgentModelReport, DailyUsageSnapshot, HostAgentCloneSnapshot, WorkThreadDailyUsageSnapshot, queries } from "@alook/shared"
+import type { AgentModelReport, DailyUsageSnapshot, HostAgentCloneSnapshot, WorkThreadDailyUsageSnapshot } from "@alook/shared"
+import type { queries } from "@alook/shared/db"
 import { getUnexpiredEntry, setBoundedMapEntry, type TtlEntry } from "./bounded-map"
 
 const DEFAULT_READ_CACHE_TTL_MS = 30_000

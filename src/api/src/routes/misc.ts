@@ -1,11 +1,5 @@
-import {
-  BOT_FEEDBACK_BODY_MAX_BYTES,
-  BOT_FEEDBACK_MAX_BYTES,
-  BotFeedbackSchema,
-  DiagnosticReportIdSchema,
-  queries,
-  readBoundedJsonRequest,
-} from "@alook/shared"
+import { BOT_FEEDBACK_BODY_MAX_BYTES, BOT_FEEDBACK_MAX_BYTES, BotFeedbackSchema, DiagnosticReportIdSchema, readBoundedJsonRequest } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import {
   requireCommunityActor,

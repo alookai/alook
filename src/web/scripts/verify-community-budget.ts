@@ -3,6 +3,7 @@ import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { runInNewContext } from "node:vm"
 import { gzipSync } from "node:zlib"
+import { extractCommunityAuthenticatedEntryAssets } from "./community-entry-assets"
 
 export type CommunityBuildBudget = {
   maxJsChunkCount: number
@@ -15,17 +16,20 @@ export type CommunityBuildBudget = {
   maxClientManifestJsRawBytes: number
   maxClientManifestJsGzipBytes: number
   forbiddenInitialJsSubstrings: readonly string[]
+  forbiddenAuthenticatedEntryJsSubstrings?: readonly string[]
 }
 
-// Calibrated to the optimized `main` baseline with ~15-20% headroom so routine
+// Calibrated to the optimized `main` baseline with realistic headroom so routine
 // edits never flake while eager vendor leaks or shell chunk bloat fail builds:
-//   /c, /c/me, /c/me/bots, /c/me/machines initial SSR scripts:
-//     JS  : 19 chunks, 998.7 KiB raw / 322.5 KiB gz (max single chunk 228.3 KiB raw)
-//     CSS : 3 files, 486.2 KiB raw / 70.8 KiB gz (pre-split: 522.1 KiB raw / 76.0 KiB gz)
+//   /c, /c/me, /c/me/bots, /c/me/machines initial SSR scripts (Wave 1):
+//     JS  : 13 chunks, 1,007.2 KiB raw / 323.4 KiB gz (max single chunk 228.5 KiB raw)
+//     CSS : 3 files, 514.8 KiB raw
 //   /c & /c/[...path] client-reference-manifest JS:
-//     JS  : 14 chunks, 460.8 KiB raw / 157.4 KiB gz
+//     JS  : 9 chunks, 468.6 KiB raw / 157.4 KiB gz
+//   /c authenticated entry (Wave 2):
+//     JS  : 26 chunks + 5 CSS, 3,996.3 KiB raw / 1,205.5 KiB gz (0 drizzle-orm / SQLiteTable)
 export const COMMUNITY_BUILD_BUDGET: CommunityBuildBudget = {
-  maxJsChunkCount: 24,
+  maxJsChunkCount: 19,
   maxJsRawBytes: 1180 * 1024,
   maxJsGzipBytes: 385 * 1024,
   maxSingleJsChunkRawBytes: 280 * 1024,
@@ -40,6 +44,18 @@ export const COMMUNITY_BUILD_BUDGET: CommunityBuildBudget = {
     "emoji-mart",
     "mermaid",
     "katex",
+    "@shikijs",
+    "react-easy-crop",
+    "videojs",
+    "drizzle-orm",
+    "SQLiteTable",
+  ],
+  forbiddenAuthenticatedEntryJsSubstrings: [
+    "drizzle-orm",
+    "SQLiteTable",
+    "pdfjs-dist",
+    "pdf.worker",
+    "emoji-mart",
     "@shikijs",
     "react-easy-crop",
     "videojs",
@@ -67,9 +83,18 @@ export type CommunityClientManifestMetrics = {
   jsGzipBytes: number
 }
 
+export type CommunityAuthenticatedEntryMetrics = {
+  jsChunkCount: number
+  cssFileCount: number
+  jsRawBytes: number
+  jsGzipBytes: number
+  forbiddenJsHits: { chunk: string; marker: string }[]
+}
+
 export type CommunityBuildMetrics = {
   routes: CommunityRouteAssetMetrics[]
   clientManifests: CommunityClientManifestMetrics[]
+  authenticatedEntry: CommunityAuthenticatedEntryMetrics | null
 }
 
 const COMMUNITY_PRERENDERED_ROUTES: readonly { route: string; htmlRel: string }[] = [
@@ -172,9 +197,10 @@ function extractClientReferenceManifestJsChunks(
 
 export function measureCommunityBuildOutput(
   nextDir: string,
-  budget: Pick<CommunityBuildBudget, "forbiddenInitialJsSubstrings"> = COMMUNITY_BUILD_BUDGET,
+  budget: Pick<CommunityBuildBudget, "forbiddenInitialJsSubstrings" | "forbiddenAuthenticatedEntryJsSubstrings"> = COMMUNITY_BUILD_BUDGET,
 ): CommunityBuildMetrics {
   const routes: CommunityRouteAssetMetrics[] = []
+  let primaryScriptUrls: string[] = []
   for (const entry of COMMUNITY_PRERENDERED_ROUTES) {
     const htmlPath = join(nextDir, entry.htmlRel)
     if (!existsSync(htmlPath)) {
@@ -184,6 +210,7 @@ export function measureCommunityBuildOutput(
     const scriptUrls = [...new Set(
       [...html.matchAll(/<script\b[^>]*\bsrc="(\/_next\/static\/[^"]+\.js)"[^>]*>/gi)].map((m) => m[1]),
     )]
+    if (entry.route === "/c") primaryScriptUrls = scriptUrls
     const styleUrls = [...new Set(
       [...html.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*>/gi)]
         .map((m) => readAttr(m[0], "href"))
@@ -223,7 +250,26 @@ export function measureCommunityBuildOutput(
     })
   }
 
-  return { routes, clientManifests }
+  const entryResult = extractCommunityAuthenticatedEntryAssets(nextDir, primaryScriptUrls)
+  let authenticatedEntry: CommunityAuthenticatedEntryMetrics | null = null
+  if (entryResult.assets.length > 0) {
+    const entryJsUrls = entryResult.assets.filter((url) => url.endsWith(".js"))
+    const entryCssUrls = entryResult.assets.filter((url) => url.endsWith(".css"))
+    const entryJs = measureStaticChunks(
+      nextDir,
+      entryJsUrls,
+      budget.forbiddenAuthenticatedEntryJsSubstrings ?? COMMUNITY_BUILD_BUDGET.forbiddenAuthenticatedEntryJsSubstrings,
+    )
+    authenticatedEntry = {
+      jsChunkCount: entryJsUrls.length,
+      cssFileCount: entryCssUrls.length,
+      jsRawBytes: entryJs.rawBytes,
+      jsGzipBytes: entryJs.gzipBytes,
+      forbiddenJsHits: entryJs.forbiddenHits,
+    }
+  }
+
+  return { routes, clientManifests, authenticatedEntry }
 }
 
 export function assertCommunityBuildBudget(
@@ -274,6 +320,14 @@ export function assertCommunityBuildBudget(
     }
   }
 
+  if (metrics.authenticatedEntry) {
+    for (const hit of metrics.authenticatedEntry.forbiddenJsHits) {
+      violations.push(
+        `[/c authenticated entry] Forbidden vendor/server marker "${hit.marker}" leaked into Wave 2 JS chunk ${hit.chunk}`,
+      )
+    }
+  }
+
   if (violations.length > 0) {
     throw new Error(
       `Community (/c) production build budget violated:\n${violations.map((v) => `  - ${v}`).join("\n")}`,
@@ -293,8 +347,10 @@ if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
   const metrics = verifyCommunityBudget(resolve(import.meta.dirname, ".."))
   const primary = metrics.routes[0]
   const manifest = metrics.clientManifests[0]
+  const entry = metrics.authenticatedEntry
   console.log(
     `Verified community (/c) build budget (${metrics.routes.length} routes): JS ${primary.jsChunkCount} chunks ${formatKiB(primary.jsRawBytes)} raw / ${formatKiB(primary.jsGzipBytes)} gz (max chunk ${formatKiB(primary.maxSingleJsChunkRawBytes)}) | CSS ${primary.cssFileCount} files ${formatKiB(primary.cssRawBytes)} raw` +
-      (manifest ? ` | client-manifest ${manifest.jsChunkCount} chunks ${formatKiB(manifest.jsRawBytes)} raw / ${formatKiB(manifest.jsGzipBytes)} gz.` : "."),
+      (manifest ? ` | client-manifest ${manifest.jsChunkCount} chunks ${formatKiB(manifest.jsRawBytes)} raw / ${formatKiB(manifest.jsGzipBytes)} gz` : "") +
+      (entry ? ` | wave-2 entry ${entry.jsChunkCount} js + ${entry.cssFileCount} css ${formatKiB(entry.jsRawBytes)} raw / ${formatKiB(entry.jsGzipBytes)} gz.` : "."),
   )
 }

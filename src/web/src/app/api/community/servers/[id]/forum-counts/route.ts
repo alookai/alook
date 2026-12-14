@@ -2,7 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
-import { queries } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { requireServerMember } from "@/lib/community/server/permissions.server"
 import { readCommunityServerChannelRows } from "@/lib/community/server/server-directory.server"
 

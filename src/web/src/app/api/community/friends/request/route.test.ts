@@ -14,7 +14,7 @@ const broadcastToUser = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   user: { getUserInternal: (...a: unknown[]) => getUserInternal(...a), getUserByNameAndDiscriminator: (...a: unknown[]) => getUserByNameAndDiscriminator(...a), getUserByNameCaseInsensitive: (...a: unknown[]) => getUserByNameCaseInsensitive(...a), getUserPublic: (...a: unknown[]) => getUserPublic(...a) },
   communityFriendship: { sendRequest: (...a: unknown[]) => sendRequest(...a), isBlocked: (...a: unknown[]) => isBlocked(...a), ensureSiblingBotFriendship: (...a: unknown[]) => ensureSiblingBotFriendship(...a) },
 }))

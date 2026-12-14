@@ -28,7 +28,7 @@ const mockScheduleMediaCleanup = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityChannel: { resolveChannelAccessContext: (...a: unknown[]) => mockResolveChannelAccessContext(...a), getChannel: (...a: unknown[]) => mockGetChannel(...a), getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a), getChannelType: (...a: unknown[]) => mockGetChannelType(...a), isChannelPrivate: (...a: unknown[]) => mockIsChannelPrivate(...a), updateChannel: (...a: unknown[]) => mockUpdateChannel(...a), transitionChannelBotDefaultPermission: (...a: unknown[]) => mockTransitionChannelBotDefaultPermission(...a), getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a) },
   communityCategory: { getCategory: (...a: unknown[]) => mockGetCategory(...a) },
   communityDeleteMedia: { deleteChannelWithMedia: (...a: unknown[]) => mockDeleteChannelWithMedia(...a) },

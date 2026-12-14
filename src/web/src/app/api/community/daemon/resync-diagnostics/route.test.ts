@@ -13,7 +13,7 @@ vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() =>
 vi.mock("@/lib/community/diagnostic-report-push", () => ({
   pushDiagnosticReportToMachine: (...args: unknown[]) => pushDiagnostic(...args),
 }));
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMachine: { findActiveCredentialByBearer: (...args: unknown[]) => findCredential(...args) },
   communityDiagnosticReport: { timeoutPendingDiagnosticReportsForMachine: (...args: unknown[]) => timeoutPending(...args), listPendingDiagnosticReportsForMachine: (...args: unknown[]) => listPending(...args) },
 }));

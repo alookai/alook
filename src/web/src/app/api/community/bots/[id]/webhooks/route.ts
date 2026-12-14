@@ -1,8 +1,6 @@
 import type { NextRequest } from "next/server"
-import {
-  BotWebhookCreateSchema,
-  queries,
-} from "@alook/shared"
+import { BotWebhookCreateSchema } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"

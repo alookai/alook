@@ -1,11 +1,14 @@
-import { CacheFirst, ExpirationPlugin, NetworkFirst, type RuntimeCaching, type SerwistPlugin } from "serwist"
+import { CacheFirst, ExpirationPlugin, NetworkFirst, type RuntimeCaching, type SerwistPlugin, type Strategy } from "serwist"
 import { publicWorkerRuntimeCacheNames } from "./cache-identity"
-import { isPublicAssetRequest, isPublicAssetResponse, publicRuntimeAssetKind } from "./public-cache"
+import { isMainAppPublicAssetPath, isPublicAssetRequest, isPublicAssetResponse, publicRuntimeAssetKind } from "./public-cache"
 import { createPublicWorkerScriptResponsePlugin } from "./worker-script-response"
+
+const WARM_PUBLIC_ASSETS_MAX_CONCURRENCY = 4
 
 export type PublicRuntimeLimits = Record<keyof ReturnType<typeof publicWorkerRuntimeCacheNames>, { maxEntries: number; maxAgeSeconds: number }>
 
 function waitForStaleExpiration(expiration: ExpirationPlugin): SerwistPlugin {
+  let pendingUpdate: Promise<void> = Promise.resolve()
   return {
     cachedResponseWillBeUsed: async options => {
       const pending: Promise<unknown>[] = []
@@ -22,7 +25,11 @@ function waitForStaleExpiration(expiration: ExpirationPlugin): SerwistPlugin {
       if (!response) await Promise.allSettled(pending)
       return response
     },
-    cacheDidUpdate: options => expiration.cacheDidUpdate(options),
+    cacheDidUpdate: options => {
+      const next = pendingUpdate.catch(() => undefined).then(() => expiration.cacheDidUpdate(options))
+      pendingUpdate = next
+      return next
+    },
   }
 }
 
@@ -45,4 +52,62 @@ export function createPublicRuntimeCaching(origin: string, limits: PublicRuntime
       ],
     }),
   }))
+}
+
+export async function warmPublicAssets(
+  origin: string,
+  assetPaths: readonly string[],
+  assetsHandler: Strategy,
+  event: ExtendableEvent,
+  concurrency = WARM_PUBLIC_ASSETS_MAX_CONCURRENCY,
+): Promise<void> {
+  if (typeof caches === "undefined" || assetPaths.length === 0) return
+  const seen = new Set<string>()
+  const requests: Request[] = []
+  for (const path of assetPaths) {
+    if (typeof path !== "string") continue
+    let url: URL
+    try {
+      url = new URL(path, origin)
+    } catch {
+      continue
+    }
+    if (url.origin !== origin || url.search || !isMainAppPublicAssetPath(url.pathname)) continue
+    if (seen.has(url.href)) continue
+    seen.add(url.href)
+    requests.push(new Request(url.href, { method: "GET" }))
+  }
+  if (requests.length === 0) return
+
+  let cache: Cache
+  try {
+    cache = await caches.open(assetsHandler.cacheName)
+  } catch {
+    return
+  }
+  const misses: Request[] = []
+  for (const request of requests) {
+    try {
+      if (await cache.match(request)) continue
+    } catch {
+      continue
+    }
+    misses.push(request)
+  }
+  if (misses.length === 0) return
+
+  const limit = Math.max(1, Math.min(Math.floor(concurrency) || 1, misses.length))
+  let index = 0
+  const worker = async () => {
+    while (index < misses.length) {
+      const request = misses[index++]!
+      try {
+        const [responsePromise, donePromise] = assetsHandler.handleAll({ request, event })
+        await Promise.allSettled([responsePromise, donePromise])
+      } catch {
+        // Best-effort warming must never reject or disrupt worker lifecycle.
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: limit }, () => worker()))
 }

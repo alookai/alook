@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto"
-import { AlookPageSharePatchSchema, queries, readBoundedJsonRequest } from "@alook/shared"
+import { AlookPageSharePatchSchema, readBoundedJsonRequest } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { NextResponse } from "next/server"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"

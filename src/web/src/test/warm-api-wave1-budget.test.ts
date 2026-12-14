@@ -4,7 +4,8 @@ import { resolve } from "node:path"
 import { DatabaseSync, type SQLInputValue } from "node:sqlite"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest, NextResponse } from "next/server"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, createDb, queries } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { createDb, queries } from "@alook/shared/db"
 import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "@/lib/session-account"
 
 const mocks = vi.hoisted(() => ({

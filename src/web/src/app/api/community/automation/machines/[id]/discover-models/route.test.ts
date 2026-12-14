@@ -4,7 +4,7 @@ import { NextRequest } from "next/server"
 const mocks = vi.hoisted(() => ({ machine: vi.fn(), dispatch: vi.fn(), admit: vi.fn() }))
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({ primary: true }) }))
 vi.mock("@/lib/broadcast", () => ({ wsDoFetch: mocks.dispatch }))
-vi.mock("@alook/shared", async (importOriginal) => { const actual = await importOriginal<typeof import("@alook/shared")>(); return { ...actual, queries: { ...actual.queries, communityMachine: { getMachineByIdForUser: mocks.machine } } } })
+vi.mock("@alook/shared/db", async (importOriginal) => { const actual = await importOriginal<typeof import("@alook/shared/db")>(); return { ...actual, queries: { ...actual.queries, communityMachine: { getMachineByIdForUser: mocks.machine } } } })
 vi.mock("@/lib/middleware/community-actor", () => ({ communityActorPolicy: () => ({ resolve: async () => ({ context: {} }) }) }))
 vi.mock("@/lib/automation", () => ({ automationPolicy: (permission: string) => {
   expect(permission).toBe("machine.read")

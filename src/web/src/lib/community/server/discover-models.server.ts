@@ -1,6 +1,7 @@
 import { z } from "zod"
 import type { NextRequest } from "next/server"
-import { projectModelOptions, queries, readBoundedJsonRequest, RuntimeModelDiscoveryRequestSchema, RuntimeModelDiscoveryResultSchema, fingerprintRuntimeModelCatalog, RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER } from "@alook/shared"
+import { projectModelOptions, readBoundedJsonRequest, RuntimeModelDiscoveryRequestSchema, RuntimeModelDiscoveryResultSchema, fingerprintRuntimeModelCatalog, RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getPrimaryDb } from "@/lib/db"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { wsDoFetch } from "@/lib/broadcast"

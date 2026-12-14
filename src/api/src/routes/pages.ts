@@ -1,15 +1,6 @@
 import { createHash, randomBytes } from "node:crypto"
-import {
-  ALOOK_DOC_MAX_BYTES,
-  AlookDocUpdateSchema,
-  AlookPagePublicTokenSchema,
-  AlookPageSharePatchSchema,
-  AlookPageSourceSchema,
-  deriveDocTitle,
-  pageCoverContentType,
-  queries,
-  readBoundedJsonRequest,
-} from "@alook/shared"
+import { ALOOK_DOC_MAX_BYTES, AlookDocUpdateSchema, AlookPagePublicTokenSchema, AlookPageSharePatchSchema, AlookPageSourceSchema, deriveDocTitle, pageCoverContentType, readBoundedJsonRequest } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { z } from "zod"
 import { requireCommunityActor, requireHumanAuth } from "../middleware/auth"

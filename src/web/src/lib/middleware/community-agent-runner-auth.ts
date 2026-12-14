@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
-import { queries, withD1Retry, createLogger } from "@alook/shared"
-import type { Database } from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
+import { createLogger } from "@alook/shared"
+import type { Database } from "@alook/shared/db"
 
 const log = createLogger({ service: "community-agent-runner-auth" })
 

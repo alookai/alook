@@ -1,4 +1,4 @@
-import { CommunityResourceBundleSchema, attachDecisionCardViewerDismissed, extractDecisionCardFromEmbeds, markDecisionCardViewerDismissed, AttentionIncludedSchema, type AccountAttentionSnapshot, type queries } from "@alook/shared"
+import { CommunityResourceBundleSchema, attachDecisionCardViewerDismissed, extractDecisionCardFromEmbeds, markDecisionCardViewerDismissed, AttentionIncludedSchema, type AccountAttentionSnapshot, type AccountReadStateSnapshot } from "@alook/shared"
 import type { Transaction } from "@tanstack/react-db"
 import { notifyManager, type QueryClient, type Query } from "@tanstack/react-query"
 import { createStore } from "@tanstack/store"
@@ -13,7 +13,7 @@ import { readCommunityCollectionRow } from "./write"
 
 export function ingestReadStateSnapshot(
   registry: CommunityDbRegistry,
-  snapshot: queries.communityReadState.AccountReadStateSnapshot,
+  snapshot: AccountReadStateSnapshot,
 ) {
   const existingRows = collectionRows(registry, "readStates")
   const previousReads = new Map(existingRows.map(row => [row.channelId, row.lastReadSeq]))

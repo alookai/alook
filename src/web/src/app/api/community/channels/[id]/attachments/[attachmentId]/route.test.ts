@@ -7,7 +7,7 @@ vi.mock("@/lib/db", () => ({ getPrimaryDb: vi.fn(() => ({})) }))
 
 const mockGetReadableAttachmentById = vi.fn()
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityAttachment: { getReadableAttachmentById: (...a: unknown[]) => mockGetReadableAttachmentById(...a) },
   communityMessage: {  },
   communityChannel: {  },

@@ -1,11 +1,6 @@
 import { NextRequest } from "next/server"
-import {
-  queries,
-  SCHEDULE_DEFAULT_DURATION_MINUTES,
-  SCHEDULE_MAX_EVENTS_PER_OWNER,
-  ScheduleCreateRequestSchema,
-  withD1Retry,
-} from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
+import { SCHEDULE_DEFAULT_DURATION_MINUTES, SCHEDULE_MAX_EVENTS_PER_OWNER, ScheduleCreateRequestSchema } from "@alook/shared"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"

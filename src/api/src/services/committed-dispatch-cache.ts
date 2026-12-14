@@ -1,4 +1,4 @@
-import type { Database } from "@alook/shared"
+import type { Database } from "@alook/shared/db"
 
 export interface ApiInFlightCommittedDispatch<
   TCore = unknown,

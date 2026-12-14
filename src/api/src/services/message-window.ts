@@ -1,22 +1,5 @@
-import {
-  canonicalCommunityUserImage,
-  COMMUNITY_CONTRACT_VERSION,
-  COMMUNITY_CONVERSATION_ANCHOR_MISSING,
-  CommunityChannelResourceSchema,
-  CommunityMessageThreadParticipantSchema,
-  communityReadSchemas,
-  DECISION_CARD_MESSAGE_TYPE,
-  DEFAULT_MESSAGE_PAGE_SIZE,
-  MAX_MESSAGE_PAGE_SIZE,
-  queries,
-  withD1Retry,
-  type CommunityContract,
-  type CommunityMessageRefs,
-  type CommunityMessageResource,
-  type CommunityResourceProfile,
-  type Database,
-  type FriendApprovalPayload,
-} from "@alook/shared"
+import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_VERSION, COMMUNITY_CONVERSATION_ANCHOR_MISSING, CommunityChannelResourceSchema, CommunityMessageThreadParticipantSchema, communityReadSchemas, DECISION_CARD_MESSAGE_TYPE, DEFAULT_MESSAGE_PAGE_SIZE, MAX_MESSAGE_PAGE_SIZE, type CommunityContract, type CommunityMessageRefs, type CommunityMessageResource, type CommunityResourceProfile, type FriendApprovalPayload } from "@alook/shared"
+import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { resolveMessagePageRefs } from "./channel-ref-target"
 import {
   loadApiMessageContext,

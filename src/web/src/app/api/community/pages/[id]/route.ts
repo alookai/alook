@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { queries } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { getPrimaryDb } from "@/lib/db"

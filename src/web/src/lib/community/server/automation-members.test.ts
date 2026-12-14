@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 const mocks = vi.hoisted(() => ({ server: vi.fn(), members: vi.fn() }))
-vi.mock("@alook/shared", async (original) => ({ ...await original<typeof import("@alook/shared")>(), queries: {
+vi.mock("@alook/shared/db", async (original) => ({ ...await original<typeof import("@alook/shared/db")>(), queries: {
   communityServer: { resolveServerByNameForMember: mocks.server },
   communityMember: { listMembersPaginated: mocks.members },
 } }))

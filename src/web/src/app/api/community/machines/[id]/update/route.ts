@@ -1,9 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import {
-  SELF_UPDATE_MIN_DAEMON_VERSION,
-  queries,
-  releaseVersionGte,
-} from "@alook/shared"
+import { SELF_UPDATE_MIN_DAEMON_VERSION, releaseVersionGte } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getDb } from "@/lib/db"
 import { pushMachineUpdate } from "@/lib/community/bots/bot-push"
 import { humanAuthPolicy } from "@/lib/middleware/auth"

@@ -1,4 +1,4 @@
-import { queries, type Database } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { ApiBillingError } from "./billing/client"
 
 const STRIPE_API_BASE = "https://api.stripe.com/v1"

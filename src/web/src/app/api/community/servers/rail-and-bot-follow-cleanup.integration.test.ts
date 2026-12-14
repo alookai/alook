@@ -1,7 +1,8 @@
 import { createMigratedDb } from "../../../../../../shared/test/helpers/migrated-db"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { projectServerRailCommit, queries, WS_EVENTS, type Database } from "@alook/shared"
+import { projectServerRailCommit, WS_EVENTS } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 
 const fixture = vi.hoisted(() => ({
   db: undefined as Database | undefined,

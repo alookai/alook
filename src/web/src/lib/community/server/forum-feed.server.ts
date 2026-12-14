@@ -1,4 +1,5 @@
-import { FORUM_ARCHIVE_TAG, queries, type Database } from "@alook/shared"
+import { FORUM_ARCHIVE_TAG } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { encodeForumCreatedAtCursor, type ForumFeedCursor } from "../channels/forum-feed-cursor"
 
 export async function readCommunityForumRows(

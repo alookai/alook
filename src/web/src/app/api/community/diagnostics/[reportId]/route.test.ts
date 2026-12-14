@@ -6,7 +6,7 @@ const timeoutPending = vi.fn();
 
 vi.mock("@/lib/db", () => ({ getDb: () => ({}) }));
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "owner_1", email: "owner@example.test" }));
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityDiagnosticReport: { getDiagnosticReportForOwner: (...args: unknown[]) => getForOwner(...args), timeoutPendingDiagnosticReport: (...args: unknown[]) => timeoutPending(...args) },
 }));
 

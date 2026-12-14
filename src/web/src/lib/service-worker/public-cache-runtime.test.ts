@@ -3,7 +3,7 @@ import * as fakeIndexedDB from "fake-indexeddb"
 import { CacheExpiration, CacheFirst, ExpirationPlugin, NetworkFirst, Strategy, type RuntimeCaching } from "serwist"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { publicWorkerRuntimeCacheNames } from "./cache-identity"
-import { createPublicRuntimeCaching, type PublicRuntimeLimits } from "./public-cache-runtime"
+import { createPublicRuntimeCaching, warmPublicAssets, type PublicRuntimeLimits } from "./public-cache-runtime"
 
 const origin = "https://alook.test"
 const code = "/blog-static/_next/static/chunks/article-a.js"
@@ -321,5 +321,131 @@ describe("official public runtime strategies with artificial limits", () => {
     expect(await (results[0] as PromiseFulfilledResult<Response>).value.text()).toBe("new font")
     expect(network).toHaveBeenCalledTimes(2)
     expect(await entries.get(publicWorkerRuntimeCacheNames().fonts)?.get(req.url)?.clone().text()).toBe("new font")
+  })
+})
+
+describe("warmPublicAssets", () => {
+  it("skips cache.match hits with zero fetches and caches valid public misses via shared expiration", async () => {
+    const { strategy, network, entries } = fixture()
+    let now = Date.now()
+    vi.spyOn(Date, "now").mockImplementation(() => now)
+    network.mockImplementation(async (input) => {
+      now += 1000
+      return response(`body:${urlOf(input)}`)
+    })
+    const assetsHandler = strategy("assets")
+    const cacheName = publicWorkerRuntimeCacheNames().assets
+
+    await read(assetsHandler, "/_next/static/chunks/already-cached.js")
+    expect(network).toHaveBeenCalledTimes(1)
+
+    const event = new WorkerFetchEvent(request("/_next/static/chunks/already-cached.js")) as unknown as ExtendableEvent
+    await warmPublicAssets(
+      origin,
+      [
+        "/_next/static/chunks/already-cached.js",
+        "/_next/static/chunks/miss-1.js",
+        "/_next/static/chunks/miss-2.js",
+        "/_next/static/chunks/miss-2.js",
+        "/api/private",
+        "https://other.test/_next/static/chunks/cross-origin.js",
+      ],
+      assetsHandler,
+      event,
+      1,
+    )
+    await Promise.allSettled((event as unknown as WorkerFetchEvent).pending)
+
+    expect(network).toHaveBeenCalledTimes(3)
+    for (const [, init] of network.mock.calls.slice(1)) {
+      expect(init).toMatchObject({ credentials: "omit", redirect: "error" })
+    }
+    // Artificial maxEntries=2 evicts oldest entry (already-cached.js) via the shared ExpirationPlugin.
+    const cachedUrls = [...(entries.get(cacheName)?.keys() ?? [])]
+    expect(cachedUrls).toEqual([
+      `${origin}/_next/static/chunks/miss-1.js`,
+      `${origin}/_next/static/chunks/miss-2.js`,
+    ])
+  })
+
+  it("rejects non-200, private, HTML, redirected, and network-failed responses without throwing or caching", async () => {
+    const { strategy, network, entries } = fixture()
+    const assetsHandler = strategy("assets")
+    const cacheName = publicWorkerRuntimeCacheNames().assets
+
+    network.mockImplementation(async (input) => {
+      const pathname = new URL(urlOf(input)).pathname
+      if (pathname.endsWith("not-found.js")) return response("missing", "application/javascript", undefined, 404)
+      if (pathname.endsWith("private.js")) return response("secret", "application/javascript", { "Cache-Control": "private" })
+      if (pathname.endsWith("html.js")) return response("<html></html>", "text/html")
+      if (pathname.endsWith("redirect.js")) {
+        const res = response("redirected")
+        Object.defineProperty(res, "redirected", { value: true })
+        res.clone = () => res
+        return res
+      }
+      throw new TypeError("offline")
+    })
+
+    const event = new WorkerFetchEvent(request("/_next/static/chunks/not-found.js")) as unknown as ExtendableEvent
+    await expect(warmPublicAssets(
+      origin,
+      [
+        "/_next/static/chunks/not-found.js",
+        "/_next/static/chunks/private.js",
+        "/_next/static/chunks/html.js",
+        "/_next/static/chunks/redirect.js",
+        "/_next/static/chunks/offline.js",
+      ],
+      assetsHandler,
+      event,
+      2,
+    )).resolves.toBeUndefined()
+    await Promise.allSettled((event as unknown as WorkerFetchEvent).pending)
+    expect(entries.get(cacheName)?.size ?? 0).toBe(0)
+  })
+
+  it("bounds concurrent warming fetches to at most the configured concurrency limit", async () => {
+    const { network } = fixture()
+    const routes = createPublicRuntimeCaching(origin, {
+      ...artificialLimits,
+      assets: { maxEntries: 20, maxAgeSeconds: 60 },
+    })
+    const assetsHandler = routes.find(route => route.handler instanceof Strategy && route.handler.cacheName === publicWorkerRuntimeCacheNames().assets)?.handler
+    if (!(assetsHandler instanceof Strategy)) throw new Error("Missing assets strategy")
+    let inFlight = 0
+    let peakInFlight = 0
+    network.mockImplementation(async (input) => {
+      inFlight += 1
+      peakInFlight = Math.max(peakInFlight, inFlight)
+      await new Promise(resolve => setTimeout(resolve, 15))
+      inFlight -= 1
+      return response(`ok:${urlOf(input)}`)
+    })
+
+    const urls = Array.from({ length: 10 }, (_, idx) => `/_next/static/chunks/c-${idx}.js`)
+    const event = new WorkerFetchEvent(request(urls[0]!)) as unknown as ExtendableEvent
+    await warmPublicAssets(origin, urls, assetsHandler, event, 4)
+    await Promise.allSettled((event as unknown as WorkerFetchEvent).pending)
+    expect(network).toHaveBeenCalledTimes(10)
+    expect(peakInFlight).toBeLessThanOrEqual(4)
+    expect(peakInFlight).toBeGreaterThanOrEqual(2)
+  })
+
+  it("resolves cleanly without fetching when caches.open rejects with a storage or quota error", async () => {
+    const { strategy, network } = fixture()
+    const assetsHandler = strategy("assets")
+    vi.stubGlobal("caches", {
+      match: vi.fn(async () => undefined),
+      open: vi.fn(async () => {
+        throw new DOMException("Quota exceeded", "QuotaExceededError")
+      }),
+    })
+
+    const event = new WorkerFetchEvent(request("/_next/static/chunks/quota-miss.js")) as unknown as ExtendableEvent
+    await expect(
+      warmPublicAssets(origin, ["/_next/static/chunks/quota-miss.js"], assetsHandler, event),
+    ).resolves.toBeUndefined()
+    expect(network).not.toHaveBeenCalled()
   })
 })

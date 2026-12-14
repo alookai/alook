@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => mocks.db }))
-vi.mock("@alook/shared", () => ({
+vi.mock("@alook/shared/db", () => ({
   queries: {
     communityFunnelAnalytics: {
       claimPendingEvents: (...args: unknown[]) => mocks.claimPendingEvents(...args),

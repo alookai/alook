@@ -21,7 +21,7 @@ vi.mock("@/lib/auth", () => ({
   })),
 }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityBot: { getBotOwnedBy: (...a: unknown[]) => mockGetBotOwnedBy(...a) },
   user: { publishHumanAvatar: (...a: unknown[]) => mockPublishHumanAvatar(...a), getLiveHumanAvatarState: (...a: unknown[]) => mockGetLiveHumanAvatarState(...a) },
 }))

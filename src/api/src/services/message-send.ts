@@ -1,16 +1,5 @@
-import {
-  COMMUNITY_CONTRACT_HEADER,
-  COMMUNITY_RESOURCE_CONTRACT_VERSION,
-  CommunityMessagePostedSchema,
-  communityMessageProfileIds,
-  createLogger,
-  queries,
-  type AgentWakeCommand,
-  type CommunityContract,
-  type CommunityMessageResource,
-  type CommunityResourceProfile,
-  type Database,
-} from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, communityMessageProfileIds, createLogger, type AgentWakeCommand, type CommunityContract, type CommunityMessageResource, type CommunityResourceProfile } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { createMessageWithThread } from "./create-channels"
 import {
   createCommunityMessage,

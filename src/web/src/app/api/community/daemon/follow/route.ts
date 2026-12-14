@@ -1,6 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextResponse } from "next/server"
-import { queries, withD1Retry, WS_EVENTS } from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
+import { WS_EVENTS } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { machineAuthPolicy } from "@/lib/middleware/community-daemon-auth"
 import { fanOutToChannel } from "@/lib/community/server/fanout.server"

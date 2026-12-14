@@ -4,26 +4,8 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import {
-  queries,
-  canManageServer,
-  evaluateChannelCapability,
-  isChannelBotDefaultPermission,
-  isChannelPostingPolicy,
-  isForum,
-  isGroupDm,
-  isThread,
-  isWorkThread,
-  isUniqueConstraintError,
-  MAX_CHANNEL_NAME_LENGTH,
-  MAX_CHANNEL_TOPIC_LENGTH,
-  normalizeChannelBotDefaultPermission,
-  WS_EVENTS,
-  slugify,
-  CommunityResourceWsEventSchema,
-  type ChannelBotDefaultPermission,
-  type ChannelPostingPolicy,
-} from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { canManageServer, evaluateChannelCapability, isChannelBotDefaultPermission, isChannelPostingPolicy, isForum, isGroupDm, isThread, isWorkThread, isUniqueConstraintError, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, normalizeChannelBotDefaultPermission, WS_EVENTS, slugify, CommunityResourceWsEventSchema, type ChannelBotDefaultPermission, type ChannelPostingPolicy } from "@alook/shared"
 import { broadcastDeliveriesSafe, fanOutToChannel, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/server/fanout.server"
 import { canCommunicateInServerChannel, requireChannelAccess, requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
 import { readArchivedForumPost } from "@/lib/community/server/archived-forum-entry.server"

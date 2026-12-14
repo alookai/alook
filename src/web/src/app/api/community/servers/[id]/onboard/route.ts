@@ -1,15 +1,8 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { nanoid } from "nanoid"
-import {
-  AGENT_EVENT_PROMPT_MAX_LENGTH,
-  CommunityServerOnboardRequestSchema,
-  formatHandle,
-  makeRuntimeConfig,
-  queries,
-  resolveModelConfig,
-  WS_EVENTS,
-} from "@alook/shared"
+import { AGENT_EVENT_PROMPT_MAX_LENGTH, CommunityServerOnboardRequestSchema, formatHandle, makeRuntimeConfig, resolveModelConfig, WS_EVENTS } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 
 import { pushBotEventToMachine } from "@/lib/community/bots/bot-push"
 import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"

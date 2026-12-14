@@ -1,4 +1,5 @@
-import { createDb, queries, WS_EVENTS, validateCommunityWsEvent, type CommunityMachineStatus, type CommunityMachineUpdated } from "@alook/shared"
+import { createDb, queries } from "@alook/shared/db"
+import { WS_EVENTS, validateCommunityWsEvent, type CommunityMachineStatus, type CommunityMachineUpdated } from "@alook/shared"
 import { logCommunityBrowserEventRejected } from "../community-browser-event-ingress"
 import { settleInBatches } from "../settle-in-batches"
 import type { WsDurableContext } from "./internal"

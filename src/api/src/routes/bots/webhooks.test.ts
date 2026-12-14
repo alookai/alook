@@ -31,12 +31,11 @@ vi.mock("../../services/db", () => ({
   getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
 }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
   return {
     ...actual,
     withD1Retry: (op: () => unknown) => op(),
-    dispatchBotPrivateInboxEvent: (...args: unknown[]) => mockDispatchBotPrivateInboxEvent(...args),
     queries: {
       ...actual.queries,
       session: {
@@ -72,6 +71,13 @@ vi.mock("@alook/shared", async () => {
         createBotWebhookDelivery: (...args: unknown[]) => mockCreateBotWebhookDelivery(...args),
       },
     },
+  }
+})
+vi.mock("@alook/shared/bot-private-inbox-dispatch", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/bot-private-inbox-dispatch")>("@alook/shared/bot-private-inbox-dispatch")
+  return {
+    ...actual,
+    dispatchBotPrivateInboxEvent: (...args: unknown[]) => mockDispatchBotPrivateInboxEvent(...args),
   }
 })
 

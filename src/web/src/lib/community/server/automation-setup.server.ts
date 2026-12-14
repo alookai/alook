@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server"
 import { z } from "zod"
-import { AutomationSetupInputSchema, AutomationSetupResultSchema, AutomationMessageSentSchema, formatHandle, queries, ROLES, WS_EVENTS } from "@alook/shared"
+import { AutomationSetupInputSchema, AutomationSetupResultSchema, AutomationMessageSentSchema, formatHandle, ROLES, WS_EVENTS } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import type { AutomationSetupContext } from "@/lib/automation"
 import { getPrimaryDb } from "@/lib/db"
 import { parseBody, writeError, writeJSON } from "@/lib/middleware/helpers"

@@ -1,11 +1,5 @@
-import {
-  ALOOK_DOC_MAX_BYTES,
-  AlookDocUpdateSchema,
-  AlookPageSourceSchema,
-  deriveDocTitle,
-  queries,
-  readBoundedJsonRequest,
-} from "@alook/shared"
+import { ALOOK_DOC_MAX_BYTES, AlookDocUpdateSchema, AlookPageSourceSchema, deriveDocTitle, readBoundedJsonRequest } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { NextResponse } from "next/server"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"

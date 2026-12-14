@@ -7,7 +7,7 @@ const mockListMachineBackendQuotasForUser = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   productPlan: { resolveMachinesMaxForUser: vi.fn(async () => ({ plan: { id: "free", displayName: "Free" }, isFounder: false, value: 1 })) },
   communityMachine: { listMachinesForUser: (...args: unknown[]) => mockListMachinesForUser(...args), listMachineBackendQuotasForUser: (...args: unknown[]) => mockListMachineBackendQuotasForUser(...args) },
 }))
@@ -17,7 +17,7 @@ vi.mock("@/lib/middleware/auth", () => ({
 }))
 
 import { GET } from "./route"
-import { queries } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 
 describe("GET /api/community/machines — provider quota", () => {
   beforeEach(() => {

@@ -2,12 +2,8 @@
 
 import { env, exports } from "cloudflare:workers"
 import { describe, expect, it } from "vitest"
-import {
-  COMMUNITY_BOT_ACTOR_HEADER,
-  COMMUNITY_CONTRACT_HEADER,
-  queries,
-  schema,
-} from "@alook/shared"
+import { COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { queries, schema } from "@alook/shared/db"
 import { getPrimaryDb } from "../src/services/db"
 
 const runtimeEnv = env as unknown as {

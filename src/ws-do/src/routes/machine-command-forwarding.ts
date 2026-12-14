@@ -1,4 +1,4 @@
-import { createDb, queries } from "@alook/shared"
+import { createDb, queries } from "@alook/shared/db"
 import { decodePathSegment, type RouterContext } from "../router-context"
 
 export type MachineCommandForwarding =

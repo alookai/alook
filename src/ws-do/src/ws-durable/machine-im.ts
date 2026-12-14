@@ -1,13 +1,5 @@
-import {
-  createDb,
-  ImStatusFrameSchema,
-  queries,
-  WS_EVENTS,
-  type BotImDaemonStatus,
-  type BotImQrStatus,
-  type ImQrStartCommand,
-  type ImStatusFrame,
-} from "@alook/shared"
+import { createDb, queries } from "@alook/shared/db"
+import { ImStatusFrameSchema, WS_EVENTS, type BotImDaemonStatus, type BotImQrStatus, type ImQrStartCommand, type ImStatusFrame } from "@alook/shared"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import { notifyUserDO } from "./presence-typing"
 

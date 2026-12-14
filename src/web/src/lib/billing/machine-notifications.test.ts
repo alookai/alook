@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { queries } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { forceCloseCommunityMachinesByDoNames } from "@/lib/community/bots/machine-disconnect"
 import { broadcastToUser } from "@/lib/broadcast"
 import { fanOutPresenceUpdate } from "@/lib/community/server/fanout.server"
@@ -8,8 +8,8 @@ vi.mock("@/lib/community/bots/machine-disconnect", () => ({ forceCloseCommunityM
 vi.mock("@/lib/broadcast", () => ({ broadcastToUser: vi.fn(async () => {}) }))
 vi.mock("@/lib/community/server/fanout.server", () => ({ fanOutPresenceUpdate: vi.fn(async () => {}) }))
 vi.mock("@/lib/community/bots/bot-push", () => ({ pushBotEventToMachine: vi.fn() }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
   return { ...actual, queries: { ...actual.queries,
     communityMachine: { ...actual.queries.communityMachine, getMachineByIdForUser: vi.fn() },
     communityBot: { ...actual.queries.communityBot, listBotsBoundToMachine: vi.fn() },

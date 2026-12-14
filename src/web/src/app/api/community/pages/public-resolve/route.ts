@@ -1,5 +1,6 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare"
-import { AlookPagePublicTokenSchema, queries, readBoundedJsonRequest } from "@alook/shared"
+import { AlookPagePublicTokenSchema, readBoundedJsonRequest } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { NextResponse, type NextRequest } from "next/server"
 import { z } from "zod"
 import { getDb, getPrimaryDb } from "@/lib/db"

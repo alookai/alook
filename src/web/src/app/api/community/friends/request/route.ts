@@ -1,11 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest, NextResponse } from "next/server"
-import {
-  queries,
-  parseNameAndTag,
-  isBlocked,
-  CommunityAgentFriendRequestSchema,
-} from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { parseNameAndTag, isBlocked, CommunityAgentFriendRequestSchema } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import type { BotActor, CommunityActor } from "@/lib/middleware/community-actor"

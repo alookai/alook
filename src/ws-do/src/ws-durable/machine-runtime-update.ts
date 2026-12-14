@@ -1,4 +1,5 @@
-import { createDb, HostRuntimeUpdateStatusFrameSchema, queries, WS_EVENTS } from "@alook/shared"
+import { HostRuntimeUpdateStatusFrameSchema, WS_EVENTS } from "@alook/shared"
+import { createDb, queries } from "@alook/shared/db"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import { notifyUserDO } from "./presence-typing"
 

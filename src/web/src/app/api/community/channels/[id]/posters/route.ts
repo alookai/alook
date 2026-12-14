@@ -4,16 +4,8 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import {
-  queries,
-  canManageServer,
-  evaluateChannelCapability,
-  isGroupDm,
-  isThread,
-  normalizeChannelPostingPolicy,
-  WS_EVENTS,
-  CommunityResourceWsEventSchema,
-} from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { canManageServer, evaluateChannelCapability, isGroupDm, isThread, normalizeChannelPostingPolicy, WS_EVENTS, CommunityResourceWsEventSchema } from "@alook/shared"
 import { requireChannelAccess } from "@/lib/community/server/permissions.server"
 import { fanOutToChannel, fanOutToServerMembers } from "@/lib/community/server/fanout.server"
 import { canonicalUserImage } from "@/lib/community/storage"

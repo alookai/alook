@@ -12,7 +12,7 @@ vi.mock("nanoid", async () => {
   const actual = await vi.importActual<typeof import("nanoid")>("nanoid")
   return { ...actual, nanoid: vi.fn(() => "folder_generated") }
 })
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityServerRail: { readServerRailSnapshot: (...args: unknown[]) => mockReadSnapshot(...args), applyServerRailProjection: (...args: unknown[]) => mockApplyProjection(...args) },
 }))
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "user_1", email: "u@example.com" }))

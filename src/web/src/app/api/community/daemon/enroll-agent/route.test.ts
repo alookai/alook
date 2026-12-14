@@ -13,7 +13,7 @@ const mockFindCred = vi.fn()
 const mockGetUserInternal = vi.fn()
 const mockGetBotBinding = vi.fn()
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMachine: { mintAgentRunnerKey: (...a: unknown[]) => mockMint(...a), findActiveCredentialByBearer: (...a: unknown[]) => mockFindCred(...a) },
   user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
   communityBot: { getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a) },

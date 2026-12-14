@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: async () => ({ env: mocks.env }) }))
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({}) }))
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: (...args: unknown[]) => mocks.rate(...args) }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityPage: { getPageByPublicShareToken: (...args: unknown[]) => mocks.byToken(...args) },
 }))
 

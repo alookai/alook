@@ -7,8 +7,8 @@ const routeMocks = vi.hoisted(() => ({
 }))
 
 vi.mock("@/lib/db", () => ({ getDb: routeMocks.getDb }))
-vi.mock("@alook/shared", async () => ({
-  ...(await vi.importActual<typeof import("@alook/shared")>("@alook/shared")),
+vi.mock("@alook/shared/db", async () => ({
+  ...(await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")),
   queries: {
     communityUserProfile: {
       getPublicProfileForViewer: (...args: unknown[]) => routeMocks.getPublicProfileForViewer(...args),

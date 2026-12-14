@@ -1,24 +1,5 @@
-import {
-  channelCreation,
-  communityChannelResourceFromStorage,
-  CommunityResourceWsEventSchema,
-  evaluateChannelCapability,
-  evaluateServerCapability,
-  isChannelBotDefaultPermission,
-  isChannelPostingPolicy,
-  isChannelType,
-  MAX_CHANNEL_NAME_LENGTH,
-  MAX_CHANNEL_TOPIC_LENGTH,
-  normalizeServerPolicy,
-  PARTICIPANT_SOURCE,
-  queries,
-  slugify,
-  WS_EVENTS,
-  type ChannelBotDefaultPermission,
-  type ChannelPostingPolicy,
-  type ChannelType,
-  type StoredChannelType,
-} from "@alook/shared"
+import { channelCreation, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, evaluateChannelCapability, evaluateServerCapability, isChannelBotDefaultPermission, isChannelPostingPolicy, isChannelType, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, normalizeServerPolicy, PARTICIPANT_SOURCE, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelPostingPolicy, type ChannelType, type StoredChannelType } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { createWithCollisionPolicy, requireMessageBearingSurface } from "./channel-write-guard"
 import { guardDmOpen } from "./dm-guard"
 import { fanOutToChannel, fanOutToServerMembers, type ApiFanoutDeps } from "./fanout"

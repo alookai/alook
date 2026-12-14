@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { Database } from "@alook/shared"
+import type { Database } from "@alook/shared/db"
 
 const {
   mockGetBilling,
@@ -15,8 +15,8 @@ const {
   mockListMemberUserIds: vi.fn(),
 }))
 
-vi.mock("@alook/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared")>()
+vi.mock("@alook/shared/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@alook/shared/db")>()
   return {
     ...actual,
     queries: {

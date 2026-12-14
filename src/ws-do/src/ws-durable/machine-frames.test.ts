@@ -1019,7 +1019,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("retries transient SQLITE_BUSY_SNAPSHOT on ready and completes the online transition", async () => {
-        const { withD1Retry } = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+        const { withD1Retry } = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
         mockWithD1Retry.mockImplementation(async <T>(fn: () => Promise<T>, opts?: { route?: string }): Promise<T> =>
           withD1Retry(fn, { ...opts, baseDelayMs: 0 }))
 

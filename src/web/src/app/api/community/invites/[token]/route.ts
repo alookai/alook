@@ -2,7 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
-import { queries } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { requireServerCapability } from "@/lib/community/server/permissions.server"
 
 export const DELETE = withAuth(humanAuthPolicy, async (_req, ctx) => {

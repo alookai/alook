@@ -4,12 +4,8 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import {
-  queries,
-  WS_EVENTS,
-  CommunityResourceWsEventSchema,
-  communityChannelResourceFromStorage,
-} from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { WS_EVENTS, CommunityResourceWsEventSchema, communityChannelResourceFromStorage } from "@alook/shared"
 import { requireServerMember } from "@/lib/community/server/permissions.server"
 import { broadcastToUserSafe, fanOutToUsers } from "@/lib/community/server/fanout.server"
 import { postChannelSystemMessage } from "@/lib/community/server/message-send.server"

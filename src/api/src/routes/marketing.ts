@@ -1,4 +1,4 @@
-import { queries } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { optionalHumanAuth } from "../middleware/auth"
 import {

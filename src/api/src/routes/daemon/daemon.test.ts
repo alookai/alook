@@ -1,10 +1,6 @@
 import { createHash } from "node:crypto"
-import {
-  BUSINESS_SCHEMA_VERSION,
-  COMMUNITY_CONTRACT_HEADER,
-  queries,
-  WS_EVENTS,
-} from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, WS_EVENTS } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../../types"
 
@@ -41,8 +37,8 @@ vi.mock("../../services/db", () => ({
   getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
 }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
   class MockRotationError extends Error {
     constructor(
       public readonly kind: "unknown" | "expired" | "revoked" | "already_active",
@@ -56,8 +52,6 @@ vi.mock("@alook/shared", async () => {
   return {
     ...actual,
     withD1Retry: (op: () => unknown) => op(),
-    dispatchOneUnreadWake: (...args: unknown[]) => mockDispatchOneUnreadWake(...args),
-    resyncBotPrivateInboxForBots: (...args: unknown[]) => mockResyncBotPrivateInboxForBots(...args),
     queries: {
       ...actual.queries,
       communityMachine: {
@@ -149,6 +143,20 @@ vi.mock("@alook/shared", async () => {
           mockResolveChannelContentRecipientUserIds(...args),
       },
     },
+  }
+})
+vi.mock("@alook/shared/wake-dispatch", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/wake-dispatch")>("@alook/shared/wake-dispatch")
+  return {
+    ...actual,
+    dispatchOneUnreadWake: (...args: unknown[]) => mockDispatchOneUnreadWake(...args),
+  }
+})
+vi.mock("@alook/shared/bot-private-inbox-dispatch", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/bot-private-inbox-dispatch")>("@alook/shared/bot-private-inbox-dispatch")
+  return {
+    ...actual,
+    resyncBotPrivateInboxForBots: (...args: unknown[]) => mockResyncBotPrivateInboxForBots(...args),
   }
 })
 
@@ -267,7 +275,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     await Promise.all(waitUntil.mock.calls.map(([p]) => p))
     expect(wsFetch).toHaveBeenCalled()
 
-    const { queries } = await import("@alook/shared")
+    const { queries } = await import("@alook/shared/db")
     const RotErr = queries.communityMachineSession.MachineSessionRotationError as unknown as new (
       kind: string,
       message: string,

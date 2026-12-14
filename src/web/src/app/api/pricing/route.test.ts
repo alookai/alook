@@ -7,8 +7,8 @@ const mocked = vi.hoisted(() => ({
 }))
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn(() => ({ env: mocked.env })) }))
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
-vi.mock("@alook/shared", async (original) => ({
-  ...await original<typeof import("@alook/shared")>(),
+vi.mock("@alook/shared/db", async (original) => ({
+  ...await original<typeof import("@alook/shared/db")>(),
   queries: { billing: mocked },
 }))
 vi.mock("stripe", () => ({ default: class {

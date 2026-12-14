@@ -36,7 +36,7 @@ vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToChannel: (...a: unknown[]) => mockFanOutToChannel(...a),
 }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityBan: {
     listServerBans: (...a: unknown[]) => mockListServerBans(...a),
     banUserFromServer: (...a: unknown[]) => mockBanUserFromServer(...a),

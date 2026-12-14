@@ -22,7 +22,7 @@ vi.mock("@/lib/middleware/auth", () => ({
       : NextResponse.json({ error: "Unauthorized" }, { status: 401 })),
   },
 }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityPage: { getOwnedPage: (...args: unknown[]) => mocks.own(...args), setPagePublicShareToken: (...args: unknown[]) => mocks.setToken(...args) },
 }))
 

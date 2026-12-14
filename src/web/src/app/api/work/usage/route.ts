@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server"
-import { DAILY_TOKEN_USAGE_WINDOW_DAYS, queries } from "@alook/shared"
+import { DAILY_TOKEN_USAGE_WINDOW_DAYS } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { withAuth } from "@/lib/middleware/auth-policy"

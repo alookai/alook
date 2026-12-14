@@ -1,14 +1,7 @@
 import type { NextRequest } from "next/server"
 import { withAuth } from "@/lib/middleware/auth-policy"
-import {
-  BotTriggerDecisionSchema,
-  BotWebhookCreateSchema,
-  BotWebhookUpdateSchema,
-  queries,
-  WS_EVENTS,
-  type BotTriggerStoredResult,
-  type BotWebhookSummary,
-} from "@alook/shared"
+import { BotTriggerDecisionSchema, BotWebhookCreateSchema, BotWebhookUpdateSchema, WS_EVENTS, type BotTriggerStoredResult, type BotWebhookSummary } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { parseBody, writeError, writeJSON } from "@/lib/middleware/helpers"

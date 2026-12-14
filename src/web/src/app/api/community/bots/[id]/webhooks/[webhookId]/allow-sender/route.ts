@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server"
-import { BotImAllowSenderRequestSchema, queries } from "@alook/shared"
+import { BotImAllowSenderRequestSchema } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { withAuth } from "@/lib/middleware/auth-policy"

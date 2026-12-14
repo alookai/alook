@@ -33,7 +33,7 @@ const mockGetBotBinding = vi.fn()
 const mockListUserServers = vi.fn()
 const mockListEligibleUnreadServerIds = vi.fn()
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMachine: { findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a) },
   user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
   communityBot: { getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a) },

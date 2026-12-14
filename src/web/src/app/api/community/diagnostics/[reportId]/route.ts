@@ -1,8 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import {
-  DiagnosticReportIdSchema,
-  queries,
-} from "@alook/shared";
+import { DiagnosticReportIdSchema } from "@alook/shared";
+import { queries } from "@alook/shared/db";
 import { getDb } from "@/lib/db";
 import { projectOwnerDiagnosticReport } from "@/lib/community/diagnostic-report";
 import { humanAuthPolicy } from "@/lib/middleware/auth";

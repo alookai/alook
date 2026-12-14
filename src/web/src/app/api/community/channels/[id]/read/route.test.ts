@@ -23,7 +23,7 @@ vi.mock("@/lib/db", () => ({
   getPrimaryDb: (...args: unknown[]) => mockGetPrimaryDb(...args),
 }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityChannel: { getChannel: (...args: unknown[]) => mockGetChannel(...args), getChannelForMember: (...args: unknown[]) => mockGetChannelForMember(...args) },
   communityDm: { getDM: (...args: unknown[]) => mockGetDM(...args), getDMPeer: (...args: unknown[]) => mockGetDMPeer(...args) },
   communityFriendship: { isBlocked: (...args: unknown[]) => mockIsBlocked(...args) },

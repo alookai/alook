@@ -1,13 +1,6 @@
-import {
-  canManageServer,
-  FORUM_ARCHIVE_TAG,
-  MAX_FORUM_TAG_LENGTH,
-  MAX_FORUM_TAGS_PER_POST,
-  queries,
-  supportsMessageProperty,
-  WS_EVENTS,
-} from "@alook/shared"
-import type { Database } from "@alook/shared"
+import { canManageServer, FORUM_ARCHIVE_TAG, MAX_FORUM_TAG_LENGTH, MAX_FORUM_TAGS_PER_POST, supportsMessageProperty, WS_EVENTS } from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import type { Database } from "@alook/shared/db"
 import type { CommunityOperationResult } from "@/lib/community/server/create-channels.server"
 import { fanOutToChannel } from "@/lib/community/server/fanout.server"
 import { requireChannelAccess, requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"

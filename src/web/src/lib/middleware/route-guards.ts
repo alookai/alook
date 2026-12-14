@@ -1,5 +1,6 @@
 import type { NextRequest, NextResponse } from "next/server"
-import { isDmRef, NOTIFICATION_LEVEL_VALUES, WS_EVENTS, type queries } from "@alook/shared"
+import { isDmRef, NOTIFICATION_LEVEL_VALUES, WS_EVENTS } from "@alook/shared"
+import type { queries } from "@alook/shared/db"
 import type { getDb } from "@/lib/db"
 import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 import { resolveTargetForMember } from "@/lib/community/server/resolve-ref.server"

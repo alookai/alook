@@ -1,10 +1,5 @@
-import {
-  communityBotAvatarUrl,
-  communityUserAvatarUrl,
-  createLogger,
-  queries,
-  type Database,
-} from "@alook/shared"
+import { communityBotAvatarUrl, communityUserAvatarUrl, createLogger } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import type { ApiExecutionContextLike } from "./broadcast"
 import {
   buildBotAvatarKey,

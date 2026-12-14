@@ -1,4 +1,4 @@
-import { queries, withD1Retry, type Database } from "@alook/shared"
+import { queries, withD1Retry, type Database } from "@alook/shared/db"
 
 export function parseSinceRevision(raw: string | null | undefined): number | undefined {
   if (raw === null || raw === undefined || !/^\d+$/.test(raw)) return undefined

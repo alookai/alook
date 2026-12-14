@@ -9,7 +9,7 @@ const db = { scoped: true }
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => db), getPrimaryDb: vi.fn(() => db) }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityChannel: { listChannelRefDirectoryForUser: (...args: unknown[]) => listChannelRefDirectoryForUser(...args) },
 }))
 

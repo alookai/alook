@@ -1,15 +1,7 @@
 import { NextRequest } from "next/server"
 import { nanoid } from "nanoid"
-import {
-  SendWorkTurnSchema,
-  WS_EVENTS,
-  WORK_LOCAL_MACHINE_HEADER,
-  WORK_THREAD_TITLE_MAX_LENGTH,
-  WORK_TURN_NONCE_PREFIX,
-  buildWorkThreadSystemPromptAppend,
-  queries,
-  type WorkAttachmentRef,
-} from "@alook/shared"
+import { SendWorkTurnSchema, WS_EVENTS, WORK_LOCAL_MACHINE_HEADER, WORK_THREAD_TITLE_MAX_LENGTH, WORK_TURN_NONCE_PREFIX, buildWorkThreadSystemPromptAppend, type WorkAttachmentRef } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"

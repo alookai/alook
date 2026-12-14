@@ -4,7 +4,8 @@ import { resolve } from "node:path"
 import { DatabaseSync, type SQLInputValue } from "node:sqlite"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, COMMUNITY_INBOX_CONTEXT_HEADER, FORUM_SIDEBAR_ACTIVE_WITHIN, createDb, queries } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, COMMUNITY_INBOX_CONTEXT_HEADER, FORUM_SIDEBAR_ACTIVE_WITHIN } from "@alook/shared"
+import { createDb, queries } from "@alook/shared/db"
 import { prepareNativeD1BatchStatement } from "../../../shared/test/helpers/native-batch-prepare"
 
 const mocks = vi.hoisted(() => ({

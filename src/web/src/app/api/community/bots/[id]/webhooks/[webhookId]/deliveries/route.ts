@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server"
-import { BOT_WEBHOOK_DELIVERY_LIST_DEFAULT, queries } from "@alook/shared"
+import { BOT_WEBHOOK_DELIVERY_LIST_DEFAULT } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { withAuth } from "@/lib/middleware/auth-policy"

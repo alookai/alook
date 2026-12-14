@@ -10,7 +10,7 @@ vi.mock("@/lib/community/server/permissions.server", () => ({ requireMessageSurf
 vi.mock("@/lib/community/messages/message-door", () => ({ resolveMessageTarget: mocks.resolve }))
 vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: { resolve: async (request: NextRequest) => ({ context: { env: { DB: mocks.db }, userId: "viewer" } }) } }))
 vi.mock("@/lib/middleware/community-actor", () => ({ communityActorPolicy: () => ({ resolve: async (request: NextRequest) => ({ context: { env: { DB: mocks.db }, actor: request.headers.has("Authorization") ? { kind: "bot", userId: "bot" } : { kind: "human", userId: "viewer" } } }) }) }))
-vi.mock("@alook/shared", async (original) => ({ ...await original<typeof import("@alook/shared")>(), queries: {
+vi.mock("@alook/shared/db", async (original) => ({ ...await original<typeof import("@alook/shared/db")>(), queries: {
   communityChannel: { getChannelForMember: mocks.channel, listChildChannels: mocks.children }, communityFriendship: { areFriends: mocks.friends },
   communityThread: { listThreadParticipants: mocks.participants, listForumThreadsByCreatedAt: mocks.threads, listParticipantsForChannels: mocks.threadParticipants },
   communityThreadPin: { listPinnedThreadsInParent: async () => [], getThreadPin: async () => null },

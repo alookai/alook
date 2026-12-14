@@ -1,31 +1,7 @@
 import type { NextRequest } from "next/server"
 import { nanoid } from "nanoid"
-import {
-  BOT_IM_MAX_ALLOWED_SENDERS,
-  BOT_IM_MAX_ATTACHMENTS,
-  BOT_WEBHOOK_MAX_BODY_BYTES,
-  BOT_WEBHOOK_PROVIDER_META,
-  BOT_WEBHOOK_SUMMARY_MAX_LENGTH,
-  MAX_ATTACHMENT_SIZE_BYTES,
-  buildBotImEventLine,
-  buildBotWebhookEventPrompt,
-  formatGenericWebhookEvent,
-  formatGitHubWebhookEvent,
-  formatGitLabWebhookEvent,
-  formatLinearWebhookEvent,
-  formatSentryWebhookEvent,
-  formatStandardWebhookEvent,
-  formatStripeWebhookEvent,
-  formatVercelWebhookEvent,
-  isFeishuFamilyProvider,
-  matchesWebhookEventFilter,
-  resolveFeishuRegion,
-  createLogger,
-  queries,
-  type BotImAttachmentRef,
-  type FormattedWebhookEvent,
-  type StoredBotWebhook,
-} from "@alook/shared"
+import { BOT_IM_MAX_ALLOWED_SENDERS, BOT_IM_MAX_ATTACHMENTS, BOT_WEBHOOK_MAX_BODY_BYTES, BOT_WEBHOOK_PROVIDER_META, BOT_WEBHOOK_SUMMARY_MAX_LENGTH, MAX_ATTACHMENT_SIZE_BYTES, buildBotImEventLine, buildBotWebhookEventPrompt, formatGenericWebhookEvent, formatGitHubWebhookEvent, formatGitLabWebhookEvent, formatLinearWebhookEvent, formatSentryWebhookEvent, formatStandardWebhookEvent, formatStripeWebhookEvent, formatVercelWebhookEvent, isFeishuFamilyProvider, matchesWebhookEventFilter, resolveFeishuRegion, createLogger, type BotImAttachmentRef, type FormattedWebhookEvent, type StoredBotWebhook } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getPrimaryDb } from "@/lib/db"
 import { withEnv } from "@/lib/middleware/env"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"

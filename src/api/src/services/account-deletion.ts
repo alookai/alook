@@ -1,4 +1,5 @@
-import { createLogger, queries, WS_EVENTS, type Database } from "@alook/shared"
+import { createLogger, WS_EVENTS } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { closeAccountBilling, type ApiStripeEnv } from "./account-deletion-billing"
 import {
   revokeProviderAccount,

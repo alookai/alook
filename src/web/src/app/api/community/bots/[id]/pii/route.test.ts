@@ -6,8 +6,8 @@ vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn(async () 
 vi.mock("@/lib/db", () => ({ getPrimaryDb: vi.fn(() => ({})), getDb: vi.fn(() => ({})) }))
 vi.mock("@/lib/auth", () => ({ getAuth: () => ({ api: { getSession: mocks.session, signOut: vi.fn() } }) }))
 vi.mock("@/lib/broadcast", () => ({ wsDoFetch: mocks.dispatch }))
-vi.mock("@alook/shared", async (original) => ({
-  ...await original<typeof import("@alook/shared")>(),
+vi.mock("@alook/shared/db", async (original) => ({
+  ...await original<typeof import("@alook/shared/db")>(),
   queries: {
     user: { getUserInternal: mocks.liveUser },
     communityBot: { getBotOwnedBy: mocks.bot },

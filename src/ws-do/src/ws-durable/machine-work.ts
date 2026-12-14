@@ -5,8 +5,6 @@ import {
   WorkHostCommandSchema,
   WorkUplinkFrameSchema,
   buildWorkThreadSystemPromptAppend,
-  createDb,
-  queries,
   stripWorkStreamPatchDetails,
   stripWorkTurnBlocksDetails,
   utf8ByteLength,
@@ -15,6 +13,7 @@ import {
   type WorkLiveTurnSnapshot,
   type WorkStreamPatch,
 } from "@alook/shared"
+import { createDb, queries } from "@alook/shared/db"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import {

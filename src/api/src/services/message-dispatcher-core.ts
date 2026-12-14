@@ -1,17 +1,5 @@
-import {
-  communityMessageProfileIds,
-  deriveCommunityDeliveryOperationId,
-  queries,
-  reachIsParticipantSet,
-  validateCommunityWsEvent,
-  withD1Retry,
-  WS_EVENTS,
-  type CommunityContract,
-  type CommunityDeliveryOperationId,
-  type CommunityResourceProfile,
-  type Database,
-  type MessageDeliveryBatch,
-} from "@alook/shared"
+import { communityMessageProfileIds, deriveCommunityDeliveryOperationId, reachIsParticipantSet, validateCommunityWsEvent, WS_EVENTS, type CommunityContract, type CommunityDeliveryOperationId, type CommunityResourceProfile, type MessageDeliveryBatch } from "@alook/shared"
+import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { collectAttachmentPiiOwners, groupAttachments } from "./member-dto"
 import {
   loadApiMessageContext,

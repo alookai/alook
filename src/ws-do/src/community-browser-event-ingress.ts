@@ -1,26 +1,6 @@
 import { readBoundedJsonRequest as readBoundedHttpJsonRequest } from "@alook/shared"
-import {
-  AGENT_WAKE_BATCH_MAX_COMMANDS,
-  COMMUNITY_BROWSER_EVENT_MAX_BYTES,
-  COMMUNITY_CONTRACT_HEADER,
-  BUSINESS_SCHEMA_VERSION,
-  type CommunityBrowserEventEnvelope,
-  type CommunityContract,
-  MESSAGE_DELIVERY_BODY_MAX_BYTES,
-  MESSAGE_DELIVERY_MAX_EVENTS_PER_USER,
-  COMMUNITY_USER_TARGET_PATH_PREFIX,
-  decodeCommunityBrowserEvent,
-  encodeCommunityBrowserEvent,
-  isCommunityDeliveryDigest,
-  isCommunityDeliveryOperationId,
-  isValidCommunityUserTarget,
-  prepareCommunityDeliveryEvents,
-  type CommunityBrowserEventFailureReason,
-  type CommunityDeliveryOperationId,
-  type CommunityDeliveryDigest,
-  type PreparedCommunityDeliveryEvents,
-  type CommunityWsEvent,
-} from "@alook/shared"
+import { AGENT_WAKE_BATCH_MAX_COMMANDS } from "@alook/shared/wake-dispatch"
+import { COMMUNITY_BROWSER_EVENT_MAX_BYTES, COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, type CommunityBrowserEventEnvelope, type CommunityContract, MESSAGE_DELIVERY_BODY_MAX_BYTES, MESSAGE_DELIVERY_MAX_EVENTS_PER_USER, COMMUNITY_USER_TARGET_PATH_PREFIX, decodeCommunityBrowserEvent, encodeCommunityBrowserEvent, isCommunityDeliveryDigest, isCommunityDeliveryOperationId, isValidCommunityUserTarget, prepareCommunityDeliveryEvents, type CommunityBrowserEventFailureReason, type CommunityDeliveryOperationId, type CommunityDeliveryDigest, type PreparedCommunityDeliveryEvents, type CommunityWsEvent } from "@alook/shared"
 
 export type CommunityBrowserEventIngressFailure = {
   ok: false

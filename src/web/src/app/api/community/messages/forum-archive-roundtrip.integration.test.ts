@@ -3,7 +3,8 @@ import { resolve } from "node:path"
 import { createMigratedDb } from "../../../../../../shared/test/helpers/migrated-db"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityThreadsReadSchema, formatHandle, formatRef, queries, WS_EVENTS, type Database } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityThreadsReadSchema, formatHandle, formatRef, WS_EVENTS } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 
 const fixture = vi.hoisted(() => ({
   db: undefined as Database | undefined,

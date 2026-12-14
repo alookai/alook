@@ -207,22 +207,7 @@ vi.mock("@alook/shared", async () => {
     encodeCommunityBrowserEventBatchForContract: (
       input: Parameters<typeof actual.encodeCommunityBrowserEventBatchForContract>[0],
     ) => mockEncodeCommunityBrowserEventBatchForContract(input),
-    createDb: (d1: unknown) => mockCreateDb(d1),
     createLogger: () => noopLogger,
-    withD1Retry: <T>(fn: () => Promise<T>, opts?: unknown): Promise<T> =>
-      mockWithD1Retry(fn, opts) as Promise<T>,
-    // Minimal `readOrStale` shim — bypasses the classifier so tests can
-    // inject arbitrary Error shapes at the query-fn boundary and observe
-    // fail-closed semantics. Real production behavior (retry then fallback)
-    // is covered by the shared `resilience.test.ts` suite.
-    readOrStale: async <T>(
-      fn: () => Promise<T>,
-      fallback: T,
-      _opts?: unknown,
-    ): Promise<{ value: T; stale: boolean }> => {
-      try { return { value: await fn(), stale: false } }
-      catch { return { value: fallback, stale: true } }
-    },
     COMMUNITY_MACHINE_HEARTBEAT_MS: 60_000,
     COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS: 120_000,
     SessionErrorFrameSchema: {
@@ -241,13 +226,28 @@ vi.mock("@alook/shared", async () => {
         }
       },
     },
-    // Deterministic preset picker so the assertion can pin exact
-    // `statusEmoji`/`statusText` values regardless of the injected `seed`.
     pickBotActivityPreset: (state: string) => {
       if (state === "running") return { emoji: "⚡", text: "Working on it" }
       if (state === "starting") return { emoji: "🌀", text: "Waking up" }
       if (state === "stopping") return { emoji: "🌙", text: "Wrapping up" }
       return { emoji: "💤", text: "Idle" }
+    },
+  }
+})
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+  return {
+    ...actual,
+    createDb: (d1: unknown) => mockCreateDb(d1),
+    withD1Retry: <T>(fn: () => Promise<T>, opts?: unknown): Promise<T> =>
+      mockWithD1Retry(fn, opts) as Promise<T>,
+    readOrStale: async <T>(
+      fn: () => Promise<T>,
+      fallback: T,
+      _opts?: unknown,
+    ): Promise<{ value: T; stale: boolean }> => {
+      try { return { value: await fn(), stale: false } }
+      catch { return { value: fallback, stale: true } }
     },
     queries: {
       productPlan: { ...actual.queries.productPlan, assertMachineCapacity: (...a: any[]) => mockAssertMachineCapacity(...a) },

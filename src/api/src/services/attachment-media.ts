@@ -1,4 +1,4 @@
-import { queries, withD1Retry, type Database } from "@alook/shared"
+import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import type { ApiCommunityActor } from "../types"
 
 export const API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE = "private, max-age=31536000, immutable"

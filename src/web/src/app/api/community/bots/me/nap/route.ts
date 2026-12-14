@@ -2,13 +2,8 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { flattenError } from "zod"
 import { NextResponse, type NextRequest } from "next/server"
 import { nanoid } from "nanoid"
-import {
-  queries,
-  makeRuntimeConfig,
-  resolveModelConfig,
-  formatHandle,
-  CommunityAgentNapRequestSchema,
-} from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { makeRuntimeConfig, resolveModelConfig, formatHandle, CommunityAgentNapRequestSchema } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 import { pushAgentNapToMachine } from "@/lib/community/bots/bot-push"

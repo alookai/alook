@@ -1,12 +1,5 @@
-import {
-  fingerprintRuntimeModelCatalog,
-  projectModelOptions,
-  queries,
-  readBoundedJsonRequest,
-  RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER,
-  RuntimeModelDiscoveryRequestSchema,
-  RuntimeModelDiscoveryResultSchema,
-} from "@alook/shared"
+import { fingerprintRuntimeModelCatalog, projectModelOptions, readBoundedJsonRequest, RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER, RuntimeModelDiscoveryRequestSchema, RuntimeModelDiscoveryResultSchema } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { z } from "zod"
 import { getPrimaryDb } from "./db"
 import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"

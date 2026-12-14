@@ -17,8 +17,8 @@ vi.mock("@/lib/auth", () => ({
   createAuth: vi.fn(() => ({ api: { getSession: mocks.session, signOut: vi.fn() } })),
   getAuth: vi.fn(() => ({ api: { getSession: mocks.session, signOut: vi.fn() } })),
 }))
-vi.mock("@alook/shared", async (original) => ({
-  ...await original<typeof import("@alook/shared")>(),
+vi.mock("@alook/shared/db", async (original) => ({
+  ...await original<typeof import("@alook/shared/db")>(),
   queries: { user: { getUserInternal: mocks.owner }, billing: { recordAnalyticsConsent: mocks.recordConsent } },
 }))
 vi.mock("@/lib/billing/service", () => ({

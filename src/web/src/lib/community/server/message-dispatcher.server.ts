@@ -1,26 +1,8 @@
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { getCloudflareContext } from "@opennextjs/cloudflare"
-import {
-  buildUnreadWakeCommandFromResolved,
-  communityMessageProfileIds,
-  deriveCommunityDeliveryOperationId,
-  validateCommunityWsEvent,
-  reachIsParticipantSet,
-  WS_EVENTS,
-  MAX_LOCAL_WAKE_FRAMES,
-  createLogger,
-  queries,
-  withD1Retry,
-  type AgentWakeCommand,
-  type CommunityDeliveryOperationId,
-  type CommunityResourceProfile,
-  type Database,
-  type HostCommand,
-  type MessageDeliveryBatch,
-  type CommunityContract,
-  type AlookQueueTask,
-  type WakeAuditInput,
-} from "@alook/shared"
+import { buildUnreadWakeCommandFromResolved, type WakeAuditInput } from "@alook/shared/wake-dispatch"
+import { communityMessageProfileIds, deriveCommunityDeliveryOperationId, validateCommunityWsEvent, reachIsParticipantSet, WS_EVENTS, MAX_LOCAL_WAKE_FRAMES, createLogger, type AgentWakeCommand, type CommunityDeliveryOperationId, type CommunityResourceProfile, type HostCommand, type MessageDeliveryBatch, type CommunityContract, type AlookQueueTask } from "@alook/shared"
+import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { mapMessageForWs, loadApiMessageContext, readCommunityMessageProfiles } from "./message-payload.server"
 import { sendMessageDeliveryBatch } from "./message-delivery-transport.server"
 import { enqueueQueueTasks } from "./queue-producer.server"

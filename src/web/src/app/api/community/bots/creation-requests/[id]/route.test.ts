@@ -26,7 +26,7 @@ vi.mock("@/lib/middleware/community-actor", async () => {
     }),
   }
 })
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   user: { getUserPublic: async () => ({ name: "Owner", discriminator: "0001" }) },
   communityBotCreation: { decideCreationRequest: (...args: unknown[]) => mocks.decide(...args), getCreationRequest: (...args: unknown[]) => mocks.get(...args) },
   communityFriendship: { ensureNewSiblingBotFriendships: (...args: unknown[]) => mocks.connect(...args) },

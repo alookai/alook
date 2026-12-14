@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto"
-import { queries, type Database } from "../index"
+import { queries, type Database } from "../db/exports"
 
 const PAGE_VIEWER_TTL_MS = 60_000
 

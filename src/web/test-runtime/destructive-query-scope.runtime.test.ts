@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers"
 import { expect, it } from "vitest"
-import { createDb, queries } from "@alook/shared"
+import { createDb, queries } from "@alook/shared/db"
 
 it.each(["forum", "channel", "server"] as const)("keeps %s deletion work independent of unrelated human accounts", async kind => {
   const raw = (env as unknown as { DB: D1Database }).DB

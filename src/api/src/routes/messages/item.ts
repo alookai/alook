@@ -1,13 +1,5 @@
-import {
-  canManageServer,
-  COMMUNITY_RESOURCE_CONTRACT_VERSION,
-  CommunityMessageReadSchema,
-  createLogger,
-  queries,
-  WS_EVENTS,
-  type CommunityContract,
-  type Database,
-} from "@alook/shared"
+import { canManageServer, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessageReadSchema, createLogger, WS_EVENTS, type CommunityContract } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"

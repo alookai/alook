@@ -1,4 +1,5 @@
-import { queries, type Database, type CommunityResourceProfile } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
+import type { CommunityResourceProfile } from "@alook/shared"
 
 export type CommunityResourceProfileReader = (userIds: readonly string[]) => Promise<CommunityResourceProfile[]>
 

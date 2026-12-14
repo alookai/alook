@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import { createMigratedDb } from "../../../../../../../../shared/test/helpers/migrated-db"
-import { WS_EVENTS, type Database } from "@alook/shared"
+import { WS_EVENTS } from "@alook/shared"
+import type { Database } from "@alook/shared/db"
 
 const state = vi.hoisted(() => ({
   db: null as unknown as Database,

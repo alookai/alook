@@ -11,7 +11,7 @@ const mockListPinnedDmChannels = vi.fn()
 const mockGetPrimaryDb = vi.fn(() => ({}))
 vi.mock("@/lib/db", () => ({ getPrimaryDb: (...args: unknown[]) => mockGetPrimaryDb(...args) }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityDm: { listDMs: (...a: unknown[]) => mockListDMs(...a) },
   communityDmPin: { listPinnedDmChannels: (...a: unknown[]) => mockListPinnedDmChannels(...a) },
   communityGroupDm: { listGroupDMs: (...a: unknown[]) => mockListGroupDMs(...a) },

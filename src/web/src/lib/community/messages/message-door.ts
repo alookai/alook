@@ -1,4 +1,4 @@
-import type { Database } from "@alook/shared"
+import type { Database } from "@alook/shared/db"
 import { resolveTargetForMember, type TargetResolution } from "../server/resolve-ref.server"
 import {
   requireMessageSurfaceAccess,

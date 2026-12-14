@@ -1,4 +1,5 @@
-import { PRESENCE_MEMBER_CAP, queries, withD1Retry } from "@alook/shared"
+import { PRESENCE_MEMBER_CAP } from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getDb } from "../../services/db"

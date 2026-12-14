@@ -3,13 +3,8 @@ import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
-import {
-  queries, CommunityUserSearchReadSchema,
-  MIN_SEARCH_LENGTH,
-  MAX_SEARCH_LENGTH,
-  DEFAULT_USER_SEARCH_LIMIT,
-  parseNameAndTag,
-} from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { CommunityUserSearchReadSchema, MIN_SEARCH_LENGTH, MAX_SEARCH_LENGTH, DEFAULT_USER_SEARCH_LIMIT, parseNameAndTag } from "@alook/shared"
 import { canonicalUserImage } from "@/lib/community/storage"
 
 export const GET = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {

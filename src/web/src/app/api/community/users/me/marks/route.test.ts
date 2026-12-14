@@ -14,7 +14,7 @@ const mockGetMessageResources = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMessageMark: { listOtherBotMarks: (...args: unknown[]) => mockOtherBotMarks(...args), listMarksForUser: (...args: unknown[]) => mockListMarksForUser(...args) },
   communityAgentInbox: { listAccessVisibleAnchorScopeForUser: (...args: unknown[]) => mockListAccessVisibleAnchorScope(...args), toAgentMessages: (...args: unknown[]) => mockToAgentMessages(...args) },
   communityMessage: { getMessagesByIdsInChannels: async (db: unknown, ids: string[], channels: string[]) => (await mockGetMessageResources(db, ids, channels)).filter((row: { id: string; channelId: string }) => ids.includes(row.id) && channels.includes(row.channelId)) },

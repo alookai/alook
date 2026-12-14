@@ -1,12 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import {
-  AccountAttentionSnapshotSchema,
-  COMMUNITY_INBOX_CONTEXT_HEADER,
-  DEFAULT_INBOX_PAGE_SIZE,
-  MAX_INBOX_PAGE_SIZE,
-  queries,
-  readOrStale,
-} from "@alook/shared"
+import { AccountAttentionSnapshotSchema, COMMUNITY_INBOX_CONTEXT_HEADER, DEFAULT_INBOX_PAGE_SIZE, MAX_INBOX_PAGE_SIZE } from "@alook/shared"
+import { queries, readOrStale } from "@alook/shared/db"
 import { getPrimaryDb } from "@/lib/db"
 import { hydrateAttentionResources } from "@/lib/community/server/attention-resources.server"
 import { parseBoundedInt } from "@/lib/community/messages/messages"

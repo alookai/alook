@@ -1,16 +1,8 @@
 import { readUploadFormDataWithMeta, UploadTooLargeError } from "../media/upload-body"
 import { createHash } from "node:crypto"
 import { NextRequest, NextResponse } from "next/server"
-import {
-  MAX_ATTACHMENT_SIZE_BYTES,
-  MAX_ATTACHMENT_THUMBNAIL_EDGE_PX,
-  MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
-  MAX_SERVER_ICON_SIZE_BYTES,
-  ALLOWED_ICON_MIME_TYPES,
-  PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES,
-  queries,
-  createLogger,
-} from "@alook/shared"
+import { MAX_ATTACHMENT_SIZE_BYTES, MAX_ATTACHMENT_THUMBNAIL_EDGE_PX, MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES, MAX_SERVER_ICON_SIZE_BYTES, ALLOWED_ICON_MIME_TYPES, PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES, createLogger } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { requireMessageBearingSurface, requireChildSurface } from "../channels/channel-write-guard"
 import { isThread } from "@alook/shared"
 import { requireMessageSurfaceCommunicationAccess } from "./permissions.server"

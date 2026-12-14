@@ -6,16 +6,14 @@ import {
   normalizeChannelBotDefaultPermission,
   normalizeChannelPostingPolicy,
   normalizeServerPolicy,
-  queries,
   resolveChannelPermission,
   visibilityIsDmParticipant,
   visibilityIsGroupMember,
   visibilityIsOwnerOnly,
-  withD1Retry,
-  type Database,
   type ServerCapability,
   type ServerCapabilityContext,
 } from "../index"
+import { queries, withD1Retry, type Database } from "../db/exports"
 
 export type PermissionError = {
   ok: false

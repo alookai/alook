@@ -11,7 +11,7 @@ vi.mock("@/lib/db", () => ({ getDb: () => ({}) }))
 vi.mock("@/lib/community/server/reaction-access.server", () => ({
   authorizeReaction: (...args: unknown[]) => mocks.authorize(...args),
 }))
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityReaction: { getReactionDetailsActors: (...args: unknown[]) => mocks.actors(...args), getReactionDetailsActorsPage: (...args: unknown[]) => mocks.actorsPage(...args) },
 }))
 vi.mock("@/lib/middleware/community-actor", () => ({

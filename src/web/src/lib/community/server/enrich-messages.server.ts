@@ -1,4 +1,5 @@
-import { DECISION_CARD_MESSAGE_TYPE, queries, withD1Retry, CommunityChannelResourceSchema, CommunityMessageThreadParticipantSchema, type CommunityMessageResource, type CommunityResourceProfile, type CommunityContract } from "@alook/shared"
+import { DECISION_CARD_MESSAGE_TYPE, CommunityChannelResourceSchema, CommunityMessageThreadParticipantSchema, type CommunityMessageResource, type CommunityResourceProfile, type CommunityContract } from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared/db"
 import type { getDb } from "@/lib/db"
 import { loadApiMessageContext, mapMessageForApi, readCommunityMessageProfiles } from "@/lib/community/server/message-payload.server"
 import { canonicalUserImage } from "@/lib/community/storage"

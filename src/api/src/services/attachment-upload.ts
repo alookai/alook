@@ -1,14 +1,6 @@
 import { createHash } from "node:crypto"
-import {
-  createLogger,
-  isThread,
-  MAX_ATTACHMENT_SIZE_BYTES,
-  MAX_ATTACHMENT_THUMBNAIL_EDGE_PX,
-  MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
-  PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES,
-  queries,
-  type Database,
-} from "@alook/shared"
+import { createLogger, isThread, MAX_ATTACHMENT_SIZE_BYTES, MAX_ATTACHMENT_THUMBNAIL_EDGE_PX, MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES, PII_ATTACHMENT_MULTIPART_OVERHEAD_BYTES } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { isInlineAttachmentContentType } from "./attachment-media"
 import { requireChildSurface, requireMessageBearingSurface } from "./channel-write-guard"
 import { requireMessageSurfaceCommunicationAccess } from "./permissions"

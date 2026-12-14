@@ -1,4 +1,4 @@
-import { queries, withD1Retry, type Database } from "@alook/shared"
+import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { createLogger } from "@alook/shared/logger"
 
 const log = createLogger({ service: "api-session-auth" })

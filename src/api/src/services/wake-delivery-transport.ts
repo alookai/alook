@@ -1,12 +1,6 @@
-import {
-  AGENT_WAKE_BATCH_BODY_MAX_BYTES,
-  AGENT_WAKE_BATCH_MAX_COMMANDS,
-  runWakeTriggerAuditsBatchSafe,
-  sendWakeBatchToMachine,
-  type Database,
-  type HostCommand,
-  type WakeAuditInput,
-} from "@alook/shared"
+import { AGENT_WAKE_BATCH_BODY_MAX_BYTES, AGENT_WAKE_BATCH_MAX_COMMANDS, runWakeTriggerAuditsBatchSafe, sendWakeBatchToMachine, type WakeAuditInput } from "@alook/shared/wake-dispatch"
+import type { Database } from "@alook/shared/db"
+import type { HostCommand } from "@alook/shared"
 import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
 
 function createWakeWsDoEnv(env: ApiWsDoEnv, label: string) {

@@ -1,4 +1,4 @@
-import type { queries, CommunityInboxChanged } from "@alook/shared"
+import type { AccountReadStateSnapshot, CommunityInboxChanged } from "@alook/shared"
 import { CancelledError, queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { apiFetch } from "@/lib/api/client"
@@ -38,7 +38,7 @@ function accountReadStateOptions(queryClient: QueryClient, requestedRevision = -
       const url = typeof currentClock === "number" && currentClock > 0
         ? `/api/community/users/me/read-state?sinceRevision=${currentClock}`
         : "/api/community/users/me/read-state"
-      const snapshot = await apiFetch<queries.communityReadState.AccountReadStateSnapshot>(url, communityRequestOptions(queryClient, requestToken, signal))
+      const snapshot = await apiFetch<AccountReadStateSnapshot>(url, communityRequestOptions(queryClient, requestToken, signal))
       assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
       if (!original || queryClient.getQueryCache().get(original.queryHash) !== original) throw new DOMException("Read-state query retired", "AbortError")
       const publication = await publishCommunityLiveSnapshot(queryClient, {

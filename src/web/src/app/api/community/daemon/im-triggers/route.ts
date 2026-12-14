@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
-import { queries, type DaemonImTriggerConfig } from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import type { DaemonImTriggerConfig } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { machineAuthPolicy } from "@/lib/middleware/community-daemon-auth"

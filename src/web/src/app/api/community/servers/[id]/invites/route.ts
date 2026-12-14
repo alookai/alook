@@ -6,14 +6,8 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { withIdempotency } from "@/lib/middleware/idempotency"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import {
-  queries,
-  MIN_INVITE_MAX_USES,
-  MAX_INVITE_MAX_USES,
-  MAX_INVITE_EXPIRY_DAYS,
-  MAX_ACTIVE_INVITES_PER_SERVER,
-  WS_EVENTS,
-} from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { MIN_INVITE_MAX_USES, MAX_INVITE_MAX_USES, MAX_INVITE_EXPIRY_DAYS, MAX_ACTIVE_INVITES_PER_SERVER, WS_EVENTS } from "@alook/shared"
 import type { CommunityInviteCreate } from "@alook/shared"
 import { fanOutToServerMembers } from "@/lib/community/server/fanout.server"
 import { requireServerCapability, requireServerMember } from "@/lib/community/server/permissions.server"

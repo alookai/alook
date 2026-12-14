@@ -1,4 +1,5 @@
-import { formatHandle, makeRuntimeConfig, queries, resolveModelConfig, WS_EVENTS, type Database, type ServerSetupCreatedResult } from "@alook/shared"
+import { formatHandle, makeRuntimeConfig, resolveModelConfig, WS_EVENTS, type ServerSetupCreatedResult } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import { nanoid } from "nanoid"
 import { pushBotEventToMachine } from "../bots/bot-push"
 import { broadcastToUserSafe, fanOutToServerMembers } from "./fanout.server"

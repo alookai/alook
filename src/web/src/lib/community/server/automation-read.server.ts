@@ -1,4 +1,5 @@
-import { queries, formatHandle, formatCanonicalRef, parseNameAndTag, DEFAULT_MEMBERS_PAGE_SIZE, projectMachineBackends } from "@alook/shared"
+import { queries } from "@alook/shared/db"
+import { formatHandle, formatCanonicalRef, parseNameAndTag, DEFAULT_MEMBERS_PAGE_SIZE, projectMachineBackends } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import type { NextRequest } from "next/server"

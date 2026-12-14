@@ -8,6 +8,8 @@ const mockLogWarn = vi.fn()
 
 vi.mock("@alook/shared", () => ({
   createLogger: () => ({ warn: (...args: unknown[]) => mockLogWarn(...args) }),
+}))
+vi.mock("@alook/shared/db", () => ({
   withD1Retry: async (fn: () => Promise<unknown>) => fn(),
   queries: {
     communityMachine: {

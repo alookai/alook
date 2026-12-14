@@ -1,4 +1,5 @@
-import { createLogger, queries, type Database } from "@alook/shared"
+import { createLogger } from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
 import type { ApiEnv } from "../../types"
 import { billingClient } from "../billing/client"
 import { reconcileBilling } from "../billing/reconcile"

@@ -18,7 +18,7 @@ import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { canonicalUserImage } from "@/lib/community/storage"
 import { requireBot, communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
-import { queries } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 
 type PropertyType = MessagePropertyMutation["type"]
 

@@ -48,8 +48,8 @@ vi.mock("@/lib/middleware/auth", () => ({
   },
 }))
 
-vi.mock("@alook/shared", async (original) => {
-  const mod = await original<typeof import("@alook/shared")>()
+vi.mock("@alook/shared/db", async (original) => {
+  const mod = await original<typeof import("@alook/shared/db")>()
   return {
     ...mod,
     queries: {

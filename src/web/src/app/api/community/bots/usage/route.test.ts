@@ -6,7 +6,7 @@ const mockGetBotDailyTokenUsageForOwner = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityBot: { listBotsForOwner: (...args: unknown[]) => mockListBotsForOwner(...args), getBotDailyTokenUsageForOwner: (...args: unknown[]) => mockGetBotDailyTokenUsageForOwner(...args) },
 }))
 

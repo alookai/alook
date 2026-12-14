@@ -18,7 +18,7 @@ vi.mock("@/lib/db", () => ({
   getPrimaryDb: (...a: unknown[]) => mockGetPrimaryDb(...a),
 }));
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMessage: { getMessage: (...a: unknown[]) => mockGetMessage(...a), getMessageIdentityByChannelAndSeq: (...a: unknown[]) => mockGetMessageIdentityByChannelAndSeq(...a) },
   communityChannel: { getChannelType: (...a: unknown[]) => mockGetChannelType(...a) },
   communityReaction: { addReaction: (...a: unknown[]) => mockAddReaction(...a), removeReaction: (...a: unknown[]) => mockRemoveReaction(...a) },

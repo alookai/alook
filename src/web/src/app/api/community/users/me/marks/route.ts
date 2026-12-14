@@ -3,14 +3,8 @@ import { readCommunityResourceBundle, type PrefetchedBundleMessage } from "@/lib
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
-import {
-  queries,
-  COMMUNITY_INBOX_CONTEXT_HEADER,
-  DEFAULT_INBOX_PAGE_SIZE,
-  MAX_INBOX_PAGE_SIZE,
-  readOrStale,
-  withD1Retry,
-} from "@alook/shared"
+import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
+import { COMMUNITY_INBOX_CONTEXT_HEADER, DEFAULT_INBOX_PAGE_SIZE, MAX_INBOX_PAGE_SIZE } from "@alook/shared"
 import { parseBoundedInt } from "@/lib/community/messages/messages"
 
 // Cross-channel Marked tab: every message the current user has marked, newest

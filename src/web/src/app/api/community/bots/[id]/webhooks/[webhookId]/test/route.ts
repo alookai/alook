@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server"
 import { nanoid } from "nanoid"
-import { buildBotWebhookEventPrompt, queries } from "@alook/shared"
+import { buildBotWebhookEventPrompt } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { withAuth } from "@/lib/middleware/auth-policy"

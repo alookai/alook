@@ -23,6 +23,12 @@ vi.mock("@alook/shared", async () => {
   return {
     ...actual,
     isUniqueConstraintError: (...a: unknown[]) => mockIsUniqueConstraintError(...a),
+  }
+})
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+  return {
+    ...actual,
     queries: {
       user: {
         getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a),

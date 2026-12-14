@@ -1,11 +1,5 @@
-import {
-  queries,
-  ROLES,
-  WS_EVENTS,
-  isUniqueConstraintError,
-  type CommunityMemberJoin,
-  type Database,
-} from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
+import { ROLES, WS_EVENTS, isUniqueConstraintError, type CommunityMemberJoin } from "@alook/shared"
 import { fanOutToServerMembers } from "./fanout.server"
 import { canonicalUserImage } from "../storage"
 

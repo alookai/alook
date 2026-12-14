@@ -43,6 +43,12 @@ vi.mock("@alook/shared", async () => {
       error: (...a: unknown[]) => mockLogError(...a),
       debug: vi.fn(),
     }),
+  }
+})
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+  return {
+    ...actual,
     queries: {
       communityBot: {
         getBotOwnedBy: async (...a: unknown[]) => {

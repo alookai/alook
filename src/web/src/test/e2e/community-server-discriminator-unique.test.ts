@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
 import { sqlRun, sqlQuery } from "@alook/test-utils"
-import { computeDiscriminator, createDb, queries } from "@alook/shared"
+import { computeDiscriminator } from "@alook/shared"
+import { createDb, queries } from "@alook/shared/db"
 import { resolveTargetForMember } from "../../lib/community/server/resolve-ref.server"
 
 /**

@@ -1,4 +1,5 @@
-import { communityChannelResourceFromStorage, FORUM_ARCHIVE_TAG, queries, withD1Retry, type CommunityChannelResource, type Database } from "@alook/shared"
+import { communityChannelResourceFromStorage, FORUM_ARCHIVE_TAG, type CommunityChannelResource } from "@alook/shared"
+import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { requireMessageSurfaceAccess } from "./permissions.server"
 
 type PostTarget = Pick<CommunityChannelResource, "type" | "serverId" | "parentChannelId" | "parentMessageId">

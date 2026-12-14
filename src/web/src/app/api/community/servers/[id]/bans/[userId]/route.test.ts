@@ -20,7 +20,7 @@ vi.mock("@/lib/community/server/permissions.server", () => ({
   requireServerAdmin: (...a: unknown[]) => mockRequireServerAdmin(...a),
 }))
 
-vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+vi.mock("@alook/shared/db", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityBan: {
     unbanUserFromServer: (...a: unknown[]) => mockUnbanUserFromServer(...a),
   },

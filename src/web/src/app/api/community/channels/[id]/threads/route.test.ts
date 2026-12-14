@@ -25,8 +25,9 @@ const mockListPinnedThreadsInParent = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+  const shared = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return {
     ...actual,
     queries: {
@@ -34,7 +35,7 @@ vi.mock("@alook/shared", async () => {
       communityChannel: {
         getChannelForMember: async () => {
           const scope = await mockResolveChannelAccessContext()
-          return scope && (!scope.isPrivate || actual.canSeePrivateChannel(scope)) ? scope.channel : null
+          return scope && (!scope.isPrivate || shared.canSeePrivateChannel(scope)) ? scope.channel : null
         },
         getChannel: (...a: unknown[]) => mockGetChannel(...a),
         listChildChannels: (...a: unknown[]) => mockListChildChannels(...a),

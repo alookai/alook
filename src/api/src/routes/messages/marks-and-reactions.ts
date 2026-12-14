@@ -1,8 +1,5 @@
-import {
-  canonicalCommunityUserImage,
-  parseCommunityReactionDetailsRead,
-  queries,
-} from "@alook/shared"
+import { canonicalCommunityUserImage, parseCommunityReactionDetailsRead } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"
