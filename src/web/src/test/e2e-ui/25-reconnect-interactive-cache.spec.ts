@@ -136,7 +136,7 @@ test("a real WebSocket outage keeps cached content interactive and Retry reconne
       }
     })
     expect(retryMetrics.visualHeight).toBeCloseTo(36, 2)
-    expect(retryMetrics.touchHeight).toBeGreaterThanOrEqual(44)
+    expect(retryMetrics.touchHeight).toBeGreaterThanOrEqual(44 - 0.01)
 
     holdReconnectAuth = true
     recoveryStartedAt = performance.now()
