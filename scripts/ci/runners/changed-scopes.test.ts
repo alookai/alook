@@ -749,8 +749,65 @@ describe("canonical execution plan", () => {
     expect(JSON.parse(projected.worker_zones)).toEqual(["web"])
 
     const adapterEdit = plan(["scripts/ui-perf-check/config.mjs"])
+    expect(adapterEdit.full).toBe(false)
     expect(adapterEdit.jobs.ui_perf_budget).toBe(true)
+    expect(adapterEdit.jobs.worker_build).toBe(true)
+    expect(adapterEdit.artifacts.worker_zones).toEqual(["web"])
+    expect(adapterEdit.jobs.ui_e2e).toBe(false)
+    expect(adapterEdit.jobs.db_query_check).toBe(false)
+    expect(adapterEdit.jobs.rust).toBe(false)
+    expect(adapterEdit.suites.ci_contracts).toEqual(["scripts/ci/contracts/ui-perf-check-boundary-contract.test.ts"])
     expect(projectPlan(adapterEdit).run_ui_perf_budget).toBe("true")
+  })
+
+  it("scopes scripts/db-query-check, declared CI contracts, and mapped ratchet fixtures while staying fail-closed for policy scripts", () => {
+    const dbScript = plan(["scripts/db-query-check/config.mjs"])
+    expect(dbScript.full).toBe(false)
+    expect(dbScript.jobs.db_query_check).toBe(true)
+    expect(dbScript.jobs.test_linux).toBe(true)
+    expect(dbScript.jobs.ui_e2e).toBe(false)
+    expect(dbScript.jobs.ui_perf_budget).toBe(false)
+    expect(dbScript.jobs.rust).toBe(false)
+    expect(dbScript.suites.ci_contracts).toEqual(["scripts/ci/contracts/db-query-check-boundary-contract.test.ts"])
+
+    const contractTest = plan(["scripts/ci/contracts/file-line-limit-contract.test.ts"])
+    expect(contractTest.full).toBe(false)
+    expect(contractTest.jobs.test_linux).toBe(true)
+    expect(contractTest.jobs.db_query_check).toBe(false)
+    expect(contractTest.jobs.ui_e2e).toBe(false)
+    expect(contractTest.suites.ci_contracts).toEqual(["scripts/ci/contracts/file-line-limit-contract.test.ts"])
+
+    const contractHelper = plan(["scripts/ci/contracts/file-line-limit-contract.ts"])
+    expect(contractHelper.full).toBe(false)
+    expect(contractHelper.suites.ci_contracts).toEqual(["scripts/ci/contracts/file-line-limit-contract.test.ts"])
+
+    const lineRatchet = plan(["scripts/ci/fixtures/file-line-limit-ratchet.json"])
+    expect(lineRatchet.full).toBe(false)
+    expect(lineRatchet.jobs.test_linux).toBe(true)
+    expect(lineRatchet.jobs.db_query_check).toBe(false)
+    expect(lineRatchet.jobs.ui_e2e).toBe(false)
+    expect(lineRatchet.suites.ci_contracts).toEqual(["scripts/ci/contracts/file-line-limit-contract.test.ts"])
+
+    const viewRatchet = plan(["scripts/ci/fixtures/web-view-effect-ratchet.json"])
+    expect(viewRatchet.full).toBe(false)
+    expect(viewRatchet.suites.ci_contracts).toEqual(["scripts/ci/contracts/web-view-effect-contract.test.ts"])
+    expect(viewRatchet.jobs.db_query_check).toBe(false)
+    expect(viewRatchet.jobs.ui_e2e).toBe(false)
+
+    for (const failClosedPath of [
+      "scripts/ci/runners/changed-scopes.mjs",
+      "scripts/ci/change-scope-manifest.json",
+      "scripts/ci/contracts/queue-migration.test.ts",
+      "scripts/ci/contracts/workspace-version-cohort.test.ts",
+      "scripts/ci/contracts/lint-ws-events.mjs",
+      "scripts/ci/contracts/unregistered-new.test.ts",
+      "scripts/ci/fixtures/unknown-ratchet.json",
+      "scripts/workspace-packages.mjs",
+    ]) {
+      const fullPlan = plan([failClosedPath])
+      expect(fullPlan.full, failClosedPath).toBe(true)
+      expect(fullPlan.full_reason, failClosedPath).toBe("policy_change")
+    }
   })
 
   it("selects the active app package without retired CLI suites", () => {
@@ -1932,7 +1989,9 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(createUnitMatrix({ ...base, jobs: { test_linux: false } })).toEqual({ include: [] })
     expect(unitShardCount({ ...base, suites: { ...base.suites, smoke: ["src/shared/src/refs.test.ts"] } })).toBe(1)
     expect(unitShardCount(base)).toBe(1)
-    expect(unitShardCount({ ...base, changes: [{ status: "A", path: "src/web/src/lib/new.ts" }] })).toBe(5)
+    expect(unitShardCount({ ...base, changes: [{ status: "A", path: "src/web/src/lib/new.ts" }] })).toBe(1)
+    expect(unitShardCount({ ...base, changes: [{ status: "D", path: "src/web/src/lib/old.ts" }] })).toBe(5)
+    expect(unitShardCount({ ...base, changes: [{ status: "R100", old_path: "src/web/src/lib/a.ts", path: "src/web/src/lib/b.ts" }] })).toBe(5)
     expect(unitShardCount({ ...base, paths: ["src/web/vitest.dom.config.mts"], changes: [{ status: "M", path: "src/web/vitest.dom.config.mts" }] })).toBe(5)
     expect(unitShardCount({ ...base, full: true })).toBe(5)
     expect(createUnitMatrix({ ...base, full: true })).toEqual({

@@ -75,12 +75,37 @@ describe("native unit selection boundary", () => {
     expect(result.receipt).toMatchObject({ mode: "project_full", fallback: { reason: "native_related_analysis_failed", detail: "MDX graph rejected" } })
   })
 
-  it.each(["A", "D", "R100"])("keeps project scope for %s rather than losing old/new paths", async status => {
+  it.each(["D", "R100"])("keeps project scope for %s rather than losing deleted/renamed paths", async status => {
     const ctx = { globTestSpecifications: async () => [spec("web-node", "a.test.ts")], getRelevantTestSpecifications: vi.fn() }
     const result = await selectUnitSpecifications(ctx, plan("source.ts", status), { projects: ["web-node"], fullProjects: [], smoke: [] })
-    expect(result.receipt.mode).toBe("added_deleted_or_renamed_input")
+    expect(result.receipt.mode).toBe("deleted_or_renamed_input")
     expect(result.specs).toHaveLength(1)
     expect(ctx.getRelevantTestSpecifications).not.toHaveBeenCalled()
+  })
+
+  it("uses native_related for added module and test files while keeping directly added tests", async () => {
+    const addedTest = spec("web-node", "src/web/src/lib/new-helper.test.ts")
+    const relatedTest = spec("web-node", "src/web/src/lib/consumer.test.ts")
+    const unrelatedTest = spec("web-node", "src/web/src/lib/unrelated.test.ts")
+    const ctx = {
+      globTestSpecifications: vi.fn(async () => [addedTest, relatedTest, unrelatedTest]),
+      getRelevantTestSpecifications: vi.fn(async () => [relatedTest]),
+    }
+    const addedPlan = {
+      full: false,
+      plan_hash: "added-fixture",
+      paths: ["src/web/src/lib/new-helper.ts", "src/web/src/lib/new-helper.test.ts"],
+      changes: [
+        { path: "src/web/src/lib/new-helper.ts", status: "A" },
+        { path: "src/web/src/lib/new-helper.test.ts", status: "A" },
+      ],
+      suites: { unit_tasks: ["@alook/web#test"], smoke: [] },
+    }
+    const result = await selectUnitSpecifications(ctx, addedPlan, { projects: ["web-node"], fullProjects: [], smoke: [] })
+    expect(result.receipt.mode).toBe("native_related")
+    expect(result.specs).toEqual(expect.arrayContaining([addedTest, relatedTest]))
+    expect(result.specs).not.toContain(unrelatedTest)
+    expect(ctx.getRelevantTestSpecifications).toHaveBeenCalledTimes(1)
   })
 
   it.each(["post.mdx", "migrations/001.sql", "vitest.shared.mts", "react-dom-setup.ts", "next.config.ts", ".env"])("keeps project scope for nonmodule/config input %s", path => {
@@ -146,16 +171,32 @@ describe("native unit selection boundary", () => {
     expect(relatedSelection.specs).not.toContain(slowUnrelatedContract)
     expect(relatedSelection.specs).not.toContain(unrelatedWebTest)
 
-    const addedPlan = { ...modifiedPlan, changes: [{ path: "src/web/src/components/community/new-card.tsx", status: "A" }] }
+    const addedPlan = {
+      ...modifiedPlan,
+      paths: ["src/web/src/components/community/new-card.tsx"],
+      changes: [{ path: "src/web/src/components/community/new-card.tsx", status: "A" }],
+    }
     const addedCtx = {
+      globTestSpecifications: vi.fn(async () => allDiscovered),
+      getRelevantTestSpecifications: vi.fn(async () => [relatedWebTest]),
+    }
+    const addedSelection = await selectUnitSpecifications(addedCtx, addedPlan, unitProjects(addedPlan))
+    expect(addedSelection.receipt.mode).toBe("native_related")
+    expect(addedSelection.specs).toEqual(expect.arrayContaining([webContract, communityContract, relatedWebTest]))
+    expect(addedSelection.specs).not.toContain(slowUnrelatedContract)
+    expect(addedSelection.specs).not.toContain(unrelatedWebTest)
+    expect(addedCtx.getRelevantTestSpecifications).toHaveBeenCalledTimes(1)
+
+    const deletedPlan = { ...modifiedPlan, changes: [{ path: "src/web/src/components/community/old-card.tsx", status: "D" }] }
+    const deletedCtx = {
       globTestSpecifications: vi.fn(async () => allDiscovered),
       getRelevantTestSpecifications: vi.fn(),
     }
-    const addedSelection = await selectUnitSpecifications(addedCtx, addedPlan, unitProjects(addedPlan))
-    expect(addedSelection.receipt.mode).toBe("added_deleted_or_renamed_input")
-    expect(addedSelection.specs).toEqual(expect.arrayContaining([webContract, communityContract, unrelatedWebTest, relatedWebTest]))
-    expect(addedSelection.specs).not.toContain(slowUnrelatedContract)
-    expect(addedCtx.getRelevantTestSpecifications).not.toHaveBeenCalled()
+    const deletedSelection = await selectUnitSpecifications(deletedCtx, deletedPlan, unitProjects(deletedPlan))
+    expect(deletedSelection.receipt.mode).toBe("deleted_or_renamed_input")
+    expect(deletedSelection.specs).toEqual(expect.arrayContaining([webContract, communityContract, unrelatedWebTest, relatedWebTest]))
+    expect(deletedSelection.specs).not.toContain(slowUnrelatedContract)
+    expect(deletedCtx.getRelevantTestSpecifications).not.toHaveBeenCalled()
 
     const desktopOnlyPlan = {
       ...plan("src/desktop/src-tauri/src/lib.rs", "M"),

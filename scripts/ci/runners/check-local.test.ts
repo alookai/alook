@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import { buildExecutionPlan, loadScopeManifest, queryNativeTasks } from "./changed-scopes.mjs"
-import { colocatedTestCommands, collectLocalChanges, localCheckCommands, runLocalChecks } from "./check-local.mjs"
+import { colocatedTestCommands, collectLocalChanges, localCheckCommands, localCheckWaves, runLocalChecks } from "./check-local.mjs"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
 
 function repository(files: Record<string, string> = { "base.ts": "export const base = 1\n" }) {
@@ -186,10 +186,18 @@ describe("local canonical checks", () => {
       const plan = buildExecutionPlan(input.changes, { nativeTasks: queryNativeTasks({ root: fixture.root, ...input }) })
       const fastCmds = localCheckCommands(plan, { fast: true, changes: input.changes, root: fixture.root })
       expect(fastCmds).toEqual([
+        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"],
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
         ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
-        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"],
         ["pnpm", "exec", "vitest", "run", "--passWithNoTests", siblingTest],
+      ])
+      expect(localCheckWaves(plan, { fast: true, changes: input.changes, root: fixture.root })).toEqual([
+        [["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"]],
+        [
+          ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
+          ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
+          ["pnpm", "exec", "vitest", "run", "--passWithNoTests", siblingTest],
+        ],
       ])
       expect(fastCmds.some((cmd) => cmd.includes("run-unit-tests.mjs") || cmd.includes("knip") || cmd.includes("typegrep:agent-driver"))).toBe(false)
 
@@ -281,13 +289,81 @@ describe("local canonical checks", () => {
       })
       expect(stagedPlan.full).toBe(false)
       expect(localCheckCommands(stagedPlan, { fast: true, changes: stagedInput.changes, root: fixture.root })).toEqual([
+        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"],
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/daemon#typecheck"],
         ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
-        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"],
         ["pnpm", "exec", "vitest", "run", "--passWithNoTests", siblingTest],
       ])
     } finally {
       rmSync(fixture.root, { recursive: true, force: true })
+    }
+  })
+
+  it("batches static+knip into one Turbo command and executes independent wave commands in parallel", async () => {
+    const plan = buildExecutionPlan([{ status: "M", path: "src/api/src/index.ts" }], {
+      nativeTasks: {
+        inventory: queryNativeTasks().inventory,
+        affected: queryNativeTasks().inventory.filter(
+          (t) => t.package.name === "@alook/api" && ["typecheck", "lint", "test", "knip"].includes(t.name),
+        ),
+        reason: null,
+      },
+    })
+    const waves = localCheckWaves(plan)
+    expect(waves).toEqual([
+      [
+        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/api#typecheck", "@alook/api#lint", "@alook/api#knip"],
+        ["node", "scripts/ci/runners/run-unit-tests.mjs", "--plan", ".ci/local-execution-plan.json"],
+        ["pnpm", "typegrep:ws"],
+      ],
+    ])
+
+    let active = 0
+    let peak = 0
+    const root = mkdtempSync(join(tmpdir(), "alook-local-parallel-"))
+    try {
+      await runLocalChecks(plan, {
+        root,
+        executeAsync: async () => {
+          active += 1
+          peak = Math.max(peak, active)
+          await new Promise((r) => setTimeout(r, 15))
+          active -= 1
+          return { status: 0 }
+        },
+      })
+      expect(peak).toBe(3)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+
+    const buildPlan = buildExecutionPlan([{ status: "M", path: "src/daemon/agent-driver/src/index.ts" }], {
+      nativeTasks: {
+        inventory: queryNativeTasks().inventory,
+        affected: queryNativeTasks().inventory.filter(
+          (t) => t.package.name === "@alook/agent-driver" && ["typecheck", "lint", "test", "knip"].includes(t.name),
+        ),
+        reason: null,
+      },
+    })
+    const buildWaves = localCheckWaves(buildPlan)
+    expect(buildWaves).toHaveLength(2)
+    expect(buildWaves[0]).toEqual([["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/agent-driver#build"]])
+    expect(buildWaves[1]?.some((cmd) => cmd.includes("scripts/ci/runners/run-unit-tests.mjs"))).toBe(true)
+
+    const order: string[] = []
+    const failRoot = mkdtempSync(join(tmpdir(), "alook-local-failfast-"))
+    try {
+      await expect(runLocalChecks(buildPlan, {
+        root: failRoot,
+        executeAsync: async (command, args) => {
+          order.push(`${command} ${args.join(" ")}`)
+          return { status: 1 }
+        },
+      })).rejects.toThrow("failed (1)")
+      expect(order).toHaveLength(1)
+    } finally {
+      rmSync(failRoot, { recursive: true, force: true })
     }
   })
 })

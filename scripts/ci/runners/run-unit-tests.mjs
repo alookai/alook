@@ -168,7 +168,9 @@ function moduleInput(path) {
 
 export function projectFullReason(plan) {
   if (plan.full) return plan.full_reason || "full_policy"
-  if (plan.changes.some((change) => !change.status.startsWith("M"))) return "added_deleted_or_renamed_input"
+  if (plan.changes.some((change) => !change.status.startsWith("M") && !change.status.startsWith("A"))) {
+    return "deleted_or_renamed_input"
+  }
   if (plan.paths.some((path) => !moduleInput(path))) return "nonmodule_input"
   return null
 }
