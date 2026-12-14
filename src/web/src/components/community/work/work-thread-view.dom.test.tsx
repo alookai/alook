@@ -8,6 +8,7 @@ import type { ComposerHandle } from "@/components/community/messages/composer/co
 import { useComposerController } from "@/components/community/messages/composer/use-composer-controller"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
+import { resetComposerAttachmentSessionsForTest } from "@/lib/community/messages/composer-attachment-session"
 import {
   applyLocalWorkTurnDone,
   applyWorkStreamEvent,
@@ -312,6 +313,7 @@ describe("WorkThreadView (Route B)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     resetWorkStreamStore()
+    resetComposerAttachmentSessionsForTest()
     mocks.apiFetch.mockResolvedValue({ live: null })
     mocks.lastSubmit = null
     mocks.machineStatus = "online"
@@ -1777,5 +1779,53 @@ describe("WorkThreadView (Route B)", () => {
     expect(mocks.latestComposerController!.editor!.getText()).toBe("")
     expect(view.getByTestId("real-composer-attachment-trace.log")).toBeInTheDocument()
     expect(mocks.latestComposerController!.pendingFiles[0]?.file).toBe(logFile)
+  })
+
+  it("cleans up stranded optimistic Reading turn when Local-Win turn completes before sendTurn resolves so subsequent sends stay unblocked", async () => {
+    mocks.useRealComposerController = true
+    mocks.threads = [runningThread({ status: "idle", activeTurnId: null })]
+
+    let resolveLocalSend!: (val: { mode: "send"; turnId: string; localDispatched: boolean }) => void
+    mocks.sendTurn
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveLocalSend = resolve }))
+      .mockResolvedValueOnce({ mode: "send", turnId: "turn_next_ok" })
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    await waitFor(() => expect(mocks.latestComposerController?.editor).toBeTruthy())
+
+    // 1. Submit prompt #1 -> creates optimistic Reading turn (opt-*)
+    act(() => {
+      mocks.latestComposerController!.editor!.commands.setContent("Instant local-win prompt")
+    })
+    await act(async () => {
+      fireEvent.click(view.getByTestId("real-composer-send"))
+      await Promise.resolve()
+    })
+    expect(workStreamStore.state.get("ch_wt_1")?.optimisticPending).toBe(true)
+
+    // Local-Win finishes instantly (turn entered endedTurnIds before startOptimisticWorkLiveTurn could replace opt-*)
+    await act(async () => {
+      resolveLocalSend({ mode: "send", turnId: "wt_instant_done", localDispatched: true })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    // Stranded opt-* Reading turn MUST be cleaned up rather than permanently locking subsequent sends
+    expect(workStreamStore.state.get("ch_wt_1")).toBeUndefined()
+    expect(view.queryByTestId("work-live-turn")).toBeNull()
+
+    // 2. Subsequent idle send must proceed cleanly
+    act(() => {
+      mocks.latestComposerController!.editor!.commands.setContent("Follow-up after instant local-win")
+    })
+    await act(async () => {
+      fireEvent.click(view.getByTestId("real-composer-send"))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(mocks.sendTurn).toHaveBeenCalledTimes(2)
+    expect(mocks.sendTurn).toHaveBeenLastCalledWith(
+      expect.objectContaining({ channelId: "ch_wt_1", content: "Follow-up after instant local-win" }),
+    )
   })
 })

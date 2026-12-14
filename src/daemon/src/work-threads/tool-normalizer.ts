@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import {
-  WORK_TOOL_DIFF_PREVIEW_MAX_BYTES, WORK_TOOL_OUTPUT_PREVIEW_MAX_BYTES, WORK_TOOL_TARGET_MAX_BYTES,
-  truncateUtf8, type WorkToolCategory, type WorkToolDiff,
+  WORK_TOOL_TARGET_MAX_BYTES,
+  truncateUtf8, type WorkToolCategory,
 } from "@alook/shared/community-cli-contract";
 
 const CATEGORY_RULES: ReadonlyArray<readonly [RegExp, WorkToolCategory]> = [
@@ -65,50 +65,4 @@ export function extractToolTarget(category: WorkToolCategory, input: unknown, cw
   if (patchFile) return truncateUtf8(relPath(patchFile, cwd), WORK_TOOL_TARGET_MAX_BYTES);
   const q = pickStr(obj, ["pattern", "query", "Query", "url", "Url"]);
   return q ? truncateUtf8(q, WORK_TOOL_TARGET_MAX_BYTES) : undefined;
-}
-
-const lineCount = (s: string): number => (s ? s.split("\n").length : 0);
-const previewDiff = (o: string, n: string): string => truncateUtf8(
-  [...(o ? o.split("\n").slice(0, 24).map((l) => `-${l}`) : []), ...(n ? n.split("\n").slice(0, 24).map((l) => `+${l}`) : [])].join("\n"),
-  WORK_TOOL_DIFF_PREVIEW_MAX_BYTES,
-);
-
-export function extractToolDiff(category: WorkToolCategory, input: unknown): WorkToolDiff | undefined {
-  if (category !== "edit") return undefined;
-  const obj = asRecord(input);
-  const patch = typeof input === "string" ? input : obj ? pickStr(obj, ["patch", "diff"]) : undefined;
-  if (patch) {
-    let added = 0; let removed = 0;
-    for (const line of patch.split("\n")) {
-      if (line.startsWith("+") && !line.startsWith("+++")) added += 1;
-      else if (line.startsWith("-") && !line.startsWith("---")) removed += 1;
-    }
-    return { added, removed, preview: truncateUtf8(patch, WORK_TOOL_DIFF_PREVIEW_MAX_BYTES) };
-  }
-  if (!obj) return undefined;
-  const o = pickStr(obj, ["old_string", "oldText", "TargetContent"], true);
-  const n = pickStr(obj, ["new_string", "newText", "ReplacementContent"], true);
-  if (o !== undefined || n !== undefined) return { added: lineCount(n ?? ""), removed: lineCount(o ?? ""), preview: previewDiff(o ?? "", n ?? "") };
-  const c = pickStr(obj, ["content", "CodeContent"], true);
-  return c !== undefined ? { added: lineCount(c), removed: 0, preview: previewDiff("", c) } : undefined;
-}
-
-function safeJsonStringify(value: unknown): string {
-  try { return JSON.stringify(value) ?? ""; } catch { return ""; }
-}
-
-export function formatToolOutputPreview(output: unknown): string | undefined {
-  if (output === undefined || output === null) return undefined;
-  let text: string;
-  if (typeof output === "string") text = output;
-  else if (Array.isArray(output)) {
-    const parts = output.map((i) => (typeof i === "string" ? i : typeof asRecord(i)?.text === "string" ? (asRecord(i)!.text as string) : "")).filter(Boolean);
-    text = parts.length > 0 ? parts.join("\n") : safeJsonStringify(output);
-  } else {
-    const rec = asRecord(output);
-    const joined = rec ? [rec.stdout, rec.stderr, rec.output, rec.content, rec.text].filter((v): v is string => typeof v === "string" && v.length > 0).join("\n") : "";
-    text = joined || safeJsonStringify(output);
-  }
-  const trimmed = text.trim();
-  return trimmed ? truncateUtf8(trimmed, WORK_TOOL_OUTPUT_PREVIEW_MAX_BYTES) : undefined;
 }

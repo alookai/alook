@@ -575,4 +575,29 @@ describe("workStreamStore (Route B)", () => {
       sessionPhase: "running",
     })
   })
+
+  it("clears stranded optimistic Reading turn on Local-Win instant completion while preserving live Local-Win replacement", () => {
+    // 1. Live Local-Win replaces opt-* -> rollbackOptimisticWorkLiveTurn(opt-*) is a safe no-op
+    startOptimisticWorkLiveTurn("ch_lw_1", "opt-lw-1", {
+      optimisticPending: true,
+      sessionPhase: "reading",
+    })
+    startOptimisticWorkLiveTurn("ch_lw_1", "turn_lw_live", {
+      localPendingSync: true,
+      sessionPhase: "starting",
+    })
+    rollbackOptimisticWorkLiveTurn("ch_lw_1", "opt-lw-1")
+    expect(workStreamStore.state.get("ch_lw_1")?.turnId).toBe("turn_lw_live")
+
+    // 2. Instant Local-Win already finalized before startOptimisticWorkLiveTurn -> opt-* stays stranded until rollback cleans it
+    startOptimisticWorkLiveTurn("ch_lw_2", "opt-lw-2", {
+      optimisticPending: true,
+      sessionPhase: "reading",
+    })
+    clearWorkLiveTurn("ch_lw_2", "turn_lw_instant")
+    startOptimisticWorkLiveTurn("ch_lw_2", "turn_lw_instant", { localPendingSync: true })
+    expect(workStreamStore.state.get("ch_lw_2")?.turnId).toBe("opt-lw-2")
+    rollbackOptimisticWorkLiveTurn("ch_lw_2", "opt-lw-2")
+    expect(workStreamStore.state.get("ch_lw_2")).toBeUndefined()
+  })
 })

@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   WORK_STREAM_PATCH_MAX_BYTES,
-  WORK_TOOL_DIFF_PREVIEW_MAX_BYTES,
-  WORK_TOOL_OUTPUT_PREVIEW_MAX_BYTES,
   WORK_TURN_EMBED_MAX_BYTES,
   WorkUplinkFrameSchema,
   applyWorkStreamPatch,

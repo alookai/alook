@@ -321,8 +321,10 @@ export function useWorkThreadSend({
             if (!isOptimisticIdleSend && pendingNonceRef.current?.channelId === channelId) {
               pendingNonceRef.current = null
             }
-            if (optimisticTurnId && !res?.localDispatched) {
-              if (res?.turnId) {
+            if (optimisticTurnId) {
+              if (res?.localDispatched) {
+                rollbackOptimisticWorkLiveTurn(channelId, optimisticTurnId)
+              } else if (res?.turnId) {
                 promoteOptimisticWorkLiveTurn(channelId, optimisticTurnId, res.turnId, "running")
               } else {
                 rollbackOptimisticWorkLiveTurn(channelId, optimisticTurnId)
