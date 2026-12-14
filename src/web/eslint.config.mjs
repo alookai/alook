@@ -1318,8 +1318,8 @@ const eslintConfig = defineConfig([
     linterOptions: { reportUnusedDisableDirectives: "off" },
     rules: {
       // Rules enforced by oxlint (--type-aware) are disabled here to avoid double work.
-      "react-hooks/rules-of-hooks": "off", "react-hooks/exhaustive-deps": "off",
-      "react-hooks/set-state-in-effect": "off", "react-hooks/no-deriving-state-in-effects": "off", "react-hooks/immutability": "off",
+      "react-hooks/rules-of-hooks": "off", "react-hooks/exhaustive-deps": "off", "react-hooks/preserve-manual-memoization": "off",
+      "react-hooks/set-state-in-effect": "off", "react-hooks/no-deriving-state-in-effects": "off", "react-hooks/immutability": "off", "react-hooks/refs": "error",
       "@typescript-eslint/no-unused-vars": "off", "@typescript-eslint/no-explicit-any": "off", "@typescript-eslint/no-require-imports": "off", "@typescript-eslint/no-unsafe-function-type": "off",
       "react/jsx-key": "off", "react/jsx-no-duplicate-props": "off", "react/no-children-prop": "off",
       "react/no-danger-with-children": "off", "react/no-direct-mutation-state": "off", "react/require-render-return": "off",
