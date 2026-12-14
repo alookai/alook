@@ -343,6 +343,159 @@ async function prepareUnreadWakeCommand(
   };
 }
 
+const MAX_AUDIT_BROADCAST_EVENTS_PER_POST = 100;
+
+async function postSingleAuditEvent(
+  env: WakeDispatchEnv,
+  event: {
+    botId: string;
+    ownerUserId: string;
+    id: string;
+    kind: "wake_trigger";
+    payload: botAuditLog.WakeTriggerPayload;
+    createdAt: string;
+    launchId: string;
+  },
+): Promise<void> {
+  try {
+    const res = await env.WS_DO_WORKER.fetch("http://internal/internal/broadcast-bot-audit-event", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(event),
+    });
+    void res?.body?.cancel?.()?.catch?.(() => {});
+  } catch (err) {
+    console.warn("wake_trigger_broadcast_failed", {
+      botUserId: event.botId,
+      messageId: "messageId" in event.payload ? event.payload.messageId : undefined,
+      err: String(err),
+    });
+  }
+}
+
+export async function runWakeTriggerAuditsBatchSafe(
+  db: Database,
+  env: WakeDispatchEnv | undefined,
+  inputs: readonly WakeAuditInput[],
+  options?: WakeAuditOptions,
+): Promise<void> {
+  if (inputs.length === 0) return;
+  if (inputs.length === 1) {
+    await runWakeTriggerAuditSafe(db, env, inputs[0]!, options);
+    return;
+  }
+
+  try {
+    const eligible = inputs.filter((input) => Boolean(input.ownerUserId));
+    if (eligible.length === 0) return;
+
+    const senderCache = options?.senderHandleByAuthorId ?? new Map<string, Promise<string | null>>();
+    const cacheOptions: WakeAuditOptions = { senderHandleByAuthorId: senderCache };
+
+    const resolvedMeta = await Promise.all(
+      eligible.map(async (input) => {
+        const [senderHandleRes, mentionRes] = await Promise.allSettled([
+          input.senderHandle !== undefined
+            ? Promise.resolve(input.senderHandle)
+            : resolveWakeAuditSenderHandle(db, input.authorId, cacheOptions),
+          input.isMention !== undefined
+            ? Promise.resolve(input.isMention)
+            : mention.hasMentionForMessage(db, input.messageId, input.botUserId),
+        ]);
+        if (senderHandleRes.status !== "fulfilled" || !senderHandleRes.value) return null;
+        return {
+          input,
+          payload: {
+            messageId: input.messageId,
+            channel: input.channel,
+            seq: input.seq,
+            senderId: input.authorId,
+            senderHandle: senderHandleRes.value,
+            reason: (mentionRes.status === "fulfilled" && mentionRes.value ? "mention" : "unread") as
+              | "unread"
+              | "mention",
+          },
+        };
+      }),
+    );
+
+    const prepared = resolvedMeta.filter(
+      (item): item is NonNullable<typeof item> => item !== null,
+    );
+    if (prepared.length === 0) return;
+
+    const insertedRows = await botAuditLog.insertBotAuditWakeTriggersBatch(
+      db,
+      prepared.map(({ input, payload }) => ({
+        botId: input.botUserId,
+        launchId: input.launchId,
+        payload,
+      })),
+    );
+    if (!env) return;
+
+    const broadcastEvents = prepared.flatMap(({ input, payload }, index) => {
+      const inserted = insertedRows[index];
+      if (!inserted || !input.ownerUserId) return [];
+      return [
+        {
+          botId: input.botUserId,
+          ownerUserId: input.ownerUserId,
+          id: inserted.id,
+          kind: "wake_trigger" as const,
+          payload,
+          createdAt: inserted.createdAt,
+          launchId: input.launchId,
+        },
+      ];
+    });
+    if (broadcastEvents.length === 0) return;
+    if (broadcastEvents.length === 1) {
+      await postSingleAuditEvent(env, broadcastEvents[0]!);
+      return;
+    }
+
+    for (let start = 0; start < broadcastEvents.length; start += MAX_AUDIT_BROADCAST_EVENTS_PER_POST) {
+      const chunk = broadcastEvents.slice(start, start + MAX_AUDIT_BROADCAST_EVENTS_PER_POST);
+      try {
+        const res = await env.WS_DO_WORKER.fetch("http://internal/internal/broadcast-bot-audit-events", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ events: chunk }),
+        });
+        void res?.body?.cancel?.()?.catch?.(() => {});
+        // Rolling-deploy fallback: older alook-ws-do without the batch route
+        // falls through to upgrade/400/404/426; replay per-event with bounded
+        // concurrency (matching AUDIT_BROADCAST_CONCURRENCY = 6).
+        if (res && (res.status === 400 || res.status === 404 || res.status === 426)) {
+          const FALLBACK_CONCURRENCY = 6;
+          let nextIndex = 0;
+          const workerCount = Math.min(FALLBACK_CONCURRENCY, chunk.length);
+          await Promise.all(
+            Array.from({ length: workerCount }, async () => {
+              while (nextIndex < chunk.length) {
+                const idx = nextIndex;
+                nextIndex += 1;
+                await postSingleAuditEvent(env, chunk[idx]!);
+              }
+            }),
+          );
+        }
+      } catch (err) {
+        console.warn("wake_trigger_broadcast_batch_failed", {
+          count: chunk.length,
+          err: String(err),
+        });
+      }
+    }
+  } catch (err) {
+    console.warn("wake_trigger_audit_batch_failed", {
+      count: inputs.length,
+      err: String(err),
+    });
+  }
+}
+
 export async function runWakeTriggerAuditSafe(
   db: Database,
   env: WakeDispatchEnv | undefined,

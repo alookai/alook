@@ -41,6 +41,7 @@ describe("agent selection", () => {
     const claudeRadio = screen.getByRole("radio", { name: /Claude Code/ })
     const claudeTitle = screen.getByText("Claude Code")
     expect(claudeRadio.compareDocumentPosition(claudeTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(claudeRadio.closest("label")).toHaveClass("stagger-fade")
     expect(screen.getByRole("radio", { name: /Antigravity CLI/ })).toBeInTheDocument()
     expect(screen.queryByRole("radio", { name: /Codex CLI/ })).not.toBeInTheDocument()
 
@@ -51,6 +52,7 @@ describe("agent selection", () => {
     const codexCliRadio = screen.getByRole("radio", { name: /Codex CLI/ })
     const codexCliTitle = screen.getByText("Codex CLI")
     expect(codexCliRadio.compareDocumentPosition(codexCliTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(codexCliRadio.closest("label")).toHaveClass("stagger-fade")
     fireEvent.click(codexCliRadio)
     expect(submit).toHaveBeenCalledExactlyOnceWith("codex-cli")
   })

@@ -123,6 +123,8 @@ describe("community/servers members and bans routes", () => {
       userId: "human_1",
       machineId: "m_1",
       agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "m_1", isActive: true },
     })
     mockGetUserInternal.mockResolvedValue({
       id: "u_2",

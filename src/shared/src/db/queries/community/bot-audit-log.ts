@@ -275,6 +275,60 @@ export async function insertBotAuditWakeTrigger(
   );
 }
 
+const MAX_WAKE_AUDIT_BATCH_SIZE = 50;
+
+export async function insertBotAuditWakeTriggersBatch(
+  db: Database,
+  entries: ReadonlyArray<{
+    botId: string;
+    sessionId?: string | null;
+    launchId?: string | null;
+    payload: WakeTriggerPayload;
+  }>,
+  options?: { prune?: boolean }
+): Promise<Array<{ id: string; createdAt: string } | null>> {
+  if (entries.length === 0) return [];
+  const insertedAll: Array<{ id: string; createdAt: string } | null> = [];
+  const botsToPrune = new Set<string>();
+
+  for (let start = 0; start < entries.length; start += MAX_WAKE_AUDIT_BATCH_SIZE) {
+    const slice = entries.slice(start, start + MAX_WAKE_AUDIT_BATCH_SIZE);
+    const statements = slice.map((entry) =>
+      insertBotActivityEventStatement(db, {
+        botId: entry.botId,
+        sessionId: entry.sessionId ?? null,
+        launchId: entry.launchId ?? null,
+        kind: "wake_trigger",
+        payload: JSON.stringify(entry.payload),
+      })
+    );
+    const results = (await db.batch(statements as any)) as any[];
+    for (let i = 0; i < slice.length; i += 1) {
+      const result = results?.[i];
+      const rows: Array<{ id: string; createdAt: string }> = Array.isArray(result)
+        ? result
+        : Array.isArray(result?.rows)
+        ? result.rows
+        : [];
+      const row = rows[0] ?? null;
+      insertedAll.push(row);
+      const botId = slice[i]!.botId;
+      if (row && (options?.prune ?? shouldPruneBotActivityEvents(botId))) {
+        botsToPrune.add(botId);
+      }
+    }
+  }
+
+  for (const botId of botsToPrune) {
+    try {
+      await pruneBotActivityEvents(db, botId);
+    } catch (err) {
+      console.warn("bot_audit_prune_failed", { botId, err: String(err) });
+    }
+  }
+  return insertedAll;
+}
+
 /**
  * Session-reset audit write — the owner clicked "Reset session" on a bot in
  * `/c/me/bots`. Actor is the owner (own by construction on the API route).

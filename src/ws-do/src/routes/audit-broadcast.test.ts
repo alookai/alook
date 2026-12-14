@@ -259,4 +259,61 @@ describe("ws-do router", () => {
       expect(body.payload).toEqual(payload)
     })
   })
+
+  describe("POST /internal/broadcast-bot-audit-events", () => {
+    it("batches multiple audit events across owners in one request and delivers each validated frame", async () => {
+      doMock.stubFetch.mockResolvedValue(new Response("ok"))
+      const req = new Request("http://localhost/internal/broadcast-bot-audit-events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          events: [
+            {
+              botId: "bot_1",
+              ownerUserId: "owner_1",
+              id: "evt_1",
+              kind: "wake_trigger",
+              payload: { seq: 1 },
+              createdAt: "2026-12-14T08:00:00.000Z",
+              launchId: "launch_1",
+            },
+            {
+              botId: "bot_2",
+              ownerUserId: "owner_1",
+              id: "evt_2",
+              kind: "wake_trigger",
+              payload: { seq: 2 },
+              createdAt: "2026-12-14T08:00:01.000Z",
+            },
+            {
+              botId: "bot_3",
+              ownerUserId: "owner_2",
+              id: "evt_3",
+              kind: "wake_trigger",
+              payload: { seq: 3 },
+              createdAt: "2026-12-14T08:00:02.000Z",
+            },
+          ],
+        }),
+      })
+      const res = await handler.fetch(req, env as any)
+      expect(res.status).toBe(204)
+      expect(doMock.idFromName).toHaveBeenCalledTimes(2)
+      expect(doMock.idFromName).toHaveBeenCalledWith("user:owner_1")
+      expect(doMock.idFromName).toHaveBeenCalledWith("user:owner_2")
+      expect(doMock.stubFetch).toHaveBeenCalledTimes(3)
+    })
+
+    it("rejects empty or malformed batch payloads with 400 without touching WS_DO", async () => {
+      for (const body of [{}, { events: [] }, { events: [{ botId: "bot_1" }] }]) {
+        const res = await handler.fetch(new Request("http://localhost/internal/broadcast-bot-audit-events", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }), env as any)
+        expect(res.status).toBe(400)
+      }
+      expect(doMock.stubFetch).not.toHaveBeenCalled()
+    })
+  })
 })

@@ -15,6 +15,8 @@ import { clearCommunityColdEntryAttempts, retireCommunityColdEntryAttempt } from
 import { CommunityApplicationNavigation } from "@/contexts/community/application-navigation"
 import type { PersistedAccountIdentity } from "@/lib/query-persister"
 
+const AUTHENTICATED_ENTRY_IMPORT_TIMEOUT_MS = 15_000
+
 export function CommunityLayoutClient() {
   const hydrated = useHydratedClient()
   const pathname = usePathname()
@@ -53,10 +55,17 @@ function CommunityAccountEntry({ pathname }: { pathname: string }) {
   useEffect(() => {
     if (!currentUserId || entry.Component) return
     let active = true
+    const timer = setTimeout(() => {
+      if (active) setEntry(current => current.Component ? current : { userId: currentUserId, failed: true })
+    }, AUTHENTICATED_ENTRY_IMPORT_TIMEOUT_MS)
     void import("./community-authenticated-entry").then(module => {
       if (active) setEntry({ userId: currentUserId, Component: module.CommunityAuthenticatedEntry, failed: false })
-    }).catch(() => { if (active) setEntry({ userId: currentUserId, failed: true }) })
-    return () => { active = false }
+    }).catch(() => {
+      if (active) setEntry({ userId: currentUserId, failed: true })
+    }).finally(() => {
+      clearTimeout(timer)
+    })
+    return () => { active = false; clearTimeout(timer) }
   }, [currentUserId, entry.Component])
 
   useEffect(() => {

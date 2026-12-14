@@ -16,8 +16,10 @@ vi.mock("../../src/db/queries/community/mention", () => ({
 }));
 
 const mockInsertBotAuditWakeTrigger = vi.fn();
+const mockInsertBotAuditWakeTriggersBatch = vi.fn();
 vi.mock("../../src/db/queries/community/bot-audit-log", () => ({
   insertBotAuditWakeTrigger: (...a: unknown[]) => mockInsertBotAuditWakeTrigger(...a),
+  insertBotAuditWakeTriggersBatch: (...a: unknown[]) => mockInsertBotAuditWakeTriggersBatch(...a),
 }));
 
 const mockGetUsersByIds = vi.fn();
@@ -41,7 +43,11 @@ vi.mock("../../src/db/queries/community/notification-eligibility", () => ({
     mockResolveNotificationEligibilityForUsers(...a),
 }));
 
-import { buildUnreadWakeCommand, runWakeTriggerAuditSafe } from "../../src/community/wake-dispatch";
+import {
+  buildUnreadWakeCommand,
+  runWakeTriggerAuditSafe,
+  runWakeTriggerAuditsBatchSafe,
+} from "../../src/community/wake-dispatch";
 import type { Database } from "../../src/db";
 
 const fakeDb = {} as Database;
@@ -508,5 +514,52 @@ describe("buildUnreadWakeCommand", () => {
         payload: expect.objectContaining({ senderHandle: "@Alice#0042", reason: "mention" }),
       });
     }
+  });
+
+  it("batches multi-bot wake audits into 1 D1 batch and 1 ws-do batch fetch with rolling-deploy fallback", async () => {
+    seedHappyPath();
+    mockGetUsersByIds.mockResolvedValue([{ id: "author_1", name: "Alice", discriminator: "0042" }]);
+    mockInsertBotAuditWakeTriggersBatch.mockResolvedValue([
+      { id: "aud_1", createdAt: "2026-12-14T08:00:00.000Z" },
+      { id: "aud_2", createdAt: "2026-12-14T08:00:01.000Z" },
+      { id: "aud_3", createdAt: "2026-12-14T08:00:02.000Z" },
+    ]);
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    const env = { WS_DO_WORKER: { fetch: fetchMock } };
+    const sharedCache = new Map<string, Promise<string | null>>();
+    const inputs = ["bot_1", "bot_2", "bot_3"].map((botUserId, idx) => ({
+      botUserId,
+      ownerUserId: "owner_1",
+      launchId: `wake_${botUserId}`,
+      messageId: "msg_1",
+      channel: "/srv_1/general",
+      seq: 7,
+      authorId: "author_1",
+      isMention: idx === 0,
+    }));
+
+    await runWakeTriggerAuditsBatchSafe(fakeDb, env, inputs, { senderHandleByAuthorId: sharedCache });
+
+    expect(mockGetUsersByIds).toHaveBeenCalledTimes(1);
+    expect(mockInsertBotAuditWakeTriggersBatch).toHaveBeenCalledTimes(1);
+    expect(mockInsertBotAuditWakeTrigger).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]![0]).toBe("http://internal/internal/broadcast-bot-audit-events");
+    const sentBody = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string) as {
+      events: Array<{ botId: string; id: string; kind: string }>;
+    };
+    expect(sentBody.events).toHaveLength(3);
+    expect(sentBody.events.map((e) => e.id)).toEqual(["aud_1", "aud_2", "aud_3"]);
+
+    // Rolling-deploy fallback: older ws-do returning 400 replays per-event cleanly.
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValueOnce(new Response("Upgrade Required", { status: 400 }));
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    await runWakeTriggerAuditsBatchSafe(fakeDb, env, inputs, { senderHandleByAuthorId: sharedCache });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock.mock.calls[0]![0]).toBe("http://internal/internal/broadcast-bot-audit-events");
+    expect(fetchMock.mock.calls[1]![0]).toBe("http://internal/internal/broadcast-bot-audit-event");
+    expect(fetchMock.mock.calls[2]![0]).toBe("http://internal/internal/broadcast-bot-audit-event");
+    expect(fetchMock.mock.calls[3]![0]).toBe("http://internal/internal/broadcast-bot-audit-event");
   });
 });

@@ -117,12 +117,7 @@ export async function resolveBotActor(
     }
   }
 
-  const [botLookup, bindingLookup] = await Promise.all([
-    lookupOr503("getUserInternal", () => queries.user.getUserInternal(db, row.agentId)),
-    lookupOr503("getBotBinding", () => queries.communityBot.getBotBinding(db, row.agentId)),
-  ])
-  if (!botLookup.ok) return { kind: "error", response: botLookup.response }
-  const botUser = botLookup.value
+  const { botUser, binding } = row
   if (!botUser || !botUser.isBot || botUser.deletedAt !== null) {
     return {
       kind: "error",
@@ -130,8 +125,6 @@ export async function resolveBotActor(
     }
   }
 
-  if (!bindingLookup.ok) return { kind: "error", response: bindingLookup.response }
-  const binding = bindingLookup.value
   if (!binding || binding.machineId !== row.machineId) {
     return {
       kind: "error",

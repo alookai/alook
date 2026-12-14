@@ -497,4 +497,21 @@ describe("BotTokenUsagePanel", () => {
     expect(renderer.getByTestId(tid.botUsagePanel)).toHaveTextContent("No agent time recorded yet")
     expect(renderer.queryByText(/Page 1 \/ 2/)).toBeNull()
   })
+
+  it("drives daily bar stagger with stagger-token-bar CSS class and no inline animationDelay", () => {
+    const renderer = rtlRender(React.createElement(BotTokenUsagePanel, {
+      groups: [{ machineId: "m1", machine: { id: "m1", status: "online" } as never, bots: [botOne] }],
+      machineName: () => "MacBook",
+      windowDays: 30,
+      onWindowDaysChange: vi.fn(),
+    }))
+
+    const barButtons = renderer.container.querySelectorAll<HTMLButtonElement>('[role="group"] > button.stagger-token-bar')
+    expect(barButtons.length).toBeGreaterThan(0)
+    const risingBars = renderer.container.querySelectorAll<HTMLElement>(".animate-token-bar-rise")
+    expect(risingBars.length).toBeGreaterThan(0)
+    for (const bar of risingBars) {
+      expect(bar.style.animationDelay).toBe("")
+    }
+  })
 })

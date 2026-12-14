@@ -140,6 +140,9 @@ export const invitesRoutes = new Hono<AppEnv>()
     if (!result) {
       return c.json({ error: "Invalid or expired invite" }, 400)
     }
+    if ("alreadyMember" in result) {
+      return c.json({ error: "Already a member" }, 400)
+    }
 
     const online =
       actor.kind === "bot" ? await queries.communityMachine.isBotOnline(db, actor.userId) : true

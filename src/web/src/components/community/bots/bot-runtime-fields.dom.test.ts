@@ -59,6 +59,9 @@ describe("BotRuntimeFields", () => {
     expect(radio(renderer, "claude")).toBeEnabled()
     expect(radio(renderer, "codex")).toBeEnabled()
     expect(radio(renderer, "cursor")).toBeDisabled()
+    expect(radio(renderer, "claude").closest("label")).toHaveClass("stagger-fade")
+    expect(radio(renderer, "codex").closest("label")).toHaveClass("stagger-fade")
+    expect(radio(renderer, "cursor").closest("label")).not.toHaveClass("stagger-fade")
   })
 
   it("changes runtime and clears the previous provider model together", () => {
@@ -96,6 +99,9 @@ describe("BotRuntimeFields", () => {
     expect(
       renderer.container.querySelector('[data-motion-target="runtime-codex"]'),
     ).toBeInTheDocument()
+    expect(
+      renderer.container.querySelector('[data-motion-target="runtime-codex"]'),
+    ).not.toHaveClass("stagger-fade")
     expect(
       renderer.container.querySelector('[data-motion-target="model"]'),
     ).toBeInTheDocument()

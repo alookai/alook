@@ -39,6 +39,7 @@ export * as communityInbox from "./queries/community/inbox";
 export * as communityAttention from "./queries/community/attention";
 export * as communityBatchReads from "./queries/community/batch-reads";
 export * as communityBatchResync from "./queries/community/batch-resync";
+export * as communityRefResolve from "./queries/community/ref-resolve";
 export * as communityMachine from "./queries/community/machine";
 export * as communityMachineSession from "./queries/community/machine-session-epoch";
 export * as communityBot from "./queries/community/bot";

@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { CURRENT_DOCUMENT_REQUEST, WORKER_VERSION_PROBE, businessUpdateMarker } from "./service-worker/business-upgrade"
 import { WEB_BUILD_ID } from "./web-build"
-import { businessSchemaLifecycle, registerBusinessSchemaOwner, rememberBusinessUpdateAttempt, requestBusinessSchemaUpdate, requestDocumentBuildUpdate, retryBusinessSchemaUpdate } from "./business-schema-lifecycle"
+import { businessSchemaLifecycle, recoverBusinessSchemaUpdate, registerBusinessSchemaOwner, rememberBusinessUpdateAttempt, requestBusinessSchemaUpdate, requestDocumentBuildUpdate, retryBusinessSchemaUpdate } from "./business-schema-lifecycle"
 
 beforeEach(() => businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION })))
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe("business protocol retirement", () => {
-  it("retires owners and stops after an already attempted document fails again", async () => {
+  it("preserves owners and stops after an already attempted document fails again", async () => {
     const replace = vi.fn()
     vi.stubGlobal("window", { location: { href: `https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION}`, replace } })
     vi.stubGlobal("navigator", {})
@@ -18,7 +18,7 @@ describe("business protocol retirement", () => {
       expect(requestBusinessSchemaUpdate().name).toBe("BusinessSchemaMismatch")
       await vi.waitFor(() => expect(businessSchemaLifecycle.get().phase).toBe("failed"))
       requestBusinessSchemaUpdate()
-      expect(retire).toHaveBeenCalledTimes(1)
+      expect(retire).not.toHaveBeenCalled()
       expect(replace).not.toHaveBeenCalled()
     } finally { unregister() }
   })
@@ -64,7 +64,7 @@ describe("business protocol retirement", () => {
     oldReply!.postMessage({ schemaVersion: BUSINESS_SCHEMA_VERSION })
     await vi.advanceTimersByTimeAsync(0)
     expect(next.postMessage.mock.calls.map(call => call[0].type)).toEqual([WORKER_VERSION_PROBE, CURRENT_DOCUMENT_REQUEST])
-    expect(vi.getTimerCount()).toBe(0)
+    expect(vi.getTimerCount()).toBe(1)
   })
 
 })
@@ -151,12 +151,13 @@ function workerFixture(version = BUSINESS_SCHEMA_VERSION as number, buildId?: st
   const serviceWorker = Object.assign(new EventTarget(), { controller: worker,
     getRegistration: vi.fn(async (): Promise<typeof registration | undefined> => registration),
     register: vi.fn(async () => registration) })
+  const windowEvents = new EventTarget()
   vi.useFakeTimers()
   vi.stubGlobal("MessageChannel", Channel)
-  vi.stubGlobal("window", { location: { href: "https://alook.test/c/me", replace: vi.fn() } })
+  vi.stubGlobal("window", Object.assign(windowEvents, { location: { href: "https://alook.test/c/me", replace: vi.fn() } }))
   vi.stubGlobal("navigator", { serviceWorker })
   vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: vi.fn() })
-  return { registration, serviceWorker, messages, ports, setVersion: (value: number) => { version = value }, setBuild: (value: string) => { buildId = value } }
+  return { registration, serviceWorker, messages, ports, windowEvents, setVersion: (value: number) => { version = value }, setBuild: (value: string) => { buildId = value } }
 }
 
 it("keeps existing and late owners active before a verified build is ready", async () => {
@@ -187,11 +188,12 @@ it("keeps existing and late owners active before a verified build is ready", asy
     expect(late).toHaveBeenCalledExactlyOnceWith(false)
     expect(order.at(-1)).toBe("navigate")
     expect(new Set(order.slice(0, -1))).toEqual(new Set(["existing", "late"]))
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
     expect(vi.getTimerCount()).toBe(0)
   } finally { release(); await vi.advanceTimersByTimeAsync(0); unregisterLate(); unregister() }
 })
 
-it.each([BUSINESS_SCHEMA_VERSION, BUSINESS_SCHEMA_VERSION + 1])("retires immediately for schema escalation during compatible preparation: %i", async version => {
+it.each([BUSINESS_SCHEMA_VERSION, BUSINESS_SCHEMA_VERSION + 1])("escalates to schema retirement and shows overlay immediately while deferring destructive retire until worker verifies: %i", async version => {
   const h = workerFixture(BUSINESS_SCHEMA_VERSION, "next-build")
   let release!: () => void
   h.registration.update.mockImplementation(() => new Promise<void>(resolve => { release = resolve }))
@@ -203,17 +205,19 @@ it.each([BUSINESS_SCHEMA_VERSION, BUSINESS_SCHEMA_VERSION + 1])("retires immedia
     await vi.advanceTimersByTimeAsync(0)
     expect(retire).not.toHaveBeenCalled()
     requestBusinessSchemaUpdate(version)
+    expect(businessSchemaLifecycle.get().preparing).toBeUndefined()
     unregisterLate = registerBusinessSchemaOwner(late)
-    expect(retire).toHaveBeenCalledExactlyOnceWith(true)
-    expect(late).toHaveBeenCalledExactlyOnceWith(true)
+    expect(retire).not.toHaveBeenCalled()
+    expect(late).not.toHaveBeenCalled()
     h.setVersion(version)
     release()
     await vi.advanceTimersByTimeAsync(0)
-    expect(retire).toHaveBeenCalledOnce()
-    expect(late).toHaveBeenCalledOnce()
+    expect(retire).toHaveBeenCalledExactlyOnceWith(true)
+    expect(late).toHaveBeenCalledExactlyOnceWith(true)
     expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([
       { type: CURRENT_DOCUMENT_REQUEST, schemaVersion: version, buildId: "next-build", explicitRetry: false },
     ])
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
     expect(vi.getTimerCount()).toBe(0)
   } finally { release(); await vi.advanceTimersByTimeAsync(0); unregisterLate(); unregister() }
 })
@@ -238,6 +242,7 @@ it("preserves owners after failed compatible preparation until explicit retry qu
     expect(late).toHaveBeenCalledExactlyOnceWith(false)
     expect(h.registration.update).toHaveBeenCalledTimes(2)
     expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toHaveLength(1)
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
     expect(vi.getTimerCount()).toBe(0)
   } finally { unregisterLate(); unregister() }
 })
@@ -272,6 +277,7 @@ it("retires a compatible build without schema invalidation and admits its verifi
       { type: CURRENT_DOCUMENT_REQUEST, schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "next-build", explicitRetry: false },
     ])
     expect(h.registration.update).toHaveBeenCalledOnce()
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
     expect(vi.getTimerCount()).toBe(0)
   } finally { unregister() }
 })
@@ -290,6 +296,7 @@ it("keeps a failed build bounded and retries a later distinct target without lex
   expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([
     { type: CURRENT_DOCUMENT_REQUEST, schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "a-build", explicitRetry: true },
   ])
+  h.windowEvents.dispatchEvent(new Event("pagehide"))
   expect(vi.getTimerCount()).toBe(0)
 })
 
@@ -309,6 +316,7 @@ it("performs schema retirement if protocol requirements escalate during a build-
     await vi.advanceTimersByTimeAsync(0)
     expect(retire.mock.calls).toEqual([[false], [true]])
     expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toHaveLength(1)
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
     expect(vi.getTimerCount()).toBe(0)
   } finally { release(); unregister() }
 })
@@ -316,13 +324,13 @@ it("performs schema retirement if protocol requirements escalate during a build-
 it("rejects a worker without build authority for a requested same-protocol build", async () => {
   const h = workerFixture()
   requestDocumentBuildUpdate("next-build")
-  await vi.advanceTimersByTimeAsync(10_000)
+  await vi.advanceTimersByTimeAsync(30_000)
   expect(businessSchemaLifecycle.get()).toMatchObject({ phase: "failed", expectedBuildId: "next-build" })
   expect(h.messages.some(message => message.type === CURRENT_DOCUMENT_REQUEST)).toBe(false)
   expect(vi.getTimerCount()).toBe(0)
 })
 
-it("waits for required retirement past the old three-second cutoff before touching the worker", async () => {
+it("waits for required retirement past the old three-second cutoff before requesting navigation", async () => {
   const h = workerFixture()
   let release!: () => void
   const held = new Promise<void>(resolve => { release = resolve })
@@ -331,8 +339,8 @@ it("waits for required retirement past the old three-second cutoff before touchi
     requestBusinessSchemaUpdate()
     await vi.advanceTimersByTimeAsync(20_000)
     expect(businessSchemaLifecycle.get().phase).toBe("updating")
-    expect(h.serviceWorker.getRegistration).not.toHaveBeenCalled()
-    expect(h.messages).toEqual([])
+    expect(h.serviceWorker.getRegistration).toHaveBeenCalledOnce()
+    expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([])
     release()
     await vi.advanceTimersByTimeAsync(0)
     expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([
@@ -341,6 +349,7 @@ it("waits for required retirement past the old three-second cutoff before touchi
     expect(retire).toHaveBeenCalledOnce()
     expect(h.ports.length).toBe(4)
     expect(h.ports.every(close => close.mock.calls.length > 0)).toBe(true)
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
     expect(vi.getTimerCount()).toBe(0)
   } finally { release(); unregister() }
 })
@@ -357,7 +366,7 @@ it("stops on failed retirement and retries it without repeating successful or st
     requestBusinessSchemaUpdate()
     await vi.advanceTimersByTimeAsync(0)
     expect(businessSchemaLifecycle.get().phase).toBe("failed")
-    expect(h.serviceWorker.getRegistration).not.toHaveBeenCalled()
+    expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([])
     unregisters[0]()
     unregisters[2]()
     retryBusinessSchemaUpdate()
@@ -366,18 +375,19 @@ it("stops on failed retirement and retries it without repeating successful or st
     expect(complete).toHaveBeenCalledOnce()
     expect(failed).toHaveBeenCalledTimes(2)
     expect(pending).toHaveBeenCalledOnce()
-    expect(h.messages).toEqual([])
+    expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([])
     unregisters[1]()
     failHeld(new Error("Detached disk retirement failed"))
     await vi.advanceTimersByTimeAsync(0)
     expect(businessSchemaLifecycle.get().phase).toBe("failed")
-    expect(h.messages).toEqual([])
+    expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([])
     retryBusinessSchemaUpdate()
     await vi.advanceTimersByTimeAsync(0)
     expect(complete).toHaveBeenCalledOnce()
     expect(failed).toHaveBeenCalledTimes(2)
     expect(pending).toHaveBeenCalledTimes(2)
     expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toHaveLength(1)
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
     expect(vi.getTimerCount()).toBe(0)
   } finally { release(); unregisters.forEach(unregister => unregister()) }
 })
@@ -400,6 +410,7 @@ it("includes a newly registered owner before the final document request", async 
     releaseOwner()
     await vi.advanceTimersByTimeAsync(0)
     expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toHaveLength(1)
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
     expect(vi.getTimerCount()).toBe(0)
   } finally { releaseUpdate(); releaseOwner(); unregister() }
 })
@@ -420,6 +431,7 @@ it("records a later target without automatic retry and uses that target on expli
   expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([
     { type: CURRENT_DOCUMENT_REQUEST, schemaVersion: BUSINESS_SCHEMA_VERSION + 2, explicitRetry: true },
   ])
+  h.windowEvents.dispatchEvent(new Event("pagehide"))
   expect(vi.getTimerCount()).toBe(0)
 })
 
@@ -431,6 +443,7 @@ it("uses the newer worker's actual protocol rather than waiting for an obsolete 
   expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([
     { type: CURRENT_DOCUMENT_REQUEST, schemaVersion: BUSINESS_SCHEMA_VERSION + 2, explicitRetry: false },
   ])
+  h.windowEvents.dispatchEvent(new Event("pagehide"))
   expect(vi.getTimerCount()).toBe(0)
 })
 
@@ -449,6 +462,7 @@ it.each(["available", "registration-fails"] as const)("creates a missing registr
     expect(h.serviceWorker.register).toHaveBeenCalledTimes(2)
   }
   expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toHaveLength(1)
+  h.windowEvents.dispatchEvent(new Event("pagehide"))
   expect(vi.getTimerCount()).toBe(0)
 })
 
@@ -494,6 +508,7 @@ it("requalifies a controller replaced while a late owner's retirement is still p
     expect(nextMessages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([
       { type: CURRENT_DOCUMENT_REQUEST, schemaVersion: BUSINESS_SCHEMA_VERSION + 1, explicitRetry: false },
     ])
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
     expect(vi.getTimerCount()).toBe(0)
   } finally { releaseUpdate(); releaseOwner(); unregister() }
 })
@@ -568,4 +583,70 @@ it.each(["update", "probe"])("requalifies a public route after the held %s retur
     expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([])
     expect(vi.getTimerCount()).toBe(0)
   } finally { unregisterPublic(); unregisterOld() }
+})
+
+it("falls back directly to location.replace without unregister when navigating=true stalls past the 4.5s watchdog", async () => {
+  const h = workerFixture(BUSINESS_SCHEMA_VERSION + 1, "next-build")
+  const unregister = vi.fn(async () => true)
+  Object.assign(h.registration, { unregister })
+  requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toHaveLength(1)
+  expect(window.location.replace).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(4_500)
+  expect(unregister).not.toHaveBeenCalled()
+  expect(window.location.replace).toHaveBeenCalledExactlyOnceWith(
+    `https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION + 1}%3Anext-build`,
+  )
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it("unregisters and falls back to location.replace when CURRENT_DOCUMENT_REQUEST reply times out", async () => {
+  const h = workerFixture(BUSINESS_SCHEMA_VERSION + 1, "next-build")
+  const unregister = vi.fn(async () => true)
+  Object.assign(h.registration, { unregister })
+  const originalPost = h.serviceWorker.controller.postMessage
+  vi.spyOn(h.serviceWorker.controller, "postMessage").mockImplementation((message, ports) => {
+    if (message.type === CURRENT_DOCUMENT_REQUEST) {
+      h.messages.push(message)
+      return
+    }
+    originalPost(message, ports)
+  })
+  requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(unregister).toHaveBeenCalledOnce()
+  expect(window.location.replace).toHaveBeenCalledExactlyOnceWith(
+    `https://alook.test/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION + 1}%3Anext-build`,
+  )
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it("preserves owners across a 30s deploy-skew timeout and auto-recovers cleanly when an eligible worker arrives", async () => {
+  const h = workerFixture(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
+  const retire = vi.fn(async () => {})
+  const unregister = registerBusinessSchemaOwner(retire)
+  try {
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+    await vi.advanceTimersByTimeAsync(29_000)
+    expect(businessSchemaLifecycle.get().phase).toBe("updating")
+    expect(retire).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(businessSchemaLifecycle.get()).toEqual({ phase: "failed", expectedVersion: BUSINESS_SCHEMA_VERSION + 1 })
+    expect(retire).not.toHaveBeenCalled()
+
+    expect(recoverBusinessSchemaUpdate({ schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "stale-build" })).toBe(false)
+    expect(businessSchemaLifecycle.get().phase).toBe("failed")
+
+    h.setVersion(BUSINESS_SCHEMA_VERSION + 1)
+    h.setBuild("build-vnext")
+    expect(recoverBusinessSchemaUpdate({ schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-vnext" })).toBe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(retire).toHaveBeenCalledExactlyOnceWith(true)
+    expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([
+      { type: CURRENT_DOCUMENT_REQUEST, schemaVersion: BUSINESS_SCHEMA_VERSION + 1, buildId: "build-vnext", explicitRetry: false },
+    ])
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
+    expect(vi.getTimerCount()).toBe(0)
+  } finally { unregister() }
 })

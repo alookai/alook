@@ -32,7 +32,7 @@ export default function TutorialsPage() {
     </header>
 
     <div className="mt-10 grid gap-4">
-      {stepGuides.map((guide) => <ZoneLink key={guide.slug} href={`/tutorials/${guide.slug}`} zone="blog" className="tn-blog-card group flex items-start justify-between gap-8 p-6">
+      {stepGuides.map((guide) => <ZoneLink key={guide.slug} href={`/tutorials/${guide.slug}`} zone="blog" className="tn-blog-card stagger-enter group flex items-start justify-between gap-8 p-6">
         <div><h2 className="text-xl font-semibold tracking-tight">{guide.title}</h2><p className="mt-2 max-w-2xl text-muted-foreground">{guide.description}</p></div>
         <span className="tn-blog-key mt-1 shrink-0" aria-hidden="true"><ArrowRight size={16} /></span>
       </ZoneLink>)}

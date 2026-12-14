@@ -85,6 +85,8 @@ describe("GET /api/community/servers/channels", () => {
       userId: "owner_1",
       machineId: "m_1",
       agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "m_1", isActive: true },
     })
     mockGetUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
@@ -196,7 +198,13 @@ describe("GET /api/community/servers/channels", () => {
   })
 
   it("allows inactive bots via runner key and via human X-Alook-Bot-Actor delegation", async () => {
-    mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: false })
+    mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({
+      userId: "owner_1",
+      machineId: "m_1",
+      agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "m_1", isActive: false },
+    })
     mockListUserServers.mockResolvedValue([])
 
     const runnerRes = await app.request(

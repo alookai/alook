@@ -148,6 +148,8 @@ describe("community/friends routes", () => {
       userId: "human_1",
       machineId: "m_1",
       agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "m_1", isActive: true },
     })
     mockGetUserInternal.mockResolvedValue({
       id: "u_peer",
@@ -277,14 +279,12 @@ describe("community/friends routes", () => {
     expect(reqRes.status).toBe(201)
     expect(mockCompleteIdempotencyKey).toHaveBeenCalledOnce()
 
-    mockGetUserInternal
-      .mockResolvedValueOnce({ id: "bot_1", isBot: true, deletedAt: null })
-      .mockResolvedValueOnce({
-        id: "bot_sib",
-        isBot: true,
-        ownerUserId: "human_1",
-        deletedAt: null,
-      })
+    mockGetUserInternal.mockResolvedValueOnce({
+      id: "bot_sib",
+      isBot: true,
+      ownerUserId: "human_1",
+      deletedAt: null,
+    })
     mockGetUserByNameAndDiscriminator.mockResolvedValueOnce({
       id: "bot_sib",
       name: "Sibling",

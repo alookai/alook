@@ -210,6 +210,8 @@ describe("community/users profile, avatar, peers, search, rail & directory route
       userId: "u_owner",
       machineId: "m_1",
       agentId: "b_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "m_1", isActive: true },
     })
     mockGetUserInternal.mockResolvedValue({ id: "b_1", isBot: true, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })

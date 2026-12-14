@@ -43,8 +43,13 @@ describe("Select scroll buttons", () => {
         </Select>,
       )
       await act(async () => {})
+      const popup = host.querySelector('[data-slot="select-content"]')
+      const itemsRoot = popup?.querySelector("[data-alook-menu-items]")
       const up = host.querySelector('[data-slot="select-scroll-up-button"]')
       const down = host.querySelector('[data-slot="select-scroll-down-button"]')
+      expect(popup).toHaveAttribute("data-alook-popup-motion", "")
+      expect(itemsRoot).not.toBeNull()
+      expect(itemsRoot?.querySelector(':scope > [data-slot="select-item"]')).not.toBeNull()
       expect(up).toHaveClass("inset-x-0", "top-0")
       expect(down).toHaveClass("inset-x-0", "bottom-0")
       view.unmount()

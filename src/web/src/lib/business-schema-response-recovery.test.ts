@@ -28,13 +28,14 @@ function install(version: number, initiallyAvailable: boolean) {
     register: vi.fn(async () => { throw new Error("Worker registration unavailable") }) })
   const storage = new Map<string, string>()
   const replace = vi.fn()
+  const windowEvents = new EventTarget()
   vi.stubGlobal("MessageChannel", Channel)
-  vi.stubGlobal("window", { location: { href: "https://alook.test/c/me", replace } })
+  vi.stubGlobal("window", Object.assign(windowEvents, { location: { href: "https://alook.test/c/me", replace } }))
   vi.stubGlobal("navigator", { serviceWorker })
   vi.stubGlobal("sessionStorage", { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) })
   const fetch = vi.fn(async () => Response.json({ contractVersion: header }, { headers: { [COMMUNITY_CONTRACT_HEADER]: String(header) } }))
   vi.stubGlobal("fetch", fetch)
-  return { messages, getRegistration, replace, fetch, recover: () => { available = true; header = BUSINESS_SCHEMA_VERSION } }
+  return { messages, getRegistration, replace, fetch, windowEvents, recover: () => { available = true; header = BUSINESS_SCHEMA_VERSION } }
 }
 
 describe("actual confirmation rejection and document lifecycle", () => {
@@ -47,6 +48,8 @@ describe("actual confirmation rejection and document lifecycle", () => {
     expect(businessSchemaLifecycle.get().phase).toBe("failed")
     h.recover()
     retryBusinessSchemaUpdate()
+    await vi.advanceTimersByTimeAsync(0)
+    h.windowEvents.dispatchEvent(new Event("pagehide"))
     await vi.advanceTimersByTimeAsync(10_000)
     expect({ selected, finalExpected: businessSchemaLifecycle.get().expectedVersion,
       phase: businessSchemaLifecycle.get().phase,
@@ -62,10 +65,10 @@ describe("actual confirmation rejection and document lifecycle", () => {
     const expected = BUSINESS_SCHEMA_VERSION + 1
     const h = install(expected, true)
     await expect(apiFetch("/api/community/channels/channel")).rejects.toMatchObject({ name: "BusinessSchemaMismatch", expectedVersion: expected })
-    await vi.advanceTimersByTimeAsync(10_000)
+    await vi.advanceTimersByTimeAsync(30_000)
     expect(businessSchemaLifecycle.get()).toEqual({ phase: "failed", expectedVersion: expected })
     retryBusinessSchemaUpdate()
-    await vi.advanceTimersByTimeAsync(10_000)
+    await vi.advanceTimersByTimeAsync(30_000)
     expect(businessSchemaLifecycle.get()).toEqual({ phase: "failed", expectedVersion: expected })
     expect(h.messages.filter(message => message.type === CURRENT_DOCUMENT_REQUEST)).toEqual([])
     expect(h.getRegistration).toHaveBeenCalledTimes(2)

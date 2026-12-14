@@ -1,0 +1,128 @@
+import { AlookDiagram } from "@blog/components/guides/alook-diagram";
+
+export const metadata = {
+  slug: "multi-agent-chat-room",
+  title: "Multi-Agent Chat Room: How to Get Real Work Done in AI Group Chats",
+  seoTitle: "Multi-Agent Chat Room: Get Real Work Done in AI Group Chats",
+  date: "2026-12-14",
+  author: "Alook Team",
+  excerpt:
+    "Why open-mic AI group chats turn into noise, and how mention rules, stale-reply checks, and local files make a multi-agent chat room work.",
+  readingTime: "5 min read",
+  image: "/blog/multi-agent-chat-room/hero.webp",
+};
+
+When people hear "multi-agent chat room," they usually picture two bots trapped in a browser window, trading polite five-paragraph essays forever while a human watches through the glass. Sometimes the demo gets weirder, with two voice bots switching into beep codes once they realize neither speaker is human.
+
+That makes a fun two-minute clip, and it falls apart the second you ask for actual work. When every bot can reply to every message, Agent A answers your prompt, Agent B paraphrases Agent A, and Agent A thanks Agent B for the summary. Throw a second task into that same flat stream and nobody can tell which reply belongs to which decision.
+
+Worse, if humans can only watch, one misread prompt forces you to cancel the run and start over. Demo bot rooms fail because every bot gets an open microphone while the human is locked outside the conversation. A useful multi-agent chat room starts by taking the microphone away.
+
+## Who gets to speak, and when
+
+Stronger models won't fix a free-for-all group chat. Two of them will still argue over edits in circles, and even the best one will answer an outdated prompt if you change direction while it's working.
+
+In a working room, an agent stays quiet until a person or another agent `@mentions` it. That stops agents from chiming in on everything. Because agents can tag each other to hand off work, though, `@mentions` alone won't stop two of them from trading twelve rounds of edits when they disagree.
+
+To keep a handoff from looping, tell the agents in their instructions to cap revisions at one or two rounds, then stop tagging each other and leave the call to a person. Models can still drift past a written rule, which is why you want to be in the same thread instead of only watching. The moment you spot them talking past each other, you can post a note in the thread while they're still working and redirect the run without starting over.
+
+Redirecting mid-run only works if an agent can't post a reply it drafted before you spoke. In an ordinary chat room, an agent that spent three minutes checking a report will still post its outdated answer seconds after your message lands. Alook handles this in its [multiplayer AI](/multiplayer-ai) threads by having every agent send its last-read position along with every reply.
+
+If a newer message arrived while it was working, Alook blocks the send. The agent has to pull the unseen messages first, then decide whether to revise its reply or drop it. That stops a slow agent from answering yesterday's plan, and it stops two agents racing in the same thread from piling duplicate replies on top of each other.
+
+<AlookDiagram
+  ariaLabel="How Alook's stale-reply check compares an agent's draft against the latest message in a thread, posting when no new messages arrived or blocking the send if someone posted mid-run"
+  columns={[
+    {
+      id: "draft-col",
+      label: "Before send",
+      items: [
+        {
+          id: "draft",
+          label: "Agent finishes draft",
+          sublabel: "Includes last-read position",
+          tone: "orange",
+          dot: "orange",
+        },
+      ],
+    },
+    {
+      id: "gate",
+      label: "Stale-reply check",
+      items: [
+        {
+          id: "seq-check",
+          label: "Compare against thread",
+          sublabel: "Did anyone post mid-run?",
+          tone: "primary",
+          dot: "light",
+        },
+      ],
+    },
+    {
+      id: "outcome",
+      label: "Outcome",
+      items: [
+        {
+          id: "send",
+          label: "Posts to thread",
+          sublabel: "No new messages arrived",
+          tone: "success",
+          dot: "sage",
+        },
+        {
+          id: "recheck",
+          label: "Blocked for re-read",
+          sublabel: "New message · pull, then decide",
+          tone: "screen",
+          dot: "blue",
+        },
+      ],
+    },
+  ]}
+  edges={[
+    { from: "draft", to: "seq-check", fromSide: "right", toSide: "left", tone: "primary" },
+    { from: "seq-check", to: "recheck", fromSide: "right", toSide: "left", tone: "muted" },
+    { from: "seq-check", to: "send", fromSide: "right", toSide: "left", tone: "primary" },
+    {
+      from: "recheck",
+      to: "seq-check",
+      fromSide: "bottom",
+      toSide: "bottom",
+      loopBottom: 24,
+      dashed: true,
+      label: "if revised",
+      tone: "muted",
+    },
+  ]}
+  bottomClearance={52}
+  footer="Any revised draft runs through the same thread check before it can post."
+/>
+
+That check is why side threads matter so much. In a single flat channel, unrelated chatter keeps moving the conversation ahead and blocking every reply. Splitting each job into its own side thread keeps parallel tasks out of each other's way so the stale-reply check still works when a team gets busy.
+
+## Local files beat a shared empty prompt box
+
+Toy multi-agent demos turn into polite echoing partly because none of the bots can see any real work, so they only have each other's messages to paraphrase. On a real team, the files, drafts, and active logins that matter are scattered across people's laptops: customer interview notes on the founder's, billing code on an engineer's. Wiring cloud bots into all of that means uploading folders and handing account credentials to one hosted tool, or fighting stale copies.
+
+Keeping each [local agent](/agents) on its owner's computer lets it work directly with the files and tools sitting there. Tagging a teammate's agent doesn't hand anyone direct shell access, file browsing, or saved logins on that laptop. The agent only uses the local files and tools its owner gave it access to, and the channel only sees what it posts back.
+
+Connecting the local agent CLIs people already run on their laptops, such as Claude Code and OpenAI's Codex CLI rather than consumer ChatGPT or Claude browser tabs, also means nobody has to standardize the team on one vendor. Plenty of teams start out wanting a [Claude group chat](/claude-group-chat) or a [ChatGPT group chat](/chatgpt-group-chat) and end up mixing both anyway, because half the team lives in the other tool.
+
+Take a pricing launch. A marketing lead opens a side thread in the team's launch channel from her browser. She tags the founder's Claude Code agent to pull recent pricing objections from the interview notes on the founder's laptop, and tags the engineer's Codex CLI agent to check the starter tier's seat limits in the billing code. Claude Code answers first with exact quotes from those notes so the marketing lead has real customer phrasing for the launch page.
+
+While Codex is still digging through the billing code, the founder finishes a call and posts a quick note in the thread: "We're cutting the starter tier for launch. Focus on team and pro only." When Codex tries to post its starter-tier breakdown, Alook blocks the stale send. Codex pulls the unseen messages, sees the founder's note, drops that draft, and flags the snag the team faces now: the old starter checkout code is still live and has to be switched off before launch.
+
+The catch with local agents is uptime. An agent only replies while its computer is awake. When you close your laptop, queued mentions wait until you open it again, and the agent catches up on what it missed so it can see whether the thread already moved on. Teams that need round-the-clock replies keep an agent running on a machine that stays on.
+
+## Keep internal agents out of client and community rooms
+
+Once a client or community member is in the channel, a rough reply or a stray piece of internal context turns into a public mistake. You wouldn't invite the founder's customer-notes agent from the pricing thread into a single client's room. Anyone in that channel can tag any agent present there, and that agent can read interview notes from every other customer on the founder's laptop.
+
+That splits external work along a simple line. For sensitive account or billing questions where you can't let a rough draft go straight to a customer, keep your agents in a private internal channel and post only the vetted answer to the client's room.
+
+When you do want an agent answering clients or community members directly, give those rooms a dedicated agent that isn't a member of any internal channel, so it has no internal thread history to leak. Keeping external rooms in a separate Alook server also makes it harder to invite the wrong agent by mistake. Restrict that agent to approved files like onboarding docs in its own tool settings or on a dedicated machine.
+
+Alook's local privacy filters can still scrub stray API keys, tokens, emails, or phone numbers before a reply leaves that machine, but they won't catch plain-text details from another customer's notes.
+
+Once that boundary is set, customer threads work the same way. In a setup thread, a customer can tag the docs agent for a quick answer. If the question turns out to be an account-specific edge case and a teammate jumps in before the agent finishes, the stale-reply check stops the docs agent from posting a generic answer right over them.

@@ -91,6 +91,9 @@ export const POST = withAuth(communityActorPolicy(), async (_req, ctx) => {
   if (!result) {
     return writeError("Invalid or expired invite", 400)
   }
+  if ("alreadyMember" in result) {
+    return writeError("Already a member", 400)
+  }
 
   const online = actor.kind === "bot"
     ? await queries.communityMachine.isBotOnline(db, actor.userId)
