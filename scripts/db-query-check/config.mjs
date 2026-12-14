@@ -109,6 +109,7 @@ export const alookConfig = defineDbQueryCheckConfig({
       { from: 'src/shared/package.json', packages: ['better-sqlite3', 'drizzle-orm'] },
       { from: 'src/db-query-check/package.json', keyPrefix: '@alook/db-query-check', packages: ['better-sqlite3', 'drizzle-orm', 'typescript', 'vitest'] },
       { from: 'src/web/package.json', chain: ['better-auth', '@better-auth/kysely-adapter', 'kysely'] },
+      { from: 'src/api/package.json', keyPrefix: '@alook/api', chain: ['better-auth', '@better-auth/kysely-adapter', 'kysely'] },
     ],
   },
   ratchets: {
