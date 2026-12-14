@@ -8,29 +8,31 @@ import { createInternalCommunityUserBroadcastRequest } from "../internal-user-br
 import { logCommunityBrowserEventRejected } from "../community-browser-event-ingress"
 import { fetchStubWithTimeout, StubFetchTimeoutError } from "../stub-fetch"
 
-export async function handleAuditBroadcast({ request, env, url, log }: RouterContext): Promise<Response | null> {
-  // POST /internal/broadcast-bot-audit-event — the queue-worker calls this
-  // right after `insertBotAuditWakeTrigger` writes a `wake_trigger` row, so
-  // the owner's UI receives the audit-event WS frame in the same beat as
-  // the D1 insert (matching the daemon-originating path at
-  // `ws-durable.ts:906-915`). Reachable ONLY via service binding
-  // (`WS_DO_WORKER: Fetcher` in queue-worker's wrangler.toml), so origin is
-  // implicitly restricted to same-project workers.
-  //
-  // Body: { botId, ownerUserId, id, kind, payload, createdAt, sessionId?,
-  // launchId? }. Everything except sessionId/launchId is required; the
-  // handler validates shape and 400s on anything malformed, then forwards
-  // the same `community:bot.audit_event` frame shape used at
-  // `ws-durable.ts:906-915` to `broadcast/user/<ownerUserId>`.
-  if (url.pathname !== "/internal/broadcast-bot-audit-event" || request.method !== "POST") return null
+const AUDIT_KINDS = [
+  "cli_invocation",
+  "tool_call",
+  "thinking",
+  "wake_trigger",
+  "session_reset",
+  "nap",
+  "model_changed",
+  "provider_changed",
+] as const
 
-  let body: unknown
-  try {
-    body = await request.json()
-  } catch {
-    return new Response("invalid json", { status: 400 })
-  }
-  const b = (body ?? {}) as {
+const MAX_AUDIT_BROADCAST_BATCH = 100
+const AUDIT_BROADCAST_CONCURRENCY = 6
+
+interface ValidatedAuditBroadcast {
+  botId: string
+  ownerUserId: string
+  encodedBody: string
+}
+
+function parseAndEncodeAuditEvent(
+  raw: unknown,
+  log: RouterContext["log"],
+): { ok: true; value: ValidatedAuditBroadcast } | { ok: false; response: Response } {
+  const b = (raw && typeof raw === "object" ? raw : {}) as {
     botId?: unknown
     ownerUserId?: unknown
     id?: unknown
@@ -48,27 +50,13 @@ export async function handleAuditBroadcast({ request, env, url, log }: RouterCon
     typeof b.createdAt !== "string" ||
     b.payload === undefined
   ) {
-    return new Response("invalid payload", { status: 400 })
+    return { ok: false, response: new Response("invalid payload", { status: 400 }) }
   }
-  // Guard against a future caller shape-drift: only the supported audit kinds
-  // the browser understands are broadcastable. An unknown `kind` reaches the
-  // owner UI as an untyped row (bot-activity-row.tsx renders it verbatim),
-  // so reject at the boundary instead.
-  const AUDIT_KINDS = [
-    "cli_invocation",
-    "tool_call",
-    "thinking",
-    "wake_trigger",
-    "session_reset",
-    "nap",
-    "model_changed",
-    "provider_changed",
-  ] as const
   if (!(AUDIT_KINDS as readonly string[]).includes(b.kind)) {
-    return new Response("invalid kind", { status: 400 })
+    return { ok: false, response: new Response("invalid kind", { status: 400 }) }
   }
   if (!isValidCommunityUserTarget(b.ownerUserId)) {
-    return new Response("invalid target", { status: 400 })
+    return { ok: false, response: new Response("invalid target", { status: 400 }) }
   }
   const frame = {
     type: WS_EVENTS.BOT_AUDIT_EVENT,
@@ -88,30 +76,98 @@ export async function handleAuditBroadcast({ request, env, url, log }: RouterCon
       type: encoded.type,
       ...(encoded.byteLength === undefined ? {} : { byteCount: encoded.byteLength }),
     })
-    return new Response("invalid browser event", { status: 400 })
+    return { ok: false, response: new Response("invalid browser event", { status: 400 }) }
   }
-  const ownerUserId = b.ownerUserId
-  const doId = env.WS_DO.idFromName("user:" + ownerUserId)
-  const stub = env.WS_DO.get(doId)
+  return {
+    ok: true,
+    value: {
+      botId: b.botId,
+      ownerUserId: b.ownerUserId,
+      encodedBody: encoded.body,
+    },
+  }
+}
+
+async function deliverAuditBroadcast(
+  stub: DurableObjectStub,
+  item: ValidatedAuditBroadcast,
+  log: RouterContext["log"],
+): Promise<boolean> {
   try {
     const response = await fetchStubWithTimeout(
       stub,
       (signal) => createInternalCommunityUserBroadcastRequest(
-        ownerUserId,
-        encoded.body,
+        item.ownerUserId,
+        item.encodedBody,
         undefined,
         signal,
       ),
     )
     void response?.body?.cancel()?.catch(() => {})
+    return true
   } catch (err) {
     log.warn("internal_broadcast_bot_audit_event_failed", {
       err: String(err),
       timedOut: err instanceof StubFetchTimeoutError,
-      ownerUserId,
-      botId: b.botId,
+      ownerUserId: item.ownerUserId,
+      botId: item.botId,
     })
-    return new Response("broadcast failed", { status: 503 })
+    return false
   }
-  return new Response(null, { status: 204 })
+}
+
+export async function handleAuditBroadcast({ request, env, url, log }: RouterContext): Promise<Response | null> {
+  const isBatch = url.pathname === "/internal/broadcast-bot-audit-events"
+  const isSingle = url.pathname === "/internal/broadcast-bot-audit-event"
+  if ((!isSingle && !isBatch) || request.method !== "POST") return null
+
+  let body: unknown
+  try {
+    body = await request.json()
+  } catch {
+    return new Response("invalid json", { status: 400 })
+  }
+
+  if (isSingle) {
+    const parsed = parseAndEncodeAuditEvent(body, log)
+    if (!parsed.ok) return parsed.response
+    const stub = env.WS_DO.get(env.WS_DO.idFromName("user:" + parsed.value.ownerUserId))
+    const ok = await deliverAuditBroadcast(stub, parsed.value, log)
+    return ok ? new Response(null, { status: 204 }) : new Response("broadcast failed", { status: 503 })
+  }
+
+  const rawEvents = body && typeof body === "object" ? (body as { events?: unknown }).events : undefined
+  if (!Array.isArray(rawEvents) || rawEvents.length === 0 || rawEvents.length > MAX_AUDIT_BROADCAST_BATCH) {
+    return new Response("invalid events batch", { status: 400 })
+  }
+
+  const validated: ValidatedAuditBroadcast[] = []
+  for (const rawEvent of rawEvents) {
+    const parsed = parseAndEncodeAuditEvent(rawEvent, log)
+    if (!parsed.ok) return parsed.response
+    validated.push(parsed.value)
+  }
+
+  const stubByOwner = new Map<string, DurableObjectStub>()
+  const tasks = validated.map((item) => {
+    let stub = stubByOwner.get(item.ownerUserId)
+    if (!stub) {
+      stub = env.WS_DO.get(env.WS_DO.idFromName("user:" + item.ownerUserId))
+      stubByOwner.set(item.ownerUserId, stub)
+    }
+    return { stub, item }
+  })
+
+  let failed = false
+  let next = 0
+  await Promise.all(
+    Array.from({ length: Math.min(AUDIT_BROADCAST_CONCURRENCY, tasks.length) }, async () => {
+      while (next < tasks.length) {
+        const current = tasks[next++]!
+        const ok = await deliverAuditBroadcast(current.stub, current.item, log)
+        if (!ok) failed = true
+      }
+    }),
+  )
+  return failed ? new Response("broadcast failed", { status: 503 }) : new Response(null, { status: 204 })
 }

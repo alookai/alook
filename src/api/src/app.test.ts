@@ -79,17 +79,24 @@ describe("alook-api Hono app and worker entry", () => {
     const appFetchSpy = vi.spyOn(app, "fetch")
 
     try {
-      for (const [method, path] of [
-        ["GET", "/api/daemon"],
-        ["POST", "/api/daemon/register"],
-        ["POST", "/api/daemon/heartbeat"],
-        ["POST", "/api/daemon/tasks/poll"],
-        ["DELETE", "/api/daemon/deregister"],
+      for (const [method, path, headers] of [
+        ["GET", "/api/daemon", {}],
+        ["POST", "/api/daemon/register", { "Content-Type": "application/json" }],
+        ["POST", "/api/daemon/heartbeat", { "Content-Type": "application/json" }],
+        ["POST", "/api/daemon/tasks/poll", { "Content-Type": "application/json" }],
+        ["POST", "/api/daemon//tasks/poll", { "Content-Type": "application/json" }],
+        ["GET", "//api/daemon/foo", {}],
+        ["DELETE", "/api/daemon/deregister", {}],
+        ["GET", "/api/ws/daemon", { Upgrade: "websocket" }],
+        ["GET", "/api/ws/daemon/foo", { Upgrade: "websocket" }],
+        ["GET", "//api/ws/daemon", { Upgrade: "websocket" }],
+        ["GET", "/api/ws//daemon", { Upgrade: "websocket" }],
+        ["GET", "/api/ws/daemon", {}],
       ] as const) {
         const res = await worker.fetch!(
           new Request(`https://alook.ai${path}`, {
             method,
-            headers: { "Content-Type": "application/json" },
+            headers,
             ...(method === "POST" ? { body: JSON.stringify({ id: "legacy" }) } : {}),
           }) as WorkerRequest,
           throwingEnv,
@@ -101,14 +108,27 @@ describe("alook-api Hono app and worker entry", () => {
       }
       expect(appFetchSpy).not.toHaveBeenCalled()
 
-      appFetchSpy.mockResolvedValueOnce(Response.json({ latest: "0.1.94" }))
-      const latestRes = await worker.fetch!(
-        new Request("https://alook.ai/api/daemon/latest-version") as WorkerRequest,
-        {} as ApiEnv,
+      for (const latestPath of ["/api/daemon/latest-version", "/api/daemon/latest-version/"]) {
+        appFetchSpy.mockResolvedValueOnce(Response.json({ latest: "0.1.94" }))
+        const latestRes = await worker.fetch!(
+          new Request(`https://alook.ai${latestPath}`) as WorkerRequest,
+          {} as ApiEnv,
+          {} as ExecutionContext,
+        )
+        expect(latestRes.status).toBe(200)
+      }
+      expect(appFetchSpy).toHaveBeenCalledTimes(2)
+
+      const wsFetch = vi.fn(async () => new Response("ws-ok", { status: 200 }))
+      const activeWsRes = await worker.fetch!(
+        new Request("https://alook.ai/api/ws/community", {
+          headers: { Upgrade: "websocket" },
+        }) as WorkerRequest,
+        { WS_DO_WORKER: { fetch: wsFetch } } as unknown as ApiEnv,
         {} as ExecutionContext,
       )
-      expect(latestRes.status).toBe(200)
-      expect(appFetchSpy).toHaveBeenCalledOnce()
+      expect(activeWsRes.status).toBe(200)
+      expect(wsFetch).toHaveBeenCalledOnce()
     } finally {
       appFetchSpy.mockRestore()
     }
@@ -151,11 +171,12 @@ describe("alook-api Hono app and worker entry", () => {
       expect(appFetchSpy).not.toHaveBeenCalled()
 
       const nonUpgrade = await worker.fetch!(
-        new Request("https://alook.ai/api/ws/daemon") as WorkerRequest,
+        new Request("https://alook.ai/api/ws/community") as WorkerRequest,
         { WS_DO_WORKER: { fetch: wsFetch } } as unknown as ApiEnv,
         {} as ExecutionContext,
       )
       expect(nonUpgrade.status).toBe(404)
+      expect(appFetchSpy).toHaveBeenCalledTimes(1)
 
       const wsToken = await worker.fetch!(
         new Request("https://alook.ai/api/ws/token", {

@@ -241,7 +241,7 @@ export const DELETE = withAuth(communityActorPolicy(), async (_req: NextRequest,
       wasPinned: result.wasPinned,
     })
     if (result.deletedThreadId) {
-      await fanOutToChannel(message.channelId, {
+      void fanOutToChannel(message.channelId, {
         type: WS_EVENTS.CHANNEL_DELETE,
         serverId,
         channelId: result.deletedThreadId,

@@ -66,6 +66,10 @@ vi.mock("@alook/shared", async () => {
         getMember: (...args: unknown[]) => mockGetMember(...args),
         listMemberUserIds: vi.fn(async () => ["human_1"]),
       },
+      communityMembersResolver: {
+        ...actual.queries.communityMembersResolver,
+        resolveChannelContentRecipientUserIds: vi.fn(async () => ["human_1"]),
+      },
       communityChannel: {
         ...actual.queries.communityChannel,
         getChannel: (...args: unknown[]) => mockGetChannel(...args),
@@ -187,6 +191,8 @@ describe("community/messages core, channel messages, batch, and forward routes",
       userId: "owner_1",
       machineId: "m_1",
       agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "m_1", isActive: true },
     })
     mockGetUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
@@ -244,6 +250,89 @@ describe("community/messages core, channel messages, batch, and forward routes",
     expect(res.status).toBe(204)
     expect(mockSoftDeleteMessageResult).toHaveBeenCalledOnce()
     expect(r2Delete).toHaveBeenCalledWith(["att/msg_1/file.png"])
+  })
+
+  it("returns 204 without waiting on pending side-thread cascade broadcast while registering it in waitUntil", async () => {
+    mockGetMessage.mockResolvedValue({
+      id: "msg_root",
+      channelId: "ch_1",
+      authorId: "human_1",
+      seq: 4,
+      content: "root",
+      type: "default",
+      deletedAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    })
+    mockGetMessageSurfaceAccessContext.mockResolvedValue(makeSurfaceContext())
+    mockSoftDeleteMessageResult.mockResolvedValue({
+      deleted: true,
+      deletedAt: "2026-01-01T00:05:00.000Z",
+      lastMessageAt: "2026-01-01T00:00:00.000Z",
+      wasPinned: false,
+      orphanedR2Keys: [],
+      readStateRevisions: [],
+      deletedThreadId: "th_side_1",
+    })
+
+    const releaseBroadcasts: Array<() => void> = []
+    const broadcastPayloads: Array<{ url: string; body: string }> = []
+    const wsFetch = vi.fn(
+      (input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((resolve) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+          const body = typeof init?.body === "string" ? init.body : ""
+          broadcastPayloads.push({ url, body })
+          releaseBroadcasts.push(() => resolve(Response.json({ ok: true, sent: 1 })))
+        }),
+    )
+    const waitUntilPromises: Array<Promise<unknown>> = []
+    const env = {
+      ...makeEnv(),
+      WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher,
+    } as ApiEnv
+
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const settled = await Promise.race([
+        Promise.resolve(
+          app.request(
+            "https://alook.ai/api/community/messages/msg_root",
+            {
+              method: "DELETE",
+              headers: humanHeaders(),
+            },
+            env,
+            {
+              waitUntil: (p: Promise<unknown>) => {
+                waitUntilPromises.push(p)
+              },
+              passThroughOnException: () => undefined,
+            } as unknown as ExecutionContext,
+          ),
+        ).then((res) => ({ kind: "response" as const, res })),
+        new Promise<{ kind: "timeout" }>((resolve) => {
+          timer = setTimeout(() => resolve({ kind: "timeout" }), 100)
+        }),
+      ])
+
+      expect(settled.kind).toBe("response")
+      if (settled.kind !== "response") return
+      expect(settled.res.status).toBe(204)
+      expect(waitUntilPromises.length).toBeGreaterThanOrEqual(2)
+
+      await vi.waitFor(() => {
+        expect(wsFetch).toHaveBeenCalledTimes(2)
+        expect(broadcastPayloads).toHaveLength(2)
+      })
+      const serialized = JSON.stringify(broadcastPayloads)
+      expect(serialized).toContain("community:message.delete")
+      expect(serialized).toContain("community:channel.delete")
+      expect(serialized).toContain("th_side_1")
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+      for (const release of releaseBroadcasts) release()
+      await Promise.all(waitUntilPromises)
+    }
   })
 
   it("dispatches POST /api/community/channels/:id/messages to human vs bot send services", async () => {

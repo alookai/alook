@@ -154,6 +154,8 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
       userId: "u_owner",
       machineId: "m_source",
       agentId: "bot_1",
+      botUser: { isBot: true, deletedAt: null },
+      binding: { machineId: "m_source", isActive: true },
     })
     mockGetUserInternal.mockResolvedValue({ id: "bot_1", isBot: true, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_source", isActive: true })

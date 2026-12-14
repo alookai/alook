@@ -386,7 +386,7 @@ export const messageItemRoutes = new Hono<AppEnv>()
         wasPinned: result.wasPinned,
       })
       if (result.deletedThreadId) {
-        await fanOutToChannel(fanoutDeps, message.channelId, {
+        void fanOutToChannel(fanoutDeps, message.channelId, {
           type: WS_EVENTS.CHANNEL_DELETE,
           serverId,
           channelId: result.deletedThreadId,
