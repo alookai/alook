@@ -2,10 +2,10 @@ export const metadata = {
   "slug": "opencode-vs-claude-code",
   "title": "OpenCode vs Claude Code: Models, Pricing, and V2",
   "date": "2026-11-17",
-  "dateModified": "2026-12-09",
+  "dateModified": "2026-12-14",
   "author": "Alook Team",
   "excerpt": "OpenCode vs Claude Code: compare model switching, Claude Agent subscriptions, pricing, and how V2 handles project rules and plugins.",
-  "readingTime": "9 min read",
+  "readingTime": "10 min read",
   "image": "/blog/opencode-vs-claude-code/hero.webp"
 };
 
@@ -19,7 +19,7 @@ export const jsonLd = [
         "name": "Can I use a Claude subscription in OpenCode?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes. OpenCode's Claude Agent provider uses the Claude account signed in through local Claude Code. The setup is claude auth login, followed by Claude Agent in OpenCode's /connect menu. Your existing plan limits still apply. Claude Code must run on the same machine as the OpenCode server. Its hooks and memory are not loaded through this provider."
+          "text": "Yes, for personal local work through OpenCode's Claude Agent provider. When you hold multiple interchangeable Claude accounts, OpenCode rotates across them using an array of folders in settings.configDir once an account hits its cap. Don't put an individual subscription behind a shared team OpenCode server, because Anthropic's plans assume ordinary single-user use. Teams sharing a server should bill through API keys or cloud providers."
         }
       },
       {
@@ -27,7 +27,7 @@ export const jsonLd = [
         "name": "What is the OpenCode equivalent of CLAUDE.md?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "AGENTS.md is OpenCode's standard project-instruction file. V2 also reads CLAUDE.md in a directory without AGENTS.md, unless that compatibility behavior is disabled."
+          "text": "AGENTS.md is OpenCode's standard instruction file, both per directory and globally at ~/.config/opencode/AGENTS.md. When that global file isn't there, OpenCode falls back to ~/.claude/CLAUDE.md. Set OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1 to skip CLAUDE.md fallback completely, or OPENCODE_DISABLE_CLAUDE_CODE=1 to skip .claude skills as well. On Claude Code v2.1.285+, you can also persist claude-md-and-agents-md in ~/.claude/settings.json under cc-plugin-agents-md@builtin so both files always load together."
         }
       },
       {
@@ -35,7 +35,7 @@ export const jsonLd = [
         "name": "How much does OpenCode cost compared with Claude Code?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "OpenCode is free to install, and the model provider determines the bill. Go costs $10 a month and Go Plus $40. Claude Pro costs $20 a month with Claude Code included. Claude Agent uses your existing Claude plan, so that route does not require a separate Go subscription."
+          "text": "OpenCode itself is free to install. Go is $10/month, Go Plus is $40/month, and Go Teams is $20/member/month billed monthly only. Discounts on 3-, 6-, or 12-month terms drop Go to $9/month and Go Plus to $36/month yearly. Claude Pro is $20/month ($17/month billed yearly), Max is $100/month, and Ultra is $200/month, with Max and Ultra including matching monthly Claude Platform API credits. Claude Team starts at $20/seat/month billed annually ($25 monthly), and local Ollama models carry no API fees."
         }
       },
       {
@@ -43,7 +43,7 @@ export const jsonLd = [
         "name": "What changes in OpenCode V2 for Claude Code users?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "V2 changes permission configuration and requires porting V1 plugins. Its instruction-file fallback is selected per directory, and outside-project access is allowed by default."
+          "text": "OpenCode V2 renames key permission config and action names (permission to permissions, bash to shell, and task to subagent) and requires porting V1 plugins to Plugin.define and setup(ctx). V2 also allows external_directory access out of the box, so add an external_directory rule set to ask if you want Claude Code-style prompts before touching files outside your repo."
         }
       },
       {
@@ -51,7 +51,7 @@ export const jsonLd = [
         "name": "OpenCode Desktop vs Claude Desktop: what is different?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "OpenCode Desktop gives you OpenCode's provider choices. Claude Desktop's Code tab runs Claude Code with Claude models. The terminal tools split the same way."
+          "text": "Provider choice is the core difference. OpenCode Desktop connects to any configured provider, and Claude Desktop's Code tab runs Claude Code on Claude models. OpenCode Desktop ships native macOS, Windows, and Linux builds, and opencode pair opens that server in a browser tab, with --remote for off-machine access. Claude Desktop puts Code beside regular Claude chat and Cowork, with built-in diff views, app previews, and cloud session handoff under one Anthropic login."
         }
       }
     ]
@@ -65,117 +65,115 @@ export const jsonLd = [
 
 <div className="opencode-article">
 
-![OpenCode and Claude Code logos on a diagonal comparison cover, with Models, Cost, Workflow, and 2026.](/blog/opencode-vs-claude-code/hero.webp)
+![OpenCode and Claude Code logos on a diagonal comparison cover, with Models, Cost, and Workflow.](/blog/opencode-vs-claude-code/hero.webp)
 
-We'd stay with Claude Code when Claude handles the task well and its native memory or hooks save setup. OpenCode is the better fit when another provider needs to take over inside the same conversation. For an existing project, check [what changes in OpenCode V2](#permissions-project-rules-and-memory-in-opencode-v2) before moving your setup.
+You're halfway through a refactor in Claude Code when a five-hour cap hits, or you want another provider to review a tricky patch without re-explaining the whole repo. Or you're already in OpenCode, wondering if Claude Code's built-in memory and hooks are worth giving up provider choice.
 
+Here's the tradeoff. Stay with Claude Code when Claude handles your daily work and you don't want to wire up memory or lifecycle hooks yourself. Pick OpenCode when another provider needs to jump into the same session, or when you want open-source control over the harness. Before moving an active repo, check [what changes in OpenCode V2](#permissions-project-rules-and-memory-in-opencode-v2).
 
-
-A switch only pays off when the new model gets a clear next step and your project rules reach it. Otherwise the time you saved goes into re-explaining the task.
-
-<div className="opencode-migration"><table role="table"><thead><tr><th scope="col">What you compare</th><th scope="col">OpenCode</th><th scope="col">Claude Code</th></tr></thead><tbody><tr><th scope="row" data-label="What you compare">Models</th><td data-label="OpenCode">Switch between connected providers in one session. Claude Agent uses the local Claude Code login.</td><td data-label="Claude Code">Switch between Claude models with <code>/model</code>.</td></tr><tr><th scope="row" data-label="What you compare">Price</th><td data-label="OpenCode">Free to install. Go starts at $10/month. Other providers and local models are options.</td><td data-label="Claude Code">Claude Pro costs $20/month billed monthly. API usage is billed separately.</td></tr><tr><th scope="row" data-label="What you compare">Memory</th><td data-label="OpenCode">Project rules use <code>AGENTS.md</code>, with <code>CLAUDE.md</code> as a per-directory fallback. Automatic cross-session notes need a plugin.</td><td data-label="Claude Code">Project rules use <code>CLAUDE.md</code>. By default, <code>AGENTS.md</code> is read when no <code>CLAUDE.md</code>, <code>.claude/CLAUDE.md</code> or <code>CLAUDE.local.md</code> exists in the working directory or its parents. Auto memory is on by default in local sessions.</td></tr><tr><th scope="row" data-label="What you compare">Hooks</th><td data-label="OpenCode">V2 plugins register hooks. V1 plugins need porting.</td><td data-label="Claude Code">Native hooks run at configured lifecycle events.</td></tr><tr><th scope="row" data-label="What you compare">Subagents and teams</th><td data-label="OpenCode">Subagents can use different models and permissions.</td><td data-label="Claude Code">Subagents have configurable models, tools and permission modes. Experimental agent teams let teammates communicate directly.</td></tr><tr><th scope="row" data-label="What you compare">Source</th><td data-label="OpenCode">Open source under MIT.</td><td data-label="Claude Code">Claude Code is proprietary.</td></tr><tr><th scope="row" data-label="What you compare">Best for</th><td data-label="OpenCode">Switching to another provider within a session.</td><td data-label="Claude Code">Claude-led work with native memory and hooks.</td></tr></tbody></table></div>
+<div className="opencode-migration"><table role="table"><thead><tr><th scope="col">What you compare</th><th scope="col">OpenCode</th><th scope="col">Claude Code</th></tr></thead><tbody><tr><th scope="row" data-label="What you compare">Models</th><td data-label="OpenCode">Switch between connected providers in one session. Claude Agent uses your local Claude Code login.</td><td data-label="Claude Code">Switch between Claude models with <code>/model</code>.</td></tr><tr><th scope="row" data-label="What you compare">Price</th><td data-label="OpenCode">Free to install. Go starts at $10/month (Go Plus $40, Go Teams $20/member). API keys and local models also work.</td><td data-label="Claude Code">Pro is $20/month ($17/month yearly), Max is $100/month, and Ultra is $200/month. Direct API billing is also available.</td></tr><tr><th scope="row" data-label="What you compare">Memory</th><td data-label="OpenCode">Project rules use <code>AGENTS.md</code>, with <code>CLAUDE.md</code> as a per-directory fallback. Automatic cross-session notes need a plugin.</td><td data-label="Claude Code">Uses <code>CLAUDE.md</code>, or <code>AGENTS.md</code> when it and <code>CLAUDE.local.md</code> aren't in or above that folder. <code>/config</code> loads both. Local auto memory runs by default.</td></tr><tr><th scope="row" data-label="What you compare">Hooks</th><td data-label="OpenCode">V2 plugins register hooks. V1 plugins need porting.</td><td data-label="Claude Code">Native hooks run at configured lifecycle events.</td></tr><tr><th scope="row" data-label="What you compare">Subagents and teams</th><td data-label="OpenCode">Subagents support per-agent models and permissions.</td><td data-label="Claude Code">Subagents support custom models, tools, and permissions. Experimental agent teams let teammates message directly.</td></tr><tr><th scope="row" data-label="What you compare">Source</th><td data-label="OpenCode">Open source under MIT.</td><td data-label="Claude Code">Proprietary.</td></tr><tr><th scope="row" data-label="What you compare">Best for</th><td data-label="OpenCode">Switching providers mid-session and owning the harness.</td><td data-label="Claude Code">Claude-first work with native memory and hooks.</td></tr></tbody></table></div>
 
 ## OpenCode vs Claude Code: Everyday Workflow
 
-### Switching Models and Continuing a Session
+### Switching Models Mid-Session in OpenCode vs Claude Code
 
-Run `/models` in OpenCode to move among connected providers inside a session, or `/model` in Claude Code to move between Claude models. Both tools have a desktop app too: OpenCode Desktop and the Code tab in Claude Desktop.
+Model switching sets the two apart. Run `/models` in OpenCode to jump across connected providers inside the same thread. Claude Code's `/model` stays inside Anthropic's lineup. That's plenty when you just need a lighter Claude model for routine edits.
 
-OpenCode helps when the next part of a task needs a model from another provider. For cheaper edits alone, switch Claude Code to a lighter Claude model with `/model`.
+Still, a fresh model won't always read earlier turns the same way. Give it a crisp handoff as soon as you switch: "Keep the migration and finish the error messages, then run this test command." That beats "read the history and continue" every time. Parallel sessions on one repo tend to overlap unless you lock down file ownership to [stop coding agents duplicating work](/blog/prevent-coding-agents-duplicating-work).
 
-Still, a new model won't always read the earlier discussion the same way. Give it a short handoff right after switching: "Keep the database change, finish the error messages, and run this test command." That sets a much clearer target than "read all this and carry on." Running parallel sessions on one project? See how to [stop coding agents duplicating work](/blog/prevent-coding-agents-duplicating-work).
+### Session Memory: Claude Code Auto Memory vs OpenCode Rules
 
-### Starting a New Session: What Does Each Tool Remember?
+Both tools save past chats and read project rule files on startup. The gap shows up tomorrow morning. Claude Code turns on [auto memory](/blog/claude-code-memory) by default in local sessions, writing its own notes about your repo habits and corrections.
 
-Both tools save conversations and read project instructions for new tasks. Claude Code also has auto memory: notes it writes about your project and preferences, on by default in local sessions. Our [Claude Code memory guide](/blog/claude-code-memory) explains how those notes load.
+OpenCode V2 doesn't ship built-in cross-session auto memory. Lasting conventions belong in `AGENTS.md` or `CLAUDE.md` so you aren't repeating yourself every morning, unless you add a memory plugin.
 
-OpenCode V2 has no built-in equivalent to Claude Code's cross-session auto memory. Lasting project rules go in `AGENTS.md`, and automatic notes across sessions need a memory plugin.
+Reopening yesterday's thread still pays off when the debug trail matters. After a long break or a tool switch, a quick briefing covers [what a fresh coding session needs to know](/blog/keep-context-across-coding-agent-sessions).
 
-Reopen yesterday's session when that specific discussion still matters, and put rules meant for future tasks into `CLAUDE.md` or `AGENTS.md`, whichever the tool reads. After a longer break or in a different tool, see [what a fresh coding session needs to know](/blog/keep-context-across-coding-agent-sessions).
+### Rewind, Undo, and Remote Sessions in OpenCode and Claude Code
 
-### Retrying a Change or Continuing Elsewhere
+Mistakes happen mid-thread, and the two tools clean them up differently. Claude Code's `/rewind` command, also aliased to `/undo`, opens a menu to restore code or conversation, or both at once. That's handy when the patch is solid even though the chat wandered off track. OpenCode's `/undo` fits a straight do-over. It rolls back your last message and the edited files together, then puts your prompt back in the input box for another try. `/redo` restores it.
 
-Claude Code's `/rewind` opens a menu to restore code, conversation, or both. OpenCode's `/undo` reverts the latest user message and the work that followed, returning the prompt for editing. `/redo` restores the reverted work. Both tools can fork a conversation to test another approach. To keep working after closing your laptop, run a Claude Code cloud session or leave an OpenCode server running on another machine.
+Both tools fork conversations when you want to test another path. When a task needs to keep running after you shut your laptop, the setups diverge. Claude Code offers hosted cloud sessions. OpenCode expects its server running on a machine that stays online.
 
-### Subagents and Agent Teams
+### Subagents in OpenCode vs Claude Code Agent Teams
 
-Both tools support subagents. OpenCode lets you set a model and permissions for each custom agent, so a reviewer can use another provider while the main task stays on Claude. A separate review conversation gives that worker its own context before it reports back. To choose how that reviewer should run, read our [Claude Code subagents vs independent agents guide](/blog/claude-code-subagents-vs-independent-agents).
+Subagents work well in either tool, though OpenCode's big draw is cross-provider delegation. You can pin a custom reviewer to a different model and tighter permissions, with your main session still on Claude. That child thread gets clean context before reporting back, which is the core difference between [Claude Code subagents and independent agents](/blog/claude-code-subagents-vs-independent-agents).
 
-Claude Code's experimental agent teams go further by giving teammates independent sessions that communicate directly (enabled with `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`). Teams make sense when one agent's findings need to redirect another's work mid-task. A single subagent is plenty for a straightforward independent review. Connecting through Claude Agent gives you OpenCode's subagents rather than Claude Code's agent teams. For native Claude teams, see how to [find a stalled teammate and check its result](/blog/claude-agent-teams).
+Claude Code pushes further with experimental agent teams, enabled through `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`. Teammates run independent sessions and message each other directly. Skip it for simple reviews. It's worth the overhead when one worker's discovery needs to redirect another mid-task. One catch: routing Claude through OpenCode's Claude Agent only gives you OpenCode's subagents, so Claude Code's agent teams stay off the table. With native Claude teams, the main operational chore is knowing how to [find a stalled teammate and check its result](/blog/claude-agent-teams).
 
 ## OpenCode and Claude Code Pricing: What Are You Paying For?
 
-OpenCode is free to install. Model access comes from a subscription, an API account, or hardware you run yourself, and Claude Code accepts API accounts as well as Claude subscriptions. What you pay depends on which connection you choose. Monthly individual prices below were checked on December 3, 2026 using [Claude's pricing](https://claude.com/pricing) and the [OpenCode Go plans](https://opencode.ai/docs/console/go/).
+OpenCode itself is free. You pay for model access through a subscription or an API account, or you run models on your own hardware. Claude Code runs on a Claude plan from [Claude's pricing](https://claude.com/pricing) or an API billing account. Your bill follows your route.
 
 <div className="billing-v2"><table aria-label="Coding model billing routes" role="table"><thead role="rowgroup"><tr role="row"><th id="article-b2-h0" role="columnheader">Setup (tool and login)</th><th id="article-b2-h1" role="columnheader">What pays for requests</th><th id="article-b2-h2" role="columnheader">How you reach the model</th><th id="article-b2-h3" role="columnheader">When it fits</th></tr></thead><tbody role="rowgroup"><tr className="routecard route-0" role="row"><th className="field f0" headers="article-b2-h0" role="rowheader"><span className="route-icons"><img alt="" height="30" src="/blog/opencode-vs-claude-code/claude-mark.svg" width="30"/></span><span>Claude Code with a Claude plan</span></th><td className="field f1" headers="article-b2-h1" role="cell"><span aria-hidden="true" className="field-label">What pays for requests</span>Pro costs <strong className="amount">$20<span>/month</span></strong> billed monthly, sharing allowance with your Claude chats</td><td className="field f2" headers="article-b2-h2" role="cell"><span aria-hidden="true" className="field-label">How you reach the model</span>Claude Code's login and tools</td><td className="field f3" headers="article-b2-h3" role="cell"><span aria-hidden="true" className="field-label">When it fits</span>You use Claude daily and rely on its auto memory or hooks</td></tr><tr className="routecard route-1" role="row"><th className="field f0" headers="article-b2-h0" role="rowheader"><span className="route-icons"><img alt="" height="30" src="/blog/opencode-vs-claude-code/opencode-mark.svg" width="24"/></span><span>OpenCode with Claude Agent</span></th><td className="field f1" headers="article-b2-h1" role="cell"><span aria-hidden="true" className="field-label">What pays for requests</span>The account Claude Code is signed in with</td><td className="field f2" headers="article-b2-h2" role="cell"><span aria-hidden="true" className="field-label">How you reach the model</span>Claude Code on your machine calls the model, and OpenCode supplies tools and permissions</td><td className="field f3" headers="article-b2-h3" role="cell"><span aria-hidden="true" className="field-label">When it fits</span>You have a Claude account and want another provider to finish part of a task</td></tr><tr className="routecard route-2" role="row"><th className="field f0" headers="article-b2-h0" role="rowheader"><span className="route-icons"><img alt="" height="30" src="/blog/opencode-vs-claude-code/opencode-mark.svg" width="24"/></span><span>OpenCode with Go</span></th><td className="field f1" headers="article-b2-h1" role="cell"><span aria-hidden="true" className="field-label">What pays for requests</span>Go starts at <strong className="amount">$10<span>/month</span></strong>, with a shared allowance across paid models</td><td className="field f2" headers="article-b2-h2" role="cell"><span aria-hidden="true" className="field-label">How you reach the model</span>OpenCode Go provider</td><td className="field f3" headers="article-b2-h3" role="cell"><span aria-hidden="true" className="field-label">When it fits</span>Go's models cover the work you repeat most</td></tr><tr className="routecard route-3" role="row"><th className="field f0" headers="article-b2-h0" role="rowheader"><span className="route-icons"><img alt="" height="30" src="/blog/opencode-vs-claude-code/opencode-mark.svg" width="24"/></span><span>OpenCode with a direct API or another provider</span></th><td className="field f1" headers="article-b2-h1" role="cell"><span aria-hidden="true" className="field-label">What pays for requests</span>Its API bill or account allowance</td><td className="field f2" headers="article-b2-h2" role="cell"><span aria-hidden="true" className="field-label">How you reach the model</span>That provider's connection</td><td className="field f3" headers="article-b2-h3" role="cell"><span aria-hidden="true" className="field-label">When it fits</span>You need a particular model or already have access through that provider</td></tr></tbody></table></div>
 
 ### Can You Use a Claude Pro or Max Subscription in OpenCode?
 
-Yes, through [OpenCode's Claude Agent provider](https://opencode.ai/docs/claude-agent/). Install Claude Code 2.1.248 or later, sign in via `claude auth login`, and choose **Claude Agent** inside OpenCode's `/connect` menu.
+Yes, through [OpenCode's Claude Agent provider](https://opencode.ai/docs/claude-agent/). Install Claude Code 2.1.248 or later and sign in via `claude auth login`. Then pick **Claude Agent** inside OpenCode's `/connect` menu.
 
 <picture>
   <source media="(max-width: 600px)" srcSet="/blog/opencode-vs-claude-code/responsibility-mobile.webp" />
   <img width={1200} height={690} loading="lazy" decoding="async" src="/blog/opencode-vs-claude-code/responsibility.webp" alt="Claude Agent routes model calls through local Claude Code, with OpenCode controlling tools, permissions, and configuration." />
 </picture>
 
-OpenCode's Claude Agent provider draws from the same account and allowance as regular Claude Code. Claude Pro and Max have five-hour and weekly limits, and verified Ultra accounts get ten times Pro's weekly allowance with no five-hour limit. With an API account, you pay per use instead. Claude Code must run on the same machine as the OpenCode server, so this route is unavailable in remote workspaces. Claude Code's `/usage`, `/loop`, auto mode, and agent teams don't work through the provider.
+Claude Agent draws from the same account and quota as native Claude Code, so Pro and Max keep their five-hour and weekly caps here too. Max scales up to five times Pro's allowance with $100 in monthly Claude Platform API credits. Ultra hits ten times Pro's weekly quota with $200 in monthly API credits, dropping the five-hour limit for verified accounts.
 
-Balázs Csorba [tested the Claude Agent route](https://balazscsorba.com/blog/claude-in-opencode) with OpenCode 2.2.4 and Claude Code 2.1.314. Csorba asked Haiku 5.5 to fix a two-line Python function that subtracted instead of adding. The fix succeeded on a Claude subscription, with OpenCode supplying the read and edit calls.
+Because Claude Code has to sit on the same machine as the OpenCode server, remote workspaces aren't supported. You also give up `/usage` and `/loop`, along with auto mode and agent teams.
 
-Under Anthropic's [authentication rules](https://code.claude.com/docs/en/legal-and-compliance), users may sign in to an unmodified Claude Code binary through Anthropic's own flow. Third-party apps may not collect or relay Claude credentials.
+Under Anthropic's [authentication rules](https://code.claude.com/docs/en/legal-and-compliance), you sign in to an unmodified Claude Code binary through Anthropic's flow. Third-party apps aren't allowed to collect or relay your credentials. With Claude Agent, you sign in through local Claude Code on your own machine, and Claude Code makes the model calls. Keep it personal, though. Anthropic's subscription limits assume ordinary single-user work, so don't put one person's plan behind a shared team OpenCode server.
 
-With an existing Claude account, you can try OpenCode's interface or swap providers inside one chat through the Claude Agent provider. Anyone who relies daily on Claude Code's auto memory, hooks, or agent teams loses all three on this route, so the native tool is the simpler choice.
+Already paying for Claude? Claude Agent gives you an easy way to test OpenCode's UI or swap providers mid-chat. If you lean on Claude Code's native auto memory or hooks every day, staying native saves you from rebuilding your setup.
 
 ### OpenCode Go, API Keys, and Local Models
 
-OpenCode can reach models through a Go subscription, an API key, or a server on your own machine. Go costs $10 a month and Go Plus costs $40, per the [OpenCode Go docs](https://opencode.ai/docs/console/go/). Paid models share an allowance with five-hour, weekly, and monthly limits. To use a local model, start Ollama or the LM Studio local server and load a model. OpenCode discovers each service on its default port and lists available models in `/models`.
+You have three ways to use models in OpenCode: a Go subscription, direct API keys, or a local server. Go starts at $10/month, with Go Plus at $40/month and Go Teams at $20/member/month. Each Go plan puts its paid models into one shared allowance across five-hour and weekly windows plus a monthly cap. One catch matters when comparing $10 Go with $20 Claude Pro. Out of the 30 models in the [OpenCode Go catalog](https://opencode.ai/console/go), Claude Haiku 5.5 is the only Claude model. Sonnet and Opus aren't included. Go saves money when its included models finish your routine edits cleanly. Once extra retries creep in, that $10 gap vanishes fast.
 
-For models available through Go, compare the [current Go model catalog](https://opencode.ai/console/go) with the tasks you repeat most. Claude Pro costs $20 a month and includes Claude Code. Claude Code's memory and hooks work with API accounts too. Go saves money when its models handle those tasks without so many correction rounds that the price difference disappears.
+API keys in either tool bill every token sent on each turn, including project instructions and chat history. Even a brief follow-up resends that whole thread, so failed passes run up the bill. Claude Code's memory and hooks still work on API billing, too.
 
-With API keys in OpenCode or Claude Code, you pay for all the context sent on every request, including instructions, chat history, and tool output. Even a one-line follow-up can carry substantial context, so factor retries and corrections into the cost of repeated tasks. Local models trade that provider bill for upfront hardware and electricity costs. For the difference between running the agent locally and hosting the model, see our [local AI agents guide](/blog/local-ai-agents).
+You can also skip per-token bills by running Ollama or LM Studio locally. Once a model is loaded, OpenCode detects both servers on their default ports and lists them in `/models`. That trades API spend for local hardware and power costs. Our [local AI agents guide](/blog/local-ai-agents) explains how local agents differ from local models.
 
 ## Permissions, Project Rules, and Memory in OpenCode V2
 
-OpenCode V2 allows most actions by default, including access outside the project folder, though it asks before directly reading sensitive environment files. Your Claude Code permission rules won't carry over when you sign in to OpenCode with your Claude account.
+Permission rules don't carry over. OpenCode V2 permits most actions by default, including file access outside your project folder, though it prompts before direct reads of sensitive environment files. Your Claude Code approvals won't follow you when you connect through Claude Agent.
 
-OpenCode V2 reads `AGENTS.md` and falls back to `CLAUDE.md` in a directory without it. OpenCode applies these [instruction-file rules](https://opencode.ai/docs/instructions) per directory, so a root `AGENTS.md` no longer hides a nested `CLAUDE.md`.
+OpenCode V2 loads `AGENTS.md` first and falls back to `CLAUDE.md` whenever a folder doesn't have one. Because OpenCode evaluates those [instruction-file rules](https://opencode.ai/docs/instructions) per directory, a root `AGENTS.md` won't hide a nested `CLAUDE.md`.
 
 <div className="opencode-migration"><table role="table"><thead role="rowgroup"><tr role="row"><th id="article-t1-h0" role="columnheader" scope="col">What you rely on</th><th id="article-t1-h1" role="columnheader" scope="col">What happens in OpenCode</th><th id="article-t1-h2" role="columnheader" scope="col">What to do</th><th id="article-t1-h3" role="columnheader" scope="col">How to check it</th></tr></thead><tbody role="rowgroup"><tr role="row"><th data-label="What you rely on" headers="article-t1-h0" role="rowheader" scope="row"><span className="num">01</span>Rules stored only in CLAUDE.md</th><td data-label="What happens in OpenCode" headers="article-t1-h1" role="cell">V2 reads it when that directory has no AGENTS.md</td><td data-label="What to do" headers="article-t1-h2" role="cell">Use AGENTS.md for shared rules, or keep the CLAUDE.md fallback enabled</td><td data-label="How to check it" headers="article-t1-h3" role="cell">Start a small task and check that it uses the test command written in that file</td></tr><tr role="row"><th data-label="What you rely on" headers="article-t1-h0" role="rowheader" scope="row"><span className="num">02</span>Claude Code auto memory</th><td data-label="What happens in OpenCode" headers="article-t1-h1" role="cell">Those notes stay in Claude Code</td><td data-label="What to do" headers="article-t1-h2" role="cell">Copy the guidance you need into AGENTS.md</td><td data-label="How to check it" headers="article-t1-h3" role="cell">Open a fresh session and check it applies that guidance</td></tr><tr role="row"><th data-label="What you rely on" headers="article-t1-h0" role="rowheader" scope="row"><span className="num">03</span>Claude Code hooks and permission settings</th><td data-label="What happens in OpenCode" headers="article-t1-h1" role="cell">OpenCode decides what runs</td><td data-label="What to do" headers="article-t1-h2" role="cell">Set those checks up in OpenCode</td><td data-label="How to check it" headers="article-t1-h3" role="cell">Trigger the check with a harmless task and inspect its output</td></tr><tr role="row"><th data-label="What you rely on" headers="article-t1-h0" role="rowheader" scope="row"><span className="num">04</span>Claude Code skills and MCP setup</th><td data-label="What happens in OpenCode" headers="article-t1-h1" role="cell">OpenCode loads its configuration</td><td data-label="What to do" headers="article-t1-h2" role="cell">Check its skills folders and configure the MCP servers again</td><td data-label="How to check it" headers="article-t1-h3" role="cell">Invoke a skill you use every day and make a read-only call to the server</td></tr><tr role="row"><th data-label="What you rely on" headers="article-t1-h0" role="rowheader" scope="row"><span className="num">05</span>Claude Agent sign-in</th><td data-label="What happens in OpenCode" headers="article-t1-h1" role="cell">Claude Code calls the model, and its settings, hooks, MCP servers, skills, and memory are not loaded</td><td data-label="What to do" headers="article-t1-h2" role="cell">Configure the tools and guidance you need in OpenCode</td><td data-label="How to check it" headers="article-t1-h3" role="cell">Run a small task that exercises your project rule and inspect the tool result</td></tr></tbody></table></div>
 
-V1 plugin implementations need porting to run in V2, although supported legacy config fields convert on their own. If your project relies on plugins, check for a V2 release before upgrading, then trigger each plugin and run your tests in the upgraded setup. Pin a tested OpenCode version for that upgrade, and read or change its code as needed. A hosted model update can change behavior with your OpenCode version fixed, so track the model and provider separately.
+V1 upgrades come in two parts. Supported config fields normalize automatically in memory, yet V1 plugins won't run until they're ported to V2. Pin a tested OpenCode release before moving an active repo, and test each plugin against your own suite.
 
-Going the other way, Claude Code v2.1.281 or later reads `AGENTS.md` by default only when the working directory and its parents contain no `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md`. Otherwise, add `@AGENTS.md` inside a neighboring `CLAUDE.md` to pull shared rules in. Your OpenCode plugins and permission settings will still need Claude Code counterparts.
+Moving from OpenCode to Claude Code is smoother than it used to be. Claude Code v2.1.281+ reads `AGENTS.md` by default when no `CLAUDE.md` or `.claude/CLAUDE.md` sits in your working folder or above it. Adding an uncommitted `CLAUDE.local.md` overrides that fallback, too. If your repo keeps both files, open `/config` and set **Project instructions** to `claude-md-and-agents-md` so Claude loads both natively. Older versions still need an `@AGENTS.md` import inside `CLAUDE.md`. Either way, you'll need to rebuild your OpenCode plugins and permission rules in Claude Code.
 
 ## Should You Choose OpenCode or Claude Code?
 
-Choose Claude Code when Claude handles your work well and you want native memory, hooks, or agent teams out of the box, whether you're keeping an existing setup or moving over from OpenCode. For editing alongside an agent inside your code editor, see our [Cursor and Claude Code workflow comparison](/blog/cursor-vs-claude-code).
+Stick with Claude Code, or move over to it, if Claude already handles your stack and you don't want to hand-wire memory or lifecycle hooks. Editor-first teams should read our [Cursor and Claude Code workflow comparison](/blog/cursor-vs-claude-code) instead.
 
-Choose OpenCode when you have a concrete job for another provider, want to switch models mid-task, or need to inspect and modify the agent itself. Expect to set up providers and project rules on your own, and remember that routing a maxed-out Claude plan through OpenCode's Claude Agent provider won't unlock extra allowance.
+OpenCode pays off when you've got a concrete job for another provider or want to read and patch the harness yourself. You'll own setup and project rules. Just don't expect Claude Agent to stretch a maxed-out Claude plan, because it pulls from the exact same quota.
 
 ## OpenCode vs Claude Code FAQ
 
 ### Can I use a Claude subscription in OpenCode?
 
-Yes. OpenCode's Claude Agent provider uses the Claude account signed in through local Claude Code. The setup is `claude auth login`, followed by **Claude Agent** in OpenCode's `/connect` menu. Your existing plan limits still apply. Claude Code must run on the same machine as the OpenCode server. Its hooks and memory are not loaded through this provider.
+Yes, for personal local work through OpenCode's Claude Agent provider. When you hold multiple interchangeable Claude accounts, OpenCode rotates across them using an array of folders in `settings.configDir` once an account hits its cap. Don't put an individual subscription behind a shared team OpenCode server, because Anthropic's plans assume ordinary single-user use. Teams sharing a server should bill through API keys or cloud providers.
 
 ### What is the OpenCode equivalent of CLAUDE.md?
 
-`AGENTS.md` is OpenCode's standard project-instruction file. V2 also reads `CLAUDE.md` in a directory without `AGENTS.md`, unless that compatibility behavior is disabled.
+`AGENTS.md` is OpenCode's standard instruction file, both per directory and globally at `~/.config/opencode/AGENTS.md`. When that global file isn't there, OpenCode falls back to `~/.claude/CLAUDE.md`. Set `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` to skip `CLAUDE.md` fallback completely, or `OPENCODE_DISABLE_CLAUDE_CODE=1` to skip `.claude` skills as well. On Claude Code v2.1.285+, you can also persist `claude-md-and-agents-md` in `~/.claude/settings.json` under `cc-plugin-agents-md@builtin` so both files always load together.
 
 ### How much does OpenCode cost compared with Claude Code?
 
-OpenCode is free to install, and the model provider determines the bill. Go costs $10 a month and Go Plus $40. Claude Pro costs $20 a month with Claude Code included. Claude Agent uses your existing Claude plan, so that route does not require a separate Go subscription.
+OpenCode itself is free to install. Go is $10/month, Go Plus is $40/month, and Go Teams is $20/member/month billed monthly only. Discounts on 3-, 6-, or 12-month terms drop Go to $9/month and Go Plus to $36/month yearly. Claude Pro is $20/month ($17/month billed yearly), Max is $100/month, and Ultra is $200/month, with Max and Ultra including matching monthly Claude Platform API credits. Claude Team starts at $20/seat/month billed annually ($25 monthly), and local Ollama models carry no API fees.
 
 ### What changes in OpenCode V2 for Claude Code users?
 
-V2 changes permission configuration and requires porting V1 plugins. Its instruction-file fallback is selected per directory, and outside-project access is allowed by default.
+OpenCode V2 renames key permission config and action names (`permission` to `permissions`, `bash` to `shell`, and `task` to `subagent`) and requires porting V1 plugins to `Plugin.define` and `setup(ctx)`. V2 also allows `external_directory` access out of the box, so add an `external_directory` rule set to `ask` if you want Claude Code-style prompts before touching files outside your repo.
 
 ### OpenCode Desktop vs Claude Desktop: what is different?
 
-OpenCode Desktop gives you OpenCode's provider choices. Claude Desktop's Code tab runs Claude Code with Claude models. The terminal tools split the same way.
+Provider choice is the core difference. OpenCode Desktop connects to any configured provider, and Claude Desktop's Code tab runs Claude Code on Claude models. OpenCode Desktop ships native macOS, Windows, and Linux builds, and `opencode pair` opens that server in a browser tab, with `--remote` for off-machine access. Claude Desktop puts Code beside regular Claude chat and Cowork, with built-in diff views, app previews, and cloud session handoff under one Anthropic login.
 
 ## Use OpenCode and Claude Code Together with Your Team
 
-When you keep both tools, Alook gives your team one shared channel to talk through the work. For [multi agent collaboration](https://alook.ai), bring an [OpenCode bot](/agents/opencode) and a [Claude Code bot](/agents/claude-code) into that channel, decide who owns each task, and review their changes together. Follow our [OpenCode and Claude Code setup tutorial](/tutorials/opencode-and-claude-code) to connect both tools and start a shared conversation.
+Side-by-side setups work well across a team. One teammate connects an [OpenCode bot](/agents/opencode) on their machine for multi-provider reviews. Another brings a [Claude Code bot](/agents/claude-code) from theirs for heavy Claude edits. Alook puts those local agents and your teammates into one shared channel for [multi agent collaboration](https://alook.ai), so everyone sees the handoffs without pasting logs across chats. Follow our [OpenCode and Claude Code setup tutorial](/tutorials/opencode-and-claude-code) to wire both bots into one room.
 
 </div>
