@@ -7,6 +7,8 @@
     "skipLibCheck": true,
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/agent-driver.tsbuildinfo",
     "types": ["node", "vitest/globals"]
   },
   "include": ["src/**/*.ts"]

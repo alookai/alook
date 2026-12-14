@@ -14,7 +14,8 @@
       "node"
     ],
     "plugins": [],
-    "incremental": false,
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/storybook.tsbuildinfo",
     "allowImportingTsExtensions": true
   },
   "include": [

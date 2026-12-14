@@ -2,7 +2,8 @@
   "extends": "../tsconfig.json",
   "compilerOptions": {
     "allowJs": false,
-    "incremental": false,
+    "incremental": true,
+    "tsBuildInfoFile": "../node_modules/.cache/tsc/auth.tsbuildinfo",
     "lib": ["DOM", "ES2024"],
     "plugins": [],
     "types": ["node"]
