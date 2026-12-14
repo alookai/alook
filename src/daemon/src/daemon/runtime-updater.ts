@@ -163,12 +163,13 @@ export function resolveAllowlistedUpdateSpawnSpec(
     errorCode: "update_not_supported",
     errorMessage: `Automatic update is not supported for ${runtimeId} (${install.installMethod}).`,
   });
+  const platform = options.platform ?? process.platform;
   if (install.updateCapability !== "supported") return unsupported();
 
   if (install.installMethod === "brew") {
     const target = ALLOWED_BREW[runtimeId];
     if (!target) return unsupported();
-    const file = (options.resolveBrewCommand ?? (() => resolveBrewCommand({ platform: options.platform })))();
+    const file = (options.resolveBrewCommand ?? (() => resolveBrewCommand({ platform })))();
     return { ok: true, spec: { file, args: ["upgrade", target] } };
   }
   if (install.installMethod === "pnpm" || install.installMethod === "npm") {
@@ -177,7 +178,7 @@ export function resolveAllowlistedUpdateSpawnSpec(
     try {
       const launch = install.installMethod === "npm"
         ? options.resolveNpmCommand()
-        : (options.resolvePnpmCommand ?? (() => resolvePnpmLaunchCommand({ platform: options.platform })))();
+        : (options.resolvePnpmCommand ?? (() => resolvePnpmLaunchCommand({ platform })))();
       const args = install.installMethod === "npm"
         ? ["install", "-g", "--no-audit", "--no-fund", `${pkg}@latest`]
         : ["add", "-g", `${pkg}@latest`];
@@ -194,7 +195,7 @@ export function resolveAllowlistedUpdateSpawnSpec(
     const args = ALLOWED_NATIVE[runtimeId];
     const file = install.executablePath;
     const isAbs = file ? (path.posix.isAbsolute(file) || path.win32.isAbsolute(file)) : false;
-    const isWinShim = options.platform === "win32" && Boolean(file && /\.(?:cmd|bat)$/i.test(file));
+    const isWinShim = platform === "win32" && Boolean(file && /\.(?:cmd|bat)$/i.test(file));
     return args && file && isAbs && !isWinShim ? { ok: true, spec: { file, args } } : unsupported();
   }
   return unsupported();

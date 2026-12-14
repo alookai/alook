@@ -90,6 +90,36 @@ function hasExpectedNpmPackage(filePath: string, expectedPkg: string): boolean {
   return idx !== -1 && (normalized[idx + needle.length] === undefined || normalized[idx + needle.length] === "/");
 }
 
+function extractPosixPnpmWrapperTargets(
+  wrapperPath: string,
+  readFileSyncFn?: (filePath: string, enc: "utf8") => string,
+): string[] {
+  let content: string;
+  try {
+    if (readFileSyncFn) {
+      content = readFileSyncFn(wrapperPath, "utf8").slice(0, 4_096);
+    } else {
+      const stat = fs.statSync(wrapperPath);
+      if (!stat.isFile() || stat.size > 32_768) return [];
+      content = fs.readFileSync(wrapperPath, "utf8").slice(0, 4_096);
+    }
+  } catch {
+    return [];
+  }
+  if (!content.startsWith("#!")) return [];
+  const dir = path.posix.dirname(wrapperPath);
+  const out = new Set<string>();
+  const re = /"(?:\$basedir|\$\{basedir\})\/([^"]+)"|(?:\$basedir|\$\{basedir\})\/([^\s"';`]+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(content)) !== null) {
+    const rel = (match[1] ?? match[2] ?? "").replace(/^\/+/, "");
+    if (rel && /(?:^|\/)node_modules\//i.test(rel)) {
+      out.add(path.posix.resolve(dir, rel));
+    }
+  }
+  return [...out];
+}
+
 export function detectInstallMethod(
   backendId: BuiltinBackendId,
   execPath: string | null,
@@ -126,12 +156,17 @@ export function detectInstallMethod(
     }
   }
 
-  const matchesExpectedPkg = targets.some((t) => hasExpectedNpmPackage(t, expectedPkg));
   const pnpmHome = env.PNPM_HOME?.trim();
   const inPnpm =
     (Boolean(pnpmHome)
       && (isInside(execPath, pnpmHome!, platform) || targets.some((t) => isInside(t, pnpmHome!, platform))))
     || [execPath, ...targets].some((p) => PNPM_GLOBAL_RE.test(toSlash(p)));
+  if (platform !== "win32" && inPnpm && !targets.some((t) => hasExpectedNpmPackage(t, expectedPkg))) {
+    for (const wrapperTarget of extractPosixPnpmWrapperTargets(resolved, opts.readFileSync)) {
+      try { targets.push(realpathFn(wrapperTarget)); } catch { /* ignore dangling wrapper target */ }
+    }
+  }
+  const matchesExpectedPkg = targets.some((t) => hasExpectedNpmPackage(t, expectedPkg));
 
   if (inPnpm && matchesExpectedPkg) return { installMethod: "pnpm", updateCapability: "supported" };
   if (matchesExpectedPkg) {

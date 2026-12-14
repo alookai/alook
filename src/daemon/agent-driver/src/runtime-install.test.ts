@@ -93,7 +93,36 @@ describe("detectInstallMethod", () => {
         homeDir: "C:\\Users\\dev",
         realpathSync: (p) => p,
         readFileSync: () =>
-          '@echo off\r\n"%~dp0\\global\\5\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\cli.js" %*\r\n',
+          '@echo off\r\n"%dp0%\\global\\5\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\cli.js" %*\r\n',
+      }),
+    ).toEqual({
+      installMethod: "pnpm",
+      updateCapability: "supported",
+    });
+    expect(
+      detectInstallMethod("codex-cli", "C:\\Users\\dev\\AppData\\Roaming\\npm\\codex.cmd", {
+        platform: "win32",
+        homeDir: "C:\\Users\\dev",
+        nodePath: "C:\\Program Files\\nodejs\\node.exe",
+        realpathSync: (p) => p,
+        readFileSync: () =>
+          '@ECHO off\r\n"%dp0%\\node.exe" "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n',
+      }),
+    ).toEqual({
+      installMethod: "npm",
+      updateCapability: "supported",
+    });
+    expect(
+      detectInstallMethod("codex-cli", "/Users/dev/Library/pnpm/codex", {
+        platform: "darwin",
+        homeDir: "/Users/dev",
+        realpathSync: (p) => p,
+        readFileSync: () =>
+          [
+            "#!/bin/sh",
+            'basedir=$(dirname "$(echo "$0" | sed -e \'s,\\\\,/,g\')")',
+            'exec node "$basedir/global/5/node_modules/@openai/codex/bin/codex.js" "$@"',
+          ].join("\n"),
       }),
     ).toEqual({
       installMethod: "pnpm",

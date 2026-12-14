@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, it, expect, vi } from "vitest";
 import { execFileSync } from "child_process";
 import {
+  extractWindowsShimTargets,
   resolveCommandOnPath,
   resolveClaudeCommand,
   resolveSpawnSpec,
@@ -434,5 +435,26 @@ describe("Windows shim paths with spaces", () => {
     vi.mocked(execFileSync).mockReturnValue("provider/model\n");
     expect(probeCommandOutput(command, ["models", "--pure"], "win32")).toEqual({ ok: true, output: "provider/model\n" });
     expect(vi.mocked(execFileSync).mock.calls.at(-1)?.[0]).toBe(`"${command}"`);
+  });
+
+  it("extracts Windows npm/pnpm shim targets using both %dp0% and %~dp0 syntax", () => {
+    const shimBody = [
+      "@ECHO off",
+      "GOTO start",
+      ":find_dp0",
+      "SET dp0=%~dp0",
+      "EXIT /b",
+      ":start",
+      'IF EXIST "%dp0%\\node.exe" (',
+      '  "%dp0%\\node.exe"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*',
+      ") ELSE (",
+      '  node  "%~dp0\\node_modules\\@openai\\codex\\bin\\codex.js" %*',
+      ")",
+    ].join("\r\n");
+
+    expect(extractWindowsShimTargets(command, () => shimBody)).toEqual([
+      "C:\\Users\\Alook User\\AppData\\Roaming\\npm\\node.exe",
+      "C:\\Users\\Alook User\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\bin\\codex.js",
+    ]);
   });
 });
