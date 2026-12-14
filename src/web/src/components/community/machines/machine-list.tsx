@@ -1,8 +1,7 @@
 "use client"
-import "./guide-me-avatar-motion.css"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
-import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { getCommunityRuntime, useCommunityRuntime } from "@/stores/community/runtime"
+import { useAtom, useCreateAtom } from "@tanstack/react-store"
+import { getCommunityRuntime } from "@/stores/community/runtime"
 
 
 import { useCallback, useEffect, useRef, type ReactNode } from "react"
@@ -26,17 +25,12 @@ import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { getErrorMessage } from "@/lib/api/client"
 import { fetchLatestDaemonVersion } from "@/lib/api/config"
-import { getAppMode } from "@/lib/utils"
+import { cn, getAppMode } from "@/lib/utils"
 import { machineName } from "@/lib/community/bots/machine-name"
 import { MachineCard, MachineCardFrame } from "./machine-card"
 import { MachineRefreshDialog } from "./machine-refresh-dialog"
-import dynamic from "next/dynamic"
 import { PairMachineSheet, type PairMachineSheetMode } from "./pair-machine-sheet"
-
-const ConnectTile = dynamic(
-  () => import("@/components/community/onboarding-tiles/connect-tile").then((m) => m.ConnectTile),
-  { loading: () => null },
-)
+import { CommunityOnboardingForm } from "@/components/community/onboarding/community-onboarding-form"
 import { replaceMachines } from "@/lib/community/bots/machines"
 import { useMachines, machinesQueryFn } from "@/hooks/community/use-machines"
 import { captureMachinesPublication, publishMachines } from "@/lib/community/bots/machines"
@@ -44,13 +38,9 @@ import { useBots } from "@/hooks/community/use-bots"
 import { useAcceptedMachinePairing } from "@/stores/community"
 import { communityKeys } from "@/lib/query-keys"
 import { tid } from "@/lib/community/testids"
-import {
-  startCommunityOnboarding,
-  useCommunityOnboarding,
-} from "@/lib/community-onboarding"
+import { useCommunityOnboarding } from "@/lib/community-onboarding"
 import { removeCommunityParam } from "@/lib/community/navigation/community-route"
 import { MachineCapacityUsage, MachineLimitDialog } from "./machine-capacity"
-import { GuideMeAvatarMotion } from "./guide-me-avatar-motion"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 
@@ -165,7 +155,6 @@ export function MachineUpdateDialog({
 
 export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const { router, searchParams, routeCommitted } = useCommunityModuleLocation()
-  const communityRuntime = useCommunityRuntime()
   const queryClient = useQueryClient()
   const origin = useCommunityMutationOrigin()
   const source = useCommunityViewSource("machine-list")
@@ -199,9 +188,6 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const confirmUpdate = machines.find((machine) => machine.id === updateMachineId) ?? null
   const setConfirmDelete = (machine: MachineSummary | null) => setDeleteMachineId(machine?.id ?? null)
   const setConfirmUpdate = (machine: MachineSummary | null) => setUpdateMachineId(machine?.id ?? null)
-  const [guideAvatarSeed, setGuideAvatarSeed] = useAtom(useCreateAtom("alook-guide"))
-  const [guideIntroActive, setGuideIntroActive] = useAtom(useCreateAtom(true))
-  const emptyStageRef = useRef<HTMLDivElement>(null)
   const onboardingState = useCommunityOnboarding()
   const controllerMode = getAppMode()
   const versionQuery = useQuery({ queryKey: ["community", "latest-daemon-version"], enabled: controllerMode !== "dev",
@@ -221,11 +207,6 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       origin.assert(token)
     },
   })
-
-  useEffect(() => {
-    setGuideAvatarSeed(`alook-guide-${crypto.randomUUID()}`)
-  }, [setGuideAvatarSeed])
-
 
   useEffect(() => {
     if (!pairOpen || !pendingTokenId || acceptedPairing?.tokenId !== pendingTokenId) return
@@ -339,10 +320,6 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     }
   }
 
-  const finishGuideIntro = useCallback(() => {
-    setGuideIntroActive(false)
-  }, [setGuideIntroActive])
-
   const botsToDelete = confirmDelete
     ? bots.filter((b) => b.machineId === confirmDelete.id)
     : []
@@ -380,113 +357,78 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     )
   }
 
-  if (machines.length === 0) {
-    return (
-      <div ref={contentRef} className="flex min-h-0 flex-1 flex-col">
-        {backBar}
-        <div ref={emptyStageRef} data-slot="empty-state" className="flex flex-1 flex-col items-center justify-center gap-4 p-12 text-center">
-          <div className="w-full max-w-70 overflow-hidden rounded-xl">
-            <div className="aspect-200/130 w-full">
-              <ConnectTile />
-            </div>
-          </div>
-          <div className="flex flex-col gap-1">
-            <h2 className="text-lg font-medium text-foreground">No machines yet</h2>
-            <p className="max-w-md text-sm text-muted-foreground">
-              Connect a machine and your bots run on it always-on — reach them from
-              your phone or anywhere, wherever you sign in.
-            </p>
-          </div>
-          {/* Room for the Guide me orbit: its avatar circles just outside the
-              button, so the row keeps clear of the copy above and the Connect
-              key beside it (QA #2). */}
-          <div className="mt-3 flex items-center gap-6">
-            <Button
-              data-onboarding-target="connect-machine"
-              data-testid={tid.machinePairOpen}
-              onClick={openPair}
-              disabled={capacityPending}
-            >
-              Connect a machine
-            </Button>
-            <span className="community-guide-me">
-              {onboardingState === null ? (
-                <GuideMeAvatarMotion
-                  seed={guideAvatarSeed}
-                  intro={guideIntroActive}
-                  stageRef={emptyStageRef}
-                  onIntroComplete={finishGuideIntro}
-                />
-              ) : null}
-              <Button
-                data-testid={tid.onboardingStart}
-                variant="ghost"
-                onClick={() => startCommunityOnboarding(communityRuntime)}
-              >
-                Guide me
-              </Button>
-            </span>
-          </div>
-          {usage}
-        </div>
-        {limitDialog}
-        <PairMachineSheet
-          onLimitReached={onLimitReached}
-          open={pairOpen}
-          onOpenChange={closePair}
-          pendingTokenId={pendingTokenId}
-          setPendingTokenId={handleSetPendingTokenId}
-          connectedHostname={connectedHostname}
-          daemonVersion={latestVersion}
-          mode={pairMode}
-        />
-      </div>
-    )
-  }
+  const isEmpty = machines.length === 0
+  const showOnboarding = isEmpty || onboardingState !== null
 
   return (
     <div ref={contentRef} className="flex min-h-0 flex-1 flex-col">
       {backBar}
-      <MachineListContent
-        heading={(
+      <ScrollArea
+        className="min-h-0 flex-1"
+        viewportClassName="scroll-fade-y scroll-fade-4"
+        contentClassName={isEmpty ? "flex min-h-full flex-col gap-6 px-4 py-4 sm:p-6" : "flex flex-col gap-6 p-6"}
+      >
+        <div data-slot="home-tab-column" className={cn(HOME_TAB_COLUMN_CLASS, "flex flex-col gap-6", isEmpty && "flex-1")}>
           <header data-slot="community-machines-heading" className={MACHINE_LIST_HEADING_CLASS}>
             <div data-slot="community-machines-heading-copy" className={MACHINE_LIST_HEADING_COPY_CLASS}>
               <h1 className={onBack ? "text-xl font-medium text-foreground max-sm:sr-only" : "text-xl font-medium text-foreground"}>Machines</h1>
               {usage}
             </div>
-            <div
-              data-slot="community-machines-heading-action"
-              data-onboarding-target="connect-machine"
-              className={MACHINE_LIST_HEADING_ACTION_CLASS}
-            >
-              <Button
-                data-testid={tid.machinePairOpen}
-                onClick={openPair}
-                disabled={capacityPending}
+            {!isEmpty ? (
+              <div
+                data-slot="community-machines-heading-action"
+                data-onboarding-target="connect-machine"
+                className={MACHINE_LIST_HEADING_ACTION_CLASS}
               >
-                Connect a machine
-              </Button>
-            </div>
+                <Button
+                  data-testid={tid.machinePairOpen}
+                  onClick={openPair}
+                  disabled={capacityPending}
+                >
+                  Connect a machine
+                </Button>
+              </div>
+            ) : null}
           </header>
-        )}
-        cards={machines.map((m) => (
-          <MachineCard
-            key={m.id}
-            machine={m}
-            onDelete={() => setConfirmDelete(m)}
-            onReconnect={() => openReconnect(m)}
-            onStop={isPresenceOnline(m.status) ? () => setStopMachineId(m.id) : undefined}
-            stopping={pendingCommands.get(m.id) === "stop"}
-            onRefresh={isPresenceOnline(m.status) ? () => setRefreshMachineId(m.id) : undefined}
-            refreshing={pendingCommands.get(m.id) === "refresh"}
-            onUpdate={
-              canUpdateMachine(m, latestVersion, controllerMode)
-                ? () => setConfirmUpdate(m)
-                : undefined
-            }
-          />
-        ))}
-      />
+
+          {!isEmpty ? (
+            <div className="flex flex-col gap-3">
+              {machines.map((m) => (
+                <MachineCard
+                  key={m.id}
+                  machine={m}
+                  onDelete={() => setConfirmDelete(m)}
+                  onReconnect={() => openReconnect(m)}
+                  onStop={isPresenceOnline(m.status) ? () => setStopMachineId(m.id) : undefined}
+                  stopping={pendingCommands.get(m.id) === "stop"}
+                  onRefresh={isPresenceOnline(m.status) ? () => setRefreshMachineId(m.id) : undefined}
+                  refreshing={pendingCommands.get(m.id) === "refresh"}
+                  onUpdate={
+                    canUpdateMachine(m, latestVersion, controllerMode)
+                      ? () => setConfirmUpdate(m)
+                      : undefined
+                  }
+                />
+              ))}
+            </div>
+          ) : null}
+
+          {showOnboarding ? (
+            <div
+              data-slot={isEmpty ? "empty-state" : "onboarding-inline-banner"}
+              className={cn(
+                "flex w-full min-w-0 justify-center",
+                isEmpty ? "my-auto py-2 sm:py-4" : "pt-2 pb-4",
+              )}
+            >
+              <CommunityOnboardingForm
+                embedded={isEmpty}
+                onLimitReached={onLimitReached}
+              />
+            </div>
+          ) : null}
+        </div>
+      </ScrollArea>
       {limitDialog}
       <PairMachineSheet
         onLimitReached={onLimitReached}

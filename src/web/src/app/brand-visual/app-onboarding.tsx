@@ -146,12 +146,23 @@ function TileSlot({ children }: { children: ReactNode }) {
  * real setup surface before it mounts those steps. */
 const SAFE_STAGES = new Set(["harness", "model"])
 
-function BoardOnboardingForm() {
+function BoardOnboardingGuard() {
   const runtime = useCommunityRuntime()
   const state = useCommunityOnboarding()
   const safe = state ? SAFE_STAGES.has(state.stage) : true
   useEffect(() => { if (!safe) skipCommunityOnboarding(runtime) }, [safe, runtime])
-  return safe ? <CommunityOnboardingForm /> : null
+  return null
+}
+
+function BoardOnboardingForm() {
+  const state = useCommunityOnboarding()
+  const safe = state ? SAFE_STAGES.has(state.stage) : true
+  return (
+    <>
+      <BoardOnboardingGuard />
+      {safe ? <CommunityOnboardingForm /> : null}
+    </>
+  )
 }
 
 function OnboardingShellLaunchers() {
@@ -362,9 +373,9 @@ function MachineSpecimens() {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div style={grid}>
-        <Specimen label="No machines yet" note="Real MachineList, empty; Guide me opens setup">
-          <div style={contained(520)}>
-            <Scope capacity={FREE_CAPACITY}><MachineList /><BoardOnboardingForm /></Scope>
+        <Specimen label="No machines yet" note="Real MachineList with in-place onboarding">
+          <div style={contained(640)}>
+            <Scope capacity={FREE_CAPACITY}><MachineList /><BoardOnboardingGuard /></Scope>
           </div>
         </Specimen>
         <Specimen label="Machine list loading" note="MachineListSkeleton">

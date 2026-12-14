@@ -1378,8 +1378,8 @@ test("a real empty machine list is usable before optional observations or bots r
     const list = await listResponse
     expect(list.status()).toBe(200)
     expect(await list.json()).toMatchObject({ machines: [] })
-    await expect(page.getByRole("heading", { name: "No machines yet", exact: true })).toBeVisible()
-    await expect(page.getByTestId(tid.machinePairOpen)).toBeVisible()
+    await expect(page.getByRole("heading", { name: "Connect your first computer", exact: true })).toBeVisible()
+    await expect(page.getByTestId(tid.onboardingSurface)).toBeVisible()
     await expect(page.getByTestId(tid.pendingMain("machines"))).toHaveCount(0)
     const delivered = page.waitForResponse(response => optional(new URL(response.url())))
     releaseOptional()
@@ -1388,7 +1388,7 @@ test("a real empty machine list is usable before optional observations or bots r
     expect(await actualOptional.json()).toMatchObject({ machineCapacity: { ownedCount: 0 } })
     await expect.poll(() => statuses.length).toBeGreaterThan(0)
     expect(statuses.every(status => status === 200)).toBe(true)
-    await expect(page.getByRole("heading", { name: "No machines yet", exact: true })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "Connect your first computer", exact: true })).toBeVisible()
     await testInfo.attach("machine-empty-primary", { body: JSON.stringify({ listStatus: list.status(), machines: [], optionalStatuses: statuses }), contentType: "application/json" })
   } finally {
     releaseOptional()
@@ -1551,7 +1551,7 @@ test("real machine status, removal and creation retire an older list response", 
     await held.close()
     await expect(page.getByText(second.hostname, { exact: true })).toHaveCount(1)
     await expect(page.getByText(first.hostname, { exact: true })).toHaveCount(0)
-    await expect(page.getByRole("heading", { name: "No machines yet", exact: true })).toHaveCount(0)
+    await expect(page.getByRole("heading", { name: "Connect your first computer", exact: true })).toHaveCount(0)
     await testInfo.attach("real-machine-ws-before-old-list", { body: JSON.stringify({ originalIds: original.machines.map(machine => machine.id), currentIds: [second.machineId], originalRequestAborted: held.aborted(), heartbeatAcks: connection.heartbeatAcks(), events: proxy.frames.filter(frame => frame.type.startsWith("community:machine.")).map(frame => ({ type: frame.type, machineId: frame.machineId ?? (frame.machine as { id?: string } | undefined)?.id, status: frame.status ?? (frame.machine as { status?: string } | undefined)?.status, daemonVersion: (frame.machine as { daemonVersion?: string } | undefined)?.daemonVersion })) }), contentType: "application/json" })
   } finally { await held.close() }
 })
