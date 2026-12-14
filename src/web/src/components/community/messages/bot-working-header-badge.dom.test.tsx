@@ -4,7 +4,7 @@ import { QueryClient } from "@tanstack/react-query"
 import { act, fireEvent, screen } from "@/test/react-dom-harness"
 import { renderCommunity as renderDom } from "@/test/community-owner-harness"
 import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
-import { CommunityDbProvider } from "@/lib/community-db/projections"
+import { CommunityDbProvider, useDmProjection } from "@/lib/community-db/projections"
 import { writeCommunityCollectionChanges } from "@/lib/community-db/write"
 import { tid } from "@/lib/community/testids"
 import { Message } from "./message"
@@ -497,7 +497,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(renderCount).toBe(1)
   })
 
-  it("keeps a single ws subscription per owned running bot row and zero ws subscriptions for human DM rows", () => {
+  it("keeps zero ws-store and profile live-query subscriptions for human DM rows and header, and single-hook subscriptions per owned running bot row", () => {
     const { registry } = createRegistryWithBot({
       viewerId: "u_owner",
       ownerId: "u_owner",
@@ -526,6 +526,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     const botDm: DM = {
       id: "dm_evan",
       userId: "bot_evan",
+      peerKind: "bot",
       name: "Evan You",
       discriminator: "6524",
       avatar: "E",
@@ -536,6 +537,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     const humanDm: DM = {
       id: "dm_maya",
       userId: "u_human",
+      peerKind: "human",
       name: "Maya",
       discriminator: "2048",
       avatar: "M",
@@ -544,7 +546,8 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
       preview: "Human preview",
     }
 
-    const subscribeSpy = vi.spyOn(registry.runtime.ws, "subscribe")
+    const wsSubscribeSpy = vi.spyOn(registry.runtime.ws, "subscribe")
+    const profileSubscribeSpy = vi.spyOn(registry.collections.profiles, "subscribeChanges")
     const humanOnly = renderDom(
       <CommunityDbProvider registry={registry}>
         <DmSidebar
@@ -553,12 +556,17 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
           onPickDm={vi.fn()}
           onShowFriends={vi.fn()}
         />
+        <DmHeader dm={humanDm} titleState="ready" />
       </CommunityDbProvider>,
     )
-    const humanSubscriptions = subscribeSpy.mock.calls.length
+    const humanSubscriptions = wsSubscribeSpy.mock.calls.length
+    const humanProfileSubscriptions = profileSubscribeSpy.mock.calls.length
+    expect(humanSubscriptions).toBe(0)
+    expect(humanProfileSubscriptions).toBe(0)
     humanOnly.unmount()
 
-    subscribeSpy.mockClear()
+    wsSubscribeSpy.mockClear()
+    profileSubscribeSpy.mockClear()
     const botAndHuman = renderDom(
       <CommunityDbProvider registry={registry}>
         <DmSidebar
@@ -570,11 +578,11 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
       </CommunityDbProvider>,
     )
 
-    // Adding an owned running bot row adds exactly one extra ws subscription
-    // (the single useCanonicalBotClones call in DmSidebarRow, with zero double
-    // subscription from a nested BotWorkingBadge).
-    const addedForRunningBot = subscribeSpy.mock.calls.length - humanSubscriptions
-    expect(addedForRunningBot).toBe(humanSubscriptions + 1)
+    // Owned running bot row attaches exactly one profile live-query subscription and two ws-store
+    // subscriptions (profile presence/activity + bot clones) from DmSidebarRow's single
+    // useBotWorkingBadgeState call — zero double subscription from a nested BotWorkingBadge.
+    expect(profileSubscribeSpy.mock.calls.length).toBe(1)
+    expect(wsSubscribeSpy.mock.calls.length).toBe(2)
 
     // Expanding and collapsing the owner bot folder leaves the sibling human DM row intact.
     const toggle = botAndHuman.getByTestId(tid.dmBotTasksToggle("bot_evan"))
@@ -583,5 +591,63 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(botAndHuman.getByTestId(tid.dmRow("dm_maya"))).toHaveTextContent("Human preview")
     fireEvent.click(toggle)
     expect(botAndHuman.queryByTestId(tid.dmBotTasksFolder("bot_evan"))).toBeNull()
+  })
+
+  it("exposes peerKind from useDmProjection for 1:1 human and bot DMs", () => {
+    const { registry } = createRegistryWithBot({
+      viewerId: "u_owner",
+      ownerId: "u_owner",
+      working: false,
+    })
+    writeCommunityCollectionChanges(registry, "profiles", [{
+      id: "u_human",
+      name: "Maya",
+      discriminator: "2048",
+      avatar: null,
+      avatarVersion: 1,
+      statusEmoji: null,
+      statusText: null,
+      kind: "human",
+      presence: "online",
+    }])
+    const baseDmChannel = {
+      type: "dm" as const,
+      serverId: null,
+      categoryId: null,
+      name: null,
+      topic: "",
+      parentChannelId: null,
+      parentMessageId: null,
+      creatorId: null,
+      position: 0,
+      archived: false,
+      createdAt: "2026-12-13T10:00:00.000Z",
+      messageCount: 0,
+      muted: false,
+      tags: [] as string[],
+      pending: false,
+    }
+    writeCommunityCollectionChanges(registry, "channels", [
+      { ...baseDmChannel, id: "dm_evan", preview: "Bot hi", lastMessageAt: "2026-12-13T10:02:00.000Z" },
+      { ...baseDmChannel, id: "dm_maya", preview: "Human hi", lastMessageAt: "2026-12-13T10:01:00.000Z" },
+    ])
+    writeCommunityCollectionChanges(registry, "channelMemberships", [
+      { id: "dm_evan:bot_evan:access", channelId: "dm_evan", userId: "bot_evan", relation: "access", source: "explicit" },
+      { id: "dm_maya:u_human:access", channelId: "dm_maya", userId: "u_human", relation: "access", source: "explicit" },
+    ])
+
+    let projectedDms: DM[] | undefined
+    function Probe() {
+      projectedDms = useDmProjection()
+      return null
+    }
+    renderDom(
+      <CommunityDbProvider registry={registry}>
+        <Probe />
+      </CommunityDbProvider>,
+    )
+
+    expect(projectedDms?.find((dm) => dm.id === "dm_evan")?.peerKind).toBe("bot")
+    expect(projectedDms?.find((dm) => dm.id === "dm_maya")?.peerKind).toBe("human")
   })
 })

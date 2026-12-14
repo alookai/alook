@@ -16,10 +16,11 @@ import {
   type CommunityDeliverySocketResult,
   type CommunityDeliveryCancellation,
 } from "../community-delivery-receipt"
-import type {
-  CommunityMachineConnectionState,
-  ConnectionState,
-  WsDurableContext,
+import {
+  MAX_OWNED_BOT_CLONES_ENTRIES,
+  type CommunityMachineConnectionState,
+  type ConnectionState,
+  type WsDurableContext,
 } from "./internal"
 import {
   FOCUS_RENEW_INTERVAL_MS,
@@ -50,6 +51,7 @@ import {
 } from "./community-delivery-state"
 import { canDeliverCommunityContent } from "../community-content-access"
 import { handleUserAgentInterrupt } from "./agent-interrupt"
+import { setBoundedMapEntry } from "./bounded-map"
 
 const USER_SESSION_CHECK_INTERVAL_MS = 60_000
 
@@ -252,7 +254,12 @@ export async function handleUserFetch(
           if (areBotClonesEqual(existing, event.event.clones)) {
             return jsonResponse({ sent: 0 }, 200)
           }
-          clonesByBotId.set(event.event.botId, event.event.clones)
+          setBoundedMapEntry(
+            clonesByBotId,
+            event.event.botId,
+            event.event.clones,
+            MAX_OWNED_BOT_CLONES_ENTRIES,
+          )
         }
       }
     }

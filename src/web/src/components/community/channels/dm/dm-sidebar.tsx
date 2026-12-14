@@ -69,9 +69,10 @@ const DmSidebarRow = memo(function DmSidebarRow({
   const handleActivate = useCallback(() => onPickDm(dm.id), [dm.id, onPickDm])
   const handleTogglePin = useCallback(() => onTogglePinDm?.(dm), [dm, onTogglePinDm])
   const previewText = dm.preview || ""
-  const botBadgeState = useBotWorkingBadgeState(!isGroup && !isBlocked ? dm.userId : null)
-  const showBotWorkingBadge = !isGroup && !isBlocked && Boolean(dm.userId) && botBadgeState.isWorking
-  const canExpandTasks = !isGroup && !isBlocked && Boolean(dm.userId) && botBadgeState.ownedByViewer && botBadgeState.tasks.length > 0
+  const botPeerUserId = !isGroup && !isBlocked && dm.peerKind !== "human" ? dm.userId : null
+  const botBadgeState = useBotWorkingBadgeState(botPeerUserId)
+  const showBotWorkingBadge = Boolean(botPeerUserId) && botBadgeState.isWorking
+  const canExpandTasks = Boolean(botPeerUserId) && botBadgeState.ownedByViewer && botBadgeState.tasks.length > 0
   const [tasksExpanded, setTasksExpanded] = useState(false)
   const isTasksExpanded = canExpandTasks && tasksExpanded
 

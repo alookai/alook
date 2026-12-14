@@ -7,6 +7,7 @@ import type { WorkMachineState } from "./machine-work"
 
 export const COMMUNITY_DELIVERY_PROGRESS_LIMIT = 64
 export const COMMUNITY_CONNECTION_STATE_JSON_MAX_BYTES = 12 * 1024
+export const MAX_OWNED_BOT_CLONES_ENTRIES = 64
 
 export type CompactCommunityDeliveryProgress = [
   operationId: string,

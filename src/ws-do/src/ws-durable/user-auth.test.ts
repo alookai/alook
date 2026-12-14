@@ -11,7 +11,7 @@ import { createMockWebSocket } from "../__mocks__/cf"
 import { handleUpgrade } from "../routes/upgrade"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
 import type { CommunityDeliveryReceipt } from "../community-delivery-receipt"
-import { COMMUNITY_CONNECTION_STATE_JSON_MAX_BYTES } from "./internal"
+import { COMMUNITY_CONNECTION_STATE_JSON_MAX_BYTES, MAX_OWNED_BOT_CLONES_ENTRIES } from "./internal"
 import {
   CFResponse,
   cleanupHarness,
@@ -1565,5 +1565,60 @@ describe("current socket frame version admission", () => {
     expect(ws.send).toHaveBeenCalledTimes(3)
     await expect((await postBroadcast({ ...base, clones: [] })).json()).resolves.toEqual({ sent: 0 })
     expect(ws.send).toHaveBeenCalledTimes(3)
+  })
+
+  it("bounds ownedBotClonesByBotId to MAX_OWNED_BOT_CLONES_ENTRIES by evicting oldest bots on overflow", async () => {
+    const { durable, getWebSockets } = createDO()
+    getWebSockets.mockReturnValue([])
+
+    const overflow = 5
+    const total = MAX_OWNED_BOT_CLONES_ENTRIES + overflow
+    for (let i = 0; i < total; i += 1) {
+      const res = await durable.fetch(new Request("http://internal/community-broadcast", {
+        method: "POST",
+        headers: {
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          [INTERNAL_USER_TARGET_HEADER]: "u_owner",
+        },
+        body: JSON.stringify({
+          type: "community:bot.clones_update",
+          botId: `bot_${i}`,
+          clones: [{
+            id: `c_${String(i).padStart(16, "0")}`,
+            purpose: `Task ${i}`,
+            status: "working",
+            createdAt: "2026-12-13T10:00:00.000Z",
+          }],
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+        }),
+      }))
+      expect(res.status).toBe(200)
+    }
+
+    mockGetValidSessionWithIdentity.mockResolvedValue({
+      userId: "u_owner",
+      name: "gus",
+      discriminator: "1813",
+    })
+    const ws = createMockWebSocket()
+    ws.serializeAttachment({ type: "user", userId: "", targetUserId: "u_owner", authenticated: false })
+    getWebSockets.mockReturnValue([ws])
+    await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify({
+      type: "auth",
+      token: "valid-token",
+      communityContract: BUSINESS_SCHEMA_VERSION,
+    }))
+
+    const hydratedBotIds = (ws.send as ReturnType<typeof vi.fn>).mock.calls
+      .map(([raw]) => JSON.parse(String(raw)) as { type?: string; botId?: string })
+      .filter((frame) => frame.type === "community:bot.clones_update")
+      .map((frame) => frame.botId)
+
+    expect(hydratedBotIds).toHaveLength(MAX_OWNED_BOT_CLONES_ENTRIES)
+    for (let i = 0; i < overflow; i += 1) {
+      expect(hydratedBotIds).not.toContain(`bot_${i}`)
+    }
+    expect(hydratedBotIds[0]).toBe(`bot_${overflow}`)
+    expect(hydratedBotIds[hydratedBotIds.length - 1]).toBe(`bot_${total - 1}`)
   })
 })

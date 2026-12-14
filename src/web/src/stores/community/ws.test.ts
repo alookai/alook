@@ -208,6 +208,44 @@ describe("useCommunityWsStore", () => {
       unsub.unsubscribe()
     }
   })
+
+  it("clears stale botClonesById on markAccessDisconnected while preserving empty map reference as a no-op", () => {
+    nativeStore.actions.markAccessConnected()
+    const emptyBefore = nativeStore.get().botClonesById
+    expect(emptyBefore.size).toBe(0)
+
+    // When botClonesById is already empty, disconnect preserves its reference (no wasted Map allocation)
+    nativeStore.actions.markAccessDisconnected()
+    expect(nativeStore.get().accessConnected).toBe(false)
+    expect(nativeStore.get().botClonesById).toBe(emptyBefore)
+
+    // Repeated disconnect when already disconnected and empty is a strict no-op
+    let notifications = 0
+    const unsub = nativeStore.subscribe(() => {
+      notifications += 1
+    })
+    try {
+      nativeStore.actions.markAccessDisconnected()
+      expect(notifications).toBe(0)
+      expect(nativeStore.get().botClonesById).toBe(emptyBefore)
+    } finally {
+      unsub.unsubscribe()
+    }
+
+    // Populated clones are cleared on disconnect so stale Working · N never survives a transport gap
+    nativeStore.actions.markAccessConnected()
+    nativeStore.actions.setBotClones("bot_1", [{
+      id: "c_0123456789abcdef",
+      purpose: "Stale across disconnect",
+      status: "working",
+      createdAt: "2026-12-13T10:00:00.000Z",
+    }])
+    expect(nativeStore.get().botClonesById.size).toBe(1)
+
+    nativeStore.actions.markAccessDisconnected()
+    expect(nativeStore.get().accessConnected).toBe(false)
+    expect(nativeStore.get().botClonesById.size).toBe(0)
+  })
 })
 
 describe("current scoped denial facts",()=>{

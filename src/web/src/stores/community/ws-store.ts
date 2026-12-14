@@ -470,8 +470,12 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
 
   markAccessDisconnected: () => {
     const state = get()
-    if (!state.accessConnected) return
-    setState((state) => ({ ...state, ...{ accessConnected: false } }))
+    if (!state.accessConnected && state.botClonesById.size === 0) return
+    setState((state) => ({
+      ...state,
+      accessConnected: false,
+      botClonesById: state.botClonesById.size === 0 ? state.botClonesById : new Map(),
+    }))
   },
 
   markAccessConnected: () => setState((state) => ({ ...state, ...{ accessConnected: true } })),

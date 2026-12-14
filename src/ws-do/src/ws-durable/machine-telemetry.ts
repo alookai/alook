@@ -446,25 +446,15 @@ export async function handleActivityFrame(
     const effectiveClones = activeBinding.isActive ? validClones : []
     if (!context.telemetryCache?.shouldSkipClones(identity.machineId, agentId, effectiveClones, validClones.length)) {
       try {
-        const cachedOwner = context.telemetryCache?.getBotBindingWithOwner(identity.machineId, agentId, frameNowMs)
-        const ownerBinding = cachedOwner ?? await withD1Retry(
-          () => queries.communityBot.getBotBindingWithOwner(db, agentId),
-          { route: "ws-do:agent-activity-clones-owner" },
-        )
-        if (ownerBinding && ownerBinding.machineId === identity.machineId) {
-          if (!cachedOwner) {
-            context.telemetryCache?.setBotBindingWithOwner(identity.machineId, agentId, ownerBinding, frameNowMs)
-          }
-          const clones = effectiveClones.length > 0
-            ? await sanitizeCloneSnapshots(agentId, effectiveClones)
-            : []
-          await notifyUserDO(context, ownerBinding.ownerUserId, {
-            type: WS_EVENTS.BOT_CLONES_UPDATE,
-            botId: agentId,
-            clones,
-          }).catch(() => { })
-          context.telemetryCache?.recordClones(identity.machineId, agentId, effectiveClones)
-        }
+        const clones = effectiveClones.length > 0
+          ? await sanitizeCloneSnapshots(agentId, effectiveClones)
+          : []
+        await notifyUserDO(context, identity.userId, {
+          type: WS_EVENTS.BOT_CLONES_UPDATE,
+          botId: agentId,
+          clones,
+        }).catch(() => { })
+        context.telemetryCache?.recordClones(identity.machineId, agentId, effectiveClones)
       } catch (err) {
         context.log.warn("agent clones owner notify failed", { agentId, err: String(err) })
       }

@@ -205,6 +205,7 @@ const SHOWCASE_DMS: DM[] = [
   {
     id: "dm_evan",
     userId: "bot_evan",
+    peerKind: "bot",
     name: "Evan You",
     discriminator: "6524",
     avatar: "E",
@@ -215,6 +216,7 @@ const SHOWCASE_DMS: DM[] = [
   {
     id: "dm_idle",
     userId: "bot_idle",
+    peerKind: "bot",
     name: "Review Bot",
     discriminator: "4201",
     avatar: "R",
@@ -225,6 +227,7 @@ const SHOWCASE_DMS: DM[] = [
   {
     id: "dm_alli",
     userId: "bot_alli",
+    peerKind: "bot",
     name: "Alli",
     discriminator: "6011",
     avatar: "A",
@@ -235,6 +238,7 @@ const SHOWCASE_DMS: DM[] = [
   {
     id: "dm_maya",
     userId: "u_maya",
+    peerKind: "human",
     name: "Maya",
     discriminator: "2048",
     avatar: "M",
