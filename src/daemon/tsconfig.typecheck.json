@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "allowJs": false,
+    "rootDir": "src",
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/daemon-typecheck.tsbuildinfo"
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.test.ts"]
+}

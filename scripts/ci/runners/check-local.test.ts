@@ -234,6 +234,22 @@ describe("local canonical checks", () => {
       rmSync(join(fixture.root, webFile), { force: true })
       rmSync(join(fixture.root, "src/web/.oxlintrc.json"), { force: true })
       rmSync(join(fixture.root, "src/web/eslint.config.mjs"), { force: true })
+
+      const apiFile = "src/api/src/routes/sample.ts"
+      writeFileSync(join(fixture.root, "src/api/.oxlintrc.json"), "{}\n")
+      mkdirSync(dirname(join(fixture.root, apiFile)), { recursive: true })
+      writeFileSync(join(fixture.root, apiFile), "export const api = 1\n")
+      const oxlintOnlyCmds = localCheckCommands(buildExecutionPlan([], { forceFull: true }), {
+        fast: true,
+        changes: [{ status: "M", path: apiFile }],
+        root: fixture.root,
+      })
+      expect(oxlintOnlyCmds).toEqual([
+        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/api#typecheck"],
+        ["pnpm", "--dir", "src/api", "exec", "oxlint", "--type-aware", "--deny-warnings", "-c", ".oxlintrc.json", "src/routes/sample.ts"],
+      ])
+      rmSync(join(fixture.root, apiFile), { force: true })
+      rmSync(join(fixture.root, "src/api/.oxlintrc.json"), { force: true })
       const fullFastCmds = localCheckCommands(buildExecutionPlan([], { forceFull: true }), {
         fast: true,
         changes: [{ status: "M", path: ciScriptTest }],

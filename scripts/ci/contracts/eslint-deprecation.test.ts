@@ -35,21 +35,48 @@ const packages = [
     locations: [{ directory: "src", extension: ".test.ts" }],
   },
   {
-    name: "Daemon source tests, config and JavaScript tooling",
+    name: "Daemon source, tests, config and JavaScript tooling",
     path: "../../../src/daemon/",
     locations: [
+      { directory: "src", extension: ".ts" },
       { directory: "src", extension: ".test.ts" },
       { directory: ".", extension: ".config.ts" },
       { directory: "scripts", extension: ".mjs" },
     ],
   },
   {
-    name: "independent agent-driver tests and JavaScript tooling",
+    name: "independent agent-driver source, tests and JavaScript tooling",
     path: "../../../src/daemon/agent-driver/",
     locations: [
+      { directory: "src", extension: ".ts" },
       { directory: "src", extension: ".test.ts" },
       { directory: "scripts", extension: ".mjs" },
     ],
+  },
+  {
+    name: "API worker source",
+    path: "../../../src/api/",
+    locations: [{ directory: "src", extension: ".ts" }],
+  },
+  {
+    name: "Shared package source",
+    path: "../../../src/shared/",
+    locations: [{ directory: "src", extension: ".ts" }],
+  },
+  {
+    name: "WS-DO worker source",
+    path: "../../../src/ws-do/",
+    locations: [{ directory: "src", extension: ".ts" }],
+  },
+  {
+    name: "Email worker source",
+    path: "../../../src/email-worker/",
+    locations: [{ directory: "src", extension: ".ts" }],
+  },
+  {
+    name: "Queue worker source",
+    path: "../../../src/queue-worker/",
+    locations: [{ directory: "src", extension: ".ts" }],
   },
 ]
 

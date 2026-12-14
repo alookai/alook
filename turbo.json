@@ -56,6 +56,10 @@
     "lint": {
       "dependsOn": [
         "^source"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.oxlintrc.ts.json"
       ]
     },
     "knip": {
@@ -695,12 +699,6 @@
         "VERCEL_GIT_COMMIT_SHA",
         "WEB_*",
         "WS_*"
-      ]
-    },
-    "@alook/agent-driver#lint": {
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/src/daemon/eslint.config.ts"
       ]
     },
     "@alook/agent-driver#test": {

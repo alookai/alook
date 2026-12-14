@@ -731,11 +731,23 @@
         "src/storybook/.oxlintrc.json",
         "src/storybook/eslint.config.mjs",
         "src/storybook/tsconfig.json",
-        "src/app/eslint.config.mjs",
-        "src/daemon/eslint.config.ts",
-        "src/daemon/tsconfig.eslint.json",
+        "src/app/.oxlintrc.json",
+        "src/app/tsconfig.json",
+        "src/daemon/.oxlintrc.json",
+        "src/daemon/tsconfig.json",
+        "src/daemon/agent-driver/.oxlintrc.json",
         "src/daemon/agent-driver/eslint.config.ts",
-        "src/daemon/agent-driver/tsconfig.eslint.json"
+        "src/daemon/agent-driver/tsconfig.json",
+        "src/api/.oxlintrc.json",
+        "src/api/tsconfig.json",
+        "src/shared/.oxlintrc.json",
+        "src/shared/tsconfig.json",
+        "src/ws-do/.oxlintrc.json",
+        "src/ws-do/tsconfig.json",
+        "src/email-worker/.oxlintrc.json",
+        "src/email-worker/tsconfig.json",
+        "src/queue-worker/.oxlintrc.json",
+        "src/queue-worker/tsconfig.json"
       ]
     },
     {

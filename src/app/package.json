@@ -34,7 +34,7 @@
     "prepack": "node ../../scripts/ci/runners/run-turbo.mjs run @alook/app#build && node -e \"const{existsSync}=require('fs');if(!existsSync('bundled/web'))throw new Error('bundled/ missing — run pnpm bundle first')\"",
     "bundle": "bun run scripts/bundle.ts",
     "knip": "knip",
-    "lint": "eslint src/ --max-warnings=0",
+    "lint": "node ../../node_modules/oxlint/bin/oxlint --type-aware --deny-warnings -c .oxlintrc.json src",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
@@ -53,10 +53,8 @@
   "devDependencies": {
     "@alook/shared": "workspace:*",
     "@types/bun": "^1.4.5",
-    "eslint": "^9.39.5",
     "knip": "^6.32.2",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.74.0",
     "vitest": "5.1.2"
   }
 }

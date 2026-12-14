@@ -7,7 +7,9 @@
     "lib": ["ES2022"],
     "types": ["node"],
     "outDir": "dist",
-    "rootDir": "src",
+    "rootDir": ".",
+    "allowJs": true,
+    "noEmit": true,
     "declaration": true,
     "strict": true,
     "noUnusedLocals": true,
@@ -16,9 +18,20 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "incremental": true,
-    "tsBuildInfoFile": "./node_modules/.cache/tsc/daemon.tsbuildinfo"
+    "incremental": false
   },
-  "include": ["src/**/*.ts"],
-  "exclude": ["src/**/*.test.ts"]
+  "include": [
+    "**/*.ts",
+    "**/*.mts",
+    "**/*.cts",
+    "**/*.js",
+    "**/*.mjs",
+    "**/*.cjs"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "coverage",
+    "agent-driver"
+  ]
 }

@@ -5,7 +5,6 @@
   "ignoreDependencies": [
     "@cursor/sdk",
     "@earendil-works/pi-durable",
-    "@earendil-works/pi-ai",
-    "typescript-eslint"
+    "@earendil-works/pi-ai"
   ]
 }

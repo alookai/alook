@@ -40,13 +40,13 @@
   "scripts": {
     "build": "node -e \"import('node:fs').then((fs)=>fs.rmSync('dist',{recursive:true,force:true}))\" && bun build src/index.ts src/cli/index.ts --outdir dist --root src --target node --format esm --splitting --minify --external commander --external ws --external quickjs-emscripten-core --external @jitl/quickjs-wasmfile-release-sync --external @jsquash/png --external @jsquash/jpeg --external @jsquash/webp --external @jsquash/resize --external omggif && node scripts/prepare-dist.mjs",
     "prepack": "node ../../scripts/ci/runners/run-turbo.mjs run @alook/daemon#build",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
     "test": "pnpm test:unit && pnpm test:packed",
     "test:unit": "vitest run --exclude src/version.packed.test.ts --exclude src/agent-driver-bundle.packed.test.ts --exclude src/cli/daemon-self-update.real.test.ts",
     "test:packed": "vitest run --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemon-self-update.real.test.ts",
     "test:watch": "vitest",
     "test:integration": "vitest run --config ../../tests/integration/daemon/vitest.config.mts --passWithNoTests",
-    "lint": "eslint . --max-warnings=0",
+    "lint": "node ../../node_modules/oxlint/bin/oxlint --type-aware --deny-warnings -c .oxlintrc.json .",
     "daemon": "tsx scripts/daemon.ts"
   },
   "dependencies": {
@@ -65,11 +65,9 @@
     "@alook/shared": "workspace:*",
     "@types/node": "^20.0.0",
     "@types/ws": "^8.18.2",
-    "eslint": "^9.39.5",
     "sucrase": "^3.35.1",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.74.0",
     "vitest": "5.1.2",
     "zod": "^4.6.7"
   }
