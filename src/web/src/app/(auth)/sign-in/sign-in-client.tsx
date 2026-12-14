@@ -448,7 +448,7 @@ function SignInForm({
                       alt=""
                       width={24}
                       height={24}
-                      priority
+                      preload
                       className="size-5.5 shrink-0 sm:size-6"
                     />
                     <span className="font-brand text-[1.5625rem] leading-none font-bold tracking-tight sm:text-[1.6875rem]">

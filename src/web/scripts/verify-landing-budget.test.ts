@@ -143,4 +143,41 @@ describe("verify-landing-budget", () => {
       /\[\/\] Forbidden CSS marker "--tn-sticker-mask"[\s\S]*\[\/\] Forbidden CSS marker "alook-tn-grid"[\s\S]*\[\/pricing\] Forbidden CSS marker "data-tn-page-mode"[\s\S]*\[\/sign-in\] Forbidden CSS marker "--tn-sticker-mask"/,
     )
   })
+
+  it("parses prefix-deduplicated Next 16.5 client-reference manifests and fails closed on 0 JS chunks", () => {
+    const webRoot = mkdtempSync(join(tmpdir(), "public-routes-dedup-manifest-"))
+    tempDirs.push(webRoot)
+    const nextDir = join(webRoot, ".next")
+    mkdirSync(join(nextDir, "server/app/(auth)/sign-in"), { recursive: true })
+    mkdirSync(join(nextDir, "static/chunks"), { recursive: true })
+    const homeHtml = `<!doctype html><html><head>
+      <link rel="preload" href="/landing/typewriter-workspace.webp" as="image" fetchPriority="high"/>
+      <link rel="stylesheet" href="/_next/static/chunks/app.css"/>
+    </head><body><script src="/_next/static/chunks/main.js"></script></body></html>`
+    writeFileSync(join(nextDir, "server/app/index.html"), homeHtml, "utf8")
+    writeFileSync(join(nextDir, "server/app/pricing.html"), homeHtml, "utf8")
+    writeFileSync(join(nextDir, "static/chunks/app.css"), "body{margin:0}", "utf8")
+    writeFileSync(join(nextDir, "static/chunks/main.js"), "console.log('ok')", "utf8")
+    writeFileSync(join(nextDir, "static/chunks/sign-in.js"), "console.log('sign-in')", "utf8")
+
+    const manifestPath = join(nextDir, "server/app/(auth)/sign-in/page_client-reference-manifest.js")
+    writeFileSync(
+      manifestPath,
+      `(() => {
+        const p0 = "/_next/static/chunks/", p2 = "static/chunks/";
+        const s = [p0+"sign-in.js", p2+"app.css"];
+        globalThis.__RSC_MANIFEST = { "/(auth)/sign-in/page": { clientModules: { a: { chunks: s } }, entryCSSFiles: { page: [s[1]] } } };
+      })();`,
+      "utf8",
+    )
+
+    const metrics = verifyLandingBudget(webRoot)
+    const signIn = metrics.publicRoutes.find((route) => route.route === "/sign-in")
+    expect(signIn).toBeDefined()
+    expect(signIn!.jsChunkCount).toBe(1)
+    expect(signIn!.cssFileCount).toBe(1)
+
+    writeFileSync(manifestPath, `(() => { globalThis.__RSC_MANIFEST = { "/(auth)/sign-in/page": {} }; })();`, "utf8")
+    expect(() => verifyLandingBudget(webRoot)).toThrow(/client-reference manifest yielded 0 JS chunks/)
+  })
 })

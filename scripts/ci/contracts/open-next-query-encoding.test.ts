@@ -25,7 +25,7 @@ const iteratorSource = extractFunction(httpUtil, "getQueryFromIterator")
 const getQueryFromIterator = Function(`${iteratorSource}; return getQueryFromIterator`)() as (
   entries: Iterable<[string, string]>,
 ) => Query
-const parserSource = extractFunction(converterUtil, "getQueryFromSearchParams")
+const parserSource = extractFunction(converterUtil, "getQueryFromSearchParams", "/**")
 const getQueryFromSearchParams = Function(
   "getQueryFromIterator",
   `${parserSource}; return getQueryFromSearchParams`,

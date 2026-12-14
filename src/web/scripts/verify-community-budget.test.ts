@@ -107,4 +107,33 @@ describe("verify-community-budget", () => {
       /Initial JS raw size[\s\S]*Largest initial JS chunk c-shell\.js[\s\S]*Initial CSS raw size[\s\S]*Client-reference manifest JS raw size/,
     )
   })
+
+  it("parses prefix-deduplicated Next 16.5 client-reference manifests and fails closed on 0 JS chunks", () => {
+    const nextDir = createMockCommunityNextDir({
+      chunks: {
+        "community.css": "body{margin:0}",
+        "c-shell.js": "console.log('community')",
+        "c-extra.js": "console.log('extra')",
+      },
+    })
+    const dedupManifest = `(() => {
+      const p0 = "/_next/static/chunks/", p2 = "static/chunks/";
+      const s = [p0+"c-shell.js", p2+"c-extra.js"];
+      globalThis.__RSC_MANIFEST = { "/c/page": { clientModules: { a: { chunks: s } } } };
+    })();`
+    writeFileSync(join(nextDir, "server/app/c/page_client-reference-manifest.js"), dedupManifest, "utf8")
+    writeFileSync(join(nextDir, "server/app/c/[...path]/page_client-reference-manifest.js"), dedupManifest, "utf8")
+
+    const metrics = measureCommunityBuildOutput(nextDir)
+    expect(metrics.clientManifests).toHaveLength(2)
+    expect(metrics.clientManifests[0].jsChunkCount).toBe(2)
+    expect(metrics.clientManifests[1].jsChunkCount).toBe(2)
+
+    writeFileSync(
+      join(nextDir, "server/app/c/page_client-reference-manifest.js"),
+      `(() => { globalThis.__RSC_MANIFEST = { "/c/page": {} }; })();`,
+      "utf8",
+    )
+    expect(() => measureCommunityBuildOutput(nextDir)).toThrow(/client-reference manifest yielded 0 JS chunks/)
+  })
 })
