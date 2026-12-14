@@ -126,8 +126,14 @@ describe("human account read-state writer contract", () => {
     const postAuthorization = readHandler.slice(readHandler.indexOf("if (!auth.ok)"))
     expect(postAuthorization).not.toMatch(/channel\.type|visibilityIsDmParticipant|surface ===/)
     expect(readHandler).not.toContain("getLatestMessage")
-    expect(itemFile).toContain('Object.keys(body).length !== 1')
-    expect(itemFile).toContain('typeof body.lastReadMessageId !== "string"')
+    expect(readHandler).toContain("parseLastReadMessageId(body)")
+    const parserStart = itemFile.indexOf("function parseLastReadMessageId(")
+    const parserEnd = itemFile.indexOf("\n}\n", parserStart)
+    expect(parserStart).toBeGreaterThan(-1)
+    expect(parserEnd).toBeGreaterThan(parserStart)
+    const readBodyParser = itemFile.slice(parserStart, parserEnd + 2)
+    expect(readBodyParser).toContain('Object.keys(body).length !== 1')
+    expect(readBodyParser).toContain('typeof body.lastReadMessageId !== "string"')
   })
 
   it("adapts forum cards into generic message rows and leaves navigation write-free", () => {

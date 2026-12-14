@@ -570,6 +570,51 @@ export function phaseCommandDigest(command) {
   return createHash("sha256").update(JSON.stringify(command)).digest("hex")
 }
 
+export function phaseStableWorkerDefinitions(wranglerEntry, runtimeRoot) {
+  const persistTo = resolve(runtimeRoot, "src/web/.wrangler/state")
+  return [
+    {
+      label: "stable WS/queue",
+      command: process.execPath,
+      args: exactWorkerDevArgs(wranglerEntry, ["../ws-do/wrangler.toml", "../queue-worker/wrangler.toml"], {
+        port: 8789,
+        inspectorPort: 9230,
+        persistTo,
+      }),
+    },
+    {
+      label: "stable API",
+      command: process.execPath,
+      args: exactWorkerDevArgs(wranglerEntry, ["../api/wrangler.toml"], {
+        ...LOCAL_WORKER_ENDPOINTS.api,
+        persistTo,
+      }),
+    },
+  ]
+}
+
+export function resolveZoneIngressBackends({ workerMode, devZoneRouter, manifest, zoneBackends }) {
+  if (!workerMode) return zoneBackends
+  if (manifest) {
+    return {
+      main: zoneBackends.main,
+      blog: zoneBackends.blog,
+      api: zoneBackends.api,
+    }
+  }
+  if (devZoneRouter) {
+    return {
+      main: zoneBackends.main,
+      blog: zoneBackends.blog,
+      api: { ...zoneBackends.main, headers: { [DEV_ZONE_HEADER]: "api" } },
+    }
+  }
+  return {
+    main: zoneBackends.main,
+    blog: zoneBackends.blog,
+  }
+}
+
 export function phaseWorkerDefinitions(manifest, releaseName, wranglerEntry, runtimeRoot) {
   if (!PUBLIC_STATIC_RELEASES.includes(releaseName)) throw new Error("Unknown public static QA release")
   const release = manifest.releases[releaseName]

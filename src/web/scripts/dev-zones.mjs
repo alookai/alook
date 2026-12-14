@@ -13,10 +13,12 @@ import {
   workerDevArgs,
   assertPublicStaticInputs,
   assertPublicStaticWriteSeparation,
+  phaseStableWorkerDefinitions,
   phaseWorkerDefinitions,
   phaseCommandDigest,
   readPhaseFile,
   readPublicStaticManifest,
+  resolveZoneIngressBackends,
   validatePhaseCommand,
   writePhaseFile,
 } from "./dev-zone-processes.mjs"
@@ -235,34 +237,27 @@ const backends = workerMode
       },
     ]
 
-const selectedBackends = manifest ? [
-  {
-    label: "stable WS/queue",
-    command: process.execPath,
-    args: exactWorkerDevArgs(wranglerEntry, ["../ws-do/wrangler.toml", "../queue-worker/wrangler.toml"], {
-      port: 8789, inspectorPort: 9230, persistTo: resolve(runtimeRoot, "src/web/.wrangler/state"),
-    }),
-  },
-  ...phaseWorkerDefinitions(manifest, manifest.defaultRelease, wranglerEntry, runtimeRoot),
-] : backends.filter(backend => !webOnly || backend.label !== "Blog backend")
+const stableManifestBackends = manifest ? phaseStableWorkerDefinitions(wranglerEntry, runtimeRoot) : []
+const initialPhaseBackends = manifest
+  ? phaseWorkerDefinitions(manifest, manifest.defaultRelease, wranglerEntry, runtimeRoot)
+  : []
+const selectedBackends = manifest
+  ? [...stableManifestBackends, ...initialPhaseBackends]
+  : backends.filter(backend => !webOnly || backend.label !== "Blog backend")
 
 for (const backend of selectedBackends) {
   const child = spawnBackend(backend.label, backend.command, backend.args)
-  if (manifest && backend.label !== "stable WS/queue") phaseChildren.push({ label: backend.label, child })
+  if (manifest && initialPhaseBackends.includes(backend)) phaseChildren.push({ label: backend.label, child })
 }
 
-const ingressBackends = !workerMode
-  ? zoneBackends
-  : devZoneRouter
-    ? {
-        main: zoneBackends.main,
-        blog: zoneBackends.blog,
-        api: { ...zoneBackends.main, headers: { [DEV_ZONE_HEADER]: "api" } },
-      }
-    : { main: zoneBackends.main, blog: zoneBackends.blog }
 const ingress = createZoneIngress({
   port: ingressPort,
-  backends: manifest ? { main: zoneBackends.main, blog: zoneBackends.blog } : ingressBackends,
+  backends: resolveZoneIngressBackends({
+    workerMode,
+    devZoneRouter: Boolean(devZoneRouter),
+    manifest: Boolean(manifest),
+    zoneBackends,
+  }),
   phaseGate,
   wsBackend: manifest ? { hostname: "127.0.0.1", port: 8789 } : undefined,
 })
@@ -416,7 +411,10 @@ try {
   ])
   assertLive()
   if (manifest) {
-    await waitForHttpOk("http://127.0.0.1:8789/health")
+    await Promise.all([
+      waitForHttpOk("http://127.0.0.1:8789/health"),
+      waitForHttpOk(`http://127.0.0.1:${LOCAL_WORKER_ENDPOINTS.api.port}/api/health`),
+    ])
     assertLive()
     await verifyRelease(manifest.defaultRelease, Date.now() + 60_000)
     assertLive()

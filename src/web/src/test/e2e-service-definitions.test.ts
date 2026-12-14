@@ -1,7 +1,8 @@
 import { EventEmitter } from "node:events"
 import type { ChildProcess } from "node:child_process"
+import { createHash } from "node:crypto"
 import { createRequire } from "node:module"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, resolve } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
@@ -16,7 +17,7 @@ import {
   waitForServicesReady,
   wranglerLogEnvironment,
 } from "./e2e-ui/_setup/services"
-import { MACHINE_WS_URL, parsePortOffset, requiredE2EZones, resolveMachineWsUrl, resolveWsUrl, WEB_URL, WS_URL } from "./e2e-ui/_setup/paths"
+import { AUTH_DIR, MACHINE_WS_URL, parsePortOffset, requiredE2EZones, resolveMachineWsUrl, resolveWsUrl, WEB_URL, WS_URL } from "./e2e-ui/_setup/paths"
 import { restorePreseededAuth } from "./e2e-ui/_setup/auth"
 import { USER_KEYS } from "./e2e-ui/_setup/users"
 
@@ -108,6 +109,98 @@ describe("UI E2E service definitions", () => {
     expect(serviceDefinitions(true, ["web", "blog"])[0].args).not.toContain("--web-only")
     expect(serviceDefinitions(true, ["web", "blog"])[0].args).toContain("--with-api")
     expect(serviceDefinitions(true, ["web", "blog", "api"])[0].args).toContain("--with-api")
+  })
+
+  it("keeps --with-api enabled in public-static-qa manifest mode and in package.json dev:zones:worker", () => {
+    const webPackageJson = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../package.json"), "utf8")) as {
+      scripts: Record<string, string>
+    }
+    expect(webPackageJson.scripts["dev:zones:worker"]).toContain("--with-api")
+
+    const root = mkdtempSync(resolve(tmpdir(), "alook-public-static-def-"))
+    temporaryRoots.push(root)
+    const sha = (text: string) => createHash("sha256").update(text).digest("hex")
+    const makeRelease = (name: string) => {
+      const releaseRoot = resolve(root, name)
+      const buildId = `build_${name}`
+      const swBody = `self.sw="${name}"`
+      const files: Array<{ path: string; body: string; url?: string; zone?: "main" | "blog" }> = [
+        { path: "src/web/wrangler.toml", body: 'name = "alook-web"\n' },
+        { path: "src/web/blog/wrangler.toml", body: 'name = "alook-blog"\n' },
+        { path: "src/web/custom-worker.ts", body: "export default {}\n" },
+        { path: "src/web/blog/custom-worker.ts", body: "export default {}\n" },
+        { path: "src/web/.open-next/worker.js", body: "export default {}\n" },
+        { path: "src/web/blog/.open-next/worker.js", body: "export default {}\n" },
+        { path: "src/web/public/sw.js", body: swBody },
+        { path: "src/web/.open-next/assets/sw.js", body: swBody },
+        ...(["_buildManifest.js", "_clientMiddlewareManifest.js", "_ssgManifest.js"] as const).flatMap((helper) => [
+          {
+            path: `src/web/.open-next/assets/_next/static/${buildId}/${helper}`,
+            body: `// main ${helper}`,
+            url: `/_next/static/${buildId}/${helper}`,
+            zone: "main" as const,
+          },
+          {
+            path: `src/web/blog/.open-next/assets/blog-static/_next/static/${buildId}/${helper}`,
+            body: `// blog ${helper}`,
+            url: `/blog-static/_next/static/${buildId}/${helper}`,
+            zone: "blog" as const,
+          },
+        ]),
+      ]
+      return {
+        root: releaseRoot,
+        head: "a".repeat(40),
+        tree: "b".repeat(40),
+        swSha256: sha(swBody),
+        mainBuildId: buildId,
+        blogBuildId: buildId,
+        inputs: files.map((file) => ({
+          path: file.path,
+          sha256: sha(file.body),
+          bytes: Buffer.byteLength(file.body),
+        })),
+        assets: files
+          .filter((file): file is typeof file & { url: string; zone: "main" | "blog" } => Boolean(file.url && file.zone))
+          .map((file) => ({
+            url: file.url,
+            zone: file.zone,
+            path: file.path,
+            sha256: sha(file.body),
+            bytes: Buffer.byteLength(file.body),
+          })),
+      }
+    }
+    const manifestPath = resolve(root, "manifest.json")
+    writeFileSync(
+      manifestPath,
+      JSON.stringify({
+        schema: 1,
+        runId: "public_static_qa_test",
+        controlDirectory: resolve(AUTH_DIR, "public-static-control-test"),
+        defaultRelease: "Nplus1",
+        releases: { N: makeRelease("N"), Nplus1: makeRelease("Nplus1") },
+      }),
+    )
+
+    const prevManifest = process.env.ALOOK_E2E_RELEASE_MANIFEST
+    const prevQa = process.env.ALOOK_PUBLIC_STATIC_QA
+    const prevPrebuilt = process.env.ALOOK_E2E_PREBUILT
+    process.env.ALOOK_E2E_RELEASE_MANIFEST = manifestPath
+    process.env.ALOOK_PUBLIC_STATIC_QA = "1"
+    process.env.ALOOK_E2E_PREBUILT = "1"
+    try {
+      const defs = serviceDefinitions(true, ["web", "blog"])
+      expect(defs[0].args).toContain("--public-static-manifest")
+      expect(defs[0].args).toContain("--with-api")
+    } finally {
+      if (prevManifest === undefined) delete process.env.ALOOK_E2E_RELEASE_MANIFEST
+      else process.env.ALOOK_E2E_RELEASE_MANIFEST = prevManifest
+      if (prevQa === undefined) delete process.env.ALOOK_PUBLIC_STATIC_QA
+      else process.env.ALOOK_PUBLIC_STATIC_QA = prevQa
+      if (prevPrebuilt === undefined) delete process.env.ALOOK_E2E_PREBUILT
+      else process.env.ALOOK_E2E_PREBUILT = prevPrebuilt
+    }
   })
 
   it("skips both builds only when both prebuilt worker entrypoints exist", () => {

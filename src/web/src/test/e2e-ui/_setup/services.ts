@@ -496,7 +496,7 @@ export function serviceDefinitions(singleRuntime = SINGLE_RUNTIME, zones = requi
       "@alook/web",
       "dev:zones:worker",
       "--with-ws-do",
-      ...(!phaseManifest ? ["--with-api"] : []),
+      "--with-api",
       "--wrangler-entry",
       runtime.entry,
       ...(portOffset > 0 ? ["--port-offset", String(portOffset)] : []),

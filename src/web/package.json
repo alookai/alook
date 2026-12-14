@@ -7,7 +7,7 @@
     "dev:main": "node ../../scripts/dev-with-wrangler-registry.mjs ../../.wrangler/registry next dev --hostname 127.0.0.1 --port 3001",
     "dev:blog": "node ../../scripts/dev-with-wrangler-registry.mjs ../../.wrangler/registry next dev blog --hostname 127.0.0.1 --port 3002",
     "dev:auth": "wrangler dev --config auth/wrangler.toml",
-    "dev:zones:worker": "node scripts/dev-zones.mjs --worker",
+    "dev:zones:worker": "node scripts/dev-zones.mjs --worker --with-api",
     "build": "opennextjs-cloudflare build",
     "build:blog:next": "pnpm validate:blog && tsx blog/scripts/stage-shared-assets.ts && next build blog && tsx blog/scripts/validate-rendered.ts && tsx blog/scripts/prepare-open-next-standalone.ts",
     "build:blog": "opennextjs-cloudflare build --config blog/wrangler.toml --openNextConfigPath blog/open-next.config.ts && tsx blog/scripts/stage-cache-assets.ts",
