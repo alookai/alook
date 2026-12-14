@@ -251,8 +251,10 @@ vi.mock("@/components/community/messages/composer/composer", () => ({
     useEffect(() => {
       mocks.composerMountCount += 1
     }, [])
-    mocks.composerRenderCount += 1
-    mocks.lastSubmit = onAcceptSend
+    useEffect(() => {
+      mocks.composerRenderCount += 1
+      mocks.lastSubmit = onAcceptSend
+    })
     if (mocks.useRealComposerController) {
       return (
         <RealComposerControllerHarness
