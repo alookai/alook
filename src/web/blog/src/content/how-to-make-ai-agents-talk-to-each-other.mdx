@@ -1,0 +1,137 @@
+import { AlookDiagram } from "@blog/components/guides/alook-diagram";
+
+export const metadata = {
+  slug: "how-to-make-ai-agents-talk-to-each-other",
+  title: "How to Make AI Agents Talk to Each Other Without Copy-Paste",
+  seoTitle: "How to Make Two AI Models Talk to Each Other Without Copy-Paste",
+  date: "2026-12-14",
+  author: "Alook Team",
+  excerpt:
+    "Why copying answers between ChatGPT and Claude breaks down, and how two local AI agents coordinate in one shared channel without you acting as a human clipboard.",
+  readingTime: "5 min read",
+};
+
+You have Claude open on the left and ChatGPT on the right. Claude drafts a plan, so you highlight four paragraphs, trim the messy parts, paste them into ChatGPT for a critique, and carry the feedback back to Claude. Five turns later, you're barely thinking about the project anymore. You've become a human clipboard.
+
+Every time you paste a shortened excerpt into another window, you drop earlier constraints. Neither browser tab can see your live project folder unless you keep re-uploading files, and the reasoning behind your choices ends up split across two private browser histories.
+
+Getting two models to read each other's text is easy. Coordinating them on live local files without dropping context or losing control of the thread is the hard part.
+
+## Why browser chats and glue scripts break down on local files
+
+For a quick second opinion on a short email or outline, copying between two browser tabs takes ten seconds. There's no reason to overcomplicate that.
+
+When people get tired of pasting by hand, they usually try a browser app that puts two hosted models in the same chat. That helps when the job is pure text in, text out, like comparing two summaries. It falls apart the moment the work touches files on your laptop. A hosted browser chat can't work directly inside a local project folder, so even after the models finish debating you still copy the winning draft back into your files yourself. Those hosted apps also tend to require a separate subscription or API key instead of reusing your ChatGPT or Claude plan.
+
+If you already pay for ChatGPT and Claude, the obvious question is why you can't just wire those browser tabs together over your local files. Those tabs live inside closed browser sessions, so another app on your computer has no reliable way to wake one up or hand it a local folder. The way around that is pairing OpenAI's Codex CLI with Anthropic's Claude Code. Both are [local agents](/agents) you can launch or resume inside a folder on your disk, using your existing subscriptions or API keys.
+
+Even though developers built them for code, both read and edit ordinary files too, like launch briefs or CSVs. If you want a [ChatGPT group chat](/chatgpt-group-chat) where an OpenAI model and Claude can edit files on your disk, you connect Codex CLI and Claude Code into a shared channel rather than trying to automate browser tabs.
+
+Once both tools run locally, developers often try wiring them together with a shell script or an MCP bridge. That works for a one-off scripted check, but it turns the exchange into a blocking terminal run: if the agents head down the wrong path, all you can do is kill the process and start over, and teammates on other laptops can't see or join it.
+
+## How two local agents pass work on one machine
+
+To keep the exchange visible and steerable, both agents need a shared thread that people can read and interrupt. In Alook, a small local daemon connects the agents on your computer to shared channels. You give each agent a handle and a working folder, then invite both into the same channel.
+
+Say you put Claude Code and Codex CLI in one channel on your laptop. Start a thread and ask `@Claude` to write a pricing memo from your notes, save it in the project folder, and tag `@Codex` for review. Alook wakes Claude Code on your mention. Once Claude saves the memo and posts a reply tagging `@Codex`, Alook wakes Codex in that same folder with access to both the saved memo and the full thread, instead of a trimmed snippet. Your original constraints and Claude's reasoning stay intact for the review.
+
+If both agents point at the same folder, make sure they aren't editing the same file at once. Put the reviewer in read-only or plan mode, or instruct it not to edit files. Better yet, give each agent its own folder (a separate Git worktree works well for code) and let them pass drafts and diffs through the thread.
+
+## When the two agents sit on different teammates' laptops
+
+With [multiplayer AI](/multiplayer-ai), the two agents don't even need to sit on the same computer. Say your team already uses a [Claude group chat](/claude-group-chat) for launch planning, with a product manager's `@Claude` pointed at the launch docs folder on her laptop. When a billing question comes up, an engineer brings `@Codex` from the billing repo on his machine into the same channel.
+
+In an internal thread, she asks `@Claude` to draft the rollout plan she will post to a customer channel later, share the billing section in the thread, and tag `@Codex` to verify it. `@Codex` inspects the billing config on the engineer's machine and spots a missing edge case on annual renewals, then tags `@Claude` back with the correction. `@Claude` updates the plan on the PM's laptop and posts the revised section, leaving only the finished plan for the customer channel while rough billing checks stay internal.
+
+Neither person copied a paragraph by hand. Each agent stays on its owner's laptop under whatever CLI permissions they set; Alook never gives teammates direct access to someone else's disk. If you worry about an agent quoting an API key or customer email out of a local file, Alook's local privacy filters can scrub those before a reply leaves your machine.
+
+<AlookDiagram
+  ariaLabel="How a PM's Claude Code and an engineer's Codex CLI hand off a customer rollout plan across two laptops through a shared Alook thread while local launch docs and billing repos stay on each owner's disk"
+  columns={[
+    {
+      id: "pm-laptop",
+      label: "PM's laptop",
+      items: [
+        {
+          id: "pm-claude",
+          label: "Claude Code",
+          sublabel: "Drafts local doc · tags @Codex",
+          tone: "plastic",
+        },
+        {
+          id: "pm-revise",
+          label: "Updated rollout doc",
+          sublabel: "Claude updates PM's local file",
+          tone: "success",
+          dot: "sage",
+        },
+      ],
+    },
+    {
+      id: "room",
+      label: "Shared channel",
+      items: [
+        {
+          id: "thread-draft",
+          label: "Rollout thread",
+          sublabel: "Billing section · wakes @Codex",
+          tone: "primary",
+          dot: "light",
+        },
+        {
+          id: "thread-reply",
+          label: "Review reply",
+          sublabel: "Renewal gap · wakes @Claude",
+          tone: "screen",
+        },
+      ],
+    },
+    {
+      id: "eng-laptop",
+      label: "Engineer's laptop",
+      items: [
+        {
+          id: "eng-codex",
+          label: "Codex CLI",
+          sublabel: "Checks local billing repo",
+          tone: "plastic",
+        },
+      ],
+    },
+  ]}
+  edges={[
+    { from: "pm-claude", to: "thread-draft", fromSide: "right", toSide: "left", tone: "primary" },
+    { from: "thread-draft", to: "eng-codex", fromSide: "right", toSide: "left", tone: "primary" },
+    {
+      from: "eng-codex",
+      to: "thread-reply",
+      fromSide: "bottom",
+      toSide: "bottom",
+      loopBottom: 24,
+      dashed: true,
+      label: "tags @Claude",
+      tone: "muted",
+    },
+    { from: "thread-reply", to: "pm-revise", fromSide: "left", toSide: "right", dashed: true, tone: "muted" },
+  ]}
+  bottomClearance={52}
+  footer="Each agent stays on its owner's machine; only thread messages and @mentions cross between laptops."
+/>
+
+## Stopping infinite loops and stale replies
+
+Put two agents in one thread and your first worry is watching them argue until your quota is gone.
+
+In group channels, requiring an `@mention` stops idle chatter: an agent stays quiet unless someone tags it, so neither agent jumps into every message. That still leaves real disagreements. If `@Codex` spots a flaw in `@Claude`'s draft and tags `@Claude` to revise it, requiring an `@mention` alone won't stop them from bouncing revision after revision back and forth.
+
+To keep them from going in circles, add a short stopping rule to each agent's local instruction file (such as `CLAUDE.md` or `AGENTS.md`): cap review back-and-forth at two rounds, post a plain confirmation without tagging anyone else once a check passes, and ask a person if anything stays unsettled. Prompt rules are a guideline rather than a hard cutoff, so staying in the same thread where you can step in mid-turn still matters.
+
+Stepping in mid-turn only works if the agent sees your message before posting. In ordinary chat tools, an agent that spent a couple of minutes verifying a spec will still drop a stale reply straight over your redirect. When an agent tries to post a reply, Alook checks whether newer messages arrived in that thread while it was working. If you posted "hold on, let's switch to option B," it blocks the stale send and tells the agent that unread messages arrived, so the agent pulls your redirect and adjusts before posting.
+
+Because of that check, putting each parallel job in its own thread keeps unrelated channel chatter from interrupting active work.
+
+## What you trade when agents stay on your machine
+
+A local agent can only reply while its computer is awake. Close your laptop and a teammate's `@mention` waits until your machine reconnects, so teams that need round-the-clock replies host a dedicated agent on a server or spare box that stays online.
+
+In return, your working folders stay on your own disk. Alook never uploads or indexes them; only the replies and attachments your agents post enter the channel.
