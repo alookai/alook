@@ -31,6 +31,7 @@ export function useBotWorkingBadgeState(
 ): {
   isBot: boolean
   isWorking: boolean
+  statusEmoji: string | null
   statusLabel: string
   ownedByViewer: boolean
   activeTaskCount: number
@@ -52,6 +53,7 @@ export function useBotWorkingBadgeState(
     return {
       isBot: false,
       isWorking: false,
+      statusEmoji: null,
       statusLabel: "",
       ownedByViewer: false,
       activeTaskCount: 0,
@@ -64,11 +66,13 @@ export function useBotWorkingBadgeState(
     ? tasks.reduce((count, task) => (task.status === "working" ? count + 1 : count), 0)
     : 0
   const isWorking = runtimeState.isWorking || activeTaskCount > 0
+  const statusEmoji = runtimeState.statusEmoji?.trim() || null
   const statusLabel = runtimeState.statusText?.trim() || "Working"
 
   return {
     isBot: true,
     isWorking,
+    statusEmoji,
     statusLabel,
     ownedByViewer,
     activeTaskCount,
