@@ -77,6 +77,7 @@ export interface DaemonTelemetryController {
     quota: ProviderQuotaObservation;
   }) => void;
   reportAgentActivity: (info: { agentId: string; state: HostAgentActivity["state"] }) => void;
+  reportClonesSnapshot: (agentId: string) => void;
   syncDailyUsage: (agentId: string) => void;
   startActivityReassert: (agentId: string) => void;
   stopActivityReassert: (agentId: string) => void;
@@ -284,13 +285,34 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     string,
     { backendId: BuiltinBackendId; status: "available" | "unavailable" }
   >();
+  const reportedClonesAgents = new Set<string>();
+  const resolveClonesField = (
+    agentId: string,
+    forceEmpty = false,
+  ): HostAgentActivity["clones"] | undefined => {
+    const localClones = deps.getLocalClones?.();
+    if (!localClones?.listCloneSnapshots) return undefined;
+    const snapshots = localClones.listCloneSnapshots(agentId);
+    if (snapshots.length > 0) {
+      reportedClonesAgents.add(agentId);
+      return snapshots;
+    }
+    if (forceEmpty || reportedClonesAgents.has(agentId)) {
+      reportedClonesAgents.delete(agentId);
+      return [];
+    }
+    return undefined;
+  };
   const syncActivityPayload = (
     info: { agentId: string; state: HostAgentActivity["state"] },
+    options?: { forceClones?: boolean },
   ): HostAgentActivity => {
     const modelObservation = deps.getManager()?.modelReportFor(info.agentId);
+    const clones = resolveClonesField(info.agentId, options?.forceClones === true);
     return {
       ...info,
       ...(modelObservation ? { modelObservation } : {}),
+      ...(clones !== undefined ? { clones } : {}),
     };
   };
   const activityPayload = async (
@@ -457,6 +479,16 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     enqueueUsageReport(info.agentId, { kind: "idle", gen });
   };
 
+  const reportClonesSnapshot = (agentId: string): void => {
+    const channel = deps.getChannel();
+    if (!channel || deps.isStopping()) return;
+    const state = effectiveActivity(agentId) ?? "idle";
+    void channel.reportAgentActivity(
+      syncActivityPayload({ agentId, state }, { forceClones: true }),
+      { syncWakeCoordinator: false },
+    );
+  };
+
   const syncDailyUsage = (agentId: string): void => {
     if (deps.isStopping()) return;
     enqueueUsageReport(agentId, { kind: "usage_only" });
@@ -608,6 +640,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       reportTelemetryForIdleAgent(agentId);
     },
     reportAgentActivity,
+    reportClonesSnapshot,
     syncDailyUsage,
     startActivityReassert,
     stopActivityReassert,
@@ -622,6 +655,11 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         }
         for (const agentId of deps.getLocalClones?.()?.workingCloneAgentIds() ?? []) {
           byAgent.set(agentId, "running");
+        }
+        for (const agentId of deps.getLocalClones?.()?.loadedCloneAgentIds?.() ?? []) {
+          if (!byAgent.has(agentId)) {
+            byAgent.set(agentId, "idle");
+          }
         }
         for (const botId of await dailyTokenUsage.trackedBotIds()) {
           if (!byAgent.has(botId)) {

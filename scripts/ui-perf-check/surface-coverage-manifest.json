@@ -43,6 +43,9 @@
       "inbox_popover",
       "mobile_viewport"
     ],
+    "overlay:src/web/src/components/community/social/bot-working-badge.tsx": [
+      "dm_switch"
+    ],
     "overlay:src/web/src/components/community/work/add-work-project-dialog.tsx": [
       "work_threads"
     ],

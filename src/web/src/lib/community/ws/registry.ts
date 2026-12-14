@@ -47,6 +47,7 @@ import {
 } from "@/lib/community/ws/social-events"
 import {
   handleBotAuditEvent,
+  handleBotClonesUpdate,
   handleBotModelChanged,
   handleMachineCreated,
   handleMachineRemoved,
@@ -296,6 +297,7 @@ export const communityWsRegistry = {
   "community:runtime.models": { handler: handleRuntimeModels, reconnectPolicies: ["machines"] },
   "community:bot.model_changed": { handler: handleBotModelChanged, reconnectPolicies: ["identity-surfaces"] },
   "community:bot.audit_event": { handler: handleBotAuditEvent, reconnectPolicies: ["bot-audits"] },
+  "community:bot.clones_update": { handler: handleBotClonesUpdate, reconnectPolicies: ["status-overlay"] },
   "community:schedule.changed": { handler: handleScheduleChanged, reconnectPolicies: ["schedule"] },
   "community:work.stream": { handler: dispatchLazyWorkEvent, reconnectPolicies: ["work-threads"] },
   "community:work_thread.updated": { handler: dispatchLazyWorkEvent, reconnectPolicies: ["work-threads"] },

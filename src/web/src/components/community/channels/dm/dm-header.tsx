@@ -14,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { Avatar } from "../../community-avatar"
+import { BotWorkingBadge } from "../../social/bot-working-badge"
 import type { DM } from "@/lib/community/models/people"
 import { tid } from "@/lib/community/testids"
 import { MessageHeader, MessageHeaderMobileBack, MessageHeaderTitlePlaceholder, type MessageHeaderTitleState } from "../message-header"
@@ -37,14 +38,21 @@ export function DmHeader({ dm, onBack, titleAs: Title = "h1", titleState = "read
       identity={(
         <>
           <Avatar label={dm.avatar} seed={dm.userId} size={24} presence={dm.status} />
-          {titleState === "ready" ? <Title data-testid={tid.dmHeaderTitle} className="min-w-0 truncate font-heading text-base font-medium leading-[1.15] tracking-[-0.015em]">
-            {dm.name}
-            {dm.discriminator && (
-              <span className="ml-1 text-xs font-normal tracking-wide text-muted-foreground">
-                #{dm.discriminator}
-              </span>
-            )}
-          </Title> : <MessageHeaderTitlePlaceholder state={titleState} />}
+          {titleState === "ready" ? (
+            <>
+              <Title data-testid={tid.dmHeaderTitle} className="min-w-0 truncate font-heading text-base font-medium leading-snug tracking-tight">
+                {dm.name}
+                {dm.discriminator && (
+                  <span className="ml-1 text-xs font-normal tracking-wide text-muted-foreground">
+                    #{dm.discriminator}
+                  </span>
+                )}
+              </Title>
+              {dm.kind !== "group_dm" && dm.peerKind !== "human" && dm.userId && (
+                <BotWorkingBadge userId={dm.userId} authorName={dm.name} />
+              )}
+            </>
+          ) : <MessageHeaderTitlePlaceholder state={titleState} />}
         </>
       )}
       actions={extraActions || onRetryIdentity || notifLevel ? <>{extraActions}{onRetryIdentity && <RetryRecipient onRetry={onRetryIdentity} retrying={retryingIdentity} />}

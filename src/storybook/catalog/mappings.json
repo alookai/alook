@@ -1668,6 +1668,38 @@
     ],
     "reason": "Direct authored story mounting BotErrorCard in interactive, compact, read-only, and DM message states inside the shared Fixtures wrapper."
   },
+  "src/web/src/components/community/social/bot-working-badge.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-botworkingbadge--owner-with-parallel-tasks",
+        "region": "Owner clickable live-status capsule badge with parallel count and pure Parallel tasks Popover"
+      },
+      {
+        "story": "web-business-botworkingbadge--non-owner-working",
+        "region": "Non-owner static live-status capsule badge without count or click affordance"
+      },
+      {
+        "story": "web-business-botworkingbadge--badge-and-redesigned-bot-log",
+        "region": "Header working badge paired with the redesigned Bot log Parallel tasks and Marks tabs"
+      }
+    ],
+    "reason": "Direct authored story mounting BotWorkingBadgeView across owner, non-owner, zero-task, and paired Bot log states; live WS store synchronization across messages, members, DM sidebar, and DM header is covered by DOM tests."
+  },
+  "src/web/src/components/community/social/bot-parallel-tasks-list.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-botworkingbadge--parallel-tasks-list-specimen",
+        "region": "Shared ScrollArea Parallel tasks list with active working rows and dimmed idle rows"
+      },
+      {
+        "story": "web-business-botworkingbadge--badge-and-redesigned-bot-log",
+        "region": "Parallel tasks tab embedded inside the redesigned Bot log card"
+      }
+    ],
+    "reason": "Direct authored story mounting BotParallelTasksList in compact Popover and Bot log card configurations; empty state and sorting transitions are covered by DOM tests."
+  },
   "src/web/src/components/community/messages/decision-card.tsx": {
     "kind": "direct",
     "examples": [
@@ -2018,6 +2050,20 @@
       {
         "story": "web-pages-community-shell--direct-message",
         "region": "Original DM route owner with named local DM read fixture"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/channels/dm/dm-sidebar-bot-tasks.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-botworkingbadge--dm-sidebar-folder-specimen",
+        "region": "Collapsible DM sidebar parallel tasks folder"
+      },
+      {
+        "story": "web-business-botworkingbadge--all-live-surfaces-showcase",
+        "region": "DM sidebar with expanded owner bot folder"
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."

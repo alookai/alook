@@ -86,7 +86,6 @@ export function useOptionalCommunityDbRegistry() {
 }
 
 
-
 const absentPresence = createStore({ presenceByUserId: new Map<string, "online" | "offline">(), botActivityById: new Map<string, { statusEmoji: string | null; statusText: string | null } | null>() })
 
 export function CommunityDbProvider({
@@ -522,6 +521,7 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
           id: channel.id,
           userId: peerUserId,
           kind: "dm",
+          ...(rawProfile.kind ? { peerKind: rawProfile.kind } : {}),
           status: profile.presence,
           preview: channel.preview ?? "",
           ...(channel.lastMessageAt ? { activityAt: channel.lastMessageAt } : {}),
@@ -920,7 +920,7 @@ export function useCanonicalCommunityProfile(userId: string | null | undefined) 
   const preview = useCommunityPreviewProfiles()
   const { registry, data } = useCollectionQuery("profiles", ({ row }) => eq(row.id, userId), !!userId, ["by-id", userId ?? ""])
   const profile = data?.[0]
-  const live = useSelector(registry?.runtime.ws ?? absentPresence, (state) => userId ? [state.presenceByUserId.get(userId), state.botActivityById.get(userId)] as const : undefined, { compare: (l, r) => l === r || (!!l && !!r && l[0] === r[0] && l[1] === r[1]) })
+  const live = useSelector(userId ? (registry?.runtime.ws ?? absentPresence) : absentPresence, (state) => userId ? [state.presenceByUserId.get(userId), state.botActivityById.get(userId)] as const : undefined, { compare: (l, r) => l === r || (!!l && !!r && l[0] === r[0] && l[1] === r[1]) })
   return useMemo(() => (!userId ? undefined : preview ? preview.get(userId) : applyLiveBotRuntimeToProfile(profile, userId, live?.[0], live?.[1])), [userId, preview, profile, live])
 }
 

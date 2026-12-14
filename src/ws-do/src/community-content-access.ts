@@ -57,6 +57,7 @@ export const communityContentAccessKinds = {
   "community:machine.removed": "control",
   "community:bot.model_changed": "control",
   "community:bot.audit_event": "control",
+  "community:bot.clones_update": "control",
   "community:schedule.changed": "control",
   "community:channel_pin.changed": "control",
   "community:work.stream": "control",

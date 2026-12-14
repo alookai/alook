@@ -9,6 +9,7 @@ import { assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync
 import type {
   RuntimeModelDiscoveryResult,
   CommunityBotAuditEvent,
+  CommunityBotClonesUpdate,
   CommunityMachineCreated,
   CommunityMachineRemoved,
   CommunityMachineStatus,
@@ -39,9 +40,11 @@ export function handlePresenceUpdate(
     clearTypingIndicatorForUser(queryClient, event.userId)
     if (
       runtime.ws.get().botActivityById.has(event.userId)
+      || runtime.ws.get().botClonesById.has(event.userId)
       || getCommunityDbRegistry(queryClient)?.collections.profiles.get(event.userId)?.kind === "bot"
     ) {
       runtime.ws.actions.setBotActivity(event.userId, null, null)
+      runtime.ws.actions.setBotClones(event.userId, [])
     }
   }
 }
@@ -80,6 +83,9 @@ export function handlePresenceSnapshot(
     if (userId !== viewerId && !onlineSet.has(userId)) {
       presencePatches.push([userId, "offline"])
       clearTypingIndicatorForUser(queryClient, userId)
+      if (runtime.ws.get().botClonesById.has(userId)) {
+        runtime.ws.actions.setBotClones(userId, [])
+      }
     }
   }
   if (presencePatches.length > 0) runtime.ws.actions.setPresenceBatch(presencePatches)
@@ -108,6 +114,10 @@ export function handleBotAuditEvent(event: CommunityBotAuditEvent, { queryClient
     sessionId: event.sessionId ?? null, launchId: event.launchId ?? null, createdAt: event.createdAt,
   }
   appendBotAuditEvent(queryClient, event.botId, row)
+}
+
+export function handleBotClonesUpdate(event: CommunityBotClonesUpdate, { queryClient }: PresenceMachineEventContext) {
+  getCommunityRuntime(queryClient).ws.actions.setBotClones(event.botId, event.clones)
 }
 
 export async function handleMachineCreated(

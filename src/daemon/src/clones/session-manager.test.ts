@@ -2563,4 +2563,78 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     expect(runtime.store.listClones("bot-1")).toEqual([]);
     await runtime.closeAll();
   });
+
+  it("listCloneSnapshots tracks workingSince, sorts working clones before idle, and fires onClonesChanged on create/delete", async () => {
+    const dir = makeTmpDir("alook-clone-snapshots-");
+    const mainWorkDir = path.join(dir, "main-work");
+    fs.mkdirSync(mainWorkDir, { recursive: true });
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:0" });
+    const sessions: FakeCloneSession[] = [];
+    const changedAgents: string[] = [];
+
+    const runtime = new LocalCloneRuntime({
+      stateDir: path.join(dir, "clones"),
+      broker,
+      resolveMainAgent: () => ({
+        handle: "Evan#6524",
+        name: "Evan",
+        runnerKey: "rk-snap",
+        online: true,
+        workingDirectory: mainWorkDir,
+        backendId: "codex-cli",
+      }),
+      openSession: async () => {
+        const s = new FakeCloneSession();
+        s.backendId = "codex-cli";
+        s.configuredModel = "gpt-5.4";
+        sessions.push(s);
+        return s;
+      },
+      deliverToMain: () => true,
+      onClonesChanged: (agentId) => {
+        changedAgents.push(agentId);
+      },
+    });
+
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: "Root #1" });
+    const c1 = await runtime.createClone("bot-1", "Idle clone first");
+    const c2 = await runtime.createClone("bot-1", "Working clone second");
+    expect(changedAgents).toEqual(["bot-1", "bot-1"]);
+
+    // Wake c2 so it becomes working while c1 stays idle
+    runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: `@${c2.handle} start work` });
+    await vi.waitFor(() => expect(sessions[1]!.sent).toHaveLength(1));
+
+    const snapshots = runtime.listCloneSnapshots("bot-1");
+    expect(snapshots).toHaveLength(2);
+    expect(snapshots[0]).toMatchObject({
+      handle: c2.handle,
+      purpose: "Working clone second",
+      status: "working",
+      model: "gpt-5.4",
+    });
+    expect(typeof snapshots[0]!.workingSince).toBe("string");
+    expect(snapshots[1]).toMatchObject({
+      handle: c1.handle,
+      purpose: "Idle clone first",
+      status: "idle",
+      workingSince: null,
+    });
+
+    // Completing c2 clears workingSince
+    sessions[1]!.emit({ type: "turn_started" });
+    sessions[1]!.emit({ type: "turn_completed" });
+    await vi.waitFor(() => {
+      const afterIdle = runtime.listCloneSnapshots("bot-1");
+      expect(afterIdle.every((c) => c.status === "idle" && c.workingSince === null)).toBe(true);
+    });
+
+    // Deleting idle c1 fires onClonesChanged and removes it from snapshots
+    changedAgents.length = 0;
+    await runtime.deleteClone("bot-1", c1.handle);
+    expect(changedAgents).toEqual(["bot-1"]);
+    expect(runtime.listCloneSnapshots("bot-1").map((c) => c.handle)).toEqual([c2.handle]);
+
+    await runtime.closeAll();
+  });
 });

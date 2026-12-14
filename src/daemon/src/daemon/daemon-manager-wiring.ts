@@ -84,11 +84,11 @@ export function createEffectiveActivitySync(deps: {
   source: "parent" | "clone",
   parentStateOverride?: HostAgentActivity["state"],
   backendIdOverride?: BuiltinBackendId | null,
-) => void {
+) => boolean {
   const lastEffectiveState = new Map<string, HostAgentActivity["state"]>();
 
   return (agentId, source, parentStateOverride, backendIdOverride) => {
-    if (deps.isStopping()) return;
+    if (deps.isStopping()) return false;
     const manager = deps.getManager();
     const localClones = deps.getLocalClones();
     const hasWorkingClones = localClones?.hasWorkingClones(agentId) ?? false;
@@ -97,8 +97,8 @@ export function createEffectiveActivitySync(deps: {
       ? "running"
       : (parentState ?? "idle");
     const prevState = lastEffectiveState.get(agentId);
-    if (prevState === nextState) return;
-    if (source === "clone" && prevState === undefined && nextState === "idle") return;
+    if (prevState === nextState) return false;
+    if (source === "clone" && prevState === undefined && nextState === "idle") return false;
     lastEffectiveState.set(agentId, nextState);
 
     deps.getFollowWatchdog()?.observeAgentActivity(agentId, nextState !== "idle");
@@ -120,6 +120,7 @@ export function createEffectiveActivitySync(deps: {
     } else {
       deps.telemetry.stopActivityReassert(agentId);
     }
+    return true;
   };
 }
 

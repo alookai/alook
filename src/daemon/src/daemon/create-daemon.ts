@@ -236,10 +236,16 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         },
         clone.cloneKey,
       );
-      syncEffectiveActivity(clone.agentId, "clone", undefined, clone.backendId);
+      const emitted = syncEffectiveActivity(clone.agentId, "clone", undefined, clone.backendId);
+      if (!emitted) {
+        telemetry.reportClonesSnapshot(clone.agentId);
+      }
       if (!working) {
         telemetry.syncDailyUsage(clone.agentId);
       }
+    },
+    onClonesChanged: (agentId) => {
+      telemetry.reportClonesSnapshot(agentId);
     },
     onCloneTokenUsage: ({ agentId, backendId, usage, model, byModel, identity }) => {
       telemetry.recordTokenUsage({

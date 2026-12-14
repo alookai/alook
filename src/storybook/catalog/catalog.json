@@ -10,7 +10,7 @@
     "server-output": 7,
     "composition": 402,
     "environment": 19,
-    "direct": 188,
+    "direct": 191,
     "nonvisual": 33
   },
   "entries": [
@@ -2743,6 +2743,25 @@
         {
           "story": "web-pages-community-shell--direct-message",
           "region": "Original DM route owner with named local DM read fixture"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/channels/dm/dm-sidebar-bot-tasks.tsx",
+      "application": "Web",
+      "candidates": [
+        "DmSidebarBotTasksFolder"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-botworkingbadge--dm-sidebar-folder-specimen",
+          "region": "Collapsible DM sidebar parallel tasks folder"
+        },
+        {
+          "story": "web-business-botworkingbadge--all-live-surfaces-showcase",
+          "region": "DM sidebar with expanded owner bot folder"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -6520,6 +6539,25 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/social/bot-parallel-tasks-list.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotParallelTasksList"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-botworkingbadge--parallel-tasks-list-specimen",
+          "region": "Shared ScrollArea Parallel tasks list with active working rows and dimmed idle rows"
+        },
+        {
+          "story": "web-business-botworkingbadge--badge-and-redesigned-bot-log",
+          "region": "Parallel tasks tab embedded inside the redesigned Bot log card"
+        }
+      ],
+      "reason": "Direct authored story mounting BotParallelTasksList in compact Popover and Bot log card configurations; empty state and sorting transitions are covered by DOM tests."
+    },
+    {
       "source": "src/web/src/components/community/social/bot-trigger-request-card.tsx",
       "application": "Web",
       "candidates": [
@@ -6534,6 +6572,30 @@
         }
       ],
       "reason": "The authored story mounts the original visual component inside AppPeopleSpecimens. Interactive post-approval credentials reveal, external-secret save, and WeChat QR polling are covered by DOM tests."
+    },
+    {
+      "source": "src/web/src/components/community/social/bot-working-badge.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotWorkingBadge",
+        "BotWorkingBadgeView"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-botworkingbadge--owner-with-parallel-tasks",
+          "region": "Owner clickable live-status capsule badge with parallel count and pure Parallel tasks Popover"
+        },
+        {
+          "story": "web-business-botworkingbadge--non-owner-working",
+          "region": "Non-owner static live-status capsule badge without count or click affordance"
+        },
+        {
+          "story": "web-business-botworkingbadge--badge-and-redesigned-bot-log",
+          "region": "Header working badge paired with the redesigned Bot log Parallel tasks and Marks tabs"
+        }
+      ],
+      "reason": "Direct authored story mounting BotWorkingBadgeView across owner, non-owner, zero-task, and paired Bot log states; live WS store synchronization across messages, members, DM sidebar, and DM header is covered by DOM tests."
     },
     {
       "source": "src/web/src/components/community/social/community-invite-card.tsx",
@@ -10784,6 +10846,66 @@
       "title": "Web/Business/Bot model",
       "name": "Mismatches",
       "source": "src/storybook/stories/business/bot-model.stories.tsx"
+    },
+    {
+      "id": "web-business-botworkingbadge--owner-with-parallel-tasks",
+      "title": "Web/Business/BotWorkingBadge",
+      "name": "Owner With Parallel Tasks",
+      "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-botworkingbadge--non-owner-working",
+      "title": "Web/Business/BotWorkingBadge",
+      "name": "Non Owner Working",
+      "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-botworkingbadge--owner-working-zero-tasks",
+      "title": "Web/Business/BotWorkingBadge",
+      "name": "Owner Working Zero Tasks",
+      "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-botworkingbadge--parallel-tasks-list-specimen",
+      "title": "Web/Business/BotWorkingBadge",
+      "name": "Parallel Tasks List Specimen",
+      "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-botworkingbadge--dm-sidebar-folder-specimen",
+      "title": "Web/Business/BotWorkingBadge",
+      "name": "Dm Sidebar Folder Specimen",
+      "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-botworkingbadge--all-live-surfaces-showcase",
+      "title": "Web/Business/BotWorkingBadge",
+      "name": "All Live Surfaces Showcase",
+      "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-botworkingbadge--bot-log-redesign-showcase",
+      "title": "Web/Business/BotWorkingBadge",
+      "name": "Bot Log Redesign Showcase",
+      "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-botworkingbadge--mobile-showcase",
+      "title": "Web/Business/BotWorkingBadge",
+      "name": "Mobile Showcase",
+      "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-botworkingbadge--descender-audit-showcase",
+      "title": "Web/Business/BotWorkingBadge",
+      "name": "Descender Audit Showcase",
+      "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
+    },
+    {
+      "id": "web-business-botworkingbadge--badge-and-redesigned-bot-log",
+      "title": "Web/Business/BotWorkingBadge",
+      "name": "Badge And Redesigned Bot Log",
+      "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
     },
     {
       "id": "web-business-channel-following-bots--channel-three-bots",

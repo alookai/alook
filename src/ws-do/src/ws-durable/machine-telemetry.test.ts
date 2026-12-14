@@ -2,6 +2,7 @@ import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { calendarDayKeyDaysAgo, dayKeyInTimeZone } from "@alook/shared"
 import { createMockWebSocket } from "../__mocks__/cf"
+import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
 import {
   cleanupHarness,
   createDO,
@@ -1855,6 +1856,222 @@ describe("WebSocketDurableObject", () => {
 
       expect(mockCreateOrGetDM).not.toHaveBeenCalled()
       expect(mockCreateMessage).not.toHaveBeenCalled()
+    })
+  })
+
+  describe("community-machine — owner-only bot clone status routing", () => {
+    beforeEach(() => {
+      mockGetBotBinding.mockReset()
+      mockGetBotBindingWithOwner.mockReset()
+      mockUpdateProfile.mockReset().mockResolvedValue({})
+      mockGetProfile.mockReset().mockResolvedValue(null)
+      mockGetFriendUserIds.mockReset().mockResolvedValue([])
+      mockStubFetch.mockClear()
+    })
+
+    const extractCommunityBroadcasts = async () => {
+      const results: Array<{ targetUserId: string | null; body: Record<string, unknown> }> = []
+      for (const [req] of mockStubFetch.mock.calls) {
+        const request = req as Request
+        if (!request.url.endsWith("/community-broadcast")) continue
+        results.push({
+          targetUserId: request.headers.get(INTERNAL_USER_TARGET_HEADER),
+          body: JSON.parse(await request.clone().text()) as Record<string, unknown>,
+        })
+      }
+      return results
+    }
+
+    it("routes sanitized BOT_CLONES_UPDATE exclusively to the bot owner without a second D1 binding read while keeping STATUS_UPDATE clone-free", async () => {
+      const { durable } = createMachineDO()
+      mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
+      mockGetFriendUserIds.mockResolvedValue(["u_other"])
+
+      const ws = createMachineSocket()
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "running",
+        clones: [
+          {
+            handle: "Evan You#6524#2147",
+            purpose: "Audit avatar pulse",
+            status: "working",
+            createdAt: "2026-12-13T10:00:00.000Z",
+            workingSince: "2026-12-13T10:01:00.000Z",
+            model: "gpt-5.4",
+          },
+        ],
+      }))
+
+      // Reuses the already-resolved binding + authenticated machine owner with zero second D1 lookup
+      expect(mockGetBotBinding).toHaveBeenCalledTimes(1)
+      expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
+
+      const broadcasts = await extractCommunityBroadcasts()
+      const cloneUpdates = broadcasts.filter((b) => b.body.type === "community:bot.clones_update")
+      const statusUpdates = broadcasts.filter((b) => b.body.type === "community:status.update")
+
+      // Owner-only delivery with sanitized opaque id and zero raw handles
+      expect(cloneUpdates).toHaveLength(1)
+      expect(cloneUpdates[0]!.targetUserId).toBe("u_1")
+      const clones = cloneUpdates[0]!.body.clones as Array<Record<string, unknown>>
+      expect(clones).toHaveLength(1)
+      expect(clones[0]!.id).toMatch(/^c_[0-9a-f]{16}$/)
+      expect(clones[0]!.handle).toBeUndefined()
+      expect(JSON.stringify(cloneUpdates[0]!.body)).not.toContain("2147")
+      expect(clones[0]).toMatchObject({
+        purpose: "Audit avatar pulse",
+        status: "working",
+        createdAt: "2026-12-13T10:00:00.000Z",
+        workingSince: "2026-12-13T10:01:00.000Z",
+        model: "gpt-5.4",
+      })
+
+      // Non-owner receives STATUS_UPDATE with ZERO clone fields
+      const nonOwnerBroadcasts = broadcasts.filter((b) => b.targetUserId === "u_other")
+      expect(nonOwnerBroadcasts.every((b) => b.body.type !== "community:bot.clones_update")).toBe(true)
+      expect(statusUpdates.length).toBeGreaterThan(0)
+      for (const status of statusUpdates) {
+        expect(status.body.clones).toBeUndefined()
+        expect(JSON.stringify(status.body)).not.toContain("Audit avatar pulse")
+      }
+    })
+
+    it("forwards clone updates even when profile status stays unchanged (running -> running)", async () => {
+      const { durable } = createMachineDO()
+      mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
+      // Profile already shows a running preset -> profileChanged === false
+      mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Working on it" })
+
+      const ws = createMachineSocket({ userId: "u_owner" })
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "running",
+        clones: [
+          {
+            handle: "Evan You#6524#2147",
+            purpose: "Task 1",
+            status: "working",
+            createdAt: "2026-12-13T10:00:00.000Z",
+          },
+          {
+            handle: "Evan You#6524#3082",
+            purpose: "Task 2",
+            status: "idle",
+            createdAt: "2026-12-13T10:02:00.000Z",
+          },
+        ],
+      }))
+
+      const broadcasts = await extractCommunityBroadcasts()
+      const cloneUpdates = broadcasts.filter((b) => b.body.type === "community:bot.clones_update")
+      expect(cloneUpdates).toHaveLength(1)
+      expect((cloneUpdates[0]!.body.clones as unknown[]).length).toBe(2)
+      expect(mockUpdateProfile).not.toHaveBeenCalled()
+      expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
+    })
+
+    it("sends empty clones when bot binding is inactive and skips owner notify when legacy daemon omits clones", async () => {
+      const { durable } = createMachineDO()
+      mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
+      const ws = createMachineSocket({ userId: "u_owner" })
+
+      // Legacy daemon frame omitting clones
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "running",
+      }))
+      expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
+      expect((await extractCommunityBroadcasts()).some((b) => b.body.type === "community:bot.clones_update")).toBe(false)
+
+      // Deactivated bot with clones -> cleared to []
+      mockStubFetch.mockClear()
+      mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: false })
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_2",
+        state: "running",
+        clones: [{
+          handle: "Bot#0001#1111",
+          purpose: "Inactive bot clone",
+          status: "working",
+          createdAt: "2026-12-13T10:00:00.000Z",
+        }],
+      }))
+      const broadcasts = await extractCommunityBroadcasts()
+      const cleared = broadcasts.find((b) => b.body.type === "community:bot.clones_update")
+      expect(cleared?.targetUserId).toBe("u_1")
+      expect(cleared?.body.clones).toEqual([])
+      expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
+    })
+
+    it("skips D1 lookups and User DO notifies when clones are empty-never-reported or unchanged across heartbeats", async () => {
+      const { durable } = createMachineDO()
+      mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
+      mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Working on it" })
+
+      const ws = createMachineSocket({ userId: "u_owner" })
+
+      // 1. Empty clones when never reported -> only 1 getBotBinding read, 0 getBotBindingWithOwner, 0 BOT_CLONES_UPDATE RPC
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "running",
+        clones: [],
+      }))
+      expect(mockGetBotBinding).toHaveBeenCalledTimes(1)
+      expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
+      expect((await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")).toHaveLength(0)
+
+      // 2. First non-empty clones snapshot -> 0 additional D1 binding lookups (cached) + 1 BOT_CLONES_UPDATE
+      const cloneFrame = JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "running",
+        clones: [{
+          handle: "Evan You#6524#2147",
+          purpose: "Perf hardening",
+          status: "working",
+          createdAt: "2026-12-13T10:00:00.000Z",
+          workingSince: "2026-12-13T10:01:00.000Z",
+        }],
+      })
+      await durable.webSocketMessage(ws as any, cloneFrame)
+      expect(mockGetBotBinding).toHaveBeenCalledTimes(1)
+      expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
+      expect((await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")).toHaveLength(1)
+
+      // 3. Identical heartbeat resend -> 0 additional D1 binding lookups, 0 additional User DO RPCs
+      mockStubFetch.mockClear()
+      await durable.webSocketMessage(ws as any, cloneFrame)
+      expect(mockGetBotBinding).toHaveBeenCalledTimes(1)
+      expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
+      expect((await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")).toHaveLength(0)
+
+      // 4. Transition back to empty -> 1 clear RPC (0 extra D1 reads), subsequent empty skipped
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "running",
+        clones: [],
+      }))
+      expect(mockGetBotBinding).toHaveBeenCalledTimes(1)
+      expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
+      const clears = (await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")
+      expect(clears).toHaveLength(1)
+      expect(clears[0]!.body.clones).toEqual([])
+
+      mockStubFetch.mockClear()
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "running",
+        clones: [],
+      }))
+      expect((await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")).toHaveLength(0)
     })
   })
 

@@ -1,18 +1,23 @@
 "use client"
 
 import { useState } from "react"
+import type { BotCloneSummary } from "@alook/shared"
 import { Bookmark, CircleStop, LoaderCircle } from "@/components/icons/lucide"
+import { useCanonicalBotClones } from "@/hooks/community/use-bot-clones"
 import { useBotMarks } from "@/hooks/community/use-bot-marks"
 import { formatRelativeTime } from "@/lib/community/format-time"
 import { tid } from "@/lib/community/testids"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Avatar } from "../community-avatar"
+import { FollowingBotsWorkingIndicator } from "../channels/channel-following-bots"
 import { EmptyState } from "../empty-state"
 import { MessageAuthorLine } from "../messages/message-author-line"
 import { MessageBody } from "../messages/markdown/message-body"
 import { BotAuditActiveRow } from "./bot-audit-preview"
+import { BotParallelTasksList, sortParallelTasks } from "./bot-parallel-tasks-list"
 import styles from "./bot-mark-sticker.module.css"
 
 const LONG_NOTE_CHAR_THRESHOLD = 220
@@ -32,14 +37,12 @@ type BotMarkStickerProps = {
 
 export function BotMarkSticker(props: BotMarkStickerProps) {
   const marks = useBotMarks(props.botId)
+  const parallelTasks = useCanonicalBotClones(props.botId)
   return (
     <BotMarkStickerView
-      botId={props.botId}
-      active={props.active}
-      showStop={props.showStop}
-      stopPending={props.stopPending}
-      onStop={props.onStop}
+      {...props}
       marks={marks.marks}
+      parallelTasks={parallelTasks}
       isLoading={marks.isLoading}
       isError={marks.isError}
       isNotFound={marks.isNotFound}
@@ -50,6 +53,8 @@ export function BotMarkSticker(props: BotMarkStickerProps) {
   )
 }
 
+type BotLogTab = "tasks" | "marks"
+
 export function BotMarkStickerView({
   botId,
   active,
@@ -57,6 +62,8 @@ export function BotMarkStickerView({
   stopPending,
   onStop,
   marks,
+  parallelTasks,
+  nowMs,
   isLoading,
   isError,
   isNotFound = false,
@@ -66,6 +73,8 @@ export function BotMarkStickerView({
 }: Omit<BotMarkStickerProps, "botId"> & {
   botId?: string
   marks: ReturnType<typeof useBotMarks>["marks"]
+  parallelTasks?: readonly BotCloneSummary[]
+  nowMs?: number
   isLoading: boolean
   isError: boolean
   isNotFound?: boolean
@@ -74,8 +83,19 @@ export function BotMarkStickerView({
   onRetryMarks?: () => void
 }) {
   const [expandedNotes, setExpandedNotes] = useState<ReadonlySet<string>>(() => new Set())
+  const [activeTab, setActiveTab] = useState<BotLogTab>("tasks")
 
   if (isNotFound) return null
+
+  const showTabs = parallelTasks !== undefined
+  const orderedTasks = parallelTasks ? sortParallelTasks(parallelTasks) : []
+  const activeTaskCount = orderedTasks.reduce(
+    (count, task) => (task.status === "working" ? count + 1 : count),
+    0,
+  )
+  const countStampText = showTabs && activeTab === "tasks"
+    ? (orderedTasks.length > 0 ? `${orderedTasks.length} ${orderedTasks.length === 1 ? "task" : "tasks"}` : null)
+    : (marks.length > 0 ? `${marks.length} ${marks.length === 1 ? "mark" : "marks"}` : null)
 
   const toggleNote = (id: string) => {
     setExpandedNotes((current) => {
@@ -86,9 +106,160 @@ export function BotMarkStickerView({
     })
   }
 
+  const marksBody = (
+    <ScrollAreaRoot className={`${styles.bodySurface} min-h-0 flex-1`}>
+      <ScrollAreaViewport
+        aria-label="Marked messages"
+        className="size-full overflow-x-hidden overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4"
+      >
+        <ScrollAreaContent className="flex min-h-full flex-col">
+          {isError && marksKnown && (
+            <div
+              role="status"
+              className={`${styles.statusBar} flex items-center gap-2 px-4 py-2 text-xs`}
+            >
+              <span className="min-w-0 flex-1">Could not refresh marked messages</span>
+              {onRetryMarks && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 shrink-0 px-2 text-xs"
+                  disabled={marksRefreshing}
+                  onClick={onRetryMarks}
+                >
+                  Retry
+                </Button>
+              )}
+            </div>
+          )}
+
+          {isLoading && !marksKnown ? (
+            <MarksLoading />
+          ) : isError && !marksKnown ? (
+            <StickerState label="Marked messages unavailable" action={onRetryMarks ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 px-2.5 text-xs"
+                disabled={marksRefreshing}
+                onClick={onRetryMarks}
+              >
+                Retry
+              </Button>
+            ) : undefined} />
+          ) : marks.length === 0 ? (
+            <EmptyMarks active={active} />
+          ) : (
+            <div className={styles.list}>
+              {marks.map((mark) => {
+                const locationPrefix = mark.serverId ? mark.server : "DM"
+                const normalizedLocationChannel = mark.channel.trim()
+                const rawLocationChannel = !mark.serverId
+                  && normalizedLocationChannel.toLowerCase() === "unknown"
+                  ? ""
+                  : normalizedLocationChannel
+                const locationChannel = rawLocationChannel
+                  ? (mark.serverId ? `#${rawLocationChannel}` : rawLocationChannel)
+                  : ""
+                const location = locationChannel
+                  ? `${locationPrefix} · ${locationChannel}`
+                  : locationPrefix
+                const rawContent = mark.m.content
+                const hasContent = typeof rawContent === "string" && rawContent.trim().length > 0
+                const content = hasContent ? rawContent : "Empty message"
+                const noteText = mark.note?.trim() ?? ""
+                const hasLongNote = noteText ? isLongNote(noteText) : false
+                const noteExpanded = expandedNotes.has(mark.id)
+
+                return (
+                  <article
+                    key={mark.id}
+                    data-testid={tid.botMarkStickerRow(mark.id)}
+                    className={styles.entry}
+                  >
+                    <div data-slot={noteText ? "bot-mark-note" : "bot-mark-note-empty"}>
+                      <div className={styles.entryMeta}>
+                        {mark.noteUpdatedAt && noteText ? (
+                          <time
+                            dateTime={mark.noteUpdatedAt}
+                            className={styles.noteTime}
+                          >
+                            {formatRelativeTime(mark.noteUpdatedAt)}
+                          </time>
+                        ) : <span />}
+                        <div
+                          title={location}
+                          className={styles.sourceLocation}
+                        >
+                          <span className={mark.serverId ? "min-w-0 truncate leading-normal" : "shrink-0 leading-normal"}>
+                            {locationPrefix}
+                          </span>
+                          {locationChannel && (
+                            <>
+                              <span className="shrink-0" aria-hidden>·</span>
+                              <span className="min-w-0 truncate leading-normal">{locationChannel}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      {noteText ? (
+                        <>
+                          <div className={`${styles.markNote} ${hasLongNote && !noteExpanded ? styles.noteClamped : ""}`}>
+                            <MessageBody text={noteText} authorId={botId} />
+                          </div>
+                          {hasLongNote && (
+                            <button
+                              type="button"
+                              onClick={() => toggleNote(mark.id)}
+                              className={styles.toggleNote}
+                            >
+                              {noteExpanded ? "Show less" : "Show more"}
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <p className={styles.emptyNote}>
+                          No note yet
+                        </p>
+                      )}
+                    </div>
+
+                    <div
+                      data-slot="bot-mark-source"
+                      className={styles.source}
+                    >
+                      <div className={styles.sourceHead}>
+                        <Avatar
+                          label={mark.m.authorAvatar || mark.m.authorName || "?"}
+                          seed={mark.m.authorId}
+                          size={14}
+                        />
+                        <div className={styles.sourceMeta}>
+                          <MessageAuthorLine
+                            variant="note"
+                            authorName={mark.m.authorName || "Deleted user"}
+                          />
+                        </div>
+                      </div>
+                      <div className={styles.markedBody}>
+                        <MessageBody text={content} authorId={mark.m.authorId} piiSpans={hasContent ? mark.m.piiSpans : undefined} />
+                      </div>
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+          )}
+        </ScrollAreaContent>
+      </ScrollAreaViewport>
+      <ScrollBar />
+    </ScrollAreaRoot>
+  )
+
   return (
     <section data-testid={tid.botMarkSticker} aria-label="Bot log" className={styles.card}>
       <header className={styles.header}>
+        <FollowingBotsWorkingIndicator active={active || activeTaskCount > 0} size="sm" />
         <span className={`${styles.brandTitle} shrink-0`}>
           Bot log
         </span>
@@ -101,13 +272,13 @@ export function BotMarkStickerView({
           {showStop ? (
             <Button
               type="button"
-              variant="destructive"
+              variant="ghost"
               size="xs"
               data-testid={tid.botMarkStickerStop}
               onClick={onStop}
               disabled={stopPending}
               aria-label={stopPending ? "Stopping bot" : "Stop bot"}
-              className="shrink-0"
+              className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
             >
               {stopPending ? (
                 <LoaderCircle className="size-3 animate-spin motion-reduce:animate-none" aria-hidden />
@@ -116,164 +287,58 @@ export function BotMarkStickerView({
               )}
               <span>{stopPending ? "Stopping…" : "Stop"}</span>
             </Button>
-          ) : marks.length > 0 ? (
+          ) : countStampText ? (
             <span
               data-slot="bot-log-count"
               className={styles.countStamp}
             >
-              {marks.length} {marks.length === 1 ? "mark" : "marks"}
+              {countStampText}
             </span>
           ) : null}
         </div>
       </header>
 
-      <ScrollAreaRoot className={`${styles.paperBody} min-h-0 flex-1`}>
-        <ScrollAreaViewport
-          aria-label="Marked messages"
-          className="size-full overflow-x-hidden overflow-y-auto overscroll-contain"
+      {showTabs ? (
+        <Tabs
+          value={activeTab}
+          onValueChange={(value) => {
+            if (value === "tasks" || value === "marks") setActiveTab(value)
+          }}
+          className="flex min-h-0 flex-1 flex-col gap-0"
         >
-          <ScrollAreaContent className="flex min-h-full flex-col">
-            {isError && marksKnown && (
-              <div
-                role="status"
-                className={`${styles.statusBar} flex items-center gap-2 px-3 py-2 text-xs`}
+          <div className={styles.tabBar}>
+            <TabsList className="h-7">
+              <TabsTrigger
+                value="tasks"
+                data-testid={tid.botMarkStickerTabTasks}
+                className="px-2 py-0 text-xs leading-normal tabular-nums"
               >
-                <span className="min-w-0 flex-1">Could not refresh marked messages</span>
-                {onRetryMarks && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 shrink-0 px-2 text-xs"
-                    disabled={marksRefreshing}
-                    onClick={onRetryMarks}
-                  >
-                    Retry
-                  </Button>
-                )}
-              </div>
-            )}
+                Parallel tasks{orderedTasks.length > 0 ? ` ${orderedTasks.length}` : ""}
+              </TabsTrigger>
+              <TabsTrigger
+                value="marks"
+                data-testid={tid.botMarkStickerTabMarks}
+                className="px-2 py-0 text-xs leading-normal tabular-nums"
+              >
+                Marks{marks.length > 0 ? ` ${marks.length}` : ""}
+              </TabsTrigger>
+            </TabsList>
+          </div>
 
-            {isLoading && !marksKnown ? (
-              <MarksLoading />
-            ) : isError && !marksKnown ? (
-              <StickerState label="Marked messages unavailable" action={onRetryMarks ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 px-2.5 text-xs"
-                  disabled={marksRefreshing}
-                  onClick={onRetryMarks}
-                >
-                  Retry
-                </Button>
-              ) : undefined} />
-            ) : marks.length === 0 ? (
-              <EmptyMarks active={active} />
-            ) : (
-              <div className={styles.list}>
-                {marks.map((mark) => {
-                  const locationPrefix = mark.serverId ? mark.server : "DM"
-                  const normalizedLocationChannel = mark.channel.trim()
-                  const rawLocationChannel = !mark.serverId
-                    && normalizedLocationChannel.toLowerCase() === "unknown"
-                    ? ""
-                    : normalizedLocationChannel
-                  const locationChannel = rawLocationChannel
-                    ? (mark.serverId ? `#${rawLocationChannel}` : rawLocationChannel)
-                    : ""
-                  const location = locationChannel
-                    ? `${locationPrefix} · ${locationChannel}`
-                    : locationPrefix
-                  const rawContent = mark.m.content
-                  const hasContent = typeof rawContent === "string" && rawContent.trim().length > 0
-                  const content = hasContent ? rawContent : "Empty message"
-                  const noteText = mark.note?.trim() ?? ""
-                  const hasLongNote = noteText ? isLongNote(noteText) : false
-                  const noteExpanded = expandedNotes.has(mark.id)
-
-                  return (
-                    <article
-                      key={mark.id}
-                      data-testid={tid.botMarkStickerRow(mark.id)}
-                      className={styles.entry}
-                    >
-                      {/* Primary: bot's living note */}
-                      <div data-slot={noteText ? "bot-mark-note" : "bot-mark-note-empty"}>
-                        {mark.noteUpdatedAt && noteText && (
-                          <time
-                            dateTime={mark.noteUpdatedAt}
-                            className={styles.noteTime}
-                          >
-                            {formatRelativeTime(mark.noteUpdatedAt)}
-                          </time>
-                        )}
-                        {noteText ? (
-                          <>
-                            <div className={`${styles.markNote} ${hasLongNote && !noteExpanded ? styles.noteClamped : ""}`}>
-                              <MessageBody text={noteText} authorId={botId} />
-                            </div>
-                            {hasLongNote && (
-                              <button
-                                type="button"
-                                onClick={() => toggleNote(mark.id)}
-                                className={styles.toggleNote}
-                              >
-                                {noteExpanded ? "Show less" : "Show more"}
-                              </button>
-                            )}
-                          </>
-                        ) : (
-                          <p className={styles.emptyNote}>
-                            No note yet
-                          </p>
-                        )}
-                      </div>
-
-                      {/* Subordinate: frameless full-width tonal citation */}
-                      <div
-                        data-slot="bot-mark-source"
-                        className={styles.source}
-                      >
-                        <div className={styles.sourceHead}>
-                          <Avatar
-                            label={mark.m.authorAvatar || mark.m.authorName || "?"}
-                            seed={mark.m.authorId}
-                            size={14}
-                          />
-                          <div className={styles.sourceMeta}>
-                            <MessageAuthorLine
-                              variant="note"
-                              authorName={mark.m.authorName || "Deleted user"}
-                            />
-                          </div>
-                          <div
-                            title={location}
-                            className={styles.sourceLocation}
-                          >
-                            <span className={mark.serverId ? "min-w-0 truncate" : "shrink-0"}>
-                              {locationPrefix}
-                            </span>
-                            {locationChannel && (
-                              <>
-                                <span className="shrink-0" aria-hidden>·</span>
-                                <span className="min-w-0 truncate">{locationChannel}</span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                        <div className={styles.markedBody}>
-                          <MessageBody text={content} authorId={mark.m.authorId} piiSpans={hasContent ? mark.m.piiSpans : undefined} />
-                        </div>
-                      </div>
-                    </article>
-                  )
-                })}
-              </div>
-            )}
-          </ScrollAreaContent>
-        </ScrollAreaViewport>
-        <ScrollBar />
-      </ScrollAreaRoot>
+          <TabsContent value="tasks" className={styles.tabPanel}>
+            <BotParallelTasksList
+              tasks={orderedTasks}
+              nowMs={nowMs}
+              emptyLabel="No parallel tasks"
+              emptyDescription={active ? "Working in the main session." : "Ready when you are."}
+              className={styles.bodySurface}
+            />
+          </TabsContent>
+          <TabsContent value="marks" className={styles.tabPanel}>
+            {marksBody}
+          </TabsContent>
+        </Tabs>
+      ) : marksBody}
     </section>
   )
 }

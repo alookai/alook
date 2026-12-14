@@ -2,6 +2,14 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { BuiltinBackendId } from "@alook/agent-driver";
+import type { HostAgentCloneSnapshot } from "@alook/shared";
+import {
+  buildSortedCloneSnapshots,
+  clearTimerMapByPrefix,
+  computeCloneExpiryAt,
+  selectActiveCloneBackendId,
+  selectActiveCloneModel,
+} from "./clone-snapshots.js";
 import type { CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
@@ -84,6 +92,7 @@ export interface LocalCloneRuntimeOptions {
   openSession: (input: OpenCloneSessionInput) => Promise<CloneManagedSession>;
   deliverToMain: (agentId: string, message: AgentMsg) => boolean | void | Promise<boolean | void>;
   onCloneActivityChange?: (clone: CloneActivityChangeEvent, working: boolean) => void;
+  onClonesChanged?: (agentId: string) => void;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
   onError?: (agentId: string, cloneHandle: string, error: unknown) => void;
@@ -196,25 +205,27 @@ export class LocalCloneRuntime {
     return [...ids];
   }
 
-  activeBackendId(agentId: string): BuiltinBackendId | null {
-    let fallback: BuiltinBackendId | null = null;
+  loadedCloneAgentIds(): string[] {
+    const ids = new Set<string>(this.store.loadedAgentIdsWithClones());
     for (const entry of this.entries.values()) {
-      if (entry.agentId !== agentId || entry.stopping || !entry.backendId) continue;
-      if (entry.busy) return entry.backendId;
-      fallback ??= entry.backendId;
+      if (!entry.stopping) ids.add(entry.agentId);
     }
-    return fallback;
+    return [...ids];
+  }
+
+  listCloneSnapshots(agentId: string): HostAgentCloneSnapshot[] {
+    return buildSortedCloneSnapshots(
+      this.store.listClones(agentId),
+      (handle) => this.entries.get(entryKey(agentId, handle)),
+    );
+  }
+
+  activeBackendId(agentId: string): BuiltinBackendId | null {
+    return selectActiveCloneBackendId(this.entries.values(), agentId);
   }
 
   activeModel(agentId: string): string | null {
-    let fallback: string | null = null;
-    for (const entry of this.entries.values()) {
-      const model = entry.observedModel ?? entry.configuredModel;
-      if (entry.agentId !== agentId || entry.stopping || !model) continue;
-      if (entry.busy) return model;
-      fallback ??= model;
-    }
-    return fallback;
+    return selectActiveCloneModel(this.entries.values(), agentId);
   }
 
   private emitCloneActivity(entry: ActiveCloneEntry, working: boolean): void {
@@ -237,6 +248,7 @@ export class LocalCloneRuntime {
   }
 
   private setCloneWorking(entry: ActiveCloneEntry, working: boolean): void {
+    entry.workingSince = working ? (entry.workingSince ?? new Date().toISOString()) : null;
     this.store.setCloneStatus(entry.agentId, entry.handle, working ? "working" : "idle");
     if (entry.workingReported === working) return;
     entry.workingReported = working;
@@ -420,6 +432,7 @@ export class LocalCloneRuntime {
         unsubscribe: () => {},
         busy: false,
         workingReported: false,
+        workingSince: null,
         turnStartedForCurrentSend: false,
         dirty: false,
         stopping: false,
@@ -506,6 +519,7 @@ export class LocalCloneRuntime {
     this.expireInactiveClones(agentId);
     const record = this.store.createClone(agentId, main.handle, purpose);
     await this.launchCloneSession({ agentId, record, isCreate: true, initialPendingWake: false });
+    this.opts.onClonesChanged?.(agentId);
     return {
       handle: record.handle,
       purpose: record.purpose,
@@ -533,6 +547,7 @@ export class LocalCloneRuntime {
         inFlight.rewakeAfterCancel = false;
       }
       const entry = this.entries.get(key);
+      const wasReportedWorking = Boolean(entry?.workingReported);
       const entryStop = entry ? this.stopEntry(entry) : null;
       const pendingHibernation = this.inFlightHibernations.get(key);
 
@@ -566,6 +581,9 @@ export class LocalCloneRuntime {
         }
         cleanupCloneWorkspace(cloneWorkspaceDir(this.workspaceRootDir, agentId, resolvedHandle));
         try { fs.rmdirSync(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId)); } catch { /* ignore */ }
+      }
+      if (!wasReportedWorking) {
+        this.opts.onClonesChanged?.(agentId);
       }
       return { deleted: true, handle: resolvedHandle };
     } finally {
@@ -604,6 +622,7 @@ export class LocalCloneRuntime {
     }
     const active = [...this.entries.values()].filter((e) => e.agentId === agentId);
     const existingStops = [...(this.inFlightStops.get(agentId) ?? [])];
+    const hadClones = this.store.listClones(agentId).length > 0 || active.length > 0;
     const stopPromises = active.map((entry) => this.stopEntry(entry));
     this.opts.broker.revokeAllClones(agentId);
     this.store.wipeAgent(agentId);
@@ -611,6 +630,9 @@ export class LocalCloneRuntime {
     this.clearAgentGcTimers(agentId);
     this.store.wipeAgent(agentId);
     cleanupCloneWorkspace(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId));
+    if (hadClones && !this.closing) {
+      this.opts.onClonesChanged?.(agentId);
+    }
   }
 
   async closeAll(): Promise<void> {
@@ -815,6 +837,7 @@ export class LocalCloneRuntime {
     entry.stopping = true;
     entry.busy = false;
     entry.workingReported = false;
+    entry.workingSince = null;
     entry.flushGen += 1;
     entry.pendingCommit = null;
     clearEntryTimers(entry);
@@ -836,6 +859,8 @@ export class LocalCloneRuntime {
         },
         false,
       );
+    } else if (!opts.deleteFromStore && !this.closing) {
+      this.opts.onClonesChanged?.(entry.agentId);
     }
     const stopPromise: Promise<void> = Promise.resolve().then(async () => {
       try {
@@ -877,17 +902,7 @@ export class LocalCloneRuntime {
   }
 
   private cloneExpiryAt(clone: LocalCloneRecord): number | null {
-    let deadline = Number.POSITIVE_INFINITY;
-    if (this.inactivityDeleteMs > 0) {
-      deadline = Math.min(deadline, clone.lastSpokeAt + this.inactivityDeleteMs);
-    }
-    if (this.maxLifetimeMs > 0) {
-      const createdMs = Date.parse(clone.createdAt);
-      if (Number.isFinite(createdMs)) {
-        deadline = Math.min(deadline, createdMs + this.maxLifetimeMs);
-      }
-    }
-    return Number.isFinite(deadline) ? deadline : null;
+    return computeCloneExpiryAt(clone, this.inactivityDeleteMs, this.maxLifetimeMs);
   }
 
   private isCloneExpired(clone: LocalCloneRecord, now = Date.now()): boolean {
@@ -914,17 +929,11 @@ export class LocalCloneRuntime {
   }
 
   private clearAgentGcTimers(agentId: string): void {
-    const prefix = `${agentId}::`;
-    for (const [key, timer] of this.gcTimers) {
-      if (!key.startsWith(prefix)) continue;
-      clearTimeout(timer);
-      this.gcTimers.delete(key);
-    }
+    clearTimerMapByPrefix(this.gcTimers, `${agentId}::`);
   }
 
   private clearAllGcTimers(): void {
-    for (const timer of this.gcTimers.values()) clearTimeout(timer);
-    this.gcTimers.clear();
+    clearTimerMapByPrefix(this.gcTimers);
   }
 
   private armGcTimer(agentId: string, handle: string): void {
@@ -981,8 +990,11 @@ export class LocalCloneRuntime {
       }
       expiredAny = true;
     }
-    if (expiredAny && this.store.listClones(agentId).length === 0) {
-      try { fs.rmdirSync(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId)); } catch { /* ignore */ }
+    if (expiredAny) {
+      if (this.store.listClones(agentId).length === 0) {
+        try { fs.rmdirSync(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId)); } catch { /* ignore */ }
+      }
+      this.opts.onClonesChanged?.(agentId);
     }
   }
 }

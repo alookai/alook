@@ -566,4 +566,85 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
     await vi.waitFor(() => expect(h2.sent).toHaveLength(1));
     expect(h2.sent[0]?.dailyUsage?.at(-1)?.metrics.activeMs).toBe(60_000);
   });
+
+  it("includes sorted clone snapshots on activity reports, resyncs, and clears with empty array when last clone is removed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-daemon-telemetry-clones-"));
+    dirs.push(root);
+    let snapshots: NonNullable<HostAgentActivity["clones"]> = [
+      {
+        handle: "Bot#0001#2001",
+        purpose: "Working task",
+        status: "working",
+        createdAt: "2026-12-13T10:00:00.000Z",
+        workingSince: "2026-12-13T10:01:00.000Z",
+        model: "gpt-5.4",
+      },
+      {
+        handle: "Bot#0001#2002",
+        purpose: "Idle task",
+        status: "idle",
+        createdAt: "2026-12-13T09:55:00.000Z",
+        workingSince: null,
+        model: null,
+      },
+    ];
+    const sent: HostAgentActivity[] = [];
+    const telemetry = createDaemonTelemetry({
+      opts: { runtimeReport: [], providerQuotaReader: async () => null },
+      workingDirectoryBase: root,
+      log: createLogger({ header: "test-telemetry-clones" }),
+      isStopping: () => false,
+      getManager: () => ({
+        agentActivity: () => "idle",
+        agentBackendId: () => "codex-cli",
+        agentCurrentModel: () => "gpt-5.4",
+        modelReportFor: () => undefined,
+        liveAgentActivities: () => [],
+      } as never),
+      getLocalClones: () => ({
+        hasWorkingClones: (id: string) => id === "bot-1" && snapshots.some((c) => c.status === "working"),
+        workingCloneAgentIds: () => (snapshots.some((c) => c.status === "working") ? ["bot-1"] : []),
+        loadedCloneAgentIds: () => (snapshots.length > 0 ? ["bot-1"] : []),
+        listCloneSnapshots: (id: string) => (id === "bot-1" ? snapshots : []),
+        activeBackendId: () => "codex-cli",
+        activeModel: () => "gpt-5.4",
+      } as never),
+      getChannel: () => ({
+        reportAgentActivity: vi.fn(async (payload: HostAgentActivity) => {
+          sent.push(payload);
+        }),
+      } as never),
+      getRouter: () => null,
+    });
+
+    telemetry.reportClonesSnapshot("bot-1");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      agentId: "bot-1",
+      state: "running",
+      clones: snapshots,
+    });
+
+    // Idle-only clone still included in resyncActivities()
+    snapshots = [snapshots[1]!];
+    const resynced = await telemetry.resyncActivities();
+    expect(resynced).toContainEqual(expect.objectContaining({
+      agentId: "bot-1",
+      state: "idle",
+      clones: snapshots,
+    }));
+
+    // Removing the last clone emits an explicit empty array so WS-DO clears cached clones
+    snapshots = [];
+    telemetry.reportClonesSnapshot("bot-1");
+    expect(sent.at(-1)).toMatchObject({
+      agentId: "bot-1",
+      state: "idle",
+      clones: [],
+    });
+
+    // Subsequent routine running frame with no clones omits `clones`
+    telemetry.reportAgentActivity({ agentId: "bot-1", state: "running" });
+    expect(sent.at(-1)?.clones).toBeUndefined();
+  });
 });

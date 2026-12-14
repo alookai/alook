@@ -73,6 +73,7 @@ export type DM = CommunityUserCore & {
   id: CommunityChannelIdentity["id"] // DM conversation nanoid or 8-char group_dm id
   userId: CommunityProfile["id"] // Peer user id for 1:1 DM (empty string for group_dm)
   kind?: "dm" | "group_dm"
+  peerKind?: CommunityProfile["kind"]
   creatorId?: string | null
   memberCount?: number
   memberPreviews?: GroupDmMemberPreview[]

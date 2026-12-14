@@ -6,12 +6,16 @@ import { dmHref } from "@/lib/community/navigation/community-route"
 import { memo, useCallback, useMemo, useRef, useState } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { PinOff, type LucideIcon } from "lucide-react";
-import { Users, Ban, Monitor, Bot, Shield, CalendarDays, MessagesSquare, Pin, Plus } from "@/components/icons/lucide";
+import { Users, Ban, Monitor, Bot, Shield, CalendarDays, MessagesSquare, Pin, Plus, ChevronRight } from "@/components/icons/lucide";
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { ConversationResolutionErrorFrame } from "../conversation-resolution-error-frame"
 import { Avatar } from "../../community-avatar"
 import { GroupDmAvatar } from "../../group-dm-avatar"
 import { ChannelRowFollowingBots } from "../channel-following-bots"
+import { BotWorkingBadgeView } from "../../social/bot-working-badge"
+import { DmSidebarBotTasksFolder } from "./dm-sidebar-bot-tasks"
+import { useBotWorkingBadgeState } from "@/hooks/community/use-bot-clones"
+import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import {
   ContextMenu,
@@ -65,8 +69,14 @@ const DmSidebarRow = memo(function DmSidebarRow({
   const handleActivate = useCallback(() => onPickDm(dm.id), [dm.id, onPickDm])
   const handleTogglePin = useCallback(() => onTogglePinDm?.(dm), [dm, onTogglePinDm])
   const previewText = dm.preview || ""
+  const botPeerUserId = !isGroup && !isBlocked && dm.peerKind !== "human" ? dm.userId : null
+  const botBadgeState = useBotWorkingBadgeState(botPeerUserId)
+  const showBotWorkingBadge = Boolean(botPeerUserId) && botBadgeState.isWorking
+  const canExpandTasks = Boolean(botPeerUserId) && botBadgeState.ownedByViewer && botBadgeState.tasks.length > 0
+  const [tasksExpanded, setTasksExpanded] = useState(false)
+  const isTasksExpanded = canExpandTasks && tasksExpanded
 
-  const rowBody = (
+  const rowHeader = (
     <div className="group/dm-row relative flex w-full items-center">
       <CommunityNavigationLink
         data-testid={tid.dmRow(dm.id)}
@@ -74,12 +84,13 @@ const DmSidebarRow = memo(function DmSidebarRow({
         href={dmHref(dm.id)}
         active={active}
         onActivate={handleActivate}
-        className={[
+        className={cn(
           "flex w-full items-center rounded-md px-2 py-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+          canExpandTasks && "pr-9",
           active
             ? "bg-sidebar-accent text-foreground"
             : "text-muted-foreground hover:bg-sidebar-accent/60 group-hover/dm-row:bg-sidebar-accent/60 hover:text-foreground group-hover/dm-row:text-foreground",
-        ].join(" ")}
+        )}
       >
         {isGroup ? (
           <GroupDmAvatar members={dm.memberPreviews ?? []} size={32} />
@@ -95,7 +106,23 @@ const DmSidebarRow = memo(function DmSidebarRow({
               </Badge>
             )}
           </div>
-          <div className="truncate text-xs leading-tight text-muted-foreground">{previewText}</div>
+          {showBotWorkingBadge && dm.userId ? (
+            <div className="flex items-center text-xs leading-tight">
+              <BotWorkingBadgeView
+                botId={dm.userId}
+                authorName={dm.name}
+                isWorking={botBadgeState.isWorking}
+                statusLabel={botBadgeState.statusLabel}
+                tasks={botBadgeState.tasks}
+                ownedByViewer={botBadgeState.ownedByViewer}
+                interactive={false}
+                compact={true}
+                className="max-w-full"
+              />
+            </div>
+          ) : (
+            <div className="truncate text-xs leading-tight text-muted-foreground">{previewText}</div>
+          )}
         </div>
         <span className="inline-flex shrink-0 items-center gap-0.5 *:first:ml-3">
           <ChannelRowFollowingBots
@@ -126,33 +153,75 @@ const DmSidebarRow = memo(function DmSidebarRow({
           )}
         </span>
       </CommunityNavigationLink>
+      {canExpandTasks && dm.userId && (
+        <IconButton
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          data-slot="dm-bot-tasks-toggle"
+          data-testid={tid.dmBotTasksToggle(dm.userId)}
+          tooltip={isTasksExpanded ? "Collapse parallel tasks" : "Expand parallel tasks"}
+          aria-expanded={isTasksExpanded}
+          aria-controls={isTasksExpanded ? tid.dmBotTasksFolder(dm.userId) : undefined}
+          className="absolute top-1/2 right-1.5 z-10 size-6 -translate-y-1/2 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+          onClick={(event) => {
+            event.stopPropagation()
+            setTasksExpanded((prev) => !prev)
+          }}
+        >
+          <ChevronRight
+            className={cn(
+              "size-3.5 transition-transform duration-150 motion-reduce:transition-none",
+              isTasksExpanded && "rotate-90",
+            )}
+          />
+        </IconButton>
+      )}
     </div>
   )
 
-  if (!onTogglePinDm) return rowBody
+  const tasksFolder = canExpandTasks && dm.userId ? (
+    <DmSidebarBotTasksFolder
+      botId={dm.userId}
+      tasks={botBadgeState.tasks}
+      expanded={isTasksExpanded}
+    />
+  ) : null
+
+  if (!onTogglePinDm) {
+    return (
+      <div className="flex w-full flex-col">
+        {rowHeader}
+        {tasksFolder}
+      </div>
+    )
+  }
 
   return (
-    <ContextMenu>
-      <ContextMenuTrigger
-        onPointerEnter={activateMenu}
-        onFocusCapture={activateMenu}
-        onContextMenuCapture={activateMenu}
-        onPointerDownCapture={activateMenu}
-        onTouchStartCapture={activateMenu}
-        onKeyDownCapture={activateMenu}
-        render={<div className="w-full" />}
-      >
-        {rowBody}
-      </ContextMenuTrigger>
-      {menuActivated && (
-        <ContextMenuContent className="w-44">
-          <ContextMenuItem onClick={handleTogglePin}>
-            {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-            {isPinned ? "Unpin from top" : "Pin to top"}
-          </ContextMenuItem>
-        </ContextMenuContent>
-      )}
-    </ContextMenu>
+    <div className="flex w-full flex-col">
+      <ContextMenu>
+        <ContextMenuTrigger
+          onPointerEnter={activateMenu}
+          onFocusCapture={activateMenu}
+          onContextMenuCapture={activateMenu}
+          onPointerDownCapture={activateMenu}
+          onTouchStartCapture={activateMenu}
+          onKeyDownCapture={activateMenu}
+          render={<div className="w-full" />}
+        >
+          {rowHeader}
+        </ContextMenuTrigger>
+        {menuActivated && (
+          <ContextMenuContent className="w-44">
+            <ContextMenuItem onClick={handleTogglePin}>
+              {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+              {isPinned ? "Unpin from top" : "Pin to top"}
+            </ContextMenuItem>
+          </ContextMenuContent>
+        )}
+      </ContextMenu>
+      {tasksFolder}
+    </div>
   )
 })
 

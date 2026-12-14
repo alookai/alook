@@ -13,10 +13,22 @@ export const BOT_ACTIVITY_PRESETS: Record<
 };
 
 export const RUNNING_PRESETS: BotActivityPreset[] = [
-  { emoji: "⚡", text: "Working on it" },
+  { emoji: "⚡", text: "Working" },
   { emoji: "🛠️", text: "Cooking" },
-  { emoji: "🧠", text: "Thinking hard" },
+  { emoji: "🧠", text: "Thinking" },
   { emoji: "🔧", text: "Tinkering" },
+  { emoji: "🚀", text: "Building" },
+  { emoji: "🔥", text: "Crafting" },
+];
+
+/**
+ * Retired running presets kept solely for backward-compatible recognition of
+ * persisted D1 bot statuses and in-flight frames from older daemons. Never
+ * emitted by `pickBotActivityPreset`.
+ */
+export const LEGACY_RUNNING_PRESETS: ReadonlyArray<BotActivityPreset> = [
+  { emoji: "⚡", text: "Working on it" },
+  { emoji: "🧠", text: "Thinking hard" },
   { emoji: "🚀", text: "On it" },
   { emoji: "🔥", text: "In the zone" },
 ];
@@ -26,6 +38,7 @@ export const BOT_ACTIVITY_STATUS_PAIRS: ReadonlyArray<BotActivityPreset> = [
   BOT_ACTIVITY_PRESETS.starting,
   BOT_ACTIVITY_PRESETS.stopping,
   ...RUNNING_PRESETS,
+  ...LEGACY_RUNNING_PRESETS,
 ];
 
 /**
@@ -42,7 +55,10 @@ export function isBotActivityRunning(
   emoji: string | null | undefined,
   text: string | null | undefined,
 ): boolean {
-  return RUNNING_PRESETS.some((p) => p.emoji === emoji && p.text === text);
+  return (
+    RUNNING_PRESETS.some((p) => p.emoji === emoji && p.text === text)
+    || LEGACY_RUNNING_PRESETS.some((p) => p.emoji === emoji && p.text === text)
+  );
 }
 
 export function isBotActivityActive(

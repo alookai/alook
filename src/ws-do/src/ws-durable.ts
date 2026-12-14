@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers"
-import { createLogger, TYPING_INDICATOR_THROTTLE_MS } from "@alook/shared"
+import { createLogger, TYPING_INDICATOR_THROTTLE_MS, type BotCloneSummary } from "@alook/shared"
 import type { WsDurableContext } from "./ws-durable/internal"
 import { ChannelAccessCache } from "./ws-durable/channel-access-cache"
 import { QuotaPersistenceCache } from "./ws-durable/quota-persistence-cache"
@@ -52,6 +52,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
 
   private scopeRoom = createScopeRoomState()
 
+  private ownedBotClonesByBotId = new Map<string, readonly BotCloneSummary[]>()
   private workState = createWorkMachineState()
 
   private static readonly SUBREQUEST_BATCH_SIZE = 40
@@ -70,6 +71,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
       quotaPersistenceCache: this.quotaPersistenceCache,
       telemetryCache: this.telemetryCache,
       scopeRoom: this.scopeRoom,
+      ownedBotClonesByBotId: this.ownedBotClonesByBotId,
       workState: this.workState,
     }
   }

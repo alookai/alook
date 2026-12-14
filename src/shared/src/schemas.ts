@@ -219,6 +219,19 @@ export const SessionErrorFrameSchema = z.object({
 });
 export type SessionErrorFrame = z.infer<typeof SessionErrorFrameSchema>;
 
+export const MAX_AGENT_CLONE_SNAPSHOTS = 32;
+export const MAX_AGENT_CLONE_PURPOSE_CHARS = 500;
+
+export const HostAgentCloneSnapshotSchema = z.object({
+  handle: z.string().min(1).max(128),
+  purpose: z.string().min(1).max(MAX_AGENT_CLONE_PURPOSE_CHARS),
+  status: z.enum(["working", "idle"]),
+  createdAt: z.string().min(1).max(64),
+  workingSince: z.string().min(1).max(64).nullable().optional(),
+  model: z.string().min(1).max(128).nullable().optional(),
+});
+export type HostAgentCloneSnapshot = z.infer<typeof HostAgentCloneSnapshotSchema>;
+
 /**
  * `agent_activity` frame — daemon → server. Reports a bot's derived activity
  * state (see `AgentActivityState`/`deriveActivity` in
@@ -234,6 +247,7 @@ export const AgentActivityMessageSchema = z.object({
   workThreadUsage: WorkThreadDailyUsageListSchema.optional(),
   quota: ProviderQuotaSnapshotSchema.optional(),
   modelObservation: AgentModelReportSchema.optional(),
+  clones: z.array(HostAgentCloneSnapshotSchema).max(MAX_AGENT_CLONE_SNAPSHOTS).optional(),
 });
 export type AgentActivityMessage = z.infer<typeof AgentActivityMessageSchema>;
 

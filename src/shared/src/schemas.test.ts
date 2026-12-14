@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest"
 import { HostReadyMessageSchema, CommunityDaemonActivateRequestSchema, CommunityBotCreateRequestSchema, CommunityBotPatchRequestSchema, CommunityServerOnboardRequestSchema, AgentActivityMessageSchema, BotAuditEventSchema, HostBotAuditEventFrameSchema, CommunityAgentNapRequestSchema, CommunityMachineRuntimeSchema, RuntimeReasoningCatalogSchema, COMMUNITY_REASONING_MODELS_MAX } from "./schemas"
+import { decodeCommunityBrowserEvent, encodeCommunityBrowserEvent, WS_EVENTS } from "./community/ws-events"
 
 describe("large runtime model catalogs", () => {
   const catalog = (count: number) => ({
@@ -117,6 +118,62 @@ describe("AgentActivityMessageSchema", () => {
       ...frame,
       dailyUsage: [...frame.dailyUsage, usageSnapshot(30)],
     }).success).toBe(false)
+  })
+
+  it("accepts up to 32 clone snapshots and rejects 33", () => {
+    const clone = (index: number) => ({
+      handle: `Evan#6524#${1000 + index}`,
+      purpose: `Task ${index}`,
+      status: index % 2 === 0 ? "working" as const : "idle" as const,
+      createdAt: "2026-12-13T10:00:00.000Z",
+      workingSince: index % 2 === 0 ? "2026-12-13T10:01:00.000Z" : null,
+      model: "gpt-5.4",
+    })
+    const frame = {
+      type: "agent_activity",
+      agentId: "bot_1",
+      state: "running",
+      clones: Array.from({ length: 32 }, (_, index) => clone(index)),
+    }
+    expect(AgentActivityMessageSchema.safeParse(frame).success).toBe(true)
+    expect(AgentActivityMessageSchema.safeParse({
+      ...frame,
+      clones: [...frame.clones, clone(32)],
+    }).success).toBe(false)
+  })
+})
+
+describe("BOT_CLONES_UPDATE wire event", () => {
+  it("encodes and decodes sanitized clones and rejects raw handle fields", () => {
+    const encoded = encodeCommunityBrowserEvent({
+      type: WS_EVENTS.BOT_CLONES_UPDATE,
+      botId: "bot_1",
+      clones: [{
+        id: "c_0123456789abcdef",
+        purpose: "Audit avatar pulse",
+        status: "working",
+        createdAt: "2026-12-13T10:00:00.000Z",
+        workingSince: "2026-12-13T10:01:00.000Z",
+        model: "gpt-5.4",
+      }],
+    })
+    expect(encoded.ok).toBe(true)
+    if (!encoded.ok) return
+    const decoded = decodeCommunityBrowserEvent(encoded.envelope)
+    expect(decoded).toEqual({ ok: true, event: encoded.event })
+
+    const leaky = encodeCommunityBrowserEvent({
+      type: WS_EVENTS.BOT_CLONES_UPDATE,
+      botId: "bot_1",
+      clones: [{
+        id: "c_0123456789abcdef",
+        handle: "Evan#6524#2147",
+        purpose: "Should reject raw handle",
+        status: "working",
+        createdAt: "2026-12-13T10:00:00.000Z",
+      }],
+    })
+    expect(leaky.ok).toBe(false)
   })
 })
 

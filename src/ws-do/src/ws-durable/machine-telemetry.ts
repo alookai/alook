@@ -3,6 +3,8 @@ import {
   AgentModelReportSchema,
   DAILY_TOKEN_USAGE_WINDOW_DAYS,
   DailyUsageSnapshotSchema,
+  HostAgentCloneSnapshotSchema,
+  MAX_AGENT_CLONE_SNAPSHOTS,
   MachineTelemetryMessageSchema,
   WorkThreadDailyUsageListSchema,
   createDb,
@@ -17,6 +19,8 @@ import {
   calendarDayKeyDaysAgo,
   dayKeyInTimeZone,
   utcDayKeyDaysAgo,
+  type BotCloneSummary,
+  type HostAgentCloneSnapshot,
   type WorkThreadDailyUsageSnapshot,
 } from "@alook/shared"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
@@ -39,6 +43,37 @@ import {
 const IDLE_RESET_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000
 const TOKEN_USAGE_RECOVERY_DAYS = 2
 const TOKEN_USAGE_RETENTION_DAYS = DAILY_TOKEN_USAGE_WINDOW_DAYS + TOKEN_USAGE_RECOVERY_DAYS
+
+const cloneIdEncoder = new TextEncoder()
+
+async function opaqueCloneId(agentId: string, handle: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    cloneIdEncoder.encode(`${agentId}\u0000${handle.toLowerCase()}`),
+  )
+  const bytes = new Uint8Array(digest).subarray(0, 8)
+  let hex = ""
+  for (const byte of bytes) {
+    hex += byte.toString(16).padStart(2, "0")
+  }
+  return `c_${hex}`
+}
+
+async function sanitizeCloneSnapshots(
+  agentId: string,
+  clones: readonly HostAgentCloneSnapshot[],
+): Promise<BotCloneSummary[]> {
+  return Promise.all(
+    clones.map(async (clone) => ({
+      id: await opaqueCloneId(agentId, clone.handle),
+      purpose: clone.purpose,
+      status: clone.status,
+      createdAt: clone.createdAt,
+      ...(clone.workingSince !== undefined ? { workingSince: clone.workingSince } : {}),
+      ...(clone.model !== undefined ? { model: clone.model } : {}),
+    })),
+  )
+}
 
 interface ValidUsageCalendar {
   timeZone: string
@@ -171,7 +206,7 @@ export async function handleActivityFrame(
   identity: CommunityMachineIdentity,
 ): Promise<boolean> {
   const activityParse = AgentActivityMessageSchema
-    .omit({ usageTimeZone: true, usageDay: true, dailyUsage: true, workThreadUsage: true, quota: true, modelObservation: true })
+    .omit({ usageTimeZone: true, usageDay: true, dailyUsage: true, workThreadUsage: true, quota: true, modelObservation: true, clones: true })
     .loose()
     .safeParse(parsed)
   if (!activityParse.success) return false
@@ -205,8 +240,13 @@ export async function handleActivityFrame(
   const observedModel = modelParse.success && modelParse.data.agentId === agentId
     && Date.parse(modelParse.data.observedAt) <= now.getTime() + IDLE_RESET_MAX_FUTURE_SKEW_MS
     ? modelParse.data : undefined
+  const clonesParse = raw.clones === undefined
+    ? null
+    : HostAgentCloneSnapshotSchema.array().max(MAX_AGENT_CLONE_SNAPSHOTS).safeParse(raw.clones)
+  const validClones = clonesParse?.success ? clonesParse.data : undefined
   const db = createDb(context.env.DB)
   const frameNowMs = now.getTime()
+  let boundActivityBinding: { isActive: boolean } | null = null
   await handleFrameForBoundBot(context, {
     frameType: "agent_activity",
     agentId,
@@ -222,6 +262,7 @@ export async function handleActivityFrame(
     },
     isMatch: (binding) => binding.machineId === identity.machineId,
     write: async (binding) => {
+      boundActivityBinding = { isActive: binding.isActive }
       const cachedProfile = context.telemetryCache?.getBotProfile(agentId, frameNowMs)
       const prior = cachedProfile?.hit
         ? cachedProfile.value
@@ -400,6 +441,25 @@ export async function handleActivityFrame(
       }
     },
   })
+  if (boundActivityBinding && validClones !== undefined) {
+    const activeBinding = boundActivityBinding as { isActive: boolean }
+    const effectiveClones = activeBinding.isActive ? validClones : []
+    if (!context.telemetryCache?.shouldSkipClones(identity.machineId, agentId, effectiveClones, validClones.length)) {
+      try {
+        const clones = effectiveClones.length > 0
+          ? await sanitizeCloneSnapshots(agentId, effectiveClones)
+          : []
+        await notifyUserDO(context, identity.userId, {
+          type: WS_EVENTS.BOT_CLONES_UPDATE,
+          botId: agentId,
+          clones,
+        }).catch(() => { })
+        context.telemetryCache?.recordClones(identity.machineId, agentId, effectiveClones)
+      } catch (err) {
+        context.log.warn("agent clones owner notify failed", { agentId, err: String(err) })
+      }
+    }
+  }
   if (observedModel && !context.telemetryCache?.shouldSkipModelObservation(identity.machineId, observedModel)) {
     try {
       const written = await withD1Retry(() => queries.communityBot.recordBotModelObservation(db, identity.userId, identity.machineId, observedModel),

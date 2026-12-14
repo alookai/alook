@@ -1,0 +1,653 @@
+import React from "react"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { QueryClient } from "@tanstack/react-query"
+import { act, fireEvent, screen } from "@/test/react-dom-harness"
+import { renderCommunity as renderDom } from "@/test/community-owner-harness"
+import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
+import { CommunityDbProvider, useDmProjection } from "@/lib/community-db/projections"
+import { writeCommunityCollectionChanges } from "@/lib/community-db/write"
+import { tid } from "@/lib/community/testids"
+import { Message } from "./message"
+import { BotWorkingBadgeView } from "../social/bot-working-badge"
+import { MemberList } from "../members/member-list"
+import { DmSidebar } from "../channels/dm/dm-sidebar"
+import { DmHeader } from "../channels/dm/dm-header"
+import { useCanonicalBotClones } from "@/hooks/community/use-bot-clones"
+import type { RenderMsg } from "@/lib/community/models/message"
+import type { DM, Member } from "@/lib/community/models/people"
+
+const botMessage = (id: string, overrides: Partial<RenderMsg> = {}): RenderMsg => ({
+  id,
+  seq: Number(id.replace(/\D/g, "")) || 1,
+  authorId: "bot_evan",
+  authorName: "Evan You",
+  authorAvatar: "E",
+  type: "chat",
+  content: `Message ${id}`,
+  createdAt: "2026-12-13T10:00:00.000Z",
+  grouped: false,
+  reactions: [],
+  attachments: [],
+  embeds: [],
+  ...overrides,
+})
+
+function createRegistryWithBot({
+  viewerId,
+  ownerId,
+  working,
+  statusEmoji = "🧠",
+  statusText = "Thinking",
+  clones = [],
+}: {
+  viewerId: string
+  ownerId: string
+  working: boolean
+  statusEmoji?: string
+  statusText?: string
+  clones?: Array<{
+    id: string
+    purpose: string
+    status: "working" | "idle"
+    createdAt: string
+    workingSince?: string | null
+    model?: string | null
+  }>
+}) {
+  const queryClient = new QueryClient()
+  const registry = createCommunityDbRegistry(queryClient, viewerId)
+  registerCommunityDbRegistry(registry)
+  writeCommunityCollectionChanges(registry, "profiles", [{
+    id: "bot_evan",
+    name: "Evan You",
+    discriminator: "6524",
+    avatar: null,
+    avatarVersion: 1,
+    statusEmoji: working ? statusEmoji : null,
+    statusText: working ? statusText : null,
+    kind: "bot",
+    ownerUserId: ownerId,
+    ownedByViewer: viewerId === ownerId,
+    botRuntime: "agy",
+    presence: "online",
+  }])
+  registry.runtime.ws.actions.setPresence("bot_evan", "online")
+  if (working) {
+    registry.runtime.ws.actions.setBotActivity("bot_evan", statusEmoji, statusText)
+  }
+  if (clones.length > 0) {
+    registry.runtime.ws.actions.setBotClones("bot_evan", clones)
+  }
+  return { queryClient, registry }
+}
+
+describe("BotWorkingBadge on live bot identity surfaces", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("never renders BotWorkingBadge on historical MessageList rows", () => {
+    const { registry } = createRegistryWithBot({
+      viewerId: "u_owner",
+      ownerId: "u_owner",
+      working: true,
+      statusEmoji: "🧠",
+      statusText: "Thinking",
+      clones: [{
+        id: "c_0123456789abcdef",
+        purpose: "Audit live surfaces",
+        status: "working",
+        createdAt: "2026-12-13T10:00:00.000Z",
+      }],
+    })
+
+    const renderer = renderDom(
+      <CommunityDbProvider registry={registry}>
+        <Message m={botMessage("m1")} viewerUserId="u_owner" onOpenProfile={vi.fn()} />
+        <Message m={botMessage("m2")} viewerUserId="u_owner" onOpenProfile={vi.fn()} />
+      </CommunityDbProvider>,
+    )
+
+    expect(renderer.container.querySelector('[data-slot="bot-working-badge"]')).toBeNull()
+  })
+
+  it("renders on DmHeader with live statusText, opens a Following-style Parallel tasks Popover (Running/Idle, no model names), and syncs live WS updates", () => {
+    const { registry } = createRegistryWithBot({
+      viewerId: "u_owner",
+      ownerId: "u_owner",
+      working: true,
+      statusEmoji: "🧠",
+      statusText: "Thinking",
+      clones: [
+        {
+          id: "c_0123456789abcdef",
+          purpose: "Audit Following-style Popover",
+          status: "working",
+          createdAt: "2026-12-13T10:00:00.000Z",
+          workingSince: "2026-12-13T10:01:00.000Z",
+          model: "gpt-5.4",
+        },
+        {
+          id: "c_fedcba9876543210",
+          purpose: "Idle background clone",
+          status: "idle",
+          createdAt: "2026-12-13T09:50:00.000Z",
+          workingSince: null,
+          model: "claude-sonnet-4-6",
+        },
+      ],
+    })
+    const botDm: DM = {
+      id: "dm_evan",
+      userId: "bot_evan",
+      name: "Evan You",
+      discriminator: "6524",
+      avatar: "E",
+      avatarVersion: 1,
+      status: "online",
+      preview: "Old preview",
+    }
+
+    const renderer = renderDom(
+      <CommunityDbProvider registry={registry}>
+        <DmHeader dm={botDm} titleState="ready" />
+      </CommunityDbProvider>,
+    )
+
+    const badge = renderer.getByTestId(tid.botWorkingHeaderBadge("bot_evan"))
+    expect(badge.tagName).toBe("BUTTON")
+    expect(badge).toHaveAttribute("data-interactive", "true")
+    expect(badge).toHaveTextContent("Thinking")
+    expect(badge).toHaveTextContent("1")
+
+    fireEvent.click(badge)
+    const popover = screen.getByTestId(tid.botWorkingPopover("bot_evan"))
+    expect(popover).toHaveTextContent("Parallel tasks")
+    expect(popover).toHaveTextContent("Audit Following-style Popover")
+    expect(popover).toHaveTextContent("Running")
+    expect(popover).toHaveTextContent("Idle background clone")
+    expect(popover).toHaveTextContent("Idle")
+    // No model names, no Open logs link, no Local clones jargon
+    expect(popover.textContent).not.toContain("gpt-5.4")
+    expect(popover.textContent).not.toContain("claude-sonnet-4-6")
+    expect(popover.textContent).not.toContain("Open logs")
+    expect(popover.textContent).not.toContain("Local clones")
+
+    // Live WS update (clones 1 -> 2, statusText Thinking -> Cooking) updates badge & open Popover immediately
+    act(() => {
+      registry.runtime.ws.actions.setBotActivity("bot_evan", "🛠️", "Cooking")
+      registry.runtime.ws.actions.setBotClones("bot_evan", [
+        {
+          id: "c_0123456789abcdef",
+          purpose: "Audit Following-style Popover",
+          status: "working",
+          createdAt: "2026-12-13T10:00:00.000Z",
+        },
+        {
+          id: "c_2222222222222222",
+          purpose: "Polish Bot log layout",
+          status: "working",
+          createdAt: "2026-12-13T10:02:00.000Z",
+        },
+      ])
+    })
+    expect(badge).toHaveTextContent("Cooking")
+    expect(badge).toHaveTextContent("2")
+    expect(screen.getByTestId(tid.botWorkingPopover("bot_evan"))).toHaveTextContent("Polish Bot log layout")
+
+    // Live WS transition to idle hides badge
+    act(() => {
+      registry.runtime.ws.actions.setBotClones("bot_evan", [])
+      registry.runtime.ws.actions.setBotActivity("bot_evan", null, null)
+    })
+    expect(renderer.container.querySelector('[data-slot="bot-working-badge"]')).toBeNull()
+  })
+
+  it("renders a static non-clickable live status badge with zero count for non-owners on DmHeader", () => {
+    const { registry } = createRegistryWithBot({
+      viewerId: "u_other",
+      ownerId: "u_owner",
+      working: true,
+      statusEmoji: "🛠️",
+      statusText: "Cooking",
+      clones: [{
+        id: "c_0123456789abcdef",
+        purpose: "Private owner task",
+        status: "working",
+        createdAt: "2026-12-13T10:00:00.000Z",
+      }],
+    })
+    const botDm: DM = {
+      id: "dm_evan",
+      userId: "bot_evan",
+      name: "Evan You",
+      discriminator: "6524",
+      avatar: "E",
+      avatarVersion: 1,
+      status: "online",
+      preview: "",
+    }
+
+    const renderer = renderDom(
+      <CommunityDbProvider registry={registry}>
+        <DmHeader dm={botDm} titleState="ready" />
+      </CommunityDbProvider>,
+    )
+
+    const badge = renderer.getByTestId(tid.botWorkingHeaderBadge("bot_evan"))
+    expect(badge.tagName).toBe("SPAN")
+    expect(badge).toHaveAttribute("data-interactive", "false")
+    expect(badge.textContent).toBe("Cooking")
+    expect(badge.textContent).not.toContain("1")
+    fireEvent.click(badge)
+    expect(screen.queryByTestId(tid.botWorkingPopover("bot_evan"))).toBeNull()
+  })
+
+  it("never renders BotWorkingBadge on MemberList rows", () => {
+    const { registry } = createRegistryWithBot({
+      viewerId: "u_owner",
+      ownerId: "u_owner",
+      working: true,
+      statusEmoji: "🧠",
+      statusText: "Thinking",
+      clones: [{
+        id: "c_mem0000000000001",
+        purpose: "Member list sync task",
+        status: "working",
+        createdAt: "2026-12-13T10:00:00.000Z",
+      }],
+    })
+    const onOpenProfile = vi.fn()
+    const botMember: Member = {
+      id: "mem_bot",
+      userId: "bot_evan",
+      name: "Evan You",
+      discriminator: "6524",
+      avatar: "E",
+      avatarVersion: 1,
+      role: "member",
+      status: "online",
+      sub: "",
+      statusEmoji: "🧠",
+      statusText: "Thinking",
+      kind: "bot",
+    }
+
+    const renderer = renderDom(
+      <CommunityDbProvider registry={registry}>
+        <MemberList
+          members={[botMember]}
+          onOpenProfile={onOpenProfile}
+        />
+      </CommunityDbProvider>,
+    )
+
+    const row = renderer.getByTestId(tid.memberRow("bot_evan"))
+    expect(row.tagName).toBe("BUTTON")
+    expect(row.querySelector('[data-slot="bot-working-badge"]')).toBeNull()
+    expect(row.textContent).toContain("🧠 Thinking")
+
+    fireEvent.click(row)
+    expect(onOpenProfile).toHaveBeenCalledWith("Evan You", expect.anything(), undefined, "bot_evan")
+  })
+
+  it("renders static line-2 badge and collapsible parallel tasks folder on DmSidebar for owner bots only, with Show more / Show fewer above 5 tasks", () => {
+    const sevenTasks = Array.from({ length: 7 }, (_, idx) => ({
+      id: `c_dm0000000000000${idx + 1}`,
+      purpose: idx < 3 ? `Active parallel task ${idx + 1}` : `Idle background task ${idx + 1}`,
+      status: (idx < 3 ? "working" : "idle") as "working" | "idle",
+      createdAt: "2026-12-13T10:00:00.000Z",
+      workingSince: idx < 3 ? "2026-12-13T10:01:00.000Z" : null,
+    }))
+    const { registry } = createRegistryWithBot({
+      viewerId: "u_owner",
+      ownerId: "u_owner",
+      working: true,
+      statusEmoji: "🧠",
+      statusText: "Thinking",
+      clones: sevenTasks,
+    })
+    writeCommunityCollectionChanges(registry, "profiles", [{
+      id: "bot_other",
+      name: "Alli",
+      discriminator: "6011",
+      avatar: null,
+      avatarVersion: 1,
+      statusEmoji: "🛠️",
+      statusText: "Cooking",
+      kind: "bot",
+      ownerUserId: "u_someone_else",
+      ownedByViewer: false,
+      botRuntime: "claude",
+      presence: "online",
+    }])
+    registry.runtime.ws.actions.setPresence("bot_other", "online")
+    registry.runtime.ws.actions.setBotActivity("bot_other", "🛠️", "Cooking")
+    registry.runtime.ws.actions.setBotClones("bot_other", [{
+      id: "c_private000000000",
+      purpose: "Should never leak to non-owner",
+      status: "working",
+      createdAt: "2026-12-13T10:00:00.000Z",
+    }])
+
+    const onPickDm = vi.fn()
+    const ownerBotDm: DM = {
+      id: "dm_evan",
+      userId: "bot_evan",
+      name: "Evan You",
+      discriminator: "6524",
+      avatar: "E",
+      avatarVersion: 1,
+      status: "online",
+      preview: "Old preview message",
+    }
+    const otherBotDm: DM = {
+      id: "dm_alli",
+      userId: "bot_other",
+      name: "Alli",
+      discriminator: "6011",
+      avatar: "A",
+      avatarVersion: 1,
+      status: "online",
+      preview: "Other preview",
+    }
+
+    const renderer = renderDom(
+      <CommunityDbProvider registry={registry}>
+        <DmSidebar
+          dms={[ownerBotDm, otherBotDm]}
+          activeDm={null}
+          onPickDm={onPickDm}
+          onShowFriends={vi.fn()}
+        />
+        <DmHeader dm={ownerBotDm} titleState="ready" />
+      </CommunityDbProvider>,
+    )
+
+    // Owner bot DM row: zero nested button inside <a>, static line-2 badge shows status + count
+    const dmLink = renderer.getByTestId(tid.dmRow("dm_evan"))
+    expect(dmLink.tagName).toBe("A")
+    expect(dmLink.textContent).not.toContain("Old preview message")
+    expect(dmLink.querySelector("button")).toBeNull()
+
+    const badges = renderer.getAllByTestId(tid.botWorkingHeaderBadge("bot_evan"))
+    expect(badges).toHaveLength(2)
+    expect(badges[0]!.tagName).toBe("SPAN")
+    expect(badges[0]).toHaveAttribute("data-interactive", "false")
+    expect(badges[0]).toHaveTextContent("Thinking")
+    expect(badges[0]).toHaveTextContent("3")
+    expect(badges[1]!.tagName).toBe("BUTTON")
+    expect(badges[1]).toHaveAttribute("data-interactive", "true")
+
+    // Non-owner bot DM row: static Cooking badge, zero count, zero chevron, zero folder
+    const otherBadge = renderer.getByTestId(tid.botWorkingHeaderBadge("bot_other"))
+    expect(otherBadge.tagName).toBe("SPAN")
+    expect(otherBadge.textContent).toBe("Cooking")
+    expect(renderer.queryByTestId(tid.dmBotTasksToggle("bot_other"))).toBeNull()
+    expect(renderer.queryByTestId(tid.dmBotTasksFolder("bot_other"))).toBeNull()
+
+    // Owner bot chevron starts collapsed; clicking expands folder without navigating
+    const toggle = renderer.getByTestId(tid.dmBotTasksToggle("bot_evan"))
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(renderer.queryByTestId(tid.dmBotTasksFolder("bot_evan"))).toBeNull()
+
+    fireEvent.click(toggle)
+    expect(onPickDm).not.toHaveBeenCalled()
+    expect(toggle).toHaveAttribute("aria-expanded", "true")
+
+    const folder = renderer.getByTestId(tid.dmBotTasksFolder("bot_evan"))
+    const initialRows = folder.querySelectorAll('[data-slot="dm-bot-tasks-row"]')
+    expect(initialRows).toHaveLength(5)
+    expect(initialRows[0]).toHaveAttribute("data-task-status", "working")
+    expect(initialRows[0]!.querySelector('[data-slot="dm-bot-task-spinner"]')).not.toBeNull()
+    expect(initialRows[3]).toHaveAttribute("data-task-status", "idle")
+    expect(initialRows[3]!.querySelector('[data-slot="dm-bot-task-idle-dot"]')).not.toBeNull()
+
+    // Show more expands from 5 -> 7; Show fewer collapses back to 5
+    const showMore = renderer.getByTestId(tid.dmBotTasksShowMore("bot_evan"))
+    expect(showMore).toHaveTextContent("Show more")
+    fireEvent.click(showMore)
+    expect(folder.querySelectorAll('[data-slot="dm-bot-tasks-row"]')).toHaveLength(7)
+    expect(showMore).toHaveTextContent("Show fewer")
+    fireEvent.click(showMore)
+    expect(folder.querySelectorAll('[data-slot="dm-bot-tasks-row"]')).toHaveLength(5)
+
+    // Clicking chevron again collapses folder cleanly
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(renderer.queryByTestId(tid.dmBotTasksFolder("bot_evan"))).toBeNull()
+
+    // DM header badge still opens Parallel tasks popover
+    fireEvent.click(badges[1]!)
+    expect(screen.getByTestId(tid.botWorkingPopover("bot_evan"))).toHaveTextContent("Active parallel task 1")
+  })
+
+  it("hides when idle, falls back to Working when statusLabel is empty, and keeps descender-safe leading-normal", () => {
+    const idleRenderer = renderDom(
+      <BotWorkingBadgeView
+        botId="bot_evan"
+        authorName="Evan You"
+        isWorking={false}
+        tasks={[]}
+        ownedByViewer={true}
+      />,
+    )
+    expect(idleRenderer.container).toBeEmptyDOMElement()
+
+    const fallbackRenderer = renderDom(
+      <BotWorkingBadgeView
+        botId="bot_evan"
+        authorName="Evan You"
+        isWorking={true}
+        statusLabel="   "
+        tasks={[]}
+        ownedByViewer={true}
+      />,
+    )
+    const badge = fallbackRenderer.getByTestId(tid.botWorkingHeaderBadge("bot_evan"))
+    expect(badge.tagName).toBe("SPAN")
+    expect(badge.textContent).toBe("Working")
+    expect(badge).toHaveClass("leading-normal")
+    expect(badge).not.toHaveClass("leading-none")
+    const label = badge.querySelector('[data-slot="bot-working-badge-label"]')!
+    expect(label).toHaveClass("leading-normal")
+  })
+
+  it("never subscribes to registry.runtime.ws when useCanonicalBotClones receives null", () => {
+    const { registry } = createRegistryWithBot({
+      viewerId: "u_owner",
+      ownerId: "u_owner",
+      working: true,
+      clones: [{
+        id: "c_0123456789abcdef",
+        purpose: "Initial task",
+        status: "working",
+        createdAt: "2026-12-13T10:00:00.000Z",
+      }],
+    })
+    const subscribeSpy = vi.spyOn(registry.runtime.ws, "subscribe")
+    let renderCount = 0
+    function NullBotConsumer() {
+      renderCount += 1
+      const clones = useCanonicalBotClones(null)
+      return <div data-testid="null-clones-count">{clones.length}</div>
+    }
+
+    const renderer = renderDom(
+      <CommunityDbProvider registry={registry}>
+        <NullBotConsumer />
+      </CommunityDbProvider>,
+    )
+
+    expect(renderer.getByTestId("null-clones-count")).toHaveTextContent("0")
+    expect(subscribeSpy).not.toHaveBeenCalled()
+    expect(renderCount).toBe(1)
+
+    act(() => {
+      registry.runtime.ws.actions.setBotClones("bot_evan", [{
+        id: "c_9999999999999999",
+        purpose: "Changed task",
+        status: "working",
+        createdAt: "2026-12-13T10:05:00.000Z",
+      }])
+      registry.runtime.ws.actions.setConnectionStatus("reconnecting")
+    })
+
+    expect(subscribeSpy).not.toHaveBeenCalled()
+    expect(renderCount).toBe(1)
+  })
+
+  it("keeps zero ws-store and profile live-query subscriptions for human DM rows and header, and single-hook subscriptions per owned running bot row", () => {
+    const { registry } = createRegistryWithBot({
+      viewerId: "u_owner",
+      ownerId: "u_owner",
+      working: true,
+      statusEmoji: "🧠",
+      statusText: "Thinking",
+      clones: [{
+        id: "c_0123456789abcdef",
+        purpose: "Single subscription task",
+        status: "working",
+        createdAt: "2026-12-13T10:00:00.000Z",
+      }],
+    })
+    writeCommunityCollectionChanges(registry, "profiles", [{
+      id: "u_human",
+      name: "Maya",
+      discriminator: "2048",
+      avatar: null,
+      avatarVersion: 1,
+      statusEmoji: null,
+      statusText: null,
+      kind: "human",
+      presence: "online",
+    }])
+
+    const botDm: DM = {
+      id: "dm_evan",
+      userId: "bot_evan",
+      peerKind: "bot",
+      name: "Evan You",
+      discriminator: "6524",
+      avatar: "E",
+      avatarVersion: 1,
+      status: "online",
+      preview: "Bot preview",
+    }
+    const humanDm: DM = {
+      id: "dm_maya",
+      userId: "u_human",
+      peerKind: "human",
+      name: "Maya",
+      discriminator: "2048",
+      avatar: "M",
+      avatarVersion: 1,
+      status: "online",
+      preview: "Human preview",
+    }
+
+    const wsSubscribeSpy = vi.spyOn(registry.runtime.ws, "subscribe")
+    const profileSubscribeSpy = vi.spyOn(registry.collections.profiles, "subscribeChanges")
+    const humanOnly = renderDom(
+      <CommunityDbProvider registry={registry}>
+        <DmSidebar
+          dms={[humanDm]}
+          activeDm={null}
+          onPickDm={vi.fn()}
+          onShowFriends={vi.fn()}
+        />
+        <DmHeader dm={humanDm} titleState="ready" />
+      </CommunityDbProvider>,
+    )
+    const humanSubscriptions = wsSubscribeSpy.mock.calls.length
+    const humanProfileSubscriptions = profileSubscribeSpy.mock.calls.length
+    expect(humanSubscriptions).toBe(0)
+    expect(humanProfileSubscriptions).toBe(0)
+    humanOnly.unmount()
+
+    wsSubscribeSpy.mockClear()
+    profileSubscribeSpy.mockClear()
+    const botAndHuman = renderDom(
+      <CommunityDbProvider registry={registry}>
+        <DmSidebar
+          dms={[botDm, humanDm]}
+          activeDm={null}
+          onPickDm={vi.fn()}
+          onShowFriends={vi.fn()}
+        />
+      </CommunityDbProvider>,
+    )
+
+    // Owned running bot row attaches exactly one profile live-query subscription and two ws-store
+    // subscriptions (profile presence/activity + bot clones) from DmSidebarRow's single
+    // useBotWorkingBadgeState call — zero double subscription from a nested BotWorkingBadge.
+    expect(profileSubscribeSpy.mock.calls.length).toBe(1)
+    expect(wsSubscribeSpy.mock.calls.length).toBe(2)
+
+    // Expanding and collapsing the owner bot folder leaves the sibling human DM row intact.
+    const toggle = botAndHuman.getByTestId(tid.dmBotTasksToggle("bot_evan"))
+    fireEvent.click(toggle)
+    expect(botAndHuman.getByTestId(tid.dmBotTasksFolder("bot_evan"))).toHaveTextContent("Single subscription task")
+    expect(botAndHuman.getByTestId(tid.dmRow("dm_maya"))).toHaveTextContent("Human preview")
+    fireEvent.click(toggle)
+    expect(botAndHuman.queryByTestId(tid.dmBotTasksFolder("bot_evan"))).toBeNull()
+  })
+
+  it("exposes peerKind from useDmProjection for 1:1 human and bot DMs", () => {
+    const { registry } = createRegistryWithBot({
+      viewerId: "u_owner",
+      ownerId: "u_owner",
+      working: false,
+    })
+    writeCommunityCollectionChanges(registry, "profiles", [{
+      id: "u_human",
+      name: "Maya",
+      discriminator: "2048",
+      avatar: null,
+      avatarVersion: 1,
+      statusEmoji: null,
+      statusText: null,
+      kind: "human",
+      presence: "online",
+    }])
+    const baseDmChannel = {
+      type: "dm" as const,
+      serverId: null,
+      categoryId: null,
+      name: null,
+      topic: "",
+      parentChannelId: null,
+      parentMessageId: null,
+      creatorId: null,
+      position: 0,
+      archived: false,
+      createdAt: "2026-12-13T10:00:00.000Z",
+      messageCount: 0,
+      muted: false,
+      tags: [] as string[],
+      pending: false,
+    }
+    writeCommunityCollectionChanges(registry, "channels", [
+      { ...baseDmChannel, id: "dm_evan", preview: "Bot hi", lastMessageAt: "2026-12-13T10:02:00.000Z" },
+      { ...baseDmChannel, id: "dm_maya", preview: "Human hi", lastMessageAt: "2026-12-13T10:01:00.000Z" },
+    ])
+    writeCommunityCollectionChanges(registry, "channelMemberships", [
+      { id: "dm_evan:bot_evan:access", channelId: "dm_evan", userId: "bot_evan", relation: "access", source: "explicit" },
+      { id: "dm_maya:u_human:access", channelId: "dm_maya", userId: "u_human", relation: "access", source: "explicit" },
+    ])
+
+    let projectedDms: DM[] | undefined
+    function Probe() {
+      projectedDms = useDmProjection()
+      return null
+    }
+    renderDom(
+      <CommunityDbProvider registry={registry}>
+        <Probe />
+      </CommunityDbProvider>,
+    )
+
+    expect(projectedDms?.find((dm) => dm.id === "dm_evan")?.peerKind).toBe("bot")
+    expect(projectedDms?.find((dm) => dm.id === "dm_maya")?.peerKind).toBe("human")
+  })
+})

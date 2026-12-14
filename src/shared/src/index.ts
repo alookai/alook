@@ -117,6 +117,9 @@ export {
   HostRuntimeModelsFrameSchema,
   RuntimeModelDiscoveryResultSchema,
   SessionErrorFrameSchema,
+  MAX_AGENT_CLONE_SNAPSHOTS,
+  MAX_AGENT_CLONE_PURPOSE_CHARS,
+  HostAgentCloneSnapshotSchema,
   AgentActivityMessageSchema,
   MachineTelemetryMessageSchema,
   AgentSessionMessageSchema,
@@ -280,6 +283,7 @@ export type {
 export {
   BOT_ACTIVITY_PRESETS,
   RUNNING_PRESETS,
+  LEGACY_RUNNING_PRESETS,
   BOT_ACTIVITY_STATUS_PAIRS,
   isBotActivityStatus,
   isBotActivityRunning,
@@ -290,6 +294,7 @@ export {
 export type {
   CommunityMachineSummary,
   CommunityMachineRuntime,
+  HostAgentCloneSnapshot,
 } from "./schemas";
 export type {
   BotAddedFrame,
@@ -346,6 +351,8 @@ export type {
   CommunityMachineUpdated,
   CommunityMachineRemoved,
   CommunityBotAuditEvent,
+  CommunityBotClonesUpdate,
+  BotCloneSummary,
   CommunityBotFollowUpdate,
   CommunityBotImStatus,
   CommunityWorkStream,
@@ -371,6 +378,7 @@ export {
   decodeCommunityBrowserEvent,
   encodeCommunityBrowserEvent,
   COMMUNITY_FOCUS_SET_EVENT,
+  BotCloneSummarySchema,
   WS_EVENTS,
 } from "./community/ws-events";
 export type {

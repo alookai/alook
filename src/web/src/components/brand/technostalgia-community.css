@@ -2392,6 +2392,36 @@ html[data-community-shell-active] .alook-tn [data-testid="community-settings-cha
   opacity: 0.85;
 }
 
+/* Whisper-quiet breathing LED for the Ghost BotWorkingBadge & Bot log header. */
+@keyframes bot-working-badge-led-breathe {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(0.92);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+.alook-tn [data-slot="bot-working-badge-led"] {
+  animation: bot-working-badge-led-breathe 2.4s ease-in-out infinite;
+  will-change: opacity, transform;
+}
+
+@keyframes dm-bot-task-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.alook-tn [data-slot="dm-bot-task-spinner"] {
+  animation: dm-bot-task-spin 1.1s linear infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .alook-tn :is([data-slot="switch-thumb"], [data-slot="radio-group-item"], [data-slot="checkbox"], [data-shell], [data-slot="empty-state-icon"]) {
     transition: none;
@@ -2403,6 +2433,8 @@ html[data-community-shell-active] .alook-tn [data-testid="community-settings-cha
 
   .alook-tn :is([data-slot="radio-group-indicator"] > span, [data-slot="checkbox-indicator"] > svg),
   .alook-tn [data-testid^="community-profile-running-bot-"] [data-slot="profile-running-bot-activity"]::before,
+  .alook-tn [data-slot="bot-working-badge-led"],
+  .alook-tn [data-slot="dm-bot-task-spinner"],
   .alook-tn [data-testid="community-scroll-to-present"] {
     animation: none;
   }
