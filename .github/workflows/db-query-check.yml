@@ -30,6 +30,8 @@ jobs:
       - name: Compute DB Query Check input hash
         id: input-hash
         if: ${{ github.event_name != 'workflow_dispatch' }}
+        env:
+          DB_QUERY_CHECK_INVENTORY_FILE: ${{ runner.temp }}/db-query-inventory.json
         run: echo "hash=$(node scripts/db-query-check/run.mjs --print-input-hash)" >> "$GITHUB_OUTPUT"
       - name: Restore DB Query Check cache
         if: ${{ github.event_name != 'workflow_dispatch' }}
@@ -41,6 +43,7 @@ jobs:
         env:
           ALOOK_DB_QUERY_CACHE_DIR: .ci/db-query-check-cache
           ALOOK_DB_QUERY_FORCE_FULL: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+          DB_QUERY_CHECK_INVENTORY_FILE: ${{ runner.temp }}/db-query-inventory.json
       - name: Preserve query plans and coverage gaps
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

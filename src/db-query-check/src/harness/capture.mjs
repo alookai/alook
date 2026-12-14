@@ -13,18 +13,28 @@ export const batchSourceHook = Symbol.for(BATCH_SOURCE_HOOK_KEY)
 const batchOrigins = new WeakMap()
 const selectTypesCache = new Map()
 
+const selectTypesByPath = new Map()
+
 async function resolveSelectTypes(root, sqliteResolveFrom) {
   const cacheKey = `${root}\0${sqliteResolveFrom ?? ''}`
   if (selectTypesCache.has(cacheKey)) return selectTypesCache.get(cacheKey)
   const req = resolvePackageRequire(root, sqliteResolveFrom)
   const sqliteCore = 'drizzle-orm/sqlite-core'
-  const sqliteCoreEsm = pathToFileURL(req.resolve(sqliteCore).replace(/\.cjs$/, '.js')).href
-  const types = [req(sqliteCore).SQLiteSelectBase, (await import(sqliteCoreEsm)).SQLiteSelectBase]
+  const cjsPath = req.resolve(sqliteCore)
+  let types = selectTypesByPath.get(cjsPath)
+  if (!types) {
+    const sqliteCoreEsm = pathToFileURL(cjsPath.replace(/\.cjs$/, '.js')).href
+    types = [req(cjsPath).SQLiteSelectBase, (await import(sqliteCoreEsm)).SQLiteSelectBase]
+    selectTypesByPath.set(cjsPath, types)
+  }
   selectTypesCache.set(cacheKey, types)
   return types
 }
 
-const defaultSelectTypes = await resolveSelectTypes(process.cwd(), null)
+const defaultSelectTypes = await resolveSelectTypes(
+  process.env.DB_QUERY_CHECK_ROOT || process.cwd(),
+  process.env.DB_QUERY_CHECK_SQLITE_RESOLVE_FROM?.trim() || null,
+)
 
 export async function preloadSelectTypes(root, sqliteResolveFrom) {
   return resolveSelectTypes(root, sqliteResolveFrom)

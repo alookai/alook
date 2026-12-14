@@ -1,6 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createHash } from 'node:crypto'
 import { analyzeQuery, bindShape, normalizedSql, foreignKeyQueries } from '../analyzer/analyze.mjs'
 import { evaluateCorrelatedExistsRatchet } from '../analyzer/correlated-exists.mjs'
 
@@ -10,28 +9,60 @@ function revive(value) {
   return value
 }
 
-function addBindingCase(queries, query) {
-  const equivalent = queries.find(old => JSON.stringify({ ...old, bindingCases: undefined }) === JSON.stringify(query))
+function addBindingCase(queries, indexByKey, query) {
+  const key = JSON.stringify({ ...query, bindingCases: undefined })
+  const equivalent = indexByKey.get(key)
   if (equivalent) equivalent.bindingCases++
-  else queries.push({ ...query, bindingCases: 1 })
+  else {
+    const entry = { ...query, bindingCases: 1 }
+    indexByKey.set(key, entry)
+    queries.push(entry)
+  }
 }
 
 export function buildReport(db, inventory, directory, testExitCode, options = {}) {
   const analyzerOptions = options.analyzerOptions ?? {}
   const observations = []
+  const observationIndex = new Map()
   const testStatements = []
+  const testStatementKeys = new Set()
   const compilationOnlyPlans = []
+  const compilationOnlyIndex = new Map()
   const compilationOnlyFailures = []
   const covered = new Set()
   const seen = new Set()
+  const siteByKey = new Map()
+  const instrumentedSitesByKey = new Map()
+  for (let index = 0; index < inventory.sites.length; index++) {
+    const candidate = inventory.sites[index]
+    if (!siteByKey.has(candidate.key)) siteByKey.set(candidate.key, candidate)
+    if (candidate.instrumentation !== 'optional-chain-unverified') {
+      let list = instrumentedSitesByKey.get(candidate.key)
+      if (!list) {
+        list = []
+        instrumentedSitesByKey.set(candidate.key, list)
+      }
+      list.push({ site: candidate, index })
+    }
+  }
+  const verifiedFixtureByKey = new Map()
+  for (const candidate of inventory.fixtureSites ?? []) {
+    if (
+      !verifiedFixtureByKey.has(candidate.key)
+      && candidate.resolution === 'database-type'
+      && (candidate.proof === 'literal-sql' || candidate.proof === 'orm-builder')
+    ) {
+      verifiedFixtureByKey.set(candidate.key, candidate)
+    }
+  }
   const files = readdirSync(directory).filter(file => file.endsWith('.json'))
   for (const file of files) {
     const { records } = JSON.parse(readFileSync(join(directory, file), 'utf8'))
     for (const record of records) {
-      const identity = createHash('sha256').update(JSON.stringify(record)).digest('hex')
+      const identity = JSON.stringify(record)
       if (seen.has(identity)) continue
       seen.add(identity)
-      const site = inventory.sites.find(candidate => candidate.key === record.siteKey && candidate.instrumentation !== 'optional-chain-unverified')
+      const site = instrumentedSitesByKey.get(record.siteKey)?.[0]?.site
       if (record.compilationOnly) {
         if (site?.compilationOnly !== record.compilationOnly) {
           compilationOnlyFailures.push({ siteKey: record.siteKey, reason: 'No matching typed construction for captured compilation' })
@@ -42,7 +73,7 @@ export function buildReport(db, inventory, directory, testExitCode, options = {}
           continue
         }
         const plan = analyzeQuery(db, record.sql, record.params.map(revive), undefined, analyzerOptions)
-        addBindingCase(compilationOnlyPlans, {
+        addBindingCase(compilationOnlyPlans, compilationOnlyIndex, {
           source: { file: site.file, line: site.line },
           sites: [site.key],
           attribution: 'exact-site',
@@ -52,12 +83,32 @@ export function buildReport(db, inventory, directory, testExitCode, options = {}
         if (plan.error) compilationOnlyFailures.push({ siteKey: site.key, reason: plan.error })
         continue
       }
-      const parts = new Set(site ? record.composedSiteKeys : [])
-      const sites = site ? [site, ...inventory.sites.filter(candidate => parts.has(candidate.key) && candidate.instrumentation !== 'optional-chain-unverified')] : []
-      const fixture = record.fixtureSqlVerified && inventory.fixtureSites?.find(candidate => candidate.key === record.siteKey && candidate.resolution === 'database-type' && ['literal-sql', 'orm-builder'].includes(candidate.proof))
+      let sites = []
+      if (site) {
+        const composed = record.composedSiteKeys
+        if (composed?.length) {
+          const matched = []
+          const seenKeys = new Set()
+          for (const key of composed) {
+            if (seenKeys.has(key)) continue
+            seenKeys.add(key)
+            const entries = instrumentedSitesByKey.get(key)
+            if (entries) matched.push(...entries)
+          }
+          if (matched.length > 1) matched.sort((left, right) => left.index - right.index)
+          sites = [site, ...matched.map(entry => entry.site)]
+        } else {
+          sites = [site]
+        }
+      }
+      const fixture = record.fixtureSqlVerified && verifiedFixtureByKey.get(record.siteKey)
       if (!sites.length && fixture) {
         const statement = { source: { file: fixture.file, line: fixture.line }, site: fixture.key, proof: `${fixture.proof}; actual SQL matched`, sql: normalizedSql(record.sql), bindShape: bindShape(record.params.map(revive)), classification: 'test-injection', coverage: 'none; test constructions never cover product sites' }
-        if (!testStatements.some(old => JSON.stringify(old) === JSON.stringify(statement))) testStatements.push(statement)
+        const statementKey = JSON.stringify(statement)
+        if (!testStatementKeys.has(statementKey)) {
+          testStatementKeys.add(statementKey)
+          testStatements.push(statement)
+        }
         continue
       }
       const analysis = analyzeQuery(db, record.sql, record.params.map(revive), record.context, analyzerOptions)
@@ -69,7 +120,7 @@ export function buildReport(db, inventory, directory, testExitCode, options = {}
         classification: site ? 'product-query' : dependencySource ? 'dependency-query' : 'unverified-origin',
         ...analysis,
       }
-      addBindingCase(observations, observation)
+      addBindingCase(observations, observationIndex, observation)
     }
   }
   const compiledSource = join(directory, 'source-drizzle.data')
@@ -77,7 +128,7 @@ export function buildReport(db, inventory, directory, testExitCode, options = {}
   const sourcePlanFailures = [...drizzle.failures, ...compilationOnlyFailures]
   const failedSourceSites = new Set(sourcePlanFailures.map(failure => failure.siteKey))
   const sourcePlans = [...inventory.sourceStatements ?? [], ...drizzle.statements].map(statement => {
-    const site = inventory.sites.find(candidate => candidate.key === statement.siteKey)
+    const site = siteByKey.get(statement.siteKey)
     return {
       source: { file: site.file, line: site.line },
       sites: [site.key],
