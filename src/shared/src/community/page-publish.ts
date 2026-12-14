@@ -5,16 +5,33 @@ import {
   deriveDocTitle,
   queries,
   type Database,
-} from "@alook/shared"
-import type { ApiEnv } from "../../types"
+} from "../index"
 import {
   deleteDocFromR2,
   headDocMetadataFromR2,
   writeDocToR2,
+  type DocStorageBucket,
+  type DocStorageEnv,
 } from "./doc-storage"
-import { fetchPageHost, pageHostOrigin } from "./page-viewer"
+import { fetchPageHost, pageHostOrigin, type PageHostEnv } from "./page-viewer"
 
 const PAGE_LIMIT_HINT = "Delete an existing Page before creating a new one (run `alook page list` then `alook page delete --id <page_id>`)."
+
+export interface PagePublishMediaBucket extends DocStorageBucket {
+  get(key: string): Promise<{
+    size: number
+    body: ReadableStream<Uint8Array>
+    arrayBuffer(): Promise<ArrayBuffer>
+    text(): Promise<string>
+    etag?: string
+    httpEtag?: string
+    customMetadata?: Record<string, string>
+  } | null>
+}
+
+export interface PagePublishEnv extends PageHostEnv {
+  COMMUNITY_MEDIA?: PagePublishMediaBucket
+}
 
 function pageLimitFailure(capacity: { ownedCount: number; limit: number }) {
   return {
@@ -30,7 +47,7 @@ function pageLimitFailure(capacity: { ownedCount: number; limit: number }) {
 
 export async function registerPageArchive(
   db: Database,
-  env: Pick<ApiEnv, "ALOOK_PAGE_ORIGIN" | "ALOOK_PAGE_HOST" | "COMMUNITY_MEDIA" | "ALOOK_PAGE_SERVICE_KEY" | "NODE_ENV">,
+  env: PagePublishEnv,
   ownerUserId: string,
   botId: string,
   attachmentId: string,
@@ -173,7 +190,7 @@ function isMarkdownAttachment(attachment: { contentType: string | null; filename
 
 export async function registerDocAttachment(
   db: Database,
-  env: Pick<ApiEnv, "COMMUNITY_MEDIA">,
+  env: Pick<PagePublishEnv, "COMMUNITY_MEDIA">,
   ownerUserId: string,
   botId: string,
   attachmentId: string,
@@ -277,5 +294,30 @@ export async function registerDocAttachment(
     ok: true as const,
     page: embed.data,
     etag: written.etag,
+  }
+}
+
+export async function preparePagePublication(
+  db: Database,
+  botId: string,
+  pageId: string,
+  env?: DocStorageEnv,
+) {
+  const page = await queries.communityPage.getReadableResource(db, pageId, botId)
+  if (!page) return { ok: false as const, status: 404, error: "Page not found" }
+  const docMeta = page.type === "docs" && env ? await headDocMetadataFromR2(env, page.id) : null
+  const embed = {
+    kind: "alook_page" as const,
+    id: page.id,
+    type: page.type,
+    title: page.title,
+    ...(docMeta?.excerpt ? { excerpt: docMeta.excerpt } : {}),
+  }
+  return {
+    ok: true as const,
+    embeds: JSON.stringify([embed]),
+    statements: (messageId: string) => [
+      queries.communityPage.pageBindingStatement(db, { id: page.id, messageId, authorId: botId }),
+    ],
   }
 }

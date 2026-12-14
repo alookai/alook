@@ -121,7 +121,7 @@ export {
   setInFlightCommittedDispatch,
   type ApiInFlightCommittedDispatch,
 } from "./committed-dispatch-cache"
-export { contentDisposition, encodeRfc5987 } from "./content-disposition"
+export { contentDisposition, encodeRfc5987 } from "@alook/shared/content-disposition"
 export {
   broadcastBotAuditEvent,
   resyncSystemPrivateInboxForBots,

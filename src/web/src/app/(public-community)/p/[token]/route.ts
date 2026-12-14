@@ -8,8 +8,8 @@ import {
   normalizeDocEtag,
   putPublicDocEdgeCache,
   readDocFromR2,
-} from "@/lib/community/server/doc-storage.server"
-import { issuePublicPageViewer, pageHostOrigin } from "@/lib/community/server/page-viewer.server"
+} from "@alook/shared/doc-storage"
+import { issuePublicPageViewer, pageHostOrigin } from "@alook/shared/page-viewer"
 import { renderPublicDocResponse } from "@/lib/community/server/public-doc-html.server"
 import {
   renderPublicPageRateLimitedResponse,

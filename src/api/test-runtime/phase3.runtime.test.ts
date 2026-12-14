@@ -9,7 +9,7 @@ import {
   schema,
 } from "@alook/shared"
 import { getPrimaryDb } from "../src/services/db"
-import { API_RELEASE_MANIFEST_KV_KEY } from "../src/services/release-manifest"
+import { RELEASE_MANIFEST_KV_KEY as API_RELEASE_MANIFEST_KV_KEY } from "@alook/shared/release-manifest"
 import {
   encryptBotWebhookSecret,
   hashBotWebhookToken,

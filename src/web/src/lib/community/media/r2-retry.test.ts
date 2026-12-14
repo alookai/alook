@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { isRetryableR2Error, R2_TRANSIENT_BASE_DELAY_MS, R2_TRANSIENT_MAX_RETRIES, withR2Retry } from "./r2-retry"
+import { isRetryableR2Error, R2_TRANSIENT_BASE_DELAY_MS, R2_TRANSIENT_MAX_RETRIES, withR2Retry } from "@alook/shared/r2-retry"
 
 describe("isRetryableR2Error", () => {
   it.each([
