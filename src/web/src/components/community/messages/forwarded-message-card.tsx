@@ -19,12 +19,11 @@ function collapseSingleLine(text: string): string {
   return text.replace(/\s+/gu, " ").trim()
 }
 
-function formatAttachmentSummaryText(item: ForwardedMessageItem): string {
+function formatAttachmentFallbackText(item: ForwardedMessageItem): string {
   const attachments = item.attachments
   if (!attachments || attachments.length === 0) return ""
   if (attachments.length === 1) {
-    const first = attachments[0]!
-    return first.filename
+    return attachments[0]!.contentType.toLowerCase().startsWith("image/") ? "Image" : "Attachment"
   }
   return `${attachments.length} attachments`
 }
@@ -38,7 +37,7 @@ function ForwardedCompactItemRow({ item }: { item: ForwardedMessageItem }) {
   const primaryIsImage = Boolean(primaryAttachment?.contentType.toLowerCase().startsWith("image/"))
   const AttachmentIcon = primaryIsImage ? ImageIcon : File
   const fallbackText = !singleLineText && hasAttachments
-    ? formatAttachmentSummaryText(item)
+    ? formatAttachmentFallbackText(item)
     : ""
 
   return (
@@ -64,12 +63,6 @@ function ForwardedCompactItemRow({ item }: { item: ForwardedMessageItem }) {
           </span>
         ) : null}
       </p>
-      {singleLineText && hasAttachments && (
-        <span className="inline-flex max-w-32 shrink-0 items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 text-xs leading-none text-muted-foreground">
-          <AttachmentIcon className="size-3 shrink-0" aria-hidden />
-          <span className="truncate">{formatAttachmentSummaryText(item)}</span>
-        </span>
-      )}
     </div>
   )
 }
