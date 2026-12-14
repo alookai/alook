@@ -1,4 +1,5 @@
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, queries } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { communityWriteDb } from "../../../../shared/test/helpers/community-write-db"
 import type { ApiEnv } from "../../types"
@@ -87,8 +88,8 @@ vi.mock("../../services/message-dispatcher", async (importOriginal) => {
     dispatchCommittedMessage: vi.fn(),
   }
 })
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@alook/shared/db", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
   return {
     ...actual,
     queries: {
