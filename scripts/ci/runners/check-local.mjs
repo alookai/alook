@@ -42,11 +42,17 @@ export function changedLintCommands(changes = [], { root = ROOT, packages = load
     set.add(rel)
     byPkgRoot.set(pkg.root, set)
   }
-  return [...byPkgRoot.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([pkgRoot, files]) => [
-      "pnpm", "--dir", pkgRoot, "exec", "eslint", "--cache", "--cache-location", "node_modules/.cache/eslint/fast", "--max-warnings=0", "--no-warn-ignored", ...[...files].sort(),
+  const commands = []
+  for (const [pkgRoot, files] of [...byPkgRoot.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const sortedFiles = [...files].sort()
+    if (existsSync(resolve(root, pkgRoot, ".oxlintrc.json"))) {
+      commands.push(["pnpm", "--dir", pkgRoot, "exec", "oxlint", "--deny-warnings", "-c", ".oxlintrc.json", ...sortedFiles])
+    }
+    commands.push([
+      "pnpm", "--dir", pkgRoot, "exec", "eslint", "--cache", "--cache-location", "node_modules/.cache/eslint/fast", "--max-warnings=0", "--no-warn-ignored", ...sortedFiles,
     ])
+  }
+  return commands
 }
 
 export function colocatedTestCommands(changes = [], { root = ROOT, packages = loadScopeManifest().packages } = {}) {

@@ -203,6 +203,25 @@ describe("local canonical checks", () => {
         ["pnpm", "exec", "vitest", "run", "--project", "ci-scripts", ciScriptTest],
       ])
 
+      const webFile = "src/web/src/components/sample.tsx"
+      writeFileSync(join(fixture.root, "src/web/.oxlintrc.json"), "{}\n")
+      writeFileSync(join(fixture.root, "src/web/eslint.config.mjs"), "export default []\n")
+      mkdirSync(dirname(join(fixture.root, webFile)), { recursive: true })
+      writeFileSync(join(fixture.root, webFile), "export const x = 1\n")
+      const webLintCmds = localCheckCommands(buildExecutionPlan([], { forceFull: true }), {
+        fast: true,
+        changes: [{ status: "M", path: webFile }],
+        root: fixture.root,
+      })
+      expect(webLintCmds).toEqual([
+        ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/web#typecheck"],
+        ["pnpm", "--dir", "src/web", "exec", "oxlint", "--deny-warnings", "-c", ".oxlintrc.json", "src/components/sample.tsx"],
+        ["pnpm", "--dir", "src/web", "exec", "eslint", "--cache", "--cache-location", "node_modules/.cache/eslint/fast", "--max-warnings=0", "--no-warn-ignored", "src/components/sample.tsx"],
+      ])
+      rmSync(join(fixture.root, webFile), { force: true })
+      rmSync(join(fixture.root, "src/web/.oxlintrc.json"), { force: true })
+      rmSync(join(fixture.root, "src/web/eslint.config.mjs"), { force: true })
+
       const fullFastCmds = localCheckCommands(buildExecutionPlan([], { forceFull: true }), {
         fast: true,
         changes: [{ status: "M", path: ciScriptTest }],

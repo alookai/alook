@@ -11,7 +11,7 @@
     "src/shared/src/db/queries/community/friendship.ts": 1605,
     "src/shared/src/db/queries/community/inbox.ts": 1014,
     "src/shared/src/db/queries/community/message.ts": 1236,
-    "src/web/eslint.config.mjs": 1504,
+    "src/web/eslint.config.mjs": 1490,
     "src/web/src/components/community/bots/bot-token-usage-chart.tsx": 1806,
     "src/web/src/components/community/bots/bot-token-usage-model.ts": 1117,
     "src/web/src/components/community/bots/bot-webhooks-sheet.tsx": 2313,

@@ -3,7 +3,6 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
-import tseslint from "typescript-eslint";
 import tailwindCanonicalClasses from "eslint-plugin-tailwind-canonical-classes";
 import { plugin as shadcn } from "@shadcn/lint";
 
@@ -1296,21 +1295,10 @@ const alookPlugin = {
   },
 };
 
-const skipTypeAware = process.env.ALOOK_CHECK_FAST === "1";
-
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
   ...tailwindCanonicalClasses.configs["flat/recommended"],
-  ...(skipTypeAware ? [] : [
-    {
-      files: ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
-      languageOptions: { parser: tseslint.parser, parserOptions: { project: "./tsconfig.eslint.json", tsconfigRootDir: import.meta.dirname } },
-      rules: { "@typescript-eslint/no-deprecated": "error" },
-    },
-    { files: ["blog/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"], languageOptions: { parserOptions: { project: "./blog/tsconfig.eslint.json" } } },
-    { files: ["auth/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"], languageOptions: { parserOptions: { project: "./auth/tsconfig.eslint.json" } } },
-  ]),
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:
@@ -1327,21 +1315,23 @@ const eslintConfig = defineConfig([
     "blog/cloudflare-env.d.ts",
   ]),
   {
+    linterOptions: { reportUnusedDisableDirectives: "off" },
     rules: {
-      "react-hooks/set-state-in-effect": "error",
-      "react-hooks/no-deriving-state-in-effects": "error",
-      "react-hooks/preserve-manual-memoization": "off",
-      "react-hooks/refs": "error",
-      "react-hooks/exhaustive-deps": "error",
+      // Standard TS / React / Next.js rules are enforced by oxlint (--type-aware)
+      "react-hooks/rules-of-hooks": "off", "react-hooks/exhaustive-deps": "off",
+      "react-hooks/set-state-in-effect": "off", "react-hooks/no-deriving-state-in-effects": "off",
+      "react-hooks/preserve-manual-memoization": "off", "react-hooks/refs": "error",
+      "react-hooks/static-components": "off", "react-hooks/purity": "off",
+      "react-hooks/immutability": "off", "react-hooks/use-memo": "off",
+      "react-hooks/globals": "off", "react-hooks/error-boundaries": "off",
+      "react-hooks/incompatible-library": "off", "react-hooks/set-state-in-render": "off",
+      "react-hooks/component-hook-factories": "off", "react-hooks/config": "off",
+      "react-hooks/gating": "off", "react-hooks/unsupported-syntax": "off",
+      "@typescript-eslint/no-unused-vars": "off", "@typescript-eslint/no-explicit-any": "off",
+      "@typescript-eslint/no-require-imports": "off", "@typescript-eslint/no-unsafe-function-type": "off",
       "react/jsx-child-element-spacing": "warn",
-      "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", destructuredArrayIgnorePattern: "^_" }],
-      "@typescript-eslint/no-explicit-any": "warn",
-      "tailwind-canonical-classes/tailwind-canonical-classes": [
-        "warn",
-        { cssPath: "./src/app/globals.css" },
-      ],
-      "@next/next/no-img-element": "off",
-      "@next/next/no-before-interactive-script-outside-document": "off",
+      "tailwind-canonical-classes/tailwind-canonical-classes": ["warn", { cssPath: "./src/app/globals.css" }],
+      "@next/next/no-img-element": "off", "@next/next/no-before-interactive-script-outside-document": "off",
     },
   },
   {
@@ -1353,10 +1343,6 @@ const eslintConfig = defineConfig([
       "**/test-runtime/**",
     ],
     rules: {
-      ...(skipTypeAware ? {} : {
-        "@typescript-eslint/no-floating-promises": "error",
-        "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: { attributes: false } }],
-      }),
       "no-restricted-syntax": [
         "error",
         {

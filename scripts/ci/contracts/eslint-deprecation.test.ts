@@ -11,12 +11,13 @@ const packages = [
       "src/lib/authenticated-context-menu-policy.ts",
     ],
     locations: [
-      { directory: "src", extension: ".test.ts" },
+      { directory: "src", extension: ".ts" },
       { directory: "src", extension: ".test.tsx" },
-      { directory: "src/app/.well-known", extension: ".test.ts" },
-      { directory: "blog/src", extension: ".test.ts", group: "blog" },
-      { directory: "auth", extension: ".test.ts", group: "auth" },
-      { directory: "scripts", extension: ".mjs" },
+      { directory: "src/app/.well-known", extension: ".ts" },
+      { directory: "blog/src", extension: ".ts", group: "blog" },
+      { directory: "src", extension: ".test.ts", localOnly: true },
+      { directory: "auth", extension: ".test.ts", group: "auth", localOnly: true },
+      { directory: "scripts", extension: ".mjs", localOnly: true },
     ],
   },
   {

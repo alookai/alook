@@ -81,11 +81,40 @@ export function runCli(argv = process.argv.slice(2)) {
     throw new Error(`Shard ${spec.shard}/${spec.total} received 0 files out of ${allFiles.length}`)
   }
   console.log(`Linting @alook/web shard ${spec.shard}/${spec.total}: ${shardFiles.length}/${allFiles.length} files`)
+  const oxlintBin = join(ROOT, "node_modules/oxlint/bin/oxlint")
+  const oxlintResult = spawnSync(
+    process.execPath,
+    [
+      oxlintBin,
+      "--type-aware",
+      "--deny-warnings",
+      "-c",
+      ".oxlintrc.json",
+      "--tsconfig",
+      "./tsconfig.eslint.json",
+      ...shardFiles,
+    ],
+    {
+      cwd: WEB_DIR,
+      stdio: "inherit",
+    },
+  )
+  if (oxlintResult.error) throw oxlintResult.error
+  if (oxlintResult.signal) {
+    process.kill(process.pid, oxlintResult.signal)
+    return
+  }
+  if ((oxlintResult.status ?? 1) !== 0) {
+    process.exitCode = oxlintResult.status ?? 1
+    return
+  }
   const result = spawnSync(
     process.execPath,
     [
-      "--max-old-space-size=8192",
+      "--max-old-space-size=4096",
       "node_modules/eslint/bin/eslint.js",
+      "--concurrency",
+      "auto",
       "--max-warnings=0",
       "--no-warn-ignored",
       ...shardFiles,

@@ -62,6 +62,8 @@
     "@vitest/coverage-istanbul": "5.1.2",
     "@vitest/coverage-v8": "5.1.2",
     "badge-maker": "6.0.0",
+    "oxlint": "^1.98.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "sharp": "^0.35.5",
     "simple-git-hooks": "^2.14.0",
     "turbo": "^2.11.13",

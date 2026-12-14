@@ -708,6 +708,7 @@
     {
       "file": "scripts/ci/contracts/eslint-deprecation.test.ts",
       "prefixes": [
+        "src/web/.oxlintrc.json",
         "src/web/eslint.config.mjs",
         "src/web/tsconfig.eslint.json",
         "src/web/blog/tsconfig.eslint.json",
