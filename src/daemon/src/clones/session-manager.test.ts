@@ -278,10 +278,106 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(sessions[0]!.closed).toBe(true);
       expect(runtime.activeCloneCount()).toBe(0);
-      expect(mainWakes.some((w) => w.includes("timed out during a turn"))).toBe(true);
+      expect(mainWakes.some((w) => w.includes("timed out during a turn after 1h"))).toBe(true);
+      const history = runtime.readHistory("bot-1", { threadSeq: null }).items;
+      const timeoutMsg = history.find((m) => m.content.text?.includes("timed out during a turn after 1h"));
+      expect(timeoutMsg).toBeDefined();
+      expect(timeoutMsg!.sender).toBe(`@${clone.handle}`);
+      expect(timeoutMsg!.channel).toBe("/.local/clones");
+      expect(timeoutMsg!.content.text).toContain("@Worker#1234");
     } finally {
       await runtime.closeAll();
       vi.useRealTimers();
+    }
+  });
+
+  it("attributes timeout, mid-turn error, unexpected exit, and resume failure notices to the clone handle in /.local/clones and exposes lastActivityAt in listClones", async () => {
+    const stateDir = makeTmpDir("alook-rt-attr-");
+    const mainDir = makeTmpDir("alook-rt-attr-main-");
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch-attr-") });
+    const sessions: FakeCloneSession[] = [];
+    const mainWakes: string[] = [];
+    let failNextOpen = false;
+
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Alex Rivera#6524",
+        name: "Alex Rivera",
+        runnerKey: "rk_test",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async () => {
+        if (failNextOpen) throw new Error("backend_429_rate_limited");
+        const s = new FakeCloneSession();
+        sessions.push(s);
+        return s;
+      },
+      deliverToMain: (_agentId, msg) => mainWakes.push(msg.text),
+    });
+
+    try {
+      const c1 = await runtime.createClone("bot-1", "Error attribution worker");
+      const beforeList = runtime.listClones("bot-1").clones;
+      expect(beforeList).toHaveLength(1);
+      expect(beforeList[0]).toMatchObject({
+        handle: c1.handle,
+        purpose: "Error attribution worker",
+        status: "idle",
+        workingSince: null,
+      });
+      const initialActivityMs = Date.parse(beforeList[0]!.lastActivityAt);
+      expect(Number.isFinite(initialActivityMs)).toBe(true);
+
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} start work` });
+      await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
+      sessions[0]!.emit({ type: "turn_started" });
+      await new Promise((r) => setTimeout(r, 15));
+      sessions[0]!.emit({ type: "turn_activity" });
+
+      const workingList = runtime.listClones("bot-1").clones;
+      expect(workingList[0]).toMatchObject({ handle: c1.handle, status: "working" });
+      expect(Date.parse(workingList[0]!.lastActivityAt)).toBeGreaterThanOrEqual(initialActivityMs);
+
+      // Mid-turn error notice is authored by c1 (not @system) in /.local/clones
+      sessions[0]!.emit({ type: "turn_failed", reason: "upstream_429" });
+      await vi.waitFor(() => expect(mainWakes.some((w) => w.includes("upstream_429"))).toBe(true));
+
+      // Resume failure notice is authored by c1 (not @system) in /.local/clones
+      runtime.pullInbox("bot-1", { isMain: true });
+      await runtime.hibernateAgentClones("bot-1");
+      failNextOpen = true;
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} resume now` });
+      await vi.waitFor(() => expect(mainWakes.some((w) => w.includes("backend_429_rate_limited"))).toBe(true));
+
+      // Unexpected exit notice is authored by c2 (not @system) in /.local/clones
+      failNextOpen = false;
+      const c2 = await runtime.createClone("bot-1", "Crashing worker");
+      sessions[1]!.emit({ type: "session_closed", reason: "sigkill_oom" });
+      await vi.waitFor(() => expect(mainWakes.some((w) => w.includes("sigkill_oom"))).toBe(true));
+
+      const history = runtime.readHistory("bot-1", { threadSeq: null }).items;
+      const midTurnMsg = history.find((m) => m.content.text?.includes("upstream_429"));
+      const resumeMsg = history.find((m) => m.content.text?.includes("backend_429_rate_limited"));
+      const exitMsg = history.find((m) => m.content.text?.includes("sigkill_oom"));
+
+      expect(midTurnMsg).toMatchObject({ channel: "/.local/clones", sender: `@${c1.handle}` });
+      expect(midTurnMsg!.content.text).toContain("@Alex Rivera#6524");
+      expect(resumeMsg).toMatchObject({ channel: "/.local/clones", sender: `@${c1.handle}` });
+      expect(resumeMsg!.content.text).toContain("@Alex Rivera#6524");
+      expect(exitMsg).toMatchObject({ channel: "/.local/clones", sender: `@${c2.handle}` });
+      expect(exitMsg!.content.text).toContain("@Alex Rivera#6524");
+      expect(history.some((m) => m.sender === "@system")).toBe(false);
+
+      // Spaced handle with leading @ can be deleted cleanly
+      await expect(runtime.deleteClone("bot-1", `@${c1.handle}`)).resolves.toEqual({ deleted: true, handle: c1.handle });
+      expect(runtime.listClones("bot-1").clones).toEqual([]);
+    } finally {
+      await runtime.closeAll();
     }
   });
 
@@ -463,9 +559,13 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     }
     expect(sessions[0]!.closed).toBe(false);
 
-    // P1-4: mid-turn turn_failed AFTER turn_started notifies main bot with @system notice
+    // P1-4: mid-turn turn_failed AFTER turn_started notifies main bot under the clone's own handle
     sessions[0]!.emit({ type: "turn_failed", reason: "provider_503" });
     await vi.waitFor(() => expect(mainWakes.some((w) => w.includes("mid-turn error (provider_503)"))).toBe(true));
+    const midTurnEntry = runtime.readHistory("bot-1", { threadSeq: null }).items.find((m) =>
+      m.content.text?.includes("mid-turn error (provider_503)"),
+    );
+    expect(midTurnEntry?.sender).toBe(`@${c1.handle}`);
 
     // P2-4: formatLocalUnreadPrompt emits replyTo.msg_ref (not replyTo.seq)
     runtime.pullInbox("bot-1", { isMain: true });

@@ -138,6 +138,14 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     locality: { kind: "local_only", handler: "clonesChat" },
   },
   {
+    id: "local.clones.list",
+    methods: ["GET"],
+    pattern: new RegExp(`^${escapeRegExp(LOCAL_CLONES_PATH)}$`),
+    capability: "read",
+    auditOperation: null,
+    locality: { kind: "local_only", handler: "clonesChat" },
+  },
+  {
     id: "local.clones.create",
     methods: ["POST"],
     pattern: new RegExp(`^${escapeRegExp(LOCAL_CLONES_PATH)}$`),

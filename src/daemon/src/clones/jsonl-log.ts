@@ -29,7 +29,7 @@ function isLocalMentionEnd(suffix: string, allowHashSuffix: boolean): boolean {
 }
 
 export function normalizeHandle(raw: string): string {
-  return raw.trim().replace(/^@+/, "");
+  return raw.trim().replace(/^@+/, "").trim();
 }
 
 export function sanitizeAgentId(agentId: string): string {

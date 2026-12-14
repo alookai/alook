@@ -53,15 +53,16 @@ describe("syncWorkspaceGuides", () => {
     }
   });
 
-  it("P2-3: local clones CLI workflow opens the root task thread before creating a new clone", () => {
-    const openRootIdx = ALOOK_LOCAL_CLONES_GUIDE_CONTENT.indexOf('message send --target "/.local/clones"');
+  it("documents streamlined clone create -> lean @handle dispatch, clone list, and 32-clone cap", () => {
     const createCloneIdx = ALOOK_LOCAL_CLONES_GUIDE_CONTENT.indexOf("$ALOOK_CLI clone create");
-    const handoffIdx = ALOOK_LOCAL_CLONES_GUIDE_CONTENT.indexOf('message send --target "/.local/clones/#1"');
-    expect(openRootIdx).toBeGreaterThan(-1);
-    expect(createCloneIdx).toBeGreaterThan(openRootIdx);
-    expect(handoffIdx).toBeGreaterThan(createCloneIdx);
+    const briefIdx = ALOOK_LOCAL_CLONES_GUIDE_CONTENT.indexOf('message send --target "/.local/clones"');
+    const listIdx = ALOOK_LOCAL_CLONES_GUIDE_CONTENT.indexOf("$ALOOK_CLI clone list");
+    expect(createCloneIdx).toBeGreaterThan(-1);
+    expect(briefIdx).toBeGreaterThan(createCloneIdx);
+    expect(listIdx).toBeGreaterThan(briefIdx);
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("(up to 32 active)");
     expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).not.toContain("(up to 5 active)");
+    expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).not.toContain("Hand off the cloud ref, local paths, and gathered context");
   });
 
   it("includes active everyday memory curation and retains commit reset workflow in alook-memory.md", () => {

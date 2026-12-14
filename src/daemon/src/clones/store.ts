@@ -640,14 +640,20 @@ export class LocalClonesStore {
     return { message, threadSeq, wakeTargets };
   }
 
-  appendSystemNotice(agentId: string, mainHandle: string, threadSeq: number | null, text: string): Message {
+  appendCloneNotice(
+    agentId: string,
+    cloneHandle: string,
+    mainHandle: string,
+    threadSeq: number | null,
+    text: string,
+  ): Message {
     const state = this.getOrLoadAgent(agentId);
     const seq = state.nextSeq++;
     return this.appendRawRecord(agentId, state, {
       seq,
       threadSeq,
-      sender: "@system",
-      senderRole: "system",
+      sender: normalizeHandle(cloneHandle),
+      senderRole: "clone",
       text: `${text} @${normalizeHandle(mainHandle)}`,
       time: new Date().toISOString(),
     });

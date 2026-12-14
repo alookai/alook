@@ -195,6 +195,7 @@ export async function launchCloneSession(
       busy: false,
       workingReported: false,
       workingSince: null,
+      lastActivityAt: record.lastSpokeAt,
       turnStartedForCurrentSend: false,
       dirty: false,
       stopping: false,
@@ -236,8 +237,9 @@ export async function launchCloneSession(
       const main = host.resolveMainAgent(agentId);
       if (main) {
         const msg = err instanceof Error ? err.message : String(err);
-        host.store.appendSystemNotice(
+        host.store.appendCloneNotice(
           agentId,
+          record.handle,
           main.handle,
           null,
           `Local clone @${record.handle} failed to resume (${msg}).`,

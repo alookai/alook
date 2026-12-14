@@ -26,6 +26,7 @@ export interface ActiveCloneEntry {
   busy: boolean;
   workingReported: boolean;
   workingSince: string | null;
+  lastActivityAt: number;
   turnStartedForCurrentSend: boolean;
   dirty: boolean;
   stopping: boolean;
@@ -74,6 +75,13 @@ export function armEntryIdleTimer(host: CloneEventHost, entry: ActiveCloneEntry)
   entry.idleTimer.unref?.();
 }
 
+function formatWatchdogTimeout(ms: number): string {
+  if (ms % 3_600_000 === 0) return `${ms / 3_600_000}h`;
+  if (ms % 60_000 === 0) return `${ms / 60_000}m`;
+  if (ms % 1_000 === 0) return `${ms / 1_000}s`;
+  return `${ms}ms`;
+}
+
 export function armEntryStuckTurnTimer(host: CloneEventHost, entry: ActiveCloneEntry): void {
   if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
   if (host.stuckTurnTimeoutMs <= 0 || entry.stopping) return;
@@ -83,7 +91,7 @@ export function armEntryStuckTurnTimer(host: CloneEventHost, entry: ActiveCloneE
     void host.terminateCloneWithNotice(
       entry.agentId,
       entry.handle,
-      `Local clone @${entry.handle} timed out during a turn and was stopped.`,
+      `Local clone @${entry.handle} timed out during a turn after ${formatWatchdogTimeout(host.stuckTurnTimeoutMs)} and was stopped.`,
     );
   }, host.stuckTurnTimeoutMs);
   entry.stuckTurnTimer.unref?.();
@@ -172,6 +180,7 @@ export function handleCloneSessionEvent(
     }
     case "turn_started": {
       if (!entry.busy) return;
+      entry.lastActivityAt = Date.now();
       entry.turnStartedForCurrentSend = true;
       entry.consecutiveSendFailures = 0;
       // Defer delivery commit on resumed sessions until handshake (`session_started` / `turn_completed`)
@@ -183,11 +192,15 @@ export function handleCloneSessionEvent(
       return;
     }
     case "turn_activity": {
-      if (entry.busy) armEntryStuckTurnTimer(host, entry);
+      if (entry.busy) {
+        entry.lastActivityAt = Date.now();
+        armEntryStuckTurnTimer(host, entry);
+      }
       return;
     }
     case "turn_completed": {
       if (!entry.busy) return;
+      entry.lastActivityAt = Date.now();
       entry.sessionEstablished = true;
       if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
       entry.consecutiveSendFailures = 0;
@@ -239,8 +252,9 @@ export function handleCloneSessionEvent(
       if (!host.isClosing()) {
         const mainHandle = host.resolveMainHandle(entry.agentId);
         if (mainHandle) {
-          host.store.appendSystemNotice(
+          host.store.appendCloneNotice(
             entry.agentId,
+            entry.handle,
             mainHandle,
             null,
             `Local clone @${entry.handle} hit a mid-turn error (${event.reason}) and is now idle.`,
@@ -293,6 +307,7 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
   const gen = ++entry.flushGen;
   entry.dirty = pulled.hasMore;
   entry.busy = true;
+  entry.lastActivityAt = Date.now();
   entry.turnStartedForCurrentSend = false;
   entry.pendingCommit = pulled.commitDelivery;
   host.setCloneWorking(entry, true);

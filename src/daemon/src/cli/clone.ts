@@ -5,20 +5,20 @@ import { proxyAuthHeaders, resolveProxyEnv } from "./proxy-env.js";
 export function registerCloneCommands(program: Command, output: (value: { success: unknown }) => void) {
   const clone = program
     .command("clone")
-    .description("create or delete local clones of this bot in /.local/clones (create|delete; full local execution, cloud read-only, max 32 active)")
+    .description("list, create, or delete local clones of this bot in /.local/clones (list|create|delete; full local execution, cloud read-only, max 32 active)")
     .addHelpText(
       "after",
       [
         "",
         "Notes (see @alook-local-clones.md):",
-        "  - Open a per-task thread in /.local/clones before creating a clone, then hand off context in /.local/clones/#N.",
+        "  - Run `clone create --purpose \"...\"`, then send a lean `@handle` brief (msg_ref + goal/path) in /.local/clones or a /.local/clones/#N side thread.",
         "  - One clone per task: keep reusing it across milestones until the task is closed, then run `clone delete <handle>`.",
-        "  - Inspect active clones with `alook channel member --channel /.local/clones`.",
+        "  - Inspect active clones with `alook clone list` (or `alook channel member --channel /.local/clones`).",
       ].join("\n"),
     )
     .exitOverride();
 
-  const request = async (endpointPath: string, method: "POST" | "DELETE", body?: unknown) => {
+  const request = async (endpointPath: string, method: "GET" | "POST" | "DELETE", body?: unknown) => {
     const proxyEnv = resolveProxyEnv();
     if (!proxyEnv) throw new Error("clone commands require the running bot's local daemon proxy");
     const response = await fetch(`${proxyEnv.baseUrl}${endpointPath}`, {
@@ -49,6 +49,15 @@ export function registerCloneCommands(program: Command, output: (value: { succes
     output({ success: parsed });
   };
 
+  const list = clone
+    .command("list")
+    .description("list active local clones in /.local/clones with purpose, status, and lastActivityAt")
+    .exitOverride();
+
+  list.action(async () => {
+    await request(LOCAL_CLONES_PATH, "GET");
+  });
+
   const create = clone
     .command("create")
     .description("spawn a local clone in /.local/clones (full local execution, cloud read-only)")
@@ -63,12 +72,12 @@ export function registerCloneCommands(program: Command, output: (value: { succes
   });
 
   const del = clone
-    .command("delete <handle>")
-    .description("stop a local clone and remove it from /.local/clones")
+    .command("delete <handle...>")
+    .description("stop a local clone and remove it from /.local/clones (optional leading @ and spaced handles supported)")
     .exitOverride();
 
-  del.action(async (handle: string) => {
-    const clean = handle.trim();
+  del.action(async (handleParts: string[]) => {
+    const clean = handleParts.join(" ").trim().replace(/^@+/, "").trim();
     if (!clean) throw new Error("clone delete requires a clone handle");
     await request(`${LOCAL_CLONES_PATH}/${encodeURIComponent(clean)}`, "DELETE");
   });
