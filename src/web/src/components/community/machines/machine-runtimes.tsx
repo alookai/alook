@@ -17,6 +17,7 @@ import {
   formatInstallMethodLabel,
   formatRuntimeVersion,
   getRuntimeUpdateEntry,
+  isEntryStaleInFlight,
   isEntryStaleSucceeded,
   type RuntimeUpdateEntry,
   type RuntimeUpdateStateMap,
@@ -55,7 +56,9 @@ export function HealthyRuntimePopoverChip({
     machineOnline,
     capabilities: machineCapabilities,
   })
-  const activeState = isEntryStaleSucceeded(updateState, latestVersion) ? undefined : updateState
+  const activeState = isEntryStaleInFlight(updateState) || isEntryStaleSucceeded(updateState, latestVersion)
+    ? undefined
+    : updateState
   const hasUpdate = supportsAuto && hasNewerSemver(runtime.version, latestVersion)
   const status = supportsAuto ? (activeState?.status ?? "idle") : "idle"
   const isBusy = status === "queued" || status === "updating"

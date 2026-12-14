@@ -16,6 +16,7 @@ import type { AgentProcessManager } from "../manager/index.js";
 import { LocalMachineService } from "./local-machine-service.js";
 import {
   resolveAllowlistedUpdateSpawnSpec,
+  resolveBrewCommand,
   resolvePnpmLaunchCommand,
   RuntimeUpdater,
   sanitizeRuntimeUpdateError,
@@ -125,8 +126,37 @@ describe("RuntimeUpdater", () => {
     const resolveNpmCommand = () => ({ file: "/usr/bin/npm", prefixArgs: [] });
     const resolvePnpmCommand = () => ({ file: "/usr/local/bin/pnpm", prefixArgs: [] });
 
-    expect(resolveAllowlistedUpdateSpawnSpec("claude", { installMethod: "brew", updateCapability: "supported" }, { resolveNpmCommand }))
-      .toEqual({ ok: true, spec: { file: "brew", args: ["upgrade", "claude-code"] } });
+    expect(
+      resolveBrewCommand({
+        platform: "darwin",
+        probe: {
+          isFile: (p) => p === "/opt/homebrew/bin/brew",
+          isExecutable: (p) => p === "/opt/homebrew/bin/brew",
+        },
+      }),
+    ).toBe("/opt/homebrew/bin/brew");
+    expect(
+      resolveBrewCommand({
+        platform: "darwin",
+        probe: {
+          isFile: (p) => p === "/usr/local/bin/brew",
+          isExecutable: (p) => p === "/usr/local/bin/brew",
+        },
+      }),
+    ).toBe("/usr/local/bin/brew");
+    expect(
+      resolveBrewCommand({
+        platform: "darwin",
+        probe: { isFile: () => false, isExecutable: () => false },
+      }),
+    ).toBe("brew");
+    expect(
+      resolveAllowlistedUpdateSpawnSpec(
+        "claude",
+        { installMethod: "brew", updateCapability: "supported" },
+        { resolveNpmCommand, resolveBrewCommand: () => "/opt/homebrew/bin/brew" },
+      ),
+    ).toEqual({ ok: true, spec: { file: "/opt/homebrew/bin/brew", args: ["upgrade", "claude-code"] } });
     expect(
       resolveAllowlistedUpdateSpawnSpec(
         "codex-cli",

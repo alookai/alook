@@ -159,7 +159,7 @@ export function detectInstallMethod(
   if (nativeSubdirs) {
     const home = opts.homeDir || (platform === "win32" ? env.USERPROFILE || env.HOME : env.HOME) || homedir();
     const api = pathApiFor(home, platform);
-    const hasNodeModules = /\/node_modules(?:\/|$)/i.test(execSlash) || /\/node_modules(?:\/|$)/i.test(resolvedSlash);
+    const hasNodeModules = [execPath, ...targets].some((p) => /\/node_modules(?:\/|$)/i.test(toSlash(p)));
     const isWinShim = platform === "win32" && (/\.(?:cmd|bat)$/i.test(execPath) || /\.(?:cmd|bat)$/i.test(resolved));
     if (home && api.isAbsolute(home) && !hasNodeModules && !isWinShim
       && isInside(execPath, home, platform) && isInside(resolved, home, platform)) {

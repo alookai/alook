@@ -130,22 +130,23 @@ describe("MachineRuntimes healthy CLI update popover", () => {
     fireEvent.click(updateBtn)
     expect(onTrigger).toHaveBeenCalledWith({ machineId: "m1", runtimeId: "claude" })
 
+    const now = Date.now()
     const queuedMap = new Map<string, RuntimeUpdateEntry>([
-      [runtimeUpdateKey("m1", "claude"), { status: "queued", requestId: "req-1" }],
+      [runtimeUpdateKey("m1", "claude"), { status: "queued", requestId: "req-1", updatedAt: now }],
     ])
     view.rerender(<MachineRuntimes {...baseProps} updateStates={queuedMap} />)
     expect(view.getByTestId(tid.machineRuntimeUpdateButton("m1", "claude"))).toHaveTextContent("Queued…")
     expect(view.getByTestId(tid.machineRuntimeUpdateButton("m1", "claude"))).toBeDisabled()
 
     const updatingMap = new Map<string, RuntimeUpdateEntry>([
-      [runtimeUpdateKey("m1", "claude"), { status: "updating", requestId: "req-1" }],
+      [runtimeUpdateKey("m1", "claude"), { status: "updating", requestId: "req-1", updatedAt: now }],
     ])
     view.rerender(<MachineRuntimes {...baseProps} updateStates={updatingMap} />)
     expect(view.getByTestId(tid.machineRuntimeUpdateButton("m1", "claude"))).toHaveTextContent("Updating…")
     expect(view.getByTestId(tid.machineRuntimeUpdateButton("m1", "claude"))).toBeDisabled()
 
     const failedMap = new Map<string, RuntimeUpdateEntry>([
-      [runtimeUpdateKey("m1", "claude"), { status: "failed", requestId: "req-1", errorMessage: "npm exited with code 1" }],
+      [runtimeUpdateKey("m1", "claude"), { status: "failed", requestId: "req-1", updatedAt: now, errorMessage: "npm exited with code 1" }],
     ])
     view.rerender(<MachineRuntimes {...baseProps} updateStates={failedMap} />)
     expect(popover).toHaveTextContent("npm exited with code 1")
@@ -156,7 +157,7 @@ describe("MachineRuntimes healthy CLI update popover", () => {
 
     // Brief succeeded hold prevents flashing back to "Update" before community:machine.updated arrives.
     const succeededMap = new Map<string, RuntimeUpdateEntry>([
-      [runtimeUpdateKey("m1", "claude"), { status: "succeeded", requestId: "req-2", newVersion: "1.0.5" }],
+      [runtimeUpdateKey("m1", "claude"), { status: "succeeded", requestId: "req-2", updatedAt: now, newVersion: "1.0.5" }],
     ])
     view.rerender(<MachineRuntimes {...baseProps} updateStates={succeededMap} />)
     expect(popover).toHaveTextContent("Updated to v1.0.5")
@@ -192,7 +193,7 @@ describe("MachineRuntimes healthy CLI update popover", () => {
         },
       ],
       updateStates: new Map<string, RuntimeUpdateEntry>([
-        [runtimeUpdateKey("m1", "claude"), { status: "succeeded", requestId: "req-1", newVersion: "1.0.5" }],
+        [runtimeUpdateKey("m1", "claude"), { status: "succeeded", requestId: "req-1", updatedAt: Date.now(), newVersion: "1.0.5" }],
       ]),
       onTriggerRuntimeUpdate: onTrigger,
     }

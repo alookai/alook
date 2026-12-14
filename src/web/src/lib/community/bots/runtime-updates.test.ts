@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { RUNTIME_UPDATE_CAPABILITY, WS_EVENTS } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { handleRuntimeUpdateStatus } from "@/lib/community/ws/presence-machine-events"
@@ -12,7 +12,9 @@ import {
   getRuntimeUpdateEntry,
   getRuntimeUpdateStore,
   hasOnlineMachineWithRuntimes,
+  isEntryStaleInFlight,
   reconcileRuntimeUpdatesFromMachine,
+  RUNTIME_UPDATE_IN_FLIGHT_STALE_MS,
   runtimeUpdateKey,
   selectBatchUpgradableRuntimes,
   selectUpgradableMachineRuntimes,
@@ -45,13 +47,13 @@ describe("runtime-updates store & reconciliation", () => {
     const key = runtimeUpdateKey("m1", "claude")
 
     applyRuntimeUpdateStatusEvent(client, { machineId: "m1", runtimeId: "claude", requestId: "req-1", status: "queued" })
-    expect(store.get().get(key)).toEqual({ status: "queued", requestId: "req-1" })
+    expect(store.get().get(key)).toEqual({ status: "queued", requestId: "req-1", updatedAt: expect.any(Number) })
 
     handleRuntimeUpdateStatus(
       { type: WS_EVENTS.RUNTIME_UPDATE_STATUS, requestId: "req-1", machineId: "m1", runtimeId: "claude", status: "updating" },
       { queryClient: client },
     )
-    expect(store.get().get(key)).toEqual({ status: "updating", requestId: "req-1" })
+    expect(store.get().get(key)).toEqual({ status: "updating", requestId: "req-1", updatedAt: expect.any(Number) })
 
     // Out-of-order queued frame for same requestId must not regress updating.
     handleRuntimeUpdateStatus(
@@ -75,6 +77,7 @@ describe("runtime-updates store & reconciliation", () => {
     expect(getRuntimeUpdateEntry(store.get(), "m1", "claude", "1.0.5")).toEqual({
       status: "succeeded",
       requestId: "req-1",
+      updatedAt: expect.any(Number),
       newVersion: "1.0.5",
     })
     // If a newer latestVersion (1.0.6) ships later, stale succeeded auto-expires.
@@ -113,6 +116,54 @@ describe("runtime-updates store & reconciliation", () => {
 
     clearRuntimeUpdatesForMachine(client, "m2")
     expect(store.get().size).toBe(0)
+  })
+
+  it("expires stale in-flight entries after >180s so dropped terminal WS frames never wedge Updating…", () => {
+    vi.useFakeTimers()
+    try {
+      const start = new Date("2026-12-15T05:00:00.000Z").getTime()
+      vi.setSystemTime(start)
+      const client = new QueryClient()
+      const store = getRuntimeUpdateStore(client)
+
+      applyRuntimeUpdateStatusEvent(client, {
+        machineId: "m1",
+        runtimeId: "claude",
+        requestId: "req-stuck",
+        status: "updating",
+      })
+      const entry = store.get().get("m1:claude")
+      expect(entry?.updatedAt).toBe(start)
+      expect(isEntryStaleInFlight(entry, start + RUNTIME_UPDATE_IN_FLIGHT_STALE_MS)).toBe(false)
+      expect(getRuntimeUpdateEntry(store.get(), "m1", "claude", "1.0.5", start + RUNTIME_UPDATE_IN_FLIGHT_STALE_MS)?.status).toBe("updating")
+
+      // Synchronous read-time expiry at > 180_000 ms (before timer fires).
+      expect(isEntryStaleInFlight(entry, start + RUNTIME_UPDATE_IN_FLIGHT_STALE_MS + 1)).toBe(true)
+      expect(getRuntimeUpdateEntry(store.get(), "m1", "claude", "1.0.5", start + RUNTIME_UPDATE_IN_FLIGHT_STALE_MS + 1)).toBeUndefined()
+
+      // Automatic timer expiry clears the wedged entry even when machine stays online with unchanged version.
+      vi.advanceTimersByTime(RUNTIME_UPDATE_IN_FLIGHT_STALE_MS + 1)
+      expect(store.get().get("m1:claude")).toBeUndefined()
+
+      // Reconcile also drops stale in-flight entries when machine stays online with old version.
+      applyRuntimeUpdateStatusEvent(client, {
+        machineId: "m1",
+        runtimeId: "codex-cli",
+        requestId: "req-stuck-2",
+        status: "queued",
+      })
+      vi.setSystemTime(Date.now() + RUNTIME_UPDATE_IN_FLIGHT_STALE_MS + 5)
+      reconcileRuntimeUpdatesFromMachine(client, {
+        id: "m1",
+        status: "online",
+        availableRuntimes: [
+          { id: "codex-cli", version: "0.14.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
+        ],
+      })
+      expect(store.get().get("m1:codex-cli")).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -165,9 +216,10 @@ describe("runtime-updates selectors & formatters", () => {
     expect(upgradable).toHaveLength(1)
     expect(upgradable[0]!.runtimes.map((r) => r.runtime.id)).toEqual(["claude", "codex-cli"])
 
+    const now = Date.now()
     const states = new Map([
-      ["m1:codex-cli", { status: "updating" as const, requestId: "r1" }],
-      ["m1:claude", { status: "succeeded" as const, requestId: "r2", newVersion: "1.0.5" }],
+      ["m1:codex-cli", { status: "updating" as const, requestId: "r1", updatedAt: now }],
+      ["m1:claude", { status: "succeeded" as const, requestId: "r2", updatedAt: now, newVersion: "1.0.5" }],
     ])
     expect(selectBatchUpgradableRuntimes(upgradable, states)).toEqual({
       targets: [],

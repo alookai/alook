@@ -53,6 +53,7 @@ export interface RuntimeUpdaterDeps {
   readonly detectInstall?: (runtimeId: BuiltinBackendId) => RuntimeInstallInfo;
   readonly resolveNpmCommand?: () => NpmLaunchCommand;
   readonly resolvePnpmCommand?: () => NpmLaunchCommand;
+  readonly resolveBrewCommand?: () => string;
   readonly spawnProcess?: typeof spawn;
   readonly env?: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
@@ -133,12 +134,27 @@ export function resolvePnpmLaunchCommand(options: {
   throw new Error("No safe pnpm executable found on PATH or PNPM_HOME.");
 }
 
+export function resolveBrewCommand(options: {
+  platform?: NodeJS.Platform;
+  probe?: NpmLaunchFileProbe;
+} = {}): string {
+  const platform = options.platform ?? process.platform;
+  const probe = options.probe ?? defaultFileProbe;
+  if (platform === "darwin") {
+    for (const candidate of ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]) {
+      if (probe.isFile(candidate) && probe.isExecutable(candidate)) return candidate;
+    }
+  }
+  return "brew";
+}
+
 export function resolveAllowlistedUpdateSpawnSpec(
   runtimeId: BuiltinBackendId,
   install: RuntimeInstallInfo,
   options: {
     resolveNpmCommand: () => NpmLaunchCommand;
     resolvePnpmCommand?: () => NpmLaunchCommand;
+    resolveBrewCommand?: () => string;
     platform?: NodeJS.Platform;
   },
 ): { ok: true; spec: RuntimeUpdateSpawnSpec } | { ok: false; errorCode: string; errorMessage: string } {
@@ -151,7 +167,9 @@ export function resolveAllowlistedUpdateSpawnSpec(
 
   if (install.installMethod === "brew") {
     const target = ALLOWED_BREW[runtimeId];
-    return target ? { ok: true, spec: { file: "brew", args: ["upgrade", target] } } : unsupported();
+    if (!target) return unsupported();
+    const file = (options.resolveBrewCommand ?? (() => resolveBrewCommand({ platform: options.platform })))();
+    return { ok: true, spec: { file, args: ["upgrade", target] } };
   }
   if (install.installMethod === "pnpm" || install.installMethod === "npm") {
     const pkg = ALLOWED_NPM[runtimeId];
@@ -236,6 +254,8 @@ export class RuntimeUpdater {
           this.deps.resolveNpmCommand ?? (() => resolveNpmLaunchCommand({ env: npmEnv, platform, nodePath })),
         resolvePnpmCommand:
           this.deps.resolvePnpmCommand ?? (() => resolvePnpmLaunchCommand({ env, platform, nodePath })),
+        resolveBrewCommand:
+          this.deps.resolveBrewCommand ?? (() => resolveBrewCommand({ platform })),
       });
       if (!resolved.ok) {
         emit("failed", { errorCode: resolved.errorCode, errorMessage: sanitizeRuntimeUpdateError(resolved.errorMessage) });

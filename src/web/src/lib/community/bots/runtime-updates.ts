@@ -32,6 +32,9 @@ const INSTALL_LABELS: Partial<Record<RuntimeInstallMethod, string>> = {
   app_managed: "Managed by its desktop app",
 }
 
+/** Aligned with daemon's 150s update timeout so dropped terminal WS frames cannot wedge Updating… forever. */
+export const RUNTIME_UPDATE_IN_FLIGHT_STALE_MS = 180_000
+
 const STATUS_RANK: Readonly<Record<RuntimeUpdateStatus, number>> = {
   queued: 1,
   updating: 2,
@@ -58,6 +61,7 @@ export function formatRuntimeVersion(version: string | null | undefined): string
 export interface RuntimeUpdateEntry {
   readonly status: RuntimeUpdateStatus
   readonly requestId: string | null
+  readonly updatedAt: number
   readonly newVersion?: string
   readonly errorMessage?: string
 }
@@ -82,6 +86,38 @@ export interface RuntimeUpdateTarget {
 }
 
 const storesByClient = new WeakMap<QueryClient, Store<RuntimeUpdateStateMap>>()
+const expiryTimersByClient = new WeakMap<QueryClient, Map<string, ReturnType<typeof setTimeout>>>()
+
+function clearExpiryTimer(client: QueryClient, key: string): void {
+  const timers = expiryTimersByClient.get(client)
+  const existing = timers?.get(key)
+  if (!existing) return
+  clearTimeout(existing)
+  timers?.delete(key)
+}
+
+function scheduleInFlightExpiry(client: QueryClient, key: string, updatedAt: number): void {
+  clearExpiryTimer(client, key)
+  let timers = expiryTimersByClient.get(client)
+  if (!timers) {
+    timers = new Map()
+    expiryTimersByClient.set(client, timers)
+  }
+  const handle = setTimeout(() => {
+    timers?.delete(key)
+    pruneStore(
+      client,
+      (k, entry) =>
+        k === key
+        && entry.updatedAt === updatedAt
+        && (entry.status === "queued" || entry.status === "updating"),
+    )
+  }, RUNTIME_UPDATE_IN_FLIGHT_STALE_MS + 1)
+  if (typeof handle === "object" && handle !== null && "unref" in handle) {
+    (handle as { unref?: () => void }).unref?.()
+  }
+  timers.set(key, handle)
+}
 
 export function runtimeUpdateKey(machineId: string, runtimeId: string): string {
   return `${machineId}:${runtimeId}`
@@ -94,6 +130,16 @@ export function getRuntimeUpdateStore(client: QueryClient): Store<RuntimeUpdateS
     storesByClient.set(client, store)
   }
   return store
+}
+
+export function isEntryStaleInFlight(
+  entry: RuntimeUpdateEntry | undefined,
+  now: number = Date.now(),
+): boolean {
+  return (
+    (entry?.status === "queued" || entry?.status === "updating")
+    && now - entry.updatedAt > RUNTIME_UPDATE_IN_FLIGHT_STALE_MS
+  )
 }
 
 export function isEntryStaleSucceeded(
@@ -113,16 +159,19 @@ export function getRuntimeUpdateEntry(
   machineId: string | undefined,
   runtimeId: string,
   latestVersion?: string | null,
+  now: number = Date.now(),
 ): RuntimeUpdateEntry | undefined {
   const entry = states && machineId ? states.get(runtimeUpdateKey(machineId, runtimeId)) : undefined
-  return isEntryStaleSucceeded(entry, latestVersion) ? undefined : entry
+  if (isEntryStaleInFlight(entry, now) || isEntryStaleSucceeded(entry, latestVersion)) return undefined
+  return entry
 }
 
-function pruneStore(client: QueryClient, drop: (key: string) => boolean): void {
+function pruneStore(client: QueryClient, drop: (key: string, entry: RuntimeUpdateEntry) => boolean): void {
   getRuntimeUpdateStore(client).setState((current) => {
     let next: Map<string, RuntimeUpdateEntry> | null = null
-    for (const key of current.keys()) {
-      if (!drop(key)) continue
+    for (const [key, entry] of current.entries()) {
+      if (!drop(key, entry)) continue
+      clearExpiryTimer(client, key)
       next ??= new Map(current)
       next.delete(key)
     }
@@ -143,9 +192,11 @@ export function applyRuntimeUpdateStatusEvent(
 ): void {
   const key = runtimeUpdateKey(event.machineId, event.runtimeId)
   const incomingRequestId = event.requestId ?? null
+  const now = Date.now()
+  let written = false
   getRuntimeUpdateStore(client).setState((current) => {
     const existing = current.get(key)
-    if (existing) {
+    if (existing && !isEntryStaleInFlight(existing, now)) {
       const sameRequest = existing.requestId !== null && existing.requestId === incomingRequestId
       if (sameRequest && STATUS_RANK[event.status] < STATUS_RANK[existing.status]) {
         return current
@@ -160,15 +211,24 @@ export function applyRuntimeUpdateStatusEvent(
         return current
       }
     }
+    written = true
     const next = new Map(current)
     next.set(key, {
       status: event.status,
       requestId: incomingRequestId ?? (event.status === "queued" ? null : (existing?.requestId ?? null)),
+      updatedAt: now,
       ...(event.newVersion ? { newVersion: event.newVersion } : {}),
       ...(event.errorMessage ? { errorMessage: event.errorMessage } : {}),
     })
     return next
   })
+  if (written) {
+    if (event.status === "queued" || event.status === "updating") {
+      scheduleInFlightExpiry(client, key, now)
+    } else {
+      clearExpiryTimer(client, key)
+    }
+  }
 }
 
 export function clearRuntimeUpdatesForMachine(client: QueryClient, machineId: string): void {
@@ -196,8 +256,10 @@ export function reconcileRuntimeUpdatesFromMachine(
       .map((r) => [r.id, r]),
   )
   const prefix = `${machine.id}:`
-  pruneStore(client, (key) => {
+  const now = Date.now()
+  pruneStore(client, (key, entry) => {
     if (!key.startsWith(prefix)) return false
+    if (isEntryStaleInFlight(entry, now)) return true
     const rt = byId.get(key.slice(prefix.length))
     const latest = rt ? latestVersions?.[rt.id] : null
     return (
@@ -293,7 +355,7 @@ export function useTriggerRuntimeUpdate() {
   const client = useQueryClient()
 
   const triggerUpdate = useCallback(async (input: RuntimeUpdateTarget) => {
-    const existing = getRuntimeUpdateStore(client).get().get(runtimeUpdateKey(input.machineId, input.runtimeId))
+    const existing = getRuntimeUpdateEntry(getRuntimeUpdateStore(client).get(), input.machineId, input.runtimeId)
     if (existing?.status === "queued" || existing?.status === "updating") return
     applyRuntimeUpdateStatusEvent(client, { ...input, requestId: null, status: "queued" })
     try {
