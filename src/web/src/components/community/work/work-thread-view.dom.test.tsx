@@ -9,6 +9,7 @@ import { useComposerController } from "@/components/community/messages/composer/
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { resetComposerAttachmentSessionsForTest } from "@/lib/community/messages/composer-attachment-session"
+import { clearWorkUndoAction, scheduleWorkUndoAction } from "@/lib/community/work/work-undo"
 import {
   applyLocalWorkTurnDone,
   applyWorkStreamEvent,
@@ -46,6 +47,7 @@ const mocks = vi.hoisted(() => ({
   composerRenderCount: 0,
   composerMountCount: 0,
   useRealComposerController: false,
+  useRealComposerAutoFocus: false,
   latestComposerController: null as ReturnType<typeof useComposerController> | null,
 }))
 
@@ -169,12 +171,16 @@ const RealComposerControllerHarness = forwardRef<
     channel: string
     placeholder?: string
     draftKey?: string
+    autoFocus?: boolean
+    shouldAutoFocus?: () => boolean
     onAcceptSend: (md: string, atts?: unknown[], mentionType?: "everyone", meta?: { inferredReplyToId?: string }) => boolean
   }
 >(function RealComposerControllerHarness({
   channel,
   placeholder,
   draftKey,
+  autoFocus,
+  shouldAutoFocus,
   onAcceptSend,
 }, ref) {
   const ctrl = useComposerController(
@@ -185,7 +191,8 @@ const RealComposerControllerHarness = forwardRef<
       sendContract: "accepted",
       hideAttach: false,
       hideEmoji: true,
-      autoFocus: false,
+      autoFocus: mocks.useRealComposerAutoFocus ? Boolean(autoFocus) : false,
+      shouldAutoFocus,
       draftKey,
       placeholder,
       onAcceptSend,
@@ -225,6 +232,8 @@ vi.mock("@/components/community/messages/composer/composer", () => ({
       placeholder?: string
       draftKey?: string
       hideAttach?: boolean
+      autoFocus?: boolean
+      shouldAutoFocus?: () => boolean
       onAcceptSend: (md: string, atts?: unknown[], mentionType?: "everyone", meta?: { inferredReplyToId?: string }) => boolean
     }
   >(function MockComposer(
@@ -233,6 +242,8 @@ vi.mock("@/components/community/messages/composer/composer", () => ({
       placeholder,
       draftKey,
       hideAttach,
+      autoFocus,
+      shouldAutoFocus,
       onAcceptSend,
     },
     ref,
@@ -249,6 +260,8 @@ vi.mock("@/components/community/messages/composer/composer", () => ({
           channel={channel}
           placeholder={placeholder}
           draftKey={draftKey}
+          autoFocus={autoFocus}
+          shouldAutoFocus={shouldAutoFocus}
           onAcceptSend={onAcceptSend}
         />
       )
@@ -314,6 +327,7 @@ describe("WorkThreadView (Route B)", () => {
     vi.clearAllMocks()
     resetWorkStreamStore()
     resetComposerAttachmentSessionsForTest()
+    clearWorkUndoAction()
     mocks.apiFetch.mockResolvedValue({ live: null })
     mocks.lastSubmit = null
     mocks.machineStatus = "online"
@@ -325,6 +339,7 @@ describe("WorkThreadView (Route B)", () => {
     mocks.composerRenderCount = 0
     mocks.composerMountCount = 0
     mocks.useRealComposerController = false
+    mocks.useRealComposerAutoFocus = false
     mocks.latestComposerController = null
   })
 
@@ -1827,5 +1842,45 @@ describe("WorkThreadView (Route B)", () => {
     expect(mocks.sendTurn).toHaveBeenLastCalledWith(
       expect.objectContaining({ channelId: "ch_wt_1", content: "Follow-up after instant local-win" }),
     )
+  })
+
+  it("does not steal focus into Composer when switching threads while archive undo toast is pending so Ctrl+Z fires undo", async () => {
+    mocks.useRealComposerController = true
+    mocks.useRealComposerAutoFocus = true
+    mocks.threads = [
+      runningThread({ channelId: "ch_wt_1", status: "idle", activeTurnId: null }),
+      runningThread({ channelId: "ch_wt_2", title: "Beta Thread", status: "idle", activeTurnId: null }),
+      runningThread({ channelId: "ch_wt_3", title: "Gamma Thread", status: "idle", activeTurnId: null }),
+    ]
+
+    const view = render(<WorkThreadView channelId="ch_wt_1" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    await waitFor(() => expect(mocks.latestComposerController?.editor).toBeTruthy())
+
+    // Simulate user right-clicking sidebar -> Archive thread (focus is outside editor, undo scheduled before route switch)
+    act(() => {
+      mocks.latestComposerController!.editor!.commands.blur()
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    })
+    const onUndo = vi.fn()
+    act(() => {
+      scheduleWorkUndoAction("Thread archived", onUndo)
+    })
+
+    // Navigate to fallback thread ch_wt_2 while undo is pending -> editor must NOT steal focus
+    view.rerender(<WorkThreadView channelId="ch_wt_2" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(mocks.latestComposerController!.editor!.isFocused).toBe(false)
+
+    // Ctrl+Z fires archive undo cleanly
+    act(() => {
+      fireEvent.keyDown(window, { key: "z", ctrlKey: true })
+    })
+    expect(onUndo).toHaveBeenCalledTimes(1)
+
+    // Once undo is cleared, switching to ch_wt_3 auto-focuses desktop Composer normally
+    view.rerender(<WorkThreadView channelId="ch_wt_3" onMobileBack={vi.fn()} onDeleted={vi.fn()} />)
+    await waitFor(() => expect(mocks.latestComposerController!.editor!.isFocused).toBe(true))
   })
 })

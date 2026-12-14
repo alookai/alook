@@ -334,10 +334,6 @@ function WorkThreadsSidebarBody({
         onSuccess: () => {
           if (nextArchived) {
             const isActiveNow = thread.channelId === activeChannelIdRef.current
-            if (isActiveNow) {
-              const remainingActive = activeThreadsAllRef.current.filter((t) => t.channelId !== thread.channelId)
-              onDeletedActiveThreadRef.current?.(remainingActive[0]?.channelId ?? null)
-            }
             scheduleUndo("Thread archived", () => {
               void updateThreadRef.current.mutateAsync({ channelId: thread.channelId, archived: false })
                 .then(() => {
@@ -347,6 +343,10 @@ function WorkThreadsSidebarBody({
                   toastApiError(err, "Failed to restore thread")
                 })
             })
+            if (isActiveNow) {
+              const remainingActive = activeThreadsAllRef.current.filter((t) => t.channelId !== thread.channelId)
+              onDeletedActiveThreadRef.current?.(remainingActive[0]?.channelId ?? null)
+            }
           }
         },
         onError: (error) => toastApiError(error, nextArchived ? "Failed to archive thread" : "Failed to unarchive thread"),

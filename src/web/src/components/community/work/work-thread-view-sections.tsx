@@ -24,6 +24,7 @@ import { useWorkElapsedNow, useWorkLiveSnapshot } from "@/hooks/community/use-wo
 import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bots/runtime-label"
 import type { ReplyTarget } from "@/lib/community/models/message"
 import { formatWorkTurnCopyText } from "@/lib/community/work/work-turn-presentation"
+import { hasPendingWorkUndoAction } from "@/lib/community/work/work-undo"
 import { isWorkThreadActiveStatus } from "@/lib/community/ws/work-events"
 import {
   useWorkLiveTurn,
@@ -61,6 +62,8 @@ function formatPendingInputPlaceholder(pendingInput: WorkPendingInput | null | u
   if (pendingInput!.kind === "question") return "Type your answer…"
   return "Reply with instructions…"
 }
+
+const shouldAutoFocusWorkComposer = () => !hasPendingWorkUndoAction()
 
 export const WorkThreadComposer = memo(function WorkThreadComposer({
   composerRef,
@@ -112,6 +115,7 @@ export const WorkThreadComposer = memo(function WorkThreadComposer({
       replyingTo={replyTo ?? undefined}
       onCancelReply={onCancelReply}
       autoFocus={autoFocus}
+      shouldAutoFocus={shouldAutoFocusWorkComposer}
       deferEditorMount={deferEditorMount}
       draftKey={`work-thread/${channelId}`}
       placeholder={pendingInputPlaceholder ?? basePlaceholder}

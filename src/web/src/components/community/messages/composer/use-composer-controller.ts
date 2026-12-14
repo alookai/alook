@@ -78,6 +78,7 @@ export function useComposerController(
     replyingTo,
     onCancelReply,
     autoFocus = false,
+    shouldAutoFocus,
     mode = "chat",
     placeholder,
     hideEmoji = false,
@@ -661,9 +662,10 @@ export function useComposerController(
 
   useEffect(() => {
     if (!active || !autoFocus || !editor || isForumThreadBody || editor.isFocused) return
+    if (shouldAutoFocus && !shouldAutoFocus()) return
     if (document.activeElement?.closest(`[data-testid="${tid.serverRailScroll}"]`)) return
     suppressSuggestions(() => editor.commands.focus("end"))
-  }, [active, autoFocus, editor, channel, isForumThreadBody, suppressSuggestions])
+  }, [active, autoFocus, editor, channel, isForumThreadBody, shouldAutoFocus, suppressSuggestions])
 
   useComposerReplyMention({ editor, channelType, isForumThreadBody, replyingTo, members, suppressSuggestions })
 
