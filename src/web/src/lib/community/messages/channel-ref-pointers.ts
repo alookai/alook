@@ -27,7 +27,17 @@ export function isChannelRefPointersKey(key: readonly unknown[]) {
   return key.length === 2 && key[0] === "community" && key[1] === "channel-ref-pointers"
 }
 
+const parsedChannelRefPointersCache = new WeakMap<object, ChannelRefPointersWindow | null>()
+
 export function readChannelRefPointers(value: unknown): ChannelRefPointersWindow | undefined {
+  if (typeof value === "object" && value !== null) {
+    const cached = parsedChannelRefPointersCache.get(value)
+    if (cached !== undefined) return cached ?? undefined
+    const parsed = pointersWindowSchema.safeParse(value)
+    const result = parsed.success ? parsed.data : null
+    parsedChannelRefPointersCache.set(value, result)
+    return result ?? undefined
+  }
   const parsed = pointersWindowSchema.safeParse(value)
   return parsed.success ? parsed.data : undefined
 }

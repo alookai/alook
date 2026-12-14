@@ -954,4 +954,47 @@ describe("createIdbPersister — validation cache and throttle flush", () => {
     retirable.stopPersisting()
     await queuedBeforeRetire
   })
+
+  it("reuses per-row Zod validation across array-reference updates so appending 1 row parses only 1 row", async () => {
+    const userId = "u_persister_row_cache"
+    await clearPersistedCache(userId)
+    const persister = createIdbPersister(userId, "community", { throttleTime: 0 })
+    const rows = Array.from({ length: 20 }, (_, i) => ({
+      id: `p_${i}`,
+      name: `User ${i}`,
+      discriminator: String(1000 + i),
+      avatar: null,
+      avatarVersion: 0,
+    }))
+    const makeClient = (data: unknown[], ts: number): PersistedClient => ({
+      timestamp: ts,
+      buster: PERSIST_BUSTER,
+      clientState: {
+        mutations: [],
+        queries: [{
+          queryKey: ["community", "db", userId, "profiles"],
+          queryHash: JSON.stringify(["community", "db", userId, "profiles"]),
+          state: { data, dataUpdateCount: 1, dataUpdatedAt: ts, error: null, errorUpdateCount: 0, errorUpdatedAt: 0, fetchFailureCount: 0, fetchFailureReason: null, fetchMeta: null, isInvalidated: false, status: "success", fetchStatus: "idle" },
+        }],
+      },
+    })
+
+    const { communityCollectionSchemas } = await import("@/lib/community-db/schema")
+    const spy = vi.spyOn(communityCollectionSchemas.profiles, "safeParse")
+    try {
+      await persister.persistClient(makeClient(rows, 1000))
+      await persister.flushPendingPersist?.()
+      const firstPassCalls = spy.mock.calls.length
+      expect(firstPassCalls).toBe(20)
+
+      spy.mockClear()
+      const extraRow = { id: "p_20", name: "User 20", discriminator: "1020", avatar: null, avatarVersion: 0 }
+      await persister.persistClient(makeClient([...rows, extraRow], 2000))
+      await persister.flushPendingPersist?.()
+      expect(spy).toHaveBeenCalledTimes(1)
+    } finally {
+      spy.mockRestore()
+      persister.stopPersisting()
+    }
+  })
 })

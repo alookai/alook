@@ -8,6 +8,7 @@ import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { canonicalChannelMembershipRow, notificationSettingKey, type AttentionItemRow, type AttentionScopeRow, type NotificationSettingRow, type ReadStateClockRow, type ReadStateRow } from "./schema"
 import { type CommunityFreshQueryProof, type CommunityLiveSnapshot, type CommunityLiveSnapshotPublication, type SnapshotIngestMode, afterCanonicalWrites, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, isProtectedFromQueryWrite, patchRows, registerAttentionWriteHook, replaceRows, upsertRows, withCanonicalWriteContext, withCommunityQueryProof } from "./sync-internal"
 import { ingestCommunityResources, ingestDms, ingestFolders, ingestServerDetail, ingestServers, retireCanonicalFriendRequests } from "./sync-structure"
+import { readCommunityCollectionRow } from "./write"
 
 export function ingestReadStateSnapshot(
   registry: CommunityDbRegistry,
@@ -145,18 +146,21 @@ function attentionIntentActive(registry: CommunityDbRegistry, intent: AttentionI
 }
 
 function confirmedAttentionProjection(registry: CommunityDbRegistry, scopes: AttentionScopeRow[], items: AttentionItemRow[], changedReads: ReadonlySet<string> = new Set()) {
-  const readSeq = new Map(collectionRows(registry, "readStates").map((row) => [row.channelId, row.lastReadSeq]))
   const scopeById = new Map(scopes.map((scope) => [scope.scopeId, scope]))
-  const messages = new Map(collectionRows(registry, "messages").map((message) => [message.id, message]))
+  const readFloorOf = (channelId: string | undefined) =>
+    channelId ? readCommunityCollectionRow(registry, "readStates", channelId)?.lastReadSeq : undefined
   const removedByScope = new Map<string, number>()
   const survivingByScope = new Map<string, number>()
   const nextItems = items.filter((item) => {
     if (item.kind === "friend_request" || item.kind === "question") return true
     const scope = item.scopeId ? scopeById.get(item.scopeId) : undefined
-    const message = item.messageId ? messages.get(item.messageId) : undefined
     const channelId = item.readTarget?.channelId ?? scope?.channelId
-    const seq = item.readTarget?.seq ?? (message?.channelId === channelId ? message?.seq : undefined)
-    const floor = channelId ? readSeq.get(channelId) : undefined
+    let seq = item.readTarget?.seq
+    if (seq === undefined && item.messageId) {
+      const message = readCommunityCollectionRow(registry, "messages", item.messageId)
+      if (message && message.channelId === channelId) seq = message.seq
+    }
+    const floor = readFloorOf(channelId)
     const removed = seq !== undefined && floor !== undefined && seq <= floor
     if (item.scopeId && (item.kind === "mention" || item.kind === "reply")) {
       const counts = removed ? removedByScope : survivingByScope
@@ -165,7 +169,7 @@ function confirmedAttentionProjection(registry: CommunityDbRegistry, scopes: Att
     return !removed
   })
   const nextScopes = scopes.flatMap((scope): AttentionScopeRow[] => {
-    const floor = readSeq.get(scope.channelId)
+    const floor = readFloorOf(scope.channelId)
     if (floor === undefined) return [changedReads.has(scope.channelId) ? { ...scope, unreadCount: undefined } : scope]
     const ordinaryUnread = scope.ordinaryUnread && scope.lastUnreadSeq > floor
     const passiveUnread = Boolean(scope.passiveUnread) && scope.lastUnreadSeq > floor
@@ -217,7 +221,6 @@ function attentionProjection(
   const confirmed = confirmedAttentionProjection(registry, scopes, items)
   scopes = confirmed.scopes
   items = confirmed.items
-  const readSeqs = new Map(collectionRows(registry, "readStates").map(row => [row.channelId, row.lastReadSeq]))
   const floors = new Map<string, { ordinary: number; mentions: number; cleared: number }>()
   const itemIds = new Set<string>()
   for (const intent of intents) {
@@ -231,8 +234,10 @@ function attentionProjection(
       })
     }
   }
-  const messages = new Map(collectionRows(registry, "messages").map((message) => [message.id, message]))
-  const seqOf = (item: AttentionItemRow) => item.readTarget?.seq ?? item.openerSeq ?? (item.messageId ? messages.get(item.messageId)?.seq : undefined)
+  const seqOf = (item: AttentionItemRow) =>
+    item.readTarget?.seq
+    ?? item.openerSeq
+    ?? (item.messageId ? readCommunityCollectionRow(registry, "messages", item.messageId)?.seq : undefined)
   const removedByScope = new Map<string, number>()
   const survivingByScope = new Map<string, number>()
   const nextItems = items.filter((item) => {
@@ -263,7 +268,7 @@ function attentionProjection(
       ...scope,
       ordinaryUnread,
       ...(scope.passiveUnread !== undefined ? { passiveUnread } : {}),
-      ...(floor && floor.ordinary > (readSeqs.get(scope.channelId) ?? -1) ? { unreadCount: undefined } : {}),
+      ...(floor && floor.ordinary > (readCommunityCollectionRow(registry, "readStates", scope.channelId)?.lastReadSeq ?? -1) ? { unreadCount: undefined } : {}),
       lastAttentionSeq: attentionCount === 0 ? null : lastAttentionSeq,
       attentionCount,
     }]
@@ -457,7 +462,7 @@ export function absorbPassiveUnreadBumpInMemory(
   if (!registry) return false
   const scope = collectionRows(registry, "attentionScopes").find((row) => row.channelId === channelId)
   if (!scope || (!scope.ordinaryUnread && !scope.passiveUnread)) return false
-  const readFloor = collectionRows(registry, "readStates").find((row) => row.channelId === channelId)?.lastReadSeq ?? -1
+  const readFloor = readCommunityCollectionRow(registry, "readStates", channelId)?.lastReadSeq ?? -1
   let optimisticFloor = -1
   for (const intent of attentionTransactionStores.get(registry)?.get().intents.values() ?? []) {
     const floor = intent.floors.get(scope.scopeId)
@@ -477,9 +482,10 @@ export function ingestAttentionSnapshot(registry: CommunityDbRegistry, snapshot:
   const included = AttentionIncludedSchema.parse(snapshot.included)
   const resources = CommunityResourceBundleSchema.parse(snapshot.resources)
   const channels = new Map(resources.channels.map(channel => [channel.id, channel]))
+  const profileIds = new Set(resources.profiles.map(profile => profile.id))
   const includedGroupDms = included.groupDms ?? []
-  if (included.dms.some(dm => channels.get(dm.id)?.type !== "dm" || dm.userId === resources.viewerId || !resources.profiles.some(profile => profile.id === dm.userId))
-    || includedGroupDms.some(group => channels.get(group.id)?.type !== "group_dm" || group.memberPreviewIds.some(memberId => !resources.profiles.some(profile => profile.id === memberId)))
+  if (included.dms.some(dm => channels.get(dm.id)?.type !== "dm" || dm.userId === resources.viewerId || !profileIds.has(dm.userId))
+    || includedGroupDms.some(group => channels.get(group.id)?.type !== "group_dm" || group.memberPreviewIds.some(memberId => !profileIds.has(memberId)))
     || included.channels.some(summary => {
       const channel = channels.get(summary.id)
       return !channel || channel.serverId !== summary.serverId || channel.type !== summary.type

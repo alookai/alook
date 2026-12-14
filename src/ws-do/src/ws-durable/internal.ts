@@ -58,6 +58,10 @@ export interface CommunityMachineIdentity {
   credentialHash: string
 }
 
+export interface MachineIdentityCache {
+  value: CommunityMachineIdentity | undefined
+}
+
 export type CommunityMachineHandle = Pick<CommunityMachineIdentity, "userId" | "machineId">
 
 export const IDENTITY_KEY = "community-machine-identity"
@@ -95,4 +99,5 @@ export interface WsDurableContext {
   readonly scopeRoom: ScopeRoomState
   readonly ownedBotClonesByBotId?: Map<string, readonly BotCloneSummary[]>
   readonly workState?: WorkMachineState
+  readonly machineIdentityCache?: MachineIdentityCache
 }

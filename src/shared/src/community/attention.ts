@@ -129,18 +129,23 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
 }).superRefine((snapshot, ctx) => {
   const resources = snapshot.resources
   const groupDms = snapshot.included.groupDms ?? []
-  if (snapshot.included.servers.some(summary => !resources.servers.some(row => row.id === summary.id))
-    || [...snapshot.included.channels, ...snapshot.included.dms, ...groupDms].some(summary => !resources.channels.some(row => row.id === summary.id))
-    || snapshot.included.profiles.some(summary => !resources.profiles.some(row => row.id === summary.userId))
-    || snapshot.included.messages.some(summary => !resources.messages.some(row => row.id === summary.id && row.channelId === summary.channelId))
-    || resources.memberships.some(row => row.userId !== resources.viewerId || row.relation !== "access" || !resources.channels.some(channel => channel.id === row.channelId))
-    || resources.serverMemberships.some(row => row.userId !== resources.viewerId || !resources.servers.some(server => server.id === row.serverId))) ctx.addIssue({ code: "custom", message: "Attention resource closure mismatch" })
-  const scopeIds = new Set<string>()
+  const resourceServerIds = new Set(resources.servers.map((row) => row.id))
+  const resourceChannelIds = new Set(resources.channels.map((row) => row.id))
+  const resourceProfileIds = new Set(resources.profiles.map((row) => row.id))
+  const resourceMessageChannelById = new Map(resources.messages.map((row) => [row.id, row.channelId]))
+  if (snapshot.included.servers.some(summary => !resourceServerIds.has(summary.id))
+    || [...snapshot.included.channels, ...snapshot.included.dms, ...groupDms].some(summary => !resourceChannelIds.has(summary.id))
+    || snapshot.included.profiles.some(summary => !resourceProfileIds.has(summary.userId))
+    || snapshot.included.messages.some(summary => resourceMessageChannelById.get(summary.id) !== summary.channelId)
+    || resources.memberships.some(row => row.userId !== resources.viewerId || row.relation !== "access" || !resourceChannelIds.has(row.channelId))
+    || resources.serverMemberships.some(row => row.userId !== resources.viewerId || !resourceServerIds.has(row.serverId))) ctx.addIssue({ code: "custom", message: "Attention resource closure mismatch" })
+  const scopeById = new Map<string, AttentionScope>()
   for (const scope of snapshot.scopes) {
-    if (scopeIds.has(scope.scopeId)) {
+    if (scopeById.has(scope.scopeId)) {
       ctx.addIssue({ code: "custom", message: `duplicate attention scope: ${scope.scopeId}` })
+    } else {
+      scopeById.set(scope.scopeId, scope)
     }
-    scopeIds.add(scope.scopeId)
   }
   const itemIds = new Set<string>()
   const serverById = new Map(snapshot.included.servers.map((server) => [server.id, server]))
@@ -244,7 +249,7 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
       ctx.addIssue({ code: "custom", message: `duplicate attention item: ${item.id}` })
     }
     itemIds.add(item.id)
-    if (item.kind !== "question" && item.scopeId && !scopeIds.has(item.scopeId)) {
+    if (item.kind !== "question" && item.scopeId && !scopeById.has(item.scopeId)) {
       ctx.addIssue({ code: "custom", message: `attention item references missing scope: ${item.scopeId}` })
     }
     if (item.kind === "friend_request") {
@@ -285,9 +290,7 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
       }
       continue
     }
-    const scope = item.scopeId
-      ? snapshot.scopes.find((candidate) => candidate.scopeId === item.scopeId)
-      : undefined
+    const scope = item.scopeId ? scopeById.get(item.scopeId) : undefined
     const message = item.messageId ? messageById.get(item.messageId) : undefined
     if (!scope || !message) {
       ctx.addIssue({ code: "custom", message: `attention item references missing message: ${item.id}` })

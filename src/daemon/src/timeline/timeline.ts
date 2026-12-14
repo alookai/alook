@@ -111,10 +111,17 @@ function writeTrackedTimeline(
   const contentHash = createContentHash(compacted);
   const contentDigestHex = contentHash.copy().digest("hex");
   const fileGeneration = fileGenerationFromStat(stat, contentDigestHex);
+  const existingFirstIndex = new Map<TimelineLine, number>();
+  if (previousCache) {
+    for (let i = 0; i < existing.length; i += 1) {
+      const line = existing[i]!;
+      if (!existingFirstIndex.has(line)) existingFirstIndex.set(line, i);
+    }
+  }
   const rowHashes = compacted.map((line) => {
     if (previousCache) {
-      const prevIdx = existing.indexOf(line);
-      if (prevIdx >= 0 && previousRowHashes[prevIdx]) return previousRowHashes[prevIdx]!;
+      const prevIdx = existingFirstIndex.get(line);
+      if (prevIdx !== undefined && previousRowHashes[prevIdx]) return previousRowHashes[prevIdx]!;
     }
     return timelineRowHash(line);
   });
@@ -132,10 +139,17 @@ function writeTrackedTimeline(
     contentDigestHex,
     fileGeneration,
   });
+  const compactedFirstIndex = new Map<TimelineLine, number>();
+  for (let i = 0; i < compacted.length; i += 1) {
+    const line = compacted[i]!;
+    if (!compactedFirstIndex.has(line)) compactedFirstIndex.set(line, i);
+  }
   const rowOrdinals = existing.map((line, oldOrdinal) => {
-    if (replacement?.oldOrdinal === oldOrdinal) return compacted.indexOf(replacement.line);
-    const nextOrdinal = compacted.indexOf(line);
-    return nextOrdinal < 0 ? null : nextOrdinal;
+    if (replacement?.oldOrdinal === oldOrdinal) {
+      return compactedFirstIndex.get(replacement.line) ?? -1;
+    }
+    const nextOrdinal = compactedFirstIndex.get(line);
+    return nextOrdinal === undefined ? null : nextOrdinal;
   });
   const rewrite: TimelineFileRewrite = {
     filename,

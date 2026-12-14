@@ -1,4 +1,4 @@
-import { messageWindowIdentity, readPersistedMessageWindow, persistedMessageWindowComplete, boundPersistedMessageWindow, messageWindowMessageIds, messageWindowDependencies, type PersistedMessageWindow } from "@/lib/community/messages/message-window-persistence"
+import { messageWindowIdentity, readPersistedMessageWindow, persistedMessageWindowComplete, boundPersistedMessageWindow, buildMessageWindowRowIndex, messageWindowMessageIds, messageWindowDependencies, type PersistedMessageWindow } from "@/lib/community/messages/message-window-persistence"
 import { isChannelRefPointersKey, readChannelRefPointers, scrubChannelRefPointers } from "@/lib/community/messages/channel-ref-pointers"
 import { isServerDirectoryWindowKey, readServerDirectoryWindow, serverDirectoryWindowComplete, type ServerDirectoryWindow } from "@/lib/community/channels/server-directory-window"
 import { CommunitySelfProfileReadSchema } from "@alook/shared/community-profile-reads"
@@ -61,9 +61,9 @@ export const MAX_PERSISTED_MESSAGES_PER_SCOPE = 50
 export const MAX_PERSISTED_UNREFERENCED_PROFILES = 64
 const MAX_PERSISTED_ATTENTION_ITEMS = 200
 
-const validatedCollectionSnapshots = new WeakMap<
-  readonly unknown[],
-  Map<CommunityCollectionName, { length: number; data: unknown[] | null }>
+const validatedCollectionRows = new WeakMap<
+  object,
+  Map<CommunityCollectionName, { ok: true; value: unknown } | { ok: false }>
 >()
 
 function parsePersistedCommunityCollection(
@@ -73,19 +73,30 @@ function parsePersistedCommunityCollection(
   const schema = communityCollectionSchemas[collectionName]
   if (!schema) return undefined
   if (Array.isArray(raw)) {
-    let byCollection = validatedCollectionSnapshots.get(raw)
-    const cached = byCollection?.get(collectionName)
-    if (cached && cached.length === raw.length) {
-      return cached.data ?? undefined
+    const validated: unknown[] = new Array(raw.length)
+    for (let i = 0; i < raw.length; i += 1) {
+      const item = raw[i]
+      if (item !== null && typeof item === "object") {
+        let rowCache = validatedCollectionRows.get(item)
+        let entry = rowCache?.get(collectionName)
+        if (!entry) {
+          const parsed = schema.safeParse(item)
+          entry = parsed.success ? { ok: true, value: parsed.data } : { ok: false }
+          if (!rowCache) {
+            rowCache = new Map()
+            validatedCollectionRows.set(item, rowCache)
+          }
+          rowCache.set(collectionName, entry)
+        }
+        if (!entry.ok) return undefined
+        validated[i] = entry.value
+      } else {
+        const parsed = schema.safeParse(item)
+        if (!parsed.success) return undefined
+        validated[i] = parsed.data
+      }
     }
-    const parsed = schema.array().safeParse(raw)
-    const data = parsed.success ? parsed.data : null
-    if (!byCollection) {
-      byCollection = new Map()
-      validatedCollectionSnapshots.set(raw, byCollection)
-    }
-    byCollection.set(collectionName, { length: raw.length, data })
-    return data ?? undefined
+    return validated
   }
   const parsed = schema.array().safeParse(raw)
   return parsed.success ? parsed.data : undefined
@@ -163,10 +174,11 @@ export function readCommunityRestoredCollections(snapshot: PersistedClient | und
   }
   const rows = { channels: collections.channels?.rows, servers: collections.servers?.rows,
     channelMemberships: collections.channelMemberships?.rows, messages: collections.messages?.rows, profiles: collections.profiles?.rows }
+  const rowIndex = buildMessageWindowRowIndex(rows, userId)
   const windows = snapshot.clientState.queries.flatMap(query => {
     if (query.state.status !== "success" && !query.state.dataUpdatedAt) return []
     const window = readPersistedMessageWindow(query.queryKey, query.state.data, query.state.dataUpdatedAt)
-    return window && persistedMessageWindowComplete(window, rows, userId) ? [window] : []
+    return window && persistedMessageWindowComplete(window, rows, userId, undefined, rowIndex) ? [window] : []
   })
   if (windows.length) collections.messageWindows = windows
   return collections
@@ -273,7 +285,10 @@ function scrubDehydratedClient(
   type AuxiliaryCandidate = { query: typeof client.clientState.queries[number]; retired: Set<string> } & (
     { family: "directory"; window: DirectoryWindow } | { family: "bot"; window: BotDirectoryWindow } | { family: "display"; window: DisplayWindow }
   )
-  const auxiliaryDirectories = userId ? client.clientState.queries.slice().sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)
+  const queriesNewestFirst = userId
+    ? client.clientState.queries.slice().sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)
+    : []
+  const auxiliaryDirectories = userId ? queriesNewestFirst
     .flatMap((query): AuxiliaryCandidate[] => {
       const input = readDirectoryWindow(query.queryKey, query.state.data)
       const windowRetired = input && directoryWindowRetiredKeys(input, retired, references.get(JSON.stringify(query.queryKey)))
@@ -298,8 +313,7 @@ function scrubDehydratedClient(
   const directoryChannelMemberships = new Set(directoryWindows.flatMap(({ window }) => directoryWindowChannelMembershipIds(window)))
   let forumWindows = 0
   let auxiliaryWindows = 0
-  const pageLists = userId ? client.clientState.queries
-    .slice().sort((left, right) => right.state.dataUpdatedAt - left.state.dataUpdatedAt)
+  const pageLists = userId ? queriesNewestFirst
     .flatMap(query => {
       const window = readPageListWindow(query.queryKey, query.state.data)
       const auxiliary = window && (window.kind === "pins" || window.kind === "threads" || window.kind === "forum-tags" || window.kind === "forum-counts")
@@ -333,18 +347,19 @@ function scrubDehydratedClient(
     row.messageId ? [row.messageId] : []
   )))
   const windowRows = { channels: retainedChannels, servers: rows("servers"), channelMemberships: rows("channelMemberships"), messages: allMessages, profiles: rows("profiles") }
-  const messageById = new Map(allMessages.map(row => [row.id, row]))
+  const preindexedWindowRows = userId ? buildMessageWindowRowIndex(windowRows, userId) : undefined
+  const messageById = preindexedWindowRows?.messagesById ?? new Map(allMessages.map(row => [row.id, row]))
   const messageWindowsByChannel = new Map<string, {
     query: typeof client.clientState.queries[number]
     window: PersistedMessageWindow
     primary: boolean
     latestUpdatedAt: number
   }>()
-  if (userId) for (const query of client.clientState.queries.slice().sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)) {
+  if (userId) for (const query of queriesNewestFirst) {
     if (query.state.status !== "success" && !query.state.dataUpdatedAt) continue
     const candidate = readPersistedMessageWindow(query.queryKey, query.state.data, query.state.dataUpdatedAt)
     const window = candidate && boundPersistedMessageWindow(candidate, messageById, MAX_PERSISTED_MESSAGES_PER_SCOPE)
-    if (!window || !persistedMessageWindowComplete(window, windowRows, userId, retiredIds)) continue
+    if (!window || !persistedMessageWindowComplete(window, windowRows, userId, retiredIds, preindexedWindowRows)) continue
     const identity = messageWindowIdentity(query.queryKey)
     const primary = identity?.initial.mode === "newest" && identity.tag === null
     const existing = messageWindowsByChannel.get(window.channelId)
@@ -372,15 +387,26 @@ function scrubDehydratedClient(
   const ordinaryScopes = [...messagesByScope.values()].map(rows => rows.slice().sort(compareMessagesNewest))
     .sort((a, b) => compareMessagesNewest(a[0]!, b[0]!))
   const retainedMessages = messageWindows.flatMap(({ window }) => messageWindowMessageIds(window).map(id => messageById.get(id)!))
+  const retainedIdsByChannel = new Map<string, Set<string>>()
+  for (const row of retainedMessages) {
+    let ids = retainedIdsByChannel.get(row.channelId)
+    if (!ids) { ids = new Set(); retainedIdsByChannel.set(row.channelId, ids) }
+    ids.add(row.id)
+  }
   const ordinaryScopeIds = new Set(windowScopes)
   for (const scope of ordinaryScopes) {
     const channelId = scope[0]!.channelId
     if (!ordinaryScopeIds.has(channelId) && ordinaryScopeIds.size >= MAX_PERSISTED_MESSAGE_SCOPES) continue
     ordinaryScopeIds.add(channelId)
-    const selected = new Set(retainedMessages.filter(row => row.channelId === channelId).map(row => row.id))
-    retainedMessages.push(...scope.filter(row => !selected.has(row.id)).slice(0, MAX_PERSISTED_MESSAGES_PER_SCOPE - selected.size))
+    const selected = retainedIdsByChannel.get(channelId) ?? new Set<string>()
+    const added = scope.filter(row => !selected.has(row.id)).slice(0, MAX_PERSISTED_MESSAGES_PER_SCOPE - selected.size)
+    if (added.length > 0) {
+      retainedMessages.push(...added)
+      retainedIdsByChannel.set(channelId, selected)
+      for (const row of added) selected.add(row.id)
+    }
   }
-  const windowDependencies = new Set(messageWindows.flatMap(({ window }) => messageWindowDependencies(window, allMessages)))
+  const windowDependencies = new Set(messageWindows.flatMap(({ window }) => messageWindowDependencies(window, allMessages, messageById)))
   const retainedMessageIds = new Set(retainedMessages.map((row) => row.id))
   for (const message of allMessages) {
     if ((attentionMessageIds.has(message.id) || pageListDependencies.has(message.id) || windowDependencies.has(message.id)) && !retainedMessageIds.has(message.id)) {
@@ -478,8 +504,10 @@ function scrubDehydratedClient(
   for (const { query, window, retired: windowRetired } of displayWindows) {
     if (displayWindowComplete(window, { ...directoryRows, profiles: retainedProfiles, messages: retainedMessages, serverMemberships: retainedServerMemberships, channelMemberships: retainedChannelMemberships }, userId, domain, windowRetired)) queries.push(displayQuery(query, window))
   }
+  const postWindowRows = { ...windowRows, profiles: retainedProfiles, messages: retainedMessages, channelMemberships: retainedChannelMemberships }
+  const preindexedPostWindowRows = userId && messageWindows.length > 0 ? buildMessageWindowRowIndex(postWindowRows, userId) : undefined
   for (const { query, window } of messageWindows) {
-    if (!userId || !persistedMessageWindowComplete(window, { ...windowRows, profiles: retainedProfiles, messages: retainedMessages, channelMemberships: retainedChannelMemberships }, userId, retiredIds)) continue
+    if (!userId || !persistedMessageWindowComplete(window, postWindowRows, userId, retiredIds, preindexedPostWindowRows)) continue
     queries.push({ ...query, state: { ...query.state, data: window.data, status: "success", error: null, errorUpdatedAt: 0,
       errorUpdateCount: 0, isInvalidated: true, fetchFailureCount: 0, fetchFailureReason: null, fetchStatus: "idle", fetchMeta: null } })
   }

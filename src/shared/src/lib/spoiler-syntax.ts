@@ -41,57 +41,56 @@ export function spoilerSyntax(): Extension {
   }
 
   function resolveAllSpoiler(events: Event[], context: TokenizeContext): Event[] {
+    const openStacks = new Map<number, number[]>()
     let index = -1
     while (++index < events.length) {
-      if (
-        events[index][0] === "enter" &&
-        events[index][1].type === "spoilerSequenceTemporary" &&
-        events[index][1]._close
-      ) {
-        let open = index
-        while (open--) {
-          if (
-            events[open][0] === "exit" &&
-            events[open][1].type === "spoilerSequenceTemporary" &&
-            events[open][1]._open &&
-            events[index][1].end.offset - events[index][1].start.offset ===
-              events[open][1].end.offset - events[open][1].start.offset
-          ) {
-            events[index][1].type = "spoilerSequence"
-            events[open][1].type = "spoilerSequence"
+      const event = events[index]
+      if (event[1].type !== "spoilerSequenceTemporary") continue
+      const tokenLen = event[1].end.offset - event[1].start.offset
+      if (event[0] === "enter" && event[1]._close) {
+        const stack = openStacks.get(tokenLen)
+        const open = stack?.pop()
+        if (open !== undefined) {
+          event[1].type = "spoilerSequence"
+          events[open][1].type = "spoilerSequence"
 
-            const spoiler: Token = {
-              type: "spoiler",
-              start: Object.assign({}, events[open][1].start),
-              end: Object.assign({}, events[index][1].end),
-            }
-            const text: Token = {
-              type: "spoilerText",
-              start: Object.assign({}, events[open][1].end),
-              end: Object.assign({}, events[index][1].start),
-            }
-
-            const nextEvents: Event[] = [
-              ["enter", spoiler, context],
-              ["enter", events[open][1], context],
-              ["exit", events[open][1], context],
-              ["enter", text, context],
-            ]
-            const insideSpan = context.parser.constructs.insideSpan.null
-            if (insideSpan) {
-              splice(nextEvents, nextEvents.length, 0, resolveAll(insideSpan, events.slice(open + 1, index), context))
-            }
-            splice(nextEvents, nextEvents.length, 0, [
-              ["exit", text, context],
-              ["enter", events[index][1], context],
-              ["exit", events[index][1], context],
-              ["exit", spoiler, context],
-            ])
-            splice(events, open - 1, index - open + 3, nextEvents)
-            index = open + nextEvents.length - 2
-            break
+          const spoiler: Token = {
+            type: "spoiler",
+            start: Object.assign({}, events[open][1].start),
+            end: Object.assign({}, event[1].end),
           }
+          const text: Token = {
+            type: "spoilerText",
+            start: Object.assign({}, events[open][1].end),
+            end: Object.assign({}, event[1].start),
+          }
+
+          const nextEvents: Event[] = [
+            ["enter", spoiler, context],
+            ["enter", events[open][1], context],
+            ["exit", events[open][1], context],
+            ["enter", text, context],
+          ]
+          const insideSpan = context.parser.constructs.insideSpan.null
+          if (insideSpan) {
+            splice(nextEvents, nextEvents.length, 0, resolveAll(insideSpan, events.slice(open + 1, index), context))
+          }
+          splice(nextEvents, nextEvents.length, 0, [
+            ["exit", text, context],
+            ["enter", event[1], context],
+            ["exit", event[1], context],
+            ["exit", spoiler, context],
+          ])
+          splice(events, open - 1, index - open + 3, nextEvents)
+          index = open + nextEvents.length - 2
         }
+      } else if (event[0] === "exit" && event[1]._open) {
+        let stack = openStacks.get(tokenLen)
+        if (!stack) {
+          stack = []
+          openStacks.set(tokenLen, stack)
+        }
+        stack.push(index)
       }
     }
     index = -1
