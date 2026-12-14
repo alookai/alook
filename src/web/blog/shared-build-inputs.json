@@ -16,6 +16,7 @@
     "src/components/layout/error-content.tsx",
     "src/components/layout/not-found-content.tsx",
     "src/components/layout/public-layout.tsx",
+    "src/components/runtime/business-schema-update-overlay.tsx",
     "src/components/runtime/service-worker-registration.tsx",
     "src/components/theme/theme-color-sync.tsx",
     "src/components/theme/theme-provider.tsx",

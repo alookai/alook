@@ -3,7 +3,12 @@ import { createStore, promisifyRequest } from "idb-keyval"
 export const cacheStore = createStore("keyval-store", "keyval")
 export const IDB_RESTORE_TIMEOUT_MS = 3_000
 
-export function withIdbTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
+export function withIdbTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  fallback: T,
+  onTimeout?: () => void,
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   let timedOut = false
   const guarded = promise.then(
@@ -18,6 +23,7 @@ export function withIdbTimeout<T>(promise: Promise<T>, timeoutMs: number, fallba
     new Promise<T>((resolve) => {
       timer = setTimeout(() => {
         timedOut = true
+        onTimeout?.()
         resolve(fallback)
       }, timeoutMs)
     }),

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
 import { BusinessFixtures } from "../../preview/business-fixtures"
-import { BusinessSchemaUpdateOverlay } from "@/components/runtime/service-worker-registration"
+import { BusinessSchemaUpdateOverlay } from "@/components/runtime/business-schema-update-overlay"
 
 const meta = {
   title: "Web/Business/Service worker update overlay",

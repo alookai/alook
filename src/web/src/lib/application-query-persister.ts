@@ -195,6 +195,7 @@ export function createApplicationIdbPersister(
       return JSON.stringify(client)
     },
   })
+  const isCurrent = () => withIdbTimeout(withEligiblePersister(key, userId, eligibility, "readonly", false, async () => true), IDB_RESTORE_TIMEOUT_MS, false)
   const persister: Persister = {
     persistClient: (client) => {
       if (!persisting) return
@@ -206,7 +207,7 @@ export function createApplicationIdbPersister(
     },
     restoreClient: async () => {
       try {
-        const input = await withIdbTimeout(withEligiblePersister(key, userId, eligibility, "readwrite", undefined, async (store) => {
+        const read = withEligiblePersister(key, userId, eligibility, "readwrite", undefined, async (store) => {
           const raw = await promisifyRequest<unknown>(store.get(key))
           const decoded = initialSnapshot && initialSnapshot.raw === raw ? initialSnapshot.decoded : decodeDiskSnapshot(raw)
           discardInitialSnapshot()
@@ -216,7 +217,13 @@ export function createApplicationIdbPersister(
             return undefined
           }
           return decoded
-        }), IDB_RESTORE_TIMEOUT_MS, undefined)
+        })
+        const input = await withIdbTimeout(read, IDB_RESTORE_TIMEOUT_MS, undefined, () => {
+          void read.then(
+            () => isCurrent(),
+            () => isCurrent(),
+          ).catch(() => undefined)
+        })
         if (!input) return undefined
         return scrubApplicationDisplayClient(input.snapshot, userId)
       } finally {
@@ -241,7 +248,7 @@ export function createApplicationIdbPersister(
       if (!pending || pending.version <= completedVersion) return
       await writeSnapshot(pending.client, pending.version)
     },
-    isCurrent: () => withIdbTimeout(withEligiblePersister(key, userId, eligibility, "readonly", false, async () => true), IDB_RESTORE_TIMEOUT_MS, false),
+    isCurrent,
     retireAccount: async () => {
       discardInitialSnapshot()
       invalidateQueuedPersist()

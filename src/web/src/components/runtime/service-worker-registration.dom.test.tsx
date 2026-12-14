@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { BusinessSchemaUpdateOverlay, ServiceWorkerRegistration } from "./service-worker-registration"
+import { BusinessSchemaUpdateOverlay } from "./business-schema-update-overlay"
+import { ServiceWorkerRegistration } from "./service-worker-registration"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { businessDocumentVersionBootstrapScript, CURRENT_DOCUMENT_REQUEST, DOCUMENT_UPDATE_AVAILABLE, DOCUMENT_VERSION_PROBE, WORKER_VERSION_PROBE } from "@/lib/service-worker/business-upgrade"
 import { WEB_BUILD_ID } from "@/lib/web-build"
@@ -55,7 +56,7 @@ it("keeps a compatible build visible without the full-screen update layer but re
     await act(async () => { requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION) })
     expect(screen.getByRole("status")).toHaveAttribute("aria-busy", "true")
     expect(screen.getByText("Updating…")).toBeVisible()
-    expect(screen.getByTestId("business-schema-update").querySelector('[style*="width: 192px"]')).not.toBeNull()
+    await waitFor(() => expect(screen.getByTestId("business-schema-update").querySelector('[style*="width: 192px"]')).not.toBeNull())
     expect(hasNativeBackOwner(document)).toBe(true)
     expect(requestNativeBack(document)).toBe("blocked")
     await act(async () => businessSchemaLifecycle.setState(() => ({ phase: "failed", expectedVersion: BUSINESS_SCHEMA_VERSION, expectedBuildId: "next-build", preparing: true })))

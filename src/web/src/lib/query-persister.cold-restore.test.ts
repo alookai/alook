@@ -174,4 +174,51 @@ describe("cold IDB snapshot processing", () => {
     expect(await readIdentityPromise).toBeUndefined()
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it("unblocks restoreClient at 3s and still runs a post-read readonly eligibility check when the held IDB read settles late", async () => {
+    const user = "late-release-user"
+    const writer = persistence.createIdbPersister(user)
+    await writer.persistClient(snapshot(user, "Private Alice"))
+    writer.stopPersisting()
+
+    const originalTx = cacheStoreModule.cacheTransaction
+    let releaseHeldRead!: () => void
+    let heldReadStarted!: () => void
+    const readStarted = new Promise<void>(resolve => { heldReadStarted = resolve })
+    let heldOnce = false
+    const readonlyCallsAfterRelease: string[] = []
+    let released = false
+
+    const reader = persistence.createIdbPersister(user)
+    await reader.isCurrent()
+
+    vi.spyOn(cacheStoreModule, "cacheTransaction").mockImplementation((mode, operation, options) => {
+      if (mode === "readwrite" && !heldOnce) {
+        heldOnce = true
+        return new Promise<never>(resolve => {
+          heldReadStarted()
+          releaseHeldRead = () => resolve(undefined as never)
+        })
+      }
+      if (mode === "readonly" && released) {
+        readonlyCallsAfterRelease.push(mode)
+      }
+      return originalTx(mode, operation, options)
+    })
+
+    vi.useFakeTimers()
+    const restorePromise = reader.restoreClient()
+    await readStarted
+    await vi.advanceTimersByTimeAsync(cacheStoreModule.IDB_RESTORE_TIMEOUT_MS)
+    expect(await restorePromise).toBeUndefined()
+    expect(readonlyCallsAfterRelease).toEqual([])
+
+    vi.useRealTimers()
+    await persistence.clearPersistedCache(user)
+    released = true
+    releaseHeldRead()
+
+    await vi.waitFor(() => expect(readonlyCallsAfterRelease).toEqual(["readonly"]))
+    expect(await reader.isCurrent()).toBe(false)
+  })
 })

@@ -1,38 +1,20 @@
 "use client"
 
-import { useCallback, useEffect, useRef, type RefObject } from "react"
+import { Suspense, lazy, useCallback, useEffect, useRef } from "react"
 import { usePathname } from "next/navigation"
 import { useSelector } from "@tanstack/react-store"
 import { businessSchemaLifecycle, recoverBusinessSchemaUpdate, rememberBusinessUpdateAttempt, requestBusinessSchemaUpdate, retryBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { DOCUMENT_UPDATE_AVAILABLE, WORKER_VERSION_PROBE, isBusinessDocumentPath, isCurrentBusinessDocument, probeBusinessIdentity, type BusinessDocumentIdentity } from "@/lib/service-worker/business-upgrade"
 import { listenNativeWindowLifecycle } from "@/lib/native-window-lifecycle"
-import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
-import { Button } from "@/components/ui/button"
 import { useBlockingNativeBack } from "@/hooks/use-blocking-native-back"
 import { tid } from "@/lib/community/testids"
 
-export type BusinessSchemaUpdateOverlayProps = {
-  phase: "updating" | "failed"
-  onRetry: () => void
-  overlayRef?: RefObject<HTMLDivElement | null>
-  paused?: boolean
-}
-
-export function BusinessSchemaUpdateOverlay({
-  phase,
-  onRetry,
-  overlayRef,
-  paused = phase === "failed",
-}: BusinessSchemaUpdateOverlayProps) {
-  return <div ref={overlayRef} className="fixed inset-0 z-100 flex flex-col items-center justify-center gap-4 bg-background p-8 text-foreground" data-testid={tid.businessSchemaUpdate} role={phase === "failed" ? "alert" : "status"} aria-busy={phase === "updating"}>
-    <div aria-hidden="true" className="flex h-36 w-44 items-center justify-center sm:h-40 sm:w-48">
-      <AlookLoading size={192} paused={paused} className="scale-90 sm:scale-100" />
-    </div>
-    {phase === "updating" && <p className="text-sm font-medium text-muted-foreground">Updating…</p>}
-    {phase === "failed" && <><p>Couldn&apos;t update this page.</p><Button variant="outline" onClick={onRetry}>Retry</Button></>}
-  </div>
-}
+const LazyBusinessSchemaUpdateOverlayContent = lazy(() =>
+  import("./business-schema-update-overlay").then((module) => ({
+    default: module.BusinessSchemaUpdateOverlayContent,
+  })),
+)
 
 export function ServiceWorkerRegistration() {
   const pathname = usePathname()
@@ -131,5 +113,14 @@ export function ServiceWorkerRegistration() {
     return () => { disposed = true; cleanup() }
   }, [])
   if (!overlayVisible) return null
-  return <BusinessSchemaUpdateOverlay phase={phase} onRetry={retryBusinessSchemaUpdate} overlayRef={overlayRef} />
+  return <div ref={overlayRef} className="fixed inset-0 z-100 flex flex-col items-center justify-center gap-4 bg-background p-8 text-foreground" data-testid={tid.businessSchemaUpdate} role={phase === "failed" ? "alert" : "status"} aria-busy={phase === "updating"}>
+    <Suspense fallback={
+      <>
+        {phase === "updating" && <p className="text-sm font-medium text-muted-foreground">Updating…</p>}
+        {phase === "failed" && <><p>Couldn&apos;t update this page.</p><button type="button" className="inline-flex h-8 items-center justify-center rounded-full border border-input bg-background px-3 text-sm font-medium" onClick={retryBusinessSchemaUpdate}>Retry</button></>}
+      </>
+    }>
+      <LazyBusinessSchemaUpdateOverlayContent phase={phase} onRetry={retryBusinessSchemaUpdate} />
+    </Suspense>
+  </div>
 }
