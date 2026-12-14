@@ -464,7 +464,13 @@ export class RuntimeUpdater {
       }
       try {
         // Hard security invariant: ALWAYS shell: false.
-        child = spawnFn(spec.file, [...spec.args], { env: childEnv, shell: false, stdio: ["ignore", "pipe", "pipe"] });
+        child = spawnFn(spec.file, [...spec.args], {
+          cwd: homedir(),
+          env: childEnv,
+          shell: false,
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+        });
       } catch (error) {
         finish({ ok: false, errorCode: "spawn_failed", errorMessage: error instanceof Error ? error.message : String(error) });
         return;

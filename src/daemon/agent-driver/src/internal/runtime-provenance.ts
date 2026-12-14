@@ -1,11 +1,11 @@
 import * as fs from "node:fs";
-import { homedir } from "node:os";
 import * as path from "node:path";
 import type {
   BackendInstallMethod,
   BackendUpdateCapability,
   BuiltinBackendId,
 } from "../contract.js";
+import { safeHomeDir } from "./probe.js";
 
 export interface RuntimeInstallProvenance {
   readonly installMethod: BackendInstallMethod;
@@ -265,6 +265,7 @@ function isVerifiedNativeInstall(
   statSyncFn: (p: string) => { isFile(): boolean },
 ): boolean {
   if (backendId !== "claude" && backendId !== "opencode") return false;
+  if (!home) return false;
   if (platform === "win32" && !/\.exe$/i.test(realPath)) return false;
 
   const pathApi = platform === "win32" ? path.win32 : path.posix;
@@ -318,9 +319,7 @@ export function detectRuntimeInstallProvenance(
   const platform = deps.platform ?? process.platform;
   const env = deps.env ?? process.env;
   const nodePath = deps.nodePath ?? process.execPath;
-  const home = deps.homeDir
-    || (platform === "win32" ? env.USERPROFILE || env.HOME : env.HOME)
-    || homedir();
+  const home = safeHomeDir(platform, env, deps.homeDir);
   const realpathSyncFn = deps.realpathSync ?? ((p) => fs.realpathSync(p));
   const existsSyncFn = deps.existsSync ?? ((p) => fs.existsSync(p));
   const readFileSyncFn = deps.readFileSync ?? ((p, enc) => fs.readFileSync(p, enc));

@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { homedir } from "node:os";
 import { PassThrough } from "node:stream";
 import type { ChildProcess, spawn } from "node:child_process";
 import type { BackendCapabilities, BackendProbe } from "@alook/agent-driver";
@@ -140,6 +141,8 @@ describe("RuntimeUpdater", () => {
       "@openai/codex@latest",
     ]);
     expect(spawnCalls[0]!.options.shell).toBe(false);
+    expect(spawnCalls[0]!.options.windowsHide).toBe(true);
+    expect(spawnCalls[0]!.options.cwd).toBe(homedir());
 
     expect(frames).toEqual([
       { type: "runtime_update_status", requestId: "req_1", runtimeId: "codex-cli", status: "queued", previousVersion: "0.10.0" },

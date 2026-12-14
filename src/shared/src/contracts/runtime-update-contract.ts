@@ -87,10 +87,10 @@ export const RUNTIME_LATEST_VERSION_SOURCES: Readonly<Record<KnownRuntimeId, Run
   agy: { kind: "none" },
   cursor: { kind: "none" },
   grok: { kind: "none" },
-  qoder: { kind: "npm", packageName: "@qoder-ai/qoder-agent-sdk" },
-  copilot: { kind: "npm", packageName: "@github/copilot-sdk" },
+  qoder: { kind: "none" },
+  copilot: { kind: "none" },
   "cursor-sdk": { kind: "none" },
-  "pi-durable": { kind: "npm", packageName: "@earendil-works/pi-durable" },
+  "pi-durable": { kind: "none" },
 };
 
 export const RuntimeLatestVersionsResponseSchema = z.strictObject({
@@ -98,40 +98,3 @@ export const RuntimeLatestVersionsResponseSchema = z.strictObject({
   fetchedAt: z.iso.datetime(),
 });
 export type RuntimeLatestVersionsResponse = z.infer<typeof RuntimeLatestVersionsResponseSchema>;
-
-export function getRuntimeManualUpdateCommand(
-  runtimeId: string,
-  installMethod?: RuntimeInstallMethod,
-): string | null {
-  if (installMethod === "app_managed") return null;
-  switch (runtimeId) {
-    case "claude":
-      if (installMethod === "npm") return "npm install -g @anthropic-ai/claude-code@latest";
-      if (installMethod === "pnpm") return "pnpm add -g @anthropic-ai/claude-code@latest";
-      if (installMethod === "brew") return "brew upgrade --cask claude-code";
-      return "claude update";
-    case "codex-cli":
-      if (installMethod === "pnpm") return "pnpm add -g @openai/codex@latest";
-      if (installMethod === "brew") return "brew upgrade codex";
-      return "npm install -g @openai/codex@latest";
-    case "opencode":
-      if (installMethod === "npm") return "npm install -g opencode-ai@latest";
-      if (installMethod === "pnpm") return "pnpm add -g opencode-ai@latest";
-      if (installMethod === "brew") return "brew upgrade opencode";
-      return "opencode upgrade";
-    case "pi":
-      if (installMethod === "pnpm") return "pnpm add -g @earendil-works/pi-coding-agent@latest";
-      return "npm install -g @earendil-works/pi-coding-agent@latest";
-    case "qoder":
-      if (installMethod === "pnpm") return "pnpm add -g @qoder-ai/qoder-agent-sdk@latest";
-      return "npm install -g @qoder-ai/qoder-agent-sdk@latest";
-    case "copilot":
-      if (installMethod === "pnpm") return "pnpm add -g @github/copilot-sdk@latest";
-      return "npm install -g @github/copilot-sdk@latest";
-    case "pi-durable":
-      if (installMethod === "pnpm") return "pnpm add -g @earendil-works/pi-durable@latest";
-      return "npm install -g @earendil-works/pi-durable@latest";
-    default:
-      return null;
-  }
-}

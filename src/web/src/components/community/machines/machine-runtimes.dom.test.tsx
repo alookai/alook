@@ -187,6 +187,59 @@ describe("MachineRuntimes healthy CLI update popover", () => {
     await waitFor(() => expect(onClearCompleted).toHaveBeenCalledWith("m1", "claude"))
   })
 
+  it("re-enables the update dot and Update button when a newer latestVersion arrives after a previous succeeded update", async () => {
+    const onTrigger = vi.fn()
+    const staleSucceededMap = new Map<string, RuntimeUpdateEntry>([
+      [
+        runtimeUpdateKey("m1", "claude"),
+        {
+          status: "succeeded",
+          requestId: "req-1",
+          previousVersion: "1.0.2",
+          newVersion: "1.0.5",
+        },
+      ],
+    ])
+    const baseProps = {
+      machineId: "m1",
+      machineName: "Work MacBook",
+      machineOnline: true,
+      machineCapabilities: [RUNTIME_UPDATE_CAPABILITY],
+      runtimes: [
+        {
+          id: "claude",
+          version: "1.0.5",
+          status: "healthy" as const,
+          installMethod: "npm" as const,
+          updateCapability: "supported" as const,
+        },
+      ],
+      updateStates: staleSucceededMap,
+      onTriggerRuntimeUpdate: onTrigger,
+    }
+
+    const view = render(<MachineRuntimes {...baseProps} latestVersions={{ claude: "1.0.5" }} />)
+    const chip = view.getByTestId(tid.machineRuntimeChip("m1", "claude"))
+    expect(chip.querySelector('[data-slot="runtime-update-dot"]')).toBeNull()
+
+    view.rerender(<MachineRuntimes {...baseProps} latestVersions={{ claude: "1.0.6" }} />)
+    expect(chip.querySelector('[data-slot="runtime-update-dot"]')).not.toBeNull()
+
+    fireEvent.click(chip)
+    const popover = await view.findByTestId(tid.machineRuntimePopover("m1", "claude"))
+    expect(popover).not.toHaveTextContent("Updated to v1.0.5")
+    expect(popover).toHaveTextContent("v1.0.5")
+    expect(popover).toHaveTextContent("v1.0.6")
+    const updateBtn = view.getByTestId(tid.machineRuntimeUpdateButton("m1", "claude"))
+    expect(updateBtn).toHaveTextContent("Update")
+    fireEvent.click(updateBtn)
+    expect(onTrigger).toHaveBeenCalledWith({
+      machineId: "m1",
+      runtimeId: "claude",
+      previousVersion: "1.0.5",
+    })
+  })
+
   it("hides update indicators and copy commands for manual, app_managed, or capability-missing runtimes", async () => {
     const view = render(
       <MachineRuntimes

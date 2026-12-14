@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   getRuntimeLatestVersions,
+  RUNTIME_LATEST_VERSIONS_FRESH_TTL_MS,
   RUNTIME_LATEST_VERSIONS_KV_KEY,
   type RuntimeVersionKvCache,
 } from "./runtime-latest-versions";
@@ -50,8 +51,11 @@ describe("getRuntimeLatestVersions", () => {
     const result = await getRuntimeLatestVersions({ kv, fetchFn, now: () => nowMs });
 
     // Never percent-encode '@' or '/' in scoped npm package paths (registry.npmjs.org returns 405 on %2F/latest).
+    expect(requestedUrls).toHaveLength(4);
     expect(requestedUrls).toContain("https://registry.npmjs.org/@anthropic-ai/claude-code/latest");
     expect(requestedUrls).toContain("https://registry.npmjs.org/@openai/codex/latest");
+    expect(requestedUrls).toContain("https://registry.npmjs.org/opencode-ai/latest");
+    expect(requestedUrls).toContain("https://registry.npmjs.org/@earendil-works/pi-coding-agent/latest");
     expect(requestedUrls.some((u) => u.includes("%2F") || u.includes("%40"))).toBe(false);
 
     expect(result.fetchedAt).toBe("2026-12-14T10:00:00.000Z");
@@ -64,8 +68,13 @@ describe("getRuntimeLatestVersions", () => {
     expect(result.versions["codex-app"]).toBeNull();
     expect(result.versions["cursor-sdk"]).toBeNull();
     expect(result.versions.grok).toBeNull();
+    expect(result.versions.qoder).toBeNull();
+    expect(result.versions.copilot).toBeNull();
+    expect(result.versions["pi-durable"]).toBeNull();
     expect(putSpy).toHaveBeenCalledTimes(1);
     expect(putSpy.mock.calls[0]![0]).toBe(RUNTIME_LATEST_VERSIONS_KV_KEY);
+    const stored = JSON.parse(putSpy.mock.calls[0]![1] as string) as { expiresAt: number };
+    expect(stored.expiresAt - nowMs).toBe(RUNTIME_LATEST_VERSIONS_FRESH_TTL_MS);
   });
 
   it("returns fresh CACHE_KV entry immediately without calling upstream", async () => {

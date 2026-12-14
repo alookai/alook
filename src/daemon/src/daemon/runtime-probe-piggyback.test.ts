@@ -23,7 +23,7 @@ const STUB_CAPS: BackendCapabilities = {
   resume: "by_id",
   sessionLifetime: "persistent",
   midTurnDelivery: "steer",
-  interrupt: "graceful",
+  interrupt: true,
 };
 
 function healthyProbe(

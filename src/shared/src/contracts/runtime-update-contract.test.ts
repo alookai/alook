@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  getRuntimeManualUpdateCommand,
   HostRuntimeUpdateStatusFrameSchema,
   isKnownRuntimeId,
   KNOWN_RUNTIME_IDS,
@@ -66,36 +65,13 @@ describe("runtime-update-contract", () => {
     }).success).toBe(false);
   });
 
-  it("maps manual update commands statically by (runtimeId, installMethod) and returns null for app_managed/IDE runtimes", () => {
-    expect(getRuntimeManualUpdateCommand("claude", "npm")).toBe("npm install -g @anthropic-ai/claude-code@latest");
-    expect(getRuntimeManualUpdateCommand("claude", "pnpm")).toBe("pnpm add -g @anthropic-ai/claude-code@latest");
-    expect(getRuntimeManualUpdateCommand("claude", "brew")).toBe("brew upgrade --cask claude-code");
-    expect(getRuntimeManualUpdateCommand("claude", "native")).toBe("claude update");
-    expect(getRuntimeManualUpdateCommand("claude", "unknown")).toBe("claude update");
-    expect(getRuntimeManualUpdateCommand("claude", "app_managed")).toBeNull();
-
-    expect(getRuntimeManualUpdateCommand("codex-cli", "npm")).toBe("npm install -g @openai/codex@latest");
-    expect(getRuntimeManualUpdateCommand("codex-cli", "pnpm")).toBe("pnpm add -g @openai/codex@latest");
-    expect(getRuntimeManualUpdateCommand("codex-cli", "brew")).toBe("brew upgrade codex");
-
-    expect(getRuntimeManualUpdateCommand("opencode", "npm")).toBe("npm install -g opencode-ai@latest");
-    expect(getRuntimeManualUpdateCommand("opencode", "pnpm")).toBe("pnpm add -g opencode-ai@latest");
-    expect(getRuntimeManualUpdateCommand("opencode", "brew")).toBe("brew upgrade opencode");
-    expect(getRuntimeManualUpdateCommand("opencode", "native")).toBe("opencode upgrade");
-
-    expect(getRuntimeManualUpdateCommand("pi", "npm")).toBe("npm install -g @earendil-works/pi-coding-agent@latest");
-    expect(getRuntimeManualUpdateCommand("pi", "pnpm")).toBe("pnpm add -g @earendil-works/pi-coding-agent@latest");
-
-    for (const id of ["codex-app", "agy", "cursor", "cursor-sdk", "grok", "nonexistent"]) {
-      expect(getRuntimeManualUpdateCommand(id, "unknown")).toBeNull();
-    }
-  });
-
-  it("covers every known runtime in RUNTIME_LATEST_VERSION_SOURCES and marks IDE/app-managed runtimes as none", () => {
+  it("covers every known runtime in RUNTIME_LATEST_VERSION_SOURCES and marks non-updatable runtimes as none", () => {
     expect(Object.keys(RUNTIME_LATEST_VERSION_SOURCES).sort()).toEqual([...KNOWN_RUNTIME_IDS].sort());
-    expect(RUNTIME_LATEST_VERSION_SOURCES.agy).toEqual({ kind: "none" });
-    expect(RUNTIME_LATEST_VERSION_SOURCES.cursor).toEqual({ kind: "none" });
-    expect(RUNTIME_LATEST_VERSION_SOURCES["codex-app"]).toEqual({ kind: "none" });
+    for (const id of ["agy", "cursor", "codex-app", "cursor-sdk", "grok", "qoder", "copilot", "pi-durable"] as const) {
+      expect(RUNTIME_LATEST_VERSION_SOURCES[id]).toEqual({ kind: "none" });
+    }
+    const npmIds = KNOWN_RUNTIME_IDS.filter((id) => RUNTIME_LATEST_VERSION_SOURCES[id].kind === "npm").sort();
+    expect(npmIds).toEqual(["claude", "codex-cli", "opencode", "pi"]);
     expect(RUNTIME_LATEST_VERSION_SOURCES.claude).toEqual({ kind: "npm", packageName: "@anthropic-ai/claude-code" });
     expect(isKnownRuntimeId("claude")).toBe(true);
     expect(isKnownRuntimeId("not-a-runtime")).toBe(false);

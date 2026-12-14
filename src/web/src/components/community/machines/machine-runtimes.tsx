@@ -17,6 +17,7 @@ import {
   formatInstallMethodLabel,
   formatRuntimeVersion,
   getRuntimeUpdateEntry,
+  isRuntimeUpdateEntryExpired,
   type RuntimeUpdateEntry,
   type RuntimeUpdateStateMap,
   type RuntimeUpdateTarget,
@@ -56,8 +57,11 @@ export function HealthyRuntimePopoverChip({
     machineOnline,
     capabilities: machineCapabilities,
   })
+  const effectiveUpdateState = isRuntimeUpdateEntryExpired(updateState, latestVersion)
+    ? undefined
+    : updateState
   const hasUpdate = supportsAutoUpdate && hasNewerSemver(runtime.version, latestVersion)
-  const status = supportsAutoUpdate ? (updateState?.status ?? "idle") : "idle"
+  const status = supportsAutoUpdate ? (effectiveUpdateState?.status ?? "idle") : "idle"
   const isQueued = status === "queued"
   const isUpdating = status === "updating"
   const isBusy = isQueued || isUpdating
@@ -70,7 +74,7 @@ export function HealthyRuntimePopoverChip({
     ? formatInstallMethodLabel(runtime.installMethod)
     : null
   const succeededVersionLabel =
-    formatRuntimeVersion(updateState?.newVersion ?? runtime.version ?? latestVersion)
+    formatRuntimeVersion(effectiveUpdateState?.newVersion ?? runtime.version ?? latestVersion)
 
   const ariaLabel = isUpdating
     ? `${label} — updating`
@@ -191,7 +195,7 @@ export function HealthyRuntimePopoverChip({
           ) : isFailed ? (
             <div className="flex flex-col gap-2">
               <p className="rounded-md border border-destructive/20 bg-destructive/5 px-2.5 py-2 text-xs leading-relaxed wrap-anywhere text-destructive">
-                {updateState?.errorMessage || "Couldn’t complete the update."}
+                {effectiveUpdateState?.errorMessage || "Couldn’t complete the update."}
               </p>
               {canOneClick ? (
                 <Button
@@ -287,7 +291,7 @@ export function MachineRuntimes({
       machineOnline={machineOnline}
       machineCapabilities={machineCapabilities}
       latestVersion={latestVersions?.[runtime.id]}
-      updateState={getRuntimeUpdateEntry(updateStates, machineId, runtime.id)}
+      updateState={getRuntimeUpdateEntry(updateStates, machineId, runtime.id, latestVersions?.[runtime.id])}
       onTriggerRuntimeUpdate={onTriggerRuntimeUpdate}
       onClearCompletedRuntimeUpdate={onClearCompletedRuntimeUpdate}
     />

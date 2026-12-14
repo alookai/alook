@@ -78,6 +78,7 @@ export function OfflineMachineRailAlert({
   const {
     triggerUpdate: defaultTriggerUpdate,
     triggerAllUpdates: defaultTriggerAllUpdates,
+    clearCompletedUpdates,
   } = useTriggerRuntimeUpdate()
   const triggerUpdate = onTriggerRuntimeUpdate ?? defaultTriggerUpdate
   const triggerAllUpdates =
@@ -118,6 +119,7 @@ export function OfflineMachineRailAlert({
 
   const handleOpenMachines = () => {
     setOpen(false)
+    clearCompletedUpdates()
     onOpenMachines?.()
   }
 
@@ -127,6 +129,7 @@ export function OfflineMachineRailAlert({
       onOpenChange={(next) => {
         setOpen(next)
         if (next) setTooltipOpen(false)
+        else clearCompletedUpdates()
       }}
     >
       <Tooltip

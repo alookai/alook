@@ -4,13 +4,17 @@ import { RUNTIME_UPDATE_CAPABILITY, WS_EVENTS } from "@alook/shared"
 import {
   applyRuntimeUpdateStatusEvent,
   canTriggerOneClickRuntimeUpdate,
+  clearInFlightRuntimeUpdatesForMachine,
   clearRuntimeUpdateEntry,
+  clearSucceededRuntimeUpdates,
   countUpgradableRuntimes,
   formatInstallMethodLabel,
   formatRuntimeVersion,
   getRuntimeUpdateEntry,
   getRuntimeUpdateStore,
   hasOnlineMachineWithRuntimes,
+  isRuntimeUpdateEntryExpired,
+  reconcileRuntimeUpdatesFromMachine,
   selectBatchUpgradableRuntimes,
   selectUpgradableMachineRuntimes,
   type MachineWithOptionalCapabilities,
@@ -180,6 +184,180 @@ describe("runtime-update-store & WS status dispatch", () => {
       errorCode: undefined,
       errorMessage: undefined,
     })
+  })
+
+  it("treats a succeeded entry as expired when a newer latestVersion arrives and clears succeeded entries cleanly", () => {
+    const client = new QueryClient()
+    const store = getRuntimeUpdateStore(client)
+
+    applyRuntimeUpdateStatusEvent(client, {
+      machineId: "m1",
+      runtimeId: "claude",
+      requestId: "req-1",
+      status: "succeeded",
+      previousVersion: "1.0.2",
+      newVersion: "1.0.5",
+    })
+    applyRuntimeUpdateStatusEvent(client, {
+      machineId: "m1",
+      runtimeId: "codex-cli",
+      requestId: "req-2",
+      status: "updating",
+      previousVersion: "0.14.0",
+    })
+    applyRuntimeUpdateStatusEvent(client, {
+      machineId: "m1",
+      runtimeId: "opencode",
+      requestId: "req-3",
+      status: "failed",
+      previousVersion: "1.1.0",
+      errorMessage: "network error",
+    })
+
+    expect(isRuntimeUpdateEntryExpired(store.get().get("m1:claude"), "1.0.5")).toBe(false)
+    expect(isRuntimeUpdateEntryExpired(store.get().get("m1:claude"), "1.0.6")).toBe(true)
+    expect(getRuntimeUpdateEntry(store.get(), "m1", "claude", "1.0.5")?.status).toBe("succeeded")
+    expect(getRuntimeUpdateEntry(store.get(), "m1", "claude", "1.0.6")).toBeUndefined()
+
+    const machines = [
+      makeMachine({
+        id: "m1",
+        displayName: "Work MacBook",
+        status: "online",
+        availableRuntimes: [
+          { id: "claude", version: "1.0.5", status: "healthy", installMethod: "npm", updateCapability: "supported" },
+        ],
+      }),
+    ]
+    const upgradable = selectUpgradableMachineRuntimes(machines, { claude: "1.0.6" })
+    const batch = selectBatchUpgradableRuntimes(upgradable, store.get())
+    expect(batch.inFlightCount).toBe(0)
+    expect(batch.targets).toEqual([
+      { machineId: "m1", runtimeId: "claude", previousVersion: "1.0.5" },
+    ])
+
+    clearSucceededRuntimeUpdates(client)
+    expect(getRuntimeUpdateEntry(store.get(), "m1", "claude")).toBeUndefined()
+    expect(getRuntimeUpdateEntry(store.get(), "m1", "codex-cli")?.status).toBe("updating")
+    expect(getRuntimeUpdateEntry(store.get(), "m1", "opencode")?.status).toBe("failed")
+  })
+
+  it("clears only in-flight queued/updating entries for an offline machine", () => {
+    const client = new QueryClient()
+    const store = getRuntimeUpdateStore(client)
+
+    applyRuntimeUpdateStatusEvent(client, {
+      machineId: "m1",
+      runtimeId: "claude",
+      requestId: "req-1",
+      status: "updating",
+      previousVersion: "1.0.2",
+    })
+    applyRuntimeUpdateStatusEvent(client, {
+      machineId: "m1",
+      runtimeId: "codex-cli",
+      requestId: "req-2",
+      status: "queued",
+      previousVersion: "0.14.0",
+    })
+    applyRuntimeUpdateStatusEvent(client, {
+      machineId: "m1",
+      runtimeId: "pi",
+      requestId: "req-3",
+      status: "succeeded",
+      previousVersion: "2.3.0",
+      newVersion: "2.4.0",
+    })
+    applyRuntimeUpdateStatusEvent(client, {
+      machineId: "m1",
+      runtimeId: "opencode",
+      requestId: "req-4",
+      status: "failed",
+      previousVersion: "1.1.0",
+      errorMessage: "boom",
+    })
+    applyRuntimeUpdateStatusEvent(client, {
+      machineId: "m2",
+      runtimeId: "claude",
+      requestId: "req-5",
+      status: "updating",
+      previousVersion: "1.0.2",
+    })
+
+    clearInFlightRuntimeUpdatesForMachine(client, "m1")
+
+    expect(getRuntimeUpdateEntry(store.get(), "m1", "claude")).toBeUndefined()
+    expect(getRuntimeUpdateEntry(store.get(), "m1", "codex-cli")).toBeUndefined()
+    expect(getRuntimeUpdateEntry(store.get(), "m1", "pi")?.status).toBe("succeeded")
+    expect(getRuntimeUpdateEntry(store.get(), "m1", "opencode")?.status).toBe("failed")
+    expect(getRuntimeUpdateEntry(store.get(), "m2", "claude")?.status).toBe("updating")
+  })
+
+  it("reconciles in-flight updates when machine snapshots advance versions, drop runtimes, or go offline", () => {
+    const client = new QueryClient()
+    const store = getRuntimeUpdateStore(client)
+
+    applyRuntimeUpdateStatusEvent(client, {
+      machineId: "m1",
+      runtimeId: "claude",
+      requestId: "req-claude",
+      status: "updating",
+      previousVersion: "1.0.2",
+    })
+    applyRuntimeUpdateStatusEvent(client, {
+      machineId: "m1",
+      runtimeId: "codex-cli",
+      requestId: "req-codex",
+      status: "updating",
+      previousVersion: "0.14.0",
+    })
+    applyRuntimeUpdateStatusEvent(client, {
+      machineId: "m1",
+      runtimeId: "opencode",
+      requestId: "req-opencode",
+      status: "queued",
+      previousVersion: "1.1.0",
+    })
+    applyRuntimeUpdateStatusEvent(client, {
+      machineId: "m1",
+      runtimeId: "pi",
+      requestId: "req-pi",
+      status: "updating",
+      previousVersion: "2.3.0",
+    })
+
+    reconcileRuntimeUpdatesFromMachine(client, {
+      id: "m1",
+      status: "online",
+      availableRuntimes: [
+        { id: "claude", version: "1.0.5", status: "healthy", installMethod: "npm", updateCapability: "supported" },
+        { id: "codex-cli", version: "0.14.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
+        { id: "pi", version: "2.3.0", status: "healthy", installMethod: "brew", updateCapability: "manual" },
+      ],
+    })
+
+    expect(getRuntimeUpdateEntry(store.get(), "m1", "claude")).toEqual({
+      status: "succeeded",
+      requestId: "req-claude",
+      previousVersion: "1.0.2",
+      newVersion: "1.0.5",
+      errorCode: undefined,
+      errorMessage: undefined,
+    })
+    expect(getRuntimeUpdateEntry(store.get(), "m1", "codex-cli")?.status).toBe("updating")
+    expect(getRuntimeUpdateEntry(store.get(), "m1", "opencode")).toBeUndefined()
+    expect(getRuntimeUpdateEntry(store.get(), "m1", "pi")).toBeUndefined()
+
+    reconcileRuntimeUpdatesFromMachine(client, {
+      id: "m1",
+      status: "offline",
+      availableRuntimes: [
+        { id: "codex-cli", version: "0.14.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
+      ],
+    })
+
+    expect(getRuntimeUpdateEntry(store.get(), "m1", "codex-cli")).toBeUndefined()
+    expect(getRuntimeUpdateEntry(store.get(), "m1", "claude")?.status).toBe("succeeded")
   })
 })
 

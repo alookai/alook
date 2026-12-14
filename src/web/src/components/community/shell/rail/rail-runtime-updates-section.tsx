@@ -105,7 +105,7 @@ export function RailRuntimeUpdatesSection({
 
             <div className="flex flex-col gap-1">
               {runtimes.map(({ runtime, latestVersion }) => {
-                const state = getRuntimeUpdateEntry(updateStates, machine.id, runtime.id)
+                const state = getRuntimeUpdateEntry(updateStates, machine.id, runtime.id, latestVersion)
                 const status = state?.status ?? "idle"
                 const isBusy = status === "queued" || status === "updating"
                 const isSucceeded = status === "succeeded"

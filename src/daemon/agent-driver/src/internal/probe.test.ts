@@ -12,7 +12,7 @@ import {
   probeCommandVersion,
 } from "./probe.js";
 
-vi.mock("child_process", () => ({ execFileSync: vi.fn() }));
+vi.mock("child_process", () => ({ execFile: vi.fn(), execFileSync: vi.fn() }));
 
 /**
  * `resolveSpawnSpec` is what makes Cursor/OpenCode/Codex spawnable on Windows

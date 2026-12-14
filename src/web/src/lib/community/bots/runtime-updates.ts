@@ -100,12 +100,26 @@ export function getRuntimeUpdateStore(queryClient: QueryClient): Store<RuntimeUp
   return store
 }
 
+export function isRuntimeUpdateEntryExpired(
+  entry: RuntimeUpdateEntry | undefined,
+  latestVersion?: string | null,
+): boolean {
+  return (
+    entry?.status === "succeeded"
+    && Boolean(latestVersion)
+    && Boolean(entry.newVersion)
+    && hasNewerSemver(entry.newVersion, latestVersion)
+  )
+}
+
 export function getRuntimeUpdateEntry(
   states: RuntimeUpdateStateMap | undefined,
   machineId: string | undefined,
   runtimeId: string,
+  latestVersion?: string | null,
 ): RuntimeUpdateEntry | undefined {
-  return states && machineId ? states.get(runtimeUpdateKey(machineId, runtimeId)) : undefined
+  const entry = states && machineId ? states.get(runtimeUpdateKey(machineId, runtimeId)) : undefined
+  return isRuntimeUpdateEntryExpired(entry, latestVersion) ? undefined : entry
 }
 
 export function applyRuntimeUpdateStatusEvent(
@@ -172,6 +186,82 @@ export function clearRuntimeUpdatesForMachine(queryClient: QueryClient, machineI
     const next = new Map(current)
     for (const key of next.keys()) if (key.startsWith(prefix)) next.delete(key)
     return next
+  })
+}
+
+export function clearSucceededRuntimeUpdates(queryClient: QueryClient): void {
+  getRuntimeUpdateStore(queryClient).setState((current) => {
+    let next: Map<string, RuntimeUpdateEntry> | null = null
+    for (const [key, entry] of current.entries()) {
+      if (entry.status !== "succeeded") continue
+      next ??= new Map(current)
+      next.delete(key)
+    }
+    return next ?? current
+  })
+}
+
+export function clearInFlightRuntimeUpdatesForMachine(queryClient: QueryClient, machineId: string): void {
+  const prefix = `${machineId}:`
+  getRuntimeUpdateStore(queryClient).setState((current) => {
+    let next: Map<string, RuntimeUpdateEntry> | null = null
+    for (const [key, entry] of current.entries()) {
+      if (!key.startsWith(prefix)) continue
+      if (entry.status !== "queued" && entry.status !== "updating") continue
+      next ??= new Map(current)
+      next.delete(key)
+    }
+    return next ?? current
+  })
+}
+
+export function reconcileRuntimeUpdatesFromMachine(
+  queryClient: QueryClient,
+  machine: {
+    readonly id: string
+    readonly status?: string | null
+    readonly availableRuntimes?: readonly (string | CommunityMachineRuntime)[]
+  },
+): void {
+  if (!isPresenceOnline(machine.status)) {
+    clearInFlightRuntimeUpdatesForMachine(queryClient, machine.id)
+    return
+  }
+  const prefix = `${machine.id}:`
+  getRuntimeUpdateStore(queryClient).setState((current) => {
+    let next: Map<string, RuntimeUpdateEntry> | null = null
+    const runtimesById = new Map<string, CommunityMachineRuntime>()
+    for (const runtime of machine.availableRuntimes ?? []) {
+      if (typeof runtime !== "string") runtimesById.set(runtime.id, runtime)
+    }
+    for (const [key, entry] of current.entries()) {
+      if (!key.startsWith(prefix)) continue
+      if (entry.status !== "queued" && entry.status !== "updating") continue
+      const runtimeId = key.slice(prefix.length)
+      const runtime = runtimesById.get(runtimeId)
+      if (
+        !runtime
+        || runtime.status === "unhealthy"
+        || (runtime.updateCapability !== undefined && runtime.updateCapability !== "supported")
+      ) {
+        next ??= new Map(current)
+        next.delete(key)
+        continue
+      }
+      const incomingVersion = runtime.version?.trim()
+      const prevVersion = entry.previousVersion?.trim()
+      if (incomingVersion && prevVersion && incomingVersion !== prevVersion) {
+        next ??= new Map(current)
+        next.set(key, {
+          ...entry,
+          status: "succeeded",
+          newVersion: incomingVersion,
+          errorCode: undefined,
+          errorMessage: undefined,
+        })
+      }
+    }
+    return next ?? current
   })
 }
 
@@ -244,8 +334,8 @@ export function selectBatchUpgradableRuntimes(
   const targets: RuntimeUpdateTarget[] = []
   let inFlightCount = 0
   for (const { machine, runtimes } of entries) {
-    for (const { runtime } of runtimes) {
-      const status = getRuntimeUpdateEntry(updateStates, machine.id, runtime.id)?.status
+    for (const { runtime, latestVersion } of runtimes) {
+      const status = getRuntimeUpdateEntry(updateStates, machine.id, runtime.id, latestVersion)?.status
       if (status === "queued" || status === "updating") inFlightCount += 1
       else if (status !== "succeeded") {
         targets.push({ machineId: machine.id, runtimeId: runtime.id, previousVersion: runtime.version })
@@ -263,6 +353,7 @@ export function useTriggerRuntimeUpdate(): {
   triggerUpdate: (input: RuntimeUpdateTarget) => Promise<void>
   triggerAllUpdates: (targets: readonly RuntimeUpdateTarget[]) => Promise<void>
   clearCompletedUpdate: (machineId: string, runtimeId: string) => void
+  clearCompletedUpdates: () => void
 } {
   const queryClient = useQueryClient()
 
@@ -305,12 +396,20 @@ export function useTriggerRuntimeUpdate(): {
 
   const triggerAllUpdates = useCallback(async (targets: readonly RuntimeUpdateTarget[]) => {
     const state = getRuntimeUpdateStore(queryClient).get()
+    const latestVersions = queryClient.getQueryData<RuntimeLatestVersionsResponse>(
+      communityKeys.runtimeLatestVersions(),
+    )?.versions
     const seen = new Set<string>()
     const eligible = targets.filter((target) => {
       const key = runtimeUpdateKey(target.machineId, target.runtimeId)
       if (seen.has(key)) return false
       seen.add(key)
-      const status = state.get(key)?.status
+      const status = getRuntimeUpdateEntry(
+        state,
+        target.machineId,
+        target.runtimeId,
+        latestVersions?.[target.runtimeId],
+      )?.status
       return status !== "queued" && status !== "updating" && status !== "succeeded"
     })
     if (eligible.length > 0) await Promise.allSettled(eligible.map(triggerUpdate))
@@ -322,5 +421,9 @@ export function useTriggerRuntimeUpdate(): {
     }
   }, [queryClient])
 
-  return { triggerUpdate, triggerAllUpdates, clearCompletedUpdate }
+  const clearCompletedUpdates = useCallback(() => {
+    clearSucceededRuntimeUpdates(queryClient)
+  }, [queryClient])
+
+  return { triggerUpdate, triggerAllUpdates, clearCompletedUpdate, clearCompletedUpdates }
 }
