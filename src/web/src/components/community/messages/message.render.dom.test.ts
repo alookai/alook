@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest"
 import React from "react"
 import { act, fireEvent, screen, waitFor, within, type RenderResult } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
@@ -17,7 +17,17 @@ import {
 } from "./message"
 import type { RenderMsg } from "@/lib/community/models/message"
 import { MessageOverlayHostProvider } from "./message-overlay-host"
+import { preloadMessageRichBlocks } from "./message-rich-blocks-lazy"
 import { tid } from "@/lib/community/testids"
+
+vi.mock("./message-rich-blocks-bundle", async () => ({
+  WorkTurnBlocks: (await import("../work/work-turn-blocks")).WorkTurnBlocks,
+  BotTriggerRequestCard: (await import("../social/bot-trigger-request-card")).BotTriggerRequestCard,
+}))
+
+beforeAll(async () => {
+  await preloadMessageRichBlocks()
+})
 
 vi.mock("@/lib/community-db/projections", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/community-db/projections")>(),

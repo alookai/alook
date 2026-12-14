@@ -146,7 +146,10 @@ export async function clearLocalMachineLifecycle(
   options?: { readonly clearCaches?: boolean; readonly deleteIdentity?: boolean },
 ): Promise<void> {
   await context.ctx.storage.delete(HANDLE_KEY)
-  if (options?.deleteIdentity !== false) await context.ctx.storage.delete(IDENTITY_KEY)
+  if (options?.deleteIdentity !== false) {
+    await context.ctx.storage.delete(IDENTITY_KEY)
+    if (context.machineIdentityCache) context.machineIdentityCache.value = undefined
+  }
   await clearAllPendingRestarts(context)
   if (options?.clearCaches) {
     context.quotaPersistenceCache?.clear()

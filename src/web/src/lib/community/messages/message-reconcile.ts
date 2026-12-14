@@ -173,13 +173,75 @@ export function isFailedMessageRepair(queryClient: QueryClient, query: Query): b
   try { assertRepairCurrent(queryClient, receipt); return true } catch { return false }
 }
 
+const activeRepairHashes = new WeakMap<QueryClient, Set<string>>()
+const subscribedRepairClients = new WeakSet<QueryClient>()
+
+function syncTrackedRepairQuery(queryClient: QueryClient, query: Query, removed = false) {
+  if (removed) {
+    const hashes = activeRepairHashes.get(queryClient)
+    if (hashes) {
+      hashes.delete(query.queryHash)
+      if (hashes.size === 0) activeRepairHashes.delete(queryClient)
+    }
+    return
+  }
+  if (!repairReceipt(query)) return
+  if (query.state.fetchStatus !== "idle") {
+    let hashes = activeRepairHashes.get(queryClient)
+    if (!hashes) {
+      hashes = new Set()
+      activeRepairHashes.set(queryClient, hashes)
+    }
+    hashes.add(query.queryHash)
+  } else {
+    const hashes = activeRepairHashes.get(queryClient)
+    if (hashes) {
+      hashes.delete(query.queryHash)
+      if (hashes.size === 0) activeRepairHashes.delete(queryClient)
+    }
+  }
+}
+
+function ensureRepairSubscription(queryClient: QueryClient) {
+  if (subscribedRepairClients.has(queryClient)) return
+  subscribedRepairClients.add(queryClient)
+  queryClient.getQueryCache().subscribe((event) => {
+    if (!event.query) return
+    syncTrackedRepairQuery(queryClient, event.query, event.type === "removed")
+  })
+}
+
+function trackActiveRepair(queryClient: QueryClient, repairKey: QueryKey) {
+  ensureRepairSubscription(queryClient)
+  let hashes = activeRepairHashes.get(queryClient)
+  if (!hashes) {
+    hashes = new Set()
+    activeRepairHashes.set(queryClient, hashes)
+  }
+  hashes.add(hashKey(repairKey))
+}
+
 export function cancelMessageRepairs(queryClient: QueryClient, inactiveOnly = false) {
-  return queryClient.cancelQueries({ predicate: (query) => {
-    const receipt = repairReceipt(query)
-    if (!receipt || query.state.fetchStatus === "idle") return false
-    if (!inactiveOnly) return true
-    try { assertRepairCurrent(queryClient, receipt); return false } catch { return true }
-  } })
+  const hashes = activeRepairHashes.get(queryClient)
+  if (!hashes || hashes.size === 0) return Promise.resolve()
+  const cache = queryClient.getQueryCache()
+  const toCancel: Query[] = []
+  for (const hash of hashes) {
+    const query = cache.get(hash)
+    const receipt = query ? repairReceipt(query) : undefined
+    if (!query || !receipt || query.state.fetchStatus === "idle") {
+      hashes.delete(hash)
+      continue
+    }
+    if (!inactiveOnly) {
+      toCancel.push(query)
+      continue
+    }
+    try { assertRepairCurrent(queryClient, receipt) } catch { toCancel.push(query) }
+  }
+  if (hashes.size === 0) activeRepairHashes.delete(queryClient)
+  if (toCancel.length === 0) return Promise.resolve()
+  return Promise.all(toCancel.map((query) => query.cancel())).then(() => undefined)
 }
 
 export function retryFailedMessageRepairs(queryClient: QueryClient) {
@@ -206,6 +268,7 @@ export function messageReconcileOptions(queryClient: QueryClient, scope: GapRepa
   let landingPage = landing
   let prefetched: { param: MessagesPageParam; page: MessagesReadPage } | undefined
   const repairKey: QueryKey = [...key, "reconcile"]
+  trackActiveRepair(queryClient, repairKey)
   return queryOptions({
     queryKey: repairKey, staleTime: 0,
     retry: (failureCount, error) => failureCount < 2 && (error instanceof ConversationReadTimeoutError

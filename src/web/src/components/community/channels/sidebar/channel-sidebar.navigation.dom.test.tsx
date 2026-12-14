@@ -1,10 +1,21 @@
-import { describe, expect, it, vi } from "vitest"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, setupUser, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { ChannelSidebar } from "./channel-sidebar"
 import { useChannelTree } from "./use-channel-tree"
 
 vi.mock("next/link", async () => ({ default: (await import("@/test/community-link-mock")).CommunityLinkMock }))
+vi.mock("../../shell/community-me-routes-bundle", () => ({}))
+vi.mock("../../shell/shell-overlays-bundle", async () => ({
+  CreateChannelDialog: (await import("../../settings/create-channel-dialog")).CreateChannelDialog,
+  CreateCategoryDialog: (await import("../../settings/create-category-dialog")).CreateCategoryDialog,
+  CategorySettingsDialog: (await import("../../settings/category-settings-dialog")).CategorySettingsDialog,
+  InviteDialog: (await import("../../social/invite-dialog")).InviteDialog,
+  ChannelAddMembersDialog: (await import("../../members/channel-add-members-dialog")).ChannelAddMembersDialog,
+}))
+beforeAll(async () => {
+  await import("../../shell/shell-overlays-bundle")
+})
 
 function Sidebar({ onPick, isAdmin = true, grouped = false, onReorder, unread = false, passiveUnread = false, muted = false, actions = false }: {
   unread?: boolean

@@ -1,5 +1,4 @@
 import {
-  AccountAttentionSnapshotSchema,
   COMMUNITY_INBOX_CONTEXT_HEADER,
   CommunityAgentAckRequestSchema,
   CommunityAgentInboxPullRequestSchema,
@@ -98,7 +97,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       { route: "community/attention" },
     )
     if (stale) return c.json({ ...value, stale: true }, 200)
-    return c.json(AccountAttentionSnapshotSchema.parse(value), 200)
+    return c.json(value, 200)
   })
   .get("/me/marks", requireCommunityActor(), async (c) => {
     const db = getDb(c.env.DB)
@@ -471,7 +470,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
     )
     const ackCursorByChannelId = new Map<
       string,
-      { channel: string; channelId: string; seq: number }
+      { channel: string; channelId: string; seq: number; id?: string; createdAt?: string }
     >()
     for (let i = 0; i < page.length && i < messages.length; i += 1) {
       const row = page[i]
@@ -483,14 +482,44 @@ export const usersInboxRoutes = new Hono<AppEnv>()
           channel: msg.channel,
           channelId: row.channelId,
           seq: row.seq,
+          id: row.id,
+          createdAt: row.createdAt,
         })
       }
     }
-    const ackCursors = [...ackCursorByChannelId.values()]
-    const postAckResult =
-      ackPulled && ackCursors.length > 0
-        ? await applyBotAckCursors(db, botUserId, ackCursors, { isolateTransientErrors: true })
-        : null
+    const ackCursorEntries = [...ackCursorByChannelId.values()]
+    const ackCursors = ackCursorEntries.map(({ channel, channelId, seq }) => ({
+      channel,
+      channelId,
+      seq,
+    }))
+    let postAckResult: Awaited<ReturnType<typeof applyBotAckCursors>> | null = null
+    if (ackPulled && ackCursorEntries.length > 0) {
+      const directTargets = ackCursorEntries.filter(
+        (entry): entry is Required<typeof entry> =>
+          typeof entry.id === "string" && entry.id.length > 0 && typeof entry.createdAt === "string",
+      )
+      if (
+        directTargets.length === ackCursorEntries.length
+        && typeof (db as unknown as { select?: unknown })?.select === "function"
+      ) {
+        try {
+          await withD1Retry(
+            () => queries.communityReadState.bumpReadCursorsBatch(db, botUserId, directTargets),
+            { route: "community/users/me/inbox/pull:ack-batch" },
+          )
+          postAckResult = { ok: true, applied: ackCursors, failed: [] }
+        } catch {
+          postAckResult = await applyBotAckCursors(db, botUserId, ackCursors, {
+            isolateTransientErrors: true,
+          })
+        }
+      } else {
+        postAckResult = await applyBotAckCursors(db, botUserId, ackCursors, {
+          isolateTransientErrors: true,
+        })
+      }
+    }
     const mergedAck = shouldReturnAckResult
       ? mergeAckCursorResults(preAckResult, postAckResult)
       : null

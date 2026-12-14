@@ -1,7 +1,7 @@
 import { createElement, useLayoutEffect, useState, type ReactNode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, render } from "@/test/react-dom-harness"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, render, waitFor } from "@/test/react-dom-harness"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import * as themeStyles from "@/lib/theme/theme-styles"
@@ -55,6 +55,12 @@ vi.mock("@/components/community/channels/dm/dm-route", () => ({
     return createElement("main", { "data-dm-target": dmId, "data-committed": String(routeCommitted) }, "Cached DM")
   },
 }))
+vi.mock("./community-me-routes-bundle", async () => ({
+  DmRoute: (await import("@/components/community/channels/dm/dm-route")).DmRoute,
+}))
+beforeAll(async () => {
+  await import("./community-me-routes-bundle")
+})
 vi.mock("./community-module-route", () => ({
   CommunityModuleRoute: ({href, routeCommitted}: {href: string; routeCommitted: boolean}) => createElement("main", {"data-module-target": href, "data-committed": String(routeCommitted)}, createElement("input", {"aria-label": "Retained module state"})),
 }))
@@ -315,7 +321,7 @@ describe("ShellFrameView", () => {
     expect(view.container.querySelector("new-next-page")).toBeNull()
   })
 
-  it("mounts the selected DM before Next publication and retains the same body at commit", () => {
+  it("mounts the selected DM before Next publication and retains the same body at commit", async () => {
     const props = (dmId: string, routeCommitted = false) => ({
       ...extensionProps, breakpoint: "desktop" as const, routeCommitted, rail, profile, inbox,
       sidebar: () => createElement("sidebar-content"),
@@ -323,8 +329,10 @@ describe("ShellFrameView", () => {
         main: { kind: "dm-route" as const, dmId, href: `/c/me/${dmId}` } },
     })
     const view = render(createElement(ShellFrameView, props("a"), createElement("old-next-page")))
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-dm-target="a"]')).toHaveAttribute("data-committed", "false")
+    })
     const body = view.container.querySelector('[data-dm-target="a"]')!
-    expect(body).toHaveAttribute("data-committed", "false")
     expect(view.container.querySelector("old-next-page")).toBeNull()
     view.rerender(createElement(ShellFrameView, props("a", true), createElement("new-next-page")))
     expect(view.container.querySelector('[data-dm-target="a"]')).toBe(body)

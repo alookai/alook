@@ -216,10 +216,11 @@ export async function readCommunityThreadsResource(
     throw new Error("Thread resource scope mismatch")
   }
   const items = included?.messages ?? []
+  const childById = new Map(children.map((child) => [child.id, child]))
   if (
     items.some(
       (item) =>
-        item.channelId !== parent.id && !children.some((child) => child.id === item.channelId),
+        item.channelId !== parent.id && !childById.has(item.channelId),
     )
   ) {
     throw new Error("Included message scope mismatch")
@@ -236,19 +237,21 @@ export async function readCommunityThreadsResource(
   const messages = items.map((item) =>
     mapMessageForApi(item, contextForChannel(item.channelId), contract, item.channelId),
   )
-  const related = [
-    ...new Map(
-      items
-        .flatMap((item) => contextForChannel(item.channelId).relatedMessages ?? [])
-        .map((message) => [message.id, message]),
-    ).values(),
-  ]
-  messages.push(...related)
+  const seenChannelIds = new Set<string>()
+  const relatedById = new Map<string, (typeof messages)[number]>()
+  for (const item of items) {
+    if (seenChannelIds.has(item.channelId)) continue
+    seenChannelIds.add(item.channelId)
+    for (const message of contextForChannel(item.channelId).relatedMessages ?? []) {
+      relatedById.set(message.id, message)
+    }
+  }
+  messages.push(...relatedById.values())
   const participants = threadParticipantResources(
     (included?.participants ?? []).map((row) => ({
       channelId: row.channelId,
       userId: row.userId,
-      isCreator: children.find((child) => child.id === row.channelId)?.creatorId === row.userId,
+      isCreator: childById.get(row.channelId)?.creatorId === row.userId,
       participantCount: "participantCount" in row ? Number(row.participantCount) : undefined,
       profile: resourceProfile({
         id: row.userId,

@@ -597,6 +597,74 @@ export async function markAllDmsRead(
  * Returns `null` if `seq` doesn't resolve to a real message in that scope
  * (caller returns 404/ignores per §7's `ack` route spec).
  */
+export async function listMessagesByChannelAndSeqPairs(
+  db: Database,
+  pairs: ReadonlyArray<{ channelId: string; seq: number }>,
+): Promise<Array<{ id: string; channelId: string; createdAt: string; seq: number }>> {
+  const unique = new Map<string, [string, number]>();
+  for (const pair of pairs) {
+    if (!pair.channelId || !Number.isInteger(pair.seq) || pair.seq < 1) continue;
+    const key = `${pair.channelId}\0${pair.seq}`;
+    if (!unique.has(key)) unique.set(key, [pair.channelId, pair.seq]);
+  }
+  const list = [...unique.values()];
+  if (list.length === 0) return [];
+  const results: Array<{ id: string; channelId: string; createdAt: string; seq: number }> = [];
+  for (const batch of chunk(list, MASS_MARK_READ_CHUNK_SIZE)) {
+    const encoded = JSON.stringify(batch);
+    const targetChannelId = sql<string>`CAST(json_extract(msg_pair.value, '$[0]') AS TEXT)`;
+    const targetSeq = sql<number>`CAST(json_extract(msg_pair.value, '$[1]') AS INTEGER)`;
+    const rows = await db
+      .select({
+        id: communityMessage.id,
+        channelId: communityMessage.channelId,
+        createdAt: communityMessage.createdAt,
+        seq: communityMessage.seq,
+      })
+      .from(sql`json_each(${encoded}) AS msg_pair`)
+      .innerJoin(
+        communityMessage,
+        and(
+          eq(communityMessage.channelId, targetChannelId),
+          eq(communityMessage.seq, targetSeq),
+        ),
+      );
+    results.push(...rows);
+  }
+  return results;
+}
+
+export async function bumpReadCursorsBatch(
+  db: Database,
+  userId: string,
+  messages: ReadonlyArray<{ id: string; channelId: string; createdAt: string; seq: number }>,
+): Promise<void> {
+  if (messages.length === 0) return;
+  const maxByChannel = new Map<
+    string,
+    { id: string; channelId: string; createdAt: string; seq: number }
+  >();
+  for (const message of messages) {
+    if (!message.channelId || !message.id || !Number.isInteger(message.seq) || message.seq < 1) {
+      continue;
+    }
+    const existing = maxByChannel.get(message.channelId);
+    if (!existing || message.seq > existing.seq) {
+      maxByChannel.set(message.channelId, message);
+    }
+  }
+  const deduped = [...maxByChannel.values()];
+  if (deduped.length === 0) return;
+  const statements = chunk(deduped, MASS_MARK_READ_CHUNK_SIZE).map((batch) =>
+    markManyReadToMessagesBuilder(db, userId, batch),
+  );
+  if (statements.length === 1) {
+    await statements[0];
+    return;
+  }
+  await db.batch(statements as any);
+}
+
 export async function bumpReadCursor(
   db: Database,
   userId: string,

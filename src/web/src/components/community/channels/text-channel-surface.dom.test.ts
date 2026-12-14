@@ -2,12 +2,13 @@ import React from "react"
 import { ConversationActivityContext } from "@/contexts/view-activity"
 import { act, fireEvent } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { MessageChannelController } from "../messages/list/message-channel-controller"
 import type { MessageChannelControllerValue } from "../messages/list/message-channel-controller"
 import { ChannelHeader } from "./channel-header"
 import { TextChannelSurface } from "./text-channel-surface"
 import { MessageContextSheet } from "../messages/message-context-sheet"
+import { preloadMessageContextSheet } from "../messages/message-context-sheet-lazy"
 import { ConversationFooterShell } from "../messages/composer/conversation-footer-shell"
 import { MessageList } from "../messages/list/message-list"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
@@ -64,6 +65,12 @@ vi.mock("@/components/community/messages/list/message-list", () => ({
 vi.mock("@/components/community/shell/community-panel", () => ({
   CommunityPanel: vi.fn(() => null),
 }))
+vi.mock("@/components/community/shell/shell-overlays-bundle", async () => ({
+  MessageContextSheet: (await import("@/components/community/messages/message-context-sheet")).MessageContextSheet,
+}))
+beforeAll(async () => {
+  await preloadMessageContextSheet()
+})
 vi.mock("@/components/community/messages/message-context-sheet", () => ({
   MessageContextSheet: vi.fn(() => null),
 }))
@@ -484,6 +491,10 @@ describe("TextChannelSurface header hierarchy", () => {
       }))
     })
     expect(mockedMessageList.mock.calls.at(-1)?.[0].onPin).toEqual(expect.any(Function))
+    expect(mockedMessageContextSheet).not.toHaveBeenCalled()
+    act(() => {
+      mockedMessageList.mock.calls.at(-1)?.[0].onOpenContextSeq?.(4)
+    })
     expect(mockedMessageContextSheet.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({
       canManagePins: true,
       onOpenPinned: expect.any(Function),

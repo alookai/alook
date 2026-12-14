@@ -1,7 +1,11 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import React from "react"
 import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
+
+beforeAll(async () => {
+  await import("./media/video-attachment-block")
+})
 
 const useMessageMock = vi.fn()
 const profileState = vi.hoisted(() => ({ name: "Alice", avatar: "A" }))

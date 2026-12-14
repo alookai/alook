@@ -224,7 +224,8 @@ export async function readCommunityResourceBundle(
     initialProfiles = fetchedProfiles
   }
 
-  if (input.messageIds?.some((id) => !messageRows.some((row) => row.id === id))) {
+  const messageRowIds = new Set(messageRows.map((row) => row.id))
+  if (input.messageIds?.some((id) => !messageRowIds.has(id))) {
     throw new Error("Requested message resource missing from scope")
   }
   const messageReplyIds = messageRows.flatMap((row) => (row.replyToId ? [row.replyToId] : []))
@@ -254,15 +255,16 @@ export async function readCommunityResourceBundle(
               row.channelId,
             ),
           )
-          mapped.push(
-            ...[
-              ...new Map(
-                messageRows
-                  .flatMap((row) => context(row.channelId).relatedMessages ?? [])
-                  .map((message) => [message.id, message]),
-              ).values(),
-            ],
-          )
+          const seenChannelIds = new Set<string>()
+          const relatedById = new Map<string, (typeof mapped)[number]>()
+          for (const row of messageRows) {
+            if (seenChannelIds.has(row.channelId)) continue
+            seenChannelIds.add(row.channelId)
+            for (const related of context(row.channelId).relatedMessages ?? []) {
+              relatedById.set(related.id, related)
+            }
+          }
+          mapped.push(...relatedById.values())
           return mapped
         })
       : []

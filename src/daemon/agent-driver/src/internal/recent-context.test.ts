@@ -85,6 +85,32 @@ describe("recent context normalization", () => {
     }
   });
 
+  it("handles maxBytes = 0, exact maxBytes, and CRLF split across the 8 KiB chunk boundary (P2-4)", async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "recent-context-boundaries-"));
+    try {
+      const zeroPath = path.join(directory, "zero.jsonl");
+      writeFileSync(zeroPath, "x\n");
+      await expect(readFirstLine(zeroPath, 0)).resolves.toBeNull();
+
+      const emptyLfPath = path.join(directory, "empty-lf.jsonl");
+      writeFileSync(emptyLfPath, "\nsecond\n");
+      await expect(readFirstLine(emptyLfPath, 0)).resolves.toBeNull();
+
+      const exactPath = path.join(directory, "exact.jsonl");
+      writeFileSync(exactPath, "abcdef\nsecond\n");
+      await expect(readFirstLine(exactPath, 6)).resolves.toBe("abcdef");
+      await expect(readFirstLine(exactPath, 5)).resolves.toBeNull();
+
+      // Exact 8 KiB chunk boundary split: '\r' at byte offset 8191, '\n' at byte offset 8192
+      const splitBody = "a".repeat(8_191);
+      const splitCrlfPath = path.join(directory, "split-crlf.jsonl");
+      writeFileSync(splitCrlfPath, `${splitBody}\r\nsecond\n`);
+      await expect(readFirstLine(splitCrlfPath)).resolves.toBe(splitBody);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("treats a concurrently missing file as absent and propagates other read errors", async () => {
     const directory = mkdtempSync(path.join(tmpdir(), "recent-context-read-errors-"));
     try {

@@ -1378,5 +1378,124 @@ describe("WebSocketDurableObject", () => {
       expect(focusCalls).toHaveLength(0)
     })
 
+    it("caches positive server-channel typing auth within 20s TTL (0 D1 calls on warm hits) and invalidates immediately on role demotion & ownership transfer", async () => {
+      const { durable } = createDO()
+      mockGetChannelForMember.mockResolvedValue({ id: "ch-warm", serverId: "srv-1", type: "text" })
+      mockCanUserWriteChannel.mockResolvedValue(true)
+      let clock = 20_000
+      const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => clock)
+      const ws = createMockWebSocket()
+      ws.serializeAttachment({
+        communityContract: BUSINESS_SCHEMA_VERSION,
+        type: "user",
+        userId: "sender-warm",
+        authenticated: true,
+        sessionId: "test-session",
+        sessionValidUntil: clock + 600_000,
+      })
+      try {
+        for (let i = 0; i < 4; i += 1) {
+          await durable.webSocketMessage(ws as any, JSON.stringify({ type: "community:typing.start", channelId: "ch-warm", schemaVersion: BUSINESS_SCHEMA_VERSION }))
+          await durable.webSocketMessage(ws as any, JSON.stringify({ type: "community:typing.stop", channelId: "ch-warm", schemaVersion: BUSINESS_SCHEMA_VERSION }))
+          clock += 4_000
+        }
+        await flushAsyncWork()
+        expect(mockGetChannelForMember).toHaveBeenCalledTimes(1)
+        expect(mockCanUserWriteChannel).toHaveBeenCalledTimes(1)
+
+        // Role demotion control event delivered to User DO must invalidate typing cache immediately
+        await durable.fetch(new Request("http://internal/community-broadcast", {
+          method: "POST",
+          headers: {
+            "X-Alook-Community-Contract": String(BUSINESS_SCHEMA_VERSION),
+            [INTERNAL_USER_TARGET_HEADER]: "sender-warm",
+          },
+          body: JSON.stringify({
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+            type: "community:member.update",
+            serverId: "srv-1",
+            memberId: "sm-warm",
+            userId: "sender-warm",
+            changes: { role: "member" },
+          }),
+        }))
+        mockCanUserWriteChannel.mockResolvedValueOnce(false)
+        mockStubFetch.mockClear()
+        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "community:typing.start", channelId: "ch-warm", schemaVersion: BUSINESS_SCHEMA_VERSION }))
+        await flushAsyncWork()
+        expect(mockCanUserWriteChannel).toHaveBeenCalledTimes(2)
+        expect(mockStubFetch).not.toHaveBeenCalled()
+
+        // Re-warm cache, then server ownership transfer must also invalidate immediately
+        mockCanUserWriteChannel.mockResolvedValue(true)
+        clock += 4_000
+        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "community:typing.start", channelId: "ch-warm", schemaVersion: BUSINESS_SCHEMA_VERSION }))
+        await flushAsyncWork()
+        expect(mockCanUserWriteChannel).toHaveBeenCalledTimes(3)
+
+        await durable.fetch(new Request("http://internal/community-broadcast", {
+          method: "POST",
+          headers: {
+            "X-Alook-Community-Contract": String(BUSINESS_SCHEMA_VERSION),
+            [INTERNAL_USER_TARGET_HEADER]: "sender-warm",
+          },
+          body: JSON.stringify({
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+            type: "community:server.update",
+            serverId: "srv-1",
+            changes: { ownerId: "new-owner" },
+          }),
+        }))
+        mockCanUserWriteChannel.mockResolvedValueOnce(false)
+        mockStubFetch.mockClear()
+        clock += 4_000
+        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "community:typing.start", channelId: "ch-warm", schemaVersion: BUSINESS_SCHEMA_VERSION }))
+        await flushAsyncWork()
+        expect(mockCanUserWriteChannel).toHaveBeenCalledTimes(4)
+        expect(mockStubFetch).not.toHaveBeenCalled()
+      } finally {
+        nowSpy.mockRestore()
+      }
+    })
+
+    it("keeps 1:1 DM typing uncached so self-unfriend blocks typing immediately even without a control event to the actor DO (P0-2)", async () => {
+      const { durable } = createDO()
+      mockGetChannelForMember.mockResolvedValue({ id: "dm-self-unfriend", serverId: null, type: "dm" })
+      mockGetChannelType.mockResolvedValue("dm")
+      mockListChannelMemberUserIds.mockResolvedValue(["alice", "bob"])
+      mockCanUserWriteChannel.mockResolvedValue(true)
+      mockGetDMPeer.mockResolvedValue({ otherUserId: "bob" })
+      mockIsBlocked.mockResolvedValue(false)
+      mockAreFriends.mockResolvedValue(true)
+
+      let clock = 50_000
+      const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => clock)
+      const ws = createMockWebSocket()
+      ws.serializeAttachment({
+        communityContract: BUSINESS_SCHEMA_VERSION,
+        type: "user",
+        userId: "alice",
+        authenticated: true,
+        sessionId: "test-session",
+        sessionValidUntil: clock + 600_000,
+      })
+      try {
+        // Alice types while friends -> succeeds
+        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "community:typing.start", channelId: "dm-self-unfriend", schemaVersion: BUSINESS_SCHEMA_VERSION }))
+        await flushAsyncWork()
+        expect(mockStubFetch).toHaveBeenCalledTimes(1)
+
+        // Alice unfriends Bob: no community:friend.remove is broadcast to Alice's DO
+        mockAreFriends.mockResolvedValue(false)
+        mockStubFetch.mockClear()
+        clock += 4_000
+        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "community:typing.start", channelId: "dm-self-unfriend", schemaVersion: BUSINESS_SCHEMA_VERSION }))
+        await flushAsyncWork()
+        expect(mockStubFetch).not.toHaveBeenCalled()
+      } finally {
+        nowSpy.mockRestore()
+      }
+    })
+
   })
 })

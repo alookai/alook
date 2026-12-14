@@ -20,7 +20,7 @@ import {
   MessageBlockActionButton,
   useMessageBlockActions,
 } from "./message-block-action-bar"
-import { CodeBlockSheet } from "../media/code-block-sheet"
+import { LazyCodeBlockSheet as CodeBlockSheet } from "../media/markdown-block-sheets-lazy"
 import { useMessageMarkdownId } from "./message-markdown-blocks"
 
 import { REDACTED, parts, RedactedBadge, useRedactedContext } from "./redacted-text"

@@ -632,6 +632,13 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/cli-cold-start-contract.test.ts",
+      "prefixes": [
+        "src/daemon/src/",
+        "src/shared/package.json"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/community-architecture-contract.test.ts",
       "prefixes": [
         "src/web/src/components/community/",
@@ -788,6 +795,12 @@
         "src/web/blog/open-next.config.ts",
         "src/web/next.config.ts",
         "src/web/blog/next.config.ts"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",
+      "prefixes": [
+        "src/"
       ]
     },
     {

@@ -848,4 +848,51 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     expect(internals.usedHandles.has(c2.handle.toLowerCase())).toBe(true);
     store2.closeAll();
   });
+
+  it("isolates mainOnly clone error notices from sibling clone unread pulls, 409 alignment, and consecutive clone turn cap", () => {
+    const dir = makeStateDir();
+    const store1 = new LocalClonesStore(dir, { maxConsecutiveCloneTurns: 2 });
+    const mainHandle = "Worker#1234";
+    const c1 = store1.createClone("bot-iso", mainHandle, "Crashing worker");
+    const c2 = store1.createClone("bot-iso", mainHandle, "Live sibling");
+
+    // Append a mainOnly clone notice under c1's handle
+    const notice = store1.appendCloneNotice(
+      "bot-iso",
+      c1.handle,
+      mainHandle,
+      null,
+      `Local clone @${c1.handle} exited unexpectedly (oom).`,
+    );
+    expect(notice.sender).toBe(`@${c1.handle}`);
+    expect(notice.channel).toBe("/.local/clones");
+
+    // Main bot receives the notice normally
+    const mainBatch = store1.issueUnreadBatch("bot-iso", mainHandle, { isMain: true });
+    expect(mainBatch.messages.map((m) => m.seq)).toEqual([notice.seq]);
+
+    // Sibling clone c2 does NOT see it in unread pull or hit 409 alignment on root
+    expect(store1.checkAlignment("bot-iso", c2.handle, null, false).blocked).toBe(false);
+    expect(store1.pullInbox("bot-iso", c2.handle, { isMain: false }).messages).toEqual([]);
+
+    // Notice also does not count toward maxConsecutiveCloneTurns
+    const c2Reply = store1.appendMessage("bot-iso", {
+      senderHandle: c2.handle,
+      isMain: false,
+      mainHandle,
+      threadSeq: null,
+      text: "Still working fine",
+    });
+    expect(c2Reply.circuitBreakerNotice).toBeUndefined();
+    store1.closeAll();
+
+    // Persisted mainOnly survives JSONL reload
+    const store2 = new LocalClonesStore(dir);
+    store2.readHistory("bot-iso", { threadSeq: null });
+    const internals = (store2 as unknown as {
+      agents: Map<string, { index: Array<{ seq: number; mainOnly?: true }> }>;
+    }).agents.get("bot-iso")!;
+    expect(internals.index.find((e) => e.seq === 1)?.mainOnly).toBe(true);
+    store2.closeAll();
+  });
 });

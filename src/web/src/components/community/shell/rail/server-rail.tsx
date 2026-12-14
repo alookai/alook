@@ -59,6 +59,10 @@ const CreateServerDialog = createPreloadableLazy(
   () => import("../shell-overlays-bundle").then((m) => m.CreateServerDialog),
 ).Component
 
+function preloadMeRoutesBundle(): void {
+  void import("../community-me-routes-bundle").catch(() => undefined)
+}
+
 
 function ServerRailActiveTab({ geometry }: { geometry: RailActiveTabGeometry }) {
   return (
@@ -444,6 +448,8 @@ function ServerRailContent({
             active={isHomeActive}
             data-active={isHomeActive ? "true" : undefined}
             onActivate={onHome}
+            onPointerEnter={preloadMeRoutesBundle}
+            onFocus={preloadMeRoutesBundle}
             navigationDisabled={dragSource !== null}
             aria-label={homeAriaLabel}
             data-testid={tid.homeButton}
@@ -493,6 +499,8 @@ function ServerRailContent({
             active={isThreadsActive}
             data-slot="community-server-rail-threads"
             data-active={isThreadsActive ? "true" : undefined}
+            onPointerEnter={preloadMeRoutesBundle}
+            onFocus={preloadMeRoutesBundle}
             onActivate={onThreads}
             navigationDisabled={dragSource !== null}
             aria-label={workbenchLabel}

@@ -15,7 +15,7 @@
     "src/web/src/components/community/bots/bot-token-usage-chart.tsx": 1806,
     "src/web/src/components/community/bots/bot-token-usage-model.ts": 1117,
     "src/web/src/components/community/bots/bot-webhooks-sheet.tsx": 2313,
-    "src/web/src/components/community/messages/markdown/message-markdown-blocks.tsx": 1012,
+    "src/web/src/components/community/messages/markdown/message-markdown-blocks.tsx": 1009,
     "src/web/src/components/community/schedule/schedule-week-view.tsx": 1007,
     "src/web/src/components/community/settings/server-settings.tsx": 1117,
     "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx": 1876,

@@ -4,7 +4,6 @@ import {
   WS_EVENTS,
   WorkHostCommandSchema,
   WorkUplinkFrameSchema,
-  applyWorkStreamPatch,
   buildWorkThreadSystemPromptAppend,
   createDb,
   queries,
@@ -22,6 +21,7 @@ import {
   emitWorkUnreadBump,
 } from "./machine-work-broadcast"
 import { notifyUserDO } from "./presence-typing"
+import { applyWorkStreamBlocksWithinCap } from "./work-stream-cap"
 
 const MAX_LIVE_TURNS_PER_MACHINE = 64
 const MAX_PENDING_STREAM_FRAMES = 256
@@ -373,10 +373,7 @@ export async function handleWorkUplinkFrame(
             for (const item of buffered) {
               if (item.streamSeq <= recovered.streamSeq) continue
               recovered.streamSeq = item.streamSeq
-              const nextBlocks = applyWorkStreamPatch(recovered.blocks, item.patch)
-              if (utf8ByteLength(JSON.stringify(nextBlocks)) <= 65_536) {
-                recovered.blocks = nextBlocks
-              }
+              applyWorkStreamBlocksWithinCap(recovered, item.patch)
               toEmit.push(item)
             }
           }
@@ -402,11 +399,8 @@ export async function handleWorkUplinkFrame(
     }
     if (frame.streamSeq <= existing.streamSeq) return true
     existing.streamSeq = frame.streamSeq
-    const nextBlocks = applyWorkStreamPatch(existing.blocks, frame.patch)
     // Cap accumulated live-turn memory in DO to <= 64 KiB.
-    if (utf8ByteLength(JSON.stringify(nextBlocks)) <= 65_536) {
-      existing.blocks = nextBlocks
-    }
+    applyWorkStreamBlocksWithinCap(existing, frame.patch)
     await notifyUserDO(context, identity.userId, {
       type: WS_EVENTS.WORK_STREAM,
       channelId: frame.channelId,
