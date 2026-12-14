@@ -8,7 +8,7 @@
     "./types": "./src/types-export.ts"
   },
   "scripts": {
-    "dev": "node ../../scripts/dev-with-wrangler-registry.mjs ../../.wrangler/registry wrangler dev --persist-to ../web/.wrangler/state --var NODE_ENV:development",
+    "dev": "node ../../scripts/dev-with-wrangler-registry.mjs ../../.wrangler/registry wrangler dev --persist-to ../web/.wrangler/state --var NODE_ENV:development --infer-origin-from-routes=false",
     "deploy": "wrangler deploy",
     "knip": "knip",
     "lint": "eslint src/ test-runtime/ --max-warnings=0",

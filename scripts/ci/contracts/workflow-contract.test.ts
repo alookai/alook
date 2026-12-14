@@ -1987,4 +1987,16 @@ describe("alook-api Wrangler route contract", () => {
       { crons: "[]" },
     ])
   })
+
+  it("disables Wrangler local route-origin inference in src/api/package.json dev script when prod routes are configured", () => {
+    const apiModule = directWorkerModules.find((module) => module.name === "api")
+    expect(apiModule).toBeDefined()
+    const stagingMatch = /^[ \t]*\[env\.staging\]/m.exec(apiModule!.wranglerConfig)
+    expect(stagingMatch).not.toBeNull()
+    const prod = apiModule!.wranglerConfig.slice(0, stagingMatch!.index)
+
+    expect(readTomlTableEntries(prod, "[[routes]]").length).toBeGreaterThan(0)
+    expect(apiModule!.packageJson.scripts.dev).toContain("--infer-origin-from-routes=false")
+    expect(apiModule!.packageJson.scripts.dev).toContain("--var NODE_ENV:development")
+  })
 })
