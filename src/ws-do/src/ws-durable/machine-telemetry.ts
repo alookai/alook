@@ -449,17 +449,19 @@ export async function handleActivityFrame(
   if (boundActivityBinding && validClones !== undefined) {
     const activeBinding = boundActivityBinding as { isActive: boolean }
     const effectiveClones = activeBinding.isActive ? validClones : []
-    if (!context.telemetryCache?.shouldSkipClones(identity.machineId, agentId, effectiveClones, validClones.length)) {
+    if (!context.telemetryCache?.shouldSkipClones(identity.machineId, agentId, effectiveClones, frameNowMs)) {
       try {
         const clones = effectiveClones.length > 0
           ? await sanitizeCloneSnapshots(agentId, effectiveClones)
           : []
-        await notifyUserDO(context, identity.userId, {
+        const delivered = await notifyUserDO(context, identity.userId, {
           type: WS_EVENTS.BOT_CLONES_UPDATE,
           botId: agentId,
           clones,
-        }).catch(() => { })
-        context.telemetryCache?.recordClones(identity.machineId, agentId, effectiveClones)
+        })
+        if (delivered) {
+          context.telemetryCache?.recordClones(identity.machineId, agentId, effectiveClones, frameNowMs)
+        }
       } catch (err) {
         context.log.warn("agent clones owner notify failed", { agentId, err: String(err) })
       }

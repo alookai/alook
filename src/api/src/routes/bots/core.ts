@@ -469,6 +469,12 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     const fanoutDeps = makeFanoutDeps(c, db)
     const followUpdatedAt = new Date().toISOString()
     const fanoutTasks: Array<() => Promise<unknown>> = [
+      () =>
+        broadcastToUserSafe(fanoutDeps, authUser.userId, {
+          type: WS_EVENTS.BOT_CLONES_UPDATE,
+          botId: id,
+          clones: [],
+        }),
       ...priorMemberships.map(
         (serverId) => () =>
           fanOutToServerMembers(fanoutDeps, serverId, {
@@ -564,12 +570,19 @@ export const botsCoreRoutes = new Hono<AppEnv>()
               err: String(err),
             })
           }
-        } else if (result.bot.machineId) {
-          await pushBotEventToMachine(c.env, result.bot.machineId, {
-            type: "bot:removed",
+        } else {
+          if (result.bot.machineId) {
+            await pushBotEventToMachine(c.env, result.bot.machineId, {
+              type: "bot:removed",
+              botId: result.bot.id,
+            })
+            await fanOutBotPresenceUpdate(fanoutDeps, result.bot.id, false, result.bot.ownerUserId)
+          }
+          await broadcastToUserSafe(fanoutDeps, result.bot.ownerUserId, {
+            type: WS_EVENTS.BOT_CLONES_UPDATE,
             botId: result.bot.id,
+            clones: [],
           })
-          await fanOutBotPresenceUpdate(fanoutDeps, result.bot.id, false, result.bot.ownerUserId)
         }
       }
 

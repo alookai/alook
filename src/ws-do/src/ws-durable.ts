@@ -1,10 +1,11 @@
 import { DurableObject } from "cloudflare:workers"
-import { createLogger, TYPING_INDICATOR_THROTTLE_MS, type BotCloneSummary } from "@alook/shared"
+import { createLogger, TYPING_INDICATOR_THROTTLE_MS } from "@alook/shared"
 import type { MachineIdentityCache, WsDurableContext } from "./ws-durable/internal"
 import { ChannelAccessCache } from "./ws-durable/channel-access-cache"
 import { QuotaPersistenceCache } from "./ws-durable/quota-persistence-cache"
 import { MachineTelemetryCache } from "./ws-durable/telemetry-cache"
 import { createScopeRoomState, handleScopeRoomAlarm, handleScopeRoomFetch } from "./ws-durable/scope-room"
+import { createOwnedBotClonesState } from "./ws-durable/owned-bot-clones"
 import { createWorkMachineState } from "./ws-durable/machine-work"
 import {
   acceptUserWebSocket,
@@ -52,7 +53,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
 
   private scopeRoom = createScopeRoomState()
 
-  private ownedBotClonesByBotId = new Map<string, readonly BotCloneSummary[]>()
+  private ownedBotClones = createOwnedBotClonesState()
   private workState = createWorkMachineState()
   private machineIdentityCache: MachineIdentityCache = { value: undefined }
 
@@ -72,7 +73,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
       quotaPersistenceCache: this.quotaPersistenceCache,
       telemetryCache: this.telemetryCache,
       scopeRoom: this.scopeRoom,
-      ownedBotClonesByBotId: this.ownedBotClonesByBotId,
+      ownedBotClones: this.ownedBotClones,
       workState: this.workState,
       machineIdentityCache: this.machineIdentityCache,
     }

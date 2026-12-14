@@ -12,8 +12,10 @@ import { handleUpgrade } from "../routes/upgrade"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
 import type { CommunityDeliveryReceipt } from "../community-delivery-receipt"
 import { COMMUNITY_CONNECTION_STATE_JSON_MAX_BYTES, MAX_OWNED_BOT_CLONES_ENTRIES } from "./internal"
+import { OWNED_BOT_CLONES_KEY } from "./owned-bot-clones"
 import {
   CFResponse,
+  WebSocketDurableObject,
   cleanupHarness,
   createDO,
   flushAsyncWork,
@@ -1620,5 +1622,120 @@ describe("current socket frame version admission", () => {
     }
     expect(hydratedBotIds[0]).toBe(`bot_${overflow}`)
     expect(hydratedBotIds[hydratedBotIds.length - 1]).toBe(`bot_${total - 1}`)
+  })
+
+  it("persists BOT_CLONES_UPDATE across User DO hibernation and replays on browser auth", async () => {
+    const { durable, ctx, env, getWebSockets, store } = createDO()
+    getWebSockets.mockReturnValue([])
+    const clonesEvent = {
+      type: "community:bot.clones_update",
+      botId: "bot_hibernated",
+      clones: [{
+        id: "c_fedcba9876543210",
+        purpose: "Survive DO hibernation",
+        status: "working",
+        createdAt: "2026-12-15T01:00:00.000Z",
+        workingSince: "2026-12-15T01:02:00.000Z",
+        model: "gpt-5.4",
+      }],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }
+
+    const res = await durable.fetch(new Request("http://internal/community-broadcast", {
+      method: "POST",
+      headers: {
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        [INTERNAL_USER_TARGET_HEADER]: "u_owner",
+      },
+      body: JSON.stringify(clonesEvent),
+    }))
+    expect(res.status).toBe(200)
+    expect(store.has(OWNED_BOT_CLONES_KEY)).toBe(true)
+
+    const wokenDurable = new WebSocketDurableObject(ctx, env)
+    mockGetValidSessionWithIdentity.mockResolvedValue({
+      userId: "u_owner",
+      name: "gus",
+      discriminator: "1813",
+    })
+    const ws = createMockWebSocket()
+    ws.serializeAttachment({ type: "user", userId: "", targetUserId: "u_owner", authenticated: false })
+    getWebSockets.mockReturnValue([ws])
+
+    await wokenDurable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify({
+      type: "auth",
+      token: "valid-token",
+      communityContract: BUSINESS_SCHEMA_VERSION,
+    }))
+    await flushAsyncWork()
+
+    const sentFrames = (ws.send as ReturnType<typeof vi.fn>).mock.calls.map(([raw]) => JSON.parse(String(raw)))
+    expect(sentFrames).toContainEqual(clonesEvent)
+  })
+
+  it("hydrates before clearing BOT_CLONES_UPDATE on a hibernated User DO and deletes storage entry", async () => {
+    const { durable, ctx, env, getWebSockets, storage, store } = createDO()
+    getWebSockets.mockReturnValue([])
+    const clonesEvent = {
+      type: "community:bot.clones_update",
+      botId: "bot_hibernated_clear",
+      clones: [{
+        id: "c_0011223344556677",
+        purpose: "Clear after hibernation",
+        status: "working",
+        createdAt: "2026-12-15T01:00:00.000Z",
+      }],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    }
+    const postTo = (target: InstanceType<typeof WebSocketDurableObject>, body: Record<string, unknown>) =>
+      target.fetch(new Request("http://internal/community-broadcast", {
+        method: "POST",
+        headers: {
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          [INTERNAL_USER_TARGET_HEADER]: "u_owner",
+        },
+        body: JSON.stringify(body),
+      }))
+
+    expect((await postTo(durable, clonesEvent)).status).toBe(200)
+    expect(store.has(OWNED_BOT_CLONES_KEY)).toBe(true)
+
+    const wokenDurable = new WebSocketDurableObject(ctx, env)
+    const openWs = createMockWebSocket()
+    openWs.serializeAttachment({
+      communityContract: BUSINESS_SCHEMA_VERSION,
+      type: "user",
+      userId: "u_owner",
+      authenticated: true,
+      sessionId: "test-session",
+      sessionValidUntil: Date.now() + 60_000,
+    })
+    getWebSockets.mockReturnValue([openWs])
+
+    const clearRes = await postTo(wokenDurable, { ...clonesEvent, clones: [] })
+    expect(clearRes.status).toBe(200)
+    await expect(clearRes.json()).resolves.toEqual({ sent: 1 })
+    expect(storage.delete).toHaveBeenCalledWith(OWNED_BOT_CLONES_KEY)
+    expect(store.has(OWNED_BOT_CLONES_KEY)).toBe(false)
+
+    const afterClearDurable = new WebSocketDurableObject(ctx, env)
+    mockGetValidSessionWithIdentity.mockResolvedValue({
+      userId: "u_owner",
+      name: "gus",
+      discriminator: "1813",
+    })
+    const ws = createMockWebSocket()
+    ws.serializeAttachment({ type: "user", userId: "", targetUserId: "u_owner", authenticated: false })
+    getWebSockets.mockReturnValue([ws])
+
+    await afterClearDurable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify({
+      type: "auth",
+      token: "valid-token",
+      communityContract: BUSINESS_SCHEMA_VERSION,
+    }))
+    await flushAsyncWork()
+
+    const sentFrames = (ws.send as ReturnType<typeof vi.fn>).mock.calls.map(([raw]) => JSON.parse(String(raw)))
+    expect(sentFrames.some((frame) => frame.type === "community:bot.clones_update")).toBe(false)
   })
 })

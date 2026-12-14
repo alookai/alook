@@ -3,6 +3,7 @@ import { getUnexpiredEntry, setBoundedMapEntry, type TtlEntry } from "./bounded-
 
 const DEFAULT_READ_CACHE_TTL_MS = 30_000
 const DEFAULT_MAX_ENTRIES = 256
+export const CLONE_FINGERPRINT_TTL_MS = 90_000
 
 type BotBindingResult = NonNullable<Awaited<ReturnType<typeof queries.communityBot.getBotBinding>>>
 type BotBindingWithOwnerResult = NonNullable<
@@ -55,12 +56,14 @@ export class MachineTelemetryCache {
   private readonly botBindings = new Map<string, TtlEntry<BotBindingResult>>()
   private readonly botBindingsWithOwner = new Map<string, TtlEntry<BotBindingWithOwnerResult>>()
   private readonly botProfiles = new Map<string, TtlEntry<BotProfileResult>>()
-  private readonly cloneFingerprints = new Map<string, string>()
+  private readonly cloneFingerprints = new Map<string, TtlEntry<string>>()
   private readonly readTtlMs: number
+  private readonly cloneTtlMs: number
   private readonly maxEntries: number
 
-  constructor(options: { readTtlMs?: number; maxEntries?: number } = {}) {
+  constructor(options: { readTtlMs?: number; cloneTtlMs?: number; maxEntries?: number } = {}) {
     this.readTtlMs = options.readTtlMs ?? DEFAULT_READ_CACHE_TTL_MS
+    this.cloneTtlMs = options.cloneTtlMs ?? CLONE_FINGERPRINT_TTL_MS
     this.maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES
   }
 
@@ -200,19 +203,28 @@ export class MachineTelemetryCache {
     machineId: string,
     agentId: string,
     clones: readonly HostAgentCloneSnapshot[],
-    rawClonesCount = clones.length,
+    nowMs = Date.now(),
   ): boolean {
     const key = `${machineId}\u0000${agentId}`
-    const cached = this.cloneFingerprints.get(key)
-    if (cached === undefined) {
-      return clones.length === 0 && rawClonesCount === 0
-    }
-    return cached === buildCloneFingerprint(clones)
+    const cached = getUnexpiredEntry(this.cloneFingerprints, key, nowMs)
+    if (!cached.hit) return false
+    return cached.value === buildCloneFingerprint(clones)
   }
 
-  recordClones(machineId: string, agentId: string, clones: readonly HostAgentCloneSnapshot[]): void {
+  recordClones(
+    machineId: string,
+    agentId: string,
+    clones: readonly HostAgentCloneSnapshot[],
+    nowMs = Date.now(),
+  ): void {
     const key = `${machineId}\u0000${agentId}`
-    setBoundedMapEntry(this.cloneFingerprints, key, buildCloneFingerprint(clones), this.maxEntries)
+    const expiresAt = clones.length > 0 ? nowMs + this.cloneTtlMs : Number.POSITIVE_INFINITY
+    setBoundedMapEntry(
+      this.cloneFingerprints,
+      key,
+      { value: buildCloneFingerprint(clones), expiresAt },
+      this.maxEntries,
+    )
   }
 
   clearClonesForMachine(machineId: string): void {

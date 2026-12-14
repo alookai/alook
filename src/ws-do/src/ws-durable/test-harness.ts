@@ -384,7 +384,7 @@ vi.mock("@alook/shared", async () => {
 })
 
 // Import after mocks
-const { WebSocketDurableObject } = await import("../ws-durable")
+export const { WebSocketDurableObject } = await import("../ws-durable")
 
 export const mockStubFetch = vi.fn().mockResolvedValue(new (globalThis.Response as any)(JSON.stringify({ sent: 1 })))
 

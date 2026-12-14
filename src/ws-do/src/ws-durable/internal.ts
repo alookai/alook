@@ -1,8 +1,9 @@
-import type { BotCloneSummary, CommunityContract, Logger } from "@alook/shared"
+import type { CommunityContract, Logger } from "@alook/shared"
 import type { ChannelAccessCache } from "./channel-access-cache"
 import type { QuotaPersistenceCache } from "./quota-persistence-cache"
 import type { MachineTelemetryCache } from "./telemetry-cache"
 import type { ScopeRoomState } from "./scope-room"
+import type { OwnedBotClonesState } from "./owned-bot-clones"
 import type { WorkMachineState } from "./machine-work"
 
 export const COMMUNITY_DELIVERY_PROGRESS_LIMIT = 64
@@ -98,7 +99,7 @@ export interface WsDurableContext {
   readonly quotaPersistenceCache?: QuotaPersistenceCache
   readonly telemetryCache?: MachineTelemetryCache
   readonly scopeRoom: ScopeRoomState
-  readonly ownedBotClonesByBotId?: Map<string, readonly BotCloneSummary[]>
+  readonly ownedBotClones?: OwnedBotClonesState
   readonly workState?: WorkMachineState
   readonly machineIdentityCache?: MachineIdentityCache
 }
