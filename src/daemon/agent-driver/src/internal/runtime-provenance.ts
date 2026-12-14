@@ -46,11 +46,17 @@ function toSlash(value: string): string {
   return value.replace(/\\/g, "/");
 }
 
+function pathApiFor(filePath: string, platform: NodeJS.Platform): typeof path.posix | typeof path.win32 {
+  return platform === "win32" || /^[A-Za-z]:[\\/]/.test(filePath) || filePath.startsWith("\\\\")
+    ? path.win32
+    : path.posix;
+}
+
 function normalizeForPrefix(value: string, platform: NodeJS.Platform): string {
-  const pathApi = platform === "win32" ? path.win32 : path.posix;
+  const pathApi = pathApiFor(value, platform);
   const normalized = pathApi.normalize(value);
   const slashed = toSlash(normalized).replace(/\/+$/, "");
-  return platform === "win32" ? slashed.toLowerCase() : slashed;
+  return pathApi === path.win32 ? slashed.toLowerCase() : slashed;
 }
 
 function isPathInside(candidate: string, dir: string, platform: NodeJS.Platform): boolean {
@@ -128,7 +134,7 @@ function findNodeModulesPackageDir(
   existsSyncFn: (p: string) => boolean,
   readFileSyncFn: (p: string, enc: "utf8") => string,
 ): string | null {
-  const pathApi = platform === "win32" ? path.win32 : path.posix;
+  const pathApi = pathApiFor(startPath, platform);
 
   const inspectDir = (candidateDir: string): string | null => {
     const normalized = toSlash(candidateDir).toLowerCase();
@@ -182,7 +188,7 @@ function isStandardGlobalNpmPackageDir(
   realpathSyncFn: (p: string) => string,
   existsSyncFn: (p: string) => boolean,
 ): boolean {
-  const pathApi = platform === "win32" ? path.win32 : path.posix;
+  const pathApi = pathApiFor(pkgDir, platform);
   const normalizedBin = toSlash(binPath).toLowerCase();
   if (normalizedBin.includes("/node_modules/.bin/")) return false;
 
@@ -226,7 +232,8 @@ function isStandardGlobalNpmPackageDir(
   const allowedPosixLibRoots = new Set<string>();
   const addNodePrefix = (candidateNodePath: string) => {
     if (!candidateNodePath) return;
-    const prefixLib = path.posix.resolve(path.posix.dirname(candidateNodePath), "..", "lib");
+    const nodePathApi = pathApiFor(candidateNodePath, platform);
+    const prefixLib = nodePathApi.resolve(nodePathApi.dirname(candidateNodePath), "..", "lib");
     allowedPosixLibRoots.add(normalizeForPrefix(prefixLib, platform));
     const normNode = normalizeForPrefix(candidateNodePath, platform);
     if (normNode.startsWith("/opt/homebrew/")) allowedPosixLibRoots.add("/opt/homebrew/lib");
@@ -245,8 +252,9 @@ function isStandardGlobalNpmPackageDir(
     addNodePrefix(realpathSyncFn(nodePath));
   } catch {
     try {
-      const realNodeDir = realpathSyncFn(path.posix.dirname(nodePath));
-      addNodePrefix(path.posix.join(realNodeDir, path.posix.basename(nodePath)));
+      const nodePathApi = pathApiFor(nodePath, platform);
+      const realNodeDir = realpathSyncFn(nodePathApi.dirname(nodePath));
+      addNodePrefix(nodePathApi.join(realNodeDir, nodePathApi.basename(nodePath)));
     } catch {
       // Ignore unresolvable nodePath symlink; rely on raw nodePath prefix.
     }
@@ -268,7 +276,7 @@ function isVerifiedNativeInstall(
   if (!home) return false;
   if (platform === "win32" && !/\.exe$/i.test(realPath)) return false;
 
-  const pathApi = platform === "win32" ? path.win32 : path.posix;
+  const pathApi = pathApiFor(home, platform);
   if (toSlash(realPath).toLowerCase().includes("/node_modules/")) return false;
   try {
     if (!statSyncFn(realPath).isFile()) return false;
@@ -369,7 +377,7 @@ export function detectRuntimeInstallProvenance(
         };
       }
       if (inVersionManager) {
-        const pathApi = platform === "win32" ? path.win32 : path.posix;
+        const pathApi = pathApiFor(pkgDir, platform);
         const pkgSegments = toSlash(pathApi.normalize(pkgDir)).split("/");
         const nmIdx = pkgSegments.lastIndexOf("node_modules");
         const nmParent = nmIdx > 0 ? pkgSegments.slice(0, nmIdx).join("/") : "";

@@ -476,4 +476,48 @@ describe("detectRuntimeInstallProvenance", () => {
       verifiedNativeExecutablePath: winClaudeExe,
     });
   });
+
+  it("handles Windows-formatted temp paths cleanly even when testing darwin/linux platform provenance rules", () => {
+    const shortRoot = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\alook-prov-1";
+    const longRoot = "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\alook-prov-1";
+    const npmBin = `${shortRoot}\\bin\\claude`;
+    const npmReal = `${longRoot}\\lib\\node_modules\\@anthropic-ai\\claude-code\\cli.js`;
+    const npmPkgJson = `${longRoot}\\lib\\node_modules\\@anthropic-ai\\claude-code\\package.json`;
+
+    expect(
+      detectRuntimeInstallProvenance("claude", npmBin, {
+        platform: "darwin",
+        nodePath: `${shortRoot}\\bin\\node`,
+        env: {},
+        realpathSync: (p) => {
+          if (p === npmBin) return npmReal;
+          if (p === `${shortRoot}\\bin`) return `${longRoot}\\bin`;
+          throw new Error("ENOENT");
+        },
+        existsSync: (p) => p === npmPkgJson,
+        readFileSync: (p) => (p === npmPkgJson ? JSON.stringify({ name: "@anthropic-ai/claude-code" }) : ""),
+      }),
+    ).toEqual({
+      installMethod: "npm",
+      updateCapability: "supported",
+    });
+
+    const pnpmHome = `${shortRoot}\\pnpm-home`;
+    const pnpmBin = `${pnpmHome}\\opencode`;
+    const pnpmReal = `${longRoot}\\pnpm-home\\global\\5\\node_modules\\opencode-ai\\bin\\opencode`;
+    const pnpmPkgJson = `${longRoot}\\pnpm-home\\global\\5\\node_modules\\opencode-ai\\package.json`;
+
+    expect(
+      detectRuntimeInstallProvenance("opencode", pnpmBin, {
+        platform: "linux",
+        env: { PNPM_HOME: pnpmHome },
+        realpathSync: (p) => (p === pnpmBin ? pnpmReal : p),
+        existsSync: (p) => p === pnpmPkgJson,
+        readFileSync: (p) => (p === pnpmPkgJson ? JSON.stringify({ name: "opencode-ai" }) : ""),
+      }),
+    ).toEqual({
+      installMethod: "pnpm",
+      updateCapability: "supported",
+    });
+  });
 });

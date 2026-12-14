@@ -366,47 +366,120 @@ describe("RuntimeProbePiggyback (pure event-driven piggyback, zero timers)", () 
   });
 
   it("resolves executable binaries from PATH (honoring X_OK, PATHEXT, cursor-agent) and user-local fallbacks without spawning subprocesses", () => {
-    const dir = mkTmp();
-    const nonExecDir = path.join(dir, "non-exec");
-    const binDir = path.join(dir, "bin");
-    fs.mkdirSync(nonExecDir, { recursive: true });
-    fs.mkdirSync(binDir, { recursive: true });
-
-    fs.writeFileSync(path.join(nonExecDir, "codex"), "not executable", { mode: 0o644 });
-    const codexBin = path.join(binDir, "codex");
-    fs.writeFileSync(codexBin, "#!/bin/sh\n", { mode: 0o755 });
-
-    const localBin = path.join(dir, ".local", "bin");
-    fs.mkdirSync(localBin, { recursive: true });
-    const claudeBin = path.join(localBin, "claude");
-    const cursorBin = path.join(localBin, "cursor-agent");
-    fs.writeFileSync(claudeBin, "#!/bin/sh\n", { mode: 0o755 });
-    fs.writeFileSync(cursorBin, "#!/bin/sh\n", { mode: 0o755 });
+    const virtualNonExec = "/tmp/alook-non-exec";
+    const virtualBin = "/tmp/alook-bin";
+    const virtualHome = "/Users/alice";
+    const virtualFiles = new Set([
+      `${virtualNonExec}/codex`,
+      `${virtualBin}/codex`,
+      `${virtualBin}/agent`,
+      `${virtualHome}/.local/bin/claude`,
+      `${virtualHome}/.local/bin/cursor-agent`,
+    ]);
+    const virtualFs = {
+      existsSync: (p: string) => virtualFiles.has(p),
+      statSync: () => ({ isFile: () => true, mtimeMs: 1, size: 1 }),
+      accessSync: (p: string) => {
+        if (p === `${virtualNonExec}/codex`) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+      },
+    };
 
     expect(
       resolveRuntimeBinaryNoSubprocess("codex-cli", {
         platform: "darwin",
-        env: { PATH: `${nonExecDir}:${binDir}` },
-        homeDir: dir,
+        env: { PATH: `${virtualNonExec}:${virtualBin}` },
+        homeDir: virtualHome,
+        fs: virtualFs,
       }),
-    ).toBe(codexBin);
+    ).toBe(`${virtualBin}/codex`);
 
     expect(
       resolveRuntimeBinaryNoSubprocess("claude", {
         platform: "darwin",
         env: { PATH: "" },
-        homeDir: dir,
+        homeDir: virtualHome,
+        fs: virtualFs,
       }),
-    ).toBe(claudeBin);
+    ).toBe(`${virtualHome}/.local/bin/claude`);
 
-    fs.writeFileSync(path.join(binDir, "agent"), "#!/bin/sh\n", { mode: 0o755 });
     expect(
       resolveRuntimeBinaryNoSubprocess("cursor", {
         platform: "darwin",
-        env: { PATH: binDir },
-        homeDir: dir,
+        env: { PATH: virtualBin },
+        homeDir: virtualHome,
+        fs: virtualFs,
       }),
-    ).toBe(cursorBin);
+    ).toBe(`${virtualHome}/.local/bin/cursor-agent`);
+
+    if (process.platform !== "win32") {
+      const dir = mkTmp();
+      const nonExecDir = path.join(dir, "non-exec");
+      const binDir = path.join(dir, "bin");
+      fs.mkdirSync(nonExecDir, { recursive: true });
+      fs.mkdirSync(binDir, { recursive: true });
+
+      fs.writeFileSync(path.join(nonExecDir, "codex"), "not executable", { mode: 0o644 });
+      const codexBin = path.join(binDir, "codex");
+      fs.writeFileSync(codexBin, "#!/bin/sh\n", { mode: 0o755 });
+
+      const localBin = path.join(dir, ".local", "bin");
+      fs.mkdirSync(localBin, { recursive: true });
+      const claudeBin = path.join(localBin, "claude");
+      const cursorBin = path.join(localBin, "cursor-agent");
+      fs.writeFileSync(claudeBin, "#!/bin/sh\n", { mode: 0o755 });
+      fs.writeFileSync(cursorBin, "#!/bin/sh\n", { mode: 0o755 });
+      fs.writeFileSync(path.join(binDir, "agent"), "#!/bin/sh\n", { mode: 0o755 });
+
+      expect(
+        resolveRuntimeBinaryNoSubprocess("codex-cli", {
+          platform: process.platform,
+          env: { PATH: `${nonExecDir}:${binDir}` },
+          homeDir: dir,
+        }),
+      ).toBe(codexBin);
+
+      expect(
+        resolveRuntimeBinaryNoSubprocess("claude", {
+          platform: process.platform,
+          env: { PATH: "" },
+          homeDir: dir,
+        }),
+      ).toBe(claudeBin);
+
+      expect(
+        resolveRuntimeBinaryNoSubprocess("cursor", {
+          platform: process.platform,
+          env: { PATH: binDir },
+          homeDir: dir,
+        }),
+      ).toBe(cursorBin);
+    } else {
+      const dir = mkTmp();
+      const binDir = path.join(dir, "bin");
+      const localBin = path.join(dir, ".local", "bin");
+      fs.mkdirSync(binDir, { recursive: true });
+      fs.mkdirSync(localBin, { recursive: true });
+      const codexCmd = path.join(binDir, "codex.cmd");
+      const claudeExe = path.join(localBin, "claude.exe");
+      fs.writeFileSync(codexCmd, "@ECHO off\r\n");
+      fs.writeFileSync(claudeExe, "binary");
+
+      expect(
+        resolveRuntimeBinaryNoSubprocess("codex-cli", {
+          platform: "win32",
+          env: { Path: binDir, PATHEXT: ".EXE;.CMD;.BAT" },
+          homeDir: dir,
+        }),
+      ).toBe(codexCmd);
+
+      expect(
+        resolveRuntimeBinaryNoSubprocess("claude", {
+          platform: "win32",
+          env: { Path: "" },
+          homeDir: dir,
+        }),
+      ).toBe(claudeExe);
+    }
 
     const winCmd = "C:\\Users\\alice\\AppData\\Roaming\\npm\\codex.cmd";
     expect(
