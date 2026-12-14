@@ -153,7 +153,7 @@
 }
 :scope table { display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; overflow-wrap: normal; word-break: normal; scrollbar-width: thin; scrollbar-color: var(--border) transparent; border-collapse: collapse; font-size: 0.875rem; }
 :scope :where(th, td) { border: 1px solid var(--border); padding: 0.5rem 0.875rem; text-align: left; vertical-align: top; overflow-wrap: normal; word-break: normal; }
-:scope th { background: var(--muted); font-weight: 600; white-space: nowrap; }
+:scope th { background: var(--muted); font-weight: 600; white-space: normal; }
 :scope hr { margin-block: 2rem; border-color: var(--border); }
 :scope [data-footnote-ref] { padding-inline: 0.125rem; scroll-margin-top: 5rem; }
 :scope [data-footnotes] {
@@ -257,6 +257,8 @@
 :scope .blog-table-scroll > table { display: table; width: 100%; min-width: 100%; max-width: none; margin-block: 0; border: 0; border-radius: 0; overflow-x: visible; }
 :scope .blog-table-scroll > table:has(tr > :nth-child(3)) { min-width: 30rem; }
 :scope .blog-table-scroll > table:has(tr > :nth-child(4)) { min-width: 40rem; }
+:scope .blog-table-scroll > table:has(tr > :nth-child(5)) { font-size: 0.8125rem; line-height: 1.5; }
+:scope .blog-table-scroll > table:has(tr > :nth-child(5)) :where(th, td) { padding: 0.5rem 0.625rem; }
 :scope :where(th, td) { border: 0; border-right: 1px solid var(--tn-line); border-bottom: 1px solid var(--tn-line); }
 :scope tr > :last-child { border-right: 0; }
 :scope tbody tr:last-child > * { border-bottom: 0; }
