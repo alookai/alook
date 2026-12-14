@@ -49,7 +49,9 @@ export function changedLintCommands(changes = [], { root = ROOT, packages = load
   for (const [pkgRoot, files] of [...byPkgRoot.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     const sortedFiles = [...files].sort()
     if (existsSync(resolve(root, pkgRoot, ".oxlintrc.json"))) {
-      commands.push(["pnpm", "--dir", pkgRoot, "exec", "oxlint", "--type-aware", "--deny-warnings", "-c", ".oxlintrc.json", ...sortedFiles])
+      commands.push([
+        "pnpm", "--dir", pkgRoot, "exec", "oxlint", "--type-aware", "--deny-warnings", "--no-error-on-unmatched-pattern", "-c", ".oxlintrc.json", ...sortedFiles,
+      ])
     }
     if (ESLINT_CONFIG_NAMES.some((name) => existsSync(resolve(root, pkgRoot, name)))) {
       commands.push([

@@ -862,6 +862,10 @@
       "dependsOn": [
         "^source",
         "@alook/agent-driver#build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.oxlintrc.ts.json"
       ]
     },
     "@alook/daemon#build": {

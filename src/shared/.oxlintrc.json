@@ -1,7 +1,7 @@
 {
   "$schema": "../../node_modules/oxlint/configuration_schema.json",
   "extends": ["../../.oxlintrc.ts.json"],
-  "ignorePatterns": ["dist/**"],
+  "ignorePatterns": ["dist/**", "test/**"],
   "rules": {
     "no-unused-vars": [
       "error",

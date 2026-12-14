@@ -228,7 +228,7 @@ describe("local canonical checks", () => {
       })
       expect(webLintCmds).toEqual([
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/web#typecheck"],
-        ["pnpm", "--dir", "src/web", "exec", "oxlint", "--type-aware", "--deny-warnings", "-c", ".oxlintrc.json", "src/components/sample.tsx"],
+        ["pnpm", "--dir", "src/web", "exec", "oxlint", "--type-aware", "--deny-warnings", "--no-error-on-unmatched-pattern", "-c", ".oxlintrc.json", "src/components/sample.tsx"],
         ["pnpm", "--dir", "src/web", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/components/sample.tsx"],
       ])
       rmSync(join(fixture.root, webFile), { force: true })
@@ -246,7 +246,7 @@ describe("local canonical checks", () => {
       })
       expect(oxlintOnlyCmds).toEqual([
         ["node", "scripts/ci/runners/run-turbo.mjs", "run", "@alook/api#typecheck"],
-        ["pnpm", "--dir", "src/api", "exec", "oxlint", "--type-aware", "--deny-warnings", "-c", ".oxlintrc.json", "src/routes/sample.ts"],
+        ["pnpm", "--dir", "src/api", "exec", "oxlint", "--type-aware", "--deny-warnings", "--no-error-on-unmatched-pattern", "-c", ".oxlintrc.json", "src/routes/sample.ts"],
       ])
       rmSync(join(fixture.root, apiFile), { force: true })
       rmSync(join(fixture.root, "src/api/.oxlintrc.json"), { force: true })
