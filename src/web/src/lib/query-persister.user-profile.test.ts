@@ -113,8 +113,8 @@ describe("durable user facts", () => {
       viewer: i === 0,
       nickname: null,
     }))
-    const messageRows = Array.from({ length: 500 }, (_, i) => ({
-      ...messageResourceFixture({
+    const messageRows = Array.from({ length: 500 }, (_, i) =>
+      messageResourceFixture({
         id: `msg-${i}`,
         channelId: `ch-${i % 10}`,
         seq: Math.floor(i / 10) + 1,
@@ -122,10 +122,7 @@ describe("durable user facts", () => {
         authorName: `User${i % 50}`,
         content: `Hello ${i}`,
       }),
-      pending: false,
-      failed: false,
-      sendError: null,
-    }))
+    )
     const value = client()
     value.setQueryData(communityKeys.communityDbCollection(user, "profiles"), profileRows)
     value.setQueryData(communityKeys.communityDbCollection(user, "serverMemberships"), membershipRows)
@@ -134,17 +131,26 @@ describe("durable user facts", () => {
     const profileArraySpy = vi.spyOn(profileSchema, "array")
     const membershipArraySpy = vi.spyOn(serverMembershipSchema, "array")
     const messageArraySpy = vi.spyOn(messageSchema, "array")
+    const profileSafeParseSpy = vi.spyOn(profileSchema, "safeParse")
+    const membershipSafeParseSpy = vi.spyOn(serverMembershipSchema, "safeParse")
+    const messageSafeParseSpy = vi.spyOn(messageSchema, "safeParse")
 
     const persister = createIdbPersister(user, "community")
     try {
       await persister.persistClient(snapshot(value))
-      expect(profileArraySpy).toHaveBeenCalledTimes(1)
-      expect(membershipArraySpy).toHaveBeenCalledTimes(1)
-      expect(messageArraySpy).toHaveBeenCalledTimes(1)
+      expect(profileArraySpy).toHaveBeenCalledTimes(0)
+      expect(membershipArraySpy).toHaveBeenCalledTimes(0)
+      expect(messageArraySpy).toHaveBeenCalledTimes(0)
+      expect(profileSafeParseSpy).toHaveBeenCalledTimes(profileRows.length)
+      expect(membershipSafeParseSpy).toHaveBeenCalledTimes(membershipRows.length)
+      expect(messageSafeParseSpy).toHaveBeenCalledTimes(messageRows.length)
     } finally {
       profileArraySpy.mockRestore()
       membershipArraySpy.mockRestore()
       messageArraySpy.mockRestore()
+      profileSafeParseSpy.mockRestore()
+      membershipSafeParseSpy.mockRestore()
+      messageSafeParseSpy.mockRestore()
     }
 
     const restored = await persister.restoreClient()
