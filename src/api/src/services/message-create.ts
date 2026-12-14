@@ -1,0 +1,704 @@
+import {
+  communityChannelResourceFromStorage,
+  CommunityResourceWsEventSchema,
+  createLogger,
+  DECISION_CARD_MESSAGE_TYPE,
+  isMentionType,
+  isUniqueConstraintError,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_MESSAGE_CONTENT_LENGTH,
+  MENTION_KIND,
+  PARTICIPANT_SOURCE,
+  queries,
+  reachIsParticipantSet,
+  withD1Retry,
+  WORK_TURN_PROMPT_MAX_LENGTH,
+  WS_EVENTS,
+  type CommunityResourceProfile,
+  type Database,
+  type MentionType,
+} from "@alook/shared"
+import { extractChatMentionHandles } from "@alook/shared/chat-markdown"
+import { getInFlightCommittedDispatch } from "./committed-dispatch-cache"
+import { broadcastToUserSafe, fanOutToChannel } from "./fanout"
+import { attachmentThumbnailUrl, attachmentUrl, generateApiId } from "./member-dto"
+import { dispatchCommittedMessage, type ApiDispatchDeps } from "./message-dispatcher"
+import type { ApiCommittedMessageDispatchContext } from "./message-dispatcher-core"
+
+const log = createLogger({ service: "api-community-message-create" })
+
+export type ApiMessageTarget =
+  | { kind: "channel"; channelId: string; serverId: string }
+  | { kind: "thread"; channelId: string; parentChannelId: string; serverId: string | null }
+  | { kind: "dm"; channelId: string; otherUserId: string }
+  | { kind: "group_dm"; channelId: string }
+  | { kind: "work_thread"; channelId: string }
+  | { kind: "forum"; channelId: string; serverId: string }
+
+export interface ApiIncomingMessageBody {
+  content?: unknown
+  replyToId?: unknown
+  mentionType?: unknown
+}
+
+export interface ApiCreatedAttachment {
+  id: string
+  filename: string
+  url: string
+  thumbnailUrl?: string
+  contentType: string | null
+  size: number | null
+  width?: number | null
+  height?: number | null
+}
+
+type FullMessageRow = NonNullable<
+  Awaited<ReturnType<typeof queries.communityMessage.getMessageByAuthorAndNonce>>
+>
+
+export type ApiCreateMessageResult =
+  | {
+      ok: true
+      row: FullMessageRow
+      attachments: ApiCreatedAttachment[]
+      authorResourceProfile?: CommunityResourceProfile
+      broadcast?: () => Promise<void>
+      deduped?: boolean
+    }
+  | {
+      ok: false
+      status: 400 | 404 | 409
+      error: string
+    }
+
+function isDmTarget(target: ApiMessageTarget): target is Extract<ApiMessageTarget, { kind: "dm" }> {
+  return target.kind === "dm"
+}
+
+async function hydrateStoredAttachments(
+  db: Database,
+  messageId: string,
+): Promise<ApiCreatedAttachment[]> {
+  const rows = await queries.communityAttachment.listByMessageIds(db, [messageId])
+  return rows.map((row) => ({
+    id: row.id,
+    filename: row.filename,
+    url: attachmentUrl(row.targetId, row.id),
+    ...(row.thumbnailR2Key ? { thumbnailUrl: attachmentThumbnailUrl(row.targetId, row.id) } : {}),
+    contentType: row.contentType,
+    size: row.size,
+    width: row.width,
+    height: row.height,
+  }))
+}
+
+export async function getCommunityMessageReplay(params: {
+  db: Database
+  authorId: string
+  channelId: string
+  clientNonce?: string
+}): Promise<Extract<ApiCreateMessageResult, { ok: true }> | null> {
+  if (params.clientNonce === undefined) return null
+  const existing = await withD1Retry(
+    () =>
+      queries.communityMessage.getMessageByAuthorAndNonce(
+        params.db,
+        params.authorId,
+        params.clientNonce!,
+      ),
+    { route: "message-handler:nonce-precheck" },
+  )
+  if (!existing || existing.channelId !== params.channelId) return null
+  return {
+    ok: true,
+    row: existing,
+    attachments: await hydrateStoredAttachments(params.db, existing.id),
+    deduped: true,
+  }
+}
+
+export async function createCommunityMessage(
+  deps: ApiDispatchDeps,
+  params: {
+    authorId: string
+    authorKind: "human" | "bot"
+    target: ApiMessageTarget
+    body: ApiIncomingMessageBody
+    source?: "cli" | "daemon-http" | "web"
+    expectedSeq?: number
+    initialSeq?: number
+    attachmentIds?: string[]
+    deferBroadcast?: boolean
+    clientNonce?: string
+    skipNoncePrecheck?: boolean
+    resolvedReplyMessage?: { id: string; authorId?: string | null; type?: string | null }
+    resolvedChannel?: ApiCommittedMessageDispatchContext["channel"]
+    extraStatementsForMessage?: (messageId: string) => unknown[]
+    forumThread?: Parameters<typeof queries.communityMessage.createMessage>[1]["forumThread"]
+    type?: string
+    embeds?: string
+    allowEmbedOnly?: boolean
+    explicitMentionedUserIds?: readonly string[]
+    preserveReadState?: boolean
+  },
+): Promise<ApiCreateMessageResult> {
+  const { db } = deps
+  const {
+    authorId,
+    authorKind,
+    target,
+    body,
+    source,
+    expectedSeq,
+    initialSeq,
+    deferBroadcast,
+    attachmentIds,
+    clientNonce,
+    skipNoncePrecheck,
+    resolvedReplyMessage,
+    resolvedChannel,
+    extraStatementsForMessage,
+    type,
+    embeds,
+    allowEmbedOnly,
+    explicitMentionedUserIds,
+    preserveReadState,
+  } = params
+
+  const content = typeof body.content === "string" ? body.content : ""
+  const maxContentLength =
+    target.kind === "work_thread" ? WORK_TURN_PROMPT_MAX_LENGTH : MAX_MESSAGE_CONTENT_LENGTH
+  if (content.length > maxContentLength) {
+    return {
+      ok: false,
+      status: 400,
+      error: `content must be ≤ ${maxContentLength} characters`,
+    }
+  }
+
+  const attachmentIdCount = Array.isArray(attachmentIds) ? attachmentIds.length : 0
+  if (attachmentIdCount > MAX_ATTACHMENTS_PER_MESSAGE) {
+    return {
+      ok: false,
+      status: 400,
+      error: `too many attachments (max ${MAX_ATTACHMENTS_PER_MESSAGE})`,
+    }
+  }
+
+  const hasAttachments = attachmentIdCount > 0
+  if (content.trim().length === 0 && !hasAttachments && !allowEmbedOnly) {
+    return { ok: false, status: 400, error: "content or attachments required" }
+  }
+
+  if (clientNonce !== undefined && !skipNoncePrecheck) {
+    const replay = await getCommunityMessageReplay({
+      db,
+      authorId,
+      channelId: target.channelId,
+      clientNonce,
+    })
+    if (replay) return replay
+  }
+
+  const rawReplyToId = typeof body.replyToId === "string" ? body.replyToId : undefined
+  let replyToId = rawReplyToId
+  let resolvedReplyMsg: {
+    id: string
+    authorId?: string | null
+    type?: string | null
+    deletedAt?: string | null
+  } | null = null
+  if (rawReplyToId !== undefined) {
+    resolvedReplyMsg =
+      resolvedReplyMessage && resolvedReplyMessage.id === rawReplyToId
+        ? resolvedReplyMessage
+        : await withD1Retry(
+            () =>
+              queries.communityMessage.getMessageInScope(db, rawReplyToId, {
+                channelId: target.channelId,
+              }),
+            { route: "message-handler:reply-scope" },
+          )
+    if (!resolvedReplyMsg || resolvedReplyMsg.deletedAt) {
+      if (preserveReadState && authorKind === "human") {
+        return { ok: false, status: 404, error: "question message not found" }
+      }
+      log.warn("reply_to_out_of_scope_dropped", {
+        authorId,
+        channelId: target.channelId,
+        replyToId: rawReplyToId,
+        source: source ?? "web",
+      })
+      replyToId = undefined
+      resolvedReplyMsg = null
+    }
+  }
+  if (
+    preserveReadState
+    && authorKind === "human"
+    && (!resolvedReplyMsg || resolvedReplyMsg.type !== DECISION_CARD_MESSAGE_TYPE)
+  ) {
+    return { ok: false, status: 404, error: "question message not found" }
+  }
+
+  const skipMentions = isDmTarget(target) || target.kind === "work_thread"
+  const mentionType: MentionType | undefined =
+    explicitMentionedUserIds === undefined && !skipMentions && isMentionType(body.mentionType)
+      ? body.mentionType
+      : undefined
+
+  const replyTargets = new Set<string>()
+  if (replyToId && resolvedReplyMsg?.authorId && resolvedReplyMsg.authorId !== authorId) {
+    replyTargets.add(resolvedReplyMsg.authorId)
+  }
+
+  const mentionTargets = new Set<string>()
+  const explicitMentionTargets = new Set<string>()
+  if (!skipMentions) {
+    if (explicitMentionedUserIds !== undefined) {
+      const candidatesToCheck = [...new Set([...explicitMentionedUserIds, ...replyTargets])].filter(
+        (uid) => uid !== authorId,
+      )
+      const visibleIds =
+        candidatesToCheck.length > 0
+          ? await withD1Retry(
+              () =>
+                queries.communityChannel.filterChannelVisibleUserIds(
+                  db,
+                  target.channelId,
+                  candidatesToCheck,
+                ),
+              { route: "message-handler:filter-visible" },
+            )
+          : new Set<string>()
+      for (const uid of explicitMentionedUserIds) {
+        if (uid === authorId || !visibleIds.has(uid)) continue
+        mentionTargets.add(uid)
+        explicitMentionTargets.add(uid)
+      }
+      for (const id of [...replyTargets]) {
+        if (!visibleIds.has(id)) replyTargets.delete(id)
+      }
+    } else {
+      const mentionedHandles = content.includes("@") ? extractChatMentionHandles(content) : []
+      const needsPrivacyScope =
+        mentionedHandles.length > 0 || mentionType === "everyone" || replyTargets.size > 0
+      const isGroupScoped =
+        target.kind === "group_dm" || (target.kind === "thread" && target.serverId === null)
+      const groupAnchorId = target.kind === "thread" ? target.parentChannelId : target.channelId
+      const [audienceIds, matchedMembers] = await Promise.all([
+        needsPrivacyScope
+          ? isGroupScoped
+            ? withD1Retry(
+                () => queries.communityChannel.getPrivateChannelAudienceUserIds(db, groupAnchorId),
+                { route: "message-handler:group-dm-audience" },
+              ).then((ids) => new Set(ids))
+            : withD1Retry(() => queries.communityChannel.isChannelPrivate(db, target.channelId), {
+                route: "message-handler:is-private",
+              }).then(async (isPrivate) =>
+                isPrivate
+                  ? new Set(
+                      await withD1Retry(
+                        () =>
+                          queries.communityChannel.getPrivateChannelAudienceUserIds(
+                            db,
+                            target.channelId,
+                          ),
+                        { route: "message-handler:private-audience" },
+                      ),
+                    )
+                  : null,
+              )
+          : Promise.resolve(null),
+        mentionedHandles.length > 0
+          ? isGroupScoped
+            ? withD1Retry(
+                () =>
+                  queries.communityGroupDm.findGroupDmMembersByHandles(
+                    db,
+                    groupAnchorId,
+                    mentionedHandles,
+                  ),
+                { route: "message-handler:find-group-members-by-handles" },
+              )
+            : withD1Retry(
+                () =>
+                  queries.communityMember.findServerMembersByHandles(
+                    db,
+                    target.serverId!,
+                    mentionedHandles,
+                  ),
+                { route: "message-handler:find-members-by-handles" },
+              )
+          : Promise.resolve([]),
+      ])
+      const matchedCandidateIds = matchedMembers
+        .map((member) => member.userId)
+        .filter((uid) => uid !== authorId && (!audienceIds || audienceIds.has(uid)))
+      if (matchedCandidateIds.length > 0) {
+        const readableMentionIds = isGroupScoped
+          ? new Set(matchedCandidateIds)
+          : await withD1Retry(
+              () =>
+                queries.communityChannel.filterChannelVisibleUserIds(
+                  db,
+                  target.channelId,
+                  matchedCandidateIds,
+                ),
+              { route: "message-handler:filter-explicit-mentions" },
+            )
+        for (const uid of matchedCandidateIds) {
+          if (!readableMentionIds.has(uid)) continue
+          mentionTargets.add(uid)
+          explicitMentionTargets.add(uid)
+        }
+      }
+      if (mentionType === "everyone") {
+        const serverId = target.kind === "group_dm" ? null : target.serverId
+        const rawEveryoneIds = audienceIds
+          ? [...audienceIds]
+          : !serverId
+            ? []
+            : await withD1Retry(() => queries.communityMember.listMemberUserIds(db, serverId), {
+                route: "message-handler:list-member-ids",
+              })
+        const filteredEveryoneIds =
+          !isGroupScoped
+          && rawEveryoneIds.length > 0
+          && typeof queries.communityChannel.filterChannelBulkWakeUserIds === "function"
+            ? await withD1Retry(
+                () =>
+                  queries.communityChannel.filterChannelBulkWakeUserIds(
+                    db,
+                    target.channelId,
+                    rawEveryoneIds,
+                  ),
+                { route: "message-handler:filter-everyone-bulk-wake" },
+              )
+            : rawEveryoneIds
+        for (const uid of filteredEveryoneIds) {
+          if (uid !== authorId) mentionTargets.add(uid)
+        }
+      }
+      if (replyTargets.size > 0) {
+        const replyCandidateIds = [...replyTargets].filter(
+          (id) => !audienceIds || audienceIds.has(id),
+        )
+        const allowedReplyIds =
+          !isGroupScoped
+          && replyCandidateIds.length > 0
+          && typeof queries.communityChannel.filterChannelBulkWakeUserIds === "function"
+            ? new Set(
+                await withD1Retry(
+                  () =>
+                    queries.communityChannel.filterChannelBulkWakeUserIds(
+                      db,
+                      target.channelId,
+                      replyCandidateIds,
+                    ),
+                  { route: "message-handler:filter-reply-targets" },
+                ),
+              )
+            : new Set(replyCandidateIds)
+        for (const id of [...replyTargets]) {
+          if (!allowedReplyIds.has(id)) replyTargets.delete(id)
+        }
+      }
+    }
+  }
+
+  const replyParticipants = new Set(replyTargets)
+  for (const id of mentionTargets) replyTargets.delete(id)
+
+  let participants: { userId: string; source: string }[] = []
+  if (reachIsParticipantSet(target.kind)) {
+    const rows: {
+      userId: string
+      source: typeof PARTICIPANT_SOURCE.SPOKE | typeof PARTICIPANT_SOURCE.MENTION
+    }[] = [{ userId: authorId, source: PARTICIPANT_SOURCE.SPOKE }]
+    for (const id of new Set([...explicitMentionTargets, ...replyParticipants])) {
+      if (id !== authorId) rows.push({ userId: id, source: PARTICIPANT_SOURCE.MENTION })
+    }
+    participants = rows
+  }
+
+  const qualifiesForFirstAgentReply =
+    authorKind === "bot" && (source === "cli" || source === "daemon-http")
+  const messageId =
+    qualifiesForFirstAgentReply || extraStatementsForMessage ? generateApiId() : undefined
+  const messageStatements = messageId ? (extraStatementsForMessage?.(messageId) ?? []) : []
+  const conversationType =
+    target.kind === "dm" || target.kind === "group_dm"
+      ? "dm"
+      : target.kind === "thread" || target.kind === "forum"
+        ? "thread"
+        : "channel"
+  const funnelStatements =
+    qualifiesForFirstAgentReply && messageId
+      ? [
+          queries.communityFunnelAnalytics.recordFirstAgentReplyPersistedStatement(db, {
+            botUserId: authorId,
+            messageId,
+            conversationType,
+          }),
+        ]
+      : []
+  const isPreservedQuestionReply = Boolean(
+    preserveReadState
+      && authorKind === "human"
+      && replyToId
+      && resolvedReplyMsg?.type === DECISION_CARD_MESSAGE_TYPE,
+  )
+  const questionAssigneeUserIds =
+    type === DECISION_CARD_MESSAGE_TYPE
+      ? isDmTarget(target)
+        ? target.otherUserId !== authorId
+          ? [target.otherUserId]
+          : []
+        : [...mentionTargets].filter((userId) => userId !== authorId)
+      : undefined
+
+  const baseMessageData: Omit<
+    Parameters<typeof queries.communityMessage.createMessage>[1],
+    "expectedSeq" | "initialSeq"
+  > = {
+    ...(messageId ? { id: messageId } : {}),
+    authorId,
+    authorKind,
+    content,
+    channelId: target.channelId,
+    ...(type ? { type } : {}),
+    ...(embeds !== undefined ? { embeds } : {}),
+    ...(questionAssigneeUserIds?.length ? { questionAssigneeUserIds } : {}),
+    replyToId,
+    mentionType,
+    clientNonce,
+    includeAuthorProfile: true,
+    ...(messageStatements.length || funnelStatements.length
+      ? { extraStatements: [...messageStatements, ...funnelStatements] }
+      : {}),
+    attachmentIds,
+    participants,
+    mentions: [
+      ...[...mentionTargets].map((userId) => ({ userId, kind: MENTION_KIND.MENTION })),
+      ...[...replyTargets].map((userId) => ({ userId, kind: MENTION_KIND.REPLY })),
+    ],
+    forumThread: params.forumThread,
+    ...(isPreservedQuestionReply
+      ? {
+          preserveReadStateWhenOtherUnread:
+            target.kind === "dm"
+            || target.kind === "group_dm"
+            || target.kind === "work_thread"
+            || !target.serverId
+              ? {}
+              : { serverId: target.serverId },
+          markReplyMentionRead: true,
+        }
+      : {}),
+  }
+
+  let created: Awaited<ReturnType<typeof queries.communityMessage.createMessage>>
+  try {
+    created =
+      expectedSeq !== undefined
+        ? await queries.communityMessage.createMessage(db, { ...baseMessageData, expectedSeq })
+        : initialSeq !== undefined
+          ? await queries.communityMessage.createMessage(db, { ...baseMessageData, initialSeq })
+          : await queries.communityMessage.createMessage(db, baseMessageData)
+  } catch (err) {
+    const attachmentConflict = queries.communityMessage.isMessageAttachmentConflict(err)
+    if (clientNonce !== undefined && (attachmentConflict || isUniqueConstraintError(err))) {
+      const replay = await getCommunityMessageReplay({
+        db,
+        authorId,
+        channelId: target.channelId,
+        clientNonce,
+      })
+      if (replay) return replay
+    }
+    if (attachmentConflict) {
+      return {
+        ok: false,
+        status: 400,
+        error: "attachment not found or not attachable to this target",
+      }
+    }
+    throw err
+  }
+
+  if (created === null) {
+    const replay = await getCommunityMessageReplay({
+      db,
+      authorId,
+      channelId: target.channelId,
+      clientNonce,
+    })
+    if (replay) return replay
+    return { ok: false, status: 409, error: "seq_conflict" }
+  }
+
+  const joinedParticipantUserIds = created.joinedParticipantUserIds ?? []
+  const createdAuthorProfile = (
+    created as typeof created & {
+      authorProfile?: {
+        name: string
+        email: string
+        image: string | null
+        avatarVersion: number
+        resourceProfile: CommunityResourceProfile
+      }
+    }
+  ).authorProfile
+
+  const inlineRow: (FullMessageRow & { friendshipId: string | null }) | null = (() => {
+    if (!createdAuthorProfile) return null
+    let parsedEmbeds: unknown = undefined
+    if (created.embeds) {
+      try {
+        parsedEmbeds = JSON.parse(created.embeds)
+      } catch (err) {
+        log.warn("embeds_parse_failed", { messageId: created.id, err })
+      }
+    }
+    return {
+      id: created.id,
+      authorId: created.authorId,
+      content: created.content,
+      type: created.type,
+      mentionType: created.mentionType,
+      replyToId: created.replyToId,
+      embeds: parsedEmbeds,
+      createdAt: created.createdAt,
+      deletedAt: created.deletedAt ?? null,
+      channelId: created.channelId,
+      seq: created.seq,
+      friendshipId: created.friendshipId ?? null,
+      clientNonce: created.clientNonce,
+      authorName: createdAuthorProfile.name,
+      authorEmail: createdAuthorProfile.email,
+      authorImage: createdAuthorProfile.image,
+      authorAvatarVersion: createdAuthorProfile.avatarVersion,
+      authorOwnerUserId: createdAuthorProfile.resourceProfile.ownerUserId ?? null,
+    }
+  })()
+
+  const committedContext: ApiCommittedMessageDispatchContext = {
+    ...(inlineRow ? { message: inlineRow } : {}),
+    ...(resolvedChannel && resolvedChannel.id === target.channelId && !resolvedChannel.parentChannelId
+      ? { channel: resolvedChannel }
+      : {}),
+    ...(!hasAttachments ? { attachments: [] } : {}),
+    ...(created.clientNonce !== undefined ? { clientNonce: created.clientNonce } : {}),
+    ...(createdAuthorProfile?.resourceProfile
+      ? { authorResourceProfile: createdAuthorProfile.resourceProfile }
+      : {}),
+  }
+  const hasCommittedContext = Object.keys(committedContext).length > 0
+  const readStateRevision = (created as typeof created & { readStateRevision?: number })
+    .readStateRevision
+
+  const doBroadcast = async (): Promise<void> => {
+    const structuralOutcome = {
+      ...(joinedParticipantUserIds.length ? { joinedParticipantUserIds } : {}),
+    }
+    const deliveries: Promise<void>[] = [
+      hasCommittedContext
+        ? dispatchCommittedMessage(deps, created.id, structuralOutcome, committedContext)
+        : dispatchCommittedMessage(deps, created.id, structuralOutcome),
+    ]
+    if (readStateRevision !== undefined) {
+      deliveries.push(
+        broadcastToUserSafe(deps, authorId, {
+          type: WS_EVENTS.READ_STATE_ADVANCED,
+          revision: readStateRevision,
+          inboxChanged: true,
+        }),
+      )
+    }
+    if (created.createdThread) {
+      const child = await queries.communityChannel.getThreadChannelByParentMessage(
+        db,
+        target.channelId,
+        created.id,
+      )
+      const event = {
+        type: WS_EVENTS.CHILD_CHANNEL_CREATE,
+        parentChannelId: target.channelId,
+        parentMessageId: created.id,
+        channel: communityChannelResourceFromStorage(child),
+      }
+      deliveries.push(fanOutToChannel(deps, target.channelId, CommunityResourceWsEventSchema.parse(event)))
+    }
+    await Promise.all(deliveries)
+  }
+
+  if (!deferBroadcast) {
+    const broadcastWork = doBroadcast().catch((error) => {
+      log.warn("post_commit_notification_failed", {
+        messageId: created.id,
+        error: String(error),
+      })
+    })
+    deps.executionCtx?.waitUntil(broadcastWork)
+  }
+
+  const inFlightMessagePromise = inlineRow
+    ? undefined
+    : getInFlightCommittedDispatch<
+        unknown,
+        unknown,
+        unknown,
+        Awaited<ReturnType<typeof queries.communityMessage.getMessage>>
+      >(db, created.id)?.messagePromise
+  const [attachments, row] = await Promise.all([
+    attachmentIds?.length ? hydrateStoredAttachments(db, created.id) : Promise.resolve([]),
+    inlineRow
+      ? Promise.resolve(inlineRow)
+      : inFlightMessagePromise
+        ?? withD1Retry(() => queries.communityMessage.getMessage(db, created.id), {
+          route: "message-handler:read-back",
+        }),
+  ])
+  if (!row) throw new Error("message not found after insert")
+
+  const postedRow = { ...row, clientNonce: created.clientNonce }
+  const authorResourceProfile = createdAuthorProfile?.resourceProfile
+  if (deferBroadcast) {
+    return {
+      ok: true,
+      row: postedRow,
+      attachments,
+      ...(authorResourceProfile ? { authorResourceProfile } : {}),
+      broadcast: doBroadcast,
+    }
+  }
+  return {
+    ok: true,
+    row: postedRow,
+    attachments,
+    ...(authorResourceProfile ? { authorResourceProfile } : {}),
+  }
+}
+
+export async function postChannelSystemMessage(
+  deps: ApiDispatchDeps,
+  params: {
+    channelId: string
+    serverId: string
+    authorId: string
+    authorKind?: "human" | "bot"
+    content: string
+  },
+): Promise<{ createdAt: string; content: string } | null> {
+  const res = await createCommunityMessage(deps, {
+    authorId: params.authorId,
+    authorKind: params.authorKind ?? "human",
+    target: { kind: "channel", channelId: params.channelId, serverId: params.serverId },
+    type: "system",
+    body: { content: params.content },
+    source: "web",
+  })
+  if (!res.ok) return null
+  return { createdAt: res.row.createdAt, content: params.content }
+}

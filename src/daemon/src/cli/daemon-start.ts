@@ -307,6 +307,18 @@ export interface DaemonReconnectDeps {
   resume?: typeof daemonResume;
 }
 
+function extractOptionalOwnerUserId(raw: unknown): string | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as { ownerUserId?: unknown; userId?: unknown };
+  const candidate = typeof record.ownerUserId === "string"
+    ? record.ownerUserId
+    : typeof record.userId === "string"
+      ? record.userId
+      : "";
+  const trimmed = candidate.trim();
+  return trimmed.length > 0 && trimmed.length <= 128 ? trimmed : undefined;
+}
+
 /**
  * Exchange a pending `cmt_` pairing token for a long-lived `cmk_` credential
  * via POST /api/community/daemon/activate. On success returns the credential
@@ -324,7 +336,7 @@ async function activatePairingToken(
   runtimeReport: RuntimeInfo[],
   expectedMachineId?: string,
   deviceFingerprint?: string,
-): Promise<{ credential: string; machineId: string }> {
+): Promise<{ credential: string; machineId: string; ownerUserId?: string }> {
   let res: Response;
   let json: unknown;
   let timedOut = false;
@@ -377,7 +389,12 @@ async function activatePairingToken(
   if (!parsed.success) {
     throw new PairingActivationError("activate returned an invalid response", "unknown");
   }
-  return { credential: parsed.data.credential, machineId: parsed.data.machineId };
+  const ownerUserId = extractOptionalOwnerUserId(json);
+  return {
+    credential: parsed.data.credential,
+    machineId: parsed.data.machineId,
+    ...(ownerUserId ? { ownerUserId } : {}),
+  };
 }
 
 class PairingActivationError extends Error {
@@ -390,15 +407,26 @@ class PairingActivationError extends Error {
   }
 }
 
-async function resolveMachineIdentity(serverUrl: string, credential: string): Promise<string> {
+async function resolveMachineIdentity(
+  serverUrl: string,
+  credential: string,
+  signal?: AbortSignal,
+): Promise<{ machineId: string; ownerUserId?: string }> {
   const response = await fetch(`${serverUrl}/api/community/daemon/identity`, {
     headers: { authorization: `Bearer ${credential}` },
+    ...(signal ? { signal } : {}),
   });
-  const body = await response.json().catch(() => ({})) as { machineId?: string; error?: string };
+  const body = await response.json().catch(() => ({})) as {
+    machineId?: string;
+    ownerUserId?: string;
+    userId?: string;
+    error?: string;
+  };
   if (!response.ok || typeof body.machineId !== "string" || body.machineId.length === 0) {
     throw new Error(body.error ?? `identity failed (${response.status})`);
   }
-  return body.machineId;
+  const ownerUserId = extractOptionalOwnerUserId(body);
+  return { machineId: body.machineId, ...(ownerUserId ? { ownerUserId } : {}) };
 }
 
 interface PreparedStart {
@@ -431,6 +459,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
     let machineId = persisted
       ? validateMachineId(persisted.machineId)
       : reconnectMachineId;
+    let ownerUserId = persisted?.ownerUserId;
     if (machineId) {
       launchLockPath = acquireLaunchLock(baseDir, machineId, ownerToken, opts.resumeRequestId);
     } else {
@@ -460,6 +489,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
       );
       machineKey = activated.credential;
       machineId = validateMachineId(activated.machineId);
+      ownerUserId = activated.ownerUserId ?? ownerUserId;
       if (
         opts.expectedMachineId &&
         machineId !== validateMachineId(opts.expectedMachineId)
@@ -468,13 +498,31 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
       }
     } else {
       machineKey ??= opts.machineKey;
-      machineId ??= validateMachineId(await resolveMachineIdentity(serverUrl, opts.machineKey));
+      if (!machineId) {
+        const identity = await resolveMachineIdentity(serverUrl, opts.machineKey);
+        machineId = validateMachineId(identity.machineId);
+        ownerUserId = identity.ownerUserId ?? ownerUserId;
+      } else if (!ownerUserId && !opts.resumeRequestId) {
+        try {
+          const identity = await resolveMachineIdentity(
+            serverUrl,
+            machineKey,
+            AbortSignal.timeout(2_500),
+          );
+          if (identity.machineId === machineId && identity.ownerUserId) {
+            ownerUserId = identity.ownerUserId;
+          }
+        } catch {
+          // Best-effort ownerUserId backfill must never block startup when offline or /identity fails.
+        }
+      }
     }
     launchLockPath ??= acquireLaunchLock(baseDir, machineId, ownerToken, opts.resumeRequestId);
     writeCredentialFile(credentialFilePathByMachineId(baseDir, machineId), {
       schemaVersion: 1,
       credential: machineKey,
       machineId,
+      ...(ownerUserId ? { ownerUserId } : {}),
       serverUrl,
       wsUrl,
       daemonVersion,
@@ -492,6 +540,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
       launchLockPath,
       prepared: {
         machineId,
+        ...(ownerUserId ? { ownerUserId } : {}),
         machineKey,
         serverUrl,
         wsUrl,

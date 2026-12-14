@@ -12,6 +12,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import type { AdapterLaunchContext } from "../../internal/adapter.js";
+import { resolveTransportStateDir } from "../../internal/cli-transport.js";
 
 export function buildClaudeProviderIsolationEnv(ctx: AdapterLaunchContext): NodeJS.ProcessEnv {
   const provider = ctx.config.runtimeConfig && "provider" in ctx.config.runtimeConfig
@@ -20,7 +21,9 @@ export function buildClaudeProviderIsolationEnv(ctx: AdapterLaunchContext): Node
   const hasCustomProvider = provider?.kind === "custom_endpoint";
   if (!hasCustomProvider) return {};
 
-  const root = path.join(ctx.workingDirectory, ".alook", "claude-provider");
+  const root = ctx.instructionDelivery === "append_only"
+    ? path.join(resolveTransportStateDir(ctx), "claude-provider")
+    : path.join(ctx.workingDirectory, ".alook", "claude-provider");
   const home = path.join(root, "home");
   const configDir = path.join(home, ".claude");
   fs.mkdirSync(configDir, { recursive: true });

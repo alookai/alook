@@ -14,7 +14,7 @@ import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
  *  `launchRuntimeFields.disallowedTools`. */
 const CLAUDE_DISALLOWED_TOOLS = "EnterPlanMode,ExitPlanMode,ScheduleWakeup,CronCreate,CronList,CronDelete";
 
-export function buildClaudeArgs(config: AdapterLaunchConfig): string[] {
+export function buildClaudeArgs(config: AdapterLaunchConfig, appendSystemPrompt?: string): string[] {
   const f = resolveLaunchFieldsOrDefault(config.runtimeConfig);
   const args = [
     "--allow-dangerously-skip-permissions",
@@ -28,9 +28,11 @@ export function buildClaudeArgs(config: AdapterLaunchConfig): string[] {
     "stream-json",
     "--replay-user-messages",
     "--include-partial-messages",
-    "--disallowed-tools",
-    f.disallowedTools || CLAUDE_DISALLOWED_TOOLS,
   ];
+  const disallowed = f.disallowedTools === undefined ? CLAUDE_DISALLOWED_TOOLS : f.disallowedTools;
+  if (disallowed) args.push("--disallowed-tools", disallowed);
+  const trimmedAppend = appendSystemPrompt?.trim();
+  if (trimmedAppend) args.push(`--append-system-prompt=${trimmedAppend}`);
   if (f.model) args.push("--model", f.model);
   if (f.reasoningEffort) args.push("--effort", f.reasoningEffort);
   if (f.fastMode) args.push("--settings", '{"fastMode":true}');

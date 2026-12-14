@@ -1,0 +1,19 @@
+{
+  "name": "@alook/ui-perf-check",
+  "version": "0.1.94",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "lint": "eslint src/ test/ --max-warnings=0"
+  },
+  "dependencies": {
+    "typescript": "^6.0.3"
+  },
+  "devDependencies": {
+    "eslint": "^9.39.5"
+  }
+}

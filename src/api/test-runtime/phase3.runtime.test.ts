@@ -1,0 +1,413 @@
+/// <reference types="@cloudflare/vitest-plugin/types" />
+
+import { env, exports } from "cloudflare:workers"
+import { afterEach, describe, expect, it } from "vitest"
+import {
+  BUSINESS_SCHEMA_VERSION,
+  COMMUNITY_CONTRACT_HEADER,
+  queries,
+  schema,
+} from "@alook/shared"
+import { getPrimaryDb } from "../src/services/db"
+import { API_RELEASE_MANIFEST_KV_KEY } from "../src/services/release-manifest"
+import {
+  encryptBotWebhookSecret,
+  hashBotWebhookToken,
+} from "../src/services/bot-webhook-crypto"
+
+const runtimeEnv = env as unknown as {
+  DB: D1Database
+  COMMUNITY_MEDIA: R2Bucket
+  CACHE_KV: KVNamespace
+  BETTER_AUTH_SECRET: string
+}
+
+const worker = (exports as unknown as {
+  default: {
+    fetch(request: Request): Promise<Response>
+  }
+}).default
+
+const r2KeysToClean: string[] = []
+
+afterEach(async () => {
+  for (const key of r2KeysToClean.splice(0)) {
+    await runtimeEnv.COMMUNITY_MEDIA.delete(key)
+  }
+  await runtimeEnv.CACHE_KV.delete(API_RELEASE_MANIFEST_KV_KEY)
+})
+
+async function signSessionCookie(
+  token: string,
+  secret: string,
+  cookieName = "__Secure-better-auth.session_token",
+): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  )
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(token))
+  const b64 = btoa(String.fromCharCode(...new Uint8Array(sig)))
+  return `${cookieName}=${encodeURIComponent(`${token}.${b64}`)}`
+}
+
+async function hmacSha256Hex(secret: string, data: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  )
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data))
+  return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("")
+}
+
+describe("alook-api Phase 3 workerd runtime", () => {
+  it("runs Better Auth get-session with single Set-Cookie emission, serves ws/token, and blocks server-only auth routes", async () => {
+    const primaryDb = getPrimaryDb(runtimeEnv.DB)
+    const user = await queries.user.createUser(primaryDb, {
+      name: "AuthRuntimeUser",
+      email: `${crypto.randomUUID()}@runtime.test`,
+    })
+    const sessionToken = `rt_auth_tok_${crypto.randomUUID()}`
+    const nowIso = new Date().toISOString()
+    await primaryDb.insert(schema.session).values({
+      id: `rt_auth_sess_${crypto.randomUUID()}`,
+      userId: user.id,
+      token: sessionToken,
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+
+    const plainCookie = await signSessionCookie(
+      sessionToken,
+      runtimeEnv.BETTER_AUTH_SECRET,
+      "better-auth.session_token",
+    )
+
+    const sessionRes = await worker.fetch(
+      new Request("https://alook.ai/api/auth/get-session?disableCookieCache=true", {
+        headers: { Cookie: plainCookie },
+      }),
+    )
+    expect(sessionRes.status).toBe(200)
+    expect(sessionRes.headers.get("X-Request-ID")).toBeTruthy()
+    const sessionData = (await sessionRes.json()) as { user?: { id: string } } | null
+    expect(sessionData?.user?.id).toBe(user.id)
+
+    const sessionDataCookies = sessionRes.headers
+      .getSetCookie()
+      .filter((entry) => entry.includes("better-auth.session_data="))
+    expect(sessionDataCookies).toHaveLength(1)
+
+    const wsTokenRes = await worker.fetch(
+      new Request("https://alook.ai/api/ws/token", {
+        headers: { Cookie: plainCookie },
+      }),
+    )
+    expect(wsTokenRes.status).toBe(200)
+    await expect(wsTokenRes.json()).resolves.toMatchObject({
+      userId: user.id,
+      token: sessionToken,
+    })
+
+    const blockedOtt = await worker.fetch(
+      new Request("https://alook.ai/api/auth/one-time-token/generate", {
+        method: "POST",
+        headers: { Cookie: plainCookie },
+      }),
+    )
+    expect(blockedOtt.status).toBe(404)
+
+    const blockedOtpCheck = await worker.fetch(
+      new Request("https://alook.ai/api/auth/email-otp/check-verification-otp", {
+        method: "POST",
+        headers: { Cookie: plainCookie },
+      }),
+    )
+    expect(blockedOtpCheck.status).toBe(404)
+  })
+
+  it("runs doc page lifecycle in migrated D1 + real R2 with 304, 409, share, and alook.page viewer-token", async () => {
+    const primaryDb = getPrimaryDb(runtimeEnv.DB)
+    const owner = await queries.user.createUser(primaryDb, {
+      name: "PageOwner",
+      email: `${crypto.randomUUID()}@runtime.test`,
+    })
+    const botId = `bot_pg_${crypto.randomUUID().slice(0, 12)}`
+    const nowIso = new Date().toISOString()
+    await primaryDb.insert(schema.user).values({
+      id: botId,
+      name: "PageBot",
+      discriminator: "1001",
+      email: `${crypto.randomUUID()}@bot.runtime.test`,
+      emailVerified: true,
+      isBot: true,
+      ownerUserId: owner.id,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+    const sessionToken = `rt_pg_tok_${crypto.randomUUID()}`
+    await primaryDb.insert(schema.session).values({
+      id: `rt_pg_sess_${crypto.randomUUID()}`,
+      userId: owner.id,
+      token: sessionToken,
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+    const cookie = await signSessionCookie(sessionToken, runtimeEnv.BETTER_AUTH_SECRET)
+
+    const pageId = `page_rt_${crypto.randomUUID().slice(0, 12)}`
+    const docKey = `docs/${pageId}/content.md`
+    r2KeysToClean.push(docKey)
+    await runtimeEnv.COMMUNITY_MEDIA.put(docKey, "# Runtime Doc\n\nInitial body", {
+      httpMetadata: { contentType: "text/markdown; charset=utf-8" },
+    })
+    const docAttachment = await queries.communityAttachment.createAttachment(primaryDb, {
+      uploaderId: botId,
+      r2Key: `attachments/sha256/${crypto.randomUUID().replace(/-/g, "")}`,
+      thumbnailR2Key: null,
+      filename: "doc.md",
+      contentType: "text/markdown",
+      size: 26,
+    })
+    await queries.communityPage.createPage(primaryDb, {
+      id: pageId,
+      artifactId: `art_${crypto.randomUUID().slice(0, 12)}`,
+      archiveAttachmentId: docAttachment.id,
+      ownerUserId: owner.id,
+      botId,
+      type: "docs",
+      title: "Runtime Doc",
+      createdAt: nowIso,
+    })
+
+    const docRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/pages/${pageId}/doc`, {
+        headers: {
+          Cookie: cookie,
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      }),
+    )
+    expect(docRes.status).toBe(200)
+    const docJson = (await docRes.json()) as { etag: string }
+    const etag = `"${docJson.etag}"`
+    expect(docJson.etag).toBeTruthy()
+
+    const doc304 = await worker.fetch(
+      new Request(`https://alook.ai/api/community/pages/${pageId}/doc`, {
+        headers: {
+          Cookie: cookie,
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "If-None-Match": etag,
+        },
+      }),
+    )
+    expect(doc304.status).toBe(304)
+
+    const doc409 = await worker.fetch(
+      new Request(`https://alook.ai/api/community/pages/${pageId}/doc`, {
+        method: "PUT",
+        headers: {
+          Cookie: cookie,
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+          "If-Match": '"stale-etag"',
+        },
+        body: JSON.stringify({ markdown: "Stale write", ifMatch: "stale-etag" }),
+      }),
+    )
+    expect(doc409.status).toBe(409)
+
+    const shareEnableRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/pages/${pageId}/share`, {
+        method: "PATCH",
+        headers: {
+          Cookie: cookie,
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ publicAccess: true }),
+      }),
+    )
+    expect(shareEnableRes.status).toBe(200)
+    const shareData = (await shareEnableRes.json()) as { publicAccess: boolean; shareUrl: string }
+    expect(shareData.publicAccess).toBe(true)
+    const shareToken = shareData.shareUrl.split("/").pop()!
+    expect(shareToken.length).toBeGreaterThanOrEqual(32)
+
+    const htmlAttachment = await queries.communityAttachment.createAttachment(primaryDb, {
+      uploaderId: botId,
+      r2Key: `attachments/sha256/${crypto.randomUUID().replace(/-/g, "")}`,
+      thumbnailR2Key: null,
+      filename: "page.zip",
+      contentType: "application/zip",
+      size: 128,
+    })
+    const htmlPageId = `page_html_${crypto.randomUUID().slice(0, 12)}`
+    await queries.communityPage.createPage(primaryDb, {
+      id: htmlPageId,
+      artifactId: `art_html_${crypto.randomUUID().slice(0, 12)}`,
+      archiveAttachmentId: htmlAttachment.id,
+      ownerUserId: owner.id,
+      botId,
+      type: "page",
+      title: "Runtime HTML Page",
+      createdAt: nowIso,
+    })
+    const htmlShareRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/pages/${htmlPageId}/share`, {
+        method: "PATCH",
+        headers: {
+          Cookie: cookie,
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ publicAccess: true }),
+      }),
+    )
+    expect(htmlShareRes.status).toBe(200)
+    const htmlShareData = (await htmlShareRes.json()) as { publicAccess: boolean; shareUrl: string }
+    const htmlShareToken = htmlShareData.shareUrl.split("/").pop()!
+
+    const publicViewerRes = await worker.fetch(
+      new Request(`https://alook.page/api/public/pages/${htmlShareToken}/viewer-token`, {
+        method: "POST",
+      }),
+    )
+    expect(publicViewerRes.status).toBe(200)
+    await expect(publicViewerRes.json()).resolves.toMatchObject({ title: "Runtime HTML Page" })
+
+    const delRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/pages/${pageId}`, {
+        method: "DELETE",
+        headers: {
+          Cookie: cookie,
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+      }),
+    )
+    expect(delRes.status).toBe(200)
+  })
+
+  it("ingests signed GitHub bot webhook into migrated D1, serves desktop updater from KV, records analytics consent, and strips X-Alook-Internal", async () => {
+    const primaryDb = getPrimaryDb(runtimeEnv.DB)
+    const owner = await queries.user.createUser(primaryDb, {
+      name: "WhOwner",
+      email: `${crypto.randomUUID()}@runtime.test`,
+    })
+    const botId = `bot_wh_${crypto.randomUUID().slice(0, 12)}`
+    const botCreatedAt = new Date().toISOString()
+    await primaryDb.insert(schema.user).values({
+      id: botId,
+      name: "WhBot",
+      discriminator: "1002",
+      email: `${crypto.randomUUID()}@bot.runtime.test`,
+      emailVerified: true,
+      isBot: true,
+      ownerUserId: owner.id,
+      createdAt: botCreatedAt,
+      updatedAt: botCreatedAt,
+    })
+
+    const rawToken = `bwh_${crypto.randomUUID().replace(/-/g, "")}`
+    const tokenHash = await hashBotWebhookToken(rawToken)
+    const signingSecret = "rt_gh_signing_secret"
+    const encSecret = await encryptBotWebhookSecret(runtimeEnv, signingSecret)
+
+    await queries.communityBotWebhook.createBotWebhook(primaryDb, {
+      ownerUserId: owner.id,
+      botUserId: botId,
+      name: "Runtime GitHub Hook",
+      provider: "github",
+      tokenHash,
+      signingSecretEnc: encSecret,
+      eventFilter: [],
+      instruction: "",
+    })
+
+    const ghBody = JSON.stringify({ action: "opened", repository: { full_name: "alookai/alook" } })
+    const ghSig = await hmacSha256Hex(signingSecret, ghBody)
+    const whRes = await worker.fetch(
+      new Request(`https://alook.ai/api/webhooks/bot/${rawToken}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-GitHub-Event": "issues",
+          "X-GitHub-Delivery": `deliv_${crypto.randomUUID()}`,
+          "X-Hub-Signature-256": `sha256=${ghSig}`,
+        },
+        body: ghBody,
+      }),
+    )
+    expect([200, 202]).toContain(whRes.status)
+    await expect(whRes.json()).resolves.toMatchObject({ ok: true })
+
+    await runtimeEnv.CACHE_KV.put(
+      API_RELEASE_MANIFEST_KV_KEY,
+      JSON.stringify({
+        schemaVersion: 1,
+        syncedAt: "2026-08-24T00:00:00.000Z",
+        installers: [],
+        desktopUpdater: {
+          version: "2.0.0",
+          notes: "v2",
+          pub_date: "2026-08-24T00:00:00.000Z",
+          platforms: {
+            "darwin-aarch64-app": {
+              url: "https://github.com/alookai/alook/releases/download/v2.0.0/Alook_2.0.0_aarch64.app.tar.gz",
+              signature: "sig==",
+            },
+          },
+        },
+      }),
+    )
+
+    const updateRes = await worker.fetch(
+      new Request("https://alook.ai/api/desktop/update/darwin/aarch64/1.0.0?bundle_type=app"),
+    )
+    expect(updateRes.status).toBe(200)
+    await expect(updateRes.json()).resolves.toMatchObject({ version: "2.0.0" })
+
+    const sessionToken = `rt_consent_tok_${crypto.randomUUID()}`
+    const nowIso = new Date().toISOString()
+    await primaryDb.insert(schema.session).values({
+      id: `rt_consent_sess_${crypto.randomUUID()}`,
+      userId: owner.id,
+      token: sessionToken,
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })
+    const cookie = await signSessionCookie(sessionToken, runtimeEnv.BETTER_AUTH_SECRET)
+
+    const consentRes = await worker.fetch(
+      new Request("https://alook.ai/api/privacy/analytics-consent", {
+        method: "POST",
+        headers: {
+          Origin: "https://alook.ai",
+          Cookie: cookie,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ decision: "granted" }),
+      }),
+    )
+    expect(consentRes.status).toBe(200)
+    expect(consentRes.headers.getSetCookie()).toHaveLength(2)
+
+    const forgedInternal = await worker.fetch(
+      new Request("https://alook.ai/api/internal/account-maintenance", {
+        method: "POST",
+        headers: { "X-Alook-Internal": "1" },
+      }),
+    )
+    expect(forgedInternal.status).toBe(404)
+  })
+})

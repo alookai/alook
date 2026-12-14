@@ -2,6 +2,7 @@ import { and, eq, exists, inArray, isNull, or, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
 import type { Database } from "../.."
 import { communityBotCreationRequest as requests } from "../../bot-creation-schema"
+import { communityChannel } from "../../community-schema"
 import { communityMachine } from "../../community-machine-schema"
 import { user } from "../../schema"
 import { BotCreationError, resolveBotCreationConfiguration, BotCreationPayloadSchema, type BotCreationItem, type BotCreationPayload, type BotCreationProposal, type BotCreationSubmit } from "../../../community/bot-creation"
@@ -43,9 +44,11 @@ async function assertCapacity(db: Database, ownerId: string, required: number) {
 }
 
 async function assertRequester(db: Database, ownerId: string, requesterId: string) {
-  const rows = await db.select({ id: user.id }).from(user).where(and(eq(user.id, requesterId), eq(user.ownerUserId, ownerId), eq(user.isBot, true), isNull(user.deletedAt)))
   const owners = await db.select({ id: user.id }).from(user).where(and(eq(user.id, ownerId), eq(user.isBot, false), isNull(user.deletedAt)))
-  if (!rows.length || !owners.length) throw new BotCreationError("REQUESTER_UNAVAILABLE", "Requesting bot or owner is unavailable", 409)
+  if (!owners.length) throw new BotCreationError("REQUESTER_UNAVAILABLE", "Requesting bot or owner is unavailable", 409)
+  if (requesterId === ownerId) return
+  const rows = await db.select({ id: user.id }).from(user).where(and(eq(user.id, requesterId), eq(user.ownerUserId, ownerId), eq(user.isBot, true), isNull(user.deletedAt)))
+  if (!rows.length) throw new BotCreationError("REQUESTER_UNAVAILABLE", "Requesting bot or owner is unavailable", 409)
 }
 
 export function projectCreationRequest(row: typeof requests.$inferSelect): BotCreationPayload {
@@ -59,23 +62,48 @@ export async function getCreationRequest(db: Database, requestId: string, scope:
 }
 
 
-export async function submitCreationRequest(db: Database, ownerId: string, requesterId: string, input: BotCreationSubmit) {
+export async function submitCreationRequest(
+  db: Database,
+  ownerId: string,
+  requesterId: string,
+  input: BotCreationSubmit,
+  options?: { targetChannelId?: string },
+) {
   const existing = await getCreationRequest(db, input.requestId, { requesterId })
-  if (existing) return { row: existing, isNew: false }
+  if (existing) {
+    if (options?.targetChannelId && existing.channelId !== options.targetChannelId) {
+      throw new BotCreationError("REQUEST_ID_CONFLICT", "requestId already used in another channel", 409)
+    }
+    return { row: existing, isNew: false }
+  }
   await assertRequester(db, ownerId, requesterId)
   await assertCapacity(db, ownerId, input.bots.length)
   const configured = await validateBotConfigurations(db, ownerId, input.bots)
   const bots: BotCreationItem[] = input.bots.map((bot, index) => ({ ...bot, itemId: nanoid(), description: bot.description ?? "", model: bot.model ?? null,
     reasoningEffort: configured[index]!.reasoningEffort, machineName: configured[index]!.machine.displayName,
     createdBot: null }))
-  const dm = await createOrGetDM(db, { userId1: ownerId, userId2: requesterId })
+  let targetChannelId: string
+  if (options?.targetChannelId) {
+    const ch = await db.select({ id: communityChannel.id }).from(communityChannel).where(
+      and(eq(communityChannel.id, options.targetChannelId), eq(communityChannel.type, "work_thread"), eq(communityChannel.creatorId, ownerId)),
+    ).limit(1)
+    if (!ch[0]) throw new BotCreationError("CHANNEL_NOT_FOUND", "Work thread not found", 404)
+    targetChannelId = ch[0].id
+  } else {
+    targetChannelId = (await createOrGetDM(db, { userId1: ownerId, userId2: requesterId })).id
+  }
   const messageId = nanoid()
-  const row: typeof requests.$inferInsert = { id: input.requestId, requesterId, ownerId, channelId: dm.id, messageId, status: "pending", bots, createdAt: new Date().toISOString(), resolvedAt: null, decisionNonce: null }
+  const row: typeof requests.$inferInsert = { id: input.requestId, requesterId, ownerId, channelId: targetChannelId, messageId, status: "pending", bots, createdAt: new Date().toISOString(), resolvedAt: null, decisionNonce: null }
   try {
-    await createMessage(db, { id: messageId, authorId: requesterId, channelId: dm.id, content: `Request to create ${bots.length} bot${bots.length === 1 ? "" : "s"}`, type: "bot_creation_request", clientNonce: `bot-creation:${input.requestId}`, extraStatements: [db.insert(requests).values(row)] })
+    await createMessage(db, { id: messageId, authorId: requesterId, authorKind: "bot", channelId: targetChannelId, content: `Request to create ${bots.length} bot${bots.length === 1 ? "" : "s"}`, type: "bot_creation_request", clientNonce: `bot-creation:${input.requestId}`, extraStatements: [db.insert(requests).values(row)] })
   } catch (error) {
     const winner = await getCreationRequest(db, input.requestId, { requesterId })
-    if (winner) return { row: winner, isNew: false }
+    if (winner) {
+      if (options?.targetChannelId && winner.channelId !== options.targetChannelId) {
+        throw new BotCreationError("REQUEST_ID_CONFLICT", "requestId already used in another channel", 409)
+      }
+      return { row: winner, isNew: false }
+    }
     throw error
   }
   return { row: (await getCreationRequest(db, input.requestId, { requesterId }))!, isNew: true }
@@ -105,7 +133,9 @@ export async function decideCreationRequest(db: Database, ownerId: string, reque
         machineName: configured[index]!.machine.displayName,
         createdBot: { id: ids[index]!, name: item.name, discriminator: salt === initialSalt ? computeDiscriminator(ids[index]!) : computeDiscriminator(`${ids[index]}:${salt}`, salt.length), image: null, avatarVersion: 0 } }))
       const validOwner = exists(db.select({ id: user.id }).from(user).where(and(eq(user.id, ownerId), eq(user.isBot, false), isNull(user.deletedAt))))
-      const validRequester = exists(db.select({ id: user.id }).from(user).where(and(eq(user.id, row.requesterId), eq(user.ownerUserId, ownerId), eq(user.isBot, true), isNull(user.deletedAt))))
+      const validRequester = row.requesterId === ownerId
+        ? validOwner
+        : exists(db.select({ id: user.id }).from(user).where(and(eq(user.id, row.requesterId), eq(user.ownerUserId, ownerId), eq(user.isBot, true), isNull(user.deletedAt))))
       const claim = db.update(requests).set({ status: "approved", bots, resolvedAt: now, decisionNonce }).where(and(pending, validOwner, validRequester)).returning({ id: requests.id })
       const claimed = exists(db.select({ id: requests.id }).from(requests).where(and(eq(requests.id, requestId), eq(requests.ownerId, ownerId), eq(requests.status, "approved"), eq(requests.decisionNonce, decisionNonce))))
       const statements = bots.flatMap((item) => {

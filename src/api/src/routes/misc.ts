@@ -1,0 +1,191 @@
+import {
+  BOT_FEEDBACK_BODY_MAX_BYTES,
+  BOT_FEEDBACK_MAX_BYTES,
+  BotFeedbackSchema,
+  DiagnosticReportIdSchema,
+  queries,
+  readBoundedJsonRequest,
+} from "@alook/shared"
+import { Hono } from "hono"
+import {
+  requireCommunityActor,
+  requireCookieHumanAuth,
+  requireHumanAuth,
+} from "../middleware/auth"
+import { getDb, getPrimaryDb } from "../services/db"
+import {
+  allowedExternalAvatarUrl,
+  fetchExternalAvatarImage,
+  projectOwnerDiagnosticReport,
+  readAnalyticsConsent,
+} from "../services/misc-domain"
+import { checkRateLimit } from "../services/rate-limit"
+import { resolveChannelRefTarget } from "../services/channel-ref-target"
+import type { AppEnv } from "../types"
+import { requireBotOrWorkThreadActor } from "./route-helpers"
+
+export const channelRefRoutes = new Hono<AppEnv>().get("/", requireHumanAuth(), async (c) => {
+  const auth = c.get("humanAuth")!
+  const ref = new URL(c.req.raw.url).searchParams.get("ref") ?? ""
+  const result = await resolveChannelRefTarget(getDb(c.env.DB), auth.userId, ref)
+  if ("error" in result) {
+    return c.json(
+      {
+        error:
+          result.error === 400
+            ? "invalid channel ref"
+            : result.error === 403
+              ? "forbidden"
+              : "not found",
+      },
+      result.error,
+    )
+  }
+  return c.json(result, 200)
+})
+
+export const shareImageRoutes = new Hono<AppEnv>().get(
+  "/avatar/:userId",
+  requireHumanAuth(),
+  async (c) => {
+    const userId = c.req.param("userId")
+    if (!userId) return c.json({ error: "missing user id" }, 400)
+    const auth = c.get("humanAuth")!
+
+    const profile = await queries.communityUserProfile.getPublicProfileForViewer(
+      getDb(c.env.DB),
+      userId,
+      auth.userId,
+    )
+    const source = profile?.image ? allowedExternalAvatarUrl(profile.image) : null
+    if (!source) return c.json({ error: "external avatar not found" }, 404)
+
+    const fetched = await fetchExternalAvatarImage(source)
+    if (!fetched.ok) return c.json({ error: fetched.error }, fetched.status)
+
+    return new Response(fetched.body, {
+      status: 200,
+      headers: {
+        "Content-Type": fetched.type,
+        "Content-Length": String(fetched.size),
+        "Cache-Control": "private, max-age=300",
+        "X-Content-Type-Options": "nosniff",
+      },
+    })
+  },
+)
+
+export const analyticsRoutes = new Hono<AppEnv>().post(
+  "/funnel-events",
+  requireCookieHumanAuth(),
+  async (c) => {
+    const auth = c.get("humanAuth")!
+    const scope = new URL(c.req.raw.url).searchParams.get("event") ?? "legacy"
+    if (scope !== "legacy" && scope !== "invited_human_joined") {
+      return c.json({ error: "invalid event scope" }, 400)
+    }
+
+    const events =
+      readAnalyticsConsent(c.req.raw.headers.get("cookie") ?? "") === "denied"
+        ? []
+        : await queries.communityFunnelAnalytics.claimPendingEvents(
+            getPrimaryDb(c.env.DB),
+            auth.userId,
+            scope,
+          )
+    return Response.json(
+      { events },
+      { status: 200, headers: { "Cache-Control": "no-store" } },
+    )
+  },
+)
+
+export const diagnosticsRoutes = new Hono<AppEnv>().get(
+  "/:reportId",
+  requireHumanAuth(),
+  async (c) => {
+    const parsedId = DiagnosticReportIdSchema.safeParse(c.req.param("reportId"))
+    if (!parsedId.success) return c.json({ error: "invalid diagnostic report id" }, 400)
+    const auth = c.get("humanAuth")!
+
+    const db = getDb(c.env.DB)
+    const ownerInput = { reportId: parsedId.data, ownerUserId: auth.userId }
+    let report = await queries.communityDiagnosticReport.getDiagnosticReportForOwner(db, ownerInput)
+    if (!report) return c.json({ error: "diagnostic report not found" }, 404)
+
+    const nowMs = Date.now()
+    if (report.status === "pending" && report.deadlineAt <= nowMs) {
+      const timedOut = await queries.communityDiagnosticReport.timeoutPendingDiagnosticReport(db, {
+        ...ownerInput,
+        nowMs,
+      })
+      report =
+        timedOut
+        ?? (await queries.communityDiagnosticReport.getDiagnosticReportForOwner(db, ownerInput))
+      if (!report) return c.json({ error: "diagnostic report not found" }, 404)
+    }
+
+    return c.json({ report: projectOwnerDiagnosticReport(report, nowMs) }, 200)
+  },
+)
+
+export const platformRoutes = new Hono<AppEnv>().post(
+  "/feedback",
+  requireCommunityActor({ allowWorkThreadMachine: true }),
+  async (c) => {
+    const gate = requireBotOrWorkThreadActor(c.get("actor")!)
+    if (!gate.ok) return gate.response
+
+    const rate = await checkRateLimit(c.env, "community:feedback", gate.actor.ownerUserId)
+    if (!rate.allowed) {
+      return Response.json(
+        {
+          error: "Feedback limit reached (10 submissions per owner per hour)",
+          code: "RATE_LIMIT_EXCEEDED",
+          hint: `Try again in ${rate.retryAfterSec} seconds.`,
+        },
+        { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } },
+      )
+    }
+
+    const raw = await readBoundedJsonRequest(c.req.raw, BOT_FEEDBACK_BODY_MAX_BYTES)
+    if (!raw.ok && raw.reason === "oversized") {
+      return c.json(
+        { error: "Feedback request is too large", code: "REQUEST_TOO_LARGE" },
+        413,
+      )
+    }
+    if (
+      raw.ok
+      && typeof raw.value === "object"
+      && raw.value !== null
+      && "text" in raw.value
+      && typeof raw.value.text === "string"
+      && new TextEncoder().encode(raw.value.text).byteLength > BOT_FEEDBACK_MAX_BYTES
+    ) {
+      return c.json(
+        { error: "Feedback must be at most 10 KiB of UTF-8 text", code: "FEEDBACK_TOO_LARGE" },
+        413,
+      )
+    }
+
+    const parsed = BotFeedbackSchema.safeParse(raw.ok ? raw.value : null)
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: "Provide non-empty feedback text only (max 10 KiB UTF-8)",
+          code: "INVALID_FEEDBACK",
+        },
+        400,
+      )
+    }
+
+    const result = await queries.communityFeedback.submitFeedback(
+      getPrimaryDb(c.env.DB),
+      gate.actor.ownerUserId,
+      gate.actor.userId,
+      parsed.data,
+    )
+    return c.json({ kind: "bot_feedback", createdAt: result.createdAt }, 201)
+  },
+)

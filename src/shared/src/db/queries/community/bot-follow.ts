@@ -103,6 +103,7 @@ export async function listBotChannelFollowsForMachine(
     type: communityChannel.type,
     serverId: communityChannel.serverId,
     parentChannelId: communityChannel.parentChannelId,
+    creatorId: communityChannel.creatorId,
   };
   const chunkedIn = <T>(
     ids: string[],
@@ -462,6 +463,7 @@ export async function listFollowingBotsForChannel(
     type: communityChannel.type,
     serverId: communityChannel.serverId,
     parentChannelId: communityChannel.parentChannelId,
+    creatorId: communityChannel.creatorId,
   };
   const rows = await db
     .select({
@@ -527,6 +529,7 @@ export async function listFollowingBotsForServer(
     type: communityChannel.type,
     serverId: communityChannel.serverId,
     parentChannelId: communityChannel.parentChannelId,
+    creatorId: communityChannel.creatorId,
   };
   return db
     .select({
@@ -608,6 +611,7 @@ export async function listFollowingBotsForUserDms(
             type: communityChannel.type,
             serverId: communityChannel.serverId,
             parentChannelId: communityChannel.parentChannelId,
+            creatorId: communityChannel.creatorId,
           }),
           or(
             ne(communityChannel.type, "dm"),
@@ -645,6 +649,7 @@ export async function listFollowingBotsForUserDms(
             type: communityChannel.type,
             serverId: communityChannel.serverId,
             parentChannelId: communityChannel.parentChannelId,
+            creatorId: communityChannel.creatorId,
           }),
         ),
       ),

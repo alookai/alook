@@ -57,7 +57,7 @@ import tn from "@/components/brand/technostalgia-community"
 import { useTheme } from "next-themes"
 import { PaperStickerSpecimen } from "./paper-sticker-specimen"
 import { BlogReadingSpecimen } from "./blog-reading-specimen"
-import { AppComponents, FeatureMessages } from "./app-components"
+import { AppComponents, FeatureMessages, WorkTurnBlocksSpecimen } from "./app-components"
 import { AppSettingsSpecimens } from "./app-settings"
 import { AppBotsSpecimens } from "./app-bots"
 import { AppPeopleSpecimens } from "./app-people"
@@ -732,6 +732,10 @@ export function BrandVisual() {
           />
           <p className={s.hint}>Then each part on its own, with every state.</p>
           <AppComponents />
+        </Section>
+
+        <Section title="Work threads" note="Work turns, tool calls, and live states">
+          <WorkTurnBlocksSpecimen />
         </Section>
 
         <Section title="Settings">

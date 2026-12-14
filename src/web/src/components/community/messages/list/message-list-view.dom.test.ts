@@ -447,4 +447,15 @@ describe("renderMessageListView", () => {
     expect(renderRows).toHaveBeenCalledOnce()
   })
 
+  it("keeps flex-col bottom anchoring by default and switches ScrollAreaContent to block flow when alignTop is true", () => {
+    const renderRows = () => React.createElement("virtual-rows")
+    const view = render(renderMessageListView(props(), controller(), renderRows))
+    const content = view.container.querySelector("[data-message-list-content]")!
+    expect(content).toHaveClass("flex", "min-h-full", "flex-col")
+
+    view.rerender(renderMessageListView(props({ alignTop: true }), controller(), renderRows))
+    expect(content).toHaveClass("min-h-full")
+    expect(content).not.toHaveClass("flex", "flex-col")
+  })
+
 })

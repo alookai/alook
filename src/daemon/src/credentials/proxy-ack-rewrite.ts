@@ -136,7 +136,7 @@ export async function prepareRequestBodyAndAckState(params: {
       return { handled: true };
     }
     if (res.destroyed) return { handled: true };
-  } else if (piiProxy && matched?.spec.requestTransform === "piiAttachmentUpload") {
+  } else if (piiProxy && !reg.workThread && matched?.spec.requestTransform === "piiAttachmentUpload") {
     try {
       const filtered = await filterPiiAttachmentUploadRequest(req, reg.agentId, piiProxy);
       if (filtered.kind === "buffered") {

@@ -11,6 +11,7 @@ import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js
 import { WsControlChannel } from "../server/ws-control-channel.js";
 import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.js";
 import { createDaemonLocalCloneRuntime } from "../clones/daemon-runtime.js";
+import { WorkThreadManager } from "../work-threads/index.js";
 import { createDaemonBotSync } from "./daemon-bot-sync.js";
 import { createDaemonFollowSync } from "./daemon-follow-sync.js";
 import {
@@ -76,6 +77,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   let router: AgentRouter | null = null;
   let brokerRef: CredentialBroker | null = null;
   let localClonesRef: ReturnType<typeof createDaemonLocalCloneRuntime> | null = null;
+  let workThreadsRef: WorkThreadManager | null = null;
 
   const telemetry = createDaemonTelemetry({
     opts,
@@ -86,6 +88,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getLocalClones: () => localClonesRef?.runtime ?? null,
     getChannel: () => channelRef,
     getRouter: () => router,
+    getWorkThreads: () => workThreadsRef,
   });
 
   const localPiiStore = new PiiStore(opts.fsmTraceDir ?? workingDirectoryBase);
@@ -264,6 +267,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
 
   const localServices = createDaemonLocalServices({
     machineId: opts.machineId,
+    ownerUserId: opts.ownerUserId,
     localMachineService,
     localClones: localClones.runtime,
     localPiiStore,
@@ -278,6 +282,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getManager: () => managerRef,
     getRouter: () => router,
     getChannel: () => channelRef,
+    getWorkThreads: () => workThreadsRef,
     emitBotAuditEvent,
   });
 
@@ -290,6 +295,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       log,
       getManager: () => managerRef,
       getChannel: () => channelRef,
+      getWorkThreads: () => workThreadsRef,
       emitBotAuditEvent,
     }),
   );
@@ -375,6 +381,28 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     statusFilePath: opts.statusFilePath,
   });
 
+  const workThreads = new WorkThreadManager({
+    cliCredential: {
+      broker,
+      proxyUrl: proxy.url,
+      machineKey: opts.machineKey,
+      agentCliPath: resolvedCliPath ?? opts.agentCliPath,
+    },
+    sendFrame: (frame) => {
+      channelRef?.reportWorkFrame(frame);
+    },
+    isRuntimeHealthy: (backend) => (router ? router.isRuntimeHealthy(backend) : true),
+    openSession: opts.workThreadOpenSession,
+    onActivityChange: (channelId, active, attribution) => {
+      selfSleepScheduler?.observeAgentActivity(`work:${channelId}`, active);
+      telemetry.observeWorkThreadActivity(channelId, active, attribution);
+    },
+    onTokenUsage: telemetry.recordWorkThreadTokenUsage,
+    logger: log.child("work-threads"),
+  });
+  workThreadsRef = workThreads;
+  channel.onWorkReconcile(() => workThreads.buildReconcileFrame());
+
   router = createDaemonRouter({
     opts,
     manager,
@@ -390,6 +418,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     opts,
     channel,
     imConnectorManager,
+    workThreads,
     localPiiStore,
     inboxAckBeacons,
     selfSleepScheduler,
@@ -403,6 +432,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getLocalClones: () => localClonesRef,
     invalidateAgentUnreadBoundary,
     refreshMachineQuotas: telemetry.refreshMachineQuotas,
+    onWorkThreadUsageResync: () => {
+      telemetry.resetWorkThreadUsageSync();
+      telemetry.reportWorkThreadUsage();
+    },
   });
 
   telemetry.startQuotaRefreshTimer();
@@ -430,7 +463,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       stopPromise = Promise.resolve().then(async () => {
         try {
           try { await telemetry.activeRuntimeTracker.flushAll(); } catch (error) { failures.push(error); }
+          try { await telemetry.workThreadActiveRuntimeTracker.flushAll(); } catch (error) { failures.push(error); }
           try { imConnectorManager.stopAll(); } catch (error) { failures.push(error); }
+          try { await workThreads.closeAll(); } catch (error) { failures.push(error); }
           try { await localPiiStore.close(); } catch (error) { failures.push(error); }
           try { await localBridge?.close(); } catch (error) { failures.push(error); }
           try { await localClones.runtime.closeAll(); } catch (error) { failures.push(error); }
@@ -444,6 +479,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         if (failures.length) throw new AggregateError(failures, "Daemon shutdown did not complete cleanly");
       });
       manager.beginShutdown();
+      workThreads.beginShutdown();
       selfSleepScheduler?.stop();
       followSync.stop();
       telemetry.stopAllActivityReasserts();

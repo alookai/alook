@@ -1,5 +1,5 @@
 import { advanceReadStateRevisionsForUsersBuilder } from "./community/read-state-revision";
-import { and, eq, exists, inArray, isNull, isNotNull, notExists, or, sql } from "drizzle-orm"
+import { and, eq, exists, inArray, isNull, isNotNull, notExists, or, sql, type SQLWrapper } from "drizzle-orm"
 import { sqliteTable, text } from "drizzle-orm/sqlite-core"
 import {
   account,
@@ -158,6 +158,7 @@ export async function getAccountDeletionSnapshot(
     .where(or(
       inArray(communityChannel.serverId, ownedServerIdsQuery),
       inArray(communityChannel.parentMessageId, authoredMessageIdsQuery),
+      and(eq(communityChannel.type, "work_thread"), inArray(communityChannel.creatorId, identitiesQuery)),
     ))
   const doomedMessageIdsQuery = db
     .select({ id: communityMessage.id })
@@ -268,6 +269,15 @@ export async function getAccountDeletionSnapshot(
   }
 }
 
+function deleteWorkThreadChannelsBuilder(
+  db: Database,
+  identitiesQuery: SQLWrapper,
+) {
+  return db
+    .delete(communityChannel)
+    .where(and(eq(communityChannel.type, "work_thread"), inArray(communityChannel.creatorId, identitiesQuery)))
+}
+
 export async function deleteAccountRows(
   db: Database,
   snapshot: AccountDeletionSnapshot,
@@ -361,6 +371,7 @@ export async function deleteAccountRows(
       )]
       : []),
     db.delete(communityServer).where(inArray(communityServer.ownerId, identitiesQuery)),
+    deleteWorkThreadChannelsBuilder(db, identitiesQuery),
     db.delete(communityAttachment).where(and(
       inArray(communityAttachment.uploaderId, identitiesQuery),
       notExists(db.select({ id: communityMessageAttachment.messageId })

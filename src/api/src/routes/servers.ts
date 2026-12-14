@@ -1,18 +1,20 @@
 import { Hono } from "hono"
-import { requireCommunityActor } from "../middleware/auth"
-import { getDb } from "../services/db"
-import { listBotServerChannels } from "../services/list-channels"
 import type { AppEnv } from "../types"
+import { serverChannelsAndCategoriesRoutes } from "./servers/channels-and-categories"
+import { serverCoreRoutes } from "./servers/core"
+import { serverInvitesAndIconRoutes } from "./servers/invites-and-icon"
+import { serverMembersAndBansRoutes } from "./servers/members-and-bans"
+import {
+  serverPreferencesAndOnboardRoutes,
+  serverSetupRequestRoutes,
+} from "./servers/preferences-and-setup"
+import { serverPresenceRoutes } from "./servers/presence"
 
-export const serversRoutes = new Hono<AppEnv>().get(
-  "/channels",
-  requireCommunityActor({ allowInactiveBot: true }),
-  async (c) => {
-    const actor = c.get("actor")!
-    if (actor.kind !== "bot") {
-      return c.json({ error: "not found" }, 404)
-    }
-    const summary = await listBotServerChannels(getDb(c.env.DB), actor.userId)
-    return c.json(summary, 200)
-  },
-)
+export const serversRoutes = new Hono<AppEnv>()
+  .route("/", serverSetupRequestRoutes)
+  .route("/", serverCoreRoutes)
+  .route("/", serverChannelsAndCategoriesRoutes)
+  .route("/", serverMembersAndBansRoutes)
+  .route("/", serverInvitesAndIconRoutes)
+  .route("/", serverPreferencesAndOnboardRoutes)
+  .route("/", serverPresenceRoutes)

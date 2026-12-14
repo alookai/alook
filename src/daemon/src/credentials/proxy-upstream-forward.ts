@@ -1,8 +1,10 @@
 import {
+  COMMUNITY_BOT_ACTOR_HEADER,
   LOCAL_MACHINE_ID_HEADER,
   PII_ATTACHMENT_FILTERED_HEADER,
   PII_ATTACHMENT_FILTERS_HEADER,
 } from "@alook/shared";
+import { WORK_THREAD_HEADER } from "@alook/shared/community-cli-contract";
 import type * as http from "http";
 import type * as https from "https";
 import type { URL } from "url";
@@ -69,6 +71,7 @@ export interface ForwardProxyRequestParams {
   pullSendAlignmentGuard: PullSendAlignmentGuard;
   onPull: CredentialProxyOptions["onInboxPullResponse"];
   onPullSettled: CredentialProxyOptions["onInboxPullSettled"];
+  onWorkThreadAttachmentUploaded?: CredentialProxyOptions["onWorkThreadAttachmentUploaded"];
   pendingPullObservations: Map<ReturnType<typeof setImmediate>, () => void>;
   reportInboxPullObservationError: (failure: InboxPullObservationFailure) => void;
   appendLocalInboxPull?: (cloudCount: number) => {
@@ -116,6 +119,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     pullSendAlignmentGuard,
     onPull,
     onPullSettled,
+    onWorkThreadAttachmentUploaded,
     pendingPullObservations,
     reportInboxPullObservationError,
     appendLocalInboxPull,
@@ -164,8 +168,17 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   if (declaredResponseTransforms.includes("ingestLocalWakes") && selfMachineId && wakeIngress) {
     responseTransforms.push(createIngestLocalWakesTransform({ wakeIngress, recordLocalWakeError }));
   }
+  if (reg.workThread && matched?.spec.id === "channels.attachments.upload" && onWorkThreadAttachmentUploaded) {
+    const workChannelId = reg.workThread.channelId;
+    responseTransforms.push((ctx) => {
+      const attachmentId = typeof ctx.body.id === "string" ? ctx.body.id.trim() : "";
+      if (attachmentId) {
+        onWorkThreadAttachmentUploaded(workChannelId, attachmentId);
+      }
+    });
+  }
 
-  const uploadCapture = createSelfUploadCapture(req, observer, selfUploads);
+  const uploadCapture = createSelfUploadCapture(req, reg.workThread ? undefined : observer, selfUploads);
   if (filteredBody) {
     uploadCapture.setBufferedBody(filteredBody, filteredContentType);
   }
@@ -183,10 +196,17 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   delete outHeaders["keep-alive"];
   delete outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()];
   delete outHeaders["x-alook-shell-ppid"];
+  delete outHeaders[WORK_THREAD_HEADER.toLowerCase()];
+  delete outHeaders[COMMUNITY_BOT_ACTOR_HEADER.toLowerCase()];
   delete outHeaders[PII_ATTACHMENT_FILTERS_HEADER];
   delete outHeaders[PII_ATTACHMENT_FILTERED_HEADER];
   outHeaders["authorization"] = `Bearer ${reg.runnerKey}`;
-  outHeaders[broker.headerNames.agentId.toLowerCase()] = reg.agentId;
+  if (reg.workThread) {
+    delete outHeaders[broker.headerNames.agentId.toLowerCase()];
+    outHeaders[WORK_THREAD_HEADER.toLowerCase()] = reg.workThread.channelId;
+  } else {
+    outHeaders[broker.headerNames.agentId.toLowerCase()] = reg.agentId;
+  }
   outHeaders[broker.headerNames.client.toLowerCase()] = broker.clientLabel;
   outHeaders[broker.headerNames.capabilities.toLowerCase()] = [...reg.capabilities].join(",");
   if (isCommunitySend && selfMachineId) {

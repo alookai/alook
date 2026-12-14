@@ -6,6 +6,7 @@ import { syncWorkspaceGuides } from "../drivers/workspace-guides.js";
 import type { Logger } from "../logger.js";
 import { createDaemonAgentDriverHost } from "../manager/agent-driver-host.js";
 import type { SessionFactory } from "../manager/index.js";
+import type { OpenWorkSessionFn } from "../work-threads/index.js";
 import { isActivelyWorking, type AgentState } from "../manager/manager-policy.js";
 import { toAgentBackendSelection, type RuntimeConfig } from "../runtime-config.js";
 import type { RotatingFileSink } from "../util/rotating-file-sink.js";
@@ -66,6 +67,8 @@ export type DaemonWebSocketFactory = (url: string, headers: Record<string, strin
 export interface CreateDaemonOptions {
   /** Machine id for this daemon; enables `<5ms` self-machine local proxy routes when set. */
   machineId?: string;
+  /** Optional owner user id exposed on the local bridge health endpoint for multi-account guard. */
+  ownerUserId?: string;
   daemonDir?: string;
   /** Shared daemon data root (`~/.alook/daemon`) used for the OS-private local IPC bridge. */
   daemonDataDir?: string;
@@ -96,6 +99,8 @@ export interface CreateDaemonOptions {
   driverFor: (agentId: string, runtimeConfig?: RuntimeConfig) => AgentBackend;
   /** Public-session construction seam used by deterministic daemon tests. */
   sessionFactory?: SessionFactory;
+  /** Work Thread session opener override used by deterministic daemon tests. */
+  workThreadOpenSession?: OpenWorkSessionFn;
   /** Override whether `sessionFactory` executes `prepareDeliveryBatch` at dequeue time. */
   sessionSupportsBatchPreparation?: boolean;
   /** Default capability set granted to each agent's voucher. */

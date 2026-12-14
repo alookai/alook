@@ -1,0 +1,508 @@
+import {
+  isReservedServerName,
+  isServerDefaultNotificationLevel,
+  isServerOwner,
+  isServerPolicyScope,
+  isValidServerTheme,
+  MAX_SERVER_DESCRIPTION_LENGTH,
+  MAX_SERVER_NAME_LENGTH,
+  parseNameAndTag,
+  queries,
+  slugify,
+  withD1Retry,
+  WS_EVENTS,
+  type ServerCapability,
+  type ServerDefaultNotificationLevel,
+  type ServerPolicyScope,
+} from "@alook/shared"
+import { Hono } from "hono"
+import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { getDb, getPrimaryDb } from "../../services/db"
+import {
+  broadcastDeliveriesSafe,
+  broadcastToUserSafe,
+  fanOutToChannel,
+  fanOutToServerMembers,
+  fanOutToUsers,
+  publishServerMemberLeaves,
+} from "../../services/fanout"
+import { withIdempotency } from "../../services/idempotency"
+import { listBotServerChannels, serverIconUrl } from "../../services/list-channels"
+import { isOwnedServerIconKey, scheduleCommunityMediaCleanup } from "../../services/media-cleanup"
+import {
+  requireServerCapabilities,
+  requireServerCapability,
+  requireServerMember,
+} from "../../services/permissions"
+import { createServerForUser } from "../../services/server-domain"
+import type { AppEnv } from "../../types"
+import {
+  makeFanoutDeps,
+  parseJsonBody,
+  rejectBotResponse,
+  runBoundedTasks,
+  tryGetExecutionCtx,
+} from "../route-helpers"
+
+const REF_PLACEHOLDER_ID = "resolve"
+
+export const serverCoreRoutes = new Hono<AppEnv>()
+  .get("/channels", requireCommunityActor({ allowInactiveBot: true }), async (c) => {
+    const actor = c.get("actor")!
+    if (actor.kind !== "bot") {
+      return c.json({ error: "not found" }, 404)
+    }
+    const summary = await listBotServerChannels(getDb(c.env.DB), actor.userId)
+    return c.json(summary, 200)
+  })
+  .get("/", requireCommunityActor(), async (c) => {
+    const actor = c.get("actor")!
+    const db = getPrimaryDb(c.env.DB)
+    if (actor.kind === "bot") {
+      const rows = await withD1Retry(
+        () => queries.communityServer.listUserServers(db, actor.userId),
+        { route: "community/servers:list" },
+      )
+      return c.json({ servers: rows.map((row) => ({ ...row, icon: serverIconUrl(row) })) }, 200)
+    }
+
+    const canPreloadSettings =
+      typeof (db as unknown as { select?: unknown })?.select === "function"
+      && typeof queries.communityNotificationEligibility?.loadUserNotificationSettingLookup
+        === "function"
+    const [rows, allVisibleTopLevelChannels, mentionSourceRows, notificationSettings] =
+      await Promise.all([
+        withD1Retry(() => queries.communityServer.listUserServers(db, actor.userId), {
+          route: "community/servers:list",
+        }),
+        withD1Retry(
+          () => queries.communityChannel.listVisibleTopLevelChannelsForUser(db, actor.userId),
+          { route: "community/servers:visible-channels" },
+        ),
+        withD1Retry(() => queries.communityServer.listUnreadMentionSources(db, actor.userId), {
+          route: "community/servers:mention-sources",
+        }),
+        canPreloadSettings
+          ? withD1Retry(
+              () =>
+                queries.communityNotificationEligibility.loadUserNotificationSettingLookup(
+                  db,
+                  actor.userId,
+                  { includeServerDefaults: true },
+                ),
+              { route: "community/servers:notification-settings" },
+            )
+          : Promise.resolve(undefined),
+      ])
+    const servers = rows.map((row) => ({ ...row, icon: serverIconUrl(row) }))
+    const serverIdSet = new Set(rows.map((row) => row.id))
+    const visibleTopLevelChannels = allVisibleTopLevelChannels.filter(
+      (ch) => ch.serverId !== null && serverIdSet.has(ch.serverId),
+    )
+    const unreadRows = await withD1Retry(
+      () =>
+        queries.communityInbox.listEligibleUnreadChannels(db, actor.userId, [], {
+          visibleTopLevelChannels,
+          ...(notificationSettings ? { settings: notificationSettings } : {}),
+        }),
+      { route: "community/servers:unread" },
+    )
+    const unreadSourcesByServer = new Map<
+      string,
+      Array<{ channelId: string; lastUnreadSeq: number }>
+    >()
+    for (const row of unreadRows) {
+      const sources = unreadSourcesByServer.get(row.serverId) ?? []
+      sources.push({ channelId: row.channelId, lastUnreadSeq: row.lastUnreadSeq })
+      unreadSourcesByServer.set(row.serverId, sources)
+    }
+    const mentionSourcesByServer = new Map<
+      string,
+      Array<{ channelId: string; count: number; lastSeq: number }>
+    >()
+    for (const row of mentionSourceRows) {
+      if (!row.serverId) continue
+      const sources = mentionSourcesByServer.get(row.serverId) ?? []
+      sources.push({ channelId: row.channelId, count: row.count, lastSeq: row.lastSeq })
+      mentionSourcesByServer.set(row.serverId, sources)
+    }
+    return c.json(
+      {
+        servers: servers.map((server) => ({
+          ...server,
+          unread: unreadSourcesByServer.has(server.id),
+          unreadSources: unreadSourcesByServer.get(server.id) ?? [],
+          mentionSources: mentionSourcesByServer.get(server.id) ?? [],
+        })),
+      },
+      200,
+    )
+  })
+  .post("/", requireCommunityActor(), async (c) => {
+    const actor = c.get("actor")!
+    const denied = rejectBotResponse(actor)
+    if (denied) return denied
+    return withIdempotency(
+      c.req.raw,
+      {
+        resolveDb: () => getPrimaryDb(c.env.DB),
+        userId: actor.userId,
+        routeScope: "/api/community/servers",
+      },
+      () => {
+        const db = getPrimaryDb(c.env.DB)
+        return createServerForUser(c.req.raw, {
+          ...makeFanoutDeps(c, db),
+          userId: actor.userId,
+        })
+      },
+    )
+  })
+  .patch("/:id", requireHumanAuth(), async (c) => {
+    const serverId = c.req.param("id")
+    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    const authUser = c.get("humanAuth")!
+    const db = getPrimaryDb(c.env.DB)
+
+    const [body, bodyErr] = await parseJsonBody<{
+      name?: unknown
+      description?: unknown
+      invitePolicy?: unknown
+      privateChannelCreatePolicy?: unknown
+      defaultNotificationLevel?: unknown
+      theme?: unknown
+    }>(c.req.raw)
+    if (bodyErr) return bodyErr
+
+    const requiredCapabilities: ServerCapability[] = []
+    if (body.name !== undefined || body.description !== undefined) {
+      requiredCapabilities.push("server.edit_profile")
+    }
+    if (
+      body.invitePolicy !== undefined
+      || body.privateChannelCreatePolicy !== undefined
+      || body.defaultNotificationLevel !== undefined
+    ) {
+      requiredCapabilities.push("server.manage_permissions")
+    }
+    if (body.theme !== undefined) {
+      requiredCapabilities.push("server.manage_theme")
+    }
+    if (requiredCapabilities.length === 0) {
+      requiredCapabilities.push("server.edit_profile")
+    }
+
+    const auth = await requireServerCapabilities(
+      db,
+      serverId,
+      authUser.userId,
+      requiredCapabilities,
+    )
+    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+
+    const changes: {
+      name?: string
+      description?: string
+      invitePolicy?: ServerPolicyScope
+      privateChannelCreatePolicy?: ServerPolicyScope
+      defaultNotificationLevel?: ServerDefaultNotificationLevel
+      theme?: string | null
+    } = {}
+    if (body.name !== undefined) {
+      if (typeof body.name !== "string") return c.json({ error: "name must be a string" }, 400)
+      const trimmed = body.name.trim()
+      if (!trimmed || trimmed.length > MAX_SERVER_NAME_LENGTH) {
+        return c.json({ error: `name must be 1-${MAX_SERVER_NAME_LENGTH} characters` }, 400)
+      }
+      const normalized = slugify(trimmed)
+      if (!normalized) return c.json({ error: "name is required" }, 400)
+      if (isReservedServerName(normalized)) {
+        return c.json({ error: `server name "${normalized}" is reserved` }, 400)
+      }
+      changes.name = normalized
+    }
+    if (body.description !== undefined) {
+      if (typeof body.description !== "string") {
+        return c.json({ error: "description must be a string" }, 400)
+      }
+      if (body.description.length > MAX_SERVER_DESCRIPTION_LENGTH) {
+        return c.json(
+          { error: `description must be ≤ ${MAX_SERVER_DESCRIPTION_LENGTH} characters` },
+          400,
+        )
+      }
+      changes.description = body.description
+    }
+    if (body.invitePolicy !== undefined) {
+      if (!isServerPolicyScope(body.invitePolicy)) {
+        return c.json({ error: "invitePolicy must be 'everyone' or 'admins_only'" }, 400)
+      }
+      changes.invitePolicy = body.invitePolicy
+    }
+    if (body.privateChannelCreatePolicy !== undefined) {
+      if (!isServerPolicyScope(body.privateChannelCreatePolicy)) {
+        return c.json(
+          { error: "privateChannelCreatePolicy must be 'everyone' or 'admins_only'" },
+          400,
+        )
+      }
+      changes.privateChannelCreatePolicy = body.privateChannelCreatePolicy
+    }
+    if (body.defaultNotificationLevel !== undefined) {
+      if (!isServerDefaultNotificationLevel(body.defaultNotificationLevel)) {
+        return c.json({ error: "defaultNotificationLevel must be 'all' or 'mentions'" }, 400)
+      }
+      changes.defaultNotificationLevel = body.defaultNotificationLevel
+    }
+    if (body.theme !== undefined) {
+      if (!isValidServerTheme(body.theme)) {
+        return c.json({ error: "theme must be null or a lowercase theme identifier" }, 400)
+      }
+      changes.theme = body.theme
+    }
+
+    if (Object.keys(changes).length === 0) {
+      return c.json({ error: "no changes provided" }, 400)
+    }
+
+    const prevDefaultNotif = auth.value.server.defaultNotificationLevel
+    const updated = await queries.communityServer.updateServer(db, serverId, changes)
+    if (!updated) return c.json({ error: "server not found" }, 404)
+
+    const fanoutDeps = makeFanoutDeps(c, db)
+    if (
+      changes.defaultNotificationLevel !== undefined
+      && changes.defaultNotificationLevel !== prevDefaultNotif
+    ) {
+      const revisions =
+        await queries.communityNotificationSetting.advanceReadStateRevisionsForServerDefaultNotificationChange(
+          db,
+          serverId,
+        )
+      if (revisions.length > 0) {
+        await broadcastDeliveriesSafe(
+          fanoutDeps,
+          revisions.map((revision) => ({
+            userId: revision.userId,
+            event: {
+              type: WS_EVENTS.READ_STATE_ADVANCED,
+              revision: revision.revision,
+              inboxChanged: true,
+            },
+          })),
+        )
+      }
+    }
+
+    void fanOutToServerMembers(fanoutDeps, serverId, {
+      type: WS_EVENTS.SERVER_UPDATE,
+      serverId,
+      changes,
+    })
+
+    return c.json(updated, 200)
+  })
+  .delete("/:id", requireHumanAuth(), async (c) => {
+    const serverId = c.req.param("id")
+    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    const authUser = c.get("humanAuth")!
+    const db = getPrimaryDb(c.env.DB)
+
+    const member = await queries.communityMember.getMember(db, serverId, authUser.userId)
+    if (!member) return c.json({ error: "not a member of this server" }, 403)
+    if (!isServerOwner(member.role)) {
+      return c.json({ error: "only the owner can delete the server" }, 403)
+    }
+
+    const recipients = await queries.communityMember.listMemberUserIds(db, serverId)
+    const executionCtx = tryGetExecutionCtx(c)
+    if (!executionCtx) {
+      return c.json({ error: "internal error" }, 500)
+    }
+
+    const result = await queries.communityDeleteMedia.deleteServerWithMedia(db, {
+      serverId,
+      ownerId: authUser.userId,
+    })
+    if (!result.deleted) return c.json({ error: "server not found" }, 404)
+
+    const fanoutDeps = makeFanoutDeps(c, db)
+    await broadcastDeliveriesSafe(
+      fanoutDeps,
+      result.readStateRevisions.map((revision) => ({
+        userId: revision.userId,
+        event: {
+          type: WS_EVENTS.READ_STATE_ADVANCED,
+          revision: revision.revision,
+          inboxChanged: true,
+        },
+      })),
+    )
+
+    const mediaKeys =
+      result.iconKey && isOwnedServerIconKey(result.iconKey, serverId) ? [result.iconKey] : []
+    if (mediaKeys.length > 0) {
+      scheduleCommunityMediaCleanup(c.env.COMMUNITY_MEDIA, executionCtx, {
+        db,
+        keys: mediaKeys,
+        warning: {
+          event: "community_server_media_cleanup_failed",
+          fields: { serverId },
+        },
+      })
+    }
+
+    await Promise.all([
+      fanOutToUsers(fanoutDeps, recipients, {
+        type: WS_EVENTS.SERVER_DELETE,
+        serverId,
+      }),
+      fanOutToUsers(fanoutDeps, recipients, {
+        type: WS_EVENTS.SERVER_RAIL_CHANGED,
+      }),
+    ])
+
+    return c.body(null, 204)
+  })
+  .post("/:id/leave", requireCommunityActor({ allowInactiveBot: true }), async (c) => {
+    const pathServerId = c.req.param("id")
+    if (!pathServerId) return c.json({ error: "missing server id" }, 400)
+    const actor = c.get("actor")!
+    const db = getPrimaryDb(c.env.DB)
+    const userId = actor.userId
+    let serverId = pathServerId
+
+    if (actor.kind === "bot") {
+      if (pathServerId !== REF_PLACEHOLDER_ID) {
+        return c.json({ error: "bots must leave a server by handle" }, 403)
+      }
+      const serverRef = c.req.query("server")
+      if (!serverRef) return c.json({ error: "missing server query param" }, 400)
+      if (!parseNameAndTag(serverRef)) {
+        return c.json({ error: "invalid server handle, expected name#0042" }, 400)
+      }
+      const servers = await queries.communityServer.resolveServerByNameForMember(
+        db,
+        userId,
+        serverRef,
+      )
+      if (servers.length === 0) return c.json({ error: `server not found: ${serverRef}` }, 404)
+      serverId = servers[0]!.id
+    }
+
+    const auth = await requireServerMember(db, serverId, userId)
+    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+    const member = auth.value
+
+    if (isServerOwner(member.role)) {
+      return c.json({ error: "owner cannot leave the server, delete it instead" }, 400)
+    }
+
+    const botIdsToCascade = await queries.communityMember.listOwnerBotsInServer(
+      db,
+      serverId,
+      userId,
+    )
+    const removed = await queries.communityMember.removeMemberAndOwnerBots(
+      db,
+      member.id,
+      serverId,
+      userId,
+      botIdsToCascade,
+    )
+    if (!removed) return c.json({ error: "member not found" }, 404)
+
+    const updatedAt = new Date().toISOString()
+    const removedFollows = removed.removedBotFollows ?? []
+    const fanoutDeps = makeFanoutDeps(c, db)
+    await runBoundedTasks([
+      () => publishServerMemberLeaves(fanoutDeps, serverId, [userId, ...botIdsToCascade]),
+      ...(actor.kind === "human"
+        ? [() => broadcastToUserSafe(fanoutDeps, userId, { type: WS_EVENTS.SERVER_RAIL_CHANGED })]
+        : []),
+      ...removedFollows.map(
+        (follow) => () =>
+          fanOutToChannel(fanoutDeps, follow.channelId, {
+            type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+            channelId: follow.channelId,
+            serverId: follow.serverId,
+            botId: follow.botId,
+            state: "unfollowed",
+            updatedAt,
+          }),
+      ),
+    ])
+
+    return c.body(null, 204)
+  })
+  .post("/:id/transfer-ownership", requireHumanAuth(), async (c) => {
+    const serverId = c.req.param("id")
+    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    const authUser = c.get("humanAuth")!
+    const db = getPrimaryDb(c.env.DB)
+
+    const auth = await requireServerCapability(
+      db,
+      serverId,
+      authUser.userId,
+      "server.transfer_ownership",
+    )
+    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+
+    const [body, bodyErr] = await parseJsonBody<{ targetUserId?: unknown }>(c.req.raw)
+    if (bodyErr) return bodyErr
+    const targetUserId = typeof body.targetUserId === "string" ? body.targetUserId.trim() : ""
+    if (!targetUserId) return c.json({ error: "targetUserId is required" }, 400)
+
+    const result = await queries.communityServer.transferServerOwnership(db, {
+      serverId,
+      currentOwnerId: authUser.userId,
+      targetUserId,
+    })
+    if (!result.ok) {
+      switch (result.reason) {
+        case "not_found":
+          return c.json({ error: "server not found" }, 404)
+        case "not_owner":
+          return c.json({ error: "only the server owner can transfer ownership" }, 403)
+        case "same_user":
+          return c.json({ error: "cannot transfer ownership to yourself" }, 400)
+        case "target_not_member":
+          return c.json({ error: "target user is not a member of this server" }, 400)
+        case "target_is_bot":
+          return c.json({ error: "cannot transfer ownership to a bot" }, 400)
+      }
+    }
+
+    const fanoutDeps = makeFanoutDeps(c, db)
+    await Promise.all([
+      fanOutToServerMembers(fanoutDeps, serverId, {
+        type: WS_EVENTS.SERVER_UPDATE,
+        serverId,
+        changes: { ownerId: targetUserId },
+      }),
+      fanOutToServerMembers(fanoutDeps, serverId, {
+        type: WS_EVENTS.MEMBER_UPDATE,
+        serverId,
+        memberId: result.newOwnerMember.id,
+        userId: result.newOwnerMember.userId,
+        changes: { role: "owner" },
+      }),
+      fanOutToServerMembers(fanoutDeps, serverId, {
+        type: WS_EVENTS.MEMBER_UPDATE,
+        serverId,
+        memberId: result.oldOwnerMember.id,
+        userId: result.oldOwnerMember.userId,
+        changes: { role: "admin" },
+      }),
+    ])
+
+    return c.json(
+      {
+        server: result.server,
+        oldOwnerMember: result.oldOwnerMember,
+        newOwnerMember: result.newOwnerMember,
+      },
+      200,
+    )
+  })

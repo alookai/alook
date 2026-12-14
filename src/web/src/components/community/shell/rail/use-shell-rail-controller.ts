@@ -24,6 +24,7 @@ import {
 } from "@/hooks/community/mutations"
 import { getLastChannel, resolveCommunityLandingHref } from "@/lib/community/navigation/last-channel"
 import { getLastMeLeaf } from "@/lib/community/navigation/last-me-location"
+import { getLastWorkThreadId, resolveWorkThreadsLandingHref } from "@/lib/community/navigation/last-work-thread"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import { resolveServerRailOverlayAction } from "./server-rail-actions"
 import type { ShellFrameProps } from "../shell-frame-types"
@@ -105,7 +106,7 @@ export function useShellRailController({
     [projectedActiveServerId, servers],
   )
 
-  const { homeHref, serverHrefs } = useCommunityRailHrefs(servers, breakpoint)
+  const { homeHref, threadsHref, serverHrefs } = useCommunityRailHrefs(servers, breakpoint)
   const serverDestination = useCallback((id: string) => {
     return communityServerLandingHref(communityDb, id, getLastChannel(id), breakpoint)
   }, [breakpoint, communityDb])
@@ -120,6 +121,13 @@ export function useShellRailController({
   const onHome = useCallback(() => {
     navigation.push(homeDestination())
   }, [homeDestination, navigation])
+  const threadsDestination = useCallback(
+    () => resolveWorkThreadsLandingHref({ lastThreadId: getLastWorkThreadId(), breakpoint }),
+    [breakpoint],
+  )
+  const onThreads = useCallback(() => {
+    navigation.push(threadsDestination())
+  }, [navigation, threadsDestination])
   const onOpenMachines = useCallback(() => {
     navigation.push("/c/me/machines")
   }, [navigation])
@@ -224,6 +232,7 @@ export function useShellRailController({
     railProps: {
       servers: railServers,
       homeHref,
+      threadsHref,
       serverHrefs,
       folders,
       topOrder: foldersQuery.topOrder,
@@ -232,6 +241,7 @@ export function useShellRailController({
       serversLoading,
       view: projectedView,
       onHome,
+      onThreads,
       onServerNavigate,
       onCreateServer,
       onLeaveServer: hasLiveServers ? onLeaveServer : undefined,

@@ -1,0 +1,255 @@
+import {
+  canonicalCommunityUserImage,
+  COMMUNITY_CONTRACT_HEADER,
+  COMMUNITY_RESOURCE_CONTRACT_VERSION,
+  communityChannelResourceFromStorage,
+  communityReadSchemas,
+  isDmRef,
+  NOTIFICATION_LEVEL_VALUES,
+  WS_EVENTS,
+  type CommunityAccessDecision,
+  type CommunityContract,
+  type Database,
+  type queries,
+} from "@alook/shared"
+import type { Context } from "hono"
+import type { ApiExecutionContextLike } from "../services/broadcast"
+import { broadcastToUserSafe, type ApiFanoutDeps } from "../services/fanout"
+import type { ApiDispatchDeps } from "../services/message-dispatcher"
+import type { ApiMessageSendDeps } from "../services/message-send"
+import { resolveTargetForMember } from "../services/resolve-ref"
+import type {
+  ApiBotActor,
+  ApiBotOrWorkThreadActor,
+  ApiCommunityActor,
+  AppEnv,
+} from "../types"
+
+const REF_PLACEHOLDER_ID = "resolve"
+
+export function tryGetExecutionCtx(c: Context<AppEnv>): ApiExecutionContextLike | undefined {
+  try {
+    return c.executionCtx
+  } catch {
+    return undefined
+  }
+}
+
+export async function parseJsonBody<T = Record<string, unknown>>(
+  req: Request,
+  errorMessage = "invalid request body",
+): Promise<[T, null] | [null, Response]> {
+  try {
+    return [(await req.json()) as T, null]
+  } catch {
+    return [null, Response.json({ error: errorMessage }, { status: 400 })]
+  }
+}
+
+export function rejectBotResponse(actor: ApiCommunityActor): Response | null {
+  if (actor.kind === "bot" || actor.kind === "work_thread_machine") {
+    return Response.json({ error: "forbidden: not available to bots" }, { status: 403 })
+  }
+  return null
+}
+
+export function requireBotOrWorkThreadActor(
+  actor: ApiCommunityActor,
+): { ok: true; actor: ApiBotOrWorkThreadActor } | { ok: false; response: Response } {
+  if (actor.kind === "bot" || actor.kind === "work_thread_machine") {
+    return { ok: true, actor }
+  }
+  return {
+    ok: false,
+    response: Response.json({ error: "forbidden: bot or work thread required" }, { status: 403 }),
+  }
+}
+
+export function requireBotActor(
+  actor: ApiCommunityActor,
+): { ok: true; bot: ApiBotActor } | { ok: false; response: Response } {
+  if (actor.kind !== "bot") {
+    return {
+      ok: false,
+      response: Response.json({ error: "forbidden: bot-only endpoint" }, { status: 403 }),
+    }
+  }
+  return { ok: true, bot: actor }
+}
+
+export function makeFanoutDeps(c: Context<AppEnv>, db: Database): ApiFanoutDeps {
+  return {
+    db,
+    env: c.env,
+    executionCtx: tryGetExecutionCtx(c),
+  }
+}
+
+export function makeDispatchDeps(c: Context<AppEnv>, db: Database): ApiDispatchDeps {
+  return {
+    db,
+    env: c.env,
+    executionCtx: tryGetExecutionCtx(c),
+  }
+}
+
+export function makeMessageSendDeps(c: Context<AppEnv>, db: Database): ApiMessageSendDeps {
+  return {
+    db,
+    env: c.env,
+    executionCtx: tryGetExecutionCtx(c),
+  }
+}
+
+export function writeCommunityContractJson(
+  data: unknown,
+  contract: CommunityContract = COMMUNITY_RESOURCE_CONTRACT_VERSION,
+  status = 200,
+): Response {
+  return Response.json(data, {
+    status,
+    headers: { [COMMUNITY_CONTRACT_HEADER]: String(contract) },
+  })
+}
+
+export function writeCommunityChannelRead(
+  channelId: string,
+  channel: unknown,
+  access?: Omit<CommunityAccessDecision, "channelId">,
+  contract: CommunityContract = COMMUNITY_RESOURCE_CONTRACT_VERSION,
+): Response {
+  const normalized = communityChannelResourceFromStorage(channel)
+  if (normalized.id !== channelId) throw new Error("Channel resource id mismatch")
+  return writeCommunityContractJson(
+    communityReadSchemas(contract).channel.parse({
+      contractVersion: contract,
+      channelId,
+      channel: normalized,
+      ...(access ? { access: { channelId, ...access } } : {}),
+    }),
+    contract,
+  )
+}
+
+export async function resolveChannelLeaveTarget(
+  db: Database,
+  url: URL,
+  actor: { kind: "human" | "bot"; userId: string },
+  pathChannelId: string | undefined,
+  pathTargetUserId: string | undefined,
+): Promise<[{ channelId: string; targetUserId: string }, null] | [null, Response]> {
+  if (!pathChannelId || !pathTargetUserId) {
+    return [null, Response.json({ error: "missing params" }, { status: 400 })]
+  }
+  if (actor.kind !== "bot") {
+    return [{ channelId: pathChannelId, targetUserId: pathTargetUserId }, null]
+  }
+  if (pathChannelId !== REF_PLACEHOLDER_ID || pathTargetUserId !== "self") {
+    return [
+      null,
+      Response.json({ error: "bots may only leave themselves by channel ref" }, { status: 403 }),
+    ]
+  }
+  const ref = url.searchParams.get("ref")
+  if (!ref) return [null, Response.json({ error: "channel ref required" }, { status: 400 })]
+  if (isDmRef(ref)) return [null, Response.json({ error: "DMs cannot be left" }, { status: 400 })]
+  const resolved = await resolveTargetForMember(db, actor.userId, ref, {
+    createDmIfMissing: false,
+    createThreadIfMissing: false,
+    callerKind: "bot",
+  })
+  if ("error" in resolved) {
+    return [null, Response.json({ error: resolved.message }, { status: resolved.error })]
+  }
+  if (resolved.kind === "dm") {
+    return [null, Response.json({ error: "DMs cannot be left" }, { status: 400 })]
+  }
+  return [{ channelId: resolved.channelId, targetUserId: actor.userId }, null]
+}
+
+export async function runBoundedTasks(
+  tasks: ReadonlyArray<() => Promise<unknown>>,
+  maxConcurrency = 6,
+): Promise<void> {
+  if (tasks.length === 0) return
+  let next = 0
+  const workers = Array.from({ length: Math.min(maxConcurrency, tasks.length) }, async () => {
+    while (next < tasks.length) {
+      const index = next++
+      await tasks[index]!()
+    }
+  })
+  await Promise.all(workers)
+}
+
+export type ApiFollowingBotChannelRow =
+  queries.communityBotFollow.FollowingBotPublicProfileRow & {
+    channelId: string
+    followUpdatedAt: string
+  }
+
+export function formatFollowingBotsByChannel(rows: readonly ApiFollowingBotChannelRow[]): {
+  channels: Record<
+    string,
+    Array<{
+      id: string
+      name: string
+      discriminator: string
+      avatar: string | null
+      lastActivityAt: string
+    }>
+  >
+} {
+  const channels: Record<
+    string,
+    Array<{
+      id: string
+      name: string
+      discriminator: string
+      avatar: string | null
+      lastActivityAt: string
+    }>
+  > = {}
+  for (const row of rows) {
+    const list = channels[row.channelId] ?? (channels[row.channelId] = [])
+    list.push({
+      id: row.id,
+      name: row.name,
+      discriminator: row.discriminator,
+      avatar: canonicalCommunityUserImage(row.id, row.image, row.avatarVersion),
+      lastActivityAt: row.followUpdatedAt,
+    })
+  }
+  return { channels }
+}
+
+export async function parseNotificationLevelBody(
+  req: Request,
+): Promise<[string, null] | [null, Response]> {
+  const [body, err] = await parseJsonBody<{ level?: string }>(req)
+  if (err) return [null, err]
+  if (!body.level || !(NOTIFICATION_LEVEL_VALUES as readonly string[]).includes(body.level)) {
+    return [
+      null,
+      Response.json(
+        { error: `level must be one of: ${NOTIFICATION_LEVEL_VALUES.join(", ")}` },
+        { status: 400 },
+      ),
+    ]
+  }
+  return [body.level, null]
+}
+
+export async function broadcastNotificationPolicyRevision(
+  deps: ApiFanoutDeps,
+  userId: string,
+  revision: number | null,
+): Promise<void> {
+  if (revision === null) return
+  await broadcastToUserSafe(deps, userId, {
+    type: WS_EVENTS.INBOX_CHANGED,
+    revision,
+    inboxChanged: true,
+    reason: "notification_policy",
+  })
+}

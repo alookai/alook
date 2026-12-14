@@ -8,6 +8,8 @@ type TimestampProps = Omit<ComponentPropsWithoutRef<"time">, "children" | "class
 type MessageAuthorLineProps = {
   authorName: string
   hideAuthor?: boolean
+  metadata?: ReactNode
+  metadataTitle?: string
   timestamp?: ReactNode
   timestampProps?: TimestampProps
   onAuthorClick?: MouseEventHandler<HTMLButtonElement>
@@ -34,6 +36,8 @@ const typography = {
 export function MessageAuthorLine({
   authorName,
   hideAuthor = false,
+  metadata,
+  metadataTitle,
   timestamp,
   timestampProps,
   onAuthorClick,
@@ -41,8 +45,12 @@ export function MessageAuthorLine({
   variant = "message",
   className,
 }: MessageAuthorLineProps) {
-  if (hideAuthor && timestamp == null) return null
-  const authorClassName = cn("min-w-0 max-w-full truncate", typography[variant].author)
+  if (hideAuthor && timestamp == null && metadata == null) return null
+  const hasMetadata = metadata != null
+  const authorClassName = cn(
+    hasMetadata ? "shrink-0 whitespace-nowrap" : "min-w-0 max-w-full truncate",
+    typography[variant].author,
+  )
   return (
     <div
       data-message-author-line
@@ -67,14 +75,40 @@ export function MessageAuthorLine({
           {authorName}
         </span>
       ))}
-      {timestamp != null && (
-        <time
-          {...timestampProps}
-          className={cn("shrink-0 whitespace-nowrap", typography[variant].timestamp)}
-          suppressHydrationWarning
-        >
-          {timestamp}
-        </time>
+      {hasMetadata ? (
+        <div className="flex min-w-0 items-baseline gap-1">
+          <span
+            data-message-author-metadata=""
+            title={metadataTitle}
+            className={cn("min-w-0 truncate", typography[variant].timestamp)}
+          >
+            {metadata}
+          </span>
+          {timestamp != null && (
+            <>
+              <span aria-hidden="true" className={cn("shrink-0", typography[variant].timestamp)}>
+                ·
+              </span>
+              <time
+                {...timestampProps}
+                className={cn("shrink-0 whitespace-nowrap", typography[variant].timestamp)}
+                suppressHydrationWarning
+              >
+                {timestamp}
+              </time>
+            </>
+          )}
+        </div>
+      ) : (
+        timestamp != null && (
+          <time
+            {...timestampProps}
+            className={cn("shrink-0 whitespace-nowrap", typography[variant].timestamp)}
+            suppressHydrationWarning
+          >
+            {timestamp}
+          </time>
+        )
       )}
     </div>
   )

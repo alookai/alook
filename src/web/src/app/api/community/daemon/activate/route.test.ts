@@ -129,7 +129,7 @@ describe("POST /api/community/daemon/activate", () => {
     expect(mockActivate).not.toHaveBeenCalled()
   })
 
-  it("returns 200 + credential/machineId on happy path", async () => {
+  it("returns 200 + credential/machineId/ownerUserId on happy path", async () => {
     mockActivate.mockResolvedValue({
       credential: "cmk_alpha",
       machineId: "cm_alpha",
@@ -142,6 +142,7 @@ describe("POST /api/community/daemon/activate", () => {
     expect(await res.json()).toEqual({
       credential: "cmk_alpha",
       machineId: "cm_alpha",
+      ownerUserId: "u_1",
       expiresAt: null,
       sessionOutcome: "committed",
     })

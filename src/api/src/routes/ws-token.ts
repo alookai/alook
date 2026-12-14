@@ -1,0 +1,46 @@
+import { DEV_WS_DO_URL } from "@alook/shared"
+import { Hono } from "hono"
+import { getAuth, runWithAuthExecutionContext } from "../services/better-auth"
+import type { AppEnv } from "../types"
+import { tryGetExecutionCtx } from "./route-helpers"
+
+export const wsTokenRoutes = new Hono<AppEnv>().get("/token", async (c) => {
+  const auth = getAuth(c.env)
+  const refresh = new URL(c.req.url).searchParams.get("refresh") === "1"
+  const authResponse = await runWithAuthExecutionContext(tryGetExecutionCtx(c), () =>
+    auth.api.getSession({
+      headers: c.req.raw.headers,
+      asResponse: true,
+      ...(refresh ? { query: { disableCookieCache: true } } : {}),
+    }),
+  )
+  if (!authResponse.ok) return authResponse
+
+  const session = (await authResponse.json()) as typeof auth.$Infer.Session | null
+  if (!session) {
+    const response = new Response("Unauthorized", { status: 401 })
+    for (const cookie of authResponse.headers.getSetCookie()) {
+      response.headers.append("Set-Cookie", cookie)
+    }
+    return response
+  }
+
+  const wsDoUrl = c.env.DEV_WS_DO_URL
+  let wsPort: number | undefined
+  try {
+    const parsedUrl = new URL(wsDoUrl || DEV_WS_DO_URL)
+    wsPort = parsedUrl.port ? Number(parsedUrl.port) : undefined
+  } catch {
+    // Ignore malformed DEV_WS_DO_URL
+  }
+
+  const response = Response.json({
+    userId: session.user.id,
+    token: session.session.token,
+    ...(wsPort ? { wsPort } : {}),
+  })
+  for (const cookie of authResponse.headers.getSetCookie()) {
+    response.headers.append("Set-Cookie", cookie)
+  }
+  return response
+})

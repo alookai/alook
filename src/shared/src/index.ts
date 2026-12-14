@@ -121,6 +121,7 @@ export {
   MAX_AGENT_CLONE_PURPOSE_CHARS,
   HostAgentCloneSnapshotSchema,
   AgentActivityMessageSchema,
+  MachineTelemetryMessageSchema,
   AgentSessionMessageSchema,
   MachineHeartbeatAckMessageSchema,
   DiagnosticCommandAckMessageSchema,
@@ -354,6 +355,8 @@ export type {
   BotCloneSummary,
   CommunityBotFollowUpdate,
   CommunityBotImStatus,
+  CommunityWorkStream,
+  CommunityWorkThreadUpdated,
   CommunityWsEvent,
   CommunityBrowserEventEnvelope,
   CommunityBrowserEventFailureReason,
@@ -507,6 +510,7 @@ export {
   isThread,
   isDm,
   isGroupDm,
+  isWorkThread,
   isMessageBearingSurface,
   ROLES,
   ASSIGNABLE_ROLES,
@@ -517,6 +521,7 @@ export {
   channelVisibility,
   visibilityIsDmParticipant,
   visibilityIsGroupMember,
+  visibilityIsOwnerOnly,
   channelCreation,
   messagePropertyCapabilities,
   supportsMessageProperty,
@@ -649,3 +654,6 @@ export * from "./community/state-machines";
 export type {
   StoredBotWebhook,
 } from "./db/queries/community/bot-webhook";
+export * from "./community/work-threads";
+export { workProject, workThreadMeta, type WorkProjectRow, type WorkThreadMetaRow } from "./db/work-threads-schema";
+export type { WorkThreadRecord } from "./db/queries/community/work-thread";

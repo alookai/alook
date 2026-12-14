@@ -23,10 +23,14 @@ vi.mock("@alook/shared/mode", async (importOriginal) => {
 
 import { apiFetch } from "@/lib/api/client"
 import {
+  ensureLocalBridgeStatus,
+  getCachedLocalBridgeStatus,
   getLocalBridgeHeader,
+  markLocalBridgeUnavailable,
   pushLocalWakesBestEffort,
   refreshLocalBridgeStatus,
   resetDesktopLocalBridgeForTest,
+  subscribeLocalBridgeStatus,
 } from "./desktop-local-bridge"
 
 const postedBody = (localWakes?: unknown[]) => ({
@@ -157,5 +161,38 @@ describe("desktop-local-bridge", () => {
     const callsAfterDisable = runtime.tauriInvoke.mock.calls.length
     expect(await refreshLocalBridgeStatus()).toEqual({ available: false, machineId: null })
     expect(runtime.tauriInvoke.mock.calls.length).toBe(callsAfterDisable)
+  })
+
+  it("Desktop: caches ownerUserId and protocolVersion, notifies subscribers, and resets cleanly when marked unavailable", async () => {
+    runtime.tauri = true
+    runtime.desktop = true
+    runtime.tauriInvoke.mockResolvedValueOnce({
+      available: true,
+      protocolVersion: 1,
+      machineId: "cm_desktop_2",
+      ownerUserId: "u_owner_1",
+    })
+
+    const listener = vi.fn()
+    const unsubscribe = subscribeLocalBridgeStatus(listener)
+
+    const status = await ensureLocalBridgeStatus()
+    expect(status).toEqual({
+      available: true,
+      protocolVersion: 1,
+      machineId: "cm_desktop_2",
+      ownerUserId: "u_owner_1",
+    })
+    expect(getCachedLocalBridgeStatus()).toBe(status)
+    expect(listener).toHaveBeenCalledTimes(1)
+
+    // Subsequent ensureLocalBridgeStatus uses fresh cache without re-invoking Tauri
+    expect(await ensureLocalBridgeStatus()).toBe(status)
+    expect(runtime.tauriInvoke).toHaveBeenCalledTimes(1)
+
+    markLocalBridgeUnavailable()
+    expect(getCachedLocalBridgeStatus()).toEqual({ available: false, machineId: null })
+    expect(listener).toHaveBeenCalledTimes(2)
+    unsubscribe()
   })
 })

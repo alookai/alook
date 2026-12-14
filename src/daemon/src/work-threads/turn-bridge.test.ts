@@ -1,0 +1,400 @@
+import { describe, expect, it } from "vitest";
+import {
+  WORK_STREAM_PATCH_MAX_BYTES,
+  WORK_TOOL_DIFF_PREVIEW_MAX_BYTES,
+  WORK_TOOL_OUTPUT_PREVIEW_MAX_BYTES,
+  WORK_TURN_EMBED_MAX_BYTES,
+  WorkUplinkFrameSchema,
+  applyWorkStreamPatch,
+  type WorkTurnBlock,
+  type WorkUplinkFrame,
+} from "@alook/shared/community-cli-contract";
+import { extractToolTarget } from "./tool-normalizer.js";
+import { TurnStreamBridge } from "./turn-bridge.js";
+import { SubagentTracker, accumulateWorkUsage } from "./turn-telemetry.js";
+
+describe("TurnStreamBridge & semantic tool normalization", () => {
+  it("emits first delta at 0ms, coalesces follow-ups, normalizes tools in-place, and round-trips through applyWorkStreamPatch", async () => {
+    let clock = 1_000;
+    const frames: WorkUplinkFrame[] = [];
+    const bridge = new TurnStreamBridge({
+      channelId: "ch_1",
+      turnId: "turn_1",
+      runtime: "claude",
+      cwd: "/repo",
+      emitStream: (f) => frames.push(f),
+      flushIntervalMs: 30,
+      now: () => clock,
+    });
+
+    bridge.onReasoningDelta("Checking ");
+    // First byte emits immediately at 0ms!
+    expect(frames).toHaveLength(1);
+    bridge.onReasoningDelta("tests");
+    // Second delta is buffered until flush or block transition.
+    expect(frames).toHaveLength(1);
+
+    bridge.onToolStarted({
+      callId: "call_1",
+      name: "Edit",
+      input: {
+        file_path: "/repo/src/app.ts",
+        old_string: "const a = 1;\n",
+        new_string: "const a = 2;\nconst b = 3;\n",
+      },
+    });
+    clock = 1_250;
+    bridge.onToolFinished({
+      callId: "call_1",
+      name: "",
+      outcome: "success",
+      output: [{ type: "text", text: "Updated src/app.ts" }],
+    });
+
+    bridge.onMessageDelta("Done.");
+    bridge.onReasoningCompleted("Checking tests");
+    bridge.onMessageCompleted("Done.");
+
+    const done = bridge.buildDoneFrame({
+      status: "completed",
+      resolvedModel: "claude-sonnet-4-6",
+      resolvedEffort: "medium",
+      gitBranch: "main",
+      externalSessionId: "sess_1",
+    });
+
+    for (const f of frames) expect(WorkUplinkFrameSchema.safeParse(f).success).toBe(true);
+    expect(WorkUplinkFrameSchema.safeParse(done).success).toBe(true);
+
+    // Replaying all stream patches reconstructs the exact final blocks.
+    let replayed: WorkTurnBlock[] = [];
+    for (const f of frames) {
+      if (f.type === "work:stream") replayed = applyWorkStreamPatch(replayed, f.patch);
+    }
+    expect(replayed).toEqual(done.blocks);
+    expect(done.finalText).toBe("Done.");
+    expect(done.blocks).toEqual([
+      { kind: "reasoning", text: "Checking tests" },
+      {
+        kind: "tool_call",
+        callId: "call_1",
+        name: "Edit",
+        category: "edit",
+        target: "src/app.ts",
+        diff: { added: 3, removed: 2, preview: "-const a = 1;\n-\n+const a = 2;\n+const b = 3;\n+" },
+        outputPreview: "Updated src/app.ts",
+        status: "completed",
+        durationMs: 250,
+      },
+      { kind: "text", text: "Done." },
+    ]);
+
+    // Tool upsert reused exact same blockIndex (1) for running -> completed.
+    const toolPatches = frames.filter((f) => f.type === "work:stream" && f.patch.op === "tool_upsert");
+    expect(toolPatches).toHaveLength(2);
+    expect(toolPatches.map((f) => (f.type === "work:stream" ? f.patch.blockIndex : -1))).toEqual([1, 1]);
+  });
+
+  it("caps diff preview <=2KiB, outputPreview <=4KiB, and total turn payload <=64KiB while preserving final text", () => {
+    const frames: WorkUplinkFrame[] = [];
+    const bridge = new TurnStreamBridge({
+      channelId: "ch_cap",
+      turnId: "turn_cap",
+      runtime: "codex-app",
+      cwd: "/repo",
+      emitStream: (f) => frames.push(f),
+      flushIntervalMs: 0,
+    });
+
+    for (let i = 0; i < 25; i += 1) {
+      bridge.onToolStarted({
+        callId: `c_${i}`,
+        name: "apply_patch",
+        input: `*** Update File: /repo/src/f${i}.ts\n+${"x".repeat(8_000)}\n-${"y".repeat(8_000)}`,
+      });
+      bridge.onToolFinished({
+        callId: `c_${i}`,
+        name: "apply_patch",
+        outcome: "success",
+        output: { stdout: "ok\n" + "z".repeat(12_000) },
+      });
+    }
+    bridge.onMessageCompleted("Final answer kept intact.");
+
+    const firstTool = frames.find((f) => f.type === "work:stream" && f.patch.op === "tool_upsert" && f.patch.block.status === "completed");
+    if (firstTool?.type === "work:stream" && firstTool.patch.op === "tool_upsert") {
+      expect(firstTool.patch.block.target).toBe("src/f0.ts");
+      expect(Buffer.byteLength(firstTool.patch.block.diff?.preview ?? "", "utf8")).toBeLessThanOrEqual(WORK_TOOL_DIFF_PREVIEW_MAX_BYTES);
+      expect(Buffer.byteLength(firstTool.patch.block.outputPreview ?? "", "utf8")).toBeLessThanOrEqual(WORK_TOOL_OUTPUT_PREVIEW_MAX_BYTES);
+    }
+
+    const done = bridge.buildDoneFrame({ status: "completed" });
+    expect(WorkUplinkFrameSchema.safeParse(done).success).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(done.blocks), "utf8")).toBeLessThanOrEqual(WORK_TURN_EMBED_MAX_BYTES);
+    expect(done.finalText).toBe("Final answer kept intact.");
+  });
+
+  it("emits missing suffix on completed, bounds JSON-escaped control chars <=16KiB, disambiguates colliding callIds, and classifies Codex file_change", () => {
+    const frames: WorkUplinkFrame[] = [];
+    const bridge = new TurnStreamBridge({
+      channelId: "ch_edge",
+      turnId: "turn_edge",
+      runtime: "codex-app",
+      cwd: "/repo",
+      emitStream: (f) => frames.push(f),
+      flushIntervalMs: 0,
+    });
+
+    // Suffix missing from delta is appended and streamed by completed.
+    bridge.onMessageDelta("Hello");
+    bridge.onMessageCompleted("Hello, world!");
+
+    // Colliding callIds & Codex file_change + array command argv.
+    bridge.onToolStarted({ callId: "dup", name: "file_change", input: { file_path: "/repo/a.ts", old_string: "a", new_string: "b" } });
+    bridge.onToolFinished({ callId: "dup", name: "file_change", outcome: "success", output: "\u001b".repeat(4_000) });
+    bridge.onToolStarted({ callId: "dup", name: "command_execution", input: { command: ["git", "status", "-sb"] } });
+    bridge.onToolFinished({ callId: "dup", name: "command_execution", outcome: "success", output: "clean" });
+
+    // ANSI control chars expand 6x in JSON: every emitted patch must stay <= 16KiB JSON.
+    bridge.onMessageDelta("\u001b".repeat(3_500));
+
+    let reconstructed: WorkTurnBlock[] = [];
+    for (const f of frames) {
+      expect(f.type).toBe("work:stream");
+      if (f.type === "work:stream") {
+        expect(Buffer.byteLength(JSON.stringify(f.patch), "utf8")).toBeLessThanOrEqual(WORK_STREAM_PATCH_MAX_BYTES);
+        reconstructed = applyWorkStreamPatch(reconstructed, f.patch);
+      }
+    }
+    const done = bridge.buildDoneFrame({ status: "completed" });
+    expect(reconstructed[0]).toEqual({ kind: "text", text: "Hello, world!" });
+    expect(reconstructed[1]).toMatchObject({ kind: "tool_call", category: "edit", target: "a.ts", diff: { added: 1, removed: 1 } });
+    expect(reconstructed[2]).toMatchObject({ kind: "tool_call", category: "command", target: "git status -sb" });
+    expect(reconstructed.length).toBe(done.blocks.length);
+
+    // Multi-block deltas across tool_call followed by a single concatenated turn_end completed must NOT duplicate.
+    const multiFrames: WorkUplinkFrame[] = [];
+    const multi = new TurnStreamBridge({ channelId: "ch_m", turnId: "t_m", runtime: "claude", emitStream: (f) => multiFrames.push(f), flushIntervalMs: 0 });
+    multi.onMessageDelta("Checking...");
+    multi.onToolStarted({ callId: "t1", name: "read_file", input: { path: "a.ts" } });
+    multi.onToolFinished({ callId: "t1", name: "read_file", outcome: "success", output: "ok" });
+    multi.onMessageDelta("Done!");
+    multi.onMessageCompleted("Checking...Done!");
+    const multiDone = multi.buildDoneFrame({
+      status: "completed",
+      resolvedModel: `arn:aws:bedrock:${"m".repeat(160)}`,
+      resolvedEffort: "e".repeat(64),
+      externalSessionId: "s".repeat(300),
+    });
+    expect(WorkUplinkFrameSchema.safeParse(multiDone).success).toBe(true);
+    expect(multiDone.resolvedModel?.length).toBe(128);
+    expect(multiDone.resolvedEffort?.length).toBe(32);
+    expect(multiDone.externalSessionId).toBeUndefined();
+    expect(multiDone.blocks.filter((b) => b.kind === "text")).toEqual([
+      { kind: "text", text: "Checking..." },
+      { kind: "text", text: "Done!" },
+    ]);
+
+    // Windows backslash path separators normalize to POSIX slashes across platforms.
+    expect(extractToolTarget("edit", { file_path: "src\\nested\\app.ts" }, "/repo")).toBe("src/nested/app.ts");
+  });
+
+  it("snapshots blocks matching streamSeq without duplicating buffered pendingDelta and propagates usage in done frames", async () => {
+    const frames: WorkUplinkFrame[] = [];
+    const bridge = new TurnStreamBridge({
+      channelId: "ch_snap",
+      turnId: "t_snap",
+      runtime: "claude",
+      cwd: "/repo",
+      emitStream: (f) => frames.push(f),
+      flushIntervalMs: 40,
+    });
+
+    expect(bridge.snapshot()).toEqual({ streamSeq: -1, blocks: [] });
+
+    bridge.onMessageDelta("Hello");
+    expect(frames).toHaveLength(1);
+    expect(frames[0]).toMatchObject({ type: "work:stream", streamSeq: 0 });
+    bridge.onMessageDelta(" world");
+    // Second delta is still buffered; snapshot must exclude it so later flush applies without duplicating.
+    expect(frames).toHaveLength(1);
+    const snap = bridge.snapshot();
+    expect(snap).toEqual({ streamSeq: 0, blocks: [{ kind: "text", text: "Hello" }] });
+
+    await new Promise((r) => setTimeout(r, 60));
+    expect(frames).toHaveLength(2);
+    expect(frames[1]).toMatchObject({ type: "work:stream", streamSeq: 1 });
+    expect(bridge.snapshot().streamSeq).toBe(1);
+
+    let replayed = snap.blocks;
+    for (const f of frames) {
+      if (f.type === "work:stream" && f.streamSeq > snap.streamSeq) {
+        replayed = applyWorkStreamPatch(replayed, f.patch);
+      }
+    }
+    expect(replayed).toEqual([{ kind: "text", text: "Hello world" }]);
+
+    const usage = accumulateWorkUsage(
+      null,
+      { input: 1000, output: 250, cache: 500, cacheRead: 400, cacheWrite: 100 },
+      "claude-sonnet-4-6",
+      "pi_message_end",
+    );
+    expect(usage).toEqual({
+      inputTokens: 1000,
+      outputTokens: 250,
+      cacheReadTokens: 400,
+      cacheWriteTokens: 100,
+      contextTokens: 1500,
+      contextWindow: 200_000,
+      contextPercent: 0.8,
+    });
+
+    // Turn-aggregate sources (claude_result_model_usage, agy.acp) must NOT fabricate contextTokens/contextPercent.
+    const claudeAgg = accumulateWorkUsage(
+      null,
+      { input: 150_000, output: 4_000, cache: 600_000, cacheRead: 600_000, cacheWrite: 0 },
+      "claude-sonnet-4-6",
+      "claude_result_model_usage",
+    );
+    expect(claudeAgg).toEqual({
+      inputTokens: 150_000,
+      outputTokens: 4_000,
+      cacheReadTokens: 600_000,
+    });
+    expect(claudeAgg?.contextTokens).toBeUndefined();
+    expect(claudeAgg?.contextPercent).toBeUndefined();
+
+    const agyAgg = accumulateWorkUsage(
+      null,
+      { input: 80_000, output: 2_000, cache: 20_000, cacheRead: null, cacheWrite: null },
+      "gemini-3-pro",
+      "agy.acp",
+    );
+    // cacheRead: null / cacheWrite: null falls back to aggregate cache (P2-6).
+    expect(agyAgg).toEqual({
+      inputTokens: 80_000,
+      outputTokens: 2_000,
+      cacheReadTokens: 20_000,
+    });
+
+    const codexSingle = accumulateWorkUsage(
+      null,
+      { input: 10_000, output: 500, cache: 30_000, cacheRead: 30_000, cacheWrite: 0 },
+      "gpt-5-codex",
+      "codex_raw_response_completed",
+    );
+    expect(codexSingle).toEqual({
+      inputTokens: 10_000,
+      outputTokens: 500,
+      cacheReadTokens: 30_000,
+      contextTokens: 40_000,
+      contextWindow: 400_000,
+      contextPercent: 10,
+    });
+
+    const done = bridge.buildDoneFrame({ status: "completed", usage: usage ?? undefined });
+    expect(WorkUplinkFrameSchema.safeParse(done).success).toBe(true);
+    expect(done.usage).toEqual(usage);
+
+    // Subagent tracker normalizes Windows backslash tool paths cleanly.
+    const tracker = new SubagentTracker();
+    tracker.observeChildActivity({
+      attribution: { scope: "child", parentCallId: "task_1" },
+      kind: "tool_call",
+      name: "read_file",
+      input: { path: "src\\win\\file.ts" },
+    }, "/repo");
+    expect(tracker.list()[0]?.detail).toBe("read_file: src/win/file.ts");
+  });
+
+  it("preserves 1:1 blockIndex correspondence in snapshot() even when blocks exceed WORK_TURN_EMBED_MAX_BYTES", () => {
+    const frames: WorkUplinkFrame[] = [];
+    const bridge = new TurnStreamBridge({
+      channelId: "ch_idx",
+      turnId: "t_idx",
+      runtime: "claude",
+      cwd: "/repo",
+      emitStream: (f) => frames.push(f),
+      flushIntervalMs: 0,
+    });
+
+    // Populate >44 KiB across reasoning + many tool calls + text so clamping MUST trigger.
+    bridge.onReasoningDelta("R".repeat(12_000));
+    for (let i = 0; i < 15; i += 1) {
+      bridge.onToolStarted({
+        callId: `c_${i}`,
+        name: "Edit",
+        input: { file_path: `/repo/f${i}.ts`, old_string: "a".repeat(2_000), new_string: "b".repeat(2_000) },
+      });
+      bridge.onToolFinished({ callId: `c_${i}`, name: "Edit", outcome: "success", output: "o".repeat(4_000) });
+    }
+    bridge.onMessageDelta("Prefix-");
+    // Expected block count: 1 reasoning + 15 tool_calls + 1 text = 17 blocks (text at index 16).
+    const snap = bridge.snapshot();
+    expect(snap.blocks).toHaveLength(17);
+    expect(Buffer.byteLength(JSON.stringify(snap.blocks), "utf8")).toBeLessThanOrEqual(WORK_TURN_EMBED_MAX_BYTES);
+    expect(snap.blocks[0]?.kind).toBe("reasoning");
+    expect(snap.blocks[16]?.kind).toBe("text");
+
+    // Emit subsequent delta and tool call after snapshot -> applying patches onto snapshot preserves exact blockIndex!
+    bridge.onMessageDelta("Suffix");
+    bridge.onToolStarted({ callId: "c_after", name: "Bash", input: { command: "pnpm test" } });
+
+    let replayed = snap.blocks;
+    for (const f of frames) {
+      if (f.type === "work:stream" && f.streamSeq > snap.streamSeq) {
+        replayed = applyWorkStreamPatch(replayed, f.patch);
+      }
+    }
+    expect(replayed).toHaveLength(18);
+    expect(replayed[16]?.kind).toBe("text");
+    expect((replayed[16] as Extract<WorkTurnBlock, { kind: "text" }>).text.endsWith("Suffix")).toBe(true);
+    expect(replayed[17]).toMatchObject({ kind: "tool_call", callId: "c_after", status: "running" });
+
+    // P1-2: If 200 minimal tool_call blocks still exceed the 65_536 B DO cap, snapshot() falls back to blocks: [].
+    const hugeBridge = new TurnStreamBridge({
+      channelId: "ch_huge",
+      turnId: "t_huge",
+      runtime: "claude",
+      emitStream: () => {},
+      flushIntervalMs: 0,
+    });
+    for (let i = 0; i < 200; i += 1) {
+      hugeBridge.onToolStarted({
+        callId: `call_${String(i).padStart(3, "0")}_${"k".repeat(118)}`,
+        name: `tool_${"n".repeat(120)}`,
+        input: {},
+      });
+    }
+    const hugeSnap = hugeBridge.snapshot();
+    expect(hugeSnap.streamSeq).toBe(199);
+    expect(hugeSnap.blocks).toEqual([]);
+  });
+
+  it("prioritizes pattern/query over path for search tools and emits clamped durationMs + deduped attachmentIds on buildDoneFrame", () => {
+    expect(extractToolTarget("search", { pattern: "useWorkThreads", path: "/repo/src/web" }, "/repo")).toBe(
+      "useWorkThreads in src/web",
+    );
+    expect(extractToolTarget("search", { pattern: "*.tsx", path: "/repo" }, "/repo")).toBe("*.tsx");
+    expect(extractToolTarget("search", { query: "drizzle d1" }, "/repo")).toBe("drizzle d1");
+    expect(extractToolTarget("search", { path: "/repo/src/daemon" }, "/repo")).toBe("src/daemon");
+
+    const bridge = new TurnStreamBridge({
+      channelId: "ch_meta",
+      turnId: "t_meta",
+      runtime: "claude",
+      emitStream: () => {},
+      flushIntervalMs: 0,
+    });
+    bridge.onMessageCompleted("Rendered preview.");
+    const done = bridge.buildDoneFrame({
+      status: "completed",
+      durationMs: 4_321.4,
+      attachmentIds: ["att_1", "att_1", "att_2", "att_3", "att_4", "att_5", "att_6", "att_7", "att_8", "att_9", "att_10", "att_11"],
+    });
+    expect(WorkUplinkFrameSchema.safeParse(done).success).toBe(true);
+    expect(done.durationMs).toBe(4_321);
+    expect(done.attachmentIds).toEqual(["att_1", "att_2", "att_3", "att_4", "att_5", "att_6", "att_7", "att_8", "att_9", "att_10"]);
+  });
+});

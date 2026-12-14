@@ -1,9 +1,11 @@
+import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import { canManageServer, queries, WS_EVENTS } from "@alook/shared"
+import { canManageServer, createLogger, queries, WS_EVENTS } from "@alook/shared"
+import { scheduleCommunityMediaCleanup } from "@/lib/community/server/community-media-cleanup.server"
 import {
   requireChannelMember,
   requireDMAccess,
@@ -28,6 +30,7 @@ import { writeCommunityContractJSON } from "@/lib/community/server/read-contract
 // and can't sit in a path segment). A human/web caller puts the real messageId
 // in the path.
 const REF_PLACEHOLDER_ID = "resolve"
+const log = createLogger({ service: "community-message-route" })
 
 /**
  * GET /api/community/messages/[id] — single fully-hydrated message.
@@ -83,7 +86,7 @@ export const DELETE = withAuth(communityActorPolicy(), async (_req: NextRequest,
   // Scope/visibility before ownership: a real but inaccessible message returns
   // the established per-surface 403/404 contract before we inspect its shape.
   const access = await requireMessageSurfaceAccess(db, message.channelId, ctx.actor.userId)
-  if (!access.ok) return writeError(access.error, access.status)
+  if (!access.ok) return writeError(access.status === 404 ? "message not found" : access.error, access.status)
 
   if (access.value.surface === "channel" && access.value.channel.type === "forum") {
     const forum = access.value.channel
@@ -185,9 +188,34 @@ export const DELETE = withAuth(communityActorPolicy(), async (_req: NextRequest,
 
   if (result.deleted) {
     if (result.orphanedR2Keys.length > 0 && ctx.env.COMMUNITY_MEDIA) {
-      await Promise.allSettled(
-        result.orphanedR2Keys.map((key) => ctx.env.COMMUNITY_MEDIA.delete(key)),
-      )
+      let executionContext: Pick<ExecutionContext, "waitUntil"> | null = null
+      try {
+        ({ ctx: executionContext } = await getCloudflareContext({ async: true }))
+      } catch {
+        log.warn("community_message_media_cleanup_context_unavailable", {
+          messageId: message.id,
+          channelId: message.channelId,
+          keyCount: result.orphanedR2Keys.length,
+        })
+      }
+      if (executionContext) {
+        scheduleCommunityMediaCleanup(ctx.env.COMMUNITY_MEDIA, executionContext, {
+          db,
+          keys: result.orphanedR2Keys,
+          warning: {
+            event: "community_message_media_cleanup_failed",
+            fields: {
+              messageId: message.id,
+              channelId: message.channelId,
+              ...(result.deletedThreadId ? { deletedThreadId: result.deletedThreadId } : {}),
+            },
+          },
+        })
+      } else {
+        await queries.reliability.enqueuePendingMediaCleanupKeys(db, result.orphanedR2Keys, {
+          lastError: "context_unavailable",
+        }).catch(() => undefined)
+      }
     }
     if (result.readStateRevisions.length > 0) {
       void broadcastDeliveriesSafe(result.readStateRevisions.map((revision) => ({
@@ -212,6 +240,14 @@ export const DELETE = withAuth(communityActorPolicy(), async (_req: NextRequest,
       lastMessageAt: result.lastMessageAt,
       wasPinned: result.wasPinned,
     })
+    if (result.deletedThreadId) {
+      await fanOutToChannel(message.channelId, {
+        type: WS_EVENTS.CHANNEL_DELETE,
+        serverId,
+        channelId: result.deletedThreadId,
+        parentChannelId: message.channelId,
+      })
+    }
   }
 
   return new Response(null, { status: 204 })
@@ -233,7 +269,7 @@ async function handleHumanGet(
   if (!message) return writeError("message not found", 404)
 
   // A DM is a `type=dm` channel — gate accordingly. Every other channel type
-  // (including threads/forum posts) uses the server-scoped member gate.
+  // (including threads/forum posts/work threads) uses the unified surface gate.
   if (typeof (db as { select?: unknown })?.select === "function") {
     const auth = await requireMessageSurfaceAccess(db, message.channelId, userId)
     if (!auth.ok) return writeError(auth.error, auth.status)
@@ -242,6 +278,9 @@ async function handleHumanGet(
     if (channelType === "dm") {
       const auth = await requireDMAccess(db, message.channelId, userId)
       if (!auth.ok) return writeError(auth.error, auth.status)
+    } else if (channelType === "work_thread") {
+      const auth = await requireMessageSurfaceAccess(db, message.channelId, userId)
+      if (!auth.ok) return writeError(auth.status === 404 ? "message not found" : auth.error, auth.status)
     } else {
       const auth = await requireChannelMember(db, message.channelId, userId)
       if (!auth.ok) return writeError(auth.error, auth.status)

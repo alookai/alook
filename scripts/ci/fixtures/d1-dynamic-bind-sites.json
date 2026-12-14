@@ -69,6 +69,9 @@
     "key": "src/shared/src/db/queries/account-deletion.ts:deleteAccountRows:inArray:9"
   },
   {
+    "key": "src/shared/src/db/queries/account-deletion.ts:deleteWorkThreadChannelsBuilder:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/account-deletion.ts:getAccountDeletionSnapshot:inArray:1"
   },
   {
@@ -94,6 +97,9 @@
   },
   {
     "key": "src/shared/src/db/queries/account-deletion.ts:getAccountDeletionSnapshot:inArray:17"
+  },
+  {
+    "key": "src/shared/src/db/queries/account-deletion.ts:getAccountDeletionSnapshot:inArray:18"
   },
   {
     "key": "src/shared/src/db/queries/account-deletion.ts:getAccountDeletionSnapshot:inArray:2"
@@ -579,6 +585,9 @@
     "key": "src/shared/src/db/queries/community/machine-session-epoch.ts:transitionLiveLease:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/machine.ts:deleteMachineForUser:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/machine.ts:getBotPresenceStates:inArray:1"
   },
   {
@@ -684,7 +693,28 @@
     "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:inArray:3"
+  },
+  {
     "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:4"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:5"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:6"
   },
   {
     "key": "src/shared/src/db/queries/community/message-tag.ts:filterMessageIdsByTag:inArray:1"
@@ -844,6 +874,15 @@
   },
   {
     "key": "src/shared/src/db/queries/community/user-profile.ts:getProfilesByUserIds:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/work-thread.ts:enqueueWorkPrompt:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/work-thread.ts:reconcileMachineWorkThreads:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/work-thread.ts:reconcileMachineWorkThreads:inArray:2"
   },
   {
     "key": "src/shared/src/db/queries/native-oauth.ts:cancelAttempt:inArray:1"

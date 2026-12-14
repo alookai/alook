@@ -1,4 +1,4 @@
-import type { AgentModelReport, DailyUsageSnapshot, HostAgentCloneSnapshot, queries } from "@alook/shared"
+import type { AgentModelReport, DailyUsageSnapshot, HostAgentCloneSnapshot, WorkThreadDailyUsageSnapshot, queries } from "@alook/shared"
 import { getUnexpiredEntry, setBoundedMapEntry, type TtlEntry } from "./bounded-map"
 
 const DEFAULT_READ_CACHE_TTL_MS = 30_000
@@ -18,7 +18,7 @@ interface CachedModelObservation {
   observedAtIso: string
 }
 
-function buildUsageFingerprint(snapshot: DailyUsageSnapshot): string {
+function buildUsageFingerprint(snapshot: Pick<DailyUsageSnapshot, "metrics" | "breakdowns">): string {
   const breakdowns = snapshot.breakdowns && snapshot.breakdowns.length > 0
     ? snapshot.breakdowns
     : null
@@ -49,6 +49,9 @@ export class MachineTelemetryCache {
   private readonly modelObservations = new Map<string, CachedModelObservation>()
   private readonly usageFingerprints = new Map<string, string>()
   private readonly usagePrunedDay = new Map<string, string>()
+  private readonly workThreadUsageFingerprints = new Map<string, string>()
+  private readonly workThreadUsagePrunedDay = new Map<string, string>()
+  private readonly machineTimeZones = new Map<string, string>()
   private readonly botBindings = new Map<string, TtlEntry<BotBindingResult>>()
   private readonly botBindingsWithOwner = new Map<string, TtlEntry<BotBindingWithOwnerResult>>()
   private readonly botProfiles = new Map<string, TtlEntry<BotProfileResult>>()
@@ -114,6 +117,29 @@ export class MachineTelemetryCache {
     setBoundedMapEntry(this.usagePrunedDay, key, oldestDay, this.maxEntries)
   }
 
+  shouldSkipWorkThreadUsage(machineId: string, snapshot: WorkThreadDailyUsageSnapshot): boolean {
+    const key = `${machineId}\u0000${snapshot.day}`
+    return this.workThreadUsageFingerprints.get(key) === buildUsageFingerprint(snapshot)
+  }
+
+  recordWorkThreadUsage(machineId: string, snapshot: WorkThreadDailyUsageSnapshot): void {
+    const key = `${machineId}\u0000${snapshot.day}`
+    setBoundedMapEntry(this.workThreadUsageFingerprints, key, buildUsageFingerprint(snapshot), this.maxEntries)
+  }
+
+  shouldSkipWorkThreadUsagePrune(ownerUserId: string, oldestDay: string): boolean {
+    const cached = this.workThreadUsagePrunedDay.get(ownerUserId)
+    return cached !== undefined && cached >= oldestDay
+  }
+
+  recordWorkThreadUsagePrune(ownerUserId: string, oldestDay: string): void {
+    setBoundedMapEntry(this.workThreadUsagePrunedDay, ownerUserId, oldestDay, this.maxEntries)
+  }
+
+  getMachineTimeZone(machineId: string): string | undefined {
+    return this.machineTimeZones.get(machineId)
+  }
+
   getBotBinding(machineId: string, agentId: string, nowMs = Date.now()): BotBindingResult | undefined {
     const entry = getUnexpiredEntry(this.botBindings, `${machineId}\u0000${agentId}`, nowMs)
     return entry.hit ? entry.value : undefined
@@ -121,9 +147,13 @@ export class MachineTelemetryCache {
 
   setBotBinding(machineId: string, agentId: string, value: BotBindingResult, nowMs = Date.now()): void {
     setBoundedMapEntry(this.botBindings, `${machineId}\u0000${agentId}`, { value, expiresAt: nowMs + this.readTtlMs }, this.maxEntries)
+    if (value.machineTimeZone) {
+      setBoundedMapEntry(this.machineTimeZones, machineId, value.machineTimeZone, this.maxEntries)
+    }
   }
 
   updateMachineTimeZone(machineId: string, timeZone: string): void {
+    setBoundedMapEntry(this.machineTimeZones, machineId, timeZone, this.maxEntries)
     const prefix = `${machineId}\u0000`
     for (const [key, entry] of this.botBindings) {
       if (key.startsWith(prefix)) {
@@ -218,6 +248,9 @@ export class MachineTelemetryCache {
     this.modelObservations.clear()
     this.usageFingerprints.clear()
     this.usagePrunedDay.clear()
+    this.workThreadUsageFingerprints.clear()
+    this.workThreadUsagePrunedDay.clear()
+    this.machineTimeZones.clear()
     this.botBindings.clear()
     this.botBindingsWithOwner.clear()
     this.botProfiles.clear()

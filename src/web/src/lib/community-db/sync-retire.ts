@@ -228,6 +228,26 @@ export function retireCommunityChannelReading(
     patchRows(registry, "channels", (row) => ({ ...row, preview: "" }),
       (row) => removed.has(row.id), removed, ["preview"])
     deleteRows(registry, "messages", (row) => removed.has(row.channelId))
+    if (options.reason === "resource-deleted") {
+      const orphanedThreadMessageIds = collectionRows(registry, "messages")
+        .filter((row) => row.thread && removed.has(row.thread.id))
+        .map((row) => row.id)
+      if (orphanedThreadMessageIds.length > 0) {
+        const orphanedSet = new Set(orphanedThreadMessageIds)
+        patchRows(
+          registry,
+          "messages",
+          (row) => {
+            if (!row.thread || !removed.has(row.thread.id)) return row
+            const { thread: _removedThread, ...rest } = row
+            return rest
+          },
+          (row) => orphanedSet.has(row.id),
+          orphanedThreadMessageIds,
+          ["thread"],
+        )
+      }
+    }
     deleteRows(registry, "readStates", (row) => removed.has(row.channelId))
     deleteRows(registry, "attentionScopes", (row) => removed.has(row.channelId))
     deleteRows(registry, "attentionItems", (row) => Boolean(row.scopeId && removed.has(row.scopeId) || row.childChannelId && removed.has(row.childChannelId) || row.readTarget && removed.has(row.readTarget.channelId)))

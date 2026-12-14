@@ -1,6 +1,7 @@
 packages:
   - "src/shared"
   - "src/db-query-check"
+  - "src/ui-perf-check"
   - "src/daemon"
   - "src/daemon/agent-driver"
   - "src/web"

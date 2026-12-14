@@ -98,7 +98,7 @@ describe("community WebSocket registry", () => {
   it("has exactly one entry for each runtime event type", () => {
     const eventTypes = Object.values(WS_EVENTS).sort()
     const registryTypes = Object.keys(communityWsRegistry).sort()
-    expect(eventTypes).toHaveLength(56)
+    expect(eventTypes).toHaveLength(58)
     expect(eventTypes).not.toContain("community:channel.member_add")
     expect(eventTypes).not.toContain("community:channel.member_remove")
     expect(registryTypes).toEqual(eventTypes)
@@ -111,8 +111,8 @@ describe("community WebSocket registry", () => {
   })
 
   it("deduplicates the complete policy set", () => {
-    expect(communityWsReconnectPolicies).toHaveLength(17)
-    expect(new Set(communityWsReconnectPolicies).size).toBe(17)
+    expect(communityWsReconnectPolicies).toHaveLength(18)
+    expect(new Set(communityWsReconnectPolicies).size).toBe(18)
   })
 
   it.each([

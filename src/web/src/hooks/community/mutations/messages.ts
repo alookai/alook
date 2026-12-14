@@ -21,6 +21,7 @@ import { toastApiError } from "@/lib/api/client"
 import { ApiError, isAbortError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { applySoftDeletedMessageToDb, captureCommunityLiveSnapshotToken, publishCommunityMessages, publishCommunityCreatedChannel } from "@/lib/community-db/sync"
+import { applyChildThreadDeleteClientEffects } from "@/lib/community/ws/channel-scope-projection"
 import { appendContiguousTailMessageToWindow } from "@/lib/community/messages/message-reconcile"
 import {
   projectPostedMessage,
@@ -815,8 +816,14 @@ export type DeleteMessageArgs = {
 }
 
 export function useDeleteMessage() {
+  const queryClient = useQueryClient()
   const origin = useCommunityMutationOrigin()
   type Original = ReturnType<typeof origin.begin>["token"]
+  const captureToken = (channelId: string): Original => {
+    const token = captureCommunityLiveSnapshotToken(queryClient, channelId)
+    origin.assert(token)
+    return token
+  }
   const mutation = useMutation<
     void,
     Error,
@@ -835,11 +842,33 @@ export function useDeleteMessage() {
       try { origin.assert(original) } catch { return }
       const registry = origin.registry
       if (registry) {
+        const existingMessage = registry.collections.messages.get(input.messageId)
+        const localChildThread = [...registry.collections.channels.values()].find(
+          (row) =>
+            row.type === "thread"
+            && row.parentChannelId === input.channelId
+            && row.parentMessageId === input.messageId,
+        )
+        const childThreadId = existingMessage?.thread?.id ?? localChildThread?.id ?? null
         const needsAttention = applySoftDeletedMessageToDb(registry, {
           channelId: input.channelId,
           messageId: input.messageId,
           deletedAt: new Date().toISOString(),
         })
+        if (childThreadId) {
+          const childServerId = localChildThread?.serverId
+            ?? registry.collections.channels.get(input.channelId)?.serverId
+            ?? null
+          applyChildThreadDeleteClientEffects(registry.queryClient, {
+            channelId: childThreadId,
+            parentChannelId: input.channelId,
+            serverId: childServerId,
+          })
+          void registry.queryClient.invalidateQueries({
+            queryKey: communityKeys.threads(input.channelId),
+            exact: true,
+          })
+        }
         if (input.wasPinned) {
           void registry.queryClient.invalidateQueries({
             queryKey: communityKeys.pins(input.channelId),
@@ -854,7 +883,9 @@ export function useDeleteMessage() {
   })
   return {
     ...mutation,
-    mutate: (input: DeleteMessageArgs, options?: Parameters<typeof mutation.mutate>[1]) => mutation.mutate({ input, original: origin.begin().token }, options),
-    mutateAsync: (input: DeleteMessageArgs, options?: Parameters<typeof mutation.mutateAsync>[1]) => mutation.mutateAsync({ input, original: origin.begin().token }, options),
+    mutate: (input: DeleteMessageArgs, options?: Parameters<typeof mutation.mutate>[1]) =>
+      mutation.mutate({ input, original: captureToken(input.channelId) }, options),
+    mutateAsync: (input: DeleteMessageArgs, options?: Parameters<typeof mutation.mutateAsync>[1]) =>
+      mutation.mutateAsync({ input, original: captureToken(input.channelId) }, options),
   }
 }

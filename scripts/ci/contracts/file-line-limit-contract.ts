@@ -8,6 +8,7 @@ export const GUARDED_PRODUCTION_ROOTS = [
   "src/api",
   "src/shared",
   "src/db-query-check",
+  "src/ui-perf-check",
   "src/daemon",
   "src/desktop",
   "src/ws-do",

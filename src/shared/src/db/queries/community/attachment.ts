@@ -29,7 +29,7 @@ export function attachmentReadableSql(db: Database, userId: string) {
     .innerJoin(communityMessage, eq(communityMessage.id, communityMessageAttachment.messageId))
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
     .where(and(eq(communityMessageAttachment.attachmentId, communityAttachment.id),
-      messageChannelReadableSql(db, userId, { id: communityChannel.id, type: communityChannel.type, serverId: communityChannel.serverId, parentChannelId: communityChannel.parentChannelId })));
+      messageChannelReadableSql(db, userId, { id: communityChannel.id, type: communityChannel.type, serverId: communityChannel.serverId, parentChannelId: communityChannel.parentChannelId, creatorId: communityChannel.creatorId })));
   const activeActor = db.select({ id: user.id }).from(user)
     .where(and(eq(user.id, userId), isNull(user.deletedAt)));
   return and(exists(activeActor), or(eq(communityAttachment.uploaderId, userId), exists(readableMessage)))!;

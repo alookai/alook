@@ -16,7 +16,7 @@ import {
   type Ref,
 } from "react"
 import { evaluateServerCapability, isTauri, type ServerRailEntry } from "@alook/shared"
-import { Download, Plus, Search } from "@/components/icons/lucide";
+import { Download, Plus, Pointer, Search } from "@/components/icons/lucide";
 import { openQuickSwitcher } from "@/hooks/community/use-quick-switcher-shortcut"
 import { CommunityDndProvider, useCommunityDndScrolling } from "../../community-dnd"
 import { RailIcon } from "./rail-icon"
@@ -31,7 +31,7 @@ import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { CommunityNavigationLink } from "../community-navigation-link"
-import { serverRootHref } from "@/lib/community/navigation/community-route"
+import { serverRootHref, workThreadsHref } from "@/lib/community/navigation/community-route"
 import { SortableServer } from "./sortable-server"
 import { RailFolder } from "./rail-folder"
 import { ServerRailDragPreview } from "./server-rail-drag-preview"
@@ -79,6 +79,7 @@ function ServerRailActiveTab({ geometry }: { geometry: RailActiveTabGeometry }) 
 
 function ServerRailFrame({
   home,
+  threads,
   items,
   add,
   footer,
@@ -91,6 +92,7 @@ function ServerRailFrame({
   children,
 }: {
   home: ReactNode
+  threads?: ReactNode
   items: ReactNode
   add?: ReactNode
   footer?: ReactNode
@@ -116,6 +118,7 @@ function ServerRailFrame({
       {activeTab && <ServerRailActiveTab geometry={activeTab} />}
       <div className="relative z-1 flex w-full shrink-0 flex-col items-center gap-2">
         {home}
+        {threads}
         {items && <Separator className="my-1 bg-border/50 data-horizontal:w-6" />}
       </div>
 
@@ -159,6 +162,7 @@ function ServerRailFrame({
 function ServerRailContent({
   servers,
   homeHref = "/c/me",
+  threadsHref = workThreadsHref(),
   serverHrefs = {},
   folders,
   topOrder,
@@ -169,6 +173,7 @@ function ServerRailContent({
   bottomInset,
   footer,
   onHome,
+  onThreads,
   onServer,
   onServerNavigate,
   onCreateServer,
@@ -179,6 +184,7 @@ function ServerRailContent({
 }: {
   servers: NavigationServer[]
   homeHref?: string
+  threadsHref?: string
   serverHrefs?: Readonly<Record<string, string>>
   folders: CommunityFolder[]
   topOrder?: ServerRailEntry[]
@@ -189,6 +195,7 @@ function ServerRailContent({
   bottomInset?: number
   footer?: ReactNode
   onHome: () => void
+  onThreads?: () => void
   onServer?: () => void
   onServerNavigate?: (id: string) => void
   onCreateServer?: (name: string, icon?: File) => void
@@ -396,7 +403,10 @@ function ServerRailContent({
     .map((serverId) => serverById.get(serverId))
     .filter((server): server is NavigationServer => !!server)
 
-  const activeTabKey = view === "dm" ? "home" : activeId
+  const isHomeActive = view === "dm"
+  const isThreadsActive = view === "threads"
+  const isServerView = view !== "dm" && view !== "threads"
+  const activeTabKey = isHomeActive ? "home" : isThreadsActive ? "threads" : activeId
   const activeTabLayoutKey = `${expanded.join(",")}:${servers.length}:${folders.length}`
   const activeTab = useServerRailActiveTab({
     navRef,
@@ -408,11 +418,12 @@ function ServerRailContent({
 
   const home = (
     <Tooltip>
-      <TooltipTrigger render={<div data-rail-active-tab-target={view === "dm" ? "home" : undefined} className="group relative flex w-full justify-center" />}>
-        <RailIndicator active={view === "dm"} />
+      <TooltipTrigger render={<div data-rail-active-tab-target={isHomeActive ? "home" : undefined} className="group relative flex w-full justify-center" />}>
+        <RailIndicator active={isHomeActive} />
         <CommunityNavigationLink
           href={homeHref}
-          active={view === "dm"}
+          active={isHomeActive}
+          data-active={isHomeActive ? "true" : undefined}
           onActivate={onHome}
           navigationDisabled={dragSource !== null}
           aria-label="Home"
@@ -426,6 +437,38 @@ function ServerRailContent({
       <TooltipContent side="right" sideOffset={8}>Home</TooltipContent>
     </Tooltip>
   )
+  const threads = onThreads ? (
+    <Tooltip>
+      <TooltipTrigger render={<div data-rail-active-tab-target={isThreadsActive ? "threads" : undefined} className="group relative flex w-full justify-center" />}>
+        <RailIndicator active={isThreadsActive} />
+        <CommunityNavigationLink
+          href={threadsHref}
+          active={isThreadsActive}
+          data-slot="community-server-rail-threads"
+          data-active={isThreadsActive ? "true" : undefined}
+          onActivate={onThreads}
+          navigationDisabled={dragSource !== null}
+          aria-label="Workbench"
+          data-testid={tid.serverRailThreads}
+          className={[
+            "grid size-10 shrink-0 place-items-center rounded-[12px] border transition-[color,background-color,border-color,box-shadow,transform] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+            isThreadsActive
+              ? "border-border/60 bg-accent/80 text-primary shadow-inner"
+              : "border-border/75 bg-card/85 text-muted-foreground shadow-xs hover:bg-accent hover:text-foreground",
+          ].join(" ")}
+        >
+          <Pointer
+            className="size-5"
+            fill={isThreadsActive ? "currentColor" : "none"}
+            strokeWidth={isThreadsActive ? 1.5 : 2}
+            data-filled={isThreadsActive ? "true" : undefined}
+          />
+        </CommunityNavigationLink>
+        <span aria-hidden="true" data-rail-active-tab-box="" className="pointer-events-none absolute inset-y-0 left-1/2 w-10 -translate-x-1/2" />
+      </TooltipTrigger>
+      <TooltipContent side="right" sideOffset={8}>Workbench</TooltipContent>
+    </Tooltip>
+  ) : null
   const serverListPending = serversLoading && servers.length === 0 && folders.length === 0
   const serverItem = (server: NavigationServer, inFolder = false, dndEnabled = true) => {
     const role = server.role ?? (server.isOwner ? "owner" : undefined)
@@ -445,7 +488,7 @@ function ServerRailContent({
       <SortableServer key={server.id} server={server}
         href={serverHrefs[server.id] ?? serverRootHref(server.id)}
         navigationDisabled={dragSource !== null}
-        active={view !== "dm" && activeId === server.id}
+        active={isServerView && activeId === server.id}
         onClick={() => pickServer(server.id)}
         onLeave={onLeaveServer ? () => onLeaveServer(server.id) : undefined}
         onOpenSettings={onOpenSettings ? () => serverActivationRef.current.onOpenSettings?.(server.id) : undefined}
@@ -473,7 +516,7 @@ function ServerRailContent({
         const folderId = entry.id
         const children = folderServers(folderId)
         const open = renderState.expanded.includes(folderId) && !dragging(entry)
-        const active = children.some((server) => server.id === activeId)
+        const active = isServerView && children.some((server) => server.id === activeId)
         const folderMentions = children.reduce((total, server) => total + Math.max(0, server.mentions), 0)
         const operation = preview?.target.kind === "folder" && preview.target.id === folderId && preview.operation !== "append" ? preview.operation : null
         return (
@@ -514,6 +557,7 @@ function ServerRailContent({
     <ServerRailFrame
       ariaLabel="Server navigation"
       home={home}
+      threads={threads}
       items={items}
       footer={serverListPending ? undefined : footer}
       bottomInset={bottomInset}
@@ -558,7 +602,7 @@ function ServerRailContent({
         </>
       )}
     >
-      <ServerRailDragPreview dnd={dnd} servers={serverById} folderNames={folderNames} state={renderState} activeServerId={view === "dm" ? "" : activeId} />
+      <ServerRailDragPreview dnd={dnd} servers={serverById} folderNames={folderNames} state={renderState} activeServerId={isServerView ? activeId : ""} />
       <span id={dragInstructionsId} className="sr-only">
         Drag to move a server or group. On touch screens, hold before moving. Escape cancels.
       </span>
@@ -586,6 +630,13 @@ export function ServerRailPending({ bottomInset }: { bottomInset?: number }) {
         <Skeleton
           data-slot="community-home-logo-pending"
           className="size-10 shrink-0 rounded-[9px]"
+        />
+      )}
+      threads={(
+        <Skeleton
+          data-slot="community-threads-rail-pending"
+          className="size-10 shrink-0 rounded-lg"
+          style={{ borderRadius: "12px" }}
         />
       )}
       items={<ServerRailSkeleton />}

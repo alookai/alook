@@ -225,6 +225,20 @@
       "app_artifact": false
     },
     {
+      "name": "@alook/ui-perf-check",
+      "root": "src/ui-perf-check",
+      "static": true,
+      "build": false,
+      "knip": false,
+      "unit_root": null,
+      "coverage_roots": [],
+      "windows_suites": [],
+      "integration_suites": [],
+      "linux_suites": [],
+      "ui": false,
+      "app_artifact": false
+    },
+    {
       "name": "@alook/web",
       "root": "src/web",
       "static": true,
@@ -375,6 +389,19 @@
           "53-mobile-inbox-surface.spec.ts",
           "56-inbox-friend-requests.spec.ts",
           "70-ui-filters-html-quote-continuity.spec.ts"
+        ]
+      },
+      {
+        "name": "work-threads",
+        "prefixes": [
+          "src/web/src/components/community/work/",
+          "src/web/src/hooks/community/use-work-threads.ts",
+          "src/web/src/stores/community/work-stream.ts",
+          "src/web/src/lib/community/ws/work-events.ts",
+          "src/web/src/app/api/work/"
+        ],
+        "specs": [
+          "71-work-threads.spec.ts"
         ]
       },
       {
@@ -560,6 +587,7 @@
     "src/email-worker/package.json",
     "src/shared/package.json",
     "src/queue-worker/package.json",
+    "src/ui-perf-check/package.json",
     "src/web/package.json",
     "src/ws-do/package.json",
     "tests/utils/package.json"
@@ -755,6 +783,12 @@
         "src/web/src/components/home/landing-footer.tsx",
         "src/web/src/components/layout/error-content.tsx",
         "src/web/src/components/layout/not-found-content.tsx"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/ui-perf-check-boundary-contract.test.ts",
+      "prefixes": [
+        "src/ui-perf-check/"
       ]
     },
     {

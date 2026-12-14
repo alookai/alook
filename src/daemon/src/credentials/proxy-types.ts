@@ -47,6 +47,7 @@ export interface CredentialProxyOptions {
     operation?: string | null,
   ) => void;
   onChannelFollowMutation?: (input: ChannelFollowMutation) => void;
+  onWorkThreadAttachmentUploaded?: (channelId: string, attachmentId: string) => void;
   onLocalExternalSend?: (input: {
     agentId: string;
     externalRef: string;

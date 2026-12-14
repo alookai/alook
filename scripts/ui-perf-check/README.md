@@ -1,12 +1,29 @@
 # UI Performance Structural & Engine Check
 
-`scripts/ui-perf-check/` is a first-principles UI performance checker modeled on [`scripts/db-query-check/`](../db-query-check/README.md). Instead of fitting arbitrary post-hoc count or millisecond thresholds to the current branch, it enforces hardware-independent browser rendering engine complexity, CSSOM, and pipeline invariants with exact source or stack-frame attribution.
+`scripts/ui-perf-check/` is the thin Alook adapter built on top of the reusable, zero-Alook-coupling `@alook/ui-perf-check` library in [`src/ui-perf-check/`](../../src/ui-perf-check/package.json) (mirroring [`scripts/db-query-check/`](../db-query-check/README.md) and `src/db-query-check/`). Instead of fitting arbitrary post-hoc count or millisecond thresholds to the current branch, it enforces hardware-independent browser rendering engine complexity, CSSOM, and pipeline invariants with exact source or stack-frame attribution.
+
+## Architecture
+
+- **`src/ui-perf-check/` (`@alook/ui-perf-check`)**: reusable engine with zero Alook coupling and zero Playwright dependency (`typescript` runtime dep only):
+  - `src/config.mjs`: `defineUiPerfCheckConfig(config)`
+  - `src/analyzers/{css,source,surface-inventory,trace,runtime-invariants}.mjs`: generic CSS, TS/TSX AST, interactive surface auto-discovery, CDP trace/LoAF, and scaling/leak/geometry/boot analyzers
+  - `src/harness/{cdp,report,runner}.mjs`: zero-Playwright injected CDP helpers, `schemaVersion: 1` report builder/Markdown renderer, and self-test/CLI runner
+  - `test/*.test.mjs`: standalone unit test suite (`pnpm --filter @alook/ui-perf-check test`)
+- **`scripts/ui-perf-check/`**: thin Alook adapter & split runtime probes (every file `<= 1,000` lines):
+  - `lib.mjs` / `config.mjs` / `run.mjs` / `surface-inventory.mjs`: Alook selectors, manifest rules, boot budgets, and CLI entrypoint
+  - `runtime-probe.mjs` + `probes/{dataset-seeder,shell-and-channel-probes,overlay-and-route-probes,docs-sheet-probe,work-threads-probe,work-threads-stream-probe}.mjs`: Alook Playwright/CDP runtime probes across all **22** declared surfaces
+  - `surface-coverage-manifest.json`: AST interactive surface coverage manifest (90 entries: 29 `runtimeMapped`, 6 `primitiveWrappers`, 55 `legacyBacklog`)
+  - `regressions/{alook-static-and-budgets,runtime-probe}.test.mjs`: Alook-specific config, budget, and runtime probe regression tests
 
 ## Usage
 
 ```sh
 # Static AST + CSS scan across 100% of src/web/src (runs in < 2s)
 pnpm check:ui-perf
+
+# Standalone generic library tests and lint
+pnpm --filter @alook/ui-perf-check test
+pnpm --filter @alook/ui-perf-check lint
 
 # Full static + live Chrome CDP Trace + scaling + leak probe against a local production build
 pnpm check:ui-perf --runtime --web-url http://localhost:3160
@@ -15,7 +32,11 @@ pnpm check:ui-perf --runtime --web-url http://localhost:3160
 pnpm --filter @alook/web perf:ui:ci
 ```
 
-The runner first executes its own synthetic self-tests (`*.test.mjs`) to prove every rule still catches injected defects, then runs static and optional runtime analysis and writes `.ci/ui-perf-check/report.json` and `.ci/ui-perf-check/report.md`.
+The runner first executes all discovered self-tests (`src/ui-perf-check/test/*.test.mjs` and `scripts/ui-perf-check/regressions/*.test.mjs`), then runs static and optional runtime analysis and writes `.ci/ui-perf-check/report.json` and `.ci/ui-perf-check/report.md`.
+
+## Declared Runtime Surfaces (22)
+
+`community_shell_cssom`, `channel_message_list`, `channel_switch`, `message_click`, `message_hover`, `composer_typing`, `message_scroll`, `thread_split_panel`, `inbox_popover`, `settings_modal`, `quick_switcher`, `offline_machine_alert`, `server_switch`, `dm_switch`, `window_resize`, `sidebar_drag_resize`, `forum_channel`, `docs_sheet`, `member_sidebar`, `home_module_routes`, `work_threads`, `mobile_viewport`.
 
 ## What it checks
 
@@ -25,25 +46,22 @@ The runner first executes its own synthetic self-tests (`*.test.mjs`) to prove e
 - **`css-multi-has-exclusion`**: chained `:not(:has(...), :has(...))` exclusion lists.
 - **`css-hot-list-has-selector`**: descendant `:has()` inside hot virtualized message rows (`[data-message-list-content]`, `[data-index]`, `[data-community-message-body]`, `[data-streamdown=...]`).
 - **`css-transition-all` / `ts-transition-all-class`**: `transition: all`, implicit-`all` CSS shorthands, and Tailwind `transition-all` utilities that animate every layout and paint property instead of explicit GPU-composited `transform`/`opacity`/`colors`.
-- **`ts-global-subtree-mutation-observer` / `ts-root-style-mutation-observer` / `ts-sync-style-read-in-root-observer`**: global `MutationObserver` on `document`, `document.body`, or `document.documentElement` with `subtree: true` or `style` attribute watching, or synchronous `getComputedStyle()` directly inside a root observer callback (`ThemeColorSync` regression class). Uses the TypeScript AST so comments, tests, and raw iframe HTML string templates do not false-positive.
-- **`ts-sync-layout-read-in-resize-callback` / `ts-root-css-var-in-resize-callback`**: synchronous `getBoundingClientRect()` / `getComputedStyle()` reads or inherited `--*` `style.setProperty(...)` writes on shell/document root containers inside JSX `onResize` handler chains.
-- **`ts-uncovered-interactive-surface` / `ts-legacy-surface-backlog-growth` / `ts-primitive-wrapper-growth` / `ts-stale-surface-manifest-entry` / `ts-invalid-surface-probe-mapping`**: TypeScript AST auto-discovery across `src/web/src/components/community/**`, `src/web/src/app/**`, and `src/web/src/lib/community/navigation/community-route.ts` (`surface-inventory.mjs`) enumerates every `Dialog`/`AlertDialog`/`Drawer`/`Popover`/`Sheet`/`SwipePopup` surface and every `/c` route entry. Any new surface not mapped to an executed runtime CDP probe in `surface-coverage-manifest.json` immediately fails both `@alook/web#test:contracts` (`CI Gate`) and `perf:ui:ci` (`UI Performance Budget`).
+- **`ts-global-subtree-mutation-observer` / `ts-root-style-mutation-observer` / `ts-sync-style-read-in-root-observer`**: global `MutationObserver` on `document`, `document.body`, or `document.documentElement` with `subtree: true` or `style` attribute watching, or synchronous `getComputedStyle()` directly inside a root observer callback (`ThemeColorSync` regression class).
+- **`ts-sync-layout-read-in-resize-callback` / `ts-root-css-var-in-resize-callback`**: synchronous `getBoundingClientRect()` / `getComputedStyle()` reads or inherited `--*` `style.setProperty(...)` writes on shell/document root containers inside JSX `onResize` handler chains or high-frequency drag listeners.
+- **`ts-uncovered-interactive-surface` / `ts-legacy-surface-backlog-growth` / `ts-primitive-wrapper-growth` / `ts-stale-surface-manifest-entry` / `ts-invalid-surface-probe-mapping`**: TypeScript AST auto-discovery across `src/web/src/components/community/**`, `src/web/src/app/**`, and `src/web/src/lib/community/navigation/community-route.ts` enumerates every `Dialog`/`AlertDialog`/`Drawer`/`Popover`/`Sheet`/`SwipePopup` surface and every `/c` route entry.
 
 ### 2. Runtime Chrome CDP Engine Proof (`--runtime`)
 - **Blocking hardware-independent invariants (errors)**:
   - **`runtime-cssom-root-has` / `runtime-cssom-leaked-container-query`**: inspects live `document.styleSheets` on `/c` for compiled root `:has()` rules and unrelated-route `@container` queries.
-  - **`runtime-community-initial-js-budget`**: inspects live `/_next/static/chunks/*.js` resources loaded on authenticated `/c` boot against chunk-count, decoded-size, and single-chunk ceilings (complementing build-time `pnpm --filter @alook/web verify:community-budget` in `build-web.ts`).
-  - **`runtime-mapped-surface-not-exercised`**: verifies every `runtimeMapped` AST surface's bound CDP probe actually executed (`perf:ui:ci` enforces `--require-complete` across all 18 declared surfaces, including `home_module_routes`).
-  - **`runtime-unbounded-list-scaling`**: compares mounted DOM nodes and message rows between a viewport-filling channel (`N₁ = 25`) and a larger channel (`N₂ = 50`) to prove `O(1)` viewport-bounded virtualization vs `O(N)` linear DOM growth without any hardcoded DOM count limit.
+  - **`runtime-community-initial-js-budget` / `runtime-community-boot-api-*`**: inspects live `/_next/static/chunks/*.js` and `/api/community/*` + `/api/work/*` requests on authenticated `/c` boot against chunk, size, fan-out, duplicate, and forbidden-fetch budgets.
+  - **`runtime-mapped-surface-not-exercised`**: verifies every `runtimeMapped` AST surface's bound CDP probe actually executed (`perf:ui:ci` enforces `--require-complete` across all 22 declared surfaces).
+  - **`runtime-unbounded-list-scaling`**: compares mounted DOM nodes and rows across small vs large lists to prove `O(1)` viewport-bounded virtualization vs `O(N)` linear DOM growth.
   - **`runtime-navigation-dom-leak` / `runtime-navigation-listener-leak`**: runs `K = 4` identical navigation/toggle cycles after warmup with `HeapProfiler.collectGarbage` + CDP `Performance.getMetrics` (`Nodes`, `JSEventListeners`) and flags strictly monotonic unbounded growth.
-  - **`runtime-resize-sidebar-bounce` / `runtime-resize-shell-drift` / `runtime-resize-userbar-desync` / `runtime-layout-shift`**: enforces `≤ 1px` sidebar bounce, shell top drift, and `UserBar` alignment across desktop width resizes, plus `CLS ≤ 0.01` with offending DOM node attribution.
-  - **`runtime-sidebar-drag-stuck` / `runtime-sidebar-drag-userbar-desync`** (`sidebar_drag_resize` surface): toggles Inbox, drags the sidebar resize handle from off-center `±3px` hit-zone offsets, and switches channels post-drag to enforce real sidebar movement (`≥ 20px`) and `≤ 1px` `UserBar`/sidebar alignment during drag and after re-render.
-  - **`runtime-docs-open-budget` / `runtime-docs-cover-fetch` / `runtime-docs-read-iframe` / `runtime-docs-read-tiptap-leak` / `runtime-docs-read-micromark-leak`** (`docs_sheet` surface): opens a seeded 50KB `type: "docs"` card in `design-review` and enforces `≤ 500ms` click-to-paint latency alongside Read-mode isolation (`0 /cover` requests, `0 iframe` mounts, `0` Tiptap/`ProseMirror` chunks, and `0` `micromark`/`remark-parse` chunks).
-  - **`runtime-style-recalc-blast-radius` / `runtime-layout-blast-radius` / `runtime-forced-synchronous-layout`**: checks Blink `UpdateLayoutTree.args.elementCount` and `Layout.args.beginData.dirtyObjects` during `O(1)` local interactions (`message_hover_sweep`, `message_click`, `composer_typing`, `sidebar_drag_resize`) to catch full-document style/layout invalidation storms and JS-forced full-tree reflows (the UI equivalent of a SQL full-table `SCAN`).
-  - **`runtime-forced-reflow-loop` / `runtime-timer-fire-storm`**: flags per-call-site forced synchronous layout loops (`≥ 6` hits in one switch trace) and `TimerFire` scheduling storms (`> 100` timers across a 2-switch window).
-  - **`runtime-loaf-forced-layout-stall` (`50–55ms` warning, `> 55ms` error)** and **`runtime-loaf-inp-breach` (`200–220ms` warning, `> 220ms` error)**: pure wall-clock LoAF budgets carry a +10% shared-runner jitter buffer band above the W3C Long Task (`50ms`) and Google Web Vitals INP (`200ms`) baselines. Values inside the +10% band emit visible `[WARNING]` hazards with exact script `invoker`, `sourceFunctionName`, `sourceURL`, and `forcedStyleAndLayoutDuration` attribution without blocking unrelated PRs; values exceeding the +10% ceiling automatically re-run that single scenario twice more (median of 3) and hard-fail as errors if sustained. All deterministic count, geometry, leak, bundle, API, and Docs isolation gates keep zero tolerance.
-- **Additional diagnostic telemetry**:
-  - Deduplicated **Top Forced Synchronous Layout Call Sites** and `TimerFire` counts printed in `report.md`.
+  - **`runtime-resize-sidebar-bounce` / `runtime-resize-shell-drift` / `runtime-resize-userbar-desync` / `runtime-layout-shift`**: enforces `≤ 1px` sidebar bounce, shell top drift, and `UserBar` alignment across desktop width resizes, plus `CLS ≤ 0.01`.
+  - **`runtime-sidebar-drag-stuck` / `runtime-sidebar-drag-userbar-desync`**: verifies off-center `±3px` sidebar handle drags move `≥ 20px` and keep `UserBar` aligned within `≤ 1px` during drag and after channel switches.
+  - **`runtime-docs-open-budget` / `runtime-docs-cover-fetch` / `runtime-docs-read-iframe` / `runtime-docs-read-tiptap-leak` / `runtime-docs-read-micromark-leak`**: enforces 50KB Doc open latency `≤ 500ms` and Read-mode isolation (`0 /cover`, `0 iframe`, `0` Tiptap, `0` micromark).
+  - **`runtime-style-recalc-blast-radius` / `runtime-layout-blast-radius` / `runtime-forced-synchronous-layout` / `runtime-forced-reflow-loop` / `runtime-timer-fire-storm`**: catches full-document style/layout storms, forced synchronous reflow loops, and timer storms.
+  - **`runtime-loaf-forced-layout-stall` (`50–55ms` warning, `> 55ms` error)** and **`runtime-loaf-inp-breach` (`200–220ms` warning, `> 220ms` error)**: +10% shared-runner jitter buffer warning band with automatic 3-sample median confirmation above ceiling.
 
 ## Outcomes & Limits
 

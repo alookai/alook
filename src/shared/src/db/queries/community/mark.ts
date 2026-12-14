@@ -378,6 +378,7 @@ export async function listOtherBotMarks(
     type: communityChannel.type,
     serverId: communityChannel.serverId,
     parentChannelId: communityChannel.parentChannelId,
+    creatorId: communityChannel.creatorId,
   };
   for (const ids of chunk([...new Set(messageIds)], maxInParams(16))) {
     const rows = await db.select({

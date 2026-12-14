@@ -53,4 +53,46 @@ describe("MessageAuthorLine", () => {
     expect(renderer.container.querySelector("time")).toBeNull()
     expect(renderer.getByTitle("Deleted user")).toHaveTextContent("Deleted user")
   })
+
+  it("keeps author and timestamp shrink-0 while truncating long model metadata on narrow headers", () => {
+    const rawId = "custom-enterprise-model-id-0123456789-abcdefghijklmnopqrstuvwxyz-extra-long-slug-80"
+    const renderer = render(
+      <MessageAuthorLine
+        authorName="Claude"
+        metadata={`${rawId} · high`}
+        metadataTitle={rawId}
+        timestamp="2:45 PM"
+        variant="compact"
+      />,
+    )
+    const author = renderer.getByTitle("Claude")
+    const metadata = renderer.container.querySelector("[data-message-author-metadata]")!
+    const time = renderer.container.querySelector("time")!
+
+    expect(author).toHaveClass("shrink-0", "whitespace-nowrap")
+    expect(author.classList.contains("truncate")).toBe(false)
+    expect(metadata).toHaveClass("min-w-0", "truncate")
+    expect(metadata).toHaveAttribute("title", rawId)
+    expect(metadata).toHaveTextContent(`${rawId} · high`)
+    expect(time).toHaveClass("shrink-0", "whitespace-nowrap")
+    expect(time).toHaveTextContent("2:45 PM")
+  })
+
+  it("renders metadata without a dangling separator or time element on live turn headers", () => {
+    const renderer = render(
+      <MessageAuthorLine
+        authorName="Claude"
+        metadata="Haiku 4.5 · high"
+        metadataTitle="anthropic.claude-haiku-4-5-20251001-v1:0"
+        variant="compact"
+      />,
+    )
+    const author = renderer.getByTitle("Claude")
+    const metadata = renderer.container.querySelector("[data-message-author-metadata]")!
+    expect(author).toHaveClass("shrink-0", "whitespace-nowrap")
+    expect(metadata).toHaveClass("min-w-0", "truncate")
+    expect(metadata).toHaveTextContent("Haiku 4.5 · high")
+    expect(renderer.container.querySelector("time")).toBeNull()
+    expect(renderer.container.textContent).toBe("ClaudeHaiku 4.5 · high")
+  })
 })

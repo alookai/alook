@@ -2096,4 +2096,133 @@ describe("WebSocketDurableObject", () => {
       expect((await extractCommunityBroadcasts()).filter((b) => b.body.type === "community:bot.clones_update")).toHaveLength(0)
     })
   })
+
+  describe("Work Threads daily token usage telemetry", () => {
+    it("persists workThreadUsage + 30-day prune in the same D1 batch on agent_activity and preserves rows when omitted", async () => {
+      const { durable } = createMachineDO()
+      mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "claude", isActive: true })
+      mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
+      const ws = createMockWebSocket()
+      ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
+      const usageTimeZone = "Asia/Shanghai"
+      const usageDay = dayKeyInTimeZone(new Date(), usageTimeZone)
+
+      // Older daemon omitting workThreadUsage MUST NOT emit any work_thread_daily_token_usage upsert or prune
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "idle",
+        usageTimeZone,
+        usageDay,
+        dailyUsage: [{ botId: "bot_1", day: usageDay, metrics: { input: 10, output: 5, cache: 0 } }],
+      }))
+      expect(mockD1Batch).toHaveBeenCalledTimes(1)
+      const legacyStmts = mockD1Batch.mock.calls[0]![0] as Array<{ sql: string; values: unknown[] }>
+      expect(legacyStmts.some((s) => s.sql.includes("work_thread_daily_token_usage"))).toBe(false)
+
+      mockD1Batch.mockClear()
+      // Newer daemon piggybacking workThreadUsage persists both Bot and Work Threads usage in ONE D1 batch
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "idle",
+        usageTimeZone,
+        usageDay,
+        dailyUsage: [{ botId: "bot_1", day: usageDay, metrics: { input: 20, output: 10, cache: 2 } }],
+        workThreadUsage: [{
+          day: usageDay,
+          metrics: { input: 500, output: 120, cache: 30, activeMs: 9_000 },
+          breakdowns: [
+            { backendId: "claude", model: "claude-sonnet-4-6", metrics: { input: 500, output: 120, cache: 30, activeMs: 9_000 } },
+          ],
+        }],
+      }))
+      expect(mockD1Batch).toHaveBeenCalledTimes(1)
+      const combinedStmts = mockD1Batch.mock.calls[0]![0] as Array<{ sql: string; values: unknown[] }>
+      expect(combinedStmts.some((s) => s.sql.includes("INSERT INTO community_bot_daily_token_usage"))).toBe(true)
+      expect(combinedStmts.some((s) => s.sql.includes("INSERT INTO work_thread_daily_token_usage"))).toBe(true)
+      expect(combinedStmts.some((s) => s.sql.includes("DELETE FROM work_thread_daily_token_usage"))).toBe(true)
+
+      const wtUpsert = combinedStmts.find((s) => s.sql.includes("INSERT INTO work_thread_daily_token_usage"))!
+      // owner_user_id and machine_id come strictly from authenticated machine identity (cm_1, u_1)
+      expect(wtUpsert.values[0]).toBe(usageDay)
+      expect(wtUpsert.values[1]).toBe(500)
+      expect(wtUpsert.values[2]).toBe(120)
+      expect(wtUpsert.values[3]).toBe(30)
+      expect(wtUpsert.values[4]).toBe(9_000)
+      expect(wtUpsert.values[7]).toBe("cm_1")
+      expect(wtUpsert.values[8]).toBe("u_1")
+    })
+
+    it("handles standalone machine_telemetry frames for botless machines and skips cached unchanged snapshots", async () => {
+      const { durable } = createMachineDO()
+      const ws = createMockWebSocket()
+      ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
+      const usageTimeZone = "UTC"
+      const usageDay = dayKeyInTimeZone(new Date(), usageTimeZone)
+
+      // Omitted workThreadUsage -> zero D1 calls (backward-compatible no-op)
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "machine_telemetry",
+        usageTimeZone,
+        usageDay,
+      }))
+      expect(mockD1Batch).not.toHaveBeenCalled()
+
+      // First valid workThreadUsage persists upsert + 30-day prune in one batch
+      const payload = JSON.stringify({
+        type: "machine_telemetry",
+        usageTimeZone,
+        usageDay,
+        workThreadUsage: [{
+          day: usageDay,
+          metrics: { input: 800, output: 200, cache: 50, activeMs: 12_000 },
+        }],
+      })
+      await durable.webSocketMessage(ws as any, payload)
+      expect(mockD1Batch).toHaveBeenCalledTimes(1)
+      const stmts = mockD1Batch.mock.calls[0]![0] as Array<{ sql: string; values: unknown[] }>
+      expect(stmts.some((s) => s.sql.includes("INSERT INTO work_thread_daily_token_usage"))).toBe(true)
+      expect(stmts.some((s) => s.sql.includes("DELETE FROM work_thread_daily_token_usage"))).toBe(true)
+
+      // Identical replay hits MachineTelemetryCache -> ZERO D1 calls
+      mockD1Batch.mockClear()
+      await durable.webSocketMessage(ws as any, payload)
+      expect(mockD1Batch).not.toHaveBeenCalled()
+
+      // P2-2: 2nd turn with updated usage and the SAME usageTimeZone skips redundant UPDATE community_machine SET time_zone
+      mockD1Batch.mockClear()
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "machine_telemetry",
+        usageTimeZone,
+        usageDay,
+        workThreadUsage: [{
+          day: usageDay,
+          metrics: { input: 1_200, output: 300, cache: 70, activeMs: 18_000 },
+        }],
+      }))
+      expect(mockD1Batch).toHaveBeenCalledTimes(1)
+      const secondTurnStmts = mockD1Batch.mock.calls[0]![0] as Array<{ sql: string; values: unknown[] }>
+      expect(secondTurnStmts.some((s) => s.sql.includes("UPDATE community_machine"))).toBe(false)
+      expect(secondTurnStmts.some((s) => s.sql.includes("DELETE FROM work_thread_daily_token_usage"))).toBe(false)
+      expect(secondTurnStmts.some((s) => s.sql.includes("INSERT INTO work_thread_daily_token_usage"))).toBe(true)
+
+      // Changing usageTimeZone triggers UPDATE community_machine once
+      mockD1Batch.mockClear()
+      const nextTimeZone = "Asia/Shanghai"
+      const nextUsageDay = dayKeyInTimeZone(new Date(), nextTimeZone)
+      await durable.webSocketMessage(ws as any, JSON.stringify({
+        type: "machine_telemetry",
+        usageTimeZone: nextTimeZone,
+        usageDay: nextUsageDay,
+        workThreadUsage: [{
+          day: nextUsageDay,
+          metrics: { input: 1_500, output: 400, cache: 90, activeMs: 22_000 },
+        }],
+      }))
+      expect(mockD1Batch).toHaveBeenCalledTimes(1)
+      const tzChangeStmts = mockD1Batch.mock.calls[0]![0] as Array<{ sql: string; values: unknown[] }>
+      expect(tzChangeStmts.some((s) => s.sql.includes("UPDATE community_machine"))).toBe(true)
+    })
+  })
 })

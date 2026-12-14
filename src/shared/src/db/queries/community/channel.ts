@@ -24,7 +24,7 @@ import type { Database } from "../..";
 import { runBatch } from "../../batch";
 import { nanoid } from "nanoid";
 import { PARTICIPANT_SOURCE, type ParticipantSource } from "../../../constants/community";
-import { canManageServer, visibilityIsDmParticipant, visibilityIsGroupMember, ROLES } from "../../../lib/community-roles"
+import { canManageServer, visibilityIsDmParticipant, visibilityIsGroupMember, visibilityIsOwnerOnly, ROLES } from "../../../lib/community-roles"
 import {
   CHANNEL_PERMISSION_OVERRIDE_RELATIONS,
   isChannelPermissionOverrideRelation,
@@ -79,10 +79,12 @@ export function channelReadableSql(
     type: SQLWrapper;
     serverId: SQLWrapper;
     parentChannelId: SQLWrapper;
+    creatorId: SQLWrapper;
   },
 ) {
   return sql<boolean>`(
     case
+      when ${channel.type} = 'work_thread' then ${channel.creatorId} = ${userId}
       when ${channel.type} in ('dm', 'group_dm') then exists(
         select 1 from ${communityChannelMember}
         where ${communityChannelMember.channelId} = ${channel.id}
@@ -220,7 +222,7 @@ export function channelCanWriteSql(
 ) {
   return sql<boolean>`(
     case
-      when ${channel.type} in ('dm', 'group_dm') then 1
+      when ${channel.type} in ('dm', 'group_dm', 'work_thread') then 1
       else exists(
         select 1
         from community_channel as writable_anchor
@@ -1261,7 +1263,7 @@ export async function isChannelPrivate(db: Database, channelId: string): Promise
     .leftJoin(communityCategory, eq(communityCategory.id, anchorChannel.categoryId))
     .where(eq(communityChannel.id, channelId))
     .limit(1);
-  return rows[0]?.anchorType === "group_dm" || (rows[0]?.private ?? 0) === 1;
+  return rows[0]?.anchorType === "group_dm" || rows[0]?.anchorType === "work_thread" || (rows[0]?.private ?? 0) === 1;
 }
 
 export async function createChannelMember(
@@ -2245,50 +2247,34 @@ export async function resolveChannelAccessContext(
   if (!ctx) return null;
   const { channel } = ctx;
 
+  const directAccess = (anchor: typeof channel, role: string, isCreator: boolean) => ({
+    channel,
+    anchor,
+    role,
+    isPrivate: true,
+    isChannelMember: true,
+    isCreator,
+    isBot: false,
+    permissionOverride: null as ChannelPermissionOverrideRelation | null,
+    permission: "write" as ChannelPermission,
+  });
+
+  if (visibilityIsOwnerOnly(channel.type)) {
+    return channel.creatorId === userId ? directAccess(channel, "owner", true) : null;
+  }
+
   if (visibilityIsDmParticipant(channel.type)) {
-    if (!ctx.hasAnchorAccess) return null;
-    return {
-      channel,
-      anchor: channel,
-      role: "member",
-      isPrivate: true,
-      isChannelMember: true,
-      isCreator: false,
-      isBot: false,
-      permissionOverride: null as ChannelPermissionOverrideRelation | null,
-      permission: "write" as ChannelPermission,
-    };
+    return ctx.hasAnchorAccess ? directAccess(channel, "member", false) : null;
   }
 
   if (visibilityIsGroupMember(channel.type)) {
-    if (!ctx.hasAnchorAccess) return null;
-    return {
-      channel,
-      anchor: channel,
-      role: "member",
-      isPrivate: true,
-      isChannelMember: true,
-      isCreator: channel.creatorId === userId,
-      isBot: false,
-      permissionOverride: null as ChannelPermissionOverrideRelation | null,
-      permission: "write" as ChannelPermission,
-    };
+    return ctx.hasAnchorAccess ? directAccess(channel, "member", channel.creatorId === userId) : null;
   }
 
   if (channel.serverId === null && channel.parentChannelId !== null) {
     const anchor = ctx.parentChannel;
     if (!anchor || anchor.type !== "group_dm" || !ctx.hasAnchorAccess) return null;
-    return {
-      channel,
-      anchor,
-      role: "member",
-      isPrivate: true,
-      isChannelMember: true,
-      isCreator: anchor.creatorId === userId,
-      isBot: false,
-      permissionOverride: null as ChannelPermissionOverrideRelation | null,
-      permission: "write" as ChannelPermission,
-    };
+    return directAccess(anchor, "member", anchor.creatorId === userId);
   }
 
   const hasServerMembership = ctx.serverMemberId !== undefined ? ctx.serverMemberId !== null : ctx.serverMemberRole !== null;

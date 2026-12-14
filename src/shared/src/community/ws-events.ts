@@ -8,6 +8,7 @@ import { BotCreationPayloadSchema } from "./bot-creation"
 import { ServerSetupPayloadSchema } from "./server-setup"
 import { BotTriggerRequestPayloadSchema } from "./bot-trigger-request"
 import { CommunityServerResourceSchema, CommunityCategoryResourceSchema, CommunityChannelResourceSchema, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, CommunityMemberRelationSchema, CommunityResourceProfileSchema } from "./resources"
+import { WorkStreamPatchSchema, WorkThreadSummarySchema } from "./work-threads"
 
 export { FriendApprovalPayloadSchema } from "./friend-approval"
 export type { FriendApprovalPayload, FriendApprovalProfile } from "./friend-approval"
@@ -491,6 +492,21 @@ const communityScheduleChangedSchema = z.strictObject({
   reason: z.enum(["created", "updated", "deleted", "run_updated"]),
 })
 
+const communityWorkStreamSchema = z.strictObject({
+  type: z.literal("community:work.stream"),
+  channelId: string,
+  turnId: string,
+  streamSeq: z.number().int().nonnegative(),
+  patch: WorkStreamPatchSchema,
+})
+
+const communityWorkThreadUpdatedSchema = z.strictObject({
+  type: z.literal("community:work_thread.updated"),
+  channelId: string,
+  thread: WorkThreadSummarySchema.nullable(),
+  deleted: z.boolean().optional(),
+})
+
 const commonCommunityEventSchemas = [
   communityBotPiiSchema,
   communityBotImStatusSchema,
@@ -541,6 +557,8 @@ const commonCommunityEventSchemas = [
   communityBotAuditEventSchema,
   communityBotClonesUpdateSchema,
   communityScheduleChangedSchema,
+  communityWorkStreamSchema,
+  communityWorkThreadUpdatedSchema,
 ] as const
 
 export const CommunityWsEventSchema = z.discriminatedUnion("type", [
@@ -618,6 +636,8 @@ export type CommunityBotAuditEvent = Extract<CommunityWsEvent, { type: "communit
 export type CommunityBotClonesUpdate = Extract<CommunityWsEvent, { type: "community:bot.clones_update" }>
 export type CommunityBotImStatus = Extract<CommunityWsEvent, { type: "community:bot.im_status" }>
 export type CommunityScheduleChanged = Extract<CommunityWsEvent, { type: "community:schedule.changed" }>
+export type CommunityWorkStream = Extract<CommunityWsEvent, { type: "community:work.stream" }>
+export type CommunityWorkThreadUpdated = Extract<CommunityWsEvent, { type: "community:work_thread.updated" }>
 
 export type BotAddedFrame = {
   type: "bot:added"
@@ -699,6 +719,8 @@ export const WS_EVENTS = {
   BOT_AUDIT_EVENT: "community:bot.audit_event",
   BOT_CLONES_UPDATE: "community:bot.clones_update",
   SCHEDULE_CHANGED: "community:schedule.changed",
+  WORK_STREAM: "community:work.stream",
+  WORK_THREAD_UPDATED: "community:work_thread.updated",
 } as const satisfies Record<string, CommunityWsEvent["type"]>
 
 type DeclaredCommunityEventType = (typeof WS_EVENTS)[keyof typeof WS_EVENTS]

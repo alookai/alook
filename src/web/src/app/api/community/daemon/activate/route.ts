@@ -102,6 +102,7 @@ export const POST = withAuth(pairingTokenPolicy, async (req, ctx) => {
     const body: CommunityDaemonActivateResponse = {
       credential: result.credential,
       machineId: result.machineId,
+      ownerUserId: result.userId,
       expiresAt: null,
       sessionOutcome: "committed",
     }

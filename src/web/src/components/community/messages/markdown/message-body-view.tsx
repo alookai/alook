@@ -28,11 +28,14 @@ import {
 import { redactedContentPlugin, redactedSentinelContentPlugin } from "./redacted-content"
 import { encodePiiSpanSentinels } from "./pii-sentinel"
 import { RedactedAuthorProvider } from "./redacted-text"
+import { localFileLinkPlugin } from "./local-file-link"
 import { CommunityInviteCard } from "../../social/community-invite-card"
 import type { MessagePerspective } from "@/components/community/messages/message-presentation-types"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 
 const HtmlPreviewAttachments = createContext<ReadonlyMap<string, FileAttachment>>(new Map())
+const EMPTY_INVITE_TOKENS: readonly string[] = []
+const EMPTY_HTML_PREVIEWS: ReadonlyMap<string, FileAttachment> = new Map()
 
 function HtmlPreviewMarkdown(props: Record<string, unknown>) {
   const selected = useContext(HtmlPreviewAttachments)
@@ -110,12 +113,23 @@ const HARDEN_CONFIG = {
 // node) makes user-typed HTML render as literal text automatically.
 const REHYPE_PLUGINS: PluggableList = [
   redactedContentPlugin,
+  localFileLinkPlugin,
   [rehypeSanitize, SANITIZE_SCHEMA],
   [harden, HARDEN_CONFIG],
 ]
 
+const LINK_SAFETY = { enabled: false } as const
+const REMARK_REHYPE_OPTIONS = { handlers: chatSyntaxHandlers }
+const STREAMING_ANIMATE_OPTIONS = {
+  animation: "fadeIn",
+  duration: 150,
+  easing: "ease-out",
+  sep: "word",
+} as const
+
 const REHYPE_PLUGINS_EXPLICIT: PluggableList = [
   redactedSentinelContentPlugin,
+  localFileLinkPlugin,
   [rehypeSanitize, SANITIZE_SCHEMA],
   [harden, HARDEN_CONFIG],
 ]
@@ -147,6 +161,7 @@ export function MessageBodyView({
   attachments,
   plugins,
   pendingPlugins = false,
+  streaming = false,
   onOpenProfile,
   perspective = "neutral",
 }: {
@@ -157,16 +172,24 @@ export function MessageBodyView({
   attachments?: readonly Attachment[]
   plugins: ComponentProps<typeof Streamdown>["plugins"]
   pendingPlugins?: boolean
+  streaming?: boolean
   onOpenProfile?: OpenProfile
   perspective?: MessagePerspective
 }) {
   const bodyRef = useRef<HTMLDivElement>(null)
+  const disabledScrollFadeRef = useRef<HTMLDivElement>(null)
   const { encoded: markdownText, active: hasExplicitPii } = useMemo(
-    () => encodePiiSpanSentinels(text, piiSpans),
-    [text, piiSpans],
+    () => (streaming ? { encoded: text, active: false } : encodePiiSpanSentinels(text, piiSpans)),
+    [streaming, text, piiSpans],
   )
-  const inviteTokens = useMemo(() => extractInviteTokens(text), [text])
-  const selected = useMemo(() => selectHtmlPreviews(text, attachments), [text, attachments])
+  const inviteTokens = useMemo(
+    () => (streaming ? EMPTY_INVITE_TOKENS : extractInviteTokens(text)),
+    [streaming, text],
+  )
+  const selected = useMemo(
+    () => (streaming ? EMPTY_HTML_PREVIEWS : selectHtmlPreviews(text, attachments)),
+    [streaming, text, attachments],
+  )
   const remarkPlugins = useMemo<PluggableList>(() => selected.size
     ? [...CHAT_REMARK_PLUGINS, [htmlPreviewPlugin, { text, attachments }]]
     : CHAT_REMARK_PLUGINS, [text, attachments, selected])
@@ -178,15 +201,19 @@ export function MessageBodyView({
     code: MarkdownCodeOrMermaidBlock,
   }), [onOpenProfile])
   const pluginKeys = plugins ? Object.keys(plugins).sort().join(",") : ""
-  useMessageBlockScrollFade(bodyRef, `${pluginKeys}\0${text}`)
+  useMessageBlockScrollFade(
+    streaming ? disabledScrollFadeRef : bodyRef,
+    streaming ? "" : `${pluginKeys}\0${text}`,
+  )
   return (
     <div
       ref={bodyRef}
       data-community-message-body
+      data-message-body-streaming={streaming ? "true" : undefined}
       data-share-pending={pendingPlugins ? "true" : undefined}
       className="markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-[15px] leading-snug text-foreground"
     >
-      <MessageMarkdownPluginsProvider plugins={plugins} messageId={messageId}>
+      <MessageMarkdownPluginsProvider plugins={plugins} messageId={messageId} streaming={streaming}>
         <RedactedAuthorProvider
           authorId={authorId}
           piiSpans={hasExplicitPii ? piiSpans : undefined}
@@ -195,11 +222,13 @@ export function MessageBodyView({
           <HtmlPreviewAttachments.Provider value={selected}>
             <Streamdown
               className="message-markdown-blocks flex flex-col gap-2 space-y-0"
-              mode="static"
-              parseIncompleteMarkdown={false}
+              mode={streaming ? "streaming" : "static"}
+              parseIncompleteMarkdown={streaming}
+              isAnimating={Boolean(streaming)}
+              animated={streaming ? STREAMING_ANIMATE_OPTIONS : false}
               plugins={plugins}
               remarkPlugins={remarkPlugins}
-              remarkRehypeOptions={{ handlers: chatSyntaxHandlers }}
+              remarkRehypeOptions={REMARK_REHYPE_OPTIONS}
               rehypePlugins={hasExplicitPii ? REHYPE_PLUGINS_EXPLICIT : REHYPE_PLUGINS}
               // Deliberately skips the AI-content confirm-before-navigating modal
               // — that feature exists for LLM-generated content where a model
@@ -208,7 +237,7 @@ export function MessageBodyView({
               // hyperlink click is the expected behavior. Protocol/XSS filtering
               // is unconditional via `rehype-harden` above, unaffected by this
               // flag either way.
-              linkSafety={{ enabled: false }}
+              linkSafety={LINK_SAFETY}
               controls={false}
               literalTagContent={MD_LITERAL_TAGS}
               components={components}

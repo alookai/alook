@@ -155,7 +155,7 @@ function createAbortableStream(
  * when the DB row exists but R2 has drifted (infra fault, not a user-facing
  * gate). Response FORM forks by actor; the authz core is identical.
  */
-export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async (req: NextRequest, ctx) => {
+export const GET = withPrivateMediaCache(withAuth(communityActorPolicy({ allowWorkThreadMachine: true }), async (req: NextRequest, ctx) => {
   const attachmentId = ctx.params?.attachmentId
   if (!attachmentId) {
     return NextResponse.json({ error: "attachment not found" }, { status: 404 })
@@ -230,6 +230,7 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
         const expectedLength = parsedRange?.length ?? knownSize ?? row.size ?? obj.size
         const shouldBuffer =
           ctx.actor.kind === "bot" ||
+          ctx.actor.kind === "work_thread_machine" ||
           (typeof expectedLength === "number" && expectedLength <= BUFFERED_ATTACHMENT_MAX_BYTES)
         if (shouldBuffer) {
           const buffer = await obj.arrayBuffer()
@@ -255,7 +256,7 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
     const storedContentType = row.contentType || obj.httpMetadata?.contentType || "application/octet-stream"
     const contentType = resolveMediaContentType(row.filename, storedContentType) ?? storedContentType
 
-    if (ctx.actor.kind === "bot") {
+    if (ctx.actor.kind === "bot" || ctx.actor.kind === "work_thread_machine") {
       // Bot arm — raw body + X-Alook-Filename. Already buffered inside try/catch
       // above so an R2 mid-read fault surfaces as a structured 500 rather than a
       // truncated 200.

@@ -196,6 +196,13 @@ export function handleAdapterEvent<Specs, Id extends BackendId<Specs>>(
             : ctx.activeTurn.pendingReasoning,
           event.text,
         );
+        if (ctx.launch.streamDeltas) {
+          emitSessionEvent(ctx, {
+            type: event.kind,
+            turnId,
+            text: event.text,
+          });
+        }
         const now = ctx.host.now();
         if (
           ctx.activeTurn.lastWorkHeartbeatAt === null
@@ -263,6 +270,12 @@ export function handleAdapterEvent<Specs, Id extends BackendId<Specs>>(
       if (event.kind === "review_finished") ctx.reviewing = false;
       if (turnId) emitSessionEvent(ctx, { type: event.kind, turnId });
       if (event.kind.endsWith("finished")) void ctx.ops.flushSafeBoundaryQueue();
+      return;
+    case "input_requested":
+      emitSessionEvent(ctx, { type: "input_requested", ...(turnId ? { turnId } : {}), request: event.request });
+      return;
+    case "input_resolved":
+      emitSessionEvent(ctx, { type: "input_resolved", ...(turnId ? { turnId } : {}), requestId: event.requestId });
       return;
     case "internal_progress":
       emitSessionEvent(ctx, { type: "internal_progress", turnId, source: event.source, itemType: event.itemType, payloadBytes: event.payloadBytes });

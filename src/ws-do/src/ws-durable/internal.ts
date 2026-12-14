@@ -3,6 +3,7 @@ import type { ChannelAccessCache } from "./channel-access-cache"
 import type { QuotaPersistenceCache } from "./quota-persistence-cache"
 import type { MachineTelemetryCache } from "./telemetry-cache"
 import type { ScopeRoomState } from "./scope-room"
+import type { WorkMachineState } from "./machine-work"
 
 export const COMMUNITY_DELIVERY_PROGRESS_LIMIT = 64
 export const COMMUNITY_CONNECTION_STATE_JSON_MAX_BYTES = 12 * 1024
@@ -92,4 +93,5 @@ export interface WsDurableContext {
   readonly telemetryCache?: MachineTelemetryCache
   readonly scopeRoom: ScopeRoomState
   readonly ownedBotClonesByBotId?: Map<string, readonly BotCloneSummary[]>
+  readonly workState?: WorkMachineState
 }

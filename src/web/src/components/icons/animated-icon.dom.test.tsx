@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render } from "@/test/react-dom-harness"
 
 const animation = vi.hoisted(() => ({
-  controls: { start: vi.fn<(state: string) => Promise<void>>(() => Promise.resolve()) },
+  controls: {
+    start: vi.fn<(state: string) => Promise<void>>(() => Promise.resolve()),
+    subscribe: () => () => {},
+  },
   reduced: false,
 }))
 
@@ -16,7 +19,7 @@ vi.mock("@/hooks/use-reduced-motion", () => ({ useReducedMotion: () => animation
 
 import { createAnimatedIcon } from "./animated-icon"
 import { Button } from "@/components/ui/button"
-import { Check, CheckIcon, Loader2, LoaderCircleIcon, CircleHelp, HelpCircle } from "./lucide"
+import { Check, CheckIcon, Loader2, LoaderCircleIcon, CircleHelp, HelpCircle, Pointer } from "./lucide"
 
 const Fixture = createAnimatedIcon(["fixture"], function useArtwork() {
   return <path d="M2 2h20v20" />
@@ -116,6 +119,22 @@ describe("animated icon integration", () => {
       expect(animation.controls.start).toHaveBeenCalledWith("animate")
     } finally {
       computedSpy.mockRestore()
+    }
+  })
+
+  it("renders Pointer with a closed fill silhouette layer while keeping open outline paths unfilled", () => {
+    const view = render(<Pointer fill="currentColor" />)
+    const svg = view.container.querySelector("svg.lucide-pointer")!
+    expect(svg).not.toBeNull()
+    expect(svg).toHaveAttribute("fill", "currentColor")
+    const fillLayer = svg.querySelector("path[data-fill-layer]")!
+    expect(fillLayer).not.toBeNull()
+    expect(fillLayer.getAttribute("d")).toMatch(/Z$/)
+    expect(fillLayer).toHaveAttribute("stroke", "none")
+    const outlinePaths = [...svg.querySelectorAll("path:not([data-fill-layer])")]
+    expect(outlinePaths.length).toBeGreaterThan(0)
+    for (const path of outlinePaths) {
+      expect(path).toHaveAttribute("fill", "none")
     }
   })
 })

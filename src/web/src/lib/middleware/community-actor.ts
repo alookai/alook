@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getCloudflareContext } from "@opennextjs/cloudflare"
-import { getDb } from "@/lib/db"
+import { getDb, getPrimaryDb } from "@/lib/db"
 import { resolveHumanAuth } from "./auth"
 import type { AuthPolicy } from "./auth-policy"
-import { COMMUNITY_BOT_ACTOR_HEADER } from "@alook/shared"
+import { COMMUNITY_BOT_ACTOR_HEADER, WORK_THREAD_HEADER, queries, withD1Retry } from "@alook/shared"
 import { resolveBotActor, resolveOwnedBotActor } from "./community-agent-runner-auth"
 import { protectCommunityJsonResponse, rejectUnknownCommunityContract, varyPrivateResponseByCredentials } from "./response-cache"
 
-export type CommunityActor =
+type CommunityStandardActor =
   | {
       kind: "human"
       userId: string
@@ -34,6 +34,23 @@ export type CommunityActor =
       delegatedByUserId?: string
     }
 
+type CommunityWorkThreadMachineActor = {
+  kind: "work_thread_machine"
+  /** Owner's own human user id (work threads run with owner identity, no bot account). */
+  userId: string
+  ownerUserId: string
+  machineId: string
+  workThreadId: string
+}
+
+export type CommunityActor = CommunityStandardActor | CommunityWorkThreadMachineActor
+
+interface CommunityStandardActorContext {
+  env: Env
+  actor: CommunityStandardActor
+  params?: Record<string, string>
+}
+
 interface CommunityActorContext {
   env: Env
   actor: CommunityActor
@@ -45,13 +62,67 @@ export type CommunityActorHandler = (
   ctx: CommunityActorContext,
 ) => Promise<NextResponse | Response>
 
+export function communityActorPolicy(options: {
+  allowInactiveBot?: boolean
+  allowWorkThreadMachine: true
+}): AuthPolicy<CommunityActorContext>
+export function communityActorPolicy(options?: {
+  allowInactiveBot?: boolean
+  allowWorkThreadMachine?: false
+}): AuthPolicy<CommunityStandardActorContext>
 export function communityActorPolicy(
-  options: { allowInactiveBot?: boolean } = {},
-): AuthPolicy<CommunityActorContext> {
+  options: { allowInactiveBot?: boolean; allowWorkThreadMachine?: boolean } = {},
+): AuthPolicy<CommunityActorContext> | AuthPolicy<CommunityStandardActorContext> {
   return {
     respond: protectCommunityJsonResponse,
     resolve: async req => {
       const authHeader = req.headers.get("Authorization")
+
+      if (authHeader?.startsWith("Bearer ") && authHeader.slice(7).trim().startsWith("cmk_")) {
+        if (!options.allowWorkThreadMachine) {
+          return NextResponse.json({ error: "forbidden: not available to work threads" }, { status: 403 })
+        }
+        if (req.headers.has(COMMUNITY_BOT_ACTOR_HEADER)) {
+          return NextResponse.json({ error: "machine keys cannot select a bot" }, { status: 403 })
+        }
+        const workThreadId = req.headers.get(WORK_THREAD_HEADER)?.trim() ?? ""
+        if (!workThreadId) {
+          return NextResponse.json({ error: "missing X-Work-Thread-Id header" }, { status: 400 })
+        }
+        const { env } = await getCloudflareContext({ async: true })
+        const cloudflareEnv = env as Env
+        const db = getPrimaryDb(cloudflareEnv.DB)
+        const raw = authHeader.slice(7).trim()
+        const cred = await withD1Retry(
+          () => queries.communityMachine.findActiveCredentialByBearer(db, raw),
+          { route: "community-actor:work-thread-machine" },
+        )
+        if (!cred) {
+          return NextResponse.json({ error: "invalid machine key" }, { status: 401 })
+        }
+        const thread = await withD1Retry(
+          () => queries.communityWorkThread.getWorkThreadByChannelId(db, workThreadId),
+          { route: "community-actor:work-thread-scope" },
+        )
+        if (!thread || thread.ownerUserId !== cred.userId || thread.machineId !== cred.machineId) {
+          return NextResponse.json({ error: "work thread not found" }, { status: 404 })
+        }
+        const unsupported = rejectUnknownCommunityContract(req, true)
+        if (unsupported) return unsupported
+        return {
+          context: {
+            env: cloudflareEnv,
+            actor: {
+              kind: "work_thread_machine",
+              userId: cred.userId,
+              ownerUserId: cred.userId,
+              machineId: cred.machineId,
+              workThreadId,
+            },
+          },
+          finish: varyPrivateResponseByCredentials,
+        }
+      }
 
       if (authHeader?.startsWith("Bearer ") && authHeader.slice(7).trim().startsWith("crk_")) {
         if (req.headers.has(COMMUNITY_BOT_ACTOR_HEADER)) {
@@ -128,10 +199,23 @@ export function communityActorPolicy(
  * "no one calls it".
  */
 export function rejectBot(actor: CommunityActor): NextResponse | null {
-  if (actor.kind === "bot") {
+  if (actor.kind === "bot" || actor.kind === "work_thread_machine") {
     return NextResponse.json({ error: "forbidden: not available to bots" }, { status: 403 })
   }
   return null
+}
+
+export type BotOrWorkThreadActor =
+  | { kind: "bot"; userId: string; ownerUserId: string; machineId: string }
+  | { kind: "work_thread_machine"; userId: string; ownerUserId: string; machineId: string; workThreadId: string }
+
+export function requireBotOrWorkThread(
+  actor: CommunityActor,
+): { ok: true; actor: BotOrWorkThreadActor } | { ok: false; response: NextResponse } {
+  if (actor.kind === "bot" || actor.kind === "work_thread_machine") {
+    return { ok: true, actor }
+  }
+  return { ok: false, response: NextResponse.json({ error: "forbidden: bot or work thread required" }, { status: 403 }) }
 }
 
 /** The bot arm of {@link CommunityActor}, with `ownerUserId`/`machineId`. */

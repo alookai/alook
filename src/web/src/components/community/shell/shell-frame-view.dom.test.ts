@@ -5,7 +5,7 @@ import { act, render } from "@/test/react-dom-harness"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import * as themeStyles from "@/lib/theme/theme-styles"
-import { ShellFrameView } from "./shell-frame-view"
+import { resolveSidebarRailOrderIndex, ShellFrameView } from "./shell-frame-view"
 import { CommunitySessionPendingFrame } from "./community-session-pending-frame"
 import { normalizeCommunityHref, resolveCommunityCheckpointPlan, type CommunityCheckpointPlan, type CommunitySurface } from "@/lib/community/navigation/community-route"
 import {
@@ -1629,5 +1629,15 @@ describe("ShellFrameView", () => {
 
     preloadSpy.mockRestore()
     view.unmount()
+  })
+
+  it("maps Home to 0, Threads to 1, known servers to index + 2, and unknown servers to -1 without colliding with Threads", () => {
+    const servers = [{ id: "s1" }, { id: "s2" }]
+    expect(resolveSidebarRailOrderIndex({ kind: "me" }, false, servers)).toBe(0)
+    expect(resolveSidebarRailOrderIndex({ kind: "me" }, true, servers)).toBe(1)
+    expect(resolveSidebarRailOrderIndex({ kind: "server", serverId: "s1" }, false, servers)).toBe(2)
+    expect(resolveSidebarRailOrderIndex({ kind: "server", serverId: "s2" }, false, servers)).toBe(3)
+    expect(resolveSidebarRailOrderIndex({ kind: "server", serverId: "unknown-server" }, false, servers)).toBe(-1)
+    expect(resolveSidebarRailOrderIndex({ kind: "server", serverId: "unknown-server" }, false, undefined)).toBe(-1)
   })
 })

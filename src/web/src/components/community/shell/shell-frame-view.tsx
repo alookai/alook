@@ -10,7 +10,7 @@ import { DmSidebarSkeleton } from "@/components/community/channels/dm/dm-sidebar
 import { CommunitySessionPendingFrame } from "./community-session-pending-frame"
 import { CommunityPendingFrame } from "./community-pending-frame"
 import { CommunityModuleRoute } from "./community-module-route"
-import { resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
+import { resolveCommunityModulePlan, workThreadsHref } from "@/lib/community/navigation/community-route"
 import { ServerRail } from "./rail/server-rail"
 import { OfflineMachineRailAlert } from "./rail/offline-machine-rail-alert"
 import { UserBar } from "./user-bar/user-bar"
@@ -126,6 +126,18 @@ function resolveMainSurfaceOrderIndex(
   return undefined
 }
 
+export function resolveSidebarRailOrderIndex(
+  targetSidebar: ReturnType<typeof resolveCommunityModulePlan>["sidebar"],
+  isThreadsSidebar: boolean,
+  servers: readonly { id: string }[] | undefined,
+): number {
+  if (targetSidebar.kind === "server") {
+    const index = servers?.findIndex((server) => server.id === targetSidebar.serverId) ?? -1
+    return index >= 0 ? index + 2 : -1
+  }
+  return isThreadsSidebar ? 1 : 0
+}
+
 type Props = Pick<ShellFrameProps, "sidebar" | "children" | "extraDialogs"> & {
   breakpoint: Breakpoint
   mobileMotionRef?: RefObject<MobileEntryMotion | null>
@@ -170,12 +182,17 @@ export function ShellFrameView({
   const targetSidebar = modulePlan.sidebar
   const sidebarMotionRef = useRef<HTMLDivElement>(null)
   const mainMotionRef = useRef<HTMLDivElement>(null)
+  const isThreadsSidebar = modulePlan.route === "me-threads" || modulePlan.route === "me-thread-detail"
   const sidebarSurfaceKey = targetSidebar.kind === "server"
     ? `server:${targetSidebar.serverId}`
-    : "home"
-  const sidebarRailOrderIndex = targetSidebar.kind === "server"
-    ? (rail.railProps.servers?.findIndex((server) => server.id === targetSidebar.serverId) ?? -1)
-    : -1
+    : isThreadsSidebar
+      ? "threads"
+      : "home"
+  const sidebarRailOrderIndex = resolveSidebarRailOrderIndex(
+    targetSidebar,
+    isThreadsSidebar,
+    rail.railProps.servers,
+  )
   const communityDb = useOptionalCommunityDbRegistry()
   const activeServerId = targetSidebar.kind === "server" ? targetSidebar.serverId : null
   const activeRailServer = activeServerId
@@ -203,7 +220,7 @@ export function ShellFrameView({
   useSurfaceContinuityMotion({
     ref: sidebarMotionRef,
     surfaceKey: sidebarSurfaceKey,
-    orderIndex: sidebarRailOrderIndex,
+    orderIndex: sidebarRailOrderIndex >= 0 ? sidebarRailOrderIndex : undefined,
     offsetPx: 12,
     durationMs: 220,
     startOpacity: 0.35,
@@ -329,10 +346,11 @@ export function ShellFrameView({
       <CommunityPendingFrame href={checkpoint.targetHref} reserveBackSlot={surface === "detail"} />
     )
     const isMeDetail = mainKind !== "dm-route" && surface === "detail" && checkpoint.targetHref.startsWith("/c/me/")
+    const meDetailParentPath = modulePlan.route === "me-thread-detail" ? workThreadsHref() : "/c/me"
     return isMeDetail
-      ? <MobilePage key="me-detail" parentPath="/c/me">{content}</MobilePage>
+      ? <MobilePage key={modulePlan.route === "me-thread-detail" ? "me-thread-detail" : "me-detail"} parentPath={meDetailParentPath}>{content}</MobilePage>
       : content
-  }, [children, checkpoint.targetHref, mainDmId, mainHref, mainKind, mainModule, profile.currentUser.id, routeCommitted, surface])
+  }, [children, checkpoint.targetHref, mainDmId, mainHref, mainKind, mainModule, modulePlan.route, profile.currentUser.id, routeCommitted, surface])
   if (modulePlan.route === "community-root-redirect") {
     return <CommunitySessionPendingFrame pathname={contentHref}>{main}</CommunitySessionPendingFrame>
   }

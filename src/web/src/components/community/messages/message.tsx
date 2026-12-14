@@ -23,6 +23,11 @@ import { BotTriggerRequestCard } from "../social/bot-trigger-request-card"
 import { BotErrorCard } from "./bot-error-card"
 import { ForwardedMessageCard } from "./forwarded-message-card"
 import { DecisionCard } from "./decision-card"
+import { ProviderLogo } from "@/components/brand/provider-logo"
+import { WorkTurnBlocks } from "../work/work-turn-blocks"
+import { compactRuntimeLabel, formatWorkTurnMetadata } from "@/lib/community/bots/runtime-label"
+import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-selected-messages"
+import { extractVisibleFinalText } from "@/lib/community/work/work-turn-presentation"
 import { EmojiPickerPopover } from "./emoji-picker"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { hasMessageMenu } from "./message-menu"
@@ -288,6 +293,7 @@ type MessageProps = {
   disableSwipeReply?: boolean
   insetToolbar?: boolean
   showQuickCopy?: boolean
+  workspaceCwd?: string | null
 }
 
 function useMessageRowView({
@@ -305,7 +311,7 @@ function useMessageRowView({
     onPreviewImage, onPreviewAttachment, onOpenPage, highlighted, resolveUserName, onImageLoad,
     selectMode, selected, onToggleSelect, onEnterSelect, onShareSingle,
     viewerUserId, onSubmitDecisionCard, allowDecisionCardSubmit, liveRespondedUserIds, hoverCapable = true,
-    disableSwipeReply = false, insetToolbar = false, showQuickCopy = false,
+    disableSwipeReply = false, insetToolbar = false, showQuickCopy = false, workspaceCwd,
   } = props
 
   const authorProfile = useCanonicalCommunityIdentity(m.authorId)
@@ -320,7 +326,13 @@ function useMessageRowView({
     ? (replyAuthorProfile?.name ?? "Deleted user")
     : (m.replyTo?.authorName ?? "Deleted user")
   const visibleContent = m.content ?? ""
-  const htmlPreviews = selectHtmlPreviews(m.approval || m.botCreation || m.serverSetup || m.botTrigger || m.decisionCard || m.botError ? "" : visibleContent, m.attachments)
+  const workTurnVisibleFinalText = m.workTurn ? extractVisibleFinalText(m.workTurn.blocks) : ""
+  const htmlPreviewSource = m.approval || m.botCreation || m.serverSetup || m.botTrigger || m.decisionCard || m.botError
+    ? ""
+    : m.workTurn
+      ? (workTurnVisibleFinalText || visibleContent)
+      : visibleContent
+  const htmlPreviews = selectHtmlPreviews(htmlPreviewSource, m.attachments)
   const reactionGroup = useMessageReactionMotion(m.reactions)
 
   const forwardedAttachmentIds = m.forwarded
@@ -351,6 +363,22 @@ function useMessageRowView({
     && m.type !== "system"
     && (isOwnMessage || isOwnBotMessage || canModerateDelete)
   )
+  const workTurnCopyText = m.workTurn
+    ? (workTurnVisibleFinalText
+      || (m.workTurn.blocks.length === 0 ? visibleContent.trim() : "")
+      || formatWorkTurnFallbackText(m.workTurn))
+    : undefined
+  const effectiveOnCopy = onCopy
+    ? m.workTurn
+      ? (selectedText?: string) => {
+          if (selectedText !== undefined) {
+            onCopy(selectedText)
+            return
+          }
+          if (workTurnCopyText) onCopy(workTurnCopyText)
+        }
+      : onCopy
+    : undefined
   const menuHandlers = {
     onAddReaction: onReact ? () => onReact("👍") : undefined,
     onReply,
@@ -358,7 +386,7 @@ function useMessageRowView({
     pinned,
     onMark,
     onCreateThread: m.thread ? undefined : onCreateThread,
-    onCopy: onCopy ? () => onCopy() : undefined,
+    onCopy: effectiveOnCopy ? () => effectiveOnCopy() : undefined,
     onShare: canShare ? (onEnterSelect ?? onShareSingle) : undefined,
     onDelete: canDeleteMessage ? onDelete : undefined,
   }
@@ -378,7 +406,7 @@ function useMessageRowView({
     isBotCreation: Boolean(m.botCreation || m.serverSetup || m.botTrigger),
     disableSwipeReply,
     menuHandlers,
-    onCopy,
+    onCopy: effectiveOnCopy,
     onReply,
     onToggleSelect,
     resolveExternalLinkTarget: messageExternalLinkTargetFromEventTarget,
@@ -452,7 +480,7 @@ function useMessageRowView({
         highlighted={!!highlighted}
         onReply={onReply}
         onMentionAuthor={onMentionAuthor}
-        onCopy={onCopy}
+        onCopy={effectiveOnCopy}
         onReact={onReact}
         onToggleReaction={onToggleReaction}
         onContentResize={onImageLoad}
@@ -471,7 +499,7 @@ function useMessageRowView({
                 onReact={onReact}
                 onReply={onReply}
                 showQuickCopy={showQuickCopy}
-                onCopy={onCopy}
+                onCopy={effectiveOnCopy}
                 canShare={canShare}
                 onEnterSelect={onEnterSelect}
                 onShareSingle={onShareSingle}
@@ -483,6 +511,10 @@ function useMessageRowView({
           avatar: <>
             {hideAvatar ? null : m.grouped ? (
               <div className={avatarSize === 32 ? "w-8 shrink-0" : "w-10 shrink-0"} style={avatarSize !== 40 && avatarSize !== 32 ? { width: avatarSize } : undefined} />
+            ) : m.workTurn ? (
+              <div className={`grid shrink-0 place-items-center self-start bg-secondary text-foreground ${avatarSize <= 32 ? "size-8 rounded-lg" : "size-10 rounded-xl"}`}>
+                <ProviderLogo provider={m.workTurn.runtime} className={avatarSize <= 32 ? "size-4" : "size-5"} />
+              </div>
             ) : readOnly ? (
               <div className="shrink-0 self-start"><Avatar label={authorAvatar} seed={m.authorId ?? m.avatarSeed} size={avatarSize} /></div>
             ) : (
@@ -511,29 +543,34 @@ function useMessageRowView({
             )}
           </>,
           header: <>
-            {!m.grouped && (!hideAuthorName || Boolean(m.createdAt)) && (
-              <div className={`relative flex items-baseline gap-2${selectable ? " pr-6" : ""}`}>
-                <MessageAuthorLine
-                  authorName={authorName}
-                  hideAuthor={hideAuthorName}
-                  onAuthorClick={readOnly ? undefined : (e) => onOpenProfile?.(authorName, e, undefined, m.authorId)}
-                  color={m.color ?? "var(--foreground)"}
-                  variant={avatarSize < 40 ? "compact" : "message"}
-                  timestamp={formatMessageTime(m.createdAt)}
-                  timestampProps={{ dateTime: m.createdAt }}
-                />
-                {selectable && (
-                  <Checkbox
-                    checked={selected}
-                    readOnly
-                    tabIndex={-1}
-                    aria-hidden
-                    data-message-selection-checkbox=""
-                    className="pointer-events-none absolute top-1/2 right-0 z-20 -translate-y-1/2 border-foreground/35 bg-background/90 after:hidden dark:border-white/40 dark:bg-white/10 data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground"
+            {!m.grouped && (!hideAuthorName || Boolean(m.createdAt)) && (() => {
+              const workTurnMeta = m.workTurn ? formatWorkTurnMetadata(m.workTurn.model, m.workTurn.effort) : null
+              return (
+                <div className={`relative flex min-w-0 items-baseline gap-2${selectable ? " pr-6" : ""}`}>
+                  <MessageAuthorLine
+                    authorName={m.workTurn ? compactRuntimeLabel(m.workTurn.runtime) : authorName}
+                    hideAuthor={hideAuthorName}
+                    onAuthorClick={readOnly || m.workTurn ? undefined : (e) => onOpenProfile?.(authorName, e, undefined, m.authorId)}
+                    color={m.color ?? "var(--foreground)"}
+                    variant={avatarSize < 40 ? "compact" : "message"}
+                    metadata={workTurnMeta?.label}
+                    metadataTitle={workTurnMeta?.title}
+                    timestamp={formatMessageTime(m.createdAt)}
+                    timestampProps={{ dateTime: m.createdAt }}
                   />
-                )}
-              </div>
-            )}
+                  {selectable && (
+                    <Checkbox
+                      checked={selected}
+                      readOnly
+                      tabIndex={-1}
+                      aria-hidden
+                      data-message-selection-checkbox=""
+                      className="pointer-events-none absolute top-1/2 right-0 z-20 -translate-y-1/2 border-foreground/35 bg-background/90 after:hidden dark:border-white/40 dark:bg-white/10 data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground"
+                    />
+                  )}
+                </div>
+              )
+            })()}
           </>,
           content: <>
             {m.botCreation ? (
@@ -558,6 +595,17 @@ function useMessageRowView({
               />
             ) : m.botError ? (
               <BotErrorCard key={m.id} card={m.botError} readOnly={readOnly} />
+            ) : m.workTurn ? (
+              <WorkTurnBlocks
+                messageId={m.id}
+                blocks={m.workTurn.blocks}
+                attachments={m.attachments}
+                fallbackText={m.workTurn.status === "failed" ? undefined : visibleContent}
+                status={m.workTurn.status}
+                error={m.workTurn.error}
+                durationMs={m.workTurn.durationMs}
+                workspaceCwd={workspaceCwd}
+              />
             ) : (
               <>
                 {visibleContent && (
@@ -710,6 +758,7 @@ function useMessageRowView({
     contextMenuEnabled: interactions.contextMenuEnabled,
     contextRowRef,
     menuHandlers,
+    effectiveOnCopy,
   }
 }
 
@@ -757,7 +806,7 @@ function StandaloneMessageRow({ props }: { props: MessageProps }) {
       messageId={props.m.id}
       grouped={props.m.grouped}
       selectMode={props.selectMode}
-      onCopy={props.onCopy}
+      onCopy={view.effectiveOnCopy}
       row={view.row}
       interactive={view.interactive}
       swipeReplyEnabled={view.swipeReplyEnabled}

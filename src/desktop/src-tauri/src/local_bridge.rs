@@ -5,7 +5,12 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
-use tauri::WebviewWindow;
+use tauri::{State, WebviewWindow};
+
+use crate::local_bridge_work::{
+    execute_work_command_at, LocalBridgeWorkCommandResult, LocalBridgeWorkState,
+    LocalBridgeWorkStreamEvent, WORK_COMMAND_TIMEOUT,
+};
 
 const PROTOCOL_VERSION: u64 = 1;
 const STATUS_TIMEOUT: Duration = Duration::from_millis(50);
@@ -20,14 +25,18 @@ const WINDOWS_PIPE_PREFIX: &str = r"\\.\pipe\alook-daemon-bridge-";
 #[serde(rename_all = "camelCase")]
 pub struct LocalBridgeStatus {
     pub available: bool,
+    pub protocol_version: Option<u64>,
     pub machine_id: Option<String>,
+    pub owner_user_id: Option<String>,
 }
 
 impl LocalBridgeStatus {
     fn unavailable() -> Self {
         Self {
             available: false,
+            protocol_version: None,
             machine_id: None,
+            owner_user_id: None,
         }
     }
 }
@@ -58,6 +67,7 @@ struct HealthResponse {
     ok: Option<bool>,
     protocol_version: Option<u64>,
     machine_id: Option<String>,
+    owner_user_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -69,9 +79,9 @@ struct WakeResponse {
 }
 
 #[derive(Debug)]
-struct HttpResponse {
-    status: u16,
-    body: Vec<u8>,
+pub(crate) struct HttpResponse {
+    pub(crate) status: u16,
+    pub(crate) body: Vec<u8>,
 }
 
 #[cfg(any(windows, test))]
@@ -128,7 +138,7 @@ fn resolve_bridge_endpoint() -> Option<String> {
     }
 }
 
-fn format_http_request(method: &str, path: &str, body: Option<&[u8]>) -> Vec<u8> {
+pub(crate) fn format_http_request(method: &str, path: &str, body: Option<&[u8]>) -> Vec<u8> {
     let mut request = String::new();
     request.push_str(method);
     request.push(' ');
@@ -146,32 +156,37 @@ fn format_http_request(method: &str, path: &str, body: Option<&[u8]>) -> Vec<u8>
     bytes
 }
 
-fn decode_chunked_body(raw: &[u8]) -> Option<Vec<u8>> {
+fn decode_chunked_body(raw: &[u8], max_response_bytes: usize) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut cursor = 0usize;
     while cursor < raw.len() {
         let rel_end = raw[cursor..].windows(2).position(|w| w == b"\r\n")?;
         let size_line = std::str::from_utf8(&raw[cursor..cursor + rel_end]).ok()?;
         let size_hex = size_line.split(';').next()?.trim();
+        if size_hex.is_empty() || !size_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
         let size = usize::from_str_radix(size_hex, 16).ok()?;
-        cursor += rel_end + 2;
+        cursor = cursor.checked_add(rel_end)?.checked_add(2)?;
         if size == 0 {
             return Some(out);
         }
-        if cursor + size + 2 > raw.len() || out.len() + size > MAX_RESPONSE_BYTES {
+        let next_end = cursor.checked_add(size)?.checked_add(2)?;
+        let next_out = out.len().checked_add(size)?;
+        if next_end > raw.len() || next_out > max_response_bytes {
             return None;
         }
         out.extend_from_slice(&raw[cursor..cursor + size]);
-        cursor += size;
+        cursor = cursor.checked_add(size)?;
         if &raw[cursor..cursor + 2] != b"\r\n" {
             return None;
         }
-        cursor += 2;
+        cursor = cursor.checked_add(2)?;
     }
     None
 }
 
-fn parse_http_response(raw: &[u8]) -> Option<HttpResponse> {
+fn parse_http_response(raw: &[u8], max_response_bytes: usize) -> Option<HttpResponse> {
     let header_end = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
     let header_bytes = &raw[..header_end];
     let body_raw = &raw[header_end + 4..];
@@ -196,9 +211,9 @@ fn parse_http_response(raw: &[u8]) -> Option<HttpResponse> {
     }
 
     let body = if is_chunked {
-        decode_chunked_body(body_raw)?
+        decode_chunked_body(body_raw, max_response_bytes)?
     } else if let Some(expected_len) = content_length {
-        if body_raw.len() < expected_len || expected_len > MAX_RESPONSE_BYTES {
+        if body_raw.len() < expected_len || expected_len > max_response_bytes {
             return None;
         }
         body_raw[..expected_len].to_vec()
@@ -210,10 +225,11 @@ fn parse_http_response(raw: &[u8]) -> Option<HttpResponse> {
 }
 
 #[cfg(unix)]
-async fn send_ipc_http(
+pub(crate) async fn send_ipc_http_bounded(
     endpoint: &str,
     request_bytes: Vec<u8>,
     timeout: Duration,
+    max_response_bytes: usize,
 ) -> Option<HttpResponse> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::UnixStream;
@@ -231,39 +247,49 @@ async fn send_ipc_http(
             if read == 0 {
                 break;
             }
-            if raw.len() + read > MAX_RESPONSE_BYTES {
+            if raw.len() + read > max_response_bytes {
                 return None;
             }
             raw.extend_from_slice(&buf[..read]);
         }
-        parse_http_response(&raw)
+        parse_http_response(&raw, max_response_bytes)
     };
 
     tokio::time::timeout(timeout, fut).await.ok().flatten()
 }
 
 #[cfg(windows)]
-async fn send_ipc_http(
+pub(crate) async fn send_ipc_http_bounded(
     endpoint: &str,
     request_bytes: Vec<u8>,
     timeout: Duration,
+    max_response_bytes: usize,
 ) -> Option<HttpResponse> {
-    use std::fs::OpenOptions;
-    use std::io::{Read, Write};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::windows::named_pipe::ClientOptions;
 
+    const ERROR_PIPE_BUSY: i32 = 231;
     let pipe_path = endpoint.to_string();
-    let task = tokio::task::spawn_blocking(move || -> Option<HttpResponse> {
-        let mut pipe = OpenOptions::new().read(true).write(true).open(&pipe_path).ok()?;
-        pipe.write_all(&request_bytes).ok()?;
-        pipe.flush().ok()?;
+    let fut = async move {
+        let mut pipe = loop {
+            match ClientOptions::new().open(&pipe_path) {
+                Ok(client) => break client,
+                Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                Err(_) => return None,
+            }
+        };
+        pipe.write_all(&request_bytes).await.ok()?;
+        pipe.flush().await.ok()?;
 
         let mut raw = Vec::with_capacity(512);
         let mut buf = [0u8; 4096];
         loop {
-            match pipe.read(&mut buf) {
+            match pipe.read(&mut buf).await {
                 Ok(0) => break,
                 Ok(read) => {
-                    if raw.len() + read > MAX_RESPONSE_BYTES {
+                    if raw.len() + read > max_response_bytes {
                         return None;
                     }
                     raw.extend_from_slice(&buf[..read]);
@@ -271,14 +297,18 @@ async fn send_ipc_http(
                 Err(_) => break,
             }
         }
-        parse_http_response(&raw)
-    });
+        parse_http_response(&raw, max_response_bytes)
+    };
 
-    tokio::time::timeout(timeout, task)
-        .await
-        .ok()
-        .and_then(|joined| joined.ok())
-        .flatten()
+    tokio::time::timeout(timeout, fut).await.ok().flatten()
+}
+
+async fn send_ipc_http(
+    endpoint: &str,
+    request_bytes: Vec<u8>,
+    timeout: Duration,
+) -> Option<HttpResponse> {
+    send_ipc_http_bounded(endpoint, request_bytes, timeout, MAX_RESPONSE_BYTES).await
 }
 
 pub(crate) async fn fetch_health_at(endpoint: &str, timeout: Duration) -> LocalBridgeStatus {
@@ -302,9 +332,15 @@ pub(crate) async fn fetch_health_at(endpoint: &str, timeout: Duration) -> LocalB
     else {
         return LocalBridgeStatus::unavailable();
     };
+    let owner_user_id = parsed
+        .owner_user_id
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty());
     LocalBridgeStatus {
         available: true,
+        protocol_version: Some(PROTOCOL_VERSION),
         machine_id: Some(machine_id),
+        owner_user_id,
     }
 }
 
@@ -367,6 +403,46 @@ pub async fn daemon_local_bridge_push_wakes(
     Ok(push_wakes_at(&endpoint, machine_id, frames, WAKE_TIMEOUT).await)
 }
 
+#[tauri::command]
+pub async fn daemon_local_bridge_work_command(
+    window: WebviewWindow,
+    path: String,
+    method: Option<String>,
+    body: Option<serde_json::Value>,
+) -> Result<LocalBridgeWorkCommandResult, String> {
+    crate::native_command_guard::guard(&window)?;
+    let Some(endpoint) = resolve_bridge_endpoint() else {
+        return Ok(LocalBridgeWorkCommandResult::unreachable());
+    };
+    execute_work_command_at(&endpoint, &path, method.as_deref(), body, WORK_COMMAND_TIMEOUT).await
+}
+
+#[tauri::command]
+pub async fn daemon_local_bridge_work_subscribe(
+    window: WebviewWindow,
+    channel: tauri::ipc::Channel<LocalBridgeWorkStreamEvent>,
+    state: State<'_, LocalBridgeWorkState>,
+) -> Result<u64, String> {
+    crate::native_command_guard::guard(&window)?;
+    let Some(endpoint) = resolve_bridge_endpoint() else {
+        let registration_id = state.register_unavailable();
+        let _ = channel.send(LocalBridgeWorkStreamEvent::State { connected: false });
+        return Ok(registration_id);
+    };
+    Ok(state.subscribe(endpoint, channel))
+}
+
+#[tauri::command]
+pub async fn daemon_local_bridge_work_unsubscribe(
+    window: WebviewWindow,
+    registration_id: Option<u64>,
+    state: State<'_, LocalBridgeWorkState>,
+) -> Result<(), String> {
+    crate::native_command_guard::guard(&window)?;
+    state.unsubscribe(registration_id);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,7 +466,7 @@ mod tests {
             source
                 .matches("crate::native_command_guard::guard(&window)?;")
                 .count()
-                >= 2
+                >= 5
         );
         assert!(caller_allowed(
             "main",
@@ -412,6 +488,81 @@ mod tests {
             &url::Url::parse("https://alook.ai/c").unwrap(),
             false
         ));
+    }
+
+    #[test]
+    fn all_local_bridge_commands_and_event_listeners_are_allowed_by_tauri_acl() {
+        use tauri::ipc::Origin;
+
+        let build_rs = include_str!("../build.rs");
+        let desktop_perms = include_str!("../permissions/desktop-commands.toml");
+        let prod_cap = include_str!("../capabilities/desktop.json");
+        let dev_conf = include_str!("../tauri.dev.conf.json");
+
+        let commands = [
+            "daemon_local_bridge_status",
+            "daemon_local_bridge_push_wakes",
+            "daemon_local_bridge_work_command",
+            "daemon_local_bridge_work_subscribe",
+            "daemon_local_bridge_work_unsubscribe",
+            "pick_work_directory",
+        ];
+
+        for cmd in commands {
+            let quoted = format!("\"{cmd}\"");
+            assert!(build_rs.contains(&quoted), "build.rs missing {cmd}");
+            assert!(
+                desktop_perms.contains(&quoted),
+                "permissions/desktop-commands.toml missing {cmd}"
+            );
+        }
+
+        // Streaming uses tauri::ipc::Channel and folder picking uses pick_work_directory; raw core:event:* and dialog:* IPC stay disabled.
+        assert!(!prod_cap.contains("core:event:"));
+        assert!(!dev_conf.contains("core:event:"));
+        assert!(!prod_cap.contains("dialog:"));
+        assert!(!dev_conf.contains("dialog:"));
+
+        // Compiled Tauri v2 runtime authority must grant all 6 commands ONLY on main + https://alook.ai.
+        let mut context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+        let authority = context.runtime_authority_mut();
+        let production = Origin::Remote {
+            url: url::Url::parse("https://alook.ai/c").unwrap(),
+        };
+        let untrusted = Origin::Remote {
+            url: url::Url::parse("https://evil.example/c").unwrap(),
+        };
+        for cmd in commands {
+            assert!(
+                authority
+                    .resolve_access(cmd, "main", "main", &production)
+                    .is_some(),
+                "compiled authority denied {cmd} on main/production"
+            );
+            assert!(
+                authority
+                    .resolve_access(cmd, "other", "other", &production)
+                    .is_none(),
+                "compiled authority allowed {cmd} on non-main window"
+            );
+            assert!(
+                authority
+                    .resolve_access(cmd, "main", "main", &untrusted)
+                    .is_none(),
+                "compiled authority allowed {cmd} on untrusted origin"
+            );
+        }
+    }
+
+    #[test]
+    fn decode_chunked_body_rejects_overflow_and_non_hex_without_panicking() {
+        assert!(decode_chunked_body(b"ffffffffffffffff\r\nabc\r\n0\r\n\r\n", MAX_RESPONSE_BYTES).is_none());
+        assert!(decode_chunked_body(b"+4\r\ntest\r\n0\r\n\r\n", MAX_RESPONSE_BYTES).is_none());
+        assert!(decode_chunked_body(b"\r\n0\r\n\r\n", MAX_RESPONSE_BYTES).is_none());
+        assert_eq!(
+            decode_chunked_body(b"4\r\ntest\r\n0\r\n\r\n", MAX_RESPONSE_BYTES),
+            Some(b"test".to_vec())
+        );
     }
 
     #[cfg(unix)]
@@ -502,7 +653,7 @@ mod tests {
             if req.starts_with("GET /v1/health ") {
                 return http_json(
                     200,
-                    r#"{"ok":true,"protocolVersion":1,"machineId":"cm_localtest1","counters":{"localWin":1,"wsWin":0,"localErr":0}}"#,
+                    r#"{"ok":true,"protocolVersion":1,"machineId":"cm_localtest1","ownerUserId":"u_owner_9","counters":{"localWin":1,"wsWin":0,"localErr":0}}"#,
                 );
             }
             if req.starts_with("POST /v1/wake ") {
@@ -522,7 +673,9 @@ mod tests {
             status,
             LocalBridgeStatus {
                 available: true,
+                protocol_version: Some(1),
                 machine_id: Some("cm_localtest1".to_string()),
+                owner_user_id: Some("u_owner_9".to_string()),
             }
         );
 

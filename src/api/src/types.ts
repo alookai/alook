@@ -1,3 +1,5 @@
+import type { AUTOMATION_SETUP_PERMISSIONS } from "@alook/shared"
+
 export interface ApiEnv {
   DB: D1Database
   EMAIL_BUCKET: R2Bucket
@@ -14,16 +16,48 @@ export interface ApiEnv {
   BETTER_AUTH_URL?: string
   ENCRYPTION_KEY?: string
   ALOOK_PAGE_SERVICE_KEY?: string
+  ALOOK_PAGE_ORIGIN?: string
   RUNTIME_MODEL_OPTIONS?: string
   MIN_CLI_VERSION?: string
   ALOOK_PUBLIC_SHARE_ORIGIN?: string
   RATE_LIMIT_MAX_MULTIPLIER?: string
+  AUTH_OTP_RATE_LIMIT_MAX?: string
+  AUTH_OTP_RATE_LIMIT_WINDOW_SEC?: string
+  DEV_WS_DO_URL?: string
+  DEV_QUEUE_WORKER_URL?: string
+  DEV_EMAIL_WORKER_URL?: string
+  NODE_ENV?: string
+  RESEND_API_KEY?: string
+  GITHUB_CLIENT_ID?: string
+  GITHUB_CLIENT_SECRET?: string
+  GOOGLE_CLIENT_ID?: string
+  GOOGLE_CLIENT_SECRET?: string
+  APPLE_CLIENT_ID?: string
+  APPLE_TEAM_ID?: string
+  APPLE_KEY_ID?: string
+  APPLE_PRIVATE_KEY?: string
+  APP_REVIEW_EMAIL?: string
+  APP_REVIEW_OTP?: string
+  DEV_AUTH_OTP?: string
+  STRIPE_SECRET_KEY?: string
+  STRIPE_WEBHOOK_SECRET?: string
+  STRIPE_RETURN_ORIGIN?: string
+  STRIPE_PORTAL_CONFIGURATION_ID?: string
+  GA4_API_SECRET?: string
 }
 
 export interface ApiHumanAuthContext {
   userId: string
   email: string
   user: { isBot: boolean }
+}
+
+type ApiWorkThreadMachineActor = {
+  kind: "work_thread_machine"
+  userId: string
+  ownerUserId: string
+  machineId: string
+  workThreadId: string
 }
 
 export type ApiCommunityActor =
@@ -41,13 +75,46 @@ export type ApiCommunityActor =
       isActive: boolean
       delegatedByUserId?: string
     }
+  | ApiWorkThreadMachineActor
 
 export type ApiBotActor = Extract<ApiCommunityActor, { kind: "bot" }>
+export type ApiBotOrWorkThreadActor = ApiBotActor | ApiWorkThreadMachineActor
+
+export interface ApiPairingTokenContext {
+  rawTokenId: string
+}
+
+export interface ApiDaemonAuthContext {
+  userId: string
+  machineId: string
+  credentialId: string
+}
+
+export interface ApiAutomationAuthContext {
+  userId: string
+  beforeCreate: () => Promise<Response | null>
+}
+
+export type ApiAutomationSetupPermission = (typeof AUTOMATION_SETUP_PERMISSIONS)[number]
+
+export interface ApiAutomationSetupContext {
+  userId: string
+  beforeAction: (permission: ApiAutomationSetupPermission) => Promise<Response | null>
+}
+
+export interface ApiAutomationExpiryContext {
+  secretHash: string
+}
 
 export interface RequestVariables {
   requestId: string
   humanAuth?: ApiHumanAuthContext
   actor?: ApiCommunityActor
+  pairingToken?: ApiPairingTokenContext
+  daemonAuth?: ApiDaemonAuthContext
+  automationAuth?: ApiAutomationAuthContext
+  automationSetupAuth?: ApiAutomationSetupContext
+  automationExpiryAuth?: ApiAutomationExpiryContext
 }
 
 export interface AppEnv {

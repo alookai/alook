@@ -83,13 +83,12 @@ export function applySoftDeletedMessageToDb(
           ...(row.authorAvatar !== undefined ? { authorAvatar: row.authorAvatar } : {}),
           ...(row.authorAvatarVersion !== undefined ? { authorAvatarVersion: row.authorAvatarVersion } : {}),
           mentionType: null,
-          ...(row.thread !== undefined ? { thread: row.thread } : {}),
         }
         return sanitized
       },
       (row) => row.id === input.messageId && row.channelId === input.channelId,
       [input.messageId],
-      ["deletedAt", "content", "attachments", "embeds", "reactions", "mentionType"],
+      ["deletedAt", "content", "attachments", "embeds", "reactions", "mentionType", "thread"],
     )
 
     if (dependentReplyIds.length > 0) {

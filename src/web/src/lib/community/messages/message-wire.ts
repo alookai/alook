@@ -1,8 +1,11 @@
 import { BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, extractBotErrorFromEmbeds, extractDecisionCardFromEmbeds, extractForwardedMessageFromEmbeds, extractPiiRedactionsFromEmbeds, messagePreview, type CommunityMessageResource } from "@alook/shared"
+import { WorkTurnEmbedSchema, type WorkTurnEmbed } from "@alook/shared/community-work-turn-embed"
 import { MessageEmbedSchema, type Msg, type CanonicalMessage } from "@/lib/community/models/message"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { presentMessageAttachment } from "@/lib/community/media/attachment-presentation"
 import { extractAlookPagesFromEmbeds } from "@/lib/community/media/open-artifact"
+import { runtimeLabel } from "@/lib/community/bots/runtime-label"
+import { formatWorkTurnFallbackText } from "@/lib/community/messages/format-selected-messages"
 
 type UiEmbed = NonNullable<Msg["embeds"]>[number]
 const richContentSchema = CommunityMessageResourceSchema.pick({ attachments: true, embeds: true }).strip()
@@ -21,7 +24,23 @@ function projectEmbed(value: unknown): UiEmbed | undefined {
   return parsed.success ? omitUndefined(parsed.data) : undefined
 }
 
-type RichContentProjection = Pick<Msg, "attachments" | "embeds" | "pages" | "decisionCard" | "botError" | "forwarded" | "piiSpans">
+function extractWorkTurnFromEmbeds(embeds: readonly unknown[]): { workTurn?: WorkTurnEmbed; otherEmbeds: unknown[] } {
+  let workTurn: WorkTurnEmbed | undefined
+  const otherEmbeds: unknown[] = []
+  for (const entry of embeds) {
+    if (!workTurn && entry && typeof entry === "object" && (entry as { kind?: unknown }).kind === "work_turn") {
+      const parsed = WorkTurnEmbedSchema.safeParse(entry)
+      if (parsed.success) {
+        workTurn = parsed.data
+        continue
+      }
+    }
+    otherEmbeds.push(entry)
+  }
+  return { workTurn, otherEmbeds }
+}
+
+type RichContentProjection = Pick<Msg, "attachments" | "embeds" | "pages" | "decisionCard" | "botError" | "forwarded" | "workTurn" | "piiSpans">
 const NO_REPLY_TARGET: object = {}
 const richContentCache = new WeakMap<CommunityMessageResource, RichContentProjection>()
 const presentedMessageCache = new WeakMap<CommunityMessageResource, WeakMap<object, Msg>>()
@@ -34,7 +53,8 @@ function projectMessageRichContent(value: CommunityMessageResource): RichContent
   const extractedPages = extractAlookPagesFromEmbeds(extracted.otherEmbeds)
   const extractedBotError = extractBotErrorFromEmbeds(extractedPages.otherEmbeds)
   const extractedForward = extractForwardedMessageFromEmbeds(extractedBotError.otherEmbeds)
-  const extractedPii = extractPiiRedactionsFromEmbeds(extractedForward.otherEmbeds)
+  const extractedWorkTurn = extractWorkTurnFromEmbeds(extractedForward.otherEmbeds)
+  const extractedPii = extractPiiRedactionsFromEmbeds(extractedWorkTurn.otherEmbeds)
   const genericEmbeds = extractedPii.otherEmbeds.flatMap((entry) => {
     const embed = projectEmbed(entry)
     return embed ? [embed] : []
@@ -48,6 +68,7 @@ function projectMessageRichContent(value: CommunityMessageResource): RichContent
     ...(extracted.card ? { decisionCard: extracted.card } : {}),
     ...(extractedBotError.card ? { botError: extractedBotError.card } : {}),
     ...(extractedForward.card ? { forwarded: extractedForward.card } : {}),
+    ...(extractedWorkTurn.workTurn ? { workTurn: extractedWorkTurn.workTurn } : {}),
     ...(extractedPii.redactions ? { piiSpans: extractedPii.redactions.spans } : {}),
   }
   richContentCache.set(value, projected)
@@ -62,6 +83,10 @@ export function presentCanonicalMessage(message: CommunityMessageResource, reply
   const cached = byReply?.get(replyKey)
   if (cached) return cached
 
+  const resolvedReplyWorkTurn = resolvedReply ? projectMessageRichContent(resolvedReply).workTurn : undefined
+  const resolvedReplyText = resolvedReply
+    ? (messagePreview(resolvedReply) || (resolvedReplyWorkTurn ? formatWorkTurnFallbackText(resolvedReplyWorkTurn) : ""))
+    : ""
   const { channelId: _channelId, replyToId, clientNonce, authorAvatar, attachments: _attachments, embeds: _embeds, thread, replyTo, ...fields } = message
   const presentedReply: Msg["replyTo"] = replyTo
     ? replyTo.deleted
@@ -75,7 +100,10 @@ export function presentCanonicalMessage(message: CommunityMessageResource, reply
           }
         : {
             ...replyTo,
-            text: resolvedReply ? messagePreview(resolvedReply) : "",
+            ...(resolvedReplyWorkTurn
+              ? { authorId: undefined, authorName: runtimeLabel(resolvedReplyWorkTurn.runtime) }
+              : {}),
+            text: resolvedReplyText,
             ...(!resolvedReply ? { loading: true } : {}),
           }
     : replyToId
@@ -89,9 +117,10 @@ export function presentCanonicalMessage(message: CommunityMessageResource, reply
             }
           : {
               id: resolvedReply.id,
-              authorId: resolvedReply.authorId,
-              authorName: resolvedReply.authorName ?? "",
-              text: messagePreview(resolvedReply),
+              ...(resolvedReplyWorkTurn
+                ? { authorName: runtimeLabel(resolvedReplyWorkTurn.runtime) }
+                : { authorId: resolvedReply.authorId, authorName: resolvedReply.authorName ?? "" }),
+              text: resolvedReplyText,
             }
         : {
             id: replyToId,

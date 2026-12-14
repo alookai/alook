@@ -26,6 +26,7 @@ import {
   canCommunicateInServerChannel,
   requireServerMember,
   requireChannelMember,
+  requireMessageSurfaceAccess,
 } from "@/lib/community/server/permissions.server"
 import { requireMessageBearingSurface } from "@/lib/community/channels/channel-write-guard"
 import { guardDmOpen } from "@/lib/community/server/dm-guard.server"
@@ -247,9 +248,12 @@ export async function createThreadForUser(
   if (!message || message.deletedAt) return { ok: false, status: 404, error: "message not found" }
   if (!message.channelId) return { ok: false, status: 400, error: "message is not in a channel" }
 
-  const auth = await requireChannelMember(db, message.channelId, actorUserId)
-  if (!auth.ok) return { ok: false, status: auth.status, error: auth.error }
-  const channel = auth.value
+  const auth = await requireMessageSurfaceAccess(db, message.channelId, actorUserId)
+  if (!auth.ok) return { ok: false, status: auth.status, error: auth.status === 404 ? "message not found" : auth.error }
+  if (auth.value.surface === "work_thread") {
+    return { ok: false, status: 400, error: "work threads do not support child threads" }
+  }
+  const channel = auth.value.channel
 
   // Threads may only root on a TOP-LEVEL channel's message (privacy anchor climb
   // can't resolve a grandchild). The UI already forbids this; enforce on the API.

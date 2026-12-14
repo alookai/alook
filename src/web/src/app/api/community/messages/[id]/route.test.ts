@@ -28,6 +28,8 @@ const mockGetUserInternal = vi.fn()
 const mockGetMember = vi.fn()
 const mockIsChannelPrivate = vi.fn()
 const mockGetPrivateChannelAudienceUserIds = vi.fn()
+const mockIsChannelMember = vi.fn()
+const mockEnqueuePendingMediaCleanupKeys = vi.fn()
 const mockGetDM = vi.fn()
 const mockGetDMPeer = vi.fn()
 const mockIsBlocked = vi.fn()
@@ -65,7 +67,7 @@ vi.mock("@/lib/community/server/fanout.server", () => ({
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
   communityUserProfile: { getResourceProfiles: async (_db: unknown, ids: string[]) => ids.map(id => ({ id, name: "Alice", discriminator: "0042", avatar: null, avatarVersion: 0 })) },
-  communityChannel: { getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a), getChannelType: (...a: unknown[]) => mockGetChannelType(...a), getChannel: (...a: unknown[]) => mockGetChannel(...a), getThreadChannelByParentMessage: (...a: unknown[]) => mockGetThreadChannelByParentMessage(...a), isChannelPrivate: (...a: unknown[]) => mockIsChannelPrivate(...a), getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a) },
+  communityChannel: { getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a), getChannelType: (...a: unknown[]) => mockGetChannelType(...a), getChannel: (...a: unknown[]) => mockGetChannel(...a), getThreadChannelByParentMessage: (...a: unknown[]) => mockGetThreadChannelByParentMessage(...a), isChannelPrivate: (...a: unknown[]) => mockIsChannelPrivate(...a), isChannelMember: (...a: unknown[]) => mockIsChannelMember(...a), getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a) },
   communityMessage: { getMessage: (...a: unknown[]) => mockGetMessage(...a), getMessagesByIdsInScope: (...a: unknown[]) => mockGetMessagesByIdsInScope(...a), getMessageByChannelAndSeq: (...a: unknown[]) => mockGetMessageByChannelAndSeq(...a) },
   communityAgentInbox: { toAgentMessage: (...a: unknown[]) => mockToAgentMessage(...a) },
   communityAttachment: { listByMessageIds: (...a: unknown[]) => mockListByMessageIds(...a) },
@@ -75,6 +77,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   communityMessageDelete: { softDeleteMessage: (...a: unknown[]) => mockSoftDeleteMessage(...a) },
   communityDm: { getDM: (...a: unknown[]) => mockGetDM(...a), getDMPeer: (...a: unknown[]) => mockGetDMPeer(...a) },
   communityFriendship: { isBlocked: (...a: unknown[]) => mockIsBlocked(...a) },
+  reliability: { enqueuePendingMediaCleanupKeys: (...a: unknown[]) => mockEnqueuePendingMediaCleanupKeys(...a) },
 }, { replace: true }))
 
 // Dual-actor: crk_ bearer → bot (folded resolve), else human. Human arm carries
@@ -426,6 +429,7 @@ describe("DELETE /api/community/messages/[id]", () => {
     })
     mockGetMember.mockResolvedValue({ userId: "u1", serverId: "server_1", role: "member" })
     mockIsChannelPrivate.mockResolvedValue(false)
+    mockIsChannelMember.mockResolvedValue(true)
     mockGetPrivateChannelAudienceUserIds.mockResolvedValue([])
     mockDeleteForumPost.mockResolvedValue({
       deleted: true,
@@ -436,10 +440,12 @@ describe("DELETE /api/community/messages/[id]", () => {
       deletedAt: "2026-07-03T01:00:00.000Z",
       lastMessageAt: "2026-07-03T00:00:00.000Z",
       wasPinned: false,
+      deletedThreadId: null,
       orphanedR2Keys: [],
       readStateRevisions: [],
     })
     mockGetUserInternal.mockResolvedValue({ id: "u2", isBot: false, ownerUserId: null })
+    mockEnqueuePendingMediaCleanupKeys.mockResolvedValue(undefined)
     mockFanOutToServerMembers.mockResolvedValue(undefined)
     mockFanOutToChannel.mockResolvedValue(undefined)
     mockBroadcastToUserSafe.mockResolvedValue(undefined)
@@ -505,6 +511,7 @@ describe("DELETE /api/community/messages/[id]", () => {
       deletedAt: "2026-07-03T01:00:00.000Z",
       lastMessageAt: "2026-07-03T00:00:00.000Z",
       wasPinned: true,
+      deletedThreadId: null,
       orphanedR2Keys: ["channel/text_1/orphan.png"],
       readStateRevisions: [{ userId: "u2", revision: 9 }],
     })
@@ -517,7 +524,9 @@ describe("DELETE /api/community/messages/[id]", () => {
       messageId: "msg_1",
       channelId: channel.id,
     })
-    expect(cloudflareMocks.mediaDelete).toHaveBeenCalledWith("channel/text_1/orphan.png")
+    expect(cloudflareMocks.waitUntil).toHaveBeenCalledTimes(1)
+    await cloudflareMocks.waitUntil.mock.calls[0]![0]
+    expect(cloudflareMocks.mediaDelete).toHaveBeenCalledWith(["channel/text_1/orphan.png"])
     expect(mockBroadcastDeliveriesSafe).toHaveBeenCalledWith([
       {
         userId: "u2",
@@ -528,6 +537,7 @@ describe("DELETE /api/community/messages/[id]", () => {
         },
       },
     ])
+    expect(mockFanOutToChannel).toHaveBeenCalledTimes(1)
     expect(mockFanOutToChannel).toHaveBeenCalledWith(channel.id, {
       type: "community:message.delete",
       channelId: channel.id,
@@ -537,6 +547,123 @@ describe("DELETE /api/community/messages/[id]", () => {
       deletedAt: "2026-07-03T01:00:00.000Z",
       lastMessageAt: "2026-07-03T00:00:00.000Z",
       wasPinned: true,
+    })
+  })
+
+  it("fans out community:channel.delete alongside community:message.delete when a text-channel root message cascades a side thread", async () => {
+    const channel = { id: "text_1", serverId: "server_1", type: "text" }
+    mockGetMessage.mockResolvedValue({ id: "msg_root", channelId: channel.id, authorId: "u1", seq: 4, type: "default", deletedAt: null })
+    mockGetChannel.mockResolvedValue(channel)
+    mockGetChannelForMember.mockResolvedValue(channel)
+    mockSoftDeleteMessage.mockResolvedValue({
+      deleted: true,
+      deletedAt: "2026-07-03T01:05:00.000Z",
+      lastMessageAt: "2026-07-03T00:00:00.000Z",
+      wasPinned: false,
+      deletedThreadId: "th_side_1",
+      orphanedR2Keys: ["channel/th_side_1/orphan.png"],
+      readStateRevisions: [{ userId: "u2", revision: 12 }],
+    })
+
+    const res = await DELETE(deleteReq(), { params: { id: "msg_root" } } as any)
+
+    expect(res.status).toBe(204)
+    expect(cloudflareMocks.waitUntil).toHaveBeenCalledTimes(1)
+    await cloudflareMocks.waitUntil.mock.calls[0]![0]
+    expect(cloudflareMocks.mediaDelete).toHaveBeenCalledWith(["channel/th_side_1/orphan.png"])
+    expect(mockBroadcastDeliveriesSafe).toHaveBeenCalledWith([
+      {
+        userId: "u2",
+        event: {
+          type: "community:read_state.advanced",
+          revision: 12,
+          inboxChanged: true,
+        },
+      },
+    ])
+    expect(mockFanOutToChannel).toHaveBeenNthCalledWith(1, "text_1", {
+      type: "community:message.delete",
+      channelId: "text_1",
+      serverId: "server_1",
+      messageId: "msg_root",
+      seq: 4,
+      deletedAt: "2026-07-03T01:05:00.000Z",
+      lastMessageAt: "2026-07-03T00:00:00.000Z",
+      wasPinned: false,
+    })
+    expect(mockFanOutToChannel).toHaveBeenNthCalledWith(2, "text_1", {
+      type: "community:channel.delete",
+      serverId: "server_1",
+      channelId: "th_side_1",
+      parentChannelId: "text_1",
+    })
+  })
+
+  it("enqueues orphaned R2 keys into pending cleanup when scheduled R2 deletion transiently fails", async () => {
+    const channel = { id: "text_1", serverId: "server_1", type: "text" }
+    mockGetMessage.mockResolvedValue({ id: "msg_r2_fail", channelId: channel.id, authorId: "u1", seq: 5, type: "default", deletedAt: null })
+    mockGetChannel.mockResolvedValue(channel)
+    mockGetChannelForMember.mockResolvedValue(channel)
+    mockSoftDeleteMessage.mockResolvedValue({
+      deleted: true,
+      deletedAt: "2026-07-03T01:07:00.000Z",
+      lastMessageAt: "2026-07-03T00:00:00.000Z",
+      wasPinned: false,
+      deletedThreadId: "th_r2_fail",
+      orphanedR2Keys: ["attachments/sha256/key1", "attachments/sha256/key2"],
+      readStateRevisions: [],
+    })
+    cloudflareMocks.mediaDelete.mockRejectedValueOnce(new Error("r2 transient error"))
+
+    const res = await DELETE(deleteReq(), { params: { id: "msg_r2_fail" } } as any)
+
+    expect(res.status).toBe(204)
+    expect(cloudflareMocks.waitUntil).toHaveBeenCalledTimes(1)
+    await cloudflareMocks.waitUntil.mock.calls[0]![0]
+    expect(cloudflareMocks.mediaDelete).toHaveBeenCalledWith([
+      "attachments/sha256/key1",
+      "attachments/sha256/key2",
+    ])
+    expect(mockEnqueuePendingMediaCleanupKeys).toHaveBeenCalledWith(
+      primaryDb,
+      ["attachments/sha256/key1", "attachments/sha256/key2"],
+      { lastError: "Error" },
+    )
+  })
+
+  it("fans out community:channel.delete with serverId=null when a group_dm root message cascades a side thread", async () => {
+    const groupChannel = { id: "gdm_1", serverId: null, type: "group_dm" }
+    mockGetMessage.mockResolvedValue({ id: "msg_gdm", channelId: "gdm_1", authorId: "u1", seq: 2, type: "default", deletedAt: null })
+    mockGetChannel.mockResolvedValue(groupChannel)
+    mockGetChannelForMember.mockResolvedValue(groupChannel)
+    mockSoftDeleteMessage.mockResolvedValue({
+      deleted: true,
+      deletedAt: "2026-07-03T01:06:00.000Z",
+      lastMessageAt: null,
+      wasPinned: false,
+      deletedThreadId: "th_gdm_1",
+      orphanedR2Keys: [],
+      readStateRevisions: [],
+    })
+
+    const res = await DELETE(deleteReq(), { params: { id: "msg_gdm" } } as any)
+
+    expect(res.status).toBe(204)
+    expect(mockFanOutToChannel).toHaveBeenNthCalledWith(1, "gdm_1", {
+      type: "community:message.delete",
+      channelId: "gdm_1",
+      serverId: null,
+      messageId: "msg_gdm",
+      seq: 2,
+      deletedAt: "2026-07-03T01:06:00.000Z",
+      lastMessageAt: null,
+      wasPinned: false,
+    })
+    expect(mockFanOutToChannel).toHaveBeenNthCalledWith(2, "gdm_1", {
+      type: "community:channel.delete",
+      serverId: null,
+      channelId: "th_gdm_1",
+      parentChannelId: "gdm_1",
     })
   })
 
@@ -558,6 +685,7 @@ describe("DELETE /api/community/messages/[id]", () => {
     mockGetChannel.mockResolvedValue({ id: "thread_pub", serverId: "server_1", type: "thread", parentChannelId: "text_pub" })
     mockGetChannelForMember.mockResolvedValue({ id: "thread_pub", serverId: "server_1", type: "thread", parentChannelId: "text_pub" })
     mockIsChannelPrivate.mockResolvedValue(false)
+    mockIsChannelMember.mockResolvedValue(true)
     mockGetMember.mockResolvedValue({ userId: "u1", serverId: "server_1", role: "admin" })
 
     const res = await DELETE(deleteReq(), { params: { id: "msg_other" } } as any)

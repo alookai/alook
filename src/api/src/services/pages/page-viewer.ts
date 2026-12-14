@@ -1,0 +1,292 @@
+import { createHash, timingSafeEqual } from "node:crypto"
+import { queries, type Database } from "@alook/shared"
+import type { ApiEnv } from "../../types"
+
+const PAGE_VIEWER_TTL_MS = 60_000
+
+function isLoopbackHostname(hostname: string): boolean {
+  return (
+    hostname === "localhost"
+    || hostname.endsWith(".localhost")
+    || hostname === "127.0.0.1"
+    || hostname === "[::1]"
+  )
+}
+
+export function pageHostOrigin(value: string | undefined): string | null {
+  if (!value) return null
+  try {
+    const url = new URL(value)
+    const loopback = isLoopbackHostname(url.hostname)
+    if (
+      url.username
+      || url.password
+      || url.hostname.includes("*")
+      || url.pathname !== "/"
+      || url.search
+      || url.hash
+      || (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))
+    ) {
+      return null
+    }
+    return url.origin
+  } catch {
+    return null
+  }
+}
+
+export function buildPublicShareUrl(
+  configuredOrigin: string | undefined,
+  requestUrl: string,
+  token: string,
+): string {
+  const reqUrl = new URL(requestUrl)
+  const shareOrigin = pageHostOrigin(configuredOrigin)
+  if (shareOrigin) {
+    const shareUrl = new URL(shareOrigin)
+    if (!isLoopbackHostname(reqUrl.hostname) || isLoopbackHostname(shareUrl.hostname)) {
+      return shareOrigin === reqUrl.origin
+        ? new URL(`/p/${token}`, shareOrigin).href
+        : new URL(`/${token}`, shareOrigin).href
+    }
+  }
+  return new URL(`/p/${token}`, reqUrl.origin).href
+}
+
+export async function fetchPageHost(
+  binding: { fetch(request: Request): Promise<Response> } | undefined,
+  origin: string,
+  path: string,
+  init: RequestInit,
+  nodeEnv?: string,
+): Promise<Response> {
+  if (pageHostOrigin(origin) !== origin) throw new Error("Invalid Page host origin")
+  const target = new URL(origin)
+  const loopback = isLoopbackHostname(target.hostname)
+  const url = `${origin}${path}`
+  const isDev = (nodeEnv ?? process.env.NODE_ENV) === "development"
+  if (!isDev || target.protocol !== "http:" || !loopback) {
+    if (!binding) throw new Error("Page host service binding unavailable")
+    return binding.fetch(new Request(url, init))
+  }
+  if (binding) {
+    try {
+      const response = await binding.fetch(new Request(url, init))
+      if (response.ok || (response.status >= 400 && response.status < 500)) return response
+      await response.body?.cancel()
+    } catch {
+      // Fall back to local dev HTTP endpoint.
+    }
+  }
+  return fetch(new Request(url, init))
+}
+
+export function pageServiceAuthorized(request: Request, secret: string | undefined): boolean {
+  if (!secret || Buffer.byteLength(secret) < 32) return false
+  const given = request.headers.get("authorization")
+  if (!given?.startsWith("Bearer ")) return false
+  const expected = createHash("sha256").update(secret).digest()
+  const actual = createHash("sha256").update(given.slice(7)).digest()
+  return timingSafeEqual(expected, actual)
+}
+
+type DirectPageOpenResult =
+  | { ok: true; directUrl: string; contentOrigin: string; staticDirect: true; contentVersion?: string }
+  | { ok: false; status: 404 | 503 }
+
+async function mintDirectPageOpen(
+  binding: { fetch(request: Request): Promise<Response> } | undefined,
+  origin: string,
+  secret: string | undefined,
+  input: {
+    artifactId: string
+    subject: string
+    nodeEnv?: string
+  },
+): Promise<DirectPageOpenResult> {
+  if (!secret || Buffer.byteLength(secret) < 32) return { ok: false, status: 503 }
+  const isDev = (input.nodeEnv ?? process.env.NODE_ENV) === "development"
+  if (!binding && !isDev) return { ok: false, status: 503 }
+  try {
+    const response = await fetchPageHost(
+      binding,
+      origin,
+      `/alook/direct-open/${encodeURIComponent(input.artifactId)}`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${secret}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ subject: input.subject }),
+        signal: AbortSignal.timeout(4_000),
+      },
+      input.nodeEnv,
+    )
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {})
+      return { ok: false, status: response.status === 404 ? 404 : 503 }
+    }
+    const body = (await response.json()) as {
+      directUrl?: unknown
+      contentOrigin?: unknown
+      contentVersion?: unknown
+    }
+    if (typeof body.directUrl !== "string" || typeof body.contentOrigin !== "string") {
+      return { ok: false, status: 503 }
+    }
+    const parsedUrl = new URL(body.directUrl)
+    const normalizedOrigin = pageHostOrigin(body.contentOrigin)
+    if (!normalizedOrigin || parsedUrl.origin !== normalizedOrigin || parsedUrl.username || parsedUrl.password) {
+      return { ok: false, status: 503 }
+    }
+    return {
+      ok: true,
+      directUrl: parsedUrl.href,
+      contentOrigin: normalizedOrigin,
+      staticDirect: true,
+      ...(typeof body.contentVersion === "string" && body.contentVersion ? { contentVersion: body.contentVersion } : {}),
+    }
+  } catch {
+    return { ok: false, status: 503 }
+  }
+}
+
+export async function issuePageViewer(
+  db: Database,
+  pageId: string,
+  userId: string,
+  origin: string,
+  nowMs = Date.now(),
+  sourceMessageId?: string,
+  options?: {
+    serviceKey?: string
+    pageHost?: { fetch(request: Request): Promise<Response> }
+    fallbackDb?: Database
+    nodeEnv?: string
+  },
+) {
+  const findPage = async (targetDb: Database) => {
+    const linked = await queries.communityPage.getReadablePage(targetDb, pageId, userId, sourceMessageId)
+    if (linked) return linked
+    if (!sourceMessageId) return queries.communityPage.getOwnedPage(targetDb, pageId, userId)
+    return null
+  }
+  let page = await findPage(db)
+  if (!page && options?.fallbackDb && options.fallbackDb !== db) {
+    page = await findPage(options.fallbackDb)
+  }
+  if (!page) return null
+  const direct = await mintDirectPageOpen(options?.pageHost, origin, options?.serviceKey, {
+    artifactId: page.artifactId,
+    subject: userId,
+    nodeEnv: options?.nodeEnv,
+  })
+  if (!direct.ok) {
+    return direct.status === 404 ? null : { unavailable: true as const }
+  }
+  const expiresAt = new Date(nowMs + PAGE_VIEWER_TTL_MS).toISOString()
+  return {
+    embedUrl: direct.directUrl,
+    directUrl: direct.directUrl,
+    staticDirect: true as const,
+    ...(direct.contentVersion ? { contentVersion: direct.contentVersion } : {}),
+    contentOrigin: direct.contentOrigin,
+    allowedOrigins: [direct.contentOrigin],
+    expiresAt,
+    canManageShare: page.ownerUserId === userId,
+  }
+}
+
+export async function issuePublicPageViewer(
+  db: Database,
+  shareToken: string,
+  origin: string,
+  nowMs = Date.now(),
+  options?: {
+    serviceKey?: string
+    pageHost?: { fetch(request: Request): Promise<Response> }
+    page?: Awaited<ReturnType<typeof queries.communityPage.getPageByPublicShareToken>>
+    nodeEnv?: string
+  },
+) {
+  const page = options?.page !== undefined
+    ? options.page
+    : await queries.communityPage.getPageByPublicShareToken(db, shareToken)
+  if (!page || !page.publicShareToken) return null
+  const publicTokenHash = await queries.communityPage.publicShareTokenHash(page.publicShareToken)
+  const direct = await mintDirectPageOpen(options?.pageHost, origin, options?.serviceKey, {
+    artifactId: page.artifactId,
+    subject: `public:${publicTokenHash}`,
+    nodeEnv: options?.nodeEnv,
+  })
+  if (!direct.ok) {
+    return direct.status === 404 ? null : { unavailable: true as const }
+  }
+  const expiresAt = new Date(nowMs + PAGE_VIEWER_TTL_MS).toISOString()
+  return {
+    title: page.title,
+    type: page.type,
+    artifactId: page.artifactId,
+    embedUrl: direct.directUrl,
+    directUrl: direct.directUrl,
+    staticDirect: true as const,
+    ...(direct.contentVersion ? { contentVersion: direct.contentVersion } : {}),
+    contentOrigin: direct.contentOrigin,
+    allowedOrigins: [direct.contentOrigin],
+    expiresAt,
+  }
+}
+
+export async function syncPageHostPublicShare(
+  env: Pick<ApiEnv, "ALOOK_PAGE_ORIGIN" | "ALOOK_PAGE_HOST" | "ALOOK_PAGE_SERVICE_KEY" | "NODE_ENV">,
+  artifactId: string,
+  tokenHash: string,
+): Promise<void> {
+  const origin = pageHostOrigin(env.ALOOK_PAGE_ORIGIN)
+  if (!origin || !env.ALOOK_PAGE_SERVICE_KEY || Buffer.byteLength(env.ALOOK_PAGE_SERVICE_KEY) < 32) return
+  try {
+    const response = await fetchPageHost(
+      env.ALOOK_PAGE_HOST,
+      origin,
+      `/alook/public-share/${encodeURIComponent(artifactId)}`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${env.ALOOK_PAGE_SERVICE_KEY}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ tokenHash }),
+        signal: AbortSignal.timeout(5_000),
+      },
+      env.NODE_ENV,
+    )
+    await response.body?.cancel()
+  } catch {
+    // Best-effort; page-host resolves lazily via /public-resolve on first miss.
+  }
+}
+
+export async function invalidatePageHostAccess(
+  env: Pick<ApiEnv, "ALOOK_PAGE_ORIGIN" | "ALOOK_PAGE_HOST" | "ALOOK_PAGE_SERVICE_KEY" | "NODE_ENV">,
+  artifactId: string,
+): Promise<void> {
+  const origin = pageHostOrigin(env.ALOOK_PAGE_ORIGIN)
+  if (!origin || !env.ALOOK_PAGE_SERVICE_KEY || Buffer.byteLength(env.ALOOK_PAGE_SERVICE_KEY) < 32) return
+  try {
+    const response = await fetchPageHost(
+      env.ALOOK_PAGE_HOST,
+      origin,
+      `/alook/invalidate/${encodeURIComponent(artifactId)}`,
+      {
+        method: "POST",
+        headers: { authorization: `Bearer ${env.ALOOK_PAGE_SERVICE_KEY}` },
+        signal: AbortSignal.timeout(5_000),
+      },
+      env.NODE_ENV,
+    )
+    await response.body?.cancel()
+  } catch {
+    // Best-effort; edge cache TTL is short.
+  }
+}

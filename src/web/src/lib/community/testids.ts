@@ -75,6 +75,7 @@ export const tid = {
   conversationResolutionPending: "community-conversation-resolution-pending",
   messageRouteAlert: (messageId: string) => `community-message-route-alert-${messageId}`,
   serverAdd: "community-server-add",
+  serverRailThreads: "community-server-rail-threads",
   serverRailDownload: "community-server-rail-download",
   serverRailQuickSwitcher: "community-server-rail-quick-switcher",
   serverRailOfflineMachines: "community-server-rail-offline-machines",
@@ -581,4 +582,8 @@ export const tid = {
     `community-inbox-${tab}-scroll`,
   channelRefPill: (id: string) => `community-channel-ref-pill-${id}`,
   signInStepTrack: "sign-in-step-track",
+  workThreadsSidebar: "work-threads-sidebar",
+  workThreadsNewButton: "work-threads-new-button",
+  workAddProjectButton: "work-add-project-button",
+  workThreadRow: (id: string) => `work-thread-row-${id}`,
 } as const
